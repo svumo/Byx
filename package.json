@@ -1,0 +1,17 @@
+{
+  "name": "pi-web",
+  "version": "1.0.0",
+  "description": "Private web remote control for the pi agent, Claude terminals, workflows and ssh servers",
+  "private": true,
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "commonjs",
+  "dependencies": {
+    "@lydell/node-pty": "1.2.0-beta.18",
+    "ws": "^8.23.0"
+  }
+}

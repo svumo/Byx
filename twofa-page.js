@@ -1,0 +1,47 @@
+// The Security page (/2fa): set up, scan, replace the authenticator. Plain HTML + forms, no script (the CSP forbids inline script anyway).
+const qrcode = require("./vendor/qrcode-generator");
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// An SVG QR code (white background, black modules, 4-module quiet zone as the spec asks) drawn as ONE path so it stays small and crisp.
+function qrSvg(text, px = 240) {
+  const q = qrcode(0, "M"); q.addData(String(text)); q.make();
+  const n = q.getModuleCount(), m = 4; let d = "";
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += "M" + (c + m) + " " + (r + m) + "h1v1h-1z";
+  const s = n + 2 * m;
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + s + " " + s + '" width="' + px + '" height="' + px + '" role="img" aria-label="QR code with the authenticator setup key" shape-rendering="crispEdges"><rect width="' + s + '" height="' + s + '" fill="white"/><path d="' + d + '" fill="black"/></svg>';
+}
+const otpauthUri = (seed, name) => "otpauth://totp/" + encodeURIComponent("pi-web:" + name) + "?secret=" + seed + "&issuer=pi-web&algorithm=SHA1&digits=6&period=30";
+
+// state: "off" | "pending" | "on". seed is present when a pending secret exists (first set-up or a replacement).
+function renderTwofa({ state, seed = null, name = "server", message = "", passkeys = [], totpOn = false }) {
+  const post = (action, label, cls = "") => '<form method="post" action="/2fa"><input type="hidden" name="action" value="' + action + '"><button class="' + cls + '" type="submit">' + esc(label) + "</button></form>";
+  let body = "";
+  if (seed) {
+    const uri = otpauthUri(seed, name), grouped = seed.match(/.{1,4}/g).join(" ");
+    body += "<h2>" + (state === "on" ? "Replace your authenticator" : "Set up two-step sign-in") + "</h2>" +
+      "<ol><li><b>Scan this</b> with your authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password, ...): add account, scan QR code.</li>" +
+      "<li><b>Or on this phone:</b> tap <a class=\"btn\" href=\"" + esc(uri) + "\">Open in authenticator app</a>, or choose \"enter a setup key\" and type the key below.</li>" +
+      "<li>Then type the 6-digit code it shows. " + (state === "on" ? "Your current authenticator keeps working until you do." : "That switches it on.") + "</li></ol>" +
+      '<div class="qr">' + qrSvg(uri) + "</div>" +
+      '<p class="key" aria-label="setup key">' + esc(grouped) + "</p><p class=\"fine\">Time-based, 6 digits, 30 seconds. Treat this key like a password.</p>" +
+      '<form method="post" action="/unlock" autocomplete="off"><label for="c">Code from the app</label><input id="c" name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="9" autocomplete="one-time-code" required><button type="submit">Confirm</button></form>' +
+      '<div class="row">' + post("reset", "Make a new QR", "ghost") + post("cancel", "Cancel", "ghost") + "</div>";
+  } else if (state === "on") {
+    body += "<h2>Two-step sign-in is ON</h2><p>Each device asks for " + (totpOn && passkeys.length ? "a code from your authenticator app or a passkey" : passkeys.length ? "a passkey" : "a code from your authenticator app") + " once every 24 hours.</p>" +
+      (totpOn ? "<p>Got a new phone, or lost the app? Make a new QR, scan it, and confirm with the first code. Nothing changes until you confirm.</p>" + post("reset", "Reset the authenticator app / new phone") : "<p>Prefer a code from an authenticator app too?</p>" + post("create", "Also set up an authenticator app", "ghost"));
+  } else {
+    body += "<h2>Two-step sign-in is OFF</h2><p>Anyone on your allowed devices can open pi-web without a code. Turn it on to also require a code from your phone.</p>" + post("create", "Set up two-step sign-in");
+  }
+  // Passkeys (Dashlane, Face ID / Touch ID, Windows Hello, a security key): an alternative to the code, or in addition to it.
+  const when = (iso) => (iso ? String(iso).slice(0, 10) : "never");
+  body += "<h2>Passkeys</h2><p>Use a passkey from Dashlane, your phone's Face ID / fingerprint, Windows Hello or a security key instead of typing a code.</p>" +
+    (passkeys.length ? '<ul class="pks">' + passkeys.map((p) => "<li><span><b>" + esc(p.name) + "</b><small>added " + esc(when(p.createdAt)) + " &middot; last used " + esc(when(p.lastUsed)) + '</small></span><button type="button" class="ghost sm" data-passkey="remove" data-id="' + esc(p.id) + '">Remove</button></li>').join("") + "</ul>" : '<p class="fine">No passkeys yet.</p>') +
+    '<label for="pk-name">Name (optional, e.g. Dashlane)</label><input id="pk-name" class="sm" maxlength="40" autocomplete="off" placeholder="Dashlane">' +
+    '<button type="button" id="pk-add" data-passkey="register">Add a passkey</button><p id="pk-msg" class="note" role="status" hidden></p>' +
+    '<p class="fine">Passkeys only work on the secure address (https), not the plain http one. Choose Dashlane when your browser or phone asks where to save it.</p><script src="/passkey.js"></script>';
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">' +
+    '<title>Security - pi-web</title><link rel="icon" href="/icon-192.png"><link rel="manifest" href="/manifest.json">' +
+    '<script src="/design/theme.js"></script><link rel="stylesheet" href="/design/tokens.css"><link rel="stylesheet" href="/design/pages.css"></head><body><main>' +
+    '<a class="back" href="/">&larr; Back to pi-web</a><h1>Security</h1>' + (message ? '<p class="note" role="status">' + esc(message) + "</p>" : "") + body + "</main></body></html>";
+}
+module.exports = { renderTwofa, qrSvg, otpauthUri };

@@ -1,0 +1,417 @@
+"use strict";
+// Real `claude` terminals. Each terminal is the interactive Claude Code TUI running in a pseudo-terminal that pi-web owns, so a
+// workflow stage (or you, from the phone) uses the normal subscription login exactly like typing in a terminal does.
+//
+// Output / done detection does NOT scrape the screen. Every terminal is started with a --settings overlay that registers Claude Code
+// hooks (SessionStart, UserPromptSubmit, Stop, StopFailure, Notification, SessionEnd). terminal-hook.js appends each event as a JSON
+// line to <dataDir>/<id>.events.jsonl and this module tails that file:
+//   UserPromptSubmit -> turn started        Stop -> turn finished, payload.last_assistant_message is the reply
+//   Notification(permission_prompt) -> "needs you"        StopFailure -> the turn failed (rate limit, API error ...)
+// The raw PTY stream is only for the human watching in the browser (xterm.js) and for a ring buffer so a reload can catch up.
+const fs = require("fs"), path = require("path"), crypto = require("crypto"), { execFile } = require("child_process");
+
+// ---- login helpers. `/login` in a logged-out Claude Code shows a menu, then an OAuth URL (also emitted as an OSC 8 hyperlink, which
+// is the only place the URL is not hard-wrapped across lines), then "Paste code here". pi-web drives that and hands the URL to the UI.
+const LOGIN_HOST = /^(?:[\w-]+\.)*(?:claude\.com|claude\.ai|anthropic\.com)$/i;
+function okLoginUrl(u) { try { const x = new URL(u); return x.protocol === "https:" && LOGIN_HOST.test(x.hostname) && /\/oauth\/authorize$/.test(x.pathname) && u.length < 3000; } catch { return false; } }
+function oauthUrlFrom(raw) {
+  const re = /\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]*)(?:\x07|\x1b\\)/g; let m, best = null;
+  while ((m = re.exec(raw))) if (m[1] && okLoginUrl(m[1])) best = m[1];
+  if (best) return best;
+  const flat = String(raw).replace(/\x1b\[(\d*)C/g, "").replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-9;?<>=]*[ -\/]*[@-~]/g, "").replace(/\s+/g, "");   // wrapped text: whitespace is not part of a URL
+  const all = flat.match(/https:\/\/[\w.-]+\/[\w\/.-]*oauth\/authorize\?[\w%&=+.~:\/-]*?state=[\w-]{43}/g);
+  const u = all && all[all.length - 1]; return u && okLoginUrl(u) ? u : null;
+}
+const LOGIN_CODE = /^[\w\-#._~+\/=%:]{8,500}$/;
+
+const MAX_BUF = 256 * 1024;
+const MODES = ["default", "acceptEdits", "plan", "auto", "dontAsk"];       // bypassPermissions is deliberately not offered
+const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Notification", "SessionEnd"];
+const ANSI = /\x1b\[[0-9;?<>=]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Za-z0-9]|\x1b[=>MNOP78c]/g;
+const stripAnsi = (s) => String(s).replace(ANSI, "");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const fwd = (p) => String(p).replace(/\\/g, "/");
+// "You've hit your limit · resets 3pm", "5-hour limit reached ∙ resets ..." (screen text, whitespace is drawn as cursor moves so it is matched with all whitespace removed)
+const LIMIT_SCREEN = /(?:you'?ve|youhave|you)?(?:hit|reached)your(?:\w+)?limit|(?:5-?hour|fivehour|weekly|usage|session|opus)limitreached|limitreached[·∙.\-•]*resets/i;
+const LIMIT_ERROR = /rate.?limit|usage.?limit|limit reached|hit your limit|quota|billing|credit balance|insufficient/i;
+const limitHit = (screen) => { const s = stripAnsi(screen).replace(/\s+/g, ""); const m = LIMIT_SCREEN.exec(s); return m ? s.slice(Math.max(0, m.index - 20), m.index + 140) : null; };
+const fail = (msg, extra) => Object.assign(new Error(msg), extra);
+
+// What Claude Code must NOT inherit: markers from a parent Claude session (they switch off transcripts) and anything that would
+// move billing off the subscription login (an API key silently turns a "Pro" terminal into pay-per-token).
+function cleanEnv(base) {
+  const e = {};
+  for (const [k, v] of Object.entries(base || {})) {
+    if (/^CLAUDE_CODE_/i.test(k) || /^CLAUDECODE$/i.test(k) || /^ANTHROPIC_/i.test(k) || /^CLAUDE_API_KEY$/i.test(k) || /^CLAUDE_CONFIG_DIR$/i.test(k)) continue;
+    if (v != null) e[k] = String(v);
+  }
+  return e;
+}
+// Text that goes into the TUI as if typed: no escape sequences (they could close the paste early or drive the UI), no NULs.
+const cleanInput = (s) => String(s).replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+
+function findClaude(env = process.env) {
+  if (env.PI_CLAUDE_BIN && fs.existsSync(env.PI_CLAUDE_BIN)) return env.PI_CLAUDE_BIN;
+  const names = process.platform === "win32" ? ["claude.exe"] : ["claude"];
+  for (const d of String(env.PATH || env.Path || "").split(path.delimiter).filter(Boolean)) for (const n of names) { const f = path.join(d, n); try { if (fs.statSync(f).isFile()) return f; } catch {} }
+  const home = env.USERPROFILE || env.HOME || "";
+  for (const f of [path.join(home, ".local", "bin", names[0]), path.join(home, ".claude", "local", names[0])]) if (fs.existsSync(f)) return f;
+  return null;
+}
+
+// Tokens used by Claude between `sinceMs` and now, from the session transcript (one usage block per assistant message id).
+function transcriptStats(file, sinceMs = 0, fromByte = 0) {
+  const out = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0, tokens: 0, text: "" };
+  let raw; try { raw = fs.readFileSync(file); raw = (fromByte > 0 ? raw.subarray(fromByte) : raw).toString("utf8"); } catch { return out; }
+  const byId = new Map(); let lastText = "";
+  for (const line of raw.split("\n")) {
+    if (!line || line.charCodeAt(0) !== 123) continue;
+    let j; try { j = JSON.parse(line); } catch { continue; }
+    const m = j && j.message; if (!m || m.role !== "assistant") continue;
+    const ts = Date.parse(j.timestamp || "") || 0; if (sinceMs && ts && ts < sinceMs) continue;
+    if (m.usage) byId.set(m.id || j.uuid || String(byId.size), m.usage);
+    const txt = Array.isArray(m.content) ? m.content.filter((b) => b && b.type === "text").map((b) => b.text).join("\n") : "";
+    if (txt.trim()) lastText = txt;
+  }
+  for (const u of byId.values()) { out.input += u.input_tokens || 0; out.output += u.output_tokens || 0; out.cacheWrite += u.cache_creation_input_tokens || 0; out.cacheRead += u.cache_read_input_tokens || 0; }
+  out.tokens = out.input + out.output + out.cacheWrite;      // fresh work; cache reads are tracked but not budgeted
+  out.text = lastText; return out;
+}
+
+function createTerminals(o = {}) {
+  const log = o.log || (() => {});
+  const dataDir = o.dataDir, stateFile = o.stateFile || path.join(dataDir, "terminals.json");
+  const nodeBin = o.nodeBin || process.execPath, hookScript = o.hookScript || path.join(__dirname, "terminal-hook.js");
+  const pollMs = o.pollMs || 200, quietMs = o.quietMs != null ? o.quietMs : 900, idleGoMs = o.idleGoMs || 5000, submitMs = o.submitMs || 8000, maxLive = o.maxLive || 8;
+  const baseEnv = () => cleanEnv(o.env || process.env);
+  const accountDir = o.accountDir || ((name) => { const home = (o.env || process.env).USERPROFILE || (o.env || process.env).HOME || ""; return { spare: ".claude", work: ".claude-work", personal: ".claude-personal" }[name] ? path.join(home, { spare: ".claude", work: ".claude-work", personal: ".claude-personal" }[name]) : null; });
+  let ptyLib = o.pty || null, claudeBin = o.claudeBin || null;
+  const T = new Map();
+  let timer = null, saveTimer = null;
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const available = () => { try { if (!ptyLib) ptyLib = require("@lydell/node-pty"); } catch (e) { return { ok: false, error: "terminal support is not installed (npm i @lydell/node-pty): " + e.message }; }
+    if (!claudeBin) claudeBin = findClaude(o.env || process.env); if (!claudeBin) return { ok: false, error: "claude executable not found (set PI_CLAUDE_BIN)" }; return { ok: true }; };
+
+  // ---- persistence: who exists, not the screen. A terminal that was running when pi-web stopped comes back as "stopped" and can be resumed.
+  const persist = () => { if (saveTimer) return; saveTimer = setTimeout(() => { saveTimer = null; try {
+    const rows = [...T.values()].filter((t) => t.source !== "login").map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, sid: t.sid, model: t.model, permissionMode: t.permissionMode, account: t.account, allowedTools: t.allowedTools, source: t.source, createdAt: t.createdAt, turns: t.turns, lastActiveAt: t.lastActiveAt }));
+    fs.writeFileSync(stateFile + ".tmp", JSON.stringify({ v: 1, terminals: rows }, null, 1)); fs.renameSync(stateFile + ".tmp", stateFile); } catch (e) { log("terminals: could not save state: " + e.message); } }, 300); };
+  function load() {
+    let j; try { j = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { return; }
+    for (const r of (j && j.terminals) || []) {
+      if (!r || !/^t\d{1,8}$/.test(r.id) || T.has(r.id)) continue;
+      T.set(r.id, blank({ ...r, status: "stopped" }));
+    }
+  }
+  const nextId = () => { let n = 1; for (const k of T.keys()) n = Math.max(n, +k.slice(1) + 1); return "t" + n; };
+  function blank(r) {
+    return { id: r.id, name: r.name || "claude", cwd: r.cwd, sid: r.sid, model: r.model || "", permissionMode: r.permissionMode || "default", account: r.account || "", allowedTools: r.allowedTools || [], source: r.source || "ui",
+      createdAt: r.createdAt || Date.now(), lastActiveAt: r.lastActiveAt || null, turns: r.turns || 0, status: r.status || "stopped", needsInput: null, p: null, pid: null, buf: "", subs: new Set(),
+      eventsFile: path.join(dataDir, r.id + ".events.jsonl"), offset: 0, partial: "", sessionStarted: false, ready: false, lastOutAt: 0, lastEventAt: 0, transcript: null, promptId: null, lastPrompt: "", lastText: "", waiter: null, killed: false, trustTaps: 0, exitCode: null, lastError: null, login: null, needsLogin: false, needsChk: 0 };
+  }
+  const loginInfo = (L) => L && { phase: L.phase, url: (L.phase === "code" || L.phase === "verifying") ? L.url || null : null, error: L.error || null, email: L.email || null, startedAt: L.startedAt };
+  const info = (t) => ({ id: t.id, name: t.name, cwd: t.cwd, status: t.status, needsInput: t.needsInput, model: t.model, permissionMode: t.permissionMode, account: t.account, pid: (t.p && t.p.pid) || t.pid || null, source: t.source,
+    createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin, login: loginInfo(t.login) });
+  const notify = (t, msg) => { for (const s of t.subs) { try { s(msg); } catch {} } };
+  const touch = (t) => { t.lastActiveAt = Date.now(); persist(); };
+
+  // ---- events from the hooks
+  function pollEvents(t) {
+    let st; try { st = fs.statSync(t.eventsFile); } catch { return; }
+    if (st.size < t.offset) { t.offset = 0; t.partial = ""; }
+    if (st.size === t.offset) return;
+    let chunk = ""; try { const fd = fs.openSync(t.eventsFile, "r"); try { const b = Buffer.alloc(Math.min(st.size - t.offset, 4 << 20)); const n = fs.readSync(fd, b, 0, b.length, t.offset); chunk = b.slice(0, n).toString("utf8"); t.offset += n; } finally { fs.closeSync(fd); } } catch { return; }
+    const lines = (t.partial + chunk).split("\n"); t.partial = lines.pop();
+    for (const l of lines) { if (!l) continue; let ev; try { ev = JSON.parse(l); } catch { continue; } onEvent(t, ev); }
+  }
+  function onEvent(t, ev) {
+    t.lastEventAt = Date.now();
+    if (ev.session_id && ev.session_id !== t.sid && /^[0-9a-f-]{36}$/i.test(ev.session_id)) { t.sid = ev.session_id; persist(); }
+    if (ev.transcript_path) t.transcript = ev.transcript_path;
+    const k = ev.hook_event_name;
+    if (k === "SessionStart") { t.sessionStarted = true; t.idleSince = Date.now(); if (t.status === "starting") { t.status = "idle"; notify(t, { type: "state", info: info(t) }); } }
+    else if (k === "UserPromptSubmit") { t.status = "busy"; t.needsInput = null; t.promptId = ev.prompt_id || null; t.lastPrompt = String(ev.prompt || "").slice(0, 2000); t.turnStart = ev.t || Date.now(); if (t.waiter && !t.waiter.submitted) { t.waiter.submitted = true; t.waiter.promptId = ev.prompt_id || null; t.waiter.since = ev.t || Date.now(); } }
+    else if (k === "Stop") {
+      t.status = "idle"; t.idleSince = Date.now(); t.needsInput = null; t.turns++; t.lastText = typeof ev.last_assistant_message === "string" ? ev.last_assistant_message : t.lastText; touch(t);
+      const w = t.waiter; if (w && w.submitted && (!w.promptId || !ev.prompt_id || w.promptId === ev.prompt_id)) { t.waiter = null; w.done({ text: typeof ev.last_assistant_message === "string" ? ev.last_assistant_message : null, since: w.since, event: ev }); }
+    }
+    else if (k === "StopFailure") {
+      t.status = "idle"; t.needsInput = null; const msg = String(ev.error_details || ev.error || ev.message || "the turn failed"); t.lastError = msg.slice(0, 500);
+      const authFail = /authentication|not logged in|unauthorized|invalid.*(token|credential)/i.test(msg); if (authFail) t.needsLogin = true;
+      const limited = !authFail && (ev.error === "rate_limit" || ev.error === "billing_error" || LIMIT_ERROR.test(msg)); if (limited) t.limited = { at: Date.now(), text: msg.slice(0, 200) };
+      const w = t.waiter; if (w) { t.waiter = null; w.fail(authFail ? fail(notLoggedMsg(t), { code: "not_logged_in", noRetry: true, event: ev }) : limited ? fail("account " + (t.account || "default") + " hit its usage limit: " + msg.slice(0, 200), { code: "rate_limit", noRetry: true, account: t.account || "", event: ev }) : fail("Claude could not finish the turn: " + msg.slice(0, 300), { code: "stop_failure", event: ev })); }
+    }
+    else if (k === "Notification") {
+      const kind = String(ev.notification_type || ""), msg = String(ev.message || "");
+      if (kind === "permission_prompt" || kind === "elicitation_dialog" || /permission|approve|needs your/i.test(msg)) {
+        t.needsInput = { type: kind || "permission_prompt", message: msg.slice(0, 300), at: Date.now() }; notify(t, { type: "state", info: info(t) });
+        if (t.waiter && t.waiter.onNeedsInput) { try { t.waiter.onNeedsInput(t.needsInput); } catch {} }
+      }
+    }
+    else if (k === "SessionEnd") { /* the process exit handler does the cleanup */ }
+    notify(t, { type: "state", info: info(t) });
+  }
+  function tick() {
+    for (const t of T.values()) if (t.p) {
+      pollEvents(t);
+      if (t.login) driveLogin(t).catch((e) => { if (t.login) { t.login.phase = "failed"; t.login.error = String(e.message || e).slice(0, 200); t.login.busy = false; notify(t, { type: "state", info: info(t) }); } });
+      else detectNeedsLogin(t);
+    }
+  }
+  const ensureTimer = () => { if (!timer) { timer = setInterval(tick, pollMs); if (timer.unref) timer.unref(); } };
+
+  // ---- process
+  function settingsJson(t) {
+    const cmd = '"' + fwd(nodeBin) + '" "' + fwd(hookScript) + '" "' + fwd(t.eventsFile) + '"';       // forward slashes: hooks run under bash on Windows
+    const hooks = {}; for (const e of HOOK_EVENTS) hooks[e] = [{ hooks: [{ type: "command", command: cmd, timeout: 10 }] }];
+    return JSON.stringify({ hooks });
+  }
+  function launch(t, { resume }) {
+    const a = available(); if (!a.ok) throw fail(a.error, { noRetry: true });
+    if (t.p) throw fail("terminal is already running");
+    const live = [...T.values()].filter((x) => x.p).length; if (live >= maxLive) throw fail("too many running terminals (" + maxLive + "); close one first");
+    if (!fs.existsSync(t.cwd) || !fs.statSync(t.cwd).isDirectory()) throw fail("folder does not exist: " + t.cwd, { noRetry: true });
+    try { fs.writeFileSync(t.eventsFile, ""); } catch {}
+    t.offset = 0; t.partial = ""; t.sessionStarted = false; t.ready = false; t.killed = false; t.status = "starting"; t.needsInput = null; t.exitCode = null; t.lastError = null; t.trustTaps = 0; t.trustMark = 0; t.buf = ""; t.lastOutAt = Date.now(); t.login = null; t.needsLogin = false; t.needsChk = 0;
+    const args = [resume ? "--resume" : "--session-id", t.sid, "--settings", settingsJson(t)];
+    if (t.model) args.push("--model", t.model);
+    args.push("--permission-mode", t.permissionMode || "default");      // always explicit: a profile's own defaultMode (auto mode on all three here) would otherwise make "ask me each time" a lie
+    if (t.allowedTools && t.allowedTools.length) args.push("--allowedTools", t.allowedTools.join(","));
+    const env = baseEnv(); env.TERM = "xterm-256color";
+    const dir = t.account ? accountDir(t.account) : null; if (t.account && !dir) throw fail("unknown account: " + t.account, { noRetry: true });
+    if (dir) env.CLAUDE_CONFIG_DIR = dir;
+    let p;
+    try { p = ptyLib.spawn(claudeBin, args, { name: "xterm-256color", cols: 120, rows: 36, cwd: t.cwd, env }); } catch (e) { t.status = "stopped"; throw fail("could not start claude: " + e.message); }
+    t.p = p; t.pid = p.pid || null; ensureTimer();
+    p.onData((d) => { t.lastOutAt = Date.now(); t.outTotal = (t.outTotal || 0) + d.length; t.buf += d; if (t.buf.length > MAX_BUF) t.buf = t.buf.slice(t.buf.length - MAX_BUF); notify(t, { type: "out", data: d }); });
+    p.onExit((e) => {
+      pollEvents(t); t.p = null; t.pid = null; t.exitCode = e && e.exitCode != null ? e.exitCode : null; t.status = t.killed ? "stopped" : "exited"; t.needsInput = null;
+      const w = t.waiter; if (w) { t.waiter = null; w.fail(fail(t.killed ? "terminal was closed" : "claude exited (code " + t.exitCode + ") before finishing the turn", { code: "exited" })); }
+      notify(t, { type: "exit", info: info(t) }); persist(); log("terminal " + t.id + " exited code=" + t.exitCode);
+    });
+    persist(); log("terminal " + t.id + " started pid=" + t.pid + " cwd=" + t.cwd + " model=" + (t.model || "default") + " mode=" + t.permissionMode + (t.account ? " account=" + t.account : ""));
+  }
+
+  // ---- public
+  function create(c = {}) {
+    const cwd = path.resolve(String(c.cwd || "")); if (!c.cwd) throw fail("a folder is required", { noRetry: true });
+    const model = c.model ? String(c.model) : ""; if (model && !/^[\w.:\-\[\]]{1,60}$/.test(model)) throw fail("bad model name", { noRetry: true });
+    const mode = c.permissionMode || "default"; if (!MODES.includes(mode)) throw fail("permission mode must be one of " + MODES.join(", "), { noRetry: true });
+    const tools = (Array.isArray(c.allowedTools) ? c.allowedTools : []).map(String).filter((x) => x && x.length < 200 && !/[\r\n,]/.test(x)).slice(0, 40);
+    const resumeSid = c.resumeSid && /^[0-9a-f-]{36}$/i.test(String(c.resumeSid)) ? String(c.resumeSid) : null;      // continue an existing conversation (account swap): its transcript must already be in this account's dir
+    const t = blank({ id: nextId(), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account: c.account ? String(c.account).slice(0, 20) : "", allowedTools: tools, source: c.source === "workflow" ? "workflow" : c.source === "login" ? "login" : "ui" });
+    T.set(t.id, t);
+    try { launch(t, { resume: !!resumeSid }); } catch (e) { T.delete(t.id); throw e; }
+    return t;
+  }
+  // Account swap: copy this terminal's conversation transcript into another account's config dir so `claude --resume <sid>` there
+  // carries on with the full history. Returns { ok, file } or { ok:false, error }.
+  function copyTranscript(id, toAccount) {
+    const t = get(id); if (!t) return { ok: false, error: "no such terminal" };
+    const from = t.account ? accountDir(t.account) : null, to = accountDir(toAccount);
+    if (!to) return { ok: false, error: "unknown account: " + toAccount };
+    if (!t.transcript || !fs.existsSync(t.transcript)) return { ok: false, error: "no transcript yet" };
+    const base = (from || path.dirname(path.dirname(path.dirname(t.transcript)))).replace(/[\\/]+$/, "");
+    const rel = path.relative(base, t.transcript);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return { ok: false, error: "transcript is outside the account folder" };
+    const dest = path.join(to, rel);
+    try { fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.copyFileSync(t.transcript, dest); return { ok: true, file: dest, sid: t.sid }; } catch (e) { return { ok: false, error: String(e.message || e).slice(0, 200) }; }
+  }
+  const get = (id) => T.get(String(id)) || null;
+  function resume(id) { const t = get(id); if (!t) throw fail("no such terminal"); if (t.p) return t; launch(t, { resume: true }); return t; }
+  function kill(id) { const t = get(id); if (!t) return false; if (t.p) { t.killed = true; try { t.p.kill(); } catch {} } return true; }
+  function remove(id) { const t = get(id); if (!t) return false; if (t.p) { t.killed = true; try { t.p.kill(); } catch {} } for (const s of t.subs) { try { s({ type: "gone" }); } catch {} } T.delete(t.id); try { fs.unlinkSync(t.eventsFile); } catch {} persist(); return true; }
+  const write = (id, data) => { const t = get(id); if (!t || !t.p) return false; t.needsInput = null; t.p.write(String(data).slice(0, 65536)); return true; };
+  const resize = (id, cols, rows) => { const t = get(id); cols = Math.max(20, Math.min(400, cols | 0)); rows = Math.max(5, Math.min(200, rows | 0)); if (t && t.p) { try { t.p.resize(cols, rows); } catch {} } };
+  function attach(id, send) { const t = get(id); if (!t) return null; t.subs.add(send); send({ type: "hello", info: info(t) }); if (t.buf) send({ type: "out", data: t.buf }); return () => t.subs.delete(send); }
+
+  // Type a prompt into the TUI like a person would (bracketed paste, then Enter).
+  const sendPrompt = async (t, text) => { t.p.write("\x1b[200~" + cleanInput(text) + "\x1b[201~"); await sleep(450); if (t.p) t.p.write("\r"); };
+  const trustScreen = (t) => stripAnsi(t.buf.slice(Math.max(t.trustMark || 0, t.buf.length - 6000))).replace(/\s+/g, "");   // only output after the last tap counts
+  const trustSel = (t) => { const s = trustScreen(t), no = Math.max(s.lastIndexOf("❯No"), s.lastIndexOf("❯1.No"), s.lastIndexOf("❯2.No")), yes = Math.max(s.lastIndexOf("❯Yes"), s.lastIndexOf("❯1.Yes"), s.lastIndexOf("❯2.Yes")); return no > yes ? "no" : yes >= 0 ? "yes" : "unknown"; };
+  // The one-time folder-trust dialog (only before the session starts; the folder is one pi-web itself listed, never a client path).
+  // Spaces are cursor moves in the TUI, so the screen is compared with all whitespace removed. Newer versions highlight "No, exit"
+  // first, so Enter alone would decline: move to "Yes" first and only press Enter once "Yes" is the highlighted line.
+  async function trustStep(t) {
+    if (t.sessionStarted || t.trustTaps >= 5 || !t.p || Date.now() - t.lastOutAt <= 1000 || !/trustthefiles|doyoutrust|trustthisfolder/i.test(trustScreen(t))) return false;
+    t.trustTaps++;
+    let sel = trustSel(t);
+    if (sel === "no") { log("terminal " + t.id + ": folder-trust dialog has 'No' highlighted, moving to 'Yes' (" + t.cwd + ")"); t.p.write("\x1b[B"); await sleep(700); sel = trustSel(t); }
+    if (sel === "no") { t.lastOutAt = Date.now(); return true; }        // still on "No": never press Enter, look again on the next tick
+    log("terminal " + t.id + ": accepting the folder-trust dialog for " + t.cwd); t.p.write("\r"); t.lastOutAt = Date.now(); t.trustMark = t.buf.length; return true;
+  }
+
+  // ---- login. `claude auth status` is the truth about whether a profile is logged in on THIS machine.
+  const ACCOUNTS = o.accounts || ["spare", "work", "personal"];
+  const notLoggedMsg = (t) => "account " + (t.account || "default") + " is not logged in on this machine. Open Terminals, tap this terminal and press Log in (or New terminal, Log in), finish the sign-in, then run again";
+  function authStatus(account) {
+    return new Promise((resolve) => {
+      const a = available(); if (!a.ok) return resolve({ loggedIn: null, error: a.error });
+      const dir = account ? accountDir(account) : null; const env = baseEnv(); if (dir) env.CLAUDE_CONFIG_DIR = dir;
+      execFile(claudeBin, ["auth", "status"], { env, timeout: 15000, windowsHide: true, encoding: "utf8" }, (err, out) => {
+        try { const j = JSON.parse(String(out || "")); return resolve({ loggedIn: !!j.loggedIn, email: j.email || null, expiresAt: j.loginExpiresAt || null }); } catch {}
+        resolve({ loggedIn: null, error: err ? String(err.message || err).slice(0, 200) : "unreadable" });
+      });
+    });
+  }
+  const acctCache = new Map();
+  async function accounts(force) {
+    const rows = await Promise.all(ACCOUNTS.map(async (name) => {
+      const c = acctCache.get(name); if (!force && c && Date.now() - c.at < 30000) return c.v;
+      const v = { name, ...(accountDir(name) ? await authStatus(name) : { loggedIn: null, error: "no such profile" }) }; acctCache.set(name, { at: Date.now(), v }); return v;
+    }));
+    return rows;
+  }
+  const credStat = (t) => { const d = t.account ? accountDir(t.account) : null; if (!d) return null; try { const s = fs.statSync(path.join(d, ".credentials.json")); return s.mtimeMs + ":" + s.size; } catch { return "none"; } };
+  const loginState = (t) => notify(t, { type: "state", info: info(t) });
+  function beginLogin(t) {
+    const L = t.login = { phase: "starting", startedAt: Date.now(), mark: t.buf.length, credBefore: credStat(t), busy: false, url: null, error: null, email: null, typed: false, themeDone: false, menuKeys: 0, wasLoggedIn: null, codeSent: 0, lastAuthPoll: 0 };
+    authStatus(t.account).then((s) => { L.wasLoggedIn = s.loggedIn; }); log("terminal " + t.id + ": login started" + (t.account ? " for account " + t.account : "")); loginState(t); return L;
+  }
+  function startLogin({ account, cwd } = {}) {
+    if (account && !ACCOUNTS.includes(String(account))) throw fail("unknown account", { noRetry: true });
+    const t = create({ cwd: cwd || (o.env || process.env).USERPROFILE || (o.env || process.env).HOME || process.cwd(), name: "Log in" + (account ? ": " + account : ""), account: account || "", source: "login" });
+    beginLogin(t); return t;
+  }
+  function startLoginIn(id) {
+    const t = get(id); if (!t || !t.p) throw fail("terminal is not running"); if (t.login && t.login.phase !== "done" && t.login.phase !== "failed") return t;
+    if (t.waiter || t.status === "busy") throw fail("terminal is busy with a turn");
+    t.needsLogin = false; beginLogin(t); return t;
+  }
+  async function loginCode(id, code) {
+    const t = get(id); const L = t && t.login; if (!t || !t.p || !L) throw fail("this terminal is not logging in");
+    if (L.phase !== "code") throw fail("not waiting for a code (" + L.phase + ")");
+    code = String(code || "").trim(); if (!LOGIN_CODE.test(code)) throw fail("that does not look like the code from the sign-in page");
+    L.phase = "verifying"; L.error = null; L.codeSent = Date.now(); L.mark = t.buf.length; loginState(t);
+    t.p.write(code); await sleep(400); if (t.p) t.p.write("\r");      // the code itself is never logged
+  }
+  function finishLogin(t, L) {
+    L.phase = "done"; L.url = null; t.needsLogin = false; acctCache.delete(t.account); loginState(t);
+    authStatus(t.account).then((s) => { L.email = s.email || null; acctCache.set(t.account, { at: Date.now(), v: { name: t.account, ...s } }); loginState(t); });
+    log("terminal " + t.id + ": login finished" + (t.account ? " for account " + t.account : ""));
+    try { if (t.p) t.p.write("\r"); } catch {}                                       // dismiss "login successful"
+    if (t.source === "login") {
+      setTimeout(() => { if (t.p) { t.killed = true; try { t.p.kill(); } catch {} } }, 4000);
+      // then delete it: left behind it shows up as a "stopped" terminal whose Resume tries to reopen a conversation that never existed
+      const gone = setTimeout(() => { if (T.get(t.id) === t) remove(t.id); }, 12000); if (gone.unref) gone.unref();
+    }
+  }
+  async function driveLogin(t) {
+    const L = t.login; if (!L || L.busy || L.phase === "done" || L.phase === "failed") return;
+    const bad = (m) => { L.phase = "failed"; L.error = m; loginState(t); };
+    if (Date.now() - L.startedAt > 15 * 60 * 1000) return bad("the sign-in took too long");
+    L.busy = true;
+    try {
+      const raw = t.buf.slice(L.mark), scr = stripAnsi(raw).replace(/\s+/g, ""), quiet = Date.now() - t.lastOutAt;
+      if (L.codeSent) {
+        const done = credStat(t) !== L.credBefore || /loginsuccessful|loggedinas|logincomplete/i.test(scr);
+        if (done) return finishLogin(t, L);
+        if (Date.now() - L.lastAuthPoll > 4000 && L.wasLoggedIn === false) { L.lastAuthPoll = Date.now(); const s = await authStatus(t.account); if (s.loggedIn) return finishLogin(t, L); }
+        if (/oautherror|invalidcode|loginfailed|authenticationfailed|failedtologin/i.test(scr)) {
+          // Claude says "Press Enter to retry": do that so it prints a fresh link (the old one is single-use), then wait for it like the first time.
+          L.pendingError = "That code was not accepted. Use the new link below and paste the new code."; L.codeSent = 0; L.phase = "url"; L.urlSince = Date.now(); L.url = null; t.p.write("\r"); L.mark = t.buf.length; loginState(t); return;
+        }
+        if (Date.now() - L.codeSent > 90000) { L.pendingError = "No answer from Claude after the code. Try the link and code again."; L.codeSent = 0; L.phase = "url"; L.urlSince = Date.now(); L.url = null; t.p.write("\r"); L.mark = t.buf.length; loginState(t); }
+        return;
+      }
+      if (L.phase === "starting") {
+        if (await trustStep(t)) { L.mark = t.buf.length; return; }
+        if (/selectloginmethod/i.test(scr)) { L.phase = "menu"; return; }
+        if (/choosethetextstyle/i.test(scr)) { if (!L.themeDone && quiet > 800) { L.themeDone = true; t.p.write("\r"); L.mark = t.buf.length; } return; }
+        if (!L.typed && quiet > 1500 && !/trust/i.test(scr)) { L.typed = Date.now(); t.p.write("/login"); await sleep(600); if (t.p) t.p.write("\r"); return; }
+        if (L.typed && Date.now() - L.typed > 25000) return bad("Claude did not open the login menu. Last screen: " + stripAnsi(t.buf.slice(-300)).replace(/\s+/g, " ").trim().slice(-160));
+      }
+      if (L.phase === "menu") {
+        const h1 = scr.lastIndexOf("❯1."), other = Math.max(scr.lastIndexOf("❯2."), scr.lastIndexOf("❯3."));
+        if (quiet < 400 || Date.now() - (L.lastKey || 0) < 700) return;     // one key at a time: let the TUI redraw before looking again
+        if (h1 >= 0 && h1 > other) { t.p.write("\r"); L.phase = "url"; L.mark = t.buf.length; L.urlSince = Date.now(); return; }   // "Claude account with subscription"
+        if (L.menuKeys++ > 6) return bad("could not select the subscription sign-in option");
+        L.lastKey = Date.now(); t.p.write("\x1b[A"); return;
+      }
+      if (L.phase === "url") {
+        if (/selectloginmethod/i.test(scr) && !oauthUrlFrom(raw)) { L.phase = "menu"; return; }          // after "Press Enter to retry" Claude is back at the method menu
+        const u = oauthUrlFrom(raw); if (u) { L.url = u; L.phase = "code"; L.mark = t.buf.length; if (L.pendingError) { L.error = L.pendingError; L.pendingError = null; } loginState(t); return; }
+        if (Date.now() - L.urlSince > 45000) return bad("no sign-in link appeared. Last screen: " + stripAnsi(t.buf.slice(-300)).replace(/\s+/g, " ").trim().slice(-160));
+      }
+    } finally { L.busy = false; }
+  }
+  // A terminal whose Claude says "Not logged in · Run /login" gets a Log in button.
+  function detectNeedsLogin(t) {
+    if (t.needsChk === t.lastOutAt) return; t.needsChk = t.lastOutAt;
+    const now = /Notloggedin[·.\-•]*Run\/login/i.test(stripAnsi(t.buf.slice(-3000)).replace(/\s+/g, ""));
+    if (now !== t.needsLogin) { t.needsLogin = now; loginState(t); }
+  }
+  // Wait until Claude is at an empty prompt: SessionStart seen and the screen has gone quiet. Also gets past the one-time trust dialog.
+  async function waitReady(t, { timeoutMs = 90000, signal, autoTrust = true } = {}) {
+    const end = Date.now() + timeoutMs;
+    for (;;) {
+      if (signal && signal.aborted) throw signal.reason instanceof Error ? signal.reason : fail("aborted");
+      if (!t.p) throw fail(t.status === "stopped" ? "terminal is not running" : "claude exited while starting (code " + t.exitCode + ")", { code: "exited" });
+      pollEvents(t);
+      if (t.needsLogin && !t.login) throw fail(notLoggedMsg(t), { code: "not_logged_in", noRetry: true });
+      // A status line that refreshes forever must not keep us waiting: after a few idle seconds, go ahead anyway.
+      if (t.sessionStarted && t.status !== "busy" && (Date.now() - t.lastOutAt >= quietMs || Date.now() - (t.idleSince || 0) >= idleGoMs)) { if (t.status === "starting") t.status = "idle"; return; }
+      if (autoTrust) await trustStep(t);
+      if (Date.now() > end) throw fail("claude did not become ready within " + Math.round(timeoutMs / 1000) + "s. Last screen: " + stripAnsi(t.buf.slice(-600)).replace(/\s+/g, " ").trim().slice(-300), { code: "not_ready" });
+      await sleep(100);
+    }
+  }
+  // One turn: submit `prompt`, wait for the Stop hook. Resolves { text, tokens, ... }. Rejects on exit, StopFailure, timeout, stall or abort.
+  // needsInputMs (unattended callers, e.g. workflow steps): fail the turn if Claude has been waiting on a permission prompt this long.
+  async function runTurn(id, prompt, { timeoutMs = 30 * 60 * 1000, stallMs = 10 * 60 * 1000, needsInputMs = 0, signal, onNeedsInput, autoTrust = true } = {}) {
+    const t = get(id); if (!t) throw fail("no such terminal", { noRetry: true });
+    if (!t.p) throw fail("terminal is not running", { noRetry: true });
+    if (t.waiter) throw fail("a turn is already running in this terminal", { noRetry: true });
+    await waitReady(t, { signal, autoTrust });
+    if (t.status === "busy") throw fail("terminal is busy with another prompt", { noRetry: true });
+    if (!String(prompt).trim()) throw fail("empty prompt", { noRetry: true });
+    if (String(prompt).length > 400000) throw fail("prompt is too large for a terminal", { noRetry: true });
+    let fromByte = 0; try { if (t.transcript) fromByte = fs.statSync(t.transcript).size; } catch {}      // this turn's usage = what the transcript gains from here on
+    return await new Promise((resolve, reject) => {
+      let finished = false, guard = null, tmo = null;
+      const settle = (fn, v) => { if (finished) return; finished = true; clearInterval(guard); clearTimeout(tmo); if (signal) signal.removeEventListener("abort", onAbort); if (t.waiter === w) t.waiter = null; fn(v); };
+      const w = { submitted: false, promptId: null, since: Date.now(), onNeedsInput,
+        done: (r) => { (async () => { let text = r.text, stats = null;
+          // The Stop hook can fire before the transcript file has the final usage block (seen on a real account: 0 tokens): look again for ~2 s.
+          if (t.transcript) { const has = fs.existsSync(t.transcript); for (let i = 0; i < 8; i++) { stats = transcriptStats(t.transcript, 0, fromByte); if (stats.tokens > 0 || !has) break; await sleep(300); } if (text == null) text = stats.text; }
+          settle(resolve, { text: text == null ? "" : text, tokens: stats ? stats.tokens : 0, usage: stats, promptId: w.promptId, terminal: t.id }); })(); },
+        fail: (e) => settle(reject, e) };
+      // Esc stops the turn but Claude Code fires no Stop hook for an interrupt, so without this the terminal would stay "busy" forever.
+      const interrupt = () => { const ts = t.turnStart; try { if (t.p) t.p.write("\x1b"); } catch {} setTimeout(() => { if (t.p && t.status === "busy" && t.turnStart === ts) { t.status = "idle"; t.idleSince = Date.now(); t.needsInput = null; notify(t, { type: "state", info: info(t) }); } }, 2000); };
+      function onAbort() { interrupt(); settle(reject, signal.reason instanceof Error ? signal.reason : fail("aborted")); }
+      if (signal) { if (signal.aborted) return onAbort(); signal.addEventListener("abort", onAbort, { once: true }); }
+      t.waiter = w;
+      tmo = setTimeout(() => { interrupt(); settle(reject, fail("turn timed out after " + Math.round(timeoutMs / 60000) + " min", { code: "timeout" })); }, timeoutMs);
+      let lastSeen = Date.now(), lastBuf = t.buf.length, tries = 0, sentAt = Date.now(), seenTotal = t.outTotal || 0;
+      guard = setInterval(() => {
+        if (!t.p) return;
+        if (needsInputMs && w.submitted && t.needsInput && Date.now() - t.needsInput.at > needsInputMs) {
+          const why = t.needsInput.message || "a permission prompt"; interrupt();
+          return settle(reject, fail("Claude is waiting for permission (" + why + ") and nobody is there to answer. Add the command to this step's allowed tools (e.g. Bash(git:*), Bash(npm:*)) or run it in auto mode.", { code: "needs_permission", noRetry: true }));
+        }
+        if (w.submitted && (t.outTotal || 0) > seenTotal) {              // a usage limit shows up on screen (not always as a StopFailure hook); only output from this turn counts
+          const fresh = t.buf.slice(-Math.min((t.outTotal || 0) - seenTotal + 200, t.buf.length)), hit = limitHit(fresh);
+          if (hit) { t.limited = { at: Date.now(), text: hit }; return settle(reject, fail("account " + (t.account || "default") + " hit its usage limit (" + hit.slice(0, 120) + ")", { code: "rate_limit", noRetry: true, account: t.account || "" })); }
+        }
+        if (t.lastOutAt > lastSeen) lastSeen = t.lastOutAt; if (t.lastEventAt > lastSeen) lastSeen = t.lastEventAt;
+        if (!w.submitted && Date.now() - sentAt > submitMs) {          // Enter didn't register (dialog, slow start): press it again, twice at most
+          if (tries >= 2) return settle(reject, fail("Claude did not accept the prompt (is a dialog open? " + stripAnsi(t.buf.slice(-400)).replace(/\s+/g, " ").trim().slice(-200) + ")", { code: "not_submitted" }));
+          tries++; sentAt = Date.now(); t.p.write("\r"); return;
+        }
+        if (w.submitted && Date.now() - lastSeen > stallMs) { interrupt(); settle(reject, fail("terminal stalled: no output for " + (stallMs >= 120000 ? Math.round(stallMs / 60000) + " min" : Math.round(stallMs / 1000) + " s") + (t.needsInput ? " (it is waiting for you: " + t.needsInput.message + ")" : ""), { code: "stalled" })); }
+      }, 500);
+      sendPrompt(t, prompt).catch((e) => settle(reject, e));
+    });
+  }
+  // Type a message into a terminal and press Enter without waiting for the answer (the phone "send" box).
+  async function submit(id, text) {
+    const t = get(id); if (!t || !t.p) throw fail("terminal is not running"); if (!String(text).trim()) throw fail("empty message"); if (String(text).length > 100000) throw fail("message too large");
+    t.needsInput = null; await sendPrompt(t, text);
+  }
+  function stop() { clearInterval(timer); timer = null; for (const t of T.values()) if (t.p) { t.killed = true; try { t.p.kill(); } catch {} } }
+  load(); if (T.size) ensureTimer();
+  return { available, accounts, authStatus, startLogin, startLoginIn, loginCode, create, copyTranscript, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, attach, waitReady, runTurn, submit, stats: (id) => { const t = get(id); return t && t.transcript ? transcriptStats(t.transcript) : null; }, stop, _poll: tick, _T: T };
+}
+
+module.exports = { createTerminals, limitHit, oauthUrlFrom, okLoginUrl, cleanEnv, cleanInput, stripAnsi, findClaude, transcriptStats, MODES, HOOK_EVENTS };

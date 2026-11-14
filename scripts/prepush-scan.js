@@ -1,0 +1,69 @@
+// Pre-push safety scan: fails if a file that would be committed contains a secret or one of YOUR identifiers.
+//   node scripts/prepush-scan.js            scan what git would track (git ls-files + untracked, minus .gitignore); outside a repo: walk the folder
+//   node scripts/prepush-scan.js --history  also scan every commit in the history (git log -p), for a repo that already has commits
+// Two layers:
+//   1. built-in secret patterns (GitHub / Anthropic / Google / Slack tokens, private keys, JWTs, quoted long values on key-ish names)
+//   2. scripts/.pii-denylist.txt (git-ignored): one case-insensitive regex per line, # comments. Put real emails, device names, the tailnet name,
+//      server hostnames, your Windows user name, real tailnet IPs there. Matches are printed redacted so the log itself does not leak them.
+// Exit code 1 when anything is found, 3 when clean but there is no denylist (so "clean" never means "not checked for PII").
+"use strict";
+const fs = require("fs"), path = require("path"), { spawnSync } = require("child_process");
+const root = path.resolve(__dirname, "..");
+const SECRETS = [
+  ["github token", /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b/],
+  ["anthropic key", /\bsk-ant-[A-Za-z0-9_-]{20,}/], ["openai-style key", /\bsk-[A-Za-z0-9]{32,}\b/],
+  ["google key", /\bAIza[0-9A-Za-z_-]{30,}\b/], ["slack token", /\bxox[baprs]-[A-Za-z0-9-]{10,}/],
+  ["private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/], ["jwt", /\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}/],
+  ["secret assignment", /\b(?:secret|token|password|passwd|api[_-]?key|authorization)\b["']?\s*[:=]\s*["'][A-Za-z0-9+/_\-=]{24,}["']/i],
+  ["basic-auth url", /\bhttps?:\/\/[^\s:@/]+:[^\s@/]{3,}@[^\s/]+/],
+];
+const SKIP_DIR = new Set([".git", "node_modules", "data", "local", ".vscode", ".idea"]);
+const SKIP_EXT = /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|otf|zip|gz|pdf|mp4|wasm)$/i;
+const denyFile = path.join(__dirname, ".pii-denylist.txt");
+const deny = fs.existsSync(denyFile)
+  ? fs.readFileSync(denyFile, "utf8").split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map((l) => { try { return [l, new RegExp(l, "i")]; } catch { console.error("bad denylist regex: " + l); process.exit(2); } })
+  : [];
+const redact = (s) => (s.length <= 6 ? "***" : s.slice(0, 3) + "..." + "*".repeat(Math.min(6, s.length - 3)));
+const esc = (x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+
+// Not a git repo yet: honour the simple patterns of .gitignore (names, dir/, *.ext) so the scan sees what a first commit would contain.
+function gitignorePatterns() {
+  const f = path.join(root, ".gitignore"); if (!fs.existsSync(f)) return [];
+  return fs.readFileSync(f, "utf8").split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#") && !l.startsWith("!"))
+    .map((l) => [l.endsWith("/"), new RegExp("^" + l.replace(/\/$/, "").replace(/^\//, "").split("*").map(esc).join("[^/]*") + "$", "i")]);
+}
+function files() {
+  const g = spawnSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8" });
+  if (g.status === 0 && g.stdout.trim()) return g.stdout.split("\n").filter(Boolean);
+  const ig = gitignorePatterns(), out = [];
+  const ignored = (rel, isDir) => ig.some(([dirOnly, re]) => (!dirOnly || isDir) && (re.test(path.basename(rel)) || re.test(rel.replace(/\\/g, "/"))));
+  (function walk(d) {
+    for (const e of fs.readdirSync(path.join(root, d), { withFileTypes: true })) {
+      const rel = path.join(d, e.name); if (ignored(rel, e.isDirectory())) continue;
+      if (e.isDirectory()) { if (!SKIP_DIR.has(e.name)) walk(rel); } else out.push(rel);
+    }
+  })("");
+  return out;
+}
+const findings = [];
+function scanText(label, text) {
+  text.split("\n").forEach((line, i) => {
+    if (line.length > 4000) return;
+    for (const [name, re] of SECRETS) { const m = re.exec(line); if (m) findings.push(label + ":" + (i + 1) + "  " + name + "  " + redact(m[0])); }
+    for (const [src, re] of deny) { const m = re.exec(line); if (m) findings.push(label + ":" + (i + 1) + "  your identifier /" + src + "/  " + redact(m[0])); }
+  });
+}
+let n = 0;
+for (const f of files()) {
+  if (SKIP_EXT.test(f) || f.split(/[\\/]/).some((p) => SKIP_DIR.has(p)) || path.resolve(root, f) === denyFile) continue;
+  let t; try { t = fs.readFileSync(path.join(root, f), "utf8"); } catch { continue; } if (t.includes("\0")) continue;
+  n++; scanText(f.replace(/\\/g, "/"), t);
+}
+if (process.argv.includes("--history")) {
+  const h = spawnSync("git", ["log", "-p", "--all", "--no-color", "--no-ext-diff"], { cwd: root, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
+  if (h.status === 0) { n++; scanText("history", h.stdout.split("\n").filter((l) => l.startsWith("+") || l.startsWith("commit ") || l.startsWith("Author:")).join("\n")); }
+}
+const uniq = [...new Set(findings)];
+console.log("scanned " + n + " file(s) with " + SECRETS.length + " secret patterns and " + deny.length + " denylist entr" + (deny.length === 1 ? "y" : "ies") + (deny.length ? "" : "  (NO DENYLIST: create scripts/.pii-denylist.txt)"));
+if (uniq.length) { console.log("\nFOUND " + uniq.length + ":\n" + uniq.slice(0, 200).join("\n")); process.exit(1); }
+console.log("clean"); process.exit(deny.length ? 0 : 3);

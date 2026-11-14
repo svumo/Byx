@@ -1,0 +1,34 @@
+# Runtime state and anything machine- or person-specific. The repo holds code only.
+node_modules/
+data/
+*.log
+server.log
+.env
+.env.*
+!.env.example
+*.bak
+*.tmp
+.pi-web-*
+local/*
+!local/hosts.example.json
+SECURITY.local.md
+
+# Working notes for the owner's own sessions: they name real machines, so they stay local
+docs/KICKOFF-*.md
+docs/PROGRESS.md
+docs/design/checks/
+
+# Real deployment config (login email, device names, ports). Copy run.example.bat to run.bat on each host.
+run.bat
+start.bat
+run-hidden.vbs
+folders.json
+
+# Local pre-push denylist: it contains the very identifiers it hunts for
+scripts/.pii-denylist.txt
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

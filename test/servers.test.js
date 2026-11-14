@@ -1,0 +1,126 @@
+const test = require("node:test"), assert = require("node:assert");
+const fs = require("fs"), os = require("os"), path = require("path"), { EventEmitter } = require("events");
+const { createServers, parseConfig, CMD, classify } = require("../servers");
+
+const CONFIG = `
+# comment
+Host host-a
+    HostName 203.0.113.11
+    User ubuntu
+    IdentityFile C:/Users/x/.ssh/id_example_a
+Host *
+    ServerAliveInterval 30
+Host web1 web2
+    HostName 10.0.0.5
+    Port 2222
+    IdentityFile "D:\\keys\\web.key"
+Host jump-target
+    HostName 10.9.9.9
+    ProxyJump bastion
+Host bad;rm -rf /
+    HostName evil
+Host *.wild !neg
+Match host foo
+    User nope
+host Lower
+    hostname lower.example
+`;
+function mkdir() { const d = fs.mkdtempSync(path.join(os.tmpdir(), "ssh-")); fs.writeFileSync(path.join(d, "config"), CONFIG); return d; }
+
+// fake ssh: `script` maps a substring of the remote command to { out, err, code } (or a function). Records every argv.
+function fakeSpawn(script, calls = []) {
+  return (bin, argv) => {
+    calls.push({ bin, argv });
+    const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => { c.killed = true; c.emit("close", null); };
+    const cmd = argv[argv.length - 1], alias = argv[argv.length - 2];
+    const key = Object.keys(script).find((k) => cmd.includes(k) || k === alias + "|" + (cmd.startsWith("powershell") ? "win" : "posix") || k === alias);
+    const r = typeof script[key] === "function" ? script[key](cmd) : script[key] || { code: 255, err: "ssh: connect to host x port 22: Connection refused" };
+    if (r.hang) return c;
+    setImmediate(() => { if (r.out) c.stdout.emit("data", Buffer.from(r.out)); if (r.err) c.stderr.emit("data", Buffer.from(r.err)); c.emit("close", r.code == null ? 0 : r.code); });
+    return c;
+  };
+}
+
+test("parseConfig: aliases, wildcards/negations/injection skipped, key NAME only, proxy flag, case-insensitive keywords", () => {
+  const h = parseConfig(CONFIG); const names = h.map((x) => x.alias);
+  assert.deepEqual(names, ["host-a", "web1", "web2", "jump-target", "Lower"]);
+  const mc = h.find((x) => x.alias === "host-a"); assert.deepEqual([mc.host, mc.user, mc.port, mc.key], ["203.0.113.11", "ubuntu", 22, "id_example_a"]);
+  const w = h.find((x) => x.alias === "web2"); assert.deepEqual([w.host, w.port, w.key], ["10.0.0.5", 2222, "web.key"]);
+  assert.equal(h.find((x) => x.alias === "jump-target").proxied, true);
+  assert.equal(h.find((x) => x.alias === "Lower").host, "lower.example");
+  assert.ok(!JSON.stringify(h).includes("C:/Users") && !JSON.stringify(h).includes("D:\\"), "no key paths leak");
+});
+
+test("ssh argv is fixed: stdin closed, BatchMode, host-key check ON, alias then ONE remote command", async () => {
+  const calls = [], s = createServers({ sshDir: mkdir(), spawnFn: fakeSpawn({ mc: { out: "Linux\nNOCLAUDE\n" } }, calls) });
+  await s.check("host-a");
+  const a = calls[0].argv; assert.deepEqual(a.slice(0, 7), ["-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=yes"]);
+  assert.equal(a[a.length - 2], "host-a"); assert.equal(a[a.length - 1], CMD.posixProbe);
+});
+
+test("check: linux with claude, linux without, windows via the PowerShell fallback, macOS", async () => {
+  const dir = mkdir();
+  let s = createServers({ sshDir: dir, spawnFn: fakeSpawn({ "host-a": { out: "Linux\n2.1.4 (Claude Code)\n" } }) });
+  assert.deepEqual((await s.check("host-a")).status.claude, { installed: true, version: "2.1.4 (Claude Code)" });
+  s = createServers({ sshDir: dir, spawnFn: fakeSpawn({ "host-a": { out: "Linux\nNOCLAUDE\n" } }) });
+  let r = (await s.check("host-a")).status; assert.equal(r.os, "linux"); assert.equal(r.claude.installed, false);
+  s = createServers({ sshDir: dir, spawnFn: fakeSpawn({ "uname -s": { code: 1, err: "'uname' is not recognized" }, "-EncodedCommand": { out: "2.0.9 (Claude Code)\r\n" } }) });
+  r = (await s.check("web1")).status; assert.equal(r.os, "windows"); assert.equal(r.claude.version, "2.0.9 (Claude Code)");
+  s = createServers({ sshDir: dir, spawnFn: fakeSpawn({ "uname -s": { out: "Darwin\nNOCLAUDE\n" } }) });
+  assert.equal((await s.check("web1")).status.os, "macos");
+});
+
+test("check: connection failures become readable offline states; a hang is cut off", async () => {
+  const dir = mkdir();
+  for (const [err, want] of [["user@h: Permission denied (publickey).", /Key rejected/], ["ssh: connect to host h port 22: Connection timed out", /timed out/], ["Host key verification failed.", /Host key/], ["ssh: connect to host h port 22: Connection refused", /Unreachable/]]) {
+    const s = createServers({ sshDir: dir, spawnFn: fakeSpawn({ "host-a": { code: 255, err } }) });
+    const st = (await s.check("host-a")).status; assert.equal(st.state, "offline"); assert.match(st.error, want);
+  }
+  assert.match(classify(""), /ssh failed/);
+});
+
+test("unknown or malformed aliases are refused before ssh is ever started", async () => {
+  const calls = [], s = createServers({ sshDir: mkdir(), spawnFn: fakeSpawn({}, calls) });
+  for (const bad of ["nope", "bad;rm -rf /", "../x", "", "-oProxyCommand=evil", "web1 web2"]) {
+    assert.equal((await s.check(bad)).ok, false, bad); assert.equal(s.install(bad).ok, false, bad); assert.equal((await s.run(bad, "id")).ok, false, bad);
+  }
+  assert.equal(calls.length, 0, "ssh was never spawned");
+});
+
+test("install job: runs the official installer for the detected OS, streams output, re-checks, ends done", async () => {
+  const calls = [], s = createServers({ sshDir: mkdir(), spawnFn: fakeSpawn({
+    "curl -fsSL https://claude.ai/install.sh": { out: "Installing Claude Code...\nSuccess\n" },
+    "host-a": (() => { let n = 0; return () => (++n < 2 ? { out: "Linux\nNOCLAUDE\n" } : { out: "Linux\n2.1.4 (Claude Code)\n" }); })(),
+  }, calls) });
+  const r = s.install("host-a"); assert.equal(r.ok, true);
+  assert.equal(s.install("host-a").ok, false, "second install while one is running is refused");
+  for (let i = 0; i < 50 && s.job(r.job).state === "running"; i++) await new Promise((x) => setTimeout(x, 10));
+  const j = s.job(r.job); assert.equal(j.state, "done"); assert.match(j.log, /curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash/); assert.match(j.log, /Success/); assert.match(j.log, /2\.1\.4/);
+  assert.ok(calls.some((c) => c.argv[c.argv.length - 1].includes("claude.ai/install.sh")));
+  assert.equal(s.list().find((x) => x.alias === "host-a").busy, false, "busy flag cleared");
+});
+
+test("install job on Windows uses the PowerShell installer; failures are reported, not thrown", async () => {
+  const calls = [];
+  let s = createServers({ sshDir: mkdir(), spawnFn: fakeSpawn({ "uname -s": { code: 1, err: "not recognized" }, "-EncodedCommand": (cmd) => (Buffer.from(cmd.split(" ").pop(), "base64").toString("utf16le").includes("install.ps1") ? { out: "ok\n" } : { out: "NOCLAUDE\n" }) }, calls) });
+  let r = s.install("web1"); for (let i = 0; i < 50 && s.job(r.job).state === "running"; i++) await new Promise((x) => setTimeout(x, 10));
+  assert.match(s.job(r.job).log, /irm https:\/\/claude\.ai\/install\.ps1 \| iex/); assert.equal(s.job(r.job).state, "failed", "installed nothing -> claude still missing -> failed, honestly");
+  s = createServers({ sshDir: mkdir(), spawnFn: fakeSpawn({ "host-a": { code: 255, err: "Connection refused" } }) });
+  r = s.install("host-a"); for (let i = 0; i < 50 && s.job(r.job).state === "running"; i++) await new Promise((x) => setTimeout(x, 10));
+  assert.equal(s.job(r.job).state, "failed"); assert.match(s.job(r.job).log, /Could not reach/);
+});
+
+test("run: returns output and exit code, caps size, rejects empty/huge commands, times out hangs", async () => {
+  const s = createServers({ sshDir: mkdir(), spawnFn: fakeSpawn({ "echo hi": { out: "hi\n" }, "false": { code: 1, err: "boom" }, "big": { out: "x".repeat(200000) } }) });
+  assert.deepEqual(await s.run("host-a", "echo hi"), { ok: true, code: 0, output: "hi\n", timedOut: false });
+  const f = await s.run("host-a", "false"); assert.equal(f.code, 1); assert.match(f.output, /boom/);
+  assert.equal((await s.run("host-a", "big")).output.length, 64 * 1024);
+  for (const bad of ["", "   ", "x".repeat(2001), "a\0b"]) assert.equal((await s.run("host-a", bad)).ok, false);
+});
+
+test("list never exposes key paths or contents, and carries cached status", async () => {
+  const s = createServers({ sshDir: mkdir(), spawnFn: fakeSpawn({ "host-a": { out: "Linux\nNOCLAUDE\n" } }) });
+  assert.equal(s.list().find((x) => x.alias === "host-a").status, null);
+  await s.check("host-a"); assert.equal(s.list().find((x) => x.alias === "host-a").status.os, "linux");
+  assert.ok(!JSON.stringify(s.list()).match(/C:\/Users|D:\\|PRIVATE KEY/));
+});
