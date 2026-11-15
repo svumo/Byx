@@ -1,0 +1,63 @@
+// The raw terminal tab: the same Claude Code process as the chat, drawn by xterm.js over /term-ws?id=<terminal id>
+// (the protocol the current console uses: out / hello / state / exit / gone from the server, in / resize to it).
+// xterm.js is loaded the first time the tab is opened, from /vendor/xterm (served by the same gated static handler).
+import { h } from "../lib/dom.js";
+
+const KEYS = [["Esc", "\x1b"], ["Tab", "\t"], ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["Enter", "\r"], ["Ctrl+C", "\x03"]];
+let loading = null;
+
+function loadXterm() {
+  if (loading) return loading;
+  const script = (src) => new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("could not load " + src)); document.head.appendChild(s); });
+  if (!document.querySelector('link[data-xterm]')) { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "/vendor/xterm/xterm.css"; l.dataset.xterm = "1"; document.head.appendChild(l); }
+  loading = (window.Terminal ? Promise.resolve() : script("/vendor/xterm/xterm.js")).then(() => (window.FitAddon ? null : script("/vendor/xterm/addon-fit.js"))).catch((e) => { loading = null; throw e; });
+  return loading;
+}
+
+export function createRawTerm() {
+  let sock = null, term = null, fit = null, ro = null, retry = 0, curId = null, gen = 0;
+  const msg = h("div", { class: "raw-msg" }, "Opens when you choose this tab.");
+  const screen = h("div", { class: "raw-screen" });
+  const send = (o) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify(o)); };
+  const keys = h("div", { class: "raw-keys" }, ...KEYS.map(([label, seq]) => h("button", { type: "button", class: "btn raw-key", onMousedown: (e) => e.preventDefault(), onClick: () => { send({ type: "in", data: seq }); if (term) term.focus(); } }, label)));
+  const el = h("div", { class: "raw" }, msg, screen, keys);
+
+  function stop() {
+    gen++; clearTimeout(retry);
+    if (sock) { sock.onclose = null; try { sock.close(); } catch { /* ignore */ } sock = null; }
+    if (ro) { ro.disconnect(); ro = null; }
+    if (term) { try { term.dispose(); } catch { /* ignore */ } term = null; }
+    fit = null; screen.textContent = "";
+  }
+  function connect(id, g) {
+    if (g !== gen || !term) return;
+    sock = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/term-ws?id=" + encodeURIComponent(id));
+    sock.onopen = () => { msg.hidden = true; send({ type: "resize", cols: term.cols, rows: term.rows }); };
+    sock.onmessage = (e) => {
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (m.type === "hello") { term.reset(); send({ type: "resize", cols: term.cols, rows: term.rows }); }
+      else if (m.type === "out") term.write(m.data);
+      else if (m.type === "exit") term.write("\r\n\x1b[2m[terminal ended]\x1b[0m\r\n");
+      else if (m.type === "gone") { msg.hidden = false; msg.textContent = "This terminal no longer exists."; }
+    };
+    sock.onclose = () => { sock = null; if (g === gen && term) { term.write("\r\n\x1b[2m[disconnected, reconnecting...]\x1b[0m\r\n"); retry = setTimeout(() => connect(id, g), 2000); } };
+  }
+  return {
+    el,
+    show(id) {
+      if (curId === id && term) { try { fit && fit.fit(); } catch { /* ignore */ } term.focus(); return; }
+      stop(); curId = id; const g = gen; msg.hidden = false; msg.textContent = "Loading the terminal viewer...";
+      loadXterm().then(() => {
+        if (g !== gen) return;
+        const css = getComputedStyle(document.documentElement);
+        term = new window.Terminal({ cursorBlink: true, fontSize: 13, scrollback: 5000, fontFamily: css.getPropertyValue("--mono").trim() || "monospace", theme: { background: css.getPropertyValue("--bg1").trim() || "#121317", foreground: css.getPropertyValue("--tx").trim() || "#e8e9ee" } });
+        fit = new window.FitAddon.FitAddon(); term.loadAddon(fit); term.open(screen);
+        const refit = () => { try { fit.fit(); } catch { /* ignore */ } };
+        refit(); term.onData((d) => send({ type: "in", data: d })); term.onResize((s) => send({ type: "resize", cols: s.cols, rows: s.rows }));
+        ro = new ResizeObserver(refit); ro.observe(screen);
+        msg.textContent = "Connecting..."; connect(id, g);
+      }).catch((e) => { if (g === gen) { msg.hidden = false; msg.textContent = "Could not load the terminal viewer: " + e.message; } });
+    },
+    hide() { stop(); curId = null; msg.hidden = false; msg.textContent = "Opens when you choose this tab."; },
+  };
+}

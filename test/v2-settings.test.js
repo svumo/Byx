@@ -1,0 +1,46 @@
+// v2 settings: strict validation, per-login storage, defaults, and a file that cannot be used to smuggle values in.
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("fs"), os = require("os"), path = require("path");
+const S = require("../v2/settings");
+
+test("validate accepts only a #rrggbb accent and the known theme/density values, and rejects everything else", () => {
+  assert.deepEqual(S.validate({ accent: "#2A6FD0" }), { ok: true, value: { accent: "#2a6fd0" } });
+  assert.deepEqual(S.validate({ theme: "light", density: "compact" }), { ok: true, value: { theme: "light", density: "compact" } });
+  for (const bad of [{ accent: "red" }, { accent: "#fff" }, { accent: "#12345g" }, { accent: "#2a6fd0; x:y" }, { accent: 5 }, { theme: "blue" }, { density: "tiny" }, { extra: 1 }, { accent: "#2a6fd0", extra: 1 }, {}, [], null, "x", { __proto__x: 1 }]) assert.equal(S.validate(bad).ok, false, JSON.stringify(bad));
+  assert.match(S.validate({ accent: "red" }).error, /accent/); assert.match(S.validate({ extra: 1 }).error, /unknown setting/);
+});
+
+test("settings are stored per login with defaults, merged on update, and survive a reload", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "set-")), file = path.join(dir, "data", "settings.json");
+  try {
+    let t = 5; const s = S.createSettings({ file, now: () => t++ });
+    assert.deepEqual(s.get("me@x.com"), S.DEFAULTS);
+    assert.deepEqual(s.set("Me@X.com", { accent: "#0F7A70" }), { ok: true, settings: { ...S.DEFAULTS, accent: "#0f7a70", updatedAt: 5 } });
+    assert.equal(s.get("me@x.com").accent, "#0f7a70", "logins are case-insensitive");
+    s.set("me@x.com", { theme: "light" });
+    assert.deepEqual(s.get("me@x.com"), { accent: "#0f7a70", theme: "light", density: "comfortable", updatedAt: 6 });
+    assert.deepEqual(s.get("other@x.com"), S.DEFAULTS, "another person is unaffected");
+    assert.equal(s.set("me@x.com", { accent: "nope" }).ok, false); assert.equal(s.get("me@x.com").accent, "#0f7a70", "a rejected update changes nothing");
+    assert.equal(s.get("").accent, S.DEFAULTS.accent); s.set("", { density: "compact" }); assert.equal(s.get(undefined).density, "compact", "no login means the 'local' bucket");
+    assert.equal(fs.readdirSync(path.dirname(file)).filter((f) => f.endsWith(".tmp")).length, 0);
+    assert.equal(S.createSettings({ file }).get("me@x.com").theme, "light");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a hand-edited or corrupt file cannot inject invalid values or crash the server", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "set-")), file = path.join(dir, "settings.json");
+  try {
+    fs.writeFileSync(file, JSON.stringify({ "me@x.com": { accent: "javascript:alert(1)", theme: "dark", density: "huge", evil: "<script>", updatedAt: 9 }, "__proto__": { accent: "#ffffff" } }));
+    const s = S.createSettings({ file });
+    assert.deepEqual(s.get("me@x.com"), { ...S.DEFAULTS, theme: "dark", updatedAt: 9 }, "only the valid values survive");
+    assert.equal({}.accent, undefined, "no prototype pollution");
+    fs.writeFileSync(file, "{broken"); const logs = [];
+    assert.deepEqual(S.createSettings({ file, log: (m) => logs.push(m) }).get("x"), S.DEFAULTS); assert.match(logs[0], /could not read/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("loginKey strips anything odd and is never empty", () => {
+  assert.equal(S.loginKey("Me@X.com"), "me@x.com"); assert.equal(S.loginKey("a b/c"), "a_b_c"); assert.equal(S.loginKey(""), "local"); assert.equal(S.loginKey(null), "local");
+  assert.equal(S.loginKey("x".repeat(500)).length, 120);
+});

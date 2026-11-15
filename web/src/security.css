@@ -1,0 +1,47 @@
+/* Security screen (ui/security.js). Colours follow the design system: green = ok, red = blocked/failed, amber = needs you; the accent is only for actions. */
+.sc-page { padding: 24px; }
+.sc-about { font-size: 12px; color: var(--tx3); margin: 0 0 14px; overflow-wrap: anywhere; }   /* what is running: commit, deploy and restart times */
+.sc-grid { display: flex; gap: 24px; align-items: flex-start; }
+.sc-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.sc-col--main { flex: 1.35; }
+.sc-sec { display: flex; align-items: center; gap: 10px; }
+.sc-sec--gap { margin-top: 6px; }
+.sc-pill { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 999px; background: var(--bg3); color: var(--tx2); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.sc-pill--ok { background: rgba(61, 220, 151, .12); color: var(--live); }
+.sc-list { border: 1px solid var(--line); border-radius: 12px; background: var(--bg1); display: flex; flex-direction: column; }
+.sc-row { display: flex; align-items: center; gap: 12px; min-height: 46px; box-sizing: border-box; padding: 6px 16px; border-bottom: 1px solid var(--line); }
+.sc-row:last-child { border-bottom: 0; }
+.sc-at { flex: none; width: 46px; font-size: 12px; color: var(--tx3); }
+.sc-row .dot { flex: none; width: 8px; height: 8px; }
+.sc-what { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.sc-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-grow { flex: 1; min-width: 0; }
+.sc-who { font-size: 12px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-res { flex: none; font-size: 12px; }
+.sc-empty { padding: 14px 16px; color: var(--tx3); font-size: 13px; }
+.sc-link { color: var(--tx2); font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; }
+.sc-card { border: 1px solid var(--line); border-radius: 12px; background: var(--bg1); padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.sc-ph { display: flex; align-items: center; gap: 10px; }
+.sc-ph small { color: var(--tx3); font-size: 12.5px; }
+.sc-pt { margin: 0; color: var(--tx2); line-height: 1.5; font-size: 13.5px; }
+.sc-btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.sc-danger { border-color: rgba(255, 107, 107, .5); color: var(--err); background: none; }
+.sc-danger:disabled { opacity: .45; }
+.sc-ask { display: flex; flex-direction: column; gap: 8px; }
+.sc-ask small { color: var(--tx3); font-size: 12.5px; }
+.sc-confirm { height: 38px; min-width: 0; flex: 1 1 160px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 9px; background: transparent; color: var(--tx); font: 500 14px/1 ui-monospace, monospace; }
+.sc-done { border: 1px solid rgba(61, 220, 151, .4); border-radius: 10px; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.sc-done ul { margin: 0; padding-left: 18px; color: var(--tx2); }
+.sc-done small { color: var(--tx3); }
+.sc-check { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.sc-check li { line-height: 1.45; }
+.sc-check b { display: block; font-weight: 600; }
+.sc-check span { color: var(--tx2); overflow-wrap: anywhere; }
+@media (max-width: 860px) {
+  .sc-page { padding: 16px; }
+  .sc-grid { flex-direction: column; }
+  .sc-col, .sc-col--main { width: 100%; flex: none; }
+  .sc-row { min-height: 52px; }
+  .sc-btns .btn, .sc-confirm, .sc-link { min-height: 44px; }
+  .sc-link { display: inline-flex; align-items: center; }
+}

@@ -5,7 +5,9 @@ const assert = require("node:assert");
 const fs = require("fs"), path = require("path");
 const ROOT = path.join(__dirname, "..");
 
-const walk = (dir, out = []) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) { if (!["vendor", "fonts"].includes(e.name)) walk(p, out); } else if (/\.(css|js|html)$/.test(e.name)) out.push(p); } return out; };
+// public/v2 is the BUILD OUTPUT of web/ (the v2 console, which has its own design system in web/src/tokens.css), so this Example-brand guard skips it.
+const V2_BUILD = path.join(ROOT, "public", "v2");
+const walk = (dir, out = []) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) { if (!["vendor", "fonts"].includes(e.name) && p !== V2_BUILD) walk(p, out); } else if (/\.(css|js|html)$/.test(e.name)) out.push(p); } return out; };
 const rel = (p) => path.relative(ROOT, p).replace(/\\/g, "/");
 const FILES = [...walk(path.join(ROOT, "public")), path.join(ROOT, "twofa-page.js"), path.join(ROOT, "unlock-page.js")];
 const text = new Map(FILES.map((f) => [f, fs.readFileSync(f, "utf8")]));
@@ -38,10 +40,10 @@ test("no hard-coded hex colours outside design/tokens.css", () => {
   assert.deepEqual(bad, [], "use var(--token) from design/tokens.css instead");
 });
 
-test("no rgb()/hsl() colours outside the token files (the one scrim lives in components.css)", () => {
+test("no rgb()/hsl() colours outside the token file", () => {
   const bad = [];
   for (const [f, t] of text) {
-    if (["public/design/tokens.css", "public/design/components.css"].includes(rel(f))) continue;
+    if (rel(f) === "public/design/tokens.css") continue;
     if (/\b(?:rgba?|hsla?)\(/.test(t)) bad.push(rel(f));
   }
   assert.deepEqual(bad, []);
@@ -66,21 +68,19 @@ test("the one green appears only as --accent / --status-online in the tokens (no
 });
 
 test("pre-unlock pages only reference assets that are served before the second factor", () => {
-  const src = fs.readFileSync(path.join(ROOT, "server.js"), "utf8");
-  const m = src.match(/const OPEN_BEFORE_UNLOCK = (\/.*\/);/); assert.ok(m, "OPEN_BEFORE_UNLOCK found");
-  const open = new Function("return " + m[1])();
+  const open = require("../gate").OPEN_BEFORE_UNLOCK;      // what the access gate lets through before the second factor (gate.js)
   const { renderUnlock } = require("../unlock-page"), { renderTwofa } = require("../twofa-page");
   for (const html of [renderUnlock({ passkey: true }), renderUnlock({}), renderTwofa({ state: "off" })]) {
     const refs = [...html.matchAll(/(?:href|src)="(\/[^"?#]*)"/g)].map((r) => r[1]).filter((r) => r !== "/");
     for (const r of refs) if (!/^\/(2fa)$/.test(r)) assert.ok(open.test(r) || r === "/unlock", r + " must be open before unlock");
   }
   for (const p of ["/design/tokens.css", "/design/pages.css", "/design/theme.js", "/fonts/Inter-variable.woff2", "/fonts/JetBrainsMono.woff2"]) assert.ok(open.test(p), p);
-  for (const p of ["/design/app.css", "/app.js", "/fonts/other.woff2", "/data/x"]) assert.ok(!open.test(p), p + " stays behind the second factor");
+  for (const p of ["/design/other.css", "/v2/index.html", "/vendor/xterm/xterm.js", "/fonts/other.woff2", "/data/x"]) assert.ok(!open.test(p), p + " stays behind the second factor");
 });
 
 test("the CSP of the security pages allows the stylesheet and font files they link to", () => {
   const src = fs.readFileSync(path.join(ROOT, "server.js"), "utf8");
-  const page = src.match(/const PAGE_CSP = "([^"]+)"/); assert.ok(page, "PAGE_CSP found");
+  const page = [null, require("../gate").PAGE_CSP];          // the policy the gate sends with /unlock and /2fa (its header on a real response is checked in test/gate.test.js)
   assert.match(page[1], /style-src 'self'/, "/design/*.css is blocked without style-src 'self'");
   assert.match(page[1], /font-src 'self'/, "/fonts/*.woff2 is blocked without font-src");
   assert.match(page[1], /script-src 'self'/);
@@ -88,10 +88,17 @@ test("the CSP of the security pages allows the stylesheet and font files they li
   const app = src.match(/"default-src 'self'; style-src[^"]+"/); assert.ok(app && /font-src 'self'/.test(app[0]));
 });
 
-test("index.html loads the token files before the app styles, and the fonts exist", () => {
-  const html = text.get(path.join(ROOT, "public", "index.html"));
-  const order = ["/design/tokens.css", "/design/components.css", "/design/app.css", "/workflows.css", "/library.css", "/design/touch.css"].map((h) => html.indexOf('href="' + h + '"'));
-  assert.ok(order.every((i) => i > 0) && order.every((v, i) => !i || v > order[i - 1]), "stylesheet order " + order);
-  assert.ok(!/<style/i.test(html), "no inline <style> left in index.html");
+test("the unlock and 2fa pages load the token file before the page styles, carry no inline style, and the fonts exist", () => {
+  const { renderUnlock } = require("../unlock-page"), { renderTwofa } = require("../twofa-page");
+  for (const html of [renderUnlock({ passkey: true }), renderTwofa({ state: "off" })]) {
+    const order = ["/design/tokens.css", "/design/pages.css"].map((h) => html.indexOf('href="' + h + '"'));
+    assert.ok(order.every((i) => i > 0) && order[1] > order[0], "stylesheet order " + order);
+    assert.ok(!/<style/i.test(html), "no inline <style>");
+  }
   for (const f of ["Inter-variable.woff2", "JetBrainsMono.woff2"]) assert.ok(fs.statSync(path.join(ROOT, "public", "fonts", f)).size > 10000, f);
+});
+
+test("the classic console files are gone and the files the pre-unlock pages need are still there", () => {
+  for (const f of ["index.html", "app.js", "library.js", "servers.js", "terminals.js", "workflows.js", "workflows.css", "design/app.css", "design/components.css", "design/touch.css"]) assert.ok(!fs.existsSync(path.join(ROOT, "public", f)), "public/" + f + " must stay deleted");
+  for (const f of ["passkey.js", "manifest.json", "icon-192.png", "design/tokens.css", "design/pages.css", "design/theme.js", "vendor/xterm/xterm.js"]) assert.ok(fs.existsSync(path.join(ROOT, "public", f)), "public/" + f);
 });

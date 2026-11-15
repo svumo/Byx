@@ -1,0 +1,28 @@
+// Loaders for the real APIs that Fleet, Library and the attach picker use. Each one returns plain data (or null when the
+// server did not answer), never throws, and uses only endpoints that exist today:
+//   GET /api/v2/skills, GET/POST /api/v2/attachments, GET /api/terminals (+ POST actions), GET /api/servers (+ POST check),
+//   GET /api/library, GET /api/library/item, and the ws messages wf_overview, wf_mem_list, wf_mem_get.
+import { getJson, postJson } from "./socket.js";
+
+export const loadSkills = async () => { const j = await getJson("/api/v2/skills"); return j && j.ok ? j.skills || [] : null; };
+export const loadAttach = async () => { const j = await getJson("/api/v2/attachments"); return j && j.ok ? j.data || {} : null; };
+export const setAttach = (scope, type, id, mode) => postJson("/api/v2/attachments", { scope, type, id, mode });
+export const loadTerminals = async () => { const j = await getJson("/api/terminals"); return j && j.ok ? j : null; };
+export const loadLibrary = async () => { const j = await getJson("/api/library"); return j && j.ok ? j : null; };
+export const loadLibraryItem = async (type, id) => getJson("/api/library/item?type=" + encodeURIComponent(type) + "&id=" + encodeURIComponent(id));
+export const terminalAction = (action, id) => postJson("/api/terminals/" + action, { id });
+export const checkServer = (alias) => postJson("/api/servers/check", { alias });
+export const loadServerDetail = (alias) => getJson("/api/servers/detail?alias=" + encodeURIComponent(alias));
+
+export async function loadWorkflows(ws) {
+  const r = await ws.call({ type: "wf_overview" });
+  return r && r.ok ? { workflows: r.workflows || [], projects: r.projects || [] } : null;
+}
+export async function loadMemory(ws) {
+  const r = await ws.call({ type: "wf_mem_list" });
+  return r && r.ok ? r.memory || [] : null;
+}
+export async function loadMemoryText(ws, scope) {
+  const r = await ws.call({ type: "wf_mem_get", scope });
+  return r && r.ok && r.memory ? r.memory : null;
+}

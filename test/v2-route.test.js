@@ -1,0 +1,118 @@
+// /v2 serves the new console (built from web/ into public/v2) through the SAME handler and gates as the rest of pi-web.
+// Boots the real server.js on a free port with a temp HOME. It does not need a Vite build: if public/v2 has none, a stub is
+// written for the test and removed afterwards (a real build is never touched).
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("fs"), os = require("os"), path = require("path");
+const { b32encode } = require("../stepup");
+const { startServer, request, ID } = require("./helpers/server");
+
+const V2 = path.join(__dirname, "..", "public", "v2");
+const req = (port, p, headers = ID) => request(port, "GET", p, headers);
+
+// Make sure public/v2/index.html and one asset exist. Returns the asset's URL path. Removes only what it created.
+function ensureBuild(t) {
+  const real = path.join(V2, "index.html");
+  if (!fs.existsSync(real)) {
+    const created = !fs.existsSync(V2);
+    fs.mkdirSync(path.join(V2, "assets"), { recursive: true });
+    fs.writeFileSync(real, '<!doctype html><html><head><title>Pi Console v2</title></head><body><script type="module" src="/v2/assets/stub-test.js"></script></body></html>');
+    fs.writeFileSync(path.join(V2, "assets", "stub-test.js"), "export {};\n");
+    t.after(() => { if (created) fs.rmSync(V2, { recursive: true, force: true }); else { fs.rmSync(real, { force: true }); fs.rmSync(path.join(V2, "assets", "stub-test.js"), { force: true }); } });
+  }
+  const m = /src="(\/v2\/assets\/[^"]+\.js)"/.exec(fs.readFileSync(real, "utf8"));
+  assert.ok(m, "public/v2/index.html references a script under /v2/assets/");
+  return m[1];
+}
+
+async function boot(t, { totp, root } = {}) {
+  const { port } = await startServer(t, {
+    prefix: "piweb-v2-", root,
+    setup(home) { if (totp) fs.writeFileSync(path.join(home, "totp"), b32encode(Buffer.from("v2-route-secret-0123"))); },   // an active secret: step-up is enforced from the start
+  });
+  return port;
+}
+
+test("/ serves the console page with the usual security headers; /v2 and /v2/ redirect to it; /classic and the old classic files are gone", async (t) => {
+  const asset = ensureBuild(t), port = await boot(t);
+  const r = await req(port, "/", { ...ID, accept: "text/html" });
+  assert.equal(r.status, 200, "/"); assert.match(r.headers["content-type"], /^text\/html/);
+  assert.match(r.body, /Pi Console v2/); assert.match(r.body, /<meta name="ver" content="\d+">/, "stamped with the front-end version like every html page");
+  assert.match(r.headers["content-security-policy"], /script-src 'self'/); assert.match(r.headers["content-security-policy"], /frame-ancestors 'none'/);
+  assert.equal(r.headers["x-content-type-options"], "nosniff"); assert.equal(r.headers["cache-control"], "no-store");
+  for (const [p, to] of [["/v2", "/"], ["/v2/", "/"], ["/v2?x=1", "/?x=1"]]) {
+    const m = await req(port, p, { ...ID, accept: "text/html" });
+    assert.equal(m.status, 308, p); assert.equal(m.headers.location, to, p + " redirects to the console at /");
+  }
+  const js = await req(port, asset); assert.equal(js.status, 200); assert.match(js.headers["content-type"], /^application\/javascript/);
+  for (const p of ["/classic", "/classic/", "/index.html", "/app.js", "/workflows.js", "/terminals.js", "/library.js", "/servers.js", "/design/app.css", "/design/components.css", "/design/touch.css", "/workflows.css", "/library.css"]) assert.equal((await req(port, p, { ...ID, accept: "text/html" })).status, 404, p + " is gone");
+  assert.equal((await req(port, "/v2/index.html", { ...ID, accept: "text/html" })).status, 200, "the build output itself is still served under /v2/");
+  assert.equal((await req(port, "/icon-192.png")).status, 200, "the files the pages still use are served");
+});
+
+test("/v2 redirects with 308 and keeps the query, and no request can turn the redirect into an open redirect", async (t) => {
+  ensureBuild(t); const port = await boot(t);
+  const A = { ...ID, accept: "text/html" };
+  for (const [p, to] of [["/v2", "/"], ["/v2/", "/"], ["/v2?tab=a&x=1", "/?tab=a&x=1"], ["/v2/?x=%2F%2Fevil.com", "/?x=%2F%2Fevil.com"]]) {
+    const r = await req(port, p, A); assert.equal(r.status, 308, p); assert.equal(r.headers.location, to, p);
+  }
+  // The Location is always "/" + the query string, so it can only ever be a path on this host: never //host, /\host, or an absolute URL.
+  for (const p of ["//evil.com/v2", "//evil.com/v2/", "/v2?//evil.com", "/v2?@evil.com", "/v2/?\\evil.com", "/v2?https://evil.com", "///v2", "/v2//evil.com", "/v2/%2Fevil.com", "/v2%2F%2Fevil.com", "/%2Fevil.com", "/v2/..//evil.com"]) {
+    const r = await req(port, p, A), loc = r.headers.location;
+    if (r.status === 308) assert.match(loc, /^\/(\?|$)/, p + " -> " + loc);
+    else assert.ok(!loc, p + " is not a redirect (" + r.status + ") and sets no Location");
+    assert.ok(!loc || !/^(\/[\\/]|[a-z][a-z0-9+.-]*:)/i.test(loc), p + " never redirects off this host: " + loc);
+  }
+});
+
+test("a malformed %-escape in the path is a 400, not a crash: the server keeps answering", async (t) => {
+  ensureBuild(t); const port = await boot(t);
+  for (const p of ["/%", "/%zz", "/%E0%A4%A", "/v2/%C0%AF", "/design/%E0%A4%A.css"]) { const r = await req(port, p); assert.equal(r.status, 400, p); assert.equal(r.body, "bad request"); }
+  assert.equal((await req(port, "/ver")).status, 200, "still alive afterwards");
+  assert.equal((await req(port, "/", { ...ID, accept: "text/html" })).status, 200);
+});
+
+test("only the service worker file may claim scope /: Service-Worker-Allowed is sent for /v2/sw.js and for nothing else", async (t) => {
+  const asset = ensureBuild(t), sw = path.join(V2, "sw.js");
+  if (!fs.existsSync(sw)) { fs.writeFileSync(sw, "// stub worker\n"); t.after(() => fs.rmSync(sw, { force: true })); }
+  const port = await boot(t);
+  const r = await req(port, "/v2/sw.js"); assert.equal(r.status, 200); assert.equal(r.headers["service-worker-allowed"], "/"); assert.match(r.headers["content-type"], /^application\/javascript/); assert.equal(r.headers["cache-control"], "no-store");
+  for (const p of [asset, "/v2/index.html", "/manifest.json", "/passkey.js"]) assert.equal((await req(port, p)).headers["service-worker-allowed"], undefined, p);
+});
+
+test("with no public/v2 build, / answers 503 and says to run the build; it does not fall back to anything else", async (t) => {
+  // A copy of the server's own files with no public/v2 (the real folder is never touched, other tests may be using it).
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "piweb-nobuild-")), src = path.join(__dirname, "..");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const skip = new Set(["node_modules", "web", "test", "docs", "scripts", "data", ".git", "local"]);
+  for (const e of fs.readdirSync(src, { withFileTypes: true })) if (!skip.has(e.name)) fs.cpSync(path.join(src, e.name), path.join(root, e.name), { recursive: true, filter: (s) => path.relative(src, s).replace(/\\/g, "/") !== "public/v2" });
+  fs.symlinkSync(path.join(src, "node_modules"), path.join(root, "node_modules"), "junction");
+  const port = await boot(t, { root });
+  const r = await req(port, "/", { ...ID, accept: "text/html" });
+  assert.equal(r.status, 503); assert.match(r.headers["content-type"], /^text\/html/); assert.match(r.body, /npm run web:build/); assert.equal(r.headers["cache-control"], "no-store");
+  assert.equal((await req(port, "/classic", { ...ID, accept: "text/html" })).status, 404);
+  assert.equal((await req(port, "/v2", { ...ID, accept: "text/html" })).status, 308, "/v2 still redirects to /");
+});
+
+test("the unlock page still gets its stylesheet, theme script, passkey script, manifest and fonts before the second factor is passed", async (t) => {
+  ensureBuild(t); const port = await boot(t, { totp: true });
+  const page = await req(port, "/unlock", { ...ID, accept: "text/html" }); assert.equal(page.status, 200);
+  const refs = [...page.body.matchAll(/(?:href|src)="(\/[^"?#]*)"/g)].map((m) => m[1]).filter((p) => p !== "/" && p !== "/unlock");
+  assert.ok(refs.includes("/design/tokens.css") && refs.includes("/design/pages.css") && refs.includes("/design/theme.js"), "the unlock page links its styles and theme script: " + refs);
+  for (const p of [...new Set([...refs, "/passkey.js", "/manifest.json", "/fonts/Inter-variable.woff2", "/fonts/JetBrainsMono.woff2", "/icon-192.png"])]) assert.equal((await req(port, p)).status, 200, p + " is served locked");
+  assert.equal((await req(port, "/vendor/xterm/xterm.js")).status, 401, "everything else is still behind the second factor");
+});
+
+test("/v2 is behind the identity gate and cannot be used to read files outside public/", async (t) => {
+  ensureBuild(t); const port = await boot(t);
+  assert.equal((await req(port, "/v2", { "tailscale-user-login": "evil@x.com", "x-forwarded-for": "100.1.1.1" })).status, 403, "wrong login");
+  assert.equal((await req(port, "/v2", {})).status, 403, "no login");
+  for (const p of ["/v2/%2e%2e/server.js", "/v2/..%2fserver.js", "/v2/%2e%2e/%2e%2e/package.json", "/v2/missing.js"]) assert.equal((await req(port, p)).status, 404, p);
+});
+
+test("/v2 is behind the second factor: locked pages redirect to /unlock and assets get 401", async (t) => {
+  const asset = ensureBuild(t), port = await boot(t, { totp: true });
+  const page = await req(port, "/v2", { ...ID, accept: "text/html" }); assert.equal(page.status, 303); assert.equal(page.headers.location, "/unlock");
+  const js = await req(port, asset); assert.equal(js.status, 401); assert.match(js.body, /locked/);
+  assert.equal((await req(port, "/v2", { "tailscale-user-login": "evil@x.com" })).status, 403, "the identity gate still comes first");
+});

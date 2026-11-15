@@ -5,18 +5,23 @@ const fs = require("fs"), os = require("os"), path = require("path"), { spawnSyn
 const { createTerminals, cleanEnv, cleanInput, transcriptStats } = require("../terminals");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-function fakePty() {
+// pidDelayMs: like node-pty on Windows, pid is 0 right after spawn and the real pid shows up later.
+// echo: { ms, fn(text) } = the TUI shows fn(pasted text) ms after a bracketed paste arrives (Claude Code absorbs a paste asynchronously); h.times holds when each write came in.
+function fakePty({ pidDelayMs = 0, echo = null } = {}) {
   const spawned = [];
   return { spawned, spawn(file, args, opts) {
-    const h = { file, args, opts, written: [], dataCb: null, exitCb: null, killed: false };
-    h.p = { pid: 4000 + spawned.length, onData: (cb) => (h.dataCb = cb), onExit: (cb) => (h.exitCb = cb), write: (d) => h.written.push(d), resize: () => {}, kill: () => { h.killed = true; if (h.exitCb) h.exitCb({ exitCode: 0 }); } };
+    const h = { file, args, opts, written: [], times: [], dataCb: null, exitCb: null, killed: false }, real = 4000 + spawned.length;
+    h.p = { pid: pidDelayMs ? 0 : real, onData: (cb) => (h.dataCb = cb), onExit: (cb) => (h.exitCb = cb), resize: () => {}, kill: () => { h.killed = true; if (h.exitCb) h.exitCb({ exitCode: 0 }); },
+      write: (d) => { h.written.push(d); h.times.push(Date.now());
+        if (echo && d.startsWith("\x1b[200~")) setTimeout(() => { if (h.dataCb && !h.killed) { h.echoedAt = Date.now(); h.dataCb(echo.fn(d.slice(6, -6))); } }, echo.ms); } };
+    if (pidDelayMs) setTimeout(() => { h.p.pid = real; }, pidDelayMs);
     spawned.push(h); return h.p;
   } };
 }
 function setup(extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "term-t-")), cwd = fs.mkdtempSync(path.join(os.tmpdir(), "term-cwd-"));
-  const pty = fakePty();
-  const mk = () => createTerminals({ pty, claudeBin: "C:\\fake\\claude.exe", dataDir: dir, pollMs: 15, quietMs: 40, idleGoMs: 120, submitMs: 150, hookScript: "C:\\x\\terminal-hook.js", nodeBin: "C:\\node\\node.exe",
+  const pty = fakePty({ pidDelayMs: extra.pidDelayMs, echo: extra.echo });
+  const mk = () => createTerminals({ pty, claudeBin: "C:\\fake\\claude.exe", dataDir: dir, pollMs: 15, quietMs: 40, idleGoMs: 120, submitMs: 150, pasteWaitMs: 100, pasteQuietMs: 30, hookScript: "C:\\x\\terminal-hook.js", nodeBin: "C:\\node\\node.exe",
     env: { PATH: "x", USERPROFILE: dir, CLAUDE_CODE_CHILD_SESSION: "1", CLAUDECODE: "1", ANTHROPIC_API_KEY: "sk-secret", CLAUDE_CONFIG_DIR: "C:\\other" }, ...extra });
   const m = mk();
   const ev = (t, e) => fs.appendFileSync(t.eventsFile, JSON.stringify({ t: Date.now(), session_id: t.sid, transcript_path: path.join(dir, "tr.jsonl"), ...e }) + "\n");
@@ -39,7 +44,7 @@ test("launch: claude args, hooks overlay and a cleaned environment", () => {
 });
 test("launch: validation", () => {
   const S = setup();
-  assert.throws(() => S.m.create({ cwd: S.cwd, permissionMode: "bypassPermissions" }), /permission mode/);
+  assert.throws(() => S.m.create({ cwd: S.cwd, permissionMode: "yolo" }), /permission mode/);
   assert.throws(() => S.m.create({ cwd: S.cwd, model: "x; rm -rf" }), /bad model/);
   assert.throws(() => S.m.create({ cwd: path.join(S.cwd, "nope") }), /does not exist/);
   assert.throws(() => S.m.create({ cwd: S.cwd, account: "stranger" }), /unknown account/);
@@ -244,6 +249,12 @@ test("abort: Esc is sent and the terminal goes back to idle even though Claude f
 test("launch: the permission mode is always passed explicitly, 'default' included", () => {
   const S = setup(); S.m.create({ cwd: S.cwd }); const a = S.h().args; assert.equal(a[a.indexOf("--permission-mode") + 1], "default"); S.m.stop();
 });
+test("launch: bypass mode is reachable in every terminal (flag) and can be the start mode; a login terminal gets neither", () => {
+  const S = setup(); S.m.create({ cwd: S.cwd }); const a = S.h().args;
+  assert.ok(a.includes("--allow-dangerously-skip-permissions"), "Shift+Tab can reach bypass mode"); assert.equal(a[a.indexOf("--permission-mode") + 1], "default", "but it does not start in it");
+  S.m.create({ cwd: S.cwd, permissionMode: "bypassPermissions" }); const b = S.h(1).args; assert.equal(b[b.indexOf("--permission-mode") + 1], "bypassPermissions");
+  S.m.create({ cwd: S.cwd, source: "login" }); assert.ok(!S.h(2).args.includes("--allow-dangerously-skip-permissions")); S.m.stop();
+});
 test("usage: the Stop hook can fire before the transcript has the usage block; the turn still reports its tokens", async () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd }); await ready(S, t); const tr = path.join(S.dir, "tr.jsonl"); fs.writeFileSync(tr, "");
   const p = S.m.runTurn(t.id, "hi", { timeoutMs: 8000 }); await sleep(700);
@@ -315,4 +326,78 @@ test("needsInputMs: an unattended turn fails fast, with advice, when Claude wait
   S.ev(t2, { hook_event_name: "Notification", notification_type: "permission_prompt", message: "needs you" }); await sleep(700);
   let done = false; p.then(() => (done = true), () => (done = true)); await sleep(100); assert.equal(done, false, "without needsInputMs the turn keeps waiting for a human");
   S.ev(t2, { hook_event_name: "Stop", prompt_id: "2", last_assistant_message: "ok" }); assert.equal((await p).text, "ok"); S.m.stop();
+});
+
+test("usage guard hooks: Crosstalk's own stop is switched off for real terminals (not for sign-in ones); guard outcome is saved, half-done states are not", async () => {
+  const S = setup({ usageStopEnv: "off" }); const t = S.m.create({ cwd: S.cwd, account: "spare" }); await ready(S, t);
+  assert.equal(S.h().opts.env.CLAUDE_CROSSTALK_USAGE_STOP, "off", "pi-web's guard handles the usage stop, not a second session opened in another window");
+  const lg = S.m.create({ cwd: S.cwd, source: "login" }); assert.equal(S.h(1).opts.env.CLAUDE_CROSSTALK_USAGE_STOP, undefined);
+  const plain = setup(); plain.m.create({ cwd: plain.cwd }); assert.equal(plain.h().opts.env.CLAUDE_CROSSTALK_USAGE_STOP, undefined, "off unless the guard is on"); plain.m.stop();
+  S.m.setGuard(t.id, { phase: "compacting", percent: 94 }); assert.equal(S.m.info(t).guard.phase, "compacting");
+  S.m.setGuard(t.id, { phase: "moved", to: "work", key: "five_hour@x", percent: 94 }); await sleep(450);
+  S.m.stop(); const again = S.mk(); const back = again.get(t.id);
+  assert.equal(back.guard.phase, "moved"); assert.equal(back.guard.to, "work"); assert.equal(again.info(back).live, false);
+  again.setGuard(t.id, { phase: "arrived", from: "t1" }); await sleep(450); again.stop(); const old = S.mk(); assert.equal(old.get(t.id).guard, null, "the retired `arrived` phase is not carried across a restart"); old.stop();
+  again.setGuard(t.id, { phase: "choose", percent: 95 }); await sleep(450); S.m.stop(); const third = S.mk(); assert.equal(third.get(t.id).guard, null, "a question that was never answered is not carried across a restart");
+  third.stop(); void lg;
+});
+test("typeLine types keystrokes then Enter (so /compact is a command, not pasted text); interrupt sends Esc and frees a terminal that never fires Stop", async () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
+  await S.m.typeLine(t.id, "/compact keep the\nplan"); const w = S.h().written; assert.deepEqual(w.slice(-2), ["/compact keep the plan", "\r"]);
+  S.ev(t, { hook_event_name: "UserPromptSubmit", prompt_id: "p", prompt: "x" }); await sleep(60); assert.equal(S.m.info(t).status, "busy");
+  assert.equal(S.m.interrupt(t.id), true); assert.equal(S.h().written.at(-1), "\x1b"); await sleep(2200); assert.equal(S.m.info(t).status, "idle");
+  assert.equal(S.m.interrupt("t99"), false); S.m.stop();
+});
+test("disallowedTools: passed to claude as --disallowedTools, validated, and kept across a restart", async () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd, allowedTools: ["Bash(git:*)"], disallowedTools: ["Bash(git push:*)", "Bash(gh:*)", "bad,comma", "line\nbreak"] });
+  const a = S.h().args; assert.equal(a[a.indexOf("--disallowedTools") + 1], "Bash(git push:*),Bash(gh:*)", "entries with commas or line breaks are dropped");
+  assert.equal(a[a.indexOf("--allowedTools") + 1], "Bash(git:*)");
+  await sleep(450); S.m.stop(); const m2 = S.mk(); const back = m2.get(t.id); assert.deepEqual(back.disallowedTools, ["Bash(git push:*)", "Bash(gh:*)"]);
+  const S2 = setup(); S2.m.create({ cwd: S2.cwd }); assert.ok(!S2.h().args.includes("--disallowedTools"), "no flag when there is nothing to deny"); S2.m.stop();
+});
+
+// ---- Enter only after the TUI has absorbed the paste (a fixed 450 ms delay lost long prompts on a busy host)
+const PLACEHOLDER = (t) => "\x1b[2K\x1b[1G[Pasted text #1 +" + (t.split("\n").length) + " lines]";
+test("a long prompt: Enter is pressed only after the paste placeholder is on screen, and the submit clock starts after Enter", async () => {
+  const S = setup({ echo: { ms: 500, fn: PLACEHOLDER }, pasteWaitMs: 5000 }); const t = S.m.create({ cwd: S.cwd, name: "long" }); await ready(S, t);
+  const text = "Context line about the ticket.\n".repeat(60) + "Reply with exactly: ok";
+  const p = S.m.runTurn(t.id, text, { timeoutMs: 8000 }); p.catch(() => {});
+  await sleep(1000);                                    // the guard's submitMs is 150 ms here: it must not press Enter while the paste is still being absorbed
+  const h = S.h(); assert.equal(h.written.length, 2, "paste then ONE Enter: " + JSON.stringify(h.written.map((x) => x.slice(0, 12))));
+  assert.ok(h.written[0].startsWith("\x1b[200~") && h.written[0].endsWith("\x1b[201~") && h.written[0].length > 1800, "the whole prompt goes in one bracketed paste");
+  assert.equal(h.written[1], "\r"); assert.ok(h.echoedAt, "the fake TUI showed the placeholder");
+  assert.ok(h.times[1] >= h.echoedAt, "Enter came after the placeholder, not on a timer: " + (h.times[1] - h.echoedAt) + " ms after it"); assert.ok(h.times[1] - h.times[0] >= 500, "not the old 450 ms");
+  S.ev(t, { hook_event_name: "UserPromptSubmit", prompt_id: "p1", prompt: "x" }); await sleep(50); S.ev(t, { hook_event_name: "Stop", prompt_id: "p1", last_assistant_message: "ok" });
+  assert.equal((await p).text, "ok"); S.m.stop();
+});
+test("a short prompt is recognised by its own text on screen, so Enter is not held up", async () => {
+  const S = setup({ echo: { ms: 30, fn: (x) => "\x1b[1G> " + x }, pasteWaitMs: 5000 }); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
+  const p = S.m.runTurn(t.id, "Reply with exactly: ok", { timeoutMs: 8000 }); p.catch(() => {}); await sleep(500);
+  const h = S.h(); assert.equal(h.written[1], "\r"); assert.ok(h.times[1] - h.times[0] < 400, "Enter " + (h.times[1] - h.times[0]) + " ms after the paste");
+  S.m.stop();
+});
+test("a paste that never shows up: Enter goes anyway after pasteWaitMs, then the guard still gives up with not_submitted", async () => {
+  const S = setup({ pasteWaitMs: 300 }); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
+  const p = S.m.runTurn(t.id, "hello", { timeoutMs: 8000 }); const err = await p.then(() => null, (e) => e);
+  const h = S.h(); assert.ok(h.times[1] - h.times[0] >= 280, "waited for the paste first: " + (h.times[1] - h.times[0]));
+  assert.equal(err && err.code, "not_submitted"); assert.equal(h.written.filter((x) => x === "\r").length, 3, "the first Enter plus two retries, as before"); S.m.stop();
+});
+
+// ---- pid tracking: node-pty on Windows reports pid 0 right after spawn
+test("pid: resolved once node-pty reports it, kept on the terminal, in list/info/attach, the log and the saved state; cleared on exit", async () => {
+  const logs = []; const S = setup({ pidDelayMs: 150, log: (s) => logs.push(s) }); const t = S.m.create({ cwd: S.cwd, name: "pid" });
+  assert.equal(S.m.info(t).pid, null, "0 is not a pid"); assert.equal(S.m.get(t.id).pid, null);
+  assert.match(logs.join("\n"), /terminal t1 started \(pid follows\)/);
+  await sleep(450);
+  assert.equal(S.m.get(t.id).pid, 4000, "t.pid follows the live process"); assert.equal(S.m.info(t).pid, 4000); assert.equal(S.m.list()[0].pid, 4000);
+  assert.match(logs.join("\n"), /terminal t1 pid=4000/);
+  let hello = null; const off = S.m.attach(t.id, (m) => { if (m.type === "hello") hello = m; }); off(); assert.equal(hello.info.pid, 4000, "a reattached viewer sees the right pid");
+  const saved = JSON.parse(fs.readFileSync(path.join(S.dir, "terminals.json"), "utf8")); assert.equal(saved.terminals[0].pid, 4000, "persisted while alive");
+  S.m.kill(t.id); await sleep(450);
+  assert.equal(S.m.get(t.id).pid, null, "cleared on exit"); assert.equal(S.m.info(t).pid, null); assert.equal(S.m.list()[0].live, false);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(S.dir, "terminals.json"), "utf8")).terminals[0].pid, null, "no stale pid on disk");
+  S.m.resume(t.id); assert.equal(S.m.get(t.id).pid, null); await sleep(450); assert.equal(S.m.get(t.id).pid, 4001, "a resume gets its own pid"); S.m.stop();
+});
+test("pid: a node-pty that reports the pid straight away is recorded at once", () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd }); assert.equal(S.m.get(t.id).pid, 4000); assert.equal(S.m.info(t).pid, 4000); S.m.stop();
 });

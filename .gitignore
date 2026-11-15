@@ -24,6 +24,11 @@ start.bat
 run-hidden.vbs
 folders.json
 
+# v2 console: web/ is the source, public/v2/ is build output (CI and scripts/deploy.ps1 build it; nothing built is committed)
+public/v2/
+web/node_modules/
+web/dist/
+
 # Local pre-push denylist: it contains the very identifiers it hunts for
 scripts/.pii-denylist.txt
 
@@ -32,3 +37,5 @@ scripts/.pii-denylist.txt
 Thumbs.db
 .vscode/
 .idea/
+
+deployed.json

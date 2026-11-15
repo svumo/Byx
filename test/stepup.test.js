@@ -55,7 +55,7 @@ test("pending secret does nothing until the first correct code, then step-up tur
   assert.equal(su.enabled(), false);
   const r = su.attempt(req(), hotp(KEY, Math.floor(clock.t / 30000)));
   assert.equal(r.ok, true); assert.equal(fs.existsSync(file), true); assert.equal(fs.existsSync(file + ".pending"), false);
-  su._cacheReset(); assert.equal(su.enabled(), true);
+  su.refresh(); assert.equal(su.enabled(), true);
   assert.equal(su.valid(req()), false, "no cookie -> locked");
 });
 
@@ -76,7 +76,7 @@ test("cookie: issued on success, accepted, bound to login and IP, expires, dies 
   clock.adv(23 * 3600 * 1000); assert.equal(su.valid(req("me@x.com", "100.1.1.1", ck)), true);
   clock.adv(2 * 3600 * 1000); assert.equal(su.valid(req("me@x.com", "100.1.1.1", ck)), false, "expired");
   clock.adv(-2 * 3600 * 1000);
-  fs.writeFileSync(m.file, b32encode(Buffer.from("another-secret-value"))); su._cacheReset();
+  fs.writeFileSync(m.file, b32encode(Buffer.from("another-secret-value"))); su.refresh();
   assert.equal(su.valid(req("me@x.com", "100.1.1.1", ck)), false, "rotated secret invalidates cookies");
 });
 
@@ -149,5 +149,5 @@ test("a corrupt secret file FAILS CLOSED: locked, nothing can unlock it", () => 
   assert.equal(m.su.enabled(), true); assert.equal(m.su.broken(), true);
   assert.equal(m.su.valid(req()), false); assert.equal(m.su.issue(req()), null);
   assert.equal(m.su.attempt(req(), "123456").reason, "broken");
-  fs.writeFileSync(m.file, "AB"); m.su._cacheReset(); assert.equal(m.su.valid(req()), false, "too-short secret also locked");
+  fs.writeFileSync(m.file, "AB"); m.su.refresh(); assert.equal(m.su.valid(req()), false, "too-short secret also locked");
 });

@@ -1,25 +1,17 @@
 // End-to-end: boots the real server.js and drives passkey set-up and sign-in over HTTP with a software passkey.
 const test = require("node:test");
 const assert = require("node:assert");
-const fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), net = require("net");
-const { spawn } = require("child_process");
+const fs = require("fs"), path = require("path");
 const { SoftAuth } = require("./softauth");
+const { startServer, request, ID } = require("./helpers/server");
 
-const ID = { "tailscale-user-login": "me@x.com", "x-forwarded-for": "100.1.1.1" };
-const free = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
-const raw = (port, method, p, headers = {}, body) => new Promise((resolve, reject) => {
-  const r = http.request({ host: "127.0.0.1", port, method, path: p, headers: { host: "127.0.0.1:" + port, ...ID, ...headers } }, (res) => { let d = ""; res.on("data", (c) => (d += c)); res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: d })); });
-  r.on("error", reject); if (body) r.write(body); r.end();
-});
+const raw = (port, method, p, headers = {}, body) => request(port, method, p, { ...ID, ...headers }, body);
 const J = { "content-type": "application/json", "x-pi-web": "1" };
 const api = async (port, p, body, headers = {}) => { const r = await raw(port, "POST", p, { ...J, ...headers }, JSON.stringify(body || {})); let j = {}; try { j = JSON.parse(r.body); } catch {} return { ...r, json: j }; };
 
 test("passkeys end to end", async (t) => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "piweb-pk-")); fs.writeFileSync(path.join(home, ".pi-web-token"), "tok-" + "x".repeat(30)); fs.mkdirSync(path.join(home, ".pi/agent"), { recursive: true });
-  const port = await free(), pkFile = path.join(home, "pk.json"), ORIGIN = "https://127.0.0.1:" + port;
-  const p = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], { env: { ...process.env, USERPROFILE: home, APPDATA: home, HOME: home, PORT: String(port), PI_WEB_ALLOWED: "me@x.com", PI_WEB_TOTP: path.join(home, "totp"), PI_WEB_PASSKEYS: pkFile, PI_WEB_HOSTS: "127.0.0.1", PI_PROJECTS: path.join(home, "none"), PI_LIBRARY: path.join(home, "lib"), PI_SSH_DIR: path.join(home, "ssh") }, stdio: "ignore" });
-  t.after(() => p.kill());
-  for (let i = 0; i < 50; i++) { try { await raw(port, "GET", "/ver"); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const { port, home } = await startServer(t, { prefix: "piweb-pk-", env: (h) => ({ PI_WEB_PASSKEYS: path.join(h, "pk.json"), PI_WEB_HOSTS: "127.0.0.1" }) });
+  const pkFile = path.join(home, "pk.json"), ORIGIN = "https://127.0.0.1:" + port;
   const key = new SoftAuth("es256");
   const cookieOf = (r) => String(r.headers["set-cookie"]).split(";")[0];
 

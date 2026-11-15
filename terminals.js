@@ -9,6 +9,7 @@
 //   Notification(permission_prompt) -> "needs you"        StopFailure -> the turn failed (rate limit, API error ...)
 // The raw PTY stream is only for the human watching in the browser (xterm.js) and for a ring buffer so a reload can catch up.
 const fs = require("fs"), path = require("path"), crypto = require("crypto"), { execFile } = require("child_process");
+const ACC = require("./accounts");
 
 // ---- login helpers. `/login` in a logged-out Claude Code shows a menu, then an OAuth URL (also emitted as an OSC 8 hyperlink, which
 // is the only place the URL is not hard-wrapped across lines), then "Paste code here". pi-web drives that and hands the URL to the UI.
@@ -25,10 +26,11 @@ function oauthUrlFrom(raw) {
 const LOGIN_CODE = /^[\w\-#._~+\/=%:]{8,500}$/;
 
 const MAX_BUF = 256 * 1024;
-const MODES = ["default", "acceptEdits", "plan", "auto", "dontAsk"];       // bypassPermissions is deliberately not offered
+const MODES = ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"];       // bypassPermissions: interactive terminals only. Workflow steps validate their own shorter list (workflow/nodes.js) so an unattended run never skips prompts
 const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Notification", "SessionEnd"];
 const ANSI = /\x1b\[[0-9;?<>=]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Za-z0-9]|\x1b[=>MNOP78c]/g;
 const stripAnsi = (s) => String(s).replace(ANSI, "");
+const PASTED = /\[Pastedtext#?\d*\+?\d*lines?\]/i;      // the placeholder Claude Code shows for a big paste, whitespace removed
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fwd = (p) => String(p).replace(/\\/g, "/");
 // "You've hit your limit · resets 3pm", "5-hour limit reached ∙ resets ..." (screen text, whitespace is drawn as cursor moves so it is matched with all whitespace removed)
@@ -82,9 +84,9 @@ function createTerminals(o = {}) {
   const log = o.log || (() => {});
   const dataDir = o.dataDir, stateFile = o.stateFile || path.join(dataDir, "terminals.json");
   const nodeBin = o.nodeBin || process.execPath, hookScript = o.hookScript || path.join(__dirname, "terminal-hook.js");
-  const pollMs = o.pollMs || 200, quietMs = o.quietMs != null ? o.quietMs : 900, idleGoMs = o.idleGoMs || 5000, submitMs = o.submitMs || 8000, maxLive = o.maxLive || 8;
+  const pollMs = o.pollMs || 200, quietMs = o.quietMs != null ? o.quietMs : 900, idleGoMs = o.idleGoMs || 5000, submitMs = o.submitMs || 8000, maxLive = o.maxLive || 8, pasteWaitMs = o.pasteWaitMs != null ? o.pasteWaitMs : 60000, pasteQuietMs = o.pasteQuietMs != null ? o.pasteQuietMs : 250;
   const baseEnv = () => cleanEnv(o.env || process.env);
-  const accountDir = o.accountDir || ((name) => { const home = (o.env || process.env).USERPROFILE || (o.env || process.env).HOME || ""; return { spare: ".claude", work: ".claude-work", personal: ".claude-personal" }[name] ? path.join(home, { spare: ".claude", work: ".claude-work", personal: ".claude-personal" }[name]) : null; });
+  const accountDir = o.accountDir || ((name) => ACC.configDir(name, (o.env || process.env).USERPROFILE || (o.env || process.env).HOME || ""));
   let ptyLib = o.pty || null, claudeBin = o.claudeBin || null;
   const T = new Map();
   let timer = null, saveTimer = null;
@@ -95,7 +97,7 @@ function createTerminals(o = {}) {
 
   // ---- persistence: who exists, not the screen. A terminal that was running when pi-web stopped comes back as "stopped" and can be resumed.
   const persist = () => { if (saveTimer) return; saveTimer = setTimeout(() => { saveTimer = null; try {
-    const rows = [...T.values()].filter((t) => t.source !== "login").map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, sid: t.sid, model: t.model, permissionMode: t.permissionMode, account: t.account, allowedTools: t.allowedTools, source: t.source, createdAt: t.createdAt, turns: t.turns, lastActiveAt: t.lastActiveAt }));
+    const rows = [...T.values()].filter((t) => t.source !== "login").map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, sid: t.sid, model: t.model, permissionMode: t.permissionMode, account: t.account, allowedTools: t.allowedTools, disallowedTools: t.disallowedTools, source: t.source, createdAt: t.createdAt, turns: t.turns, lastActiveAt: t.lastActiveAt, guard: keepGuard(t.guard), pid: t.p ? t.pid : null }));      // pid: only while the process is alive (a restart brings every terminal back stopped)
     fs.writeFileSync(stateFile + ".tmp", JSON.stringify({ v: 1, terminals: rows }, null, 1)); fs.renameSync(stateFile + ".tmp", stateFile); } catch (e) { log("terminals: could not save state: " + e.message); } }, 300); };
   function load() {
     let j; try { j = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { return; }
@@ -104,15 +106,17 @@ function createTerminals(o = {}) {
       T.set(r.id, blank({ ...r, status: "stopped" }));
     }
   }
+  // Usage-guard state (terminal-guard.js). Only the settled outcomes survive a restart ("moved to t5", "stayed on this account"); a half-done compact/choose does not.
+  const keepGuard = (g) => g && (g.phase === "moved" || g.phase === "declined") ? g : undefined;
   const nextId = () => { let n = 1; for (const k of T.keys()) n = Math.max(n, +k.slice(1) + 1); return "t" + n; };
   function blank(r) {
-    return { id: r.id, name: r.name || "claude", cwd: r.cwd, sid: r.sid, model: r.model || "", permissionMode: r.permissionMode || "default", account: r.account || "", allowedTools: r.allowedTools || [], source: r.source || "ui",
-      createdAt: r.createdAt || Date.now(), lastActiveAt: r.lastActiveAt || null, turns: r.turns || 0, status: r.status || "stopped", needsInput: null, p: null, pid: null, buf: "", subs: new Set(),
+    return { id: r.id, name: r.name || "claude", cwd: r.cwd, sid: r.sid, model: r.model || "", permissionMode: r.permissionMode || "default", account: r.account || "", allowedTools: r.allowedTools || [], disallowedTools: r.disallowedTools || [], source: r.source || "ui",
+      createdAt: r.createdAt || Date.now(), lastActiveAt: r.lastActiveAt || null, turns: r.turns || 0, guard: keepGuard(r.guard) || null, launchedAt: 0, status: r.status || "stopped", needsInput: null, p: null, pid: null, buf: "", subs: new Set(),
       eventsFile: path.join(dataDir, r.id + ".events.jsonl"), offset: 0, partial: "", sessionStarted: false, ready: false, lastOutAt: 0, lastEventAt: 0, transcript: null, promptId: null, lastPrompt: "", lastText: "", waiter: null, killed: false, trustTaps: 0, exitCode: null, lastError: null, login: null, needsLogin: false, needsChk: 0 };
   }
   const loginInfo = (L) => L && { phase: L.phase, url: (L.phase === "code" || L.phase === "verifying") ? L.url || null : null, error: L.error || null, email: L.email || null, startedAt: L.startedAt };
-  const info = (t) => ({ id: t.id, name: t.name, cwd: t.cwd, status: t.status, needsInput: t.needsInput, model: t.model, permissionMode: t.permissionMode, account: t.account, pid: (t.p && t.p.pid) || t.pid || null, source: t.source,
-    createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin, login: loginInfo(t.login) });
+  const info = (t) => ({ id: t.id, name: t.name, cwd: t.cwd, status: t.status, needsInput: t.needsInput, model: t.model, permissionMode: t.permissionMode, account: t.account, pid: t.p ? (t.p.pid > 0 ? t.p.pid : t.pid) || null : null, source: t.source,
+    createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin, login: loginInfo(t.login), guard: t.guard || null });
   const notify = (t, msg) => { for (const s of t.subs) { try { s(msg); } catch {} } };
   const touch = (t) => { t.lastActiveAt = Date.now(); persist(); };
 
@@ -152,8 +156,17 @@ function createTerminals(o = {}) {
     else if (k === "SessionEnd") { /* the process exit handler does the cleanup */ }
     notify(t, { type: "state", info: info(t) });
   }
+  // node-pty on Windows reports pid 0 right after spawn and the real pid a few hundred ms later: keep t.pid equal to the live child's pid.
+  function syncPid(t) {
+    const live = t.p && t.p.pid > 0 ? t.p.pid : null;
+    if (live === t.pid) return false;
+    const first = !t.pid; t.pid = live; persist();
+    if (live) { log("terminal " + t.id + " pid=" + live + (first ? "" : " (changed)")); notify(t, { type: "state", info: info(t) }); }
+    return true;
+  }
   function tick() {
     for (const t of T.values()) if (t.p) {
+      syncPid(t);
       pollEvents(t);
       if (t.login) driveLogin(t).catch((e) => { if (t.login) { t.login.phase = "failed"; t.login.error = String(e.message || e).slice(0, 200); t.login.busy = false; notify(t, { type: "state", info: info(t) }); } });
       else detectNeedsLogin(t);
@@ -177,20 +190,26 @@ function createTerminals(o = {}) {
     const args = [resume ? "--resume" : "--session-id", t.sid, "--settings", settingsJson(t)];
     if (t.model) args.push("--model", t.model);
     args.push("--permission-mode", t.permissionMode || "default");      // always explicit: a profile's own defaultMode (auto mode on all three here) would otherwise make "ask me each time" a lie
+    if (t.source !== "login") args.push("--allow-dangerously-skip-permissions");      // makes bypass mode reachable with Shift+Tab in every terminal on every account (same as the host's `claude` launcher); it does not start in it
     if (t.allowedTools && t.allowedTools.length) args.push("--allowedTools", t.allowedTools.join(","));
+    if (t.disallowedTools && t.disallowedTools.length) args.push("--disallowedTools", t.disallowedTools.join(","));      // deny rules beat allow rules
     const env = baseEnv(); env.TERM = "xterm-256color";
+    if (o.usageStopEnv != null && t.source !== "login") env.CLAUDE_CROSSTALK_USAGE_STOP = String(o.usageStopEnv);     // pi-web's own guard (terminal-guard.js) handles the usage stop, so Crosstalk's does not open a second session somewhere else
+    t.launchedAt = Date.now(); if (t.guard && !["moved", "declined", "moving"].includes(t.guard.phase)) t.guard = null;      // "moving": terminal-move.js restarts this very terminal on the other account mid-answer
     const dir = t.account ? accountDir(t.account) : null; if (t.account && !dir) throw fail("unknown account: " + t.account, { noRetry: true });
     if (dir) env.CLAUDE_CONFIG_DIR = dir;
     let p;
     try { p = ptyLib.spawn(claudeBin, args, { name: "xterm-256color", cols: 120, rows: 36, cwd: t.cwd, env }); } catch (e) { t.status = "stopped"; throw fail("could not start claude: " + e.message); }
-    t.p = p; t.pid = p.pid || null; ensureTimer();
+    t.p = p; t.pid = p.pid > 0 ? p.pid : null; ensureTimer();      // Windows: 0 at first, resolved by syncPid() in the next ticks
+    if (!t.pid) { let n = 0; const retry = () => { if (t.p !== p) return; if (syncPid(t) || p.pid > 0 || ++n > 50) return; setTimeout(retry, 50); }; setTimeout(retry, 50); }
     p.onData((d) => { t.lastOutAt = Date.now(); t.outTotal = (t.outTotal || 0) + d.length; t.buf += d; if (t.buf.length > MAX_BUF) t.buf = t.buf.slice(t.buf.length - MAX_BUF); notify(t, { type: "out", data: d }); });
     p.onExit((e) => {
+      if (t.p !== p) return;      // a stale exit from an earlier process of this terminal must not clobber the new one
       pollEvents(t); t.p = null; t.pid = null; t.exitCode = e && e.exitCode != null ? e.exitCode : null; t.status = t.killed ? "stopped" : "exited"; t.needsInput = null;
       const w = t.waiter; if (w) { t.waiter = null; w.fail(fail(t.killed ? "terminal was closed" : "claude exited (code " + t.exitCode + ") before finishing the turn", { code: "exited" })); }
       notify(t, { type: "exit", info: info(t) }); persist(); log("terminal " + t.id + " exited code=" + t.exitCode);
     });
-    persist(); log("terminal " + t.id + " started pid=" + t.pid + " cwd=" + t.cwd + " model=" + (t.model || "default") + " mode=" + t.permissionMode + (t.account ? " account=" + t.account : ""));
+    persist(); log("terminal " + t.id + " started" + (t.pid ? " pid=" + t.pid : " (pid follows)") + " cwd=" + t.cwd + " model=" + (t.model || "default") + " mode=" + t.permissionMode + (t.account ? " account=" + t.account : ""));
   }
 
   // ---- public
@@ -198,9 +217,10 @@ function createTerminals(o = {}) {
     const cwd = path.resolve(String(c.cwd || "")); if (!c.cwd) throw fail("a folder is required", { noRetry: true });
     const model = c.model ? String(c.model) : ""; if (model && !/^[\w.:\-\[\]]{1,60}$/.test(model)) throw fail("bad model name", { noRetry: true });
     const mode = c.permissionMode || "default"; if (!MODES.includes(mode)) throw fail("permission mode must be one of " + MODES.join(", "), { noRetry: true });
+    const denied = (Array.isArray(c.disallowedTools) ? c.disallowedTools : []).map(String).filter((x) => x && x.length < 200 && !/[\r\n,]/.test(x)).slice(0, 40);
     const tools = (Array.isArray(c.allowedTools) ? c.allowedTools : []).map(String).filter((x) => x && x.length < 200 && !/[\r\n,]/.test(x)).slice(0, 40);
     const resumeSid = c.resumeSid && /^[0-9a-f-]{36}$/i.test(String(c.resumeSid)) ? String(c.resumeSid) : null;      // continue an existing conversation (account swap): its transcript must already be in this account's dir
-    const t = blank({ id: nextId(), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account: c.account ? String(c.account).slice(0, 20) : "", allowedTools: tools, source: c.source === "workflow" ? "workflow" : c.source === "login" ? "login" : "ui" });
+    const t = blank({ id: nextId(), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account: c.account ? String(c.account).slice(0, 20) : "", allowedTools: tools, disallowedTools: denied, source: c.source === "workflow" ? "workflow" : c.source === "login" ? "login" : "ui" });
     T.set(t.id, t);
     try { launch(t, { resume: !!resumeSid }); } catch (e) { T.delete(t.id); throw e; }
     return t;
@@ -219,15 +239,44 @@ function createTerminals(o = {}) {
     try { fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.copyFileSync(t.transcript, dest); return { ok: true, file: dest, sid: t.sid }; } catch (e) { return { ok: false, error: String(e.message || e).slice(0, 200) }; }
   }
   const get = (id) => T.get(String(id)) || null;
+  // Account move (terminal-move.js): the same terminal carries on under another account. Resume (or the next launch) starts it there.
+  function setAccount(id, account) {
+    const t = get(id); if (!t) return false;
+    account = account ? String(account) : ""; if (account && !accountDir(account)) throw fail("unknown account: " + account, { noRetry: true });
+    t.account = account; notify(t, { type: "state", info: info(t) }); persist(); return true;
+  }
   function resume(id) { const t = get(id); if (!t) throw fail("no such terminal"); if (t.p) return t; launch(t, { resume: true }); return t; }
   function kill(id) { const t = get(id); if (!t) return false; if (t.p) { t.killed = true; try { t.p.kill(); } catch {} } return true; }
   function remove(id) { const t = get(id); if (!t) return false; if (t.p) { t.killed = true; try { t.p.kill(); } catch {} } for (const s of t.subs) { try { s({ type: "gone" }); } catch {} } T.delete(t.id); try { fs.unlinkSync(t.eventsFile); } catch {} persist(); return true; }
   const write = (id, data) => { const t = get(id); if (!t || !t.p) return false; t.needsInput = null; t.p.write(String(data).slice(0, 65536)); return true; };
   const resize = (id, cols, rows) => { const t = get(id); cols = Math.max(20, Math.min(400, cols | 0)); rows = Math.max(5, Math.min(200, rows | 0)); if (t && t.p) { try { t.p.resize(cols, rows); } catch {} } };
-  function attach(id, send) { const t = get(id); if (!t) return null; t.subs.add(send); send({ type: "hello", info: info(t) }); if (t.buf) send({ type: "out", data: t.buf }); return () => t.subs.delete(send); }
+  // Usage guard: set (or clear with null) what the guard says about this terminal; the UI shows it and a settled outcome is saved.
+  function setGuard(id, g) { const t = get(id); if (!t) return false; t.guard = g || null; notify(t, { type: "state", info: info(t) }); persist(); return true; }
+  // Type a line into the TUI as keystrokes (not a paste), so a slash command such as /compact is recognised as a command.
+  async function typeLine(id, text) { const t = get(id); if (!t || !t.p) throw fail("terminal is not running"); t.needsInput = null; t.p.write(cleanInput(text).replace(/\n/g, " ")); await sleep(500); if (t.p) t.p.write("\r"); }
+  // Esc: stops the turn in progress. Claude Code fires no Stop hook for that, so a terminal still marked busy a moment later is set back to idle.
+  function interrupt(id) { const t = get(id); if (!t || !t.p) return false; const ts = t.turnStart; try { t.p.write("\x1b"); } catch {} setTimeout(() => { if (t.p && t.status === "busy" && t.turnStart === ts) { t.status = "idle"; t.idleSince = Date.now(); t.needsInput = null; notify(t, { type: "state", info: info(t) }); } }, 2000); return true; }
+  function attach(id, send) { const t = get(id); if (!t) return null; if (t.p) syncPid(t); t.subs.add(send); send({ type: "hello", info: info(t) }); if (t.buf) send({ type: "out", data: t.buf }); return () => t.subs.delete(send); }
 
-  // Type a prompt into the TUI like a person would (bracketed paste, then Enter).
-  const sendPrompt = async (t, text) => { t.p.write("\x1b[200~" + cleanInput(text) + "\x1b[201~"); await sleep(450); if (t.p) t.p.write("\r"); };
+  // Type a prompt into the TUI like a person would: bracketed paste, then Enter once the TUI has taken the paste in.
+  // Claude Code absorbs a paste asynchronously (a big one is shown as "[Pasted text #1 +61 lines]" a second or more later, much later on a busy host)
+  // and an Enter that arrives meanwhile is swallowed, so a fixed delay (it used to be 450 ms) loses the prompt. A person presses Enter when they SEE the
+  // paste, so do the same: wait until the placeholder (or the start/end of the text) is on screen and the output has gone quiet, then press Enter.
+  // pasteWaitMs caps the wait (then Enter goes anyway and runTurn's guard takes over). Returns true when the paste was seen.
+  const nows = (s) => stripAnsi(s).replace(/\s+/g, "");
+  async function sendPrompt(t, text) {
+    const clean = cleanInput(text), mark = t.outTotal || 0, flat = clean.replace(/\s+/g, ""), head = flat.slice(0, 12), tail = flat.slice(-12);
+    t.p.write("\x1b[200~" + clean + "\x1b[201~");
+    const started = Date.now(), end = started + pasteWaitMs; let seen = false;
+    while (t.p && Date.now() < end) {
+      await sleep(50);
+      const fresh = nows(t.buf.slice(-Math.min((t.outTotal || 0) - mark + 400, t.buf.length)));
+      if ((PASTED.test(fresh) || (head && fresh.includes(head)) || (tail && fresh.includes(tail))) && Date.now() - t.lastOutAt >= pasteQuietMs && (t.outTotal || 0) > mark) { seen = true; break; }
+    }
+    if (t.p) log("terminal " + t.id + (seen ? ": paste on screen after " + (Date.now() - started) + " ms, pressing Enter" : ": paste not seen on screen after " + Math.round(pasteWaitMs / 1000) + " s, pressing Enter anyway"));
+    if (t.p) t.p.write("\r");
+    return seen;
+  }
   const trustScreen = (t) => stripAnsi(t.buf.slice(Math.max(t.trustMark || 0, t.buf.length - 6000))).replace(/\s+/g, "");   // only output after the last tap counts
   const trustSel = (t) => { const s = trustScreen(t), no = Math.max(s.lastIndexOf("❯No"), s.lastIndexOf("❯1.No"), s.lastIndexOf("❯2.No")), yes = Math.max(s.lastIndexOf("❯Yes"), s.lastIndexOf("❯1.Yes"), s.lastIndexOf("❯2.Yes")); return no > yes ? "no" : yes >= 0 ? "yes" : "unknown"; };
   // The one-time folder-trust dialog (only before the session starts; the folder is one pi-web itself listed, never a client path).
@@ -243,8 +292,8 @@ function createTerminals(o = {}) {
   }
 
   // ---- login. `claude auth status` is the truth about whether a profile is logged in on THIS machine.
-  const ACCOUNTS = o.accounts || ["spare", "work", "personal"];
-  const notLoggedMsg = (t) => "account " + (t.account || "default") + " is not logged in on this machine. Open Terminals, tap this terminal and press Log in (or New terminal, Log in), finish the sign-in, then run again";
+  const ACCOUNTS = o.accounts || ACC.claudeIds();
+  const notLoggedMsg = (t) => "account " + (t.account || "default") + " is not logged in on this machine. Open Terminals, tap this terminal and press Log in (or Terminals, Sign in an account), finish the sign-in, then run again";
   function authStatus(account) {
     return new Promise((resolve) => {
       const a = available(); if (!a.ok) return resolve({ loggedIn: null, error: a.error });
@@ -368,6 +417,7 @@ function createTerminals(o = {}) {
     if (!String(prompt).trim()) throw fail("empty prompt", { noRetry: true });
     if (String(prompt).length > 400000) throw fail("prompt is too large for a terminal", { noRetry: true });
     let fromByte = 0; try { if (t.transcript) fromByte = fs.statSync(t.transcript).size; } catch {}      // this turn's usage = what the transcript gains from here on
+    t.turnFrom = fromByte;                                                                               // kept so a turn that FAILS can still be costed (usageSince)
     return await new Promise((resolve, reject) => {
       let finished = false, guard = null, tmo = null;
       const settle = (fn, v) => { if (finished) return; finished = true; clearInterval(guard); clearTimeout(tmo); if (signal) signal.removeEventListener("abort", onAbort); if (t.waiter === w) t.waiter = null; fn(v); };
@@ -383,7 +433,7 @@ function createTerminals(o = {}) {
       if (signal) { if (signal.aborted) return onAbort(); signal.addEventListener("abort", onAbort, { once: true }); }
       t.waiter = w;
       tmo = setTimeout(() => { interrupt(); settle(reject, fail("turn timed out after " + Math.round(timeoutMs / 60000) + " min", { code: "timeout" })); }, timeoutMs);
-      let lastSeen = Date.now(), lastBuf = t.buf.length, tries = 0, sentAt = Date.now(), seenTotal = t.outTotal || 0;
+      let lastSeen = Date.now(), lastBuf = t.buf.length, tries = 0, sent = false, sentAt = Date.now(), seenTotal = t.outTotal || 0;
       guard = setInterval(() => {
         if (!t.p) return;
         if (needsInputMs && w.submitted && t.needsInput && Date.now() - t.needsInput.at > needsInputMs) {
@@ -395,13 +445,13 @@ function createTerminals(o = {}) {
           if (hit) { t.limited = { at: Date.now(), text: hit }; return settle(reject, fail("account " + (t.account || "default") + " hit its usage limit (" + hit.slice(0, 120) + ")", { code: "rate_limit", noRetry: true, account: t.account || "" })); }
         }
         if (t.lastOutAt > lastSeen) lastSeen = t.lastOutAt; if (t.lastEventAt > lastSeen) lastSeen = t.lastEventAt;
-        if (!w.submitted && Date.now() - sentAt > submitMs) {          // Enter didn't register (dialog, slow start): press it again, twice at most
+        if (!w.submitted && sent && Date.now() - sentAt > submitMs) {          // Enter didn't register (dialog, slow start): press it again, twice at most
           if (tries >= 2) return settle(reject, fail("Claude did not accept the prompt (is a dialog open? " + stripAnsi(t.buf.slice(-400)).replace(/\s+/g, " ").trim().slice(-200) + ")", { code: "not_submitted" }));
-          tries++; sentAt = Date.now(); t.p.write("\r"); return;
+          tries++; sentAt = Date.now(); log("terminal " + t.id + ": prompt not registered after " + Math.round(submitMs / 1000) + " s, pressing Enter again (" + tries + "/2)"); t.p.write("\r"); return;
         }
         if (w.submitted && Date.now() - lastSeen > stallMs) { interrupt(); settle(reject, fail("terminal stalled: no output for " + (stallMs >= 120000 ? Math.round(stallMs / 60000) + " min" : Math.round(stallMs / 1000) + " s") + (t.needsInput ? " (it is waiting for you: " + t.needsInput.message + ")" : ""), { code: "stalled" })); }
       }, 500);
-      sendPrompt(t, prompt).catch((e) => settle(reject, e));
+      sendPrompt(t, prompt).then(() => { sentAt = Date.now(); sent = true; }, (e) => settle(reject, e));      // the "Enter did not register" clock starts when Enter was pressed, not while the paste is still being absorbed
     });
   }
   // Type a message into a terminal and press Enter without waiting for the answer (the phone "send" box).
@@ -411,7 +461,7 @@ function createTerminals(o = {}) {
   }
   function stop() { clearInterval(timer); timer = null; for (const t of T.values()) if (t.p) { t.killed = true; try { t.p.kill(); } catch {} } }
   load(); if (T.size) ensureTimer();
-  return { available, accounts, authStatus, startLogin, startLoginIn, loginCode, create, copyTranscript, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, attach, waitReady, runTurn, submit, stats: (id) => { const t = get(id); return t && t.transcript ? transcriptStats(t.transcript) : null; }, stop, _poll: tick, _T: T };
+  return { available, accounts, authStatus, startLogin, startLoginIn, loginCode, create, copyTranscript, setAccount, setGuard, typeLine, interrupt, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, attach, waitReady, runTurn, submit, stats: (id) => { const t = get(id); return t && t.transcript ? transcriptStats(t.transcript) : null; }, usageSince: (id) => { const t = get(id); return t && t.transcript && t.turnFrom != null ? transcriptStats(t.transcript, 0, t.turnFrom) : null; }, stop, _poll: tick, _T: T };
 }
 
 module.exports = { createTerminals, limitHit, oauthUrlFrom, okLoginUrl, cleanEnv, cleanInput, stripAnsi, findClaude, transcriptStats, MODES, HOOK_EVENTS };

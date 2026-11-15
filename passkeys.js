@@ -108,7 +108,9 @@ function verifyAssertion({ clientDataJSON, authenticatorData, signature }, cred,
 }
 
 // ---- storage + challenges
-function createPasskeys({ file, now = Date.now, log = () => {}, rpName = "pi-web" }) {
+// `onEvent` (optional) receives { type: "passkey_registered", ident, name, count } and { type: "passkey_removed", ident, count } for the audit log; `log` stays free text.
+function createPasskeys({ file, now = Date.now, log = () => {}, onEvent = () => {}, rpName = "pi-web" }) {
+  const emit = (e) => { try { onEvent(e); } catch { /* the audit tap must never break registration */ } };
   let cache = { at: -1e12, data: undefined };                        // undefined = no file, null = unreadable (fail closed), object = good
   const brokenSecret = crypto.randomBytes(32).toString("hex");       // unknowable cookie material while the store is unreadable
   const load = () => {
@@ -152,7 +154,7 @@ function createPasskeys({ file, now = Date.now, log = () => {}, rpName = "pi-web
     if (d.credentials.some((c) => c.id === id)) throw new Error("that passkey is already registered");
     const name = String((body && body.name) || "").replace(/[^\w .()'-]/g, "").trim().slice(0, 40) || "Passkey " + (d.credentials.length + 1);
     d.credentials.push({ id, name, alg: v.alg, spki: v.spki.toString("base64"), signCount: v.signCount, createdAt: new Date(now()).toISOString() });
-    save(d); log("passkey: registered \"" + name + "\" (" + d.credentials.length + " total)"); return { name };
+    save(d); log("passkey: registered \"" + name + "\" (" + d.credentials.length + " total)"); emit({ type: "passkey_registered", ident: who, name, count: d.credentials.length }); return { name };
   }
   function authOptions(who, ctx) {
     const l = list(); if (!l.length) throw new Error("no passkeys registered");
@@ -169,11 +171,11 @@ function createPasskeys({ file, now = Date.now, log = () => {}, rpName = "pi-web
     try { save(d); } catch (e) { log("passkey: could not store the new counter: " + e.message); }
     return { name: cred.name };
   }
-  function remove(id) {
+  function remove(id, who = "") {
     const d = load(); if (!d) throw new Error("no passkeys registered");
     const n = d.credentials.length; d.credentials = d.credentials.filter((c) => c.id !== id); if (d.credentials.length === n) throw new Error("no such passkey");
     if (d.credentials.length) save(d); else fs.unlinkSync(file);       // last one gone: the store goes away, passkey step-up is off
-    cache = { at: -1e12, data: undefined }; log("passkey: removed one (" + d.credentials.length + " left)");
+    cache = { at: -1e12, data: undefined }; log("passkey: removed one (" + d.credentials.length + " left)"); emit({ type: "passkey_removed", ident: who, count: d.credentials.length });
   }
   return { enabled, material, list, broken, registrationOptions, register, authOptions, authenticate, remove, _reset: () => { cache.at = -1e12; } };
 }

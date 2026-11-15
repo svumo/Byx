@@ -1,4 +1,4 @@
-// Installs .git/hooks/pre-push: it runs the pre-push scan (secrets + your denylist, whole history) and blocks the push if it fails.
+// Installs .git/hooks/pre-push: it runs the pre-push scan (secrets + your denylist, over the current files and the commits being pushed) and blocks the push if it fails.
 //   node scripts/install-hooks.js            install into this repo
 //   node scripts/install-hooks.js <repoDir>  install into another checkout (used by the tests)
 // Re-running overwrites only a hook this script wrote; any other pre-push hook is left alone and reported.
@@ -8,7 +8,7 @@ const MARK = "# pi-web pre-push scan (installed by scripts/install-hooks.js)";
 const HOOK = `#!/bin/sh
 ${MARK}
 root="$(git rev-parse --show-toplevel)"
-if ! node "$root/scripts/prepush-scan.js" --history; then
+if ! node "$root/scripts/prepush-scan.js" --pushed; then
   echo "pre-push: the scan did not print 'clean' (exit code above). Push blocked. Fix the findings, or create scripts/.pii-denylist.txt if it is missing." >&2
   exit 1
 fi

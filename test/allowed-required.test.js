@@ -1,27 +1,22 @@
 // PI_WEB_ALLOWED has no default: the server must refuse to start without it (fail closed).
 const test = require("node:test");
 const assert = require("node:assert");
-const fs = require("fs"), os = require("os"), path = require("path");
-const { spawnSync } = require("child_process");
+const fs = require("fs"), path = require("path");
+const { startServer, runOnce, request } = require("./helpers/server");
 
-const run = (allowed) => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "piweb-allowed-"));
-  const env = { ...process.env, USERPROFILE: home, APPDATA: home, HOME: home, PORT: "0", PI_PROJECTS: path.join(home, "none"), PI_LIBRARY: path.join(home, "lib"), PI_SSH_DIR: path.join(home, "ssh") };
-  delete env.PI_WEB_ALLOWED; if (allowed !== undefined) env.PI_WEB_ALLOWED = allowed;
-  try { return spawnSync(process.execPath, [path.join(__dirname, "..", "server.js")], { env, encoding: "utf8", timeout: 4000 }); }
-  finally { fs.rmSync(home, { recursive: true, force: true }); }
-};
+const run = (allowed) => runOnce({ env: { PI_WEB_ALLOWED: allowed } });       // undefined removes it
 
 test("a fresh home with only env vars starts, creates the local token file and enforces the login gate", async (t) => {
-  const net = require("net"), http = require("http"), { spawn } = require("child_process");
-  const port = await new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "piweb-fresh-")); fs.mkdirSync(path.join(home, ".pi/agent"), { recursive: true });
-  const p = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], { env: { ...process.env, USERPROFILE: home, APPDATA: home, HOME: home, PORT: String(port), PI_WEB_ALLOWED: "me@example.com", PI_PROJECTS: path.join(home, "none"), PI_LIBRARY: path.join(home, "lib"), PI_SSH_DIR: path.join(home, "ssh") }, stdio: "ignore" });
-  t.after(() => { p.kill(); fs.rmSync(home, { recursive: true, force: true }); });
-  const get = (login) => new Promise((resolve, reject) => { const r = http.get({ host: "127.0.0.1", port, path: "/ver", headers: { host: "127.0.0.1:" + port, "tailscale-user-login": login, "x-forwarded-for": "100.64.0.1" } }, (x) => { x.resume(); resolve(x.statusCode); }); r.on("error", reject); });
-  let ok = null; for (let i = 0; i < 100 && ok === null; i++) { try { ok = await get("me@example.com"); } catch { await new Promise((r) => setTimeout(r, 100)); } }
-  assert.equal(ok, 200); assert.equal(await get("other@example.com"), 403);
-  assert.match(fs.readFileSync(path.join(home, ".pi-web-token"), "utf8"), /^[0-9a-f]{64}$/);
+  const s = await startServer(t, { prefix: "piweb-fresh-", token: false, env: { PI_WEB_ALLOWED: "me@example.com" } });
+  const get = async (login) => (await request(s.port, "GET", "/ver", { "tailscale-user-login": login, "x-forwarded-for": "100.64.0.1" })).status;
+  assert.equal(await get("me@example.com"), 200); assert.equal(await get("other@example.com"), 403);
+  assert.match(fs.readFileSync(path.join(s.home, ".pi-web-token"), "utf8"), /^[0-9a-f]{64}$/);
+});
+
+test("the spawn helper fails fast when the server exits before it is ready, and the error carries what it printed", async (t) => {
+  const t0 = Date.now();
+  await assert.rejects(startServer(t, { prefix: "piweb-exit-", env: { PI_WEB_ALLOWED: undefined } }), (e) => /exited before it was ready \(code 1/.test(e.message) && /PI_WEB_ALLOWED is not set/.test(e.message));
+  assert.ok(Date.now() - t0 < 8000, "well before the 10 s readiness poll runs out");
 });
 
 for (const [label, value] of [["unset", undefined], ["empty", ""], ["only blanks and commas", " , ,"]]) {

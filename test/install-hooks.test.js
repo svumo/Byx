@@ -6,12 +6,12 @@ const { install, MARK } = require("../scripts/install-hooks");
 
 const repo = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "piweb-hook-")); spawnSync("git", ["init", "-q", "-b", "main"], { cwd: d }); return d; };
 
-test("install-hooks writes a pre-push hook that runs the history scan, and is idempotent", () => {
+test("install-hooks writes a pre-push hook that scans the files and the commits being pushed, and is idempotent", () => {
   const d = repo(); try {
     const f = install(d); install(d);
     const t = fs.readFileSync(f, "utf8");
     assert.ok(t.startsWith("#!/bin/sh") && t.includes(MARK));
-    assert.match(t, /prepush-scan\.js" --history/);
+    assert.match(t, /prepush-scan\.js" --pushed/);
     assert.match(t, /exit 1/);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });

@@ -124,3 +124,72 @@ test("list never exposes key paths or contents, and carries cached status", asyn
   await s.check("host-a"); assert.equal(s.list().find((x) => x.alias === "host-a").status.os, "linux");
   assert.ok(!JSON.stringify(s.list()).match(/C:\/Users|D:\\|PRIVATE KEY/));
 });
+
+test("pollOnce: checks every server so list() already has a status without anyone pressing Check", async () => {
+  const calls = [];
+  const s = createServers({ sshDir: mkdir(), spawnFn: fakeSpawn({ "host-a": { out: "Linux\nclaude 2.1.0\n" }, "web1": { out: "Darwin\nNOCLAUDE\n" } }, calls) });
+  assert.ok(s.list().every((x) => x.status === null));
+  await s.pollOnce();
+  const by = Object.fromEntries(s.list().map((x) => [x.alias, x.status]));
+  assert.equal(by["host-a"].state, "online"); assert.equal(by["web1"].state, "online");
+  assert.equal(by["web2"].state, "offline", "unknown to the fake ssh -> refused -> offline, but still has a status");
+  assert.ok(Object.values(by).every((st) => st && st.at > 0), "every listed server got a status with a check time");
+  assert.equal(new Set(calls.map((c) => c.argv[c.argv.length - 2])).size, 5, "all five aliases were probed");
+});
+
+test("startPolling: checks at once, then on the interval; stopPolling ends it", async () => {
+  const calls = [];
+  const s = createServers({ sshDir: mkdir(), spawnFn: fakeSpawn({ "host-a": { out: "Linux\nNOCLAUDE\n" } }, calls) });
+  s.startPolling(30);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(calls.length >= 1, "first round starts immediately, not after one interval");
+  await new Promise((r) => setTimeout(r, 150));
+  assert.ok(calls.length >= 10, "later rounds keep running (got " + calls.length + " probes)");
+  s.stopPolling(); await new Promise((r) => setTimeout(r, 60));
+  const after = calls.length; await new Promise((r) => setTimeout(r, 100));
+  assert.equal(calls.length, after, "no probes once stopped");
+});
+
+test("startPolling(0) is off; polling leaves a server alone while a command runs on it", async () => {
+  const calls = [], kids = [], base = fakeSpawn({ "host-a": { hang: true }, "web1": { out: "Linux\nNOCLAUDE\n" } }, calls);
+  const s = createServers({ sshDir: mkdir(), spawnFn: (bin, argv) => { const c = base(bin, argv); kids.push(c); return c; } });
+  s.startPolling(0); await new Promise((r) => setTimeout(r, 30)); assert.equal(calls.length, 0);
+  const busy = s.run("host-a", "sleep 99");           // hangs; holds the "running" slot
+  await new Promise((r) => setTimeout(r, 10));
+  const probes = () => calls.filter((c) => c.argv[c.argv.length - 2] === "host-a").length, before = probes();
+  await s.pollOnce();
+  assert.equal(probes(), before, "host-a was left alone");
+  assert.ok(s.list().find((x) => x.alias === "web1").status, "the others were still checked");
+  assert.equal(s.list().find((x) => x.alias === "host-a").busy, true);
+  kids[0].kill(); await busy;                          // let the hung fake ssh end so the test process can exit
+});
+
+test("a failing server keeps its full ssh result, counts failures, and every state change is logged with the reason", async () => {
+  const lines = []; let up = false;
+  const s = createServers({ sshDir: mkdir(), log: (l) => lines.push(l), spawnFn: fakeSpawn({ "host-a": () => (up ? { out: "Linux\nclaude 2.1.0\n" } : { code: 255, err: "host-a: Permission denied (publickey).\r\n" }) }) });
+  await s.check("host-a"); await s.check("host-a"); await s.check("host-a");
+  const st = s.list().find((x) => x.alias === "host-a").status;
+  assert.equal(st.state, "offline"); assert.equal(st.error, "Key rejected, or it needs a passphrase"); assert.equal(st.fails, 3);
+  assert.ok(!("detail" in st), "the list stays small: the full output is only in detail()");
+  const d = s.detail("host-a");
+  assert.equal(d.ok, true); assert.equal(d.status.detail.code, 255); assert.match(d.status.detail.stderr, /Permission denied \(publickey\)/); assert.equal(d.status.detail.probe, "posix");
+  assert.match(d.status.detail.command, /^ssh -n -o BatchMode=yes .* host-a uname -s/); assert.match(d.hint, /BatchMode|passphrase/);
+  assert.equal(lines.filter((l) => /servers host-a/.test(l)).length, 1, "three identical failures log once, not three times");
+  assert.match(lines[0], /unchecked -> offline \(Key rejected.*ssh said: host-a: Permission denied/);
+  up = true; await s.check("host-a");
+  const ok = s.list().find((x) => x.alias === "host-a").status;
+  assert.equal(ok.state, "online"); assert.equal(ok.fails, 0); assert.ok(ok.lastOk > 0); assert.ok(ok.since >= st.since);
+  assert.match(lines[1], /offline -> online/);
+  assert.deepEqual(s.detail("host-a").history.map((e) => e.state), ["online", "offline"], "newest first");
+  assert.equal(s.detail("../etc").ok, false); assert.equal(s.detail("nope").ok, false);
+});
+
+test("a server that changes its failure reason is logged again; a long outage reminds every 30 checks", async () => {
+  const lines = []; let err = "ssh: connect to host x port 22: Connection refused";
+  const s = createServers({ sshDir: mkdir(), log: (l) => lines.push(l), spawnFn: fakeSpawn({ "host-a": () => ({ code: 255, err }) }) });
+  await s.check("host-a"); err = "ssh: connect to host x port 22: Connection timed out"; await s.check("host-a");
+  assert.equal(lines.length, 2); assert.match(lines[1], /offline -> offline \(Unreachable \(timed out\)\)/);
+  for (let i = 0; i < 27; i++) await s.check("host-a");
+  assert.equal(lines.length, 2); await s.check("host-a");
+  assert.equal(lines.length, 3); assert.match(lines[2], /still offline after 30 checks/);
+});

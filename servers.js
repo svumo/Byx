@@ -7,6 +7,7 @@ const { spawn: realSpawn } = require("child_process");
 
 const ALIAS = /^[A-Za-z][\w.-]{0,63}$/;
 const MAX_OUT = 64 * 1024;
+const POLL_PARALLEL = 4;   // servers checked at the same time during one poll round
 
 function parseConfig(text) {
   const hosts = new Map(); let cur = [];
@@ -45,6 +46,17 @@ function classify(stderr) {
   return (s.trim().split(/\n/).pop() || "ssh failed").slice(0, 160);
 }
 
+function hintFor(st) {
+  const e = String((st && st.error) || "") + " " + String((st && st.detail && st.detail.stderr) || "");
+  if (/permission denied|no more authentication|too many authentication/i.test(e)) return "ssh got in as far as authentication and was refused. pi-web runs ssh non-interactively (BatchMode), so a key with a passphrase, or one that is only available through an ssh-agent your normal terminal has but this service does not, fails here even though it works by hand. Try the same ssh command from the account pi-web runs under.";
+  if (/host key verification failed|remote host identification/i.test(e)) return "pi-web checks host keys strictly and never auto-trusts. Run ssh to this host once from the account pi-web runs under and accept the key, then it will connect.";
+  if (/timed out|timeout/i.test(e)) return "Nothing answered within the time limit (8s to connect, 25s for the whole check). The host may be off, firewalled, or on a different network from this computer; a slow link can also trip the 8s limit.";
+  if (/could not resolve|name or service/i.test(e)) return "The name does not resolve from this computer. Check HostName in ~/.ssh/config, or VPN / DNS.";
+  if (/refused/i.test(e)) return "The host answered but nothing is listening on that ssh port (or it is blocking it). Check the port and that sshd is running.";
+  if (/no route|unreachable/i.test(e)) return "There is no network route to the host from this computer.";
+  return "";
+}
+
 function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
   const spawn = spawnFn || realSpawn, bin = sshBin || "ssh";
   const status = new Map(), jobs = new Map(), running = new Set();
@@ -60,27 +72,45 @@ function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
       const add = (which, d) => { const t = d.toString("utf8"); if (which === "o") out = (out + t).slice(-MAX_OUT); else err = (err + t).slice(-MAX_OUT); if (onData) onData(t); };
       child.stdout.on("data", (d) => add("o", d)); child.stderr.on("data", (d) => add("e", d));
       const timer = setTimeout(() => { timedOut = true; try { child.kill(); } catch {} }, timeoutMs);
-      const fin = (code) => { if (done) return; done = true; clearTimeout(timer); resolve({ code, out, err, timedOut }); };
+      const t0 = Date.now(), fin = (code) => { if (done) return; done = true; clearTimeout(timer); resolve({ code, out, err, timedOut, argv, ms: Date.now() - t0 }); };
       child.on("error", (e) => { err += String(e.message); fin(-1); });
       child.on("close", (code) => fin(code));
     });
   }
 
+  // Every result of a check goes through here: it keeps the full detail of the last probe (so the console can show WHY a server is red),
+  // counts consecutive failures, remembers when the state last changed, keeps a short history and writes the log line.
+  const history = new Map();               // alias -> newest-last list of { at, state, error }
+  const tail = (t) => String(t || "").trim().slice(-4000);
+  function record(alias, st, r, probe) {
+    const prev = status.get(alias), now = st.at;
+    const same = prev && prev.state === st.state && (prev.error || "") === (st.error || "");
+    st.since = prev && prev.state === st.state ? prev.since : now;
+    st.fails = st.state === "online" ? 0 : ((prev && prev.fails) || 0) + 1;
+    st.lastOk = st.state === "online" ? now : (prev && prev.lastOk) || 0;
+    if (r) st.detail = { probe, code: r.code, timedOut: !!r.timedOut, stderr: tail(r.err), stdout: tail(r.out), command: "ssh " + (r.argv || []).slice(0, -1).join(" ") + " " + (probe === "windows" ? "<PowerShell probe>" : CMD.posixProbe), ms: r.ms || 0 };
+    status.set(alias, st);
+    if (!same) {
+      const h = history.get(alias) || []; h.push({ at: now, state: st.state, error: st.error || "" }); history.set(alias, h.slice(-50));
+      log("servers " + alias + ": " + (prev ? prev.state : "unchecked") + " -> " + st.state + (st.error ? " (" + st.error + ")" : "") + (st.detail && st.detail.stderr && st.state !== "online" ? " | ssh said: " + st.detail.stderr.split(/\r?\n/).slice(-3).join(" / ").slice(0, 300) : ""));
+    } else if (st.state !== "online" && st.fails % 30 === 0) log("servers " + alias + ": still " + st.state + " after " + st.fails + " checks (" + (st.error || "no reason given") + ")");
+    return { ok: true, status: st };
+  }
+
   async function check(alias) {
     const h = find(alias); if (!h) return { ok: false, error: "unknown server" };
-    let r = await runSsh(alias, CMD.posixProbe), os = "", claudeLine = "";
-    if (r.timedOut) { const st = { state: "offline", error: "Unreachable (timed out)", at: Date.now() }; status.set(alias, st); return { ok: true, status: st }; }
-    if (r.code === 255 || r.code === -1) { const st = { state: "offline", error: classify(r.err), at: Date.now() }; status.set(alias, st); return { ok: true, status: st }; }
+    let r = await runSsh(alias, CMD.posixProbe), os = "", claudeLine = "", probe = "posix";
+    if (r.timedOut) return record(alias, { state: "offline", error: "Unreachable (timed out)", at: Date.now() }, r, probe);
+    if (r.code === 255 || r.code === -1) return record(alias, { state: "offline", error: classify(r.err), at: Date.now() }, r, probe);
     const first = r.out.trim().split(/\r?\n/);
     if (r.code === 0 && /^(Linux|Darwin|FreeBSD|OpenBSD|NetBSD)$/i.test(first[0] || "")) { os = first[0].toLowerCase() === "darwin" ? "macos" : "linux"; claudeLine = (first[1] || "").trim(); }
     else {                                              // `uname` is not a thing here: assume Windows and ask PowerShell
-      r = await runSsh(alias, CMD.winProbe);
-      if (r.code !== 0 && !r.out.trim()) { const st = { state: "error", error: classify(r.err) || "could not tell what this server runs", at: Date.now() }; status.set(alias, st); return { ok: true, status: st }; }
+      r = await runSsh(alias, CMD.winProbe); probe = "windows";
+      if (r.code !== 0 && !r.out.trim()) return record(alias, { state: "error", error: classify(r.err) || "could not tell what this server runs", at: Date.now() }, r, probe);
       os = "windows"; claudeLine = r.out.trim().split(/\r?\n/).pop().trim();
     }
     const installed = claudeLine && claudeLine !== "NOCLAUDE" && !/not recognized|not found/i.test(claudeLine);
-    const st = { state: "online", os, claude: installed ? { installed: true, version: claudeLine.slice(0, 80) } : { installed: false }, at: Date.now() };
-    status.set(alias, st); return { ok: true, status: st };
+    return record(alias, { state: "online", os, claude: installed ? { installed: true, version: claudeLine.slice(0, 80) } : { installed: false }, at: Date.now() }, r, probe);
   }
 
   function install(alias) {
@@ -115,9 +145,27 @@ function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
     finally { running.delete(alias); }
   }
 
+  // Background connectivity poll: every server in the config is checked once straight away and then every `intervalMs`, so the Servers list
+  // already knows who is up when the console opens (before this a server only got a status after someone pressed Check).
+  // Servers with an install/command running are skipped (they hold the ssh session and update their own status); a slow check never overlaps itself.
+  const polling = new Set(); let pollTimer = null, pollRound = null;
+  async function pollOnce() {
+    const aliases = list().map((h) => h.alias).filter((a) => !running.has(a) && !polling.has(a));
+    const one = async (alias) => { polling.add(alias); try { await check(alias); } catch (e) { log("servers poll " + alias + " failed: " + (e.message || e)); } finally { polling.delete(alias); } };
+    for (let i = 0; i < aliases.length; i += POLL_PARALLEL) await Promise.all(aliases.slice(i, i + POLL_PARALLEL).map(one));
+  }
+  function startPolling(intervalMs = 60000) {
+    stopPolling(); if (!(intervalMs > 0)) return;
+    const tick = () => { if (pollRound) return; pollRound = pollOnce().finally(() => { pollRound = null; }); return pollRound; };
+    tick(); pollTimer = setInterval(tick, intervalMs); if (pollTimer.unref) pollTimer.unref();
+  }
+  function stopPolling() { if (pollTimer) clearInterval(pollTimer); pollTimer = null; }
+
   const job = (id) => { const j = jobs.get(String(id || "")); return j ? { ok: true, state: j.state, log: j.log, alias: j.alias } : { ok: false, error: "no such job" }; };
-  const snapshot = () => list().map((h) => ({ ...h, status: status.get(h.alias) || null, busy: running.has(h.alias) }));
-  return { list: snapshot, check, install, run, job, parseConfig };
+  const brief = (st) => { if (!st) return null; const { detail, ...rest } = st; return rest; };   // the 60s list stays small; the full probe output is fetched on demand
+  const snapshot = () => list().map((h) => ({ ...h, status: brief(status.get(h.alias)), busy: running.has(h.alias) }));
+  const detail = (alias) => { const h = find(alias); if (!h) return { ok: false, error: "unknown server" }; const st = status.get(alias) || null; return { ok: true, server: { alias: h.alias, host: h.host, user: h.user, port: h.port, proxied: h.proxied, key: h.key }, status: st, history: (history.get(alias) || []).slice().reverse(), hint: st && st.state !== "online" ? hintFor(st) : "" }; };
+  return { list: snapshot, detail, check, install, run, job, parseConfig, startPolling, stopPolling, pollOnce };
 }
 
-module.exports = { createServers, parseConfig, CMD, INSTALL_SHOWN, classify };
+module.exports = { createServers, parseConfig, CMD, INSTALL_SHOWN, classify, hintFor };

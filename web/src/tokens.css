@@ -1,0 +1,29 @@
+/* Pi Console v2 design tokens. Status colours are fixed and never derived from the accent. */
+@font-face { font-family: "Inter"; src: url("/fonts/Inter-variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("/fonts/JetBrainsMono.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
+
+:root {
+  color-scheme: dark;
+  --bg0: #0c0d10; --bg1: #121317; --bg2: #181a20; --bg3: #20232b;
+  --line: #272a33; --line2: #343844;
+  --tx: #e8e9ee; --tx2: #a3a6b3; --tx3: #8a8e9c;
+
+  /* accent: set at runtime by lib/accent.js (these are the defaults) */
+  --acc: #6f5cf5; --accl: #b3a8ff; --accbg: #262250; --run: #8b7bff;
+
+  /* status language */
+  --live: #3ddc97;   /* running */
+  --rest: #8a8e9c;   /* idle */
+  --warn: #f5b94a;   /* needs you */
+  --err: #ff6b6b;    /* failed */
+
+  /* entity dots */
+  --proj: #46d6c8; --skill: #e879c8;
+
+  /* account colours come from the server (GET /api/v2/accounts), not from CSS */
+
+  --r-s: 8px; --r-m: 12px; --r-l: 16px;
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --sidebar-w: 264px; --panel-w: 340px;
+}

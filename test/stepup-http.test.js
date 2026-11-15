@@ -1,31 +1,20 @@
 // End-to-end: boots the real server.js on a free port with a temp HOME and drives the second factor over HTTP + WebSocket.
 const test = require("node:test");
 const assert = require("node:assert");
-const fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), net = require("net");
-const { spawn } = require("child_process");
-const { WebSocket } = require("ws");
+const fs = require("fs"), path = require("path");
 const { hotp, b32encode } = require("../stepup");
+const { startServer, request, wsConnect, ID } = require("./helpers/server");
 
 const SECRET = Buffer.from("e2e-secret-0123456789");
-const ID = { "tailscale-user-login": "me@x.com", "x-forwarded-for": "100.1.1.1" };
-const free = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
-const req = (port, method, p, headers = {}, body) => new Promise((resolve, reject) => {
-  const r = http.request({ host: "127.0.0.1", port, method, path: p, headers: { host: "127.0.0.1:" + port, ...ID, ...headers } }, (res) => { let d = ""; res.on("data", (c) => (d += c)); res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: d })); });
-  r.on("error", reject); if (body) r.write(body); r.end();
-});
+const req = (port, method, p, headers = {}, body) => request(port, method, p, { ...ID, ...headers }, body);
 const form = (code) => ({ headers: { "content-type": "application/x-www-form-urlencoded" }, body: "code=" + code });
 const wsOpen = (port, cookie) => new Promise((resolve) => {
-  const ws = new WebSocket("ws://127.0.0.1:" + port + "/ws", { headers: { ...ID, origin: "http://127.0.0.1:" + port, host: "127.0.0.1:" + port, cookie: cookie || "" } });
+  const ws = wsConnect(port, "/ws", { cookie: cookie || "" });
   ws.on("open", () => { ws.close(); resolve(true); }); ws.on("error", () => resolve(false)); ws.on("unexpected-response", () => resolve(false));
 });
 
 test("second factor end to end", async (t) => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "piweb-e2e-")); fs.writeFileSync(path.join(home, ".pi-web-token"), "tok-" + "x".repeat(30));
-  fs.mkdirSync(path.join(home, ".pi/agent"), { recursive: true });
-  const port = await free(), totp = path.join(home, "totp");
-  const p = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], { env: { ...process.env, USERPROFILE: home, APPDATA: home, HOME: home, PORT: String(port), PI_WEB_ALLOWED: "me@x.com", PI_WEB_TOTP: totp, PI_PROJECTS: path.join(home, "none"), PI_LIBRARY: path.join(home, "lib"), PI_SSH_DIR: path.join(home, "ssh") }, stdio: "ignore" });
-  t.after(() => p.kill());
-  for (let i = 0; i < 50; i++) { try { await req(port, "GET", "/ver"); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const { port, home } = await startServer(t, { prefix: "piweb-e2e-" }), totp = path.join(home, "totp");
   const code = (d = 0) => hotp(SECRET, Math.floor(Date.now() / 30000) + d);
 
   // step-up off: nothing changes
@@ -62,7 +51,7 @@ test("second factor end to end", async (t) => {
 
   // enforced now
   const nav = await req(port, "GET", "/", { accept: "text/html" }); assert.equal(nav.status, 303); assert.equal(nav.headers.location, "/unlock");
-  for (const [m, u] of [["GET", "/api/servers"], ["GET", "/api/library"], ["GET", "/api/projects"], ["GET", "/app.js"], ["POST", "/api/servers/run"]]) {
+  for (const [m, u] of [["GET", "/api/servers"], ["GET", "/api/library"], ["GET", "/api/projects"], ["GET", "/v2/index.html"], ["POST", "/api/servers/check"]]) {
     const r = await req(port, m, u); assert.equal(r.status, 401, m + " " + u); assert.match(r.body, /locked/);
   }
   assert.equal((await req(port, "GET", "/manifest.json")).status, 200, "manifest open so the phone icon still works");

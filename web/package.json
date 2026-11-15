@@ -1,0 +1,14 @@
+{
+  "name": "pi-web-console",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Source of the v2 console. `npm run build` writes ../public/v2 (git-ignored); server.js serves it at /v2 behind the same gates as the rest of pi-web.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "vite": "^8.3.8"
+  }
+}

@@ -1,0 +1,68 @@
+"use strict";
+// Per-person settings for the v2 console (accent colour, theme, density), kept on the server so phone and desktop match.
+// Keyed by the Tailscale login that reached the server ("local" when there is no header, e.g. a loopback probe).
+const fs = require("fs"), path = require("path");
+
+const DEFAULTS = Object.freeze({ accent: "#6f5cf5", theme: "dark", density: "comfortable" });
+const ENUMS = { theme: ["dark", "light", "system"], density: ["compact", "comfortable"] };
+const HEX = /^#[0-9a-f]{6}$/i;
+// Which push notifications this person wants (v2/push.js). Only present in get() once set; notifyPrefs() always has all four.
+const NOTIFY_DEFAULTS = Object.freeze({ needsYou: true, failed: true, review: true, anyFinish: false });
+const NOTIFY_KEYS = Object.keys(NOTIFY_DEFAULTS);
+function validateNotify(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: "notify must be an object" };
+  const out = {};
+  for (const [k, b] of Object.entries(v)) {
+    if (!NOTIFY_KEYS.includes(k)) return { ok: false, error: "unknown notify setting: " + String(k).slice(0, 40) };
+    if (typeof b !== "boolean") return { ok: false, error: "notify." + k + " must be true or false" };
+    out[k] = b;
+  }
+  if (!Object.keys(out).length) return { ok: false, error: "nothing to change" };
+  return { ok: true, value: out };
+}
+
+const loginKey = (login) => String(login || "").toLowerCase().replace(/[^\w.@+-]/g, "_").slice(0, 120) || "local";
+
+// Strict: only known keys, exact value shapes. -> { ok: true, value } | { ok: false, error }
+function validate(patch) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) return { ok: false, error: "settings must be an object" };
+  const value = {};
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === "notify") { const r = validateNotify(v); if (!r.ok) return r; value.notify = r.value; }
+    else if (k === "accent") { if (typeof v !== "string" || !HEX.test(v)) return { ok: false, error: "accent must be a #rrggbb colour" }; value.accent = v.toLowerCase(); }
+    else if (ENUMS[k]) { if (!ENUMS[k].includes(v)) return { ok: false, error: k + " must be one of " + ENUMS[k].join(", ") }; value[k] = v; }
+    else return { ok: false, error: "unknown setting: " + String(k).slice(0, 40) };
+  }
+  if (!Object.keys(value).length) return { ok: false, error: "nothing to change" };
+  return { ok: true, value };
+}
+
+function createSettings({ file, now = Date.now, log = () => {} }) {
+  let all = Object.create(null);
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    for (const [k, v] of Object.entries(raw || {})) all[k] = pick(v);
+  } catch (e) { if (e.code !== "ENOENT") log("settings: could not read " + file + ": " + e.message); }
+  function pick(v) {            // keep only values that still validate, so a hand-edited file cannot inject anything
+    const out = {}; if (!v || typeof v !== "object") return out;
+    for (const k of ["accent", "theme", "density", "notify"]) if (k in v) { const r = validate({ [k]: v[k] }); if (r.ok) Object.assign(out, r.value); }
+    if (Number.isFinite(v.updatedAt)) out.updatedAt = v.updatedAt;
+    return out;
+  }
+  const save = () => { const tmp = file + "." + process.pid + ".tmp"; fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(tmp, JSON.stringify(all, null, 2)); fs.renameSync(tmp, file); };
+  const get = (login) => { const m = all[loginKey(login)] || {}; return { ...DEFAULTS, ...m }; };
+  function set(login, patch) {
+    const r = validate(patch); if (!r.ok) return r;
+    const k = loginKey(login);
+    const old = all[k] || {};
+    all[k] = { ...old, ...r.value, updatedAt: now() };
+    if (r.value.notify) all[k].notify = { ...(old.notify || {}), ...r.value.notify };      // a subset changes only those switches
+    save();
+    return { ok: true, settings: get(login) };
+  }
+  const notifyPrefs = (login) => ({ ...NOTIFY_DEFAULTS, ...((all[loginKey(login)] || {}).notify || {}) });
+  const logins = () => Object.keys(all);
+  return { get, set, notifyPrefs, logins };
+}
+
+module.exports = { DEFAULTS, ENUMS, NOTIFY_DEFAULTS, validate, loginKey, createSettings };

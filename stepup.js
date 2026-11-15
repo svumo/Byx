@@ -48,10 +48,17 @@ function totpMatch(key, code, nowMs, { window = 1, period = 30, digits = 6 } = {
 }
 const b64u = (b) => Buffer.from(b).toString("base64url");
 
+// The unlock cookie: its name, and the header that clears it (lock now, the panic switch). One place, so a flag change cannot miss one of them.
+const COOKIE = "pi_step";
+const clearCookie = (secure) => COOKIE + "=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" + (secure ? "; Secure" : "");
+
+// `onEvent` (optional) receives the typed audit events: { type: "unlocked"|"lockout"|"global_lockout"|"revoke_all"|"totp_enrolled", ident, ... }.
+// They are what the Security screen's audit log is built from; `log` stays free text for server.log and nothing parses it.
 // `passkeys` (optional) is a second way to pass the gate: { enabled(): bool, material(): string }. material() changes whenever a passkey is
 // added/removed so existing cookies stop working; see passkeys.js. Either factor on its own switches step-up on.
-function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = () => {}, maxFails = 5, lockMs = 5 * 60 * 1000, globalFails = 20, globalLockMs = 15 * 60 * 1000, passkeys = { enabled: () => false, material: () => "" } }) {
+function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = () => {}, onEvent = () => {}, maxFails = 5, lockMs = 5 * 60 * 1000, globalFails = 20, globalLockMs = 15 * 60 * 1000, passkeys = { enabled: () => false, material: () => "" } }) {
   const pendingFile = file + ".pending";
+  const emit = (e) => { try { onEvent(e); } catch { /* the audit tap must never break sign-in */ } };
   let cache = { at: -1e12, active: null, pending: null };
   function load() {
     if (now() - cache.at < 2000) return cache;
@@ -71,13 +78,19 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
   function issue(req, secure) {
     const mat = material(); if (!mat) return null;
     const exp = now() + ttlMs;
-    return "pi_step=" + exp + "." + sign(mat, exp, ident(req)) + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" + Math.floor(ttlMs / 1000) + (secure ? "; Secure" : "");
+    return COOKIE + "=" + exp + "." + sign(mat, exp, ident(req)) + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" + Math.floor(ttlMs / 1000) + (secure ? "; Secure" : "");
   }
+  // Panic switch: every cookie issued up to now stops working (a cookie's issue time is its expiry minus the lifetime). Kept in a file so a restart does not undo it.
+  const revFile = file + ".revoked";
+  let revokedAt = 0; try { revokedAt = Number(fs.readFileSync(revFile, "utf8")) || 0; } catch { /* never revoked */ }
+  function revokeAll() { revokedAt = now(); try { fs.writeFileSync(revFile, String(revokedAt)); } catch (e) { log("step-up: could not save the revocation time: " + e.message); } log("step-up: every unlocked device was locked (revoke all)"); emit({ type: "revoke_all" }); return revokedAt; }
+  const expiryOf = (req) => { const m = /(?:^|;\s*)pi_step=(\d+)\.([\w-]+)/.exec(String(req.headers.cookie || "")); return m ? Number(m[1]) : 0; };
   function valid(req) {
     const { active } = load(); if (active === undefined && !passkeys.enabled()) return true; // no factor configured: step-up off
     const mat = material(); if (!mat) return false;                                           // secret file present but unusable: locked
     const m = /(?:^|;\s*)pi_step=(\d+)\.([\w-]+)/.exec(String(req.headers.cookie || "")); if (!m) return false;
     const exp = Number(m[1]); if (!(exp > now()) || exp - now() > ttlMs + 60000) return false;
+    if (exp - ttlMs <= revokedAt) return false;                                               // issued before the last revoke-all
     const want = Buffer.from(sign(mat, exp, ident(req))), got = Buffer.from(m[2]);
     return want.length === got.length && crypto.timingSafeEqual(want, got);
   }
@@ -86,12 +99,13 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
   const lockedFor = (req) => { const t = now(), f = fails.get(ident(req)); return Math.max(g.until > t ? g.until - t : 0, f && f.until > t ? f.until - t : 0); };
   function noteFailure(req) {
     const id = ident(req), t = now(), f = fails.get(id) || { n: 0, until: 0 };
-    f.n += 1; if (f.n >= maxFails) { f.until = t + lockMs; f.n = 0; log("step-up: locked " + id + " after repeated failures"); }
+    f.n += 1; if (f.n >= maxFails) { f.until = t + lockMs; f.n = 0; log("step-up: locked " + id + " after repeated failures"); emit({ type: "lockout", ident: id }); }
     fails.set(id, f);
     if (t - g.start > globalLockMs) g = { n: 0, until: 0, start: t };
-    g.n += 1; if (g.n >= globalFails) { g.until = t + globalLockMs; log("step-up: GLOBAL lockout, too many failures from all sources"); }
+    g.n += 1; if (g.n >= globalFails) { g.until = t + globalLockMs; log("step-up: GLOBAL lockout, too many failures from all sources"); emit({ type: "global_lockout" }); }
   }
-  const noteSuccess = (req, how) => { fails.delete(ident(req)); log("step-up: unlocked " + ident(req) + " (" + how + ")"); };
+  // A factor other than a typed code passed (a passkey): clears the failure count and records the unlock.
+  const noteSuccess = (req, method, name = "") => { const id = ident(req); fails.delete(id); log("step-up: unlocked " + id + " (" + method + (name ? " " + name : "") + ")"); emit({ type: "unlocked", ident: id, method, name: String(name || "") }); };
   const methods = () => { const L = load(); return { totp: !!L.active, totpPending: !!L.pending && L.active === undefined, passkey: passkeys.enabled() }; };
   const last = { a: -1, p: -1 };                                  // newest time-step accepted, kept per secret (a code is only "used" for the secret it came from)
   // Try a code. Returns { ok } or { ok:false, reason: "bad"|"locked"|"replay"|"off", retryMs? }
@@ -109,8 +123,9 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
     if (c <= last[k]) return { ok: false, reason: "replay" };       // a code works once
     last[k] = c; fails.delete(id);
     if (fromPending) {                                              // first correct code from a pending secret: it becomes the active one
-      try { fs.renameSync(pendingFile, file); cache.at = -1e12; last.a = c; last.p = -1; log("step-up: " + (L.active ? "authenticator REPLACED" : "ENABLED") + " (first code accepted from " + id + ")"); } catch (e) { return { ok: false, reason: "off" }; }
-    } else log("step-up: unlocked " + id);
+      // Enrolling is NOT an unlock: it gets its own event type, so the audit log never reads "unlocked" for the first code of a new secret.
+      try { fs.renameSync(pendingFile, file); cache.at = -1e12; last.a = c; last.p = -1; log("step-up: " + (L.active ? "authenticator REPLACED" : "ENABLED") + " (first code accepted from " + id + ")"); emit({ type: "totp_enrolled", ident: id, replaced: !!L.active }); } catch (e) { return { ok: false, reason: "off" }; }
+    } else { log("step-up: unlocked " + id); emit({ type: "unlocked", ident: id, method: "code", name: "" }); }
     return { ok: true };
   }
   // Create (or replace) the pending secret and return its base32 text. The file is locked down to the owner + SYSTEM before it is kept.
@@ -122,7 +137,11 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
   }
   const cancelPending = () => { try { fs.unlinkSync(pendingFile); } catch {} cache.at = -1e12; last.p = -1; };
   const pendingSeed = () => { try { const s = fs.readFileSync(pendingFile, "utf8").trim(); return b32decode(s).length >= 10 ? s : null; } catch { return null; } };
-  return { enabled, broken, ident, lockedFor, noteFailure, noteSuccess, methods, pending: () => !!load().pending && load().active === undefined, hasPending: () => !!load().pending, createPending, cancelPending, pendingSeed, issue, valid, attempt, _cacheReset: () => { cache.at = -1e12; } };
+  // Forget what was read from the secret files; the next call reads them again. Call it when the set of passkeys changes (the cookie key depends on it).
+  const refresh = () => { cache.at = -1e12; };
+  // Does shipping need a fresh authenticator code (a TOTP secret is active)? With a passkey only there is no code to type, so the unlocked session is what counts.
+  const needsFreshCode = () => !!load().active;
+  return { enabled, broken, ident, lockedFor, noteFailure, noteSuccess, methods, pending: () => !!load().pending && load().active === undefined, hasPending: () => !!load().pending, createPending, cancelPending, pendingSeed, issue, valid, attempt, revokeAll, expiryOf, refresh, needsFreshCode, clearCookie };
 }
 
 // Owner + SYSTEM only. Granted by SID, never by name: on some machines the user and the computer share a name and icacls resolves it to the MACHINE.
@@ -136,4 +155,4 @@ function lockDownFile(f) {
   execFileSync(require("path").join(sys, "icacls.exe"), [f, "/inheritance:r", "/grant:r", "*" + sid + ":F", "*S-1-5-18:F"], { stdio: "ignore", windowsHide: true });
 }
 
-module.exports = { createStepUp, lockDownFile, b32encode, b32decode, hotp, totpMatch };
+module.exports = { createStepUp, clearCookie, COOKIE, lockDownFile, b32encode, b32decode, hotp, totpMatch };

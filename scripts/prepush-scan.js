@@ -1,10 +1,11 @@
 // Pre-push safety scan: fails if a file that would be committed contains a secret or one of YOUR identifiers.
 //   node scripts/prepush-scan.js            scan what git would track (git ls-files + untracked, minus .gitignore); outside a repo: walk the folder
 //   node scripts/prepush-scan.js --history  also scan every commit in the history (git log -p), for a repo that already has commits
+//   node scripts/prepush-scan.js --pushed   the pre-push hook's mode: the files plus only the commits being pushed (read from stdin, see below)
 // Two layers:
 //   1. built-in secret patterns (GitHub / Anthropic / Google / Slack tokens, private keys, JWTs, quoted long values on key-ish names)
 //   2. scripts/.pii-denylist.txt (git-ignored): one case-insensitive regex per line, # comments. Put real emails, device names, the tailnet name,
-//      server hostnames, your Windows user name, real tailnet IPs there. Matches are printed redacted so the log itself does not leak them.
+//      server hostnames, your Windows user name, real tailnet IPs there. Matches are printed redacted, and the entry by number (never the pattern), so the log itself does not leak them.
 // Exit code 1 when anything is found, 3 when clean but there is no denylist (so "clean" never means "not checked for PII").
 "use strict";
 const fs = require("fs"), path = require("path"), { spawnSync } = require("child_process");
@@ -21,7 +22,7 @@ const SKIP_DIR = new Set([".git", "node_modules", "data", "local", ".vscode", ".
 const SKIP_EXT = /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|otf|zip|gz|pdf|mp4|wasm)$/i;
 const denyFile = path.join(__dirname, ".pii-denylist.txt");
 const deny = fs.existsSync(denyFile)
-  ? fs.readFileSync(denyFile, "utf8").split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map((l) => { try { return [l, new RegExp(l, "i")]; } catch { console.error("bad denylist regex: " + l); process.exit(2); } })
+  ? fs.readFileSync(denyFile, "utf8").split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map((l, i) => { try { return ["entry #" + (i + 1), new RegExp(l, "i")]; } catch { console.error("bad denylist regex (entry #" + (i + 1) + ")"); process.exit(2); } })   // findings name the entry by number, never print the pattern itself
   : [];
 const redact = (s) => (s.length <= 6 ? "***" : s.slice(0, 3) + "..." + "*".repeat(Math.min(6, s.length - 3)));
 const esc = (x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
@@ -50,10 +51,14 @@ function scanText(label, text) {
   text.split("\n").forEach((line, i) => {
     if (line.length > 4000) return;
     for (const [name, re] of SECRETS) { const m = re.exec(line); if (m) findings.push(label + ":" + (i + 1) + "  " + name + "  " + redact(m[0])); }
-    for (const [src, re] of deny) { const m = re.exec(line); if (m) findings.push(label + ":" + (i + 1) + "  your identifier /" + src + "/  " + redact(m[0])); }
+    for (const [src, re] of deny) { const m = re.exec(line); if (m) findings.push(label + ":" + (i + 1) + "  your identifier (denylist " + src + ")  " + redact(m[0])); }
   });
 }
 let n = 0;
+// --pushed: the hook's stdin ("<local ref> <local sha> <remote ref> <remote sha>" per ref). A push that only deletes branches adds nothing, so there is nothing to scan.
+let pushedInput = ""; if (process.argv.includes("--pushed")) { try { if (!process.stdin.isTTY) pushedInput = fs.readFileSync(0, "utf8"); } catch { /* no stdin: only the files are scanned */ } }
+const pushedRefs = pushedInput.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => l.split(/\s+/));
+if (process.argv.includes("--pushed") && pushedRefs.length && pushedRefs.every((r) => /^0+$/.test(r[1] || "0"))) { console.log("nothing to scan: this push only deletes"); console.log("clean"); process.exit(deny.length ? 0 : 3); }
 for (const f of files()) {
   if (SKIP_EXT.test(f) || f.split(/[\\/]/).some((p) => SKIP_DIR.has(p)) || path.resolve(root, f) === denyFile) continue;
   let t; try { t = fs.readFileSync(path.join(root, f), "utf8"); } catch { continue; } if (t.includes("\0")) continue;
@@ -62,6 +67,21 @@ for (const f of files()) {
 if (process.argv.includes("--history")) {
   const h = spawnSync("git", ["log", "-p", "--all", "--no-color", "--no-ext-diff"], { cwd: root, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
   if (h.status === 0) { n++; scanText("history", h.stdout.split("\n").filter((l) => l.startsWith("+") || l.startsWith("commit ") || l.startsWith("Author:")).join("\n")); }
+}
+// --pushed (what the pre-push hook runs): the current files (above) plus ONLY the commits this push adds. git hands the hook "<local ref> <local sha> <remote ref> <remote sha>" lines on stdin.
+// A new branch (remote sha all zeros) is scanned as "commits not on any remote". Commits already on the remote are not re-scanned: they are already published, so blocking on them
+// can never prevent a leak, it only makes every later push fail forever. `--history` stays for a deliberate full audit. If the commit list cannot be read the scan fails closed.
+if (process.argv.includes("--pushed")) {
+  const logOf = (args) => spawnSync("git", ["log", "-p", "--no-color", "--no-ext-diff", ...args], { cwd: root, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
+  const added = (t) => t.split("\n").filter((l) => l.startsWith("+") || l.startsWith("commit ") || l.startsWith("Author:")).join("\n");
+  for (const ref of pushedRefs) {
+    const [, localSha, , remoteSha] = ref;
+    if (!localSha || /^0+$/.test(localSha)) continue;                                  // a branch being deleted adds no commits
+    let h = /^0+$/.test(remoteSha || "0") ? null : logOf([remoteSha + ".." + localSha]);
+    if (!h || h.status !== 0) h = logOf([localSha, "--not", "--remotes"]);             // new branch, or a remote sha this clone does not have
+    if (h.status !== 0) { console.error("pre-push scan: could not list the commits being pushed: " + String(h.stderr).split("\n")[0]); process.exit(2); }
+    n++; scanText("pushed", added(h.stdout));
+  }
 }
 const uniq = [...new Set(findings)];
 console.log("scanned " + n + " file(s) with " + SECRETS.length + " secret patterns and " + deny.length + " denylist entr" + (deny.length === 1 ? "y" : "ies") + (deny.length ? "" : "  (NO DENYLIST: create scripts/.pii-denylist.txt)"));
