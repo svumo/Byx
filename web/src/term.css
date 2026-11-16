@@ -123,12 +123,73 @@
 .tb-err { color: var(--err); }
 .modal-foot:has(.swap-foot) { padding: 14px 20px; }
 
+/* move sheet: continue my last message, and re-auth for a signed-out account */
+.swap-carry { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: var(--r-m); background: var(--bg1); cursor: pointer; min-height: 44px; }
+.swap-carry input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--run); }
+.swap-carry span { display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.4; min-width: 0; }
+.swap-carry small { color: var(--tx3); font-size: 12px; }
+.swap-reauth { display: flex; flex-direction: column; gap: 8px; }
+.swap-ra { padding: 10px 12px; border: 1px solid rgba(255, 107, 107, .4); border-radius: var(--r-m); background: rgba(255, 107, 107, .05); }
+.tbanner--reauth { flex-wrap: wrap; }
+.tbanner--reauth .acc-ra { flex: 1 1 100%; margin-top: 0; }
+.pk-link { color: inherit; text-decoration: none; }
+.pk-link:hover .pk-line-t { text-decoration: underline; }
+
+/* attachment changes for this chat: "Attached skill X, queued until Claude finishes" / "Claude told" */
+.tnotes-host:empty { display: none; }
+.tnotes-host .achip { margin: 0 0 8px; width: auto; max-width: 100%; flex-wrap: wrap; overflow-wrap: anywhere; }
+
+/* queued follow-ups: messages typed while Claude works, sent when it is idle */
+.tqueue-host:empty, .tqueue-host[hidden] { display: none; }
+.tqueue { margin-bottom: 10px; border: 1px solid var(--line2); border-radius: 14px; background: var(--bg1); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.tqueue-h { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; }
+.tqueue-h .btn { height: 32px; }
+.tqueue-t { color: var(--tx3); font-size: 12.5px; min-width: 0; }
+.tqueue-i { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 8px; border-radius: var(--r-m); background: var(--bg2); }
+.tqueue-i.err { border: 1px solid rgba(255, 107, 107, .5); }
+.tqueue-x { flex: 1; min-width: 0; font-size: 13px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tqueue-c { height: 32px; flex: none; }
+
 /* raw terminal */
 .raw { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .raw-msg { position: absolute; inset: 0 0 auto 0; z-index: 1; padding: 14px 20px; color: var(--tx3); font-size: 13px; background: var(--bg1); }
-.raw-screen { flex: 1; min-height: 0; min-width: 0; padding: 8px 10px; overflow: hidden; }
+.raw-screen { flex: 1; min-height: 0; min-width: 0; padding: 8px 10px; overflow: hidden; touch-action: none; overscroll-behavior: contain; }   /* a swipe is handled in termRaw.js (it sends wheel events) */
 .raw-keys { flex: none; display: flex; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); overflow-x: auto; }
 .raw-key { height: 32px; padding: 0 12px; font-size: 12.5px; }
+
+/* Claude's own questions on the card (termForm.js): question form, plan, review page */
+.qf { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.qf-q { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.qf-h { display: flex; align-items: center; gap: 8px; }
+.qf-chip { font-size: 11.5px; font-weight: 600; letter-spacing: .02em; padding: 2px 9px; border-radius: 999px; background: var(--bg0); border: 1px solid var(--line); color: var(--tx2); }
+.qf-n { font-size: 12px; color: var(--tx3); }
+.qf-text-q { font-size: 14.5px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.qf-opts { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.qf-opt { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg0); cursor: pointer; min-width: 0; }
+.qf-opt:has(input:checked) { border-color: var(--run); }
+.qf-opt input[type="checkbox"], .qf-opt input[type="radio"] { margin: 2px 0 0; flex: none; width: 18px; height: 18px; }
+.qf-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.qf-t b { font-weight: 600; font-size: 13.5px; overflow-wrap: anywhere; }
+.qf-t small { color: var(--tx3); font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.qf-opt--other { align-items: center; }
+.qf-opt--other .qf-text { flex: 1; min-width: 0; width: auto; }
+.qf-submit { min-width: 140px; }
+.qf-plan-text { margin: 0; max-height: 40vh; overflow: auto; background: var(--bg0); white-space: pre-wrap; overflow-wrap: anywhere; }
+.qf-plan { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.qf-plan .tneeds-b { flex-direction: column; align-items: stretch; }
+.qf-plan .btn, .qf-review .btn { height: auto; min-height: 44px; padding-top: 8px; padding-bottom: 8px; white-space: normal; text-align: left; line-height: 1.35; justify-content: flex-start; overflow-wrap: anywhere; }       /* the screen's own words can be long */
+.qf-review { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.qf-ans { display: flex; flex-direction: column; gap: 1px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg0); min-width: 0; overflow-wrap: anywhere; }
+.qf-ans-q { font-size: 12.5px; color: var(--tx3); }
+
+.task { display: flex; flex-direction: column; gap: 10px; padding: 8px 4px 4px; min-width: 0; }
+.task-q { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.task-t { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-weight: 600; font-size: 13.5px; overflow-wrap: anywhere; }
+.task-o { display: flex; flex-wrap: wrap; gap: 6px; }
+.task-opt { font-size: 12.5px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--tx3); }
+.task-opt.on { color: var(--tx); border-color: var(--run); }
+.task-a { font-size: 13px; color: var(--tx2); overflow-wrap: anywhere; }
+.tplan { margin: 0; max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* notification control (Settings) */
 .ntf-wrap { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
@@ -148,6 +209,8 @@
   .tneeds { padding: 12px; }
   .tneeds-b .btn { min-height: 44px; flex: 1 1 auto; }
   .swrow { min-height: 52px; }
+  .tqueue-h .btn, .tqueue-c { min-height: 44px; }
+  .swap-ra .btn, .tbanner--reauth .btn { min-height: 44px; }
   .swap-foot .btn { min-height: 44px; flex: 1 1 auto; }
   .swtag { display: none; }
   .modal--swap { max-height: 100%; }
@@ -155,4 +218,33 @@
   .tswap { gap: 8px; }
   .tswap-pill { height: auto; min-height: 30px; padding: 4px 12px; flex-wrap: wrap; justify-content: center; white-space: normal; }
   .ttrail { order: 5; }
+}
+
+/* phone: one slim header row (menu, title with project + status under it, Stop, Chat/Terminal switch) and one chip row under the composer */
+@media (max-width: 899px) {
+  .tchat .chat-head { flex-wrap: nowrap; row-gap: 0; min-height: 56px; padding: 6px 10px; gap: 8px; }
+  .tchat .chat-title { flex: 1 1 auto; min-width: 0; gap: 2px; }
+  .tchat .chat-sub { flex-wrap: nowrap; align-items: center; gap: 8px; min-width: 0; overflow: hidden; }
+  .tchat .chat-sub .chip { height: 20px; padding: 0; background: none; font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .tchat .chat-sub .pill { height: 20px; padding: 0; background: none; font-size: 12px; gap: 6px; flex: none; }
+  .tchat .chat-head .grow { display: none; }
+  .tchat .chat-head .btn--stop { flex: none; height: 44px; padding: 0 12px; }
+  .tchat .chat-head .seg { flex: none; height: 44px; }
+  .tchat .chat-head .seg button { padding: 0 12px; }
+  .tchat .ttabs { display: none; }
+
+  /* composer: attach, text and send share one line; model / mode / account sit on a single scrolling row under it */
+  .tchat .composer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; column-gap: 4px; row-gap: 6px; padding: 6px 8px 8px; }
+  .tchat .composer .cbar { display: contents; }
+  .tchat .composer .previews { grid-column: 1 / -1; order: 0; }
+  .tchat .composer .cbar > .iconbtn { order: 1; width: 44px; height: 44px; }
+  .tchat .composer .ta { order: 2; padding: 10px 4px; }
+  .tchat .composer .sendbtn { order: 3; margin-left: 0; }
+  .tchat .composer .chips { order: 4; grid-column: 1 / -1; flex-wrap: nowrap; overflow-x: auto; gap: 6px; scrollbar-width: none; padding: 0 2px; }
+  .tchat .composer .chips::-webkit-scrollbar { display: none; }
+  .tchat .composer .chips .chip { flex: none; height: 34px; padding: 0 12px; }
+}
+@media (max-width: 899px) {
+  .tchat .chat-head .btn--stop { width: 44px; padding: 0; justify-content: center; }
+  .tchat .chat-head .btn--stop .btn-t { display: none; }   /* the red square is the label (aria-label says Stop); the pulsing time beside the title says it is running */
 }

@@ -1,13 +1,13 @@
 // The @ mention menu: finding the "@word" at the caret, building the five lists from real data, filtering and ranking. Pure and
 // DOM-free (unit-tested in node). Sources, all real: /api/projects (Projects), /api/v2/skills (Skills), wf_overview (Workflows),
-// /api/servers (Servers), the pi sessions plus Claude terminals (Agents).
+// /api/servers (Servers), the Claude terminals (Agents).
 import { buildAgents, STATUS_LABEL } from "./fleet.js";
 import { projectOf } from "./group.js";
 import { serverState } from "./servers.js";
 
-export const KINDS = [["all", "All"], ["project", "Projects"], ["skill", "Skills"], ["workflow", "Workflows"], ["server", "Servers"], ["agent", "Agents"]];
-export const GROUP_TITLE = { project: "Projects", skill: "Skills", workflow: "Workflows", server: "Servers", agent: "Agents" };
-export const EMPTY_TEXT = { project: "No projects found", skill: "No skills found", workflow: "No workflows yet", server: "No ssh servers in ~/.ssh/config", agent: "No agents running" };
+export const KINDS = [["all", "All"], ["project", "Projects"], ["skill", "Skills"], ["workflow", "Workflows"], ["server", "Servers"], ["agent", "Agents"], ["prompt", "Prompts"]];
+export const GROUP_TITLE = { project: "Projects", skill: "Skills", workflow: "Workflows", server: "Servers", agent: "Agents", prompt: "Prompts" };
+export const EMPTY_TEXT = { project: "No projects found", skill: "No skills found", workflow: "No workflows yet", server: "No ssh servers in ~/.ssh/config", agent: "No agents running", prompt: "No saved prompts yet. Add one in Library > Prompts" };
 
 /** The "@query" the caret is in: the @ must start the text or follow whitespace, and the query stays on one line. -> { start, query } | null */
 export function mentionAt(text, caret) {
@@ -23,14 +23,23 @@ export function insertMention(text, start, caret, name) {
   return { text: text.slice(0, start) + ins + text.slice(caret), caret: start + ins.length };
 }
 
+/** Text after replacing the "@query" with a saved prompt's text (no "@", no extra space) -> { text, caret }. */
+export function insertPrompt(text, start, caret, body) {
+  return { text: text.slice(0, start) + body + text.slice(caret), caret: start + body.length };
+}
+
 const statusTone = { running: "run", needs: "needs", idle: "idle", failed: "failed", stopped: "idle" };
 
 /**
  * Every mentionable thing as { kind, id, name, detail, note, tone, dot }. tone colours the note (online/running green, needs amber,
  * failed red, else grey); dot is the small coloured dot (entity colours: projects teal, skills pink, workflows accent).
  */
-export function buildMentionItems({ projects = [], skills = [], workflows = [], servers = [], sessions = [], terminals = [], v2terms = [], chatAcc = {} } = {}) {
+export function buildMentionItems({ projects = [], skills = [], workflows = [], servers = [], terminals = [], v2terms = [], prompts = [] } = {}) {
   const items = [];
+  for (const p of prompts) {
+    const first = String(p.body || "").split(/\r?\n/).find((l) => l.trim()) || "";
+    items.push({ kind: "prompt", id: p.id, name: p.title, detail: first.trim().slice(0, 120), body: p.body, note: "", tone: "", dot: "var(--tx2)" });
+  }
   for (const p of projects) {
     const n = workflows.filter((w) => w.projectId === p.name).length;
     items.push({ kind: "project", id: p.name, name: p.name, detail: p.path || "", note: n ? n + " workflow" + (n === 1 ? "" : "s") : "", tone: "", dot: "var(--proj)" });
@@ -48,7 +57,7 @@ export function buildMentionItems({ projects = [], skills = [], workflows = [], 
     items.push({ kind: "server", id: s.alias, name: s.alias, detail: (s.user ? s.user + "@" : "") + (s.host || s.alias), note: ok ? "reachable" : tried ? "not reachable" : "not checked", tone: ok ? "run" : tried ? "failed" : "idle", dot: ok ? "var(--live)" : tried ? "var(--err)" : "var(--rest)" });
   }
   const seen = new Set();
-  const agents = buildAgents({ sessions, terminals, chatAcc });
+  const agents = buildAgents({ terminals });
   for (const t of v2terms) if (t && t.id && !agents.some((a) => a.id === t.id)) agents.push({ id: t.id, title: t.title || t.name || "Claude terminal", cwd: t.cwd || "", pid: null, account: t.account || "", status: ({ running: "running", needs_you: "needs", failed: "failed", stopped: "stopped" })[t.status] || "idle" });
   for (const a of agents) {
     if (seen.has(a.key || a.id)) continue; seen.add(a.key || a.id);

@@ -1,6 +1,7 @@
 // Read-only catalogue of skills / commands / agents / MCP servers / plugins that were migrated but are NOT installed.
 // Nothing here installs, enables or executes anything. It only lists what is on disk under the library root so it shows up in the UI.
 const fs = require("fs"), path = require("path");
+const { isInside } = require("./paths");
 
 const SAFE = /^(?!\.{1,2}$)[\w.~@-]{1,120}$/; // item names are directory/file names we created; never accept anything else ("." and ".." included)
 const MAX_TEXT = 200 * 1024;
@@ -141,7 +142,7 @@ function createLibrary(root) {
   const saveProv = (p) => writeJson(path.join(R, "_provenance.json"), p);
   const stripDup = (id) => id.replace(/~\d+$/, "");                 // "access~2" -> "access" (the folder name inside a project)
   const splitMcp = (id) => { const i = String(id).indexOf("::"); return i < 0 ? null : [id.slice(0, i), id.slice(i + 2)]; };
-  const inside = (base, p) => { const b = path.resolve(base) + path.sep, r = path.resolve(p); return r.startsWith(b) && r !== b.slice(0, -1); };
+  const inside = (base, p) => isInside(p, base, { allowEqual: false });   // strictly below base: never base itself
   const looksSecretValue = (v) => typeof v === "string" && (SECRET_VALUE.test(v) || (v.length >= 24 && /^[\w.\-+/=]+$/.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v)));
 
   // Turn a stored MCP definition into one that is safe to write into a repo: secret env/header values become ${VAR} references

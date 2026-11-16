@@ -401,3 +401,39 @@ test("pid: resolved once node-pty reports it, kept on the terminal, in list/info
 test("pid: a node-pty that reports the pid straight away is recorded at once", () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd }); assert.equal(S.m.get(t.id).pid, 4000); assert.equal(S.m.info(t).pid, 4000); S.m.stop();
 });
+
+// ---- what other modules may do to a terminal's state (the bridge, the guard and server.js never assign to the record themselves)
+test("needs flag verbs: flagNeeds only sets an empty flag, clearNeeds({screenOnly}) leaves a hook's flag alone, a keepNeeds write keeps it, a plain write clears it", async () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
+  assert.equal(S.m.flagNeeds(t.id, { type: "screen_question", message: "Which?", at: 1 }), true); assert.equal(t.needsInput.type, "screen_question");
+  assert.equal(S.m.flagNeeds(t.id, { type: "screen_plan", message: "x", at: 2 }), false, "a second flag does not replace the first"); assert.equal(t.needsInput.at, 1);
+  S.m.write(t.id, "\x1b[B", { keepNeeds: true }); assert.ok(t.needsInput, "keys pressed inside a form keep the flag");
+  assert.equal(S.m.clearNeeds(t.id, { screenOnly: true }), true); assert.equal(t.needsInput, null);
+  t.needsInput = { type: "permission_prompt", message: "m", at: 3 };
+  assert.equal(S.m.clearNeeds(t.id, { screenOnly: true }), false, "a flag the hooks set is not the screen's to clear"); assert.ok(t.needsInput);
+  S.m.write(t.id, "1"); assert.equal(t.needsInput, null, "a plain write is an answer");
+  assert.equal(S.m.flagNeeds("t99", { type: "x" }), false); assert.equal(S.m.clearNeeds("t99"), false);
+  S.m.stop();
+});
+test("write({ person }) stamps lastInputAt; a bridge write does not", async () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd });
+  S.m.write(t.id, "a"); assert.ok(!t.lastInputAt); const before = Date.now(); S.m.write(t.id, "b", { person: true }); assert.ok(t.lastInputAt >= before);
+  S.m.stop();
+});
+test("interrupt({ person }): Esc clears the open prompt, is remembered once (takeInterrupted), and onSettled is called after the idle fallback", async () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
+  S.ev(t, { hook_event_name: "UserPromptSubmit", prompt_id: "1" }); await sleep(60); assert.equal(S.m.info(t).status, "busy");
+  t.needsInput = { type: "permission_prompt", message: "m", at: 1 }; let settled = 0;
+  assert.equal(S.m.interrupt(t.id, { person: true, settleMs: 40, onSettled: () => settled++ }), true);
+  assert.equal(S.h().written.at(-1), "\x1b"); assert.equal(t.needsInput, null); assert.equal(S.m.takeInterrupted(t.id), true); assert.equal(S.m.takeInterrupted(t.id), false, "once per interrupt");
+  await sleep(120); assert.equal(S.m.info(t).status, "idle", "no Stop hook for Esc: freed after settleMs"); assert.equal(settled, 1);
+  S.m.stop();
+});
+test("interrupt without options (the guard, runTurn) does not mark the terminal as interrupted", async () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
+  assert.equal(S.m.interrupt(t.id), true); assert.equal(S.m.takeInterrupted(t.id), false); S.m.stop();
+});
+test("setChanging flags the terminal for the usage guard and back", () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd });
+  S.m.setChanging(t.id, true); assert.equal(t.changing, true); S.m.setChanging(t.id, false); assert.equal(t.changing, false); S.m.setChanging("t99", true); S.m.stop();
+});

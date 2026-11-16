@@ -1,0 +1,126 @@
+"use strict";
+// What a terminal is waiting for, read off its screen: Claude's own question forms (AskUserQuestion), plan approval and permission menus. The hooks do not
+// announce all of them, and none of them carries the options, so the bridge reads the emulator's rows (terms.screenLines, v2/dialog.js) and turns them into
+// the `needs` object the chat shows. Split out of v2/terminal-bridge.js so a new kind of dialog changes this file and not the bridge.
+//
+//   const sn = createScreenNeeds({ terms, now, formOpts, formHoldMs, log });
+//   sn.newState()           the per-terminal state the bridge keeps on its watcher (w.scr)
+//   sn.scan(w, t)           look at the screen: two reads in a row confirm a dialog, two misses end it; keeps terminals.js's needs flag equal to what the screen shows
+//   sn.needsOf(w, t)        the `needs` object for a terminal that needs the person (null when it does not)
+//   sn.page(t)              the dialog on the screen right now (v2/dialog.js shape) or null
+//   sn.dialogOf(w, t)       { options:[{ n, label, choice }] } for a plain numbered answer, or null
+//   sn.questionsOf(w)       the questions of a pending AskUserQuestion, from the transcript
+//   sn.ioFor(t)             rows / write / sleep for v2/form-answer.js (keys go in as a person's would, keeping the needs flag)
+//   sn.answered(w, t)       the dialog was answered: forget it and do not look again for a moment
+// `w` is the bridge's watcher for the terminal: it supplies w.scr (state), w.norm (the transcript normaliser, for the pending call) and, with no emulator, w.dialog / w.needsKey.
+const DIALOG = require("./dialog");
+const { surveyForm } = require("./form-answer");
+const { classify, parseDialog } = require("./raw-dialog");
+
+const SCREEN_KINDS = new Set(["question", "review", "plan"]);
+const sleepReal = (ms) => new Promise((r) => setTimeout(r, ms));
+const str = (v, n) => (typeof v === "string" ? v : "").replace(/\s+/g, " ").trim().slice(0, n);
+const sameText = (a, b) => { a = str(a, 400).toLowerCase(); b = str(b, 400).toLowerCase(); return !!a && !!b && (a.startsWith(b) || b.startsWith(a)); };
+const optOut = (o) => ({ n: o.n, label: o.label, description: o.description || "", choice: classify(o.label), checked: o.checked == null ? undefined : o.checked, other: o.other || undefined, chat: o.chat || undefined });
+const formQuestion = (d) => ({ question: str(d.question, 400), header: str(d.header || (d.tabs[0] && d.tabs[0].label), 40), multiSelect: !!d.multi,
+  options: d.options.filter((o) => !o.other && !o.chat).map((o) => ({ label: str(o.label, 120), description: str(o.description, 300) })) });
+const newState = () => ({ d: null, at: 0, sig: "", cand: "", seen: 0, miss: 0, hold: 0, busy: false, last: null, has: false, form: null, tried: false });
+
+// The newest AskUserQuestion / ExitPlanMode call that has no result yet, from the transcript: clean question text, option descriptions and all the questions at once
+function pendingCall(w, name) {
+  if (!w.norm) return null;
+  const items = w.norm.items();
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]; if (it.type !== "message" || it.role !== "assistant" || it.sidechain) continue;
+    for (let j = it.blocks.length - 1; j >= 0; j--) { const b = it.blocks[j]; if (b.type === "tool_use" && b.name === name && b.status === "running") return b; }
+  }
+  return null;
+}
+function questionsOf(w) {
+  const b = pendingCall(w, "AskUserQuestion"), qs = b && b.input && Array.isArray(b.input.questions) ? b.input.questions : null;
+  if (!qs || !qs.length || qs.length > 4) return null;
+  const out = qs.map((q) => ({ question: str(q && q.question, 400), header: str(q && q.header, 40), multiSelect: !!(q && q.multiSelect),
+    options: (Array.isArray(q && q.options) ? q.options : []).slice(0, 8).map((o) => ({ label: str(o && o.label, 120), description: str(o && o.description, 300) })).filter((o) => o.label) }));
+  return out.every((q) => q.question && q.options.length >= 2) ? out : null;
+}
+
+function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 1500, sleep = sleepReal, log = () => {} }) {
+  const rowsOf = (t) => (t.p && typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null);
+  // keys go to the PTY exactly as a person's would, but keep terminals.js's needs flag: the form is still open until the last key
+  const ioFor = (t) => ({ rows: () => terms.screenLines(t.id), sleep, write: (k) => terms.write(t.id, k, { keepNeeds: true }) });
+  const page = (t) => { const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null; return rows ? DIALOG.parseScreen(rows) : null; };
+
+  function surveyDialog(w, t) {
+    const s = w.scr; s.busy = true;
+    surveyForm(ioFor(t), formOpts)
+      .then((pages) => { if (pages) s.form = pages.map((p) => ({ question: str(p.question, 400), header: str(p.header, 40), multiSelect: !!p.multiSelect, options: p.options.map((o) => ({ label: str(o.label, 120), description: str(o.description, 300) })) })); })
+      .catch((e) => log("terminal bridge: " + w.id + ": reading the form: " + e.message))
+      .finally(() => { s.busy = false; s.cand = ""; s.seen = 0; });      // the card shows after two more reads of the page it is back on
+  }
+
+  // Claude's own question forms and plan approval are found on the screen. Two reads in a row confirm a dialog and two misses end it, so a half-painted frame
+  // never shows or hides a card. While a form is being filled in, or just after an answer, nothing is scanned.
+  function scan(w, t) {
+    const s = w.scr, rows = rowsOf(t);
+    s.has = !!rows;
+    if (s.busy || now() < s.hold) return;
+    const d = rows ? DIALOG.parseScreen(rows) : null; s.last = d;
+    if (d && SCREEN_KINDS.has(d.kind)) {
+      const sig = d.kind === "plan" ? "plan" : "form";             // a form keeps one identity across its pages
+      if (s.cand === sig) s.seen++; else { s.cand = sig; s.seen = 1; }
+      s.miss = 0;
+      if (s.seen >= 2) {
+        const fresh = !s.d || s.sig !== sig;
+        // Claude writes its AskUserQuestion call to the transcript only after it is answered, so the whole form is read off the screen: a one-question form is
+        // its own page; a form with several questions is paged through once (Right to the last tab, Left back) before the card shows.
+        if (d.kind === "question" && fresh && !s.tried && d.tabs.length >= 2 && d.tabs.every((x) => !x.done) && !questionsOf(w)) { s.tried = true; surveyDialog(w, t); return; }
+        if (fresh) { s.at = now(); s.sig = sig; if (d.kind === "question" && d.tabs.length < 2 && !s.form) s.form = [formQuestion(d)]; }
+        s.d = d;
+      } else if (s.d) s.d = d;
+    } else {
+      s.cand = ""; s.seen = 0;
+      if (s.d && ++s.miss >= 2) { s.d = null; s.sig = ""; s.form = null; s.tried = false; }
+    }
+    // terminals.js's flag is what the usage guard and every other reader looks at: keep it equal to what the screen shows
+    if (s.d) terms.flagNeeds(t.id, { type: "screen_" + s.d.kind, message: s.d.question || "", at: s.at });          // only sets it when the hooks have not already
+    else terms.clearNeeds(t.id, { screenOnly: true });                                                         // only a flag the screen set: a hook's own flag is the hooks' to clear
+  }
+
+  function needsOf(w, t) {
+    if (!t.needsInput) return null;
+    const hookKind = /elicit|question/i.test(String(t.needsInput.type)) ? "question" : "permission";
+    const base = { message: String(t.needsInput.message || ""), at: t.needsInput.at };
+    if (w.scr.has) {                                                    // read from the screen
+      const d = w.scr.d || w.scr.last;
+      if (d && d.kind === "question") {
+        const qs = questionsOf(w) || w.scr.form, first = qs && sameText(qs[0].question, d.question) && d.tabs.every((x) => !x.done) ? qs : null;
+        return { ...base, kind: "question", question: d.question, options: d.options.map(optOut), choices: [], page: { header: d.header, multi: d.multi, tabs: d.tabs, cursor: d.cursor, submitRow: d.submitRow }, form: first ? { questions: first } : null };
+      }
+      if (d && d.kind === "review") return { ...base, kind: "review", question: d.question, options: d.options.map((o) => ({ n: o.n, label: o.label, choice: /^submit/i.test(o.label) ? "allow_once" : /^cancel/i.test(o.label) ? "deny" : null })), choices: [], review: { answers: d.answers, warning: d.warning } };
+      if (d && (d.kind === "plan" || d.kind === "permission")) {
+        const options = d.options.map((o) => ({ n: o.n, label: o.label, choice: classify(o.label) })), choices = [];
+        for (const c of ["allow_once", "allow_task", "deny"]) if (options.some((o) => o.choice === c)) choices.push(c);
+        const pb = d.kind === "plan" ? pendingCall(w, "ExitPlanMode") : null;
+        return { ...base, kind: d.kind, question: d.question, options, choices, plan: pb && pb.input && typeof pb.input.plan === "string" ? pb.input.plan.slice(0, 20000) : undefined };
+      }
+      return { ...base, kind: hookKind, question: "", options: [], choices: [] };      // the hook fired, the screen does not show it (yet)
+    }
+    const key = (t.outTotal || 0) + ":" + t.needsInput.at;              // no emulator: the old read of the raw bytes
+    if (w.needsKey !== key) { w.needsKey = key; w.dialog = parseDialog(String(t.buf || "").slice(-8000)); }
+    const d = w.dialog;
+    return { ...base, kind: hookKind, question: d ? d.question : "", options: d ? d.options : [], choices: d ? d.choices : [] };
+  }
+
+  // The numbered menu a plain answer ("allow_once", "option 2" ...) is pressed against, or null when the question is not on the screen.
+  function dialogOf(w, t) {
+    if (w.scr.has) { const sd = DIALOG.parseScreen(terms.screenLines(t.id)); return sd ? { options: sd.options.map((o) => ({ n: o.n, label: o.label, choice: classify(o.label) })) } : null; }
+    return parseDialog(String(t.buf || "").slice(-8000));
+  }
+
+  // A screen-found dialog is over once it is answered: forget it, and do not look again for a moment (the old frame is still on the screen for a little)
+  const answered = (w, t) => { w.scr.d = null; w.scr.sig = ""; w.scr.form = null; w.scr.tried = false; w.scr.hold = now() + formHoldMs; terms.clearNeeds(t.id, { screenOnly: true }); };
+
+  return { newState, scan, needsOf, page, dialogOf, questionsOf, ioFor, answered };
+}
+
+module.exports = { createScreenNeeds };

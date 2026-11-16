@@ -1,0 +1,65 @@
+// The cards for what Claude asks on its own screen, beyond a numbered permission menu: its question form (one or several questions, single or multiple choice,
+// and the person's own words), the plan it wants approval for, and the review page of a longer form. The card only collects the choice; the server types it
+// into the terminal (v2/form-answer.js) and checks the screen as it goes.
+import { h } from "../lib/dom.js";
+import { createForm } from "../lib/termData.js";
+
+/**
+ * questionCard({ form, sent, onSubmit(answers), onTerminal }) -> { el, destroy }
+ *  form: { questions: [{ question, header, multiSelect, options: [{ label, description }] }], canOther, page }
+ *  sent: the answer is on its way (the card is locked). onTerminal: "answer it in the Terminal tab".
+ */
+export function questionCard({ form, sent, onSubmit, onTerminal }) {
+  let locked = !!sent; const fm = createForm(form.questions), note = h("div", { class: "tneeds-m", hidden: true }), btn = h("button", { type: "button", class: "btn btn--primary qf-submit" }, "Send answer" + (form.questions.length > 1 ? "s" : ""));
+  const sync = () => { btn.disabled = locked || !fm.complete(); };
+  const blocks = form.questions.map((q, i) => {
+    const multi = !!q.multiSelect, group = "qf-" + Math.random().toString(36).slice(2, 8) + "-" + i, inputs = [];
+    const row = (inputEl, body, cls) => h("label", { class: "qf-opt" + (cls || "") }, inputEl, body);
+    const opts = q.options.map((o, j) => {
+      const inp = h("input", { type: multi ? "checkbox" : "radio", name: group, disabled: locked, "aria-label": o.label });
+      inp.addEventListener("change", () => { fm.pick(i, j); refresh(); });
+      inputs.push(inp);
+      return row(inp, h("span", { class: "qf-t" }, h("b", null, o.label), o.description ? h("small", null, o.description) : null));
+    });
+    let otherInp = null, otherBox = null;
+    if (form.canOther) {
+      otherBox = h("input", { type: multi ? "checkbox" : "radio", name: group, disabled: locked, "aria-label": "Something else" });
+      otherInp = h("input", { type: "text", class: "field qf-text", placeholder: "Something else…", maxlength: "500", disabled: locked, "aria-label": "Your own answer to: " + q.question, autocomplete: "off" });
+      otherInp.addEventListener("input", () => { fm.setOther(i, otherInp.value); refresh(); });
+      otherBox.addEventListener("change", () => { if (otherBox.checked) otherInp.focus(); });
+      otherInp.addEventListener("focus", () => { if (!multi) otherBox.checked = true; });
+      opts.push(row(otherBox, otherInp, " qf-opt--other"));
+    }
+    const refresh = () => {
+      inputs.forEach((inp, j) => { inp.checked = fm.picked(i, j); });
+      if (otherBox) otherBox.checked = !!fm.other(i).trim();
+      if (otherInp && otherInp.value !== fm.other(i)) otherInp.value = fm.other(i);
+      block.classList.toggle("qf-q--done", fm.done(i)); sync();
+    };
+    const block = h("div", { class: "qf-q", role: "group", "aria-label": q.question },
+      h("div", { class: "qf-h" }, q.header ? h("span", { class: "qf-chip" }, q.header) : null, h("span", { class: "qf-n" }, multi ? "choose any" : "choose one")),
+      h("div", { class: "qf-text-q" }, q.question), h("div", { class: "qf-opts" }, ...opts));
+    return block;
+  });
+  btn.addEventListener("click", () => { if (!btn.disabled) onSubmit(fm.answers()); });
+  sync();
+  const el = h("div", { class: "qf" }, ...blocks, note, h("div", { class: "tneeds-b" }, btn, onTerminal ? h("button", { type: "button", class: "btn btn--ghost", onClick: onTerminal }, "Answer in Terminal") : null));
+  const setLock = (on, text) => { locked = on; el.querySelectorAll("input").forEach((x) => { x.disabled = on; }); note.hidden = !text; note.textContent = text || ""; sync(); };
+  return { el, lock: (text) => setLock(true, text), unlock: () => setLock(false, "") };
+}
+
+/** The plan Claude wants approved: the plan text (when known), then one button per option on the screen (its own words: they say what each choice does). */
+export function planBlock(nv, { sent, onPick }) {
+  return h("div", { class: "qf-plan" },
+    nv.plan ? h("pre", { class: "qf-plan-text" }, h("code", null, nv.plan)) : null,
+    h("div", { class: "tneeds-b" }, ...nv.buttons.map((b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : "") + (b.danger ? " btn--danger" : ""), title: b.title, disabled: !!sent, onClick: () => onPick(b.n) }, h("span", { class: "mono nkey" }, String(b.n)), b.title || b.label))));
+}
+
+/** The review page of a longer form: each question with the answer Claude shows, then Submit / Cancel. */
+export function reviewBlock(nv, { sent, onPick }) {
+  const r = nv.review || { answers: [], warning: "" };
+  return h("div", { class: "qf-review" },
+    ...r.answers.map((a) => h("div", { class: "qf-ans" }, h("span", { class: "qf-ans-q" }, a.question), h("b", null, a.answer || "(no answer)"))),
+    r.warning ? h("div", { class: "tneeds-m" }, "⚠ " + r.warning) : null,
+    h("div", { class: "tneeds-b" }, ...nv.buttons.map((b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : "") + (b.danger ? " btn--danger" : ""), disabled: !!sent, onClick: () => onPick(b.n) }, h("span", { class: "mono nkey" }, String(b.n)), b.title || b.label))));
+}

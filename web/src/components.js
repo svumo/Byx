@@ -2,6 +2,8 @@
 import { h } from "./lib/dom.js";
 import { icon } from "./lib/icons.js";
 import { meterLevel } from "./lib/group.js";
+import { usageStatus } from "./lib/usageView.js";
+import { refreshUsage } from "./lib/usageRefresh.js";
 
 /** status: running | idle | needs | failed | stopped */
 export const statusDot = (status, title) => h("span", { class: "dot dot--" + status, title: title || status, role: "img", "aria-label": status });
@@ -33,6 +35,18 @@ export function meter(pct, { small } = {}) {
   const p = Math.max(0, Math.min(100, Math.round(pct || 0)));
   const lvl = meterLevel(p);
   return h("span", { class: "meter" + (lvl !== "ok" ? " meter--" + lvl : "") + (small ? " meter--sm" : ""), role: "img", "aria-label": p + "% used" }, h("i", { style: { width: p + "%" } }));
+}
+
+/**
+ * The small refresh icon next to a usage meter. Asks the server for a fresh poll (usage_refresh); spins while it waits. `st` is the app state (usageBusy).
+ */
+export const usageRefreshButton = (st) => h("button", { class: "iconbtn uref" + (st && st.usageBusy ? " uref--busy" : ""), type: "button", "aria-label": "Refresh usage", title: "Refresh the usage numbers now", disabled: !!(st && st.usageBusy), onClick: (e) => { e.stopPropagation(); refreshUsage(); } }, icon("refresh", 14));
+
+/** A loud little label for numbers that cannot be trusted: "Stale" (warning colour) or "Signed out" (error colour), with the reason on hover. Null when all is well. */
+export function staleBadge(row) {
+  const s = usageStatus(row);
+  if (s.level === "ok") return null;
+  return h("span", { class: "ubadge ubadge--" + s.level, title: s.reason || s.label, role: "status" }, s.label);
 }
 
 export const button = (label, { variant, onClick, icon: ic, title, disabled } = {}) =>

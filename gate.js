@@ -3,7 +3,7 @@
 //
 //   createGate({ logins, devices, whois, tokenFile, totpFile, passkeysFile, ... }) -> gate
 //   gate.checkHttp(req)     -> a decision for a plain HTTP request:   allow | redirect (308) | unlock (303 to /unlock) | locked (401) | deny (403)
-//   gate.checkUpgrade(req)  -> a decision for /ws, /term-ws and /bridge: allow | deny
+//   gate.checkUpgrade(req)  -> a decision for /ws and /term-ws: allow | deny
 //   gate.reply(res, d)      -> writes the response for any decision that is not "allow"
 //   gate.serve(req, res, d) -> serves the pages the gate owns once a request is allowed (/unlock, /api/stepup, /2fa, /api/passkey/*); true when it did
 //   gate.writeAllowed(req)  -> the CSRF guard every state-changing endpoint uses (same-origin + X-Pi-Web + JSON)
@@ -125,12 +125,12 @@ function createGate(o) {
     return { type: "allow", route, via: "tailnet", url };
   }
 
-  // The same questions, in the same order, for a WebSocket upgrade. /bridge is the host's own socket (token in the query, loopback only); /ws and /term-ws need identity,
-  // the second factor and a same-origin Origin. A refused identity writes the same "blocked" audit event as a refused HTTP request.
+  // The same questions, in the same order, for a WebSocket upgrade. /ws and /term-ws need identity, the second factor and a same-origin Origin.
+  // (There used to be a /bridge socket for a pi started in a terminal; pi chats are gone, so it is refused like any other unknown path.)
+  // A refused identity writes the same "blocked" audit event as a refused HTTP request.
   function checkUpgrade(req) {
     const url = parse(req); if (!url) return deny(req, "path", false);
     const p = url.pathname;
-    if (p === "/bridge") return isLoopback(req) && tokenOk(url.searchParams.get("token") || "") ? { type: "allow", route: "bridge", via: "token", url } : deny(req, "token");
     if (!authorized(req)) return deny(req, "identity");
     if (!step.valid(req)) return deny(req, "stepup");
     if (!originOk(req)) return deny(req, "origin");              // a signed-in, unlocked browser whose Origin is not ours (a hostile page): audited like the rest

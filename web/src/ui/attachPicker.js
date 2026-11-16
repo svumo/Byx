@@ -3,7 +3,8 @@
 // /api/v2/attachments, and the server tells any running agent at its next pause (the chat shows that as a chip).
 import { h, clear } from "../lib/dom.js";
 import { modal, button, segmented } from "../components.js";
-import { projectOf, baseName } from "../lib/group.js";
+import { projectOf, sessionProject, baseName } from "../lib/group.js";
+import { termRows } from "../lib/termData.js";
 import { TYPES, TYPE_LABEL, resolveView, find, tickOf, chatAliases, scopeOf, chatKey } from "../lib/ticks.js";
 import { loadSkills, loadWorkflows, loadMemory, loadAttach, setAttach } from "../lib/data.js";
 
@@ -15,7 +16,7 @@ export const tickBox = (state, extra) => h("span", { class: "tick " + tickOf(sta
  */
 export function openAttachPicker({ ws, getState, session, onApplied, tab: startTab }) {
   const st0 = getState();
-  const proj = session ? projectOf(session.cwd, st0.projects) : null;
+  const proj = session ? sessionProject(session, st0.projects) : null;
   const levels = [...(session ? [["chat", "This chat"]] : []), ...(proj ? [["project", proj.name]] : []), ["everywhere", "Everywhere"]];
   let tab = TYPES.includes(startTab) ? startTab : "skill", level = levels[0][0], q = "";
   let data = st0.attach || {}, lists = { skill: null, workflow: null, memory: null, project: (st0.projects || []).map((p) => ({ id: p.name, name: p.name, description: p.path })) };
@@ -25,7 +26,7 @@ export function openAttachPicker({ ws, getState, session, onApplied, tab: startT
   const view = () => (level === "chat" ? { project: proj ? proj.name : null, chats: chatAliases(session) } : level === "project" ? { project: proj.name } : {});
   const scope = () => (level === "chat" ? scopeOf.chat(chatKey(session)) : level === "project" ? scopeOf.project(proj.name) : "everywhere");
   const levelName = () => (level === "chat" ? "this chat only" : level === "project" ? "all " + chatsIn() + " chat" + (chatsIn() === 1 ? "" : "s") + " in " + proj.name : "every chat on every account");
-  const chatsIn = () => (getState().sessions || []).filter((s) => proj && projectOf(s.cwd, getState().projects) && projectOf(s.cwd, getState().projects).name === proj.name).length;
+  const chatsIn = () => termRows(getState().v2terms || []).filter((s) => proj && sessionProject(s, getState().projects) && sessionProject(s, getState().projects).name === proj.name).length;
 
   const tabsEl = h("div", { class: "pk-tabs", role: "tablist" });
   const seg = segmented({ options: levels.map(([v, l]) => ({ value: v, label: l })), value: level, onChange: (v) => { level = v; pending.clear(); draw(); } });

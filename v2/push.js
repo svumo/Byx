@@ -3,6 +3,7 @@
 // Contract: v2/terminal-bridge.README.md ("Web push"). The `web-push` package is only needed to SEND; it is loaded lazily so a host that
 // has not run `npm ci` yet still starts (push then reports available:false). A payload never contains transcript text.
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
+const { createRoutes } = require("../http-kit");
 const { loginKey, NOTIFY_DEFAULTS } = require("./settings");
 
 const KIND_PREF = { needs_you: "needsYou", failed: "failed", review: "review", finished: "anyFinish" };
@@ -105,23 +106,21 @@ function createPush({ dataDir, getPrefs = () => ({ ...NOTIFY_DEFAULTS }), sender
   }
 
   // ---- HTTP (mounted by v2/index.js under /api/v2/push/*, after the identity gates; POSTs need writeAllowed)
-  async function handleApi(req, res, url, { readJson, needPost, loginOf, sendJson }) {
-    const p = url.pathname, login = loginOf(req);
-    if (p === "/api/v2/push/key" || p === "/api/v2/push/status") {
-      if (req.method !== "GET") return sendJson(res, 405, { ok: false, error: "GET only" });
-      if (!available()) return sendJson(res, 503, { ok: false, error: "push is not installed on this server (run npm ci)" });
-      const publicKey = keys().publicKey;
-      if (p.endsWith("/key")) return sendJson(res, 200, { ok: true, publicKey });
-      return sendJson(res, 200, { ok: true, publicKey, subscriptions: count(login), prefs: { ...NOTIFY_DEFAULTS, ...getPrefs(login) } });
-    }
-    if (p === "/api/v2/push/subscribe" || p === "/api/v2/push/unsubscribe" || p === "/api/v2/push/test") {
-      if (!needPost(req, res)) return;
-      const m = await readJson(req, 8192);
-      if (p.endsWith("/subscribe")) { const r = subscribe(login, m.subscription); return sendJson(res, r.ok ? 200 : 400, r); }
-      if (p.endsWith("/unsubscribe")) return sendJson(res, 200, unsubscribe(login, m.endpoint));
-      const r = await test(login); return sendJson(res, 200, { ok: true, ...r });
-    }
-    return sendJson(res, 404, { ok: false, error: "not found" });
+  const api = createRoutes();                                    // the helpers (sendJson, needPost, readJson, loginOf) arrive with each call, as ctx
+  const keyOrStatus = (req, res, url, m, { sendJson, loginOf }) => {
+    if (!available()) return sendJson(res, 503, { ok: false, error: "push is not installed on this server (run npm ci)" });
+    const publicKey = keys().publicKey;
+    if (url.pathname.endsWith("/key")) return sendJson(res, 200, { ok: true, publicKey });
+    const login = loginOf(req);
+    return sendJson(res, 200, { ok: true, publicKey, subscriptions: count(login), prefs: { ...NOTIFY_DEFAULTS, ...getPrefs(login) } });
+  };
+  api.get("/api/v2/push/key", keyOrStatus); api.get("/api/v2/push/status", keyOrStatus);
+  api.post("/api/v2/push/subscribe", async (req, res, url, _m, { readJson, loginOf, sendJson }) => { const m = await readJson(req, 8192), r = subscribe(loginOf(req), m.subscription); return sendJson(res, r.ok ? 200 : 400, r); });
+  api.post("/api/v2/push/unsubscribe", async (req, res, url, _m, { readJson, loginOf, sendJson }) => { const m = await readJson(req, 8192); return sendJson(res, 200, unsubscribe(loginOf(req), m.endpoint)); });
+  api.post("/api/v2/push/test", async (req, res, url, _m, { readJson, loginOf, sendJson }) => { await readJson(req, 8192); const r = await test(loginOf(req)); return sendJson(res, 200, { ok: true, ...r }); });
+  async function handleApi(req, res, url, ctx) {
+    if (await api.handle(req, res, url, ctx)) return;
+    return ctx.sendJson(res, 404, { ok: false, error: "not found" });
   }
 
   return { notify, subscribe, unsubscribe, test, handleApi, count, publicKey: () => keys().publicKey, available, _recent: recent, get libError() { return libErr; } };

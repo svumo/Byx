@@ -11,8 +11,8 @@ export const menuBtn = () => h("button", { class: "iconbtn only-narrow", type: "
 const letter = (id) => h("span", { class: "abadge", style: { color: accountColor(id), background: "color-mix(in srgb, " + accountColor(id) + " 20%, transparent)" }, title: id }, (id || "?")[0]);
 export function usageStrip(st) {
   return h("div", { class: "ustrip", "aria-label": "Usage per account" }, ...accountStrip(st).map((a) =>
-    h("div", { class: "ustrip-i", title: a.known ? a.id + " " + a.pct + "% of the 5h limit" : a.id + ": no usage reported" }, letter(a.id),
-      h("div", { class: "ustrip-m" }, a.known ? meter(a.pct, { small: true }) : h("span", { class: "meter meter--sm" }), h("small", null, a.known ? a.pct + "% · 5h" : "no data")))));
+    h("div", { class: "ustrip-i", title: a.known ? a.id + " " + a.pct + "% of the " + (a.win || "5h") + " limit" : a.id + ": no usage reported" }, letter(a.id),
+      h("div", { class: "ustrip-m" }, a.known ? meter(a.pct, { small: true }) : h("span", { class: "meter meter--sm" }), h("small", null, a.known ? a.pct + "% · " + (a.win || "5h") : "no data")))));
 }
 
 /** crumbs: [{ label, href? }, ...]; the last one is the current page. */

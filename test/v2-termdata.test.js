@@ -8,9 +8,29 @@ const { pathToFileURL } = require("url");
 
 const lib = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", f)).href);
 const T = require("../v2/transcript.js");
-const { suggestSwap: serverSuggest, withSuggest: serverWith } = require("../v2/usage.js");
+const { suggestSwap: serverSuggest, withSuggest: serverWith } = require("../usage.js");
 
 const realItems = () => { const n = T.createNormalizer(); n.push(fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", "transcript-real.jsonl"), "utf8")); return n.items(); };
+
+test("createNoteBox: bounded, oldest first out, taken once, and forgotten for terminals that are gone", async () => {
+  const { createNoteBox } = await lib("termData.js");
+  const box = createNoteBox({ maxIds: 3, perId: 2 });
+  box.park("t1", { kind: "", text: "a" }); box.park("t1", { kind: "err", text: "b" }); box.park("t1", { kind: "", text: "c" });
+  assert.deepEqual(box.take("t1").map((n) => n.text), ["b", "c"], "at most perId per terminal, the newest kept"); assert.deepEqual(box.take("t1"), [], "taken once");
+  for (const id of ["t1", "t2", "t3", "t4"]) box.park(id, { kind: "", text: id });
+  assert.equal(box.size(), 3, "at most maxIds terminals"); assert.deepEqual(box.take("t1"), [], "the oldest terminal went first"); assert.equal(box.take("t4").length, 1);
+  box.park("t2", { kind: "", text: "x" }); box.park("t9", { kind: "", text: "y" }); box.prune(["t3", "t9"]);
+  assert.deepEqual([box.take("t2").length, box.take("t3").length, box.take("t9").length], [0, 1, 1], "a removed terminal's notes are dropped");
+});
+
+test("viewAccount: a terminal chat shows the terminal's own account and never a pi chat's remembered one; a new terminal chat never shows another account", async () => {
+  const { viewAccount } = await lib("termData.js");
+  const terms = [{ id: "t5", account: "work" }, { id: "t6", account: "" }];
+  assert.equal(viewAccount({ routeId: "t5", terms, own: { acc: "personal", known: true }, fallback: "spare" }), "work");
+  assert.equal(viewAccount({ routeId: "t5", terms: [], own: null, fallback: "spare" }), "spare", "not in the list yet: the account new chats start on");
+  assert.equal(viewAccount({ routeId: "t6", terms, own: { acc: "personal", known: true }, fallback: "spare" }), "spare", "a pi record is never read for a terminal id");
+  assert.equal(viewAccount({ routeId: "7", terms, own: { acc: "personal", known: true }, fallback: "spare" }), "personal"); assert.equal(viewAccount({ routeId: "7", terms, own: { acc: "x", known: false }, fallback: "spare" }), "spare");
+});
 
 test("isTermId only accepts terminal ids, never a pi chat id", async () => {
   const { isTermId } = await lib("termData.js");
@@ -189,4 +209,43 @@ test("guard prompt: a terminal the guard has compacted (phase choose) becomes a 
   const stay = swapOutcome({ ok: true, declined: true }, "t1"); assert.deepEqual([stay.ok, stay.declined, stay.stayed, stay.id], [true, true, true, "t1"]);
   assert.deepEqual([swapOutcome({ ok: false, error: "work is at 95% of its limit too" }, "t1").ok, swapOutcome(null, "t1").error], [false, "the move failed"]);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("needsView: a question with the transcript's form shows every question; without it the screen's page is a one-question form; plan and review get their own shape", async () => {
+  const { needsView } = await lib("termData.js");
+  const qs = [{ question: "Which colour?", header: "Colour", multiSelect: false, options: [{ label: "Red", description: "warm" }, { label: "Blue", description: "calm" }] }, { question: "Which toppings?", header: "Top", multiSelect: true, options: [{ label: "Ham", description: "" }, { label: "Egg", description: "" }] }];
+  const f = needsView({ kind: "question", message: "m", question: "Which colour?", options: [], form: { questions: qs } });
+  assert.equal(f.kind, "question"); assert.equal(f.form.page, false); assert.equal(f.form.questions.length, 2); assert.equal(f.title, "Claude has 2 questions for you"); assert.equal(f.onScreen, true);
+  const p = needsView({ kind: "question", message: "", question: "Which size?", page: { header: "Size", multi: true }, form: null, options: [
+    { n: 1, label: "Small", description: "tiny" }, { n: 2, label: "Large", description: "big" }, { n: 3, label: "Type something", other: true }, { n: 4, label: "Chat about this", chat: true }] });
+  assert.equal(p.form.page, true); assert.equal(p.form.canOther, true); assert.deepEqual(p.form.questions[0].options.map((o) => o.label), ["Small", "Large"]); assert.equal(p.form.questions[0].multiSelect, true); assert.equal(p.title, "Claude has a question for you");
+  assert.equal(needsView({ kind: "question", message: "", question: "x", options: [] }).onScreen, false, "nothing readable: the Terminal tab is offered");
+  const pl = needsView({ kind: "plan", question: "Claude wants to exit plan mode", plan: "# P", options: [{ n: 1, label: "Yes, and switch to default", choice: "allow_task" }, { n: 2, label: "No", choice: "deny" }] });
+  assert.equal(pl.kind, "plan"); assert.equal(pl.plan, "# P"); assert.deepEqual(pl.buttons.map((b) => [b.n, b.label, b.danger]), [[1, "Allow for this task", false], [2, "Deny", true]]);
+  const rv = needsView({ kind: "review", question: "Ready to submit your answers?", review: { answers: [{ question: "q", answer: "a" }], warning: "" }, options: [{ n: 1, label: "Submit answers", choice: "allow_once" }, { n: 2, label: "Cancel", choice: "deny" }] });
+  assert.equal(rv.kind, "review"); assert.equal(rv.review.answers[0].answer, "a"); assert.deepEqual(rv.buttons.map((b) => b.title), ["Submit answers", "Cancel"], "the screen's own words stay available: the review card shows them");
+});
+
+test("createForm: single choice is one option or your own words, multiple choice is any of them; answers() is what the server takes", async () => {
+  const { createForm, formMessage } = await lib("termData.js");
+  const fm = createForm([{ question: "a", multiSelect: false, options: [{ label: "x" }, { label: "y" }] }, { question: "b", multiSelect: true, options: [{ label: "p" }, { label: "q" }, { label: "r" }] }]);
+  assert.equal(fm.complete(), false);
+  fm.pick(0, 1); fm.pick(0, 0); assert.deepEqual(fm.answers()[0], { picks: [0], other: "" }, "single choice replaces");
+  fm.setOther(0, "  my own "); assert.deepEqual(fm.answers()[0], { picks: [], other: "my own" }, "words replace the pick"); fm.pick(0, 1); assert.equal(fm.other(0), "", "a pick clears the words");
+  fm.pick(1, 2); fm.pick(1, 0); fm.pick(1, 2); assert.deepEqual(fm.answers()[1].picks, [0], "a second tap unticks"); fm.pick(1, 2); fm.setOther(1, "more");
+  assert.deepEqual(fm.answers()[1], { picks: [0, 2], other: "more" }, "multiple choice keeps both"); assert.equal(fm.complete(), true);
+  assert.equal(createForm([]).complete(), false); assert.equal(fm.picked(5, 0), false); assert.doesNotThrow(() => fm.pick(9, 9));
+  assert.deepEqual(formMessage("t1", [{ picks: [0], other: "" }], true), { type: "v2_term_answer", id: "t1", choice: "form", answers: [{ picks: [0], other: "" }], page: true });
+});
+
+test("askView: Claude's question call and the person's answers as plain data (the answer text may itself contain quotes)", async () => {
+  const { askView } = await lib("termData.js");
+  const input = { questions: [{ question: 'I can\'t find a "library" of "prompts" here. What do you mean?', header: "Which library?", multiSelect: false, options: [{ label: "Different project", description: "d" }, { label: "Forms library", description: "f" }] }] };
+  const done = askView({ input, result: { text: 'Your questions have been answered: "I can\'t find a "library" of "prompts" here. What do you mean?"="Different project". You can now continue with these answers in mind.' } });
+  assert.equal(done[0].answer, "Different project"); assert.deepEqual(done[0].options, ["Different project", "Forms library"]); assert.equal(done[0].header, "Which library?");
+  assert.equal(askView({ input, result: null })[0].answer, null, "still open");
+  assert.equal(askView({ input, result: { text: "User declined to answer questions" } })[0].answer, "(declined)");
+  const two = { questions: [{ question: "Which colour?", options: [{ label: "Red" }] }, { question: "Which size?", options: [{ label: "Large" }] }] };
+  assert.deepEqual(askView({ input: two, result: { text: 'Your questions have been answered: "Which colour?"="Red", "Which size?"="Large". You can now continue' } }).map((q) => q.answer), ["Red", "Large"]);
+  assert.equal(askView({ input: {}, result: null }), null); assert.equal(askView(null), null);
 });

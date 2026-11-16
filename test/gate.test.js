@@ -118,15 +118,11 @@ test("ws: a signed-in, unlocked caller with a wrong or missing Origin, or an unk
   assert.equal(r.blocked().length, k);
 });
 
-test("/bridge: loopback only, the token in the query, no tailnet headers (not even an empty one); wrong, empty and non-ASCII tokens are refused without throwing", (t) => {
+test("/bridge is gone (it belonged to pi chats): a socket upgrade there is refused like any unknown path, even with the right token on loopback", (t) => {
   const r = rig(t), up = (q, over = {}) => r.gate.checkUpgrade(r.req({ url: "/bridge" + q, id: false, ...over }));
-  assert.equal(up("?token=" + TOKEN).type, "allow"); assert.equal(up("?token=" + TOKEN).route, "bridge");
-  assert.equal(up("?token=" + TOKEN, { remote: "::1" }).type, "allow", "::1 is loopback");
-  assert.equal(up("?token=" + TOKEN, { remote: "::ffff:127.0.0.1" }).type, "allow");
-  for (const remote of ["100.1.1.1", "10.0.0.5", "::ffff:10.0.0.5", "", null]) assert.equal(up("?token=" + TOKEN, { remote }).type, "deny", "from " + remote);
-  for (const q of ["", "?token=", "?token=nope", "?token=" + TOKEN + "x", "?token=" + TOKEN.slice(1), "?token=" + encodeURIComponent("€".repeat(TOKEN.length)), "?token=" + encodeURIComponent("é".repeat(TOKEN.length)), "?token=%FF%FE"]) assert.equal(up(q).type, "deny", q);
-  for (const h of ["x-forwarded-for", "tailscale-user-login", "tailscale-ip"]) for (const v of ["1.2.3.4", "me@x.com", ""]) assert.equal(up("?token=" + TOKEN, { headers: { [h]: v } }).type, "deny", h + "=" + JSON.stringify(v));
-  assert.ok(r.blocked().length > 0 && r.blocked().every((e) => e.why === "token"), "a refused bridge is audited as a token refusal");
+  assert.equal(up("?token=" + TOKEN).type, "deny");
+  assert.equal(up("?token=" + TOKEN, { remote: "::1" }).type, "deny");
+  for (const q of ["", "?token=", "?token=nope", "?token=%FF%FE"]) assert.equal(up(q).type, "deny", q);
 });
 
 // ---- fix 1: the token compare must not throw
@@ -371,7 +367,7 @@ function rawUpgrade(port, p, headers = {}) {
     s.write(["GET " + p + " HTTP/1.1", "Host: 127.0.0.1:" + port, "Connection: Upgrade", "Upgrade: websocket", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", ...Object.entries(headers).map(([k, v]) => k + ": " + v), "", ""].join("\r\n"));
   });
 }
-test("on the real server: odd tokens get a plain 403 (the request used to hang), /bridge follows the same rule, /hook needs more than an identity", async (t) => {
+test("on the real server: odd tokens get a plain 403 (the request used to hang), /bridge is refused, /hook needs more than an identity", async (t) => {
   const s = await startServer(t, { prefix: "piweb-gate-" }), token = "tok-" + "x".repeat(30);
   const post = (p, headers, body = "{}") => request(s.port, "POST", p, headers, body);
   const evil = { authorization: "Bearer " + "é".repeat(token.length) };                   // right length in characters, wrong in bytes: the old compare threw here
@@ -380,9 +376,7 @@ test("on the real server: odd tokens get a plain 403 (the request used to hang),
   assert.equal((await post("/api/new", { authorization: "Bearer " + token, "x-forwarded-for": "100.1.1.1" })).status, 403, "forwarded: not the host's own");
   assert.equal((await post("/api/new", { authorization: "Bearer " + token, "tailscale-ip": "100.1.1.1" })).status, 403, "tailscale-ip counts too (it used to count for /api/new only)");
   assert.equal(await rawUpgrade(s.port, "/bridge?token=" + encodeURIComponent("€".repeat(token.length))), "HTTP/1.1 403 Forbidden");
-  assert.equal(await rawUpgrade(s.port, "/bridge?token=" + token + "x"), "HTTP/1.1 403 Forbidden");
-  assert.equal(await rawUpgrade(s.port, "/bridge?token=" + token, { "tailscale-ip": "100.1.1.1" }), "HTTP/1.1 403 Forbidden", "any tailnet header refuses the bridge");
-  assert.match(await rawUpgrade(s.port, "/bridge?token=" + token), /^HTTP\/1\.1 101/);
+  assert.equal(await rawUpgrade(s.port, "/bridge?token=" + token), "HTTP/1.1 403 Forbidden", "the pi bridge socket is gone, whatever the token");
   // /hook: an identity alone used to be enough; now it needs the CSRF headers (the second factor is off on this server)
   assert.equal((await s.req("POST", "/hook/nothing", {}, "{}")).status, 403, "identity alone is refused");
   const viaConsole = await s.req("POST", "/hook/nothing", { "content-type": "application/json", "x-pi-web": "1", "sec-fetch-site": "same-origin" }, "{}");

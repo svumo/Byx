@@ -5,11 +5,13 @@ import { icon } from "../lib/icons.js";
 import { modal, button } from "../components.js";
 import { baseName, norm } from "../lib/group.js";
 
-export function openFolderPicker({ projects, recent, current, onPick }) {
+// projectsOnly: offer only the default (home) folder and the projects the server lists; no recent folders, no typed path. The new-chat screen uses it,
+// because the server starts a terminal only in home or in a project it lists.
+export function openFolderPicker({ projects, recent, current, onPick, projectsOnly = false }) {
   let picked = current || "";
   const known = new Set((projects || []).map((p) => norm(p.path)));
-  const others = [...new Set((recent || []).filter(Boolean))].filter((c) => !known.has(norm(c))).slice(0, 8);
-  const search = h("input", { class: "field", type: "search", name: "folder", placeholder: "Search projects, or type a folder path", "aria-label": "Search projects or type a path" });
+  const others = projectsOnly ? [] : [...new Set((recent || []).filter(Boolean))].filter((c) => !known.has(norm(c))).slice(0, 8);
+  const search = h("input", { class: "field", type: "search", name: "folder", placeholder: projectsOnly ? "Search projects" : "Search projects, or type a folder path", "aria-label": projectsOnly ? "Search projects" : "Search projects or type a path" });
   const list = h("div", { class: "fp-list" });
   const useBtn = button("Use this folder", { variant: "primary" });
 
@@ -26,14 +28,15 @@ export function openFolderPicker({ projects, recent, current, onPick }) {
     if (ps.length) { list.append(h("div", { class: "sec-title" }, "Projects")); ps.forEach((p) => list.append(row(p.path, p.name, p.path + (p.branch ? "  ·  " + p.branch : ""), "project"))); }
     if (os.length) { list.append(h("div", { class: "sec-title" }, "Recent folders")); os.forEach((c) => list.append(row(c, baseName(c) || c, c, "other"))); }
     const typed = search.value.trim();
-    if (typed && /^([a-zA-Z]:[\\/]|\/|~)/.test(typed)) list.append(h("div", { class: "sec-title" }, "Other"), row(typed, baseName(typed) || typed, typed, "other"));
-    if (!ps.length && !os.length && !typed.match(/^([a-zA-Z]:[\\/]|\/|~)/) && q) list.append(h("div", { class: "empty-note" }, "No match. Type a full path (like C:\\work\\app) to use any folder."));
+    if (!projectsOnly && typed && /^([a-zA-Z]:[\\/]|\/|~)/.test(typed)) list.append(h("div", { class: "sec-title" }, "Other"), row(typed, baseName(typed) || typed, typed, "other"));
+    if (projectsOnly && !ps.length && q) list.append(h("div", { class: "empty-note" }, "No project matches. Terminals start in the default folder or in one of the projects."));
+    else if (!projectsOnly && !ps.length && !os.length && !typed.match(/^([a-zA-Z]:[\\/]|\/|~)/) && q) list.append(h("div", { class: "empty-note" }, "No match. Type a full path (like C:\\work\\app) to use any folder."));
     useBtn.textContent = picked ? "Use " + (baseName(picked) || "folder") : "Use default folder";
   };
   const finish = () => { m.close(); onPick(picked); };
   useBtn.addEventListener("click", finish);
   search.addEventListener("input", draw);
-  search.addEventListener("keydown", (e) => { if (e.key === "Enter") { const t = search.value.trim(); if (/^([a-zA-Z]:[\\/]|\/|~)/.test(t)) { picked = t; finish(); } } });
+  search.addEventListener("keydown", (e) => { if (e.key === "Enter" && !projectsOnly) { const t = search.value.trim(); if (/^([a-zA-Z]:[\\/]|\/|~)/.test(t)) { picked = t; finish(); } } });
   const m = modal({ title: "Choose where to work", body: [search, list], foot: [button("Cancel", { onClick: () => m.close() }), useBtn] });
   draw(); search.focus();
 }

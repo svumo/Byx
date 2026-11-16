@@ -28,3 +28,14 @@ test("lists only real repos, sorted case-insensitively, with branch and GitHub r
 test("missing root gives an empty list, not an exception", () => {
   assert.deepEqual(scanProjects(path.join(os.tmpdir(), "nope-" + Date.now())), []);
 });
+
+test("createProject makes a git repo that scanProjects lists, and rejects names that are not one plain folder name", () => {
+  const { createProject } = require("../projects");
+  const r = fs.mkdtempSync(path.join(os.tmpdir(), "proj-new-"));
+  const ok = createProject(r, "  My Project 2  ");
+  assert.equal(ok.ok, true, JSON.stringify(ok)); assert.equal(ok.project.name, "My Project 2"); assert.equal(ok.project.branch, "main");
+  assert.deepEqual(scanProjects(r).map((x) => x.name), ["My Project 2"]);
+  assert.match(createProject(r, "My Project 2").error, /already exists/);
+  for (const bad of ["", "a/b", "a\\b", "..", "../x", ".git", "nul", "COM1.txt", "x:y", "trailing."]) assert.equal(createProject(r, bad).ok, false, bad);
+  assert.deepEqual(fs.readdirSync(r), ["My Project 2"], "nothing else was created");
+});

@@ -3,6 +3,8 @@ import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { PRESETS, tok, DEFAULT_ACCENT } from "../lib/accent.js";
 import { createNotifyControl } from "./notifyControl.js";
+import { CHANGELOG, KIND_LABEL, groupByDate, mergeChangelog } from "../lib/changelog.js";
+import { getJson } from "../lib/socket.js";
 
 const COMING = {
   workflows: ["Workflows", "flow", "Project workflows, runs, schedules and the approval inbox."],
@@ -48,4 +50,36 @@ export function createSettings({ getAccent, onAccent }) {
   }
   const notify = createNotifyControl(); let last = 0;   // notifications live under the appearance section; checked at most every 4 s
   return { el, update() { draw(); body.append(notify.el); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); } } };
+}
+
+export function createChangelog() {
+  const body = h("div", { class: "page-body" });
+  const el = h("section", { class: "page" }, h("div", null, topbar("What's new")), body);
+  let shown = "", last = 0, generatedAt = null, live = null;
+  function draw(entries) {
+    const sig = JSON.stringify(entries) + generatedAt;
+    if (sig === shown) return;                 // update() runs on every store change; only redraw when the list changed
+    shown = sig;
+    body.replaceChildren(h("div", { class: "changelog" },
+      h("p", { class: "set-p" }, "Every change that has been merged, newest first." + (generatedAt ? " Updated when it was last deployed, " + new Date(generatedAt).toLocaleString() + "." : "")),
+      ...groupByDate(entries).map((g) => h("section", { class: "cl-day" },
+        h("h2", { class: "set-h" }, g.date),
+        h("ul", { class: "cl-list" }, ...g.items.map((e) => h("li", { class: "cl-item" },
+          h("span", { class: "cl-kind cl-kind--" + e.kind }, KIND_LABEL[e.kind] || e.kind),
+          h("span", { class: "cl-text" }, e.text),
+          e.pr ? h("span", { class: "cl-pr mono" }, "#" + e.pr) : null)))))));
+  }
+  return {
+    el,
+    update() {
+      draw(mergeChangelog(live));              // the built-in list paints at once (live is null); the live one replaces it when it arrives
+      if (Date.now() - last < 30000) return;   // at most one request every 30 s while the page is open
+      last = Date.now();
+      getJson("/api/v2/changelog").then((j) => {
+        if (!j || !Array.isArray(j.entries) || !j.entries.length) return;
+        live = j.entries; generatedAt = j.generatedAt || null;
+        draw(mergeChangelog(live));
+      });
+    },
+  };
 }

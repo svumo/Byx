@@ -5,18 +5,20 @@ import { migrateOldPush, navTarget } from "./lib/push.js";
 import { createBus } from "./lib/bus.js";
 import { createSocket, getJson, postJson } from "./lib/socket.js";
 import { loadAttach, loadTerminals } from "./lib/data.js";
-import { parseRoute, chatAccount, accountOrDefault } from "./lib/group.js";
+import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyOrder } from "./lib/group.js";
+import { cleanPiChats, PI_ROUTE } from "./lib/piChats.js";
 import { loadAccent, saveAccent, applyAccent } from "./lib/accent.js";
 import { createSidebar } from "./ui/sidebar.js";
-import { createSessionView } from "./ui/sessionView.js";
+import { createPiChatView } from "./ui/piChat.js";
 import { createNewChat } from "./ui/newChat.js";
 import { createPanel } from "./ui/panel.js";
-import { createPlaceholder, createSettings } from "./ui/pages.js";
+import { createPlaceholder, createSettings, createChangelog } from "./ui/pages.js";
 import { createFleet } from "./ui/fleet.js";
 import { createLibrary } from "./ui/library.js";
 import { openAttachPicker } from "./ui/attachPicker.js";
 import { createTermView } from "./ui/termView.js";
-import { isTermId, reduceTerms, termRows } from "./lib/termData.js";
+import { isTermId, reduceTerms, termRows, viewAccount } from "./lib/termData.js";
+import { terminalPanelData } from "./lib/termPanel.js";
 import { createTasksFeed } from "./lib/tasksData.js";
 import { createTasks } from "./ui/tasks.js";
 import { createNewTask } from "./ui/newTask.js";
@@ -27,8 +29,14 @@ import { reduceQuick, loadQuick } from "./lib/quickData.js";
 import { createWorkflows } from "./ui/workflows.js";
 import { createSecurity } from "./ui/security.js";
 import { setMentionSource } from "./ui/mention.js";
+import { bindUsageRefresh, usageRefreshed } from "./lib/usageRefresh.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
+
+function readSidebar(s) {
+  const v = readJson(s), list = (x) => (Array.isArray(x) ? x.filter((k) => typeof k === "string") : []);
+  return { collapsed: list(v.collapsed), order: list(v.order) };
+}
 
 function readJson(s) { try { const v = JSON.parse(s); return v && typeof v === "object" ? v : {}; } catch { return {}; } }
 
@@ -37,12 +45,12 @@ export function start(root) {
   applyAccent(document.documentElement, accent);
 
   const store = createStore({
-    route: parseRoute(location.hash), sessions: [], folders: {}, projects: [], servers: [], usage: null, usageSections: [], usageAll: [], chatRuns: {}, attach: {}, terms: {},
-    v2terms: [], termAccounts: [], termsLoaded: false,   // Claude terminals from the terminal bridge (v2_term_*); `terms` above is Fleet's GET /api/terminals
+    route: parseRoute(location.hash), piChats: [], projects: [], servers: [], usageSections: [], usageAll: [], usageAt: 0, usageStale: false, usageNote: "", usageBusy: false, chatRuns: {}, attach: {}, terms: {},
+    v2terms: [], termAccounts: [], termsLoaded: false,   // Claude terminals from the terminal bridge (v2_term_*); `terms` above is Fleet's GET /api/terminals. Chats are exactly these terminals (termRows(v2terms) where a screen wants chat rows); piChats is the read-only history
     tasks: [], taskCounts: null, taskLoad: null, tasksReady: false, projectCfg: null,
     quick: [],                                           // Quick change list (quick_all / quick_update)
-    chatAcc: readJson(ls.get("pi.v2.chatAcc", "{}")),
-    account: accountOrDefault(ls.get("pi.v2.account", "")), conn: "connecting", panel: ls.get("pi.v2.panel", "1") === "1", loaded: false,
+    sidebar: readSidebar(ls.get("pi.v2.sidebar", "")),   // folded projects and their order: saved on the server per login, cached here so the first paint is right
+    account: accountOrDefault(ls.get("pi.v2.account", "")), conn: "connecting", panel: ls.get("pi.v2.panel", "1") === "1",
   });
   const bus = createBus();
   let ver = null;
@@ -60,54 +68,48 @@ export function start(root) {
         bus.emit(m.type, m); return;
       }
       if (feed.handle(m)) return;
-      if (m.type === "ver") { if (ver === null) ver = m.v; else if (m.v !== ver) { if (!views.chat.composer.hasContent() && !views.fresh.composer.hasContent()) location.reload(); } return; }
+      if (m.type === "ver") { if (ver === null) ver = m.v; else if (m.v !== ver) { if (!views.fresh.composer.hasContent() && !views.term.composer.hasContent()) location.reload(); } return; }
       if (m.type === "wf_chat_run") { store.set({ chatRuns: { ...store.get().chatRuns, [m.chatId]: { runId: m.runId, workflowId: m.workflowId, name: m.name } } }); return; }
       if (typeof m.type === "string" && m.type.startsWith("wf_")) { bus.emit(m.type, m); return; }   // the rest of the workflow traffic (wf_event, wf_run_done, wf_changed) belongs to the Workflows screen
-      if (m.type === "sessions") {
-        // The account is chosen when a chat is created. Once a chat has a session file, move the record from the id to the file
-        // (ids change when the server restarts, files do not).
-        const map = { ...store.get().chatAcc }; let changed = false;
-        for (const s of m.sessions) if (s.file && map[s.id] && !map[s.file]) { map[s.file] = map[s.id]; changed = true; }
-        if (changed) { ls.set("pi.v2.chatAcc", JSON.stringify(map)); }
-        store.set({ sessions: m.sessions, folders: m.folders || {}, loaded: true, ...(changed ? { chatAcc: map } : {}) });
-      } else if (m.type === "usage") {
-        store.set({ usage: m, usageSections: m.sections || store.get().usageSections });
-      } else if (m.type === "usage_all") {
-        store.set({ usageAll: m.accounts || [] });
+      if (m.type === "usage_all") {
+        store.set({ usageAll: m.accounts || [], usageAt: m.at || 0, usageStale: !!m.stale, usageNote: m.note || "" });     // a note comes with a too-soon refresh ("just refreshed ..."); a real update clears it
+      } else if (m.type === "usage_refresh_result") {
+        usageRefreshed(m);
       } else if (m.type === "v2_settings") {
         const a = m.settings && m.settings.accent;
         if (a && a.toLowerCase() !== accent.toLowerCase()) setAccent(a, false);
+        if (m.settings && m.settings.sidebar) setSidebar({ ...store.get().sidebar, ...m.settings.sidebar }, false);
       } else if (m.type === "attach_note" || m.type === "attach_pending") {
         if (m.type === "attach_note") refreshAttach();
-        for (const n of m.type === "attach_pending" ? m.pending || [] : [m]) views.chat.attachNote(n);
+        for (const n of m.type === "attach_pending" ? m.pending || [] : [m]) if (isTermId(String(n.chat))) views.term.attachNote(n);     // a terminal chat's chips are drawn by its own view
         return;
       }
       bus.emit(m.type, m);
-      if (m.id != null) views.chat.handle(m);
     },
   });
+
+  bindUsageRefresh({ send: (m) => ws.send(m), store });          // the Refresh buttons (Fleet, chat header, sidebar) send usage_refresh through here
 
   const nav = (hash) => { location.hash = hash; };
   const newChat = (projectPath) => nav("#/new" + (projectPath ? "?project=" + encodeURIComponent(projectPath) : ""));
 
-  // The sidebar footer shows the account you are acting as: the open chat's (as chosen at creation), else the one new chats start on.
+  // The sidebar footer shows the account you are acting as: the open terminal chat's own, else the one new chats start on.
   const viewState = () => {
-    const st = store.get(), session = st.route.dest === "sessions" && st.route.id ? st.sessions.find((s) => s.id === st.route.id) : null;
-    const own = session ? chatAccount(st.chatAcc, session) : null, term = isTermId(st.route.id) ? st.v2terms.find((t) => t.id === st.route.id) : null;
-    return { ...st, sessions: [...st.sessions, ...termRows(st.v2terms)], account: term && term.account ? term.account : own && own.known ? own.acc : accountOrDefault(ls.get("pi.v2.account", "")) };
+    const st = store.get();
+    return { ...st, sessions: termRows(st.v2terms), account: viewAccount({ routeId: st.route.id, terms: st.v2terms, own: null, fallback: accountOrDefault(ls.get("pi.v2.account", "")) }) };
   };
-  const sidebar = createSidebar({ store: { get: viewState }, nav, newChat, refreshLists: () => loadLists() });
+  const sidebar = createSidebar({ store: { get: viewState }, nav, newChat, refreshLists: () => loadLists(), setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), createProject });
   const openAttach = (session, tab) => openAttachPicker({ ws, getState: () => store.get(), session, tab, onApplied: refreshAttach });
   const panel = createPanel({ openAttach });
+  const togglePanel = () => { const v = !store.get().panel; ls.set("pi.v2.panel", v ? "1" : "0"); store.set({ panel: v }); };
   const views = {
-    chat: createSessionView({ ws, bus, onTogglePanel: () => { const v = !store.get().panel; ls.set("pi.v2.panel", v ? "1" : "0"); store.set({ panel: v }); } }),
+    earlier: createPiChatView({ ws, bus, getState: () => store.get(), nav, noteFor(id, kind, text) { views.term.flashFor(id, kind, text); } }),
     fresh: createNewChat({
       ws, bus, getState: () => store.get(), nav,
-      rememberAccount(id, acc) { const map = { ...store.get().chatAcc, [id]: acc }; ls.set("pi.v2.chatAcc", JSON.stringify(map)); store.set({ chatAcc: map }); },
-      noteFor(id, kind, text) { views.chat.flash(id, kind, text); },
+      noteFor(id, kind, text) { views.term.flashFor(id, kind, text); },
     }),
-    term: createTermView({ ws, bus, getState: () => store.get(), nav, refreshTerms }),
-    fleet: createFleet({ ws, getState: () => store.get(), setState: (p) => store.set(p), nav, openAttach, refreshAttach, refreshTerms, refreshLists: () => loadLists() }),
+    term: createTermView({ ws, bus, getState: () => store.get(), nav, refreshTerms, onTogglePanel: togglePanel }),
+    fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists() }),
     workflows: createWorkflows({ ws, bus, getState: () => store.get(), setState: (p) => store.set(p), nav }),
     library: createLibrary({ ws, getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach }),
     tasks: createTasks({ ws, getState: () => store.get() }),
@@ -115,22 +117,41 @@ export function start(root) {
     needs: createNeedsYou({ getState: () => store.get(), onChanged: () => feed.refresh() }),
     security: createSecurity({ getState: () => store.get() }),
     project: createProjectSettings({ ws, getState: () => store.get(), setState: (p) => store.set(p) }),
+    changelog: createChangelog(),
     soon: createPlaceholder(),
     settings: createSettings({ getAccent: () => accent, onAccent: (hex) => setAccent(hex, true) }),
   };
   // The accent lives on the server per login (so phone and desktop match); localStorage stays as the first-paint fallback.
+  function setSidebar(next, save) {
+    const cur = store.get().sidebar;
+    if (JSON.stringify(next) === JSON.stringify(cur)) return;
+    ls.set("pi.v2.sidebar", JSON.stringify(next));
+    store.set({ sidebar: next });
+    if (save) postJson("/api/v2/settings", { sidebar: next });
+  }
+  // "+" on Projects: the server makes the folder under the projects root and git-inits it. The new project goes to the top so it is not folded away.
+  async function createProject(name) {
+    const r = await postJson("/api/projects/new", { name });
+    if (r && r.ok && r.project) {
+      const keys = applyOrder(projectItems(groupSessions(termRows(store.get().v2terms), [...store.get().projects, r.project])), store.get().sidebar.order).map((i) => i.key);
+      const key = norm(r.project.path);
+      setSidebar({ ...store.get().sidebar, order: [key, ...keys.filter((k) => k !== key)] }, true);
+      store.set({ projects: [...store.get().projects.filter((p) => p.path !== r.project.path), r.project] });
+      loadLists();
+    }
+    return r;
+  }
   function setAccent(hex, save) {
     accent = hex; saveAccent(localStorage, hex); applyAccent(document.documentElement, hex);
     if (save) postJson("/api/v2/settings", { accent: hex });
     if (store.get().route.dest === "settings") views.settings.update(store.get());
   }
-  views.chat.bindStore(() => store.get());
   setMentionSource({ ws, getState: () => store.get() });
 
   const main = h("main", { class: "main", id: "main" });
   const scrim = h("div", { class: "sb-scrim", onClick: () => app.classList.remove("app--drawer") });
   const app = h("div", { class: "app" }, sidebar.el, scrim, main, panel.el);
-  const quick = createQuickChange({ getState: () => store.get(), setState: (p) => store.set(p), rows: (st) => [...st.sessions, ...termRows(st.v2terms)] });
+  const quick = createQuickChange({ getState: () => store.get(), setState: (p) => store.set(p), rows: (st) => termRows(st.v2terms) });
   app.append(quick.el);
   root.replaceChildren(app);
   document.addEventListener("pi:sidebar", () => app.classList.toggle("app--drawer"));
@@ -140,23 +161,25 @@ export function start(root) {
 
   function render(st) {
     const r = st.route;
-    let key = ["tasks", "needs", "newtask", "project"].includes(r.dest) ? r.dest : r.dest === "sessions" ? (r.draft ? "fresh" : isTermId(r.id) ? "term" : "chat") : r.dest === "settings" ? "settings" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "workflows" ? "workflows" : r.dest === "security" ? "security" : "soon";
-    // Sessions with no chat chosen: open the one you had last, else the first live one, else the new-chat screen.
-    if (key === "chat" && !r.id && st.loaded) {
-      const last = ls.get("pi.v2.last", ""), pick = st.sessions.find((s) => s.id === last) || st.sessions.find((s) => s.alive !== false) || st.sessions[0];
+    let key = ["tasks", "needs", "newtask", "project"].includes(r.dest) ? r.dest : r.dest === "sessions" ? (r.draft ? "fresh" : "term") : r.dest === PI_ROUTE ? "earlier" : r.dest === "settings" ? "settings" : r.dest === "changelog" ? "changelog" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "workflows" ? "workflows" : r.dest === "security" ? "security" : "soon";
+    // Sessions with no terminal chosen (or an id that is not a terminal, such as an old bookmark): open the one you had last, else the first live one, else the new-chat screen.
+    if (key === "term" && !isTermId(r.id) && st.termsLoaded) {
+      const last = ls.get("pi.v2.last", ""), pick = st.v2terms.find((t) => t.id === last) || st.v2terms.find((t) => t.status !== "stopped") || st.v2terms[0];
       location.replace(pick ? "#/sessions/" + encodeURIComponent(pick.id) : "#/new"); return;
     }
-    if (key === "chat" && r.id) ls.set("pi.v2.last", r.id);
+    if (key === "term" && isTermId(r.id)) ls.set("pi.v2.last", r.id);
     show(key);
     views[key].update(st);
-    const session = key === "chat" ? st.sessions.find((s) => s.id === r.id) : null;
     sidebar.draw(viewState());
     quick.update(st);
-    const showPanel = key === "chat" && !!session && st.panel;
+    // The right panel is the terminal chat's: drawn from its summary (termAsSession) and the server's terminal and browser status.
+    const tpanel = key === "term" ? terminalPanelData(st, r.id) : null;
+    const showPanel = !!tpanel && st.panel;
     app.classList.toggle("app--panel", showPanel);
-    if (showPanel) panel.draw(st, session);
+    if (showPanel) panel.draw(st, tpanel.session, tpanel);
     const tsum = key === "term" ? st.v2terms.find((t) => t.id === r.id) : null;
-    document.title = (key === "chat" && session ? (session.name || "Chat") + " · " : tsum ? (tsum.title || tsum.name || "Terminal") + " · " : "") + "Pi Console v2";
+    const earlier = key === "earlier" ? (st.piChats || []).find((c) => c.id === r.id) : null;
+    document.title = (earlier ? (earlier.name || "Earlier chat") + " (read-only) · " : tsum ? (tsum.title || tsum.name || "Terminal") + " · " : "") + "Pi Console v2";
   }
   store.subscribe(render);
   addEventListener("hashchange", () => { app.classList.remove("app--drawer"); store.set({ route: parseRoute(location.hash) }); });
@@ -164,8 +187,9 @@ export function start(root) {
   async function refreshAttach() { const d = await loadAttach(); if (d) store.set({ attach: d }); }
   async function refreshTerms() { const t = await loadTerminals(); if (t && JSON.stringify(t) !== JSON.stringify(store.get().terms)) store.set({ terms: t }); }   // unchanged answers do not redraw the whole app
   async function loadLists() {
-    const [p, s] = await Promise.all([getJson("/api/projects"), getJson("/api/servers")]);
-    store.set({ projects: (p && p.projects) || store.get().projects, servers: (s && s.servers) || store.get().servers });
+    const [p, s, e] = await Promise.all([getJson("/api/projects"), getJson("/api/servers"), getJson("/api/v2/pi-chats")]);
+    const piChats = e && e.ok ? cleanPiChats(e.chats) : store.get().piChats;
+    store.set({ projects: (p && p.projects) || store.get().projects, servers: (s && s.servers) || store.get().servers, ...(JSON.stringify(piChats) !== JSON.stringify(store.get().piChats) ? { piChats } : {}) });
   }
   loadLists(); setInterval(loadLists, 60000);
   // Web push: the worker (scope /) asks an open window to go to the notification's screen when it cannot navigate it itself; a device that
@@ -179,8 +203,7 @@ export function start(root) {
   setInterval(refreshAttach, 30000);
   setInterval(() => { if (document.visibilityState !== "hidden") ws.send({ type: "v2_term_list" }); }, 20000);
   setInterval(() => { if (document.visibilityState !== "hidden" && store.get().route.dest === "fleet") refreshTerms(); }, 10000);
-  getJson("/api/v2/settings").then((j) => { const a = j && j.settings && j.settings.accent; if (a && a.toLowerCase() !== accent.toLowerCase()) setAccent(a, false); });
-  setInterval(() => { const id = store.get().route.id; if (id && !isTermId(id)) ws.send({ type: "usage", id }); }, 15000);
+  getJson("/api/v2/settings").then((j) => { const s = j && j.settings, a = s && s.accent; if (a && a.toLowerCase() !== accent.toLowerCase()) setAccent(a, false); if (s && s.sidebar) setSidebar({ ...store.get().sidebar, ...s.sidebar }, false); });
   render(store.get());
   return { store, ws };
 }

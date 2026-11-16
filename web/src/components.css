@@ -33,6 +33,16 @@ button.chip:hover { color: var(--tx); }
 .meter--hot > i { background: var(--err); }
 .meter--sm { width: 34px; height: 4px; }
 
+/* usage freshness: the refresh icon and the loud "Stale" / "Signed out" labels (see components.js usageRefreshButton, staleBadge) */
+.uref { width: 24px; height: 24px; }
+.uref--busy svg { animation: uref-spin 1s linear infinite; }
+.uref[disabled] { opacity: .6; cursor: default; }
+@keyframes uref-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .uref--busy svg { animation: none; } }
+.ubadge { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .02em; white-space: nowrap; }
+.ubadge--stale { background: rgba(245, 185, 74, .16); color: var(--warn); border: 1px solid rgba(245, 185, 74, .5); }
+.ubadge--signedout { background: rgba(255, 107, 107, .14); color: var(--err); border: 1px solid rgba(255, 107, 107, .5); }
+
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--line2); background: none; color: var(--tx); font: 500 13.5px var(--font); cursor: pointer; white-space: nowrap; }
 .btn:hover { background: var(--bg2); }
 .btn--primary { background: var(--acc); border-color: transparent; color: #fff; }

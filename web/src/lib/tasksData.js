@@ -187,7 +187,7 @@ export function actionsFor(t) {
   return a;
 }
 
-/** Where "Open chat" / "Terminal" go. Workflow tasks use the task id as their chat id, so they have no pi chat to open. */
+/** Where "Open chat" / "Terminal" go. Workflow tasks use the task id as their chat id, so they have no chat to open. */
 export function linksFor(t) {
   const l = (t && t.links) || {};
   return { terminal: l.terminalId ? "#/sessions/" + encodeURIComponent(l.terminalId) : null, chat: l.chatId && !l.runId ? "#/sessions/" + encodeURIComponent(l.chatId) : null, runId: l.runId || null, worktree: l.worktree || null, branch: l.branch || null };

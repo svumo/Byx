@@ -14,26 +14,49 @@ const until = async (cond, ms = 2000) => { const end = Date.now() + ms; while (D
 function rig(over = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-")), eventsFile = path.join(dir, "t1.events.jsonl"), transcript = path.join(dir, SID + ".jsonl");
   fs.copyFileSync(path.join(FX, "events-real.jsonl"), eventsFile); fs.copyFileSync(path.join(FX, "transcript-real.jsonl"), transcript);
-  const calls = { write: [], submit: [], create: [], resume: [], kill: [], copy: [], ready: [] }, T = new Map();
+  const calls = { write: [], submit: [], create: [], resume: [], kill: [], copy: [], ready: [], remove: [], typed: [], model: [], mode: [], resumeOpts: [] }, T = new Map();
   const mk = (id, o = {}) => ({ id, name: "probe", cwd: "C:\\work\\probe", status: "idle", needsInput: null, p: { pid: 42 }, pid: 42, buf: "", outTotal: 0, subs: new Set(), eventsFile, transcript, account: "personal", model: "", permissionMode: "default",
     source: "ui", createdAt: 1000, lastActiveAt: null, turns: 2, sid: SID, exitCode: null, turnStart: 0, sessionStarted: true, lastPrompt: "", lastText: "", ...o });
   const t1 = mk("t1", { allowedTools: ["Bash(git:*)"], disallowedTools: ["WebFetch"] }); T.set("t1", t1);
   const terms = {
     get: (id) => T.get(id) || null, list: () => [...T.values()].map(terms.info),
+    screenLines: over.screen ? () => over.screen() : undefined,      // the emulator's rows (a test passes `screen`); without it the bridge reads the raw bytes as before
     info: (t) => ({ id: t.id, name: t.name, cwd: t.cwd, status: t.status, model: t.model, permissionMode: t.permissionMode, account: t.account, pid: t.pid, source: t.source, createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, live: !!t.p }),
-    write: (id, d) => { calls.write.push([id, d]); const t = T.get(id); if (!t || !t.p) return false; t.needsInput = null; return true; },
+    // the verbs terminals.js offers for state (the bridge never assigns to a terminal record): same rules as the real ones
+    interrupt: (id, opts = {}) => {
+      calls.write.push([id, "\x1b"]); const t = T.get(id); if (!t || !t.p) return false;
+      if (opts.person) { t.needsInput = null; t.interruptedAt = Date.now(); }
+      const ts = t.turnStart; const tm = setTimeout(() => { if (t.p && t.status === "busy" && t.turnStart === ts) { t.status = "idle"; t.needsInput = null; } if (opts.onSettled) opts.onSettled(); }, opts.settleMs != null ? opts.settleMs : 2000); tm.unref();
+      return true;
+    },
+    takeInterrupted: (id) => { const t = T.get(id); if (!t || !t.interruptedAt) return false; t.interruptedAt = 0; return true; },
+    flagNeeds: (id, flag) => { const t = T.get(id); if (!t || t.needsInput || !flag) return false; t.needsInput = flag; return true; },
+    clearNeeds: (id, o = {}) => { const t = T.get(id); if (!t || !t.needsInput || (o.screenOnly && !/^screen_/.test(String(t.needsInput.type)))) return false; t.needsInput = null; return true; },
+    setChanging: (id, on) => { const t = T.get(id); if (t) t.changing = !!on; },
+    write: (id, d, opts = {}) => { calls.write.push([id, d]); const t = T.get(id); if (!t || !t.p) return false; if (!opts.keepNeeds) t.needsInput = null; if (d === "1" && t.dialogOpen) { t.dialogOpen = false; const s = "  ⎿  Set model to Sonnet 5.5 and saved as your default\r\n"; t.buf += s; t.outTotal += s.length; } return true; },
     submit: async (id, text) => { calls.submit.push([id, text]); },
+    typeLine: async (id, text) => {
+      calls.typed.push([id, text]);
+      const t = T.get(id), put = (s) => { t.buf += s; t.outTotal += s.length; };
+      if (over.modelNoConfirm) return;                                                                                                  // Claude Code said nothing (the line was not taken)
+      if (over.modelUnknown) return put("Unknown model: " + text.slice(7) + "\r\n");
+      if (over.modelDialog) { t.dialogOpen = true; put("Switch model?\r\nThis conversation is cached for the current model.\r\n  ❯ 1. Yes, switch to Sonnet 5.5\r\n    2. No, go back\r\n"); }      // what Claude Code asks once the conversation has history
+      else put("  ⎿  Set model to " + text.slice(7) + " and saved as your default for new sessions\r\n");
+    },
+    setModel: (id, m) => { calls.model.push([id, m]); T.get(id).model = m; return true; },
+    setPermissionMode: (id, m) => { calls.mode.push([id, m]); T.get(id).permissionMode = m; return true; },
     create: (c) => { calls.create.push(c); if (over.createThrows) throw over.createThrows; const t = mk("t" + (T.size + 1), { cwd: c.cwd, account: c.account, name: c.name || "n", transcript: null, turns: 0, sid: "new-sid", allowedTools: c.allowedTools, disallowedTools: c.disallowedTools }); T.set(t.id, t); return t; },
     setAccount: (id, a) => { T.get(id).account = a; return true; },
-    resume: (id) => { calls.resume.push([id, T.get(id).account]); if (over.resumeThrows) throw over.resumeThrows; const t = T.get(id); t.p = over.resumeExits && calls.resume.length === 1 ? null : { pid: 43 }; if (!t.p) t.exitCode = 1; t.sessionStarted = false; return t; },
-    kill: (id) => { calls.kill.push(id); const t = T.get(id); t.p = null; t.killed = true; return true; },
+    resume: (id, opts) => { calls.resume.push([id, T.get(id).account]); calls.resumeOpts.push(opts || null); if (over.resumeThrows) throw over.resumeThrows; const t = T.get(id); t.p = over.resumeExits && calls.resume.length === 1 ? null : { pid: 43 }; if (!t.p) t.exitCode = 1; t.sessionStarted = false; return t; },
+    kill: (id) => { calls.kill.push(id); const t = T.get(id); if (over.killStays) return true; t.p = null; t.killed = true; return true; },       // killStays: the process ignores the kill
+    remove: (id) => { calls.remove.push(id); for (const s of (T.get(id) || { subs: [] }).subs) { try { s({ type: "gone" }); } catch {} } return T.delete(id); },
     copyTranscript: (id, to) => { calls.copy.push([id, to]); return over.copyFails ? { ok: false, error: "no transcript yet" } : { ok: true, file: "x", sid: SID }; },
-    waitReady: async (t) => { calls.ready.push(t.id); if (!t.p) throw Object.assign(new Error("exited"), { code: "exited" }); t.sessionStarted = true; },
+    waitReady: async (t) => { calls.ready.push(t.id); if (!t.p) throw Object.assign(new Error("exited"), { code: "exited" }); if (over.waitCode) throw Object.assign(new Error("not logged in"), { code: over.waitCode }); t.sessionStarted = true; },
     accounts: async () => ["spare", "work", "personal"].map((name) => ({ name, loggedIn: true })),
   };
   const sent = [], pushed = [];
   const bridge = B.createBridge({ terms, dataDir: dir, projScan: () => [{ name: "probe", path: "C:\\work\\probe" }, { name: "other", path: "C:\\work\\other" }], bcast: (o) => sent.push(o), push: { notify: (n) => { pushed.push(n); return Promise.resolve({}); } },
-    home: "C:\\Users\\me", accounts: ["spare", "work", "personal"], defaultAccount: () => "spare", pollMs: 50, interruptMs: 30, worktreeRoot: path.join(dir, "wt"), git: over.git, guard: over.guard, usage: over.usage, log: () => {} });
+    home: "C:\\Users\\me", accounts: ["spare", "work", "personal"], createAccounts: over.createAccounts, attachments: over.attachments, piHistory: over.piHistory, dirExists: over.dirExists, defaultAccount: () => "spare", formOpts: over.formOpts, formHoldMs: over.formHoldMs, pollMs: 50, interruptMs: 30, modelSettleMs: 0, modelDialogMs: 500, restartStopMs: 400, worktreeRoot: path.join(dir, "wt"), git: over.git, guard: over.guard, usage: over.usage, log: () => {} });
   const msgs = [], ws = new EventEmitter(), ctx = { reply: (o) => { msgs.push(o); }, login: "me@x", ws };
   const ask = async (m, expect) => { const n = msgs.length; assert.equal(bridge.handleWs(m, ctx), true); if (expect === null) { await new Promise((x) => setTimeout(x, 20)); return msgs.slice(n); } await until(() => msgs.length > n && (!expect || msgs.slice(n).some((x) => x.type === expect))); return msgs.slice(n); };
   const append = (file, ...lines) => fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + "\n").join(""));
@@ -169,6 +192,14 @@ test("interrupt: Escape, then the terminal is idle (Claude fires no Stop hook fo
   assert.ok(await until(() => r.msgs.some((m) => m.type === "v2_term_status" && m.summary.status === "idle")), "a status message with idle follows"); assert.equal(r.t1.status, "idle");
 });
 
+test("send after Stop: the input box is cleared first (Claude Code puts a prompt stopped before its answer back into the box); a plain send clears nothing", async () => {
+  const r = rig(); r.t1.status = "busy"; r.t1.turnStart = 55; r.sync();
+  await r.ask({ type: "v2_term_interrupt", id: "t1" }, "v2_term_ack"); r.t1.status = "idle";
+  await r.ask({ type: "v2_term_send", id: "t1", text: "next", rid: 1 }, "v2_term_ack");
+  assert.deepEqual(r.calls.write.slice(-2), [["t1", "\x1b"], ["t1", "\x15"]]); assert.deepEqual(r.calls.submit.at(-1), ["t1", "next"]);
+  await r.ask({ type: "v2_term_send", id: "t1", text: "again", rid: 2 }, "v2_term_ack"); assert.equal(r.calls.write.filter(([, k]) => k === "\x15").length, 1, "only once per Stop");
+});
+
 test("create: account checked, folder only from a registered project or home, worktree via git, first message once ready", async () => {
   const gits = []; const git = async (args, cwd) => { gits.push([args, cwd]); if (args[0] === "rev-parse") return "C:\\work\\probe\n"; if (cwd && /notgit/.test(cwd)) throw new Error("fatal"); return ""; };
   const r = rig({ git });
@@ -188,6 +219,82 @@ test("create: account checked, folder only from a registered project or home, wo
   const [e] = await rr.ask({ type: "v2_term_create", project: "probe", account: "personal", worktree: true }, "v2_term_error"); assert.equal(e.code, "not_git"); assert.equal(rr.calls.create.length, 0);
   const r3 = rig({ createThrows: Object.assign(new Error("permission mode must be one of ..."), { noRetry: true }) }); const [e3] = await r3.ask({ type: "v2_term_create", project: "probe", account: "personal", permissionMode: "bypassPermissions" }, "v2_term_error"); assert.equal(e3.code, "bad_request");
   const r4 = rig({ createThrows: new Error("too many running terminals (8)") }); const [e4] = await r4.ask({ type: "v2_term_create", project: "probe", account: "personal" }, "v2_term_error"); assert.equal(e4.code, "failed");
+});
+
+// ---- create, as the new-chat screen uses it: images, attachments, plan mode, models
+const A = require("../v2/attachments");
+const { PNG } = require("./helpers/png");
+
+test("create with images: they are saved under term-images and the first message names them in front of the text; a bad image creates nothing", async () => {
+  const r = rig();
+  await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "what is this?", images: [{ mimeType: "image/png", data: PNG }] }, "v2_term_created");
+  assert.ok(await until(() => r.calls.submit.length === 1));
+  const [id, sent] = r.calls.submit[0], m = /^\[image: (.+\.png)\]\nwhat is this\?$/.exec(sent); assert.equal(id, "t2"); assert.ok(m, sent);
+  assert.ok(m[1].startsWith(path.join(r.dir, "term-images")) && path.basename(m[1]).startsWith("new-"), "saved before the terminal has an id"); assert.ok(fs.statSync(m[1]).size > 0);
+  await r.ask({ type: "v2_term_create", project: "probe", account: "work", images: [{ mimeType: "image/png", data: PNG }] }, "v2_term_created");
+  assert.ok(await until(() => r.calls.submit.length === 2)); assert.match(r.calls.submit[1][1], /^\[image: .+\.png\]$/, "an image alone is still a first message");
+  const [e] = await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "x", images: [{ mimeType: "image/svg+xml", data: PNG }] }, "v2_term_error");
+  assert.equal(e.code, "bad_request"); assert.equal(r.calls.create.length, 2, "refused before a terminal was made");
+  const [e2] = await r.ask({ type: "v2_term_create", project: "probe", account: "work", images: Array(5).fill({ mimeType: "image/png", data: PNG }) }, "v2_term_error"); assert.equal(e2.code, "bad_request");
+});
+
+test("create with attachments: the ticks are kept under chat:<terminal id>, and what applies (chat, project, everywhere) goes in front of the first message", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-att-")), store = A.createStore({ file: path.join(dir, "attachments.json") });
+  store.setItem("project:probe", "skill", "ui-check", "on"); store.setItem("everywhere", "memory", "pi-web notes", "on");
+  const r = rig({ attachments: store });
+  const [c] = await r.ask({ type: "v2_term_create", project: "probe", account: "personal", text: "do it", attach: [{ type: "skill", id: "tdd", mode: "on" }, { type: "bogus", id: "x", mode: "on" }, { type: "skill", id: "bad", mode: "maybe" }] }, "v2_term_created");
+  assert.equal(c.terminal.id, "t2"); assert.deepEqual(store.get()["chat:t2"], [{ type: "skill", id: "tdd", mode: "on" }], "only well-formed items are kept");
+  assert.ok(await until(() => r.calls.submit.length === 1));
+  const sent = r.calls.submit[0][1]; assert.ok(sent.endsWith("\n\ndo it"), sent);
+  assert.match(sent, /^\[pi-web\] Attached to this chat\. skills: tdd, ui-check; memory: pi-web notes\./, "chat and project and everywhere ticks all apply");
+  await r.ask({ type: "v2_term_create", project: "other", account: "personal", text: "elsewhere" }, "v2_term_created");
+  assert.ok(await until(() => r.calls.submit.length === 2)); assert.match(r.calls.submit[1][1], /^\[pi-web\] Attached to this chat\. memory: pi-web notes\.[^\n]*\n\nelsewhere$/, "another project only gets what applies there");
+  const none = rig({ attachments: A.createStore({ file: path.join(dir, "empty.json") }) });
+  await none.ask({ type: "v2_term_create", project: "probe", account: "personal", text: "plain" }, "v2_term_created"); assert.ok(await until(() => none.calls.submit.length === 1)); assert.equal(none.calls.submit[0][1], "plain", "nothing attached, nothing added");
+});
+
+test("create: plan first is permissionMode plan, the default is 'default', models are passed as given (Claude aliases, Z.ai ids on the glm account)", async () => {
+  const r = rig({ createAccounts: ["spare", "work", "personal", "glm"] });
+  await r.ask({ type: "v2_term_create", project: "probe", account: "work", model: "haiku", permissionMode: "plan", text: "plan it" }, "v2_term_created");
+  assert.equal(r.calls.create[0].permissionMode, "plan"); assert.equal(r.calls.create[0].model, "haiku");
+  const [c] = await r.ask({ type: "v2_term_create", project: "probe", account: "glm", model: "glm-5.3-highspeed" }, "v2_term_created");
+  assert.equal(r.calls.create[1].account, "glm"); assert.equal(r.calls.create[1].model, "glm-5.3-highspeed"); assert.equal(r.calls.create[1].permissionMode, "default"); assert.equal(c.terminal.account, "glm");
+  await r.ask({ type: "v2_term_create", project: "probe", account: "glm", model: "glm-5.2-highspeed" }, "v2_term_created"); assert.equal(r.calls.create[2].model, "glm-5.2-highspeed");
+  const plain = rig(); const [e] = await plain.ask({ type: "v2_term_create", project: "probe", account: "glm" }, "v2_term_error"); assert.equal(e.code, "unknown_account", "a server that does not offer glm refuses it");
+});
+
+test("create: a reused terminal id never inherits the ticks of the chat that had it; ticks with no first message stay saved and send nothing", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-reuse-")), store = A.createStore({ file: path.join(dir, "attachments.json") });
+  store.setItem("chat:t2", "skill", "stale", "on");                       // left over from a removed terminal whose id comes round again
+  const r = rig({ attachments: store });
+  await r.ask({ type: "v2_term_create", project: "probe", account: "personal", text: "fresh" }, "v2_term_created");
+  assert.equal(store.get()["chat:t2"], undefined, "the stale scope is cleared when t2 is made again");
+  assert.ok(await until(() => r.calls.submit.length === 1)); assert.equal(r.calls.submit[0][1], "fresh", "and its ticks do not reach the new chat's first message");
+  await r.ask({ type: "v2_term_create", project: "probe", account: "personal", attach: [{ type: "skill", id: "tdd", mode: "on" }] }, "v2_term_created");
+  assert.deepEqual(store.get()["chat:t3"], [{ type: "skill", id: "tdd", mode: "on" }], "ticks are kept with no message"); await new Promise((x) => setTimeout(x, 40)); assert.equal(r.calls.submit.length, 1, "nothing was typed into the terminal");
+});
+
+test("create: images are saved before a worktree or a terminal exists; a failure after that removes the terminal, the worktree and its branch, the ticks and the files", async () => {
+  const gits = []; const git = async (args, cwd) => { gits.push(args.join(" ")); if (args[0] === "rev-parse") return "C:\\work\\probe\n"; return ""; };
+  const imgDir = (r) => path.join(r.dir, "term-images"), imgs = (r) => (fs.existsSync(imgDir(r)) ? fs.readdirSync(imgDir(r)) : []);
+  // 1. the images cannot be written: nothing else was started
+  const r1 = rig({ git }); fs.writeFileSync(imgDir(r1), "a file where the folder should be");
+  const [e1] = await r1.ask({ type: "v2_term_create", project: "probe", account: "personal", worktree: true, images: [{ mimeType: "image/png", data: PNG }] }, "v2_term_error");
+  assert.equal(e1.code, "failed"); assert.equal(r1.calls.create.length, 0); assert.deepEqual(gits, [], "no git call at all, so no worktree");
+  // 2. the terminal cannot start: the worktree and the branch go, and so do the saved images
+  const r2 = rig({ git, createThrows: new Error("too many running terminals (8)") });
+  const [e2] = await r2.ask({ type: "v2_term_create", project: "probe", account: "personal", worktree: { name: "wt-a" }, images: [{ mimeType: "image/png", data: PNG }] }, "v2_term_error");
+  assert.equal(e2.code, "failed"); assert.deepEqual(imgs(r2), [], "the image files are removed");
+  assert.ok(gits.some((g) => /^worktree add -b pi\/wt-a /.test(g))); assert.ok(gits.some((g) => /^worktree remove --force .*wt-a$/.test(g)), gits.join(" | ")); assert.ok(gits.includes("branch -D pi/wt-a"));
+  // 3. the ticks cannot be saved: the terminal is removed (not just killed), with its worktree and files
+  gits.length = 0;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-fail-")), real = A.createStore({ file: path.join(dir, "attachments.json") });
+  const store = { get: real.get, replaceScope: (s, items) => { if (items.length) throw new Error("disk full"); return real.replaceScope(s, items); } };
+  const r3 = rig({ git, attachments: store });
+  const [e3] = await r3.ask({ type: "v2_term_create", project: "probe", account: "personal", worktree: { name: "wt-b" }, text: "x", attach: [{ type: "skill", id: "tdd", mode: "on" }], images: [{ mimeType: "image/png", data: PNG }] }, "v2_term_error");
+  assert.equal(e3.code, "failed"); assert.match(e3.error, /could not save the attachments: disk full/);
+  assert.deepEqual(r3.calls.remove, ["t2"], "removed, so no ghost terminal"); assert.equal(r3.T.has("t2"), false); assert.deepEqual(imgs(r3), []);
+  assert.ok(gits.some((g) => /^worktree remove --force .*wt-b$/.test(g))); assert.ok(gits.includes("branch -D pi/wt-b")); assert.equal(r3.calls.submit.length, 0);
 });
 
 test("resume and stop pass through and report the status", async () => {
@@ -259,8 +366,245 @@ test("swap of a stopped terminal only moves it; Resume starts it on the new acco
   assert.equal(res.body.resumed, false); assert.equal(r.t1.account, "work"); assert.equal(r.calls.resume.length, 0); assert.equal(r.calls.kill.length, 0);
 });
 
+test("swap (user) with carryOn:true carries the last message on after the move; the carry-on flag must be exactly true", async () => {
+  const usage = async () => [{ name: "work", percent: 20, loggedIn: true }];
+  const r = rig({ usage }); const res = await post(r, "t1", { to: "work", carryOn: true }); assert.equal(res.code, 200); assert.equal(res.body.carryOn, undefined, "the prompt text stays on the server");
+  assert.ok(await until(() => r.calls.submit.length === 1)); assert.equal(r.calls.submit[0][0], "t1"); assert.match(r.calls.submit[0][1], /swapped for the work account/); assert.match(r.calls.submit[0][1], /last message/);
+  const r2 = rig({ usage }); await post(r2, "t1", { to: "work", carryOn: "yes" }); await new Promise((x) => setTimeout(x, 60)); assert.deepEqual(r2.calls.submit, [], "only the boolean true counts");
+});
+
+test("model chip: /model <alias> is typed into an idle terminal (Claude aliases for Claude, glm ids for glm), the terminal remembers it, and a busy one is refused", async () => {
+  const r = rig(); r.sync();
+  let m = await r.ask({ type: "v2_term_model", id: "t1", model: "haiku", rid: 1 }, "v2_term_ack"); assert.equal(m[0].op, "model"); assert.equal(m[0].changed, true);
+  assert.deepEqual(r.calls.typed, [["t1", "/model haiku"]]); assert.deepEqual(r.calls.model, [["t1", "haiku"]]); assert.equal(r.t1.model, "haiku");
+  m = await r.ask({ type: "v2_term_model", id: "t1", model: "haiku", rid: 2 }, "v2_term_ack"); assert.equal(m[0].changed, false); assert.equal(r.calls.typed.length, 1, "already on it: nothing typed");
+  m = await r.ask({ type: "v2_term_model", id: "t1", model: "glm-5.3", rid: 3 }, "v2_term_error"); assert.match(m[0].error, /not a model a Claude terminal accepts/);
+  m = await r.ask({ type: "v2_term_model", id: "t1", model: "haiku; rm -rf", rid: 4 }, "v2_term_error"); assert.equal(m[0].code, "bad_request");
+  r.t1.status = "busy"; r.sync(); m = await r.ask({ type: "v2_term_model", id: "t1", model: "opus", rid: 5 }, "v2_term_error"); assert.equal(m[0].code, "busy"); assert.match(m[0].error, /Claude is working/);
+  assert.equal(r.calls.typed.length, 1, "nothing typed into a busy terminal");
+  r.t1.status = "idle"; r.t1.needsInput = { at: 1, type: "permission_prompt", message: "x" }; r.sync(); m = await r.ask({ type: "v2_term_model", id: "t1", model: "opus", rid: 6 }, "v2_term_error"); assert.match(m[0].error, /waiting for your answer/);
+  r.t1.needsInput = null; r.t1.p = null; r.sync(); m = await r.ask({ type: "v2_term_model", id: "t1", model: "opus", rid: 7 }, "v2_term_error"); assert.equal(m[0].code, "not_running");
+});
+
+test("model chip: Claude Code's 'Switch model?' question (a conversation with history) is answered Yes, because the person already chose; an old dialog left in the buffer is not pressed again", async () => {
+  const r = rig({ modelDialog: true }); r.sync(); r.t1.buf = "Switch model?\r\n  ❯ 1. Yes, switch to Opus 5.5\r\n    2. No, go back\r\n"; r.t1.outTotal = r.t1.buf.length;     // a stale one from earlier
+  const m = await r.ask({ type: "v2_term_model", id: "t1", model: "sonnet", rid: 1 }, "v2_term_ack"); assert.equal(m[0].changed, true);
+  assert.deepEqual(r.calls.write, [["t1", "1"]], "exactly one digit, for the new dialog");
+  const plain = rig(); plain.sync(); await plain.ask({ type: "v2_term_model", id: "t1", model: "sonnet", rid: 1 }, "v2_term_ack"); assert.deepEqual(plain.calls.write, [], "no dialog (an empty conversation): nothing pressed");
+});
+
+test("mode chip: the same terminal is stopped and resumed with the new permission mode; busy is refused; a failed restart goes back to the old mode", async () => {
+  const r = rig(); r.sync();
+  let m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_ack"); assert.equal(m[0].mode, "plan"); assert.equal(m[0].restarted, true);
+  assert.deepEqual(r.calls.mode, [["t1", "plan"]]); assert.deepEqual(r.calls.kill, ["t1"]); assert.deepEqual(r.calls.resume, [["t1", "personal"]], "the same id, the same account"); assert.deepEqual(r.calls.resumeOpts, [{ fresh: false }]);
+  assert.equal(r.T.size, 1, "no second terminal"); assert.ok(r.t1.p, "running again"); assert.equal(r.calls.create.length, 0);
+  m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 2 }, "v2_term_ack"); assert.equal(m[0].restarted, false, "already in that mode: no restart"); assert.equal(r.calls.kill.length, 1);
+  m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "bypassPermissions", rid: 3 }, "v2_term_error"); assert.match(m[0].error, /mode must be one of/);
+  r.t1.status = "busy"; r.sync(); m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "default", rid: 4 }, "v2_term_error"); assert.equal(m[0].code, "busy"); assert.equal(r.calls.kill.length, 1, "a working terminal is never restarted");
+  r.t1.status = "idle"; r.sync();
+  const bad = rig({ resumeExits: true }); bad.sync();                                         // the first resume exits at once (claude would not start in that mode)
+  m = await bad.ask({ type: "v2_term_mode", id: "t1", mode: "acceptEdits", rid: 1 }, "v2_term_error"); assert.match(m[0].error, /could not restart in acceptEdits mode/); assert.match(m[0].error, /back in default mode/);
+  assert.equal(bad.t1.permissionMode, "default"); assert.ok(bad.t1.p, "started again in the old mode"); assert.equal(bad.calls.resume.length, 2);
+});
+
+test("mode chip on a stopped terminal only records the mode for the next start; a terminal with no conversation yet restarts as a fresh start of the same terminal", async () => {
+  const r = rig(); r.t1.p = null; r.sync();
+  const m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "acceptEdits", rid: 1 }, "v2_term_ack"); assert.equal(m[0].restarted, false); assert.equal(r.t1.permissionMode, "acceptEdits"); assert.equal(r.calls.resume.length, 0); assert.equal(r.calls.kill.length, 0);
+  const e = rig(); e.t1.transcript = null; e.sync();
+  await e.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_ack"); assert.deepEqual(e.calls.resumeOpts, [{ fresh: true }], "nothing to --resume yet: same terminal, new start");
+});
+
+// ---- review fixes
+test("model chip: the change is recorded and acked only when Claude Code confirmed it (Set model to ...); otherwise an error and the recorded model is untouched", async () => {
+  const none = rig({ modelNoConfirm: true }); none.sync();
+  let m = await none.ask({ type: "v2_term_model", id: "t1", model: "opus", rid: 1 }, "v2_term_error"); assert.equal(m[0].code, "failed"); assert.match(m[0].error, /model was not changed/);
+  assert.deepEqual(none.calls.model, [], "nothing recorded"); assert.equal(none.t1.model, "");
+  const unk = rig({ modelUnknown: true }); unk.sync();
+  m = await unk.ask({ type: "v2_term_model", id: "t1", model: "opus", rid: 1 }, "v2_term_error"); assert.match(m[0].error, /Unknown model/); assert.deepEqual(unk.calls.model, []);
+  const ok = rig(); ok.sync(); m = await ok.ask({ type: "v2_term_model", id: "t1", model: "opus", rid: 1 }, "v2_term_ack"); assert.equal(m[0].changed, true); assert.deepEqual(ok.calls.model, [["t1", "opus"]]);
+  const dlg = rig({ modelDialog: true }); dlg.sync(); await dlg.ask({ type: "v2_term_model", id: "t1", model: "sonnet", rid: 1 }, "v2_term_ack"); assert.deepEqual(dlg.calls.model, [["t1", "sonnet"]], "the question was answered and then confirmed");
+});
+
+test("while a model or mode change is in flight nothing else types into the terminal: send, answer and interrupt are refused, and the guard is told (t.changing)", async () => {
+  const r = rig({ modelNoConfirm: true, guardless: true }); r.sync(); let seenChanging = null;
+  const pending = r.ask({ type: "v2_term_model", id: "t1", model: "opus", rid: 1 }, "v2_term_error");          // runs for modelDialogMs (150 ms) before it gives up
+  await new Promise((x) => setTimeout(x, 30)); seenChanging = r.t1.changing;
+  for (const [type, extra] of [["v2_term_send", { text: "hi" }], ["v2_term_interrupt", {}], ["v2_term_answer", { choice: "allow_once" }]]) {
+    const m = await r.ask({ type, id: "t1", rid: type, ...extra }, "v2_term_error"); assert.equal(m[0].code, "busy", type); assert.match(m[0].error, /changing its model or mode/, type);
+  }
+  assert.equal(seenChanging, true, "the guard can see it"); assert.deepEqual(r.calls.submit, []);
+  assert.ok(await until(() => r.t1.changing === false, 3000), "released afterwards"); await pending;
+  const after = await r.ask({ type: "v2_term_send", id: "t1", text: "hi", rid: 9 }, "v2_term_ack"); assert.equal(after[0].op, "send");
+});
+
+test("a message is refused while the usage guard is pausing, compacting or moving the terminal (the page keeps it queued and retries); choose and no guard let it through", async () => {
+  const r = rig(); r.sync();
+  for (const phase of ["pausing", "compacting", "moving"]) {
+    r.t1.guard = { phase }; const m = await r.ask({ type: "v2_term_send", id: "t1", text: "hi", rid: phase }, "v2_term_error"); assert.equal(m[0].code, "busy", phase); assert.match(m[0].error, /usage guard/);
+  }
+  assert.deepEqual(r.calls.submit, []);
+  r.t1.guard = { phase: "choose" }; const ok = await r.ask({ type: "v2_term_send", id: "t1", text: "while you decide", rid: 2 }, "v2_term_ack"); assert.equal(ok[0].op, "send");
+  r.t1.guard = { phase: "compacting" }; const mm = await r.ask({ type: "v2_term_model", id: "t1", model: "opus", rid: 3 }, "v2_term_error"); assert.equal(mm[0].code, "busy"); assert.deepEqual(r.calls.typed, [], "no /model typed over the guard's /compact");
+});
+
+test("mode chip failures say what is really running: old process would not stop (still the old mode), new process up but signed out (the new mode stands), new process died (old mode, started again)", async () => {
+  const stuck = rig({ killStays: true }); stuck.sync();
+  let m = await stuck.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_error");
+  assert.match(m[0].error, /did not stop, so it is still running in default mode/); assert.doesNotMatch(m[0].error, /back in/); assert.equal(stuck.t1.permissionMode, "default", "recorded mode = running mode"); assert.equal(stuck.calls.resume.length, 0, "no second process started over the first"); assert.equal(stuck.t1.changing, false);
+  const login = rig({ waitCode: "not_logged_in" }); login.sync();
+  m = await login.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_error");
+  assert.match(m[0].error, /restarted in plan mode, but personal is signed out/); assert.doesNotMatch(m[0].error, /back in default/); assert.equal(login.t1.permissionMode, "plan", "the process runs with --permission-mode plan: that is what is recorded"); assert.ok(login.t1.p); assert.equal(login.calls.resume.length, 1);
+  const died = rig({ resumeExits: true }); died.sync();
+  m = await died.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_error");
+  assert.match(m[0].error, /could not restart in plan mode/); assert.match(m[0].error, /back in default mode/); assert.equal(died.t1.permissionMode, "default"); assert.ok(died.t1.p); assert.equal(died.calls.resume.length, 2);
+  const dead = rig({ resumeExits: true, resumeThrowsSecond: true }); dead.sync();
+  const origResume = dead.terms.resume; let n = 0; dead.terms.resume = (id, o) => { if (++n === 2) throw new Error("no slots"); return origResume(id, o); };
+  m = await dead.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_error"); assert.match(m[0].error, /the terminal is stopped, press Resume/); assert.equal(dead.t1.permissionMode, "default");
+});
+
+// ---- "Continue in Claude Code" on an earlier pi chat (pi-history.js): a NEW terminal that starts with a hand-off note
+const PI_CHAT = (over = {}) => ({ id: "2026-11-13T00-21-51-349Z_aaaa1111", name: "Fix the login page", cwd: "C:\\work\\probe\\sub", model: "sonnet", account: "work", at: 1, messages: [
+  { role: "user", content: [{ type: "text", text: "the login page 500s on submit" }] },
+  { role: "assistant", content: [{ type: "text", text: "I will look at the handler." }, { type: "toolCall", id: "c1", name: "bash", arguments: "{\"command\":\"ls\"}" }] },
+  { role: "toolResult", toolCallId: "c1", toolName: "bash", content: [{ type: "text", text: "TOOL-OUTPUT-NOT-IN-NOTE" }] },
+  { role: "assistant", content: [{ type: "text", text: "The handler reads req.body.email before parsing. Fixed in auth.js." }] },
+  { role: "user", content: [{ type: "text", text: "now add a test" }] }], ...over });
+const fakeHist = (chat) => ({ read: (id) => (chat && id === chat.id ? { ok: true, chat } : { ok: false, code: "no_such_chat", error: "no such earlier chat" }) });
+
+test("continue an earlier pi chat: a new terminal in the chat's own folder when it is a project, the last account, and a hand-off note as the first message", async () => {
+  const chat = PI_CHAT(), r = rig({ piHistory: fakeHist(chat), dirExists: () => true });
+  const [c] = await r.ask({ type: "v2_term_continue", piId: chat.id, rid: 9 }, "v2_term_created");
+  assert.equal(c.rid, 9); assert.equal(c.terminal.account, "work", "the chat's last account (signed in)");
+  assert.deepEqual(c.handoff, { from: chat.id, turns: 8, folderFellBack: false, cwd: "C:\\work\\probe\\sub" });
+  assert.equal(r.calls.create.length, 1); assert.equal(r.calls.create[0].cwd, path.resolve("C:\\work\\probe\\sub")); assert.equal(r.calls.create[0].name, "Fix the login page"); assert.equal(r.calls.create[0].permissionMode, "default");
+  assert.ok(await until(() => r.calls.submit.length === 1)); const note = r.calls.submit[0][1];
+  assert.match(note, /^\[pi-web earlier chat\] You are continuing an earlier pi chat \(Fix the login page\)/);
+  assert.match(note, /It ran in C:\\work\\probe\\sub\./); assert.doesNotMatch(note, /home folder/);
+  assert.match(note, /You asked: the login page 500s on submit\nClaude replied: I will look at the handler\.\nClaude replied: The handler reads req\.body\.email before parsing\. Fixed in auth\.js\.\nYou asked: now add a test/, "the last turns, oldest first");
+  assert.doesNotMatch(note, /TOOL-OUTPUT-NOT-IN-NOTE/, "tool output stays out of the note");
+});
+
+test("continue: a folder pi-web does not list, or one that is gone, falls back to home and the note says so; a signed-out last account falls back to the default", async () => {
+  const outside = PI_CHAT({ cwd: "C:\\Windows\\elsewhere" }), r = rig({ piHistory: fakeHist(outside), dirExists: () => true });
+  r.terms.accounts = async () => [{ name: "work", loggedIn: false }, { name: "spare", loggedIn: true }];
+  const [c] = await r.ask({ type: "v2_term_continue", piId: outside.id }, "v2_term_created");
+  assert.equal(r.calls.create[0].cwd, "C:\\Users\\me"); assert.equal(c.handoff.folderFellBack, true); assert.equal(c.handoff.cwd, "C:\\Windows\\elsewhere");
+  assert.equal(r.calls.create[0].account, "spare", "work is signed out: the usual default");
+  assert.ok(await until(() => r.calls.submit.length === 1)); assert.match(r.calls.submit[0][1], /which is not a project pi-web knows, so this terminal runs in the home folder instead/);
+  const gone = PI_CHAT(), g = rig({ piHistory: fakeHist(gone), dirExists: (p) => !/sub$/.test(p) });
+  const [c2] = await g.ask({ type: "v2_term_continue", piId: gone.id }, "v2_term_created"); assert.equal(c2.handoff.folderFellBack, true); assert.equal(g.calls.create[0].cwd, "C:\\Users\\me", "a registered folder that no longer exists is not used");
+});
+
+test("continue: an account can be chosen, a bad one, an unknown chat and a server without history are refused, and nothing is started for any of them", async () => {
+  const chat = PI_CHAT(), r = rig({ piHistory: fakeHist(chat), dirExists: () => true });
+  const [c] = await r.ask({ type: "v2_term_continue", piId: chat.id, account: "personal" }, "v2_term_created"); assert.equal(r.calls.create[0].account, "personal");
+  const err = async (rr, m, code) => { const [e] = await rr.ask({ type: "v2_term_continue", ...m }, "v2_term_error"); assert.equal(e.code, code, JSON.stringify(e)); assert.equal(rr.calls.create.length, 0); };
+  const r2 = rig({ piHistory: fakeHist(chat), dirExists: () => true });
+  await err(r2, { piId: chat.id, account: "root" }, "unknown_account"); await err(r2, { piId: "nope" }, "failed"); await err(r2, { piId: "../../etc/passwd" }, "failed"); await err(r2, {}, "failed");
+  await err(rig(), { piId: chat.id }, "bad_request");
+  assert.ok(c.terminal.id);
+});
+
+test("continue is idempotent per request id: a retry (lost answer, second click, reconnect) gets the first answer and starts no second terminal; another id starts another; a failure is forgotten", async () => {
+  const chat = PI_CHAT(), r = rig({ piHistory: fakeHist(chat), dirExists: () => true });
+  const [a] = await r.ask({ type: "v2_term_continue", piId: chat.id, rid: "pc1-100" }, "v2_term_created");
+  const [b] = await r.ask({ type: "v2_term_continue", piId: chat.id, rid: "pc1-100" }, "v2_term_created");
+  assert.equal(r.calls.create.length, 1, "one terminal for one request id"); assert.equal(b.terminal.id, a.terminal.id); assert.equal(b.rid, "pc1-100", "the retry's answer carries its request id");
+  assert.ok(await until(() => r.calls.submit.length === 1)); await new Promise((x) => setTimeout(x, 50)); assert.equal(r.calls.submit.length, 1, "the hand-off note was sent once");
+  const [c] = await r.ask({ type: "v2_term_continue", piId: chat.id, rid: "pc2-200" }, "v2_term_created"); assert.notEqual(c.terminal.id, a.terminal.id); assert.equal(r.calls.create.length, 2);
+  // no request id: nothing is remembered (the old behaviour)
+  await r.ask({ type: "v2_term_continue", piId: chat.id }, "v2_term_created"); await r.ask({ type: "v2_term_continue", piId: chat.id }, "v2_term_created"); assert.equal(r.calls.create.length, 4);
+  // a failed request is forgotten at once, so the same id can be tried again
+  const real = r.terms.create; let boom = true; r.terms.create = (x) => { if (boom) { boom = false; throw new Error("too many running terminals (8)"); } return real(x); };
+  const [e] = await r.ask({ type: "v2_term_continue", piId: chat.id, rid: "pc3-300" }, "v2_term_error"); assert.equal(e.code, "failed");
+  const [ok] = await r.ask({ type: "v2_term_continue", piId: chat.id, rid: "pc3-300" }, "v2_term_created"); assert.ok(ok.terminal.id);
+});
+
 test("start() polls on its own and stop() lets go of the terminals", async () => {
   const r = rig(); r.bridge.start(); r.t1.status = "busy"; assert.ok(await until(() => r.sent.some((m) => m.status === "running")), "picked up without a manual tick");
   r.bridge.stop(); assert.equal(r.t1.subs.size, 0);
   const n = r.sent.length; r.t1.status = "idle"; await new Promise((x) => setTimeout(x, 120)); assert.equal(r.sent.length, n);
+});
+
+// ---- the screen: questions and plan approval found on it (v2/dialog.js), answered key by key (v2/form-answer.js)
+const { sim, Q, RIGHT } = require("./helpers/formsim");
+const screenRows = (name) => fs.readFileSync(path.join(FX, "screens", name), "utf8").split("\n");
+const askLine = (questions, id = "toolu_q1") => ({ type: "assistant", uuid: "u-" + id, timestamp: new Date().toISOString(), message: { id: "msg_" + id, role: "assistant", model: "claude-sonnet-5-5", content: [{ type: "tool_use", id, name: "AskUserQuestion", input: { questions } }] } });
+const sumOf = (r) => r.bridge.summaries().find((s) => s.id === "t1");
+
+test("a question form is found on the screen with no hook: two reads confirm it, the flag follows it, a send is refused, and it ends when the screen shows no dialog", async () => {
+  const s = sim([Q.colour]); let rows = s.rows; const r = rig({ screen: () => rows(), formHoldMs: 0 });
+  r.sync(); assert.equal(r.t1.needsInput, null, "one read is not enough (summaries() ticks too, so the flag is looked at directly)");
+  r.sync(); assert.ok(r.t1.needsInput, "the second read confirms"); const sum = sumOf(r); assert.equal(sum.status, "needs_you"); assert.equal(sum.needs.kind, "question");
+  assert.deepEqual(sum.needs.options.slice(0, 3).map((o) => [o.n, o.label, o.description]), [[1, "Red", "desc"], [2, "Green", "desc"], [3, "Blue", "desc"]]);
+  assert.equal(r.t1.needsInput.type, "screen_question", "terminals.js's own flag is kept equal, so the usage guard waits too");
+  const [e] = await r.ask({ type: "v2_term_send", id: "t1", text: "hi" }, "v2_term_error"); assert.equal(e.code, "busy"); assert.match(e.error, /answer the open question/);
+  const at = sum.needs.at; r.sync(); assert.equal(r.t1.needsInput.at, at, "the same dialog keeps its identity");
+  rows = () => ["❯ ", "  ⏸ manual mode on · ? for shortcuts"]; r.sync(); assert.ok(r.t1.needsInput, "one miss is not enough"); r.sync();
+  assert.equal(r.t1.needsInput, null); assert.equal(sumOf(r).status, "idle");
+});
+
+test("the whole form comes from the transcript's AskUserQuestion call, and v2_term_answer 'form' fills it in on the screen", async () => {
+  const qs = [{ question: Q.colour.question, header: "Colour", multiSelect: false, options: Q.colour.options.map((o) => ({ ...o, description: "d" })) }, { question: Q.size.question, header: "Size", multiSelect: false, options: Q.size.options.map((o) => ({ ...o, description: "d" })) }];
+  const s = sim([Q.colour, Q.size]); const r = rig({ screen: () => s.rows(), formHoldMs: 0, formOpts: { pollMs: 2, timeoutMs: 400, typeMs: 1 } });
+  const wr = r.terms.write; r.terms.write = (id, d) => { s.key(d); return wr(id, d); };      // the keys reach the simulated Claude
+  r.append(r.transcript, askLine(qs)); await r.ask({ type: "v2_term_open", id: "t1" }, "v2_term_snapshot"); r.sync(); r.sync();
+  const needs = sumOf(r).needs; assert.equal(needs.kind, "question"); assert.equal(needs.form.questions.length, 2); assert.equal(needs.form.questions[1].options[1].label, "Large");
+  const [ack] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "form", answers: [{ picks: [2] }, { picks: [0] }] }, "v2_term_ack");
+  assert.equal(ack.submitted, true); assert.deepEqual(s.S.answers.map((a) => [...a.picks]), [[2], [0]]); assert.equal(s.S.done, true);
+  assert.deepEqual(r.calls.write.map(([, k]) => k), ["3", "1", "1"], "digit, digit, then Submit on the review page");
+  r.sync(); assert.notEqual(sumOf(r).status, "needs_you", "the card is gone straight away (the old frame is not looked at again)");
+});
+
+test("a form with several questions is read off the screen when the transcript has no call yet: paged through once, left on its first page, then the card shows", async () => {
+  const s = sim([Q.colour, Q.size, Q.top]); const r = rig({ screen: () => s.rows(), formHoldMs: 0, formOpts: { pollMs: 2, timeoutMs: 400, typeMs: 1 } });
+  const wr = r.terms.write; r.terms.write = (id, d) => { s.key(d); return wr(id, d); };
+  r.sync(); r.sync(); assert.equal(r.t1.needsInput, null, "no card while the form is being read");
+  for (let i = 0; i < 40 && !r.t1.needsInput; i++) { await new Promise((ok) => setTimeout(ok, 5)); r.sync(); }
+  const needs = sumOf(r).needs; assert.equal(needs.kind, "question"); assert.deepEqual(needs.form.questions.map((q) => [q.header, q.multiSelect, q.options.length]), [["Colour", false, 3], ["Size", false, 2], ["Toppings", true, 3]]);
+  assert.equal(s.S.page, 0, "the form is back on its first question"); assert.equal(s.S.answers.every((a) => !a.picks.size), true, "nothing was answered by looking");
+  const [ack] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "form", answers: [{ picks: [1] }, { picks: [1] }, { picks: [0, 2] }] }, "v2_term_ack");
+  assert.equal(ack.submitted, true); assert.deepEqual(s.S.answers.map((a) => [...a.picks].sort()), [[1], [1], [0, 2]]);
+});
+
+test("a form the server cannot read is not shown as a whole form (the page is, one question at a time); a malformed answer is refused before a key is sent", async () => {
+  const s = sim([Q.colour, Q.size], { deaf: true }); const r = rig({ screen: () => s.rows(), formHoldMs: 0, formOpts: { pollMs: 2, timeoutMs: 30, typeMs: 1 } });
+  for (let i = 0; i < 30 && !r.t1.needsInput; i++) { await new Promise((ok) => setTimeout(ok, 5)); r.sync(); }
+  const needs = sumOf(r).needs; assert.equal(needs.kind, "question"); assert.equal(needs.form, null, "the screen did not follow the keys, so there is no whole form");
+  const err = async (m) => { const [e] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "form", ...m }, "v2_term_error"); return e; };
+  assert.match((await err({ answers: [{ picks: [0] }] })).error, /questions are not known/);
+  assert.equal((await err({ page: true, answers: [{ picks: [0, 1] }] })).code, "bad_request");
+  const one = sim([Q.colour]); const r2 = rig({ screen: () => one.rows(), formHoldMs: 0, formOpts: { pollMs: 2, timeoutMs: 60, typeMs: 1 } }); r2.sync(); r2.sync();
+  assert.equal(sumOf(r2).needs.form.questions.length, 1, "a one-question form is its own page");
+  const wr = r2.terms.write; r2.terms.write = (id, d) => { one.key(d); return wr(id, d); };
+  const [e2] = await r2.ask({ type: "v2_term_answer", id: "t1", choice: "form", answers: [{ picks: [0, 1] }] }, "v2_term_error"); assert.equal(e2.code, "bad_request"); assert.deepEqual(r2.calls.write, [], "nothing was typed for a refused answer");
+  const [ok] = await r2.ask({ type: "v2_term_answer", id: "t1", choice: "form", answers: [{ picks: [1] }] }, "v2_term_ack"); assert.equal(ok.submitted, true);
+});
+
+test("a hook permission prompt is read from the screen: a wrapped label stays one option, and a digit answers it", async () => {
+  const r = rig({ screen: () => screenRows("permission-plan-write-wrapped.txt"), formHoldMs: 0 });
+  r.t1.needsInput = { type: "permission_prompt", message: "Claude needs your permission", at: 7 }; r.sync();
+  const n = sumOf(r).needs; assert.equal(n.kind, "permission"); assert.equal(n.options.length, 3); assert.deepEqual(n.choices, ["allow_once", "allow_task", "deny"]);
+  assert.match(n.options[1].label, /^Yes, and switch to accept edits/);
+  await r.ask({ type: "v2_term_answer", id: "t1", choice: "deny" }, "v2_term_ack"); assert.deepEqual(r.calls.write.at(-1), ["t1", "3"]);
+});
+
+test("plan approval is found on the screen without a hook, shows the plan from ExitPlanMode, and the digit answers it", async () => {
+  const r = rig({ screen: () => screenRows("plan-exit-dialog.txt"), formHoldMs: 0 });
+  r.append(r.transcript, { type: "assistant", uuid: "u-plan", timestamp: new Date().toISOString(), message: { id: "msg_plan", role: "assistant", content: [{ type: "tool_use", id: "toolu_p", name: "ExitPlanMode", input: { plan: "# Plan\n1. do it" } }] } });
+  await r.ask({ type: "v2_term_open", id: "t1" }, "v2_term_snapshot"); r.sync(); r.sync();
+  const sum = sumOf(r); assert.equal(sum.status, "needs_you"); assert.equal(sum.needs.kind, "plan"); assert.equal(sum.needs.plan, "# Plan\n1. do it"); assert.deepEqual(sum.needs.options.map((o) => o.n), [1, 2]);
+  assert.deepEqual(sum.needs.choices, ["allow_task", "deny"], "'Yes, and switch to default ... for this session' counts as for-this-task");
+  await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 1 }, "v2_term_ack"); assert.deepEqual(r.calls.write.at(-1), ["t1", "1"]);
+});
+
+test("the multi-question review page is a card of its own, with the answers read back", () => {
+  const r = rig({ screen: () => screenRows("review-answers.txt") }); r.sync(); r.sync();
+  const n = sumOf(r).needs; assert.equal(n.kind, "review"); assert.deepEqual(n.review.answers.map((a) => a.answer), ["Red", "Large"]); assert.deepEqual(n.options.map((o) => o.choice), ["allow_once", "deny"]);
+});
+
+test("no emulator (terms.screenLines missing): a hook prompt is still read from the raw bytes, and no screen dialog is invented", async () => {
+  const r = rig(); r.t1.needsInput = { type: "permission_prompt", message: "m", at: 9 }; r.t1.buf = SCREEN; r.sync();
+  const n = sumOf(r).needs; assert.equal(n.kind, "permission"); assert.ok(n.options.length >= 2);
+  r.t1.needsInput = null; r.sync(); r.sync(); assert.equal(sumOf(r).status, "idle");
 });

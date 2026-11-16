@@ -9,17 +9,19 @@ import { h, clear } from "../lib/dom.js";
 import { modal, meter } from "../components.js";
 import { accountColor } from "../lib/group.js";
 import { postJson } from "../lib/socket.js";
-import { swapRows, canSwapNow, swapBlockedReason, swapOutcome, SWAP_STEPS, SWAP_LABEL, guardRows, guardWindow } from "../lib/termData.js";
+import { swapRows, canSwapNow, swapBlockedReason, swapOutcome, swapBody, SWAP_STEPS, SWAP_LABEL, guardRows, guardWindow } from "../lib/termData.js";
 
 /**
- * args(): () => { id, account, status, accounts, usage, suggestion } read fresh on every redraw
+ * args(): () => { id, account, status, accounts, usage, suggestion, continueDefault, reauth } read fresh on every redraw.
+ * `continueDefault`: is "continue my last message" ticked when the sheet opens (a turn cut off by a limit: yes). `reauth`: { ids: [signed-out accounts], block(id) -> element }
+ * (the Re-auth control of ui/reauth.js, for the accounts the usage service says are signed out).
  * (guard mode: { id, account, accounts: ["spare", ...], usage: [{ name, percent, ok, loggedIn }], guard: { percent, kind, compacted, error } | null
  * once the guard is no longer asking, which closes the sheet unless its own move is under way).
  * Returns { close, refresh }.
  */
 export function openSwapSheet({ bus, args, onDone, onClose, mode = "user" }) {
   const guard = mode === "guard";
-  let pick = "", moving = false, step = "", error = "", picked = false, lastGuard = null;
+  let pick = "", moving = false, step = "", error = "", picked = false, lastGuard = null, carry = null;     // carry: "continue my last message" (null until the sheet has drawn once, so the default can come from the terminal's state)
   const body = h("div", { class: "swap" }), foot = h("div", { class: "swap-foot" });
   const off = bus.on("v2_term_swap", (m) => {
     const a = args(); if (!m || m.id !== a.id) return;
@@ -46,7 +48,7 @@ export function openSwapSheet({ bus, args, onDone, onClose, mode = "user" }) {
   async function go() {
     const a = args(); if (!pick || moving) return;
     moving = true; error = ""; step = "copying"; draw();
-    const out = swapOutcome(await postJson("/api/v2/term/" + encodeURIComponent(a.id) + "/swap", guard ? { to: pick, reason: "guard" } : { to: pick }), a.id);
+    const out = swapOutcome(await postJson("/api/v2/term/" + encodeURIComponent(a.id) + "/swap", guard ? { to: pick, reason: "guard" } : swapBody({ to: pick, carryOn: !!carry })), a.id);
     moving = false;
     if (closed) { if (out.ok) onDone(out); return; }        // the sheet went away while the request ran: the move still happened, so still report it; no redraw, no second close
     if (!out.ok) { error = out.error; step = ""; draw(); return; }
@@ -124,12 +126,21 @@ export function openSwapSheet({ bus, args, onDone, onClose, mode = "user" }) {
       h("div", null, h("span", { class: "ck" }, "✓"), "The terminal, its folder and what is attached to it stay the same"),
       h("div", null, h("span", { class: "ck" }, "✓"), "It restarts on the new account, which takes a few seconds"),
       h("div", null, h("span", { class: "ck dim" }, "…"), "If starting on the new account fails, the terminal goes back to " + (a.account || "its old account"))));
+    // "Continue my last message": the new account is told to carry on with the last request (a turn a limit cut off carries on at once). Off for a plain move.
+    if (carry === null) carry = !!a.continueDefault;
+    body.append(h("label", { class: "swap-carry" },
+      h("input", { type: "checkbox", name: "carry-on", checked: carry, disabled: moving || step === "done", onChange: (ev) => { carry = ev.target.checked; } }),
+      h("span", null, h("b", null, "Continue my last message"), h("small", null, "The new account is asked to pick up where the last turn stopped, instead of waiting for your next message."))));
+    const out = a.reauth && a.reauth.ids && a.reauth.ids.length ? a.reauth.ids : [];       // signed-out accounts: sign them in again here, then pick them
+    if (out.length) body.append(h("div", { class: "swap-reauth" }, h("span", { class: "sec-title" }, "Signed out"), ...out.map((id) => h("div", { class: "swap-ra" }, h("b", null, id), a.reauth.block(id)))));
     if (blocked) body.append(h("div", { class: "swap-warn" }, h("span", { class: "dot dot--needs" }), blocked));
     if (moving || step) body.append(stepsEl());
     if (error) body.append(h("div", { class: "swap-err", role: "alert" }, error));
     foot.append(h("button", { class: "btn", type: "button", disabled: moving, onClick: close }, "Cancel"),
       h("button", { class: "btn btn--primary", type: "button", disabled: !!blocked || !pick || moving || step === "done", onClick: go }, moving ? "Moving…" : pick ? "Move to " + pick : "Move"));
   }
+  // A redraw while someone types the sign-in code would throw the cursor away: leave the sheet as it is until the field loses focus.
+  const typing = () => { const a = document.activeElement; return !!a && a.tagName === "INPUT" && a.type === "text" && box.box.contains(a); };
   draw();
-  return { close, refresh: draw };
+  return { close, refresh() { if (!typing()) draw(); } };
 }

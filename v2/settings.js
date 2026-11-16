@@ -21,6 +21,20 @@ function validateNotify(v) {
   return { ok: true, value: out };
 }
 
+// Sidebar layout: which project groups are folded and the order the person dragged them into. Keys are normalised project paths.
+const SIDEBAR_KEYS = ["collapsed", "order"];
+function validateSidebar(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: "sidebar must be an object" };
+  const out = {};
+  for (const [k, list] of Object.entries(v)) {
+    if (!SIDEBAR_KEYS.includes(k)) return { ok: false, error: "unknown sidebar setting: " + String(k).slice(0, 40) };
+    if (!Array.isArray(list) || list.length > 500 || list.some((x) => typeof x !== "string" || !x || x.length > 300)) return { ok: false, error: "sidebar." + k + " must be a list of up to 500 short strings" };
+    out[k] = [...new Set(list)];
+  }
+  if (!Object.keys(out).length) return { ok: false, error: "nothing to change" };
+  return { ok: true, value: out };
+}
+
 const loginKey = (login) => String(login || "").toLowerCase().replace(/[^\w.@+-]/g, "_").slice(0, 120) || "local";
 
 // Strict: only known keys, exact value shapes. -> { ok: true, value } | { ok: false, error }
@@ -28,7 +42,8 @@ function validate(patch) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) return { ok: false, error: "settings must be an object" };
   const value = {};
   for (const [k, v] of Object.entries(patch)) {
-    if (k === "notify") { const r = validateNotify(v); if (!r.ok) return r; value.notify = r.value; }
+    if (k === "sidebar") { const r = validateSidebar(v); if (!r.ok) return r; value.sidebar = r.value; }
+    else if (k === "notify") { const r = validateNotify(v); if (!r.ok) return r; value.notify = r.value; }
     else if (k === "accent") { if (typeof v !== "string" || !HEX.test(v)) return { ok: false, error: "accent must be a #rrggbb colour" }; value.accent = v.toLowerCase(); }
     else if (ENUMS[k]) { if (!ENUMS[k].includes(v)) return { ok: false, error: k + " must be one of " + ENUMS[k].join(", ") }; value[k] = v; }
     else return { ok: false, error: "unknown setting: " + String(k).slice(0, 40) };
@@ -45,7 +60,7 @@ function createSettings({ file, now = Date.now, log = () => {} }) {
   } catch (e) { if (e.code !== "ENOENT") log("settings: could not read " + file + ": " + e.message); }
   function pick(v) {            // keep only values that still validate, so a hand-edited file cannot inject anything
     const out = {}; if (!v || typeof v !== "object") return out;
-    for (const k of ["accent", "theme", "density", "notify"]) if (k in v) { const r = validate({ [k]: v[k] }); if (r.ok) Object.assign(out, r.value); }
+    for (const k of ["accent", "theme", "density", "notify", "sidebar"]) if (k in v) { const r = validate({ [k]: v[k] }); if (r.ok) Object.assign(out, r.value); }
     if (Number.isFinite(v.updatedAt)) out.updatedAt = v.updatedAt;
     return out;
   }
@@ -56,6 +71,7 @@ function createSettings({ file, now = Date.now, log = () => {} }) {
     const k = loginKey(login);
     const old = all[k] || {};
     all[k] = { ...old, ...r.value, updatedAt: now() };
+    if (r.value.sidebar) all[k].sidebar = { ...(old.sidebar || {}), ...r.value.sidebar };      // one list can change without the other
     if (r.value.notify) all[k].notify = { ...(old.notify || {}), ...r.value.notify };      // a subset changes only those switches
     save();
     return { ok: true, settings: get(login) };

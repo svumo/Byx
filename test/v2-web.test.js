@@ -117,27 +117,56 @@ test("relTime and duration", async () => {
   assert.equal(duration(134e3), "2m 14s"); assert.equal(duration(3720e3), "1h 2m");
 });
 
-test("usageFromAccounts / usageMap prefer the server's usage_all; accounts without a 5h number are skipped", async () => {
+test("usageFromAccounts / usageMap prefer the server's usage_all; an account with no numbers at all is skipped, one with only a 7d number is kept", async () => {
   const { usageFromAccounts, usageMap } = await lib("group.js");
-  const accounts = [{ id: "spare", pct5h: 61.6, resetAt: 9, pct7d: 20 }, { id: "work", pct5h: null }, { id: "glm", pct5h: 12, error: "x" }];
-  assert.deepEqual(usageFromAccounts(accounts), { spare: { pct: 62, resetAt: 9, pct7d: 20, error: null }, glm: { pct: 12, resetAt: 0, pct7d: null, error: "x" } });
+  const only7 = usageFromAccounts([{ id: "personal", pct5h: null, pct7d: 41.2, resetAt7d: 77, stale: true, staleReason: "old", source: "api" }]).personal;
+  assert.equal(only7.pct, 41); assert.equal(only7.win, "7d"); assert.equal(only7.pct7d, 41); assert.equal(only7.resetAt, 77); assert.equal(only7.stale, true);
+  const accounts = [{ id: "spare", pct5h: 61.6, resetAt: 9, pct7d: 20, at: 5, source: "api" }, { id: "work", pct5h: null, pct7d: null },{ id: "glm", pct5h: 12, error: "x", stale: true, staleReason: "x", source: "crosstalk", signedOut: true }];
+  const fresh = { win: "5h", at: 0, stale: false, staleReason: "", source: null, signedOut: false };
+  assert.deepEqual(usageFromAccounts(accounts), { spare: { pct: 62, resetAt: 9, pct7d: 20, error: null, ...fresh, at: 5, source: "api" }, glm: { pct: 12, resetAt: 0, pct7d: null, error: "x", ...fresh, stale: true, staleReason: "x", source: "crosstalk", signedOut: true } }, "the server's freshness words travel with the numbers");
   assert.deepEqual(usageMap({ usageAll: accounts, usageSections: [] }).spare.pct, 62);
   assert.deepEqual(usageMap({ usageAll: [], usageSections: [{ id: "claude-personal", meters: [{ label: "5h", percent: 78 }] }] }), { personal: { pct: 78, resetAt: 0 } }, "falls back to the per-chat sections");
 });
 
-test("chatAccount: the account chosen at creation wins over the server's global one; unknown chats say so", async () => {
-  const { chatAccount } = await lib("group.js");
-  const map = { "C:\s\a.jsonl": "work", "7": "personal" };
-  assert.deepEqual(chatAccount(map, { id: "1", file: "C:\s\a.jsonl", acc: "spare" }), { acc: "work", known: true });
-  assert.deepEqual(chatAccount(map, { id: "7", acc: "spare" }), { acc: "personal", known: true });
-  assert.deepEqual(chatAccount(map, { id: "9", acc: "spare" }), { acc: "spare", known: false });
-  assert.deepEqual(chatAccount(map, { id: "1", file: "C:\s\a.jsonl", acc: "personal", accKnown: true }), { acc: "personal", known: true }, "the server's per-chat account beats the browser's saved guess");
-  assert.deepEqual(chatAccount(map, { id: "9", acc: "spare", accKnown: false }), { acc: "spare", known: false }, "a global fallback is still marked unknown");
-  assert.deepEqual(chatAccount({}, null), { acc: "", known: false });
-});
 
 test("workflowProjectId only accepts names the server accepts (no spaces or odd characters)", async () => {
   const { workflowProjectId } = await lib("group.js");
   assert.equal(workflowProjectId("pi-web"), "pi-web"); assert.equal(workflowProjectId("a.b_c-1"), "a.b_c-1");
   assert.equal(workflowProjectId("my project"), null); assert.equal(workflowProjectId("café"), null); assert.equal(workflowProjectId(""), null); assert.equal(workflowProjectId("x".repeat(65)), null);
+});
+
+// ---- changelog
+test("changelog: #/changelog is a route, every entry is well formed, and entries group by date newest first", async () => {
+  const { parseRoute } = await lib("group.js");
+  assert.equal(parseRoute("#/changelog").dest, "changelog");
+  const { CHANGELOG, KIND_LABEL, groupByDate } = await lib("changelog.js");
+  assert.ok(CHANGELOG.length > 0);
+  for (const e of CHANGELOG) {
+    assert.match(e.date, /^\d{4}-\d{2}-\d{2}$/, e.text);
+    assert.ok(KIND_LABEL[e.kind], "known kind: " + e.kind);
+    assert.ok(e.text && e.text.length > 5);
+    if (e.pr !== undefined) assert.ok(Number.isInteger(e.pr) && e.pr > 0);
+  }
+  const days = groupByDate().map((g) => g.date);
+  assert.deepEqual(days, [...new Set(days)], "one group per date");
+  assert.deepEqual([...days].sort().reverse(), days, "newest date first");
+  assert.equal(groupByDate().reduce((n, g) => n + g.items.length, 0), CHANGELOG.length);
+});
+
+// ---- sidebar project order
+test("projects: applyOrder, shiftKey and moveBefore keep the saved order and never lose a project", async () => {
+  const { applyOrder, shiftKey, moveBefore, projectItems } = await lib("group.js");
+  const items = ["a", "b", "c", "d"].map((key) => ({ key }));
+  assert.deepEqual(applyOrder(items, []).map((i) => i.key), ["a", "b", "c", "d"], "no saved order: default order");
+  assert.deepEqual(applyOrder(items, ["c", "a"]).map((i) => i.key), ["c", "a", "b", "d"], "saved keys first, new ones after in default order");
+  assert.deepEqual(applyOrder(items, ["gone", "d"]).map((i) => i.key), ["d", "a", "b", "c"], "a saved key that no longer exists is ignored");
+  assert.deepEqual(shiftKey(["a", "b", "c"], "b", -1), ["b", "a", "c"]);
+  assert.deepEqual(shiftKey(["a", "b", "c"], "b", 1), ["a", "c", "b"]);
+  assert.deepEqual(shiftKey(["a", "b", "c"], "a", -1), ["a", "b", "c"], "top stays at the top");
+  assert.deepEqual(shiftKey(["a", "b", "c"], "c", 1), ["a", "b", "c"], "bottom stays at the bottom");
+  assert.deepEqual(moveBefore(["a", "b", "c", "d"], "d", "b"), ["a", "d", "b", "c"]);
+  assert.deepEqual(moveBefore(["a", "b", "c", "d"], "a", null), ["b", "c", "d", "a"], "null drops it last");
+  assert.deepEqual(moveBefore(["a", "b"], "a", "a"), ["a", "b"]);
+  const model = { groups: [{ key: "c:/x", name: "x", path: "C:/x", project: true, sessions: [1] }], empty: [{ name: "y", path: "C:/Y" }] };
+  assert.deepEqual(projectItems(model).map((i) => i.key), ["c:/x", "c:/y"], "chat groups first, then projects with no chat, keyed the same way");
 });

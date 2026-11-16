@@ -4,10 +4,11 @@ const { WebSocketServer } = require("ws");
 const { tailscaleWhois } = require("./auth");
 const { createGate } = require("./gate");
 const { createLibrary } = require("./library");
-const { scanProjects } = require("./projects");
+const { scanProjects, createProject } = require("./projects");
 const { createServers } = require("./servers");
-const { readBody, sendJson, replyError } = require("./http-kit");
-const { createSessions, realSpawnPi, piImages } = require("./sessions");
+const { readBody, sendJson, replyError, onlyMethod, needPost } = require("./http-kit");
+const { createPiHost, realSpawnPi } = require("./workflow/pihost");
+const { createPiHistory } = require("./pi-history");
 
 const PORT = +process.env.PORT || 8601;
 // Required, no default: with no allowed login configured the server refuses to start (fail closed).
@@ -21,9 +22,10 @@ const PUB = path.join(__dirname, "public");
 const HOME = process.env.USERPROFILE;
 const CLI = path.join(process.env.APPDATA, "npm/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
 const NM = path.join(HOME, ".pi/agent/npm/node_modules");
-// Everything the main Pi loads EXCEPT remote-pi / pi-remote-control (they would join the relay/mesh again).
+// The pi that workflow steps with runtime "pi" (and the workflow builder chat) still run. No chat and no usage meter uses it: usage.js talks to Anthropic itself.
+// Everything the main Pi loads EXCEPT remote-pi / pi-remote-control (they would join the relay/mesh again) and the usage popup.
 const EXT = [
-  ...["double-esc-clear", "mode-toggle", "split-pane", "usage-popup"].map((n) => path.join(HOME, ".pi/agent/extensions", n, "index.ts")),
+  ...["double-esc-clear", "mode-toggle", "split-pane"].map((n) => path.join(HOME, ".pi/agent/extensions", n, "index.ts")),
   path.join(NM, "pi-btw/extensions/btw.ts"), path.join(NM, "pi-claude-code-provider/index.ts"),
   path.join(NM, "pi-open-tui/extensions/open-tui/index.ts"), path.join(NM, "pi-subagents/bundle/index.js"),
   path.join(NM, "pi-ui-extension/extensions/index.ts"),
@@ -34,13 +36,10 @@ const bcast = (o) => { const s = JSON.stringify(o); for (const c of clients) if 
 const ACC = require("./accounts");                       // the one account table (accounts.js)
 // Where pi-web keeps its own state (folders.json, session-accounts.json, the workflow files, v2's files). PI_WEB_DATA overrides it, for tests and for a second copy.
 const DATA = process.env.PI_WEB_DATA || path.join(__dirname, "data");
-// The chat registry (sessions.js): every chat process and bridge record. V2 hooks into it below (attachment notes), which is why those two are late-bound.
-const SESS = createSessions({
-  spawnPi: realSpawnPi({ cli: CLI, ext: EXT }), bcast, dataDir: DATA, home: HOME, accounts: ACC,
-  legacyFoldersFile: path.join(__dirname, "folders.json"), defaultDataDir: path.join(__dirname, "data"),
-  onCreate: (s, init) => V2.onCreate(s, init), beforeSend: (s, text) => V2.beforeSend(s, text),
-  log: (m) => console.log(new Date().toISOString() + " " + m),
-});
+// The pi processes workflow steps run (workflow/pihost.js). Chats are Claude Code terminals; there is no pi chat to list, open or send to.
+const PIHOST = createPiHost({ spawnPi: realSpawnPi({ cli: CLI, ext: EXT }), home: HOME, log: (m) => console.log(new Date().toISOString() + " " + m) });
+// Earlier chats (pi): read-only history from the .jsonl files pi wrote. PI_SESSIONS_DIR moves it (a test or a trial copy).
+const PIHIST = createPiHistory({ dir: process.env.PI_SESSIONS_DIR || path.join(HOME, ".pi/agent/sessions"), accountsFile: path.join(DATA, "session-accounts.json"), log: (m) => console.log(new Date().toISOString() + " " + m) });
 
 // The access gate (gate.js): Tailscale identity, device allowlist, second factor (TOTP and passkeys), CSRF guard, the local token, and the /unlock, /2fa and /api/passkey pages.
 // Every decision about who may reach the rest of this file is made there; this file only asks it (gate.checkHttp / gate.checkUpgrade below).
@@ -68,26 +67,41 @@ const projScan = () => { if (Date.now() - projCache.at > 5000) projCache = { at:
 let libCache = { at: 0, v: null };
 const libScan = () => { if (Date.now() - libCache.at > 10000) libCache = { at: Date.now(), v: LIBRARY.scan() }; return libCache.v; };
 
-// POST /api/new: the host's own "start a chat" call. GATE.checkHttp already required loopback + the local token.
+// POST /api/new: the host's own "start a chat" call. GATE.checkHttp already required loopback + the local token. A new chat is a Claude Code terminal
+// (it used to be a pi chat): the first message is required and is typed in once claude is ready. Images are not supported on this door.
+const BRIDGE_RULES = require("./v2/terminal-bridge");
+const { createChatStarter, MESSAGE_MAX: NEW_MESSAGE_MAX } = require("./chat-start");   // NEW_MESSAGE_MAX: characters of first message kept; the body limit below allows that many at 4 bytes each plus the JSON around them
 function apiNew(req, res) {
-  readBody(req, { limit: 10000 }).then((m) => {
-    const r = SESS.create(m.cwd, m.name, null, { text: String(m.message || "").slice(0, 200000), images: piImages(m.images), folder: m.folder ? String(m.folder).trim().slice(0, 40) : null, name: m.name ? String(m.name).slice(0, 40) : null });
-    res.setHeader("Content-Type", "application/json");
-    if (r.error) { res.statusCode = 400; return res.end(JSON.stringify({ error: r.error })); }
-    res.end(JSON.stringify({ id: r.s.id, name: r.s.name, cwd: r.s.cwd }));
+  readBody(req, { limit: NEW_MESSAGE_MAX * 4 + 4096 }).then((m) => {
+    const text = String(m.message || "").slice(0, NEW_MESSAGE_MAX);
+    if (!text.trim()) return sendJson(res, 400, { error: "a first message is required" });
+    if (Array.isArray(m.images) && m.images.length) return sendJson(res, 400, { error: "images are not supported here" });
+    // The folder is the home folder or inside a registered project: the same rule the console's New chat uses (v2/terminal-bridge.js allowedFolder), never any path the caller names.
+    const asked = m.cwd != null && String(m.cwd).trim() ? String(m.cwd) : "";
+    const cwd = asked ? BRIDGE_RULES.allowedFolder({ cwd: asked, home: HOME, projScan }) : HOME;
+    if (!cwd) return sendJson(res, 400, { error: "That folder is not a registered project or the home folder: " + asked.slice(0, 200) });
+    if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) return sendJson(res, 400, { error: "Folder does not exist: " + cwd });
+    let t; try { t = CHAT.start({ cwd, name: m.name ? String(m.name).slice(0, 60) : path.basename(cwd) || "claude", account: m.account, message: text }); } catch (e) { return sendJson(res, 400, { error: e.code === "unknown_account" ? "unknown account" : String((e && e.message) || e).slice(0, 300) }); }
+    console.log(new Date().toISOString() + " terminal new " + t.id + " " + cwd + " (host)");
+    sendJson(res, 200, { id: t.id, name: t.name, cwd });
   }).catch((e) => replyError(res, e));
 }
 // ---- Terminals: real interactive `claude` sessions in pseudo-terminals pi-web owns (terminals.js; the v2 console is web/src/ui/termView.js).
 // Done-detection and replies come from Claude Code hooks, not screen scraping. Workflow Session nodes can run in one (runtime "terminal").
 const { createTerminals, MODES: TERM_MODES } = require("./terminals");
-const TERM_ACCOUNTS = ACC.claudeIds();                   // accounts a terminal can run on: the Claude ones
+const TERM_ACCOUNTS = ACC.claudeIds();                   // Claude accounts: pools, usage, the guard, moves and Chrome profiles are about these
+const TERM_CREATE = ACC.terminalIds();                   // accounts a terminal can be started on: the Claude ones and glm (Z.ai, through Claude Code)
 const TERMS_DIR = process.env.PI_TERMINALS_DIR || path.join(__dirname, "data", "terminals"); // the override is for tests, so they don't write into the repo's data/
 // Usage guard: when a terminal's account nears its limit (93%, as Crosstalk measures it) compact, ask which account to move to, open it here, stop the old one.
 // PI_TERMINAL_GUARD=0 turns it off; PI_TERMINAL_STOP=<1-100> moves the stop point. With it on, Crosstalk's own stop is switched off inside pi-web terminals.
-const GUARD_ON = process.env.PI_TERMINAL_GUARD !== "0", GUARD_PCT = Math.max(1, Math.min(100, parseInt(process.env.PI_TERMINAL_STOP, 10) || 93));
+const USAGE_LIB = require("./usage");
+const GUARD_ON = process.env.PI_TERMINAL_GUARD !== "0", GUARD_PCT = USAGE_LIB.guardPct(process.env);   // the one stop point (default 93): the guard, the move check, the workflow pool and the swap suggestion all get this same number
 const TERMS = createTerminals({ accounts: TERM_ACCOUNTS, dataDir: TERMS_DIR, env: process.env, log: (s) => console.log(new Date().toISOString() + " " + s), usageStopEnv: GUARD_ON ? "off" : null });
-const GUARD = require("./terminal-guard").createGuard({ accounts: TERM_ACCOUNTS, terminals: TERMS, move: (id, to, o) => V2.move(id, to, o), limitPct: GUARD_PCT, dir: process.env.CLAUDE_CROSSTALK_DIR || path.join(HOME, ".claude-crosstalk"), log: (s) => console.log(new Date().toISOString() + " " + s) });
+// The one usage service (usage.js): one cache and one poller for the pages, the guard, the workflow pool and /api/terminals. Started by V2.start().
+const USAGE = USAGE_LIB.createUsage({ home: HOME, env: process.env, accounts: TERM_ACCOUNTS, limitPct: GUARD_PCT, crosstalkDir: process.env.CLAUDE_CROSSTALK_DIR || path.join(HOME, ".claude-crosstalk"), login: () => TERMS.accounts(), log: (s) => console.log(new Date().toISOString() + " " + s) });
+const GUARD = require("./terminal-guard").createGuard({ accounts: TERM_ACCOUNTS, terminals: TERMS, usage: USAGE, move: (id, to, o) => V2.move(id, to, o), limitPct: GUARD_PCT, dir: process.env.CLAUDE_CROSSTALK_DIR || path.join(HOME, ".claude-crosstalk"), log: (s) => console.log(new Date().toISOString() + " " + s) });
 if (GUARD_ON) GUARD.start();
+const CHAT = createChatStarter({ terms: TERMS, creatable: TERM_CREATE, defaultAccount: () => activeAccount(), log });   // starting a chat from the host's /api/new and the console's /api/terminals/new
 const BROWSERS = require("./browsers").createBrowsers({ env: process.env, accounts: TERM_ACCOUNTS });     // one Chrome per Claude account: Claude in Chrome only works for the account it is signed in to
 const activeAccount = () => { try { const a = JSON.parse(fs.readFileSync(path.join(HOME, ".pi/agent/account.json"), "utf8")).account; return ACC.isClaude(a) ? a : ""; } catch { return ""; } };
 for (const sig of ["exit", "SIGINT", "SIGTERM"]) process.on(sig, () => { try { GUARD.stop(); TERMS.stop(); } catch {} if (sig !== "exit") process.exit(0); });
@@ -96,23 +110,17 @@ function handleTerminalsApi(req, res, url) {
   if (p === "/api/terminals" && req.method === "GET") {
     const av = TERMS.available();
     const send = (status, usage) => sendJson(res, 200, { ok: true, available: av.ok, reason: av.ok ? null : av.error, terminals: TERMS.list(), projects: projScan().map((x) => x.name), accounts: TERM_ACCOUNTS, accountStatus: status, account: activeAccount(), modes: TERM_MODES, usage, stopAt: GUARD_ON ? GUARD_PCT : 0, browsers: BROWSERS.status(status) });
-    return TERMS.accounts().then((status) => GUARD.usage().then((u) => send(status, u), () => send(status, [])), () => send([], []));       // `claude auth status` per profile, cached 30 s: who is logged in on THIS machine
+    return TERMS.accounts().then((status) => USAGE.status().then((u) => send(status, u), () => send(status, [])), () => send([], []));       // `claude auth status` per profile, cached 30 s: who is logged in on THIS machine
   }
-  if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "POST only" });
-  if (!writeAllowed(req)) return sendJson(res, 403, { ok: false, error: "forbidden" });
+  if (!needPost(req, res, writeAllowed)) return;
   readBody(req, { limit: 120000 }).then(async (m) => {
     try {
       if (p === "/api/terminals/new") {
         let cwd;                                                           // a folder pi-web itself listed (a project), or home; never a client-supplied path
         if (!m.project || m.project === "~") cwd = HOME; else { const pr = projScan().find((x) => x.name === m.project); if (!pr) return sendJson(res, 400, { ok: false, error: "unknown project" }); cwd = pr.path; }
-        const account = m.account ? String(m.account) : activeAccount();
-        if (account && !TERM_ACCOUNTS.includes(account)) return sendJson(res, 400, { ok: false, error: "unknown account" });
-        const t = TERMS.create({ cwd, name: m.name ? String(m.name).slice(0, 60) : m.project || "claude", model: m.model, permissionMode: m.permissionMode || "default", account, source: "ui" });
+        let t; try { t = CHAT.start({ cwd, name: m.name ? String(m.name).slice(0, 60) : m.project || "claude", model: m.model, permissionMode: m.permissionMode || "default", account: m.account, message: m.message }); }   // new-chat box: the first message is typed in once claude is ready
+        catch (e) { if (e.code === "unknown_account") return sendJson(res, 400, { ok: false, error: "unknown account" }); throw e; }
         console.log(new Date().toISOString() + " terminal new " + t.id + " " + cwd);
-        if (typeof m.message === "string" && m.message.trim()) {            // new-chat box: send the first message once claude is ready (trust dialog etc. handled by waitReady)
-          const first = m.message.slice(0, 100000);
-          TERMS.waitReady(t).then(() => TERMS.submit(t.id, first)).catch((e) => console.log(new Date().toISOString() + " terminal " + t.id + ": first message not sent: " + String((e && e.message) || e).slice(0, 200)));
-        }
         return sendJson(res, 200, { ok: true, terminal: TERMS.info(t) });
       }
       if (p === "/api/terminals/login" && !m.id) {                          // a throwaway terminal that only signs one account in
@@ -139,13 +147,13 @@ function handleTerminalsApi(req, res, url) {
 // ---- Workflows (workflow/ + web/src/ui/workflows.js).Workflow sessions are ordinary sessions here, so they appear under Servers.
 const WF_DIR = DATA;
 const wf = require("./workflow/service").createService({
-  accounts: TERM_ACCOUNTS, dataDir: WF_DIR, mcpFile: path.join(HOME, ".pi/agent/mcp.json"), defaultCwd: HOME, terminals: TERMS, move: (id, to, o) => V2.move(id, to, o), defaultAccount: activeAccount, usageDir: path.join(HOME, ".claude-crosstalk", "usage"), limitPct: GUARD_PCT,
+  accounts: TERM_ACCOUNTS, dataDir: WF_DIR, mcpFile: path.join(HOME, ".pi/agent/mcp.json"), defaultCwd: HOME, terminals: TERMS, move: (id, to, o) => V2.move(id, to, o), defaultAccount: activeAccount, usage: (a) => USAGE.windowFor(a), limitPct: GUARD_PCT,
   flags: { deploy: process.env.PI_WEB_DEPLOY === "1" },
   projects: () => projScan(),
   broadcast: (o) => bcast(o),
   server: {
-    create: (cwd, name, file, init) => SESS.create(cwd, name, file, { images: [], ...init, wf: true }),
-    rpc: SESS.rpc, write: SESS.write, kill: SESS.kill, on: SESS.on, lease: SESS.lease,
+    create: (cwd, name, file, init) => PIHOST.create(cwd, name, file, init),
+    rpc: PIHOST.rpc, write: PIHOST.write, kill: PIHOST.kill, on: PIHOST.on, lease: PIHOST.lease,
   },
 });
 // POST /hook/<name>: GATE.checkHttp already let it through (the local token, or the signed-in console with the second factor and CSRF guard). The workflow still checks x-hook-secret.
@@ -157,10 +165,10 @@ function apiHook(req, res, hookPath) {
 }
 // ---- v2 console server pieces (v2/): attach model, skill discovery, usage poller, per-person settings. Additive: nothing above depends on it.
 const V2 = require("./v2").createV2({
-  dataDir: DATA, home: HOME, projScan, sessions: SESS, bcast, write: SESS.write, sendJson, writeAllowed,
-  termAccounts: TERM_ACCOUNTS, defaultAccount: activeAccount,                            // lane D2: terminal bridge (uses `terminals` below) and web push
-  loadUsage: async () => { const u = await import("file:///" + path.join(HOME, ".pi/agent/extensions/usage-popup/data.ts").replace(/[\\]/g, "/")); return u.loadUsage(); },
-  terminals: TERMS, termGuard: GUARD, termUsage: (fresh) => GUARD.usage(fresh), termLimitPct: GUARD_PCT, wf, pool: wf.pool, servers: SERVERS,                               // the task core drives terminals and workflow runs
+  dataDir: DATA, home: HOME, projScan, bcast, sendJson, writeAllowed, piHistory: PIHIST,
+  termAccounts: TERM_ACCOUNTS, createAccounts: TERM_CREATE, defaultAccount: activeAccount,                           // lane D2: terminal bridge (uses `terminals` below) and web push
+  usage: USAGE,
+  terminals: TERMS, termGuard: GUARD, termUsage: (fresh) => USAGE.status(fresh), termLimitPct: GUARD_PCT, changelogFile: process.env.PI_CHANGELOG || undefined, wf, pool: wf.pool, servers: SERVERS,                               // the task core drives terminals and workflow runs
   stepUp: STEP,                                                                          // Quick change: shipping to git needs the second factor (v2/quick.README.md)
   panic: (o) => panicNow(o),                                                             // Security screen: "Cut off access" (v2/security.js)
   log: (s) => console.log(new Date().toISOString() + " " + s),
@@ -179,16 +187,24 @@ const server = http.createServer((req, res) => {
     res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("X-Content-Type-Options", "nosniff");
     return res.end(JSON.stringify({ ok: true, root: PROJECTS_ROOT, projects: projScan() }));
   }
+  if (url.pathname === "/api/projects/new") {            // "+" on Projects in the sidebar: a new folder under the projects root, git-initialised
+    if (!needPost(req, res, writeAllowed)) return;
+    readBody(req, { limit: 2000 }).then((m) => {
+      const r = createProject(PROJECTS_ROOT, m && m.name);
+      if (r.ok) projCache = { at: 0, v: [] };
+      sendJson(res, r.ok ? 200 : 400, r);
+    }, (e) => replyError(res, e));
+    return;
+  }
   if (url.pathname.startsWith("/api/terminals")) return handleTerminalsApi(req, res, url);
   if (url.pathname === "/api/servers" && req.method === "GET") return sendJson(res, 200, { ok: true, servers: SERVERS.list() });
   if (url.pathname === "/api/servers/detail") {          // the full result of the last check (ssh output, exit code, command) plus recent state changes
-    if (req.method !== "GET") return sendJson(res, 405, { ok: false, error: "GET only" });
+    if (!onlyMethod(req, res, "GET", sendJson)) return;
     const r = SERVERS.detail(String(url.searchParams.get("alias") || ""));
     return sendJson(res, r.ok ? 200 : 404, r);
   }
   if (url.pathname === "/api/servers/check") {
-    if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "POST only" });
-    if (!writeAllowed(req)) return sendJson(res, 403, { ok: false, error: "forbidden" });
+    if (!needPost(req, res, writeAllowed)) return;
     readBody(req, { limit: 20000 }).then(async (m) => {
       let r;
       try { r = await SERVERS.check(String(m.alias || "")); }
@@ -235,9 +251,8 @@ const server = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 12 << 20 });
 server.on("upgrade", (req, socket, head) => {
-  const gate = GATE.checkUpgrade(req);                       // the same gate as HTTP (gate.js): /bridge is the host's own socket, /ws and /term-ws need identity + second factor + same-origin
+  const gate = GATE.checkUpgrade(req);                       // the same gate as HTTP (gate.js): /ws and /term-ws need identity + second factor + same-origin
   if (gate.type !== "allow") return GATE.refuseSocket(socket);
-  if (gate.route === "bridge") return bws.handleUpgrade(req, socket, head, (w) => bws.emit("connection", w));
   if (gate.route === "term-ws") return tws.handleUpgrade(req, socket, head, (ws) => tws.emit("connection", ws, req));
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 });
@@ -250,14 +265,11 @@ tws.on("connection", (ws, req) => {
   if (!off) { ws.close(4404, "no such terminal"); return; }
   ws.on("message", (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
-    if (m.type === "in" && typeof m.data === "string") TERMS.write(id, m.data);
+    if (m.type === "in" && typeof m.data === "string") TERMS.write(id, m.data, { person: true });     // the person typing in the raw Terminal tab: the bridge never pastes an attachment note over a half-typed draft
     else if (m.type === "resize") TERMS.resize(id, m.cols, m.rows);
   });
   ws.on("close", off); ws.on("error", off);
 });
-
-const bws = new WebSocketServer({ noServer: true, maxPayload: 16 << 20 });
-bws.on("connection", (ws) => SESS.attachBridge(ws));
 
 // Version of the front-end = newest mtime of public files + server.js. Clients reload when it changes.
 const newest = (dir) => { let v = 0; for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); v = Math.max(v, e.isDirectory() ? newest(p) : fs.statSync(p).mtimeMs); } return v; }; // recursive: public/design/* counts too
@@ -271,48 +283,13 @@ wss.on("connection", (ws, req) => {
   ws.send(JSON.stringify({ type: "ver", v: lastVer }));
   ws.on("close", () => clients.delete(ws));
   const reply = (o) => ws.readyState === 1 && ws.send(JSON.stringify(o));
-  reply(SESS.list());
   ws.on("message", async (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (typeof m.type === "string" && m.type.startsWith("wf_")) { wf.handle(m, { login, reply }); return; }
-    if (typeof m.type === "string" && m.type.startsWith("v2_") && V2.handleWs(m, { login, reply, ws })) return;
-    if (m.type === "create") {
-      let images; try { images = piImages(m.images); } catch (e) { reply({ type: "error", error: e.message }); return; }
-      const r = SESS.create(m.cwd, m.name, null, { text: String(m.message || "").slice(0, 200000), images, folder: m.folder ? String(m.folder).trim().slice(0, 40) : null, name: m.name ? String(m.name).slice(0, 40) : null, acc: m.acc ? String(m.acc) : null, provider: m.provider ? String(m.provider) : null, model: m.model ? String(m.model) : null, attach: Array.isArray(m.attach) ? m.attach.slice(0, 200) : null });
-      if (r.error) reply({ type: "error", error: r.error }); else reply({ type: "created", id: r.s.id });
-      return;
-    }
-    const s = SESS.get(m.id);
-    if (!s) return;
-    switch (m.type) {
-      case "open": reply(SESS.snapshot(s)); break;
-      case "send": await SESS.send(s, m, reply); break;
-      case "abort": SESS.abort(s); break;
-      case "usage": await chatUsage(s, reply); break;
-      case "models": await SESS.models(s, reply); break;
-      case "set_model": await SESS.setModel(s, m, reply); break;
-      case "close": SESS.userClose(s, reply); break;
-    }
+    if (typeof m.type === "string" && (m.type.startsWith("v2_") || m.type === "usage_refresh") && V2.handleWs(m, { login, reply, ws })) return;
+    // Anything else is not for the server any more: the pi chat messages (create, open, send, abort, usage, models, set_model, close) are gone.
   });
 });
-// The chat's context use and its account's usage section (the usage popup's data), for the browser's usage view.
-async function chatUsage(s, reply) {
-  let ctx = null;
-  if (!s.term && s.alive) {
-    const r = await SESS.rpc(s, { type: "get_session_stats" });
-    const c = r.data && r.data.contextUsage;
-    if (c && typeof c.percent === "number") ctx = { percent: c.percent, tokens: c.tokens, window: c.contextWindow };
-  }
-  const prov = (s.modelRef && s.modelRef.provider) || "";
-  const mname = String(s.model || "");
-  let kind;
-  if (prov === "zai" || /glm/i.test(mname)) kind = "glm";
-  else if (/github|copilot/i.test(prov) || /copilot/i.test(mname)) kind = "github";
-  else { let a = ACC.defaultId(); try { a = JSON.parse(fs.readFileSync(path.join(HOME, ".pi/agent/account.json"), "utf8")).account || a; } catch {} kind = "claude-" + a; }
-  let sections = null, section = null;
-  try { const u = await import("file:///" + path.join(HOME, ".pi/agent/extensions/usage-popup/data.ts").replace(/[\\]/g, "/")); sections = await u.loadUsage(); section = sections.find((x) => x.id === kind) || null; } catch (e) { console.error("usage", e.message); }
-  reply({ type: "usage", id: s.id, kind, ctx, section, sections: sections || [] });
-}
 
 server.listen(PORT, "127.0.0.1", () => {
   console.log("pi-web on 127.0.0.1:" + PORT);
@@ -325,8 +302,8 @@ server.listen(PORT, "127.0.0.1", () => {
 function panicNow() {
   const done = [];
   try { STEP.revokeAll(); done.push("Every unlocked device was locked"); } catch (e) { done.push("Could not lock devices: " + e.message); }
-  const n = SESS.stopAll();
-  done.push(n + " chat process" + (n === 1 ? "" : "es") + " stopped");
+  const n = PIHOST.stopAll();
+  done.push(n + " workflow pi process" + (n === 1 ? "" : "es") + " stopped");
   try { const live = TERMS.list().filter((t) => t.live).length; TERMS.stop(); done.push(live + " terminal" + (live === 1 ? "" : "s") + " stopped (they can be resumed later)"); } catch (e) { done.push("Could not stop terminals: " + e.message); }
   try { wf.stop(); } catch {} try { V2.stop(); } catch {}
   done.push("Workflow runs, scheduled work and tasks were stopped");
@@ -334,7 +311,7 @@ function panicNow() {
   done.push(c + " open connection" + (c === 1 ? "" : "s") + " closed");
   return done;
 }
-const cleanup = () => { try { wf.stop(); } catch {} try { V2.stop(); } catch {} SESS.stopAll(); };
+const cleanup = () => { try { wf.stop(); } catch {} try { V2.stop(); } catch {} PIHOST.stopAll(); };
 process.on("exit", cleanup);
 process.on("uncaughtException", (e) => console.error("uncaught", e));
 process.on("unhandledRejection", (e) => console.error("unhandled", e));

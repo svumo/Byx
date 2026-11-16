@@ -1,0 +1,36 @@
+
+ ▐▛███▛█   Claude Code v2.1.325
+▝▜██████▀  Sonnet 5.5 with high effort · Claude Pro
+ ▝▝   ▝▝   ~\Documents\github\pi-web
+
+
+╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Call the AskUserQuestion tool once with a single question 'Which toppings?' header 'Toppings', multiSelect TRUE,  │
+│ options Cheese (description: melty), Ham (description: salty), Olives (description: briny). Do nothing else.      │
+╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+▍ Toppings
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Toppings  ✔ Submit  →
+
+Which toppings?
+
+  1. [ ] Cheese
+         melty
+  2. [ ] Ham
+         salty
+  3. [ ] Olives
+         briny
+❯ 4. [✔] Pineapple
+     Submit
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+ 
+Enter to select · ↑/↓ to navigate · ctrl+g to edit in Notepad · Esc to cancel
+        
+
+                                                                                                                        
+                                                                                                                        
+
+                                                                                                                        
+  

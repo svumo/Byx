@@ -1,28 +1,26 @@
-// New chat: one big composer ("What should <project> work on?"), with Plan|Agent, workflow (placeholder), model and
-// account on the composer, and folder / machine / worktree underneath. Starting a chat sends the same `create`
-// message as the current console; Plan mode is applied right after creation with /plan, before the first message.
+// New chat: one big composer ("What should <project> work on?"), with Plan|Agent, workflow, model and account on the
+// composer, and folder / machine / worktree underneath. A new chat is always a Claude Code terminal: Start sends
+// `v2_term_create` (account, folder, model, mode and the first message in one go) and opens the terminal chat it answers with.
+// Plan mode starts the terminal in plan mode. The model choices and the message shape live in lib/newChatModels.js.
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { chip, segmented, meter, menu } from "../components.js";
 import { createComposer } from "./composer.js";
 import { openFolderPicker } from "./folderPicker.js";
 import { accountList, accountColor, accountOrDefault, accountKind, usageMap, baseName, projectOf, workflowProjectId } from "../lib/group.js";
+import { modelsFor, modelStorageKey, termModel, modelLabel as labelOf, newChatMessage, folderIssue, createStartTracker } from "../lib/newChatModels.js";
 
-// Same choices as the current console's new-chat pills (provider "zai" is the glm account).
-const MODELS = {
-  "pi-claude-code-provider": [["sonnet", "Sonnet 5.5"], ["fable", "Fable 5.1"], ["opus", "Opus 5.5"], ["haiku", "Haiku"]],
-  zai: [["glm-5.3", "GLM 5.3"], ["glm-5.3-flash", "GLM 5.3 Flash"], ["glm-5.3-highspeed", "GLM 5.3 Highspeed"], ["glm-5.2", "GLM 5.2"], ["glm-5.2-highspeed", "GLM 5.2 Highspeed"]],
-};
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
-export const providerOf = (acc) => (accountKind(acc) === "glm" ? "zai" : "pi-claude-code-provider");
 
-export function createNewChat({ ws, bus, getState, nav, rememberAccount, noteFor }) {
+export function createNewChat({ ws, bus, getState, nav, noteFor }) {
   let mode = "agent", account = accountOrDefault(ls.get("pi.v2.account", "")), project = ls.get("pi.v2.project", ""), worktree = false;
-  let routeKey = null, wantOpen = null, lastSig = "";
+  let routeKey = null, lastSig = "";
   // workflows this folder can call (wf_for_project): its own first, then General. chosen = the one picked on the composer, if any.
   let wfs = { own: [], general: [] }, wfKey = null, chosen = null;
-  const modelId = () => { const list = MODELS[providerOf(account)], want = ls.get("pi.v2.model." + providerOf(account), ""); return list.some((m) => m[0] === want) ? want : list[0][0]; };
-  const modelLabel = () => (MODELS[providerOf(account)].find((m) => m[0] === modelId()) || [])[1] || modelId();
+  const kind = () => accountKind(account);
+  const modelKey = () => modelStorageKey(kind());
+  const modelId = () => termModel(kind(), ls.get(modelKey(), ""));
+  const modelLabel = () => labelOf(kind(), modelId());
 
   const title = h("h1", { class: "hero-title" });
   const composer = createComposer({
@@ -39,29 +37,43 @@ export function createNewChat({ ws, bus, getState, nav, rememberAccount, noteFor
 
   function flash(kind, text) { msg.className = "hero-msg " + kind; msg.textContent = text; }
 
+  // One start at a time (lib/newChatModels.js createStartTracker): the create carries a request id of its own and only the answer with that id opens a chat.
+  // While it waits the Send button is off and "Starting…" shows; a failure of any kind (an error answer, a lost socket, no answer in time) gives the button
+  // back and leaves the typed text and images exactly where they were. Only a success clears the composer.
+  const tracker = createStartTracker();
+  let settling = false, giveUp = 0;
+  function ended(failText) { clearTimeout(giveUp); settling = false; composer.setBusy(false); if (failText) flash("err", failText); }
+
   function start({ text, images }) {
+    if (settling) { flash("", "Still starting your chat, one moment…"); return; }
+    const st = getState(), issue = st.projects.length ? folderIssue(project, st.projects) : "";
+    if (issue) { flash("err", issue); return; }
     let name = text.replace(/\s+/g, " ").trim();
     if (name.length > 40) name = name.slice(0, 40).replace(/\s\S*$/, "") + "…";
-    const wf = chosen, planFirst = mode === "plan" && !wf;
-    flash("", wf ? "Starting " + wf.name + "…" : "Starting…");
-    wantOpen = { text, images, planFirst, wf, account };
+    const wf = chosen;
     if (wf) name = wf.name + ": " + (name || "intake");
+    const b = tracker.begin({ text, images, wf });
+    if (b.busy) { flash("", "Still starting your chat, one moment…"); return; }
     // A workflow chat is created empty; the pasted text goes to the workflow engine as the intake instead of to the agent.
-    ws.send({ type: "create", cwd: project, name: (name || "New chat").slice(0, 40), message: wf || planFirst ? "" : text, images: wf || planFirst ? [] : images, acc: account, provider: providerOf(account), model: modelId() });
+    let out; try { out = newChatMessage({ text, images, name, account, kind: kind(), project, model: modelId(), plan: mode === "plan", workflow: !!wf, rid: b.rid }); } catch (e) { tracker.abort(); flash("err", e.message); return; }
+    composer.setBusy(true); flash("", wf ? "Starting " + wf.name + "…" : "Starting…");
+    giveUp = setTimeout(() => { if (tracker.expire()) ended("The server did not answer. Check the sidebar before trying again: the chat may have been started."); }, 20500);
+    if (!ws.send(out)) { tracker.abort(); ended("Not connected to the server. Try again in a moment."); }
   }
-  bus.on("created", async (m) => {
-    if (!wantOpen) return;
-    const w = wantOpen; wantOpen = null;
-    rememberAccount(m.id, w.account);                     // the account is chosen here and stays with the chat
+  // The server answers a create with v2_term_created (the app has already added the terminal to its list by now).
+  bus.on("v2_term_created", async (m) => {
+    const w = tracker.claim(m); if (!w) return;                         // not the answer to a start this screen is waiting for
+    const id = m.terminal && m.terminal.id; if (!id) { ended("The server did not say which terminal it started"); return; }
+    settling = true; clearTimeout(giveUp);
     if (w.wf) {
-      const r = await ws.call({ type: "wf_start_from_chat", workflowId: w.wf.id, chatId: String(m.id), input: w.text, images: w.images });
-      noteFor(m.id, r.ok ? "" : "err", r.ok ? "Started " + w.wf.name + " (run " + String(r.runId).slice(-6) + "). Its steps are logged in full under Workflows." : "Could not start " + w.wf.name + ": " + (r.error || "unknown error"));
+      let r; try { r = await ws.call({ type: "wf_start_from_chat", workflowId: w.wf.id, chatId: String(id), input: w.text, images: w.images }); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+      noteFor(id, r && r.ok ? "" : "err", r && r.ok ? "Started " + w.wf.name + " (run " + String(r.runId).slice(-6) + "). Its steps are logged in full under Workflows." : "Could not start " + w.wf.name + ": " + ((r && r.error) || "unknown error"));
       chosen = null; lastSig = "";
-    } else if (w.planFirst) { ws.send({ type: "send", id: m.id, message: "/plan" }); setTimeout(() => ws.send({ type: "send", id: m.id, message: w.text, images: w.images }), 300); }
-    composer.clear(); flash("", "");
-    location.hash = "#/sessions/" + encodeURIComponent(m.id);
+    }
+    composer.clear(); ended(); flash("", "");
+    if (location.hash.startsWith("#/new")) location.hash = "#/sessions/" + encodeURIComponent(id);      // the chat is already in the sidebar if you moved on meanwhile
   });
-  bus.on("error", (m) => { if (!m.id && wantOpen) { wantOpen = null; flash("err", m.error || "Could not start the chat"); } });
+  bus.on("v2_term_error", (m) => { if (tracker.failure(m)) ended(m.error || "Could not start the chat"); });
 
   function drawChips(st) {
     const u = usageMap(st);
@@ -70,9 +82,9 @@ export function createNewChat({ ws, bus, getState, nav, rememberAccount, noteFor
       workflowChip(st),
       segmented({ options: [{ value: "agent", label: "Agent" }, { value: "plan", label: "Plan" }], value: mode, onChange: (v) => { mode = v; } }),
       h("span", { class: "grow" }),
-      chip({ label: [modelLabel(), " ", icon("chevron", 12)], onClick: (e) => menu(e.currentTarget, MODELS[providerOf(account)].map((m) => ({ label: m[1], value: m[0], selected: m[0] === modelId() })), (it) => { ls.set("pi.v2.model." + providerOf(account), it.value); redraw(); }), title: "Model" }),
+      chip({ label: [modelLabel(), " ", icon("chevron", 12)], onClick: (e) => menu(e.currentTarget, modelsFor(kind()).map((m) => ({ label: m[1], value: m[0], selected: m[0] === modelId() })), (it) => { ls.set(modelKey(), it.value); redraw(); }), title: "Model" }),
       chip({ label: [account, u[account] ? meter(u[account].pct, { small: true }) : null, u[account] ? h("span", { class: "mono" }, u[account].pct + "%") : null, " ", icon("chevron", 12)], dot: accountColor(account),
-        onClick: (e) => menu(e.currentTarget, accountList().map((a) => ({ label: a.id, dot: a.color, hint: u[a.id] ? u[a.id].pct + "% · 5h" : "", selected: a.id === account, value: a.id })), (it) => { account = it.value; ls.set("pi.v2.account", account); redraw(); }), title: "Account for this chat. It stays fixed for the whole chat." }));
+        onClick: (e) => menu(e.currentTarget, accountList().map((a) => ({ label: a.id, dot: a.color, hint: u[a.id] ? u[a.id].pct + "% · " + (u[a.id].win || "5h") : "", selected: a.id === account, value: a.id })), (it) => { account = it.value; ls.set("pi.v2.account", account); redraw(); }), title: "Account for this chat. It stays fixed for the whole chat." }));
   }
 
   // The folder's project id for workflows (null for folders with spaces or odd characters, which cannot own workflows).
@@ -106,16 +118,17 @@ export function createNewChat({ ws, bus, getState, nav, rememberAccount, noteFor
 
   function drawCtx(st) {
     clear(ctxRow);
-    const proj = projectOf(project, st.projects);
+    const proj = projectOf(project, st.projects), issue = st.projects.length ? folderIssue(project, st.projects) : "";     // a folder from an older visit that is not a project: said here, not at the first failed Start
     put(ctxRow,
       chip({ label: ["This computer"], title: "Where the chat runs. Other machines arrive with the Fleet phase.", disabled: true }),
       chip({ label: [proj ? proj.name : project ? baseName(project) : "Default folder", " ", icon("chevron", 12)], dot: "var(--proj)", title: project || "Your home folder", onClick: () => pickFolder() }),
       project ? h("span", { class: "mono ctx-path" }, project) : null,
-      chip({ label: ["Worktree off"], title: "Run in a separate git worktree. Arrives with the workflows phase.", disabled: true }));
+      issue ? h("span", { class: "hero-msg err", role: "alert" }, issue) : null,
+      chip({ label: ["Worktree off"], title: "Run in a separate git worktree. Not available from this screen yet.", disabled: true }));
   }
   function pickFolder() {
     const st = getState();
-    openFolderPicker({ projects: st.projects, recent: st.sessions.map((s) => s.cwd), current: project, onPick: (p) => { project = p; ls.set("pi.v2.project", p); redraw(); composer.focus(); } });
+    openFolderPicker({ projects: st.projects, projectsOnly: true, current: folderIssue(project, st.projects) ? "" : project, onPick: (p) => { project = p; ls.set("pi.v2.project", p); redraw(); composer.focus(); } });
   }
   function redraw() { lastSig = ""; const st = getState(); drawTitle(st); drawChips(st); drawCtx(st); }
   function drawTitle(st) {
@@ -128,7 +141,8 @@ export function createNewChat({ ws, bus, getState, nav, rememberAccount, noteFor
     update(st) {
       const key = "new:" + (st.route.project || "");
       if (key !== routeKey) { routeKey = key; if (st.route.project) { project = st.route.project; ls.set("pi.v2.project", project); } composer.focus(); }
-      const sig = [key, project, account, mode, modelId(), JSON.stringify(usageMap(st)), st.projects.length, chosen && chosen.id, wfs.own.length + "/" + wfs.general.length].join("|");
+      if (st.conn !== "open" && tracker.abort()) ended("Lost the connection before the server answered. Check the sidebar before trying again: the chat may have been started.");
+      const sig = [key, project, account, mode, modelId(),JSON.stringify(usageMap(st)), st.projects.length, chosen && chosen.id, wfs.own.length + "/" + wfs.general.length].join("|");
       loadWorkflows(st);
       if (sig === lastSig) return;               // nothing this screen shows changed: don't rebuild (keeps open menus anchored)
       lastSig = sig; drawTitle(st); drawChips(st); drawCtx(st);

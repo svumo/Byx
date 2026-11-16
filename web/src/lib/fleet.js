@@ -1,9 +1,8 @@
 // Fleet and Library data shaping. Pure and DOM-free (unit-tested in node).
-// Agents come from two real sources only: the pi sessions in the ws `sessions` list and the Claude Code terminals from
-// GET /api/terminals. Nothing here is invented: where the server does not report something (CPU, memory, browsers) the
+// Agents are the Claude Code terminals from GET /api/terminals (every chat is one). Nothing here is invented: where the server does not report something (CPU, memory, browsers) the
 // screens say so instead of showing a number.
-import { groupSessions, statusOf, chatAccount, projectOf, baseName, accountColor, accountIds, usageMap } from "./group.js";
-import { resolveView, chatAliases, summarizeScope, find } from "./ticks.js";
+import { groupSessions, baseName, accountColor, accountIds, usageMap } from "./group.js";
+import { summarizeScope, find } from "./ticks.js";
 
 /** Claude Code terminal status (from terminals.js) -> the status language used everywhere. */
 export function terminalStatus(t) {
@@ -18,17 +17,9 @@ export function terminalStatus(t) {
 export const STATUS_LABEL = { running: "Running", idle: "Idle", needs: "Needs you", failed: "Failed", stopped: "Stopped" };
 export const STATUS_ORDER = { needs: 0, failed: 1, running: 2, idle: 3, stopped: 4 };
 
-/** One list of agents for the Agents tab. kind: "pi" (a pi session) | "claude" (a Claude Code terminal). */
-export function buildAgents({ sessions, terminals, chatAcc }) {
+/** One list of agents for the Agents tab: a Claude Code terminal each (kind "claude"). */
+export function buildAgents({ terminals }) {
   const out = [];
-  for (const s of sessions || []) {
-    const own = chatAccount(chatAcc || {}, s);
-    out.push({
-      key: "s" + s.id, kind: s.term ? "claude" : "pi", source: "session", id: s.id, title: s.name || baseName(s.cwd) || "Chat", cwd: s.cwd || "",
-      status: statusOf(s), model: s.model || "", pid: s.pid || null, account: own.acc, accountKnown: own.known, mode: s.mode === "plan" ? "Plan" : "Agent",
-      started: s.started || 0, lastAt: s.lastAt || s.started || 0, file: s.file || null, session: s,
-    });
-  }
   for (const t of terminals || []) {
     out.push({
       key: "t" + t.id, kind: "claude", source: "terminal", id: t.id, title: t.name || baseName(t.cwd) || "claude", cwd: t.cwd || "",
@@ -47,19 +38,9 @@ export function groupAgents(agents, projects) {
 }
 
 export function fleetCounts(agents) {
-  const c = { all: agents.length, running: 0, needs: 0, idle: 0, stopped: 0, failed: 0, pi: 0, claude: 0 };
+  const c = { all: agents.length, running: 0, needs: 0, idle: 0, stopped: 0, failed: 0, claude: 0 };
   for (const a of agents) { c[a.status] = (c[a.status] || 0) + 1; c[a.kind]++; }
   return c;
-}
-
-/** What is attached to one agent, for the card chips (workflows first, then skills; memory and projects only count). */
-export function agentAttached(data, agent, projects) {
-  if (agent.source !== "session") return { workflows: [], skills: [], more: 0, total: 0 };
-  const p = projectOf(agent.cwd, projects);
-  const rows = resolveView(data, { project: p ? p.name : null, chats: chatAliases(agent.session) }).filter((r) => r.state !== "excluded");
-  const wf = rows.filter((r) => r.type === "workflow"), sk = rows.filter((r) => r.type === "skill");
-  const shownW = wf.slice(0, 1), shownS = sk.slice(0, 2);
-  return { workflows: shownW.map((r) => r.id), skills: shownS.map((r) => r.id), more: rows.length - shownW.length - shownS.length, total: rows.length, rows };
 }
 
 /** "3 skills · 2 workflows shared" for a project header, from the project's own scope. */
@@ -74,8 +55,10 @@ export function sharedSummary(data, projectName) {
 
 /** Usage strip: every account in the table with a 5h number from usage_all (or the per-chat sections). */
 export function accountStrip(st) {
-  const u = usageMap(st), ids = accountIds();
-  return ids.map((id) => ({ id, color: accountColor(id), pct: u[id] ? u[id].pct : null, pct7d: u[id] ? u[id].pct7d ?? null : null, resetAt: u[id] ? u[id].resetAt : 0, error: u[id] ? u[id].error : null, known: !!u[id] }));
+  const u = usageMap(st), ids = accountIds(), raw = Object.fromEntries(((st && st.usageAll) || []).filter((a) => a && a.id).map((a) => [a.id, a]));
+  // `row` is the server's own usage_all row (freshness: at, source, stale, staleReason, signedOut, error), kept even when the account has no numbers, so a signed-out or
+  // never-answered account can still say so out loud.
+  return ids.map((id) => ({ id, color: accountColor(id), pct: u[id] ? u[id].pct : null, win: u[id] && u[id].win === "7d" ? "7d" : "5h", pct7d: u[id] ? u[id].pct7d ?? null : null, resetAt: u[id] ? u[id].resetAt : 0, resetAt7d: raw[id] ? raw[id].resetAt7d || 0 : 0, error: u[id] ? u[id].error : raw[id] ? raw[id].error || null : null, known: !!u[id], row: raw[id] || null }));
 }
 
 /** Terminal accounts rows (GET /api/terminals accountStatus) joined with usage. */
@@ -86,7 +69,7 @@ export function accountRows(termInfo, st) {
     seen.add(a.name);
     rows.push({ id: a.name, color: accountColor(a.name), loggedIn: a.loggedIn, email: a.email || "", expiresAt: a.expiresAt || null, error: a.error || null, usage: strip[a.name] || null, terminals: 0 });
   }
-  for (const id of accountIds()) if (!seen.has(id) && strip[id] && strip[id].known) rows.push({ id, color: accountColor(id), loggedIn: null, email: "", expiresAt: null, error: null, usage: strip[id], terminals: 0 });
+  for (const id of accountIds()) if (!seen.has(id) && strip[id] && (strip[id].known || strip[id].row)) rows.push({ id, color: accountColor(id), loggedIn: null, email: "", expiresAt: null, error: null, usage: strip[id], terminals: 0 });
   return rows;
 }
 

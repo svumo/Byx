@@ -1,11 +1,11 @@
 # pi-web
 
-A small Node web app (no framework) that works as a private remote control for your own machines: chat with the `pi` coding agent, real interactive Claude Code terminals in the browser, workflows, a prompt library and ssh-reachable servers. It can run shell commands and use your logins, so it is security-sensitive.
+A small Node web app (no framework) that works as a private remote control for your own machines: real interactive Claude Code terminals in the browser (every chat is one; old `pi` chats stay as a read-only "Earlier chats (pi)" list with a Continue in Claude Code button), workflows, a prompt library and ssh-reachable servers. It can run shell commands and use your logins, so it is security-sensitive.
 
 ## Requirements
 - Windows host, Node.js 24
 - [Tailscale](https://tailscale.com) (pi-web only listens on 127.0.0.1 and is published to your tailnet with `tailscale serve`)
-- The `pi` and `claude` command line tools for the features that use them
+- The `claude` command line tool, and `pi` only for workflow steps that run on it
 
 ## Install
 ```
@@ -46,6 +46,9 @@ Before publishing anything run `node scripts/prepush-scan.js --history`: it look
 
 ## Deploy overview
 Develop in a clone, deploy to the running copy deliberately with `scripts/deploy.ps1` (PowerShell 5.1). Preview with `powershell -File scripts\deploy.ps1 -WhatIf`, then run it without `-WhatIf`. It refuses on uncommitted changes, failing tests or changed dependencies; backs up the running copy to `%USERPROFILE%\backups\pi-web-<timestamp>`; copies only changed tracked files (never `data`, `run.bat`, logs, docs or tests); runs `node --check` on them; kills only the node on the port so the supervisor restarts it; waits for a new process to answer; and restores the backup if anything fails (exit 2). Terminals stop when pi-web restarts; **Resume** (Fleet, or the banner in the terminal's own view) continues them. Real deployment config (`run.bat`, `start.bat`, `run-hidden.vbs`), `SECURITY.local.md` and `local/hosts.json` stay on the host and are git-ignored.
+
+## What's new page
+`#/changelog` (the bolt icon in the sidebar footer) lists every merged PR, newest first. Nothing is hand-maintained: after a healthy restart `scripts/deploy.ps1` runs `scripts/gen-changelog.js` against the clone (which has the git history; the running copy has none) and writes `changelog.json` next to `deployed.json`, and the server serves it at `GET /api/v2/changelog`. Each entry is a first-parent commit; a squash-merge title ending `(#52)` gives the PR number, and a leading `fix`/`test`/`refactor`... sets the label (New, Fixed, Under the hood). A PR whose title reads badly can be given better wording in `web/src/lib/changelog.js`, which also is what the page shows when no `changelog.json` exists yet. Use a clear PR title: it is the changelog line.
 
 ## One Chrome per Claude account
 The Claude in Chrome extension only works for the claude.ai account it is signed in to, so a personal session has to use the personal Chrome. `browsers.js` keeps that mapping: spare is the normal Chrome, work and personal each have their own Chrome folder (`~/.chrome-profiles/<account>`). `POST /api/terminals/browser` opens (or re-opens at the sign-in page) the Chrome for one account; the console has no button for it yet. The sign-in itself is yours, pi-web never types a password. The extension's store page opens automatically while the extension is missing in a Chrome. Windows host only; `PI_CHROME_BIN` overrides the Chrome path. The same logic for Claude Code sessions is `~/.claude/chrome/chrome-account.ps1` and the `my-browser` skill.

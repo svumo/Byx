@@ -13,11 +13,19 @@ const ID = { "tailscale-user-login": "me@x.com", "x-forwarded-for": "100.1.1.1" 
 const free = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// process.env without anything that could make a spawned server read this machine's accounts or call a provider: the Z.ai key, a usage URL override, and Crosstalk's
+// folder (moved into the temp home). The usage service finds no credentials in the temp home, so it never reaches the network either.
+function cleanEnv(home, base = process.env) {
+  const env = { ...base, CLAUDE_CROSSTALK_DIR: path.join(home, "ct") };
+  for (const k of ["ZAI_API_KEY_1", "ZAI_API_KEY", "GLM_API_KEY", "PI_USAGE_URL", "PI_TERMINAL_STOP"]) delete env[k];
+  return env;
+}
+
 // The environment for one server: temp home, free port, and the paths the server would otherwise take from the real machine.
 // `extra` overrides any of it; a key set to undefined is removed.
 function serverEnv(home, port, extra = {}) {
   const env = {
-    ...process.env, PI_WEB_DEVICES: "", USERPROFILE: home, APPDATA: home, HOME: home, PORT: String(port), PI_WEB_ALLOWED: "me@x.com",
+    ...cleanEnv(home), PI_WEB_DEVICES: "", USERPROFILE: home, APPDATA: home, HOME: home, PORT: String(port), PI_WEB_ALLOWED: "me@x.com",
     PI_WEB_TOTP: path.join(home, "totp"), PI_WEB_PASSKEYS: path.join(home, "passkeys.json"), PI_WEB_DATA: path.join(home, "data"), PI_TERMINALS_DIR: path.join(home, "terminals"),
     PI_PROJECTS: path.join(home, "none"), PI_LIBRARY: path.join(home, "lib"), PI_SSH_DIR: path.join(home, "ssh"),
   };
@@ -87,4 +95,4 @@ async function wsCollect(port, opts) {
 // Waits (up to ms) for fn() to return something truthy; returns it, or null.
 const waitFor = async (fn, ms = 5000) => { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) return null; await sleep(50); } };
 
-module.exports = { ID, SERVER, free, sleep, serverEnv, tempHome, removeHome, request, startServer, runOnce, wsConnect, wsCollect, waitFor };
+module.exports = { ID, SERVER, free, sleep, serverEnv, cleanEnv, tempHome, removeHome, request, startServer, runOnce, wsConnect, wsCollect, waitFor };

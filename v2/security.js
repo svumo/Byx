@@ -6,6 +6,7 @@
 // The audit log is an append-only JSON-lines file (data/audit.jsonl) of things that matter: unlock/lock, shipping a quick change, approvals and rejections, panic.
 // Entries are { at, kind, what, who, res }. Text from outside (task titles, request text) is cut to one short line and never rendered as markup by the UI.
 const fs = require("fs"), path = require("path");
+const { createRoutes } = require("../http-kit");
 const { clearCookie } = require("../stepup");
 const { isHttps } = require("../gate");
 
@@ -94,36 +95,29 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
     return { enabled, unlocked, until: exp || null, methods: stepUp && stepUp.methods ? stepUp.methods() : {} };
   }
 
+  const api = createRoutes({ send: sendJson, needPost, onError: (res, e) => { const msg = ONE(e && e.message, 160); sendJson(res, /^bad json|too large/.test(msg) ? 400 : 500, { ok: false, error: msg }); } });
+  api.get("/api/v2/security", (req, res) => {
+    const all = load(), t0 = dayStart();
+    return sendJson(res, 200, { ok: true, unlock: unlockInfo(req), audit: all.slice(-60).reverse(), handled: all.filter((e) => e.at >= t0 && (e.kind === "decision" || e.kind === "quick") && e.res !== "info").slice(-30).reverse(), checklist: CHECKLIST, panicReady: typeof panic === "function", about: aboutInfo() });
+  });
+  api.post("/api/v2/security/lock", (req, res) => {
+    record({ kind: "unlock", what: "Locked this browser", who: loginOf(req) || "you", res: "ok" });
+    res.setHeader("Set-Cookie", clearCookie(isHttps(req)));
+    return sendJson(res, 200, { ok: true });
+  });
+  api.post("/api/v2/security/panic", async (req, res) => {
+    if (typeof panic !== "function") return sendJson(res, 501, { ok: false, error: "the panic switch is not wired on this server", code: "unsupported" });
+    const b = await readJson(req, 2048);
+    if (String(b.confirm || "").trim().toLowerCase() !== "cut off access") return sendJson(res, 400, { ok: false, error: 'type "cut off access" to confirm', code: "confirm_required" });
+    record({ kind: "panic", what: "Panic switch pressed: access cut off", who: loginOf(req) || "you", res: "ok" });
+    let actions; try { actions = await panic({ by: loginOf(req) }); } catch (e) { record({ kind: "panic", what: "Panic switch hit an error: " + ONE(e.message, 100), res: "failed" }); return sendJson(res, 500, { ok: false, error: "the panic switch failed part way: " + ONE(e.message, 160) }); }
+    for (const a of actions || []) record({ kind: "panic", what: a, who: "panic switch", res: "ok" });
+    res.setHeader("Set-Cookie", clearCookie(isHttps(req)));
+    return sendJson(res, 200, { ok: true, actions: actions || [], checklist: CHECKLIST });
+  });
   async function handleApi(req, res, url) {
-    const p = url.pathname;
-    try {
-      if (p === "/api/v2/security") {
-        if (req.method !== "GET") return sendJson(res, 405, { ok: false, error: "GET only" });
-        const all = load(), t0 = dayStart();
-        return sendJson(res, 200, { ok: true, unlock: unlockInfo(req), audit: all.slice(-60).reverse(), handled: all.filter((e) => e.at >= t0 && (e.kind === "decision" || e.kind === "quick") && e.res !== "info").slice(-30).reverse(), checklist: CHECKLIST, panicReady: typeof panic === "function", about: aboutInfo() });
-      }
-      if (p === "/api/v2/security/lock") {
-        if (!needPost(req, res)) return;
-        record({ kind: "unlock", what: "Locked this browser", who: loginOf(req) || "you", res: "ok" });
-        res.setHeader("Set-Cookie", clearCookie(isHttps(req)));
-        return sendJson(res, 200, { ok: true });
-      }
-      if (p === "/api/v2/security/panic") {
-        if (!needPost(req, res)) return;
-        if (typeof panic !== "function") return sendJson(res, 501, { ok: false, error: "the panic switch is not wired on this server", code: "unsupported" });
-        const b = await readJson(req, 2048);
-        if (String(b.confirm || "").trim().toLowerCase() !== "cut off access") return sendJson(res, 400, { ok: false, error: 'type "cut off access" to confirm', code: "confirm_required" });
-        record({ kind: "panic", what: "Panic switch pressed: access cut off", who: loginOf(req) || "you", res: "ok" });
-        let actions; try { actions = await panic({ by: loginOf(req) }); } catch (e) { record({ kind: "panic", what: "Panic switch hit an error: " + ONE(e.message, 100), res: "failed" }); return sendJson(res, 500, { ok: false, error: "the panic switch failed part way: " + ONE(e.message, 160) }); }
-        for (const a of actions || []) record({ kind: "panic", what: a, who: "panic switch", res: "ok" });
-        res.setHeader("Set-Cookie", clearCookie(isHttps(req)));
-        return sendJson(res, 200, { ok: true, actions: actions || [], checklist: CHECKLIST });
-      }
-      return sendJson(res, 404, { ok: false, error: "not found" });
-    } catch (e) {
-      const msg = ONE(e && e.message, 160);
-      return sendJson(res, /^bad json|too large/.test(msg) ? 400 : 500, { ok: false, error: msg });
-    }
+    if (await api.handle(req, res, url)) return;
+    return sendJson(res, 404, { ok: false, error: "not found" });
   }
   const matches = (p) => p === "/api/v2/security" || p.startsWith("/api/v2/security/");
   return { matches, handleApi, record, observe, observeEvent, list: () => load().slice(), CHECKLIST };

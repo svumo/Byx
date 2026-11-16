@@ -16,7 +16,7 @@ async function shrink(file) {
 
 /**
  * opts: { placeholder, hero, onSend({text, images}), onFlash(kind, text) }
- * Returns { el, chipsEl, focus, setRunning, getText, setText, clear, hasContent }.
+ * Returns { el, chipsEl, focus, setRunning, setBusy, getText, setText, clear, hasContent }.
  */
 export function createComposer({ placeholder, hero, onSend, onFlash }) {
   let images = [], running = false;
@@ -61,6 +61,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash }) {
     getText: () => ta.value, setText(t) { ta.value = t || ""; grow(); },
     hasContent,
     clear() { ta.value = ""; images = []; drawPreviews(); grow(); },
+    setBusy(b) { send.disabled = !!b; send.classList.toggle("is-busy", !!b); },      // a start is waiting for the server: the button is off, the text stays
     setRunning(r) { running = r; send.title = r ? "Queue as a follow-up" : "Send"; send.setAttribute("aria-label", send.title); },
   };
 }

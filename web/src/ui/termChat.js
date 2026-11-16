@@ -5,7 +5,7 @@
 import { h } from "../lib/dom.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import { accountColor } from "../lib/group.js";
-import { toolsSummary, decisionLabel, hhmm } from "../lib/termData.js";
+import { toolsSummary, decisionLabel, hhmm, askView } from "../lib/termData.js";
 
 const dur = (ms) => (ms >= 60000 ? Math.floor(ms / 60000) + "m " + String(Math.round((ms % 60000) / 1000)).padStart(2, "0") + "s" : (ms / 1000).toFixed(ms >= 10000 ? 0 : 1) + "s");
 const glyph = (s) => (s.status === "error" ? "x" : s.status === "running" ? "…" : "✓");
@@ -16,6 +16,12 @@ function stepEl(s, wasOpen) {
     h("summary", null,
       h("span", { class: "tglyph tglyph--" + (s.status || "running"), "aria-hidden": "true" }, glyph(s)), h("span", { class: "lbl" }, s.name || "tool"), s.label ? h("span", { class: "tlab" }, s.label) : null,
       dec ? h("span", { class: "tdec" + (s.result.decision === "denied" ? " tdec--no" : "") }, dec) : null));
+  const ask = s.name === "AskUserQuestion" ? askView(s) : null;       // Claude's own questions and plan read as text, the raw input stays one click away
+  if (ask) d.append(h("div", { class: "task" }, ...ask.map((q) => h("div", { class: "task-q" },
+    h("div", { class: "task-t" }, q.header ? h("span", { class: "qf-chip" }, q.header) : null, q.question),
+    h("div", { class: "task-o" }, ...q.options.map((o) => h("span", { class: "task-opt" + (q.answer != null && q.answer.toLowerCase().includes(o.toLowerCase()) ? " on" : "") }, o))),
+    q.answer != null ? h("div", { class: "task-a" }, "→ ", h("b", null, q.answer)) : h("div", { class: "tpend" }, "Waiting for your answer")))));
+  if (s.name === "ExitPlanMode" && s.input && typeof s.input.plan === "string" && s.input.plan.trim()) d.append(h("details", { class: "tio", open: "" }, h("summary", null, "Plan"), h("pre", { class: "tplan" }, h("code", null, s.input.plan))));
   const hasInput = s.input && typeof s.input === "object" && Object.keys(s.input).length;
   if (hasInput) d.append(h("details", { class: "tio" }, h("summary", null, "Input" + (s.truncated ? " (shortened)" : "")), h("pre", null, h("code", null, JSON.stringify(s.input, null, 2)))));
   if (s.result) {

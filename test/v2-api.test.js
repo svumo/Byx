@@ -76,10 +76,19 @@ test("settings: per login, strict, and the write guard applies", async (t) => {
   assert.equal(other.json.settings.theme, "light", "same login on another device: same settings");
 });
 
-test("usage: the endpoint answers (empty and stale where there is no usage source) and existing routes are unaffected", async (t) => {
+// The server always has a usage service. In a temp home it finds no logins, so once its first poll is done every account is a signed-out row with no numbers
+// (before that, the list is empty). The tests wait for that first poll instead of guessing, and never depend on this machine's accounts.
+async function firstPoll(port) {
+  let u; for (let i = 0; i < 100; i++) { u = await call(port, "GET", "/api/v2/usage?current=spare"); if (u.json && u.json.accounts && u.json.accounts.length) return u; await new Promise((r) => setTimeout(r, 50)); }
+  return u;
+}
+const numberless = (accounts) => accounts.length > 0 && accounts.every((a) => a.percent5h === null && a.percent7d === null && a.stale === true && a.source === null && a.signedOut === true);
+
+test("usage: the endpoint answers (stale, signed-out and numberless in a home with no logins) and existing routes are unaffected", async (t) => {
   const { port } = await boot(t);
-  const u = await call(port, "GET", "/api/v2/usage?current=spare");
-  assert.equal(u.status, 200); assert.deepEqual(u.json, { ok: true, accounts: [], at: 0, stale: true, suggestion: null });
+  const u = await firstPoll(port);
+  assert.equal(u.status, 200); assert.equal(u.json.ok, true); assert.equal(u.json.stale, true); assert.equal(u.json.suggestion, null); assert.ok(u.json.at > 0);
+  assert.ok(numberless(u.json.accounts), JSON.stringify(u.json.accounts));
   assert.equal((await call(port, "GET", "/api/projects")).json.projects[0].name, "pi-web");
   assert.equal((await call(port, "GET", "/api/servers")).status, 200);
 });
@@ -96,6 +105,7 @@ test("the v2 API is behind the identity gate and the step-up lock", async (t) =>
 test("websocket: v2_sync replies with usage_all, v2_settings and attach_pending; other messages still work", async (t) => {
   const { port } = await boot(t);
   await call(port, "POST", "/api/v2/settings", { headers: W, body: { accent: "#2a6fd0" } });
+  await firstPoll(port);
   const ws = wsConnect(port);
   const got = []; ws.on("message", (d) => got.push(JSON.parse(String(d))));
   await new Promise((res, rej) => { ws.on("open", res); ws.on("error", rej); });
@@ -103,8 +113,8 @@ test("websocket: v2_sync replies with usage_all, v2_settings and attach_pending;
   for (let i = 0; i < 50 && !got.some((m) => m.type === "attach_pending"); i++) await new Promise((r) => setTimeout(r, 50));
   ws.close();
   const by = (ty) => got.find((m) => m.type === ty);
-  assert.ok(by("sessions"), "the usual first message is still sent"); assert.ok(by("ver"));
-  assert.deepEqual(by("usage_all"), { type: "usage_all", accounts: [], at: 0, stale: true });
+  assert.ok(!by("sessions"), "there is no pi chat list any more"); assert.ok(by("ver"));
+  const ua = by("usage_all"); assert.equal(ua.stale, true); assert.ok(ua.at > 0); assert.ok(numberless(ua.accounts), JSON.stringify(ua.accounts));
   assert.equal(by("v2_settings").settings.accent, "#2a6fd0"); assert.deepEqual(by("attach_pending"), { type: "attach_pending", pending: [] });
 });
 
@@ -118,7 +128,36 @@ test("the handlers only the deleted classic console used are gone: those ws mess
   for (let i = 0; i < 50 && !got.some((m) => m.type === "attach_pending"); i++) await new Promise((r) => setTimeout(r, 50));
   ws.close();
   assert.deepEqual(got.filter((m) => ["saved", "created", "error"].includes(m.type)), [], "no reply for any of them");
-  assert.deepEqual(got.filter((m) => m.type === "sessions").flatMap((m) => m.sessions), [], "and no chat process was started");
+  assert.deepEqual(got.filter((m) => m.type === "sessions"), [], "and no chat list or chat process exists");
   for (const [method, p] of [["POST", "/api/servers/run"], ["POST", "/api/servers/install"], ["GET", "/api/servers/job?id=1"], ["POST", "/api/library/install"], ["POST", "/api/library/delete"], ["POST", "/api/terminals/paste-image?id=t1"], ["GET", "/classic"]]) assert.equal((await call(port, method, p, { headers: W, body: method === "POST" ? {} : undefined })).status, 404, method + " " + p);
   assert.equal((await call(port, "POST", "/api/servers/check", { headers: W, body: { alias: "nope" } })).status, 400, "the check route the v2 console uses still answers");
+});
+
+test("settings: sidebar layout (folded projects and their order) is strict, per login, and one list can change without the other", async (t) => {
+  const { port } = await boot(t);
+  const post = (body, headers = W) => call(port, "POST", "/api/v2/settings", { headers, body });
+  assert.equal((await post({ sidebar: { collapsed: ["c:/a"] } }, ID)).status, 403, "needs the x-pi-web header");
+  assert.equal((await post({ sidebar: { collapsed: ["c:/a", "c:/a", "c:/b"] } })).json.settings.sidebar.collapsed.length, 2, "duplicates are dropped");
+  const both = await post({ sidebar: { order: ["c:/b", "c:/a"] } });
+  assert.deepEqual(both.json.settings.sidebar, { collapsed: ["c:/a", "c:/b"], order: ["c:/b", "c:/a"] });
+  for (const bad of [{ sidebar: [] }, { sidebar: {} }, { sidebar: { hacker: [] } }, { sidebar: { order: "x" } }, { sidebar: { order: [1] } }, { sidebar: { order: [""] } }, { sidebar: { order: ["x".repeat(301)] } }, { sidebar: { order: Array.from({ length: 501 }, (_, i) => "k" + i) } }]) {
+    assert.equal((await post(bad)).status, 400, JSON.stringify(bad).slice(0, 60));
+  }
+  assert.deepEqual((await call(port, "GET", "/api/v2/settings")).json.settings.sidebar.order, ["c:/b", "c:/a"], "bad writes changed nothing");
+  const other = await call(port, "GET", "/api/v2/settings", { headers: { "tailscale-user-login": "me@x.com", "x-forwarded-for": "100.1.1.9" } });
+  assert.deepEqual(other.json.settings.sidebar.order, ["c:/b", "c:/a"], "same login on another device: same layout");
+});
+
+test("POST /api/projects/new makes a git-initialised folder under the projects root and refuses bad or duplicate names", async (t) => {
+  const { port, home } = await boot(t);
+  const make = (name, headers = W) => call(port, "POST", "/api/projects/new", { headers, body: { name } });
+  assert.equal((await make("fresh-one", ID)).status, 403, "needs the x-pi-web header");
+  const ok = await make("fresh-one");
+  assert.equal(ok.status, 200, JSON.stringify(ok.json)); assert.equal(ok.json.project.name, "fresh-one");
+  assert.ok(fs.existsSync(path.join(home, "projects", "fresh-one", ".git", "HEAD")), "a real repo, so it shows as a project");
+  const list = await call(port, "GET", "/api/projects");
+  assert.ok(list.json.projects.some((p) => p.name === "fresh-one"), "the project list is fresh straight away, not after the cache expires");
+  assert.equal((await make("fresh-one")).status, 400, "already exists");
+  for (const bad of ["", "  ", "../escape", "a/b", "a\\b", ".hidden", "con", "ends.", "x".repeat(65), "bad:name"]) assert.equal((await make(bad)).status, 400, JSON.stringify(bad));
+  assert.ok(!fs.existsSync(path.join(home, "escape")), "nothing was created outside the projects root");
 });

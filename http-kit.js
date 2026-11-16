@@ -51,6 +51,43 @@ function readBody(req, { limit = 65536, as = "json" } = {}) {
 
 const sendJson = (res, code, o) => { res.statusCode = code; res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("Cache-Control", "no-store"); res.setHeader("X-Content-Type-Options", "nosniff"); return res.end(JSON.stringify(o)); };
 
+// The method and write-permission checks every route used to spell out for itself. `send` is the caller's sendJson (a test passes one that records the answer).
+//   onlyMethod(req, res, "GET", send)         true when the method is right; otherwise answers 405 { ok:false, error:"GET only" } and returns false
+//   needPost(req, res, writeAllowed, send)    POST only, and the caller must also pass writeAllowed(req) (the CSRF / second-factor guard), else 403 { ok:false, error:"forbidden" }
+const onlyMethod = (req, res, method, send = sendJson) => { if (req.method === method) return true; send(res, 405, { ok: false, error: method + " only" }); return false; };
+const needPost = (req, res, writeAllowed, send = sendJson) => { if (!onlyMethod(req, res, "POST", send)) return false; if (!writeAllowed(req)) { send(res, 403, { ok: false, error: "forbidden" }); return false; } return true; };
+
+// A route table. A module lists its routes once instead of re-checking the method, the write permission and "not found" in every branch of its own handleApi.
+//   const api = createRoutes({ send, needPost, onError });      send: the caller's sendJson; needPost(req, res): the caller's POST + writeAllowed check; onError(res, e): the module's error -> status mapping
+//   api.get(pattern, handler) / api.post(pattern, handler)      pattern: an exact path, or a RegExp tested against the path; handler(req, res, url, match) (match: the RegExp's exec result, or [path])
+//   api.matches(path)                                           true when any route has this path (whatever the method)
+//   await api.handle(req, res, url)                             false when no route has this path (the caller answers 404 itself); otherwise true once answered:
+//        a path that exists with another method -> 405 "GET only" / "POST only" / "GET or POST only"; a POST route runs needPost first (403 / the caller's own answer when it says no);
+//        a handler that throws goes to onError (or is thrown on when there is none)
+function createRoutes({ send = sendJson, needPost = null, onError = null } = {}) {
+  const routes = [];
+  const exec = (pattern, p) => (pattern instanceof RegExp ? pattern.exec(p) : p === pattern ? [p] : null);
+  const add = (method, pattern, handler) => { routes.push({ method, pattern, handler }); return api; };
+  const api = {
+    get: (pattern, handler) => add("GET", pattern, handler),
+    post: (pattern, handler) => add("POST", pattern, handler),
+    matches: (p) => routes.some((r) => exec(r.pattern, p)),
+    async handle(req, res, url, ctx = {}) {                      // ctx: a module that is handed its helpers per call passes them here ({ sendJson, needPost, ...}); handlers get it as their 5th argument
+      const p = url.pathname, hits = [], sendNow = ctx.sendJson || send, needPostNow = ctx.needPost || needPost;
+      for (const r of routes) { const m = exec(r.pattern, p); if (m) hits.push({ r, m }); }
+      if (!hits.length) return false;
+      const hit = hits.find((h) => h.r.method === req.method);
+      if (!hit) { sendNow(res, 405, { ok: false, error: [...new Set(hits.map((h) => h.r.method))].join(" or ") + " only" }); return true; }
+      try {
+        if (hit.r.method === "POST" && needPostNow && !needPostNow(req, res)) return true;
+        await hit.r.handler(req, res, url, hit.m, ctx);
+      } catch (e) { if (!onError) throw e; onError(res, e); }
+      return true;
+    },
+  };
+  return api;
+}
+
 // Answers a failed read (or a coded check such as an image check): 413 for too_large (with Connection: close), 400 for the other known codes.
 // Anything else is a 500 that says only "internal error" (the message can hold a local path); the real error is logged here.
 function replyError(res, e) {
@@ -61,4 +98,4 @@ function replyError(res, e) {
   return sendJson(res, status, { ok: false, error: known ? String(e.message || e.code).slice(0, 300) : "internal error", ...(known ? { code: e.code } : {}) });
 }
 
-module.exports = { readBody, sendJson, replyError, statusOf, fail };
+module.exports = { readBody, sendJson, replyError, statusOf, fail, onlyMethod, needPost, createRoutes };

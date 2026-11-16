@@ -143,7 +143,7 @@ test("server end to end: a refused login and an unlock reach the audit log, and 
   const { ws } = await wsCollect(s.port, { cookie }); const closed = new Promise((res) => ws.on("close", (code) => res(code)));
   const pn = await s.req("POST", "/api/v2/security/panic", J, JSON.stringify({ confirm: "cut off access" }));
   assert.equal(pn.status, 200, pn.body);
-  for (const re of [/Every unlocked device was locked/, /chat process/, /terminal/, /Workflow runs/, /1 open connection closed/]) assert.ok(pn.json.actions.some((a) => re.test(a)), String(re) + " in " + pn.json.actions.join("; "));
+  for (const re of [/Every unlocked device was locked/, /pi process/, /terminal/, /Workflow runs/, /1 open connection closed/]) assert.ok(pn.json.actions.some((a) => re.test(a)), String(re) + " in " + pn.json.actions.join("; "));
   assert.equal(await closed, 1008, "the open socket was closed by the panic switch");
   assert.equal((await s.req("GET", "/api/stepup", { cookie })).json.unlocked, false, "the cookie that was unlocked a moment ago is dead");
   assert.equal((await s.req("GET", "/api/projects", { cookie })).status, 401);

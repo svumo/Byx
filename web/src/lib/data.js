@@ -8,15 +8,21 @@ export const loadSkills = async () => { const j = await getJson("/api/v2/skills"
 export const loadAttach = async () => { const j = await getJson("/api/v2/attachments"); return j && j.ok ? j.data || {} : null; };
 export const setAttach = (scope, type, id, mode) => postJson("/api/v2/attachments", { scope, type, id, mode });
 export const loadTerminals = async () => { const j = await getJson("/api/terminals"); return j && j.ok ? j : null; };
+export const loadPrompts = async () => { const j = await getJson("/api/v2/prompts"); return j && j.ok ? j.prompts || [] : null; };
+export const savePrompt = (id, title, body) => postJson("/api/v2/prompts", id ? { op: "update", id, title, body } : { op: "create", title, body });
+export const deletePrompt = (id) => postJson("/api/v2/prompts", { op: "delete", id });
 export const loadLibrary = async () => { const j = await getJson("/api/library"); return j && j.ok ? j : null; };
 export const loadLibraryItem = async (type, id) => getJson("/api/library/item?type=" + encodeURIComponent(type) + "&id=" + encodeURIComponent(id));
 export const terminalAction = (action, id) => postJson("/api/terminals/" + action, { id });
+// Re-auth: pi-web starts a throwaway sign-in terminal for the account (the server drives it: the link appears in terminal.login.url), then the code from the sign-in page goes back through login-code.
+export const startLogin = (account) => postJson("/api/terminals/login", { account });
+export const sendLoginCode = (id, code) => postJson("/api/terminals/login-code", { id, code });
 export const checkServer = (alias) => postJson("/api/servers/check", { alias });
 export const loadServerDetail = (alias) => getJson("/api/servers/detail?alias=" + encodeURIComponent(alias));
 
 export async function loadWorkflows(ws) {
   const r = await ws.call({ type: "wf_overview" });
-  return r && r.ok ? { workflows: r.workflows || [], projects: r.projects || [] } : null;
+  return r && r.ok ? { workflows: r.workflows || [], projects: r.projects || [], mcp: r.mcp || [] } : null;
 }
 export async function loadMemory(ws) {
   const r = await ws.call({ type: "wf_mem_list" });

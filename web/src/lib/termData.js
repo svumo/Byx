@@ -3,6 +3,32 @@
 
 export const isTermId = (id) => /^t\d{1,8}$/.test(String(id || ""));
 
+/**
+ * One-off messages for terminals that are not on screen yet (the new-chat screen starts a workflow, then opens the terminal).
+ * At most `maxIds` terminals and `perId` messages each (the oldest go first); prune() forgets terminals that no longer exist.
+ */
+export function createNoteBox({ maxIds = 20, perId = 5 } = {}) {
+  const m = new Map();
+  return {
+    park(id, note) {
+      id = String(id); const list = m.get(id) || []; m.delete(id); list.push(note); m.set(id, list.slice(-perId));
+      while (m.size > maxIds) m.delete(m.keys().next().value);
+    },
+    take(id) { id = String(id); const l = m.get(id) || []; m.delete(id); return l; },
+    prune(live) { const ok = new Set(live); for (const id of [...m.keys()]) if (!ok.has(id)) m.delete(id); },
+    size: () => m.size,
+  };
+}
+
+/**
+ * The account the sidebar footer shows. A terminal chat always takes it from the terminal's own summary; any other screen takes `own` when the
+ * caller knows one ({ known, acc }), else the account new chats start on.
+ */
+export function viewAccount({ routeId, terms, own, fallback }) {
+  if (isTermId(routeId)) { const t = (terms || []).find((x) => x.id === routeId); return t && t.account ? t.account : fallback; }
+  return own && own.known && own.acc ? own.acc : fallback;
+}
+
 // ---- status language: running green, idle grey, needs-you amber, failed red, stopped hollow grey
 export const STATUS = {
   starting: { label: "Starting", dot: "idle", pill: "idle" },
@@ -40,8 +66,20 @@ export function reduceTerms(terms, m) {
 export function termRows(terms) {
   return (terms || []).filter((t) => t && isTermId(t.id)).map((t) => ({
     id: t.id, name: t.title || t.name || "Claude terminal", cwd: t.cwd || "", running: t.status === "running", alive: t.status !== "stopped",
-    cstatus: t.status || "idle", lastAt: t.lastActiveAt || t.createdAt || 0, started: t.createdAt || 0, acc: t.account || "", kind: "claude",
+    cstatus: t.status || "idle", lastAt: t.lastActiveAt || t.createdAt || 0, started: t.createdAt || 0, acc: t.account || "", kind: "claude", pid: t.pid || null, project: t.project || null,
   }));
+}
+
+/**
+ * One terminal summary (v2_term_* / GET /api/v2/term) as the "session" the right panel draws:
+ * { cwd, model, account, mode (the permission mode), pid, alive, running, started } plus the id, name and the flags the panel reads (`term`, `acc` / `accKnown`).
+ */
+export function termAsSession(t) {
+  if (!t || !isTermId(t.id)) return null;
+  return {
+    id: t.id, name: t.title || t.name || "Claude terminal", cwd: t.cwd || "", model: t.model || "", account: t.account || "", acc: t.account || "", accKnown: !!t.account,
+    mode: t.permissionMode || "default", project: t.project || null, pid: t.pid || null, alive: t.status !== "stopped", running: t.status === "running", started: t.createdAt || 0, term: true, status: t.status || "idle",
+  };
 }
 
 export const needsYouCount = (terms) => (terms || []).filter((t) => t && t.status === "needs_you").length;
@@ -150,12 +188,72 @@ export function needsView(needs) {
     return b;
   });
   if (!primary && buttons.length && !buttons[0].danger) buttons[0].primary = true;
-  const kind = needs.kind === "question" ? "question" : "permission";
+  const kind = ["question", "plan", "review"].includes(needs.kind) ? needs.kind : "permission";
   const q = String(needs.question || "").trim(), msg = String(needs.message || "").trim();
-  return { kind, title: q || msg || (kind === "question" ? "Claude is asking you a question" : "Claude needs your permission"), message: q && msg && q !== msg ? msg : "", buttons, onScreen: buttons.length > 0 };
+  const dflt = { question: "Claude is asking you a question", plan: "Claude wants to exit plan mode", review: "Submit your answers?" }[kind] || "Claude needs your permission";
+  const out = { kind, title: q || msg || dflt, message: q && msg && q !== msg ? msg : "", buttons, onScreen: buttons.length > 0 };
+  if (kind === "question") {
+    // all of Claude's questions at once when the server knows them (the transcript's call); otherwise the one page the screen is on
+    out.form = needs.form && Array.isArray(needs.form.questions) && needs.form.questions.length ? { page: false, canOther: true, questions: needs.form.questions }
+      : pageForm(needs);
+    out.onScreen = !!out.form; out.title = out.form && out.form.questions.length > 1 ? "Claude has " + out.form.questions.length + " questions for you" : out.form ? "Claude has a question for you" : out.title;
+  }
+  if (kind === "plan") out.plan = typeof needs.plan === "string" ? needs.plan : "";
+  if (kind === "review") { out.review = needs.review && Array.isArray(needs.review.answers) ? needs.review : { answers: [], warning: "" }; }
+  return out;
+}
+
+/** The page the screen is on, as a one-question form (the page's own options; the free-text row is `canOther`). null when the options could not be read. */
+function pageForm(needs) {
+  const all = Array.isArray(needs.options) ? needs.options : [], opts = all.filter((o) => o && !o.other && !o.chat);
+  if (opts.length < 2) return null;
+  const pg = needs.page || {};
+  return { page: true, canOther: all.some((o) => o && o.other), questions: [{ question: String(needs.question || ""), header: String(pg.header || ""), multiSelect: !!pg.multi, options: opts.map((o) => ({ label: String(o.label || ""), description: String(o.description || "") })) }] };
+}
+
+/**
+ * The selection of the question card. Single choice: one option or the person's own words, never both. Multiple choice: any options and words together.
+ * answers() is exactly what the server's "form" answer takes: [{ picks: [option index], other: text }].
+ */
+export function createForm(questions) {
+  const qs = Array.isArray(questions) ? questions : [], st = qs.map(() => ({ picks: new Set(), other: "" }));
+  const multi = (i) => !!(qs[i] && qs[i].multiSelect);
+  return {
+    pick(i, j) { const s = st[i]; if (!s) return; if (multi(i)) { s.picks.has(j) ? s.picks.delete(j) : s.picks.add(j); } else { s.picks = new Set([j]); s.other = ""; } },
+    setOther(i, text) { const s = st[i]; if (!s) return; s.other = String(text || "").slice(0, 500); if (!multi(i) && s.other.trim()) s.picks = new Set(); },
+    picked: (i, j) => !!st[i] && st[i].picks.has(j),
+    other: (i) => (st[i] ? st[i].other : ""),
+    done: (i) => !!st[i] && (st[i].picks.size > 0 || !!st[i].other.trim()),
+    complete: () => qs.length > 0 && st.every((s) => s.picks.size > 0 || !!s.other.trim()),
+    answers: () => st.map((s) => ({ picks: [...s.picks].sort((a, b) => a - b), other: s.other.trim() })),
+  };
+}
+
+/**
+ * An AskUserQuestion call (and its result, once there is one) as plain data: [{ question, header, multiSelect, options: [label], answer }].
+ * The result text is "Your questions have been answered: \"<question>\"=\"<answer>\", ... You can now continue", and the question itself may contain quotes, so the
+ * answer is cut out between this question's marker and the next marker, not with a quote pattern. answer: null while open, "(declined)" when the person declined.
+ */
+export function askView(step) {
+  const qs = step && step.input && Array.isArray(step.input.questions) ? step.input.questions : null;
+  if (!qs || !qs.length) return null;
+  const txt = step.result && typeof step.result.text === "string" ? step.result.text : "", has = !!step.result;
+  const marks = qs.map((q) => txt.indexOf('"' + String(q.question || "") + '"="'));
+  return qs.map((q, i) => {
+    let answer = null;
+    if (has && marks[i] >= 0) {
+      const from = marks[i] + String(q.question || "").length + 4; let to = txt.length;
+      for (const k of marks) if (k > marks[i] && k < to) to = k;
+      const tail = txt.indexOf('". You can now continue', from); if (tail >= 0 && tail < to) to = tail;
+      answer = txt.slice(from, to).replace(/",?\s*$/, "").trim();
+    } else if (has && /declined/i.test(txt)) answer = "(declined)";
+    return { question: String(q.question || ""), header: String(q.header || ""), multiSelect: !!q.multiSelect, options: (Array.isArray(q.options) ? q.options : []).map((o) => String((o && o.label) || "")).filter(Boolean), answer };
+  });
 }
 
 export const answerMessage = (id, n) => ({ type: "v2_term_answer", id, choice: "option", n });
+/** The whole question form in one answer. page: true when only the screen's current page was shown (the server then answers that page alone). */
+export const formMessage = (id, answers, page) => ({ type: "v2_term_answer", id, choice: "form", answers, page: !!page });
 
 // ---- failure copy
 
@@ -177,7 +275,16 @@ export function suggestionFor(rows, accountId) {
 export const canSwapNow = (status) => status === "idle" || status === "failed" || status === "stopped";
 export const swapBlockedReason = (status) => canSwapNow(status) ? "" : status === "needs_you" ? "Claude is waiting for you. Answer it first, then move the chat." : status === "starting" ? "The terminal is still starting." : "Claude is working. Wait for it to finish (or stop it), then move the chat.";
 
-export const hhmm = (ms) => { if (!ms) return ""; const d = new Date(ms); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
+/**
+ * The body of POST /api/v2/term/<id>/swap for the Move sheet. `carryOn` ("continue my last message") is sent only when ticked, so a plain move stays exactly as it was:
+ * { to } or { to, carryOn: true }.
+ */
+export const swapBody = ({ to, carryOn }) => (carryOn === true ? { to: String(to), carryOn: true } : { to: String(to) });
+
+/** Is "continue my last message" ticked when the Move sheet opens? Yes for a turn that a usage limit cut off (the failed turn is the one to carry on); no otherwise. */
+export const continueDefault = (summary) => !!(summary && summary.status === "failed" && summary.failure && summary.failure.kind === "rate_limit");
+
+export const hhmm =(ms) => { if (!ms) return ""; const d = new Date(ms); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
 
 /**
  * Rows of the swap sheet: the accounts the server offers (v2_term_list `accounts`), with usage when known.
@@ -223,6 +330,9 @@ export function guardView(row) {
   if (!g || !g.phase || g.phase === "declined") return null;
   const acct = row.account || "This account", pct = g.percent, win = guardWindow(g.kind), at = acct + " is at " + pct + "% of its " + win + " limit";
   switch (g.phase) {
+    case "pausing": return { phase: "pausing", tone: "wait", title: at + ".", text: g.waitingFor === "answer"
+      ? "Claude is waiting for your answer to a question above. Answer it, then the conversation is saved (compacted) so another account can pick it up. Nothing is interrupted."
+      : "Letting Claude finish what it is doing, then the conversation is saved (compacted) so another account can pick it up." };
     case "compacting": return { phase: "compacting", tone: "wait", title: at + ".", text: "Saving the conversation (compacting) so another account can pick it up. This usually takes under a minute." };
     case "choose": return { phase: "choose", tone: "warn", key: row.id + ":" + (g.key || ""), title: at + ".", text: g.compacted ? "The conversation is compacted. Pick the account that should carry on." : "Pick the account that should carry on.", error: g.error || "" };
     case "moving": return { phase: "moving", tone: "wait", title: at + ".", text: "Moving to " + (g.to || "the new account") + "…" };

@@ -1,0 +1,80 @@
+// The new-chat screen's model choices, folder rule, start tracking and the `v2_term_create` message it sends (pure, unit-tested in node).
+// A new chat is always a Claude Code terminal. A Claude account takes Claude Code's own aliases (sonnet, fable, opus, haiku);
+// the glm account (Claude Code pointed at Z.ai) takes the Z.ai ids, which are passed to `claude --model` as they are.
+
+export const MODELS = {
+  claude: [["sonnet", "Sonnet 5.5"], ["fable", "Fable 5.1"], ["opus", "Opus 5.5"], ["haiku", "Haiku"]],
+  glm: [["glm-5.3", "GLM 5.3"], ["glm-5.3-flash", "GLM 5.3 Flash"], ["glm-5.3-highspeed", "GLM 5.3 Highspeed"], ["glm-5.2", "GLM 5.2"], ["glm-5.2-highspeed", "GLM 5.2 Highspeed"]],
+};
+
+/** The model list for an account kind ("glm" or anything else = Claude). */
+export const modelsFor = (kind) => (kind === "glm" ? MODELS.glm : MODELS.claude);
+
+/** The localStorage key of the saved model choice for an account kind (the keys the old new-chat screen used, so saved choices survive). */
+export const modelStorageKey = (kind) => "pi.v2.model." + (kind === "glm" ? "zai" : "pi-claude-code-provider");
+
+/** The model id to start the terminal with: `want` if it belongs to this kind's list (a provider prefix such as "zai/" is ignored), else the list's first. */
+export function termModel(kind, want) {
+  const list = modelsFor(kind), id = String(want == null ? "" : want).replace(/^[\w-]+\//, "");
+  return list.some((m) => m[0] === id) ? id : list[0][0];
+}
+
+/** The label of a model id for a kind (the id itself when it is not in the list). */
+export const modelLabel = (kind, id) => (modelsFor(kind).find((m) => m[0] === id) || [])[1] || String(id || "");
+
+// ---- the folder. The server (v2/terminal-bridge.js cwdFor) starts a terminal only in the home folder or inside a project it lists.
+const slash = (p) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+
+/** "" for a folder the server will accept (none chosen = home, "~", or a path inside one of `projects` [{ path }]); else a sentence saying what is wrong. */
+export function folderIssue(project, projects) {
+  const p = String(project || "").trim();
+  if (!p || p === "~") return "";
+  if (p.startsWith("~")) return "\"" + p + "\" is not a folder this server can start a terminal in. Pick a project, or the default folder.";
+  const want = slash(p);
+  if ((projects || []).some((x) => x && x.path && (want === slash(x.path) || want.startsWith(slash(x.path) + "/")))) return "";
+  return "\"" + p + "\" is not one of this server's projects, so a terminal cannot start there. Pick a project, or the default folder.";
+}
+
+// ---- one start at a time. The screen sends one v2_term_create with a request id of its own, and only the answer carrying that id may open a chat.
+/**
+ * begin() -> { rid, entry } for a new start, or { busy: true } while one is still waiting (past `timeoutMs` it counts as lost).
+ * claim(m) -> the entry when `m` is the v2_term_created answer to the pending start (and ends it), else null.
+ * failure(m) -> the entry when `m` is a v2_term_error that ends the pending start (ours by rid, or one that names no request), else null.
+ * expire() -> the entry when the pending start has waited too long, else null. abort() -> the entry (socket lost) or null.
+ */
+export function createStartTracker({ now = Date.now, timeoutMs = 20000 } = {}) {
+  let cur = null, seq = 0;
+  const take = () => { const e = cur; cur = null; return e; };
+  return {
+    begin(extra = {}) {
+      if (cur && now() - cur.at < timeoutMs) return { busy: true };
+      cur = { ...extra, rid: "nc" + (++seq) + "-" + now().toString(36), at: now() };
+      return { rid: cur.rid, entry: cur };
+    },
+    pending: () => cur,
+    claim(m) { return cur && m && m.type === "v2_term_created" && m.rid === cur.rid ? take() : null; },
+    failure(m) {
+      if (!cur || !m || m.type !== "v2_term_error") return null;
+      if (m.rid !== undefined) return m.rid === cur.rid ? take() : null;
+      return !m.op || m.op === "create" ? take() : null;
+    },
+    expire() { return cur && now() - cur.at >= timeoutMs ? take() : null; },
+    abort: take,
+  };
+}
+
+/**
+ * The ws message that starts a new chat.
+ *   text, images: the first message (left out for a workflow chat, whose text goes to the workflow engine instead)
+ *   project: the chosen folder path, "" for the default (home) folder; anything starting with "~" other than "~" itself is refused
+ *   plan: "Plan first" (the terminal starts in plan mode); a workflow chat never starts in plan mode
+ *   rid: the request id the answer will carry
+ */
+export function newChatMessage({ text = "", images = [], name = "", account, kind, project = "", model, plan = false, workflow = false, rid } = {}) {
+  if (String(project).startsWith("~") && project !== "~") throw new Error("a folder starting with ~ cannot be sent");
+  const msg = { type: "v2_term_create", account, model: termModel(kind, model), permissionMode: plan && !workflow ? "plan" : "default", name: String(name || "New chat").slice(0, 40) };
+  if (rid !== undefined) msg.rid = rid;
+  if (project && project !== "~") msg.cwd = project; else msg.project = "~";     // no folder chosen = the home folder
+  if (!workflow) { if (text) msg.text = text; if (images && images.length) msg.images = images; }
+  return msg;
+}

@@ -112,29 +112,32 @@ test("terminalStatus maps terminals.js states onto the status language", async (
   assert.equal(terminalStatus(null), "stopped");
 });
 
-test("buildAgents, groupAgents and fleetCounts: both kinds, needs-you first inside a project, other folders apart", async () => {
+test("buildAgents, groupAgents and fleetCounts: the agents are the terminals only, needs-you first inside a project, other folders apart", async () => {
   const { buildAgents, groupAgents, fleetCounts } = await lib("fleet.js");
   const terminals = [{ id: "t1", name: "claude pi-web", cwd: "C:\\p\\pi-web", status: "idle", needsInput: { message: "run npm test?" }, account: "work", model: "opus", pid: 9, permissionMode: "default", live: true, lastActiveAt: 9 },
-    { id: "t2", name: "old", cwd: "C:\\elsewhere", status: "stopped", live: false, exitCode: 0, account: "personal" }];
-  const agents = buildAgents({ sessions, terminals, chatAcc: { "C:\\s\\a.jsonl": "spare" } });
-  assert.equal(agents.length, 6);
-  const a = agents.find((x) => x.key === "s1"); assert.equal(a.account, "spare"); assert.equal(a.accountKnown, true); assert.equal(a.status, "running"); assert.equal(a.kind, "pi");
-  const t = agents.find((x) => x.key === "tt1"); assert.equal(t.status, "needs"); assert.equal(t.kind, "claude"); assert.equal(t.source, "terminal");
+    { id: "t2", name: "old", cwd: "C:\\elsewhere", status: "stopped", live: false, exitCode: 0, account: "personal" },
+    { id: "t3", name: "busy", cwd: "C:\\p\\pi-web", status: "busy", live: true, account: "spare", lastActiveAt: 8 },
+    { id: "t4", name: "resting", cwd: "C:\\p\\pi-web", status: "idle", live: true, account: "spare", lastActiveAt: 1 },
+    { id: "t5", name: "fort", cwd: "D:\\work\\game-tools", status: "idle", live: true, account: "personal", lastActiveAt: 3 },
+    { id: "t6", name: "scratch", cwd: "E:\\tmp\\scratch", status: "idle", live: true, account: "personal", lastActiveAt: 2 }];
+  const agents = buildAgents({ terminals });
+  assert.equal(agents.length, 6); assert.ok(agents.every((x) => x.kind === "claude" && x.source === "terminal"), "no pi agents exist any more");
+  assert.deepEqual(buildAgents({}), []); assert.deepEqual(buildAgents({ terminals: null }), []);
+  const t = agents.find((x) => x.key === "tt1"); assert.equal(t.status, "needs"); assert.equal(t.account, "work"); assert.equal(t.accountKnown, true);
   const g = groupAgents(agents, projects);
   assert.deepEqual(g.groups.map((x) => x.name), ["pi-web", "game-tools"]);
   assert.deepEqual(g.groups[0].agents.map((x) => x.status), ["needs", "running", "idle"], "needs you first, then running, then idle");
   assert.ok(g.others.some((x) => x.name === "scratch") && g.others.some((x) => x.name === "elsewhere"));
-  const c = fleetCounts(agents); assert.equal(c.all, 6); assert.equal(c.needs, 1); assert.equal(c.claude, 2); assert.equal(c.pi, 4);
+  const c = fleetCounts(agents); assert.equal(c.all, 6); assert.equal(c.needs, 1); assert.equal(c.claude, 6); assert.equal(c.pi, undefined, "no pi bucket");
 });
 
-test("agentAttached lists workflows then skills from the chat's resolved set; terminals report nothing", async () => {
-  const { agentAttached, buildAgents } = await lib("fleet.js");
-  const data = { "project:pi-web": [{ type: "workflow", id: "w1", mode: "on" }, { type: "skill", id: "a", mode: "on" }, { type: "skill", id: "b", mode: "on" }, { type: "skill", id: "c", mode: "on" }, { type: "memory", id: "project", mode: "on" }] };
-  const [agent] = buildAgents({ sessions: [sessions[0]], terminals: [], chatAcc: {} });
-  const r = agentAttached(data, agent, projects);
-  assert.deepEqual(r.workflows, ["w1"]); assert.deepEqual(r.skills, ["a", "b"]); assert.equal(r.total, 5); assert.equal(r.more, 2);
-  const [term] = buildAgents({ sessions: [], terminals: [{ id: "t1", cwd: "C:\\p\\pi-web", status: "idle", live: true }], chatAcc: {} });
-  assert.deepEqual(agentAttached(data, term, projects), { workflows: [], skills: [], more: 0, total: 0 });
+test("the dead pi-session code is gone from the web libs: no chatAccount, no agentAttached, buildAgents ignores a sessions argument", async () => {
+  const f = await lib("fleet.js"), g = await lib("group.js");
+  assert.equal(f.agentAttached, undefined); assert.equal(g.chatAccount, undefined);
+  assert.deepEqual(f.buildAgents({ sessions, terminals: [] }), [], "pi sessions are never agents");
+  const fs = require("fs"), root = path.join(__dirname, "..", "web", "src");
+  for (const file of ["app.js", "ui/panel.js", "ui/fleet.js", "lib/mentionData.js", "ui/mention.js"]) assert.doesNotMatch(fs.readFileSync(path.join(root, file), "utf8"), /chatAcc\b|chatAccount/, file + " no longer reads the dead chatAcc map");
+  assert.doesNotMatch(fs.readFileSync(path.join(root, "app.js"), "utf8"), /sessions: \[\]/, "the store has no always-empty sessions list");
 });
 
 test("sharedSummary counts a project's own ticked skills, workflows and memory", async () => {

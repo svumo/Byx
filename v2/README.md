@@ -10,9 +10,10 @@ marked lines in `server.js`. The HTTP routes sit after the identity and step-up 
 | `skills.js` | Lists skills from `~/.claude*/skills` and `<project>/.claude/skills` (name, description, where found; never paths) |
 | `usage.js` | Normalises usage sections, the 60 s poller, `suggestSwap` |
 | `settings.js` | Accent, theme, density per Tailscale login |
+| `prompts.js` | Custom prompts per Tailscale login (title + text, up to 200 each), pasted into a chat from the `@` menu |
 | `index.js` | `createV2(...)`: HTTP routes, the ws `v2_` message, hooks used by `server.js` |
 
-Data goes to `PI_WEB_DATA` (default `data/`, git-ignored): `attachments.json`, `settings.json`.
+Data goes to `PI_WEB_DATA` (default `data/`, git-ignored): `attachments.json`, `settings.json`, `prompts.json`.
 
 ## HTTP
 
@@ -26,6 +27,8 @@ All JSON. Errors are `{ ok: false, error }` with 400 (bad input), 401 (step-up l
 | `/api/v2/usage` | GET | optional `?current=<account id>` | `{ ok, accounts, at, stale, suggestion }`. `suggestion` is `null` or `{ from, to, fromPct, toPct, reason }` |
 | `/api/v2/settings` | GET | | `{ ok, settings: { accent, theme, density, updatedAt? } }` |
 | `/api/v2/settings` | POST | any of `accent` (`#rrggbb`), `theme` (`dark\|light\|system`), `density` (`compact\|comfortable`) | `{ ok, settings }`. Unknown keys or bad values give 400 and change nothing |
+| `/api/v2/prompts` | GET | | `{ ok, prompts: [{ id, title, body, updatedAt }] }` for the calling login, newest first |
+| `/api/v2/prompts` | POST | `{ op: "create", title, body }`, `{ op: "update", id, title?, body? }` or `{ op: "delete", id }` | `{ ok, prompt?, prompts }`. Bad input 400, unknown id 404; a refusal changes nothing. Title 1-80 characters, body 1-20000 |
 
 ### Attach model
 
@@ -77,28 +80,17 @@ Account rows in `usage_all` and `/api/v2/usage`:
 (`suggest` is the server's move suggestion for that account, `{ from, to, fromPct, toPct, reason }` or `null`; the page only reads it)
 (percentages are whole numbers 0-100 or `null`, times are epoch milliseconds). If the usage source is unavailable the list is empty and `stale` is true.
 
-## Account swap (terminals are built; the pi-chat half is notes for a later task)
+## Earlier chats (pi) and account swap
 
-There are two different things called a chat, and they swap differently.
-
-1. **pi chats (the Sessions screen).** `usage-popup/accounts.ts` documents it: pi-claude-code-provider launches `claude` fresh for every
-   request with `CLAUDE_CONFIG_DIR` taken from the pi process's own environment. The `/acc <name>` command changes that variable inside
-   that one pi process, so the NEXT request is served by the other login. Pi keeps the conversation and replays it, so the same chat
-   carries on; only the prompt cache restarts. `sessions.js` already does this for new chats (`runInit`: `rpc(s, { type: "prompt", message: "/acc <name>" })`).
-   A swap is therefore the same call on an existing session, sent when the agent is idle (so for a running chat: wait for `agent_settled`).
-   No transcript copy is needed. Caveats found while reading:
-   - `/acc` also writes `~/.pi/agent/account.json`, which is only the startup default of NEW pi processes. Swapping one chat changes what the next new chat starts on.
-   - `sessions.js` `info(s).acc` falls back to that global file for a chat with no account of its own; a chat that was given one (`init.acc`,
-     or `/acc <name>` typed in it, kept by `session-accounts.js`) reports its own, with `accKnown: true`. A swap task should record `s.account` per session
-     after each swap through the registry.
-2. **Claude Code terminals.** `terminal-move.js` is the one operation: `move(id, to, { reason: "user"|"guard"|"rate_limit"|"not_logged_in" })`.
-   It checks the target (a Claude account in the table, not the current one, logged in, under the usage limit), copies the transcript
-   (`terminals.copyTranscript`; if that fails a NEW terminal starts on the target with a hand-off note and the old one is left alone),
-   stops the old process only after a good copy, resumes the same terminal id on the target keeping its allowed/disallowed tools, waits
-   until Claude is ready (rolling back to the old account if it never starts), and broadcasts the `v2_term_swap` steps plus a
-   `{ type: "swap" }` marker for every reason. A carry-on prompt follows for `guard`, `rate_limit` and `not_logged_in`, never for `user`.
-   Callers: the swap route in `v2/terminal-bridge.js` (`user`), `terminal-guard.js` (`guard`, which compacts before it asks) and
-   `workflow/termsession.js` (`rate_limit`/`not_logged_in`; `workflow/accountpool.js` only DECIDES which account).
-
+**Earlier chats (pi).** pi chats are gone as a live feature. The console no longer starts, resumes or controls a pi process for a chat; every chat is a
+Claude Code terminal. What pi left behind is read straight from its session files (`pi-history.js`, `~/.pi/agent/sessions/<folder>/<id>.jsonl`, or the
+folder named by `PI_SESSIONS_DIR`): `GET /api/v2/pi-chats` lists them and `GET /api/v2/pi-chats/<id>` returns one as a bounded, read-only transcript
+(thinking and the system prompt are dropped, long texts and big files are cut, bad lines are skipped, an id is only a lookup key and is never turned into a path).
+The sidebar shows them under "Earlier chats (pi)". **Continue in Claude Code** sends `v2_term_continue`: `opContinue` in `terminal-bridge.js` starts a NEW terminal
+the same way New chat does, on the chat's last account if it is signed in (else the usual default), in the chat's folder only when that is a registered project or home
+(else home, and the note says so), with a first message built by `piHandoffText` in `terminal-move.js` from the last turns (the same `composeHandoff` the account swap uses).
+The reader is async: the list stats every file (cached, concurrent scans share one) but opens only the newest 300 and caches rows by path, size and mtime; a read looks the id up
+in that index and only on a miss looks for that one file name (never a full rescan); a retried `v2_term_continue` with the same request id returns the first answer instead of
+starting a second terminal. The host's `POST /api/new` and the console's New chat share one folder rule (`allowedFolder` in `terminal-bridge.js`: home, or inside a registered project).
 The old `swap.js` planner (a pure "how would this chat move" function) was never wired in and is gone. The "Compact into a new chat" option
 (a crosstalk-style summary handoff to a linked chat) is not implemented.

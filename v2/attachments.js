@@ -107,6 +107,9 @@ function diffNotes(before, after, { max = 8 } = {}) {
   return { changes, text };
 }
 
+// The message a running agent gets when its set changes (d = a diffNotes result). One wording for a pi chat and a terminal chat.
+const noteMessage = (d) => "[pi-web note] " + d.text + ". Treat this as current from now on; no reply needed.";
+
 // Short preamble for a NEW chat's first prompt. `catalog` may map "type\0id" to a display name.
 function preamble(resolved, catalog = {}) {
   const on = resolved.filter((r) => r.state !== "excluded");
@@ -158,4 +161,4 @@ function createStore({ file, log = () => {} }) {
   return { get, setItem, replaceScope, renameScope };
 }
 
-module.exports = { TYPES, MODES, validScope, validItem, sanitize, resolve, summarize, effectiveSet, diffNotes, preamble, createStore };
+module.exports = { TYPES, MODES, validScope, validItem, sanitize, resolve, summarize, effectiveSet, diffNotes, noteMessage, preamble, createStore };

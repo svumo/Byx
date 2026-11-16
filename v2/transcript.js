@@ -153,7 +153,7 @@ function mergeMarkers(items, markers) {
 
 // Newest `limit` items. truncatedBefore says how many older ones were left out.
 function snapshot(items, limit = 300) {
-  const n = Math.max(1, Math.min(2000, limit | 0 || 300));
+  const n = Math.max(1, Math.min(20000, limit | 0 || 300));      // the page pages back 500 at a time, so a long chat can be read all the way to its first message
   return items.length > n ? { items: items.slice(items.length - n), truncatedBefore: items.length - n } : { items, truncatedBefore: 0 };
 }
 

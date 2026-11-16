@@ -2,30 +2,33 @@
 // above the box. Arrow keys move, Enter or Tab inserts "@name", Esc closes. The lists are real: the store (projects, servers, terminals,
 // chats), /api/v2/skills and wf_overview, refreshed when the menu opens. The inserted text is a plain "@name" in the message.
 import { h } from "../lib/dom.js";
-import { loadSkills, loadWorkflows } from "../lib/data.js";
+import { loadSkills, loadWorkflows, loadPrompts } from "../lib/data.js";
 import { visibleWorkflows } from "../lib/wfData.js";
-import { KINDS, EMPTY_TEXT, mentionAt, insertMention, buildMentionItems, filterMentions } from "../lib/mentionData.js";
+import { KINDS, EMPTY_TEXT, mentionAt, insertMention, insertPrompt, buildMentionItems, filterMentions } from "../lib/mentionData.js";
 
 let source = null;                 // { ws, getState } set once by app.js
 export const setMentionSource = (s) => { source = s; };
 
-const cache = { t: 0, skills: [], workflows: [], loading: false, loaded: false };
+const cache = { t: 0, skills: [], workflows: [], prompts: [], loading: false, loaded: false };
+let gen = 0;                                                  // bumped by dropPromptCache; a refresh that started before it must not mark its (older) answer as fresh
+export const dropPromptCache = () => { cache.t = 0; gen++; };      // Library calls this after saving, so the next "@" sees the change at once
 async function refresh(onDone) {
   if (!source || cache.loading || (cache.loaded && Date.now() - cache.t < 30000)) return;
-  cache.loading = true;
-  const [sk, wf] = await Promise.all([loadSkills(), loadWorkflows(source.ws)]);
+  cache.loading = true; const started = gen;
+  const [sk, wf, pr] = await Promise.all([loadSkills(), loadWorkflows(source.ws), loadPrompts()]);
   if (sk) cache.skills = sk;
+  if (pr) cache.prompts = pr;
   if (wf) cache.workflows = visibleWorkflows(wf.workflows);
-  cache.t = Date.now(); cache.loading = false; cache.loaded = true; onDone();
+  cache.t = started === gen ? Date.now() : 0; cache.loading = false; cache.loaded = true; onDone();
 }
 function items() {
   const st = source ? source.getState() : {};
-  return buildMentionItems({ projects: st.projects || [], skills: cache.skills, workflows: cache.workflows, servers: st.servers || [], sessions: st.sessions || [], terminals: (st.terms && st.terms.terminals) || [], v2terms: st.v2terms || [], chatAcc: st.chatAcc || {} });
+  return buildMentionItems({ projects: st.projects || [], skills: cache.skills, workflows: cache.workflows, servers: st.servers || [], terminals: (st.terms && st.terms.terminals) || [], v2terms: st.v2terms || [], prompts: cache.prompts });
 }
 
 /** Wire the menu to a textarea. Safe to call before the app has set a source (the menu simply never opens). */
 export function attachMention(ta) {
-  let box = null, ctx = null, kind = "all", sel = 0, view = { sections: [], rows: [], counts: {} };
+  let box = null, ctx = null, kind = "all", sel = 0, quiet = false, view = { sections: [], rows: [], counts: {} };
   const close = () => { if (box) { box.remove(); box = null; } ctx = null; };
 
   function place() {
@@ -40,9 +43,10 @@ export function attachMention(ta) {
 
   function insert(row) {
     if (!ctx || !row) return;
-    const r = insertMention(ta.value, ctx.start, ta.selectionStart, row.name);
+    const r = row.kind === "prompt" ? insertPrompt(ta.value, ctx.start, ta.selectionStart, row.body) : insertMention(ta.value, ctx.start, ta.selectionStart, row.name);
     close(); ta.value = r.text; ta.setSelectionRange(r.caret, r.caret); ta.focus();
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    quiet = row.kind === "prompt";                              // a pasted prompt may contain "@word"; that must not reopen the menu
+    try { ta.dispatchEvent(new Event("input", { bubbles: true })); } finally { quiet = false; }      // the flag lives only for this one event, so it can never swallow a real keystroke
   }
 
   function draw() {
@@ -69,7 +73,7 @@ export function attachMention(ta) {
     }
     if (!view.rows.length) body.append(h("div", { class: "mn-empty" }, cache.loading || !cache.loaded ? "Loading…" : kind === "all" ? (total ? "No match" : "Nothing to mention yet") : EMPTY_TEXT[kind] || "Nothing here"));
     box.replaceChildren(tabs, body, h("div", { class: "mn-foot" },
-      h("span", null, h("b", null, "Server"), " runs the work on that machine. ", h("b", null, "Agent"), " lets this chat read from it or hand work to it."),
+      h("span", null, h("b", null, "Server"), " runs the work on that machine. ", h("b", null, "Agent"), " lets this chat read from it or hand work to it. ", h("b", null, "Prompt"), " pastes its text into the message."),
       h("span", { class: "mono" }, "↑↓ move · ↵ insert · esc close")));
     place();
     const cur = box.querySelector(".mn-row.on"); if (cur) cur.scrollIntoView({ block: "nearest" });
@@ -84,7 +88,7 @@ export function attachMention(ta) {
     refresh(() => draw()); draw();
   }
 
-  ta.addEventListener("input", (e) => { if (!e.isComposing) check(); });
+  ta.addEventListener("input", (e) => { if (quiet) { quiet = false; return; } if (!e.isComposing) check(); });
   ta.addEventListener("click", check);
   ta.addEventListener("keyup", (e) => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) check(); });
   ta.addEventListener("blur", () => setTimeout(close, 120));

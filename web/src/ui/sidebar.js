@@ -3,8 +3,10 @@ import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { serverState } from "../lib/servers.js";
 import { showServerDetail } from "./fleet.js";
-import { statusDot, meter } from "../components.js";
-import { groupSessions, filterGroups, statusOf, sessionTitle, relTime, accountColor, usageMap } from "../lib/group.js";
+import { statusDot, meter, usageRefreshButton, staleBadge } from "../components.js";
+import { usageRowOf, usageStatus, updatedText } from "../lib/usageView.js";
+import { PI_ROUTE, piHash, piTitle, filterPiChats, sidebarEmptyNote } from "../lib/piChats.js";
+import { groupSessions, filterGroups, statusOf, sessionTitle, relTime, accountColor, usageMap, projectItems, applyOrder, shiftKey, moveBefore } from "../lib/group.js";
 
 const NAV = [
   { dest: "tasks", label: "Tasks", icon: "chat", also: ["needs", "newtask", "project"] },
@@ -14,10 +16,26 @@ const NAV = [
   { dest: "security", label: "Security", icon: "shield" },
 ];
 
-export function createSidebar({ store, nav, newChat, refreshLists }) {
+export function createSidebar({ store, nav, newChat, refreshLists, setLayout, createProject }) {
   let q = "";
-  const collapsed = new Set(), seen = new Set();
-  let showAll = false;
+  let showAll = false, reorder = false, adding = false, addErr = "", addBusy = false, dragKey = null;
+  let piOpen = false, piAll = false;                                              // the "Earlier chats (pi)" group: folded until opened (the choice is kept in this browser)
+  try { piOpen = localStorage.getItem("pi.v2.earlierOpen") === "1"; } catch { /* no storage: folded */ }
+  const layout = () => store.get().sidebar || { collapsed: [], order: [] };       // saved per login on the server, cached in localStorage (app.js)
+  const addInput = h("input", { class: "sb-newproj-in", type: "text", name: "project-name", placeholder: "New project name", autocomplete: "off", maxlength: "64", "aria-label": "New project name" });
+  addInput.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { adding = false; addErr = ""; draw(store.get()); }
+    else if (e.key === "Enter") { e.preventDefault(); submitNew(); }
+  });
+  async function submitNew() {
+    const name = addInput.value.trim();
+    if (!name || addBusy) return;
+    addBusy = true; addErr = ""; draw(store.get());
+    const r = await createProject(name);
+    addBusy = false;
+    if (r && r.ok) { adding = false; addInput.value = ""; } else addErr = (r && r.error) || "could not create the project";
+    draw(store.get());
+  }
 
   const search = h("input", { class: "sb-search", type: "search", name: "q", placeholder: "Search", "aria-label": "Search chats and projects" });
   search.addEventListener("input", () => { q = search.value; draw(store.get()); });
@@ -47,12 +65,45 @@ export function createSidebar({ store, nav, newChat, refreshLists }) {
       statusDot(st), h("span", { class: "srow-t" }, sessionTitle(s)), h("span", { class: "srow-m" + (st === "running" ? " run" : st === "needs" ? " needs" : st === "failed" ? " failed" : "") }, meta));
   }
 
-  function projectHead(g, count, open) {
-    return h("div", { class: "ph" },
-      h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { if (collapsed.has(g.key)) collapsed.delete(g.key); else collapsed.add(g.key); draw(store.get()); } },
+  // orderKeys: the project keys in screen order when this head can be moved (null for the non-project folders at the bottom).
+  function projectHead(g, count, open, orderKeys) {
+    const move = (keys) => setLayout({ order: keys });
+    const ph = h("div", { class: "ph" + (orderKeys ? " ph--movable" : "") },
+      h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { const c = new Set(layout().collapsed); if (c.has(g.key)) c.delete(g.key); else c.add(g.key); setLayout({ collapsed: [...c] }); } },
         h("span", { class: "dot dot--sq", style: { background: g.project ? "var(--proj)" : "var(--tx3)" } }), h("span", { class: "ph-t" }, g.name)),
-      h("span", { class: "pc" }, String(count)),
-      g.project ? h("button", { class: "pl", type: "button", "aria-label": "New chat in " + g.name, title: "New chat in " + g.name, onClick: () => newChat(g.path) }, icon("plus", 15)) : null);
+      reorder && orderKeys
+        ? h("span", { class: "ph-move" },
+          h("button", { class: "pm pm--up", type: "button", "aria-label": "Move " + g.name + " up", disabled: orderKeys[0] === g.key, onClick: () => move(shiftKey(orderKeys, g.key, -1)) }, icon("chevron", 15)),
+          h("button", { class: "pm", type: "button", "aria-label": "Move " + g.name + " down", disabled: orderKeys[orderKeys.length - 1] === g.key, onClick: () => move(shiftKey(orderKeys, g.key, 1)) }, icon("chevron", 15)))
+        : [h("span", { class: "pc" }, String(count)),
+          g.project ? h("button", { class: "pl", type: "button", "aria-label": "New chat in " + g.name, title: "New chat in " + g.name, onClick: () => newChat(g.path) }, icon("plus", 15)) : null]);
+    if (orderKeys && !q) {       // mouse: drag a project onto another to put it there
+      ph.draggable = true;
+      ph.addEventListener("dragstart", (e) => { dragKey = g.key; ph.classList.add("ph--drag"); try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", g.name); } catch { /* ignore */ } });
+      ph.addEventListener("dragend", () => { dragKey = null; ph.classList.remove("ph--drag"); scroll.querySelectorAll(".ph--over").forEach((x) => x.classList.remove("ph--over")); });
+      ph.addEventListener("dragover", (e) => { if (dragKey && dragKey !== g.key) { e.preventDefault(); ph.classList.add("ph--over"); } });
+      ph.addEventListener("dragleave", () => ph.classList.remove("ph--over"));
+      ph.addEventListener("drop", (e) => { e.preventDefault(); ph.classList.remove("ph--over"); if (dragKey && dragKey !== g.key) move(moveBefore(orderKeys, dragKey, g.key)); dragKey = null; });
+    }
+    return ph;
+  }
+
+  // Earlier chats (pi): the read-only history of the old pi chats, folded away until opened. Searching opens it when something matches.
+  function drawEarlier(st, route) {
+    const all = st.piChats || []; if (!all.length) return 0;
+    const found = filterPiChats(all, q); if (q && !found.length) return 0;
+    const open = q ? true : piOpen, FIRST = 12, shown = open ? (piAll || q ? found : found.slice(0, FIRST)) : [];
+    scroll.append(h("div", { class: "ph ph--earlier" },
+      h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { piOpen = !piOpen; try { localStorage.setItem("pi.v2.earlierOpen", piOpen ? "1" : "0"); } catch { /* ignore */ } draw(store.get()); } },
+        h("span", { class: "dot dot--sq", style: { background: "var(--tx3)" } }), h("span", { class: "ph-t" }, "Earlier chats (pi)")),
+      h("span", { class: "pc" }, String(found.length))));
+    for (const c of shown) {
+      const on = route.dest === PI_ROUTE && route.id === c.id;
+      scroll.append(h("a", { class: "srow srow--earlier" + (on ? " on" : ""), href: piHash(c.id), "aria-current": on ? "page" : null, title: "Read-only. Open it to continue in Claude Code." },
+        statusDot("stopped"), h("span", { class: "srow-t" }, piTitle(c)), h("span", { class: "srow-m" }, relTime(c.at))));
+    }
+    if (open && !q && found.length > FIRST) scroll.append(h("button", { class: "sb-more", type: "button", "aria-expanded": String(piAll), onClick: () => { piAll = !piAll; draw(store.get()); } }, piAll ? "Show fewer earlier chats" : "Show " + (found.length - FIRST) + " more earlier chats"));
+    return found.length;                                  // how many earlier chats this draw stands for (0 when nothing matched the search)
   }
 
   function draw(st) {
@@ -72,28 +123,51 @@ export function createSidebar({ store, nav, newChat, refreshLists }) {
 
     // projects
     const model = filterGroups(groupSessions(st.sessions, st.projects), q);
-    scroll.append(h("div", { class: "sb-sec" }, h("span", { class: "sec-title" }, "Projects")));
-    for (const g of [...model.groups, ...model.others]) {
-      if (!seen.has(g.key)) seen.add(g.key);
+    // Chats-first projects, then projects with no chat yet, in the saved order (the person's drag, or the default). The first FIRST empty ones show; the rest fold away.
+    const lay = layout(), collapsed = new Set(lay.collapsed);
+    const allKeys = applyOrder(projectItems(groupSessions(st.sessions, st.projects)), lay.order).map((i) => i.key);   // screen order ignoring the search filter
+    const heads = applyOrder(projectItems(model), lay.order);
+    const typing = adding && document.activeElement === addInput;
+    scroll.append(h("div", { class: "sb-sec sb-sec--projects" }, h("span", { class: "sec-title" }, "Projects"),
+      h("span", { class: "sb-sec-tools" },
+        allKeys.length > 1 ? h("button", { class: "sb-add sb-reorder" + (reorder ? " on" : ""), type: "button", "aria-pressed": String(reorder), title: "Move projects up and down", onClick: () => { reorder = !reorder; draw(store.get()); } }, reorder ? "Done" : "Reorder") : null,
+        h("button", { class: "sb-plus", type: "button", "aria-label": "New project", title: "New project", onClick: () => { adding = !adding; addErr = ""; draw(store.get()); if (adding) addInput.focus(); } }, icon("plus", 15)))));
+    if (adding) scroll.append(h("div", { class: "sb-newproj" }, addInput,
+      h("span", { class: "sb-newproj-m" }, addBusy ? "Creating…" : "Enter to create, Esc to cancel"),
+      addErr ? h("span", { class: "sb-newproj-e", role: "alert" }, addErr) : null));
+    if (typing) addInput.focus();                     // the rebuild above detached the box while the person was typing in it
+    const FIRST = 6, foldEmpty = !q && !showAll && !reorder;
+    let emptyN = 0;
+    for (const g of heads) {
+      const isEmpty = g.sessions.length === 0;
+      if (isEmpty && foldEmpty && ++emptyN > FIRST) continue;
+      const open = isEmpty ? false : q ? true : !collapsed.has(g.key);
+      scroll.append(projectHead(g, g.sessions.length, open, allKeys));
+      if (open) g.sessions.forEach((s) => scroll.append(sessionRow(s, route)));
+    }
+    for (const g of model.others) {
       const open = q ? true : !collapsed.has(g.key);
-      scroll.append(projectHead(g, g.sessions.length, open));
+      scroll.append(projectHead(g, g.sessions.length, open, null));
       if (open) g.sessions.forEach((s) => scroll.append(sessionRow(s, route)));
     }
     if (st.route.draft) scroll.append(h("div", { class: "srow on draftrow" }, statusDot("idle"), h("span", { class: "srow-t" }, "New chat")));
-    if (!model.groups.length && !model.others.length && !model.empty.length) scroll.append(h("div", { class: "empty-note" }, q ? "Nothing matches " + q : "No chats yet. Start one with New session."));
-    if (model.empty.length) {
-      // Projects with no chat yet stay reachable (they carry the "+"): the first few always show, the rest fold away.
-      const FIRST = 6, open = q ? true : showAll, rest = model.empty.length - FIRST;
-      for (const p of open ? model.empty : model.empty.slice(0, FIRST)) scroll.append(projectHead({ key: p.path, name: p.name, path: p.path, project: true }, 0, false));
-      if (rest > 0 && !q) scroll.append(h("button", { class: "sb-more", type: "button", "aria-expanded": String(showAll), onClick: () => { showAll = !showAll; draw(store.get()); } }, showAll ? "Show fewer projects" : "Show " + rest + " more projects"));
-    }
+    const earlierN = drawEarlier(st, route);
+    const emptyText = sidebarEmptyNote({ q, heads: heads.length, others: model.others.length, earlier: earlierN });
+    if (emptyText) scroll.append(h("div", { class: "empty-note" }, emptyText));
+    const hidden = heads.filter((g) => !g.sessions.length).length - FIRST;
+    if (hidden > 0 && !q && !reorder) scroll.append(h("button", { class: "sb-more", type: "button", "aria-expanded": String(showAll), onClick: () => { showAll = !showAll; draw(store.get()); } }, showAll ? "Show fewer projects" : "Show " + hidden + " more projects"));
 
     // account footer
     clear(foot);
-    const u = usageMap(st)[st.account];
+    const u = usageMap(st)[st.account], row = usageRowOf(st, st.account), stat = usageStatus(row);
+    const uline = u ? h("span", { class: "acct-u", title: updatedText(row) + (stat.reason ? " · " + stat.reason : "") }, meter(u.pct, { small: true }), u.pct + "% · " + (u.win || "5h"), staleBadge(row))
+      : row && stat.level !== "ok" ? h("span", { class: "acct-u", title: stat.reason }, staleBadge(row), stat.level === "signedout" ? null : "no numbers")
+      : h("span", { class: "acct-u" }, "usage loading");
     foot.append(h("div", { class: "acct" },
       h("span", { class: "dot", style: { background: accountColor(st.account) } }),
-      h("div", { class: "acct-main" }, h("b", null, st.account), u ? h("span", { class: "acct-u" }, meter(u.pct, { small: true }), u.pct + "% · 5h") : h("span", { class: "acct-u" }, "usage loading")),
+      h("div", { class: "acct-main" }, h("b", null, st.account), uline),
+      usageRefreshButton(st),
+      h("a", { class: "iconbtn", href: "#/changelog", "aria-label": "What's new", title: "What's new" }, icon("bolt", 17)),
       h("a", { class: "iconbtn", href: "#/settings", "aria-label": "Settings", title: "Settings" }, icon("gear", 17))));
   }
 

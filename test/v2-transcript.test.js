@@ -119,6 +119,8 @@ test("snapshot keeps the newest items; markers merge by time; context size comes
   const n = T.createNormalizer(); n.push(real); const items = n.items();
   const s = T.snapshot(items, 3); assert.equal(s.items.length, 3); assert.equal(s.truncatedBefore, items.length - 3); assert.equal(s.items.at(-1), items.at(-1));
   assert.deepEqual(T.snapshot(items, 300), { items, truncatedBefore: 0 });
+  const many = Array.from({ length: 5000 }, (_, i) => ({ i })), big = T.snapshot(many, 4000);      // the page pages back to the first message: more than 2000 must be reachable
+  assert.equal(big.items.length, 4000); assert.equal(big.truncatedBefore, 1000); assert.equal(T.snapshot(many, 99999).items.length, 5000, "the cap is 20000, not the request");
   const mid = items[3].at - 1, mk = { type: "swap", id: "swap-1", at: mid, from: "personal", to: "work" };
   const merged = T.mergeMarkers(items, [mk]); assert.equal(merged.indexOf(mk), 3, "placed before the item that came after it");
   assert.equal(T.mergeMarkers(items, [{ ...mk, at: 9e15 }]).at(-1).id, "swap-1"); assert.equal(T.mergeMarkers(items, []), items);

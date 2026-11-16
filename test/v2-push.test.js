@@ -71,7 +71,7 @@ test("a push service that answers 404 or 410 loses its subscription; other error
 function http(t, extra = {}) {
   const dir = tmp(t), sent = [];
   const v2 = createV2({ dataDir: path.join(dir, "data"), home: dir, projScan: () => [], sessions: new Map(), bcast: () => {}, write: () => {}, sendJson: (res, code, o) => { res.code = code; res.body = o; return res; },
-    writeAllowed: (req) => req.headers["x-pi-web"] === "1", loadUsage: async () => { throw new Error("x"); }, log: () => {}, pushSender: async (s, p) => { sent.push(JSON.parse(p)); }, ...extra });
+    writeAllowed: (req) => req.headers["x-pi-web"] === "1", log: () => {}, pushSender: async (s, p) => { sent.push(JSON.parse(p)); }, ...extra });
   const call = (method, url, body, headers = { "x-pi-web": "1", "tailscale-user-login": "Me@X.com" }) => new Promise((resolve) => {
     const req = new EventEmitter(); req.method = method; req.headers = headers; req.destroy = () => {}; const res = {};
     Promise.resolve(v2.handleApi(req, res, new URL(url, "http://x"))).then(() => resolve(res));

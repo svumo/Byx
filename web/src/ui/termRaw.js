@@ -2,6 +2,7 @@
 // (the protocol the current console uses: out / hello / state / exit / gone from the server, in / resize to it).
 // xterm.js is loaded the first time the tab is opened, from /vendor/xterm (served by the same gated static handler).
 import { h } from "../lib/dom.js";
+import { createSwipe, wheelSeq } from "../lib/termTouch.js";
 
 const KEYS = [["Esc", "\x1b"], ["Tab", "\t"], ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["Enter", "\r"], ["Ctrl+C", "\x03"]];
 let loading = null;
@@ -21,6 +22,25 @@ export function createRawTerm() {
   const send = (o) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify(o)); };
   const keys = h("div", { class: "raw-keys" }, ...KEYS.map(([label, seq]) => h("button", { type: "button", class: "btn raw-key", onMousedown: (e) => e.preventDefault(), onClick: () => { send({ type: "in", data: seq }); if (term) term.focus(); } }, label)));
   const el = h("div", { class: "raw" }, msg, screen, keys);
+  touchScroll();
+
+  // A swipe scrolls. Claude's own screen (alternate buffer + mouse tracking): send it wheel events, as a mouse wheel does. Otherwise scroll xterm's scrollback.
+  function touchScroll() {      // attached once: `screen` outlives each xterm instance, so the live `term` is read on every event
+    const cell = () => ({ w: screen.clientWidth / (term ? term.cols : 120) || 8, h: screen.clientHeight / (term ? term.rows : 36) || 16 });
+    let swipe = null, at = { col: 1, row: 1 };
+    const cellAt = (e) => { const r = screen.getBoundingClientRect(), c = cell(); return { col: Math.floor((e.clientX - r.left) / c.w) + 1, row: Math.floor((e.clientY - r.top) / c.h) + 1 }; };
+    const tracking = () => !!term && ((term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== "none") || term.buffer.active.type === "alternate");
+    screen.addEventListener("touchstart", (e) => { if (e.touches.length !== 1) { swipe = null; return; } swipe = createSwipe(cell().h); swipe.start(e.touches[0].clientY); at = cellAt(e.touches[0]); }, { passive: true });
+    screen.addEventListener("touchmove", (e) => {
+      if (!swipe || !term || e.touches.length !== 1) return;
+      const n = swipe.move(e.touches[0].clientY); e.preventDefault();      // not passive: the page must not scroll or pull-to-refresh under the finger
+      if (!n) return;
+      if (tracking()) { for (let i = 0, k = Math.min(Math.abs(n), 12); i < k; i++) send({ type: "in", data: wheelSeq(n > 0, at.col, at.row) }); }
+      else term.scrollLines(-n);
+    }, { passive: false });
+    const done = () => { if (swipe) swipe.end(); swipe = null; };
+    screen.addEventListener("touchend", done, { passive: true }); screen.addEventListener("touchcancel", done, { passive: true });
+  }
 
   function stop() {
     gen++; clearTimeout(retry);
