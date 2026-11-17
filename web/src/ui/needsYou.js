@@ -46,7 +46,14 @@ export function needCard(item, { after, now = Date.now() } = {}) {
   const run = runner(card, err, after);
   const tid = item.taskId;
   const loose = !tid;       // a terminal or workflow gate that no task owns: the task API cannot answer it
-  const looseNote = () => h("div", { class: "tk-note" }, "This is not part of a task, so it cannot be answered here. Open that terminal or workflow run to answer it.");
+  // Not part of a task: answered where it lives. The button takes you there (the terminal's own permission prompt, or the run page's approval/questions card).
+  const looseNote = () => {
+    const termId = q && q.terminalId, runId = q && q.runId;
+    const go = termId ? h("a", { class: "btn btn--primary", href: "#/sessions/" + encodeURIComponent(termId) }, "Open the terminal to answer")
+      : runId ? h("a", { class: "btn btn--primary", href: "#/workflows/run/" + encodeURIComponent(runId) }, q.gate === "questions" ? "Open the run to answer the questions" : "Open the run to answer")
+      : null;
+    return h("div", null, h("div", { class: "tk-note" }, "Answered " + (termId ? "in the terminal" : "on the workflow run") + ", not here."), go ? h("div", { class: "tk-actions" }, go) : null);
+  };
 
   if (item.kind === "router" && q) {
     put(body, h("blockquote", { class: "tk-quote" }, q.text || item.title));

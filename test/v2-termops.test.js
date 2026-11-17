@@ -29,9 +29,10 @@ test("every model the new-chat lists offer passes the server check for its kind,
   assert.equal(C.modelItems("work", "haiku").find((i) => i.selected).value, "haiku");
 });
 
-test("checkMode accepts plan, acceptEdits and default only", () => {
+test("checkMode accepts plan, acceptEdits, default and bypassPermissions only", () => {
   for (const m of OPS.MODES) assert.equal(OPS.checkMode(m).ok, true, m);
-  for (const m of ["bypassPermissions", "auto", "", "PLAN", null, 3]) assert.equal(OPS.checkMode(m).ok, false, String(m));
+  assert.ok(OPS.MODES.includes("bypassPermissions"), "the chat offers bypass, as the terminal does");
+  for (const m of ["auto", "dontAsk", "", "PLAN", "bypass", null, 3]) assert.equal(OPS.checkMode(m).ok, false, String(m));
 });
 
 test("the page and the server agree on when a chip may change something (busy terminals are refused with a sentence)", async () => {

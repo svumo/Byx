@@ -52,6 +52,12 @@ function cleanEnv(base) {
 }
 // Text that goes into the TUI as if typed: no escape sequences (they could close the paste early or drive the UI), no NULs.
 // The MCP servers a terminal was started with: { mcpServers: { name: { type, url|command, ... } } } or null. Anything else is dropped.
+// Which workflow run and step a terminal belongs to (set by workflow steps; shown in the session's right panel with a link to the run). Plain short strings only.
+function cleanWf(w) {
+  if (!w || typeof w !== "object" || !/^r_[\w-]{3,60}$/.test(String(w.runId || ""))) return null;
+  const s = (v, n) => String(v == null ? "" : v).slice(0, n);
+  return { runId: s(w.runId, 64), workflowId: s(w.workflowId, 80), workflowName: s(w.workflowName, 120), nodeId: s(w.nodeId, 60), step: s(w.step, 120) };
+}
 function cleanMcp(m) {
   const set = m && typeof m === "object" && m.mcpServers && typeof m.mcpServers === "object" ? m.mcpServers : null; if (!set) return null;
   const out = {};
@@ -121,7 +127,7 @@ function createTerminals(o = {}) {
 
   // ---- persistence: who exists, not the screen. A terminal that was running when pi-web stopped comes back as "stopped" and can be resumed.
   const persist = () => { if (saveTimer) return; saveTimer = setTimeout(() => { saveTimer = null; try {
-    const rows = [...T.values()].filter((t) => t.source !== "login").map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, sid: t.sid, model: t.model, permissionMode: t.permissionMode, account: t.account, allowedTools: t.allowedTools, disallowedTools: t.disallowedTools, mcp: t.mcp || undefined, source: t.source, createdAt: t.createdAt, turns: t.turns, lastActiveAt: t.lastActiveAt, guard: keepGuard(t.guard), origin: t.origin || undefined, pid: t.p ? t.pid : null }));      // pid: only while the process is alive (a restart brings every terminal back stopped)
+    const rows = [...T.values()].filter((t) => t.source !== "login").map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, sid: t.sid, model: t.model, permissionMode: t.permissionMode, account: t.account, allowedTools: t.allowedTools, disallowedTools: t.disallowedTools, addDirs: t.addDirs && t.addDirs.length ? t.addDirs : undefined, mcp: t.mcp || undefined, source: t.source, createdAt: t.createdAt, turns: t.turns, lastActiveAt: t.lastActiveAt, guard: keepGuard(t.guard), origin: t.origin || undefined, wf: t.wf || undefined, pid: t.p ? t.pid : null }));      // pid: only while the process is alive (a restart brings every terminal back stopped)
     fs.writeFileSync(stateFile + ".tmp", JSON.stringify({ v: 1, terminals: rows }, null, 1)); fs.renameSync(stateFile + ".tmp", stateFile); } catch (e) { log("terminals: could not save state: " + e.message); } }, 300); };
   function load() {
     let j; try { j = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { return; }
@@ -151,12 +157,12 @@ function createTerminals(o = {}) {
   const keepGuard = (g) => g && (g.phase === "moved" || g.phase === "declined") ? g : undefined;
   const nextId = () => { let n = 1; for (const k of T.keys()) n = Math.max(n, +k.slice(1) + 1); return "t" + n; };
   function blank(r) {
-    return { id: r.id, name: r.name || "claude", cwd: r.cwd, sid: r.sid, model: r.model || "", permissionMode: r.permissionMode || "default", account: r.account || "", allowedTools: r.allowedTools || [], disallowedTools: r.disallowedTools || [], mcp: cleanMcp(r.mcp), source: r.source || "ui", origin: r.origin || null,
+    return { id: r.id, name: r.name || "claude", cwd: r.cwd, sid: r.sid, model: r.model || "", permissionMode: r.permissionMode || "default", account: r.account || "", allowedTools: r.allowedTools || [], disallowedTools: r.disallowedTools || [], addDirs: r.addDirs || [], mcp: cleanMcp(r.mcp), source: r.source || "ui", origin: r.origin || null, wf: cleanWf(r.wf),
       createdAt: r.createdAt || Date.now(), lastActiveAt: r.lastActiveAt || null, turns: r.turns || 0, guard: keepGuard(r.guard) || null, launchedAt: 0, status: r.status || "stopped", needsInput: null, p: null, pid: null, buf: "", subs: new Set(),
       eventsFile: path.join(dataDir, r.id + ".events.jsonl"), offset: 0, partial: "", sessionStarted: false, ready: false, lastOutAt: 0, lastEventAt: 0, transcript: null, promptId: null, lastPrompt: "", lastText: "", waiter: null, killed: false, trustTaps: 0, exitCode: null, lastError: null, login: null, needsLogin: false, needsChk: 0 };
   }
   const loginInfo = (L) => L && { phase: L.phase, url: (L.phase === "code" || L.phase === "verifying") ? L.url || null : null, error: L.error || null, email: L.email || null, startedAt: L.startedAt };
-  const info = (t) => ({ id: t.id, name: t.name, cwd: t.cwd, status: t.status, needsInput: t.needsInput, model: t.model, permissionMode: t.permissionMode, account: t.account, pid: t.p ? (t.p.pid > 0 ? t.p.pid : t.pid) || null : null, source: t.source,
+  const info = (t) => ({ id: t.id, name: t.name, cwd: t.cwd, status: t.status, needsInput: t.needsInput, model: t.model, permissionMode: t.permissionMode, account: t.account, pid: t.p ? (t.p.pid > 0 ? t.p.pid : t.pid) || null : null, source: t.source, wf: t.wf || null,
     createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin, login: loginInfo(t.login), guard: t.guard || null, origin: t.origin || null });
   const notify = (t, msg) => { for (const s of t.subs) { try { s(msg); } catch {} } };
   const touch = (t) => { t.lastActiveAt = Date.now(); persist(); };
@@ -234,6 +240,7 @@ function createTerminals(o = {}) {
     if (t.source !== "login") args.push("--allow-dangerously-skip-permissions");      // makes bypass mode reachable with Shift+Tab in every terminal on every account (same as the host's `claude` launcher); it does not start in it
     if (t.allowedTools && t.allowedTools.length) args.push("--allowedTools", t.allowedTools.join(","));
     if (t.disallowedTools && t.disallowedTools.length) args.push("--disallowedTools", t.disallowedTools.join(","));      // deny rules beat allow rules
+    for (const d of t.addDirs || []) args.push("--add-dir", d);      // extra folders Claude may read (a workflow step's screenshots, saved outside the repo)
     // MCP servers wired to a workflow step: only these load (strict), from a per-terminal file. It holds ${ENV} references, never secrets; Claude Code expands them from this process's environment.
     if (t.mcp) { const f = path.join(dataDir, t.id + ".mcp.json"); try { fs.writeFileSync(f, JSON.stringify(t.mcp)); } catch (e) { throw fail("could not write the MCP config: " + e.message, { noRetry: true }); } args.push("--mcp-config", f, "--strict-mcp-config"); }
     const env = baseEnv(); env.TERM = "xterm-256color";
@@ -265,8 +272,9 @@ function createTerminals(o = {}) {
     const mode = c.permissionMode || "default"; if (!MODES.includes(mode)) throw fail("permission mode must be one of " + MODES.join(", "), { noRetry: true });
     const denied = (Array.isArray(c.disallowedTools) ? c.disallowedTools : []).map(String).filter((x) => x && x.length < 200 && !/[\r\n,]/.test(x)).slice(0, 40);
     const tools = (Array.isArray(c.allowedTools) ? c.allowedTools : []).map(String).filter((x) => x && x.length < 200 && !/[\r\n,]/.test(x)).slice(0, 40);
+    const addDirs = (Array.isArray(c.addDirs) ? c.addDirs : []).map((d) => path.resolve(String(d))).filter((d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } }).slice(0, 4);
     const resumeSid = c.resumeSid && /^[0-9a-f-]{36}$/i.test(String(c.resumeSid)) ? String(c.resumeSid) : null;      // continue an existing conversation (account swap): its transcript must already be in this account's dir
-    const t = blank({ id: nextId(), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account: c.account ? String(c.account).slice(0, 20) : "", allowedTools: tools, disallowedTools: denied, mcp: c.mcp, source: c.source === "workflow" ? "workflow" : c.source === "login" ? "login" : "ui" });
+    const t = blank({ id: nextId(), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account: c.account ? String(c.account).slice(0, 20) : "", allowedTools: tools, disallowedTools: denied, addDirs, mcp: c.mcp, source: c.source === "workflow" ? "workflow" : c.source === "login" ? "login" : "ui", wf: c.source === "workflow" ? cleanWf(c.link) : null });
     T.set(t.id, t);
     try { launch(t, { resume: !!resumeSid }); } catch (e) { T.delete(t.id); throw e; }
     return t;
@@ -361,12 +369,18 @@ function createTerminals(o = {}) {
   // Spaces are cursor moves in the TUI, so the screen is compared with all whitespace removed. Newer versions highlight "No, exit"
   // first, so Enter alone would decline: move to "Yes" first and only press Enter once "Yes" is the highlighted line.
   async function trustStep(t) {
-    if (t.sessionStarted || t.trustTaps >= 5 || !t.p || Date.now() - t.lastOutAt <= 1000 || !/trustthefiles|doyoutrust|trustthisfolder/i.test(trustScreen(t))) return false;
+    if (t.sessionStarted || t.trustTaps >= 5 || !t.p || Date.now() - t.lastOutAt <= 1000) return false;
+    const scr = trustScreen(t);
+    // Claude Code also asks about each --add-dir folder ("Adding a new directory: <path> … Yes, add it"). Only folders pi-web itself passed
+    // (t.addDirs: a workflow step's screenshots) are accepted; any other folder named there is left for a person.
+    const addDir = /addinganewdirectory/i.test(scr);
+    if (addDir) { const squash = (p) => String(p).replace(/\s+/g, "").toLowerCase(), low = scr.toLowerCase(); if (!(t.addDirs || []).some((d) => low.includes(squash(d)))) return false; }
+    else if (!/trustthefiles|doyoutrust|trustthisfolder/i.test(scr)) return false;
     t.trustTaps++;
     let sel = trustSel(t);
     if (sel === "no") { log("terminal " + t.id + ": folder-trust dialog has 'No' highlighted, moving to 'Yes' (" + t.cwd + ")"); t.p.write("\x1b[B"); await sleep(700); sel = trustSel(t); }
     if (sel === "no") { t.lastOutAt = Date.now(); return true; }        // still on "No": never press Enter, look again on the next tick
-    log("terminal " + t.id + ": accepting the folder-trust dialog for " + t.cwd); t.p.write("\r"); t.lastOutAt = Date.now(); t.trustMark = t.buf.length; return true;
+    log("terminal " + t.id + ": accepting the " + (addDir ? "add-directory dialog for its own folder" : "folder-trust dialog for " + t.cwd)); t.p.write("\r"); t.lastOutAt = Date.now(); t.trustMark = t.buf.length; return true;
   }
 
   // ---- login. `claude auth status` is the truth about whether a profile is logged in on THIS machine.
@@ -486,7 +500,7 @@ function createTerminals(o = {}) {
   }
   // One turn: submit `prompt`, wait for the Stop hook. Resolves { text, tokens, ... }. Rejects on exit, StopFailure, timeout, stall or abort.
   // needsInputMs (unattended callers, e.g. workflow steps): fail the turn if Claude has been waiting on a permission prompt this long.
-  async function runTurn(id, prompt, { timeoutMs = 30 * 60 * 1000, stallMs = 10 * 60 * 1000, needsInputMs = 0, signal, onNeedsInput, autoTrust = true } = {}) {
+  async function runTurn(id, prompt, { timeoutMs = 30 * 60 * 1000, stallMs = 10 * 60 * 1000, needsInputMs = 0, signal, onNeedsInput, onBlocked, autoTrust = true } = {}) {
     const t = get(id); if (!t) throw fail("no such terminal", { noRetry: true });
     if (!t.p) throw fail("terminal is not running", { noRetry: true });
     if (t.waiter) throw fail("a turn is already running in this terminal", { noRetry: true });
@@ -515,6 +529,20 @@ function createTerminals(o = {}) {
       guard = setInterval(() => {
         if (!t.p) return;
         if (needsInputMs && w.submitted && t.needsInput && Date.now() - t.needsInput.at > needsInputMs) {
+          // A caller that can ask a person (workflow steps) is not failed: it is asked once per wait, the stall clock is held while a person decides, and a "carry on"
+          // answer starts a fresh wait (so a prompt that is still open is asked about again). A "stop" answer fails the turn as before.
+          if (onBlocked) {
+            lastSeen = Date.now();
+            if (!w.blockedAsk) {
+              const n = t.needsInput, why = n.message || "a permission prompt";
+              w.blockedAsk = Promise.resolve().then(() => onBlocked({ message: why, at: n.at, terminal: t.id, cleared: () => !t.needsInput || t.needsInput.at !== n.at })).then((d) => {
+                if (finished) return;
+                if (d && d.stop) { interrupt(); settle(reject, fail("Claude is waiting for permission (" + why + ") and it was not answered: the step was stopped.", { code: "needs_permission", noRetry: true })); return; }
+                w.blockedAsk = null; if (t.needsInput) t.needsInput.at = Date.now(); lastSeen = Date.now();
+              }, (e) => { if (!finished) settle(reject, e); });
+            }
+            return;
+          }
           const why = t.needsInput.message || "a permission prompt"; interrupt();
           return settle(reject, fail("Claude is waiting for permission (" + why + ") and nobody is there to answer. Add the command to this step's allowed tools (e.g. Bash(git:*), Bash(npm:*)) or run it in auto mode.", { code: "needs_permission", noRetry: true }));
         }

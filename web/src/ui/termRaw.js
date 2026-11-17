@@ -6,6 +6,8 @@ import { createSwipe, wheelSeq } from "../lib/termTouch.js";
 
 const KEYS = [["Esc", "\x1b"], ["Tab", "\t"], ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["Enter", "\r"], ["Ctrl+C", "\x03"]];
 let loading = null;
+// On a phone or tablet, focusing xterm raises the on-screen keyboard. The key buttons and tab switches must not do that: the keyboard opens only when the person taps the screen themselves.
+const touchOnly = () => { try { return !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches && !window.matchMedia("(any-pointer: fine)").matches); } catch { return false; } };
 
 function loadXterm() {
   if (loading) return loading;
@@ -20,7 +22,7 @@ export function createRawTerm() {
   const msg = h("div", { class: "raw-msg" }, "Opens when you choose this tab.");
   const screen = h("div", { class: "raw-screen" });
   const send = (o) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify(o)); };
-  const keys = h("div", { class: "raw-keys" }, ...KEYS.map(([label, seq]) => h("button", { type: "button", class: "btn raw-key", onMousedown: (e) => e.preventDefault(), onClick: () => { send({ type: "in", data: seq }); if (term) term.focus(); } }, label)));
+  const keys = h("div", { class: "raw-keys" }, ...KEYS.map(([label, seq]) => h("button", { type: "button", class: "btn raw-key", onMousedown: (e) => e.preventDefault(), onClick: () => { send({ type: "in", data: seq }); if (term && !touchOnly()) term.focus(); } }, label)));
   const el = h("div", { class: "raw" }, msg, screen, keys);
   touchScroll();
 
@@ -65,7 +67,7 @@ export function createRawTerm() {
   return {
     el,
     show(id) {
-      if (curId === id && term) { try { fit && fit.fit(); } catch { /* ignore */ } term.focus(); return; }
+      if (curId === id && term) { try { fit && fit.fit(); } catch { /* ignore */ } if (!touchOnly()) term.focus(); return; }
       stop(); curId = id; const g = gen; msg.hidden = false; msg.textContent = "Loading the terminal viewer...";
       loadXterm().then(() => {
         if (g !== gen) return;

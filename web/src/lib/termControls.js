@@ -1,16 +1,17 @@
 // The model and mode chips under a terminal chat (pure, unit-tested in node). The server side of the same rules is v2/term-ops.js
 // (test/v2-termops.test.js checks the two agree).
 //   model: typed into the idle terminal as `/model <alias>` (ws v2_term_model). Claude terminals offer Claude Code's aliases, GLM terminals the Z.ai ids.
-//   mode:  plan / acceptEdits / default, applied by stopping and resuming the SAME terminal with the new --permission-mode (ws v2_term_mode).
+//   mode:  plan / acceptEdits / default / bypassPermissions, applied by stopping and resuming the SAME terminal with the new --permission-mode (ws v2_term_mode).
 //   Both refuse a busy terminal; the chips say why instead of failing.
 import { modelsFor, modelLabel } from "./newChatModels.js";
 import { accountKind } from "./accounts.js";
 
-export const MODE_LABEL = { default: "Asks first", acceptEdits: "Edits allowed", plan: "Plan only", auto: "Auto", dontAsk: "Never asks", bypassPermissions: "No prompts" };
+export const MODE_LABEL = { default: "Asks first", acceptEdits: "Edits allowed", plan: "Plan only", auto: "Auto", dontAsk: "Never asks", bypassPermissions: "Bypass permissions" };
 export const MODE_CHOICES = [
   { value: "plan", label: "Plan only", hint: "reads and plans, changes nothing" },
   { value: "default", label: "Asks first", hint: "asks before editing or running" },
   { value: "acceptEdits", label: "Edits allowed", hint: "edits files without asking" },
+  { value: "bypassPermissions", label: "Bypass permissions", hint: "runs everything without asking" },
 ];
 
 /** "glm" or "claude": the kind the account table (lib/accounts.js, loaded from the server's /api/accounts) gives the account; an unknown or empty account is Claude. */

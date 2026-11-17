@@ -39,3 +39,6 @@ Thumbs.db
 .idea/
 
 deployed.json
+
+# PowerShell module cache that can appear when a shell is started in the repo
+Microsoft/

@@ -138,6 +138,20 @@ test("trust dialog with 'No, exit' highlighted: moves to Yes first and never pre
   await sleep(1800); assert.ok(h.written.includes("\r"), "Enter once Yes is highlighted");
   S.ev(t, { hook_event_name: "SessionStart" }); await ready1; S.m.stop();
 });
+test("the 'Adding a new directory' dialog (--add-dir) is accepted for a folder pi-web passed, never for another one", async () => {
+  const dlg = (dir) => "\x1b[2J Adding a new directory:\r\n " + dir + "\r\n This session hasn't worked here before. Is this a directory you created or one you trust?\r\n\x1b[32m❯\x1b[0m No, exit\r\n   Yes, add it\r\n";
+  const S = setup(); const own = path.join(S.cwd, "pi-step-img-abc"); fs.mkdirSync(own); const t = S.m.create({ cwd: S.cwd, addDirs: [own] }); const h = S.h();
+  h.dataCb(dlg(own));
+  const ready1 = S.m.waitReady(S.m.get(t.id), { timeoutMs: 6000 }); ready1.catch(() => {});
+  await sleep(1500); assert.ok(h.written.includes("\x1b[B"), "moved to Yes, add it"); assert.ok(!h.written.includes("\r"));
+  h.dataCb("\x1b[2A   No, exit\r\n\x1b[32m❯\x1b[0m Yes, add it\r\n");
+  await sleep(1800); assert.ok(h.written.includes("\r"), "Enter once Yes is highlighted");
+  S.ev(t, { hook_event_name: "SessionStart" }); await ready1; S.m.stop();
+  const S2 = setup(); fs.mkdirSync(path.join(S2.cwd, "mine")); const t2 = S2.m.create({ cwd: S2.cwd, addDirs: [path.join(S2.cwd, "mine")] }); const h2 = S2.h();
+  h2.dataCb(dlg("C:\\somewhere\\else"));
+  const r2 = S2.m.waitReady(S2.m.get(t2.id), { timeoutMs: 3000 }); r2.catch(() => {});
+  await sleep(1800); assert.equal(h2.written.length, 0, "a folder pi-web did not add is left alone"); S2.m.stop();
+});
 const URL_OK = "https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=2asqL_MXaC5YRiWU72G2aCaegFpzE7Ec0a_Eo9OLSF4&code_challenge_method=S256&state=yyUJ1x_yjCXtNr-zfqA7ZvAl8yOedyDh8BA9Hg_9CNQ";
 const MENU = "\x1b[2J Select login method:\r\n\r\n \x1b[36m❯ 1. Claude account with subscription\x1b[0m · Individual, Team, or Enterprise\r\n   2. Anthropic Console account · API usage billing\r\n   3. 3rd-party platform\r\n";
 const osc = (u, text) => "\x1b]8;id=u-1;" + u + "\x07" + text + "\x1b]8;;\x07";
@@ -436,4 +450,38 @@ test("interrupt without options (the guard, runTurn) does not mark the terminal 
 test("setChanging flags the terminal for the usage guard and back", () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd });
   S.m.setChanging(t.id, true); assert.equal(t.changing, true); S.m.setChanging(t.id, false); assert.equal(t.changing, false); S.m.setChanging("t99", true); S.m.stop();
+});
+
+test("onBlocked: a prompt that stays open is handed to a person instead of failing the turn; carry on keeps waiting, stop fails it, answering clears it", async () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
+  const asked = []; let answer;
+  const p = S.m.runTurn(t.id, "a", { timeoutMs: 20000, needsInputMs: 300, onBlocked: (b) => { asked.push(b); return new Promise((res) => { answer = res; }); } }); p.catch(() => {}); await sleep(700);
+  S.ev(t, { hook_event_name: "UserPromptSubmit", prompt_id: "1" }); await sleep(50);
+  S.ev(t, { hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission to use Bash(rm -rf build)" });
+  await sleep(1300);
+  assert.equal(asked.length, 1, "asked once while the person decides, not every half second"); assert.match(asked[0].message, /rm -rf build/); assert.equal(asked[0].terminal, t.id);
+  assert.equal(asked[0].cleared(), false);
+  answer({ stop: false }); await sleep(1300);                                    // "carry on": the prompt is still open, so after a fresh wait it is asked about again
+  assert.equal(asked.length, 2, "a prompt that is still open is asked about again after carry on");
+  assert.equal(asked[1].cleared(), false);
+  S.ev(t, { hook_event_name: "Stop", prompt_id: "1", last_assistant_message: "done" });
+  assert.equal((await p).text, "done", "a turn that finishes after being asked about is a normal success"); S.m.stop();
+});
+
+test("onBlocked: a stop answer fails the turn as needs_permission", async () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
+  const p = S.m.runTurn(t.id, "a", { timeoutMs: 20000, needsInputMs: 300, onBlocked: async () => ({ stop: true }) }); p.catch(() => {}); await sleep(700);
+  S.ev(t, { hook_event_name: "UserPromptSubmit", prompt_id: "1" }); await sleep(50);
+  S.ev(t, { hook_event_name: "Notification", notification_type: "permission_prompt", message: "needs you for Bash(rm x)" });
+  await assert.rejects(p, (e) => e.code === "needs_permission" && e.noRetry && /not answered/.test(e.message)); S.m.stop();
+});
+
+test("workflow link: a terminal made by a workflow step remembers its run and step (shown on the session's right panel); a bad link or a non-workflow terminal gets none", () => {
+  const S = setup();
+  const link = { runId: "r_mwl9p6tpe6eac5", workflowId: "ccf-issue-to-ship-quick", workflowName: "CC consent forms: issue → PR (quick)", nodeId: "build", step: "Investigate & build (Sonnet)" };
+  const a = S.m.create({ cwd: S.cwd, source: "workflow", link });
+  assert.deepEqual(S.m.info(a).wf, link);
+  assert.equal(S.m.info(S.m.create({ cwd: S.cwd, source: "workflow", link: { runId: "../../etc", step: "x" } })).wf, null, "a run id that is not a run id is dropped");
+  assert.equal(S.m.info(S.m.create({ cwd: S.cwd, link })).wf, null, "only workflow terminals carry a link");
+  S.m.stop();
 });

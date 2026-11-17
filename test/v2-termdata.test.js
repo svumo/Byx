@@ -180,7 +180,7 @@ test("guard prompt: a terminal the guard has compacted (phase choose) becomes a 
     copyTranscript: () => ({ ok: true, sid }), create: (c) => { const id = "t" + ++n; const t = { ...t1, id, account: c.account, guard: null }; rows.set(id, t); return t; },
     kill: (id) => { rows.get(id).p = null; }, setAccount: (id, a) => { rows.get(id).account = a; return true; }, resume: (id) => { rows.get(id).p = {}; return rows.get(id); }, waitReady: async () => {}, submit: async () => {} };
   let M = null;
-  const G = createGuard({ terminals: T, dir: ct, limitPct: 93, compactMs: 400, sleep: () => new Promise((r) => setTimeout(r, 5)), move: (...a) => M.move(...a) });
+  const G = createGuard({ terminals: T, dir: ct, limitPct: 93, compactMs: 400, sleep: () => new Promise((r) => setTimeout(r, 5)), move: (...a) => M.move(...a), autoMove: false });
   M = createMover({ terms: T, usage: (f) => G.usage(f), limitPct: 93 });
   const future = new Date(Date.now() + 3 * 3600 * 1000).toISOString();
   const rec = (profile, sess, percent) => fs.writeFileSync(path.join(ct, "sessions", sess + ".json"), JSON.stringify({ id: sess, profile, usage: { kind: "five_hour", resetsAt: future, percent }, seenAt: Date.now() }));

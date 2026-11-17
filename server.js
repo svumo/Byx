@@ -147,7 +147,7 @@ function handleTerminalsApi(req, res, url) {
 // ---- Workflows (workflow/ + web/src/ui/workflows.js).Workflow sessions are ordinary sessions here, so they appear under Servers.
 const WF_DIR = DATA;
 const wf = require("./workflow/service").createService({
-  accounts: TERM_ACCOUNTS, dataDir: WF_DIR, mcpFile: path.join(HOME, ".pi/agent/mcp.json"), defaultCwd: HOME, terminals: TERMS, move: (id, to, o) => V2.move(id, to, o), defaultAccount: activeAccount, usage: (a) => USAGE.windowFor(a), limitPct: GUARD_PCT,
+  accounts: TERM_ACCOUNTS, dataDir: WF_DIR, mcpFile: path.join(HOME, ".pi/agent/mcp.json"), defaultCwd: HOME, terminals: TERMS, move: (id, to, o) => V2.move(id, to, o), defaultAccount: activeAccount, usage: (a, family) => USAGE.windowFor(a, family), limitPct: GUARD_PCT,
   flags: { deploy: process.env.PI_WEB_DEPLOY === "1" },
   projects: () => projScan(),
   broadcast: (o) => bcast(o),

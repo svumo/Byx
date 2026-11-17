@@ -70,6 +70,11 @@ export function start(root) {
       if (feed.handle(m)) return;
       if (m.type === "ver") { if (ver === null) ver = m.v; else if (m.v !== ver) { if (!views.fresh.composer.hasContent() && !views.term.composer.hasContent()) location.reload(); } return; }
       if (m.type === "wf_chat_run") { store.set({ chatRuns: { ...store.get().chatRuns, [m.chatId]: { runId: m.runId, workflowId: m.workflowId, name: m.name } } }); return; }
+      // A run started from a chat that is now waiting on you (questions, an approval): the chat's run chip says so and opens the run page.
+      if (m.type === "wf_event" && m.chatId && m.ev && ["approval", "approval_done"].includes(m.ev.type)) {
+        const cur = store.get().chatRuns[m.chatId] || { runId: m.runId, name: "Workflow" };
+        if (cur.runId === m.runId) store.set({ chatRuns: { ...store.get().chatRuns, [m.chatId]: { ...cur, waiting: m.ev.type === "approval" ? (m.ev.kind === "questions" ? "questions" : m.ev.kind === "blocked" ? "blocked" : "approval") : "" } } });
+      }
       if (typeof m.type === "string" && m.type.startsWith("wf_")) { bus.emit(m.type, m); return; }   // the rest of the workflow traffic (wf_event, wf_run_done, wf_changed) belongs to the Workflows screen
       if (m.type === "usage_all") {
         store.set({ usageAll: m.accounts || [], usageAt: m.at || 0, usageStale: !!m.stale, usageNote: m.note || "" });     // a note comes with a too-soon refresh ("just refreshed ..."); a real update clears it

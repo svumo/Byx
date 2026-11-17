@@ -399,7 +399,7 @@ test("mode chip: the same terminal is stopped and resumed with the new permissio
   assert.deepEqual(r.calls.mode, [["t1", "plan"]]); assert.deepEqual(r.calls.kill, ["t1"]); assert.deepEqual(r.calls.resume, [["t1", "personal"]], "the same id, the same account"); assert.deepEqual(r.calls.resumeOpts, [{ fresh: false }]);
   assert.equal(r.T.size, 1, "no second terminal"); assert.ok(r.t1.p, "running again"); assert.equal(r.calls.create.length, 0);
   m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 2 }, "v2_term_ack"); assert.equal(m[0].restarted, false, "already in that mode: no restart"); assert.equal(r.calls.kill.length, 1);
-  m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "bypassPermissions", rid: 3 }, "v2_term_error"); assert.match(m[0].error, /mode must be one of/);
+  m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "auto", rid: 3 }, "v2_term_error"); assert.match(m[0].error, /mode must be one of/);
   r.t1.status = "busy"; r.sync(); m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "default", rid: 4 }, "v2_term_error"); assert.equal(m[0].code, "busy"); assert.equal(r.calls.kill.length, 1, "a working terminal is never restarted");
   r.t1.status = "idle"; r.sync();
   const bad = rig({ resumeExits: true }); bad.sync();                                         // the first resume exits at once (claude would not start in that mode)

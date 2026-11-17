@@ -24,7 +24,7 @@ export const memoryName = (scope) => (scope === "project" ? "Project memory" : s
 export function createLibrary({ ws, getState, setState, openAttach, refreshAttach }) {
   let tab = ls.get("pi.v2.lib.tab", "skill"), sel = {}, chipSel = { skill: "all", workflow: "all", prompt: "all", mcp: "all" }, q = "", sub = "where";
   if (!TABS.some((t) => t[0] === tab)) tab = "skill";
-  const L = { skill: null, workflow: null, memory: null, library: null, prompts: [], projects: [], mcp: [] };      // null = not loaded yet
+  const L = { skill: null, workflow: null, memory: null, library: null, prompts: [], projects: [], mcp: [], queue: [] };      // queue: memory additions waiting for a person (after-run reviews, agents' proposals)      // null = not loaded yet
   let edit = null, editEl = null;                                                          // the open new/edit prompt form: { id|null, title, body }; editEl is built once so a background redraw never eats what is being typed
   const text = new Map();                                                                  // "type\0id" -> loaded text result
   let loadedAt = 0, loading = false, last = null;
@@ -38,7 +38,8 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
   async function load(force) {
     if (loading || (!force && L.skill && Date.now() - loadedAt < 20000)) return;
     loading = true;
-    const [sk, wf, mem, lib, pr] = await Promise.all([loadSkills(), loadWorkflows(ws), loadMemory(ws), loadLibrary(), loadPrompts()]);
+    const [sk, wf, mem, lib, pr, qu] = await Promise.all([loadSkills(), loadWorkflows(ws), loadMemory(ws), loadLibrary(), loadPrompts(), ws.call({ type: "wf_mem_queue" }).catch(() => null)]);
+    L.queue = qu && qu.ok ? qu.queue || [] : L.queue;
     if (pr) L.prompts = pr;
     L.skill = sk || []; L.workflow = wf ? wf.workflows : []; L.projects = wf ? wf.projects : []; L.mcp = wf ? wf.mcp : []; L.memory = mem || []; L.library = lib || { items: [], counts: {}, exists: false };
     loadedAt = Date.now(); loading = false; render();
@@ -49,7 +50,7 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
     if (t === "skill") return (L.skill || []).map((s) => ({ id: s.id, name: s.name || s.id, desc: s.description || "", type: "skill", sources: s.sources || [] }));
     if (t === "workflow") return (L.workflow || []).map((w) => ({ id: w.id, name: w.name || w.id, desc: (w.projectId ? "Project · " + w.projectId : "General") + " · " + w.nodes + " steps" + (w.enabled ? "" : " · off"), type: "workflow", projectId: w.projectId || null }));
     if (t === "mcp") return (L.mcp || []).map(mcpView);
-    if (t === "memory") return (L.memory || []).map((m) => ({ id: m.scope, name: memoryName(m.scope), desc: m.exists ? "v" + m.version + " · " + m.size + " characters" : "empty so far", type: "memory", exists: m.exists }));
+    if (t === "memory") return (L.memory || []).map((m) => { const n = (L.queue || []).filter((x) => x.scope === m.scope).length; return { id: m.scope, name: memoryName(m.scope), desc: (m.exists ? "v" + m.version + " · " + m.size + " characters" : "empty so far") + (n ? " · " + n + " suggested" : ""), type: "memory", exists: m.exists }; });
     const mine = (L.prompts || []).map((p) => ({ id: "my:" + p.id, rawId: p.id, name: p.title, desc: (p.body.split(/\r?\n/).find((l) => l.trim()) || "").trim().slice(0, 140), type: "prompt", ptype: "custom", body: p.body, sources: [] }));
     return [...mine, ...((L.library && L.library.items) || []).map((i) => ({ id: i.id, name: i.name, desc: i.description || "", type: "prompt", ptype: i.type, sources: i.sources || [] }))];
   };
@@ -210,12 +211,13 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
       h("span", { class: "grow" }), sum ? h("span", { class: "ld-active" }, sum.active ? "Active" : "Not attached", switchEl({ checked: sum.text === "Everywhere", label: "Attach everywhere", onChange: (v) => setTick("everywhere", tab, cur.id, v ? "on" : null) })) : null),
       cur.desc ? h("p", { class: "ld-desc" }, cur.desc) : null);
     if (tab === "mcp") { detail.append(drawMcp(cur)); return; }
-    const subs = attachable(tab) && (tab === "skill" || tab === "memory") ? [["where", "Where it applies"], ["text", tab === "skill" ? "SKILL.md" : "Text"]] : attachable(tab) ? [["where", "Where it applies"]] : [["text", "Definition"]];
+    const nq = tab === "memory" ? (L.queue || []).filter((x) => x.scope === cur.id).length : 0;
+    const subs = tab === "memory" ? [["where", "Where it applies"], ["text", "Text"], ["suggest", "Suggested" + (nq ? " (" + nq + ")" : "")]] : attachable(tab) && tab === "skill" ? [["where", "Where it applies"], ["text", "SKILL.md"]] : attachable(tab) ? [["where", "Where it applies"]] : [["text", "Definition"]];
     if (!attachable(tab)) sub = "text";
     if (!subs.some((s) => s[0] === sub)) sub = subs[0][0];
     detail.append(h("div", { class: "tabs tabs--sub", role: "tablist" }, ...subs.map(([id, label]) => h("button", { type: "button", role: "tab", class: "tab" + (sub === id ? " on" : ""), "aria-selected": String(sub === id), onClick: () => { sub = id; render(); } }, label))));
     const body = h("div", { class: "ld-body" }); detail.append(body, tab === "prompt" ? promptActions(cur) : null, h("div", { class: "lib-msg", role: "status" }));
-    if (sub === "where") drawWhere(body, st, cur); else drawText(body, cur);
+    if (sub === "where") drawWhere(body, st, cur); else if (sub === "suggest") drawSuggest(body, cur); else drawText(body, cur);
   }
 
   // An MCP server: whether it can start, what it needs, where it runs, and which workflow steps use it. Values of secrets are never here, only the ${NAME} references.
@@ -231,6 +233,27 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
           h("div", { class: "ld-th", style: { marginTop: "14px" } }, h("b", null, "Environment"), h("span", null, "Secrets stay as ${NAME} references; values are never shown")), ...env),
         h("div", { class: "ld-side" }, h("div", { class: "live" }, h("div", { class: "live-h" }, h("b", null, "Used by"), h("span", null, used.length + " step" + (used.length === 1 ? "" : "s"))), ...steps),
           h("div", { class: "legend" }, h("b", null, "Where this list comes from"), h("p", null, "One file, shared by pi and Claude Code terminals. Servers you migrated but have not installed are under Prompts.")))));
+  }
+
+  // Additions waiting for a person: an after-run review (workflow/retro.js) or an agent proposed them. Accept appends to this memory
+  // (a new version, so it can be restored); Reject drops it. Nothing reaches the agents until accepted.
+  function drawSuggest(body, cur) {
+    const mine = (L.queue || []).filter((x) => x.scope === cur.id);
+    if (!mine.length) { body.append(h("div", { class: "empty-note" }, "Nothing suggested. After a run that went wrong (a confused answer, a failed step), a short review suggests notes here for you to accept.")); return; }
+    const msg = h("div", { class: "lib-msg", role: "status" });
+    const decide = async (it, accept, btns) => {
+      btns.forEach((b) => { b.disabled = true; });
+      const r = await ws.call({ type: "wf_mem_decide", id: it.id, accept }).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+      if (!r || !r.ok) { btns.forEach((b) => { b.disabled = false; }); msg.textContent = (r && r.error) || "Could not save that."; return; }
+      L.queue = L.queue.filter((x) => x.id !== it.id); text.delete("memory\0" + cur.id); msg.textContent = accept ? "Added to the memory." : "Dropped."; render();
+    };
+    for (const it of mine) {
+      const yes = h("button", { type: "button", class: "btn btn--primary" }, "Accept"), no = h("button", { type: "button", class: "btn" }, "Reject");
+      yes.addEventListener("click", () => decide(it, true, [yes, no])); no.addEventListener("click", () => decide(it, false, [yes, no]));
+      const from = it.from && it.from.run ? h("a", { href: "#/workflows/run/" + encodeURIComponent(it.from.run) }, "from run " + String(it.from.run).slice(-6)) : null;
+      body.append(h("div", { class: "live-i lib-sugg" }, h("span", { class: "live-m" }, h("b", null, it.text), h("small", null, new Date(it.at).toLocaleString(), from ? " · " : "", from)), h("span", { class: "lib-sugg-b" }, no, yes)));
+    }
+    body.append(msg);
   }
 
   function drawWhere(body, st, cur) {

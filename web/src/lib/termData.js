@@ -78,7 +78,7 @@ export function termAsSession(t) {
   if (!t || !isTermId(t.id)) return null;
   return {
     id: t.id, name: t.title || t.name || "Claude terminal", cwd: t.cwd || "", model: t.model || "", account: t.account || "", acc: t.account || "", accKnown: !!t.account,
-    mode: t.permissionMode || "default", project: t.project || null, pid: t.pid || null, alive: t.status !== "stopped", running: t.status === "running", started: t.createdAt || 0, term: true, status: t.status || "idle",
+    workflow: t.workflow || null, mode: t.permissionMode || "default", project: t.project || null, pid: t.pid || null, alive: t.status !== "stopped", running: t.status === "running", started: t.createdAt || 0, term: true, status: t.status || "idle",
   };
 }
 

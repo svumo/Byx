@@ -4,7 +4,7 @@
 // The lists the page shows live in web/src/lib/newChatModels.js; test/v2-termops.test.js checks every one of them passes here.
 const ACC = require("../accounts");
 
-const MODES = ["plan", "acceptEdits", "default"];                              // what the mode chip offers (a terminal may also have started in another mode: auto, dontAsk, bypassPermissions)
+const MODES = ["plan", "acceptEdits", "default", "bypassPermissions"];         // what the mode chip offers (a terminal may also have started in another mode: auto, dontAsk). bypassPermissions is interactive terminals only (see SECURITY.md); workflow steps never get it
 const CLAUDE_MODEL = /^(?:(?:sonnet|opus|haiku|fable|opusplan|default)(?:\[1m\])?|claude-[\w.\-]{1,50}(?:\[1m\])?)$/;
 const GLM_MODEL = /^glm-[\w.\-]{1,40}$/;
 

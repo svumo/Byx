@@ -264,12 +264,17 @@ function createUsage(o = {}) {
     statusMemo = { at: now(), v }; return v;
   }
   // The fuller window of one account for the workflow pool, from the cache: { percent, kind, until (ms the window resets, 0 unknown) } or null.
-  function windowFor(name) {
+  // family ("opus" | "sonnet", optional): the step is about to run that model, so its own weekly meter ("7d opus" / "7d sonnet") counts too. An account whose
+  // Opus week is nearly gone is still a good home for a Sonnet step, and the other way round. Other models (haiku, fable) have no meter of their own.
+  function windowFor(name, family) {
     if (!ids.includes(name)) return null;
     const r = build(name, false), useSeven = r.percent7d !== null && (r.percent5h === null || r.percent7d > r.percent5h);
-    const percent = useSeven ? r.percent7d : r.percent5h; if (percent === null) return null;
+    let percent = useSeven ? r.percent7d : r.percent5h, kind = useSeven ? "seven_day" : "five_hour", until = (useSeven ? r.resetsAt7d : r.resetsAt) || 0;
+    const fm = family === "opus" || family === "sonnet" ? r.meters.find((m) => m.label === "7d " + family) : null;
+    if (fm && (percent === null || Math.round(fm.percent) > percent)) { percent = Math.round(fm.percent); kind = "seven_day_" + family; until = fm.resetAt || 0; }
+    if (percent === null) return null;
     // at / stale / error / signedOut: how much to trust it. The guard acts only on numbers that are recent (it must never move a chat on an old figure).
-    return { percent, kind: useSeven ? "seven_day" : "five_hour", until: (useSeven ? r.resetsAt7d : r.resetsAt) || 0, at: r.at, stale: r.stale, error: r.error, signedOut: r.signedOut };
+    return { percent, kind, until, at: r.at, stale: r.stale, error: r.error, signedOut: r.signedOut };
   }
   // ---- polling
   const emit = (extra) => { const s = { ...get(), ...(extra || {}) }; for (const f of [...subs]) { try { f(s); } catch (e) { log("usage listener: " + msgOf(e)); } } };

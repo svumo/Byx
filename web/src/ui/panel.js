@@ -29,6 +29,11 @@ export function createPanel({ openAttach } = {}) {
     if (!session) { body.append(h("div", { class: "empty-note" }, "Open a chat to see what it can use and what it is running.")); return; }
     const proj = sessionProject(session, st.projects), acct = { acc: session.acc || "" };           // the terminal's own account (termAsSession)
     if (tab === "context") {
+      // A terminal a workflow step is running in: say so first, with a way to the run (what the step is, which run, how to see it).
+      const wf = session.workflow;
+      if (wf && wf.runId) body.append(h("section", { class: "psec psec-wf" }, h("div", { class: "psec-h" }, h("span", { class: "psec-i", style: { color: "var(--accl)" } }, icon("flow", 15)), h("span", { class: "sec-title" }, "Part of a workflow run")),
+        kv("Workflow", wf.workflowName || wf.workflowId), kv("Step", wf.step || wf.nodeId), kv("Run", String(wf.runId).replace(/^r_/, "").slice(-8), true),
+        h("a", { class: "btn", style: { marginTop: "8px", display: "inline-flex" }, href: "#/workflows/run/" + encodeURIComponent(wf.runId) }, "Open the run")));
       body.append(h("section", { class: "psec" }, h("div", { class: "psec-h" }, h("span", { class: "sec-title" }, "This chat")),
         kv("Folder", baseName(session.cwd) || "Home"), kv("Path", session.cwd, true), proj ? kv("Project", proj.name + (proj.branch ? " · " + proj.branch : "")) : null,
         kv("Model", session.model), kv("Mode", modeLabel(session.mode)),
