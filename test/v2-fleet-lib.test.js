@@ -131,6 +131,53 @@ test("buildAgents, groupAgents and fleetCounts: the agents are the terminals onl
   const c = fleetCounts(agents); assert.equal(c.all, 6); assert.equal(c.needs, 1); assert.equal(c.claude, 6); assert.equal(c.pi, undefined, "no pi bucket");
 });
 
+test("filterAgents and filterCounts: live follows the process, filters combine, and each count is what a click would show", async () => {
+  const { buildAgents, filterAgents, filterCounts } = await lib("fleet.js");
+  const agents = buildAgents({ terminals: [
+    { id: "a", status: "idle", live: true, account: "work" }, { id: "b", status: "busy", live: true, account: "personal" },
+    { id: "c", status: "idle", live: true, needsInput: { message: "ok?" }, account: "personal" }, { id: "d", status: "stopped", live: false, account: "work" },
+    { id: "e", status: "stopped", live: false, exitCode: 1, account: "" }] });
+  const ids = (f) => filterAgents(agents, f).map((x) => x.id).join("");
+  assert.equal(ids(), "abcde"); assert.equal(ids({ state: "live" }), "abc"); assert.equal(ids({ state: "needs" }), "c"); assert.equal(ids({ state: "stopped" }), "de", "a failed terminal is not running either");
+  assert.equal(ids({ account: "personal" }), "bc"); assert.equal(ids({ state: "live", account: "work" }), "a"); assert.equal(ids({ account: "unknown" }), "e");
+  assert.equal(ids({ state: "from-an-old-version" }), "abcde", "an unknown saved state filters nothing");
+  const n = filterCounts(agents, { state: "live", account: "personal" });
+  assert.deepEqual(n.states, { all: 2, live: 2, needs: 1, stopped: 0 });
+  assert.deepEqual(n.accounts, { all: 3, work: 1, personal: 2, unknown: 0 }, "an account with nothing in this state stays selectable");
+  assert.deepEqual(filterAgents(null), []);
+});
+
+test("sessions running outside pi-web: one agent each, counted as live and running, never offered Stop or Resume, and no conversation listed twice", async () => {
+  const { buildAgents, terminalStatus, filterAgents, filterCounts, fleetCounts } = await lib("fleet.js");
+  const terminals = [
+    { id: "t1", name: "mine", status: "idle", live: true, pid: 10, account: "personal" },
+    { id: "t2", name: "imported", cwd: "C:\\p", status: "stopped", live: false, account: "work", outside: { pid: 77, account: "work", since: 5 } },
+    { id: "t3", name: "plain stopped", status: "stopped", live: false, account: "work" }];
+  const outside = [{ sid: "s-1", name: "from a terminal", cwd: "C:\\work\\proj", pid: 88, account: "spare", startedAt: 9 }, null, { name: "no sid" }];
+  const agents = buildAgents({ terminals, outside });
+  assert.equal(agents.length, 4, "three terminal rows plus one outside session; the malformed entries are dropped");
+  const row = agents.find((a) => a.id === "t2"), solo = agents.find((a) => a.source === "outside");
+  assert.equal(row.status, "running", "a stopped row whose conversation is open outside shows as running"); assert.equal(row.live, true); assert.equal(row.pid, 77); assert.equal(row.outsideInfo.pid, 77);
+  assert.equal(agents.find((a) => a.id === "t3").live, false); assert.equal(agents.find((a) => a.id === "t3").outsideInfo, null);
+  assert.deepEqual({ key: solo.key, title: solo.title, account: solo.account, status: solo.status, live: solo.live, pid: solo.pid, terminal: solo.terminal, cwd: solo.cwd }, { key: "os-1", title: "from a terminal", account: "spare", status: "running", live: true, pid: 88, terminal: null, cwd: "C:\\work\\proj" });
+  assert.equal(terminalStatus({ status: "stopped", live: false, outside: { pid: 1 } }), "running"); assert.equal(terminalStatus({ status: "idle", live: true, outside: { pid: 1 } }), "idle", "a terminal pi-web runs is judged by its own state");
+  assert.equal(terminalStatus({ status: "stopped", live: false, needsInput: { message: "x" }, outside: { pid: 1 } }), "needs");
+  assert.deepEqual(filterAgents(agents, { state: "live" }).map((a) => a.key).sort(), ["os-1", "tt1", "tt2"], "Live counts the outside session and the outside row, the same as the This computer chip");
+  assert.deepEqual(filterAgents(agents, { state: "stopped" }).map((a) => a.id), ["t3"]);
+  assert.deepEqual(filterCounts(agents).states, { all: 4, live: 3, needs: 0, stopped: 1 });
+  assert.equal(fleetCounts(agents).running, 2, "the two outside ones are running; the idle terminal is not");
+  assert.deepEqual(buildAgents({ terminals: [] }), []); assert.equal(buildAgents({ terminals: null, outside: null }).length, 0);
+});
+
+test("the Fleet page offers no Stop or Resume for a session running outside pi-web, and says why", () => {
+  const fs = require("fs"), src = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "fleet.js"), "utf8");
+  assert.match(src, /outsideNote\(a\)/, "the drawer explains it"); assert.match(src, /a\.outsideInfo \? null : button\("Resume"/, "no Resume button on an outside row in the drawer");
+  assert.match(src, /a\.outsideInfo \? h\("span", \{ class: "empty-note"/, "no Resume button in the Terminals tab either");
+  assert.match(src, /if \(t\) put\(actions/, "an outside-only session has no actions at all (no Stop, no Open chat)");
+  assert.match(src, /agentsOf\(st\)\.filter\(\(a\) => a\.live\)/, "the This computer chip counts the same live agents the Live filter shows");
+  assert.match(src, /r\.ok === false\) say\(/, "a refused resume says why");
+});
+
 test("the dead pi-session code is gone from the web libs: no chatAccount, no agentAttached, buildAgents ignores a sessions argument", async () => {
   const f = await lib("fleet.js"), g = await lib("group.js");
   assert.equal(f.agentAttached, undefined); assert.equal(g.chatAccount, undefined);

@@ -8,6 +8,7 @@ import { summarizeScope, find } from "./ticks.js";
 export function terminalStatus(t) {
   if (!t) return "stopped";
   if (t.needsInput) return "needs";
+  if (t.outside && !t.live) return "running";          // the conversation is open in a Claude Code terminal outside pi-web: it is running, just not here
   if (t.status === "busy") return "running";
   if (t.status === "starting") return "running";
   if (t.status === "stopped" || t.live === false) return t.exitCode && t.exitCode !== 0 ? "failed" : "stopped";
@@ -17,14 +18,28 @@ export function terminalStatus(t) {
 export const STATUS_LABEL = { running: "Running", idle: "Idle", needs: "Needs you", failed: "Failed", stopped: "Stopped" };
 export const STATUS_ORDER = { needs: 0, failed: 1, running: 2, idle: 3, stopped: 4 };
 
-/** One list of agents for the Agents tab: a Claude Code terminal each (kind "claude"). */
-export function buildAgents({ terminals }) {
+/**
+ * One list of agents for the Agents tab: a Claude Code terminal each (kind "claude"), plus the sessions running outside pi-web that have no terminal row
+ * (source "outside"). `live` is one question for both: is a claude process running this conversation right now? A terminal row whose conversation is open outside
+ * pi-web also carries outsideInfo (its status says running, but pi-web cannot stop it and will not resume it).
+ */
+export function buildAgents({ terminals, outside }) {
   const out = [];
   for (const t of terminals || []) {
     out.push({
       key: "t" + t.id, kind: "claude", source: "terminal", id: t.id, title: t.name || baseName(t.cwd) || "claude", cwd: t.cwd || "",
-      status: terminalStatus(t), model: t.model || "default", pid: t.pid || null, account: t.account || "", accountKnown: !!t.account, mode: t.permissionMode || "default",
+      status: terminalStatus(t), model: t.model || "default", pid: t.pid || (t.outside && t.outside.pid) || null, account: t.account || "", accountKnown: !!t.account, mode: t.permissionMode || "default",
       started: t.createdAt || 0, lastAt: t.lastActiveAt || t.createdAt || 0, file: null, terminal: t, needsInput: t.needsInput || null, turns: t.turns || 0, error: t.error || null,
+      live: !!t.live || !!t.outside, outsideInfo: t.outside || null,
+    });
+  }
+  for (const x of outside || []) {
+    if (!x || !x.sid) continue;
+    out.push({
+      key: "o" + x.sid, kind: "claude", source: "outside", id: x.sid, title: x.name || baseName(x.cwd) || "claude", cwd: x.cwd || "",
+      status: "running", model: "", pid: x.pid || null, account: x.account || "", accountKnown: !!x.account, mode: "",
+      started: x.startedAt || 0, lastAt: x.startedAt || 0, file: null, terminal: null, needsInput: null, turns: 0, error: null,
+      live: true, outsideInfo: { pid: x.pid || null, account: x.account || "", since: x.startedAt || 0 },
     });
   }
   return out;
@@ -41,6 +56,26 @@ export function fleetCounts(agents) {
   const c = { all: agents.length, running: 0, needs: 0, idle: 0, stopped: 0, failed: 0, claude: 0 };
   for (const a of agents) { c[a.status] = (c[a.status] || 0) + 1; c[a.kind]++; }
   return c;
+}
+
+/** The Fleet state filters. "live" means the same as the "This computer · N live" chip: the terminal's process is running now. */
+export const FLEET_STATES = [["all", "All"], ["live", "Live"], ["needs", "Needs you"], ["stopped", "Stopped"]];
+const inState = (a, state) => { const live = !!a.live; return state === "live" ? live : state === "needs" ? a.status === "needs" : state === "stopped" ? !live : true; };
+const inAccount = (a, account) => !account || account === "all" || (a.account || "unknown") === account;
+
+/** The agents that pass the state and account filters. An unknown value filters nothing, so an old saved choice cannot empty the page. */
+export function filterAgents(agents, { state = "all", account = "all" } = {}) {
+  const st = FLEET_STATES.some(([id]) => id === state) ? state : "all";
+  return (agents || []).filter((a) => inState(a, st) && inAccount(a, account));
+}
+
+/** Counts for the filter buttons. Each row's numbers respect the other row's choice, so a number is what a click will show. */
+export function filterCounts(agents, { state = "all", account = "all" } = {}) {
+  const list = agents || [], states = {}, accounts = { all: filterAgents(list, { state }).length };
+  for (const [id] of FLEET_STATES) states[id] = filterAgents(list, { state: id, account }).length;
+  for (const a of filterAgents(list, { state })) { const k = a.account || "unknown"; accounts[k] = (accounts[k] || 0) + 1; }
+  for (const a of list) { const k = a.account || "unknown"; if (!(k in accounts)) accounts[k] = 0; }
+  return { states, accounts };
 }
 
 /** "3 skills · 2 workflows shared" for a project header, from the project's own scope. */

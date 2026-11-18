@@ -102,7 +102,7 @@ function createPush({ dataDir, getPrefs = () => ({ ...NOTIFY_DEFAULTS }), sender
   }
   async function test(login) {
     const k = loginKey(login); if (!(allSubs()[k] || []).length) return { sent: 0, failed: 0 };
-    return deliver([k], JSON.stringify({ title: "pi-web", body: "Notifications are on for this device.", url: "/v2/", tag: "test:" + now(), kind: "test" }));
+    return deliver([k], JSON.stringify({ title: "Byx", body: "Notifications are on for this device.", url: "/v2/", tag: "test:" + now(), kind: "test" }));
   }
 
   // ---- HTTP (mounted by v2/index.js under /api/v2/push/*, after the identity gates; POSTs need writeAllowed)

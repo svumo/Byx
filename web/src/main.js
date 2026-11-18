@@ -6,6 +6,7 @@ import "./tasks.css";
 import "./quick.css";
 import "./workflows.css";
 import "./security.css";
+import "./memory.css";
 import { start } from "./app.js";
 import { loadAccounts } from "./lib/accounts.js";
 

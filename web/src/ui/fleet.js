@@ -6,7 +6,7 @@ import { chip, meter, armedButton, button, segmented, statusDot, modal, staleBad
 import { ago, updatedText, usageStatus } from "../lib/usageView.js";
 import { refreshUsage } from "../lib/usageRefresh.js";
 import { relTime, duration, projectOf, baseName, accountColor, groupSessions } from "../lib/group.js";
-import { buildAgents, groupAgents, fleetCounts, sharedSummary, accountStrip, accountRows, STATUS_LABEL } from "../lib/fleet.js";
+import { buildAgents, groupAgents, fleetCounts, filterAgents, filterCounts, FLEET_STATES, sharedSummary, accountStrip, accountRows, STATUS_LABEL } from "../lib/fleet.js";
 import { terminalAction, checkServer, loadServerDetail } from "../lib/data.js";
 import { sharedReauth } from "./reauth.js";
 import { serverState } from "../lib/servers.js";
@@ -59,6 +59,10 @@ export function showServerDetail(s, refreshLists) {
 
 export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
   let tab = ls.get("pi.v2.fleet.tab", "agents"), mode = ls.get("pi.v2.fleet.mode", "project"), sel = null, drawerOpen = false;
+  let stateFilter = ls.get("pi.v2.fleet.state", "all"), accountFilter = ls.get("pi.v2.fleet.account", "all");
+  if (!FLEET_STATES.some(([id]) => id === stateFilter)) stateFilter = "all";
+  const setState = (v) => { stateFilter = v; ls.set("pi.v2.fleet.state", v); render(); };
+  const setAccount = (v) => { accountFilter = v; ls.set("pi.v2.fleet.account", v); render(); };
   if (!TABS.some((t) => t[0] === tab)) tab = "agents";
   const head = h("header", { class: "page-head" });
   const tabsEl = h("div", { class: "tabs", role: "tablist" });
@@ -68,7 +72,13 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
   const el = h("section", { class: "page fleet", "aria-label": "Fleet" }, head, tabsEl, msg, h("div", { class: "fl-body" }, content, drawer));
   let last = null, msgTimer = 0;
   const say = (text) => { msg.textContent = text; msg.hidden = !text; clearTimeout(msgTimer); if (text) msgTimer = setTimeout(() => say(""), 6000); };
-  const kindLabel = (a) => (a.source === "terminal" ? "Claude Code" : "pi");
+  const kindLabel = (a) => (a.outsideInfo ? "Outside pi-web" : a.source === "terminal" ? "Claude Code" : "pi");
+  // Stop and Resume belong to terminals pi-web runs. A conversation open in a terminal outside pi-web cannot be stopped from here, and resuming it would put a second process on it.
+  const outsideNote = (a) => (a.outsideInfo ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, "Running outside pi-web"),
+    h("span", null, "This conversation is open in a Claude Code terminal on this computer" + (a.outsideInfo.pid ? " (pid " + a.outsideInfo.pid + ")" : "") + ". Close it there and it can be resumed here.")) : null);
+
+  // The server refuses a resume while the conversation is open outside pi-web (or on any other failure): say why instead of doing nothing.
+  async function resumeRow(id) { const r = await terminalAction("resume", id); if (r && r.ok === false) say(r.error || "Could not resume this terminal."); refreshTerms(); }
 
   const menuBtn = () => h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("pi:sidebar")) }, icon("menu", 20));
 
@@ -95,7 +105,8 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
   // ---- servers strip
   function serversStrip(st) {
     const wrap = h("div", { class: "srvstrip" }, h("span", { class: "sec-title" }, "Servers"));
-    wrap.append(chip({ label: "This computer", dot: st.conn === "open" ? "var(--live)" : "var(--rest)", mono: String((st.terms.terminals || []).filter((t) => t.live).length) + " live", title: "Where Pi runs" }));
+    const liveOn = stateFilter === "live";
+    wrap.append(chip({ label: "This computer", dot: st.conn === "open" ? "var(--live)" : "var(--rest)", mono: String(agentsOf(st).filter((a) => a.live).length) + " live", on: liveOn, title: liveOn ? "Showing live agents only. Click to show all" : "Click to show live agents only", onClick: () => setState(liveOn ? "all" : "live") }));
     for (const s of st.servers) {
       const { ok, tried, label, at } = serverState(s);
       const c = chip({ label: s.alias, dot: ok ? "var(--live)" : tried ? "var(--err)" : "var(--rest)", onClick: () => showServerDetail(s, refreshLists),
@@ -123,9 +134,21 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
       statusDot(a.status, STATUS_LABEL[a.status]), h("span", { class: "trow-t" }, a.title), h("span", { class: "trow-c" }, letter(a.account), a.account || "?"), h("span", { class: "trow-c st st--" + a.status }, STATUS_LABEL[a.status]),
       h("span", { class: "trow-c" }, a.model || ""), h("span", { class: "trow-c mono" }, a.pid ? String(a.pid) : ""), h("span", { class: "trow-c" }, relTime(a.lastAt)));
   }
-  function drawAgents(st, agents) {
+  function filterBar(all) {
+    const n = filterCounts(all, { state: stateFilter, account: accountFilter });
+    const btn = (label, count, on, onClick) => h("button", { type: "button", class: "fchip" + (on ? " on" : ""), "aria-pressed": String(on), onClick }, label, h("span", { class: "fl-n" }, String(count)));
+    return h("div", { class: "fl-filters", role: "group", "aria-label": "Filter agents" },
+      h("div", { class: "fl-frow" }, ...FLEET_STATES.map(([id, label]) => btn(label, n.states[id], stateFilter === id, () => setState(id)))),
+      h("div", { class: "fl-frow" }, btn("All accounts", n.accounts.all, accountFilter === "all", () => setAccount("all")),
+        ...Object.keys(n.accounts).filter((k) => k !== "all").sort().map((k) => btn(k, n.accounts[k], accountFilter === k, () => setAccount(k)))));
+  }
+  function drawAgents(st, all) {
     clear(content); content.append(serversStrip(st));
-    if (!agents.length) { content.append(h("div", { class: "empty" }, h("b", null, "No agents yet"), h("p", null, "Start a chat or a terminal and it shows up here."), h("a", { class: "btn btn--primary", href: "#/new" }, "New session"))); return; }
+    if (!all.length) { content.append(h("div", { class: "empty" }, h("b", null, "No agents yet"), h("p", null, "Start a chat or a terminal and it shows up here."), h("a", { class: "btn btn--primary", href: "#/new" }, "New session"))); return; }
+    if (accountFilter !== "all" && !all.some((a) => (a.account || "unknown") === accountFilter)) { accountFilter = "all"; ls.set("pi.v2.fleet.account", "all"); }
+    content.append(filterBar(all));
+    const agents = filterAgents(all, { state: stateFilter, account: accountFilter });
+    if (!agents.length) { content.append(h("div", { class: "empty" }, h("b", null, "No agents match these filters"), button("Show all agents", { onClick: () => { stateFilter = accountFilter = "all"; ls.set("pi.v2.fleet.state", "all"); ls.set("pi.v2.fleet.account", "all"); render(); } }))); return; }
     if (mode === "table") {
       const rows = agents.slice().sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
       content.append(h("div", { class: "table" }, h("div", { class: "trow thead" }, h("span", { class: "dot" }), h("span", { class: "trow-t" }, "Agent"), h("span", { class: "trow-c" }, "Account"), h("span", { class: "trow-c" }, "State"), h("span", { class: "trow-c" }, "Model"), h("span", { class: "trow-c" }, "PID"), h("span", { class: "trow-c" }, "Last active")), ...rows.map((a) => agentRow(a, st))));
@@ -155,20 +178,23 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     clear(drawer);
     const proj = projectOf(a.cwd, st.projects), up = a.started ? duration(Date.now() - a.started) : "";
     const actions = h("div", { class: "fd-actions" });
-    const t = a.terminal;                               // every agent is a Claude Code terminal now (the pi chats are read-only history in the sidebar)
-    put(actions, h("a", { class: "btn btn--primary grow", href: "#/sessions/" + encodeURIComponent(a.id) }, "Open chat"),
-      t && t.live ? armedButton({ label: "Stop", confirmLabel: "Confirm stop", onConfirm: async () => { await terminalAction("kill", a.id); refreshTerms(); } })
-        : button("Resume", { variant: "primary", onClick: async () => { await terminalAction("resume", a.id); refreshTerms(); } }));
+    const t = a.terminal;                               // a Claude Code terminal row (the pi chats are read-only history in the sidebar), or null for a session running outside pi-web
+    if (t) put(actions, h("a", { class: "btn btn--primary grow", href: "#/sessions/" + encodeURIComponent(a.id) }, "Open chat"),
+      t.live ? armedButton({ label: "Stop", confirmLabel: "Confirm stop", onConfirm: async () => { await terminalAction("kill", a.id); refreshTerms(); } })
+        : a.outsideInfo ? null : button("Resume", { variant: "primary", onClick: () => resumeRow(a.id) }));
     const tile = (k, v) => h("div", { class: "tile" }, h("span", null, k), h("b", null, v));
     put(drawer,
       h("div", { class: "fd-head" }, statusDot(a.status), h("div", { class: "fd-title" }, h("b", null, a.title), h("span", { class: "st st--" + a.status }, STATUS_LABEL[a.status] + (a.pid ? " · PID " + a.pid : "") + (up ? " · up " + up : ""))),
         h("button", { class: "iconbtn", type: "button", "aria-label": "Close details", onClick: () => { drawerOpen = false; render(); } }, icon("x", 16))),
       actions,
-      h("div", { class: "tiles" }, tile("Account", a.account ? [letter(a.account), " ", a.account + (a.accountKnown ? "" : " (unconfirmed)")] : "unknown"), tile("Model", a.model || "default"), tile(a.kind === "claude" ? "Permission mode" : "Mode", a.mode || ""), tile("Kind", a.source === "terminal" ? "Claude Code terminal" : a.session && a.session.term ? "pi in a terminal" : "pi session"),
-        tile("Folder", proj ? proj.name : baseName(a.cwd) || "Home"), tile(a.kind === "claude" ? "Turns" : "Last active", a.kind === "claude" ? String(a.turns || 0) : relTime(a.lastAt) || "")),
+      h("div", { class: "tiles" }, tile("Account", a.account ? [letter(a.account), " ", a.account + (a.accountKnown ? "" : " (unconfirmed)")] : "unknown"),
+        ...(a.source === "outside" ? [tile("Kind", "Claude Code, outside pi-web"), tile("Folder", proj ? proj.name : baseName(a.cwd) || "Home"), tile("Started", relTime(a.started) || "")]
+          : [tile("Model", a.model || "default"), tile(a.kind === "claude" ? "Permission mode" : "Mode", a.mode || ""), tile("Kind", a.source === "terminal" ? "Claude Code terminal" : a.session && a.session.term ? "pi in a terminal" : "pi session"),
+            tile("Folder", proj ? proj.name : baseName(a.cwd) || "Home"), tile(a.kind === "claude" ? "Turns" : "Last active", a.kind === "claude" ? String(a.turns || 0) : relTime(a.lastAt) || "")])),
+      outsideNote(a),
       a.needsInput ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, "Waiting for you"), h("span", null, a.needsInput.message || "A permission prompt is open in this terminal.")) : null,
       a.error ? h("div", { class: "fd-note fd-note--err" }, h("b", null, "Last error"), h("span", null, String(a.error).slice(0, 300))) : null,
-      attachedSection());
+      a.source === "outside" ? null : attachedSection());
   }
   // A terminal's attachments are managed from its own chat (the + Attach in the right panel); this drawer only points there.
   function attachedSection() {
@@ -192,7 +218,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
           h("span", { class: "trow-t" }, h("b", null, a.title), h("small", null, (p ? p.name : baseName(a.cwd)) + (t.source && t.source !== "ui" ? " · from " + t.source : "") + (a.needsInput ? " · " + (a.needsInput.message || "needs you") : ""))),
           h("span", { class: "trow-c" }, letter(a.account), a.account || "default"), h("span", { class: "trow-c st st--" + a.status }, STATUS_LABEL[a.status]), h("span", { class: "trow-c" }, a.mode), h("span", { class: "trow-c mono" }, a.pid ? String(a.pid) : ""), h("span", { class: "trow-c" }, String(a.turns || 0)),
           h("span", { class: "trow-a" }, t.live ? armedButton({ label: "Stop", confirmLabel: "Confirm", onConfirm: async () => { await terminalAction("kill", a.id); refreshTerms(); } })
-            : [button("Resume", { onClick: async () => { await terminalAction("resume", a.id); refreshTerms(); } }), armedButton({ label: "Remove", confirmLabel: "Confirm", variant: "ghost", onConfirm: async () => { await terminalAction("remove", a.id); refreshTerms(); } })]));
+            : [a.outsideInfo ? h("span", { class: "empty-note", title: "Close it in that terminal first" }, "Running outside pi-web") : button("Resume", { onClick: () => resumeRow(a.id) }), armedButton({ label: "Remove", confirmLabel: "Confirm", variant: "ghost", onConfirm: async () => { await terminalAction("remove", a.id); refreshTerms(); } })]));
       })));
   }
 
@@ -229,7 +255,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     })));
   }
 
-  const agentsOf = (st) => buildAgents({ terminals: st.terms.terminals || [] });
+  const agentsOf = (st) => buildAgents({ terminals: st.terms.terminals || [], outside: st.terms.outside || [] });
   function render() {
     if (!last) return;
     const st = last, agents = agentsOf(st);

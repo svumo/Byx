@@ -19,6 +19,7 @@ const { createBridge } = require("./terminal-bridge");
 const { createQuick } = require("./quick");                    // G2: Quick change, contract in v2/quick.README.md
 const { createChangelog } = require("./changelog");           // What's new page data (written by scripts/deploy.ps1)
 const { createSecurity } = require("./security");              // Security screen: audit log, lock now, panic switch
+const { createClaudeMemory } = require("./claude-memory");      // Memory screen: the master Claude memory store (a git repo of notes), see v2/claude-memory.js
 
 function createV2({ dataDir, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, piHistory = null, usage = null, log = () => {}, terminals = null, wf = null, pool = null, servers = null, tasksOpts = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, quickOpts = null, panic = null, termGuard = null, termUsage = undefined, termLimitPct = undefined, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
@@ -67,6 +68,9 @@ function createV2({ dataDir, home, projScan, bcast: bcastRaw, sendJson, writeAll
   const quick = createQuick({ dataDir, home, projects: tasks._projects, bcast, readJson, sendJson, needPost, loginOf, stepUp, defaultAccount, log, ...(quickOpts || {}) });
 
   security = createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf, panic, log });
+
+  // ---- Claude memory (v2/claude-memory.js): browse and edit the master memory store. PI_WEB_CLAUDE_MEMORY overrides the folder (default ~/claude-memory).
+  const claudeMemory = createClaudeMemory({ dir: process.env.PI_WEB_CLAUDE_MEMORY || path.join(home, "claude-memory"), sendJson, needPost, readJson, loginOf, log, audit: (e) => { try { security.record(e); } catch { /* the audit tap must never break an edit */ } } });
 
   const api = createRoutes({ send: sendJson, needPost, onError: (res, e) => {
     const msg = String((e && e.message) || e).slice(0, 200), st = statusOf(e);
@@ -122,6 +126,7 @@ function createV2({ dataDir, home, projScan, bcast: bcastRaw, sendJson, writeAll
   async function handleApi(req, res, url) {
     const p = url.pathname;
     if (security.matches(p)) return security.handleApi(req, res, url);
+    if (claudeMemory.matches(p)) return claudeMemory.handleApi(req, res, url);
     if (tasks.matches(p)) return tasks.handleApi(req, res, url);
     if (quick.matches(p)) return quick.handleApi(req, res, url);
     try {

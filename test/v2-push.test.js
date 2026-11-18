@@ -133,7 +133,7 @@ test("service worker: shows the pushed text, only /v2/ links, no payload at all 
   await sw.run("push", { data: { json: () => ({ title: "probe (personal)", body: "Needs your approval", url: "/v2/#/tasks/needs-you", tag: "t1:needs:1", kind: "needs_you" }) } });
   assert.deepEqual([sw.shown[0].title, sw.shown[0].body, sw.shown[0].tag, sw.shown[0].data.url], ["probe (personal)", "Needs your approval", "t1:needs:1", "/v2/#/tasks/needs-you"]);
   await sw.run("push", { data: { json: () => ({ title: "x", url: "https://evil.example/phish" }) } }); assert.equal(sw.shown[1].data.url, "/v2/", "a link outside /v2/ is dropped");
-  await sw.run("push", { data: null }); assert.equal(sw.shown[2].title, "pi-web");
+  await sw.run("push", { data: null }); assert.equal(sw.shown[2].title, "Byx");
   await sw.run("push", { data: { json: () => { throw new Error("not json"); }, text: () => "plain words" } }); assert.equal(sw.shown[3].body, "plain words");
   const closed = []; const click = (url) => ({ notification: { close: () => closed.push(1), data: { url } } });
   await sw.run("notificationclick", click("/v2/#/tasks/needs-you")); assert.deepEqual(sw.opened, ["/v2/#/tasks/needs-you"], "no console open: a new window");

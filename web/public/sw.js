@@ -6,8 +6,8 @@ self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
 self.addEventListener("push", (e) => {
   let d = {};
-  try { d = e.data ? e.data.json() : {}; } catch { d = { title: "pi-web", body: e.data ? String(e.data.text()).slice(0, 200) : "" }; }
-  const title = String(d.title || "pi-web").slice(0, 100);
+  try { d = e.data ? e.data.json() : {}; } catch { d = { title: "Byx", body: e.data ? String(e.data.text()).slice(0, 200) : "" }; }
+  const title = String(d.title || "Byx").slice(0, 100);
   e.waitUntil(self.registration.showNotification(title, {
     body: String(d.body || "").slice(0, 200),
     tag: d.tag ? String(d.tag) : undefined,

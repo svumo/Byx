@@ -132,7 +132,7 @@ export function parseRoute(hash) {
   const parts = pathPart.split("/").filter(Boolean), q = new URLSearchParams(query);
   const first = parts[0] || "sessions";
   if (first === "new") return { dest: "sessions", id: null, draft: true, project: q.get("project") || "" };
-  const dests = ["sessions", "earlier", "workflows", "fleet", "library", "security", "settings", "changelog", "tasks", "needs", "newtask", "project"];
+  const dests = ["sessions", "earlier", "workflows", "fleet", "library", "memory", "security", "settings", "changelog", "tasks", "needs", "newtask", "project"];
   const dest = dests.includes(first) ? first : "sessions";
   if (dest === "project") return { dest, id: parts[1] ? decodeURIComponent(parts[1]) : null, draft: false, project: "" };   // project names can have spaces
   if (dest === "earlier") { let id = null; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; } catch { /* a bad escape: no chat */ } return { dest, id, draft: false, project: "" }; }   // an earlier pi chat (read-only)

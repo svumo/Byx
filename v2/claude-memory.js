@@ -1,0 +1,224 @@
+"use strict";
+// Claude memory (the "Memory" screen). The master copy of every Claude Code memory note lives in a git repo on this host
+// (default ~/claude-memory, override with PI_WEB_CLAUDE_MEMORY): one folder per project ("hub"), one .md note per fact,
+// plus MEMORY.md, the index Claude reads at the start of a session. PCs mirror it with shared-config\memory-sync.ps1 and this
+// host's own sessions write into it through junctions, so an edit made here reaches every session on its next sync.
+//   GET  /api/v2/claude-memory                       { ok, available, head, hubs: [{ id, title, notes, updatedAt }] }
+//   GET  /api/v2/claude-memory/notes?hub=            { ok, hub, notes: [{ file, name, description, type, size, updatedAt, index }] }
+//   GET  /api/v2/claude-memory/note?hub=&file=[&commit=]   { ok, hub, file, text, hash, updatedAt }   (commit = an older version, read only)
+//   GET  /api/v2/claude-memory/history?hub=&file=    { ok, history: [{ commit, at, who, subject }] }
+//   GET  /api/v2/claude-memory/search?q=             { ok, hits: [{ hub, title, file, name, description }] }   (2+ characters, 40 at most)
+//   POST /api/v2/claude-memory/note                  { op: "save"|"delete"|"restore", hub, file, text?, base?, commit? }
+// `base` is the hash the editor loaded. A save or delete whose base is not the file's current hash is refused with 409 and
+// { current }, so two people (or a PC sync and this screen) can never silently overwrite each other. The hash is the SHA-256 of the
+// file bytes in upper-case hex, the same value memory-sync.ps1 uses. Notes are plain text: this module never renders markup.
+const fs = require("fs"), path = require("path"), crypto = require("crypto");
+const { execFile } = require("child_process");
+const { createRoutes } = require("../http-kit");
+
+const HUB = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,239}$/, FILE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.md$/, COMMIT = /^[0-9a-f]{7,40}$/;
+const MAX_NOTE = 64 * 1024, INDEX = "MEMORY.md";
+const sha = (buf) => crypto.createHash("sha256").update(buf).digest("hex").toUpperCase();
+const fail = (status, message, extra) => Object.assign(new Error(message), { status }, extra || {});
+const one = (s, n = 200) => String(s == null ? "" : s).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+
+const slugOf = (p) => String(p).replace(/[^A-Za-z0-9]/g, "-");      // how Claude Code names a folder's project: every other character becomes "-"
+
+/**
+ * A readable name for a hub folder: the project for a project hub, otherwise a plain description.
+ * A hub is named after the folder its sessions started in, so a home folder is C--Users-<user name>. `homes` lists the home-folder slugs of the machines that
+ * feed the store (this one and every host in hubs.json); that is the only way to tell where a user name with a hyphen ends. Without a match a user name is one word.
+ */
+function hubTitle(id, homes = []) {
+  let m = null;
+  for (const h of homes) if (id === h || id.startsWith(h + "-")) { m = [id, id.slice(h.length)]; break; }
+  if (!m) m = /^C--Users-[^-]+(.*)$/.exec(id);
+  if (!m) {
+    if (/^C--Windows-System32$/i.test(id)) return "System32 (sessions started in C:\\Windows\\System32)";
+    const drive = /^C--(.+)$/.exec(id);                               // other folders on C: (worktrees and the like): the path with spaces
+    return drive ? one(drive[1].replace(/-+/g, " "), 70) : id;        // named hubs such as consent-app keep their name
+  }
+  const rest = m[1];
+  if (rest === "") return "Home folder (sessions started in your home folder)";
+  let p;
+  if ((p = /^-Documents-github-(.+)$/.exec(rest))) return p[1];
+  if (rest === "-Documents-github") return "GitHub folder (sessions started in Documents/github)";
+  if (rest === "-Documents") return "Documents folder";
+  if (/-AppData-/.test(rest) || /-scratch-/.test(rest)) return "Scratch workspace";
+  return one(rest.replace(/^-/, "").replace(/-+/g, " "), 70) || id;
+}
+
+/** name, description and type from the leading --- block of a note (never throws; missing fields are ""). */
+function frontMatter(text) {
+  const out = { name: "", description: "", type: "" };
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(String(text || ""));
+  if (!m) return out;
+  const val = (key) => { const r = new RegExp("^\\s*" + key + ":\\s*(.*)$", "m").exec(m[1]); return r ? r[1].trim().replace(/^["']|["']$/g, "") : ""; };
+  out.name = one(val("name"), 120); out.description = one(val("description"), 300); out.type = one(val("type"), 20);
+  return out;
+}
+const indexLine = (file, text) => { const f = frontMatter(text), base = file.replace(/\.md$/, ""); return "- [" + (f.name || base) + "](" + file + ")" + (f.description ? " - " + f.description : ""); };
+const dropIndexLines = (text, file) => String(text).split("\n").filter((l) => !l.includes("](" + file + ")")).join("\n");
+
+function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.now }) {
+  const root = path.resolve(dir);
+  const gitBase = ["-C", root, "-c", "user.name=claude-memory", "-c", "user.email=claude-memory@pi-web.local", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false"];
+  const runGit = (args) => new Promise((resolve) => execFile("git", [...gitBase, ...args], { timeout: 15000, windowsHide: true, maxBuffer: 2 << 20 }, (err, stdout) => resolve({ ok: !err, out: String(stdout || ""), err })));
+  let chain = Promise.resolve();
+  const locked = (fn) => { const p = chain.then(fn); chain = p.catch(() => {}); return p; };      // one write at a time: git has a single index
+
+  const available = () => { try { return fs.statSync(root).isDirectory(); } catch { return false; } };
+  const hubDir = (hub) => { if (!HUB.test(String(hub || ""))) throw fail(400, "bad hub"); const d = path.join(root, hub); let st; try { st = fs.statSync(d); } catch { throw fail(404, "unknown hub"); } if (!st.isDirectory()) throw fail(404, "unknown hub"); return d; };
+  const fileKey = (hub, file) => { if (!FILE.test(String(file || ""))) throw fail(400, "bad file name (letters, digits, . _ - and ending .md)"); return path.join(hubDir(hub), file); };
+  const rel = (hub, file) => hub + "/" + file;
+  const stat = (p) => { try { return fs.statSync(p); } catch { return null; } };
+
+  // The home-folder slugs of every machine that feeds this store: the ones hubs.json lists plus this machine's own.
+  function homes() {
+    const out = new Set([slugOf(require("os").homedir())]);
+    try { const j = JSON.parse(fs.readFileSync(path.join(root, "hubs.json"), "utf8")); for (const p of Object.values((j && j.hosts) || {})) if (typeof p === "string" && p) out.add(slugOf(p)); } catch { /* no hubs.json: this machine only */ }
+    return [...out].sort((a, b) => b.length - a.length);       // the longest first, so a user name that starts with another one is not cut short
+  }
+  const titleOf = (id) => hubTitle(id, homes());
+  function hubs() {
+    if (!available()) return [];
+    const out = [];
+    for (const e of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!e.isDirectory() || e.name.startsWith(".") || !HUB.test(e.name)) continue;
+      let n = 0, newest = 0;
+      for (const f of fs.readdirSync(path.join(root, e.name))) { if (!FILE.test(f)) continue; const st = stat(path.join(root, e.name, f)); if (!st) continue; n++; if (st.mtimeMs > newest) newest = st.mtimeMs; }
+      if (n > 0) out.push({ id: e.name, title: titleOf(e.name), notes: n, updatedAt: Math.round(newest) });
+    }
+    return out.sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+  function notes(hub) {
+    const d = hubDir(hub), out = [];
+    for (const f of fs.readdirSync(d)) {
+      if (!FILE.test(f)) continue;
+      const p = path.join(d, f), st = stat(p); if (!st || !st.isFile()) continue;
+      const fm = f === INDEX ? { name: "Index (what Claude reads first)", description: "", type: "" } : frontMatter(fs.readFileSync(p, "utf8").slice(0, 4000));
+      out.push({ file: f, name: fm.name || f.replace(/\.md$/, ""), description: fm.description, type: fm.type, size: st.size, updatedAt: Math.round(st.mtimeMs), index: f === INDEX });
+    }
+    return out.sort((a, b) => (b.index - a.index) || (b.updatedAt - a.updatedAt));
+  }
+  function read(hub, file) {
+    const p = fileKey(hub, file), st = stat(p); if (!st || !st.isFile()) throw fail(404, "no such note");
+    const buf = fs.readFileSync(p);
+    return { hub, file, text: buf.toString("utf8"), hash: sha(buf), updatedAt: Math.round(st.mtimeMs) };
+  }
+  function search(q) {
+    q = String(q || "").trim().toLowerCase(); if (q.length < 2) return [];
+    const hits = [];
+    for (const h of hubs()) {
+      for (const f of fs.readdirSync(path.join(root, h.id))) {
+        if (!FILE.test(f) || f === INDEX) continue;
+        let text; try { text = fs.readFileSync(path.join(root, h.id, f), "utf8"); } catch { continue; }
+        if (!(f.toLowerCase().includes(q) || text.toLowerCase().includes(q))) continue;
+        const fm = frontMatter(text);
+        hits.push({ hub: h.id, title: h.title, file: f, name: fm.name || f.replace(/\.md$/, ""), description: fm.description });
+        if (hits.length >= 40) return hits;
+      }
+    }
+    return hits;
+  }
+  const head = async () => (git && available() ? one((await runGit(["rev-parse", "--short", "HEAD"])).out, 40) : "");
+
+  async function commit(paths, message) {
+    if (!git) return false;
+    const a = await runGit(["add", "-A", "--", ...paths]);
+    if (!a.ok) { log("claude-memory: git add failed: " + String(a.err && a.err.message).slice(0, 200)); return false; }
+    const c = await runGit(["commit", "-q", "-m", message, "--", ...paths]);
+    if (!c.ok && !/nothing to commit|no changes added/.test(c.out + String(c.err && c.err.message))) { log("claude-memory: git commit failed: " + String(c.err && c.err.message).slice(0, 200)); return false; }
+    return true;
+  }
+  function atomicWrite(p, text) { const tmp = p + "." + process.pid + ".tmp"; fs.writeFileSync(tmp, text, "utf8"); fs.renameSync(tmp, p); }
+  const checkBase = (p, base) => {
+    const st = stat(p), current = st && st.isFile() ? sha(fs.readFileSync(p)) : null;
+    if (current && base !== current) throw fail(409, base ? "this note changed since you opened it" : "a note with this name already exists", { current });
+    if (!current && base) throw fail(409, "this note was deleted since you opened it", { current: null });
+    return current;
+  };
+
+  // save: create or edit one note (hub must exist). A new note also gets an index line in MEMORY.md.
+  const save = (hub, file, text, { base = null, who = "", message = "" } = {}) => locked(async () => {
+    const p = fileKey(hub, file);
+    if (typeof text !== "string") throw fail(400, "bad text");
+    text = text.replace(/\r\n/g, "\n"); if (!text.endsWith("\n")) text += "\n";
+    if (Buffer.byteLength(text) > MAX_NOTE) throw fail(400, "note too long (max " + MAX_NOTE / 1024 + " KB)");
+    if (text.includes("\u0000")) throw fail(400, "bad text");
+    const existed = checkBase(p, base) !== null, paths = [rel(hub, file)];
+    atomicWrite(p, text);
+    if (!existed && file !== INDEX) {
+      const ip = path.join(hubDir(hub), INDEX), cur = stat(ip) ? fs.readFileSync(ip, "utf8") : "";
+      if (!cur.includes("](" + file + ")")) { atomicWrite(ip, (cur && !cur.endsWith("\n") ? cur + "\n" : cur) + indexLine(file, text) + "\n"); paths.push(rel(hub, INDEX)); }
+    }
+    const committed = await commit(paths, message || ("pi-web: " + (existed ? "edit " : "add ") + rel(hub, file) + (who ? " by " + one(who, 60) : "")));
+    return { hash: sha(Buffer.from(text, "utf8")), committed, created: !existed, indexed: paths.length > 1 };
+  });
+  // delete: removes the note and its index line. The index itself cannot be deleted.
+  const remove = (hub, file, { base = null, who = "" } = {}) => locked(async () => {
+    if (file === INDEX) throw fail(400, "the index cannot be deleted");
+    const p = fileKey(hub, file);
+    if (!stat(p)) throw fail(404, "no such note");
+    checkBase(p, base);
+    fs.unlinkSync(p);
+    const paths = [rel(hub, file)], ip = path.join(hubDir(hub), INDEX);
+    if (stat(ip)) { const cur = fs.readFileSync(ip, "utf8"), next = dropIndexLines(cur, file); if (next !== cur) { atomicWrite(ip, next); paths.push(rel(hub, INDEX)); } }
+    return { committed: await commit(paths, "pi-web: delete " + rel(hub, file) + (who ? " by " + one(who, 60) : "")) };
+  });
+
+  async function history(hub, file) {
+    fileKey(hub, file);
+    if (!git) return [];
+    const r = await runGit(["log", "-n", "30", "--pretty=format:%h%x1f%at%x1f%an%x1f%s", "--", rel(hub, file)]);
+    if (!r.ok) return [];
+    return r.out.split("\n").filter(Boolean).map((l) => { const [commit, at, who, subject] = l.split("\u001f"); return { commit, at: (+at || 0) * 1000, who: one(who, 60), subject: one(subject, 140) }; });
+  }
+  async function at(hub, file, commitId) {
+    fileKey(hub, file); if (!COMMIT.test(String(commitId || ""))) throw fail(400, "bad commit");
+    if (!git) throw fail(404, "no history");
+    const r = await runGit(["show", commitId + ":" + rel(hub, file)]);
+    if (!r.ok) throw fail(404, "that version has no such note");
+    return { hub, file, text: r.out, hash: sha(Buffer.from(r.out, "utf8")), commit: commitId };
+  }
+  const restore = async (hub, file, commitId, { base = null, who = "" } = {}) => {
+    const old = await at(hub, file, commitId);
+    return save(hub, file, old.text, { base, who, message: "pi-web: restore " + rel(hub, file) + " to " + commitId.slice(0, 7) + (who ? " by " + one(who, 60) : "") });
+  };
+
+  return { available, hubs, notes, read, search, head, save, remove, history, at, restore, root, titleOf };
+}
+
+function createClaudeMemory({ dir, sendJson, needPost, readJson, loginOf = () => "", audit = () => {}, log = () => {}, git = true }) {
+  const store = createClaudeMemoryStore({ dir, git, log });
+  const api = createRoutes({ send: sendJson, needPost, onError: (res, e) => {
+    const st = (e && e.status) || (e && e.code === "too_large" ? 413 : e && /^bad /.test(String(e.message)) ? 400 : 500);
+    if (st === 500) log("claude-memory: " + ((e && e.stack) || e));
+    sendJson(res, st, { ok: false, error: st === 500 ? "internal error" : String((e && e.message) || e).slice(0, 200), ...(e && "current" in e ? { current: e.current } : {}) });
+  } });
+  const q = (url, k) => url.searchParams.get(k) || "";
+  const A = "/api/v2/claude-memory";
+  api.get(A, async (req, res) => sendJson(res, 200, { ok: true, available: store.available(), head: await store.head(), hubs: store.hubs() }));
+  api.get(A + "/notes", (req, res, url) => { const hub = q(url, "hub"); return sendJson(res, 200, { ok: true, hub: { id: hub, title: store.titleOf(hub) }, notes: store.notes(hub) }); });
+  api.get(A + "/note", async (req, res, url) => {
+    const hub = q(url, "hub"), file = q(url, "file"), commit = q(url, "commit");
+    return sendJson(res, 200, { ok: true, ...(commit ? await store.at(hub, file, commit) : store.read(hub, file)) });
+  });
+  api.get(A + "/history", async (req, res, url) => sendJson(res, 200, { ok: true, history: await store.history(q(url, "hub"), q(url, "file")) }));
+  api.get(A + "/search", (req, res, url) => sendJson(res, 200, { ok: true, hits: store.search(q(url, "q")) }));
+  api.post(A + "/note", async (req, res) => {
+    const b = await readJson(req, 2 * MAX_NOTE), who = loginOf(req), op = String(b.op || "");
+    let r;
+    if (op === "save") r = await store.save(String(b.hub || ""), String(b.file || ""), b.text, { base: b.base || null, who });
+    else if (op === "delete") r = await store.remove(String(b.hub || ""), String(b.file || ""), { base: b.base || null, who });
+    else if (op === "restore") r = await store.restore(String(b.hub || ""), String(b.file || ""), String(b.commit || ""), { base: b.base || null, who });
+    else throw fail(400, "bad op: must be save, delete or restore");
+    audit({ kind: "memory", what: (op === "save" ? (r.created ? "Added" : "Edited") : op === "delete" ? "Deleted" : "Restored") + " memory note " + one(b.hub, 40) + "/" + one(b.file, 60), who, res: "ok" });
+    return sendJson(res, 200, { ok: true, ...r });
+  });
+  const matches = (p) => p === A || p.startsWith(A + "/");
+  const handleApi = async (req, res, url) => { if (!(await api.handle(req, res, url))) return sendJson(res, 404, { ok: false, error: "not found" }); };
+  return { matches, handleApi, store };
+}
+
+module.exports = { createClaudeMemory, createClaudeMemoryStore, hubTitle, frontMatter, sha, MAX_NOTE };

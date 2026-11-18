@@ -98,9 +98,11 @@ const server = http.createServer(async (req, res) => {
   // The usage guard (terminal-guard.js): t1's account is at 94%, the chat is compacted, and the guard waits in phase `choose`.
   // Same shapes as the real GET /api/terminals (terminals, accounts, usage); the answer goes to the v2 swap route below with reason guard.
   if (p === "/api/terminals" && req.method === "GET") {
-    const rows = Object.values(T_).map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, account: t.account, live: t.live, status: t.status, source: t.source, guard: GUARD[t.id] || null }));
+    // t5 is an old stopped terminal whose conversation was reopened in an ordinary terminal; one more session runs outside with no row at all.
+    const rows = Object.values(T_).map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, account: t.account, live: t.live, status: t.status, source: t.source, guard: GUARD[t.id] || null, outside: t.id === "t5" ? { pid: 5150, account: t.account, since: now - 3600e3 } : null }));
+    const outside = [{ sid: "9a0f0c1e-0000-4000-8000-000000000001", pid: 6240, account: "work", cwd: "C:\\Users\\me\\pi-web", name: "pi-web-11", startedAt: now - 1800e3, entrypoint: "cli" }];
     const usage = [{ name: "spare", percent: 94, ok: false, loggedIn: true }, { name: "work", percent: 31, ok: true, loggedIn: true }, { name: "personal", percent: 78, ok: true, loggedIn: true }];
-    return json(res, 200, { ok: true, available: true, terminals: rows, projects: ["pi-web"], accounts: ["spare", "work", "personal"], usage, stopAt: 93, modes: [] });
+    return json(res, 200, { ok: true, available: true, terminals: rows, outside, projects: ["pi-web"], accounts: ["spare", "work", "personal"], usage, stopAt: 93, modes: [] });
   }
   if (p === "/api/v2/push/status") return json(res, 200, { ok: true, publicKey: "x", subscriptions: 0, prefs: { needsYou: true, failed: true, review: true, anyFinish: false } });
   if (p === "/api/v2/term") return json(res, 200, { ok: true, terminals: Object.values(T_).map(summary), accounts });

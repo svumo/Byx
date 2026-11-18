@@ -167,7 +167,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor }) {
   function redraw() { lastSig = ""; const st = getState(); drawTitle(st); drawChips(st); drawCtx(st); }
   function drawTitle(st) {
     const proj = projectOf(project, st.projects);
-    title.textContent = "What should " + (proj ? proj.name : project ? baseName(project) : "Pi") + " work on?";
+    title.textContent = "What should " + (proj ? proj.name : project ? baseName(project) : "Byx") + " work on?";
   }
 
   return {

@@ -7,6 +7,8 @@
 //   - answers: the permission dialog is a numbered menu on the screen; the bridge reads the numbers there and presses the digit
 const fs = require("fs"), path = require("path"), crypto = require("crypto"), { execFile } = require("child_process");
 const { createRoutes } = require("../http-kit");
+const { createTail } = require("../jsonl-tail");
+const { failureOf } = require("../turn-failure");
 const TR = require("./transcript");
 const ACC = require("../accounts");
 const { norm, isInside: inside } = require("../paths");        // the one "is this path inside that folder" rule
@@ -33,15 +35,6 @@ const MAX_INITIAL_BYTES = 12 << 20, READ_CHUNK = 8 << 20, HOT_MS = 60000;
 
 const { screenText, classify, parseDialog, pickOption } = require("./raw-dialog");     // reading a numbered menu out of the raw bytes (the "Switch model?" question)
 
-// StopFailure hook event -> { kind, message, at }
-function failureOf(ev) {
-  const msg = String(ev.error_details || ev.error || ev.message || "the turn failed").slice(0, 300), code = String(ev.error || "");
-  let kind = "error";
-  if (/authentication|not logged in|unauthorized|invalid.*(token|credential)/i.test(msg) || /auth/i.test(code)) kind = "auth";
-  else if (code === "billing_error" || /billing|credit balance|insufficient/i.test(msg)) kind = "billing";
-  else if (code === "rate_limit" || /rate.?limit|usage.?limit|limit reached|hit your limit|quota/i.test(msg)) kind = "rate_limit";
-  return { kind, message: msg, at: ev.t || Date.now() };
-}
 const failBody = (f) => ({ rate_limit: "Hit its usage limit", auth: "Needs to sign in again", billing: "Has a billing problem" }[f.kind] || "The last turn failed");
 
 const slug = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 16);
@@ -75,7 +68,7 @@ function createBridge(o) {
   function watcherFor(id) {
     let w = W.get(id); if (w) return w;
     const t = terms.get(id); if (!t) return null;
-    w = { id, subs: new Set(), evFile: t.eventsFile, evOff: 0, evPartial: "", failure: null, permMode: null, model: "", norm: null, trFile: null, trOff: 0, partialRead: false, hotUntil: 0,
+    w = { id, subs: new Set(), events: null, failure: null, permMode: null, model: "", norm: null, trFile: null, trOff: 0, partialRead: false, hotUntil: 0,
       markers: [], title: null, titleAt: 0, titleKey: "", last: null, lastStatus: undefined, lastPushKey: "", lastNeedsOpts: null, needsKey: "",
       scr: sn.newState() };                                                                                                            // scr: what the screen shows (v2/screen-needs.js)
     w.hook = (m) => { if (!m || m.type === "out") return; if (m.type === "gone") return dropWatcher(id); setImmediate(() => update(w)); };
@@ -88,14 +81,10 @@ function createBridge(o) {
 
   // hook events -> failure, permission mode, model (our own read of the events file: terminals.js keeps no failure kind)
   function readEvents(w, t) {
-    const file = t.eventsFile || w.evFile; let st; try { st = fs.statSync(file); } catch { return; }
-    if (file !== w.evFile) { w.evFile = file; w.evOff = 0; w.evPartial = ""; }
-    if (st.size < w.evOff) { w.evOff = 0; w.evPartial = ""; w.failure = null; }
-    if (st.size === w.evOff) return;
-    let chunk = ""; try { const fd = fs.openSync(file, "r"); try { const b = Buffer.alloc(Math.min(st.size - w.evOff, 4 << 20)); const n = fs.readSync(fd, b, 0, b.length, w.evOff); chunk = b.slice(0, n).toString("utf8"); w.evOff += n; } finally { fs.closeSync(fd); } } catch { return; }
-    const lines = (w.evPartial + chunk).split("\n"); w.evPartial = lines.pop();
+    if (!w.events || w.events.file !== t.eventsFile) w.events = createTail(t.eventsFile);
+    const { lines, reset } = w.events.read(); if (reset) w.failure = null;
     for (const l of lines) {
-      if (!l) continue; let ev; try { ev = JSON.parse(l); } catch { continue; }
+      let ev; try { ev = JSON.parse(l); } catch { continue; }
       const k = ev.hook_event_name;
       if (ev.permission_mode) w.permMode = String(ev.permission_mode);
       if (k === "SessionStart") { w.failure = null; if (ev.model) w.model = String(ev.model); }
@@ -160,7 +149,7 @@ function createBridge(o) {
     const rec = told.get(t.id);                                               // the project a chat was made in is kept with it: a worktree's folder is not inside the project
     return { id: t.id, name: i.name, cwd: i.cwd, project: rec ? rec.project : projectOf(i.cwd), account: i.account || "", model: i.model || w.model || "", permissionMode: w.permMode || i.permissionMode, source: i.source, workflow: i.wf || null, status,
       needs: status === "needs_you" ? sn.needsOf(w, t) : null, failure: status === "failed" ? w.failure : null, live: !!i.live, pid: i.pid || null, turns: i.turns || 0, sid: i.sid || null,
-      title: w.title || null, createdAt: i.createdAt, lastActiveAt: i.lastActiveAt || null, exitCode: i.exitCode == null ? null : i.exitCode };
+      title: w.title || null, createdAt: i.createdAt, lastActiveAt: i.lastActiveAt || null, exitCode: i.exitCode == null ? null : i.exitCode, outside: i.outside || null };
   }
 
   // Recompute one terminal; tell whoever needs to know (subscribers, everyone for the compact state, web push).

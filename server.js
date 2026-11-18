@@ -96,7 +96,9 @@ const TERMS_DIR = process.env.PI_TERMINALS_DIR || path.join(__dirname, "data", "
 // PI_TERMINAL_GUARD=0 turns it off; PI_TERMINAL_STOP=<1-100> moves the stop point. With it on, Crosstalk's own stop is switched off inside pi-web terminals.
 const USAGE_LIB = require("./usage");
 const GUARD_ON = process.env.PI_TERMINAL_GUARD !== "0", GUARD_PCT = USAGE_LIB.guardPct(process.env);   // the one stop point (default 93): the guard, the move check, the workflow pool and the swap suggestion all get this same number
-const TERMS = createTerminals({ accounts: TERM_ACCOUNTS, dataDir: TERMS_DIR, env: process.env, log: (s) => console.log(new Date().toISOString() + " " + s), usageStopEnv: GUARD_ON ? "off" : null });
+// Claude Code sessions somebody runs outside pi-web on these accounts (outside-sessions.js): shown in Fleet as running, and a resume of the same conversation is refused while they run.
+const OUTSIDE = require("./outside-sessions").createOutside({ profiles: TERM_ACCOUNTS.map((a) => ({ account: a, dir: ACC.configDir(a, HOME) })).filter((p) => p.dir), ownPids: () => TERMS.liveOwn().pids, ownSids: () => TERMS.liveOwn().sids, log: (s) => console.log(new Date().toISOString() + " " + s) });
+const TERMS = createTerminals({ accounts: TERM_ACCOUNTS, dataDir: TERMS_DIR, env: process.env, log: (s) => console.log(new Date().toISOString() + " " + s), usageStopEnv: GUARD_ON ? "off" : null, outside: OUTSIDE });
 // The one usage service (usage.js): one cache and one poller for the pages, the guard, the workflow pool and /api/terminals. Started by V2.start().
 const USAGE = USAGE_LIB.createUsage({ home: HOME, env: process.env, accounts: TERM_ACCOUNTS, limitPct: GUARD_PCT, crosstalkDir: process.env.CLAUDE_CROSSTALK_DIR || path.join(HOME, ".claude-crosstalk"), login: () => TERMS.accounts(), log: (s) => console.log(new Date().toISOString() + " " + s) });
 const GUARD = require("./terminal-guard").createGuard({ accounts: TERM_ACCOUNTS, terminals: TERMS, usage: USAGE, move: (id, to, o) => V2.move(id, to, o), limitPct: GUARD_PCT, dir: process.env.CLAUDE_CROSSTALK_DIR || path.join(HOME, ".claude-crosstalk"), log: (s) => console.log(new Date().toISOString() + " " + s) });
@@ -109,7 +111,7 @@ function handleTerminalsApi(req, res, url) {
   const p = url.pathname;
   if (p === "/api/terminals" && req.method === "GET") {
     const av = TERMS.available();
-    const send = (status, usage) => sendJson(res, 200, { ok: true, available: av.ok, reason: av.ok ? null : av.error, terminals: TERMS.list(), projects: projScan().map((x) => x.name), accounts: TERM_ACCOUNTS, accountStatus: status, account: activeAccount(), modes: TERM_MODES, usage, stopAt: GUARD_ON ? GUARD_PCT : 0, browsers: BROWSERS.status(status) });
+    const send = (status, usage) => sendJson(res, 200, { ok: true, available: av.ok, reason: av.ok ? null : av.error, terminals: TERMS.list(), outside: TERMS.outside(), projects: projScan().map((x) => x.name), accounts: TERM_ACCOUNTS, accountStatus: status, account: activeAccount(), modes: TERM_MODES, usage, stopAt: GUARD_ON ? GUARD_PCT : 0, browsers: BROWSERS.status(status) });
     return TERMS.accounts().then((status) => USAGE.status().then((u) => send(status, u), () => send(status, [])), () => send([], []));       // `claude auth status` per profile, cached 30 s: who is logged in on THIS machine
   }
   if (!needPost(req, res, writeAllowed)) return;
@@ -227,7 +229,7 @@ const server = http.createServer((req, res) => {
   const v2Index = path.join(PUB, "v2", "index.html");
   if (url.pathname === "/" && !fs.existsSync(v2Index)) {
     res.statusCode = 503; res.setHeader("Content-Type", "text/html; charset=utf-8"); res.setHeader("Cache-Control", "no-store"); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
-    return res.end("<!doctype html><meta charset=\"utf-8\"><title>pi-web: not built</title><body style=\"font-family:sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem\"><h1>The console is not built</h1><p>This deploy has no <code>public/v2</code> build. Run <code>npm run web:build</code> and reload.</p></body>");
+    return res.end("<!doctype html><meta charset=\"utf-8\"><title>Byx: not built</title><body style=\"font-family:sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem\"><h1>The console is not built</h1><p>This deploy has no <code>public/v2</code> build. Run <code>npm run web:build</code> and reload.</p></body>");
   }
   let rel; try { rel = url.pathname === "/" ? "v2/index.html" : decodeURIComponent(url.pathname).replace(/^\/+/, ""); } catch { res.statusCode = 400; return res.end("bad request"); }   // a malformed %-escape is the client's mistake, not a crash
   const f = path.resolve(PUB, rel);

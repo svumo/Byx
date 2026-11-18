@@ -44,6 +44,9 @@ a.btn--primary { color: #fff; }
 .fl-drawer { flex: none; width: 360px; border-left: 1px solid var(--line); background: var(--bg1); overflow-y: auto; padding: 16px; }
 .srvstrip { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 18px; }
 .srvitem { display: inline-flex; align-items: center; gap: 2px; }
+.fl-filters { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 18px; }
+.fl-frow { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.fl-n { margin-left: 6px; font-family: var(--mono); font-size: 11.5px; color: var(--tx3); }
 .srvd-head { margin: 0 0 8px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
 .srvd-err { margin: 0 0 6px; color: var(--err); font-weight: 600; overflow-wrap: anywhere; }
 .srvd-hint { margin: 0 0 12px; color: var(--tx2); font-size: 13px; line-height: 1.45; }

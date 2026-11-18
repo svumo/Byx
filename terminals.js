@@ -10,7 +10,9 @@
 // The raw PTY stream is only for the human watching in the browser (xterm.js) and for a ring buffer so a reload can catch up.
 const fs = require("fs"), path = require("path"), crypto = require("crypto"), { execFile } = require("child_process");
 const ACC = require("./accounts");
-const SCREEN = require("./v2/screen.js");      // the terminal's visible rows as text, for the chat to read dialogs from (v2/dialog.js)
+const { createTail } = require("./jsonl-tail");
+const { failureKind, failureMessage } = require("./turn-failure");
+const SCREEN = require("./v2/screen.js");     // the terminal's visible rows as text, for the chat to read dialogs from (v2/dialog.js)
 
 // ---- login helpers. `/login` in a logged-out Claude Code shows a menu, then an OAuth URL (also emitted as an OSC 8 hyperlink, which
 // is the only place the URL is not hard-wrapped across lines), then "Paste code here". pi-web drives that and hands the URL to the UI.
@@ -36,7 +38,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fwd = (p) => String(p).replace(/\\/g, "/");
 // "You've hit your limit · resets 3pm", "5-hour limit reached ∙ resets ..." (screen text, whitespace is drawn as cursor moves so it is matched with all whitespace removed)
 const LIMIT_SCREEN = /(?:you'?ve|youhave|you)?(?:hit|reached)your(?:\w+)?limit|(?:5-?hour|fivehour|weekly|usage|session|opus)limitreached|limitreached[·∙.\-•]*resets/i;
-const LIMIT_ERROR = /rate.?limit|usage.?limit|limit reached|hit your limit|quota|billing|credit balance|insufficient/i;
 const limitHit = (screen) => { const s = stripAnsi(screen).replace(/\s+/g, ""); const m = LIMIT_SCREEN.exec(s); return m ? s.slice(Math.max(0, m.index - 20), m.index + 140) : null; };
 const fail = (msg, extra) => Object.assign(new Error(msg), extra);
 
@@ -104,6 +105,7 @@ function createTerminals(o = {}) {
   const dataDir = o.dataDir, stateFile = o.stateFile || path.join(dataDir, "terminals.json");
   const nodeBin = o.nodeBin || process.execPath, hookScript = o.hookScript || path.join(__dirname, "terminal-hook.js");
   const pollMs = o.pollMs || 200, quietMs = o.quietMs != null ? o.quietMs : 900, idleGoMs = o.idleGoMs || 5000, submitMs = o.submitMs || 8000, maxLive = o.maxLive || 8, pasteWaitMs = o.pasteWaitMs != null ? o.pasteWaitMs : 60000, pasteQuietMs = o.pasteQuietMs != null ? o.pasteQuietMs : 250;
+  const OUT = o.outside || null;      // outside-sessions.js: claude processes somebody else started on these accounts (see runningOutside below)
   const baseEnv = () => cleanEnv(o.env || process.env);
   const accountDir = o.accountDir || ((name) => ACC.terminalDir(name, (o.env || process.env).USERPROFILE || (o.env || process.env).HOME || ""));
   // Non-Claude accounts (glm): the extra environment (endpoint, key, model map) and a config folder that already counts as set up, so Claude Code starts with no sign-in or welcome screens.
@@ -159,22 +161,20 @@ function createTerminals(o = {}) {
   function blank(r) {
     return { id: r.id, name: r.name || "claude", cwd: r.cwd, sid: r.sid, model: r.model || "", permissionMode: r.permissionMode || "default", account: r.account || "", allowedTools: r.allowedTools || [], disallowedTools: r.disallowedTools || [], addDirs: r.addDirs || [], mcp: cleanMcp(r.mcp), source: r.source || "ui", origin: r.origin || null, wf: cleanWf(r.wf),
       createdAt: r.createdAt || Date.now(), lastActiveAt: r.lastActiveAt || null, turns: r.turns || 0, guard: keepGuard(r.guard) || null, launchedAt: 0, status: r.status || "stopped", needsInput: null, p: null, pid: null, buf: "", subs: new Set(),
-      eventsFile: path.join(dataDir, r.id + ".events.jsonl"), offset: 0, partial: "", sessionStarted: false, ready: false, lastOutAt: 0, lastEventAt: 0, transcript: null, promptId: null, lastPrompt: "", lastText: "", waiter: null, killed: false, trustTaps: 0, exitCode: null, lastError: null, login: null, needsLogin: false, needsChk: 0 };
+      eventsFile: path.join(dataDir, r.id + ".events.jsonl"), events: createTail(path.join(dataDir, r.id + ".events.jsonl")), sessionStarted: false, ready: false, lastOutAt: 0, lastEventAt: 0, transcript: null, promptId: null, lastPrompt: "", lastText: "", waiter: null, killed: false, trustTaps: 0, exitCode: null, lastError: null, login: null, needsLogin: false, needsChk: 0 };
   }
   const loginInfo = (L) => L && { phase: L.phase, url: (L.phase === "code" || L.phase === "verifying") ? L.url || null : null, error: L.error || null, email: L.email || null, startedAt: L.startedAt };
-  const info = (t) => ({ id: t.id, name: t.name, cwd: t.cwd, status: t.status, needsInput: t.needsInput, model: t.model, permissionMode: t.permissionMode, account: t.account, pid: t.p ? (t.p.pid > 0 ? t.p.pid : t.pid) || null : null, source: t.source, wf: t.wf || null,
-    createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin, login: loginInfo(t.login), guard: t.guard || null, origin: t.origin || null });
+  // The same conversation open in a `claude` that pi-web did not start (an ordinary terminal). While it runs, pi-web must not start a second process on it.
+  const runningOutside = (t, opts) => { if (!OUT || !t || t.p || t.source === "login") return null; try { return OUT.get(t.sid, opts); } catch { return null; } };
+  const info = (t) => { const x = runningOutside(t); return { id: t.id, name: t.name, cwd: t.cwd, status: t.status, needsInput: t.needsInput, model: t.model, permissionMode: t.permissionMode, account: t.account, pid: t.p ? (t.p.pid > 0 ? t.p.pid : t.pid) || null : null, source: t.source, wf: t.wf || null,
+    createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin, login: loginInfo(t.login), guard: t.guard || null, origin: t.origin || null,
+    outside: x ? { pid: x.pid, account: x.account, since: x.startedAt } : null }; };
   const notify = (t, msg) => { for (const s of t.subs) { try { s(msg); } catch {} } };
   const touch = (t) => { t.lastActiveAt = Date.now(); persist(); };
 
   // ---- events from the hooks
   function pollEvents(t) {
-    let st; try { st = fs.statSync(t.eventsFile); } catch { return; }
-    if (st.size < t.offset) { t.offset = 0; t.partial = ""; }
-    if (st.size === t.offset) return;
-    let chunk = ""; try { const fd = fs.openSync(t.eventsFile, "r"); try { const b = Buffer.alloc(Math.min(st.size - t.offset, 4 << 20)); const n = fs.readSync(fd, b, 0, b.length, t.offset); chunk = b.slice(0, n).toString("utf8"); t.offset += n; } finally { fs.closeSync(fd); } } catch { return; }
-    const lines = (t.partial + chunk).split("\n"); t.partial = lines.pop();
-    for (const l of lines) { if (!l) continue; let ev; try { ev = JSON.parse(l); } catch { continue; } onEvent(t, ev); }
+    for (const l of t.events.read().lines) { let ev; try { ev = JSON.parse(l); } catch { continue; } onEvent(t, ev); }
   }
   function onEvent(t, ev) {
     t.lastEventAt = Date.now();
@@ -188,9 +188,9 @@ function createTerminals(o = {}) {
       const w = t.waiter; if (w && w.submitted && (!w.promptId || !ev.prompt_id || w.promptId === ev.prompt_id)) { t.waiter = null; w.done({ text: typeof ev.last_assistant_message === "string" ? ev.last_assistant_message : null, since: w.since, event: ev }); }
     }
     else if (k === "StopFailure") {
-      t.status = "idle"; t.needsInput = null; const msg = String(ev.error_details || ev.error || ev.message || "the turn failed"); t.lastError = msg.slice(0, 500);
-      const authFail = /authentication|not logged in|unauthorized|invalid.*(token|credential)/i.test(msg); if (authFail) t.needsLogin = true;
-      const limited = !authFail && (ev.error === "rate_limit" || ev.error === "billing_error" || LIMIT_ERROR.test(msg)); if (limited) t.limited = { at: Date.now(), text: msg.slice(0, 200) };
+      t.status = "idle"; t.needsInput = null; const msg = failureMessage(ev), kind = failureKind(ev); t.lastError = msg.slice(0, 500);
+      const authFail = kind === "auth"; if (authFail) t.needsLogin = true;
+      const limited = kind === "rate_limit" || kind === "billing"; if (limited) t.limited = { at: Date.now(), text: msg.slice(0, 200) };
       const w = t.waiter; if (w) { t.waiter = null; w.fail(authFail ? fail(notLoggedMsg(t), { code: "not_logged_in", noRetry: true, event: ev }) : limited ? fail("account " + (t.account || "default") + " hit its usage limit: " + msg.slice(0, 200), { code: "rate_limit", noRetry: true, account: t.account || "", event: ev }) : fail("Claude could not finish the turn: " + msg.slice(0, 300), { code: "stop_failure", event: ev })); }
     }
     else if (k === "Notification") {
@@ -230,10 +230,14 @@ function createTerminals(o = {}) {
   function launch(t, { resume }) {
     const a = available(); if (!a.ok) throw fail(a.error, { noRetry: true });
     if (t.p) throw fail("terminal is already running");
+    // Every way of starting or resuming a conversation ends here (the Fleet and chat buttons, the workflow steps, an account move, a restart in another mode), so this is the one place
+    // that keeps two processes off one conversation. It reads the session files fresh: the person may have opened it in a terminal a moment ago.
+    const ox = runningOutside(t, { fresh: true });
+    if (ox) throw fail("this conversation is open in a Claude Code terminal outside pi-web (" + (ox.account || "an account") + ", pid " + ox.pid + "). Close it there first, then resume it here.", { code: "running_outside", noRetry: true, pid: ox.pid });
     const live = [...T.values()].filter((x) => x.p).length; if (live >= maxLive) throw fail("too many running terminals (" + maxLive + "); close one first");
     if (!fs.existsSync(t.cwd) || !fs.statSync(t.cwd).isDirectory()) throw fail("folder does not exist: " + t.cwd, { noRetry: true });
     try { fs.writeFileSync(t.eventsFile, ""); } catch {}
-    t.offset = 0; t.partial = ""; t.sessionStarted = false; t.ready = false; t.killed = false; t.status = "starting"; t.needsInput = null; t.exitCode = null; t.lastError = null; t.trustTaps = 0; t.trustMark = 0; t.buf = ""; t.lastOutAt = Date.now(); t.login = null; t.needsLogin = false; t.needsChk = 0;
+    t.events = createTail(t.eventsFile); t.sessionStarted = false; t.ready = false; t.killed = false; t.status = "starting"; t.needsInput = null; t.exitCode = null; t.lastError = null; t.trustTaps = 0; t.trustMark = 0; t.buf = ""; t.lastOutAt = Date.now(); t.login = null; t.needsLogin = false; t.needsChk = 0;
     const args = [resume ? "--resume" : "--session-id", t.sid, "--settings", settingsJson(t)];
     if (t.model) args.push("--model", t.model);
     args.push("--permission-mode", t.permissionMode || "default");      // always explicit: a profile's own defaultMode (auto mode on all three here) would otherwise make "ask me each time" a lie
@@ -565,9 +569,13 @@ function createTerminals(o = {}) {
     const t = get(id); if (!t || !t.p) throw fail("terminal is not running"); if (!String(text).trim()) throw fail("empty message"); if (String(text).length > 100000) throw fail("message too large");
     t.needsInput = null; await sendPrompt(t, text);
   }
+  // What outside-sessions.js needs to leave pi-web's own claude processes out (they write the same sessions/<pid>.json files).
+  const liveOwn = () => { const pids = new Set(), sids = new Set(); for (const t of T.values()) if (t.p) { const pid = t.p.pid > 0 ? t.p.pid : t.pid; if (pid) pids.add(pid); if (t.sid) sids.add(String(t.sid).toLowerCase()); } return { pids, sids }; };
+  // Sessions running outside pi-web that have no row here. One that has a row shows on that row (info().outside), so each conversation appears once.
+  const outside = () => { if (!OUT) return []; const known = new Set([...T.values()].map((t) => String(t.sid || "").toLowerCase())); try { return OUT.list().filter((x) => !known.has(x.sid)); } catch { return []; } };
   function stop() { clearInterval(timer); timer = null; for (const t of T.values()) if (t.p) { t.killed = true; try { t.p.kill(); } catch {} } }
   load(); if (fs.existsSync(importFile)) mergeImports(); if (T.size) ensureTimer();
-  return { available, accounts, authStatus, startLogin, startLoginIn, loginCode, create, copyTranscript, setAccount, setModel, setPermissionMode, setGuard, typeLine, interrupt, flagNeeds, clearNeeds, setChanging, takeInterrupted, get, list: () => { if (fs.existsSync(importFile)) mergeImports(); return [...T.values()].map(info); }, mergeImports, info, resume, kill, remove, write, resize, screenLines, attach, waitReady, runTurn, submit, stats: (id) => { const t = get(id); return t && t.transcript ? transcriptStats(t.transcript) : null; }, usageSince: (id) => { const t = get(id); return t && t.transcript && t.turnFrom != null ? transcriptStats(t.transcript, 0, t.turnFrom) : null; }, stop, _poll: tick, _T: T };
+  return { liveOwn, outside, available, accounts, authStatus, startLogin, startLoginIn, loginCode, create, copyTranscript, setAccount, setModel, setPermissionMode, setGuard, typeLine, interrupt, flagNeeds, clearNeeds, setChanging, takeInterrupted, get, list: () => { if (fs.existsSync(importFile)) mergeImports(); return [...T.values()].map(info); }, mergeImports, info, resume, kill, remove, write, resize, screenLines, attach, waitReady, runTurn, submit, stats: (id) => { const t = get(id); return t && t.transcript ? transcriptStats(t.transcript) : null; }, usageSince: (id) => { const t = get(id); return t && t.transcript && t.turnFrom != null ? transcriptStats(t.transcript, 0, t.turnFrom) : null; }, stop, _poll: tick, _T: T };
 }
 
 module.exports = { createTerminals, limitHit, oauthUrlFrom, okLoginUrl, cleanEnv, cleanInput, stripAnsi, findClaude, transcriptStats, MODES, HOOK_EVENTS };

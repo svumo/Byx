@@ -16,7 +16,7 @@ function ensureBuild(t) {
   if (!fs.existsSync(real)) {
     const created = !fs.existsSync(V2);
     fs.mkdirSync(path.join(V2, "assets"), { recursive: true });
-    fs.writeFileSync(real, '<!doctype html><html><head><title>Pi Console v2</title></head><body><script type="module" src="/v2/assets/stub-test.js"></script></body></html>');
+    fs.writeFileSync(real, '<!doctype html><html><head><title>Byx</title></head><body><script type="module" src="/v2/assets/stub-test.js"></script></body></html>');
     fs.writeFileSync(path.join(V2, "assets", "stub-test.js"), "export {};\n");
     t.after(() => { if (created) fs.rmSync(V2, { recursive: true, force: true }); else { fs.rmSync(real, { force: true }); fs.rmSync(path.join(V2, "assets", "stub-test.js"), { force: true }); } });
   }
@@ -37,7 +37,7 @@ test("/ serves the console page with the usual security headers; /v2 and /v2/ re
   const asset = ensureBuild(t), port = await boot(t);
   const r = await req(port, "/", { ...ID, accept: "text/html" });
   assert.equal(r.status, 200, "/"); assert.match(r.headers["content-type"], /^text\/html/);
-  assert.match(r.body, /Pi Console v2/); assert.match(r.body, /<meta name="ver" content="\d+">/, "stamped with the front-end version like every html page");
+  assert.match(r.body, /<title>Byx<\/title>/); assert.match(r.body, /<meta name="ver" content="\d+">/, "stamped with the front-end version like every html page");
   assert.match(r.headers["content-security-policy"], /script-src 'self'/); assert.match(r.headers["content-security-policy"], /frame-ancestors 'none'/);
   assert.equal(r.headers["x-content-type-options"], "nosniff"); assert.equal(r.headers["cache-control"], "no-store");
   for (const [p, to] of [["/v2", "/"], ["/v2/", "/"], ["/v2?x=1", "/?x=1"]]) {

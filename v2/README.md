@@ -11,6 +11,7 @@ marked lines in `server.js`. The HTTP routes sit after the identity and step-up 
 | `usage.js` | Normalises usage sections, the 60 s poller, `suggestSwap` |
 | `settings.js` | Accent, theme, density per Tailscale login |
 | `prompts.js` | Custom prompts per Tailscale login (title + text, up to 200 each), pasted into a chat from the `@` menu |
+| `claude-memory.js` | The Memory screen: browse and edit the master Claude memory store (a git repo of `<project>/<note>.md`, default `~/claude-memory`, override `PI_WEB_CLAUDE_MEMORY`). Not the workflow memory in `workflow/memory.js` |
 | `index.js` | `createV2(...)`: HTTP routes, the ws `v2_` message, hooks used by `server.js` |
 
 Data goes to `PI_WEB_DATA` (default `data/`, git-ignored): `attachments.json`, `settings.json`, `prompts.json`.
@@ -29,6 +30,21 @@ All JSON. Errors are `{ ok: false, error }` with 400 (bad input), 401 (step-up l
 | `/api/v2/settings` | POST | any of `accent` (`#rrggbb`), `theme` (`dark\|light\|system`), `density` (`compact\|comfortable`) | `{ ok, settings }`. Unknown keys or bad values give 400 and change nothing |
 | `/api/v2/prompts` | GET | | `{ ok, prompts: [{ id, title, body, updatedAt }] }` for the calling login, newest first |
 | `/api/v2/prompts` | POST | `{ op: "create", title, body }`, `{ op: "update", id, title?, body? }` or `{ op: "delete", id }` | `{ ok, prompt?, prompts }`. Bad input 400, unknown id 404; a refusal changes nothing. Title 1-80 characters, body 1-20000 |
+
+### Claude memory (`claude-memory.js`)
+
+The master copy of every Claude Code memory note lives in a git repo on this host. PCs mirror it with `shared-config\memory-sync.ps1` (on every Claude launch and exit); this host's own sessions write into it through junctions, so an edit made on the Memory screen reaches every session on its next sync. Notes are plain text and are never rendered as markup.
+
+| Route | Method | Body / query | Reply |
+|---|---|---|---|
+| `/api/v2/claude-memory` | GET | | `{ ok, available, head, hubs: [{ id, title, notes, updatedAt }] }`. `available: false` when the folder is missing (not an error) |
+| `/api/v2/claude-memory/notes` | GET | `?hub=` | `{ ok, hub, notes: [{ file, name, description, type, size, updatedAt, index }] }`, the index (`MEMORY.md`) first |
+| `/api/v2/claude-memory/note` | GET | `?hub=&file=` and optional `&commit=` (an older version) | `{ ok, hub, file, text, hash, updatedAt }` |
+| `/api/v2/claude-memory/history` | GET | `?hub=&file=` | `{ ok, history: [{ commit, at, who, subject }] }` (30 at most) |
+| `/api/v2/claude-memory/search` | GET | `?q=` (2+ characters) | `{ ok, hits: [{ hub, title, file, name, description }] }` (40 at most) |
+| `/api/v2/claude-memory/note` | POST | `{ op: "save", hub, file, text, base }`, `{ op: "delete", hub, file, base }` or `{ op: "restore", hub, file, commit, base }` | `{ ok, hash?, committed, created?, indexed? }` |
+
+`base` is the hash the editor loaded (SHA-256 of the file bytes, upper-case hex, the same value `memory-sync.ps1` uses). A save, delete or restore whose `base` is not the file's current hash is refused with 409 `{ ok: false, error, current }`, so a PC sync and this screen can never overwrite each other silently. A new note needs no `base` (an existing name without one is a 409) and also gets a line in the hub's `MEMORY.md`; deleting a note removes its index line; `MEMORY.md` itself cannot be deleted. Hub and file names are checked against a fixed pattern (no paths), notes are capped at 64 KB, and every edit is one git commit (`committed: false` means the file is written but the commit failed; the host's auto-commit picks it up). Each edit is also an entry on the Security screen's audit log.
 
 ### Attach model
 

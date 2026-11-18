@@ -28,6 +28,7 @@ import { createQuickChange } from "./ui/quickChange.js";
 import { reduceQuick, loadQuick } from "./lib/quickData.js";
 import { createWorkflows } from "./ui/workflows.js";
 import { createSecurity } from "./ui/security.js";
+import { createClaudeMemory } from "./ui/claudeMemory.js";
 import { setMentionSource } from "./ui/mention.js";
 import { bindUsageRefresh, usageRefreshed } from "./lib/usageRefresh.js";
 
@@ -121,6 +122,7 @@ export function start(root) {
     newtask: createNewTask({ ws, getState: () => store.get(), setState: (p) => store.set(p) }),
     needs: createNeedsYou({ getState: () => store.get(), onChanged: () => feed.refresh() }),
     security: createSecurity({ getState: () => store.get() }),
+    memory: createClaudeMemory(),
     project: createProjectSettings({ ws, getState: () => store.get(), setState: (p) => store.set(p) }),
     changelog: createChangelog(),
     soon: createPlaceholder(),
@@ -166,7 +168,7 @@ export function start(root) {
 
   function render(st) {
     const r = st.route;
-    let key = ["tasks", "needs", "newtask", "project"].includes(r.dest) ? r.dest : r.dest === "sessions" ? (r.draft ? "fresh" : "term") : r.dest === PI_ROUTE ? "earlier" : r.dest === "settings" ? "settings" : r.dest === "changelog" ? "changelog" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "workflows" ? "workflows" : r.dest === "security" ? "security" : "soon";
+    let key = ["tasks", "needs", "newtask", "project"].includes(r.dest) ? r.dest : r.dest === "sessions" ? (r.draft ? "fresh" : "term") : r.dest === PI_ROUTE ? "earlier" : r.dest === "settings" ? "settings" : r.dest === "changelog" ? "changelog" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "workflows" ? "workflows" : r.dest === "security" ? "security" : r.dest === "memory" ? "memory" : "soon";
     // Sessions with no terminal chosen (or an id that is not a terminal, such as an old bookmark): open the one you had last, else the first live one, else the new-chat screen.
     if (key === "term" && !isTermId(r.id) && st.termsLoaded) {
       const last = ls.get("pi.v2.last", ""), pick = st.v2terms.find((t) => t.id === last) || st.v2terms.find((t) => t.status !== "stopped") || st.v2terms[0];
@@ -184,7 +186,7 @@ export function start(root) {
     if (showPanel) panel.draw(st, tpanel.session, tpanel);
     const tsum = key === "term" ? st.v2terms.find((t) => t.id === r.id) : null;
     const earlier = key === "earlier" ? (st.piChats || []).find((c) => c.id === r.id) : null;
-    document.title = (earlier ? (earlier.name || "Earlier chat") + " (read-only) · " : tsum ? (tsum.title || tsum.name || "Terminal") + " · " : "") + "Pi Console v2";
+    document.title = (earlier ? (earlier.name || "Earlier chat") + " (read-only) · " : tsum ? (tsum.title || tsum.name || "Terminal") + " · " : "") + "Byx";
   }
   store.subscribe(render);
   addEventListener("hashchange", () => { app.classList.remove("app--drawer"); store.set({ route: parseRoute(location.hash) }); });

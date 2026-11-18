@@ -13,6 +13,7 @@ const NAV = [
   { dest: "workflows", label: "Workflows", icon: "flow" },
   { dest: "fleet", label: "Fleet", icon: "server" },
   { dest: "library", label: "Library", icon: "book" },
+  { dest: "memory", label: "Memory", icon: "folder" },
   { dest: "security", label: "Security", icon: "shield" },
 ];
 

@@ -141,7 +141,7 @@ function createGate(o) {
   function reply(res, d) {
     if (d.type === "deny") { res.statusCode = d.status; return res.end(d.status === 400 ? "bad request" : "forbidden"); }
     if (d.type === "redirect" || d.type === "unlock") { res.statusCode = d.status; res.setHeader("Location", d.location); res.setHeader("Cache-Control", "no-store"); return res.end(); }
-    if (d.type === "locked") return sendJson(res, d.status, { ok: false, locked: true, error: "locked: open pi-web and enter your code" });
+    if (d.type === "locked") return sendJson(res, d.status, { ok: false, locked: true, error: "locked: open Byx and enter your code" });
     throw new Error("gate.reply: nothing to say for a decision of type " + d.type);
   }
   // For a ws upgrade: the raw refusal on the socket.
