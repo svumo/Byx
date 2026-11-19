@@ -13,6 +13,7 @@ import { statusOf } from "../lib/group.js";
 import { tickBox } from "./attachPicker.js";
 import { loadSkills, loadWorkflows, loadMemory, loadLibrary, loadLibraryItem, loadMemoryText, setAttach, loadPrompts, savePrompt, deletePrompt } from "../lib/data.js";
 import { dropPromptCache } from "./mention.js";
+import { setArchived, has, visibleSkills, archivedSkillRows, groupSkills, RULES } from "../lib/archive.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 const TABS = [["skill", "Skills"], ["workflow", "Workflows"], ["mcp", "MCP"], ["prompt", "Prompts"], ["memory", "Memory"]];
@@ -21,7 +22,7 @@ const KIND_COLOR = { skill: "var(--skill)", workflow: "var(--accl)", memory: "va
 
 export const memoryName = (scope) => (scope === "project" ? "Project memory" : scope.startsWith("node:") ? "Step memory · " + scope.slice(5) : scope.startsWith("project:") ? scope.slice(8) + " memory" : scope);
 
-export function createLibrary({ ws, getState, setState, openAttach, refreshAttach }) {
+export function createLibrary({ ws, getState, setState, openAttach, refreshAttach, setLayout }) {
   let tab = ls.get("pi.v2.lib.tab", "skill"), sel = {}, chipSel = { skill: "all", workflow: "all", prompt: "all", mcp: "all" }, q = "", sub = "where";
   if (!TABS.some((t) => t[0] === tab)) tab = "skill";
   const L = { skill: null, workflow: null, memory: null, library: null, prompts: [], projects: [], mcp: [], queue: [] };      // queue: memory additions waiting for a person (after-run reviews, agents' proposals)      // null = not loaded yet
@@ -34,6 +35,10 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
   const listEl = h("section", { class: "lib-list", "aria-label": "Items" });
   const detail = h("section", { class: "lib-detail", "aria-label": "Details" });
   const el = h("section", { class: "page library", "aria-label": "Library" }, head, tabsEl, h("div", { class: "lib-body" }, listEl, detail));
+
+  // Archived skills (hidden from the list, never deleted): saved per login with the sidebar layout.
+  const archived = () => (getState().sidebar || {}).archivedSkills || [];
+  const archiveSkills = (ids, on) => { if (setLayout && ids.length) setLayout({ archivedSkills: setArchived(archived(), ids, on) }); };
 
   async function load(force) {
     if (loading || (!force && L.skill && Date.now() - loadedAt < 20000)) return;
@@ -56,7 +61,7 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
   };
   const attachable = (t) => t !== "prompt" && t !== "mcp";
 
-  function counts() { return { skill: L.skill ? L.skill.length : "", workflow: L.workflow ? L.workflow.length : "", mcp: L.skill ? (L.mcp || []).length : "", prompt: L.library ? (L.library.items || []).length + (L.prompts || []).length : "", memory: L.memory ? L.memory.length : "" }; }
+  function counts() { return { skill: L.skill ? visibleSkills(L.skill, archived()).length : "", workflow: L.workflow ? L.workflow.length : "", mcp: L.skill ? (L.mcp || []).length : "", prompt: L.library ? (L.library.items || []).length + (L.prompts || []).length : "", memory: L.memory ? L.memory.length : "" }; }
 
   function drawHead() {
     clear(head);
@@ -81,14 +86,14 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
     newBtn.hidden = tab !== "prompt";
     search.placeholder = "Filter " + TABS.find((t) => t[0] === tab)[1].toLowerCase();
     if (search.value !== q) search.value = q;
-    clear(chips); drawChips(chips, st); drawListBody(st);
+    clear(chips); drawChips(chips, st); drawBulk(chips, st); drawListBody(st);
     rows.scrollTop = keep;
   }
   function drawChips(box, st) {
     const mk = (v, label, n) => h("button", { type: "button", class: "fchip" + (chipSel[tab] === v ? " on" : ""), onClick: () => { chipSel[tab] = v; render(); } }, label, n != null ? h("span", null, String(n)) : null);
     if (tab === "skill") {
-      const all = L.skill || [];
-      box.append(mk("all", "All", all.length), mk("active", "Active", filterSkills(all, st.attach, { chip: "active" }).length), mk("off", "Not attached", filterSkills(all, st.attach, { chip: "off" }).length));
+      const all = visibleSkills(L.skill || [], archived()), gone = archivedSkillRows(L.skill || [], archived());
+      box.append(mk("all", "All", all.length), mk("active", "Active", filterSkills(all, st.attach, { chip: "active" }).length), mk("off", "Not attached", filterSkills(all, st.attach, { chip: "off" }).length), ...(gone.length || chipSel.skill === "archived" ? [mk("archived", "Archived", gone.length)] : []));
     } else if (tab === "workflow") {
       box.append(mk("all", "All"), mk("general", "General"), ...(L.projects || []).slice(0, 6).map((p) => mk("p:" + p.name, p.name)));
     } else if (tab === "mcp") {
@@ -99,10 +104,21 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
       box.append(mk("all", "All"), mk("mine", "My prompts", (L.prompts || []).length), ...Object.keys(c).sort().map((k) => mk("t:" + k, k, c[k])));
     }
   }
+  // One tap to put the whole shown list away: "Not attached" or a search, then Archive N. On the Archived chip it is Restore.
+  function drawBulk(box, st) {
+    if (tab !== "skill" || L.skill === null || (chipSel.skill !== "off" && chipSel.skill !== "archived" && !q.trim())) return;
+    const shown = visible(st).map((i) => i.id), restore = chipSel.skill === "archived";
+    if (!shown.length) return;
+    box.append(h("button", { type: "button", class: "fchip fchip--act", title: restore ? "Bring these back" : "Hide these from the list. Nothing is deleted.", onClick: () => archiveSkills(shown, !restore) }, (restore ? "Restore " : "Archive ") + shown.length + (restore ? "" : " shown")));
+  }
   function visible(st) {
     let list = items(tab);
     const f = chipSel[tab], needle = q.trim().toLowerCase();
-    if (tab === "skill" && f !== "all") { const ok = new Set(filterSkills(L.skill || [], st.attach, { chip: f }).map((s) => s.id)); list = list.filter((i) => ok.has(i.id)); }
+    if (tab === "skill") {
+      const inArch = (i) => has(archived(), i.id);
+      if (f === "archived") list = list.filter(inArch);
+      else { list = list.filter((i) => !inArch(i)); if (f !== "all") { const ok = new Set(filterSkills(L.skill || [], st.attach, { chip: f }).map((s) => s.id)); list = list.filter((i) => ok.has(i.id)); } }
+    }
     if (tab === "workflow") { if (f === "general") list = list.filter((i) => !i.projectId); else if (f.startsWith("p:")) list = list.filter((i) => i.projectId === f.slice(2)); }
     if (tab === "mcp") { if (f === "ready") list = list.filter((i) => i.ready); else if (f === "setup") list = list.filter((i) => !i.ready); else if (f === "used") list = list.filter((i) => (i.raw.usedBy || []).length); }
     if (tab === "prompt" && f === "mine") list = list.filter((i) => i.ptype === "custom");
@@ -115,7 +131,12 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
     if (L.skill === null) { box.append(h("div", { class: "empty-note" }, "Loading…")); return; }
     const list = visible(st);
     if (!list.length) box.append(h("div", { class: "empty-note" }, q ? "Nothing matches " + q : tab === "skill" ? "No skills found on this machine." : tab === "workflow" ? "No workflows here." : tab === "mcp" ? "No MCP servers are set up. Servers you have not installed yet are listed under Prompts." : tab === "memory" ? "No memory yet." : "The prompt library is empty or not installed."));
-    for (const it of list) {
+    if (tab === "skill" && list.length) box.append(h("p", { class: "lib-rule" }, RULES.skills));
+    const buckets = tab === "skill" ? groupSkills(list) : [{ label: "", items: list }], restoring = tab === "skill" && chipSel.skill === "archived";
+    for (const bucket of buckets) {
+      if (bucket.label) box.append(h("div", { class: "lib-group" }, h("span", { class: "lib-group-t" }, bucket.label), h("span", { class: "lib-group-n" }, bucket.items.length + (bucket.items.length === 1 ? " skill" : " skills")),
+        h("button", { type: "button", class: "linkbtn", title: (restoring ? "Bring back" : "Hide") + " every skill in " + bucket.label, onClick: () => archiveSkills(bucket.items.map((i) => i.id), !restoring) }, restoring ? "Restore all" : "Archive all")));
+    for (const it of bucket.items) {
       const on = sel[tab] === it.id, sum = attachable(tab) ? scopeSummary(st.attach, tab, it.id) : null;
       const row = h("div", { class: "lrow" + (on ? " on" : "") + ((sum ? sum.active : it.ready) ? "" : " dim"), role: "button", tabindex: "0", "aria-pressed": String(on) },
         h("span", { class: "lrow-i", style: { color: KIND_COLOR[tab] } }, icon(KIND_ICON[tab], 16)),
@@ -124,6 +145,7 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
       row.addEventListener("click", (e) => { if (e.target.closest(".switch")) return; sel[tab] = it.id; sub = "where"; edit = null; editEl = null; render(); });
       row.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === row) { e.preventDefault(); sel[tab] = it.id; sub = "where"; edit = null; editEl = null; render(); } });
       box.append(row);
+    }
     }
   }
 
@@ -208,7 +230,7 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
     detail.append(h("div", { class: "ld-head" },
       h("span", { class: "ld-i", style: { color: KIND_COLOR[tab] } }, icon(KIND_ICON[tab], 19)),
       h("div", { class: "ld-title" }, h("b", null, cur.name), h("span", { class: "mono" }, tab === "skill" ? (cur.sources.length ? [...new Set(cur.sources.map((s) => (s.kind === "user" ? "user" : "project") + " skill"))].join(" · ") : "skill") : tab === "workflow" ? cur.id : tab === "memory" ? cur.id : tab === "mcp" ? (cur.raw.transport === "http" ? "HTTP server" : "Command server") : cur.ptype === "custom" ? "Your prompt · type @ in a chat to paste it" : (cur.ptype || "") + " · " + cur.id)),
-      h("span", { class: "grow" }), sum ? h("span", { class: "ld-active" }, sum.active ? "Active" : "Not attached", switchEl({ checked: sum.text === "Everywhere", label: "Attach everywhere", onChange: (v) => setTick("everywhere", tab, cur.id, v ? "on" : null) })) : null),
+      h("span", { class: "grow" }), tab === "skill" ? h("button", { type: "button", class: "btn", onClick: () => archiveSkills([cur.id], !has(archived(), cur.id)) }, has(archived(), cur.id) ? "Restore" : "Archive") : null, sum ? h("span", { class: "ld-active" }, sum.active ? "Active" : "Not attached", switchEl({ checked: sum.text === "Everywhere", label: "Attach everywhere", onChange: (v) => setTick("everywhere", tab, cur.id, v ? "on" : null) })) : null),
       cur.desc ? h("p", { class: "ld-desc" }, cur.desc) : null);
     if (tab === "mcp") { detail.append(drawMcp(cur)); return; }
     const nq = tab === "memory" ? (L.queue || []).filter((x) => x.scope === cur.id).length : 0;
@@ -302,6 +324,6 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
   }
   // The store changes constantly (usage, last-active times). Only what this screen shows is worth a redraw.
   let sig = "";
-  const signature = (st) => JSON.stringify([st.attach, (st.projects || []).map((p) => [p.name, p.path]), termRows(st.v2terms || []).map((s) => [s.id, s.name, s.cwd, s.alive, s.running, s.pid])]);
+  const signature = (st) => JSON.stringify([archived(), st.attach, (st.projects || []).map((p) => [p.name, p.path]), termRows(st.v2terms || []).map((s) => [s.id, s.name, s.cwd, s.alive, s.running, s.pid])]);
   return { el, update(st) { last = st; load(false); const s = signature(st); if (s !== sig) { sig = s; render(); } }, reload() { load(true); } };
 }

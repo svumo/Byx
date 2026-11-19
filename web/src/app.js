@@ -36,7 +36,7 @@ const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { re
 
 function readSidebar(s) {
   const v = readJson(s), list = (x) => (Array.isArray(x) ? x.filter((k) => typeof k === "string") : []);
-  return { collapsed: list(v.collapsed), order: list(v.order) };
+  return { collapsed: list(v.collapsed), order: list(v.order), archived: list(v.archived), archivedSkills: list(v.archivedSkills) };
 }
 
 function readJson(s) { try { const v = JSON.parse(s); return v && typeof v === "object" ? v : {}; } catch { return {}; } }
@@ -117,7 +117,7 @@ export function start(root) {
     term: createTermView({ ws, bus, getState: () => store.get(), nav, refreshTerms, onTogglePanel: togglePanel }),
     fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists() }),
     workflows: createWorkflows({ ws, bus, getState: () => store.get(), setState: (p) => store.set(p), nav }),
-    library: createLibrary({ ws, getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach }),
+    library: createLibrary({ ws, getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true) }),
     tasks: createTasks({ ws, getState: () => store.get() }),
     newtask: createNewTask({ ws, getState: () => store.get(), setState: (p) => store.set(p) }),
     needs: createNeedsYou({ getState: () => store.get(), onChanged: () => feed.refresh() }),

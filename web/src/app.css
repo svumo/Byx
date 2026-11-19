@@ -230,6 +230,18 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 @media (max-width: 899px) { .sb-plus, .pm { width: 44px; height: 44px; } .sb-newproj-in { height: 44px; } }
 @media (hover: none) { .sb-sec--projects .sb-plus { opacity: 1; } }
 
+/* Archive: the little button on a chat row, and the Archived group */
+.srow-x { flex: none; display: none; align-items: center; justify-content: center; width: 26px; height: 26px; margin-right: -4px; border: 0; border-radius: 6px; background: none; color: var(--tx3); cursor: pointer; }
+.srow:hover .srow-x, .srow:focus-within .srow-x { display: inline-flex; }
+.srow:hover .srow-m:has(+ .srow-x), .srow:focus-within .srow-m:has(+ .srow-x) { display: none; }
+.srow-x:hover { background: var(--bg3); color: var(--tx); }
+@media (hover: none) { .srow-x { display: inline-flex; } }
+@media (max-width: 899px) { .srow-x { width: 44px; height: 44px; } }
+.ph--archive .ph-t { color: var(--tx2); }
+.sb-sweep { color: var(--tx2); }
+.sb-rule { margin: 4px 0 6px; padding: 0 14px; color: var(--tx3); font-size: 11.5px; line-height: 1.5; }
+.sb-arch-proj { display: flex; justify-content: space-between; margin-top: 8px; padding: 2px 14px; color: var(--tx3); font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+
 /* Earlier chats (pi): the sidebar group and the read-only view (ui/piChat.js) */
 .ph--earlier .ph-t { color: var(--tx2); }
 .srow--earlier .srow-t { color: var(--tx2); }

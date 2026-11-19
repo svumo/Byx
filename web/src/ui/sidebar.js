@@ -6,6 +6,8 @@ import { showServerDetail } from "./fleet.js";
 import { statusDot, meter, usageRefreshButton, staleBadge } from "../components.js";
 import { usageRowOf, usageStatus, updatedText } from "../lib/usageView.js";
 import { PI_ROUTE, piHash, piTitle, filterPiChats, sidebarEmptyNote } from "../lib/piChats.js";
+import { baseName } from "../lib/group.js";
+import { RULES, termKey, piKey, setArchived, visibleChats, archivedChats, visiblePi, archivedPi, staleTermKeys, stalePiKeys, OLD_DAYS } from "../lib/archive.js";
 import { groupSessions, filterGroups, statusOf, sessionTitle, relTime, accountColor, usageMap, projectItems, applyOrder, shiftKey, moveBefore } from "../lib/group.js";
 
 const NAV = [
@@ -20,6 +22,7 @@ const NAV = [
 export function createSidebar({ store, nav, newChat, refreshLists, setLayout, createProject }) {
   let q = "";
   let showAll = false, reorder = false, adding = false, addErr = "", addBusy = false, dragKey = null;
+  let archOpen = false;                                                             // the "Archived" group at the bottom: folded until opened
   let piOpen = false, piAll = false;                                              // the "Earlier chats (pi)" group: folded until opened (the choice is kept in this browser)
   try { piOpen = localStorage.getItem("pi.v2.earlierOpen") === "1"; } catch { /* no storage: folded */ }
   const layout = () => store.get().sidebar || { collapsed: [], order: [] };       // saved per login on the server, cached in localStorage (app.js)
@@ -59,11 +62,15 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     return h("a", { class: "nav-item" + (on ? " on" : ""), href: "#/" + n.dest, "aria-current": on ? "page" : null }, icon(n.icon, 17), h("span", { class: "nav-label" }, n.label), badge);
   }
 
+  // The little box on a row that puts the chat away (or brings it back). Inside a link, so it must not follow it.
+  const archBtn = (keys, on, what) => h("button", { class: "srow-x", type: "button", title: (on ? "Archive " : "Restore ") + what, "aria-label": (on ? "Archive " : "Restore ") + what,
+    onClick: (e) => { e.preventDefault(); e.stopPropagation(); setLayout({ archived: setArchived(layout().archived || [], keys, on) }); } }, icon(on ? "archive" : "undo", 14));
+
   function sessionRow(s, route) {
     const on = route.dest === "sessions" && route.id === s.id, st = statusOf(s);
     const meta = st === "running" ? "running" : st === "needs" ? "needs you" : st === "failed" ? "failed" : relTime(s.lastAt || s.started);
     return h("a", { class: "srow" + (on ? " on" : ""), href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null },
-      statusDot(st), h("span", { class: "srow-t" }, sessionTitle(s)), h("span", { class: "srow-m" + (st === "running" ? " run" : st === "needs" ? " needs" : st === "failed" ? " failed" : "") }, meta));
+      statusDot(st), h("span", { class: "srow-t" }, sessionTitle(s)), h("span", { class: "srow-m" + (st === "running" ? " run" : st === "needs" ? " needs" : st === "failed" ? " failed" : "") }, meta), st === "running" || st === "needs" ? null : archBtn([termKey(s.id)], true, sessionTitle(s)));
   }
 
   // orderKeys: the project keys in screen order when this head can be moved (null for the non-project folders at the bottom).
@@ -91,7 +98,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
 
   // Earlier chats (pi): the read-only history of the old pi chats, folded away until opened. Searching opens it when something matches.
   function drawEarlier(st, route) {
-    const all = st.piChats || []; if (!all.length) return 0;
+    const all = visiblePi(st.piChats || [], layout().archived); if (!all.length) return 0;
     const found = filterPiChats(all, q); if (q && !found.length) return 0;
     const open = q ? true : piOpen, FIRST = 12, shown = open ? (piAll || q ? found : found.slice(0, FIRST)) : [];
     scroll.append(h("div", { class: "ph ph--earlier" },
@@ -101,10 +108,38 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     for (const c of shown) {
       const on = route.dest === PI_ROUTE && route.id === c.id;
       scroll.append(h("a", { class: "srow srow--earlier" + (on ? " on" : ""), href: piHash(c.id), "aria-current": on ? "page" : null, title: "Read-only. Open it to continue in Claude Code." },
-        statusDot("stopped"), h("span", { class: "srow-t" }, piTitle(c)), h("span", { class: "srow-m" }, relTime(c.at))));
+        statusDot("stopped"), h("span", { class: "srow-t" }, piTitle(c)), h("span", { class: "srow-m" }, relTime(c.at)), archBtn([piKey(c.id)], true, piTitle(c))));
     }
     if (open && !q && found.length > FIRST) scroll.append(h("button", { class: "sb-more", type: "button", "aria-expanded": String(piAll), onClick: () => { piAll = !piAll; draw(store.get()); } }, piAll ? "Show fewer earlier chats" : "Show " + (found.length - FIRST) + " more earlier chats"));
     return found.length;                                  // how many earlier chats this draw stands for (0 when nothing matched the search)
+  }
+
+  // Archived: everything put away, with one-tap clean-up for the old stopped chats. Nothing is deleted; Restore brings a chat back.
+  function drawArchive(st, route) {
+    const arch = layout().archived || [], rows = st.sessions || [];
+    const aT = archivedChats(rows, arch), aP = archivedPi(st.piChats || [], arch);
+    const sweepT = staleTermKeys(rows, arch), sweepP = stalePiKeys(st.piChats || [], arch);
+    const n = aT.length + aP.length, sweep = sweepT.length + sweepP.length;
+    if (!n && !sweep) return;
+    const open = archOpen;
+    scroll.append(h("div", { class: "ph ph--archive" },
+      h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { archOpen = !archOpen; draw(store.get()); } },
+        h("span", { class: "dot dot--sq", style: { background: "var(--tx3)" } }), h("span", { class: "ph-t" }, "Archived")),
+      h("span", { class: "pc" }, String(n))));
+    if (!open) return;
+    if (sweep) scroll.append(h("button", { class: "sb-more sb-sweep", type: "button", title: "Stopped chats nobody has touched for " + OLD_DAYS + " days. They are hidden, not deleted.", onClick: () => setLayout({ archived: setArchived(layout().archived || [], [...sweepT, ...sweepP], true) }) },
+      "Archive " + sweep + " old chat" + (sweep === 1 ? "" : "s") + " (stopped, over " + OLD_DAYS + " days)"));
+    scroll.append(h("p", { class: "sb-rule" }, RULES.chats));
+    // by project: the folder each chat worked in, so a project's old chats sit together (pi chats carry their folder too)
+    const proj = (cwd) => baseName(cwd || "") || "No folder", byProj = new Map();
+    for (const r of aT) { const k = proj(r.cwd); (byProj.get(k) || byProj.set(k, { t: [], p: [] }).get(k)).t.push(r); }
+    for (const c of aP) { const k = proj(c.cwd); (byProj.get(k) || byProj.set(k, { t: [], p: [] }).get(k)).p.push(c); }
+    for (const [name, g] of [...byProj.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { sensitivity: "base" }))) {
+      scroll.append(h("div", { class: "sb-arch-proj" }, h("span", null, name), h("small", null, String(g.t.length + g.p.length))));
+      for (const r of g.t) scroll.append(h("a", { class: "srow srow--earlier", href: "#/sessions/" + encodeURIComponent(r.id) }, statusDot("stopped"), h("span", { class: "srow-t" }, sessionTitle(r)), h("span", { class: "srow-m" }, relTime(r.lastAt || r.started)), archBtn([termKey(r.id)], false, sessionTitle(r))));
+      for (const c of g.p) scroll.append(h("a", { class: "srow srow--earlier", href: piHash(c.id) }, statusDot("stopped"), h("span", { class: "srow-t" }, piTitle(c)), h("span", { class: "srow-m" }, relTime(c.at)), archBtn([piKey(c.id)], false, piTitle(c))));
+    }
+    if (n > 1) scroll.append(h("button", { class: "sb-more", type: "button", onClick: () => setLayout({ archived: setArchived(layout().archived || [], [...aT.map((r) => termKey(r.id)), ...aP.map((c) => piKey(c.id))], false) }) }, "Restore all " + n));
   }
 
   function draw(st) {
@@ -123,10 +158,11 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     scroll.append(h("div", { class: "sb-div" }));
 
     // projects
-    const model = filterGroups(groupSessions(st.sessions, st.projects), q);
+    const arch = layout().archived || [], live = visibleChats(st.sessions, arch);
+    const model = filterGroups(groupSessions(live, st.projects), q);
     // Chats-first projects, then projects with no chat yet, in the saved order (the person's drag, or the default). The first FIRST empty ones show; the rest fold away.
     const lay = layout(), collapsed = new Set(lay.collapsed);
-    const allKeys = applyOrder(projectItems(groupSessions(st.sessions, st.projects)), lay.order).map((i) => i.key);   // screen order ignoring the search filter
+    const allKeys = applyOrder(projectItems(groupSessions(live, st.projects)), lay.order).map((i) => i.key);   // screen order ignoring the search filter
     const heads = applyOrder(projectItems(model), lay.order);
     const typing = adding && document.activeElement === addInput;
     scroll.append(h("div", { class: "sb-sec sb-sec--projects" }, h("span", { class: "sec-title" }, "Projects"),
@@ -153,6 +189,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     }
     if (st.route.draft) scroll.append(h("div", { class: "srow on draftrow" }, statusDot("idle"), h("span", { class: "srow-t" }, "New chat")));
     const earlierN = drawEarlier(st, route);
+    drawArchive(st, route);
     const emptyText = sidebarEmptyNote({ q, heads: heads.length, others: model.others.length, earlier: earlierN });
     if (emptyText) scroll.append(h("div", { class: "empty-note" }, emptyText));
     const hidden = heads.filter((g) => !g.sessions.length).length - FIRST;

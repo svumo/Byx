@@ -22,13 +22,16 @@ function validateNotify(v) {
 }
 
 // Sidebar layout: which project groups are folded and the order the person dragged them into. Keys are normalised project paths.
-const SIDEBAR_KEYS = ["collapsed", "order"];
+// archived / archivedSkills: chats and Library skills the person put away (hidden, never deleted), so they can run to the hundreds.
+const SIDEBAR_KEYS = ["collapsed", "order", "archived", "archivedSkills"];
+const SIDEBAR_MAX = { archived: 3000, archivedSkills: 3000 };
 function validateSidebar(v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: "sidebar must be an object" };
   const out = {};
   for (const [k, list] of Object.entries(v)) {
     if (!SIDEBAR_KEYS.includes(k)) return { ok: false, error: "unknown sidebar setting: " + String(k).slice(0, 40) };
-    if (!Array.isArray(list) || list.length > 500 || list.some((x) => typeof x !== "string" || !x || x.length > 300)) return { ok: false, error: "sidebar." + k + " must be a list of up to 500 short strings" };
+    const max = SIDEBAR_MAX[k] || 500;
+    if (!Array.isArray(list) || list.length > max || list.some((x) => typeof x !== "string" || !x || x.length > 300)) return { ok: false, error: "sidebar." + k + " must be a list of up to " + max + " short strings" };
     out[k] = [...new Set(list)];
   }
   if (!Object.keys(out).length) return { ok: false, error: "nothing to change" };
