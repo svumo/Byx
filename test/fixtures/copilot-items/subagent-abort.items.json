@@ -1,0 +1,8 @@
+[
+  { "type": "message", "id": "m-u1", "role": "user", "at": 1767265200000, "sidechain": false, "blocks": [{ "type": "text", "text": "run two helpers" }] },
+  { "type": "message", "id": "m-a1", "role": "assistant", "at": 1767265201000, "model": "model-x", "sidechain": false, "blocks": [
+    { "type": "tool_use", "id": "tk1", "name": "task", "label": "Scan docs", "input": { "name": "helper", "agent_type": "general-purpose", "description": "Scan docs", "prompt": "..." }, "status": "done", "result": { "text": "Found 3 docs.", "isError": false, "decision": null }, "agent": { "type": "general-purpose" } },
+    { "type": "tool_use", "id": "tk2", "name": "powershell", "label": "sleep 99", "input": { "command": "sleep 99" }, "status": "error", "result": { "text": "Interrupted", "isError": true, "decision": null } }
+  ] },
+  { "type": "message", "id": "m-sub1", "role": "assistant", "at": 1767265203000, "model": "model-x", "sidechain": true, "parentToolUseId": "tk1", "blocks": [{ "type": "text", "text": "Found 3 docs." }] }
+]

@@ -6,8 +6,12 @@
 const http = require("http"), fs = require("fs"), path = require("path");
 const { WebSocketServer } = require("ws");
 const T = require("../../../v2/transcript.js");
+const { spendOf } = require("../../../v2/term-spend.js"), { DEFAULTS: PRICES } = require("../../../workflow/prices.js");      // the real totals, over the fixture's own messages
 
 const PORT = +process.argv[2] || 8618, ROOT = path.join(__dirname, "..", "..", "..", "public");
+// The REAL live browser (v2/livebrowser.js) runs here too, so the Web tab can be driven in a browser against a real Chrome. It uses its own profile slot ("livetest").
+const LB = require("../../../v2/livebrowser").createLiveBrowser({ slots: ["livetest"], blockedPorts: [PORT], log() {}, leaseWaitMs: 4000 });
+process.on("exit", () => { try { LB.stop(); } catch { /* ignore */ } }); for (const sg of ["SIGINT", "SIGTERM"]) process.on(sg, () => { try { LB.stop(); } catch { /* ignore */ } process.exit(0); });
 const norm = T.createNormalizer(); norm.push(fs.readFileSync(path.join(__dirname, "transcript-real.jsonl"), "utf8"));
 const real = norm.items();
 const now = Date.now(), t0 = (m) => now - m * 60000;
@@ -43,6 +47,7 @@ const GUARD = { t1: { phase: "choose", key: "five_hour@fake", kind: "five_hour",
 const accounts = [{ name: "spare", loggedIn: true },{ name: "work", loggedIn: true }, { name: "personal", loggedIn: true }];
 const usageAll = [{ id: "spare", kind: "claude", name: "spare", pct5h: 94, resetAt: now + 3600e3, pct7d: 40, meters: [], suggest: { from: "spare", to: "work", fromPct: 94, toPct: 31, reason: "spare is at 94% of its 5h limit; work has 69% free" } }, { id: "work", kind: "claude", name: "work", pct5h: 31, resetAt: now + 5 * 3600e3, pct7d: 20, meters: [] }, { id: "personal", kind: "claude", name: "personal", pct5h: 78, resetAt: now + 4 * 3600e3, pct7d: 55, meters: [] }];
 
+const statsOf = (t) => ({ ...(t.stats || { tokens: 63000, window: 200000, pct: 32, model: t.model, title: t.title, partial: false }), spend: spendOf(t.items, PRICES) });
 const summary = (t) => { const { items, stats, ...s } = t; return s; };
 const clients = new Set(), subs = new Map();
 const bcast = (o) => { const s = JSON.stringify(o); for (const c of clients) if (c.readyState === 1) c.send(s); };
@@ -63,14 +68,16 @@ ws.on("connection", (c) => {
   clients.add(c); c.send(JSON.stringify({ type: "ver", v: "fake" }));
   c.send(JSON.stringify({ type: "sessions", sessions: [], folders: {} })); c.send(JSON.stringify({ type: "usage_all", accounts: usageAll }));
   c.on("close", () => { clients.delete(c); for (const s of subs.values()) s.delete(c); });
+  const reply = (o) => { if (c.readyState === 1) c.send(JSON.stringify(o)); return true; };
   c.on("message", async (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
+    if (typeof m.type === "string" && m.type.startsWith("v2_web_")) { LB.handleWs(m, { reply, login: "fake", ws: c }); return; }
     const out = (o) => c.send(JSON.stringify({ ...o, ...(m.rid !== undefined ? { rid: m.rid } : {}) }));
     const t = T_[m.id], err = (error, code) => out({ type: "v2_term_error", id: m.id, op: String(m.type).slice(8), error, code });
     switch (m.type) {
       case "v2_term_list": return out({ type: "v2_term_list", terminals: Object.values(T_).map(summary), accounts });
       case "v2_term_open": if (!t) return err("no such terminal", "no_such_terminal"); if (!subs.has(t.id)) subs.set(t.id, new Set()); subs.get(t.id).add(c);
-        return out({ type: "v2_term_snapshot", id: t.id, summary: summary(t), items: t.items.slice(-(m.limit || 300)), truncatedBefore: t.id === "t4" ? 12 : 0, stats: t.stats || { tokens: 63000, window: 200000, pct: 32, model: t.model, title: t.title, partial: false } });
+        return out({ type: "v2_term_snapshot", id: t.id, summary: summary(t), items: t.items.slice(-(m.limit || 300)), truncatedBefore: t.id === "t4" ? 12 : 0, stats: statsOf(t) });
       case "v2_term_close": if (t && subs.has(t.id)) subs.get(t.id).delete(c); return;
       case "v2_term_send": if (!t) return err("no such terminal", "no_such_terminal"); if (t.status === "needs_you") return err("answer the open question first", "busy"); if (t.status === "stopped") return err("terminal is not running", "not_running");
         out({ type: "v2_term_ack", id: t.id, op: "send" }); upsert(t, user("u" + Date.now(), Date.now(), m.text)); return reply(t, m.text);
@@ -90,6 +97,20 @@ const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, "http://x"), p = u.pathname;
   if (p === "/") { res.writeHead(302, { location: "/v2/" }); return res.end(); }
+  if (LB.matchesAgent(p)) return LB.handleAgent(req, res, u, { sendJson: json });
+  if (p === "/fake/browser-key") return json(res, 200, { key: LB.keyFor(u.searchParams.get("id") || "t4") });      // so a driver can speak as that chat's MCP server
+  // Providers added in Settings (v2/custom-providers.js), kept in memory here. A key is accepted and never returned, like the real one.
+  if (p === "/api/v2/custom-providers") {
+    global.__prov = global.__prov || [];
+    const view = () => global.__prov.map(({ key, ...r }) => ({ ...r, hasKey: !!key }));
+    if (req.method === "GET") return json(res, 200, { ok: true, presets: [{ id: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com/anthropic", modelsUrl: "https://api.deepseek.com/models" }, { id: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api", modelsUrl: "https://openrouter.ai/api/v1/models" }, { id: "local", label: "Local proxy or Ollama (this machine)", baseUrl: "http://127.0.0.1:4000", modelsUrl: "http://127.0.0.1:4000/v1/models", keyOptional: true }, { id: "custom", label: "Other (any Anthropic-compatible endpoint)", baseUrl: "", modelsUrl: "" }], providers: view() });
+    let body = ""; for await (const ch of req) body += ch; const m = JSON.parse(body || "{}");
+    if (m.op === "test") return json(res, 200, m.provider && m.provider.key === "bad" ? { ok: false, error: "the provider did not accept that key" } : { ok: true, count: 3, models: ["deepseek-chat", "deepseek-reasoner", "vendor/model-x"] });
+    if (m.op === "save") { const o = m.provider, old = global.__prov.find((r) => r.id === o.id); const row = { ...o, color: old ? old.color : "#4fd1c5", key: o.key || (old && old.key) || "local" }; global.__prov = old ? global.__prov.map((r) => (r.id === o.id ? row : r)) : [...global.__prov, row]; return json(res, 200, { ok: true, provider: row, providers: view() }); }
+    if (m.op === "remove") { global.__prov = global.__prov.filter((r) => r.id !== m.id); return json(res, 200, { ok: true, id: m.id, providers: view() }); }
+    return json(res, 400, { ok: false, error: "bad op" });
+  }
+  if (p === "/api/v2/accounts") return json(res, 200, { ok: true, accounts: [{ id: "spare", kind: "claude", color: "#8b7bff", default: true }, { id: "work", kind: "claude", color: "#5db8ff", default: false }, { id: "personal", kind: "claude", color: "#ff8fb1", default: false }, { id: "glm", kind: "glm", color: "#ff9d5c", default: false }, ...(global.__prov || []).map((r) => ({ id: r.id, kind: "api", color: r.color, default: false, label: r.label, models: r.models, modelList: r.modelList }))] });
   if (p === "/api/v2/settings") return json(res, 200, { ok: true, settings: { accent: "#6f5cf5", ...(global.__notify ? { notify: global.__notify } : {}) } });
   if (p === "/api/projects") return json(res, 200, { projects: [{ name: "pi-web", path: "C:\\Users\\me\\pi-web", branch: "main" }] });
   if (p === "/api/servers") return json(res, 200, { servers: [] });
@@ -102,9 +123,12 @@ const server = http.createServer(async (req, res) => {
     const rows = Object.values(T_).map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, account: t.account, live: t.live, status: t.status, source: t.source, guard: GUARD[t.id] || null, outside: t.id === "t5" ? { pid: 5150, account: t.account, since: now - 3600e3 } : null }));
     const outside = [{ sid: "9a0f0c1e-0000-4000-8000-000000000001", pid: 6240, account: "work", cwd: "C:\\Users\\me\\pi-web", name: "pi-web-11", startedAt: now - 1800e3, entrypoint: "cli" }];
     const usage = [{ name: "spare", percent: 94, ok: false, loggedIn: true }, { name: "work", percent: 31, ok: true, loggedIn: true }, { name: "personal", percent: 78, ok: true, loggedIn: true }];
-    return json(res, 200, { ok: true, available: true, terminals: rows, outside, projects: ["pi-web"], accounts: ["spare", "work", "personal"], usage, stopAt: 93, modes: [] });
+    return json(res, 200, { ok: true, available: true, terminals: rows, outside, projects: ["pi-web"], accounts: ["spare", "work", "personal"], accountStatus: [{ name: "spare", loggedIn: true, email: "spare@example.com", expiresAt: null }, { name: "work", loggedIn: true, email: "work@example.com", expiresAt: null }, { name: "personal", loggedIn: true, email: "personal@example.com", expiresAt: null }, { name: "glm", loggedIn: false, email: "", expiresAt: null }], usage: [...usage, { name: "glm", percent: null, ok: false, loggedIn: false }], stopAt: 93, modes: [] });      // glm: `claude auth status` has no login for an API key
   }
   if (p === "/api/v2/push/status") return json(res, 200, { ok: true, publicKey: "x", subscriptions: 0, prefs: { needsYou: true, failed: true, review: true, anyFinish: false } });
+  if (p === "/api/v2/providers") return json(res, 200, { ok: true, at: Date.now(), accounts: {      // the shape of v2/provider-usage.js
+    glm: { kind: "glm", ok: true, login: "API key", plan: "GLM Coding Lite", limits: [{ label: "Weekly limit", pct: 19, resetAt: Date.now() + 26 * 3600e3 }, { label: "5-hour limit", pct: 0, resetAt: null }], tools: { used: 2, total: 100, resetAt: Date.now() + 12 * 86400e3 } },
+    copilot: { kind: "copilot", ok: true, via: "gh", login: "someone", plan: "business", credits: { unlimited: false, entitlement: 50000, remaining: 22496, usedPct: 55.1, resetAt: Date.now() + 11 * 86400e3 } } } });
   if (p === "/api/v2/term") return json(res, 200, { ok: true, terminals: Object.values(T_).map(summary), accounts });
   let m = /^\/api\/v2\/term\/(t\d+)\/transcript$/.exec(p);
   if (m && T_[m[1]]) { const t = T_[m[1]]; return json(res, 200, { ok: true, summary: summary(t), items: t.items, truncatedBefore: 0, stats: t.stats || null }); }

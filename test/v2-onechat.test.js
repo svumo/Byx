@@ -129,6 +129,21 @@ test("queue: Stop pauses it (the person just aborted), Send now ends the pause, 
   assert.match(queueHint({ status: "running" }), /while this chat is open/);
 });
 
+test("queue: sendNow hands back the chosen message whatever Claude is doing, first in line, ending a pause; never while the guard holds the terminal or one is in flight", async () => {
+  const { createFollowQueue } = await lib("termQueue.js"); let t = 1000;
+  const q = createFollowQueue({ now: () => t, settleMs: 3000 });
+  const a = q.add("t1", { text: "a" }).item, b = q.add("t1", { text: "b" }).item, c = q.add("t1", { text: "c" }).item;
+  q.pause("t1");
+  assert.equal(q.sendNow("t1", b.qid, { held: true }), null, "the usage guard or an account move holds the terminal");
+  assert.equal(q.sendNow("t1", "nope"), null, "no such message");
+  const it = q.sendNow("t1", b.qid); assert.equal(it.qid, b.qid); assert.equal(q.isPaused("t1"), false, "the pause (Stop) ends");
+  assert.deepEqual(q.list("t1").map((i) => i.text), ["b", "a", "c"], "the chosen one goes first, the rest keep their order");
+  assert.ok(q.begin("t1", b.qid)); assert.equal(q.sendNow("t1", a.qid), null, "one at a time: b is on its way");
+  q.fail("t1", b.qid, "boom"); assert.equal(q.list("t1")[0].error, "boom");
+  assert.equal(q.sendNow("t1", b.qid).error, "", "Send now on a failed message retries it");
+  q.done("t1", b.qid); assert.deepEqual(q.list("t1").map((i) => i.text), ["a", "c"]);
+});
+
 test("chip model lists follow the account table's kind (not the name glm)", async () => {
   const A = await lib("accounts.js"), C = await lib("termControls.js");
   A.setAccounts([{ id: "spare", kind: "claude" }, { id: "zed", kind: "glm" }, { id: "glm", kind: "claude" }]);

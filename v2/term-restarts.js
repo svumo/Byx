@@ -38,11 +38,38 @@ function createRestarts({ terms, bad, sleep, log = () => {}, moving = () => fals
     if (!answered && /switch\s*model\?/i.test(last)) terms.write(t.id, "\x1b");           // a question we could not answer: do not leave it open on the screen
     return { ok: false, why: answered ? "Claude Code did not confirm the change" : "Claude Code did not take the /model line" };
   }
+  // A Copilot model is a launch flag (--model), so changing it restarts the terminal on the same session, like a mode change. "auto" = no flag.
+  async function copilotModel(t, w, c, status) {
+    const old = t.model, wasLive = !!t.p, fresh = !hasTranscript(t);
+    try { terms.setModel(t.id, c.model); } catch (e) { throw bad(String((e && e.message) || e).slice(0, 200), "failed"); }
+    w.model = "";
+    if (!wasLive) { setImmediate(() => update(w)); return { op: "model", model: c.model, changed: true, restarted: false }; }
+    lock(t);
+    let stuck = false;
+    try {
+      terms.kill(t.id);
+      for (const end = Date.now() + restartStopMs; t.p && Date.now() < end;) await sleep(50);
+      if (t.p) { stuck = true; throw new Error("the terminal did not stop"); }
+      terms.resume(t.id, { fresh });
+      try { await terms.waitReady(t, { timeoutMs: restartReadyMs }); }
+      catch (e) { if (!t.p || (e && e.code === "not_logged_in")) throw e; log("terminal bridge: " + t.id + " is slow to start on " + c.model + ": " + String((e && e.message) || e).slice(0, 120)); }
+    } catch (e) {
+      const why = String((e && e.message) || e).slice(0, 160);
+      try { terms.setModel(t.id, old); } catch { /* the terminal is gone */ }
+      if (stuck) throw bad("the terminal did not stop, so it is still on the old model (nothing changed)", "failed");
+      if (!t.p) { try { terms.resume(t.id, { fresh }); } catch (e2) { log("terminal bridge: could not restart " + t.id + ": " + String((e2 && e2.message) || e2).slice(0, 120)); } }
+      setImmediate(() => update(w));
+      throw bad("could not restart on " + c.model + ": " + why + (t.p ? "; the terminal is back on the old model" : "; the terminal is stopped, press Resume"), "failed");
+    } finally { unlock(t); }
+    setImmediate(() => update(w));
+    return { op: "model", model: c.model, changed: true, restarted: true };
+  }
   async function model(t, w, m, status) {
     const c = OPS.checkModel(t.account, m.model); if (!c.ok) throw bad(c.error);
-    const why = OPS.changeBlocked("model", status); if (why) throw bad(why, "busy");
+    const why = OPS.changeBlocked("model", status, t.account); if (why) throw bad(why, "busy");
     settled(t.id);
-    if (t.model === c.model) return { op: "model", model: c.model, changed: false };
+    if ((t.model || (OPS.kindOf(t.account) === "copilot" ? "auto" : "")) === c.model) return { op: "model", model: c.model, changed: false };
+    if (OPS.kindOf(t.account) === "copilot") return copilotModel(t, w, c, status);
     lock(t);                                                             // one change at a time; nothing else (not the guard either) may type into the line while /model is going in
     let res;
     try {
@@ -57,8 +84,8 @@ function createRestarts({ terms, bad, sleep, log = () => {}, moving = () => fals
     return { op: "model", model: c.model, changed: true };
   }
   async function mode(t, w, m, status) {
-    const c = OPS.checkMode(m.mode); if (!c.ok) throw bad(c.error);
-    const why = OPS.changeBlocked("mode", status); if (why) throw bad(why, "busy");
+    const c = OPS.checkMode(m.mode, t.account); if (!c.ok) throw bad(c.error);
+    const why = OPS.changeBlocked("mode", status, t.account); if (why) throw bad(why, "busy");
     settled(t.id);
     const old = t.permissionMode, shown = w.permMode || old;
     if (old === c.mode && shown === c.mode) return { op: "mode", mode: c.mode, restarted: false };

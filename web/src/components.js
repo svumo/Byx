@@ -64,6 +64,13 @@ export function armedButton({ label, confirmLabel = "Confirm", onConfirm, varian
   return b;
 }
 
+/** The hamburger in every page header: opens the drawer on a phone, brings the sidebar back on a desktop (app.js listens for pi:sidebar). Hidden above 899px by .only-narrow unless the sidebar is folded. */
+export const menuButton = () => h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("pi:sidebar")) }, icon("menu", 20));
+/** The page header every screen shares: the menu button, the title, then anything trailing (a .grow spacer is added before the trailing items). */
+export function topbar(title, ...trailing) {
+  const rest = trailing.filter(Boolean);
+  return h("header", { class: "chat-head" }, menuButton(), h("div", { class: "chat-title" }, h("b", null, title)), ...(rest.length ? [h("span", { class: "grow" }), ...rest] : []));
+}
 export const iconButton = (name, label, onClick) => h("button", { class: "iconbtn", type: "button", "aria-label": label, title: label, onClick }, icon(name, 18));
 
 let openMenu = null;

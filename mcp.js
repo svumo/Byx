@@ -20,7 +20,7 @@ function strings(def) {
   const out = [];
   const add = (v) => { if (typeof v === "string") out.push(v); };
   if (!def || typeof def !== "object") return out;
-  add(def.url); add(def.command); (Array.isArray(def.args) ? def.args : []).forEach(add);
+  add(def.url); add(def.command); add(def.headersHelper); (Array.isArray(def.args) ? def.args : []).forEach(add);
   for (const k of ["env", "headers"]) if (def[k] && typeof def[k] === "object") Object.values(def[k]).forEach(add);
   return out;
 }
@@ -35,7 +35,10 @@ function toClaude(def) {
   if (!def || typeof def !== "object") return null;
   const pick = (o) => (o && typeof o === "object" && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([, v]) => typeof v === "string")) : undefined);
   if (typeof def.url === "string" && def.url) {
-    const out = { type: def.type === "sse" ? "sse" : "http", url: def.url }; const h = pick(def.headers); if (h && Object.keys(h).length) out.headers = h; return out;
+    const out = { type: def.type === "sse" ? "sse" : "http", url: def.url }; const h = pick(def.headers); if (h && Object.keys(h).length) out.headers = h;
+    // headersHelper: a command Claude Code runs when it connects; the JSON it prints becomes the request headers, so no token is stored anywhere (an http server only)
+    if (typeof def.headersHelper === "string" && def.headersHelper.trim()) out.headersHelper = def.headersHelper;
+    return out;
   }
   if (typeof def.command === "string" && def.command) {
     const out = { type: "stdio", command: def.command, args: (Array.isArray(def.args) ? def.args : []).filter((a) => typeof a === "string") }; const e = pick(def.env); if (e && Object.keys(e).length) out.env = e; return out;

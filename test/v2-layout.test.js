@@ -1,0 +1,72 @@
+// Sidebar / details panel sizing (web/src/lib/layout.js): pure clamping and drag maths, so the drag handles are tested without a browser.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("path");
+const { pathToFileURL } = require("url");
+const lib = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", f)).href);
+const settings = require("../v2/settings.js");
+
+test("limits match the server's validator, so a saved width is never refused", async () => {
+  const L = await lib("layout.js");
+  assert.deepEqual([L.LIMITS.sidebar.min, L.LIMITS.sidebar.max], [200, 420]); assert.deepEqual([L.LIMITS.panel.min, L.LIMITS.panel.max], [280, 1200]);
+  for (const [kind, key] of [["sidebar", "width"], ["panel", "panelWidth"]]) {
+    assert.equal(settings.validate({ sidebar: { [key]: L.LIMITS[kind].min } }).ok, true); assert.equal(settings.validate({ sidebar: { [key]: L.LIMITS[kind].max } }).ok, true);
+    assert.equal(settings.validate({ sidebar: { [key]: L.LIMITS[kind].min - 1 } }).ok, false); assert.equal(settings.validate({ sidebar: { [key]: L.LIMITS[kind].max + 1 } }).ok, false);
+  }
+});
+
+test("clampWidth: whole numbers inside the limits; junk falls back to the default", async () => {
+  const L = await lib("layout.js");
+  assert.equal(L.clampWidth("sidebar", 300), 300); assert.equal(L.clampWidth("sidebar", 50), 200); assert.equal(L.clampWidth("sidebar", 9999), 420); assert.equal(L.clampWidth("sidebar", 300.6), 301);
+  for (const v of [undefined, null, "300", NaN, Infinity, {}]) assert.equal(L.clampWidth("sidebar", v), 264, String(v));
+  assert.equal(L.clampWidth("panel", undefined), 340); assert.equal(L.clampWidth("panel", 100), 280);
+});
+
+test("dragWidth: the sidebar's handle is on its right edge (drag right = wider), the panel's on its left edge (drag left = wider); always clamped", async () => {
+  const L = await lib("layout.js");
+  assert.equal(L.dragWidth("sidebar", 264, 40), 304); assert.equal(L.dragWidth("sidebar", 264, -40), 224); assert.equal(L.dragWidth("sidebar", 264, 900), 420); assert.equal(L.dragWidth("sidebar", 264, -900), 200);
+  assert.equal(L.dragWidth("panel", 340, -60), 400); assert.equal(L.dragWidth("panel", 340, 60), 280); assert.equal(L.dragWidth("panel", 340, -900), 1200); assert.equal(L.dragWidth("panel", 340, -500), 840);
+});
+
+test("keyWidth: arrows nudge the way the handle moves, Shift is a bigger step, Home resets, other keys do nothing", async () => {
+  const L = await lib("layout.js");
+  assert.equal(L.keyWidth("sidebar", 264, "ArrowRight", false), 280); assert.equal(L.keyWidth("sidebar", 264, "ArrowLeft", false), 248); assert.equal(L.keyWidth("sidebar", 264, "ArrowRight", true), 328);
+  assert.equal(L.keyWidth("panel", 340, "ArrowLeft", false), 356, "the panel's handle is on its left edge: left is wider"); assert.equal(L.keyWidth("panel", 340, "ArrowRight", false), 324);
+  assert.equal(L.keyWidth("sidebar", 400, "Home", false), 264); assert.equal(L.keyWidth("panel", 400, "Home", false), 340);
+  assert.equal(L.keyWidth("sidebar", 420, "ArrowRight", false), 420, "stays at the limit"); assert.equal(L.keyWidth("sidebar", 264, "a", false), null);
+});
+
+test("readLayout: what the sidebar setting means for the shell, with defaults for anything missing or wrong", async () => {
+  const L = await lib("layout.js");
+  assert.deepEqual(L.readLayout({}), { width: 264, panelWidth: 340, hidden: false });
+  assert.deepEqual(L.readLayout({ width: 300, panelWidth: 400, hidden: true }), { width: 300, panelWidth: 400, hidden: true });
+  assert.deepEqual(L.readLayout({ width: "x", panelWidth: 5, hidden: "yes" }), { width: 264, panelWidth: 280, hidden: false });
+  assert.deepEqual(L.readLayout(null), { width: 264, panelWidth: 340, hidden: false });
+});
+
+test("sections: the saved order is cleaned (unknown and repeated ids dropped, missing ones appended in the default order)", async () => {
+  const L = await lib("layout.js");
+  assert.deepEqual(L.SECTIONS, ["servers", "projects", "earlier", "archive"]);
+  assert.deepEqual(L.sectionOrder(undefined), L.SECTIONS); assert.deepEqual(L.sectionOrder([]), L.SECTIONS); assert.deepEqual(L.sectionOrder("x"), L.SECTIONS);
+  assert.deepEqual(L.sectionOrder(["projects", "servers"]), ["projects", "servers", "earlier", "archive"]);
+  assert.deepEqual(L.sectionOrder(["archive", "nope", "archive", "projects"]), ["archive", "projects", "servers", "earlier"]);
+});
+
+test("sections: the server's validator accepts exactly the section ids the page knows", async () => {
+  const L = await lib("layout.js");
+  assert.equal(settings.validate({ sidebar: { sectionOrder: L.SECTIONS } }).ok, true);
+  assert.deepEqual(settings.validate({ sidebar: { sectionOrder: ["projects", "servers"] } }).value, { sidebar: { sectionOrder: ["projects", "servers"] } });
+  for (const bad of [["nav"], ["projects", "projects"], "projects", [1], ["servers", "projects", "earlier", "archive", "servers"], [{}]]) assert.equal(settings.validate({ sidebar: { sectionOrder: bad } }).ok, false, JSON.stringify(bad));
+});
+
+test("moveSection: a step skips sections that are not showing; a drop lands after a lower target and before a higher one", async () => {
+  const L = await lib("layout.js");
+  const order = ["servers", "projects", "earlier", "archive"];
+  assert.deepEqual(L.moveSection(order, ["servers", "projects", "archive"], "projects", -1), ["projects", "servers", "earlier", "archive"]);
+  assert.deepEqual(L.moveSection(order, ["servers", "projects", "archive"], "projects", 1), ["servers", "earlier", "archive", "projects"], "earlier is hidden, so one step down passes archive");
+  assert.deepEqual(L.moveSection(order, order, "servers", -1), order, "the first cannot go up"); assert.deepEqual(L.moveSection(order, order, "archive", 1), order);
+  assert.deepEqual(L.moveSection(order, order, "nope", 1), order);
+  assert.deepEqual(L.dropSection(order, "servers", "earlier"), ["projects", "earlier", "servers", "archive"], "dragged down: after the target");
+  assert.deepEqual(L.dropSection(order, "archive", "projects"), ["servers", "archive", "projects", "earlier"], "dragged up: before the target");
+  assert.deepEqual(L.dropSection(order, "servers", "servers"), order);
+});

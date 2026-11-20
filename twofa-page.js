@@ -1,5 +1,6 @@
 // The Security page (/2fa): set up, scan, replace the authenticator. Plain HTML + forms, no script (the CSP forbids inline script anyway).
 const qrcode = require("./vendor/qrcode-generator");
+const { MARK_IMG, byxHtml } = require("./brand-svg");      // an <img>, not inline svg: this page's tests rely on "no <svg unless a QR was just made"
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 // An SVG QR code (white background, black modules, 4-module quiet zone as the spec asks) drawn as ONE path so it stays small and crisp.
@@ -30,7 +31,7 @@ function renderTwofa({ state, seed = null, name = "server", message = "", passke
     body += "<h2>Two-step sign-in is ON</h2><p>Each device asks for " + (totpOn && passkeys.length ? "a code from your authenticator app or a passkey" : passkeys.length ? "a passkey" : "a code from your authenticator app") + " once every 24 hours.</p>" +
       (totpOn ? "<p>Got a new phone, or lost the app? Make a new QR, scan it, and confirm with the first code. Nothing changes until you confirm.</p>" + post("reset", "Reset the authenticator app / new phone") : "<p>Prefer a code from an authenticator app too?</p>" + post("create", "Also set up an authenticator app", "ghost"));
   } else {
-    body += "<h2>Two-step sign-in is OFF</h2><p>Anyone on your allowed devices can open Byx without a code. Turn it on to also require a code from your phone.</p>" + post("create", "Set up two-step sign-in");
+    body += "<h2>Two-step sign-in is OFF</h2><p>Anyone on your allowed devices can open " + byxHtml("Byx") + " without a code. Turn it on to also require a code from your phone.</p>" + post("create", "Set up two-step sign-in");
   }
   // Passkeys (Dashlane, Face ID / Touch ID, Windows Hello, a security key): an alternative to the code, or in addition to it.
   const when = (iso) => (iso ? String(iso).slice(0, 10) : "never");
@@ -41,7 +42,7 @@ function renderTwofa({ state, seed = null, name = "server", message = "", passke
     '<p class="fine">Passkeys only work on the secure address (https), not the plain http one. Choose Dashlane when your browser or phone asks where to save it.</p><script src="/passkey.js"></script>';
   return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">' +
     '<title>Security - Byx</title><link rel="icon" href="/icon-192.png"><link rel="manifest" href="/manifest.json">' +
-    '<script src="/design/theme.js"></script><link rel="stylesheet" href="/design/tokens.css"><link rel="stylesheet" href="/design/pages.css"></head><body><main>' +
-    '<a class="back" href="/">&larr; Back to Byx</a><h1>Security</h1>' + (message ? '<p class="note" role="status">' + esc(message) + "</p>" : "") + body + "</main></body></html>";
+    '<script src="/design/theme.js"></script><link rel="stylesheet" href="/design/tokens.css"><link rel="stylesheet" href="/design/pages.css"></head><body><main>' + MARK_IMG +
+    '<a class="back" href="/">&larr; Back to ' + byxHtml("Byx") + '</a><h1>Security</h1>' + (message ? '<p class="note" role="status">' + byxHtml(esc(message)) + "</p>" : "") + body + "</main></body></html>";
 }
 module.exports = { renderTwofa, qrSvg, otpauthUri };

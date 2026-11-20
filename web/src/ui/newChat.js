@@ -4,10 +4,11 @@
 // Plan mode starts the terminal in plan mode. The model choices and the message shape live in lib/newChatModels.js.
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { chip, segmented, meter, menu } from "../components.js";
+import { chip, segmented, meter, menu, topbar } from "../components.js";
 import { createComposer } from "./composer.js";
 import { openFolderPicker } from "./folderPicker.js";
-import { accountList, accountColor, accountOrDefault, accountKind, usageMap, baseName, projectOf, workflowProjectId } from "../lib/group.js";
+import { lockup, byxText } from "../lib/brand.js";
+import { accountList, accountColor, accountOrDefault, accountKind, modelKind, usageMap, baseName, projectOf, workflowProjectId } from "../lib/group.js";
 import { modelsFor, modelStorageKey, termModel, modelLabel as labelOf, newChatMessage, folderIssue, createStartTracker, chooseAccount, chatStartable } from "../lib/newChatModels.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
@@ -24,7 +25,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor }) {
   // Optional, for the picked workflow's run only: the branch to start from and a name for the new branch the work goes on.
   let baseSel = "", branchName = "", branchInfo = null;
   const loadBranches = () => { branchInfo = null; if (!chosen) return; const id = chosen.id; ws.call({ type: "wf_branches", workflowId: id, id }, 60000).then((r) => { if (chosen && chosen.id === id && r && r.ok) { branchInfo = { base: r.base, branches: r.branches }; lastSig = ""; redraw(); } }).catch(() => {}); };
-  const kind = () => accountKind(account);
+  const kind = () => modelKind(account);
   const modelKey = () => modelStorageKey(kind());
   const modelId = () => termModel(kind(), ls.get(modelKey(), ""));
   const modelLabel = () => labelOf(kind(), modelId());
@@ -37,10 +38,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor }) {
   });
   const ctxRow = h("div", { class: "hero-ctx" });
   const msg = h("div", { class: "hero-msg", role: "status" });
-  const topbar = h("header", { class: "chat-head" },
-    h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("pi:sidebar")) }, icon("menu", 20)),
-    h("div", { class: "chat-title" }, h("b", null, "New chat")));
-  const el = h("section", { class: "newchat", "aria-label": "New chat" }, topbar, h("div", { class: "nc-body" }, h("div", { class: "hero" }, title, composer.el, ctxRow, msg)));
+  const el = h("section", { class: "newchat", "aria-label": "New chat" }, topbar("New chat"), h("div", { class: "nc-body" }, h("div", { class: "hero" }, lockup(48), title, composer.el, ctxRow, msg)));
 
   function flash(kind, text) { msg.className = "hero-msg " + kind; msg.textContent = text; }
 
@@ -106,7 +104,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor }) {
       h("span", { class: "grow" }),
       chip({ label: [modelLabel(), " ", icon("chevron", 12)], onClick: (e) => menu(e.currentTarget, modelsFor(kind()).map((m) => ({ label: m[1], value: m[0], selected: m[0] === modelId() })), (it) => { ls.set(modelKey(), it.value); redraw(); }), title: "Model" }),
       chip({ label: [pref === "auto" ? "Auto · " + account : account, u[account] ? meter(u[account].pct, { small: true }) : null, u[account] ? h("span", { class: "mono" }, u[account].pct + "%") : null, " ", icon("chevron", 12)], dot: accountColor(account),
-        onClick: (e) => menu(e.currentTarget, [{ label: "Auto (most usage left)", value: "auto", selected: pref === "auto", hint: "now " + pick().account }, ...accountList().map((a) => ({ label: a.id, dot: a.color, hint: u[a.id] ? u[a.id].pct + "% · " + (u[a.id].win || "5h") : "", selected: pref === a.id, value: a.id }))], (it) => { pref = it.value; ls.set("pi.v2.accountPref", pref); account = pick().account; redraw(); }),
+        onClick: (e) => menu(e.currentTarget, [{ label: "Auto (most usage left)", value: "auto", selected: pref === "auto", hint: "now " + pick().account }, ...accountList().map((a) => ({ label: a.label || a.id, dot: a.color, hint: u[a.id] ? u[a.id].pct + "% · " + (u[a.id].win || "5h") : "", selected: pref === a.id, value: a.id }))], (it) => { pref = it.value; ls.set("pi.v2.accountPref", pref); account = pick().account; redraw(); }),
         title: "Account for this chat. Auto picks the one with the most usage left when you send; a picked account that is nearly out is swapped too. It stays fixed for the whole chat." }));
   }
 
@@ -167,7 +165,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor }) {
   function redraw() { lastSig = ""; const st = getState(); drawTitle(st); drawChips(st); drawCtx(st); }
   function drawTitle(st) {
     const proj = projectOf(project, st.projects);
-    title.textContent = "What should " + (proj ? proj.name : project ? baseName(project) : "Byx") + " work on?";
+    title.replaceChildren(...byxText("What should " + (proj ? proj.name : project ? baseName(project) : "Byx") + " work on?"));      // every Byx in the font, including a project that has the name in it
   }
 
   return {

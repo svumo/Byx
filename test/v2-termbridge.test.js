@@ -14,7 +14,7 @@ const until = async (cond, ms = 2000) => { const end = Date.now() + ms; while (D
 function rig(over = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-")), eventsFile = path.join(dir, "t1.events.jsonl"), transcript = path.join(dir, SID + ".jsonl");
   fs.copyFileSync(path.join(FX, "events-real.jsonl"), eventsFile); fs.copyFileSync(path.join(FX, "transcript-real.jsonl"), transcript);
-  const calls = { write: [], submit: [], create: [], resume: [], kill: [], copy: [], ready: [], remove: [], typed: [], model: [], mode: [], resumeOpts: [] }, T = new Map();
+  const calls = { perm: [], write: [], submit: [], create: [], resume: [], kill: [], copy: [], ready: [], remove: [], typed: [], model: [], mode: [], resumeOpts: [] }, T = new Map();
   const mk = (id, o = {}) => ({ id, name: "probe", cwd: "C:\\work\\probe", status: "idle", needsInput: null, p: { pid: 42 }, pid: 42, buf: "", outTotal: 0, subs: new Set(), eventsFile, transcript, account: "personal", model: "", permissionMode: "default",
     source: "ui", createdAt: 1000, lastActiveAt: null, turns: 2, sid: SID, exitCode: null, turnStart: 0, sessionStarted: true, lastPrompt: "", lastText: "", ...o });
   const t1 = mk("t1", { allowedTools: ["Bash(git:*)"], disallowedTools: ["WebFetch"] }); T.set("t1", t1);
@@ -26,12 +26,14 @@ function rig(over = {}) {
     interrupt: (id, opts = {}) => {
       calls.write.push([id, "\x1b"]); const t = T.get(id); if (!t || !t.p) return false;
       if (opts.person) { t.needsInput = null; t.interruptedAt = Date.now(); }
-      const ts = t.turnStart; const tm = setTimeout(() => { if (t.p && t.status === "busy" && t.turnStart === ts) { t.status = "idle"; t.needsInput = null; } if (opts.onSettled) opts.onSettled(); }, opts.settleMs != null ? opts.settleMs : 2000); tm.unref();
+      const ts = t.turnStart; const tm = setTimeout(() => { if (t.p && t.status === "busy" && t.turnStart === ts && !over.interruptNoSettle) { t.status = "idle"; t.needsInput = null; } if (opts.onSettled) opts.onSettled(); }, opts.settleMs != null ? opts.settleMs : 2000); tm.unref();       // interruptNoSettle: Claude is slow to stop (a long tool), so no idle follows
       return true;
     },
     takeInterrupted: (id) => { const t = T.get(id); if (!t || !t.interruptedAt) return false; t.interruptedAt = 0; return true; },
     flagNeeds: (id, flag) => { const t = T.get(id); if (!t || t.needsInput || !flag) return false; t.needsInput = flag; return true; },
     clearNeeds: (id, o = {}) => { const t = T.get(id); if (!t || !t.needsInput || (o.screenOnly && !/^screen_/.test(String(t.needsInput.type)))) return false; t.needsInput = null; return true; },
+    permRequest: (id) => (T.get(id) || {}).permReq || null,      // a request the PermissionRequest hook is holding (terminal-perm.js)
+    answerPermission: (id, o) => { calls.perm.push([id, o]); const t = T.get(id); if (!t || !t.permReq) return false; t.permReq = null; t.needsInput = null; return true; },
     setChanging: (id, on) => { const t = T.get(id); if (t) t.changing = !!on; },
     write: (id, d, opts = {}) => { calls.write.push([id, d]); const t = T.get(id); if (!t || !t.p) return false; if (!opts.keepNeeds) t.needsInput = null; if (d === "1" && t.dialogOpen) { t.dialogOpen = false; const s = "  ⎿  Set model to Sonnet 5.5 and saved as your default\r\n"; t.buf += s; t.outTotal += s.length; } return true; },
     submit: async (id, text) => { calls.submit.push([id, text]); },
@@ -56,7 +58,7 @@ function rig(over = {}) {
   };
   const sent = [], pushed = [];
   const bridge = B.createBridge({ terms, dataDir: dir, projScan: () => [{ name: "probe", path: "C:\\work\\probe" }, { name: "other", path: "C:\\work\\other" }], bcast: (o) => sent.push(o), push: { notify: (n) => { pushed.push(n); return Promise.resolve({}); } },
-    home: "C:\\Users\\me", accounts: ["spare", "work", "personal"], createAccounts: over.createAccounts, attachments: over.attachments, piHistory: over.piHistory, dirExists: over.dirExists, defaultAccount: () => "spare", formOpts: over.formOpts, formHoldMs: over.formHoldMs, pollMs: 50, interruptMs: 30, modelSettleMs: 0, modelDialogMs: 500, restartStopMs: 400, worktreeRoot: path.join(dir, "wt"), git: over.git, guard: over.guard, usage: over.usage, log: () => {} });
+    home: "C:\\Users\\me", accounts: ["spare", "work", "personal"], createAccounts: over.createAccounts, attachments: over.attachments, piHistory: over.piHistory, dirExists: over.dirExists, defaultAccount: () => "spare", formOpts: over.formOpts, formHoldMs: over.formHoldMs, pollMs: 50, interruptMs: 30, forceWaitMs: 300, modelSettleMs: 0, modelDialogMs: 500, restartStopMs: 400, worktreeRoot: path.join(dir, "wt"), git: over.git, guard: over.guard, usage: over.usage, log: () => {} });
   const msgs = [], ws = new EventEmitter(), ctx = { reply: (o) => { msgs.push(o); }, login: "me@x", ws };
   const ask = async (m, expect) => { const n = msgs.length; assert.equal(bridge.handleWs(m, ctx), true); if (expect === null) { await new Promise((x) => setTimeout(x, 20)); return msgs.slice(n); } await until(() => msgs.length > n && (!expect || msgs.slice(n).some((x) => x.type === expect))); return msgs.slice(n); };
   const append = (file, ...lines) => fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + "\n").join(""));
@@ -198,6 +200,33 @@ test("send after Stop: the input box is cleared first (Claude Code puts a prompt
   await r.ask({ type: "v2_term_send", id: "t1", text: "next", rid: 1 }, "v2_term_ack");
   assert.deepEqual(r.calls.write.slice(-2), [["t1", "\x1b"], ["t1", "\x15"]]); assert.deepEqual(r.calls.submit.at(-1), ["t1", "next"]);
   await r.ask({ type: "v2_term_send", id: "t1", text: "again", rid: 2 }, "v2_term_ack"); assert.equal(r.calls.write.filter(([, k]) => k === "\x15").length, 1, "only once per Stop");
+});
+
+test("send with force while Claude is working: Escape once, wait for idle, clear the box (Ctrl+U), then the message; the ack says it interrupted", async () => {
+  const r = rig(); r.t1.status = "busy"; r.t1.turnStart = 55; r.sync();
+  const [ack] = await r.ask({ type: "v2_term_send", id: "t1", text: "do this instead", force: true, rid: 1 }, "v2_term_ack");
+  assert.equal(ack.interrupted, true); assert.equal(r.t1.status, "idle");
+  assert.deepEqual(r.calls.write.filter(([, k]) => k === "\x1b" || k === "\x15"), [["t1", "\x1b"], ["t1", "\x15"]], "one Escape, then the clear: never two Escapes (a double Escape opens Claude Code's rewind)");
+  assert.deepEqual(r.calls.submit.at(-1), ["t1", "do this instead"]);
+});
+
+test("send with force when Claude is already idle (the turn ended between the click and the send): no Escape, no clear, just the message", async () => {
+  const r = rig();
+  const [ack] = await r.ask({ type: "v2_term_send", id: "t1", text: "hello", force: true, rid: 1 }, "v2_term_ack");
+  assert.ok(!ack.interrupted); assert.equal(r.calls.write.filter(([, k]) => k === "\x1b" || k === "\x15").length, 0); assert.deepEqual(r.calls.submit.at(-1), ["t1", "hello"]);
+});
+
+test("send with force never presses Escape over an open prompt (Escape would answer it with a denial): refused as busy, nothing typed", async () => {
+  const r = rig(); r.t1.status = "busy"; r.t1.needsInput = { type: "permission_prompt", message: "Claude needs your permission", at: 9 }; r.sync();
+  const [e] = await r.ask({ type: "v2_term_send", id: "t1", text: "x", force: true, rid: 1 }, "v2_term_error");
+  assert.equal(e.code, "busy"); assert.equal(r.calls.write.length, 0); assert.equal(r.calls.submit.length, 0);
+});
+
+test("send with force: if Claude does not stop in time the message is NOT typed (busy), and no second Escape is sent", async () => {
+  const r = rig({ interruptNoSettle: true }); r.t1.status = "busy"; r.t1.turnStart = 55; r.sync();
+  const [e] = await r.ask({ type: "v2_term_send", id: "t1", text: "x", force: true, rid: 1 }, "v2_term_error");
+  assert.equal(e.code, "busy"); assert.match(e.error || e.message || "", /did not stop/i);
+  assert.equal(r.calls.submit.length, 0); assert.equal(r.calls.write.filter(([, k]) => k === "\x1b").length, 1);
 });
 
 test("create: account checked, folder only from a registered project or home, worktree via git, first message once ready", async () => {
@@ -607,4 +636,60 @@ test("no emulator (terms.screenLines missing): a hook prompt is still read from 
   const r = rig(); r.t1.needsInput = { type: "permission_prompt", message: "m", at: 9 }; r.t1.buf = SCREEN; r.sync();
   const n = sumOf(r).needs; assert.equal(n.kind, "permission"); assert.ok(n.options.length >= 2);
   r.t1.needsInput = null; r.sync(); r.sync(); assert.equal(sumOf(r).status, "idle");
+});
+
+test("startFrom: a chat begun from a terminal (a /btw answer) uses its folder and creatable account, and its first message is the text", async () => {
+  const r = rig({ dirExists: () => true });
+  const out = await r.bridge.startFrom("t1", { name: "Side: why", text: "background" });
+  assert.equal(out.type, "v2_term_created"); assert.equal(out.terminal.id, "t2");
+  assert.deepEqual([r.calls.create[0].cwd, r.calls.create[0].account, r.calls.create[0].name], ["C:\\work\\probe", "personal", "Side: why"]);
+  assert.ok(await until(() => r.calls.submit.length === 1)); assert.deepEqual(r.calls.submit[0], ["t2", "background"]);
+  await assert.rejects(r.bridge.startFrom("nope", { text: "x" }), /no such terminal/);
+  const gone = rig({ dirExists: () => false }); await gone.bridge.startFrom("t1", { text: "x" });
+  assert.equal(gone.calls.create[0].cwd, "C:\\Users\\me", "a folder that no longer exists falls back to home");
+});
+
+test("held permission (PermissionRequest hook): the card comes from the request, and the answer goes back through the hook, never as a keypress", async () => {
+  const r = rig(); r.t1.status = "busy";
+  const hold = (canAlways, at) => { r.t1.permReq = { rid: "aaaaaa", at, tool: "Bash", label: "npm test", preview: '{"command":"npm test"}', canAlways }; r.t1.needsInput = { type: "permission_hook", hook: true, message: "Allow Bash: npm test?", at }; };
+  hold(true, 11);
+  const n = (r.sync(), sumOf(r)).needs;
+  assert.equal(n.kind, "permission"); assert.equal(n.via, "hook"); assert.equal(n.tool, "Bash"); assert.match(n.preview, /npm test/); assert.equal(n.question, "Allow Bash: npm test?");
+  assert.deepEqual(n.options.map((o) => [o.n, o.choice]), [[1, "allow_once"], [2, "allow_task"], [3, "deny"], [4, null]]); assert.deepEqual(n.choices, ["allow_once", "allow_task", "deny"]);
+  const ans = async (m) => (await r.ask({ type: "v2_term_answer", id: "t1", ...m }, "v2_term_ack"))[0];
+  assert.equal((await ans({ choice: "allow_task" })).n, 2); assert.deepEqual(r.calls.perm[0], ["t1", { via: "always", message: undefined }]);
+  hold(true, 12); await ans({ choice: "option", n: 3, note: "use the dev database" }); assert.deepEqual(r.calls.perm[1], ["t1", { via: "deny", message: "use the dev database" }], "a denial's note goes to Claude with it");
+  hold(true, 13); await ans({ choice: "option", n: 4 }); assert.equal(r.calls.perm[2][1].via, "defer", "'answer in the terminal' hands the dialog back to Claude Code");
+  hold(false, 14); const none = (r.sync(), sumOf(r)).needs; assert.deepEqual(none.options.map((o) => o.choice), ["allow_once", "deny", null], "no 'for this session' when Claude offered nothing to remember");
+  const [e] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "allow_task" }, "v2_term_error"); assert.equal(e.code, "not_offered");
+  assert.deepEqual(r.calls.write, [], "nothing was typed into the terminal for any of it");
+});
+
+// ---- image paste in the raw Terminal tab: the page shrinks the picture, the bridge saves it, and the page types "[image: <path>] " into the terminal itself
+test("attach_image: the images are saved under term-images and their paths come back; nothing is typed, submitted or noted by the server", async () => {
+  const r = rig(), png = Buffer.from("89504e470d0a1a0a", "hex").toString("base64");
+  const [ack] = await r.ask({ type: "v2_term_attach_image", id: "t1", images: [{ mimeType: "image/png", data: png }, { mimeType: "image/png", data: png }], rid: 7 }, "v2_term_ack");
+  assert.deepEqual([ack.op, ack.rid, ack.id], ["attach_image", 7, "t1"]); assert.equal(ack.paths.length, 2);
+  for (const p of ack.paths) { assert.ok(p.startsWith(path.join(r.dir, "term-images")) && /\.png$/.test(p), p); assert.deepEqual([...fs.readFileSync(p)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]); }
+  assert.notEqual(ack.paths[0], ack.paths[1]); assert.deepEqual(r.calls.submit, [], "not a message: nothing is submitted");
+  const err = async (msg, code) => { const [e] = await r.ask(msg, "v2_term_error"); assert.equal(e.code, code, JSON.stringify(e)); };
+  await err({ type: "v2_term_attach_image", id: "t1", images: [{ mimeType: "image/svg+xml", data: png }] }, "bad_request");
+  await err({ type: "v2_term_attach_image", id: "t1", images: [{ mimeType: "image/png", data: "!!!" }] }, "bad_request");
+  await err({ type: "v2_term_attach_image", id: "t1", images: Array(5).fill({ mimeType: "image/png", data: png }) }, "bad_request");
+  await err({ type: "v2_term_attach_image", id: "t1" }, "bad_request"); await err({ type: "v2_term_attach_image", id: "t1", images: [] }, "bad_request");
+  await err({ type: "v2_term_attach_image", id: "t9", images: [{ mimeType: "image/png", data: png }] }, "no_such_terminal");
+  const before = fs.readdirSync(path.join(r.dir, "term-images")).length;
+  r.t1.p = null; await err({ type: "v2_term_attach_image", id: "t1", images: [{ mimeType: "image/png", data: png }] }, "not_running");
+  assert.equal(fs.readdirSync(path.join(r.dir, "term-images")).length, before, "a refused attach saves nothing");
+});
+
+test("the Context tab's numbers: the snapshot carries what the session used, and every live update carries the new total", async () => {
+  const r = rig();
+  const [snap] = await r.ask({ type: "v2_term_open", id: "t1", rid: 1 }, "v2_term_snapshot");
+  const before = snap.stats.spend; assert.ok(before && before.messages > 0 && before.tokens.total > 0, "tokens counted from the transcript's assistant messages"); assert.equal(before.estimated, true); assert.ok(before.usd > 0 && before.models.length >= 1);
+  r.msgs.length = 0;
+  r.append(r.transcript, { type: "assistant", uuid: "usage-new", isSidechain: false, timestamp: "2026-11-15T03:11:00.000Z", message: { id: "msg_usage_new", role: "assistant", model: "claude-sonnet-5-5", content: [{ type: "text", text: "ok" }], usage: { input_tokens: 100, output_tokens: 50, cache_creation_input_tokens: 0, cache_read_input_tokens: 1000 } } });
+  r.t1.status = "busy"; r.sync();
+  const upd = r.msgs.find((m) => m.type === "v2_term_items"); assert.ok(upd && upd.stats && upd.stats.spend, "the update carries stats");
+  assert.equal(upd.stats.spend.messages, before.messages + 1); assert.equal(upd.stats.spend.tokens.total, before.tokens.total + 1150); assert.ok(upd.stats.spend.usd > before.usd);
 });

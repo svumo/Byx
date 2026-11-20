@@ -4,7 +4,7 @@
 // moment routing is done, so there is no countdown here: the card follows the real task state as it changes.
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { chip, segmented, menu, armedButton } from "../components.js";
+import { chip, segmented, menu, armedButton, topbar } from "../components.js";
 import { createComposer } from "./composer.js";
 import { accountColor, usageMap } from "../lib/group.js";
 import { newTaskBody, createTask, taskAction, routerView, intakePhase, intakeLine, refreshProjectCfg, loadWorkflowNames, itemFromTask, failText, pctText } from "../lib/tasksData.js";
@@ -16,10 +16,7 @@ export function createNewTask({ ws, getState, setState }) {
   const flash = (kind, text) => { msg.className = "hero-msg " + kind; msg.textContent = text; };
   const composer = createComposer({ hero: true, placeholder: "Paste the intake here, or describe the task", onFlash: flash, onSend: (p) => send(p) });
   const card = h("div", { class: "nt-card-wrap" });
-  const topbar = h("header", { class: "chat-head" },
-    h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("pi:sidebar")) }, icon("menu", 20)),
-    h("div", { class: "chat-title" }, h("b", null, "New task")), h("span", { class: "grow" }), h("a", { class: "tk-hint", href: "#/tasks" }, "All tasks"));
-  const el = h("section", { class: "newchat newtask", "aria-label": "New task" }, topbar,
+  const el = h("section", { class: "newchat newtask", "aria-label": "New task" }, topbar("New task", h("a", { class: "tk-hint", href: "#/tasks" }, "All tasks")),
     h("div", { class: "nc-body" }, h("div", { class: "hero nt-hero" },
       h("h1", { class: "hero-title" }, "What needs doing?"),
       h("p", { class: "nt-sub" }, "Paste an intake from anywhere. Pi works out which project it belongs to and starts that project's workflow."),

@@ -18,6 +18,8 @@ const { createTold } = require("./term-attach");
 const OPS = require("./term-ops");
 const { createAttachNotes } = require("./attach-notes");      // what each chat has been told about its attachments, and the notes it is owed
 const { createRestarts } = require("./term-restarts");          // the model and mode chips
+const { spendOf } = require("./term-spend");                 // tokens used and the API-equivalent cost, from the chat's items
+const { loadPrices } = require("../workflow/prices");
 const { createScreenNeeds } = require("./screen-needs");      // what a terminal is waiting for, read off its screen
 const { answerForm, FormError } = require("./form-answer");
 
@@ -33,6 +35,7 @@ const HTTP = { no_such_terminal: 404, bad_request: 400, unknown_account: 400, no
 const IMAGE_TYPES = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
 const MAX_INITIAL_BYTES = 12 << 20, READ_CHUNK = 8 << 20, HOT_MS = 60000;
 
+const PERM = require("../terminal-perm");
 const { screenText, classify, parseDialog, pickOption } = require("./raw-dialog");     // reading a numbered menu out of the raw bytes (the "Switch model?" question)
 
 const failBody = (f) => ({ rate_limit: "Hit its usage limit", auth: "Needs to sign in again", billing: "Has a billing problem" }[f.kind] || "The last turn failed");
@@ -51,7 +54,8 @@ function allowedFolder({ cwd, home = "", projScan = () => [] }) {
 
 function createBridge(o) {
   const { terms, dataDir, projScan = () => [], bcast = () => {}, push = null, log = () => {}, home = "", defaultAccount = () => "", guard = null, attachments = null, piHistory = null } = o;     // guard: terminal-guard.js, which answers a swap with reason "guard"; attachments: the v2 attach store (a new chat's ticks and what applies to it go in front of its first message)
-  const accounts = o.accounts || ACC.claudeIds(), creatable = o.createAccounts || accounts, now = o.now || Date.now, pollMs = o.pollMs || 500, interruptMs = o.interruptMs != null ? o.interruptMs : 2000;
+  const PRICES = loadPrices(path.join(dataDir, "prices.json"));      // the same override file the workflow ledger reads
+  const accounts = o.accounts || ACC.claudeIds(), creatable = o.createAccounts || accounts, now = o.now || Date.now, pollMs = o.pollMs || 500, interruptMs = o.interruptMs != null ? o.interruptMs : 2000, forceWaitMs = o.forceWaitMs != null ? o.forceWaitMs : interruptMs + 1500;
   const noteDelayMs = o.noteDelayMs != null ? o.noteDelayMs : 1500, noteHoldMs = o.noteHoldMs != null ? o.noteHoldMs : 6000;   // a note for a chat that just went idle waits this long, so a message the person queued goes first and carries it
   const formOpts = o.formOpts || {}, formHoldMs = o.formHoldMs != null ? o.formHoldMs : 1500;      // formOpts: pollMs / timeoutMs / typeMs of v2/form-answer.js (a test makes them tiny)
   const sn = createScreenNeeds({ terms, now, formOpts, formHoldMs, sleep, log });                  // reads Claude's question forms, plan approval and permission menus off the screen (v2/screen-needs.js)
@@ -68,7 +72,7 @@ function createBridge(o) {
   function watcherFor(id) {
     let w = W.get(id); if (w) return w;
     const t = terms.get(id); if (!t) return null;
-    w = { id, subs: new Set(), events: null, failure: null, permMode: null, model: "", norm: null, trFile: null, trOff: 0, partialRead: false, hotUntil: 0,
+    w = { id, cop: ACC.isCopilot(t.account), subs: new Set(), events: null, failure: null, permMode: null, model: "", norm: null, trFile: null, trOff: 0, partialRead: false, hotUntil: 0,
       markers: [], title: null, titleAt: 0, titleKey: "", last: null, lastStatus: undefined, lastPushKey: "", lastNeedsOpts: null, needsKey: "",
       scr: sn.newState() };                                                                                                            // scr: what the screen shows (v2/screen-needs.js)
     w.hook = (m) => { if (!m || m.type === "out") return; if (m.type === "gone") return dropWatcher(id); setImmediate(() => update(w)); };
@@ -87,7 +91,8 @@ function createBridge(o) {
       let ev; try { ev = JSON.parse(l); } catch { continue; }
       const k = ev.hook_event_name;
       if (ev.permission_mode) w.permMode = String(ev.permission_mode);
-      if (k === "SessionStart") { w.failure = null; if (ev.model) w.model = String(ev.model); }
+      if (k === "ModelChange") { if (ev.model) w.model = String(ev.model); }
+      else if (k === "SessionStart") { w.failure = null; if (ev.model) w.model = String(ev.model); }
       else if (k === "UserPromptSubmit" || k === "Stop") w.failure = null;
       else if (k === "StopFailure") w.failure = failureOf(ev);
     }
@@ -98,8 +103,9 @@ function createBridge(o) {
   function readTail(w, file) {
     let st; try { st = fs.statSync(file); } catch { return null; }
     let reset = false;
-    if (w.trFile !== file || st.size < w.trOff) { w.norm = TR.createNormalizer(); w.trFile = file; w.trOff = 0; w.partialRead = false; reset = true; }
-    if (!w.norm) { w.norm = TR.createNormalizer(); w.trOff = 0; reset = true; }
+    const mk = () => (w.cop ? require("./copilot-transcript") : TR).createNormalizer();
+    if (w.trFile !== file || st.size < w.trOff) { w.norm = mk(); w.trFile = file; w.trOff = 0; w.partialRead = false; reset = true; }
+    if (!w.norm) { w.norm = mk(); w.trOff = 0; reset = true; }
     let changed = [];
     let fd; try { fd = fs.openSync(file, "r"); } catch { return null; }
     try {
@@ -162,7 +168,7 @@ function createBridge(o) {
       const r = syncTranscript(w, t);
       if (r && w.subs.size) { if (r.reset) { const snap = snapshotOf(w, 300); toSubs(w, { type: "v2_term_snapshot", id: w.id, summary: summaryOf(w, t), ...snap }); } else items = r.changed; }
     } else { if (w.norm) { w.norm = null; w.trFile = null; w.trOff = 0; } scanTitle(w, t); }
-    if (items.length && w.subs.size) toSubs(w, { type: "v2_term_items", id: w.id, upserts: items });
+    if (items.length && w.subs.size) toSubs(w, { type: "v2_term_items", id: w.id, upserts: items, stats: statsOf(w) });
     const s = summaryOf(w, t), json = JSON.stringify(s);
     if (notes.owes(w.id)) {
       try { notes.deliver(t, s.status, { send: (text) => serial(t.id, () => terms.submit(t.id, text)), onSent: () => { w.quiet = { turn: (t.turns || 0) + 1, until: now() + notes.QUIET_MS }; setImmediate(() => update(w)); } }); }
@@ -200,10 +206,16 @@ function createBridge(o) {
   function stop() { if (timer) clearInterval(timer); timer = null; for (const id of [...W.keys()]) dropWatcher(id); }
 
   // ---- snapshots
+  // What the header and the Context tab show about a chat: the context window, and what the whole session has used and would cost at API prices.
+  function statsOf(w) {
+    const all = TR.mergeMarkers(w.norm ? w.norm.items() : [], w.markers);
+    const ctx = w.cop && w.norm && w.norm.usage ? w.norm.usage() : TR.contextStats(all);
+    return { ...ctx, ...(w.cop ? {} : { spend: spendOf(all, PRICES) }), title: w.title || null, partial: w.partialRead };
+  }
   function snapshotOf(w, limit) {
     const t = terms.get(w.id); if (t) syncTranscript(w, t);
     const all = TR.mergeMarkers(w.norm ? w.norm.items() : [], w.markers), snap = TR.snapshot(all, limit);
-    return { items: snap.items, truncatedBefore: snap.truncatedBefore, stats: { ...TR.contextStats(all), title: w.title || null, partial: w.partialRead } };
+    return { items: snap.items, truncatedBefore: snap.truncatedBefore, stats: statsOf(w) };
   }
   function snapshot(id, limit) {
     const w = watcherFor(id); if (!w) throw bad("no such terminal", "no_such_terminal");
@@ -257,14 +269,30 @@ function createBridge(o) {
     if (!body) throw bad("empty message");
     w.quiet = null;                                                      // a message of the person's own: the next finished turn is theirs to hear about
     const out = notes.forSend(t, text, body);                            // what the chat is owed goes in front (v2/attach-notes.js)
+    let interrupted = false;
     try {
       await serial(t.id, async () => {
+        // force ("Send now"): the message must reach Claude now, so a turn in progress is interrupted first. One Escape, only while the terminal is working (a second Escape
+        // opens Claude Code's rewind menu), inside serial() so it cannot land in the middle of another writer's paste. An open prompt was refused above: Escape would answer it with a denial.
+        if (m.force === true && t.status === "busy") {
+          interrupted = true;
+          terms.interrupt(t.id, { person: true, settleMs: interruptMs, onSettled: () => update(w) });
+          for (const end = now() + forceWaitMs; t.status === "busy" && now() < end;) await sleep(40);       // Esc fires no Stop hook: terminals.js marks the turn finished after settleMs
+          if (t.status === "busy") throw bad("Claude did not stop in time (a long tool may still be running); the message was not sent", "busy");
+        }
         if (terms.takeInterrupted(t.id)) { terms.write(t.id, "\x15"); await sleep(150); }   // Claude Code puts a prompt that was stopped before it answered back into the input box: clear it (Ctrl+U) or the new message is glued onto the old one
         await terms.submit(t.id, out.full);
       });
     } catch (e) { out.failed(); throw e; }
     out.sent();
-    setImmediate(() => update(w)); return { op: "send", ...(out.noted ? { noted: true } : {}) };
+    setImmediate(() => update(w)); return { op: "send", ...(out.noted ? { noted: true } : {}), ...(interrupted ? { interrupted: true } : {}) };
+  }
+  // A picture pasted into the raw Terminal tab: save it and hand back the paths. The PAGE then types "[image: <path>] " into the terminal (no Enter), so it stays a
+  // draft the person sends themselves. Not a message: nothing is submitted, no change notes are delivered, and it works while a prompt is open (it is the person typing).
+  function opAttachImage(m) {
+    const { t } = need(m.id, { running: true });
+    const checked = checkedImages(m.images); if (!checked.length) throw bad("no image");
+    return { op: "attach_image", paths: saveImages(t.id, null, checked) };
   }
   function opInterrupt(m) {
     const { t, w } = need(m.id, { running: true });
@@ -295,10 +323,18 @@ function createBridge(o) {
     if (!t.needsInput) throw bad("nothing is waiting for an answer", "no_prompt");
     const choice = String(m.choice || ""); if (!["allow_once", "allow_task", "deny", "option", "form"].includes(choice)) throw bad("choice must be allow_once, allow_task, deny, option or form");
     if (choice === "form") return answerFormOp(t, w, m);
+    const held = typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null;
+    if (held) {                                                         // held by the PermissionRequest hook: the answer goes back through the hook, not the keyboard
+      const opts = PERM.optionsOf(held), opt = choice === "option" ? opts.find((o) => o.n === (m.n | 0)) : opts.find((o) => o.choice === choice);
+      if (!opt) throw bad(choice === "option" ? "that option is not offered" : "this prompt does not offer " + choice, "not_offered");
+      if (!terms.answerPermission(t.id, { via: opt.via, message: typeof m.note === "string" ? m.note.slice(0, 2000) : undefined })) throw bad("that prompt is no longer waiting", "no_prompt");
+      sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
+    }
     const dialog = sn.dialogOf(w, t);
     if (!dialog) throw bad("the question is not on the screen (answer it in the terminal)", "no_prompt");
     const opt = pickOption(dialog, choice, m.n | 0); if (!opt) throw bad(choice === "option" ? "that option is not on the screen" : "this prompt does not offer " + choice, "not_offered");
-    terms.write(t.id, String(opt.n)); sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
+    // Copilot: a digit on an accept row answers at once; on a "No, and tell Copilot..." row it only moves the cursor and Enter opens a feedback box, so a refusal is Esc (research #113, not yet exercised end to end).
+    terms.write(t.id, w.cop && choice === "deny" ? "\x1b" : String(opt.n)); sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
   }
   function cwdFor(m) {
     if (m.project != null && m.project !== "") { if (m.project === "~") return home; const p = projScan().find((x) => x.name === m.project); if (!p) throw bad("unknown project"); return p.path; }
@@ -363,6 +399,13 @@ function createBridge(o) {
     const out = await opCreate({ cwd, account, name: String(chat.name || "Earlier chat").slice(0, 60), text, permissionMode: "default" });
     return { ...out, handoff: { from: chat.id, turns: HANDOFF_TURNS, folderFellBack: fellBack, cwd: chat.cwd || "" } };
   }
+  // A new chat from an existing terminal (a /btw side answer, v2/btw.js): the same folder when cwdFor accepts it (else home) and the same account when it is creatable.
+  async function startFrom(id, { name, text } = {}) {
+    const t = terms.get(String(id)); if (!t) throw bad("no such terminal");
+    let cwd; try { cwd = cwdFor({ cwd: t.cwd }); if (!dirExists(cwd)) throw new Error("gone"); } catch { cwd = home; }
+    const account = t.account && creatable.includes(t.account) ? t.account : "";
+    return opCreate({ cwd, account, name: String(name || "Side chat").slice(0, 60), text: String(text || ""), permissionMode: "default" });
+  }
   // The same request id for the same earlier chat starts ONE terminal: a retry (a lost answer, a second click, a reconnect) gets the first answer back.
   // A request that failed is forgotten at once, so trying again works. Entries live five minutes.
   const continuing = new Map();                                     // "<earlier chat id>|<request id>" -> { at, p }
@@ -386,6 +429,14 @@ function createBridge(o) {
   // ---- account swap: the work is terminal-move.js; this adds the transcript view (marker, hand-off text) and the HTTP error codes
   const mover = createMover({ terms, accounts, usage: o.usage, limitPct: o.limitPct, bcast, log, now, hooks: {
     beforeCopy(id) { const t = terms.get(id), w = watcherFor(id); if (t && w && !hot(w)) { w.hotUntil = now() + HOT_MS; syncTranscript(w, t); } },
+    handoffSource(id) {                                                 // the first request, the last turns and the files touched (a Claude/Copilot swap writes its hand-off from these)
+      const w = W.get(id), items = w && w.norm ? w.norm.items().filter((i) => i.type === "message" && !i.sidechain) : [];
+      const text = (it) => it.blocks.filter((b) => b.type === "text").map((b) => b.text).join(" ").replace(/\s+/g, " ").trim();
+      const turns = items.map((it) => ({ who: it.role === "user" ? "You asked" : "Assistant replied", text: text(it) })).filter((x) => x.text);
+      const first = (items.find((i) => i.role === "user") || null), files = [];
+      for (const it of items) for (const b of it.blocks) if (b.type === "tool_use" && /^(write|edit|multiedit|notebookedit|create|apply_patch|str_replace\w*)$/i.test(String(b.name || "")) && b.input) { const f = b.input.file_path || b.input.path || b.input.filePath; if (typeof f === "string" && f) files.push(f); }
+      return { first: first ? text(first) : "", recent: turns.slice(-6), files };
+    },
     handoffInfo(id) {                                                   // the last request and the last reply, from the transcript this bridge already tails
       const w = W.get(id), items = w && w.norm ? w.norm.items().filter((i) => i.type === "message" && !i.sidechain) : [];
       const last = (role) => { for (let i = items.length - 1; i >= 0; i--) if (items[i].role === role) { const x = items[i].blocks.find((b) => b.type === "text"); if (x) return x.text; } return ""; };
@@ -426,6 +477,7 @@ function createBridge(o) {
         }
         case "close": { const w = W.get(m.id); if (w) { w.subs.delete(reply); w.hotUntil = now() + HOT_MS; } break; }
         case "send": { const r = await opSend(m); out({ type: "v2_term_ack", id: m.id, ...r }); break; }
+        case "attach_image": { const r = opAttachImage(m); out({ type: "v2_term_ack", id: m.id, ...r }); break; }
         case "interrupt": { const r = opInterrupt(m); out({ type: "v2_term_ack", id: m.id, ...r }); break; }
         case "answer": { const r = await opAnswer(m); out({ type: "v2_term_ack", id: m.id, ...r }); break; }
         case "create": out({ ...(await opCreate(m)) }); break;
@@ -445,6 +497,13 @@ function createBridge(o) {
   // ---- HTTP (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed)
   const api = createRoutes();                                    // the helpers (sendJson, needPost, readJson) arrive with each call, as ctx
   api.get("/api/v2/term", async (req, res, url, m, { sendJson }) => sendJson(res, 200, { ok: true, terminals: summaries(), accounts: await accountRows() }));
+  // A chat image the person attached: only a name saveImages could have made (the id, a time, six hex digits, an image extension), read from the one term-images folder.
+  api.get(/^\/api\/v2\/term-images\/([A-Za-z0-9]+-\d+-[0-9a-f]{6}\.(png|jpg|webp|gif))$/, (req, res, url, m, { sendJson }) => {
+    const f = path.join(dataDir, "term-images", m[1]), type = Object.keys(IMAGE_TYPES).find((k) => IMAGE_TYPES[k] === m[2]);
+    let buf; try { buf = fs.readFileSync(f); } catch { return sendJson(res, 404, { ok: false, error: "no such image" }); }
+    res.statusCode = 200; res.setHeader("Content-Type", type); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Content-Security-Policy", "sandbox"); res.setHeader("Cache-Control", "private, max-age=3600");
+    return res.end(buf);
+  });
   api.get(/^\/api\/v2\/term\/(t\d{1,8})\/transcript$/,(req, res, url, m, { sendJson }) => {
     const r = snapshot(m[1], parseInt(url.searchParams.get("limit"), 10) || 300);
     return sendJson(res, 200, { ok: true, ...r });
@@ -472,7 +531,7 @@ function createBridge(o) {
     return ctx.sendJson(res, 404, { ok: false, error: "not found" });
   }
 
-  return { start, stop, tick, chats, attachmentsChanged, pendingNotes, handleWs, handleApi, snapshot, swap, move: (id, to, opts) => swap(id, to, opts), summaries, _W: W, _told: told, _parseDialog: parseDialog };
+  return { start, stop, tick, chats, startFrom, attachmentsChanged, pendingNotes, handleWs, handleApi, snapshot, swap, move: (id, to, opts) => swap(id, to, opts), summaries, _W: W, _told: told, _parseDialog: parseDialog };
 }
 
 module.exports = { createBridge, allowedFolder, parseDialog, pickOption, screenText, failureOf, classify };

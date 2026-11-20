@@ -44,3 +44,13 @@ test("loginKey strips anything odd and is never empty", () => {
   assert.equal(S.loginKey("Me@X.com"), "me@x.com"); assert.equal(S.loginKey("a b/c"), "a_b_c"); assert.equal(S.loginKey(""), "local"); assert.equal(S.loginKey(null), "local");
   assert.equal(S.loginKey("x".repeat(500)).length, 120);
 });
+
+test("sidebar layout: widths are whole numbers inside the allowed range and the collapse flags are booleans; anything else is rejected", () => {
+  const ok = (sidebar) => S.validate({ sidebar });
+  assert.deepEqual(ok({ width: 300, panelWidth: 420, hidden: true }), { ok: true, value: { sidebar: { width: 300, panelWidth: 420, hidden: true } } });
+  assert.deepEqual(ok({ width: 200 }).value, { sidebar: { width: 200 } }); assert.deepEqual(ok({ width: 420 }).value, { sidebar: { width: 420 } });
+  assert.deepEqual(ok({ panelWidth: 280 }).value, { sidebar: { panelWidth: 280 } }); assert.deepEqual(ok({ panelWidth: 1200 }).value, { sidebar: { panelWidth: 1200 } });
+  for (const bad of [{ width: 199 }, { width: 421 }, { width: 300.5 }, { width: "300" }, { width: null }, { width: NaN }, { width: Infinity }, { panelWidth: 279 }, { panelWidth: 1201 }, { hidden: "yes" }, { hidden: 1 }, { panelHidden: false }])
+    assert.equal(ok(bad).ok, false, JSON.stringify(bad));
+  assert.deepEqual(ok({ hidden: false, order: ["a"] }).value, { sidebar: { hidden: false, order: ["a"] } }, "mixes with the list settings");
+});

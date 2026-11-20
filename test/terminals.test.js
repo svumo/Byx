@@ -52,6 +52,9 @@ test("launch: validation", () => {
   assert.equal(S.pty.spawned.length, 0); assert.equal(S.m.list().length, 0, "failed launches leave nothing behind");
   S.m.stop();
 });
+test("cleanEnv drops NO_COLOR and FORCE_COLOR: they stop Claude Code's folder-trust dialog taking the arrow key", () => {
+  assert.deepEqual(cleanEnv({ A: "1", NO_COLOR: "1", no_color: "1", FORCE_COLOR: "0" }), { A: "1" });
+});
 test("cleanEnv / cleanInput", () => {
   assert.deepEqual(cleanEnv({ A: "1", ANTHROPIC_API_KEY: "k", anthropic_base_url: "u", CLAUDE_CODE_X: "1", CLAUDE_CONFIG_DIR: "d" }), { A: "1" });
   assert.equal(cleanInput("hi\x1b[201~ there\x00\r\nline\ttab"), "hi[201~ there\nline\ttab", "escape sequences and NULs can't leave the paste");
@@ -483,5 +486,80 @@ test("workflow link: a terminal made by a workflow step remembers its run and st
   assert.deepEqual(S.m.info(a).wf, link);
   assert.equal(S.m.info(S.m.create({ cwd: S.cwd, source: "workflow", link: { runId: "../../etc", step: "x" } })).wf, null, "a run id that is not a run id is dropped");
   assert.equal(S.m.info(S.m.create({ cwd: S.cwd, link })).wf, null, "only workflow terminals carry a link");
+  S.m.stop();
+});
+
+test("permission hook: the overlay registers it with a long timeout; a held request becomes needsInput and answerPermission writes the answer back", async () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "perm" });
+  const s = JSON.parse(S.h().args[S.h().args.indexOf("--settings") + 1]);
+  assert.match(s.hooks.PermissionRequest[0].hooks[0].command, /terminal-perm-hook\.js" ".*\.perm"$/); assert.equal(s.hooks.PermissionRequest[0].hooks[0].timeout, 330);
+  await ready(S, t);
+  const dir = path.join(S.dir, t.id + ".perm"); assert.ok(fs.existsSync(path.join(dir, "alive")), "heartbeat folder exists from launch");
+  fs.writeFileSync(path.join(dir, "aaaaaa.req.json"), JSON.stringify({ rid: "aaaaaa", pid: process.pid, at: Date.now(), tool: "Bash", label: "npm test", preview: "{}", canAlways: true }));
+  await sleep(120);
+  const live = S.m.get(t.id); assert.equal(live.needsInput.type, "permission_hook"); assert.match(live.needsInput.message, /Allow Bash: npm test\?/); assert.equal(S.m.permRequest(t.id).rid, "aaaaaa");
+  assert.equal(S.m.answerPermission(t.id, { via: "bogus" }), false); assert.equal(S.m.answerPermission("nope", { via: "allow" }), false);
+  assert.equal(S.m.answerPermission(t.id, { via: "always" }), true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "aaaaaa.res.json"), "utf8")), { behavior: "allow", always: true });
+  assert.equal(S.m.get(t.id).needsInput, null, "answered: no longer waiting"); assert.equal(S.m.permRequest(t.id), null);
+  fs.unlinkSync(path.join(dir, "aaaaaa.req.json")); fs.unlinkSync(path.join(dir, "aaaaaa.res.json"));
+  // a request whose hook is gone (Esc in the terminal) clears itself; 'always' is refused when Claude offered nothing to remember
+  fs.writeFileSync(path.join(dir, "bbbbbb.req.json"), JSON.stringify({ rid: "bbbbbb", pid: process.pid, at: Date.now(), tool: "Write", label: "a.txt", preview: "{}", canAlways: false })); await sleep(120);
+  assert.equal(S.m.answerPermission(t.id, { via: "always" }), false, "nothing to remember"); assert.equal(S.m.answerPermission(t.id, { via: "deny", message: "no" }), true);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "bbbbbb.res.json"), "utf8")).message, "no");
+  S.m.stop();
+});
+test("permission hook: stopping or a process exit hands every waiting hook back to Claude Code; permHook:false registers nothing", async () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "perm2" }); await ready(S, t);
+  const dir = path.join(S.dir, t.id + ".perm");
+  fs.writeFileSync(path.join(dir, "cccccc.req.json"), JSON.stringify({ rid: "cccccc", pid: process.pid, at: Date.now(), tool: "Bash", label: "x", preview: "", canAlways: false })); await sleep(100);
+  S.m.stop();
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "cccccc.res.json"), "utf8")).behavior, "defer");
+  const S2 = setup({ permHook: false }); S2.m.create({ cwd: S2.cwd, name: "off" });
+  const s2 = JSON.parse(S2.h().args[S2.h().args.indexOf("--settings") + 1]); assert.equal(s2.hooks.PermissionRequest, undefined); S2.m.stop();
+});
+
+test("permission hook: an answered request is not shown again while the hook is still picking it up; typing in the raw tab does not lose the card", async () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "perm3" }); await ready(S, t);
+  const dir = path.join(S.dir, t.id + ".perm");
+  fs.writeFileSync(path.join(dir, "dddddd.req.json"), JSON.stringify({ rid: "dddddd", pid: process.pid, at: Date.now(), tool: "Bash", label: "x", preview: "", canAlways: false })); await sleep(100);
+  S.m.write(t.id, "x"); assert.equal(S.m.get(t.id).needsInput, null, "typing clears the flag"); await sleep(100);
+  assert.equal(S.m.get(t.id).needsInput.type, "permission_hook", "the hook is still holding, so the card comes back");
+  assert.equal(S.m.answerPermission(t.id, { via: "allow" }), true); await sleep(100);      // the request file is still there (the hook has not run in this test)
+  assert.equal(S.m.get(t.id).needsInput, null, "the answered request does not come back"); assert.equal(S.m.permRequest(t.id), null);
+  S.m.stop();
+});
+
+test("permission hook: the screen's own Notification does not replace a held request's card; an answer clears whatever flagged the wait", async () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "perm4" }); await ready(S, t);
+  const dir = path.join(S.dir, t.id + ".perm");
+  S.ev(t, { hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission to use Write" }); await sleep(80);
+  assert.equal(S.m.get(t.id).needsInput.type, "permission_prompt", "no hook request yet: the screen path as before");
+  fs.writeFileSync(path.join(dir, "eeeeee.req.json"), JSON.stringify({ rid: "eeeeee", pid: process.pid, at: Date.now(), tool: "Write", label: "a.txt", preview: "", canAlways: false })); await sleep(100);
+  assert.equal(S.m.get(t.id).needsInput.type, "permission_hook", "the held request takes over the flag, so the card and the answer agree");
+  S.ev(t, { hook_event_name: "Notification", notification_type: "permission_prompt", message: "again" }); await sleep(80);
+  assert.equal(S.m.get(t.id).needsInput.type, "permission_hook", "a late Notification does not put the screen's flag back");
+  assert.equal(S.m.answerPermission(t.id, { via: "deny", message: "no" }), true); assert.equal(S.m.get(t.id).needsInput, null);
+  S.m.stop();
+});
+
+test("permission hook: a question answered in the raw Terminal tab (the dialog was seen, then is gone) releases the hook and drops the card", async () => {
+  let rows = ["", "", " Do you want to create a.txt?", " ❯ 1. Yes", "   2. No", " Esc to cancel · Tab to amend"];
+  const screen = () => ({ write() {}, lines: () => rows, resize() {}, dispose() {} });
+  const S = setup({ screen }); const t = S.m.create({ cwd: S.cwd, name: "perm5" }); await ready(S, t);
+  const dir = path.join(S.dir, t.id + ".perm");
+  fs.writeFileSync(path.join(dir, "ffffff.req.json"), JSON.stringify({ rid: "ffffff", pid: process.pid, at: Date.now(), tool: "Write", label: "a.txt", preview: "", canAlways: false })); await sleep(120);
+  assert.equal(S.m.get(t.id).needsInput.type, "permission_hook"); assert.equal(S.m.permRequest(t.id).seen, true, "the dialog was seen beside the hook");
+  rows = ["", "", " ● Wrote a.txt", "", ""]; await sleep(150);
+  assert.equal(S.m.get(t.id).needsInput, null, "answered in the terminal: the card is gone"); assert.equal(S.m.permRequest(t.id), null);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "ffffff.res.json"), "utf8")).behavior, "defer", "the hook was handed back, not left waiting");
+  S.m.stop();
+});
+test("permission hook: a request whose dialog never shows on the screen is kept (the screen may simply not be drawn yet or readable)", async () => {
+  const screen = () => ({ write() {}, lines: () => ["", "", " working...", ""], resize() {}, dispose() {} });
+  const S = setup({ screen }); const t = S.m.create({ cwd: S.cwd, name: "perm6" }); await ready(S, t);
+  const dir = path.join(S.dir, t.id + ".perm");
+  fs.writeFileSync(path.join(dir, "gggggg.req.json"), JSON.stringify({ rid: "gggggg", pid: process.pid, at: Date.now(), tool: "Write", label: "a.txt", preview: "", canAlways: false })); await sleep(300);
+  assert.equal(S.m.get(t.id).needsInput.type, "permission_hook"); assert.ok(S.m.permRequest(t.id));
   S.m.stop();
 });

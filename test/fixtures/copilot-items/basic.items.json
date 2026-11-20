@@ -1,0 +1,11 @@
+[
+  { "type": "message", "id": "m-u1", "role": "user", "at": 1767261601000, "sidechain": false, "blocks": [{ "type": "text", "text": "list the files" }] },
+  { "type": "message", "id": "m-a1", "role": "assistant", "at": 1767261603000, "model": "model-x", "sidechain": false, "blocks": [
+    { "type": "thinking", "text": "Need the directory listing." },
+    { "type": "text", "text": "Looking." },
+    { "type": "tool_use", "id": "tc1", "name": "powershell", "label": "List files", "input": { "command": "ls", "description": "List" }, "status": "done", "result": { "text": "a.txt\nb.txt", "isError": false, "decision": "once" } },
+    { "type": "tool_use", "id": "tc2", "name": "view", "label": "missing.txt", "input": { "path": "C:\\x\\missing.txt" }, "status": "error", "result": { "text": "File not found", "isError": true, "decision": null } }
+  ] },
+  { "type": "message", "id": "m-a2", "role": "assistant", "at": 1767261606000, "model": "model-x", "sidechain": false, "blocks": [{ "type": "text", "text": "Two files: a.txt and b.txt." }] },
+  { "type": "turn_end", "id": "turn-1", "at": 1767261606100, "durationMs": 5100 }
+]

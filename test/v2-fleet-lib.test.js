@@ -171,8 +171,8 @@ test("sessions running outside pi-web: one agent each, counted as live and runni
 
 test("the Fleet page offers no Stop or Resume for a session running outside pi-web, and says why", () => {
   const fs = require("fs"), src = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "fleet.js"), "utf8");
-  assert.match(src, /outsideNote\(a\)/, "the drawer explains it"); assert.match(src, /a\.outsideInfo \? null : button\("Resume"/, "no Resume button on an outside row in the drawer");
-  assert.match(src, /a\.outsideInfo \? h\("span", \{ class: "empty-note"/, "no Resume button in the Terminals tab either");
+  assert.match(src, /outsideNote\(a\)/, "the drawer explains it"); assert.match(src, /a\.outsideInfo \? takeOverButton\(a\) : button\("Resume"/, "an outside row in the drawer offers Take over, not a plain Resume");
+  assert.match(src, /a\.outsideInfo \? \[h\("span", \{ class: "empty-note"/, "the Terminals tab offers Take over, not a plain Resume, either");
   assert.match(src, /if \(t\) put\(actions/, "an outside-only session has no actions at all (no Stop, no Open chat)");
   assert.match(src, /agentsOf\(st\)\.filter\(\(a\) => a\.live\)/, "the This computer chip counts the same live agents the Live filter shows");
   assert.match(src, /r\.ok === false\) say\(/, "a refused resume says why");
@@ -198,7 +198,7 @@ test("accountStrip and accountRows join usage_all with the terminal login status
   (await lib("accounts.js")).setAccounts(require("../accounts").publicList());          // the web client loads the server table at boot
   const st = { usageAll: [{ id: "spare", pct5h: 62, resetAt: 5, pct7d: 20 }, { id: "work", pct5h: 91 }], usageSections: [] };
   const strip = accountStrip(st);
-  assert.deepEqual(strip.map((a) => a.id), ["spare", "work", "personal", "glm"]);
+  assert.deepEqual(strip.map((a) => a.id), ["spare", "work", "personal", "glm", "copilot"]);
   assert.equal(strip[0].pct, 62); assert.equal(strip[2].pct, null); assert.equal(strip[2].known, false);
   const rows = accountRows({ accountStatus: [{ name: "spare", loggedIn: true, email: "d@x.com" }, { name: "personal", loggedIn: false }] }, st);
   assert.deepEqual(rows.map((r) => r.id), ["spare", "personal", "work"]);

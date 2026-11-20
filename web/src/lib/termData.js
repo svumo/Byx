@@ -111,8 +111,8 @@ export function buildTimeline(items, { sidechain = false } = {}) {
     if (it.type === "message") {
       if (it.sidechain && !sidechain) { if (last && last.kind === "tools") last.side = (last.side || 0) + 1; continue; }
       if (it.role === "user") {
-        const text = textOf(it.blocks), images = it.blocks.filter((b) => b.type === "image").length, notes = it.blocks.filter((b) => b.type === "tool_result");
-        if (text || images) push({ kind: "user", key: it.id, text, images, at: it.at });
+        const text = textOf(it.blocks), imgs = it.blocks.filter((b) => b.type === "image"), images = imgs.length, notes = it.blocks.filter((b) => b.type === "tool_result");
+        if (text || images) push({ kind: "user", key: it.id, text, images, imageNames: imgs.filter((b) => b.name).map((b) => b.name), at: it.at });
         for (const n of notes) push({ kind: "note", key: it.id + "#r" + n.toolUseId, text: n.text, bad: !!n.isError });
         continue;
       }
@@ -126,7 +126,7 @@ export function buildTimeline(items, { sidechain = false } = {}) {
       });
     } else if (it.type === "turn_end") push({ kind: "turn", key: it.id, ms: it.durationMs || 0 });
     else if (it.type === "compact") push({ kind: "compact", key: it.id, text: it.text || "", at: it.at });
-    else if (it.type === "swap") push({ kind: "swap", key: it.id, from: it.from, to: it.to, at: it.at });
+    else if (it.type === "swap") push({ kind: "swap", key: it.id, from: it.from, to: it.to, at: it.at, continuedIn: it.continuedIn || "", continuedFrom: it.continuedFrom || "" });
   }
   return out;
 }
@@ -191,7 +191,9 @@ export function needsView(needs) {
   const kind = ["question", "plan", "review"].includes(needs.kind) ? needs.kind : "permission";
   const q = String(needs.question || "").trim(), msg = String(needs.message || "").trim();
   const dflt = { question: "Claude is asking you a question", plan: "Claude wants to exit plan mode", review: "Submit your answers?" }[kind] || "Claude needs your permission";
-  const out = { kind, title: q || msg || dflt, message: q && msg && q !== msg ? msg : "", buttons, onScreen: buttons.length > 0 };
+  const deny = kind === "permission" ? buttons.find((b) => b.choice === "deny") : null;       // Deny with a note: pressing it ends the prompt, and the note is sent as the next message
+  const out = { kind, title: q || msg || dflt, message: q && msg && q !== msg ? msg : "", buttons, onScreen: buttons.length > 0, denyN: deny ? deny.n : null, via: needs.via === "hook" ? "hook" : null,
+    held: needs.via === "hook" ? { tool: String(needs.tool || ""), preview: String(needs.preview || "") } : null };
   if (kind === "question") {
     // all of Claude's questions at once when the server knows them (the transcript's call); otherwise the one page the screen is on
     out.form = needs.form && Array.isArray(needs.form.questions) && needs.form.questions.length ? { page: false, canOther: true, questions: needs.form.questions }
@@ -251,7 +253,7 @@ export function askView(step) {
   });
 }
 
-export const answerMessage = (id, n) => ({ type: "v2_term_answer", id, choice: "option", n });
+export const answerMessage = (id, n, note) => ({ type: "v2_term_answer", id, choice: "option", n, ...(note ? { note } : {}) });      // note: a denial's reason, passed to Claude with it (only a prompt held by the hook takes one)
 /** The whole question form in one answer. page: true when only the screen's current page was shown (the server then answers that page alone). */
 export const formMessage = (id, answers, page) => ({ type: "v2_term_answer", id, choice: "form", answers, page: !!page });
 
@@ -294,7 +296,7 @@ export function swapRows({ accounts, usage, current, suggestion }) {
   const rows = (accounts || []).map((a) => {
     const name = String(a.name || a), u = (usage || {})[name] || null, isCur = name === current;
     const noLogin = a.loggedIn === false;
-    let sub = "Claude";
+    let sub = a.handoff ? (a.kind === "copilot" ? "GitHub Copilot" : "Claude") + " · new session, hand-off note" : "Claude";
     if (u && u.resetAt) sub += " · resets " + hhmm(u.resetAt);
     if (noLogin) sub = "Not logged in on this machine";
     return { id: name, pct: u ? u.pct : null, sub, tag: isCur ? "Current" : "", disabled: isCur || noLogin, current: isCur };
@@ -355,12 +357,13 @@ export function guardRows({ accounts, usage, current }) {
   const rows = (accounts || []).map((a) => {
     const name = String(a && a.name ? a.name : a), u = (usage || []).find((x) => x && x.name === name) || null, isCur = name === current;
     const pct = u && Number.isFinite(u.percent) ? u.percent : null, signedOut = !!u && u.loggedIn === false, full = !!u && !signedOut && u.ok === false;
-    const sub = isCur ? "This terminal's account" : signedOut ? "Not logged in on this machine" : full ? (pct != null ? "At " + pct + "% of its limit too" : "Too full") : "Claude";
+    const sub = isCur ? "This terminal's account" : signedOut ? "Not logged in on this machine" : full ? (pct != null ? "At " + pct + "% of its limit too" : "Too full") : a && a.handoff ? "GitHub Copilot · new session, hand-off note" : "Claude";
     return { id: name, pct, sub, tag: isCur ? "Current" : full && !signedOut ? "Too full" : "", disabled: isCur || signedOut || full, current: isCur };
   });
   const free = rows.filter((r) => !r.disabled && r.pct != null).sort((a, b) => a.pct - b.pct || a.id.localeCompare(b.id));
   if (free.length) free[0].tag = "Most free";
-  const pick = free.length ? free[0].id : (rows.find((r) => !r.disabled) || {}).id || "";
+  const hand = new Set((accounts || []).filter((a) => a && a.handoff).map((a) => a.name));      // Copilot is never the default pick
+  const pick = free.length ? free[0].id : (rows.find((r) => !r.disabled && !hand.has(r.id)) || rows.find((r) => !r.disabled) || {}).id || "";
   return { rows, pick };
 }
 
@@ -372,5 +375,6 @@ export function swapOutcome(r, currentId) {
   if (!r || r.ok === false) return { ok: false, error: (r && r.error) || "the move failed", code: (r && r.code) || "failed" };
   if (r.declined) return { ok: true, declined: true, id: currentId, stayed: true, note: "Staying on this account. The question comes back when the limit window changes." };
   const handoff = !!r.handoff, id = r.id || currentId;
-  return { ok: true, id, handoff, stayed: id === currentId, to: r.to, from: r.from, resumed: !!r.resumed, note: handoff ? "The conversation could not be copied, so a new terminal on " + r.to + " started with a short hand-off note." : r.resumed ? "Resumed on " + r.to + "." : "Moved to " + r.to + ". Resume it to start it there." };
+  const cross = !!(r.marker && r.marker.continuedFrom);
+  return { ok: true, id, handoff, stayed: id === currentId, to: r.to, from: r.from, resumed: !!r.resumed, note: cross ? "Handed off to " + r.to + ": a new terminal with a summary of this chat. This one is kept as history." : handoff ? "The conversation could not be copied, so a new terminal on " + r.to + " started with a short hand-off note." : r.resumed ? "Resumed on " + r.to + "." : "Moved to " + r.to + ". Resume it to start it there." };
 }

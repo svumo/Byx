@@ -127,3 +127,17 @@ test("snapshot keeps the newest items; markers merge by time; context size comes
   const cs = T.contextStats(items); assert.equal(cs.tokens, 2 + 264 + 63365); assert.equal(cs.window, 200000); assert.equal(cs.pct, 32); assert.equal(cs.model, "claude-sonnet-5-5");
   assert.equal(T.contextWindowFor("claude-opus-4-8[1m]"), 1000000); assert.deepEqual(T.contextStats([]), { tokens: 0, window: 200000, pct: 0, model: null });
 });
+
+// ---- images the person attached in the chat: the bridge saves them under term-images and names the file in the prompt ("[image: <path>]" lines)
+test("a prompt that names saved chat images becomes image blocks (by file name, never the path) plus the text; other bracket text stays text", () => {
+  const n = T.createNormalizer();
+  n.push(u("u1", "[image: C:\\data\\term-images\\t1-1700000000000-a1b2c3.png]\n[image: /srv/pi/term-images/t1-1700000000001-d4e5f6.jpg]\nwhat is this?"));
+  n.push(u("u2", "[image: C:\\data\\term-images\\new-1700000000002-0a0b0c.webp]"));
+  n.push(u("u3", "[image: C:\\Users\\me\\secret.png]\nnot ours"));
+  n.push(u("u4", [{ type: "text", text: "[image: C:\\data\\term-images\\t1-1700000000003-112233.gif]\nin an array" }]));
+  const [a1, a2, a3, a4] = n.items();
+  assert.deepEqual(a1.blocks, [{ type: "image", name: "t1-1700000000000-a1b2c3.png" }, { type: "image", name: "t1-1700000000001-d4e5f6.jpg" }, { type: "text", text: "what is this?" }]);
+  assert.deepEqual(a2.blocks, [{ type: "image", name: "new-1700000000002-0a0b0c.webp" }], "an image alone is still a message");
+  assert.deepEqual(a3.blocks, [{ type: "text", text: "[image: C:\\Users\\me\\secret.png]\nnot ours" }], "only files in a term-images folder are ours");
+  assert.deepEqual(a4.blocks, [{ type: "image", name: "t1-1700000000003-112233.gif" }, { type: "text", text: "in an array" }]);
+});

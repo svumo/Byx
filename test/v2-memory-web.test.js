@@ -49,7 +49,7 @@ test("route and nav: #/memory is a real destination, with its own sidebar entry"
   assert.deepEqual(parseRoute("#/memory"), { dest: "memory", id: null, draft: false, project: "" }); assert.equal(routeHash(parseRoute("#/memory")), "#/memory");
   assert.equal(parseRoute("#/memoryx").dest, "sessions", "unknown destinations still fall back");
   assert.match(fs.readFileSync(path.join(SRC, "ui", "sidebar.js"), "utf8"), /\{ dest: "memory", label: "Memory", icon: "folder" \}/);
-  const app = fs.readFileSync(path.join(SRC, "app.js"), "utf8"); assert.match(app, /memory: createClaudeMemory\(\)/); assert.match(app, /r\.dest === "memory" \? "memory"/);
+  const app = fs.readFileSync(path.join(SRC, "app.js"), "utf8"); assert.match(app, /memory: createClaudeMemory\(\{ workflow: createLibrary\(/); assert.match(app, /r\.dest === "memory" \? "memory"/);
   assert.match(fs.readFileSync(path.join(SRC, "main.js"), "utf8"), /import "\.\/memory\.css"/);
 });
 

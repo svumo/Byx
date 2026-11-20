@@ -60,6 +60,44 @@ test("a screen with no dialog (idle, after an answer) gives null", () => {
   assert.equal(parseScreen([]), null); assert.equal(parseScreen(null), null); assert.equal(parseScreen(["hello", "1. not a menu"]), null);
 });
 
+// ---- permission prompts captured from a real Claude Code 2.1.329 (haiku, default mode, project settings only)
+test("real Bash prompt (footer 'Esc to cancel · Tab to amend', four options, a curly apostrophe)", () => {
+  const d = parseScreen(rows("permission-bash-footer.txt"));
+  assert.equal(d.kind, "permission"); assert.equal(d.question, "Do you want to proceed?"); assert.equal(d.cursor, 1);
+  assert.deepEqual(d.options.map((o) => o.n), [1, 2, 3, 4]); assert.equal(d.options[3].label, "No");
+  assert.match(d.options[1].label, /^Yes, and don.t ask again for: node \*$/);
+});
+
+test("real Write prompt: two options, the file's own line number is not an option", () => {
+  const d = parseScreen(rows("permission-write-new.txt"));
+  assert.equal(d.kind, "permission"); assert.equal(d.question, "Do you want to create brand-new.txt?");
+  assert.deepEqual(d.options.map((o) => o.label), ["Yes", "No"]);
+});
+
+test("real Read prompt: 'Yes, and switch to accept edits ... for this session' is the second option, No the third", () => {
+  const d = parseScreen(rows("permission-read-accept-edits.txt"));
+  assert.equal(d.kind, "permission"); assert.equal(d.question, "Do you want to proceed?"); assert.equal(d.options.length, 3);
+  assert.match(d.options[1].label, /^Yes, and switch to accept edits .* for this session$/); assert.equal(d.options[2].label, "No");
+});
+
+test("real WebFetch prompt has NO footer line: still read, with its three options (this was 'The options could not be read from the screen')", () => {
+  const d = parseScreen(rows("permission-webfetch-nofooter.txt"));
+  assert.ok(d, "a footerless permission menu is a dialog");
+  assert.equal(d.kind, "permission"); assert.equal(d.question, "Do you want to allow Claude to fetch this content?"); assert.equal(d.cursor, 1);
+  assert.deepEqual(d.options.map((o) => o.n), [1, 2, 3]);
+  assert.equal(d.options[0].label, "Yes"); assert.match(d.options[1].label, /^Yes, and don.t ask again for example\.com$/); assert.match(d.options[2].label, /^No, and tell Claude what to do differently \(esc\)$/);
+});
+
+test("a footerless menu is only a permission when it is clearly one: question line, a Yes and a No option, and the selection cursor", () => {
+  const menu = (q, a, b, cursor = "❯ ") => [" ", " Some tool", q, ` ${cursor}1. ${a}`, `   2. ${b}`, "", "  status line below the menu"];
+  assert.equal(parseScreen(menu("Do you want to allow this?", "Yes", "No")).kind, "permission");
+  assert.equal(parseScreen(menu("Do you want to allow this?", "Yes", "No", "  ")), null, "no selection cursor: Claude's own numbered text");
+  assert.equal(parseScreen(menu("Here is what I found", "Yes", "No")), null, "no question line");
+  assert.equal(parseScreen(menu("Do you want to allow this?", "Postgres", "SQLite")), null, "no Yes/No pair");
+  const d = parseScreen(menu("Allow Claude to fetch this?", "Yes", "No, and tell Claude what to do differently (esc)"));
+  assert.equal(d.options[1].label, "No, and tell Claude what to do differently (esc)", "the status line under the menu is not glued onto the last label");
+});
+
 test("screen.js: the emulator rebuilds cursor-painted text, resizes, and survives dispose", { skip: !available() }, async () => {
   const s = createScreen(40, 5);
   s.write("hello\x1b[2;3Hworld\x1b[5;1H\x1b[1mbold\x1b[0m");

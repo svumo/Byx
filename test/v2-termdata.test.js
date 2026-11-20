@@ -122,6 +122,17 @@ test("needsView: every numbered screen line is a button that answers with its ow
   assert.equal(needsView(null), null);
 });
 
+test("needsView: a permission card knows its Deny line, so a note to Claude can ride with the denial; questions, plans and reviews have none", async () => {
+  const { needsView } = await lib("termData.js");
+  const perm = (extra) => needsView({ kind: "permission", message: "m", question: "Do you want to allow Claude to fetch this content?", options: [
+    { n: 1, label: "Yes", choice: "allow_once" }, { n: 2, label: "Yes, and don't ask again for example.com", choice: "allow_task" }, { n: 3, label: "No, and tell Claude what to do differently (esc)", choice: "deny" }], ...extra });
+  assert.equal(perm().denyN, 3, "the real number the Deny line has on the screen");
+  assert.equal(needsView({ kind: "permission", message: "m", options: [{ n: 1, label: "Yes", choice: "allow_once" }, { n: 2, label: "Maybe", choice: null }] }).denyN, null, "nothing to deny with: no note box");
+  assert.equal(needsView({ kind: "plan", message: "m", question: "Ready?", options: [{ n: 1, label: "Yes", choice: "allow_once" }, { n: 2, label: "No", choice: "deny" }] }).denyN, null, "a plan has its own feedback block");
+  assert.equal(needsView({ kind: "review", message: "m", options: [{ n: 1, label: "Submit answers", choice: "allow_once" }, { n: 2, label: "Cancel", choice: "deny" }] }).denyN, null);
+  assert.equal(needsView({ kind: "permission", message: "m", options: [] }).denyN, null);
+});
+
 test("failureView: titles, and moving to another account is offered for a usage limit", async () => {
   const { failureView } = await lib("termData.js");
   assert.equal(failureView(null), null);
@@ -248,4 +259,24 @@ test("askView: Claude's question call and the person's answers as plain data (th
   const two = { questions: [{ question: "Which colour?", options: [{ label: "Red" }] }, { question: "Which size?", options: [{ label: "Large" }] }] };
   assert.deepEqual(askView({ input: two, result: { text: 'Your questions have been answered: "Which colour?"="Red", "Which size?"="Large". You can now continue' } }).map((q) => q.answer), ["Red", "Large"]);
   assert.equal(askView({ input: {}, result: null }), null); assert.equal(askView(null), null);
+});
+
+test("buildTimeline: a user row carries the file names of its images (the page shows them as thumbnails) next to the count", async () => {
+  const { buildTimeline } = await lib("termData.js");
+  const items = [{ type: "message", id: "m1", role: "user", at: 1, blocks: [{ type: "image", name: "t1-1700000000000-a1b2c3.png" }, { type: "image", mediaType: "image/png" }, { type: "text", text: "look" }] }];
+  const [row] = buildTimeline(items);
+  assert.equal(row.kind, "user"); assert.equal(row.text, "look"); assert.equal(row.images, 2, "the count still includes an image whose file is not ours");
+  assert.deepEqual(row.imageNames, ["t1-1700000000000-a1b2c3.png"]);
+  const [only] = buildTimeline([{ type: "message", id: "m2", role: "user", at: 2, blocks: [{ type: "image", name: "t1-1700000000000-a1b2c3.png" }] }]);
+  assert.equal(only.kind, "user", "an image alone is still a row");
+});
+
+test("needsView for a prompt held by the hook: via and the request's tool and preview come through; a screen prompt has neither; answerMessage carries a denial's note only when there is one", async () => {
+  const { needsView, answerMessage } = await lib("termData.js");
+  const held = needsView({ kind: "permission", via: "hook", question: "Allow Bash: npm test?", tool: "Bash", preview: '{"command":"npm test"}', options: [{ n: 1, label: "Yes", choice: "allow_once" }, { n: 2, label: "No", choice: "deny" }, { n: 3, label: "Answer in the terminal instead", choice: null }] });
+  assert.equal(held.via, "hook"); assert.deepEqual(held.held, { tool: "Bash", preview: '{"command":"npm test"}' }); assert.equal(held.denyN, 2); assert.equal(held.buttons[0].primary, true); assert.equal(held.title, "Allow Bash: npm test?");
+  const screen = needsView({ kind: "permission", question: "Do you want to proceed?", options: [{ n: 1, label: "Yes", choice: "allow_once" }] });
+  assert.equal(screen.via, null); assert.equal(screen.held, null);
+  assert.deepEqual(answerMessage("t1", 2), { type: "v2_term_answer", id: "t1", choice: "option", n: 2 });
+  assert.deepEqual(answerMessage("t1", 2, "use the dev db"), { type: "v2_term_answer", id: "t1", choice: "option", n: 2, note: "use the dev db" });
 });

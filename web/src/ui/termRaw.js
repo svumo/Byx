@@ -3,6 +3,7 @@
 // xterm.js is loaded the first time the tab is opened, from /vendor/xterm (served by the same gated static handler).
 import { h } from "../lib/dom.js";
 import { createSwipe, wheelSeq } from "../lib/termTouch.js";
+import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
 
 const KEYS = [["Esc", "\x1b"], ["Tab", "\t"], ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["Enter", "\r"], ["Ctrl+C", "\x03"]];
 let loading = null;
@@ -17,9 +18,12 @@ function loadXterm() {
   return loading;
 }
 
-export function createRawTerm() {
+/** opts.attach(id, images) -> Promise<paths>: the page's way to have the server save pasted pictures (v2_term_attach_image). Without it, paste is text only. */
+export function createRawTerm({ attach } = {}) {
   let sock = null, term = null, fit = null, ro = null, retry = 0, curId = null, gen = 0;
   const msg = h("div", { class: "raw-msg" }, "Opens when you choose this tab.");
+  let noteT = 0;          // a short status line in the strip at the top (the chat's flash line is not visible on this tab)
+  const note = (t, ms) => { clearTimeout(noteT); if (!t) { msg.hidden = true; return; } msg.hidden = false; msg.textContent = t; if (ms) noteT = setTimeout(() => { msg.hidden = true; }, ms); };
   const screen = h("div", { class: "raw-screen" });
   const send = (o) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify(o)); };
   const keys = h("div", { class: "raw-keys" }, ...KEYS.map(([label, seq]) => h("button", { type: "button", class: "btn raw-key", onMousedown: (e) => e.preventDefault(), onClick: () => { send({ type: "in", data: seq }); if (term && !touchOnly()) term.focus(); } }, label)));
@@ -72,9 +76,21 @@ export function createRawTerm() {
       loadXterm().then(() => {
         if (g !== gen) return;
         const css = getComputedStyle(document.documentElement);
-        term = new window.Terminal({ cursorBlink: true, fontSize: 13, scrollback: 5000, fontFamily: css.getPropertyValue("--mono").trim() || "monospace", theme: { background: css.getPropertyValue("--bg1").trim() || "#121317", foreground: css.getPropertyValue("--tx").trim() || "#e8e9ee" } });
+        term = new window.Terminal({ cursorBlink: true, fontSize: 13, scrollback: 5000, fontFamily: css.getPropertyValue("--mono").trim() || "monospace", theme: { background: css.getPropertyValue("--term-bg").trim() || "#121317", foreground: css.getPropertyValue("--term-tx").trim() || "#e8e9ee" } });
         fit = new window.FitAddon.FitAddon(); term.loadAddon(fit); term.open(screen);
         const refit = () => { try { fit.fit(); } catch { /* ignore */ } };
+        // A picture on the clipboard: shrink it, have the server save it, and type "[image: <path>] " into the terminal (no Enter: it stays a draft, like a path in the chat).
+        // Captured on the container so it runs before xterm's own text paste; the picture goes over the main socket because /term-ws only takes small frames.
+        if (attach) screen.addEventListener("paste", (e) => {
+          const files = [...(e.clipboardData ? e.clipboardData.files : [])].filter((f) => f.type && f.type.startsWith("image/"));
+          if (!files.length) return;
+          e.preventDefault(); e.stopPropagation();
+          const id = curId, g2 = gen; note("Attaching the picture...");
+          Promise.all(files.slice(0, MAX_IMAGES).map(shrink)).then((imgs) => attach(id, imgs)).then((paths) => {
+            if (g2 !== gen || id !== curId) return;
+            send({ type: "in", data: paths.map((p) => "[image: " + p + "] ").join("") }); note("");
+          }).catch((err) => note("Could not attach the picture: " + String((err && err.message) || err).slice(0, 120), 5000));
+        }, true);
         refit(); term.onData((d) => send({ type: "in", data: d })); term.onResize((s) => send({ type: "resize", cols: s.cols, rows: s.rows }));
         ro = new ResizeObserver(refit); ro.observe(screen);
         msg.textContent = "Connecting..."; connect(id, g);

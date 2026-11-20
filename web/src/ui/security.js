@@ -1,6 +1,7 @@
 // Security: what needs your approval, what was decided today, the audit log, the unlock state and the panic switch.
 // Real sources only: GET /api/v2/security (unlock, audit, handled, checklist), GET /api/v2/needs-you (approvals), POST /api/v2/security/lock and /panic.
 // Text from the server (task titles, logins) goes in as text nodes only.
+import { menuButton } from "../components.js";
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { getJson, postJson } from "../lib/socket.js";
@@ -15,7 +16,7 @@ export function createSecurity({ getState }) {
   const pill = h("span", { class: "sc-pill" });
   const lockBtn = h("button", { class: "btn qc-btnsm", type: "button", onClick: () => lockNow() }, "Lock now");
   const head = h("header", { class: "page-head" },
-    h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("pi:sidebar")) }, icon("menu", 20)),
+    menuButton(),
     h("div", { class: "page-title" }, h("b", null, "Security"), h("span", null, "What needs your approval, and what has happened")),
     h("span", { class: "grow" }), pill, lockBtn);
   const el = h("section", { class: "page security", "aria-label": "Security" }, head, h("div", { class: "page-body sc-page" }, body));

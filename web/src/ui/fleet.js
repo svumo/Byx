@@ -2,17 +2,16 @@
 // Real sources only: GET /api/terminals (Claude Code terminals), GET /api/servers and usage_all. CPU, memory and browsers are not reported by anything today, so they are not shown.
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { chip, meter, armedButton, button, segmented, statusDot, modal, staleBadge } from "../components.js";
-import { ago, updatedText, usageStatus } from "../lib/usageView.js";
-import { refreshUsage } from "../lib/usageRefresh.js";
+import { chip, meter, armedButton, button, segmented, statusDot, modal, menuButton } from "../components.js";
+import { usageStatus } from "../lib/usageView.js";
 import { relTime, duration, projectOf, baseName, accountColor, groupSessions } from "../lib/group.js";
-import { buildAgents, groupAgents, fleetCounts, filterAgents, filterCounts, FLEET_STATES, sharedSummary, accountStrip, accountRows, STATUS_LABEL } from "../lib/fleet.js";
-import { terminalAction, checkServer, loadServerDetail } from "../lib/data.js";
-import { sharedReauth } from "./reauth.js";
+import { buildAgents, groupAgents, fleetCounts, filterAgents, filterCounts, FLEET_STATES, sharedSummary, accountStrip, STATUS_LABEL } from "../lib/fleet.js";
+import { terminalAction, takeOverTerminal, checkServer, loadServerDetail } from "../lib/data.js";
 import { serverState } from "../lib/servers.js";
+import { openAddServer } from "./addServer.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
-const TABS = [["agents", "Agents"], ["terminals", "Terminals"], ["browsers", "Browsers"], ["accounts", "Accounts"]];
+const TABS = [["agents", "Agents"], ["terminals", "Terminals"], ["browsers", "Browsers"]];      // Accounts moved to Settings (ui/accounts.js)
 
 export function untilText(ms, now = Date.now()) {
   if (!ms) return "";
@@ -73,14 +72,23 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
   let last = null, msgTimer = 0;
   const say = (text) => { msg.textContent = text; msg.hidden = !text; clearTimeout(msgTimer); if (text) msgTimer = setTimeout(() => say(""), 6000); };
   const kindLabel = (a) => (a.outsideInfo ? "Outside pi-web" : a.source === "terminal" ? "Claude Code" : "pi");
-  // Stop and Resume belong to terminals pi-web runs. A conversation open in a terminal outside pi-web cannot be stopped from here, and resuming it would put a second process on it.
+  // Stop and Resume belong to terminals pi-web runs. A plain resume of a conversation open outside pi-web is refused (two processes on one conversation); "Take over" is the explicit way:
+  // the server closes that process (only the one it reported for this conversation) and continues the conversation here.
+  async function takeOver(a) {
+    say("Closing the other Claude Code process…");
+    const r = await takeOverTerminal(a);
+    if (r && r.ok && r.terminal && r.terminal.id) { say(""); location.hash = "#/sessions/" + encodeURIComponent(r.terminal.id); return; }
+    say((r && r.error) || "Could not take it over."); refreshTerms();
+  }
+  const takeOverButton = (a, variant = "primary") => armedButton({ label: "Take over here", confirmLabel: "Close it and take over", variant, onConfirm: () => takeOver(a) });
   const outsideNote = (a) => (a.outsideInfo ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, "Running outside pi-web"),
-    h("span", null, "This conversation is open in a Claude Code terminal on this computer" + (a.outsideInfo.pid ? " (pid " + a.outsideInfo.pid + ")" : "") + ". Close it there and it can be resumed here.")) : null);
+    h("span", null, "This conversation is open in a Claude Code terminal on this computer" + (a.outsideInfo.pid ? " (pid " + a.outsideInfo.pid + ")" : "") + ". Take over closes that process and carries on the same conversation here, with its whole history. Anything typed there but not sent is lost."),
+    takeOverButton(a)) : null);
 
   // The server refuses a resume while the conversation is open outside pi-web (or on any other failure): say why instead of doing nothing.
   async function resumeRow(id) { const r = await terminalAction("resume", id); if (r && r.ok === false) say(r.error || "Could not resume this terminal."); refreshTerms(); }
 
-  const menuBtn = () => h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("pi:sidebar")) }, icon("menu", 20));
+  const menuBtn = () => menuButton();
 
   function drawHead(st, agents) {
     const c = fleetCounts(agents);
@@ -96,7 +104,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
 
   function drawTabs(st, agents) {
     clear(tabsEl);
-    const counts = { agents: agents.length, terminals: (st.terms.terminals || []).length, browsers: "", accounts: "" };
+    const counts = { agents: agents.length, terminals: (st.terms.terminals || []).length, browsers: "" };
     for (const [id, label] of TABS) tabsEl.append(h("button", { type: "button", role: "tab", class: "tab" + (tab === id ? " on" : ""), "aria-selected": String(tab === id), onClick: () => { tab = id; ls.set("pi.v2.fleet.tab", id); if (id === "terminals" || id === "accounts") refreshTerms(); render(); } }, label, counts[id] !== "" ? h("span", { class: "tab-n" }, String(counts[id])) : null));
     tabsEl.append(h("span", { class: "grow" }));
     if (tab === "agents") tabsEl.append(segmented({ options: [{ value: "project", label: "By project" }, { value: "account", label: "By account" }, { value: "table", label: "Table" }], value: mode, onChange: (v) => { mode = v; ls.set("pi.v2.fleet.mode", v); render(); } }));
@@ -114,7 +122,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
       const b = h("button", { class: "linkbtn", type: "button", disabled: !!s.busy, onClick: async (e) => { e.currentTarget.disabled = true; e.currentTarget.textContent = "Checking…"; await checkServer(s.alias); refreshLists(); } }, s.busy ? "Checking…" : "Check");
       wrap.append(h("span", { class: "srvitem" }, c, b));
     }
-    if (!st.servers.length) wrap.append(h("span", { class: "empty-note" }, "No ssh servers in ~/.ssh/config."));
+    if (!st.servers.length) wrap.append(h("span", { class: "empty-note" }, "No ssh servers in ~/.ssh/config."), button("Add a server", { onClick: () => openAddServer({ refreshLists }) }));
     return wrap;
   }
 
@@ -181,7 +189,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     const t = a.terminal;                               // a Claude Code terminal row (the pi chats are read-only history in the sidebar), or null for a session running outside pi-web
     if (t) put(actions, h("a", { class: "btn btn--primary grow", href: "#/sessions/" + encodeURIComponent(a.id) }, "Open chat"),
       t.live ? armedButton({ label: "Stop", confirmLabel: "Confirm stop", onConfirm: async () => { await terminalAction("kill", a.id); refreshTerms(); } })
-        : a.outsideInfo ? null : button("Resume", { variant: "primary", onClick: () => resumeRow(a.id) }));
+        : a.outsideInfo ? takeOverButton(a) : button("Resume", { variant: "primary", onClick: () => resumeRow(a.id) }));
     const tile = (k, v) => h("div", { class: "tile" }, h("span", null, k), h("b", null, v));
     put(drawer,
       h("div", { class: "fd-head" }, statusDot(a.status), h("div", { class: "fd-title" }, h("b", null, a.title), h("span", { class: "st st--" + a.status }, STATUS_LABEL[a.status] + (a.pid ? " · PID " + a.pid : "") + (up ? " · up " + up : ""))),
@@ -218,7 +226,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
           h("span", { class: "trow-t" }, h("b", null, a.title), h("small", null, (p ? p.name : baseName(a.cwd)) + (t.source && t.source !== "ui" ? " · from " + t.source : "") + (a.needsInput ? " · " + (a.needsInput.message || "needs you") : ""))),
           h("span", { class: "trow-c" }, letter(a.account), a.account || "default"), h("span", { class: "trow-c st st--" + a.status }, STATUS_LABEL[a.status]), h("span", { class: "trow-c" }, a.mode), h("span", { class: "trow-c mono" }, a.pid ? String(a.pid) : ""), h("span", { class: "trow-c" }, String(a.turns || 0)),
           h("span", { class: "trow-a" }, t.live ? armedButton({ label: "Stop", confirmLabel: "Confirm", onConfirm: async () => { await terminalAction("kill", a.id); refreshTerms(); } })
-            : [a.outsideInfo ? h("span", { class: "empty-note", title: "Close it in that terminal first" }, "Running outside pi-web") : button("Resume", { onClick: () => resumeRow(a.id) }), armedButton({ label: "Remove", confirmLabel: "Confirm", variant: "ghost", onConfirm: async () => { await terminalAction("remove", a.id); refreshTerms(); } })]));
+            : [a.outsideInfo ? [h("span", { class: "empty-note", title: "Open in a terminal outside pi-web" }, "Running outside pi-web"), takeOverButton(a, "ghost")] : button("Resume", { onClick: () => resumeRow(a.id) }), armedButton({ label: "Remove", confirmLabel: "Confirm", variant: "ghost", onConfirm: async () => { await terminalAction("remove", a.id); refreshTerms(); } })]));
       })));
   }
 
@@ -227,44 +235,14 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     clear(content);
     content.append(h("div", { class: "empty" }, h("b", null, "No browsers reported"), h("p", null, "Browsers an agent opens are not reported to the server yet, so there is nothing real to list here. They will appear once that exists."), h("p", { class: "fd-p" }, "Until then, browser checks run in the agent's own chat.")));
   }
-  // ---- re-auth: one implementation (ui/reauth.js) shared with the terminal chat.
-  const reauth = sharedReauth({ getState, refreshTerms, render: () => render() });
-  const reauthBlock = (st, acct) => reauth.block(st, acct);
-
-  function drawAccounts(st) {
-    clear(content);
-    const rows = accountRows(st.terms, st);
-    const bar = h("div", { class: "acc-bar" },
-      button(st.usageBusy ? "Refreshing" : "Refresh", { icon: "refresh", disabled: !!st.usageBusy, title: "Ask every account for its usage now (at most once every 15 seconds)", onClick: () => refreshUsage() }),
-      h("span", { class: "acc-bar-t", role: "status" }, st.usageNote || (st.usageAt ? "Last polled " + ago(st.usageAt) + ". The numbers also refresh by themselves about once a minute." : "Waiting for the first poll.")));
-    if (!rows.length) { content.append(bar, h("div", { class: "empty" }, h("b", null, "No account information yet"), h("p", null, "Sign-in status comes from the Claude Code terminal support; usage comes from the usage poller."))); return; }
-    content.append(bar, h("div", { class: "acc-grid" }, ...rows.map((r) => {
-      // The server's usage row decides when it has one (working numbers from the API prove the login is fine); the terminal's `claude auth status` decides when there is no row.
-      const u = r.usage, row = u && u.row, stat = usageStatus(row), signedOut = row ? stat.level === "signedout" : r.loggedIn === false;
-      const signed = r.loggedIn === true || (row && !signedOut) ? "Signed in" : "Sign-in status unknown";
-      return h("div", { class: "acc-card" + (signedOut ? " acc-card--signedout" : stat.level !== "ok" ? " acc-card--" + stat.level : "") },
-        h("div", { class: "acc-h" }, letter(r.id), h("b", null, r.id), h("span", { class: "grow" }), signedOut ? (staleBadge(row) || h("span", { class: "ubadge ubadge--signedout" }, "Signed out")) : staleBadge(row), signedOut ? null : h("span", { class: "st " + (r.loggedIn === true || row ? "st--running" : "st--idle") }, signed)),
-        signedOut ? h("div", { class: "fd-note fd-note--err" }, h("b", null, "Signed out"), h("span", null, String((row && row.error) || "Not signed in on this machine.").replace(/^Signed out:?\s*/i, "")), reauthBlock(st, r.id)) : null,
-        stat.level === "stale" ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, "Stale numbers"), h("span", null, stat.reason || "These numbers may be out of date.")) : null,
-        r.email ? h("div", { class: "kv" }, h("span", null, "Login"), h("b", null, r.email)) : null,
-        r.expiresAt ? h("div", { class: "kv" }, h("span", null, "Login expires"), h("b", null, new Date(r.expiresAt).toLocaleDateString())) : null,
-        u && u.pct != null ? h("div", { class: "acc-u" }, h("span", null, u.win === "7d" ? "7-day limit" : "5-hour limit"), meter(u.pct), h("b", null, u.pct + "%"), u.resetAt ? h("small", null, untilText(u.resetAt)) : null) : h("div", { class: "empty-note" }, "No usage numbers."),
-        u && u.pct7d != null ? h("div", { class: "acc-u" }, h("span", null, "7-day limit"), meter(u.pct7d), h("b", null, u.pct7d + "%"), u.resetAt7d ? h("small", null, untilText(u.resetAt7d)) : null) : null,
-        row ? h("div", { class: "acc-upd" + (stat.level !== "ok" ? " acc-upd--warn" : "") }, updatedText(row)) : null,
-        r.error ? h("div", { class: "fd-note fd-note--err" }, h("span", null, String(r.error).slice(0, 200))) : null);
-    })));
-  }
-
   const agentsOf = (st) => buildAgents({ terminals: st.terms.terminals || [], outside: st.terms.outside || [] });
   function render() {
     if (!last) return;
     const st = last, agents = agentsOf(st);
     if (sel && !agents.some((a) => a.key === sel)) { sel = null; drawerOpen = false; }
     drawHead(st, agents); drawTabs(st, agents);
-    if (tab === "agents") drawAgents(st, agents); else if (tab === "terminals") drawTerminals(st); else if (tab === "browsers") drawBrowsers(); else drawAccounts(st);
+    if (tab === "agents") drawAgents(st, agents); else if (tab === "terminals") drawTerminals(st); else drawBrowsers();
     drawDrawer(st, agents);
   }
-  // While you type the sign-in code a redraw would throw the cursor away: keep the page as it is until the field loses focus.
-  const typing = () => { const a = document.activeElement; return !!a && a.tagName === "INPUT" && content.contains(a); };
-  return { el, update(st) { last = st; if (tab === "accounts" && typing()) return; render(); } };
+  return { el, update(st) { last = st; render(); } };
 }

@@ -53,6 +53,24 @@ const usageOf = (u) => (u && typeof u === "object" ? { input: u.input_tokens || 
 // Text Claude Code injects around a prompt that the person never typed.
 const INJECTED = /^\s*<(system-reminder|local-command-caveat|command-message|bash-input|task-notification)[\s>]/;
 
+// The bridge saves chat images as <dataDir>/term-images/<id>-<ms>-<hex>.<ext> and names them in the prompt as "[image: <path>]" lines (terminal-bridge withImages).
+// Only a file in a folder called term-images with exactly that name shape is ours; the page gets the bare file name, never the path.
+const IMG_LINE = /^\[image: (.+)\]$/, IMG_NAME = /^[A-Za-z0-9]+-\d+-[0-9a-f]{6}\.(?:png|jpg|webp|gif)$/;
+function imageRefs(text) {
+  const parts = String(text).split("\n"), imgs = []; let i = 0;
+  for (; i < parts.length; i++) {
+    const m = IMG_LINE.exec(parts[i]); if (!m) break;
+    const segs = m[1].split(/[\\/]/); if (segs.length < 2 || segs[segs.length - 2] !== "term-images" || !IMG_NAME.test(segs[segs.length - 1])) break;
+    imgs.push({ type: "image", name: segs[segs.length - 1] });
+  }
+  return imgs.length ? { imgs, rest: parts.slice(i).join("\n") } : null;
+}
+function textBlocks(text, clean) {
+  const r = imageRefs(text);
+  if (!r) return String(text || "").trim() && !INJECTED.test(text) ? [{ type: "text", text: clean(text) }] : [];
+  return [...r.imgs, ...(r.rest.trim() ? [{ type: "text", text: clean(r.rest) }] : [])];
+}
+
 function createNormalizer() {
   let order = [], byId = new Map(), tools = new Map(), seen = new Set(), partial = "", decoder = new StringDecoder("utf8");
   let title = null, errors = 0;
@@ -65,11 +83,11 @@ function createNormalizer() {
     if (j.isMeta) return;
     if (j.isCompactSummary) { touch({ type: "compact", id: j.uuid || "compact-" + order.length, at: ts(j), text: clip(resultText(j.message && j.message.content), MAX_COMPACT) }); return; }
     const c = j.message && j.message.content, at = ts(j), blocks = [];
-    if (typeof c === "string") { if (c.trim() && !INJECTED.test(c)) blocks.push({ type: "text", text: clean(c) }); }
+    if (typeof c === "string") blocks.push(...textBlocks(c, clean));
     else if (Array.isArray(c)) {
       for (const b of c) {
         if (!b || typeof b !== "object") continue;
-        if (b.type === "text") { if (String(b.text || "").trim() && !INJECTED.test(b.text)) blocks.push({ type: "text", text: clean(b.text) }); }
+        if (b.type === "text") blocks.push(...textBlocks(b.text, clean));
         else if (b.type === "image") blocks.push({ type: "image", mediaType: (b.source && b.source.media_type) || "image/*" });
         else if (b.type === "tool_result") {
           const res = { text: clip(resultText(b.content), MAX_RESULT), isError: !!b.is_error, decision: decisionOf(j.permissionDecision) };
@@ -170,4 +188,4 @@ function contextStats(items) {
   return { tokens: 0, window: 200000, pct: 0, model: null };
 }
 
-module.exports = { createNormalizer, mergeMarkers, snapshot, contextStats, contextWindowFor, toolLabel, clampInput, decisionOf };
+module.exports = { createNormalizer, mergeMarkers, snapshot, contextStats, contextWindowFor, toolLabel, clampInput, decisionOf, textBlocks };

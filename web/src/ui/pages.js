@@ -3,8 +3,11 @@ import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { PRESETS, tok, DEFAULT_ACCENT } from "../lib/accent.js";
 import { createNotifyControl } from "./notifyControl.js";
+import { segmented, topbar } from "../components.js";
+import { THEMES, LABELS } from "../lib/theme.js";
 import { CHANGELOG, KIND_LABEL, groupByDate, mergeChangelog } from "../lib/changelog.js";
 import { getJson } from "../lib/socket.js";
+import { lockup } from "../lib/brand.js";
 
 const COMING = {
   workflows: ["Workflows", "flow", "Project workflows, runs, schedules and the approval inbox."],
@@ -13,9 +16,6 @@ const COMING = {
   security: ["Security", "shield", "The Needs you queue, audit log and panic switch."],
 };
 
-const topbar = (title) => h("header", { class: "chat-head" },
-  h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("pi:sidebar")) }, icon("menu", 20)),
-  h("div", { class: "chat-title" }, h("b", null, title)));
 
 export function createPlaceholder() {
   const body = h("div", { class: "page-body" });
@@ -31,14 +31,21 @@ export function createPlaceholder() {
   };
 }
 
-export function createSettings({ getAccent, onAccent }) {
+export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, accounts = null }) {
   const body = h("div", { class: "page-body settings" });
   const head = h("div", null, topbar("Settings"));
   const el = h("section", { class: "page" }, head, body);
+  // Accounts first (moved here from Fleet, ui/accounts.js), then Appearance, then notifications. Each part is its own element so redrawing one never disturbs another (typing a sign-in code).
+  const acctSec = accounts ? h("div", { class: "set-sec set-sec--wide" }, h("h2", { class: "set-h" }, "Accounts"), h("p", { class: "set-p" }, "The accounts on this machine (Claude, GLM and GitHub Copilot): who is signed in and how much of each limit is used."), accounts.el) : null;
+  const about = h("div", { class: "set-sec set-brand" }, lockup(48), h("p", { class: "set-p" }, "A private console for your own machines: your Claude Code chats, tasks and servers in one place."));
+  const appear = h("div", { class: "set-sec" });
+  body.append(about, appear);
   function draw() {
     const cur = getAccent(), t = tok(cur);
-    body.replaceChildren(
+    appear.replaceChildren(
       h("h2", { class: "set-h" }, "Appearance"),
+      h("p", { class: "set-p" }, "Theme. System follows your device and switches with it."),
+      h("div", { class: "set-theme" }, segmented({ options: THEMES.map((v) => ({ value: v, label: LABELS[v] })), value: getTheme(), onChange: (v) => onTheme(v) })),
       h("p", { class: "set-p" }, "The accent colour is used for buttons, selection and links. Status colours never change: running is always green, idle grey, needs you amber, failed red."),
       h("div", { class: "swatches", role: "radiogroup", "aria-label": "Accent colour" },
         ...PRESETS.map((p) => { const on = p.hex.toLowerCase() === cur.toLowerCase(); return h("button", { type: "button", class: "swatch" + (on ? " on" : ""), role: "radio", "aria-checked": String(on), title: p.name, onClick: () => { onAccent(p.hex); draw(); } }, h("span", { class: "sw", style: { background: tok(p.hex).acc } }), h("span", null, p.name)); })),
@@ -49,7 +56,8 @@ export function createSettings({ getAccent, onAccent }) {
       h("p", { class: "set-p set-note" }, "Saved on the server for your login, so your phone and desktop match. This browser keeps a copy so the page paints in your colour before the server answers."));
   }
   const notify = createNotifyControl(); let last = 0;   // notifications live under the appearance section; checked at most every 4 s
-  return { el, update() { draw(); body.append(notify.el); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); } } };
+  body.append(notify.el, ...(acctSec ? [acctSec] : []));      // Appearance, notifications, then the accounts (full width, three across)
+  return { el, update(st) { if (accounts && st) accounts.update(st); draw(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); } } };
 }
 
 export function createChangelog() {

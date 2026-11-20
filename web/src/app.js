@@ -1,5 +1,6 @@
 // App wiring: one store, one /ws connection, a hash router, and the views for the Sessions destination.
 import { h } from "./lib/dom.js";
+import { icon } from "./lib/icons.js";
 import { createStore } from "./lib/store.js";
 import { migrateOldPush, navTarget } from "./lib/push.js";
 import { createBus } from "./lib/bus.js";
@@ -8,12 +9,17 @@ import { loadAttach, loadTerminals } from "./lib/data.js";
 import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyOrder } from "./lib/group.js";
 import { cleanPiChats, PI_ROUTE } from "./lib/piChats.js";
 import { loadAccent, saveAccent, applyAccent } from "./lib/accent.js";
+import * as Theme from "./lib/theme.js";
+import { readLayout, sectionOrder } from "./lib/layout.js";
+import { createResizer } from "./ui/resizer.js";
 import { createSidebar } from "./ui/sidebar.js";
 import { createPiChatView } from "./ui/piChat.js";
 import { createNewChat } from "./ui/newChat.js";
 import { createPanel } from "./ui/panel.js";
+import { atPath } from "./lib/filesView.js";
 import { createPlaceholder, createSettings, createChangelog } from "./ui/pages.js";
 import { createFleet } from "./ui/fleet.js";
+import { createAccounts } from "./ui/accounts.js";
 import { createLibrary } from "./ui/library.js";
 import { openAttachPicker } from "./ui/attachPicker.js";
 import { createTermView } from "./ui/termView.js";
@@ -36,14 +42,18 @@ const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { re
 
 function readSidebar(s) {
   const v = readJson(s), list = (x) => (Array.isArray(x) ? x.filter((k) => typeof k === "string") : []);
-  return { collapsed: list(v.collapsed), order: list(v.order), archived: list(v.archived), archivedSkills: list(v.archivedSkills) };
+  const lay = readLayout(v);          // widths and the folded flag: only kept when they are real values
+  return { collapsed: list(v.collapsed), order: list(v.order), archived: list(v.archived), archivedSkills: list(v.archivedSkills), ...(Array.isArray(v.sectionOrder) ? { sectionOrder: sectionOrder(v.sectionOrder) } : {}),
+    ...(typeof v.width === "number" ? { width: lay.width } : {}), ...(typeof v.panelWidth === "number" ? { panelWidth: lay.panelWidth } : {}), ...(v.hidden === true ? { hidden: true } : {}) };
 }
 
 function readJson(s) { try { const v = JSON.parse(s); return v && typeof v === "object" ? v : {}; } catch { return {}; } }
 
 export function start(root) {
-  let accent = loadAccent(localStorage);
-  applyAccent(document.documentElement, accent);
+  let accent = loadAccent(localStorage), theme = Theme.load(localStorage);
+  const resolved = () => document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";      // the theme actually showing (system resolves to one of these)
+  applyAccent(document.documentElement, accent, resolved());
+  Theme.followSystem(() => theme, (t) => applyAccent(document.documentElement, accent, t));
 
   const store = createStore({
     route: parseRoute(location.hash), piChats: [], projects: [], servers: [], usageSections: [], usageAll: [], usageAt: 0, usageStale: false, usageNote: "", usageBusy: false, chatRuns: {}, attach: {}, terms: {},
@@ -84,6 +94,7 @@ export function start(root) {
       } else if (m.type === "v2_settings") {
         const a = m.settings && m.settings.accent;
         if (a && a.toLowerCase() !== accent.toLowerCase()) setAccent(a, false);
+        if (m.settings && m.settings.theme && Theme.normalize(m.settings.theme) !== theme) setTheme(m.settings.theme, false);
         if (m.settings && m.settings.sidebar) setSidebar({ ...store.get().sidebar, ...m.settings.sidebar }, false);
       } else if (m.type === "attach_note" || m.type === "attach_pending") {
         if (m.type === "attach_note") refreshAttach();
@@ -106,15 +117,20 @@ export function start(root) {
   };
   const sidebar = createSidebar({ store: { get: viewState }, nav, newChat, refreshLists: () => loadLists(), setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), createProject });
   const openAttach = (session, tab) => openAttachPicker({ ws, getState: () => store.get(), session, tab, onApplied: refreshAttach });
-  const panel = createPanel({ openAttach });
+  const panel = createPanel({ openAttach, useFile: (rel) => views.term.composer.insertText(atPath(rel)), web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) } });
   const togglePanel = () => { const v = !store.get().panel; ls.set("pi.v2.panel", v ? "1" : "0"); store.set({ panel: v }); };
+  // Below 1100px the details panel is a slide-over (not remembered: a narrow window must not open with the chat covered): the same button opens it, the scrim, Esc or X close it.
+  const narrowPanel = matchMedia("(max-width: 1099px)"); let sheet = false, sheetFor = null;
+  const setSheet = (v) => { if (sheet === v) return; sheet = v; render(store.get()); };
+  const onTogglePanel = () => { if (narrowPanel.matches) setSheet(!sheet); else togglePanel(); };
+  let lastStats = "";
   const views = {
     earlier: createPiChatView({ ws, bus, getState: () => store.get(), nav, noteFor(id, kind, text) { views.term.flashFor(id, kind, text); } }),
     fresh: createNewChat({
       ws, bus, getState: () => store.get(), nav,
       noteFor(id, kind, text) { views.term.flashFor(id, kind, text); },
     }),
-    term: createTermView({ ws, bus, getState: () => store.get(), nav, refreshTerms, onTogglePanel: togglePanel }),
+    term: createTermView({ ws, bus, getState: () => store.get(), nav, refreshTerms, onTogglePanel, setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists() }),
     workflows: createWorkflows({ ws, bus, getState: () => store.get(), setState: (p) => store.set(p), nav }),
     library: createLibrary({ ws, getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true) }),
@@ -122,11 +138,11 @@ export function start(root) {
     newtask: createNewTask({ ws, getState: () => store.get(), setState: (p) => store.set(p) }),
     needs: createNeedsYou({ getState: () => store.get(), onChanged: () => feed.refresh() }),
     security: createSecurity({ getState: () => store.get() }),
-    memory: createClaudeMemory(),
+    memory: createClaudeMemory({ workflow: createLibrary({ ws, getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, tabs: ["memory"], embedded: true }) }),
     project: createProjectSettings({ ws, getState: () => store.get(), setState: (p) => store.set(p) }),
     changelog: createChangelog(),
     soon: createPlaceholder(),
-    settings: createSettings({ getAccent: () => accent, onAccent: (hex) => setAccent(hex, true) }),
+    settings: createSettings({ accounts: createAccounts({ getState: () => store.get(), refreshTerms, onProvidersChanged: () => store.set({ acctRev: Date.now() }) }), getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true) }),
   };
   // The accent lives on the server per login (so phone and desktop match); localStorage stays as the first-paint fallback.
   function setSidebar(next, save) {
@@ -148,8 +164,15 @@ export function start(root) {
     }
     return r;
   }
+  function setTheme(t, save) {
+    theme = Theme.normalize(t); Theme.save(localStorage, theme);
+    const r = Theme.apply(document.documentElement, theme, !window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches, document.querySelector("meta[name=theme-color]"));
+    applyAccent(document.documentElement, accent, r);          // the accent tints differ per theme
+    if (save) postJson("/api/v2/settings", { theme });
+    if (store.get().route.dest === "settings") views.settings.update(store.get());
+  }
   function setAccent(hex, save) {
-    accent = hex; saveAccent(localStorage, hex); applyAccent(document.documentElement, hex);
+    accent = hex; saveAccent(localStorage, hex); applyAccent(document.documentElement, hex, resolved());
     if (save) postJson("/api/v2/settings", { accent: hex });
     if (store.get().route.dest === "settings") views.settings.update(store.get());
   }
@@ -157,11 +180,24 @@ export function start(root) {
 
   const main = h("main", { class: "main", id: "main" });
   const scrim = h("div", { class: "sb-scrim", onClick: () => app.classList.remove("app--drawer") });
-  const app = h("div", { class: "app" }, sidebar.el, scrim, main, panel.el);
+  const sheetScrim = h("div", { class: "pn-scrim", onClick: () => setSheet(false) });
+  const sheetClose = h("button", { class: "iconbtn panel-x", type: "button", "aria-label": "Close details", title: "Close", onClick: () => setSheet(false) }, icon("x", 18));
+  panel.el.prepend(sheetClose);
+  const app = h("div", { class: "app" }, sidebar.el, scrim, main, sheetScrim, panel.el);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && sheet) setSheet(false); });
+  if (narrowPanel.addEventListener) narrowPanel.addEventListener("change", () => { if (sheet && !narrowPanel.matches) setSheet(false); });
+  const setLayout = (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true);
+  const rzSidebar = createResizer({ kind: "sidebar", app, getWidth: () => readLayout(store.get().sidebar).width, onCommit: (w) => setLayout({ width: w }) });
+  const rzPanel = createResizer({ kind: "panel", app, getWidth: () => readLayout(store.get().sidebar).panelWidth, onCommit: (w) => setLayout({ panelWidth: w }) });
+  app.append(rzSidebar.el, rzPanel.el);
+  // Two panes side by side need room: the panel asks for a minimum width when a tab goes to a right-hand pane (ui/panel.js); a panel already that wide is left alone.
+  document.addEventListener("pi:panel-min", (e) => { const want = e.detail && e.detail.width; if (typeof want === "number" && want > readLayout(store.get().sidebar).panelWidth) setLayout({ panelWidth: want }); });
   const quick = createQuickChange({ getState: () => store.get(), setState: (p) => store.set(p), rows: (st) => termRows(st.v2terms) });
   app.append(quick.el);
   root.replaceChildren(app);
-  document.addEventListener("pi:sidebar", () => app.classList.toggle("app--drawer"));
+  // The menu button: on a phone it opens the drawer; on a desktop it brings back a sidebar that was folded away.
+  const phone = window.matchMedia ? window.matchMedia("(max-width: 899px)") : { matches: false };
+  document.addEventListener("pi:sidebar", () => { if (phone.matches) app.classList.toggle("app--drawer"); else setLayout({ hidden: !readLayout(store.get().sidebar).hidden }); });
 
   let shown = null;
   function show(key) { if (shown !== key) { if (shown && views[shown].hide) views[shown].hide(); shown = key; main.replaceChildren(views[key].el); } }
@@ -182,8 +218,15 @@ export function start(root) {
     // The right panel is the terminal chat's: drawn from its summary (termAsSession) and the server's terminal and browser status.
     const tpanel = key === "term" ? terminalPanelData(st, r.id) : null;
     const showPanel = !!tpanel && st.panel;
-    app.classList.toggle("app--panel", showPanel);
-    if (showPanel) panel.draw(st, tpanel.session, tpanel);
+    if (sheet && sheetFor == null) sheetFor = r.id;                             // opened on this chat
+    if (sheet && (!tpanel || sheetFor !== r.id)) sheet = false;                  // another chat or another page: the slide-over closes
+    if (!sheet) sheetFor = null;
+    const sheetOn = sheet && !!tpanel && narrowPanel.matches;
+    app.classList.toggle("app--panel", showPanel); app.classList.toggle("app--sheet", sheetOn);
+    const lay = readLayout(st.sidebar);
+    app.style.setProperty("--sidebar-w", lay.width + "px"); app.style.setProperty("--panel-w", lay.panelWidth + "px");
+    app.classList.toggle("app--sb-off", lay.hidden); rzSidebar.set(lay.width); rzPanel.set(lay.panelWidth);
+    if (showPanel || sheetOn) panel.draw(st, tpanel.session, tpanel);
     const tsum = key === "term" ? st.v2terms.find((t) => t.id === r.id) : null;
     const earlier = key === "earlier" ? (st.piChats || []).find((c) => c.id === r.id) : null;
     document.title = (earlier ? (earlier.name || "Earlier chat") + " (read-only) · " : tsum ? (tsum.title || tsum.name || "Terminal") + " · " : "") + "Byx";
@@ -210,7 +253,7 @@ export function start(root) {
   setInterval(refreshAttach, 30000);
   setInterval(() => { if (document.visibilityState !== "hidden") ws.send({ type: "v2_term_list" }); }, 20000);
   setInterval(() => { if (document.visibilityState !== "hidden" && store.get().route.dest === "fleet") refreshTerms(); }, 10000);
-  getJson("/api/v2/settings").then((j) => { const s = j && j.settings, a = s && s.accent; if (a && a.toLowerCase() !== accent.toLowerCase()) setAccent(a, false); if (s && s.sidebar) setSidebar({ ...store.get().sidebar, ...s.sidebar }, false); });
+  getJson("/api/v2/settings").then((j) => { const s = j && j.settings, a = s && s.accent; if (a && a.toLowerCase() !== accent.toLowerCase()) setAccent(a, false); if (s && s.theme && Theme.normalize(s.theme) !== theme) setTheme(s.theme, false); if (s && s.sidebar) setSidebar({ ...store.get().sidebar, ...s.sidebar }, false); });
   render(store.get());
   return { store, ws };
 }

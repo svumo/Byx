@@ -2,7 +2,7 @@
 // into what the sidebar and headers show. No DOM, so they are unit-tested in node.
 
 // The account table comes from the server (lib/accounts.js); these are re-exported because every screen already imports them from here.
-export { accountList, accountIds, accountColor, accountOrDefault, accountKind, defaultAccountId, isKnownAccount } from "./accounts.js";
+export { accountList, accountIds, accountColor, accountOrDefault, accountKind, modelKind, accountLabel, defaultAccountId, isKnownAccount } from "./accounts.js";
 
 export const norm = (p) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 export const baseName = (p) => String(p || "").split(/[\\/]/).filter(Boolean).pop() || "";

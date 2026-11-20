@@ -1,0 +1,12 @@
+{"type":"user.message","data":{"content":"run two helpers","messageId":"m-u1","delivery":"idle","turnId":"0"},"id":"s01","timestamp":"2026-01-01T11:00:00.000Z","parentId":null}
+{"type":"assistant.turn_start","data":{"turnId":"0"},"id":"s02","timestamp":"2026-01-01T11:00:00.500Z","parentId":"s01"}
+{"type":"assistant.message","data":{"messageId":"m-a1","model":"model-x","turnId":"0","content":"","toolRequests":[{"toolCallId":"tk1","name":"task","type":"function","arguments":{"name":"helper","agent_type":"general-purpose","description":"Scan docs","prompt":"..."}},{"toolCallId":"tk2","name":"powershell","type":"function","arguments":{"command":"sleep 99"}}]},"id":"s03","timestamp":"2026-01-01T11:00:01.000Z","parentId":"s02"}
+{"type":"tool.execution_start","data":{"toolCallId":"tk1","toolName":"task","arguments":{"description":"Scan docs"},"turnId":"0"},"id":"s04","timestamp":"2026-01-01T11:00:01.100Z","parentId":"s03"}
+{"type":"subagent.started","data":{"toolCallId":"tk1","agentName":"general-purpose","agentDisplayName":"General Purpose","agentType":"general-purpose","model":"model-x"},"id":"s05","timestamp":"2026-01-01T11:00:01.200Z","parentId":"s04"}
+{"type":"tool.execution_start","data":{"toolCallId":"tk2","toolName":"powershell","arguments":{"command":"sleep 99"},"turnId":"0"},"id":"s06","timestamp":"2026-01-01T11:00:01.300Z","parentId":"s05"}
+{"type":"assistant.turn_start","data":{"turnId":"1","parentToolCallId":"tk1"},"id":"s07","timestamp":"2026-01-01T11:00:02.000Z","parentId":"s06"}
+{"type":"assistant.message","data":{"messageId":"m-sub1","model":"model-x","turnId":"1","content":"Found 3 docs.","toolRequests":[]},"id":"s08","timestamp":"2026-01-01T11:00:03.000Z","parentId":"s07"}
+{"type":"assistant.turn_end","data":{"turnId":"1","parentToolCallId":"tk1"},"id":"s09","timestamp":"2026-01-01T11:00:03.100Z","parentId":"s08"}
+{"type":"tool.execution_complete","data":{"toolCallId":"tk1","success":true,"result":{"content":"Found 3 docs.","detailedContent":"Found 3 docs."},"turnId":"0"},"id":"s10","timestamp":"2026-01-01T11:00:03.200Z","parentId":"s09"}
+{"type":"assistant.turn_end","data":{"turnId":"0"},"id":"s11","timestamp":"2026-01-01T11:00:03.300Z","parentId":"s10"}
+{"type":"abort","data":{"reason":"user_initiated"},"id":"s12","timestamp":"2026-01-01T11:00:04.000Z","parentId":"s11"}

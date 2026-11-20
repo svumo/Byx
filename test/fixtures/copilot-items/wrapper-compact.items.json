@@ -1,0 +1,6 @@
+[
+  { "type": "message", "id": "m-u1", "role": "user", "at": 1767268800000, "sidechain": false, "blocks": [{ "type": "text", "text": "add a footer" }] },
+  { "type": "message", "id": "m-a1", "role": "assistant", "at": 1767268801000, "model": "model-x", "sidechain": false, "blocks": [{ "type": "text", "text": "Plan ready." }] },
+  { "type": "turn_end", "id": "turn-0", "at": 1767268801100, "durationMs": 1100 },
+  { "type": "compact", "id": "c1", "at": 1767268820000, "text": "<summary>Synthetic summary of earlier work.</summary>" }
+]

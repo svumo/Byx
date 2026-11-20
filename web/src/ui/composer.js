@@ -4,15 +4,9 @@
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { attachMention } from "./mention.js";
-
-const MAX_IMAGES = 4;
-
-async function shrink(file) {
-  const bmp = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
-  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
-  return { mimeType: "image/jpeg", data: c.toDataURL("image/jpeg", 0.82).split(",")[1] };
-}
+import { lightboxClick } from "./lightbox.js";
+import { FILE_MIME, atPath } from "../lib/filesView.js";
+import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
 
 /**
  * opts: { placeholder, hero, onSend({text, images}), onFlash(kind, text) }
@@ -31,7 +25,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash }) {
   const grow = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, hero ? 320 : 180) + "px"; };
   const drawPreviews = () => {
     previews.textContent = ""; previews.hidden = !images.length;
-    images.forEach((p, i) => previews.append(h("div", { class: "pv" }, h("img", { src: "data:" + p.mimeType + ";base64," + p.data, alt: "attachment " + (i + 1) }),
+    images.forEach((p, i) => previews.append(h("div", { class: "pv" }, h("button", { type: "button", class: "pvo", "aria-label": "View attachment " + (i + 1) + " full size", onClick: lightboxClick("data:" + p.mimeType + ";base64," + p.data, "attachment " + (i + 1)) }, h("img", { src: "data:" + p.mimeType + ";base64," + p.data, alt: "attachment " + (i + 1) })),
       h("button", { type: "button", class: "pvx", "aria-label": "Remove image", onClick: () => { images.splice(i, 1); drawPreviews(); } }, icon("x", 12)))));
   };
   async function addFiles(list) {
@@ -47,8 +41,10 @@ export function createComposer({ placeholder, hero, onSend, onFlash }) {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
   });
   ta.addEventListener("paste", (e) => { const f = [...(e.clipboardData ? e.clipboardData.files : [])]; if (f.some((x) => x.type.startsWith("image/"))) { e.preventDefault(); addFiles(f); } });
-  el.addEventListener("dragover", (e) => { if ([...(e.dataTransfer ? e.dataTransfer.types : [])].includes("Files")) e.preventDefault(); });
-  el.addEventListener("drop", (e) => { if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); addFiles(e.dataTransfer.files); } });
+  // A row dragged out of the Files tab carries its relative path: it becomes @path in the text (an ordinary file dropped from the desktop is still an image attachment).
+  const insertText = (t) => { const s = ta.selectionStart == null ? ta.value.length : ta.selectionStart, e2 = ta.selectionEnd == null ? s : ta.selectionEnd; ta.value = ta.value.slice(0, s) + t + ta.value.slice(e2); ta.selectionStart = ta.selectionEnd = s + t.length; grow(); ta.focus(); };
+  el.addEventListener("dragover", (e) => { const t = [...(e.dataTransfer ? e.dataTransfer.types : [])]; if (t.includes("Files") || t.includes(FILE_MIME)) e.preventDefault(); });
+  el.addEventListener("drop", (e) => { const rel = e.dataTransfer && e.dataTransfer.getData(FILE_MIME); if (rel) { e.preventDefault(); insertText(atPath(rel)); return; } if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); addFiles(e.dataTransfer.files); } });
   file.addEventListener("change", () => { addFiles(file.files); file.value = ""; });
   send.addEventListener("click", submit);
   previews.hidden = true;
@@ -59,7 +55,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash }) {
     focus: () => ta.focus(),
     setPlaceholder: (t) => { ta.placeholder = t; },
     getText: () => ta.value, setText(t) { ta.value = t || ""; grow(); },
-    hasContent,
+    hasContent, insertText,
     clear() { ta.value = ""; images = []; drawPreviews(); grow(); },
     setBusy(b) { send.disabled = !!b; send.classList.toggle("is-busy", !!b); },      // a start is waiting for the server: the button is off, the text stays
     setRunning(r) { running = r; send.title = r ? "Queue as a follow-up" : "Send"; send.setAttribute("aria-label", send.title); },

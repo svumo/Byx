@@ -1,9 +1,9 @@
-// Library: skills, workflows, prompts and memory, and where each one applies. The tick tree (Everywhere > project > chat) and
+// Library: skills, workflows, MCP servers and prompts, and where each one applies (workflow memory is the same screen, embedded in the Memory page: tabs: ["memory"]). The tick tree (Everywhere > project > chat) and
 // the "Live now" list are driven by GET/POST /api/v2/attachments; the lists come from /api/v2/skills, wf_overview, /api/library
 // and wf_mem_list. Closest level wins; a change reaches running agents at their next pause, with no restart.
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { switchEl, chip } from "../components.js";
+import { switchEl, chip, menuButton } from "../components.js";
 import { projectOf } from "../lib/group.js";
 import { termRows } from "../lib/termData.js";
 import { mcpView } from "../lib/mcpView.js";
@@ -22,8 +22,12 @@ const KIND_COLOR = { skill: "var(--skill)", workflow: "var(--accl)", memory: "va
 
 export const memoryName = (scope) => (scope === "project" ? "Project memory" : scope.startsWith("node:") ? "Step memory · " + scope.slice(5) : scope.startsWith("project:") ? scope.slice(8) + " memory" : scope);
 
-export function createLibrary({ ws, getState, setState, openAttach, refreshAttach, setLayout }) {
-  let tab = ls.get("pi.v2.lib.tab", "skill"), sel = {}, chipSel = { skill: "all", workflow: "all", prompt: "all", mcp: "all" }, q = "", sub = "where";
+// tabs: which tabs this instance shows. The Library page shows all but memory; the Memory page embeds one with only "memory" (embedded: no page header or tab bar of its own).
+export const LIBRARY_TABS = ["skill", "workflow", "mcp", "prompt"];
+export function createLibrary({ ws, getState, setState, openAttach, refreshAttach, setLayout, tabs = LIBRARY_TABS, embedded = false }) {
+  const tabSet = TABS.filter(([id]) => tabs.includes(id)), tabKey = embedded ? "pi.v2.lib.tab.embedded" : "pi.v2.lib.tab";
+  const savedTab = ls.get(tabKey, tabSet[0][0]);
+  let tab = tabSet.some(([id]) => id === savedTab) ? savedTab : tabSet[0][0], sel = {}, chipSel = { skill: "all", workflow: "all", prompt: "all", mcp: "all" }, q = "", sub = "where";
   if (!TABS.some((t) => t[0] === tab)) tab = "skill";
   const L = { skill: null, workflow: null, memory: null, library: null, prompts: [], projects: [], mcp: [], queue: [] };      // queue: memory additions waiting for a person (after-run reviews, agents' proposals)      // null = not loaded yet
   let edit = null, editEl = null;                                                          // the open new/edit prompt form: { id|null, title, body }; editEl is built once so a background redraw never eats what is being typed
@@ -34,7 +38,8 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
   const tabsEl = h("div", { class: "tabs", role: "tablist" });
   const listEl = h("section", { class: "lib-list", "aria-label": "Items" });
   const detail = h("section", { class: "lib-detail", "aria-label": "Details" });
-  const el = h("section", { class: "page library", "aria-label": "Library" }, head, tabsEl, h("div", { class: "lib-body" }, listEl, detail));
+  const el = h("section", { class: "page library" + (embedded ? " library--embedded" : ""), "aria-label": embedded ? "Workflow memory" : "Library" }, head, tabsEl, h("div", { class: "lib-body" }, listEl, detail));
+  head.hidden = embedded; tabsEl.hidden = tabSet.length < 2;
 
   // Archived skills (hidden from the list, never deleted): saved per login with the sidebar layout.
   const archived = () => (getState().sidebar || {}).archivedSkills || [];
@@ -65,12 +70,12 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
 
   function drawHead() {
     clear(head);
-    put(head, h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("pi:sidebar")) }, icon("menu", 20)),
-      h("div", { class: "page-title" }, h("b", null, "Library"), h("span", null, "Skills, workflows, MCP servers, prompts and memory, and where each one applies")));
+    put(head, menuButton(),
+      h("div", { class: "page-title" }, h("b", null, "Library"), h("span", null, "Skills, workflows, MCP servers and prompts, and where each one applies")));
   }
   function drawTabs() {
     clear(tabsEl); const n = counts();
-    for (const [id, label] of TABS) tabsEl.append(h("button", { type: "button", role: "tab", class: "tab" + (tab === id ? " on" : ""), "aria-selected": String(tab === id), onClick: () => { tab = id; q = ""; sub = "where"; ls.set("pi.v2.lib.tab", id); render(); } }, label, n[id] !== "" ? h("span", { class: "tab-n" }, String(n[id])) : null));
+    for (const [id, label] of tabSet) tabsEl.append(h("button", { type: "button", role: "tab", class: "tab" + (tab === id ? " on" : ""), "aria-selected": String(tab === id), onClick: () => { tab = id; q = ""; sub = "where"; ls.set(tabKey, id); render(); } }, label, n[id] !== "" ? h("span", { class: "tab-n" }, String(n[id])) : null));
   }
 
   // ---- left list

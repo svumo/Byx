@@ -3,13 +3,14 @@
 // The server owns the work, so nothing here starts or stops anything by itself; the buttons call the task endpoints.
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { menu, meter, armedButton } from "../components.js";
+import { menu, meter, armedButton, menuButton } from "../components.js";
 import { accountColor, usageMap } from "../lib/group.js";
 import {
   FILTERS, asFilter, tabCounts, groupTasks, applyScope, kindOf, stateLabel, rowNote, shortAgo, clockText, diffText, actionsFor, linksFor, timeline,
   itemFromTask, fromText, routerView, loadTask, loadWorkflowNames, taskAction, failText,
 } from "../lib/tasksData.js";
 import { needCard } from "./needsYou.js";
+import { lightboxClick } from "./lightbox.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 
@@ -34,7 +35,7 @@ export function createTasks({ ws, getState }) {
   const pane = h("aside", { class: "tk-detail", "aria-label": "Task details" });
   const el = h("section", { class: "page tasks", "aria-label": "Tasks" }, head, tabs, msg, h("div", { class: "tk-cols" }, h("div", { class: "tk-listcol" }, list), pane));
 
-  const menuBtn = () => h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("pi:sidebar")) }, icon("menu", 20));
+  const menuBtn = () => menuButton();
 
   // ---- header
   function drawHead(st) {
@@ -127,7 +128,7 @@ export function createTasks({ ws, getState }) {
       t.reason && k !== "running" && t.state !== "failed" ? h("div", { class: "tk-reason" }, t.reason) : null));
     // what you asked
     const asked = h("div", { class: "tk-d-sec" }, h("span", { class: "sec-title" }, "What you asked"), h("p", { class: "tk-quote" }, t.text));
-    if (t.images && t.images.length) put(asked, h("div", { class: "previews" }, ...t.images.map((im) => h("a", { class: "pv", href: "/api/v2/tasks/" + encodeURIComponent(t.id) + "/image/" + im.n, target: "_blank", rel: "noopener" }, h("img", { src: "/api/v2/tasks/" + encodeURIComponent(t.id) + "/image/" + im.n, alt: "attachment " + im.n })))));
+    if (t.images && t.images.length) put(asked, h("div", { class: "previews" }, ...t.images.map((im) => h("a", { class: "pv", href: "/api/v2/tasks/" + encodeURIComponent(t.id) + "/image/" + im.n, target: "_blank", rel: "noopener", onClick: lightboxClick("/api/v2/tasks/" + encodeURIComponent(t.id) + "/image/" + im.n, "attachment " + im.n) }, h("img", { src: "/api/v2/tasks/" + encodeURIComponent(t.id) + "/image/" + im.n, alt: "attachment " + im.n })))));
     put(asked, h("span", { class: "tk-hint" }, (r && r.project ? "Routed to " + r.project + " with " + r.percent + "% confidence, from " : "From ") + fromText(t) + " at " + clockText(t.createdAt)));
     put(pane, asked);
     // waiting on you

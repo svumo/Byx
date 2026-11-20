@@ -3,7 +3,7 @@
 // POST /api/v2/project-config/<name> (partial, strict). Every change saves by itself a moment after you stop typing.
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { switchEl } from "../components.js";
+import { switchEl, menuButton } from "../components.js";
 import { accountColor, usageMap, workflowProjectId } from "../lib/group.js";
 import { MERGE_CHOICES, addKeyword, thresholdToSlider, sliderToThreshold, toggleIn, makePrimary, configPatch, copyConfig, accountsText, refreshProjectCfg, saveProjectConfig, loadWorkflowsFor } from "../lib/tasksData.js";
 
@@ -125,7 +125,7 @@ export function createProjectSettings({ ws, getState, setState }) {
   function build(st) {
     const p = st.projectCfg.projects.find((x) => x.name === name);
     clear(head); clear(side); clear(grid);
-    put(head, h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("pi:sidebar")) }, icon("menu", 20)));
+    put(head, menuButton());
     if (!p) {
       put(head, h("div", { class: "page-title" }, h("b", null, name), h("span", null, "Project settings")));
       put(grid, h("div", { class: "empty" }, h("b", null, "No such project"), h("p", null, "Pi does not know a project called " + name + ". It may have been moved or deleted."), h("a", { class: "btn", href: "#/tasks" }, "Back to Tasks")));

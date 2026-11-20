@@ -16,6 +16,7 @@
 const DIALOG = require("./dialog");
 const { surveyForm } = require("./form-answer");
 const { classify, parseDialog } = require("./raw-dialog");
+const PERM = require("../terminal-perm");
 
 const SCREEN_KINDS = new Set(["question", "review", "plan"]);
 const sleepReal = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -90,6 +91,11 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     if (!t.needsInput) return null;
     const hookKind = /elicit|question/i.test(String(t.needsInput.type)) ? "question" : "permission";
     const base = { message: String(t.needsInput.message || ""), at: t.needsInput.at };
+    const held = typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null;      // whatever flagged it, a held request is what the answer will go to, so it is what the card must show
+    if (held) {                                                         // the PermissionRequest hook is holding it for the chat: Claude Code shows no dialog, so the card is drawn from the request itself
+      const options = PERM.optionsOf(held).map((o) => ({ n: o.n, label: o.label, choice: o.choice })), choices = options.map((o) => o.choice).filter(Boolean);
+      return { ...base, kind: "permission", via: "hook", question: base.message, options, choices, tool: held.tool, preview: held.preview };
+    }
     if (w.scr.has) {                                                    // read from the screen
       const d = w.scr.d || w.scr.last;
       if (d && d.kind === "question") {

@@ -4,7 +4,7 @@
 //   mode:  plan / acceptEdits / default / bypassPermissions, applied by stopping and resuming the SAME terminal with the new --permission-mode (ws v2_term_mode).
 //   Both refuse a busy terminal; the chips say why instead of failing.
 import { modelsFor, modelLabel } from "./newChatModels.js";
-import { accountKind } from "./accounts.js";
+import { modelKind } from "./accounts.js";
 
 export const MODE_LABEL = { default: "Asks first", acceptEdits: "Edits allowed", plan: "Plan only", auto: "Auto", dontAsk: "Never asks", bypassPermissions: "Bypass permissions" };
 export const MODE_CHOICES = [
@@ -15,7 +15,7 @@ export const MODE_CHOICES = [
 ];
 
 /** "glm" or "claude": the kind the account table (lib/accounts.js, loaded from the server's /api/accounts) gives the account; an unknown or empty account is Claude. */
-export const kindOfAccount = (account) => (accountKind(String(account || "")) === "glm" ? "glm" : "claude");
+export const kindOfAccount = (account) => modelKind(account);
 
 export const modeLabel = (mode) => MODE_LABEL[mode] || mode || "Asks first";
 
@@ -28,20 +28,22 @@ export function modelItems(account, current) {
   return modelsFor(kind).map(([value, label]) => ({ value, label, hint: value === label ? "" : value, selected: value === current }));
 }
 
-/** The menu rows for the mode chip. */
-export const modeItems = (current) => MODE_CHOICES.map((m) => ({ ...m, selected: m.value === current }));
+/** The menu rows for the mode chip. Copilot has no "edits allowed" mode. */
+export const modeItems = (current, account) => MODE_CHOICES.filter((m) => !(kindOfAccount(account) === "copilot" && m.value === "acceptEdits")).map((m) => ({ ...m, selected: m.value === current }));
 
 /**
  * Can the chip change `what` ("model" or "mode") now? -> "" when yes, else the sentence to show. Same rule as the server (v2/term-ops.js changeBlocked):
- * a model is typed into an idle terminal; a mode is a restart, so a stopped terminal takes it for its next start; anything else waits.
+ * a Claude model is typed into an idle terminal; a mode (and a Copilot model) is a restart, so a stopped terminal takes it for its next start; anything else waits.
  */
-export function changeBlocked(what, status) {
-  if (what === "mode" && status === "stopped") return "";
+export function changeBlocked(what, status, account) {
+  const cop = !!account && kindOfAccount(account) === "copilot";
+  if ((what === "mode" || cop) && status === "stopped") return "";
   if (status === "idle" || status === "failed") return "";
   if (status === "stopped") return "The terminal is stopped. Resume it first.";
-  if (status === "needs_you") return "Claude is waiting for your answer. Answer it first, then change the " + what + ".";
+  const who = cop ? "Copilot" : "Claude";
+  if (status === "needs_you") return who + " is waiting for your answer. Answer it first, then change the " + what + ".";
   if (status === "starting") return "The terminal is still starting. Try again in a moment.";
-  return "Claude is working. Wait for it to finish (or stop it), then change the " + what + ".";
+  return who + " is working. Wait for it to finish (or stop it), then change the " + what + ".";
 }
 
 export const modelMessage = (id, model) => ({ type: "v2_term_model", id, model: String(model) });

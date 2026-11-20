@@ -6,6 +6,7 @@ import { h } from "../lib/dom.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import { accountColor } from "../lib/group.js";
 import { toolsSummary, decisionLabel, hhmm, askView } from "../lib/termData.js";
+import { lightboxClick } from "./lightbox.js";
 
 const dur = (ms) => (ms >= 60000 ? Math.floor(ms / 60000) + "m " + String(Math.round((ms % 60000) / 1000)).padStart(2, "0") + "s" : (ms / 1000).toFixed(ms >= 10000 ? 0 : 1) + "s");
 const glyph = (s) => (s.status === "error" ? "x" : s.status === "running" ? "…" : "✓");
@@ -35,7 +36,13 @@ function stepEl(s, wasOpen) {
 
 function build(e, old) {
   switch (e.kind) {
-    case "user": return h("div", { class: "row u" }, h("div", { class: "bub" }, e.text, e.images ? h("div", { class: "timg" }, e.images + (e.images > 1 ? " images" : " image") + " attached") : null));
+    case "user": {
+      const names = e.imageNames || [], other = (e.images || 0) - names.length;          // images whose file is ours show as thumbnails; the rest (pasted into the terminal) only as a count
+      return h("div", { class: "row u" }, h("div", { class: "bub" },
+        names.length ? h("div", { class: "tthumbs" }, ...names.map((n, i) => { const src = "/api/v2/term-images/" + encodeURIComponent(n), alt = "attached image " + (i + 1); return h("button", { type: "button", class: "pvo tthumb", "aria-label": "View " + alt + " full size", onClick: lightboxClick(src, alt) }, h("img", { src, alt, loading: "lazy" })); })) : null,
+        e.text,
+        other > 0 ? h("div", { class: "timg" }, other + (other > 1 ? " images" : " image") + " attached") : null));
+    }
     case "text": { const b = h("div", { class: "bub" }); renderMarkdown(h, b, e.text); return h("div", { class: "row a" }, b); }
     case "thinking": return h("details", { class: "tthink" }, h("summary", null, e.redacted ? "Thinking (hidden)" : "Thinking"), e.text ? h("div", { class: "tthink-b" }, e.text) : null);
     case "tools": {
@@ -52,7 +59,7 @@ function build(e, old) {
     case "swap": return h("div", { class: "tswap" }, h("span", { class: "tswap-l" }),
       h("div", { class: "tswap-m" },
         h("span", { class: "tswap-pill" }, h("span", { class: "dot", style: { background: accountColor(e.from) } }), e.from || "default", h("span", { class: "tswap-arr" }, "›"), h("span", { class: "dot", style: { background: accountColor(e.to) } }), h("b", null, e.to), h("span", { class: "mono tswap-t" }, hhmm(e.at))),
-        h("span", { class: "tswap-s" }, "Same terminal and session · the next reply comes from " + e.to)),
+        h("span", { class: "tswap-s" }, e.continuedIn ? "Continued in a new " + e.to + " chat · this one is kept as history" : e.continuedFrom ? "Continued from an earlier " + e.from + " chat · only a hand-off note carried over" : "Same terminal and session · the next reply comes from " + e.to)),
       h("span", { class: "tswap-l" }));
     case "note": return h("div", { class: "note" + (e.bad ? " err" : "") }, e.text);
     default: return h("div");

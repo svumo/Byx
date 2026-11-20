@@ -16,12 +16,15 @@ const { createPrompts } = require("./prompts");
 const { createTasks, makeWorkflowsAdapter } = require("./tasks");
 const { createPush } = require("./push");
 const { createBridge } = require("./terminal-bridge");
+const { createBtw, claudeSide } = require("./btw");           // /btw side questions, contract in v2/btw.js
+const { createFiles } = require("./files");
 const { createQuick } = require("./quick");                    // G2: Quick change, contract in v2/quick.README.md
 const { createChangelog } = require("./changelog");           // What's new page data (written by scripts/deploy.ps1)
 const { createSecurity } = require("./security");              // Security screen: audit log, lock now, panic switch
+const { createProviderUsage } = require("./provider-usage");   // Copilot credits and Z.ai (glm) plan and limits, for the Accounts screen
 const { createClaudeMemory } = require("./claude-memory");      // Memory screen: the master Claude memory store (a git repo of notes), see v2/claude-memory.js
 
-function createV2({ dataDir, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, piHistory = null, usage = null, log = () => {}, terminals = null, wf = null, pool = null, servers = null, tasksOpts = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, quickOpts = null, panic = null, termGuard = null, termUsage = undefined, termLimitPct = undefined, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, piHistory = null, usage = null, log = () => {}, terminals = null, liveBrowser = null, wf = null, pool = null, servers = null, customProviders = null, tasksOpts = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, quickOpts = null, btwOpts = null, panic = null, termGuard = null, termUsage = undefined, termLimitPct = undefined, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit tap (v2/security.js), created below once readJson exists
   const bcast = (m) => { bcastRaw(m); if (security) { try { security.observe(m); } catch (e) { log("audit: " + e.message); } } };
@@ -38,6 +41,8 @@ function createV2({ dataDir, home, projScan, bcast: bcastRaw, sendJson, writeAll
   // ---- terminal bridge and web push (lane D2, contract in v2/terminal-bridge.README.md)
   const push = createPush({ dataDir, getPrefs: (login) => settings.notifyPrefs(login), sender: pushSender, log });
   const bridge = terminals ? createBridge({ terms: terminals, dataDir, projScan, bcast, push, log, home, accounts: termAccounts, createAccounts, defaultAccount, guard: termGuard, usage: termUsage, limitPct: termLimitPct, attachments: store, piHistory }) : null;
+  // /btw: a forked, tool-less headless Claude per question (v2/btw.js). Only Claude accounts (glm needs its own endpoint environment).
+  const btw = terminals ? createBtw({ terminals, configDirFor: (a) => ACC.configDir(a, home), run: claudeSide({ env: process.env }), promote: bridge ? ({ id, name, text }) => bridge.startFrom(id, { name, text }) : null, log, ...(btwOpts || {}) }) : null;
   let skillCache = { at: 0, v: [] };
   const skills = () => { if (Date.now() - skillCache.at > 10000) skillCache = { at: Date.now(), v: discoverSkills({ home, projects: projScan() }) }; return skillCache.v; };
 
@@ -62,6 +67,8 @@ function createV2({ dataDir, home, projScan, bcast: bcastRaw, sendJson, writeAll
   const needPost = (req, res) => needPostKit(req, res, writeAllowed, sendJson);              // POST only, and writeAllowed (http-kit.js); handed to every module below
 
   // ---- tasks (v2/tasks/): the server owns the work. Its own routes, ws messages and timers; see v2/tasks/README.md.
+  // The Files tab browses the folder the SERVER has on record for that terminal (terminals.js t.cwd); the page sends only a relative path.
+  const files = createFiles({ rootOf: (id) => { const t = terminals && terminals.get ? terminals.get(id) : null; return t && typeof t.cwd === "string" ? t.cwd : null; }, log });
   const tasks = createTasks({ dataDir, projScan, readJson, sendJson, needPost, loginOf, bcast, terminals, workflows: wf ? makeWorkflowsAdapter(wf) : null, pool, servers, log, ...(tasksOpts || {}) });
 
   // ---- quick change (v2/quick.js): throwaway worktree + preview, then a PR pipeline that stops at merge-ready. Ship needs step-up (`stepUp` = server.js's STEP).
@@ -98,6 +105,21 @@ function createV2({ dataDir, home, projScan, bcast: bcastRaw, sendJson, writeAll
     const notified = onAttachmentsChanged(r.before, r.after);
     return sendJson(res, 200, { ok: true, scope, items: r.after[scope] || [], notified });
   });
+  const providers = createProviderUsage({ env: process.env });
+  api.get("/api/v2/providers", async (req, res, url) => sendJson(res, 200, await providers.status(url.searchParams.get("refresh") === "1")));
+  // Providers added from Settings (v2/custom-providers.js): the list never has a key in it; every change needs writeAllowed (api.post does that) and is audited.
+  if (customProviders) {
+    api.get("/api/v2/custom-providers", (req, res) => sendJson(res, 200, { ok: true, presets: customProviders.presets(), providers: customProviders.list() }));
+    api.post("/api/v2/custom-providers", async (req, res) => {
+      const m = await readJson(req, 16384) || {}, who = loginOf(req);
+      try {
+        if (m.op === "save") return sendJson(res, 200, { ok: true, provider: customProviders.saveProvider(m.provider, who), providers: customProviders.list() });
+        if (m.op === "remove") return sendJson(res, 200, { ok: true, ...customProviders.removeProvider(m.id, who), providers: customProviders.list() });
+        if (m.op === "test") return sendJson(res, 200, await customProviders.test(m.provider));
+        return sendJson(res, 400, { ok: false, error: "bad op: must be save, remove or test" });
+      } catch (e) { return sendJson(res, e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not save that provider" }); }
+    });
+  }
   api.get("/api/v2/usage", (req, res, url) => {
     const u = poller.get(), cur = url.searchParams.get("current");
     return sendJson(res, 200, { ok: true, accounts: u.accounts, at: u.at, stale: u.stale, suggestion: cur ? suggestSwap(u.accounts, { current: cur, threshold: u.limitPct }) : null });
@@ -129,9 +151,10 @@ function createV2({ dataDir, home, projScan, bcast: bcastRaw, sendJson, writeAll
     if (claudeMemory.matches(p)) return claudeMemory.handleApi(req, res, url);
     if (tasks.matches(p)) return tasks.handleApi(req, res, url);
     if (quick.matches(p)) return quick.handleApi(req, res, url);
+    if (files.matches(p)) return files.handleApi(req, res, url, { sendJson });       // read-only file explorer: before the bridge, which would answer any /api/v2/term/ path
     try {
       if (p.startsWith("/api/v2/push/")) return await push.handleApi(req, res, url, { readJson, needPost, loginOf, sendJson });   // D2
-      if (bridge && (p === "/api/v2/term" || p.startsWith("/api/v2/term/"))) return await bridge.handleApi(req, res, url, { readJson, needPost, sendJson });   // D2
+      if (bridge && (p === "/api/v2/term" || p.startsWith("/api/v2/term/") || p.startsWith("/api/v2/term-images/"))) return await bridge.handleApi(req, res, url, { readJson, needPost, sendJson });   // D2
       if (await api.handle(req, res, url)) return;
       return sendJson(res, 404, { ok: false, error: "not found" });
     } catch (e) {
@@ -144,7 +167,9 @@ function createV2({ dataDir, home, projScan, bcast: bcastRaw, sendJson, writeAll
   function handleWs(m, { reply, login, ws }) {
     if (tasks.handleWs(m, { reply, login })) return true;
     if (quick.handleWs(m, { reply })) return true;                              // G2: v2_quick_sync
+    if (btw && btw.handleWs(m, { reply })) return true;                        // v2_btw_*
     if (bridge && bridge.handleWs(m, { reply, login, ws })) return true;      // D2: v2_term_*
+    if (liveBrowser && liveBrowser.handleWs(m, { reply, login, ws })) return true;      // the Web tab: v2_web_*
     if (m.type === "usage_refresh") {                                          // the Refresh buttons: a real poll at most once per 15 s; the answer goes to every screen as usage_all
       poller.refresh({ force: m.force === true, account: typeof m.account === "string" ? m.account : "" }).then((r) => reply({ type: "usage_refresh_result", refreshed: !!r.refreshed, note: r.note || null }), (e) => reply({ type: "usage_refresh_result", refreshed: false, note: "Refresh failed: " + String((e && e.message) || e).slice(0, 120) }));
       return true;
@@ -159,7 +184,7 @@ function createV2({ dataDir, home, projScan, bcast: bcastRaw, sendJson, writeAll
     return true;
   }
 
-  return { handleApi, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { attachUsage(); poller.start(); tasks.start(); quick.start(); if (bridge) bridge.start(); }, stop: () => { detachUsage(); poller.stop(); tasks.stop(); quick.stop(); if (bridge) bridge.stop(); }, tasks, quick, push, bridge, move: (id, to, opts) => { if (!bridge) throw new Error("terminals are not available"); return bridge.move(id, to, opts); }, _store: store, _poller: poller };
+  return { record: (e) => security.record(e), handleApi, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { attachUsage(); if (liveBrowser) liveBrowser.start(); poller.start(); tasks.start(); quick.start(); if (bridge) bridge.start(); }, stop: () => { detachUsage(); if (liveBrowser) liveBrowser.stop(); poller.stop(); tasks.stop(); quick.stop(); if (btw) btw.stop(); if (bridge) bridge.stop(); }, tasks, quick, push, bridge, move: (id, to, opts) => { if (!bridge) throw new Error("terminals are not available"); return bridge.move(id, to, opts); }, _store: store, _poller: poller };
 }
 
 module.exports = { createV2 };

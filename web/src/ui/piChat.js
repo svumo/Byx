@@ -3,7 +3,7 @@
 // There is no composer, no chips and no running state: pi is not running this chat any more.
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { chip, menu } from "../components.js";
+import { chip, menu, menuButton } from "../components.js";
 import { getJson } from "../lib/socket.js";
 import { createChatLog } from "./chat.js";
 import { accountList, accountColor, baseName, projectOf } from "../lib/group.js";
@@ -28,7 +28,7 @@ export function createPiChatView({ ws, bus, getState, nav, noteFor }) {
     const row = chat || rawList(), st = getState(), proj = row ? projectOf(row.cwd, st.projects) : null;
     clear(head);
     put(head,
-      h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("pi:sidebar")) }, icon("menu", 20)),
+      menuButton(),
       h("div", { class: "chat-title" }, h("b", null, row ? piTitle(row) : "Earlier chat"), h("div", { class: "chat-sub" },
         row && row.cwd ? chip({ label: proj ? proj.name : baseName(row.cwd) || "Home", dot: proj ? "var(--proj)" : "var(--tx3)", title: row.cwd }) : null,
         row && row.model ? chip({ label: row.model, title: "The model pi used last", disabled: true }) : null,

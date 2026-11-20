@@ -25,10 +25,18 @@ function validateNotify(v) {
 // archived / archivedSkills: chats and Library skills the person put away (hidden, never deleted), so they can run to the hundreds.
 const SIDEBAR_KEYS = ["collapsed", "order", "archived", "archivedSkills"];
 const SIDEBAR_MAX = { archived: 3000, archivedSkills: 3000 };
+// Layout: how wide the sidebar and the details panel are (px, the same limits as web/src/lib/layout.js) and whether the sidebar is folded away.
+const SIDEBAR_WIDTHS = { width: [200, 420], panelWidth: [280, 1200] };
+const SIDEBAR_FLAGS = ["hidden"];
+// The sidebar's movable sections, in the order the person chose (web/src/lib/layout.js SECTIONS has the same ids; a test keeps them equal).
+const SECTION_IDS = ["servers", "projects", "earlier", "archive"];
 function validateSidebar(v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: "sidebar must be an object" };
   const out = {};
   for (const [k, list] of Object.entries(v)) {
+    if (SIDEBAR_WIDTHS[k]) { const [lo, hi] = SIDEBAR_WIDTHS[k]; if (!Number.isInteger(list) || list < lo || list > hi) return { ok: false, error: "sidebar." + k + " must be a whole number from " + lo + " to " + hi }; out[k] = list; continue; }
+    if (SIDEBAR_FLAGS.includes(k)) { if (typeof list !== "boolean") return { ok: false, error: "sidebar." + k + " must be true or false" }; out[k] = list; continue; }
+    if (k === "sectionOrder") { if (!Array.isArray(list) || list.length > SECTION_IDS.length || list.some((x) => !SECTION_IDS.includes(x)) || new Set(list).size !== list.length) return { ok: false, error: "sidebar.sectionOrder must list each of " + SECTION_IDS.join(", ") + " at most once" }; out[k] = list; continue; }
     if (!SIDEBAR_KEYS.includes(k)) return { ok: false, error: "unknown sidebar setting: " + String(k).slice(0, 40) };
     const max = SIDEBAR_MAX[k] || 500;
     if (!Array.isArray(list) || list.length > max || list.some((x) => typeof x !== "string" || !x || x.length > 300)) return { ok: false, error: "sidebar." + k + " must be a list of up to " + max + " short strings" };

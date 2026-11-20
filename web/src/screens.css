@@ -4,7 +4,7 @@ button { white-space: nowrap; }
 .linkbtn { border: 0; background: none; color: var(--accl); font: 500 12.5px var(--font); cursor: pointer; padding: 4px 6px; border-radius: 6px; }
 .linkbtn:hover { background: var(--bg3); }
 a.btn { text-decoration: none; }
-a.btn--primary { color: #fff; }
+a.btn--primary { color: var(--on-acc); }
 .linkbtn[disabled] { opacity: .5; cursor: default; }
 
 /* ---- page frame, shared by Fleet and Library */
@@ -78,7 +78,7 @@ a.btn--primary { color: #fff; }
 .trow:last-child { border-bottom: 0; }
 button.trow { cursor: pointer; }
 button.trow:hover, .trow.on { background: var(--bg2); }
-.trow--term { grid-template-columns: 12px minmax(0, 2.6fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 80px 56px auto; }
+.trow--term { grid-template-columns: 12px minmax(0, 2.6fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 80px 56px 168px; }   /* the actions column is a fixed width, so a row with Resume + Remove and a row with just Stop keep every column in the same place */
 .thead { min-height: 34px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; font-weight: 600; color: var(--tx3); background: var(--bg2); }
 .trow-t { min-width: 0; display: flex; flex-direction: column; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trow-t small { color: var(--tx3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
@@ -106,18 +106,23 @@ button.trow:hover, .trow.on { background: var(--bg2); }
 .fd-aname.off { color: var(--tx3); text-decoration: line-through; }
 .fd-scope { font-size: 12px; color: var(--tx3); white-space: nowrap; }
 .fd-scope.exc { color: var(--warn); }
-.acc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-bottom: 14px; }
-.acc-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 14px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg1); }
+.settings > :not(.set-sec--wide) { max-width: 640px; width: 100%; }      /* Appearance and notifications stay a readable width; the accounts section uses the whole page */
+.acc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; align-items: stretch; }
+.acc-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg1); }
 .acc-h { display: flex; align-items: center; gap: 10px; font-size: 14px; }
 .acc-h .st { font-size: 12.5px; }
-.acc-u { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--tx3); }
-.acc-u > span:first-child { width: 92px; flex: none; }
-.acc-u .meter { flex: 1; width: auto; }
-.acc-u b { color: var(--tx); font-weight: 500; }
+.acc-u { display: grid; grid-template-columns: 72px minmax(0, 1fr) 38px 88px; align-items: center; gap: 8px; font-size: 12.5px; color: var(--tx3); min-height: 28px; }
+.acc-card .kv { min-height: 28px; padding: 0; align-items: center; }      /* kv rows and limit rows are the same height, so a Copilot card (all kv rows) matches the Claude ones */
+.acc-u .meter { width: auto; }
+.acc-u b { color: var(--tx); font-weight: 500; text-align: right; }
+.acc-u small { text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acc-na, .acc-dash { color: var(--tx3); font-weight: 400; }
+.acc-foot { margin-top: auto; padding-top: 6px; font-size: 12px; color: var(--tx3); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; box-sizing: content-box; height: 2.8em; }      /* always two lines tall, so one-line and two-line footers leave every card the same height */
+.acc-foot--warn { color: var(--warn); }
 .acc-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
 .acc-bar-t { flex: 1; min-width: 200px; font-size: 12.5px; color: var(--tx3); }
-.acc-card--stale { border-color: rgba(245, 185, 74, .6); }
-.acc-card--signedout { border-color: rgba(255, 107, 107, .6); }
+.acc-card--stale { border-color: color-mix(in srgb, var(--warn) 60%, transparent); }
+.acc-card--signedout { border-color: color-mix(in srgb, var(--err) 60%, transparent); }
 .acc-upd { font-size: 12px; color: var(--tx3); }
 .acc-upd--warn { color: var(--warn); font-weight: 500; }
 .acc-ra { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 6px; width: 100%; }
@@ -168,7 +173,7 @@ button.trow:hover, .trow.on { background: var(--bg2); }
 .tlabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tmeta { font-size: 12px; color: var(--tx3); white-space: nowrap; }
 .tick { width: 18px; height: 18px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; border: 1.5px solid var(--line2); font-size: 12px; font-weight: 700; line-height: 1; color: transparent; }
-.tick--on { background: var(--acc); border-color: transparent; color: #fff; }
+.tick--on { background: var(--acc); border-color: transparent; color: var(--on-acc); }
 .tick--inh { border-color: var(--accl); color: var(--accl); }
 .tick--part { border-color: var(--accl); color: var(--accl); }
 .tick--exc { border-color: var(--err); color: var(--err); }
@@ -179,7 +184,7 @@ button.trow:hover, .trow.on { background: var(--bg2); }
 .live-i { display: flex; align-items: center; gap: 10px; min-height: 40px; }
 .live-m { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
 .live-m b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-sugg { align-items: flex-start; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--line, rgba(127,127,127,.2)); }
+.lib-sugg { align-items: flex-start; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .lib-sugg .live-m b { white-space: normal; overflow: visible; }
 .lib-sugg-b { display: flex; gap: 8px; flex-shrink: 0; }
 @media (max-width: 600px) { .lib-sugg-b { width: 100%; justify-content: flex-end; } }
@@ -238,9 +243,10 @@ button.trow:hover, .trow.on { background: var(--bg2); }
 
 /* ---- narrower windows */
 @media (max-width: 1099px) {
-  .fl-drawer { position: fixed; inset: 0 0 0 auto; z-index: 20; width: min(380px, 100%); box-shadow: -12px 0 32px rgba(0, 0, 0, .5); }
+  .fl-drawer { position: fixed; inset: 0 0 0 auto; z-index: 20; width: min(380px, 100%); box-shadow: -12px 0 32px color-mix(in srgb, var(--shade) calc(50% * var(--sh)), transparent); }
   .ustrip-m small { display: none; }
 }
+@media (max-width: 1099px) { .acc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 899px) {
   .page-head { padding: 8px 10px; gap: 8px; flex-wrap: wrap; }
   .ustrip { display: none; }

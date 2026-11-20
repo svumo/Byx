@@ -28,7 +28,56 @@ function parseConfig(text) {
   return [...hosts.values()];
 }
 
-const psEncoded = (script) => "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Buffer.from(script, "utf16le").toString("base64");
+// ---- adding a server from the console. The ONLY thing written is one new "Host" block appended to ~/.ssh/config, built from fields that each match a strict whitelist
+// (no spaces, quotes, newlines or leading dashes, so nothing typed can become another ssh option or another config line). No ProxyCommand, no passwords, no key contents:
+// a key is named by file NAME and must already exist in ~/.ssh. The previous config is kept as config.pi-web.bak. Host-key trust stays on: a new host answers
+// "Host key not trusted" until it has been connected to once by hand, and the console says so.
+const HOSTNAME = /^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})$/;
+const SSH_USER = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/;
+const KEY_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
+/** -> { ok: true, v: { alias, host, user, port, key } } | { ok: false, error } */
+function validateNewHost(m) {
+  m = m && typeof m === "object" ? m : {};
+  const str = (x) => (typeof x === "string" ? x.trim() : x == null ? "" : null);
+  const alias = str(m.alias), host = str(m.host), user = str(m.user), key = str(m.key);
+  if (alias === null || host === null || user === null || key === null) return { ok: false, error: "every field is text" };
+  if (!ALIAS.test(alias)) return { ok: false, error: "Name: start with a letter, then letters, digits, dot, dash or underscore (up to 64)" };
+  if (!host || !HOSTNAME.test(host) || (host.includes(":") && !/^[0-9A-Fa-f:]+$/.test(host))) return { ok: false, error: "Address: a host name or IP address, with no spaces or other characters" };
+  if (user && !SSH_USER.test(user)) return { ok: false, error: "User: letters, digits, dot, dash or underscore only" };
+  const port = m.port === "" || m.port == null ? 22 : Number(m.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, error: "Port: a number from 1 to 65535" };
+  if (key && (!KEY_NAME.test(key) || /[.]pub$/i.test(key))) return { ok: false, error: "Key: the file name of a private key in your .ssh folder (no path)" };
+  return { ok: true, v: { alias, host, user, port, key } };
+}
+
+// An uploaded private key: OpenSSH or PEM text only, small, one key, and NOT passphrase-protected (pi-web runs ssh with BatchMode, which can never ask for a passphrase,
+// so an encrypted key could only fail). Returns the key normalised to LF line endings with one trailing newline, which is what ssh insists on.
+const KEY_MAX = 12 * 1024;
+const KEY_BEGIN = /^-----BEGIN ((?:OPENSSH|RSA|EC|DSA) )?PRIVATE KEY-----$/;
+const ENCRYPTED_KEY = "That key has a passphrase. pi-web runs ssh without being able to ask for it, so it could not connect. Remove the passphrase from a copy (ssh-keygen -p -N \"\" -f <copy>) and upload that, or use a different key.";
+function checkPrivateKey(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return { ok: false, error: "The key file is empty" };
+  if (raw.length > KEY_MAX) return { ok: false, error: "That file is too big to be a private key" };
+  const lines = raw.replace(/\r\n?/g, "\n").split("\n").map((l) => l.trim()).filter(Boolean);
+  const first = lines[0] || "";
+  if (first === "-----BEGIN ENCRYPTED " + "PRIVATE KEY-----") return { ok: false, error: ENCRYPTED_KEY };
+  const m = KEY_BEGIN.exec(first);
+  if (!m) return { ok: false, error: "That does not look like a private key (it should start with -----BEGIN ... PRIVATE KEY-----). Public keys are not accepted." };
+  const kind = m[1] || "";
+  if (lines.length < 3 || lines[lines.length - 1] !== "-----END " + kind + "PRIVATE KEY-----") return { ok: false, error: "The key file looks cut off: its END line is missing" };
+  const body = lines.slice(1, -1);
+  if (body.some((l) => /^Proc-Type:.*ENCRYPTED/i.test(l) || /^DEK-Info:/i.test(l))) return { ok: false, error: ENCRYPTED_KEY };
+  if (body.some((l) => !/^[A-Za-z0-9+/=]+$/.test(l))) return { ok: false, error: "That file contains characters a private key never has" };
+  if (kind === "OPENSSH ") {
+    const buf = Buffer.from(body.join(""), "base64"), magic = Buffer.from("openssh-key-v1\0");
+    if (buf.length < magic.length + 8 || !buf.subarray(0, magic.length).equals(magic)) return { ok: false, error: "That is not a valid OpenSSH private key" };
+    const n = buf.readUInt32BE(magic.length), cipher = buf.subarray(magic.length + 4, magic.length + 4 + n).toString("latin1");
+    if (cipher !== "none") return { ok: false, error: ENCRYPTED_KEY };
+  }
+  return { ok: true, text: lines.join("\n") + "\n" };
+}
+
+const psEncoded =(script) => "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Buffer.from(script, "utf16le").toString("base64");
 const CMD = {
   posixProbe: "uname -s && ((~/.local/bin/claude --version || claude --version) 2>/dev/null || echo NOCLAUDE)",
   winProbe: psEncoded("$p = Join-Path $env:USERPROFILE '.local\\bin\\claude.exe'; if (Test-Path $p) { & $p --version } elseif (Get-Command claude -ErrorAction SilentlyContinue) { claude --version } else { 'NOCLAUDE' }"),
@@ -61,6 +110,39 @@ function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
   const spawn = spawnFn || realSpawn, bin = sshBin || "ssh";
   const status = new Map(), jobs = new Map(), running = new Set();
   const list = () => { try { return parseConfig(fs.readFileSync(path.join(sshDir, "config"), "utf8")); } catch { return []; } };
+  /** Append one Host block. -> { ok: true, server } | { ok: false, error }. */
+  function addHost(input) {
+    const r = validateNewHost(input); if (!r.ok) return r;
+    const v = r.v, file = path.join(sshDir, "config");
+    if (list().some((h) => h.alias.toLowerCase() === v.alias.toLowerCase())) return { ok: false, error: "A server called " + v.alias + " already exists" };
+    // An uploaded key is checked first (format, not encrypted, size) and saved as ~/.ssh/pi-web-<name>, never over an existing file. Its text is never logged or sent back.
+    const hasUpload = !!input && typeof input.keyText === "string" && input.keyText.trim() !== "";
+    let keyOut = "";
+    if (hasUpload) {
+      if (v.key) return { ok: false, error: "Upload a key file or name one that is already in .ssh, not both" };
+      const k = checkPrivateKey(input.keyText); if (!k.ok) return k;
+      v.key = "pi-web-" + v.alias; keyOut = k.text;
+      if (fs.existsSync(path.join(sshDir, v.key))) return { ok: false, error: "A key file called " + v.key + " is already in .ssh. Choose another server name" };
+    } else if (v.key) { try { if (!fs.statSync(path.join(sshDir, v.key)).isFile()) throw new Error("not a file"); } catch { return { ok: false, error: "No key file called " + v.key + " in " + sshDir } } }
+    let text = ""; try { text = fs.readFileSync(file, "utf8"); } catch (e) { if (e.code !== "ENOENT") return { ok: false, error: "Could not read the ssh config: " + String(e.message).slice(0, 120) }; }
+    const CR = String.fromCharCode(13), LF = String.fromCharCode(10);      // keep the file's own line endings (Windows ssh configs are usually CRLF)
+    const eol = text.includes(CR + LF) || (!text && process.platform === "win32") ? CR + LF : LF;
+    const block = ["# added by pi-web " + new Date().toISOString().slice(0, 19) + "Z", "Host " + v.alias, "  HostName " + v.host]
+      .concat(v.user ? ["  User " + v.user] : [], v.port !== 22 ? ["  Port " + v.port] : [], v.key ? ["  IdentityFile ~/.ssh/" + v.key, "  IdentitiesOnly yes"] : []).join(eol) + eol;
+    const next = text + (text && !text.endsWith(LF) ? eol : "") + (text ? eol : "") + block;
+    const keyFile = keyOut ? path.join(sshDir, v.key) : "";
+    try {
+      fs.mkdirSync(sshDir, { recursive: true, mode: 0o700 });
+      if (keyFile) fs.writeFileSync(keyFile, keyOut, { flag: "wx", mode: 0o600 });      // wx: fails rather than overwrite; 0600: the owner only
+      if (text) fs.writeFileSync(file + ".pi-web.bak", text, { mode: 0o600 });
+      const tmp = file + ".pi-web.tmp"; fs.writeFileSync(tmp, next, { mode: 0o600 }); fs.renameSync(tmp, file);
+    } catch (e) {
+      if (keyFile) { try { fs.unlinkSync(keyFile); } catch { /* it was never written */ } }      // no key left behind when the config could not be updated
+      return { ok: false, error: "Could not write the ssh config or key: " + String(e.code || e.message).slice(0, 120) };
+    }
+    log("servers: added " + v.alias + " (" + v.host + ":" + v.port + ") to the ssh config" + (keyOut ? " with an uploaded key" : ""));
+    return { ok: true, server: find(v.alias) };
+  }
   const find = (alias) => (ALIAS.test(String(alias || "")) ? list().find((h) => h.alias === alias) : null);
 
   // one ssh invocation; resolves { code, out, err, timedOut }. onData gets live output (for jobs).
@@ -165,7 +247,7 @@ function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
   const brief = (st) => { if (!st) return null; const { detail, ...rest } = st; return rest; };   // the 60s list stays small; the full probe output is fetched on demand
   const snapshot = () => list().map((h) => ({ ...h, status: brief(status.get(h.alias)), busy: running.has(h.alias) }));
   const detail = (alias) => { const h = find(alias); if (!h) return { ok: false, error: "unknown server" }; const st = status.get(alias) || null; return { ok: true, server: { alias: h.alias, host: h.host, user: h.user, port: h.port, proxied: h.proxied, key: h.key }, status: st, history: (history.get(alias) || []).slice().reverse(), hint: st && st.state !== "online" ? hintFor(st) : "" }; };
-  return { list: snapshot, detail, check, install, run, job, parseConfig, startPolling, stopPolling, pollOnce };
+  return { list: snapshot, detail, check, install, run, job, addHost, parseConfig, startPolling, stopPolling, pollOnce };
 }
 
-module.exports = { createServers, parseConfig, CMD, INSTALL_SHOWN, classify, hintFor };
+module.exports = { createServers, parseConfig, validateNewHost, checkPrivateKey, CMD, INSTALL_SHOWN, classify, hintFor };

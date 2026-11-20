@@ -56,6 +56,15 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
       const s = S.get(id); if (s && !s.saw && now() - s.at < settleMs) return null;
       const it = x.items[0]; return it.error ? null : it;
     },
+    /**
+     * "Send now": the chosen message goes out at once whatever Claude is doing (the server interrupts first), ahead of the others, and a pause (Stop) ends. null while the
+     * usage guard or an account move holds the terminal, while another message is in flight, or when there is no such message. The caller must call begin() before it sends.
+     */
+    sendNow(id, qid, { held = false } = {}) {
+      const x = Q.get(id); if (!x || held || x.items.some((i) => i.sending)) return null;
+      const i = x.items.findIndex((it) => it.qid === qid); if (i < 0) return null;
+      const [it] = x.items.splice(i, 1); x.items.unshift(it); x.paused = false; it.error = ""; return it;
+    },
     begin(id, qid) { const x = Q.get(id), it = x && x.items.find((i) => i.qid === qid); if (!it || it.sending) return false; it.sending = true; it.error = ""; S.set(id, { at: now(), saw: false }); return true; },
     /** The server acknowledged it: gone for good (it can never be sent again). */
     done(id, qid) { const x = Q.get(id); if (!x) return false; const i = x.items.findIndex((it) => it.qid === qid); if (i < 0) return false; x.items.splice(i, 1); drop(id); return true; },

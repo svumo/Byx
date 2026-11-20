@@ -45,6 +45,14 @@ Claude Code `claude-sonnet-5-5`, default permission mode, started by `terminals.
 Pressing the digit alone selects it (**`1` verified live**; `2` and `3` follow from the screen but were not pressed). The option numbers differ
 per tool (a Bash prompt has "Yes, and don't ask again for ..."; some prompts have only Yes/No), so the bridge reads them from the screen.
 
+**The PermissionRequest hook (answers from the chat without keys).** Claude Code 2.1.329 runs a `PermissionRequest` hook when a permission dialog is about to show, beside the
+dialog (the dialog still draws; the first answer wins). The hook (`terminal-perm-hook.js`, protocol in `terminal-perm.js`) gets `tool_name`, `tool_input` and
+`permission_suggestions` and may print `{ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow"|"deny", message?, updatedPermissions? } } }`; printing nothing leaves the
+dialog to Claude Code. pi-web's hook holds the step (up to ~5 min), the chat card is drawn from the request (Yes / Yes for this session when Claude offered a session-scoped suggestion / No / Answer in the
+terminal instead) and the answer is written back through plain files in `<dataDir>/<id>.perm/`. It never holds `AskUserQuestion` or `ExitPlanMode` (answering those would answer for the person), and it
+answers nothing at all when the server's heartbeat file is stale. Verified live with an interactive Claude Code in a pty: allow, defer (the real dialog shows), an answer typed in the raw Terminal tab
+(the hook is released once the dialog was seen and is gone). Screen reading stays as the fallback for everything the hook does not hold.
+
 ## The normalised stream
 
 `items` is an ordered array. Every item has `id` (stable; the same id replaces the old item), `type` and `at` (ms since epoch).
@@ -103,6 +111,7 @@ Dialogs are read from the PTY screen (`v2/screen.js` + `v2/dialog.js`, `@xterm/h
 | `{ type:"v2_term_open", id, limit? }` | `{ type:"v2_term_snapshot", id, summary, items, truncatedBefore, stats }` then, until `v2_term_close` or the socket closes: `{ type:"v2_term_items", id, upserts:[item] }` and `{ type:"v2_term_status", id, summary }` |
 | `{ type:"v2_term_close", id }` | nothing |
 | `{ type:"v2_term_send", id, text, images?:[{ mimeType, data }] }` | `{ type:"v2_term_ack", id, op:"send" }`. Images (png/jpeg/webp/gif, base64, at most 4 and 6 MB each) are saved under the data dir and their paths are put in front of the text. |
+| `{ type:"v2_term_attach_image", id, images:[{ mimeType, data }] }` | `{ type:"v2_term_ack", id, op:"attach_image", paths:[...] }`. For a picture pasted into the raw Terminal tab: the images (same rules as `send`, at least one) are saved under the data folder and their server paths come back; the page then types `[image: <path>] ` into the terminal over `/term-ws` (no Enter). Not a message: nothing is submitted and no change notes are delivered. Refused with `not_running` for a stopped terminal (nothing saved), `no_such_terminal`, `bad_request` for a bad or missing image. |
 | `{ type:"v2_term_interrupt", id }` | ack, then a `v2_term_status` with `status:"idle"` |
 | `{ type:"v2_term_answer", id, choice:"allow_once"\|"allow_task"\|"deny"\|"option", n? }` | ack, then `v2_term_status` (`running`). The bridge presses the digit the open dialog assigns to that choice. |
 | `{ type:"v2_term_answer", id, choice:"form", answers:[{ picks:[option index], other? }], page? }` | fills in an AskUserQuestion form key by key (`v2/form-answer.js`), checks the review page against the picks, then submits. The questions are the server's own; the page only sends picks. `page:true` answers just the one question on screen. Errors: `bad_request` (answer does not fit), `no_prompt` (screen no longer matches; nothing more is sent, finish in the Terminal tab). |
@@ -114,6 +123,8 @@ Dialogs are read from the PTY screen (`v2/screen.js` + `v2/dialog.js`, `@xterm/h
 `v2_term_model` is only acked (and the model only recorded) once Claude Code printed "Set model to ..."; otherwise it answers `failed`. While a model or mode change is running, and while the usage guard is `pausing`, `compacting` or `moving` the terminal, `v2_term_send`, `v2_term_answer` and (for a change in flight) `v2_term_interrupt` are refused with `busy`; the page keeps a queued message and tries again. A failed `v2_term_mode` says what is really running: the old mode when the old process would not stop, the new mode when the new process is up but its account is signed out.
 
 After a `v2_term_interrupt`, the next `v2_term_send` first clears the input box (Ctrl+U), because Claude Code puts a prompt that was stopped before it answered back into the box.
+
+`v2_term_send` with `force:true` is "Send now". When the terminal is working it presses Escape once (inside the same one-writer-at-a-time lock as every other paste), waits up to `interruptMs + 1500` ms for the turn to end, clears the box, and sends; the ack then carries `interrupted:true`. A terminal that is already idle gets no Escape (a second Escape would open Claude Code's rewind menu). It is refused with `busy` while a dialog is open (Escape would answer the dialog with a denial) and when Claude does not stop in time, in which case nothing is typed.
 
 `stats` is `{ tokens, window, pct, model, title, partial }`: the context size of the newest main-thread assistant message (window is a guess from the model name),
 the Claude-written title, and `partial:true` when the session file was so large (over 12 MB) that only its newest part was read. The transcript of a terminal is

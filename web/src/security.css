@@ -7,7 +7,7 @@
 .sc-sec { display: flex; align-items: center; gap: 10px; }
 .sc-sec--gap { margin-top: 6px; }
 .sc-pill { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 999px; background: var(--bg3); color: var(--tx2); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
-.sc-pill--ok { background: rgba(61, 220, 151, .12); color: var(--live); }
+.sc-pill--ok { background: color-mix(in srgb, var(--live) 12%, transparent); color: var(--live); }
 .sc-list { border: 1px solid var(--line); border-radius: 12px; background: var(--bg1); display: flex; flex-direction: column; }
 .sc-row { display: flex; align-items: center; gap: 12px; min-height: 46px; box-sizing: border-box; padding: 6px 16px; border-bottom: 1px solid var(--line); }
 .sc-row:last-child { border-bottom: 0; }
@@ -25,12 +25,12 @@
 .sc-ph small { color: var(--tx3); font-size: 12.5px; }
 .sc-pt { margin: 0; color: var(--tx2); line-height: 1.5; font-size: 13.5px; }
 .sc-btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.sc-danger { border-color: rgba(255, 107, 107, .5); color: var(--err); background: none; }
+.sc-danger { border-color: color-mix(in srgb, var(--err) 50%, transparent); color: var(--err); background: none; }
 .sc-danger:disabled { opacity: .45; }
 .sc-ask { display: flex; flex-direction: column; gap: 8px; }
 .sc-ask small { color: var(--tx3); font-size: 12.5px; }
 .sc-confirm { height: 38px; min-width: 0; flex: 1 1 160px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 9px; background: transparent; color: var(--tx); font: 500 14px/1 ui-monospace, monospace; }
-.sc-done { border: 1px solid rgba(61, 220, 151, .4); border-radius: 10px; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.sc-done { border: 1px solid color-mix(in srgb, var(--live) 40%, transparent); border-radius: 10px; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .sc-done ul { margin: 0; padding-left: 18px; color: var(--tx2); }
 .sc-done small { color: var(--tx3); }
 .sc-check { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }

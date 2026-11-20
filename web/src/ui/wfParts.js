@@ -1,12 +1,12 @@
 // Small pieces shared by the Workflows screens: page header with breadcrumbs, usage strip, status pill, a message line.
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { meter, modal } from "../components.js";
+import { meter, modal, menuButton } from "../components.js";
 import { accountColor } from "../lib/group.js";
 import { accountStrip } from "../lib/fleet.js";
 import { TONE_DOT, TONE_LABEL, wfHash } from "../lib/wfData.js";
 
-export const menuBtn = () => h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("pi:sidebar")) }, icon("menu", 20));
+export const menuBtn = () => menuButton();
 
 const letter = (id) => h("span", { class: "abadge", style: { color: accountColor(id), background: "color-mix(in srgb, " + accountColor(id) + " 20%, transparent)" }, title: id }, (id || "?")[0]);
 export function usageStrip(st) {

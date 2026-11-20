@@ -36,3 +36,26 @@ test("ws: v2_term_* messages answer on /ws with the request's rid; unknown termi
   const e4 = await ask({ type: "v2_term_create", project: "~", account: "root", rid: 5 }, "v2_term_error"); assert.equal(e4.code, "unknown_account");
   const sync = await ask({ type: "v2_sync" }, "v2_settings"); assert.ok(sync.settings);
 });
+
+test("HTTP: GET /api/v2/term-images/<name> serves a saved chat image, behind the identity gate, and only names the bridge could have made", async (t) => {
+  const { port, data } = await boot(t);
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16, 1)]);
+  fs.mkdirSync(path.join(data, "term-images"), { recursive: true });
+  fs.writeFileSync(path.join(data, "term-images", "t1-1700000000000-a1b2c3.png"), png);
+  fs.writeFileSync(path.join(data, "term-images", "t1-1700000000000-a1b2c3.txt"), "not an image");
+  fs.writeFileSync(path.join(data, "outside.png"), png);
+  const ok = await req(port, "GET", "/api/v2/term-images/t1-1700000000000-a1b2c3.png");
+  assert.equal(ok.status, 200); assert.equal(ok.headers["content-type"], "image/png"); assert.equal(ok.headers["x-content-type-options"], "nosniff");
+  assert.equal((await req(port, "GET", "/api/v2/term-images/t1-1700000000000-a1b2c3.png", { "tailscale-user-login": "evil@x.com", "x-forwarded-for": "100.1.1.1" })).status, 403);
+  for (const bad of ["t1-1700000000000-ffffff.png", "t1-1700000000000-a1b2c3.txt", "..%2Foutside.png", "%2e%2e%5coutside.png", "a.png", "t1-1700000000000-a1b2c3.png%00.txt", "T1-1-a1b2c3.svg"]) {
+    const r = await req(port, "GET", "/api/v2/term-images/" + bad); assert.equal(r.status, 404, bad + " -> " + r.status);
+  }
+});
+
+test("HTTP: the file explorer routes sit behind the identity gate, are GET only, and a terminal that does not exist has nothing to browse", async (t) => {
+  const { port } = await boot(t), same = (extra = {}) => ({ ...ID, "content-type": "application/json", "x-pi-web": "1", origin: "http://127.0.0.1:" + port, ...extra });
+  for (const p of ["/api/v2/term/t1/files", "/api/v2/term/t1/file?path=a.txt"]) assert.equal((await req(port, "GET", p, { "tailscale-user-login": "evil@x.com", "x-forwarded-for": "100.1.1.1" })).status, 403, p);
+  const a = await req(port, "GET", "/api/v2/term/t1/files"); assert.deepEqual([a.status, a.json.code], [404, "no_such_terminal"]);
+  const b = await req(port, "GET", "/api/v2/term/t1/file?path=..%2F..%2Fetc%2Fpasswd"); assert.deepEqual([b.status, b.json.code], [404, "no_such_terminal"], "no terminal, so the path is never even looked at");
+  const c = await req(port, "POST", "/api/v2/term/t1/files", same(), "{}"); assert.equal(c.status, 405);
+});

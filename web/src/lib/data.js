@@ -14,10 +14,13 @@ export const deletePrompt = (id) => postJson("/api/v2/prompts", { op: "delete", 
 export const loadLibrary = async () => { const j = await getJson("/api/library"); return j && j.ok ? j : null; };
 export const loadLibraryItem = async (type, id) => getJson("/api/library/item?type=" + encodeURIComponent(type) + "&id=" + encodeURIComponent(id));
 export const terminalAction = (action, id) => postJson("/api/terminals/" + action, { id });
+// Take over a conversation open in a Claude Code terminal outside pi-web: the server closes that process and resumes the conversation here. A row of ours goes by its terminal id, an outside session with no row by its conversation id.
+export const takeOverTerminal = (a) => postJson("/api/terminals/takeover", a && a.terminal ? { id: a.id } : { sid: a && a.id });
 // Re-auth: pi-web starts a throwaway sign-in terminal for the account (the server drives it: the link appears in terminal.login.url), then the code from the sign-in page goes back through login-code.
 export const startLogin = (account) => postJson("/api/terminals/login", { account });
 export const sendLoginCode = (id, code) => postJson("/api/terminals/login-code", { id, code });
 export const checkServer = (alias) => postJson("/api/servers/check", { alias });
+export const addServer = (fields) => postJson("/api/servers/add", fields);      // appends one Host block to ~/.ssh/config (the server validates every field)
 export const loadServerDetail = (alias) => getJson("/api/servers/detail?alias=" + encodeURIComponent(alias));
 
 export async function loadWorkflows(ws) {

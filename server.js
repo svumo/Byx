@@ -90,7 +90,11 @@ function apiNew(req, res) {
 // Done-detection and replies come from Claude Code hooks, not screen scraping. Workflow Session nodes can run in one (runtime "terminal").
 const { createTerminals, MODES: TERM_MODES } = require("./terminals");
 const TERM_ACCOUNTS = ACC.claudeIds();                   // Claude accounts: pools, usage, the guard, moves and Chrome profiles are about these
-const TERM_CREATE = ACC.terminalIds();                   // accounts a terminal can be started on: the Claude ones and glm (Z.ai, through Claude Code)
+const TERM_CREATE = ACC.chatIds();                       // accounts a chat can be started on: the Claude ones, glm (Z.ai, through Claude Code), Copilot CLI and the providers added in Settings
+// Providers added from Settings > Accounts (v2/custom-providers.js): loaded before anything reads the account table; saving or removing one updates TERM_CREATE in place (the chat starters hold this same array).
+const CUSTOM = require("./v2/custom-providers").createCustomProviders({ file: path.join(DATA, "custom-providers.json"), audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break a save */ } },
+  onChange: () => { TERM_CREATE.splice(0, TERM_CREATE.length, ...ACC.chatIds()); }, log: (s) => console.log(new Date().toISOString() + " " + s) });
+CUSTOM.load();
 const TERMS_DIR = process.env.PI_TERMINALS_DIR || path.join(__dirname, "data", "terminals"); // the override is for tests, so they don't write into the repo's data/
 // Usage guard: when a terminal's account nears its limit (93%, as Crosstalk measures it) compact, ask which account to move to, open it here, stop the old one.
 // PI_TERMINAL_GUARD=0 turns it off; PI_TERMINAL_STOP=<1-100> moves the stop point. With it on, Crosstalk's own stop is switched off inside pi-web terminals.
@@ -98,7 +102,12 @@ const USAGE_LIB = require("./usage");
 const GUARD_ON = process.env.PI_TERMINAL_GUARD !== "0", GUARD_PCT = USAGE_LIB.guardPct(process.env);   // the one stop point (default 93): the guard, the move check, the workflow pool and the swap suggestion all get this same number
 // Claude Code sessions somebody runs outside pi-web on these accounts (outside-sessions.js): shown in Fleet as running, and a resume of the same conversation is refused while they run.
 const OUTSIDE = require("./outside-sessions").createOutside({ profiles: TERM_ACCOUNTS.map((a) => ({ account: a, dir: ACC.configDir(a, HOME) })).filter((p) => p.dir), ownPids: () => TERMS.liveOwn().pids, ownSids: () => TERMS.liveOwn().sids, log: (s) => console.log(new Date().toISOString() + " " + s) });
-const TERMS = createTerminals({ accounts: TERM_ACCOUNTS, dataDir: TERMS_DIR, env: process.env, log: (s) => console.log(new Date().toISOString() + " " + s), usageStopEnv: GUARD_ON ? "off" : null, outside: OUTSIDE });
+// The live browser (v2/livebrowser.js): a Chrome the agents drive through the pi-browser MCP server and the Web tab shows. Its pages may never reach pi-web itself.
+const LIVEBROWSER = require("./v2/livebrowser").createLiveBrowser({
+  blockedPorts: [PORT], blockedHosts: [process.env.PI_WEB_HTTPS_ORIGIN ? (() => { try { return new URL(process.env.PI_WEB_HTTPS_ORIGIN).hostname.toLowerCase(); } catch { return ""; } })() : ""].filter(Boolean),
+  audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break the browser */ } }, log: (s) => console.log(new Date().toISOString() + " " + s),
+});
+const TERMS = createTerminals({ browserMcp: (id) => LIVEBROWSER.mcpFor(id, { url: "http://127.0.0.1:" + PORT, script: path.join(__dirname, "scripts", "browser-mcp.js") }), accounts: TERM_ACCOUNTS, dataDir: TERMS_DIR, env: process.env, log: (s) => console.log(new Date().toISOString() + " " + s), usageStopEnv: GUARD_ON ? "off" : null, outside: OUTSIDE });
 // The one usage service (usage.js): one cache and one poller for the pages, the guard, the workflow pool and /api/terminals. Started by V2.start().
 const USAGE = USAGE_LIB.createUsage({ home: HOME, env: process.env, accounts: TERM_ACCOUNTS, limitPct: GUARD_PCT, crosstalkDir: process.env.CLAUDE_CROSSTALK_DIR || path.join(HOME, ".claude-crosstalk"), login: () => TERMS.accounts(), log: (s) => console.log(new Date().toISOString() + " " + s) });
 const GUARD = require("./terminal-guard").createGuard({ accounts: TERM_ACCOUNTS, terminals: TERMS, usage: USAGE, move: (id, to, o) => V2.move(id, to, o), limitPct: GUARD_PCT, dir: process.env.CLAUDE_CROSSTALK_DIR || path.join(HOME, ".claude-crosstalk"), log: (s) => console.log(new Date().toISOString() + " " + s) });
@@ -134,6 +143,13 @@ function handleTerminalsApi(req, res, url) {
       if (p === "/api/terminals/browser") {                                // open (or re-auth) the Chrome that belongs to one Claude account; only a fixed account name and a yes/no come from the client
         const r = BROWSERS.open(String(m.account || ""), { reauth: m.reauth === true }); console.log(new Date().toISOString() + " browser open " + r.account + (r.reauth ? " (sign-in page)" : ""));
         return sendJson(res, 200, { ok: true, account: r.account, openedStore: r.openedStore });
+      }
+      if (p === "/api/terminals/takeover") {                               // close a Claude Code process running outside pi-web and carry on its conversation here (terminals.js takeOver)
+        const id = m.id ? String(m.id) : "", sid = m.sid ? String(m.sid) : "";
+        if (id && !/^t\d{1,8}$/.test(id)) return sendJson(res, 400, { ok: false, error: "bad terminal id" });
+        if (!id && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sid)) return sendJson(res, 400, { ok: false, error: "a terminal or a conversation id is required" });
+        const t = await TERMS.takeOver({ id, sid }); console.log(new Date().toISOString() + " terminal take-over " + t.id);
+        return sendJson(res, 200, { ok: true, terminal: TERMS.info(t) });
       }
       const id = String(m.id || ""); if (!/^t\d{1,8}$/.test(id) || !TERMS.get(id)) return sendJson(res, 404, { ok: false, error: "no such terminal" });
       if (p === "/api/terminals/login") { TERMS.startLoginIn(id); return sendJson(res, 200, { ok: true, terminal: TERMS.info(TERMS.get(id)) }); }
@@ -171,6 +187,8 @@ const V2 = require("./v2").createV2({
   termAccounts: TERM_ACCOUNTS, createAccounts: TERM_CREATE, defaultAccount: activeAccount,                           // lane D2: terminal bridge (uses `terminals` below) and web push
   usage: USAGE,
   terminals: TERMS, termGuard: GUARD, termUsage: (fresh) => USAGE.status(fresh), termLimitPct: GUARD_PCT, changelogFile: process.env.PI_CHANGELOG || undefined, wf, pool: wf.pool, servers: SERVERS,                               // the task core drives terminals and workflow runs
+  liveBrowser: LIVEBROWSER,                                                              // the Web tab (v2_web_* ws messages)
+  customProviders: CUSTOM,                                                               // Settings > Accounts: providers added by the person (/api/v2/custom-providers)
   stepUp: STEP,                                                                          // Quick change: shipping to git needs the second factor (v2/quick.README.md)
   panic: (o) => panicNow(o),                                                             // Security screen: "Cut off access" (v2/security.js)
   log: (s) => console.log(new Date().toISOString() + " " + s),
@@ -181,6 +199,7 @@ const server = http.createServer((req, res) => {
   if (GATE.serve(req, res, gate)) return;                    // /unlock, /api/stepup, /2fa, /api/passkey/*
   if (gate.route === "new") return apiNew(req, res);
   if (gate.route === "hook") return apiHook(req, res, gate.hook);
+  if (gate.route === "browser-agent") return LIVEBROWSER.handleAgent(req, res, gate.url, { sendJson });
   const url = gate.url;
   if (url.pathname === "/ver") { res.setHeader("Cache-Control", "no-store"); return res.end(version()); }
   if (url.pathname.startsWith("/api/v2/")) return V2.handleApi(req, res, url);              // after the identity and step-up gates above
@@ -204,6 +223,11 @@ const server = http.createServer((req, res) => {
     if (!onlyMethod(req, res, "GET", sendJson)) return;
     const r = SERVERS.detail(String(url.searchParams.get("alias") || ""));
     return sendJson(res, r.ok ? 200 : 404, r);
+  }
+  if (url.pathname === "/api/servers/add") {          // append one Host block to ~/.ssh/config (servers.js addHost: whitelisted fields only)
+    if (!needPost(req, res, writeAllowed)) return;
+    readBody(req, { limit: 20000 }).then((m) => { const r = SERVERS.addHost(m); sendJson(res, r.ok ? 200 : 400, r); }, (e) => replyError(res, e));
+    return;
   }
   if (url.pathname === "/api/servers/check") {
     if (!needPost(req, res, writeAllowed)) return;

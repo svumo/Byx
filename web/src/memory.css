@@ -1,5 +1,8 @@
 /* Memory screen (ui/claudeMemory.js). Reuses the shared tokens, .btn, .page and the Security screen's list look; the accent is only for actions. */
 .mm-page { padding: 24px; }
+.memory .page-body[hidden], .memory .library--embedded[hidden], .memory .iconbtn[hidden] { display: none; }      /* .page / .iconbtn set display, which would beat the hidden attribute */
+.mm-modes { flex: none; }
+.library--embedded .tabs { display: none; }
 .mm-body { display: flex; flex-direction: column; gap: 14px; max-width: 860px; margin: 0 auto; width: 100%; }
 .mm-sec { margin-top: 6px; }
 .mm-list { border: 1px solid var(--line); border-radius: 12px; background: var(--bg1); display: flex; flex-direction: column; overflow: hidden; }
@@ -23,7 +26,7 @@ button.mm-row:hover { background: var(--bg2); }
 .mm-btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .mm-text { box-sizing: border-box; width: 100%; min-height: 52vh; resize: vertical; padding: 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg1); color: var(--tx); font-size: 13px; line-height: 1.55; tab-size: 2; }
 .mm-text[readonly] { background: var(--bg2); color: var(--tx2); }
-.mm-info { border: 1px solid rgba(61, 220, 151, .4); border-radius: 10px; padding: 8px 12px; font-size: 13px; color: var(--live); }
+.mm-info { border: 1px solid color-mix(in srgb, var(--live) 40%, transparent); border-radius: 10px; padding: 8px 12px; font-size: 13px; color: var(--live); }
 .mm-view { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border: 1px solid var(--line2); border-radius: 10px; padding: 8px 12px; font-size: 13px; color: var(--tx2); }
 .mm-foot { margin: 0; color: var(--tx3); font-size: 12.5px; line-height: 1.5; }
 @media (max-width: 860px) {

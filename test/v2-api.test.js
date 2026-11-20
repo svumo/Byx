@@ -44,7 +44,7 @@ test("accounts: the table is served as id, kind, colour and default only (no fol
   assert.equal(r.status, 200); assert.equal(r.json.ok, true);
   assert.deepEqual(r.json.accounts, [
     { id: "spare", kind: "claude", color: "#8b7bff", default: true }, { id: "work", kind: "claude", color: "#5db8ff", default: false },
-    { id: "personal", kind: "claude", color: "#ff8fb1", default: false }, { id: "glm", kind: "glm", color: "#ff9d5c", default: false }]);
+    { id: "personal", kind: "claude", color: "#ff8fb1", default: false }, { id: "glm", kind: "glm", color: "#ff9d5c", default: false }, { id: "copilot", kind: "copilot", color: "#3fb950", default: false }]);
   assert.ok(!/\.claude|chrome|profile|configDir/i.test(r.body) && !r.body.includes(home.slice(0, 12)), "no paths or profile names leave the server");
   assert.equal((await call(port, "POST", "/api/v2/accounts", { headers: W, body: {} })).status, 405);
 });

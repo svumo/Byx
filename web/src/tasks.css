@@ -39,7 +39,7 @@ a.tk-hint:hover { color: var(--tx); }
 .tk-d-title { display: flex; align-items: flex-start; gap: 10px; }
 .tk-d-title > b { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .tk-pill { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--bg3); color: var(--tx2); font-size: 12.5px; font-weight: 500; white-space: nowrap; flex: none; }
-.tk-pill--running { background: rgba(61, 220, 151, .12); color: var(--live); }
+.tk-pill--running { background: color-mix(in srgb, var(--live) 12%, transparent); color: var(--live); }
 .tk-pill--needs { color: var(--warn); }
 .tk-pill--failed { color: var(--err); }
 .tk-pill--review { color: var(--accl); }
@@ -68,15 +68,15 @@ a.btn { text-decoration: none; }
 
 /* ---- question cards (Needs you, task detail, New task) */
 .tk-card { border: 1px solid var(--line); border-radius: 14px; background: var(--bg1); padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
-.tk-card--warn { border-color: rgba(245, 185, 74, .5); }
-.tk-card--err { border-color: rgba(255, 107, 107, .5); }
+.tk-card--warn { border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
+.tk-card--err { border-color: color-mix(in srgb, var(--err) 50%, transparent); }
 .tk-d-sec .tk-card { background: var(--bg2); padding: 12px 14px; }
 .tk-card-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .tk-card-title { font-size: 15px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .tk-card-sub { font-size: 12.5px; color: var(--tx3); text-align: right; }
 .tk-body { display: flex; flex-direction: column; gap: 12px; }
 .tk-card .btn .tk-dim { font-weight: 400; }
-.tk-card .btn--primary .tk-dim { color: rgba(255, 255, 255, .78); }
+.tk-card .btn--primary .tk-dim { color: color-mix(in srgb, var(--on-acc) 78%, transparent); }
 .tk-card .btn--primary .dot { opacity: .85; }
 .tk-cmd { margin: 0; font: 13px/1.5 var(--mono); color: var(--tx); background: var(--bg0); border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tk-errbox { font: 12.5px/1.6 var(--mono); color: var(--tx2); background: var(--bg0); border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -85,7 +85,7 @@ a.btn { text-decoration: none; }
 .tk-changes { display: flex; flex-direction: column; gap: 8px; }
 .tk-ta { width: 100%; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--line2); background: var(--bg2); color: var(--tx); font: 14px/1.5 var(--font); resize: vertical; outline: none; }
 .tk-ta:focus { border-color: var(--run); }
-.tk-badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--warn); color: #1a1405; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
+.tk-badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--warn); color: var(--on-warn); font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
 
 /* ---- Needs you */
 .ny-crumb { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -156,7 +156,7 @@ a.btn { text-decoration: none; }
 .ps-row-m { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; text-align: left; }
 .ps-row-m b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ps-row-m small { font-size: 12px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ps-check { width: 20px; height: 20px; flex: none; border-radius: 6px; border: 1.5px solid var(--line2); background: none; color: #fff; display: inline-flex; align-items: center; justify-content: center; padding: 0; cursor: pointer; }
+.ps-check { width: 20px; height: 20px; flex: none; border-radius: 6px; border: 1.5px solid var(--line2); background: none; color: var(--on-acc); display: inline-flex; align-items: center; justify-content: center; padding: 0; cursor: pointer; }
 .ps-check[aria-checked="true"] { background: var(--acc); border-color: transparent; }
 .ps-tag { font-size: 12px; color: var(--tx3); }
 .ps-tag--ok { color: var(--live); }
@@ -167,7 +167,7 @@ a.btn { text-decoration: none; }
 .ps-gap { margin-top: 4px; }
 .ps-wf { display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 6px 12px; border-radius: 10px; border: 1.5px solid var(--line); background: none; color: var(--tx); cursor: pointer; width: 100%; }
 .ps-wf.on { border-color: var(--run); background: var(--accbg); }
-.ps-radio { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid #4a4f5e; box-sizing: border-box; }
+.ps-radio { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid var(--ring); box-sizing: border-box; }
 .ps-wf.on .ps-radio { border-color: var(--run); background: var(--run); }
 .ps-newwf { font-size: 12.5px; color: var(--accl); text-decoration: none; }
 .ps-newwf:hover { text-decoration: underline; }

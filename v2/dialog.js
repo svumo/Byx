@@ -10,7 +10,7 @@
 const RULE = /^\s*[─━═╌╍┄┈\-]{6,}\s*$/;
 const OPT = /^(\s*)(?:[❯›>]\s*)?([1-9])\.\s+(\S.*?)\s*$/;
 const CURSOR = /^\s*[❯›>]\s/;
-const FOOTER = /(Enter to (?:select|confirm)|Esc to cancel)/;
+const FOOTER = /(Enter to (?:select|confirm)|Esc to cancel)/i;
 const TABBAR = /^\s*(?:←\s+)?[☐☒]\s+\S/;
 const BOX = /^\[([ ✔xX✓])\]\s+(.*)$/;
 
@@ -86,15 +86,39 @@ function menuDialog(L, footer) {
   return { kind: plan ? "plan" : "permission", question, options, cursor };
 }
 
-/** rows of the screen -> { kind, ... } | null */
+/**
+ * A permission menu with no footer line. Claude Code's WebFetch prompt is one ("Do you want to allow Claude to fetch this content?" then Yes / Yes, and don't ask
+ * again for <domain> / No ... (esc), captured from 2.1.329), so the footer cannot be required. Because that makes a numbered list in Claude's own text a candidate, it must be
+ * unmistakable: a question line ending in "?" directly above, a "1. Yes" option, a "No" option, and the selection cursor on one of the options. The menu ends at its
+ * first blank line, so a status line under it is never glued onto the last label.
+ */
+function bareMenu(L) {
+  for (let i = L.length - 1; i >= 0; i--) {
+    const m = OPT.exec(L[i]); if (!m || m[2] !== "1" || !/^Yes\b/i.test(m[3])) continue;
+    let q = i - 1; while (q >= 0 && !L[q].trim()) q--;
+    if (q < 0 || !/\?\s*$/.test(L[q].replace(/[│┃|]/g, ""))) return null;
+    let end = i + 1; while (end < L.length && L[end].trim()) end++;
+    const d = menuDialog(L.slice(0, end), end);
+    if (!d || d.kind !== "permission" || d.cursor == null || !d.options.some((o) => /^No\b/i.test(o.label))) return null;
+    return d;
+  }
+  return null;
+}
+
+/** rows of the screen -> { kind, ... } | null. Copilot CLI draws its dialogs inside a box ("│ ❯ 1. Yes │"): when the rows as they are show nothing, the box edges are stripped and it is read again. */
 function parseScreen(rows) {
+  const r = parseRows(rows); if (r) return r;
+  const unboxed = (rows || []).map((l) => String(l == null ? "" : l).replace(/^\s*[│┃]\s?/, "").replace(/\s*[│┃]\s*$/, ""));
+  return unboxed.some((l, i) => l !== String((rows || [])[i] == null ? "" : (rows || [])[i])) ? parseRows(unboxed) : null;
+}
+function parseRows(rows) {
   const L = (rows || []).map((l) => String(l == null ? "" : l).replace(/\s+$/, ""));
   const review = reviewDialog(L); if (review) return review;
   let footer = -1; for (let i = L.length - 1; i >= 0; i--) if (FOOTER.test(L[i])) { footer = i; break; }
   if (footer < 0) {
     // the plan-approval dialog has no footer line: found by its title, so a numbered list in Claude's own text is never taken for a menu
     let t = -1; for (let i = L.length - 1; i >= 0; i--) if (/^\s*(?:Exit plan mode\?|Ready to code\?|Would you like to proceed)/i.test(L[i])) { t = i; break; }
-    if (t < 0) return null;
+    if (t < 0) return bareMenu(L);
     const rest = L.slice(t); return menuDialog(rest, rest.length);
   }
   return questionDialog(L, footer) || menuDialog(L, footer);

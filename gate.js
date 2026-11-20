@@ -22,7 +22,7 @@ const { renderTwofa } = require("./twofa-page");
 const { readBody, sendJson, replyError } = require("./http-kit");
 
 // What may be fetched before the second factor is passed: the unlock page, the passkey sign-in steps and what a phone needs to show/install the icon.
-const OPEN_BEFORE_UNLOCK = /^\/(unlock|passkey\.js|api\/stepup|api\/passkey\/auth-options|api\/passkey\/auth|manifest\.json|icon-192\.png|icon-512\.png|apple-touch-icon\.png|icon\.svg|design\/(tokens|pages)\.css|design\/theme\.js|fonts\/(Inter-variable|JetBrainsMono)\.woff2)$/;
+const OPEN_BEFORE_UNLOCK = /^\/(unlock|passkey\.js|api\/stepup|api\/passkey\/auth-options|api\/passkey\/auth|manifest\.json|icon-192\.png|icon-512\.png|apple-touch-icon\.png|icon\.svg|design\/(tokens|pages)\.css|design\/theme\.js|fonts\/(Inter-variable|JetBrainsMono|SpaceGrotesk-variable)\.woff2)$/;
 const PAGE_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 const LOOPBACK = new Set(["127.0.0.1", "::ffff:127.0.0.1", "::1"]);
 const HOOK = /^\/hook\/([\w-]{1,40})$/;
@@ -99,6 +99,10 @@ function createGate(o) {
     if (req.url === "/api/new") {                            // the host's own call: local + token, no tailnet identity
       if (req.method !== "POST") return deny(req, "token", false);
       return localToken(req) ? { type: "allow", route: "new", via: "token", url } : deny(req, "token");
+    }
+    if (req.url.startsWith("/api/browser-agent/")) {         // the live browser's MCP server on this machine: loopback only, and v2/livebrowser.js checks its own per-chat key
+      if (req.method !== "POST" || !isLoopback(req)) return deny(req, "token", req.method === "POST");
+      return { type: "allow", route: "browser-agent", via: "key", url };
     }
     const hm = HOOK.exec(req.url.split("?")[0]);
     if (hm) {                                                // a webhook: the local token, OR the signed-in console (identity + second factor + CSRF guard)

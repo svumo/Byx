@@ -3,7 +3,7 @@
 // "not available yet" (501) the card stays and says so.
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { armedButton } from "../components.js";
+import { armedButton, menuButton } from "../components.js";
 import { longAgo, pctText, loadNeeds, answerTask, taskAction, answerRouter, answerRouterChoice, answerPermission, answerApproval, answerReview, failText } from "../lib/tasksData.js";
 
 const topConfidence = (q) => { const c = ((q && q.options) || []).map((o) => o.confidence).filter((x) => typeof x === "number"); return c.length ? Math.max(...c) : null; };
@@ -108,7 +108,7 @@ export function createNeedsYou({ getState, onChanged }) {
   const body = h("div", { class: "ny-list" });
   const badge = h("span", { class: "tk-badge", hidden: true });
   const head = h("header", { class: "page-head" },
-    h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("pi:sidebar")) }, icon("menu", 20)),
+    menuButton(),
     h("div", { class: "ny-crumb" }, h("a", { href: "#/tasks" }, "Tasks"), h("span", { class: "tk-dim" }, "›"), h("b", { class: "ny-title" }, "Needs you"), badge),
     h("span", { class: "grow" }), h("span", { class: "tk-hint ny-hint" }, "Everything else keeps running while these wait"));
   const el = h("section", { class: "page needsyou", "aria-label": "Needs you" }, head, h("div", { class: "page-body ny-body" }, body));

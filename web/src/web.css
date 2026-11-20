@@ -1,0 +1,40 @@
+/* The Web tab: the live browser of a chat (ui/webview.js). The picture is a 1280x800 frame scaled to the panel; the rest is ordinary controls. */
+.web { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 6px; flex: 1 1 auto; min-height: 0; }
+/* The tab fills the panel and never scrolls: the picture takes whatever height the controls leave, and scales with the panel in both directions. */
+.panel-body:has(> .web) { display: flex; flex-direction: column; overflow: hidden; }
+.web [hidden] { display: none !important; }
+.web-bar { display: flex; align-items: center; gap: 2px; }
+.web-bar .web-url { height: 32px; font-size: 13px; margin-left: 4px; min-width: 0; }
+.web-nav { width: 28px; height: 28px; }
+.web-nav--back svg { transform: rotate(90deg); } .web-nav--fwd svg { transform: rotate(-90deg); }
+.web-nav:disabled { opacity: .4; cursor: default; }
+.web-status { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--tx2); min-height: 20px; }
+.web-dot { background: var(--rest); }
+.web-dot--idle { background: var(--live); } .web-dot--agent { background: var(--run); animation: pulse 1.2s ease-in-out infinite; } .web-dot--you { background: var(--warn); } .web-dot--busy { background: var(--accl); }
+.web--you .web-status { color: var(--tx); }
+.web-fit { flex: 1 1 0; min-height: 0; container-type: size; display: flex; justify-content: center; align-items: flex-start; }
+.web-stage { position: relative; flex: none; width: min(100cqw, calc(100cqh * 1.6)); aspect-ratio: 16 / 10; border-radius: 10px; overflow: hidden; background: var(--bg2); border: 1px solid var(--line2); outline: none; touch-action: none; }
+.web-stage:focus-visible { border-color: var(--acc); }
+.web--agent .web-stage { border-color: var(--run); box-shadow: 0 0 0 1px var(--run); }
+.web-stage--you { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn); cursor: default; }
+.web-img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; }
+.web-stage--wait .web-img { visibility: hidden; }
+.web-stage--wait::after { content: "Waiting for the first picture…"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--tx3); font-size: 12.5px; }
+.web-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.web-hint { font-size: 12.5px; color: var(--warn); }
+.web-log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--tx3); }
+.web-log-i { display: flex; gap: 8px; min-width: 0; }
+.web-log-w { flex: none; width: 40px; color: var(--tx3); font-weight: 600; }
+.web-log-i--agent .web-log-w { color: var(--run); }
+.web-log-t { min-width: 0; overflow-wrap: anywhere; color: var(--tx2); }
+.web-empty { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; padding: 8px 0; }
+.web-empty-i { width: 44px; height: 44px; border-radius: 12px; background: var(--bg2); color: var(--tx2); display: flex; align-items: center; justify-content: center; }
+.web-empty p { margin: 0; }
+.web-start { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.web-err { margin: 0; color: var(--err); font-size: 13px; }
+.ptab--live::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--live); vertical-align: middle; }
+.ptab--busy::after { background: var(--run); animation: pulse 1.2s ease-in-out infinite; }
+/* the large view: the same element, lifted over the page */
+.web--big { position: fixed; inset: 4vh 4vw; z-index: 60; background: var(--bg1); border: 1px solid var(--line2); border-radius: 14px; padding: 14px; box-shadow: 0 0 0 200vmax var(--scrim), 0 24px 60px color-mix(in srgb, var(--shade) calc(55% * var(--sh)), transparent); overflow: auto; }      /* the first shadow is the backdrop */
+.web--big { display: flex; flex-direction: column; }
+@media (prefers-reduced-motion: reduce) { .web-dot--agent, .ptab--busy::after { animation: none; } }

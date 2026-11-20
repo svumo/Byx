@@ -1,5 +1,6 @@
 /* Pi Console v2 design tokens. Status colours are fixed and never derived from the accent. */
 @font-face { font-family: "Inter"; src: url("/fonts/Inter-variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Space Grotesk"; src: url("/fonts/SpaceGrotesk-variable.woff2") format("woff2"); font-weight: 300 700; font-display: swap; }      /* the Byx wordmark only (lib/brand.js), the font chosen in the logo canvas */
 @font-face { font-family: "JetBrains Mono"; src: url("/fonts/JetBrainsMono.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
 
 :root {
@@ -20,10 +21,46 @@
   /* entity dots */
   --proj: #46d6c8; --skill: #e879c8;
 
+  /* text on a filled accent / error / warning surface, outlines of an empty radio or step, the fill of a running step */
+  --on-acc: #fff; --on-err: #1a0707; --on-warn: #1a1405; --ring: #4a4f5e; --live-fill: #1d7a4f;
+  /* the dim behind a dialog or the drawer, the lightbox backdrop, and shadows: --shade at (alpha * --sh) */
+  --scrim: rgba(8, 9, 12, .66); --scrim-lb: rgba(6, 7, 9, .93); --shade: #000; --sh: 1;
+  /* the raw terminal stays dark in every theme: Claude Code draws its 16 colours for a dark background */
+  --term-bg: #121317; --term-tx: #e8e9ee;
+
   /* account colours come from the server (GET /api/v2/accounts), not from CSS */
 
   --r-s: 8px; --r-m: 12px; --r-l: 16px;
   --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
   --sidebar-w: 264px; --panel-w: 340px;
+}
+
+/* Light palette. Chosen in Settings (Dark / Light / System); lib/theme.js sets data-theme on <html> to the resolved theme before the first paint.
+   The system block below is only the no-script fallback. Keep the three palettes in step: test/v2-theme.test.js fails if one is missing a colour. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg0: #f3f1ec; --bg1: #fbfaf7; --bg2: #eeece6; --bg3: #e4e1d9;
+  --line: #e3e0d8; --line2: #cfcbc1;
+  --tx: #1c1b19; --tx2: #55534d; --tx3: #67655f;
+  --acc: #6f5cf5; --accl: #5a47d9; --accbg: #ebe8fd; --run: #5a47d9;
+  --live: #12875a; --rest: #67655f; --warn: #a35f00; --err: #cf3535;
+  --proj: #0e8a80; --skill: #bf3a98;
+  --on-acc: #ffffff; --on-err: #ffffff; --on-warn: #ffffff; --ring: #b7b3a8; --live-fill: #1d7a4f;
+  --scrim: rgba(28, 30, 38, .42); --scrim-lb: rgba(6, 7, 9, .93); --shade: #1c2030; --sh: .35;
+  --term-bg: #121317; --term-tx: #e8e9ee;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]):not([data-theme="light"]) {
+    color-scheme: light;
+    --bg0: #f3f1ec; --bg1: #fbfaf7; --bg2: #eeece6; --bg3: #e4e1d9;
+    --line: #e3e0d8; --line2: #cfcbc1;
+    --tx: #1c1b19; --tx2: #55534d; --tx3: #67655f;
+    --acc: #6f5cf5; --accl: #5a47d9; --accbg: #ebe8fd; --run: #5a47d9;
+    --live: #12875a; --rest: #67655f; --warn: #a35f00; --err: #cf3535;
+    --proj: #0e8a80; --skill: #bf3a98;
+    --on-acc: #ffffff; --on-err: #ffffff; --on-warn: #ffffff; --ring: #b7b3a8; --live-fill: #1d7a4f;
+    --scrim: rgba(28, 30, 38, .42); --scrim-lb: rgba(6, 7, 9, .93); --shade: #1c2030; --sh: .35;
+  --term-bg: #121317; --term-tx: #e8e9ee;
+  }
 }

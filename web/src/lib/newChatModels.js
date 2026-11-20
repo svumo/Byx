@@ -2,20 +2,28 @@
 // A new chat is always a Claude Code terminal. A Claude account takes Claude Code's own aliases (sonnet, fable, opus, haiku);
 // the glm account (Claude Code pointed at Z.ai) takes the Z.ai ids, which are passed to `claude --model` as they are.
 
+import { accountModelList } from "./accounts.js";
+
 export const MODELS = {
   claude: [["sonnet", "Sonnet 5.5"], ["fable", "Fable 5.1"], ["opus", "Opus 5.5"], ["haiku", "Haiku"]],
   glm: [["glm-5.3", "GLM 5.3"], ["glm-5.3-flash", "GLM 5.3 Flash"], ["glm-5.3-highspeed", "GLM 5.3 Highspeed"], ["glm-5.2", "GLM 5.2"], ["glm-5.2-highspeed", "GLM 5.2 Highspeed"]],
+  copilot: [["auto", "Auto"], ["claude-sonnet-5.5", "Claude Sonnet 5.5"], ["claude-opus-5.5", "Claude Opus 5.5"]],
 };
 
-/** The model list for an account kind ("glm" or anything else = Claude). */
-export const modelsFor = (kind) => (kind === "glm" ? MODELS.glm : MODELS.claude);
+/** The model list for an account kind ("glm", "copilot", "api:<id>" for a provider added in Settings, or anything else = Claude). */
+export const modelsFor = (kind) => {
+  if (typeof kind === "string" && kind.startsWith("api:")) { const l = accountModelList(kind.slice(4)); return l.length ? l : [["default", "Default"]]; }      // a provider added in Settings: its own models
+  return kind === "glm" ? MODELS.glm : kind === "copilot" ? MODELS.copilot : MODELS.claude;
+};
 
 /** The localStorage key of the saved model choice for an account kind (the keys the old new-chat screen used, so saved choices survive). */
-export const modelStorageKey = (kind) => "pi.v2.model." + (kind === "glm" ? "zai" : "pi-claude-code-provider");
+export const modelStorageKey = (kind) => "pi.v2.model." + (kind === "glm" ? "zai" : kind === "copilot" ? "copilot" : typeof kind === "string" && kind.startsWith("api:") ? kind : "pi-claude-code-provider");
 
 /** The model id to start the terminal with: `want` if it belongs to this kind's list (a provider prefix such as "zai/" is ignored), else the list's first. */
 export function termModel(kind, want) {
-  const list = modelsFor(kind), id = String(want == null ? "" : want).replace(/^[\w-]+\//, "");
+  const list = modelsFor(kind), raw = String(want == null ? "" : want);
+  if (list.some((m) => m[0] === raw)) return raw;                       // an exact match first: some providers' own ids have a slash (vendor/model)
+  const id = raw.replace(/^[\w-]+\//, "");
   return list.some((m) => m[0] === id) ? id : list[0][0];
 }
 
