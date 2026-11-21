@@ -66,6 +66,10 @@ function createLiveBrowser(o = {}) {
   const keyFor = (id) => crypto.createHmac("sha256", secret).update("browser:" + id).digest("hex");
   const keyOk = (id, got) => { const a = Buffer.from(keyFor(id)), b = Buffer.from(String(got || "")); return a.length === b.length && crypto.timingSafeEqual(a, b); };
   const S = new Map();
+  // Viewers who asked to watch a chat before it has a browser: chat id -> Map(reply -> ws). The agent can open the browser after the panel was opened, and the panel must
+  // then show it without anyone pressing anything. They join the session as soon as one exists (ensure) and go back here when it closes, so a reopened browser is shown too.
+  const WAIT = new Map();
+  const waitFor = (id, reply, ws) => { let w = WAIT.get(id); if (!w) { w = new Map(); WAIT.set(id, w); } w.set(reply, ws); };
   let sweeper = null;
 
   // ---- one browser, from launch to teardown
@@ -172,7 +176,7 @@ function createLiveBrowser(o = {}) {
     const dir = s.lease && s.lease.dir, rel = s.lease && s.lease.release;
     // a killed Chrome leaves its port file behind: remove it, or the next start would think the folder holds a crashed browser and sweep for it (slow)
     Promise.resolve(dir ? killHolders(dir) : null).finally(() => { if (dir) { try { fs.unlinkSync(path.join(dir, "DevToolsActivePort")); } catch { /* none */ } } if (rel) rel(); });
-    for (const v of s.viewers.values()) v.reply({ type: "v2_web_state", id: s.id, open: false, reason: reason || "" });
+    for (const [reply, v] of s.viewers) { v.reply({ type: "v2_web_state", id: s.id, open: false, reason: reason || "" }); waitFor(s.id, reply, v.ws); }
     s.viewers.clear();
     if (reason !== "") log("livebrowser: " + s.id + " closed (" + reason + ")");
   }
@@ -209,7 +213,7 @@ function createLiveBrowser(o = {}) {
     reply(stateOf(s)); if (s.lastFrame) pushFrame(s, v);
     casting(s);
   }
-  function dropViewer(reply) { for (const s of S.values()) if (s.viewers.delete(reply)) casting(s); }
+  function dropViewer(reply) { for (const w of WAIT.values()) w.delete(reply); for (const s of S.values()) if (s.viewers.delete(reply)) casting(s); }
   const sockets = new WeakSet();
 
   // ---- sessions
@@ -222,6 +226,7 @@ function createLiveBrowser(o = {}) {
     S.set(id, s);
     s.ready = boot(s).then(() => { audit({ kind: "browser", what: "Live browser opened for chat " + id, who: "browser", res: "info" }); return s; }, (e) => { S.delete(id); throw e; });
     s.ready.catch(() => {});
+    const waiting = WAIT.get(id); if (waiting) { WAIT.delete(id); s.ready.then(() => { for (const [reply, ws] of waiting) if (!s.closed && !s.viewers.has(reply)) addViewer(s, reply, ws); }, () => { for (const [reply, ws] of waiting) waitFor(id, reply, ws); }); }
     await s.ready; return s;
   }
   const enqueue = (s, fn) => { const p = s.q.then(fn, fn); s.q = p.catch(() => {}); return p; };
@@ -364,8 +369,8 @@ function createLiveBrowser(o = {}) {
     const op = m.type.slice(7);
     (async () => {
       if (!ID.test(id)) return err("bad chat id");
-      if (op === "sub") { const s = S.get(id); if (s && !s.closed) { await s.ready; addViewer(s, reply, ws); } else reply({ type: "v2_web_state", id, open: false }); return; }
-      if (op === "unsub") { const s = S.get(id); if (s && s.viewers.delete(reply)) casting(s); return; }
+      if (op === "sub") { const s = S.get(id); if (s && !s.closed) { await s.ready; addViewer(s, reply, ws); } else { reply({ type: "v2_web_state", id, open: false }); waitFor(id, reply, ws); } return; }
+      if (op === "unsub") { const w = WAIT.get(id); if (w) w.delete(reply); const s = S.get(id); if (s && s.viewers.delete(reply)) casting(s); return; }
       if (op === "close") { const s = S.get(id); if (s) { audit({ kind: "browser", what: "Live browser closed for chat " + id, who: login || "", res: "info" }); teardown(s, "Closed."); } else reply({ type: "v2_web_state", id, open: false }); return; }
       if (op === "open") {
         reply({ type: "v2_web_state", id, open: true, starting: true });
