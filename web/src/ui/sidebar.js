@@ -10,7 +10,7 @@ import { EARLIER_ROUTE, earlierHash, earlierTitle, filterEarlierChats, sidebarEm
 import { baseName } from "../lib/group.js";
 import { RULES, termKey, earlierKey, setArchived, visibleChats, archivedChats, visibleEarlier, archivedEarlier, staleTermKeys, staleEarlierKeys, OLD_DAYS } from "../lib/archive.js";
 import { sectionOrder, moveSection, dropSection } from "../lib/layout.js";
-import { groupSessions, filterGroups, statusOf, sessionTitle, relTime, accountColor, projectItems, applyOrder, shiftKey, moveBefore } from "../lib/group.js";
+import { groupSessions, filterGroups, filterLive, isLive, statusOf, sessionTitle, relTime, accountColor, projectItems, applyOrder, shiftKey, moveBefore } from "../lib/group.js";
 
 const NAV = [
   { dest: "fleet", label: "Fleet", icon: "server" },
@@ -19,12 +19,17 @@ const NAV = [
   { dest: "security", label: "Security", icon: "shield" },
 ];
 
+export const LIVE_ONLY_KEY = "byx.v2.sidebar.liveOnly", FLEET_STATE_KEY = "byx.v2.fleet.state";   // the second is Fleet's own state filter (ui/fleet.js reads it)
+
 export function createSidebar({ store, nav, newChat, refreshLists, setLayout, createProject }) {
   let q = "";
   let showAll = false, reorder = false, adding = false, addErr = "", addBusy = false, dragKey = null, secDrag = null, visibleSecs = [];
   let archOpen = false;                                                             // the "Archived" group at the bottom: folded until opened
   let earlierOpen = false, earlierAll = false;                                              // the "Earlier chats" group: folded until opened (the choice is kept in this browser)
   try { earlierOpen = localStorage.getItem("byx.v2.earlierOpen") === "1"; } catch { /* no storage: folded */ }
+  let liveOnly = false;                                                                      // "Live only" in the Projects header: only chats that are live (kept in this browser)
+  try { liveOnly = localStorage.getItem(LIVE_ONLY_KEY) === "1"; } catch { /* no storage: show all */ }
+  const setLiveOnly = (on) => { liveOnly = on; try { localStorage.setItem(LIVE_ONLY_KEY, on ? "1" : "0"); } catch { /* ignore */ } draw(store.get()); };
   const layout = () => store.get().sidebar || { collapsed: [], order: [] };       // saved per login on the server, cached in localStorage (app.js)
   const addInput = h("input", { class: "sb-newproj-in", type: "text", name: "project-name", placeholder: "New project name", autocomplete: "off", maxlength: "64", "aria-label": "New project name" });
   addInput.addEventListener("keydown", (e) => {
@@ -56,10 +61,15 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   const el = h("aside", { class: "sidebar", "aria-label": "Sidebar" }, top, navEl, scroll, foot);
 
   function navItem(n, st, route) {
-    const running = st.sessions.filter((s) => s.running).length, alive = st.sessions.filter((s) => s.alive !== false).length;
-    const badge = n.dest === "fleet" && alive ? h("span", { class: "nbadge nbadge--live", title: alive + " running or resting on this machine" }, h("span", { class: "dot", style: { background: "var(--live)" }, ...(running ? { class: "dot dot--running" } : {}) }), alive + " live" + (running ? " · " + running + " working" : "")) : null;
+    const running = st.sessions.filter((s) => s.running).length, alive = st.sessions.filter(isLive).length;
+    const text = alive + " live" + (running ? " · " + running + " working" : "");
+    // The "N live" badge is its own link (a link inside a link is not valid): it opens Fleet already filtered to live agents. Fleet reads this key for its state filter.
+    const badge = n.dest === "fleet" && alive ? h("a", { class: "nbadge nbadge--live", href: "#/fleet", title: alive + " running or resting on this machine. Show them in Fleet", "aria-label": text + ". Show live agents in Fleet",
+      onClick: () => { try { localStorage.setItem(FLEET_STATE_KEY, "live"); } catch { /* no storage: Fleet opens as it was */ } } },
+      h("span", { class: "dot", style: { background: "var(--live)" }, ...(running ? { class: "dot dot--running" } : {}) }), text) : null;
     const on = route.dest === n.dest || (n.also || []).includes(route.dest);
-    return h("a", { class: "nav-item" + (on ? " on" : ""), href: "#/" + n.dest, "aria-current": on ? "page" : null }, icon(n.icon, 17), h("span", { class: "nav-label" }, n.label), badge);
+    const link = h("a", { class: "nav-item" + (on ? " on" : ""), href: "#/" + n.dest, "aria-current": on ? "page" : null }, icon(n.icon, 17), h("span", { class: "nav-label" }, n.label));
+    return badge ? h("div", { class: "nav-wrap" }, link, badge) : link;
   }
 
   // The little box on a row that puts the chat away (or brings it back). Inside a link, so it must not follow it.
@@ -166,7 +176,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     clear(scroll);
     const blocks = Object.fromEntries(["servers", "projects", "earlier", "archive"].map((id) => [id, h("div", { class: "sb-block sb-block--" + id })]));
     const sv = blocks.servers, pj = blocks.projects;
-    const alive = st.sessions.filter((s) => s.alive !== false).length;
+    const alive = st.sessions.filter(isLive).length;
     sv.append(dragSection(h("div", { class: "sb-sec" }, h("span", { class: "sec-title" }, "Servers"), reorder ? secMove("servers", "Servers") : h("button", { class: "sb-add", type: "button", title: "Add an ssh server", "aria-label": "Add a server", onClick: () => openAddServer({ refreshLists }) }, "+ Add")), "servers"));
     sv.append(h("a", { class: "srv", href: "#/fleet" }, icon("desktop", 15), h("span", { class: "srv-t" }, "This computer"), h("span", { class: "dot", style: { background: st.conn === "open" ? "var(--live)" : "var(--rest)" }, title: st.conn }), h("span", { class: "srv-n" + (alive ? " srv-n--live" : "") }, String(alive))));
     for (const s of st.servers) {
@@ -180,7 +190,8 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
 
     // projects
     const arch = layout().archived || [], live = visibleChats(st.sessions, arch);
-    const model = filterGroups(groupSessions(live, st.projects), q);
+    const liveOn = liveOnly && !reorder;                // Reorder shows every project (it moves them), so it ignores the filter while it is open
+    const model = filterGroups(liveOn ? filterLive(groupSessions(live, st.projects)) : groupSessions(live, st.projects), q);
     // Chats-first projects, then projects with no chat yet, in the saved order (the person's drag, or the default). The first FIRST empty ones show; the rest fold away.
     const lay = layout(), collapsed = new Set(lay.collapsed);
     const allKeys = applyOrder(projectItems(groupSessions(live, st.projects)), lay.order).map((i) => i.key);   // screen order ignoring the search filter
@@ -188,7 +199,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     const typing = adding && document.activeElement === addInput;
     pj.append(dragSection(h("div", { class: "sb-sec sb-sec--projects" }, h("span", { class: "sec-title" }, "Projects"),
       h("span", { class: "sb-sec-tools" },
-        reorder ? secMove("projects", "Projects") : null,
+        reorder ? secMove("projects", "Projects") : h("button", { class: "sb-add sb-live" + (liveOnly ? " on" : ""), type: "button", "aria-pressed": String(liveOnly), title: liveOnly ? "Showing live chats only. Show all chats" : "Show only live chats and their projects", onClick: () => setLiveOnly(!liveOnly) }, "Live only"),
         h("button", { class: "sb-add sb-reorder" + (reorder ? " on" : ""), type: "button", "aria-pressed": String(reorder), title: "Move projects and sections up and down", onClick: () => { reorder = !reorder; draw(store.get()); } }, reorder ? "Done" : "Reorder"),
         h("button", { class: "sb-plus", type: "button", "aria-label": "New project", title: "New project", onClick: () => { adding = !adding; addErr = ""; draw(store.get()); if (adding) addInput.focus(); } }, icon("plus", 15)))), "projects"));
     if (adding) pj.append(h("div", { class: "sb-newproj" }, addInput,
@@ -210,14 +221,16 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
       if (open) g.sessions.forEach((s) => pj.append(sessionRow(s, route)));
     }
     if (st.route.draft) pj.append(h("div", { class: "srow on draftrow" }, statusDot("idle"), h("span", { class: "srow-t" }, "New chat")));
-    const earlierN = drawEarlier(st, route, blocks.earlier);
-    drawArchive(st, route, blocks.archive);
-    const emptyText = sidebarEmptyNote({ q, heads: heads.length, others: model.others.length, earlier: earlierN });
+    const earlierN = liveOn ? 0 : drawEarlier(st, route, blocks.earlier);       // earlier and archived chats are never live
+    if (!liveOn) drawArchive(st, route, blocks.archive);
+    const noneLive = liveOn && !heads.length && !model.others.length;
+    const emptyText = liveOn ? "" : sidebarEmptyNote({ q, heads: heads.length, others: model.others.length, earlier: earlierN });
     const hidden = heads.filter((g) => !g.sessions.length).length - FIRST;
     if (hidden > 0 && !q && !reorder) pj.append(h("button", { class: "sb-more", type: "button", "aria-expanded": String(showAll), onClick: () => { showAll = !showAll; draw(store.get()); } }, showAll ? "Show fewer projects" : "Show " + hidden + " more projects"));
     const ord = secOrder(); visibleSecs = ord.filter((id) => blocks[id].childNodes.length);
     for (const id of visibleSecs) scroll.append(blocks[id]);
     if (emptyText) scroll.append(h("div", { class: "empty-note" }, emptyText));
+    if (noneLive) scroll.append(h("div", { class: "empty-note empty-note--live", role: "status" }, h("span", null, q ? "No live chats match " + q : "No chats are live right now."), h("button", { class: "sb-more sb-showall", type: "button", onClick: () => setLiveOnly(false) }, "Show all")));
     visibleSecs.forEach((id, i) => { const up = blocks[id].querySelector(".sec-up"), dn = blocks[id].querySelector(".sec-dn"); if (up) up.disabled = i === 0; if (dn) dn.disabled = i === visibleSecs.length - 1; });
 
     // account footer

@@ -311,6 +311,14 @@ pre code { background: none; padding: 0; }
 .sb-sec-tools { display: inline-flex; align-items: center; gap: 4px; }
 button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; border-radius: 6px; }
 .sb-reorder.on { color: var(--acc); }
+.sb-live { min-height: 28px; }
+.sb-live.on { color: var(--live); font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--live); }
+.nav-wrap { position: relative; }
+.nav-wrap .nbadge--live { position: absolute; top: 0; bottom: 0; right: 4px; padding: 0 8px; border-radius: 9px; text-decoration: none; }
+.nav-wrap .nbadge--live:hover { background: var(--bg3); }
+.nav-wrap:hover > .nav-item { background: var(--bg2); color: var(--tx); }
+.nav-wrap:hover > .nav-item.on { background: var(--bg3); }
+.sb-showall { margin-top: 8px; }
 .sb-plus, .pm { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: none; color: var(--tx3); cursor: pointer; padding: 0; }
 .sb-plus:hover, .pm:hover:not(:disabled) { background: var(--bg3); color: var(--tx); }
 .sb-sec--projects .sb-plus { opacity: 0; }                                      /* shows on hover or keyboard focus, always on touch */
@@ -325,7 +333,7 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .sb-newproj-in { height: 32px; padding: 0 10px; border-radius: 8px; border: 1.5px solid var(--acc); background: var(--bg1); color: var(--tx); font: inherit; font-size: 13.5px; }
 .sb-newproj-m { font-size: 11.5px; color: var(--tx3); }
 .sb-newproj-e { font-size: 12px; color: var(--err); }
-@media (max-width: 899px) { .sb-plus, .pm { width: 44px; height: 44px; } .sb-newproj-in { height: 44px; } }
+@media (max-width: 899px) { .sb-live { min-height: 44px; min-width: 44px; } .sb-plus, .pm { width: 44px; height: 44px; } .sb-newproj-in { height: 44px; } }
 @media (hover: none) { .sb-sec--projects .sb-plus { opacity: 1; } }
 
 /* Archive: the little button on a chat row, and the Archived group */

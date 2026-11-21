@@ -39,9 +39,16 @@ export function sessionProject(session, projects) {
 }
 
 /**
- * Sessions grouped under their project. Groups with live sessions come first (most recently active first), then
- * folders that are not projects ("Other folders", grouped by folder name). Projects with no session are returned
- * separately so the sidebar can still offer "+" on them.
+ * Live = the chat's process is up (running, waiting on you, or resting at its prompt): the same test behind the sidebar's "N live" badge and Fleet's
+ * "This computer · N live" chip, so the count and the list always agree. A stopped chat (alive === false) is not live.
+ */
+export const isLive = (s) => !!s && s.alive !== false;
+
+/**
+ * Sessions grouped under their project, live first. Project groups: a group with any live chat comes before one with none, then the most recently
+ * active first. Inside a group: live chats first, then the most recently active. "Other folders" (folders that are not projects, grouped by folder
+ * name) are ordered the same way but come after the projects. Projects with no chat are returned separately (`empty`) so the sidebar can still offer "+" on them.
+ * When nothing is live this is plain recency, as before. (A person's saved drag order in the sidebar still wins over the default order.)
  */
 export function groupSessions(sessions, projects) {
   const byKey = new Map(), other = new Map();
@@ -51,10 +58,11 @@ export function groupSessions(sessions, projects) {
     if (!bucket.has(key)) bucket.set(key, { key, name: p ? p.name : baseName(s.cwd) || "Home", path: p ? p.path : s.cwd || "", project: !!p, branch: p ? p.branch : "", sessions: [] });
     bucket.get(key).sessions.push(s);
   }
-  const recency = (g) => Math.max(0, ...g.sessions.map((x) => x.lastAt || x.started || 0));
-  const sortG = (a, b) => recency(b) - recency(a);
+  const at = (x) => x.lastAt || x.started || 0;
+  const recency = (g) => Math.max(0, ...g.sessions.map(at));
+  const sortG = (a, b) => (b.sessions.some(isLive) - a.sessions.some(isLive)) || recency(b) - recency(a);
   const groups = [...byKey.values()].sort(sortG), others = [...other.values()].sort(sortG);
-  for (const g of [...groups, ...others]) g.sessions.sort((a, b) => (b.lastAt || b.started || 0) - (a.lastAt || a.started || 0));
+  for (const g of [...groups, ...others]) g.sessions.sort((a, b) => (isLive(b) - isLive(a)) || at(b) - at(a));
   const used = new Set(groups.map((g) => g.key));
   const empty = (projects || []).filter((p) => !used.has(norm(p.path)));
   return { groups, others, empty };
@@ -83,6 +91,12 @@ export function moveBefore(keys, key, beforeKey) {
   if (key === beforeKey || !keys.includes(key)) return keys.slice();
   const out = keys.filter((k) => k !== key), at = beforeKey == null ? out.length : out.indexOf(beforeKey);
   out.splice(at < 0 ? out.length : at, 0, key); return out;
+}
+
+/** "Live only": keeps the live chats and the groups that still have one. Projects with no chat are dropped (they have nothing live). */
+export function filterLive(model) {
+  const keep = (g) => { const s = g.sessions.filter(isLive); return s.length ? { ...g, sessions: s } : null; };
+  return { groups: model.groups.map(keep).filter(Boolean), others: model.others.map(keep).filter(Boolean), empty: [] };
 }
 
 /** Case-insensitive filter by chat title or project name; keeps a group when its own name matches. */
