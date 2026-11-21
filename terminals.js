@@ -364,6 +364,21 @@ function createTerminals(o = {}) {
     if (process.platform === "win32") return execFile(path.join((o.env || process.env).SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true, env: scrubEnv(process.env) }, (err) => resolve(!err));
     try { process.kill(pid, "SIGTERM"); resolve(true); } catch { resolve(false); }
   }));
+  // Close the Claude Code process outside Byx that is running ONE conversation. The only process ever closed is the one outside-sessions.js reports right now (session files read
+  // fresh, creation time checked against the file, so a reused pid is never touched, and never one of Byx's own terminals). Nothing else is killed: not a pid, a name or a folder.
+  // Resolves { sid, pid, account, cwd, name } once the session is gone. Throws code "not_outside" (not open outside Byx, or gone already) and "running_outside" (it would not close).
+  async function closeOutside({ sid } = {}) {
+    const s = String(sid || "").toLowerCase();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s)) throw fail("no conversation to close", { noRetry: true, code: "bad_sid" });
+    if (!OUT) throw fail("sessions outside Byx are not tracked on this machine", { noRetry: true, code: "not_outside" });
+    const ox = OUT.get(s, { fresh: true });
+    if (!ox) throw fail("that conversation is not open outside Byx any more", { noRetry: true, code: "not_outside" });
+    log("terminals: closing " + s.slice(0, 8) + " outside Byx, pid " + ox.pid);
+    await killOutside(ox.pid);
+    for (let i = 0; i < 40 && OUT.get(s, { fresh: true }); i++) await new Promise((r) => setTimeout(r, o.takeOverPollMs != null ? o.takeOverPollMs : 250));
+    if (OUT.get(s, { fresh: true })) throw fail("could not close the other Claude Code process (pid " + ox.pid + ")", { noRetry: true, code: "running_outside", pid: ox.pid });
+    return { sid: s, pid: ox.pid, account: ox.account || "", cwd: ox.cwd || "", name: ox.name || "" };
+  }
   async function takeOver({ id, sid } = {}) {
     const row = id ? get(id) : null;
     if (id && !row) throw fail("no such terminal", { noRetry: true });
@@ -375,9 +390,11 @@ function createTerminals(o = {}) {
     if (!ox && !row) throw fail("that conversation is not open outside Byx any more", { noRetry: true });
     if (ox) {
       log("terminals: taking over " + s.slice(0, 8) + " from pid " + ox.pid);
-      await killOutside(ox.pid);
-      for (let i = 0; i < 40 && OUT.get(s, { fresh: true }); i++) await new Promise((r) => setTimeout(r, o.takeOverPollMs != null ? o.takeOverPollMs : 250));
-      if (OUT.get(s, { fresh: true })) throw fail("could not close the other Claude Code process (pid " + ox.pid + "). Close it there, then resume it here.", { noRetry: true, code: "running_outside", pid: ox.pid });
+      try { await closeOutside({ sid: s }); }
+      catch (e) {
+        if (e && e.code === "running_outside") throw fail("could not close the other Claude Code process (pid " + e.pid + "). Close it there, then resume it here.", { noRetry: true, code: "running_outside", pid: e.pid });
+        if (!e || e.code !== "not_outside") throw e;      // gone between the two reads: nothing left to close, carry on
+      }
     }
     if (row) { launch(row, { resume: true }); return row; }
     return create({ cwd: ox.cwd, account: ox.account, resumeSid: s, name: ox.name || undefined, permissionMode: "default" });
@@ -500,7 +517,7 @@ function createTerminals(o = {}) {
   const statsOf = (t, since, from) => (isCop(t) ? copilotStats(t.transcript, from) : transcriptStats(t.transcript, since, from));
   function stop() { clearInterval(timer); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } t.killed = true; try { t.p.kill(); } catch {} } }
   load(); if (T.size) ensureTimer();
-  return { modes, allowBypass, liveOwn, outside, takeOver, available, create, setModel, setPermissionMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, _poll: tick, _T: T };
+  return { modes, allowBypass, liveOwn, outside, takeOver, closeOutside, available, create, setModel, setPermissionMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, _poll: tick, _T: T };
 }
 
 module.exports = { createTerminals, cleanEnv, cleanInput, stripAnsi, findClaude, findCopilot, copilotEnv, copilotStats, copilotReady, transcriptStats, MODES, HOOK_EVENTS };

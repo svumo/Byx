@@ -147,7 +147,7 @@ test("filterAgents and filterCounts: live follows the process, filters combine, 
   assert.deepEqual(filterAgents(null), []);
 });
 
-test("sessions running outside Byx: one agent each, counted as live and running, never offered Stop or Resume, and no conversation listed twice", async () => {
+test("sessions running outside Byx: one agent each, counted as live and running, never offered a plain Resume, and no conversation listed twice", async () => {
   const { buildAgents, terminalStatus, filterAgents, filterCounts, fleetCounts } = await lib("fleet.js");
   const terminals = [
     { id: "t1", name: "mine", status: "idle", live: true, pid: 10, account: "spare" },
@@ -169,13 +169,26 @@ test("sessions running outside Byx: one agent each, counted as live and running,
   assert.deepEqual(buildAgents({ terminals: [] }), []); assert.equal(buildAgents({ terminals: null, outside: null }).length, 0);
 });
 
-test("the Fleet page offers no Stop or Resume for a session running outside Byx, and says why", () => {
+test("the Fleet page offers Take over and Stop, never a plain Resume, for a session running outside Byx, and says why", () => {
   const fs = require("fs"), src = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "fleet.js"), "utf8");
-  assert.match(src, /outsideNote\(a\)/, "the drawer explains it"); assert.match(src, /a\.outsideInfo \? takeOverButton\(a\) : button\("Resume"/, "an outside row in the drawer offers Take over, not a plain Resume");
+  assert.match(src, /outsideNote\(a\)/, "the drawer explains it"); assert.match(src, /a\.outsideInfo \? \[takeOverButton\(a\), stopButton\(a\)\] : button\("Resume"/, "an outside row in the drawer offers Take over and Stop, not a plain Resume");
   assert.match(src, /a\.outsideInfo \? \[h\("span", \{ class: "empty-note"/, "the Terminals tab offers Take over, not a plain Resume, either");
-  assert.match(src, /if \(t\) put\(actions/, "an outside-only session has no actions at all (no Stop, no Open chat)");
+  assert.match(src, /if \(t\) put\(actions/, "Open chat is only for a session with a terminal row"); assert.match(src, /else put\(actions, stopButton\(a\)\)/, "an outside-only session has Stop (and Take over in the note), no Open chat");
+  assert.match(src, /killOutsideTerminal\(tg\.sid\)/, "an outside Stop goes to kill-outside by conversation id"); assert.match(src, /openStopAll/, "the header has Stop all live");
   assert.match(src, /agentsOf\(st\)\.filter\(\(a\) => a\.live\)/, "the This computer chip counts the same live agents the Live filter shows");
   assert.match(src, /r\.ok === false\) say\(/, "a refused resume says why");
+});
+
+test("syncFleetFilters: the saved Fleet state and account are re-read when the page is shown; unknown means all, nothing saved keeps the current choice", async () => {
+  const { syncFleetFilters } = await lib("fleet.js");
+  const store = (o) => (k) => (k in o ? o[k] : null);
+  assert.deepEqual(syncFleetFilters(store({ "byx.v2.fleet.state": "live" }), { state: "all", account: "all" }), { state: "live", account: "all" }, "the sidebar badge sets live, the page picks it up");
+  assert.deepEqual(syncFleetFilters(store({ "byx.v2.fleet.state": "needs", "byx.v2.fleet.account": "alpha" }), { state: "live", account: "all" }), { state: "needs", account: "alpha" });
+  assert.equal(syncFleetFilters(store({ "byx.v2.fleet.state": "bogus" }), { state: "live" }).state, "all", "an unknown value is all, as at start-up");
+  assert.deepEqual(syncFleetFilters(store({}), { state: "stopped", account: "beta" }), { state: "stopped", account: "beta" }, "nothing saved (or no storage): the current choice stays");
+  assert.deepEqual(syncFleetFilters(store({}), undefined), { state: "all", account: "all" });
+  const src = require("fs").readFileSync(path.join(__dirname, "..", "web", "src", "ui", "fleet.js"), "utf8");
+  assert.match(src, /update\(st\) \{ last = st; \(\{ state: stateFilter, account: accountFilter \} = syncFleetFilters\(/, "every show of the page re-reads the saved filters");
 });
 
 test("the dead byx-session code is gone from the web libs: no chatAccount, no agentAttached, buildAgents ignores a sessions argument", async () => {
@@ -209,4 +222,35 @@ test("serverState reads the status the API really sends (state, not ok)", async 
   const off = serverState({ status: { state: "offline", error: "Unreachable (timed out)", at: 9 } });
   assert.equal(off.ok, false); assert.equal(off.tried, true); assert.equal(off.label, "not reachable (Unreachable (timed out))");
   assert.equal(serverState({ status: { state: "error", error: "Key rejected, or it needs a passphrase" } }).ok, false);
+});
+
+// ---- Stop and Stop all live
+test("stopTarget, liveSet and stopAllMessage: Stop is offered only for live agents, by the right route, and Stop all counts what it will close", async () => {
+  const { buildAgents, stopTarget, liveSet, stopAllMessage } = await lib("fleet.js");
+  const SID = "aaaaaaaa-0000-4000-8000-000000000001", SID2 = "aaaaaaaa-0000-4000-8000-000000000002";
+  const agents = buildAgents({
+    terminals: [
+      { id: "t1", name: "mine", cwd: "C:\\p", live: true, status: "idle", sid: "s1" },                                          // a terminal Byx runs
+      { id: "t2", name: "resting", cwd: "C:\\p", live: false, status: "stopped", sid: "s2" },                                  // stopped, nothing outside: not live
+      { id: "t3", name: "reopened", cwd: "C:\\p", live: false, status: "stopped", sid: SID2, outside: { pid: 55 } },           // stopped here, but its conversation is open outside Byx
+    ],
+    outside: [{ sid: SID, pid: 44, cwd: "C:\\p", name: "elsewhere", account: "alpha" }, { name: "no id" }],
+  });
+  const by = (id) => agents.find((a) => a.id === id);
+  assert.deepEqual(stopTarget(by("t1")), { kind: "terminal", id: "t1" });
+  assert.equal(stopTarget(by("t2")), null, "a stopped agent has no Stop");
+  assert.deepEqual(stopTarget(by("t3")), { kind: "outside", sid: SID2 }, "a stopped row whose conversation runs outside is closed by conversation id");
+  assert.deepEqual(stopTarget(by(SID)), { kind: "outside", sid: SID });
+  assert.equal(stopTarget(null), null); assert.equal(stopTarget({}), null);
+  assert.equal(stopTarget({ live: true, source: "terminal", terminal: { live: false }, outsideInfo: null }), null, "live but with nothing to close: no button");
+
+  const set = liveSet(agents);
+  assert.deepEqual(set.terminals.map((a) => a.id), ["t1"]); assert.deepEqual(set.outside.map((a) => a.id).sort(), [SID, "t3"].sort()); assert.equal(set.total, 3);
+  assert.deepEqual(liveSet(null), { terminals: [], outside: [], total: 0 }); assert.equal(liveSet([by("t2")]).total, 0);
+
+  assert.equal(stopAllMessage({ ok: true, stopped: 2, closed: 1, failed: [] }), "Stopped 2 terminals and closed 1 outside session.");
+  assert.equal(stopAllMessage({ ok: true, stopped: 1, closed: 0, failed: [] }), "Stopped 1 terminal.");
+  assert.equal(stopAllMessage({ ok: true, stopped: 0, closed: 0, failed: [] }), "Nothing was live.");
+  assert.match(stopAllMessage({ ok: true, stopped: 1, closed: 0, failed: [{ kind: "outside", sid: SID, name: "elsewhere", error: "could not close it" }] }), /1 could not be stopped: elsewhere \(could not close it\)/);
+  assert.equal(stopAllMessage({ ok: false, error: "not allowed" }), "not allowed"); assert.equal(stopAllMessage(null), "Could not stop the live agents.");
 });

@@ -66,6 +66,13 @@ a.btn--primary { color: var(--on-acc); }
 .fl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
 .agent { display: flex; flex-direction: column; gap: 9px; width: 100%; min-width: 0; padding: 12px 14px; border-radius: var(--r-m); border: 1.5px solid var(--line); background: var(--bg1); color: var(--tx); text-align: left; cursor: pointer; font-size: 13px; white-space: normal; }
 .agent:hover { background: var(--bg2); }
+.agent-wrap { position: relative; min-width: 0; }
+.agent-wrap.has-stop .agent-top { padding-right: 84px; }
+.agent-stop { position: absolute; top: 9px; right: 12px; display: flex; }
+.agent-stop .btn { position: relative; height: 28px; padding: 0 10px; font-size: 12px; }
+.agent-stop .btn::after { content: ""; position: absolute; inset: -8px -4px; }            /* a 44px tap target without a taller button */
+.sa-list { margin: 6px 0 12px; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.sa-tick { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; cursor: pointer; }
 .agent.on { border-color: var(--run); }
 .agent-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .agent-name { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -84,6 +91,7 @@ button.trow:hover, .trow.on { background: var(--bg2); }
 .trow-t small { color: var(--tx3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
 .trow-c { min-width: 0; display: flex; align-items: center; gap: 7px; color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trow-a { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.trow--term .trow-a { flex-wrap: wrap; }   /* an outside row holds a note, Stop and Take over: wrap rather than spill into the next column */
 .trow.needs { box-shadow: inset 3px 0 0 var(--warn); }
 .fd-head { display: flex; align-items: flex-start; gap: 10px; }
 .fd-head .dot { margin-top: 6px; }

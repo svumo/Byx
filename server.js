@@ -103,6 +103,31 @@ function handleTerminalsApi(req, res, url) {
         const t = await TERMS.takeOver({ id, sid }); console.log(new Date().toISOString() + " terminal take-over " + t.id);
         return sendJson(res, 200, { ok: true, terminal: TERMS.info(t) });
       }
+      if (p === "/api/terminals/kill-outside") {                           // Stop for a Claude Code process running outside Byx: closes only the process the detector reports for this conversation (terminals.js closeOutside)
+        const sid = m.sid ? String(m.sid) : "";
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sid)) return sendJson(res, 400, { ok: false, error: "a conversation id is required" });
+        const r = await TERMS.closeOutside({ sid }); console.log(new Date().toISOString() + " terminal closed outside " + r.sid.slice(0, 8) + " pid " + r.pid);
+        return sendJson(res, 200, { ok: true, sid: r.sid, pid: r.pid });
+      }
+      if (p === "/api/terminals/kill-all") {                               // Stop all live: every terminal Byx runs; { outside: true } also closes every session running outside Byx. A failure on one does not stop the rest.
+        const stopped = [], closed = [], failed = [];
+        for (const t of TERMS.list()) {
+          if (!t.live) continue;
+          try { TERMS.kill(t.id); stopped.push(t.id); console.log(new Date().toISOString() + " terminal kill-all stopped " + t.id); }
+          catch (e) { failed.push({ kind: "terminal", id: t.id, name: t.name || "", error: String((e && e.message) || e).slice(0, 200) }); }
+        }
+        if (m.outside === true) {
+          const found = OUTSIDE.list({ fresh: true });
+          const settled = await Promise.allSettled(found.map((x) => TERMS.closeOutside({ sid: x.sid })));
+          settled.forEach((r, i) => {
+            const x = found[i];
+            if (r.status === "fulfilled") { closed.push(x.sid); console.log(new Date().toISOString() + " terminal kill-all closed outside " + x.sid.slice(0, 8) + " pid " + r.value.pid); }
+            else if (r.reason && r.reason.code === "not_outside") closed.push(x.sid);      // it went away on its own meanwhile: that is what was asked for
+            else failed.push({ kind: "outside", sid: x.sid, name: x.name || "", error: String((r.reason && r.reason.message) || r.reason).slice(0, 200) });
+          });
+        }
+        return sendJson(res, 200, { ok: true, stopped: stopped.length, closed: closed.length, failed });
+      }
       const id = String(m.id || ""); if (!/^t\d{1,8}$/.test(id) || !TERMS.get(id)) return sendJson(res, 404, { ok: false, error: "no such terminal" });
       if (p === "/api/terminals/resume") { TERMS.resume(id); return sendJson(res, 200, { ok: true, terminal: TERMS.info(TERMS.get(id)) }); }
       if (p === "/api/terminals/kill") { TERMS.kill(id); return sendJson(res, 200, { ok: true }); }

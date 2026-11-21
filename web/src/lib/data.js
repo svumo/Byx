@@ -17,6 +17,9 @@ export const loadLibraryItem = async (type, id) => getJson("/api/library/item?ty
 export const terminalAction = (action, id) => postJson("/api/terminals/" + action, { id });
 // Take over a conversation open in a Claude Code terminal outside Byx: the server closes that process and resumes the conversation here. A row of ours goes by its terminal id, an outside session with no row by its conversation id.
 export const takeOverTerminal = (a) => postJson("/api/terminals/takeover", a && a.terminal ? { id: a.id } : { sid: a && a.id });
+// Stop a Claude Code process running outside Byx (by its conversation id; the server closes only the process it reports for that conversation), and Stop all live (outside: also close every session running outside Byx).
+export const killOutsideTerminal = (sid) => postJson("/api/terminals/kill-outside", { sid });
+export const killAllLive = ({ outside = false } = {}) => postJson("/api/terminals/kill-all", { outside: !!outside });
 export const checkServer = (alias) => postJson("/api/servers/check", { alias });
 export const addServer = (fields) => postJson("/api/servers/add", fields);      // appends one Host block to ~/.ssh/config (the server validates every field)
 export const loadServerDetail = (alias) => getJson("/api/servers/detail?alias=" + encodeURIComponent(alias));
