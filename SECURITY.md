@@ -12,7 +12,7 @@ Only the latest **1.0.x** release gets security fixes.
 
 Please report privately. Do not open a public issue.
 
-Use GitHub private vulnerability reporting: on the repository **svumo/byx**, open the **Security** tab, then **Report a vulnerability**. Include what you found, how to reproduce it, and the version. Do not include real tokens, real names or logs with personal data.
+Use GitHub private vulnerability reporting: on the repository **svumo/Byx**, open the **Security** tab, then **Report a vulnerability**. Include what you found, how to reproduce it, and the version. Do not include real tokens, real names or logs with personal data.
 
 This is a spare-time project. Reports are read and answered when possible, but there are no response-time promises.
 

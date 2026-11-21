@@ -24,4 +24,4 @@ First release of Byx, a web remote control for your own Claude Code terminals. W
 - Left out on purpose: workflows, scheduled or headless runs, account pooling or switching, usage and sign-in polling, and deploy scripts. See [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
 - No CI is shipped. Run `npm test` locally.
 
-[1.0.0]: https://github.com/svumo/byx/releases/tag/v1.0.0
+[1.0.0]: https://github.com/svumo/Byx/releases/tag/v1.0.0

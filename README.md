@@ -25,8 +25,8 @@ Byx started as a private tool for the author's own use. It is released under the
 ## Install
 
 ```
-git clone https://github.com/svumo/byx.git
-cd byx
+git clone https://github.com/svumo/Byx.git
+cd Byx
 npm install
 npm start
 ```
