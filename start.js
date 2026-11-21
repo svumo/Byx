@@ -256,6 +256,7 @@ async function run(argv, over = {}) {
   say("To make Byx reachable from your own devices (and nobody else), publish it with Tailscale:");
   say("    " + serveLine);
   if (address) say("  then open  " + address);
+  if (!interactive) say("  NOT usable yet: Byx is only reachable once you run the line above (--yes does not run it for you).");
   if (interactive && ts.state === "ok") {
     d.prompter = d.prompter || makePrompter();
     if (yes(await d.prompter.ask("Run that tailscale serve command for you now? (y/N)", "N"))) {
