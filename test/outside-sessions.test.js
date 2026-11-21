@@ -1,4 +1,4 @@
-// outside-sessions.js: which Claude Code sessions are really running outside pi-web, read from <config>/sessions/<pid>.json.
+// outside-sessions.js: which Claude Code sessions are really running outside Byx, read from <config>/sessions/<pid>.json.
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
@@ -9,7 +9,7 @@ const FT = (n) => String(134000000000000000n + BigInt(n) * 10000000n);      // a
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "outside-"));
 
 function setup(over = {}) {
-  const dirs = { spare: tmp(), work: tmp(), personal: tmp() }, aliveSet = new Set(), times = new Map(); let t = 1000000, own = { pids: new Set(), sids: new Set() };
+  const dirs = { default: tmp(), work: tmp(), spare: tmp() }, aliveSet = new Set(), times = new Map(); let t = 1000000, own = { pids: new Set(), sids: new Set() };
   const reads = { sync: 0, async: 0 }, later = [];
   const startTime = { sync: (pid) => { reads.sync++; return times.has(pid) ? times.get(pid) : null; }, async: (pid) => { reads.async++; return new Promise((res) => later.push(() => res(times.has(pid) ? times.get(pid) : null))); } };
   const o = createOutside({ profiles: Object.entries(dirs).map(([account, dir]) => ({ account, dir })), ownPids: () => own.pids, ownSids: () => own.sids, alive: (pid) => aliveSet.has(pid), startTime, now: () => t, ...over });
@@ -38,7 +38,7 @@ test("lists a running session with its account, folder, name and start", () => {
 });
 
 test("a session whose process is gone is not running (a crash or a kill leaves its file behind)", () => {
-  const S = setup(); S.run("spare", 21, 2); S.run("personal", 22, 3); S.die(21);
+  const S = setup(); S.run("default", 21, 2); S.run("spare", 22, 3); S.die(21);
   assert.deepEqual(sids(S, { fresh: true }), [sid(3)]);
 });
 
@@ -54,26 +54,26 @@ test("pid reuse is also caught without fresh: it counts at first, the background
   assert.equal(S.reads.async, 1); sids(S); assert.equal(S.reads.async, 1, "one check per process, not one per read");
   S.later.forEach((f) => f()); await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
   assert.deepEqual(sids(S), [], "the answer arrived: the file is stale");
-  S.run("personal", 42, 7); S.o.list({ fresh: true }); S.later.forEach((f) => f()); await new Promise((r) => setImmediate(r));
+  S.run("spare", 42, 7); S.o.list({ fresh: true }); S.later.forEach((f) => f()); await new Promise((r) => setImmediate(r));
   assert.deepEqual(sids(S), [sid(7)], "a matching process stays");
 });
 
 test("a creation time that cannot be read, or a file without procStart, is trusted while the pid is alive", () => {
-  const S = setup(); S.run("work", 51, 8); S.setTime(51, null); S.run("personal", 52, 9, { procStart: undefined });
+  const S = setup(); S.run("work", 51, 8); S.setTime(51, null); S.run("spare", 52, 9, { procStart: undefined });
   assert.deepEqual(sids(S, { fresh: true }), [sid(8), sid(9)]);
 });
 
-test("headless and non-interactive sessions, and pi-web's own processes, are left out", () => {
-  const S = setup(); S.run("spare", 61, 10, { entrypoint: "sdk-cli" }); S.run("spare", 62, 11, { kind: "headless" }); S.run("work", 63, 12); S.run("work", 64, 13); S.run("personal", 65, 14);
+test("headless and non-interactive sessions, and Byx's own processes, are left out", () => {
+  const S = setup(); S.run("default", 61, 10, { entrypoint: "sdk-cli" }); S.run("default", 62, 11, { kind: "headless" }); S.run("work", 63, 12); S.run("work", 64, 13); S.run("spare", 65, 14);
   S.own({ pids: [63], sids: [sid(13)] });
-  assert.deepEqual(sids(S, { fresh: true }), [sid(14)], "own pid (63) and own session id (13) are pi-web's, the other two are not conversations");
+  assert.deepEqual(sids(S, { fresh: true }), [sid(14)], "own pid (63) and own session id (13) are Byx's, the other two are not conversations");
 });
 
 test("damaged or foreign files are ignored without breaking the rest", () => {
   const S = setup(); S.run("work", 71, 15);
   const d = path.join(S.dirs.work, "sessions");
   fs.writeFileSync(path.join(d, "72.json"), "{oops"); fs.writeFileSync(path.join(d, "notes.json"), "{}"); fs.writeFileSync(path.join(d, "73.json"), JSON.stringify({ pid: 73, sessionId: "not-a-uuid" })); fs.writeFileSync(path.join(d, "74.json"), JSON.stringify({ pid: "74", sessionId: sid(16) }));
-  S.file("work", 75, 17, { pid: -5 }); fs.writeFileSync(path.join(d, "76.json"), "\uFEFF" + JSON.stringify({ pid: 76, sessionId: sid(18), cwd: "C:\\p" })); S.run("spare", 76, 18);
+  S.file("work", 75, 17, { pid: -5 }); fs.writeFileSync(path.join(d, "76.json"), "\uFEFF" + JSON.stringify({ pid: 76, sessionId: sid(18), cwd: "C:\\p" })); S.run("default", 76, 18);
   assert.deepEqual(sids(S, { fresh: true }), [sid(15), sid(18)]);
   assert.deepEqual(createOutside({ profiles: [{ account: "x", dir: path.join(os.tmpdir(), "no-such-profile") }], alive: () => true }).list({ fresh: true }), [], "a missing folder is just empty");
 });
@@ -99,7 +99,7 @@ test("sameProcess compares FILETIMEs within two seconds and says null when it ca
 test("on this machine a real running process matches its own creation time (Windows) and is trusted elsewhere", () => {
   const home = tmp(), d = path.join(home, "sessions"); fs.mkdirSync(d);
   const o = createOutside({ profiles: [{ account: "work", dir: home }] });
-  // The test process itself is excluded (pi-web never lists its own pid), so use its parent, a process that is certainly alive.
+  // The test process itself is excluded (Byx never lists its own pid), so use its parent, a process that is certainly alive.
   const pid = process.ppid;
   fs.writeFileSync(path.join(d, pid + ".json"), JSON.stringify({ pid, sessionId: sid(30), cwd: home, procStart: "134000000000000001", kind: "interactive" }));
   const found = o.list({ fresh: true });

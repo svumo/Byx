@@ -1,6 +1,6 @@
 "use strict";
 // Attachments for a running chat. A new chat's ticks go in front of its first message; after that, every change reaches the conversation as a
-// "[pi-web note]" exactly once, the way a pi chat gets it:
+// "[Byx note]" exactly once, the way an earlier chat gets it:
 //   - with the person's next message (forSend puts the note in front: one paste, the right order), or
 //   - when the turn is over (the Stop hook made the terminal idle): deliver() submits it by itself.
 // What the chat knows is the `told` baseline (v2/term-attach.js); what is owed is the difference between it and what is on now.
@@ -28,7 +28,7 @@ function createAttachNotes({ terms, attachments = null, told, bcast = () => {}, 
   const nstate = (id) => { let s = NS.get(id); if (!s) { s = { at: 0, fails: 0, retryAt: 0, holdUntil: 0 }; NS.set(id, s); } return s; };
   const isChat = (t) => !!t && t.source !== "login" && t.source !== "workflow";    // a sign-in terminal and a workflow step are not chats
   const chatTerms = () => terms.list().filter(isChat).map((i) => terms.get(i.id)).filter(Boolean);
-  const noteMessage = A.noteMessage;                                 // one wording for pi chats and terminals (v2/attachments.js)
+  const noteMessage = A.noteMessage;                                 // one wording for earlier chats and terminals (v2/attachments.js)
   // A chat's project is fixed when it is made (a worktree's folder is not inside the project) and kept in its record, even before it has been told anything.
   const projectFor = (t) => { const r = told.get(t.id); return r ? r.project : projectOf(t.cwd); };
   const toldRec = (id) => { const r = told.get(id); return r && !r.fresh ? r : null; };          // a "fresh" record only remembers the project: nothing has been said to the chat yet
@@ -78,7 +78,7 @@ function createAttachNotes({ terms, attachments = null, told, bcast = () => {}, 
   }
   // v2_sync: the notes still waiting, for the page's chips (the same `at` as the chip that is already there, so a later "told" replaces it)
   const pendingNotes = () => { const out = []; for (const t of chatTerms()) { const p = pendingOf(t); if (p) { const s = nstate(t.id); if (!s.at) s.at = now(); out.push({ chat: t.id, file: null, at: s.at, text: p.d.text, changes: p.d.changes, pending: true }); } } return out; };
-  // The chats the attach model knows about besides pi's (v2/index.js lists them next to the pi sessions).
+  // The chats the attach model knows about besides the earlier ones (v2/index.js lists them next to the earlier sessions).
   const chats = () => chatTerms().map((t) => ({ id: t.id, file: null, cwd: t.cwd, project: projectFor(t), alive: true, tchat: true }));
 
   // Settled delivery: the terminal is idle (the turn is over), and nothing else is typing into it. Never into one that is working, waiting for an answer,

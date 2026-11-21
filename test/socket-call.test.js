@@ -1,5 +1,5 @@
 "use strict";
-// web/src/lib/socket.js: a read asked before the socket is open (a page refresh) waits for it instead of failing at once; a write never waits.
+// web/src/lib/socket.js: a call made while the socket is not open fails at once and is never sent later; one made while it is open gets its answer by request id.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
@@ -14,24 +14,25 @@ function fakeWebSocket() {
 }
 const load = () => import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "socket.js")).href + "?t=" + Math.random());
 
-test("socket call: a read made before the socket opens is sent when it opens and gets its real answer", async () => {
+test("socket call: an open socket sends the call with a request id and resolves with the answer that carries it", async () => {
   const made = fakeWebSocket(), { createSocket } = await load();
   const s = createSocket({ onMessage() {}, onState() {} });
-  const p = s.call({ type: "wf_run_get", runId: "r_1" }); await sleep(20);
   made[0].open(); await sleep(10);
-  const sent = made[0].sent.find((m) => m.type === "wf_run_get"); assert.ok(sent, "sent once the socket opened");
-  made[0].reply({ type: "wf_run_get", rid: sent.rid, ok: true, run: { id: "r_1" } });
-  assert.deepEqual(await p, { type: "wf_run_get", rid: sent.rid, ok: true, run: { id: "r_1" } }); s.close();
+  const p = s.call({ type: "v2_term_send", id: "t1", text: "hi" });
+  const sent = made[0].sent.find((m) => m.type === "v2_term_send"); assert.ok(sent && sent.rid, "sent with a request id");
+  made[0].reply({ type: "v2_term_ack", rid: sent.rid, ok: true });
+  assert.deepEqual(await p, { type: "v2_term_ack", rid: sent.rid, ok: true }); s.close();
 });
 
-test("socket call: a write made while not connected fails at once and is never sent later", async () => {
+test("socket call: a call made while not connected fails at once and is never sent later", async () => {
   const made = fakeWebSocket(), { createSocket } = await load();
   const s = createSocket({ onMessage() {}, onState() {} });
-  const r = await s.call({ type: "wf_run", id: "w" }); assert.equal(r.ok, false); assert.equal(r.error, "not connected");
-  made[0].open(); await sleep(10); assert.ok(!made[0].sent.some((m) => m.type === "wf_run"), "the run was not started behind your back"); s.close();
+  const r = await s.call({ type: "v2_term_send", id: "t1", text: "hi" }); assert.equal(r.ok, false); assert.equal(r.error, "not connected");
+  made[0].open(); await sleep(10); assert.ok(!made[0].sent.some((m) => m.type === "v2_term_send"), "the message was not sent behind your back"); s.close();
 });
 
-test("socket call: a read that never gets a socket gives up with 'not connected' after its time", async () => {
-  fakeWebSocket(); const { createSocket } = await load(), s = createSocket({ onMessage() {}, onState() {} });
-  const r = await s.call({ type: "wf_get", id: "w" }, 60); assert.equal(r.ok, false); assert.equal(r.error, "not connected"); s.close();
+test("socket call: an answer that never comes gives up after its time", async () => {
+  const made = fakeWebSocket(), { createSocket } = await load(), s = createSocket({ onMessage() {}, onState() {} });
+  made[0].open(); await sleep(10);
+  const r = await s.call({ type: "v2_term_list" }, 60); assert.equal(r.ok, false); assert.equal(r.timeout, true); s.close();
 });

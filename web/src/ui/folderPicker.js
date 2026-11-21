@@ -30,7 +30,7 @@ export function openFolderPicker({ projects, recent, current, onPick, projectsOn
     const typed = search.value.trim();
     if (!projectsOnly && typed && /^([a-zA-Z]:[\\/]|\/|~)/.test(typed)) list.append(h("div", { class: "sec-title" }, "Other"), row(typed, baseName(typed) || typed, typed, "other"));
     if (projectsOnly && !ps.length && q) list.append(h("div", { class: "empty-note" }, "No project matches. Terminals start in the default folder or in one of the projects."));
-    else if (!projectsOnly && !ps.length && !os.length && !typed.match(/^([a-zA-Z]:[\\/]|\/|~)/) && q) list.append(h("div", { class: "empty-note" }, "No match. Type a full path (like C:\\work\\app) to use any folder."));
+    else if (!projectsOnly && !ps.length && !os.length && !typed.match(/^([a-zA-Z]:[\\/]|\/|~)/) && q) list.append(h("div", { class: "empty-note" }, "No match. Type a full path (like C:\\Users\\you\\projects\\app) to use any folder."));
     useBtn.textContent = picked ? "Use " + (baseName(picked) || "folder") : "Use default folder";
   };
   const finish = () => { m.close(); onPick(picked); };

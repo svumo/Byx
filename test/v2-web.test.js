@@ -30,7 +30,7 @@ test("accent storage tolerates a missing or throwing localStorage", async () => 
   assert.equal(loadAccent(boom), DEFAULT_ACCENT); saveAccent(boom, "#4a62e0");
   const mem = new Map(), ls = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
   saveAccent(ls, "#4a62e0"); assert.equal(loadAccent(ls), "#4a62e0");
-  mem.set("pi.v2.accent", "javascript:alert(1)"); assert.equal(loadAccent(ls), DEFAULT_ACCENT, "garbage in storage is ignored");
+  mem.set("byx.v2.accent", "javascript:alert(1)"); assert.equal(loadAccent(ls), DEFAULT_ACCENT, "garbage in storage is ignored");
 });
 
 // ---- markdown
@@ -58,26 +58,26 @@ test("parseMarkdown never produces markup: html in text stays a plain string for
 });
 
 // ---- grouping
-const projects = [{ name: "pi-web", path: "C:\\Users\\dev\\Documents\\github\\pi-web", branch: "main" }, { name: "pi", path: "C:\\Users\\dev\\Documents\\github\\pi" }, { name: "empty", path: "C:\\Users\\dev\\Documents\\github\\empty" }];
+const projects = [{ name: "byx", path: "C:\\Users\\you\\projects\\byx", branch: "main" }, { name: "example", path: "C:\\Users\\you\\projects\\example" }, { name: "empty", path: "C:\\Users\\you\\projects\\empty" }];
 
 test("projectOf: matches by folder or sub-folder, longest wins, never by a shared name prefix", async () => {
   const { projectOf } = await lib("group.js");
-  assert.equal(projectOf("c:/users/dev/documents/github/pi-web/web", projects).name, "pi-web");
-  assert.equal(projectOf("C:\\Users\\dev\\Documents\\github\\pi", projects).name, "pi", "pi is not pi-web");
-  assert.equal(projectOf("C:\\Users\\dev\\Documents\\github\\pi-webx", projects), null);
+  assert.equal(projectOf("c:/users/you/projects/byx/web", projects).name, "byx");
+  assert.equal(projectOf("C:\\Users\\you\\projects\\example", projects).name, "example", "example is not Byx");
+  assert.equal(projectOf("C:\\Users\\you\\projects\\byx-x", projects), null);
   assert.equal(projectOf("", projects), null);
 });
 
 test("groupSessions: groups by project, newest first, other folders apart, projects with no chat listed as empty", async () => {
   const { groupSessions, statusOf } = await lib("group.js");
   const s = [
-    { id: "1", cwd: "C:\\Users\\dev\\Documents\\github\\pi-web", lastAt: 100, alive: true, running: false },
-    { id: "2", cwd: "C:\\Users\\dev\\Documents\\github\\pi-web\\web", lastAt: 300, alive: true, running: true },
-    { id: "3", cwd: "D:\\work\\scratch", lastAt: 200, alive: true },
-    { id: "4", cwd: "C:\\Users\\dev\\Documents\\github\\pi", lastAt: 50, alive: false },
+    { id: "1", cwd: "C:\\Users\\you\\projects\\byx", lastAt: 100, alive: true, running: false },
+    { id: "2", cwd: "C:\\Users\\you\\projects\\byx\\web", lastAt: 300, alive: true, running: true },
+    { id: "3", cwd: "D:\\projects\\scratch", lastAt: 200, alive: true },
+    { id: "4", cwd: "C:\\Users\\you\\projects\\example", lastAt: 50, alive: false },
   ];
   const m = groupSessions(s, projects);
-  assert.deepEqual(m.groups.map((g) => g.name), ["pi-web", "pi"]);
+  assert.deepEqual(m.groups.map((g) => g.name), ["byx", "example"]);
   assert.deepEqual(m.groups[0].sessions.map((x) => x.id), ["2", "1"]);
   assert.deepEqual(m.others.map((g) => g.name), ["scratch"]);
   assert.deepEqual(m.empty.map((p) => p.name), ["empty"]);
@@ -87,16 +87,14 @@ test("groupSessions: groups by project, newest first, other folders apart, proje
 test("filterGroups keeps a whole group when its project name matches, else only matching chats", async () => {
   const { groupSessions, filterGroups } = await lib("group.js");
   const m = groupSessions([{ id: "1", name: "Fix usage", cwd: projects[0].path, lastAt: 1 }, { id: "2", name: "Other", cwd: projects[0].path, lastAt: 2 }], projects);
-  assert.equal(filterGroups(m, "pi-web").groups[0].sessions.length, 2);
+  assert.equal(filterGroups(m, "byx").groups[0].sessions.length, 2);
   assert.deepEqual(filterGroups(m, "usage").groups[0].sessions.map((x) => x.id), ["1"]);
   assert.equal(filterGroups(m, "zzz").groups.length, 0);
   assert.equal(filterGroups(m, "").groups.length, 1);
 });
 
-test("accountUsage maps usage sections to account names and meterLevel stays grey until 75%", async () => {
-  const { accountUsage, meterLevel } = await lib("group.js");
-  const u = accountUsage([{ id: "claude-spare", meters: [{ label: "5h", percent: 61.6, resetAt: 5 }, { label: "7d", percent: 9 }] }, { id: "claude-work", meters: [] }, { id: "glm", meters: [{ label: "5h", percent: 12 }] }, { id: "github", meters: [{ label: "API", percent: 3 }] }]);
-  assert.deepEqual(u, { spare: { pct: 62, resetAt: 5 }, glm: { pct: 12, resetAt: 0 } });
+test("meterLevel stays grey until 75% (the spend meter in the Context tab uses it)", async () => {
+  const { meterLevel } = await lib("group.js");
   assert.deepEqual([meterLevel(10), meterLevel(75), meterLevel(89), meterLevel(90)], ["ok", "warn", "warn", "hot"]);
 });
 
@@ -117,25 +115,6 @@ test("relTime and duration", async () => {
   assert.equal(duration(134e3), "2m 14s"); assert.equal(duration(3720e3), "1h 2m");
 });
 
-test("usageFromAccounts / usageMap prefer the server's usage_all; an account with no numbers at all is skipped, one with only a 7d number is kept", async () => {
-  const { usageFromAccounts, usageMap } = await lib("group.js");
-  const only7 = usageFromAccounts([{ id: "personal", pct5h: null, pct7d: 41.2, resetAt7d: 77, stale: true, staleReason: "old", source: "api" }]).personal;
-  assert.equal(only7.pct, 41); assert.equal(only7.win, "7d"); assert.equal(only7.pct7d, 41); assert.equal(only7.resetAt, 77); assert.equal(only7.stale, true);
-  const accounts = [{ id: "spare", pct5h: 61.6, resetAt: 9, pct7d: 20, at: 5, source: "api" }, { id: "work", pct5h: null, pct7d: null },{ id: "glm", pct5h: 12, error: "x", stale: true, staleReason: "x", source: "crosstalk", signedOut: true }];
-  const fresh = { win: "5h", at: 0, stale: false, staleReason: "", source: null, signedOut: false };
-  assert.deepEqual(usageFromAccounts(accounts), { spare: { pct: 62, resetAt: 9, pct7d: 20, error: null, ...fresh, at: 5, source: "api" }, glm: { pct: 12, resetAt: 0, pct7d: null, error: "x", ...fresh, stale: true, staleReason: "x", source: "crosstalk", signedOut: true } }, "the server's freshness words travel with the numbers");
-  assert.deepEqual(usageMap({ usageAll: accounts, usageSections: [] }).spare.pct, 62);
-  assert.deepEqual(usageMap({ usageAll: [], usageSections: [{ id: "claude-personal", meters: [{ label: "5h", percent: 78 }] }] }), { personal: { pct: 78, resetAt: 0 } }, "falls back to the per-chat sections");
-});
-
-
-test("workflowProjectId only accepts names the server accepts (no spaces or odd characters)", async () => {
-  const { workflowProjectId } = await lib("group.js");
-  assert.equal(workflowProjectId("pi-web"), "pi-web"); assert.equal(workflowProjectId("a.b_c-1"), "a.b_c-1");
-  assert.equal(workflowProjectId("my project"), null); assert.equal(workflowProjectId("café"), null); assert.equal(workflowProjectId(""), null); assert.equal(workflowProjectId("x".repeat(65)), null);
-});
-
-// ---- changelog
 test("changelog: #/changelog is a route, every entry is well formed, and entries group by date newest first", async () => {
   const { parseRoute } = await lib("group.js");
   assert.equal(parseRoute("#/changelog").dest, "changelog");

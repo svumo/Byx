@@ -5,24 +5,6 @@ const test = require("node:test"), assert = require("node:assert");
 const fs = require("fs"), path = require("path");
 const rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
 
-test("Library no longer lists Memory; the Memory page embeds workflow memory behind a Notes / Workflow memory switch", () => {
-  const lib = rd("web/src/ui/library.js"), mem = rd("web/src/ui/claudeMemory.js"), app = rd("web/src/app.js");
-  assert.match(lib, /export const LIBRARY_TABS = \["skill", "workflow", "mcp", "prompt"\]/);
-  assert.match(lib, /tabs = LIBRARY_TABS, embedded = false/);
-  assert.ok(!/and memory, and where/.test(lib), "the Library's subtitle no longer mentions memory");
-  assert.match(app, /library: createLibrary\(\{[^}]*setLayout/, "the Library page keeps the default tabs");
-  assert.match(app, /memory: createClaudeMemory\(\{ workflow: createLibrary\(\{[^}]*tabs: \["memory"\], embedded: true/);
-  assert.ok(mem.includes('"Workflow memory"') && mem.includes('"Notes"') && mem.includes("workflow.update(lastSt)"));
-  assert.ok(mem.includes('pi.v2.memory.mode'), "the choice is remembered per browser");
-});
-
-test("the note editor has a Close button next to History and Delete, and it asks before dropping unsaved edits (it is the same back as the breadcrumb)", () => {
-  const mem = rd("web/src/ui/claudeMemory.js");
-  assert.match(mem, /const closeBtn = h\("button", \{[^}]*onClick: back \}, "Close"\)/);
-  assert.ok(/h\("span", \{ class: "grow" \}\), closeBtn, \.\.\.\(note\.isNew/.test(mem), "Close sits with History and Delete");
-  assert.match(mem, /const back = \(\) => guarded\(/);
-});
-
 test("phone switch: 36px frame, 32px buttons inside it, and a 44px touch area from the ::after", () => {
   const c = rd("web/src/components.css"), t = rd("web/src/term.css");
   assert.match(c, /\.seg \{ height: 36px; padding: 2px; \} \.seg button \{ min-height: 32px;/);
@@ -39,9 +21,9 @@ test("the Web tab's large view dims the page with its own shadow: no layer on <b
   assert.ok(!/\.web-scrim/.test(css));
 });
 
-test("one browser tab: Web is called Browser, the old Browser tab is gone, and the account's Chrome status is a Context section", () => {
+test("one browser tab: Web is called Browser, the old Browser tab is gone, and the account's Chrome status is gone from Context", () => {
   const p = rd("web/src/ui/panel.js");
   assert.match(p, /\["web", "Browser"\]/);
   assert.ok(!/\["browser", "Browser"\]/.test(p));
-  assert.ok(p.includes("function chromeSection(session, td)") && p.includes("body.append(chromeSection(session, td));"));
+  assert.ok(!p.includes("chromeSection"), "the per-account Chrome status section was cut with the account tools");
 });

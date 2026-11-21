@@ -64,13 +64,13 @@ test("the dividers: a drag gives the first part's share, clamped, in either dire
 
 test("the panel wiring: tabs are draggable, four drop zones, a menu moves a tab for keyboard and touch, three focusable dividers, a narrow panel is widened for a side-by-side split", () => {
   const rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8"), s = rd("web/src/ui/panel.js"), css = rd("web/src/app.css"), app = rd("web/src/app.js");
-  assert.ok(s.includes('draggable: "true"') && s.includes("application/x-pi-tab") && s.includes('tabindex: "0"'));
+  assert.ok(s.includes('draggable: "true"') && s.includes("application/x-byx-tab") && s.includes('tabindex: "0"'));
   assert.equal((s.match(/role: "separator"/g) || []).length, 1, "one helper builds all three dividers"); assert.ok(s.includes('sep("pane-div", "horizontal"') && s.includes('sep("pane-vdiv", "vertical"'));
   assert.ok(s.includes("for (const s of SLOTS)") && s.includes("zonesOf(split, ids)"), "a drop zone per slot");
   assert.ok(s.includes('"aria-haspopup": "menu"') && s.includes("menu(anchor,") && s.includes("Move this tab to"));
   assert.ok(s.includes("if (dragging) { pending = true; return; }"), "no redraw while a tab is mid-drag");
-  assert.ok(s.includes("pi:panel-min") && app.includes("pi:panel-min") && app.includes("setLayout({ panelWidth: want })"));
-  assert.ok(s.includes('localStorage.setItem(KEY, JSON.stringify(split))') && s.includes('KEY = "pi.v2.panelSplit"'), "the saved key is unchanged, so an old split carries over");
+  assert.ok(s.includes("byx:panel-min") && app.includes("byx:panel-min") && app.includes("setLayout({ panelWidth: want })"));
+  assert.ok(s.includes('localStorage.setItem(KEY, JSON.stringify(split))') && s.includes('KEY = "byx.v2.panelSplit"'), "the saved key is unchanged, so an old split carries over");
   assert.match(css, /\.pane\[hidden\][^{]*\{ display: none/); assert.match(css, /\.pane-div \{[^}]*row-resize/); assert.match(css, /\.pane-vdiv \{[^}]*col-resize/); assert.match(css, /\.prow \{[^}]*flex-direction: row/);
   assert.ok(css.includes(".app--sheet .pane--corner .pane-h { padding-right: 44px; }"), "the phone's close button sits over the top-right-most pane");
 });

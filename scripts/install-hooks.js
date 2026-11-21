@@ -4,12 +4,12 @@
 // Re-running overwrites only a hook this script wrote; any other pre-push hook is left alone and reported.
 "use strict";
 const fs = require("fs"), path = require("path"), { spawnSync } = require("child_process");
-const MARK = "# pi-web pre-push scan (installed by scripts/install-hooks.js)";
+const MARK = "# Byx pre-push scan (installed by scripts/install-hooks.js)";
 const HOOK = `#!/bin/sh
 ${MARK}
 root="$(git rev-parse --show-toplevel)"
 if ! node "$root/scripts/prepush-scan.js" --pushed; then
-  echo "pre-push: the scan did not print 'clean' (exit code above). Push blocked. Fix the findings, or create scripts/.pii-denylist.txt if it is missing." >&2
+  echo "pre-push: the scan did not print 'clean' (exit code above). Push blocked. Fix the findings, or give it a denylist of your identifiers (a file named in BYX_DENYLIST, or scripts/.pii-denylist.txt) if it is missing." >&2
   exit 1
 fi
 `;

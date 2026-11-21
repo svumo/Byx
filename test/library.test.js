@@ -61,57 +61,57 @@ function withExtras() {
 }
 const proj = () => fs.mkdtempSync(path.join(os.tmpdir(), "project-"));
 
-test("install skill: pi and claude targets, dup suffix stripped, never overwrites", () => {
+test("install skill: byx and claude targets, dup suffix stripped, never overwrites", () => {
   const lib = createLibrary(withExtras()), P = proj();
-  const a = lib.install("skill", "tldr", P, "pi"); assert.equal(a.ok, true); assert.equal(a.path, ".pi/skills/tldr");
-  assert.ok(fs.existsSync(path.join(P, ".pi/skills/tldr/SKILL.md")) && fs.existsSync(path.join(P, ".pi/skills/tldr/extra.txt")));
+  const a = lib.install("skill", "tldr", P, "byx"); assert.equal(a.ok, true); assert.equal(a.path, ".byx/skills/tldr");
+  assert.ok(fs.existsSync(path.join(P, ".byx/skills/tldr/SKILL.md")) && fs.existsSync(path.join(P, ".byx/skills/tldr/extra.txt")));
   const b = lib.install("skill", "tldr", P, "claude"); assert.equal(b.path, ".claude/skills/tldr");
-  const again = lib.install("skill", "tldr", P, "pi"); assert.equal(again.ok, false); assert.match(again.error, /already in this project/);
+  const again = lib.install("skill", "tldr", P, "byx"); assert.equal(again.ok, false); assert.match(again.error, /already in this project/);
 });
 
-test("install command/agent: pi flattens nested names, claude restores the folder", () => {
+test("install command/agent: byx flattens nested names, claude restores the folder", () => {
   const lib = createLibrary(withExtras()), P = proj();
-  assert.equal(lib.install("command", "git__sync.md", P, "pi").path, ".pi/prompts/git-sync.md");
+  assert.equal(lib.install("command", "git__sync.md", P, "byx").path, ".byx/prompts/git-sync.md");
   assert.equal(lib.install("command", "git__sync.md", P, "claude").path, ".claude/commands/git/sync.md");
-  assert.equal(lib.install("agent", "reviewer.md", P, "pi").path, ".pi/agents/reviewer.md");
+  assert.equal(lib.install("agent", "reviewer.md", P, "byx").path, ".byx/agents/reviewer.md");
   assert.equal(lib.install("agent", "reviewer.md", P, "claude").path, ".claude/agents/reviewer.md");
 });
 
 test("install mcp: secrets become ${VAR} references, plain values stay, existing servers are kept, repeat is refused", () => {
   const lib = createLibrary(withExtras()), P = proj();
-  fs.mkdirSync(path.join(P, ".pi")); fs.writeFileSync(path.join(P, ".pi/mcp.json"), JSON.stringify({ mcpServers: { mine: { command: "x" } }, other: 1 }));
-  const r = lib.install("mcp", "extra::good.server", P, "pi"); assert.equal(r.ok, true); assert.deepEqual(r.needsEnv.sort(), ["AUTHORIZATION", "Z_AI_API_KEY"]);
-  const cfg = JSON.parse(fs.readFileSync(path.join(P, ".pi/mcp.json"), "utf8")); const s = cfg.mcpServers.good_server;
+  fs.mkdirSync(path.join(P, ".byx")); fs.writeFileSync(path.join(P, ".byx/mcp.json"), JSON.stringify({ mcpServers: { mine: { command: "x" } }, other: 1 }));
+  const r = lib.install("mcp", "extra::good.server", P, "byx"); assert.equal(r.ok, true); assert.deepEqual(r.needsEnv.sort(), ["AUTHORIZATION", "Z_AI_API_KEY"]);
+  const cfg = JSON.parse(fs.readFileSync(path.join(P, ".byx/mcp.json"), "utf8")); const s = cfg.mcpServers.good_server;
   assert.equal(s.env.Z_AI_API_KEY, "${Z_AI_API_KEY}"); assert.equal(s.env.Z_AI_MODE, "ZAI"); assert.equal(s.headers.Authorization, "Bearer ${AUTHORIZATION}");
   assert.ok(cfg.mcpServers.mine && cfg.other === 1, "existing content preserved");
-  assert.ok(!fs.readFileSync(path.join(P, ".pi/mcp.json"), "utf8").includes("secret-value-123"), "raw secret never written");
-  assert.equal(lib.install("mcp", "extra::good.server", P, "pi").ok, false);
+  assert.ok(!fs.readFileSync(path.join(P, ".byx/mcp.json"), "utf8").includes("secret-value-123"), "raw secret never written");
+  assert.equal(lib.install("mcp", "extra::good.server", P, "byx").ok, false);
   assert.equal(lib.install("mcp", "extra::good.server", P, "claude").path, ".mcp.json");
 });
 
 test("install mcp refuses servers whose secrets sit in args or the url (cannot be referenced)", () => {
   const lib = createLibrary(withExtras()), P = proj();
-  assert.match(lib.install("mcp", "claude-user::rea", P, "pi").error, /command-line arguments/);
-  assert.match(lib.install("mcp", "claude-user::web", P, "pi").error, /url contains a secret/);
-  assert.equal(fs.existsSync(path.join(P, ".pi")), false, "nothing written when refused");
+  assert.match(lib.install("mcp", "claude-user::rea", P, "byx").error, /command-line arguments/);
+  assert.match(lib.install("mcp", "claude-user::web", P, "byx").error, /url contains a secret/);
+  assert.equal(fs.existsSync(path.join(P, ".byx")), false, "nothing written when refused");
 });
 
 test("install rejects bad names, unknown targets, missing projects, plugins", () => {
   const lib = createLibrary(withExtras()), P = proj();
-  for (const bad of ["..", "../tldr", "a/b"]) assert.equal(lib.install("skill", bad, P, "pi").ok, false, bad);
+  for (const bad of ["..", "../tldr", "a/b"]) assert.equal(lib.install("skill", bad, P, "byx").ok, false, bad);
   for (const t of ["../../etc", "constructor", "__proto__", "toString", undefined]) assert.equal(lib.install("skill", "tldr", P, t).ok, false, String(t));
-  assert.equal(lib.install("skill", "tldr", path.join(P, "nope"), "pi").ok, false);
-  assert.equal(lib.install("plugin", "claude::x", P, "pi").ok, false);
+  assert.equal(lib.install("skill", "tldr", path.join(P, "nope"), "byx").ok, false);
+  assert.equal(lib.install("plugin", "claude::x", P, "byx").ok, false);
   assert.deepEqual(fs.readdirSync(P), [], "nothing written for any refusal");
 });
 
 test("remove deletes from the library only and keeps provenance in step", () => {
   const root = withExtras(), lib = createLibrary(root), P = proj();
-  lib.install("skill", "tldr", P, "pi");
+  lib.install("skill", "tldr", P, "byx");
   assert.equal(lib.remove("skill", "tldr").ok, true);
   assert.equal(fs.existsSync(path.join(root, "skills", "tldr")), false);
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, "_provenance.json"), "utf8")).skills.tldr, undefined);
-  assert.ok(fs.existsSync(path.join(P, ".pi/skills/tldr/SKILL.md")), "the copy already added to a project is untouched");
+  assert.ok(fs.existsSync(path.join(P, ".byx/skills/tldr/SKILL.md")), "the copy already added to a project is untouched");
   assert.equal(lib.remove("command", "deploy.md").ok, true); assert.equal(lib.remove("agent", "reviewer.md").ok, true);
   assert.equal(lib.remove("mcp", "extra::good.server").ok, true); assert.equal(fs.existsSync(path.join(root, "mcp", "extra.json")), false, "emptied mcp file is removed");
   assert.equal(lib.remove("mcp", "claude-user::web").ok, true); assert.ok(fs.existsSync(path.join(root, "mcp", "claude-user.json")), "file with servers left stays");

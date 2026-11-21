@@ -1,0 +1,26 @@
+<!-- @dsCard group="Components" name="Inputs and pills" subtitle="Capsule field with focus ring, neutral pills, live status dot" viewport="700x170" -->
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../colors_and_type.css"><link rel="stylesheet" href="_card.css">
+<style>
+  .input { box-sizing:border-box; width: 260px; padding: 11px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-pill); color: var(--text-primary); font: var(--type-body); }
+  .input--focus { border-color: var(--text-primary); box-shadow: var(--ring-focus); }
+  .input--ph { color: var(--text-faint); }
+  .pill { display:inline-flex; align-items:center; gap:7px; padding: 5px 12px; border-radius: var(--radius-pill); background: var(--pill-neutral); color: var(--text-secondary); font: 500 12px var(--font-sans); }
+  .dot { width:8px; height:8px; border-radius:50%; background: var(--accent); position: relative; }
+  .dot::after { content:""; position:absolute; inset:0; border-radius:50%; background: inherit; opacity:.45; animation: pulse 2s var(--ease-swift) infinite; }
+  @keyframes pulse { 0% { transform: scale(1); opacity:.45; } 70%,100% { transform: scale(2.6); opacity:0; } }
+  @media (prefers-reduced-motion: reduce) { .dot::after { animation: none; } }
+</style></head>
+<body><div class="card col" style="gap:14px;">
+  <div class="lbl">Fields</div>
+  <div class="row">
+    <div class="input input--ph">Search devices</div>
+    <div class="input input--focus">DESKTOP-4F2K</div>
+  </div>
+  <div class="lbl">Pills</div>
+  <div class="row">
+    <span class="pill"><span class="dot"></span>Live</span>
+    <span class="pill">Windows 11</span>
+    <span class="pill">3 issues</span>
+  </div>
+</div></body></html>

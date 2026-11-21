@@ -8,7 +8,8 @@ const { startServer, request, wsConnect, ID } = require("./helpers/server");
 
 const SECRET = Buffer.from("term-secret-0123456789");
 const req = (port, method, p, headers = {}, body) => request(port, method, p, { ...ID, ...headers }, body);
-const J = (extra = {}) => ({ "content-type": "application/json", "x-pi-web": "1", "sec-fetch-site": "same-origin", ...extra });
+let CSRF = "";      // the per-session token of the unlocked browser the test plays (set once the server is up)
+const J = (extra = {}) => ({ "content-type": "application/json", "x-byx": "1", "x-csrf-token": CSRF, "sec-fetch-site": "same-origin", ...extra });
 // Resolves "open" | "refused" | a close code (the server closes with 4404 when the terminal id is unknown).
 const wsTry = (port, p, { cookie = "", origin } = {}) => new Promise((resolve) => {
   const ws = wsConnect(port, p, { cookie, origin });
@@ -19,37 +20,31 @@ const wsTry = (port, p, { cookie = "", origin } = {}) => new Promise((resolve) =
 });
 
 test("terminals API and /term-ws are behind identity, second factor and CSRF checks", async (t) => {
-  const { port, home } = await startServer(t, { prefix: "piweb-term-" }), totp = path.join(home, "totp");
+  const { port, cookie, csrf } = await startServer(t, { prefix: "byx-term-" }); CSRF = csrf;
 
   // identity gate comes first
-  assert.equal((await req(port, "GET", "/api/terminals", { "tailscale-user-login": "evil@x.com" })).status, 403);
-  // step-up off: the list works and exposes only what the UI needs
-  const list = JSON.parse((await req(port, "GET", "/api/terminals")).body);
-  assert.equal(list.ok, true); assert.deepEqual(list.accounts, ["spare", "work", "personal"]); assert.deepEqual(list.terminals, []);
-  assert.ok(list.modes.includes("bypassPermissions"), "bypassPermissions is offered for interactive terminals");
-  assert.equal(await wsTry(port, "/term-ws?id=t1"), "closed:4404", "unknown terminal id is closed with 4404");
-  assert.equal(await wsTry(port, "/term-ws?id=../../x"), "closed:4404", "malformed id is refused as unknown");
+  assert.equal((await req(port, "GET", "/api/terminals", { "tailscale-user-login": "evil@example.com" })).status, 403);
+  // unlocked (the helper already did the second factor): the list works and exposes only what the UI needs
+  const list = JSON.parse((await req(port, "GET", "/api/terminals", { cookie })).body);
+  assert.equal(list.ok, true); assert.deepEqual(list.accounts, ["default", "copilot"], "the default Claude account, plus the Copilot CLI"); assert.deepEqual(list.terminals, []);
+  assert.ok(list.modes.includes("plan") && !list.modes.includes("bypassPermissions"), "bypassPermissions is not offered unless BYX_ALLOW_BYPASS=1");
+  assert.equal(await wsTry(port, "/term-ws?id=t1", { cookie }), "closed:4404", "unknown terminal id is closed with 4404");
+  assert.equal(await wsTry(port, "/term-ws?id=../../x", { cookie }), "closed:4404", "malformed id is refused as unknown");
 
-  // turn the second factor on and get a cookie
-  fs.writeFileSync(totp + ".pending", b32encode(SECRET));
-  await new Promise((r) => setTimeout(r, 2200));
-  const code = hotp(SECRET, Math.floor(Date.now() / 30000));
-  const ok = await req(port, "POST", "/unlock", { "content-type": "application/x-www-form-urlencoded" }, "code=" + code);
-  assert.equal(ok.status, 303); const cookie = String(ok.headers["set-cookie"]).split(";")[0];
-  await new Promise((r) => setTimeout(r, 2200));
 
   // locked without the cookie
-  for (const [m, u] of [["GET", "/api/terminals"], ["POST", "/api/terminals/new"], ["POST", "/api/terminals/send"], ["POST", "/api/terminals/kill"], ["POST", "/api/terminals/browser"]]) {
-    const r = await req(port, m, u, m === "POST" ? J() : {}, m === "POST" ? "{}" : undefined); assert.equal(r.status, 401, m + " " + u);
+  for (const [m, u] of [["GET", "/api/terminals"], ["POST", "/api/terminals/new"], ["POST", "/api/terminals/send"], ["POST", "/api/terminals/kill"]]) {
+    const r = await req(port, m, u, { cookie: "", ...(m === "POST" ? J() : {}) }, m === "POST" ? "{}" : undefined); assert.equal(r.status, 401, m + " " + u);
   }
   assert.equal(await wsTry(port, "/term-ws?id=t1"), "refused", "ws refused without the cookie");
+  assert.equal((await req(port, "POST", "/api/terminals/new", { cookie, ...J({ "x-csrf-token": "" }) }, "{}")).status, 403, "and a write without the per-session CSRF token is refused (SG-3)");
 
   // unlocked: GET works; every POST still needs a same-origin JSON request
   assert.equal((await req(port, "GET", "/api/terminals", { cookie })).status, 200);
   const body = JSON.stringify({ project: "nope" });
   assert.equal((await req(port, "POST", "/api/terminals/new", { cookie, ...J({ "sec-fetch-site": "cross-site" }) }, body)).status, 403, "cross-site refused");
   assert.equal((await req(port, "POST", "/api/terminals/new", { cookie, ...J({ "sec-fetch-site": "same-site" }) }, body)).status, 403, "sibling site refused");
-  assert.equal((await req(port, "POST", "/api/terminals/new", { cookie, "content-type": "application/json", "sec-fetch-site": "same-origin" }, body)).status, 403, "missing X-Pi-Web header refused");
+  assert.equal((await req(port, "POST", "/api/terminals/new", { cookie, "content-type": "application/json", "sec-fetch-site": "same-origin" }, body)).status, 403, "missing X-Byx header refused");
   assert.equal((await req(port, "POST", "/api/terminals/new", { cookie, ...J({ "content-type": "text/plain" }) }, body)).status, 403, "non-JSON content type refused");
   assert.equal((await req(port, "POST", "/api/terminals/new", { cookie, ...J({ origin: "http://evil.example" }) }, body)).status, 403, "wrong Origin refused");
   assert.equal((await req(port, "PUT", "/api/terminals/new", { cookie, ...J() }, body)).status, 405);
@@ -64,15 +59,8 @@ test("terminals API and /term-ws are behind identity, second factor and CSRF che
   r = await post("/api/terminals/new", "{not json"); assert.equal(r.status, 400); assert.match(r.j.error, /bad json/);
   for (const a of ["send", "kill", "remove", "resume"]) { r = await post("/api/terminals/" + a, { id: "t99", text: "hi" }); assert.equal(r.status, 404, a + " unknown id"); }
   r = await post("/api/terminals/send", { id: "../../etc", text: "hi" }); assert.equal(r.status, 404, "malformed id");
-  for (const bad of ["root", "../x", "spare;calc", "", "SPARE"]) { r = await post("/api/terminals/browser", { account: bad }); assert.equal(r.status, 400, "browser open refuses " + JSON.stringify(bad)); assert.match(r.j.error, /unknown account/); }
-  r = await post("/api/terminals/login", { account: "root" }); assert.equal(r.status, 400); assert.match(r.j.error, /unknown account/);
-  r = await post("/api/terminals/login", { id: "t99" }); assert.equal(r.status, 404, "login on an unknown terminal");
-  r = await post("/api/terminals/login-code", { id: "t99", code: "abcdefgh1234" }); assert.equal(r.status, 404, "code for an unknown terminal");
-  r = await post("/api/terminals/login-code", { id: "../x", code: "abcdefgh1234" }); assert.equal(r.status, 404, "malformed id");
-  const st = JSON.parse((await req(port, "GET", "/api/terminals", { cookie })).body); assert.ok(Array.isArray(st.accountStatus), "per-account login status is reported");
-  assert.ok(Array.isArray(st.usage) && st.usage.length === 3 && st.usage.every((u) => typeof u.name === "string" && "ok" in u), "per-account usage for the move card"); assert.equal(st.stopAt, 93);
-  assert.ok(st.browsers && Array.isArray(st.browsers.accounts) && st.browsers.accounts.map((x) => x.name).join() === "spare,work,personal", "per-account Chrome status is reported");
-  for (const u of ["/api/terminals/login", "/api/terminals/login-code", "/api/terminals/browser"]) assert.equal((await req(port, "POST", u, { cookie, ...J({ "sec-fetch-site": "cross-site" }) }, "{}")).status, 403, u + " is CSRF-guarded");
+  r = await post("/api/terminals/new", { project: "~", permissionMode: "bypassPermissions" }); assert.equal(r.status, 400, "bypass is refused while BYX_ALLOW_BYPASS is off"); assert.match(r.j.error, /permission mode/);
+  for (const gone of ["login", "login-code", "browser"]) { r = await post("/api/terminals/" + gone, { id: "t99" }); assert.equal(r.status, 404, "/api/terminals/" + gone + " no longer exists"); }
   assert.deepEqual(JSON.parse((await req(port, "GET", "/api/terminals", { cookie })).body).terminals, [], "nothing was started");
 
   // ws with the cookie: same-origin required, unknown id still closed

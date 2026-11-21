@@ -8,9 +8,8 @@ server.log
 !.env.example
 *.bak
 *.tmp
-.pi-web-*
-local/*
-!local/hosts.example.json
+.byx-*
+local/
 SECURITY.local.md
 
 # Working notes for the owner's own sessions: they name real machines, so they stay local
@@ -18,14 +17,15 @@ docs/KICKOFF-*.md
 docs/PROGRESS.md
 docs/design/checks/
 
-# Real deployment config (login email, device names, ports). Copy run.example.bat to run.bat on each host.
+# Real deployment config lives in data/config.json (written by `npm start`, owner-only). These old launcher names stay ignored in case a host still has them.
+data/
+/config.json
 run.bat
 start.bat
 run-hidden.vbs
 folders.json
 
-# v2 console: web/ is the source, public/v2/ is build output (CI and scripts/deploy.ps1 build it; nothing built is committed)
-public/v2/
+# v2 console: web/ is the source and public/v2/ is the COMMITTED build (so nobody needs Vite to run Byx). `npm run web:build` rewrites it, `npm run web:check` proves it matches web/.
 web/node_modules/
 web/dist/
 

@@ -1,0 +1,281 @@
+"use strict";
+// npm start: the whole install. git clone, npm install, npm start.
+//   node start.js                 first run: a short wizard (checks, one config file); every run: checks, then the server under the supervisor (restarts it if it exits)
+//   node start.js --yes           no questions: defaults, the detected Tailscale login, and BYX_* / PORT from the environment (also what happens with no terminal)
+//   node start.js --reconfigure   run the wizard again (the saved answers are the defaults)
+//   node start.js --doctor        print the checks only (npm run doctor)
+// Config is <BYX_DATA or ./data>/config.json, written owner-only through secure-file.js. It holds no secret: the allowed login(s), an optional device allowlist, the port, the
+// projects folder and the https name. Environment variables ALWAYS win over it (a variable that is set and not empty). The server itself still refuses to start with no allowed login.
+// Everything outside this machine's own files is run with execFile (no shell): claude --version, tailscale status --json, and, only after an explicit y, tailscale serve and explorer.exe.
+// Nothing is ever started or changed on the tailnet without a typed y (the default is always No).
+const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process"), readline = require("readline");
+
+const ROOT = __dirname;
+const MIN_NODE = 24, DEFAULT_PORT = 8601, HTTPS_PORT = 8443;
+const CLAUDE_HELP = "Install Claude Code from https://docs.claude.com/en/docs/claude-code/setup (for example: npm install -g @anthropic-ai/claude-code), run claude once to sign in, then restart. If it is installed somewhere unusual, set BYX_CLAUDE_BIN to its full path.";
+// The one-time second-factor setup address the server prints. Only this exact loopback shape is ever opened in a browser.
+const SETUP_URL = /(http:\/\/127\.0\.0\.1:(\d{1,5})\/setup\?token=[A-Za-z0-9_-]+)/;
+
+const usage = () => "usage: npm start [-- --yes] [-- --reconfigure]    npm run doctor\n  --yes          no questions (defaults, the detected Tailscale login, BYX_* variables)\n  --reconfigure  run the first-run questions again\n  --doctor       print the checks only";
+function parseArgs(argv) {
+  const a = { yes: false, reconfigure: false, doctor: false, help: false, bad: [] };
+  for (const x of argv) {
+    if (x === "--yes" || x === "-y") a.yes = true;
+    else if (x === "--reconfigure") a.reconfigure = true;
+    else if (x === "--doctor") a.doctor = true;
+    else if (x === "--help" || x === "-h") a.help = true;
+    else a.bad.push(x);
+  }
+  return a;
+}
+
+// ---- the real dependencies (tests pass fakes for any of these: no real tailscale, claude, browser, or ACL tool is needed)
+function makeDeps(over = {}) {
+  const env = over.env || process.env, platform = over.platform || process.platform;
+  const scrub = () => require("./child-env").scrubEnv(env);          // programs started from here never see BYX_* / TAILSCALE_* values
+  const d = {
+    env, platform, nodeVersion: process.versions.node, root: ROOT, home: env.USERPROFILE || env.HOME || os.homedir(),
+    isTTY: !!(process.stdin.isTTY && process.stdout.isTTY),
+    out: (s) => console.log(s), err: (s) => console.error(s),
+    execFile: (file, args, opts = {}) => new Promise((resolve, reject) => cp.execFile(file, args, { windowsHide: true, timeout: 15000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8", ...opts, shell: false, env: scrub() },
+      (err, stdout, stderr) => (err ? reject(Object.assign(err, { stdout: String(stdout || ""), stderr: String(stderr || "") })) : resolve({ stdout: String(stdout || ""), stderr: String(stderr || "") })))),
+    findClaude: (e) => require("./terminals").findClaude(e),          // the same lookup the server uses, so "found here" means "found there"
+    hasModule: (name) => { try { require.resolve(name, { paths: [ROOT] }); return true; } catch { return false; } },
+    secure: require("./secure-file"), secureOpts: undefined,
+    startSupervisor: (o) => require("./supervise").supervise(o),
+    prompter: null, readyMs: 20000,
+    ...over,
+  };
+  if (!d.dataDir) d.dataDir = env.BYX_DATA || path.join(d.root, "data");
+  return d;
+}
+
+function makePrompter() {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  let pending = null;
+  rl.on("close", () => { if (pending) { const p = pending; pending = null; p(null); } });       // input ended (EOF): answer every later question with its default
+  return {
+    ask: (q, def = "") => new Promise((resolve) => { pending = (a) => resolve(a === null ? def : (String(a).trim() || def)); rl.question(q + (def ? " [" + def + "] " : " "), (a) => { const p = pending; pending = null; if (p) p(a); }); }),
+    close: () => rl.close(),
+  };
+}
+const yes = (a) => /^y(es)?$/i.test(String(a).trim());
+
+// ---- the checks. Each is { id, status: "ok" | "warn" | "fail", text, ... }
+const defaultTailscaleBin = (env, platform) => env.TAILSCALE_BIN || (platform === "win32" ? "C:\\Program Files\\Tailscale\\tailscale.exe" : "tailscale");
+
+function checkNode(d) {
+  const major = parseInt(String(d.nodeVersion).split(".")[0], 10);
+  return major >= MIN_NODE ? { id: "node", status: "ok", text: "Node " + d.nodeVersion }
+    : { id: "node", status: "fail", text: "Node " + d.nodeVersion + " is too old: Byx needs Node " + MIN_NODE + " or newer. Install it from https://nodejs.org and run this again." };
+}
+function checkModules(d) {
+  const missing = ["ws", "@lydell/node-pty"].filter((m) => !d.hasModule(m));
+  return missing.length ? { id: "modules", status: "fail", text: "Dependencies are not installed (" + missing.join(", ") + " missing): run  npm install  in this folder, then try again." } : { id: "modules", status: "ok", text: "Dependencies installed" };
+}
+async function checkClaude(d) {
+  let bin = null; try { bin = d.findClaude(d.env); } catch { bin = null; }
+  if (!bin) return { id: "claude", status: "warn", text: "The claude command was not found on this computer. Byx starts, but no terminal can open until it is installed. " + CLAUDE_HELP };
+  try {
+    const r = await d.execFile(bin, ["--version"]);
+    return { id: "claude", status: "ok", text: "Claude Code " + (String(r.stdout).trim().split(/\r?\n/)[0] || "found").slice(0, 60) };
+  } catch (e) {
+    return { id: "claude", status: "warn", text: "claude was found but did not answer --version (" + String((e && (e.code || e.message)) || e).split("\n")[0].slice(0, 60) + "). Terminals may not open. " + CLAUDE_HELP };
+  }
+}
+// tailscale status --json: signed in? who am I (the login), what is this machine's https name (Self.DNSName)
+async function checkTailscale(d) {
+  const bin = defaultTailscaleBin(d.env, d.platform);
+  let raw;
+  try { raw = (await d.execFile(bin, ["status", "--json"])).stdout; }
+  catch (e) {
+    if (e && e.code === "ENOENT") return { id: "tailscale", status: "warn", bin, state: "missing", text: "Tailscale was not found (" + bin + "). Byx is reached only through Tailscale: install it from https://tailscale.com/download and sign in, or set TAILSCALE_BIN to its full path." };
+    raw = e && e.stdout;                                                  // a signed-out tailscale may exit non-zero and still print its state
+  }
+  let j = null; try { j = JSON.parse(raw); } catch { j = null; }
+  if (!j) return { id: "tailscale", status: "warn", bin, state: "unreadable", text: "Tailscale did not give a readable status. Is the Tailscale app running? Try  tailscale status  in a terminal." };
+  if (j.BackendState !== "Running") return { id: "tailscale", status: "warn", bin, state: "loggedout", text: "Tailscale is installed but not signed in (state: " + String(j.BackendState || "unknown").slice(0, 30) + "). Open the Tailscale app and sign in, or run  tailscale up." };
+  const self = j.Self || {}, user = (j.User && j.User[String(self.UserID)]) || {};
+  const login = String(user.LoginName || "").trim().toLowerCase(), dns = String(self.DNSName || "").replace(/\.$/, "").toLowerCase();
+  const httpsOn = Array.isArray(j.CertDomains) ? j.CertDomains.length > 0 : true;
+  const text = "Tailscale: " + (login ? "signed in as " + login : "signed in (a tagged machine: no login name)") + (dns ? ", this machine is " + dns : "")
+    + (httpsOn ? "" : ". HTTPS certificates are not enabled for your tailnet: turn them on at https://login.tailscale.com/admin/dns before using the https address");
+  return { id: "tailscale", status: httpsOn ? "ok" : "warn", bin, state: "ok", login, dns, text };
+}
+
+async function runChecks(d) {
+  const node = checkNode(d);
+  if (node.status === "fail") return [node];                              // nothing else is worth checking on a Node that cannot run the server
+  const [claude, tailscale] = await Promise.all([checkClaude(d), checkTailscale(d)]);
+  const out = [node, checkModules(d), claude, tailscale];
+  out.push(fs.existsSync(path.join(d.root, "public", "v2", "index.html")) ? { id: "ui", status: "ok", text: "Console build present (public/v2)" }
+    : { id: "ui", status: "warn", text: "The console build (public/v2) is missing, so the page will answer 503 until you run  npm run web:install  and  npm run web:build." });
+  return out;
+}
+const tag = { ok: "[ok]  ", warn: "[warn]", fail: "[FAIL]" };
+const printChecks = (d, checks) => { for (const c of checks) (c.status === "fail" ? d.err : d.out)("  " + tag[c.status] + " " + c.text); };
+
+// ---- config
+const configFile = (d) => path.join(d.dataDir, "config.json");
+function readConfig(d) {
+  let text; try { text = fs.readFileSync(configFile(d), "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw e; }
+  let j; try { j = JSON.parse(text); } catch { throw new Error("config.json is not valid JSON. Run  npm start -- --reconfigure  to write it again."); }
+  const list = (v) => (Array.isArray(v) ? v : String(v || "").split(",")).map((s) => String(s).trim()).filter(Boolean);
+  const port = Number(j.port);
+  return { allowed: list(j.allowed).map((s) => s.toLowerCase()), devices: list(j.devices), port: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : DEFAULT_PORT, projects: String(j.projects || "").trim(), hosts: list(j.hosts) };
+}
+function saveConfig(d, cfg) {
+  const body = JSON.stringify({ version: 1, allowed: cfg.allowed, devices: cfg.devices, port: cfg.port, projects: cfg.projects, hosts: cfg.hosts }, null, 2) + "\n";
+  try { fs.mkdirSync(d.dataDir, { recursive: true }); d.secure.lockDownDir(d.dataDir, d.secureOpts); } catch { /* the server locks the folder again when it starts; the file below is locked by itself */ }
+  d.secure.writeSecretFile(configFile(d), body, d.secureOpts);             // owner-only before it holds anything (fails closed: if the permissions cannot be set, nothing is written)
+}
+const envSet = (env, k) => String(env[k] === undefined ? "" : env[k]).trim() !== "";
+// The environment for the server: the config's values for every setting the environment does not already set. Environment always wins.
+function serverEnv(env, cfg, dataDir) {
+  const out = { ...env }, put = (k, v) => { if (!envSet(env, k) && v !== "" && v !== undefined) out[k] = v; };
+  put("BYX_ALLOWED", cfg.allowed.join(",")); put("BYX_DEVICES", cfg.devices.join(",")); put("PORT", String(cfg.port));
+  put("BYX_PROJECTS", cfg.projects); put("BYX_HOSTS", cfg.hosts.join(","));
+  out.BYX_DATA = dataDir;                                                  // the server and this file must agree on where config.json and the logs live
+  return out;
+}
+const splitList = (s) => String(s || "").split(",").map((x) => x.trim()).filter(Boolean);
+const defaultProjects = (d) => { const g = path.join(d.home, "Documents", "github"); try { if (fs.statSync(g).isDirectory()) return g; } catch { /* no such folder */ } return d.home; };
+
+// The questions. Interactive: ask, with the default shown. Not interactive: the defaults, and fail when there is no allowed login to default to.
+async function wizard(d, checks, existing, interactive, say) {
+  const ts = checks.find((c) => c.id === "tailscale") || {};
+  const def = {
+    allowed: splitList(d.env.BYX_ALLOWED).length ? splitList(d.env.BYX_ALLOWED).map((s) => s.toLowerCase()) : (existing && existing.allowed.length ? existing.allowed : (ts.login ? [ts.login] : [])),
+    devices: envSet(d.env, "BYX_DEVICES") ? splitList(d.env.BYX_DEVICES) : (existing ? existing.devices : []),
+    port: +d.env.PORT || (existing ? existing.port : DEFAULT_PORT),
+    projects: d.env.BYX_PROJECTS || (existing && existing.projects) || defaultProjects(d),
+  };
+  const hosts = ts.dns ? [ts.dns] : (existing ? existing.hosts : []);
+  let ask = null; if (interactive) { d.prompter = d.prompter || makePrompter(); ask = d.prompter.ask; }
+  const cfg = { allowed: def.allowed, devices: def.devices, port: def.port, projects: def.projects, hosts };
+  if (!interactive) return cfg;
+  say("");
+  say("First-run setup. Press Enter to accept the answer in [brackets].");
+  for (let tries = 0; ; tries++) {
+    const a = splitList(await ask("Which Tailscale login(s) may open Byx? (comma separated; only these people get in)", def.allowed.join(",")));
+    if (a.length && a.every((s) => /^\S+$/.test(s))) { cfg.allowed = a.map((s) => s.toLowerCase()); break; }
+    say("  A login is needed (for example you@example.com): without one Byx will not start.");
+    if (tries >= 2) throw new Error("no allowed login given");
+  }
+  cfg.devices = splitList(await ask("Limit to certain devices? Device names from  tailscale status , comma separated. Enter = any of your devices", def.devices.join(",")));
+  for (let tries = 0; ; tries++) {
+    const p = Number(await ask("Port (Byx listens on this computer only, 127.0.0.1)", String(def.port)));
+    if (Number.isInteger(p) && p >= 1 && p <= 65535) { cfg.port = p; break; }
+    say("  The port must be a number from 1 to 65535.");
+    if (tries >= 2) throw new Error("no valid port given");
+  }
+  cfg.projects = (await ask("Folder that holds your projects (Byx lists the git repos in it)", def.projects)) || def.projects;
+  try { if (!fs.statSync(cfg.projects).isDirectory()) say("  Note: that is not a folder."); } catch { say("  Note: that folder does not exist yet; Byx will list no projects until it does."); }
+  return cfg;
+}
+
+// ---- the run
+async function run(argv, over = {}) {
+  const d = makeDeps(over), args = parseArgs(argv), say = d.out;
+  if (args.help || args.bad.length) { (args.bad.length ? d.err : say)((args.bad.length ? "unknown option: " + args.bad[0].slice(0, 40) + "\n" : "") + usage()); return { code: args.bad.length ? 2 : 0 }; }
+  const version = (() => { try { return require("./package.json").version; } catch { return ""; } })();
+  say("Byx " + version + (args.doctor ? " - checks" : ""));
+  const checks = await runChecks(d);
+  printChecks(d, checks);
+  if (checks.some((c) => c.status === "fail")) { d.err("Fix the line marked FAIL and run this again."); return { code: 1, checks }; }
+
+  let cfg;
+  try { cfg = readConfig(d); } catch (e) { d.err("  [FAIL] " + e.message); return { code: 1, checks }; }
+  if (args.doctor) {
+    say("  " + (cfg ? "[ok]   Config: " + configFile(d) + " (login(s): " + (cfg.allowed.join(", ") || "none") + "; port " + cfg.port + ")" : "[warn] No config yet: run  npm start  to set it up."));
+    if (cfg && !splitList(serverEnv(d.env, cfg, d.dataDir).BYX_ALLOWED).length) { d.err("  [FAIL] The config has no allowed login (and BYX_ALLOWED is not set): Byx will refuse to start. Run  npm start -- --reconfigure."); return { code: 1, checks }; }
+    return { code: 0, checks };
+  }
+
+  const interactive = d.isTTY && !args.yes;
+  try {
+    if (!cfg || args.reconfigure) {
+      if (!interactive) say("Setting up with the defaults (no questions: " + (args.yes ? "--yes" : "no terminal") + ").");
+      cfg = await wizard(d, checks, cfg, interactive, say);
+      if (!cfg.allowed.length) {
+        d.err("No allowed login. Byx only lets in the logins you name, and none was found. Sign in to Tailscale and run this again, or set BYX_ALLOWED=you@example.com.");
+        return { code: 1, checks };
+      }
+      saveConfig(d, cfg);
+      say("Saved " + configFile(d) + " (owner-only). Change it any time with  npm start -- --reconfigure.");
+    }
+  } catch (e) {
+    d.err("Setup stopped: " + String((e && e.message) || e).slice(0, 200));
+    if (d.prompter) d.prompter.close();
+    return { code: 1, checks };
+  }
+
+  const env = serverEnv(d.env, cfg, d.dataDir);
+  if (!splitList(env.BYX_ALLOWED).length) { d.err("No allowed login (BYX_ALLOWED is empty and config.json has none): Byx will not start. Run  npm start -- --reconfigure."); if (d.prompter) d.prompter.close(); return { code: 1, checks }; }
+  const port = +env.PORT || DEFAULT_PORT;
+
+  // start the server and wait (briefly) until it has said what it needs the person to do
+  let setupUrl = "", started = false, resolveReady; const ready = new Promise((r) => { resolveReady = r; });
+  const onLine = (l) => {
+    const m = SETUP_URL.exec(l);
+    if (m && /SETUP REQUIRED/.test(l) && +m[2] === port && !setupUrl) setupUrl = m[1];
+    if (/^byx on 127\.0\.0\.1:/.test(l)) started = true;
+    if (/^security:/.test(l)) resolveReady();
+  };
+  say("Starting Byx...");
+  const sup = d.startSupervisor({ cwd: d.root, env, logFile: path.join(d.dataDir, "server.log"), onLine, warn: d.err });
+  const timer = setTimeout(resolveReady, d.readyMs); await ready; clearTimeout(timer);
+
+  const ts = checks.find((c) => c.id === "tailscale") || {};
+  const serveLine = "tailscale serve --bg --https=" + HTTPS_PORT + " http://127.0.0.1:" + port;
+  const address = ts.dns ? "https://" + ts.dns + ":" + HTTPS_PORT + "/" : "";
+  say("");
+  if (started) say("Byx is running on this computer: http://127.0.0.1:" + port + "  (it is not reachable from anywhere else until you publish it with Tailscale, below)");
+  else say("Byx has not said it started yet. Look at the log, it says why: " + path.join(d.dataDir, "server.log"));
+  say("");
+  if (setupUrl) {
+    say("============================================================================");
+    say("  ONE MORE THING: switch on the second factor. On THIS computer open:");
+    say("");
+    say("    " + setupUrl);
+    say("");
+    say("  1. Open that address in a browser on this computer (it works only here, only once).");
+    say("  2. Scan the QR code with an authenticator app and type the 6-digit code it shows.");
+    say("  3. Publish Byx to your tailnet with the tailscale serve line below, then open " + (address || "your https address") + " on your phone.");
+    say("============================================================================");
+    if (interactive && d.platform === "win32") {
+      d.prompter = d.prompter || makePrompter();
+      if (yes(await d.prompter.ask("Open the setup address in your default browser now? (y/N)", "N"))) {
+        try { await d.execFile(path.join(d.env.SystemRoot || "C:\\Windows", "explorer.exe"), [setupUrl]); } catch { /* explorer reports 1 even on success */ }
+      }
+    }
+  } else if (started) {
+    say("The second factor is already set up. Open Byx from your phone at " + (address || "your tailscale https address") + ".");
+  }
+  say("");
+  say("To make Byx reachable from your own devices (and nobody else), publish it with Tailscale:");
+  say("    " + serveLine);
+  if (address) say("  then open  " + address);
+  if (interactive && ts.state === "ok") {
+    d.prompter = d.prompter || makePrompter();
+    if (yes(await d.prompter.ask("Run that tailscale serve command for you now? (y/N)", "N"))) {
+      try { await d.execFile(ts.bin, ["serve", "--bg", "--https=" + HTTPS_PORT, "http://127.0.0.1:" + port]); say("  Done. " + (address ? "Open " + address : "")); }
+      catch (e) { d.err("  tailscale serve did not work: " + String((e && (e.stderr || e.message)) || e).split("\n")[0].slice(0, 160) + "  (run the line above yourself to see why)"); }
+    }
+  }
+  if (d.prompter) d.prompter.close();
+  say("");
+  say("Leave this window open. Press Ctrl+C to stop Byx. Log: " + path.join(d.dataDir, "server.log"));
+  return { code: 0, checks, supervisor: sup, config: cfg, env, setupUrl };
+}
+
+module.exports = { run, parseArgs, runChecks, checkNode, checkClaude, checkTailscale, readConfig, saveConfig, serverEnv, configFile, makeDeps, SETUP_URL };
+
+if (require.main === module) {
+  run(process.argv.slice(2)).then((r) => {
+    if (r.code !== 0) { process.exitCode = r.code; return; }
+    if (!r.supervisor) return;                                            // --doctor: nothing is running
+    const stop = () => { try { r.supervisor.stop(); } catch { /* already stopped */ } process.exit(0); };
+    process.on("SIGINT", stop); process.on("SIGTERM", stop);
+  }, (e) => { console.error("byx: " + String((e && e.message) || e).slice(0, 300)); process.exitCode = 1; });
+}

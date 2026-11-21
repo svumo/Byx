@@ -1,4 +1,4 @@
-/* Pi Console v2 design tokens. Status colours are fixed and never derived from the accent. */
+/* Byx v2 design tokens. Status colours are fixed and never derived from the accent. */
 @font-face { font-family: "Inter"; src: url("/fonts/Inter-variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Space Grotesk"; src: url("/fonts/SpaceGrotesk-variable.woff2") format("woff2"); font-weight: 300 700; font-display: swap; }      /* the Byx wordmark only (lib/brand.js), the font chosen in the logo canvas */
 @font-face { font-family: "JetBrains Mono"; src: url("/fonts/JetBrainsMono.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }

@@ -1,0 +1,24 @@
+<!-- @dsCard group="Components" name="Buttons" subtitle="Capsule buttons: black primary, neutral secondary, outline, ghost, green-outline Approve" viewport="700x150" -->
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../colors_and_type.css"><link rel="stylesheet" href="_card.css">
+<style>
+  .btn { display:inline-flex; align-items:center; gap:8px; padding: 11px 20px; font: 500 13.5px/1 var(--font-sans); border-radius: var(--radius-pill); border: 1px solid transparent; white-space: nowrap; }
+  .btn--primary { background: #0a0a0a; color: #fff; box-shadow: var(--shadow-button); }
+  .btn--secondary { background: var(--pill-neutral); color: var(--text-primary); }
+  .btn--outline { background: var(--surface); color: var(--text-primary); border-color: var(--border); }
+  .btn--ghost { background: transparent; color: var(--text-secondary); }
+  .btn--approve { background: transparent; color: var(--text-primary); border-color: var(--accent); font-weight: 600; }
+  .btn--disabled { background: var(--pill-neutral); color: var(--text-faint); }
+</style></head>
+<body><div class="card col" style="gap:14px;">
+  <div class="lbl">Buttons</div>
+  <div class="row">
+    <span class="btn btn--primary">Diagnose now</span>
+    <span class="btn btn--secondary">Details</span>
+    <span class="btn btn--outline">Cancel</span>
+    <span class="btn btn--ghost">Skip</span>
+    <span class="btn btn--approve">Approve</span>
+    <span class="btn btn--disabled">Disabled</span>
+  </div>
+  <div class="mono">Primary is solid black. Approve is a thin green outline, never a green fill.</div>
+</div></body></html>

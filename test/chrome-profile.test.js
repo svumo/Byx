@@ -10,9 +10,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 test("the folder is fixed: the same path every call, in every process, never random; bad names are refused", (t) => {
   const base = tmp(t); assert.equal(dirFor("quick", base), path.join(base, "quick")); assert.equal(dirFor("quick", base), dirFor("quick", base)); assert.notEqual(dirFor("quick", base), dirFor("shots", base));
   for (const bad of ["", "..", "a/b", "A", "x y", "-a", "a".repeat(31), undefined, null, "a\\b"]) assert.throws(() => dirFor(bad, base), /bad profile name/, String(bad));
-  const saved = { a: process.env.PI_WEB_CHROME_DIR, b: process.env.LOCALAPPDATA };
-  try { process.env.PI_WEB_CHROME_DIR = path.join(base, "over"); assert.equal(baseDir(), path.join(base, "over")); delete process.env.PI_WEB_CHROME_DIR; process.env.LOCALAPPDATA = path.join(base, "local"); assert.equal(baseDir(), path.join(base, "local", "pi-web", "chrome-profiles"), "under the user's own local app data"); }
-  finally { for (const [k, v] of [["PI_WEB_CHROME_DIR", saved.a], ["LOCALAPPDATA", saved.b]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+  const saved = { a: process.env.BYX_CHROME_DIR, b: process.env.LOCALAPPDATA };
+  try { process.env.BYX_CHROME_DIR = path.join(base, "over"); assert.equal(baseDir(), path.join(base, "over")); delete process.env.BYX_CHROME_DIR; process.env.LOCALAPPDATA = path.join(base, "local"); assert.equal(baseDir(), path.join(base, "local", "byx", "chrome-profiles"), "under the user's own local app data"); }
+  finally { for (const [k, v] of [["BYX_CHROME_DIR", saved.a], ["LOCALAPPDATA", saved.b]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
 });
 
 test("withProfile creates the folder once, hands the same path to every caller, keeps it, and releases the lock (also when the work throws)", async (t) => {
@@ -56,7 +56,7 @@ test("guard: every place that starts a browser with --user-data-dir gets the fol
   // browsers.js opens the owner's own per-account Chrome windows (the Browsers tab). Its folders are already fixed: ~/.chrome-profiles/<account> and Chrome's own User Data.
   const root = path.join(__dirname, ".."), skip = new Set(["node_modules", "test", "web", "public", ".git", "data", "backups"]), fixedAlready = new Set(["browsers.js"]), hits = [];
   (function walk(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) { if (!skip.has(e.name)) walk(path.join(d, e.name)); } else if (/\.js$/.test(e.name)) { const f = path.join(d, e.name), src = fs.readFileSync(f, "utf8"); if (/user-data-dir/.test(src) && e.name !== "chrome-profile.js" && !fixedAlready.has(e.name)) hits.push({ f: path.relative(root, f), src }); } } })(root);
-  assert.ok(hits.length >= 2, "found the two browser launchers: " + hits.map((h) => h.f).join(", "));
+  assert.ok(hits.length >= 1, "found the browser launcher (v2/livebrowser.js): " + hits.map((h) => h.f).join(", "));
   for (const h of hits) {
     assert.match(h.src, /require\("(\.\.\/)?chrome-profile"\)/, h.f + " must use chrome-profile.js");
     assert.match(h.src, /withProfile\(/, h.f + " must run the browser inside withProfile");

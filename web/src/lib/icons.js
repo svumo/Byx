@@ -1,4 +1,5 @@
-// Inline stroke icons (24px grid). Built from constant strings below, never from user text.
+// Inline stroke icons (24px grid). Built from constant strings below, never from user text, and parsed only by svgEl() (lib/dom.js), which checks them.
+import { svgEl } from "./dom.js";
 const P = {
   archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8M10 12h4"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/>',
@@ -33,7 +34,6 @@ const P = {
 };
 
 export function icon(name, size = 16) {
-  const t = document.createElement("template");
-  t.innerHTML = `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${P[name] || ""}</svg>`;
-  return t.content.firstChild;
+  const shapes = Object.prototype.hasOwnProperty.call(P, name) ? P[name] : "";      // an own name only: "constructor" or "__proto__" is not an icon
+  return svgEl("", size, "0 0 24 24", shapes, ' fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"');
 }

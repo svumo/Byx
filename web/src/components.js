@@ -2,8 +2,6 @@
 import { h } from "./lib/dom.js";
 import { icon } from "./lib/icons.js";
 import { meterLevel } from "./lib/group.js";
-import { usageStatus } from "./lib/usageView.js";
-import { refreshUsage } from "./lib/usageRefresh.js";
 
 /** status: running | idle | needs | failed | stopped */
 export const statusDot = (status, title) => h("span", { class: "dot dot--" + status, title: title || status, role: "img", "aria-label": status });
@@ -37,18 +35,6 @@ export function meter(pct, { small } = {}) {
   return h("span", { class: "meter" + (lvl !== "ok" ? " meter--" + lvl : "") + (small ? " meter--sm" : ""), role: "img", "aria-label": p + "% used" }, h("i", { style: { width: p + "%" } }));
 }
 
-/**
- * The small refresh icon next to a usage meter. Asks the server for a fresh poll (usage_refresh); spins while it waits. `st` is the app state (usageBusy).
- */
-export const usageRefreshButton = (st) => h("button", { class: "iconbtn uref" + (st && st.usageBusy ? " uref--busy" : ""), type: "button", "aria-label": "Refresh usage", title: "Refresh the usage numbers now", disabled: !!(st && st.usageBusy), onClick: (e) => { e.stopPropagation(); refreshUsage(); } }, icon("refresh", 14));
-
-/** A loud little label for numbers that cannot be trusted: "Stale" (warning colour) or "Signed out" (error colour), with the reason on hover. Null when all is well. */
-export function staleBadge(row) {
-  const s = usageStatus(row);
-  if (s.level === "ok") return null;
-  return h("span", { class: "ubadge ubadge--" + s.level, title: s.reason || s.label, role: "status" }, s.label);
-}
-
 export const button = (label, { variant, onClick, icon: ic, title, disabled } = {}) =>
   h("button", { class: "btn" + (variant ? " btn--" + variant : ""), type: "button", title, disabled, onClick }, ic ? icon(ic, 15) : null, label);
 
@@ -64,8 +50,8 @@ export function armedButton({ label, confirmLabel = "Confirm", onConfirm, varian
   return b;
 }
 
-/** The hamburger in every page header: opens the drawer on a phone, brings the sidebar back on a desktop (app.js listens for pi:sidebar). Hidden above 899px by .only-narrow unless the sidebar is folded. */
-export const menuButton = () => h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("pi:sidebar")) }, icon("menu", 20));
+/** The hamburger in every page header: opens the drawer on a phone, brings the sidebar back on a desktop (app.js listens for byx:sidebar). Hidden above 899px by .only-narrow unless the sidebar is folded. */
+export const menuButton = () => h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("byx:sidebar")) }, icon("menu", 20));
 /** The page header every screen shares: the menu button, the title, then anything trailing (a .grow spacer is added before the trailing items). */
 export function topbar(title, ...trailing) {
   const rest = trailing.filter(Boolean);

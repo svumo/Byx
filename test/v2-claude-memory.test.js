@@ -6,16 +6,16 @@ const { execFileSync } = require("child_process");
 const { EventEmitter } = require("events");
 const { createClaudeMemory, createClaudeMemoryStore, hubTitle, frontMatter, sha, MAX_NOTE } = require("../v2/claude-memory");
 
-const HUB = "C--Users-alex-Documents-github-pi-web";
+const HUB = "C--Users-you-Documents-github-myapp";
 const note = (name, description, body = "body") => `---\nname: ${name}\ndescription: ${description}\nmetadata:\n  type: project\n---\n\n${body}\n`;
 const g = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", ...args], { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }).trim();
 function seed(t, { git = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cmem-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.mkdirSync(path.join(dir, HUB)); fs.mkdirSync(path.join(dir, "consent-app"));
+  fs.mkdirSync(path.join(dir, HUB)); fs.mkdirSync(path.join(dir, "named-hub"));
   fs.writeFileSync(path.join(dir, HUB, "usage-guard.md"), note("Usage guard", "how the guard works", "alpha"));
   fs.writeFileSync(path.join(dir, HUB, "ship-flow.md"), note("Ship flow", "how to ship", "beta needle"));
   fs.writeFileSync(path.join(dir, HUB, "MEMORY.md"), "- [Usage guard](usage-guard.md) - how the guard works\n- [Ship flow](ship-flow.md) - how to ship\n");
-  fs.writeFileSync(path.join(dir, "consent-app", "one.md"), note("One", "x"));
+  fs.writeFileSync(path.join(dir, "named-hub", "one.md"), note("One", "x"));
   fs.mkdirSync(path.join(dir, ".tools")); fs.writeFileSync(path.join(dir, ".tools", "x.md"), "hidden");
   if (git) { g(dir, "init", "-q", "-b", "main"); g(dir, "-c", "user.name=t", "-c", "user.email=t@t", "add", "-A"); g(dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "seed"); }
   return dir;
@@ -23,17 +23,17 @@ function seed(t, { git = true } = {}) {
 const store = (dir, o = {}) => createClaudeMemoryStore({ dir, ...o });
 
 test("hubTitle and frontMatter: readable names, tolerant parsing", () => {
-  assert.equal(hubTitle("C--Users-alex-Documents-github-pi-web"), "pi-web");
-  assert.match(hubTitle("C--Users-alex"), /^Home folder/);
-  assert.match(hubTitle("C--Users-alex-Documents-github"), /^GitHub folder/);
-  assert.equal(hubTitle("C--Users-alex-AppData-Roaming-Claude-scratch-workspaces-x"), "Scratch workspace");
+  assert.equal(hubTitle("C--Users-you-Documents-github-myapp"), "myapp");
+  assert.match(hubTitle("C--Users-you"), /^Home folder/);
+  assert.match(hubTitle("C--Users-you-Documents-github"), /^GitHub folder/);
+  assert.equal(hubTitle("C--Users-you-AppData-Roaming-Claude-scratch-workspaces-x"), "Scratch workspace");
   // A user name with a hyphen is only understood when its home folder is known (this machine, or a host in hubs.json); otherwise the name is one word.
-  const homes = ["C--Users-sam-lee"];
-  assert.equal(hubTitle("C--Users-sam-lee-Documents-github-DrunkDeer-Control-rdt", homes), "DrunkDeer-Control-rdt");
-  assert.match(hubTitle("C--Users-sam-lee", homes), /^Home folder/);
-  assert.equal(hubTitle("C--Users-alex-Documents-github-pi-web", homes), "pi-web", "a known home does not break the one-word fallback");
-  assert.equal(hubTitle("C--Users-sam-doe-Documents-github-x", homes), "doe Documents github x", "a longer name that merely starts the same is not taken for the known home: it falls back to the readable path");
-  assert.equal(hubTitle("consent-app"), "consent-app");
+  const homes = ["C--Users-jane-doe"];
+  assert.equal(hubTitle("C--Users-jane-doe-Documents-github-Example-Control-app", homes), "Example-Control-app");
+  assert.match(hubTitle("C--Users-jane-doe", homes), /^Home folder/);
+  assert.equal(hubTitle("C--Users-you-Documents-github-myapp", homes), "myapp", "a known home does not break the one-word fallback");
+  assert.equal(hubTitle("C--Users-jane-doer-Documents-github-x", homes), "doer Documents github x", "a longer name that merely starts the same is not taken for the known home: it falls back to the readable path");
+  assert.equal(hubTitle("named-hub"), "named-hub");
   assert.equal(hubTitle("C--Windows-System32"), "System32 (sessions started in C:\\Windows\\System32)");
   assert.equal(hubTitle("C--wt-xt-trust-live"), "wt xt trust live");
   assert.deepEqual(frontMatter(note("A name", "A description")), { name: "A name", description: "A description", type: "project" });
@@ -45,8 +45,8 @@ test("hubTitle and frontMatter: readable names, tolerant parsing", () => {
 test("hubs, notes, read, search: only .md notes, hidden folders skipped, hash matches memory-sync (SHA-256 upper hex)", async (t) => {
   const dir = seed(t), s = store(dir);
   assert.equal(s.available(), true);
-  const hubs = s.hubs(); assert.deepEqual(hubs.map((h) => h.id).sort(), ["consent-app", HUB].sort(), ".tools is not a hub");
-  assert.equal(hubs.find((h) => h.id === HUB).notes, 3); assert.equal(hubs.find((h) => h.id === HUB).title, "pi-web");
+  const hubs = s.hubs(); assert.deepEqual(hubs.map((h) => h.id).sort(), ["named-hub", HUB].sort(), ".tools is not a hub");
+  assert.equal(hubs.find((h) => h.id === HUB).notes, 3); assert.equal(hubs.find((h) => h.id === HUB).title, "myapp");
   const ns = s.notes(HUB); assert.equal(ns[0].file, "MEMORY.md", "the index is listed first"); assert.equal(ns[0].index, true);
   assert.deepEqual(ns.slice(1).map((n) => n.name).sort(), ["Ship flow", "Usage guard"]);
   const r = s.read(HUB, "usage-guard.md");
@@ -60,9 +60,9 @@ test("hubs, notes, read, search: only .md notes, hidden folders skipped, hash ma
 
 test("save: an edit commits to git; a stale base is refused with the current hash; CRLF becomes LF", async (t) => {
   const dir = seed(t), s = store(dir), before = s.read(HUB, "usage-guard.md");
-  const r = await s.save(HUB, "usage-guard.md", note("Usage guard", "edited", "gamma\r\nline"), { base: before.hash, who: "me@x.com" });
+  const r = await s.save(HUB, "usage-guard.md", note("Usage guard", "edited", "gamma\r\nline"), { base: before.hash, who: "me@example.com" });
   assert.equal(r.committed, true); assert.equal(r.created, false);
-  assert.match(g(dir, "log", "-1", "--pretty=%s"), /edit .*usage-guard\.md by me@x\.com/);
+  assert.match(g(dir, "log", "-1", "--pretty=%s"), /edit .*usage-guard\.md by me@example\.com/);
   const after = s.read(HUB, "usage-guard.md"); assert.equal(after.hash, r.hash); assert.doesNotMatch(after.text, /\r/);
   await assert.rejects(() => s.save(HUB, "usage-guard.md", "stale\n", { base: before.hash }), (e) => e.status === 409 && e.current === after.hash && /changed since/.test(e.message));
   assert.match(s.read(HUB, "usage-guard.md").text, /gamma/, "the refused save changed nothing");
@@ -71,7 +71,7 @@ test("save: an edit commits to git; a stale base is refused with the current has
 
 test("save: a new note gets an index line and one commit; an existing name without a base is a conflict", async (t) => {
   const dir = seed(t), s = store(dir);
-  const r = await s.save(HUB, "new-note.md", note("New note", "a fresh fact"), { who: "me@x.com" });
+  const r = await s.save(HUB, "new-note.md", note("New note", "a fresh fact"), { who: "me@example.com" });
   assert.equal(r.created, true); assert.equal(r.indexed, true);
   assert.match(fs.readFileSync(path.join(dir, HUB, "MEMORY.md"), "utf8"), /^- \[New note\]\(new-note\.md\) - a fresh fact$/m);
   assert.deepEqual(g(dir, "show", "--name-only", "--pretty=format:", "HEAD").split("\n").map((l) => l.trim()).filter(Boolean).sort(), [HUB + "/MEMORY.md", HUB + "/new-note.md"].sort(), "one commit holds the note and the index");
@@ -97,23 +97,23 @@ test("delete: removes the note and its index line in one commit; wrong base refu
   await assert.rejects(() => s.remove(HUB, "ship-flow.md", { base: "0000" }), (e) => e.status === 409);
   await assert.rejects(() => s.remove(HUB, "MEMORY.md", { base: "x" }), (e) => e.status === 400);
   await assert.rejects(() => s.remove(HUB, "never-there.md", {}), (e) => e.status === 404);
-  const r = await s.remove(HUB, "ship-flow.md", { base: cur.hash, who: "me@x.com" });
+  const r = await s.remove(HUB, "ship-flow.md", { base: cur.hash, who: "me@example.com" });
   assert.equal(r.committed, true); assert.equal(fs.existsSync(path.join(dir, HUB, "ship-flow.md")), false);
   assert.doesNotMatch(fs.readFileSync(path.join(dir, HUB, "MEMORY.md"), "utf8"), /ship-flow/); assert.match(fs.readFileSync(path.join(dir, HUB, "MEMORY.md"), "utf8"), /usage-guard/);
-  assert.equal(g(dir, "status", "--porcelain"), ""); assert.match(g(dir, "log", "-1", "--pretty=%s"), /delete .*ship-flow\.md by me@x\.com/);
+  assert.equal(g(dir, "status", "--porcelain"), ""); assert.match(g(dir, "log", "-1", "--pretty=%s"), /delete .*ship-flow\.md by me@example\.com/);
 });
 
 test("history, version view and restore", async (t) => {
   const dir = seed(t), s = store(dir);
   let cur = s.read(HUB, "usage-guard.md");
-  const r1 = await s.save(HUB, "usage-guard.md", note("Usage guard", "v2", "second"), { base: cur.hash, who: "a@x.com" });
-  const r2 = await s.save(HUB, "usage-guard.md", note("Usage guard", "v3", "third"), { base: r1.hash, who: "b@x.com" });
-  const h = await s.history(HUB, "usage-guard.md"); assert.equal(h.length, 3, "seed + two edits"); assert.match(h[0].subject, /edit .*by b@x\.com/); assert.ok(h[0].at > 0);
+  const r1 = await s.save(HUB, "usage-guard.md", note("Usage guard", "v2", "second"), { base: cur.hash, who: "a@example.com" });
+  const r2 = await s.save(HUB, "usage-guard.md", note("Usage guard", "v3", "third"), { base: r1.hash, who: "b@example.com" });
+  const h = await s.history(HUB, "usage-guard.md"); assert.equal(h.length, 3, "seed + two edits"); assert.match(h[0].subject, /edit .*by b@example\.com/); assert.ok(h[0].at > 0);
   const oldest = h[h.length - 1];
   const v = await s.at(HUB, "usage-guard.md", oldest.commit); assert.match(v.text, /alpha/);
   await assert.rejects(() => s.at(HUB, "usage-guard.md", "not-a-sha; rm -rf"), (e) => e.status === 400);
   await assert.rejects(() => s.at(HUB, "usage-guard.md", "deadbeef"), (e) => e.status === 404);
-  const rr = await s.restore(HUB, "usage-guard.md", oldest.commit, { base: r2.hash, who: "a@x.com" });
+  const rr = await s.restore(HUB, "usage-guard.md", oldest.commit, { base: r2.hash, who: "a@example.com" });
   assert.match(s.read(HUB, "usage-guard.md").text, /alpha/); assert.equal(rr.committed, true);
   assert.match(g(dir, "log", "-1", "--pretty=%s"), /restore .*usage-guard\.md to /);
 });
@@ -133,10 +133,10 @@ test("a failed git commit leaves the file written and says committed:false (the 
 function rig(t, o = {}) {
   const dir = o.dir || seed(t), audit = [];
   const M = createClaudeMemory({ dir, sendJson: (res, code, b) => { res.code = code; res.body = b; return res; },
-    needPost: (req, res) => { if (req.method !== "POST") { res.code = 405; res.body = { ok: false }; return false; } if (req.headers["x-pi-web"] !== "1") { res.code = 403; res.body = { ok: false, error: "forbidden" }; return false; } return true; },
+    needPost: (req, res) => { if (req.method !== "POST") { res.code = 405; res.body = { ok: false }; return false; } if (req.headers["x-byx"] !== "1") { res.code = 403; res.body = { ok: false, error: "forbidden" }; return false; } return true; },
     readJson: (req) => new Promise((resolve, reject) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { try { resolve(JSON.parse(b || "{}")); } catch { reject(Object.assign(new Error("bad json"), { code: "bad_json" })); } }); }),
-    loginOf: () => "me@x.com", audit: (e) => audit.push(e), log: () => {} });
-  const call = (method, p, body, headers = { "x-pi-web": "1" }) => new Promise((resolve) => { const req = new EventEmitter(); req.method = method; req.headers = headers; req.destroy = () => {}; const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; } }; Promise.resolve(M.handleApi(req, res, new URL(p, "http://x"))).then(() => resolve(res)); process.nextTick(() => { if (body !== undefined) req.emit("data", typeof body === "string" ? body : JSON.stringify(body)); req.emit("end"); }); });
+    loginOf: () => "me@example.com", audit: (e) => audit.push(e), log: () => {} });
+  const call = (method, p, body, headers = { "x-byx": "1" }) => new Promise((resolve) => { const req = new EventEmitter(); req.method = method; req.headers = headers; req.destroy = () => {}; const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; } }; Promise.resolve(M.handleApi(req, res, new URL(p, "http://x"))).then(() => resolve(res)); process.nextTick(() => { if (body !== undefined) req.emit("data", typeof body === "string" ? body : JSON.stringify(body)); req.emit("end"); }); });
   return { dir, M, call, audit };
 }
 
@@ -144,7 +144,7 @@ test("HTTP: list, notes, note, search, history; wrong methods are 405; unknown p
   const r = rig(t);
   assert.equal(r.M.matches("/api/v2/claude-memory"), true); assert.equal(r.M.matches("/api/v2/claude-memory/note"), true); assert.equal(r.M.matches("/api/v2/claude-memory-x"), false); assert.equal(r.M.matches("/api/v2/tasks"), false);
   const l = await r.call("GET", "/api/v2/claude-memory"); assert.equal(l.code, 200); assert.equal(l.body.available, true); assert.equal(l.body.hubs.length, 2); assert.match(l.body.head, /^[0-9a-f]{7,}$/);
-  const n = await r.call("GET", "/api/v2/claude-memory/notes?hub=" + HUB); assert.equal(n.code, 200); assert.equal(n.body.hub.title, "pi-web"); assert.equal(n.body.notes[0].file, "MEMORY.md");
+  const n = await r.call("GET", "/api/v2/claude-memory/notes?hub=" + HUB); assert.equal(n.code, 200); assert.equal(n.body.hub.title, "myapp"); assert.equal(n.body.notes[0].file, "MEMORY.md");
   const one = await r.call("GET", `/api/v2/claude-memory/note?hub=${HUB}&file=usage-guard.md`); assert.equal(one.code, 200); assert.match(one.body.text, /alpha/); assert.equal(one.body.hash, sha(fs.readFileSync(path.join(r.dir, HUB, "usage-guard.md"))));
   assert.deepEqual((await r.call("GET", "/api/v2/claude-memory/search?q=needle")).body.hits.map((x) => x.file), ["ship-flow.md"]);
   assert.equal((await r.call("GET", `/api/v2/claude-memory/history?hub=${HUB}&file=usage-guard.md`)).body.history.length, 1);
@@ -164,9 +164,9 @@ test("HTTP: traversal and bad names are refused on every route", async (t) => {
 test("HTTP POST: save/delete/restore need the write guard, report conflicts as 409 with current, and write an audit entry", async (t) => {
   const r = rig(t), base = (await r.call("GET", `/api/v2/claude-memory/note?hub=${HUB}&file=usage-guard.md`)).body.hash;
   const post = (b, h) => r.call("POST", "/api/v2/claude-memory/note", b, h);
-  assert.equal((await post({ op: "save", hub: HUB, file: "usage-guard.md", text: "x\n", base }, {})).code, 403, "no x-pi-web header");
+  assert.equal((await post({ op: "save", hub: HUB, file: "usage-guard.md", text: "x\n", base }, {})).code, 403, "no x-byx header");
   const ok = await post({ op: "save", hub: HUB, file: "usage-guard.md", text: note("Usage guard", "edited by http", "z"), base }); assert.equal(ok.code, 200); assert.equal(ok.body.ok, true); assert.equal(ok.body.committed, true);
-  assert.deepEqual(r.audit.map((e) => [e.kind, e.what, e.who, e.res]), [["memory", `Edited memory note ${HUB}/usage-guard.md`, "me@x.com", "ok"]]);
+  assert.deepEqual(r.audit.map((e) => [e.kind, e.what, e.who, e.res]), [["memory", `Edited memory note ${HUB}/usage-guard.md`, "me@example.com", "ok"]]);
   const stale = await post({ op: "save", hub: HUB, file: "usage-guard.md", text: "y\n", base }); assert.equal(stale.code, 409); assert.equal(stale.body.current, ok.body.hash); assert.equal(r.audit.length, 1, "a refused save is not audited as an edit");
   const created = await post({ op: "save", hub: HUB, file: "brand-new.md", text: note("Brand new", "d") }); assert.equal(created.code, 200); assert.equal(created.body.created, true); assert.equal(r.audit[1].what.startsWith("Added"), true);
   const hist = (await r.call("GET", `/api/v2/claude-memory/history?hub=${HUB}&file=usage-guard.md`)).body.history;

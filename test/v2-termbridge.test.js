@@ -7,15 +7,15 @@ const B = require("../v2/terminal-bridge");
 
 const FX = path.join(__dirname, "fixtures", "v2-term");
 const SCREEN = fs.readFileSync(path.join(FX, "screen-permission-write.raw"), "utf8");
-const SID = "735fcb7c-ef06-4534-a5dd-ad65893e3c04";
+const SID = "00000000-0000-4000-8000-000000000001";
 const until = async (cond, ms = 2000) => { const end = Date.now() + ms; while (Date.now() < end) { if (cond()) return true; await new Promise((r) => setTimeout(r, 10)); } return cond(); };
 
 // A terminals.js look-alike: the same fields the bridge reads, and the calls it makes.
 function rig(over = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-")), eventsFile = path.join(dir, "t1.events.jsonl"), transcript = path.join(dir, SID + ".jsonl");
-  fs.copyFileSync(path.join(FX, "events-real.jsonl"), eventsFile); fs.copyFileSync(path.join(FX, "transcript-real.jsonl"), transcript);
+  fs.copyFileSync(path.join(FX, "events-sample.jsonl"), eventsFile); fs.copyFileSync(path.join(FX, "transcript-sample.jsonl"), transcript);
   const calls = { perm: [], write: [], submit: [], create: [], resume: [], kill: [], copy: [], ready: [], remove: [], typed: [], model: [], mode: [], resumeOpts: [] }, T = new Map();
-  const mk = (id, o = {}) => ({ id, name: "probe", cwd: "C:\\work\\probe", status: "idle", needsInput: null, p: { pid: 42 }, pid: 42, buf: "", outTotal: 0, subs: new Set(), eventsFile, transcript, account: "personal", model: "", permissionMode: "default",
+  const mk = (id, o = {}) => ({ id, name: "probe", cwd: "C:\\Users\\you\\projects\\example-app", status: "idle", needsInput: null, p: { pid: 42 }, pid: 42, buf: "", outTotal: 0, subs: new Set(), eventsFile, transcript, account: "spare", model: "", permissionMode: "default",
     source: "ui", createdAt: 1000, lastActiveAt: null, turns: 2, sid: SID, exitCode: null, turnStart: 0, sessionStarted: true, lastPrompt: "", lastText: "", ...o });
   const t1 = mk("t1", { allowedTools: ["Bash(git:*)"], disallowedTools: ["WebFetch"] }); T.set("t1", t1);
   const terms = {
@@ -54,11 +54,11 @@ function rig(over = {}) {
     remove: (id) => { calls.remove.push(id); for (const s of (T.get(id) || { subs: [] }).subs) { try { s({ type: "gone" }); } catch {} } return T.delete(id); },
     copyTranscript: (id, to) => { calls.copy.push([id, to]); return over.copyFails ? { ok: false, error: "no transcript yet" } : { ok: true, file: "x", sid: SID }; },
     waitReady: async (t) => { calls.ready.push(t.id); if (!t.p) throw Object.assign(new Error("exited"), { code: "exited" }); if (over.waitCode) throw Object.assign(new Error("not logged in"), { code: over.waitCode }); t.sessionStarted = true; },
-    accounts: async () => ["spare", "work", "personal"].map((name) => ({ name, loggedIn: true })),
+    accounts: async () => ["default", "work", "spare"].map((name) => ({ name, loggedIn: true })),
   };
   const sent = [], pushed = [];
-  const bridge = B.createBridge({ terms, dataDir: dir, projScan: () => [{ name: "probe", path: "C:\\work\\probe" }, { name: "other", path: "C:\\work\\other" }], bcast: (o) => sent.push(o), push: { notify: (n) => { pushed.push(n); return Promise.resolve({}); } },
-    home: "C:\\Users\\me", accounts: ["spare", "work", "personal"], createAccounts: over.createAccounts, attachments: over.attachments, piHistory: over.piHistory, dirExists: over.dirExists, defaultAccount: () => "spare", formOpts: over.formOpts, formHoldMs: over.formHoldMs, pollMs: 50, interruptMs: 30, forceWaitMs: 300, modelSettleMs: 0, modelDialogMs: 500, restartStopMs: 400, worktreeRoot: path.join(dir, "wt"), git: over.git, guard: over.guard, usage: over.usage, log: () => {} });
+  const bridge = B.createBridge({ terms, dataDir: dir, projScan: () => [{ name: "probe", path: "C:\\Users\\you\\projects\\example-app" }, { name: "other", path: "C:\\Users\\you\\projects\\other" }], bcast: (o) => sent.push(o), push: { notify: (n) => { pushed.push(n); return Promise.resolve({}); } },
+    home: "C:\\Users\\you", accounts: ["default", "work", "spare"], createAccounts: over.createAccounts, attachments: over.attachments, earlierHistory: over.earlierHistory, dirExists: over.dirExists, defaultAccount: () => "default", formOpts: over.formOpts, formHoldMs: over.formHoldMs, pollMs: 50, interruptMs: 30, forceWaitMs: 300, modelSettleMs: 0, modelDialogMs: 500, restartStopMs: 400, worktreeRoot: path.join(dir, "wt"), git: over.git, guard: over.guard, usage: over.usage, log: () => {} });
   const msgs = [], ws = new EventEmitter(), ctx = { reply: (o) => { msgs.push(o); }, login: "me@x", ws };
   const ask = async (m, expect) => { const n = msgs.length; assert.equal(bridge.handleWs(m, ctx), true); if (expect === null) { await new Promise((x) => setTimeout(x, 20)); return msgs.slice(n); } await until(() => msgs.length > n && (!expect || msgs.slice(n).some((x) => x.type === expect))); return msgs.slice(n); };
   const append = (file, ...lines) => fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + "\n").join(""));
@@ -97,7 +97,7 @@ test("StopFailure becomes a kind and a message", () => {
 test("status mapping: stopped, starting, idle, running, needs you (with the dialog), failed (cleared by the next prompt)", () => {
   const r = rig(); const sum = () => { r.sync(); return r.bridge.summaries().find((s) => s.id === "t1"); };
   assert.equal(sum().status, "idle", "the real event log ends with a Stop");
-  const s0 = sum(); assert.equal(s0.project, "probe"); assert.equal(s0.account, "personal"); assert.equal(s0.title, "Greeting reply", "no one has it open, so the title is read from the start and end of the file"); assert.equal(s0.live, true); assert.equal(s0.permissionMode, "default");
+  const s0 = sum(); assert.equal(s0.project, "probe"); assert.equal(s0.account, "spare"); assert.equal(s0.title, "Greeting reply", "no one has it open, so the title is read from the start and end of the file"); assert.equal(s0.live, true); assert.equal(s0.permissionMode, "default");
   assert.equal(s0.model, "claude-sonnet-5-5", "model comes from SessionStart");
   r.t1.status = "starting"; assert.equal(sum().status, "starting");
   r.t1.status = "busy"; assert.equal(sum().status, "running");
@@ -120,7 +120,7 @@ test("the compact v2_term_state goes to everyone only when something real change
   r.t1.status = "busy"; r.sync(); assert.equal(r.sent.at(-1).status, "running");
   r.t1.buf = SCREEN; r.t1.needsInput = { type: "permission_prompt", message: "m", at: 100 }; r.sync(); r.sync();
   const st = r.sent.at(-1); assert.deepEqual([st.type, st.id, st.status, st.name, st.project], ["v2_term_state", "t1", "needs_you", "probe", "probe"]); assert.equal(st.needs.options.length, 3);
-  assert.deepEqual(r.pushed.map((p) => [p.kind, p.body]), [["needs_you", "Needs your approval"]]); assert.equal(r.pushed[0].title, "probe (personal)"); assert.ok(!JSON.stringify(r.pushed).includes("probe.txt"), "no screen or transcript text in a notification");
+  assert.deepEqual(r.pushed.map((p) => [p.kind, p.body]), [["needs_you", "Needs your approval"]]); assert.equal(r.pushed[0].title, "probe (spare)"); assert.ok(!JSON.stringify(r.pushed).includes("probe.txt"), "no screen or transcript text in a notification");
   r.t1.needsInput = null; r.t1.status = "idle"; r.append(r.eventsFile, ev("StopFailure", { error: "rate_limit", t: 9 })); r.sync();
   assert.deepEqual(r.pushed.map((p) => p.kind), ["needs_you", "failed"]); assert.equal(r.pushed[1].body, "Hit its usage limit");
   r.append(r.eventsFile, ev("UserPromptSubmit")); r.t1.status = "busy"; r.sync(); r.t1.status = "idle"; r.sync();
@@ -146,7 +146,7 @@ test("the HTTP transcript view and the list; an account swap that changes the fi
   const r = rig(); const res = { code: 0, body: null }; const sendJson = (_r, code, body) => { res.code = code; res.body = body; };
   await r.bridge.handleApi({ method: "GET" }, {}, new URL("http://x/api/v2/term/t1/transcript?limit=2"), { sendJson });
   assert.equal(res.code, 200); assert.equal(res.body.items.length, 2); assert.equal(res.body.truncatedBefore, 5); assert.equal(res.body.summary.id, "t1");
-  await r.bridge.handleApi({ method: "GET" }, {}, new URL("http://x/api/v2/term"), { sendJson }); assert.equal(res.body.terminals.length, 1); assert.deepEqual(res.body.accounts.map((a) => a.name), ["spare", "work", "personal"]);
+  await r.bridge.handleApi({ method: "GET" }, {}, new URL("http://x/api/v2/term"), { sendJson }); assert.equal(res.body.terminals.length, 1); assert.deepEqual(res.body.accounts.map((a) => a.name), ["default", "work", "spare"]);
   await r.bridge.handleApi({ method: "GET" }, {}, new URL("http://x/api/v2/term/t99/transcript"), { sendJson }); assert.equal(res.code, 404); assert.equal(res.body.code, "no_such_terminal");
   await r.bridge.handleApi({ method: "GET" }, {}, new URL("http://x/api/v2/term/t1/nothing"), { sendJson }); assert.equal(res.code, 404);
   await r.ask({ type: "v2_term_open", id: "t1" }, "v2_term_snapshot"); r.msgs.length = 0;
@@ -230,24 +230,24 @@ test("send with force: if Claude does not stop in time the message is NOT typed 
 });
 
 test("create: account checked, folder only from a registered project or home, worktree via git, first message once ready", async () => {
-  const gits = []; const git = async (args, cwd) => { gits.push([args, cwd]); if (args[0] === "rev-parse") return "C:\\work\\probe\n"; if (cwd && /notgit/.test(cwd)) throw new Error("fatal"); return ""; };
+  const gits = []; const git = async (args, cwd) => { gits.push([args, cwd]); if (args[0] === "rev-parse") return "C:\\Users\\you\\projects\\example-app\n"; if (cwd && /notgit/.test(cwd)) throw new Error("fatal"); return ""; };
   const r = rig({ git });
   const err = async (m, code) => { const [e] = await r.ask({ type: "v2_term_create", ...m }, "v2_term_error"); assert.equal(e.code, code, JSON.stringify(e)); };
-  await err({ project: "probe", account: "root" }, "unknown_account"); await err({ project: "nope", account: "personal" }, "bad_request"); await err({ cwd: "C:\\Windows", account: "personal" }, "bad_request"); await err({ account: "personal" }, "bad_request");
+  await err({ project: "probe", account: "root" }, "unknown_account"); await err({ project: "nope", account: "spare" }, "bad_request"); await err({ cwd: "C:\\Windows", account: "spare" }, "bad_request"); await err({ account: "spare" }, "bad_request");
   const [c1] = await r.ask({ type: "v2_term_create", project: "probe", account: "work", model: "sonnet", permissionMode: "acceptEdits", name: "Fix it", text: "start here", rid: 4 }, "v2_term_created");
   assert.equal(c1.rid, 4); assert.equal(c1.terminal.id, "t2"); assert.equal(c1.terminal.account, "work"); assert.equal(c1.worktree, null);
-  assert.deepEqual(r.calls.create[0], { cwd: "C:\\work\\probe", name: "Fix it", model: "sonnet", permissionMode: "acceptEdits", account: "work", source: "ui" });
+  assert.deepEqual(r.calls.create[0], { cwd: "C:\\Users\\you\\projects\\example-app", name: "Fix it", model: "sonnet", permissionMode: "acceptEdits", account: "work", source: "ui" });
   assert.ok(await until(() => r.calls.submit.length === 1)); assert.deepEqual(r.calls.submit[0], ["t2", "start here"]); assert.deepEqual(r.calls.ready, ["t2"]);
-  await r.ask({ type: "v2_term_create", cwd: "C:\\work\\probe\\sub\\dir", account: "personal" }, "v2_term_created"); assert.equal(r.calls.create[1].cwd, path.resolve("C:\\work\\probe\\sub\\dir"));
-  await r.ask({ type: "v2_term_create", project: "~", account: "" }, "v2_term_created"); assert.equal(r.calls.create[2].cwd, "C:\\Users\\me"); assert.equal(r.calls.create[2].account, "spare", "default account when none is given");
-  const [c3] = await r.ask({ type: "v2_term_create", project: "probe", account: "personal", worktree: { name: "My Feature!" } }, "v2_term_created");
-  const dest = path.join(r.dir, "wt", "my-feature"); assert.deepEqual(c3.worktree, { branch: "pi/my-feature", dir: dest }); assert.equal(r.calls.create[3].cwd, dest);
-  assert.deepEqual(gits.at(-1), [["worktree", "add", "-b", "pi/my-feature", dest], "C:\\work\\probe"]);
-  const [c4] = await r.ask({ type: "v2_term_create", project: "probe", account: "personal", worktree: true }, "v2_term_created"); assert.match(c4.worktree.branch, /^pi\/[0-9a-f]{6}$/);
+  await r.ask({ type: "v2_term_create", cwd: "C:\\Users\\you\\projects\\example-app\\sub\\dir", account: "spare" }, "v2_term_created"); assert.equal(r.calls.create[1].cwd, path.resolve("C:\\Users\\you\\projects\\example-app\\sub\\dir"));
+  await r.ask({ type: "v2_term_create", project: "~", account: "" }, "v2_term_created"); assert.equal(r.calls.create[2].cwd, "C:\\Users\\you"); assert.equal(r.calls.create[2].account, "default", "default account when none is given");
+  const [c3] = await r.ask({ type: "v2_term_create", project: "probe", account: "spare", worktree: { name: "My Feature!" } }, "v2_term_created");
+  const dest = path.join(r.dir, "wt", "my-feature"); assert.deepEqual(c3.worktree, { branch: "byx/my-feature", dir: dest }); assert.equal(r.calls.create[3].cwd, dest);
+  assert.deepEqual(gits.at(-1), [["worktree", "add", "-b", "byx/my-feature", dest], "C:\\Users\\you\\projects\\example-app"]);
+  const [c4] = await r.ask({ type: "v2_term_create", project: "probe", account: "spare", worktree: true }, "v2_term_created"); assert.match(c4.worktree.branch, /^byx\/[0-9a-f]{6}$/);
   const rr = rig({ git: async () => { throw new Error("fatal: not a git repository"); } });
-  const [e] = await rr.ask({ type: "v2_term_create", project: "probe", account: "personal", worktree: true }, "v2_term_error"); assert.equal(e.code, "not_git"); assert.equal(rr.calls.create.length, 0);
-  const r3 = rig({ createThrows: Object.assign(new Error("permission mode must be one of ..."), { noRetry: true }) }); const [e3] = await r3.ask({ type: "v2_term_create", project: "probe", account: "personal", permissionMode: "bypassPermissions" }, "v2_term_error"); assert.equal(e3.code, "bad_request");
-  const r4 = rig({ createThrows: new Error("too many running terminals (8)") }); const [e4] = await r4.ask({ type: "v2_term_create", project: "probe", account: "personal" }, "v2_term_error"); assert.equal(e4.code, "failed");
+  const [e] = await rr.ask({ type: "v2_term_create", project: "probe", account: "spare", worktree: true }, "v2_term_error"); assert.equal(e.code, "not_git"); assert.equal(rr.calls.create.length, 0);
+  const r3 = rig({ createThrows: Object.assign(new Error("permission mode must be one of ..."), { noRetry: true }) }); const [e3] = await r3.ask({ type: "v2_term_create", project: "probe", account: "spare", permissionMode: "bypassPermissions" }, "v2_term_error"); assert.equal(e3.code, "bad_request");
+  const r4 = rig({ createThrows: new Error("too many running terminals (8)") }); const [e4] = await r4.ask({ type: "v2_term_create", project: "probe", account: "spare" }, "v2_term_error"); assert.equal(e4.code, "failed");
 });
 
 // ---- create, as the new-chat screen uses it: images, attachments, plan mode, models
@@ -269,21 +269,21 @@ test("create with images: they are saved under term-images and the first message
 
 test("create with attachments: the ticks are kept under chat:<terminal id>, and what applies (chat, project, everywhere) goes in front of the first message", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-att-")), store = A.createStore({ file: path.join(dir, "attachments.json") });
-  store.setItem("project:probe", "skill", "ui-check", "on"); store.setItem("everywhere", "memory", "pi-web notes", "on");
+  store.setItem("project:probe", "skill", "ui-check", "on"); store.setItem("everywhere", "memory", "byx notes", "on");
   const r = rig({ attachments: store });
-  const [c] = await r.ask({ type: "v2_term_create", project: "probe", account: "personal", text: "do it", attach: [{ type: "skill", id: "tdd", mode: "on" }, { type: "bogus", id: "x", mode: "on" }, { type: "skill", id: "bad", mode: "maybe" }] }, "v2_term_created");
+  const [c] = await r.ask({ type: "v2_term_create", project: "probe", account: "spare", text: "do it", attach: [{ type: "skill", id: "tdd", mode: "on" }, { type: "bogus", id: "x", mode: "on" }, { type: "skill", id: "bad", mode: "maybe" }] }, "v2_term_created");
   assert.equal(c.terminal.id, "t2"); assert.deepEqual(store.get()["chat:t2"], [{ type: "skill", id: "tdd", mode: "on" }], "only well-formed items are kept");
   assert.ok(await until(() => r.calls.submit.length === 1));
   const sent = r.calls.submit[0][1]; assert.ok(sent.endsWith("\n\ndo it"), sent);
-  assert.match(sent, /^\[pi-web\] Attached to this chat\. skills: tdd, ui-check; memory: pi-web notes\./, "chat and project and everywhere ticks all apply");
-  await r.ask({ type: "v2_term_create", project: "other", account: "personal", text: "elsewhere" }, "v2_term_created");
-  assert.ok(await until(() => r.calls.submit.length === 2)); assert.match(r.calls.submit[1][1], /^\[pi-web\] Attached to this chat\. memory: pi-web notes\.[^\n]*\n\nelsewhere$/, "another project only gets what applies there");
+  assert.match(sent, /^\[byx\] Attached to this chat\. skills: tdd, ui-check; memory: byx notes\./i, "chat and project and everywhere ticks all apply");
+  await r.ask({ type: "v2_term_create", project: "other", account: "spare", text: "elsewhere" }, "v2_term_created");
+  assert.ok(await until(() => r.calls.submit.length === 2)); assert.match(r.calls.submit[1][1], /^\[byx\] Attached to this chat\. memory: Byx notes\.[^\n]*\n\nelsewhere$/i, "another project only gets what applies there");
   const none = rig({ attachments: A.createStore({ file: path.join(dir, "empty.json") }) });
-  await none.ask({ type: "v2_term_create", project: "probe", account: "personal", text: "plain" }, "v2_term_created"); assert.ok(await until(() => none.calls.submit.length === 1)); assert.equal(none.calls.submit[0][1], "plain", "nothing attached, nothing added");
+  await none.ask({ type: "v2_term_create", project: "probe", account: "spare", text: "plain" }, "v2_term_created"); assert.ok(await until(() => none.calls.submit.length === 1)); assert.equal(none.calls.submit[0][1], "plain", "nothing attached, nothing added");
 });
 
 test("create: plan first is permissionMode plan, the default is 'default', models are passed as given (Claude aliases, Z.ai ids on the glm account)", async () => {
-  const r = rig({ createAccounts: ["spare", "work", "personal", "glm"] });
+  const r = rig({ createAccounts: ["default", "work", "spare", "glm"] });
   await r.ask({ type: "v2_term_create", project: "probe", account: "work", model: "haiku", permissionMode: "plan", text: "plan it" }, "v2_term_created");
   assert.equal(r.calls.create[0].permissionMode, "plan"); assert.equal(r.calls.create[0].model, "haiku");
   const [c] = await r.ask({ type: "v2_term_create", project: "probe", account: "glm", model: "glm-5.3-highspeed" }, "v2_term_created");
@@ -296,34 +296,34 @@ test("create: a reused terminal id never inherits the ticks of the chat that had
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-reuse-")), store = A.createStore({ file: path.join(dir, "attachments.json") });
   store.setItem("chat:t2", "skill", "stale", "on");                       // left over from a removed terminal whose id comes round again
   const r = rig({ attachments: store });
-  await r.ask({ type: "v2_term_create", project: "probe", account: "personal", text: "fresh" }, "v2_term_created");
+  await r.ask({ type: "v2_term_create", project: "probe", account: "spare", text: "fresh" }, "v2_term_created");
   assert.equal(store.get()["chat:t2"], undefined, "the stale scope is cleared when t2 is made again");
   assert.ok(await until(() => r.calls.submit.length === 1)); assert.equal(r.calls.submit[0][1], "fresh", "and its ticks do not reach the new chat's first message");
-  await r.ask({ type: "v2_term_create", project: "probe", account: "personal", attach: [{ type: "skill", id: "tdd", mode: "on" }] }, "v2_term_created");
+  await r.ask({ type: "v2_term_create", project: "probe", account: "spare", attach: [{ type: "skill", id: "tdd", mode: "on" }] }, "v2_term_created");
   assert.deepEqual(store.get()["chat:t3"], [{ type: "skill", id: "tdd", mode: "on" }], "ticks are kept with no message"); await new Promise((x) => setTimeout(x, 40)); assert.equal(r.calls.submit.length, 1, "nothing was typed into the terminal");
 });
 
 test("create: images are saved before a worktree or a terminal exists; a failure after that removes the terminal, the worktree and its branch, the ticks and the files", async () => {
-  const gits = []; const git = async (args, cwd) => { gits.push(args.join(" ")); if (args[0] === "rev-parse") return "C:\\work\\probe\n"; return ""; };
+  const gits = []; const git = async (args, cwd) => { gits.push(args.join(" ")); if (args[0] === "rev-parse") return "C:\\Users\\you\\projects\\example-app\n"; return ""; };
   const imgDir = (r) => path.join(r.dir, "term-images"), imgs = (r) => (fs.existsSync(imgDir(r)) ? fs.readdirSync(imgDir(r)) : []);
   // 1. the images cannot be written: nothing else was started
   const r1 = rig({ git }); fs.writeFileSync(imgDir(r1), "a file where the folder should be");
-  const [e1] = await r1.ask({ type: "v2_term_create", project: "probe", account: "personal", worktree: true, images: [{ mimeType: "image/png", data: PNG }] }, "v2_term_error");
+  const [e1] = await r1.ask({ type: "v2_term_create", project: "probe", account: "spare", worktree: true, images: [{ mimeType: "image/png", data: PNG }] }, "v2_term_error");
   assert.equal(e1.code, "failed"); assert.equal(r1.calls.create.length, 0); assert.deepEqual(gits, [], "no git call at all, so no worktree");
   // 2. the terminal cannot start: the worktree and the branch go, and so do the saved images
   const r2 = rig({ git, createThrows: new Error("too many running terminals (8)") });
-  const [e2] = await r2.ask({ type: "v2_term_create", project: "probe", account: "personal", worktree: { name: "wt-a" }, images: [{ mimeType: "image/png", data: PNG }] }, "v2_term_error");
+  const [e2] = await r2.ask({ type: "v2_term_create", project: "probe", account: "spare", worktree: { name: "wt-a" }, images: [{ mimeType: "image/png", data: PNG }] }, "v2_term_error");
   assert.equal(e2.code, "failed"); assert.deepEqual(imgs(r2), [], "the image files are removed");
-  assert.ok(gits.some((g) => /^worktree add -b pi\/wt-a /.test(g))); assert.ok(gits.some((g) => /^worktree remove --force .*wt-a$/.test(g)), gits.join(" | ")); assert.ok(gits.includes("branch -D pi/wt-a"));
+  assert.ok(gits.some((g) => /^worktree add -b byx\/wt-a /.test(g))); assert.ok(gits.some((g) => /^worktree remove --force .*wt-a$/.test(g)), gits.join(" | ")); assert.ok(gits.includes("branch -D byx/wt-a"));
   // 3. the ticks cannot be saved: the terminal is removed (not just killed), with its worktree and files
   gits.length = 0;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-fail-")), real = A.createStore({ file: path.join(dir, "attachments.json") });
   const store = { get: real.get, replaceScope: (s, items) => { if (items.length) throw new Error("disk full"); return real.replaceScope(s, items); } };
   const r3 = rig({ git, attachments: store });
-  const [e3] = await r3.ask({ type: "v2_term_create", project: "probe", account: "personal", worktree: { name: "wt-b" }, text: "x", attach: [{ type: "skill", id: "tdd", mode: "on" }], images: [{ mimeType: "image/png", data: PNG }] }, "v2_term_error");
+  const [e3] = await r3.ask({ type: "v2_term_create", project: "probe", account: "spare", worktree: { name: "wt-b" }, text: "x", attach: [{ type: "skill", id: "tdd", mode: "on" }], images: [{ mimeType: "image/png", data: PNG }] }, "v2_term_error");
   assert.equal(e3.code, "failed"); assert.match(e3.error, /could not save the attachments: disk full/);
   assert.deepEqual(r3.calls.remove, ["t2"], "removed, so no ghost terminal"); assert.equal(r3.T.has("t2"), false); assert.deepEqual(imgs(r3), []);
-  assert.ok(gits.some((g) => /^worktree remove --force .*wt-b$/.test(g))); assert.ok(gits.includes("branch -D pi/wt-b")); assert.equal(r3.calls.submit.length, 0);
+  assert.ok(gits.some((g) => /^worktree remove --force .*wt-b$/.test(g))); assert.ok(gits.includes("branch -D byx/wt-b")); assert.equal(r3.calls.submit.length, 0);
 });
 
 test("resume and stop pass through and report the status", async () => {
@@ -338,70 +338,6 @@ const post = async (r, id, body, method = "POST") => {
   await r.bridge.handleApi({ method }, {}, new URL("http://x/api/v2/term/" + id + "/swap"), { sendJson: (_r, code, b) => { res.code = code; res.body = b; }, readJson: async () => body, needPost });
   return res;
 };
-test("swap: copy, stop, resume on the new account with the same id and session; a marker joins the stream; progress is broadcast", async () => {
-  const r = rig(); await r.ask({ type: "v2_term_open", id: "t1" }, "v2_term_snapshot"); r.msgs.length = 0;
-  const res = await post(r, "t1", { to: "work" });
-  assert.equal(res.code, 200); assert.equal(res.body.ok, true); assert.deepEqual([res.body.id, res.body.from, res.body.to, res.body.resumed], ["t1", "personal", "work", true]); assert.equal(res.body.marker.type, "swap");
-  assert.deepEqual(r.calls.copy, [["t1", "work"]]); assert.deepEqual(r.calls.kill, ["t1"]); assert.deepEqual(r.calls.resume, [["t1", "work"]], "resumed on the new account"); assert.equal(r.t1.account, "work"); assert.equal(r.t1.sid, SID);
-  assert.deepEqual(r.sent.filter((m) => m.type === "v2_term_swap").map((m) => m.step), ["copying", "stopping", "resuming", "done"]);
-  assert.ok(r.msgs.some((m) => m.type === "v2_term_items" && m.upserts[0].type === "swap" && m.upserts[0].to === "work"), "subscribers see the marker");
-  const snap = r.bridge.snapshot("t1"); assert.equal(snap.items.at(-1).type, "swap"); assert.equal(snap.summary.account, "work");
-});
-test("swap: refused when the terminal is working or waiting, on the same account, an unknown account, or twice at once", async () => {
-  const r = rig(); r.t1.status = "busy"; let res = await post(r, "t1", { to: "work" }); assert.deepEqual([res.code, res.body.code], [409, "busy"]);
-  r.t1.status = "idle"; r.t1.needsInput = { type: "permission_prompt", message: "m", at: 1 }; res = await post(r, "t1", { to: "work" }); assert.equal(res.body.code, "busy"); r.t1.needsInput = null;
-  res = await post(r, "t1", { to: "personal" }); assert.deepEqual([res.code, res.body.code], [400, "bad_request"]); res = await post(r, "t1", { to: "root" }); assert.equal(res.body.code, "unknown_account");
-  res = await post(r, "t7", { to: "work" }); assert.equal(res.code, 404); res = await post(r, "t1", {}, "GET"); assert.equal(res.code, 405);
-  assert.deepEqual(r.calls.copy, [], "nothing was touched"); assert.equal(r.t1.account, "personal");
-  const [a, b] = await Promise.all([post(r, "t1", { to: "work" }), post(r, "t1", { to: "spare" })]); assert.ok([a.code, b.code].includes(409), "the second concurrent swap is refused");
-});
-test("swap: if the new account will not start, the terminal goes back to the old one and the error says so", async () => {
-  const r = rig({ resumeExits: true }); const res = await post(r, "t1", { to: "work" });
-  assert.deepEqual([res.code, res.body.ok, res.body.code], [500, false, "failed"]); assert.match(res.body.error, /back on personal/); assert.equal(r.t1.account, "personal");
-  assert.deepEqual(r.calls.resume, [["t1", "work"], ["t1", "personal"]]); assert.ok(r.sent.some((m) => m.type === "v2_term_swap" && m.step === "failed" && m.error));
-  const r2 = rig({ resumeThrows: new Error("too many running terminals") }); const res2 = await post(r2, "t1", { to: "work" }); assert.equal(res2.body.ok, false); assert.equal(r2.t1.account, "personal");
-});
-test("swap: no transcript to copy -> a fresh terminal on the new account that starts with a hand-off note (no history is invented)", async () => {
-  const r = rig({ copyFails: true }); r.t1.lastPrompt = "ignored because the transcript has it";
-  const res = await post(r, "t1", { to: "spare" });
-  assert.equal(res.code, 200); assert.deepEqual([res.body.resumed, res.body.handoff, res.body.previousId, res.body.id], [false, true, "t1", "t2"]); assert.deepEqual(r.calls.kill, [], "the old terminal is left alone, still on its own account"); assert.equal(r.t1.account, "personal"); assert.ok(r.t1.p);
-  assert.equal(res.body.carryOn, undefined, "the hand-off text is not sent back to the browser"); assert.deepEqual(r.calls.create[0].allowedTools, ["Bash(git:*)"], "the allowed tools carry over"); assert.deepEqual(r.calls.create[0].disallowedTools, ["WebFetch"]);
-  assert.equal(r.calls.create[0].account, "spare"); assert.equal(r.calls.create[0].cwd, "C:\\work\\probe"); assert.equal(r.calls.resume.length, 0, "no resume: there is nothing to resume from");
-  assert.ok(await until(() => r.calls.submit.length === 1)); const [id, text] = r.calls.submit[0]; assert.equal(id, "t2");
-  assert.match(text, /account personal and is continuing on spare/); assert.match(text, /Create a file named probe\.txt/); assert.match(text, /I created `probe\.txt`/);
-  assert.equal(r.bridge.snapshot("t2").items.at(-1).to, "spare", "the marker is on the new terminal");
-});
-test("swap (user): the target must be logged in and under the limit; nothing is touched when it is not; no prompt is typed for a user move", async () => {
-  const r = rig({ usage: async () => [{ name: "work", percent: 20, loggedIn: false }, { name: "spare", percent: 95, loggedIn: true }, { name: "personal", percent: 10, loggedIn: true }] });
-  let res = await post(r, "t1", { to: "work" }); assert.deepEqual([res.code, res.body.code], [409, "not_logged_in"]); assert.match(res.body.error, /not logged in/);
-  res = await post(r, "t1", { to: "spare" }); assert.deepEqual([res.code, res.body.code], [409, "over_limit"]); assert.match(res.body.error, /95% of its limit/);
-  assert.deepEqual(r.calls.copy, []); assert.deepEqual(r.calls.kill, []); assert.equal(r.sent.filter((m) => m.type === "v2_term_swap").length, 0, "a refusal broadcasts no steps");
-  const r2 = rig({ usage: async () => [{ name: "work", percent: 20, loggedIn: true }] }); res = await post(r2, "t1", { to: "work" }); assert.equal(res.code, 200);
-  assert.deepEqual(r2.calls.submit, [], "reason user: no carry-on prompt"); assert.ok(r2.sent.filter((m) => m.type === "v2_term_swap").every((m) => m.reason === "user"));
-  assert.deepEqual([r2.t1.allowedTools, r2.t1.disallowedTools], [["Bash(git:*)"], ["WebFetch"]], "the same terminal keeps its tools");
-});
-test("swap route with reason guard goes through the guard (its phases, its refusals); an empty `to` is the guard's 'stay'; other reasons are refused", async () => {
-  const seen = []; const guard = { choose: async (id, to) => { seen.push([id, to]); if (to === "nobody") throw Object.assign(new Error("unknown account"), { code: "unknown_account" }); return to ? { ok: true, id, from: "personal", to, resumed: true, handoff: false } : { ok: true, declined: true }; } };
-  const r = rig({ guard });
-  let res = await post(r, "t1", { to: "work", reason: "guard" }); assert.equal(res.code, 200); assert.deepEqual(res.body, { ok: true, id: "t1", from: "personal", to: "work", resumed: true, handoff: false });
-  res = await post(r, "t1", { to: "", reason: "guard" }); assert.deepEqual([res.code, res.body.declined], [200, true]);
-  res = await post(r, "t1", { to: "nobody", reason: "guard" }); assert.deepEqual([res.code, res.body.code], [400, "unknown_account"]);
-  assert.deepEqual(seen, [["t1", "work"], ["t1", ""], ["t1", "nobody"]]); assert.deepEqual(r.calls.copy, [], "the bridge itself did not move anything");
-  for (const reason of ["rate_limit", "not_logged_in", "root"]) { res = await post(r, "t1", { to: "work", reason }); assert.deepEqual([res.code, res.body.code], [400, "bad_request"], reason + " is not a browser reason"); }
-  const off = await post(rig(), "t1", { to: "work", reason: "guard" }); assert.deepEqual([off.code, off.body.code], [409, "no_prompt"], "no guard configured");
-});
-test("swap of a stopped terminal only moves it; Resume starts it on the new account", async () => {
-  const r = rig(); r.t1.p = null; r.sync(); const res = await post(r, "t1", { to: "work" });
-  assert.equal(res.body.resumed, false); assert.equal(r.t1.account, "work"); assert.equal(r.calls.resume.length, 0); assert.equal(r.calls.kill.length, 0);
-});
-
-test("swap (user) with carryOn:true carries the last message on after the move; the carry-on flag must be exactly true", async () => {
-  const usage = async () => [{ name: "work", percent: 20, loggedIn: true }];
-  const r = rig({ usage }); const res = await post(r, "t1", { to: "work", carryOn: true }); assert.equal(res.code, 200); assert.equal(res.body.carryOn, undefined, "the prompt text stays on the server");
-  assert.ok(await until(() => r.calls.submit.length === 1)); assert.equal(r.calls.submit[0][0], "t1"); assert.match(r.calls.submit[0][1], /swapped for the work account/); assert.match(r.calls.submit[0][1], /last message/);
-  const r2 = rig({ usage }); await post(r2, "t1", { to: "work", carryOn: "yes" }); await new Promise((x) => setTimeout(x, 60)); assert.deepEqual(r2.calls.submit, [], "only the boolean true counts");
-});
-
 test("model chip: /model <alias> is typed into an idle terminal (Claude aliases for Claude, glm ids for glm), the terminal remembers it, and a busy one is refused", async () => {
   const r = rig(); r.sync();
   let m = await r.ask({ type: "v2_term_model", id: "t1", model: "haiku", rid: 1 }, "v2_term_ack"); assert.equal(m[0].op, "model"); assert.equal(m[0].changed, true);
@@ -425,7 +361,7 @@ test("model chip: Claude Code's 'Switch model?' question (a conversation with hi
 test("mode chip: the same terminal is stopped and resumed with the new permission mode; busy is refused; a failed restart goes back to the old mode", async () => {
   const r = rig(); r.sync();
   let m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_ack"); assert.equal(m[0].mode, "plan"); assert.equal(m[0].restarted, true);
-  assert.deepEqual(r.calls.mode, [["t1", "plan"]]); assert.deepEqual(r.calls.kill, ["t1"]); assert.deepEqual(r.calls.resume, [["t1", "personal"]], "the same id, the same account"); assert.deepEqual(r.calls.resumeOpts, [{ fresh: false }]);
+  assert.deepEqual(r.calls.mode, [["t1", "plan"]]); assert.deepEqual(r.calls.kill, ["t1"]); assert.deepEqual(r.calls.resume, [["t1", "spare"]], "the same id, the same account"); assert.deepEqual(r.calls.resumeOpts, [{ fresh: false }]);
   assert.equal(r.T.size, 1, "no second terminal"); assert.ok(r.t1.p, "running again"); assert.equal(r.calls.create.length, 0);
   m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 2 }, "v2_term_ack"); assert.equal(m[0].restarted, false, "already in that mode: no restart"); assert.equal(r.calls.kill.length, 1);
   m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "auto", rid: 3 }, "v2_term_error"); assert.match(m[0].error, /mode must be one of/);
@@ -466,23 +402,13 @@ test("while a model or mode change is in flight nothing else types into the term
   const after = await r.ask({ type: "v2_term_send", id: "t1", text: "hi", rid: 9 }, "v2_term_ack"); assert.equal(after[0].op, "send");
 });
 
-test("a message is refused while the usage guard is pausing, compacting or moving the terminal (the page keeps it queued and retries); choose and no guard let it through", async () => {
-  const r = rig(); r.sync();
-  for (const phase of ["pausing", "compacting", "moving"]) {
-    r.t1.guard = { phase }; const m = await r.ask({ type: "v2_term_send", id: "t1", text: "hi", rid: phase }, "v2_term_error"); assert.equal(m[0].code, "busy", phase); assert.match(m[0].error, /usage guard/);
-  }
-  assert.deepEqual(r.calls.submit, []);
-  r.t1.guard = { phase: "choose" }; const ok = await r.ask({ type: "v2_term_send", id: "t1", text: "while you decide", rid: 2 }, "v2_term_ack"); assert.equal(ok[0].op, "send");
-  r.t1.guard = { phase: "compacting" }; const mm = await r.ask({ type: "v2_term_model", id: "t1", model: "opus", rid: 3 }, "v2_term_error"); assert.equal(mm[0].code, "busy"); assert.deepEqual(r.calls.typed, [], "no /model typed over the guard's /compact");
-});
-
 test("mode chip failures say what is really running: old process would not stop (still the old mode), new process up but signed out (the new mode stands), new process died (old mode, started again)", async () => {
   const stuck = rig({ killStays: true }); stuck.sync();
   let m = await stuck.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_error");
   assert.match(m[0].error, /did not stop, so it is still running in default mode/); assert.doesNotMatch(m[0].error, /back in/); assert.equal(stuck.t1.permissionMode, "default", "recorded mode = running mode"); assert.equal(stuck.calls.resume.length, 0, "no second process started over the first"); assert.equal(stuck.t1.changing, false);
   const login = rig({ waitCode: "not_logged_in" }); login.sync();
   m = await login.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_error");
-  assert.match(m[0].error, /restarted in plan mode, but personal is signed out/); assert.doesNotMatch(m[0].error, /back in default/); assert.equal(login.t1.permissionMode, "plan", "the process runs with --permission-mode plan: that is what is recorded"); assert.ok(login.t1.p); assert.equal(login.calls.resume.length, 1);
+  assert.match(m[0].error, /restarted in plan mode, but spare is signed out/); assert.doesNotMatch(m[0].error, /back in default/); assert.equal(login.t1.permissionMode, "plan", "the process runs with --permission-mode plan: that is what is recorded"); assert.ok(login.t1.p); assert.equal(login.calls.resume.length, 1);
   const died = rig({ resumeExits: true }); died.sync();
   m = await died.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_error");
   assert.match(m[0].error, /could not restart in plan mode/); assert.match(m[0].error, /back in default mode/); assert.equal(died.t1.permissionMode, "default"); assert.ok(died.t1.p); assert.equal(died.calls.resume.length, 2);
@@ -491,8 +417,8 @@ test("mode chip failures say what is really running: old process would not stop 
   m = await dead.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_error"); assert.match(m[0].error, /the terminal is stopped, press Resume/); assert.equal(dead.t1.permissionMode, "default");
 });
 
-// ---- "Continue in Claude Code" on an earlier pi chat (pi-history.js): a NEW terminal that starts with a hand-off note
-const PI_CHAT = (over = {}) => ({ id: "2026-11-13T00-21-51-349Z_aaaa1111", name: "Fix the login page", cwd: "C:\\work\\probe\\sub", model: "sonnet", account: "work", at: 1, messages: [
+// ---- "Continue in Claude Code" on an earlier chat (earlier-history.js): a NEW terminal that starts with a hand-off note
+const EARLIER_CHAT = (over = {}) => ({ id: "2026-11-13T00-21-51-349Z_aaaa1111", name: "Fix the login page", cwd: "C:\\Users\\you\\projects\\example-app\\sub", model: "sonnet", account: "work", at: 1, messages: [
   { role: "user", content: [{ type: "text", text: "the login page 500s on submit" }] },
   { role: "assistant", content: [{ type: "text", text: "I will look at the handler." }, { type: "toolCall", id: "c1", name: "bash", arguments: "{\"command\":\"ls\"}" }] },
   { role: "toolResult", toolCallId: "c1", toolName: "bash", content: [{ type: "text", text: "TOOL-OUTPUT-NOT-IN-NOTE" }] },
@@ -500,53 +426,51 @@ const PI_CHAT = (over = {}) => ({ id: "2026-11-13T00-21-51-349Z_aaaa1111", name:
   { role: "user", content: [{ type: "text", text: "now add a test" }] }], ...over });
 const fakeHist = (chat) => ({ read: (id) => (chat && id === chat.id ? { ok: true, chat } : { ok: false, code: "no_such_chat", error: "no such earlier chat" }) });
 
-test("continue an earlier pi chat: a new terminal in the chat's own folder when it is a project, the last account, and a hand-off note as the first message", async () => {
-  const chat = PI_CHAT(), r = rig({ piHistory: fakeHist(chat), dirExists: () => true });
-  const [c] = await r.ask({ type: "v2_term_continue", piId: chat.id, rid: 9 }, "v2_term_created");
+test("continue an earlier chat: a new terminal in the chat's own folder when it is a project, the last account, and a hand-off note as the first message", async () => {
+  const chat = EARLIER_CHAT(), r = rig({ earlierHistory: fakeHist(chat), dirExists: () => true });
+  const [c] = await r.ask({ type: "v2_term_continue", earlierId: chat.id, rid: 9 }, "v2_term_created");
   assert.equal(c.rid, 9); assert.equal(c.terminal.account, "work", "the chat's last account (signed in)");
-  assert.deepEqual(c.handoff, { from: chat.id, turns: 8, folderFellBack: false, cwd: "C:\\work\\probe\\sub" });
-  assert.equal(r.calls.create.length, 1); assert.equal(r.calls.create[0].cwd, path.resolve("C:\\work\\probe\\sub")); assert.equal(r.calls.create[0].name, "Fix the login page"); assert.equal(r.calls.create[0].permissionMode, "default");
+  assert.deepEqual(c.handoff, { from: chat.id, turns: 8, folderFellBack: false, cwd: "C:\\Users\\you\\projects\\example-app\\sub" });
+  assert.equal(r.calls.create.length, 1); assert.equal(r.calls.create[0].cwd, path.resolve("C:\\Users\\you\\projects\\example-app\\sub")); assert.equal(r.calls.create[0].name, "Fix the login page"); assert.equal(r.calls.create[0].permissionMode, "default");
   assert.ok(await until(() => r.calls.submit.length === 1)); const note = r.calls.submit[0][1];
-  assert.match(note, /^\[pi-web earlier chat\] You are continuing an earlier pi chat \(Fix the login page\)/);
-  assert.match(note, /It ran in C:\\work\\probe\\sub\./); assert.doesNotMatch(note, /home folder/);
+  assert.match(note, /^\[Byx earlier chat\] You are continuing an earlier chat \(Fix the login page\)/);
+  assert.match(note, /It ran in C:\\Users\\you\\projects\\example-app\\sub\./); assert.doesNotMatch(note, /home folder/);
   assert.match(note, /You asked: the login page 500s on submit\nClaude replied: I will look at the handler\.\nClaude replied: The handler reads req\.body\.email before parsing\. Fixed in auth\.js\.\nYou asked: now add a test/, "the last turns, oldest first");
   assert.doesNotMatch(note, /TOOL-OUTPUT-NOT-IN-NOTE/, "tool output stays out of the note");
 });
 
-test("continue: a folder pi-web does not list, or one that is gone, falls back to home and the note says so; a signed-out last account falls back to the default", async () => {
-  const outside = PI_CHAT({ cwd: "C:\\Windows\\elsewhere" }), r = rig({ piHistory: fakeHist(outside), dirExists: () => true });
-  r.terms.accounts = async () => [{ name: "work", loggedIn: false }, { name: "spare", loggedIn: true }];
-  const [c] = await r.ask({ type: "v2_term_continue", piId: outside.id }, "v2_term_created");
-  assert.equal(r.calls.create[0].cwd, "C:\\Users\\me"); assert.equal(c.handoff.folderFellBack, true); assert.equal(c.handoff.cwd, "C:\\Windows\\elsewhere");
-  assert.equal(r.calls.create[0].account, "spare", "work is signed out: the usual default");
-  assert.ok(await until(() => r.calls.submit.length === 1)); assert.match(r.calls.submit[0][1], /which is not a project pi-web knows, so this terminal runs in the home folder instead/);
-  const gone = PI_CHAT(), g = rig({ piHistory: fakeHist(gone), dirExists: (p) => !/sub$/.test(p) });
-  const [c2] = await g.ask({ type: "v2_term_continue", piId: gone.id }, "v2_term_created"); assert.equal(c2.handoff.folderFellBack, true); assert.equal(g.calls.create[0].cwd, "C:\\Users\\me", "a registered folder that no longer exists is not used");
+test("continue: a folder Byx does not list, or one that is gone, falls back to home and the note says so", async () => {
+  const outside = EARLIER_CHAT({ cwd: "C:\\Windows\\elsewhere" }), r = rig({ earlierHistory: fakeHist(outside), dirExists: () => true });
+  const [c] = await r.ask({ type: "v2_term_continue", earlierId: outside.id }, "v2_term_created");
+  assert.equal(r.calls.create[0].cwd, "C:\\Users\\you"); assert.equal(c.handoff.folderFellBack, true); assert.equal(c.handoff.cwd, "C:\\Windows\\elsewhere");
+  assert.ok(await until(() => r.calls.submit.length === 1)); assert.match(r.calls.submit[0][1], /which is not a project Byx knows, so this terminal runs in the home folder instead/);
+  const gone = EARLIER_CHAT(), g = rig({ earlierHistory: fakeHist(gone), dirExists: (p) => !/sub$/.test(p) });
+  const [c2] = await g.ask({ type: "v2_term_continue", earlierId: gone.id }, "v2_term_created"); assert.equal(c2.handoff.folderFellBack, true); assert.equal(g.calls.create[0].cwd, "C:\\Users\\you", "a registered folder that no longer exists is not used");
 });
 
 test("continue: an account can be chosen, a bad one, an unknown chat and a server without history are refused, and nothing is started for any of them", async () => {
-  const chat = PI_CHAT(), r = rig({ piHistory: fakeHist(chat), dirExists: () => true });
-  const [c] = await r.ask({ type: "v2_term_continue", piId: chat.id, account: "personal" }, "v2_term_created"); assert.equal(r.calls.create[0].account, "personal");
+  const chat = EARLIER_CHAT(), r = rig({ earlierHistory: fakeHist(chat), dirExists: () => true });
+  const [c] = await r.ask({ type: "v2_term_continue", earlierId: chat.id, account: "spare" }, "v2_term_created"); assert.equal(r.calls.create[0].account, "spare");
   const err = async (rr, m, code) => { const [e] = await rr.ask({ type: "v2_term_continue", ...m }, "v2_term_error"); assert.equal(e.code, code, JSON.stringify(e)); assert.equal(rr.calls.create.length, 0); };
-  const r2 = rig({ piHistory: fakeHist(chat), dirExists: () => true });
-  await err(r2, { piId: chat.id, account: "root" }, "unknown_account"); await err(r2, { piId: "nope" }, "failed"); await err(r2, { piId: "../../etc/passwd" }, "failed"); await err(r2, {}, "failed");
-  await err(rig(), { piId: chat.id }, "bad_request");
+  const r2 = rig({ earlierHistory: fakeHist(chat), dirExists: () => true });
+  await err(r2, { earlierId: chat.id, account: "root" }, "unknown_account"); await err(r2, { earlierId: "nope" }, "failed"); await err(r2, { earlierId: "../../etc/passwd" }, "failed"); await err(r2, {}, "failed");
+  await err(rig(), { earlierId: chat.id }, "bad_request");
   assert.ok(c.terminal.id);
 });
 
 test("continue is idempotent per request id: a retry (lost answer, second click, reconnect) gets the first answer and starts no second terminal; another id starts another; a failure is forgotten", async () => {
-  const chat = PI_CHAT(), r = rig({ piHistory: fakeHist(chat), dirExists: () => true });
-  const [a] = await r.ask({ type: "v2_term_continue", piId: chat.id, rid: "pc1-100" }, "v2_term_created");
-  const [b] = await r.ask({ type: "v2_term_continue", piId: chat.id, rid: "pc1-100" }, "v2_term_created");
+  const chat = EARLIER_CHAT(), r = rig({ earlierHistory: fakeHist(chat), dirExists: () => true });
+  const [a] = await r.ask({ type: "v2_term_continue", earlierId: chat.id, rid: "pc1-100" }, "v2_term_created");
+  const [b] = await r.ask({ type: "v2_term_continue", earlierId: chat.id, rid: "pc1-100" }, "v2_term_created");
   assert.equal(r.calls.create.length, 1, "one terminal for one request id"); assert.equal(b.terminal.id, a.terminal.id); assert.equal(b.rid, "pc1-100", "the retry's answer carries its request id");
   assert.ok(await until(() => r.calls.submit.length === 1)); await new Promise((x) => setTimeout(x, 50)); assert.equal(r.calls.submit.length, 1, "the hand-off note was sent once");
-  const [c] = await r.ask({ type: "v2_term_continue", piId: chat.id, rid: "pc2-200" }, "v2_term_created"); assert.notEqual(c.terminal.id, a.terminal.id); assert.equal(r.calls.create.length, 2);
+  const [c] = await r.ask({ type: "v2_term_continue", earlierId: chat.id, rid: "pc2-200" }, "v2_term_created"); assert.notEqual(c.terminal.id, a.terminal.id); assert.equal(r.calls.create.length, 2);
   // no request id: nothing is remembered (the old behaviour)
-  await r.ask({ type: "v2_term_continue", piId: chat.id }, "v2_term_created"); await r.ask({ type: "v2_term_continue", piId: chat.id }, "v2_term_created"); assert.equal(r.calls.create.length, 4);
+  await r.ask({ type: "v2_term_continue", earlierId: chat.id }, "v2_term_created"); await r.ask({ type: "v2_term_continue", earlierId: chat.id }, "v2_term_created"); assert.equal(r.calls.create.length, 4);
   // a failed request is forgotten at once, so the same id can be tried again
   const real = r.terms.create; let boom = true; r.terms.create = (x) => { if (boom) { boom = false; throw new Error("too many running terminals (8)"); } return real(x); };
-  const [e] = await r.ask({ type: "v2_term_continue", piId: chat.id, rid: "pc3-300" }, "v2_term_error"); assert.equal(e.code, "failed");
-  const [ok] = await r.ask({ type: "v2_term_continue", piId: chat.id, rid: "pc3-300" }, "v2_term_created"); assert.ok(ok.terminal.id);
+  const [e] = await r.ask({ type: "v2_term_continue", earlierId: chat.id, rid: "pc3-300" }, "v2_term_error"); assert.equal(e.code, "failed");
+  const [ok] = await r.ask({ type: "v2_term_continue", earlierId: chat.id, rid: "pc3-300" }, "v2_term_created"); assert.ok(ok.terminal.id);
 });
 
 test("start() polls on its own and stop() lets go of the terminals", async () => {
@@ -636,17 +560,6 @@ test("no emulator (terms.screenLines missing): a hook prompt is still read from 
   const r = rig(); r.t1.needsInput = { type: "permission_prompt", message: "m", at: 9 }; r.t1.buf = SCREEN; r.sync();
   const n = sumOf(r).needs; assert.equal(n.kind, "permission"); assert.ok(n.options.length >= 2);
   r.t1.needsInput = null; r.sync(); r.sync(); assert.equal(sumOf(r).status, "idle");
-});
-
-test("startFrom: a chat begun from a terminal (a /btw answer) uses its folder and creatable account, and its first message is the text", async () => {
-  const r = rig({ dirExists: () => true });
-  const out = await r.bridge.startFrom("t1", { name: "Side: why", text: "background" });
-  assert.equal(out.type, "v2_term_created"); assert.equal(out.terminal.id, "t2");
-  assert.deepEqual([r.calls.create[0].cwd, r.calls.create[0].account, r.calls.create[0].name], ["C:\\work\\probe", "personal", "Side: why"]);
-  assert.ok(await until(() => r.calls.submit.length === 1)); assert.deepEqual(r.calls.submit[0], ["t2", "background"]);
-  await assert.rejects(r.bridge.startFrom("nope", { text: "x" }), /no such terminal/);
-  const gone = rig({ dirExists: () => false }); await gone.bridge.startFrom("t1", { text: "x" });
-  assert.equal(gone.calls.create[0].cwd, "C:\\Users\\me", "a folder that no longer exists falls back to home");
 });
 
 test("held permission (PermissionRequest hook): the card comes from the request, and the answer goes back through the hook, never as a keypress", async () => {

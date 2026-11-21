@@ -10,7 +10,7 @@ function rig(over = {}) {
     waitReady: async (t) => { calls.ready.push(t.id); if (over.readyThrows) throw over.readyThrows; },
     submit: async (id, text) => { calls.submit.push([id, text]); },
   };
-  const CHAT = createChatStarter({ terms, creatable: ["spare", "work", "glm"], defaultAccount: () => "spare", log: (s) => calls.log.push(s) });
+  const CHAT = createChatStarter({ terms, creatable: ["default", "work", "glm"], defaultAccount: () => "default", log: (s) => calls.log.push(s) });
   return { CHAT, calls };
 }
 
@@ -22,7 +22,7 @@ test("creates the terminal with the account, then types the first message once c
 
 test("no account asked for: the default one; a glm (non-Claude) account is allowed", () => {
   const { CHAT, calls } = rig(); CHAT.start({ cwd: "x" }); CHAT.start({ cwd: "x", account: "glm" });
-  assert.equal(calls.create[0].account, "spare"); assert.equal(calls.create[1].account, "glm"); assert.equal(calls.create[0].permissionMode, "default");
+  assert.equal(calls.create[0].account, "default"); assert.equal(calls.create[1].account, "glm"); assert.equal(calls.create[0].permissionMode, "default");
 });
 
 test("an unknown account is refused with a code, and nothing is created", () => {

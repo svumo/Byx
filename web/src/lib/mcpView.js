@@ -1,4 +1,4 @@
-// One MCP server row (wf_overview.mcp) -> what the Library list and detail show. DOM-free (unit-tested in node).
+// One MCP server row (GET /api/v2/mcp) -> what the Library list and detail show. DOM-free (unit-tested in node).
 // `ready` = it can start: the definition has a command or url, and every ${ENV} it needs is set on the server.
 export function mcpView(s) {
   const missing = s.missingEnv || [], ready = s.valid !== false && !missing.length;

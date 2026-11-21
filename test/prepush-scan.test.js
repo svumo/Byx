@@ -7,12 +7,13 @@ const fs = require("fs"), os = require("os"), path = require("path");
 const { spawnSync } = require("child_process");
 const { install } = require("../scripts/install-hooks");
 
+delete process.env.BYX_DENYLIST;   // the rigs below use their own scripts/.pii-denylist.txt; an outer BYX_DENYLIST must not leak in
 const NAME = "zz-private-name";   // stands in for one of the owner's identifiers
 const git = (cwd, ...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false", ...a], { cwd, encoding: "utf8" });
 const must = (r, what) => { assert.equal(r.status, 0, what + ": " + r.stderr + r.stdout); return r; };
 
 function rig(t, { denylist = true } = {}) {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "piweb-push-")); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "byx-push-")); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
   const origin = path.join(d, "origin.git"), work = path.join(d, "work");
   must(git(d, "init", "--bare", "-q", "-b", "main", origin), "init bare"); must(git(d, "clone", "-q", origin, work), "clone");
   fs.mkdirSync(path.join(work, "scripts"));
@@ -66,4 +67,14 @@ test("no denylist: the scan still refuses (exit 3 means 'clean but unchecked for
   const r = rig(t, { denylist: false }); r.commit("h.txt", "ok\n", "first"); r.hook();
   const p = r.push("origin", "main");
   assert.notEqual(p.status, 0); assert.match(p.stderr + p.stdout, /denylist/i);
+});
+
+test("BYX_DENYLIST: a denylist kept outside the repository is used, and is reported by entry number only", (t) => {
+  const r = rig(t, { denylist: false }); r.commit("h.txt", "mentions " + NAME + "\n", "first");
+  const out = path.join(r.d, "elsewhere-list.txt"); fs.writeFileSync(out, "# mine\n" + NAME + "\n");
+  const scan = (env) => spawnSync(process.execPath, [path.join(r.work, "scripts", "prepush-scan.js")], { cwd: r.work, encoding: "utf8", env: { ...process.env, ...env } });
+  const a = scan({ BYX_DENYLIST: out });
+  assert.equal(a.status, 1, "the identifier in the file is found through the outside list: " + a.stdout);
+  assert.match(a.stdout, /denylist entry #1/); assert.ok(!a.stdout.includes(NAME), "the identifier itself is not printed");
+  assert.equal(scan({ BYX_DENYLIST: "" }).status, 3, "without any list the scan is clean but unchecked (exit 3)");
 });

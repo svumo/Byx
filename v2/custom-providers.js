@@ -1,14 +1,16 @@
 "use strict";
-// Providers added from Settings > Accounts: any service that speaks Claude's own API (the Anthropic Messages protocol) can run in a Claude Code terminal,
-// the same way the built-in glm account does (Claude Code is pointed at its endpoint with ANTHROPIC_BASE_URL and a key). A provider is a name, an endpoint,
+// Providers added from Settings: any service that speaks Claude's own API (the Anthropic Messages protocol) can run in a Claude Code terminal
+// (Claude Code is pointed at its endpoint with ANTHROPIC_BASE_URL and a key). A provider is a name, an endpoint,
 // a key, and what Claude Code's model aliases (haiku / sonnet / opus) mean there. It becomes an account of kind "api" in the account table (accounts.js setExtra).
 //   GET  /api/v2/custom-providers   { ok, presets, providers: [{ id, label, preset, baseUrl, modelsUrl, models, modelList, color, hasKey }] }     never a key
 //   POST /api/v2/custom-providers   { op: "save", provider: {...} } | { op: "remove", id } | { op: "test", provider: {...} }                         (needPost: CSRF + write allowed)
 // Keys live in <data>/custom-providers.json (owner-only file, written atomically), are only ever sent to the provider's own endpoint, and are never returned, logged or put in an
-// error. Services that only speak the OpenAI protocol cannot be used directly (Claude Code cannot talk to them): point a provider at a translating proxy (LiteLLM, claude-code-router)
-// on this machine instead (the "Local proxy" preset).
+// error. Services that only speak the OpenAI protocol cannot be used directly (Claude Code cannot talk to them). There is deliberately no preset for a proxy on this machine.
+// A provider never sees another account's login: it is its own account, and a chat started on it stays on it.
 const fs = require("fs"), path = require("path");
 const ACC = require("../accounts");
+const { writeSecretFile } = require("../secure-file");
+const NET = require("../netguard");      // SG-10: the same forbidden-address list the live browser uses (SG-7)
 
 const PALETTE = ["#ff9d5c", "#4fd1c5", "#f6c453", "#b794f4", "#68d391", "#63b3ed", "#fc8181", "#f687b3"];
 // Endpoints below are the services' published Anthropic-compatible URLs; they are only a starting point (every field stays editable) and "Test" is how you confirm one.
@@ -19,31 +21,36 @@ const PRESETS = Object.freeze([
   { id: "minimax", label: "MiniMax", baseUrl: "https://api.minimax.io/anthropic", modelsUrl: "" },
   { id: "dashscope", label: "Alibaba Qwen (DashScope, international)", baseUrl: "https://dashscope-intl.aliyuncs.com/apps/anthropic", modelsUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models" },
   { id: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api", modelsUrl: "https://openrouter.ai/api/v1/models" },
-  { id: "local", label: "Local proxy or Ollama (this machine)", baseUrl: "http://127.0.0.1:4000", modelsUrl: "http://127.0.0.1:4000/v1/models", keyOptional: true },
   { id: "custom", label: "Other (any Anthropic-compatible endpoint)", baseUrl: "", modelsUrl: "" },
 ].map((p) => Object.freeze(p)));
 
-const RESERVED = new Set(["spare", "work", "personal", "glm", "copilot", "default", "new", "me", "all", "everywhere"]);
+const RESERVED = new Set(["copilot", "default", "new", "me", "all", "everywhere", "constructor", "prototype", "__proto__"]);
 const ID = /^[a-z][a-z0-9-]{1,23}$/, MODEL = /^[\w.:/@\-]{1,100}$/, KEY = /^[\x21-\x7e]{8,400}$/;
 const str = (v, n) => (typeof v === "string" ? v.trim().slice(0, n) : "");
 const bad = (m) => Object.assign(new Error(m), { code: "bad" });
 
-/** An endpoint the server may call: https, or http only to this machine; never a link-local or metadata address, never credentials in the URL. */
+// Loopback is off unless the person opts in on the host (BYX_PROVIDER_ALLOW_LOCALHOST=1, for a proxy on this machine); every other private range stays forbidden.
+const allowLoopback = () => process.env.BYX_PROVIDER_ALLOW_LOCALHOST === "1";
+
+/** An endpoint the server may call: https (http only to this machine, and only with the opt-in), no credentials in the URL, and a host that is not a private, loopback, link-local,
+ *  tailnet or "this network" address in any spelling (netguard.js). The name is looked up as well when the provider is saved or tested (vetEndpoints). */
 function checkUrl(u, what) {
   let x; try { x = new URL(u); } catch { throw bad(what + " is not a valid address"); }
-  const loop = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(x.hostname);
-  if (x.protocol !== "https:" && !(x.protocol === "http:" && loop)) throw bad(what + " must start with https:// (http:// only for this machine)");
+  if (x.protocol !== "https:" && x.protocol !== "http:") throw bad(what + " must start with https://");
   if (x.username || x.password) throw bad(what + " must not contain a name or password");
-  if (/^169\.254\./.test(x.hostname) || x.hostname === "metadata.google.internal") throw bad(what + " is not an address a provider can be at");
+  const loop = NET.literalReason(x.hostname, { allowLoopback: false }) !== "" && NET.literalReason(x.hostname, { allowLoopback: true }) === "";      // a host that is allowed only because of the opt-in
+  if (x.protocol !== "https:" && !(allowLoopback() && loop)) throw bad(what + " must start with https:// (http:// only for this machine, when it is switched on)");
+  const why = NET.literalReason(x.hostname, { allowLoopback: allowLoopback() });
+  if (why) throw bad(what + " is not an address a provider can be at (" + why + ")");
   return x.href.replace(/\/+$/, "");
 }
 
 /** Whatever the form sent, made into a provider row or an error with a plain sentence. `old` (the saved row, if any) supplies the key when none was sent. */
-function clean(input, old, lenient = false) {      // lenient (Test): no model needed yet, the test is what lists them
+function clean(input, old, lenient = false, accounts = ACC) {      // lenient (Test): no model needed yet, the test is what lists them
   if (!input || typeof input !== "object") throw bad("nothing to save");
   const id = str(input.id, 24).toLowerCase(), label = str(input.label, 40) || id;
   if (!ID.test(id)) throw bad("the short name must be 2 to 24 letters, digits or dashes, starting with a letter");
-  if (RESERVED.has(id)) throw bad(id + " is already the name of a built-in account");
+  if (RESERVED.has(id) || (!old && accounts.isTaken(id))) throw bad(id + " is already the name of another account");
   const baseUrl = checkUrl(str(input.baseUrl, 300), "the endpoint"), modelsRaw = str(input.modelsUrl, 300), modelsUrl = modelsRaw ? checkUrl(modelsRaw, "the model list address") : "";
   const preset = PRESETS.some((p) => p.id === input.preset) ? input.preset : "custom";
   const list = [...new Set((Array.isArray(input.modelList) ? input.modelList : []).map((m) => str(m, 100)).filter((m) => MODEL.test(m)))].slice(0, 300);
@@ -51,39 +58,47 @@ function clean(input, old, lenient = false) {      // lenient (Test): no model n
   const sonnet = model(m.sonnet) || model(m.opus) || model(m.haiku) || list[0] || "";
   if (!sonnet && !lenient) throw bad("pick at least one model (use Test and load models, or type its name)");
   const models = { haiku: model(m.haiku) || sonnet, sonnet, opus: model(m.opus) || sonnet };
-  const sent = typeof input.key === "string" ? input.key.trim() : "", keyOptional = (PRESETS.find((p) => p.id === preset) || {}).keyOptional;
-  const key = sent || (old && old.key) || (keyOptional ? "local" : "");
-  if (!KEY.test(key) && !(keyOptional && key === "local")) throw bad(sent ? "that key has characters or a length a key does not" : "paste the provider's API key");
+  const sent = typeof input.key === "string" ? input.key.trim() : "";
+  const key = sent || (old && old.key) || "";
+  if (!KEY.test(key)) throw bad(sent ? "that key has characters or a length a key does not" : "paste the provider's API key");
   return { id, label, preset, baseUrl, modelsUrl, models, modelList: list, color: old ? old.color : null, key };
 }
 
-const publicRow = (r) => ({ id: r.id, label: r.label, preset: r.preset, baseUrl: r.baseUrl, modelsUrl: r.modelsUrl, models: r.models, modelList: r.modelList, color: r.color, hasKey: !!r.key });
+const publicRow = (r) => ({ id: r.id, label: r.label, preset: r.preset, baseUrl: r.baseUrl, modelsUrl: r.modelsUrl, models: r.models, modelList: r.modelList, color: r.color, hasKey: !!r.key, keyState: r.key ? "set" : "unset" });      // never the key itself
 
-/** The account-table row (accounts.js) for a saved provider: the same shape as glm, kind "api". */
-const rowOf = (r, getKey) => ({ id: r.id, kind: "api", label: r.label, configDir: null, profile: null, chrome: null, color: r.color, default: false, models: r.models, modelList: r.modelList,
-  terminal: { dir: ".claude-" + r.id, baseUrl: r.baseUrl, keyEnv: [], getKey: () => getKey(r.id), models: { ...r.models, fable: r.models.opus } } });
+/** The account-table row (accounts.js setExtra) for a saved provider: kind "api". Its Claude config folder is its own, under ~/.byx/providers. */
+const rowOf = (r, getKey) => ({ id: r.id, kind: "api", label: r.label, color: r.color, default: false, models: r.models, modelList: r.modelList,
+  terminal: { dir: path.join(".byx", "providers", r.id), baseUrl: r.baseUrl, getKey: () => getKey(r.id), models: { ...r.models, fable: r.models.opus } } });
 
-function createCustomProviders({ file, accounts = ACC, fetchFn = (typeof fetch === "function" ? fetch : null), audit = () => {}, onChange = () => {}, log = () => {} } = {}) {
+function createCustomProviders({ file, accounts = ACC, fetchFn = (typeof fetch === "function" ? fetch : null), lookup = undefined, audit = () => {}, onChange = () => {}, log = () => {} } = {}) {
   let rows = [];
   const find = (id) => rows.find((r) => r.id === id) || null;
   const apply = () => { accounts.setExtra(rows.map((r) => rowOf(r, (id) => (find(id) || {}).key || null))); try { onChange(); } catch (e) { log("custom providers: onChange failed: " + e.message); } };
   function load() {
     try {
       const j = JSON.parse(fs.readFileSync(file, "utf8")), out = [];
-      for (const r of Array.isArray(j.providers) ? j.providers : []) { try { const c = clean({ ...r }, { key: r.key, color: r.color }); out.push({ ...c, color: typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : PALETTE[out.length % PALETTE.length] }); } catch { /* a hand-edited row that no longer passes is skipped */ } }
+      for (const r of Array.isArray(j.providers) ? j.providers : []) { try { const c = clean({ ...r }, { key: r.key, color: r.color }, false, accounts); out.push({ ...c, color: typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : PALETTE[out.length % PALETTE.length] }); } catch { /* a hand-edited row that no longer passes is skipped */ } }
       rows = out;
     } catch (e) { rows = []; if (e.code !== "ENOENT") log("custom providers: could not read " + path.basename(file)); }
     apply();
   }
   function save() {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = file + ".tmp"; fs.writeFileSync(tmp, JSON.stringify({ providers: rows }, null, 1), { mode: 0o600 }); fs.renameSync(tmp, file);
-    if (process.platform !== "win32") { try { fs.chmodSync(file, 0o600); } catch { /* best effort */ } }
+    writeSecretFile(file, JSON.stringify({ providers: rows }, null, 1));      // the API keys: owner-only before they are written (secure-file.js), fails closed
   }
   const list = () => rows.map(publicRow);
+  /** DNS check of the endpoint and the model-list address: every address the name gives must be public. Returns "" or a plain sentence. Never includes the key. */
+  async function vetEndpoints(input) {
+    for (const [field, what] of [["baseUrl", "the endpoint"], ["modelsUrl", "the model list address"]]) {
+      const raw = str(input && input[field], 300); if (!raw) continue;
+      let host; try { host = new URL(raw).hostname; } catch { return what + " is not a valid address"; }
+      const r = await NET.inspectHost(host, { allowLoopback: allowLoopback(), lookup });
+      if (r.reason) return what + " is not an address a provider can be at (" + r.reason + ")";
+    }
+    return "";
+  }
 
   function saveProvider(input, who) {
-    const old = find(str(input && input.id, 24).toLowerCase()), c = clean(input, old);
+    const old = find(str(input && input.id, 24).toLowerCase()), c = clean(input, old, false, accounts);
     if (!old && rows.length >= 12) throw bad("that is as many providers as this page keeps (12)");
     const used = new Set(rows.map((r) => r.color)), color = c.color || PALETTE.find((p) => !used.has(p)) || PALETTE[rows.length % PALETTE.length];
     const next = { ...c, color };
@@ -96,11 +111,17 @@ function createCustomProviders({ file, accounts = ACC, fetchFn = (typeof fetch =
     rows = rows.filter((r) => r.id !== old.id); save(); apply(); audit({ kind: "provider", what: "Removed the " + old.label + " provider (" + old.id + ")", who, res: "ok" });
     return { id: old.id };
   }
+  /** saveProvider after the DNS check (the route uses this one). */
+  async function saveProviderChecked(input, who) {
+    if (input && typeof input === "object") { const e = await vetEndpoints(input); if (e) throw bad(e); }
+    return saveProvider(input, who);
+  }
   /** Ask the provider's model list with this key. Never throws; a key or token is not in the answer. */
   async function test(input) {
-    let c; try { c = clean(input, find(str(input && input.id, 24).toLowerCase()), true); } catch (e) { return { ok: false, error: e.message }; }
+    let c; try { c = clean(input, find(str(input && input.id, 24).toLowerCase()), true, accounts); } catch (e) { return { ok: false, error: e.message }; }
     if (!fetchFn) return { ok: false, error: "this server cannot make outgoing calls" };
     const url = c.modelsUrl || c.baseUrl + "/v1/models";
+    { const e = await vetEndpoints({ baseUrl: c.baseUrl, modelsUrl: c.modelsUrl }); if (e) return { ok: false, error: e }; }      // the key is not sent anywhere a private address could answer
     try {
       const r = await fetchFn(url, { headers: { Accept: "application/json", "User-Agent": "byx-console", Authorization: "Bearer " + c.key, "x-api-key": c.key, "anthropic-version": "2023-06-01" }, signal: AbortSignal.timeout(12000), redirect: "error" });
       if (r.status === 401 || r.status === 403) return { ok: false, error: "the provider did not accept that key" };
@@ -110,7 +131,7 @@ function createCustomProviders({ file, accounts = ACC, fetchFn = (typeof fetch =
       return { ok: true, count: ids.length, models: ids, note: ids.length ? "" : "the key works but the provider listed no models: type the model names instead" };
     } catch (e) { return { ok: false, error: e && e.name === "TimeoutError" ? "the provider did not answer in time" : "could not reach " + new URL(url).host }; }
   }
-  return { load, list, saveProvider, removeProvider, test, presets: () => PRESETS.map((p) => ({ ...p })) };
+  return { load, list, saveProvider, saveProviderChecked, vetEndpoints, removeProvider, test, presets: () => PRESETS.map((p) => ({ ...p })) };
 }
 
 module.exports = { createCustomProviders, PRESETS, clean, checkUrl };

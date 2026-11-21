@@ -1,0 +1,12 @@
+> **STALE DOCUMENTATION — to be replaced.**
+
+# Memory
+
+The Memory page browses and edits a folder of plain-text notes that your Claude sessions can read: one folder per project, one `.md` note per fact, plus an index line in `MEMORY.md`.
+
+- Folder: `~/byx-memory` by default; set `BYX_MEMORY` to use another one. If it does not exist the page says so and nothing is created.
+- Every save is committed to a git repository in that folder when `git` is available (without git, reads and writes still work).
+- A save made against an out-of-date version is refused (HTTP 409) instead of overwriting. Edits need the same-origin write header and are listed on the Security screen.
+- Notes are shown as text, never rendered as markup.
+
+Code: `v2/claude-memory.js`, `web/src/ui/claudeMemory.js`. Routes: `/api/v2/claude-memory` (list, notes, note, history, search).

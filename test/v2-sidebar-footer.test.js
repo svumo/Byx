@@ -11,7 +11,7 @@ test("sidebar footer: no usage meter, refresh or stale label; still reaches What
   assert.ok(!src("app.css").includes(".acct-u"), "its CSS went with it");
 });
 
-test("the usage numbers are still shown in the chat header, so nothing was lost", () => {
+test("the chat header shows only the local transcript estimate (context and cost), no account usage meter or refresh button", () => {
   const t = src("ui/termView.js");
-  assert.ok(t.includes("usageRefreshButton") && t.includes("staleBadge") && t.includes("usageBits"));
+  assert.ok(!t.includes("usageRefreshButton") && !t.includes("staleBadge") && t.includes("usageBits"));
 });

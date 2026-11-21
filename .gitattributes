@@ -1,0 +1,2 @@
+# The committed console build must stay byte-for-byte what Vite wrote (its file names are content hashes): no line-ending conversion.
+public/v2/** -text

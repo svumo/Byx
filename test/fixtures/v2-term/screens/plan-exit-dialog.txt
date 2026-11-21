@@ -1,7 +1,7 @@
 
  ▐▛███▛█   Claude Code v2.1.325
 ▝▜██████▀  Sonnet 5.5 with high effort · Claude Pro
- ▝▝   ▝▝   C:\Users\user\work    
+ ▝▝   ▝▝   C:\Users\you\projects\example-app    
 
 
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮

@@ -4,8 +4,9 @@
 //   node scripts/prepush-scan.js --pushed   the pre-push hook's mode: the files plus only the commits being pushed (read from stdin, see below)
 // Two layers:
 //   1. built-in secret patterns (GitHub / Anthropic / Google / Slack tokens, private keys, JWTs, quoted long values on key-ish names)
-//   2. scripts/.pii-denylist.txt (git-ignored): one case-insensitive regex per line, # comments. Put real emails, device names, the tailnet name,
-//      server hostnames, your Windows user name, real tailnet IPs there. Matches are printed redacted, and the entry by number (never the pattern), so the log itself does not leak them.
+//   2. a denylist of YOUR identifiers: one case-insensitive regex per line, # comments. Put real emails, device names, the tailnet name,
+//      server hostnames, your Windows user name, real tailnet IPs there. The file is whatever BYX_DENYLIST points to (keep it outside the repository), or else the git-ignored
+//      scripts/.pii-denylist.txt. Matches are printed redacted, and the entry by number (never the pattern), so the log itself does not leak them.
 // Exit code 1 when anything is found, 3 when clean but there is no denylist (so "clean" never means "not checked for PII").
 "use strict";
 const fs = require("fs"), path = require("path"), { spawnSync } = require("child_process");
@@ -20,7 +21,7 @@ const SECRETS = [
 ];
 const SKIP_DIR = new Set([".git", "node_modules", "data", "local", ".vscode", ".idea"]);
 const SKIP_EXT = /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|otf|zip|gz|pdf|mp4|wasm)$/i;
-const denyFile = path.join(__dirname, ".pii-denylist.txt");
+const denyFile = process.env.BYX_DENYLIST ? path.resolve(process.env.BYX_DENYLIST) : path.join(__dirname, ".pii-denylist.txt");
 const deny = fs.existsSync(denyFile)
   ? fs.readFileSync(denyFile, "utf8").split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map((l, i) => { try { return ["entry #" + (i + 1), new RegExp(l, "i")]; } catch { console.error("bad denylist regex (entry #" + (i + 1) + ")"); process.exit(2); } })   // findings name the entry by number, never print the pattern itself
   : [];
@@ -84,6 +85,6 @@ if (process.argv.includes("--pushed")) {
   }
 }
 const uniq = [...new Set(findings)];
-console.log("scanned " + n + " file(s) with " + SECRETS.length + " secret patterns and " + deny.length + " denylist entr" + (deny.length === 1 ? "y" : "ies") + (deny.length ? "" : "  (NO DENYLIST: create scripts/.pii-denylist.txt)"));
+console.log("scanned " + n + " file(s) with " + SECRETS.length + " secret patterns and " + deny.length + " denylist entr" + (deny.length === 1 ? "y" : "ies") + (deny.length ? "" : "  (NO DENYLIST: point BYX_DENYLIST at a file of your identifiers, or create scripts/.pii-denylist.txt)"));
 if (uniq.length) { console.log("\nFOUND " + uniq.length + ":\n" + uniq.slice(0, 200).join("\n")); process.exit(1); }
 console.log("clean"); process.exit(deny.length ? 0 : 3);

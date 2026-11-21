@@ -1,11 +1,11 @@
-// Acceptance guard for the Example-brand design system: one source of colour tokens, no em dashes, no undefined variables,
+// Acceptance guard for the Byx design system: one source of colour tokens, no em dashes, no undefined variables,
 // and the pre-unlock pages only reference assets that are served before the second factor.
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), path = require("path");
 const ROOT = path.join(__dirname, "..");
 
-// public/v2 is the BUILD OUTPUT of web/ (the v2 console, which has its own design system in web/src/tokens.css), so this Example-brand guard skips it.
+// public/v2 is the BUILD OUTPUT of web/ (the v2 console, which has its own design system in web/src/tokens.css), so this guard skips it.
 const V2_BUILD = path.join(ROOT, "public", "v2");
 const walk = (dir, out = []) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) { if (!["vendor", "fonts"].includes(e.name) && p !== V2_BUILD) walk(p, out); } else if (/\.(css|js|html)$/.test(e.name)) out.push(p); } return out; };
 const rel = (p) => path.relative(ROOT, p).replace(/\\/g, "/");
@@ -85,7 +85,7 @@ test("the CSP of the security pages allows the stylesheet and font files they li
   assert.match(page[1], /font-src 'self'/, "/fonts/*.woff2 is blocked without font-src");
   assert.match(page[1], /script-src 'self'/);
   assert.doesNotMatch(page[1], /unsafe-inline/, "the pages carry no inline style or script, so the policy can stay strict");
-  const app = src.match(/"default-src 'self'; style-src[^"]+"/); assert.ok(app && /font-src 'self'/.test(app[0]));
+  const app = require("../security-headers").appCsp("127.0.0.1:8601"); assert.ok(/font-src 'self'/.test(app) && /style-src 'self'/.test(app) && /ws:\/\/127\.0\.0\.1:8601/.test(app));
 });
 
 test("the unlock and 2fa pages load the token file before the page styles, carry no inline style, and the fonts exist", () => {

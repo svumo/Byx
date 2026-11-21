@@ -1,14 +1,14 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                                                         
 ┃                                                                                                                       
-●─ Write  C:\Users\user\.claude\plans\make-a-very-short-melodic-sketch.md                                  ▸
+●─ Write  C:\Users\you\.claude\plans\make-a-very-short-melodic-sketch.md                                  ▸
 ┃
 ●─ Other 1  ▸                                                                                                           
                                                                                                                         
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Create file                                                                                                            
  ..\..\..\.claude\plans\make-a-very-short-melodic-sketch.md                                                        
- This will modify C:\Users\user\shared-config\plans\make-a-very-short-melodic-sketch.md (outside working 
+ This will modify C:\Users\you\shared\plans\make-a-very-short-melodic-sketch.md (outside working 
  directory) via a symlink
                                                                                                                         
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
@@ -18,7 +18,7 @@
    4 Small request: put one line saying hello in a file named `x.txt`.
    5 
    6 ## Steps
-   7 1. Check whether `x.txt` already exists in `C:\Users\user\Documents\github\pi-web`. If it does, read it f
+   7 1. Check whether `x.txt` already exists in `C:\Users\you\projects\example-app`. If it does, read it f
      irst so nothing is overwritten.
    8 2. If it's missing, create it with the single line `Hello!`. If it exists, append that line.
    9 3. Re-read the file to confirm the line is there.
@@ -29,7 +29,7 @@
  Do you want to create make-a-very-short-melodic-sketch.md?                                                             
  ❯ 1. Yes
    2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session; Yes, and
-      always allow access to C:\Users\user\.claude\plans, C:\Users\user\shared-config\plans for this 
+      always allow access to C:\Users\you\.claude\plans, C:\Users\you\shared\plans for this 
       session (shift+tab)                                                                                               
    3. No
                                                                                                                         

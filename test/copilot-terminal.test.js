@@ -1,4 +1,4 @@
-// Copilot CLI in a pi-web terminal: launch flags, environment, interrupt key, readiness, events and the usage totals.
+// Copilot CLI in a terminal: launch flags, environment, interrupt key, readiness, events and the usage totals.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
@@ -7,7 +7,7 @@ const OPS = require("../v2/term-ops");
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "cop-t-"));
 function fakePty() { const spawned = []; return { spawned, spawn(file, args, opts) { const h = { file, args, opts, wrote: [] }; h.p = { pid: 5000 + spawned.length, onData() {}, onExit() {}, resize() {}, kill() {}, write(d) { h.wrote.push(d); } }; spawned.push(h); return h.p; } }; }
-const mk = (dir, env, pty) => createTerminals({ pty, claudeBin: "C:\\fake\\claude.exe", copilotBin: "C:\\fake\\copilot.cmd", dataDir: path.join(dir, "terms"), hookScript: "C:\\x\\terminal-hook.js", nodeBin: "C:\\node\\node.exe", env: { PATH: "x", USERPROFILE: dir, ...env } });
+const mk = (dir, env, pty) => createTerminals({ allowBypass: true, pty, claudeBin: "C:\\fake\\claude.exe", copilotBin: "C:\\fake\\copilot.cmd", dataDir: path.join(dir, "terms"), hookScript: "C:\\x\\terminal-hook.js", nodeBin: "C:\\node\\node.exe", env: { PATH: "x", USERPROFILE: dir, ...env } });
 
 test("copilot launch: its own binary, session id, no auto-update, mode and model as flags, COPILOT_HOME, host GitHub tokens not passed on", () => {
   const dir = tmp(), cwd = tmp(), pty = fakePty();
@@ -50,8 +50,8 @@ test("copilotStats: sums usage records (cache split out) and keeps the last plai
 
 test("term-ops: Copilot offers auto, Sonnet 5.5 and Opus 5.5, no acceptEdits, and a stopped terminal takes a model change", () => {
   assert.equal(OPS.kindOf("copilot"), "copilot");
-  assert.equal(OPS.checkModel("copilot", "auto").ok, true); assert.equal(OPS.checkModel("copilot", "sonnet").ok, false);
-  assert.equal(OPS.checkMode("acceptEdits", "copilot").ok, false); assert.equal(OPS.checkMode("plan", "copilot").ok, true); assert.equal(OPS.checkMode("acceptEdits").ok, true);
-  assert.equal(OPS.changeBlocked("model", "stopped", "copilot"), ""); assert.match(OPS.changeBlocked("model", "stopped", "spare"), /Resume/);
+  assert.equal(OPS.checkModel("auto", "copilot").ok, true); assert.equal(OPS.checkModel("sonnet", "copilot").ok, false);
+  assert.equal(OPS.checkMode("acceptEdits", true, "copilot").ok, false); assert.equal(OPS.checkMode("plan", true, "copilot").ok, true); assert.equal(OPS.checkMode("acceptEdits", true).ok, true);
+  assert.equal(OPS.changeBlocked("model", "stopped", "copilot"), ""); assert.match(OPS.changeBlocked("model", "stopped", "default"), /Resume/);
   assert.match(OPS.changeBlocked("mode", "running", "copilot"), /Copilot is working/);
 });

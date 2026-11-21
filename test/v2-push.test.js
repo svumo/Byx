@@ -48,9 +48,9 @@ test("subscriptions: validated, only real push services, stored per login, one b
 test("notify: payload shape, per-kind preferences (finish is off by default), the same tag only once a minute, nothing sent to nobody", async (t) => {
   const r = rig(t, { prefs: { "a@x": { needsYou: true, failed: true, review: true, anyFinish: false }, "b@x": { needsYou: false, failed: true, review: true, anyFinish: true } } });
   r.push.subscribe("a@x", sub(1)); r.push.subscribe("b@x", sub(2));
-  assert.deepEqual(await r.push.notify({ kind: "needs_you", title: "probe (personal)", body: "Needs your approval", tag: "t1:needs:1" }), { sent: 1, failed: 0 });
+  assert.deepEqual(await r.push.notify({ kind: "needs_you", title: "probe (spare)", body: "Needs your approval", tag: "t1:needs:1" }), { sent: 1, failed: 0 });
   assert.equal(r.sent[0].endpoint, sub(1).endpoint, "b turned needs-you off");
-  assert.deepEqual(r.sent[0].payload, { title: "probe (personal)", body: "Needs your approval", url: "/v2/#/tasks/needs-you", tag: "t1:needs:1", kind: "needs_you" }); assert.deepEqual(r.sent[0].opts, { TTL: 3600, urgency: "high" });
+  assert.deepEqual(r.sent[0].payload, { title: "probe (spare)", body: "Needs your approval", url: "/v2/#/tasks/needs-you", tag: "t1:needs:1", kind: "needs_you" }); assert.deepEqual(r.sent[0].opts, { TTL: 3600, urgency: "high" });
   assert.equal((await r.push.notify({ kind: "needs_you", title: "x", tag: "t1:needs:1" })).skipped, "duplicate"); r.tick(59000); assert.equal((await r.push.notify({ kind: "needs_you", title: "x", tag: "t1:needs:1" })).skipped, "duplicate");
   r.tick(2000); assert.equal((await r.push.notify({ kind: "needs_you", title: "x", tag: "t1:needs:1" })).sent, 1, "after a minute it may go again");
   r.sent.length = 0; assert.equal((await r.push.notify({ kind: "failed", title: "f", body: "Hit its usage limit", tag: "f1" })).sent, 2);
@@ -71,8 +71,8 @@ test("a push service that answers 404 or 410 loses its subscription; other error
 function http(t, extra = {}) {
   const dir = tmp(t), sent = [];
   const v2 = createV2({ dataDir: path.join(dir, "data"), home: dir, projScan: () => [], sessions: new Map(), bcast: () => {}, write: () => {}, sendJson: (res, code, o) => { res.code = code; res.body = o; return res; },
-    writeAllowed: (req) => req.headers["x-pi-web"] === "1", log: () => {}, pushSender: async (s, p) => { sent.push(JSON.parse(p)); }, ...extra });
-  const call = (method, url, body, headers = { "x-pi-web": "1", "tailscale-user-login": "Me@X.com" }) => new Promise((resolve) => {
+    writeAllowed: (req) => req.headers["x-byx"] === "1", log: () => {}, pushSender: async (s, p) => { sent.push(JSON.parse(p)); }, ...extra });
+  const call = (method, url, body, headers = { "x-byx": "1", "tailscale-user-login": "Me@example.com" }) => new Promise((resolve) => {
     const req = new EventEmitter(); req.method = method; req.headers = headers; req.destroy = () => {}; const res = {};
     Promise.resolve(v2.handleApi(req, res, new URL(url, "http://x"))).then(() => resolve(res));
     process.nextTick(() => { if (body !== undefined) req.emit("data", JSON.stringify(body)); req.emit("end"); });
@@ -84,12 +84,12 @@ test("HTTP: key, status, subscribe, test, unsubscribe; POSTs need the write guar
   let r = await h.call("GET", "/api/v2/push/key"); assert.equal(r.code, 200); assert.equal(Buffer.from(r.body.publicKey, "base64url").length, 65);
   const priv = JSON.parse(fs.readFileSync(path.join(h.dir, "data", "push-vapid.json"), "utf8")).privateKey; assert.ok(!JSON.stringify(r.body).includes(priv));
   r = await h.call("GET", "/api/v2/push/status"); assert.deepEqual([r.code, r.body.subscriptions, r.body.prefs], [200, 0, { needsYou: true, failed: true, review: true, anyFinish: false }]);
-  assert.equal((await h.call("POST", "/api/v2/push/subscribe", { subscription: sub(1) }, { "tailscale-user-login": "me@x.com" })).code, 403, "no x-pi-web header");
+  assert.equal((await h.call("POST", "/api/v2/push/subscribe", { subscription: sub(1) }, { "tailscale-user-login": "me@example.com" })).code, 403, "no x-byx header");
   assert.equal((await h.call("POST", "/api/v2/push/subscribe", { subscription: { endpoint: "https://10.0.0.1/x", keys: sub().keys } })).code, 400);
   r = await h.call("POST", "/api/v2/push/subscribe", { subscription: sub(1) }); assert.deepEqual([r.code, r.body], [200, { ok: true, subscribed: true }]);
   assert.equal((await h.call("GET", "/api/v2/push/status")).body.subscriptions, 1);
   r = await h.call("POST", "/api/v2/push/test"); assert.deepEqual([r.code, r.body], [200, { ok: true, sent: 1, failed: 0 }]); assert.equal(h.sent[0].kind, "test");
-  assert.equal((await h.call("POST", "/api/v2/push/subscribe", { subscription: sub(2) }, { "x-pi-web": "1", "tailscale-user-login": "other@x.com" })).code, 200);
+  assert.equal((await h.call("POST", "/api/v2/push/subscribe", { subscription: sub(2) }, { "x-byx": "1", "tailscale-user-login": "other@example.com" })).code, 200);
   assert.equal((await h.call("GET", "/api/v2/push/status")).body.subscriptions, 1, "subscriptions are per login");
   r = await h.call("POST", "/api/v2/push/unsubscribe", { endpoint: sub(1).endpoint }); assert.equal(r.body.ok, true); assert.equal((await h.call("GET", "/api/v2/push/status")).body.subscriptions, 0);
   assert.equal((await h.call("POST", "/api/v2/push/key")).code, 405); assert.equal((await h.call("GET", "/api/v2/push/nope")).code, 404);
@@ -104,14 +104,14 @@ test("notify preferences: a subset is merged, bad values are refused, GET only s
   await h.call("POST", "/api/v2/push/subscribe", { subscription: sub(1) });
   assert.equal((await h.v2.push.notify({ kind: "failed", title: "x", tag: "1" })).skipped, "nobody subscribed", "failed is switched off for the only subscriber");
   assert.equal((await h.v2.push.notify({ kind: "finished", title: "x", tag: "2" })).sent, 1); assert.equal((await h.v2.push.notify({ kind: "review", title: "r", tag: "3" })).sent, 1);
-  const file = JSON.parse(fs.readFileSync(path.join(h.dir, "data", "settings.json"), "utf8")); assert.deepEqual(file["me@x.com"].notify, { anyFinish: true, failed: false });
-  const s2 = S.createSettings({ file: path.join(h.dir, "data", "settings.json") }); assert.deepEqual(s2.notifyPrefs("me@x.com"), { needsYou: true, failed: false, review: true, anyFinish: true }); assert.deepEqual(s2.notifyPrefs("nobody"), S.NOTIFY_DEFAULTS);
+  const file = JSON.parse(fs.readFileSync(path.join(h.dir, "data", "settings.json"), "utf8")); assert.deepEqual(file["me@example.com"].notify, { anyFinish: true, failed: false });
+  const s2 = S.createSettings({ file: path.join(h.dir, "data", "settings.json") }); assert.deepEqual(s2.notifyPrefs("me@example.com"), { needsYou: true, failed: false, review: true, anyFinish: true }); assert.deepEqual(s2.notifyPrefs("nobody"), S.NOTIFY_DEFAULTS);
 });
 test("the real web-push library builds a VAPID-signed, encrypted request from our key pair and options (offline: nothing is sent)", (t) => {
   let wp; try { wp = require("web-push"); } catch { return t.skip("web-push is not installed"); }
   const crypto = require("crypto"), k = P.generateKeys(), ecdh = crypto.createECDH("prime256v1"); ecdh.generateKeys();
   const s = { endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh: ecdh.getPublicKey().toString("base64url"), auth: crypto.randomBytes(16).toString("base64url") } };
-  const d = wp.generateRequestDetails(s, JSON.stringify({ title: "x" }), { TTL: 3600, urgency: "high", vapidDetails: { subject: "mailto:pi-web@localhost.invalid", publicKey: k.publicKey, privateKey: k.privateKey } });
+  const d = wp.generateRequestDetails(s, JSON.stringify({ title: "x" }), { TTL: 3600, urgency: "high", vapidDetails: { subject: "mailto:byx@localhost.invalid", publicKey: k.publicKey, privateKey: k.privateKey } });
   assert.equal(d.method, "POST"); assert.equal(d.endpoint, s.endpoint); assert.match(d.headers.Authorization, /^vapid t=/); assert.equal(d.headers.TTL, 3600); assert.equal(d.headers.Urgency, "high"); assert.ok(Buffer.isBuffer(d.body));
 });
 test("without the web-push package the server still works and reports push as unavailable", async (t) => {
@@ -130,16 +130,16 @@ function loadSw() {
 }
 test("service worker: shows the pushed text, only /v2/ links, no payload at all is survivable; a click focuses the open console or opens it", async () => {
   const sw = loadSw(); assert.deepEqual(Object.keys(sw.handlers).sort(), ["activate", "install", "notificationclick", "push"]);
-  await sw.run("push", { data: { json: () => ({ title: "probe (personal)", body: "Needs your approval", url: "/v2/#/tasks/needs-you", tag: "t1:needs:1", kind: "needs_you" }) } });
-  assert.deepEqual([sw.shown[0].title, sw.shown[0].body, sw.shown[0].tag, sw.shown[0].data.url], ["probe (personal)", "Needs your approval", "t1:needs:1", "/v2/#/tasks/needs-you"]);
+  await sw.run("push", { data: { json: () => ({ title: "probe (spare)", body: "Needs your approval", url: "/v2/#/tasks/needs-you", tag: "t1:needs:1", kind: "needs_you" }) } });
+  assert.deepEqual([sw.shown[0].title, sw.shown[0].body, sw.shown[0].tag, sw.shown[0].data.url], ["probe (spare)", "Needs your approval", "t1:needs:1", "/v2/#/tasks/needs-you"]);
   await sw.run("push", { data: { json: () => ({ title: "x", url: "https://evil.example/phish" }) } }); assert.equal(sw.shown[1].data.url, "/v2/", "a link outside /v2/ is dropped");
   await sw.run("push", { data: null }); assert.equal(sw.shown[2].title, "Byx");
   await sw.run("push", { data: { json: () => { throw new Error("not json"); }, text: () => "plain words" } }); assert.equal(sw.shown[3].body, "plain words");
   const closed = []; const click = (url) => ({ notification: { close: () => closed.push(1), data: { url } } });
   await sw.run("notificationclick", click("/v2/#/tasks/needs-you")); assert.deepEqual(sw.opened, ["/v2/#/tasks/needs-you"], "no console open: a new window");
-  const navs = [], win = { url: "https://h.ts.net/v2/", navigate: async (u) => { navs.push(u); }, focus: async () => "focused" }; sw.self.windows = [{ url: "https://h.ts.net/other", focus: async () => "wrong" }, win];
+  const navs = [], win = { url: "https://h.example.ts.net/v2/", navigate: async (u) => { navs.push(u); }, focus: async () => "focused" }; sw.self.windows = [{ url: "https://h.example.ts.net/other", focus: async () => "wrong" }, win];
   await sw.run("notificationclick", click("/v2/#/tasks/review")); assert.deepEqual(navs, ["/v2/#/tasks/review"]); assert.equal(sw.opened.length, 1, "reused the open console"); assert.equal(closed.length, 2);
-  navs.length = 0; sw.self.windows = [{ url: "https://h.ts.net/other", focus: async () => "wrong" }, { url: "https://h.ts.net/#/sessions", navigate: async (u) => { navs.push(u); }, focus: async () => "focused" }];
+  navs.length = 0; sw.self.windows = [{ url: "https://h.example.ts.net/other", focus: async () => "wrong" }, { url: "https://h.example.ts.net/#/sessions", navigate: async (u) => { navs.push(u); }, focus: async () => "focused" }];
   await sw.run("notificationclick", click("/v2/#/tasks/review")); assert.deepEqual(navs, ["/v2/#/tasks/review"], "the console now lives at /, so a window there is reused too"); assert.equal(sw.opened.length, 1);
 });
 
@@ -172,26 +172,26 @@ test("page helper: supported check, subscribe flow (permission, key, /v2/sw.js, 
 test("service worker: when the open window cannot be navigated, it is told to move itself and still focused; a window that cannot be focused falls through to a new one", async () => {
   const sw = loadSw(), closed = []; const click = (url) => ({ notification: { close: () => closed.push(1), data: { url } } });
   const msgs = [], focused = [];
-  sw.self.windows = [{ url: "https://h.ts.net/", navigate: async () => { throw new Error("not controlled"); }, postMessage: (m) => msgs.push(m), focus: async () => { focused.push(1); } }];
+  sw.self.windows = [{ url: "https://h.example.ts.net/", navigate: async () => { throw new Error("not controlled"); }, postMessage: (m) => msgs.push(m), focus: async () => { focused.push(1); } }];
   await sw.run("notificationclick", click("/v2/#/tasks/review"));
-  assert.deepEqual(JSON.parse(JSON.stringify(msgs)), [{ type: "pi:navigate", url: "/v2/#/tasks/review" }], "the page is asked to go there");   // JSON round trip: the message was made inside the vm context assert.equal(focused.length, 1); assert.equal(sw.opened.length, 0);
-  sw.self.windows = [{ url: "https://h.ts.net/", navigate: async () => { throw new Error("x"); }, postMessage: () => {}, focus: async () => { throw new Error("window closed"); } }];
+  assert.deepEqual(JSON.parse(JSON.stringify(msgs)), [{ type: "byx:navigate", url: "/v2/#/tasks/review" }], "the page is asked to go there");   // JSON round trip: the message was made inside the vm context assert.equal(focused.length, 1); assert.equal(sw.opened.length, 0);
+  sw.self.windows = [{ url: "https://h.example.ts.net/", navigate: async () => { throw new Error("x"); }, postMessage: () => {}, focus: async () => { throw new Error("window closed"); } }];
   await sw.run("notificationclick", click("/v2/#/tasks/review")); assert.deepEqual(sw.opened, ["/v2/#/tasks/review"], "focus refused: open a new window instead of dropping the click");
 });
 
 test("page helper: the worker is found at scope /, a message from the worker is followed only for same-origin #/ routes, and a device on the old /v2/ scope is moved over", async () => {
   const { currentRegistration, navTarget, migrateOldPush, SW_URL, SW_SCOPE } = await lib("push.js");
   assert.deepEqual([SW_URL, SW_SCOPE], ["/v2/sw.js", "/"]);
-  const asked = []; const reg = { scope: "https://h.ts.net/" };
+  const asked = []; const reg = { scope: "https://h.example.ts.net/" };
   assert.equal(await currentRegistration({ nav: { serviceWorker: { getRegistration: async (s) => { asked.push(s); return reg; } } } }), reg); assert.deepEqual(asked, ["/"], "not /v2/");
   assert.equal(await currentRegistration({ nav: { serviceWorker: { getRegistration: async () => undefined } } }), null);
-  const O = "https://h.ts.net";
-  assert.equal(navTarget({ type: "pi:navigate", url: "/v2/#/tasks/review" }, O), "#/tasks/review");
-  for (const bad of [null, {}, { type: "other", url: "/#/x" }, { type: "pi:navigate", url: 5 }, { type: "pi:navigate", url: "https://evil.example/#/x" }, { type: "pi:navigate", url: "//evil.example/#/x" }, { type: "pi:navigate", url: "/v2/" }, { type: "pi:navigate", url: "javascript:alert(1)" }]) assert.equal(navTarget(bad, O), "", JSON.stringify(bad));
+  const O = "https://h.example.ts.net";
+  assert.equal(navTarget({ type: "byx:navigate", url: "/v2/#/tasks/review" }, O), "#/tasks/review");
+  for (const bad of [null, {}, { type: "other", url: "/#/x" }, { type: "byx:navigate", url: 5 }, { type: "byx:navigate", url: "https://evil.example/#/x" }, { type: "byx:navigate", url: "//evil.example/#/x" }, { type: "byx:navigate", url: "/v2/" }, { type: "byx:navigate", url: "javascript:alert(1)" }]) assert.equal(navTarget(bad, O), "", JSON.stringify(bad));
   // A device with notifications on at the old scope: re-subscribe at "/", tell the server to forget the old endpoint, unregister the old worker.
   const calls = [], oldSub = { endpoint: "https://fcm.googleapis.com/fcm/send/old", unsubscribe: async () => calls.push("unsub") };
-  const oldReg = { scope: "https://h.ts.net/v2/", pushManager: { getSubscription: async () => oldSub }, unregister: async () => { calls.push("unreg"); } };
-  const b = fakeBrowser({ permission: "granted" }); b.env.nav.serviceWorker.getRegistrations = async () => [oldReg, { scope: "https://h.ts.net/", pushManager: {}, unregister: async () => { calls.push("WRONG"); } }];
+  const oldReg = { scope: "https://h.example.ts.net/v2/", pushManager: { getSubscription: async () => oldSub }, unregister: async () => { calls.push("unreg"); } };
+  const b = fakeBrowser({ permission: "granted" }); b.env.nav.serviceWorker.getRegistrations = async () => [oldReg, { scope: "https://h.example.ts.net/", pushManager: {}, unregister: async () => { calls.push("WRONG"); } }];
   assert.deepEqual(await migrateOldPush(b.env), { migrated: true });
   assert.deepEqual(b.state.registered, [["/v2/sw.js", { scope: "/" }]]); assert.deepEqual(b.state.posts.map((p) => p[0]), ["/api/v2/push/subscribe", "/api/v2/push/unsubscribe"]);
   assert.deepEqual(b.state.posts[1][1], { endpoint: oldSub.endpoint }); assert.deepEqual(calls, ["unsub", "unreg"], "only the old registration is retired");

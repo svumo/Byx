@@ -1,23 +1,22 @@
 "use strict";
 // The model and mode chips of a terminal. Both refuse a busy terminal with a plain sentence (v2/term-ops.js changeBlocked): a model is typed into the idle
-// TUI as `/model <alias>` (the same typeLine path /compact uses), a permission mode is a launch flag, so the terminal is stopped and resumed
+// TUI as `/model <alias>` (the same typeLine path a slash command uses), a permission mode is a launch flag, so the terminal is stopped and resumed
 // (same terminal id, same session file, so the conversation carries on) with the new `--permission-mode`.
 // Split out of v2/terminal-bridge.js. The bridge looks up the terminal and its watcher and passes them in; errors are built by the bridge's own `bad(message, code)`.
 //
-//   const restarts = createRestarts({ terms, bad, sleep, log, moving, guardHolds, hasTranscript, update, modelSettleMs, modelDialogMs, restartStopMs, restartReadyMs });
+//   const restarts = createRestarts({ terms, bad, sleep, log, hasTranscript, update, modelSettleMs, modelDialogMs, restartStopMs, restartReadyMs });
 //   restarts.model(t, w, m, status) -> { op: "model", model, changed }       status: the terminal's chat status (statusOf)
 //   restarts.mode(t, w, m, status)  -> { op: "mode", mode, restarted }
 //   restarts.busy(id)               true while a model or mode change is in flight for that terminal (nothing else may type into it)
 const OPS = require("./term-ops");
 const { screenText, parseDialog } = require("./raw-dialog");
 
-function createRestarts({ terms, bad, sleep, log = () => {}, moving = () => false, guardHolds = [], hasTranscript = () => false, update = () => {}, modelSettleMs = 1000, modelDialogMs = 6000, restartStopMs = 8000, restartReadyMs = 30000 }) {
+function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () => false, hasTranscript = () => false, update = () => {}, modelSettleMs = 1000, modelDialogMs = 6000, restartStopMs = 8000, restartReadyMs = 30000 }) {
   const restarting = new Set();
   const settled = (id) => {
-    if (moving(id) || restarting.has(id)) throw bad("the terminal is being moved or restarted; try again in a moment", "busy");
-    const t = terms.get(id), gp = t && t.guard && t.guard.phase; if (guardHolds.includes(gp)) throw bad("the usage guard is working on this terminal; try again in a moment", "busy");
+    if (restarting.has(id)) throw bad("the terminal is being restarted; try again in a moment", "busy");
   };
-  // The guard (terminal-guard.js) also types into terminals: it skips one whose model or mode is being changed, which `t.changing` tells it.
+  // Nothing else types into a terminal whose model or mode is being changed: `t.changing` tells the attachment notes (v2/attach-notes.js).
   const lock = (t) => { restarting.add(t.id); terms.setChanging(t.id, true); };
   const unlock = (t) => { restarting.delete(t.id); terms.setChanging(t.id, false); };
   // Claude Code asks "Switch model? ... the full history gets re-read" when the conversation already has history (it is cached for the current model). The person
@@ -65,12 +64,12 @@ function createRestarts({ terms, bad, sleep, log = () => {}, moving = () => fals
     return { op: "model", model: c.model, changed: true, restarted: true };
   }
   async function model(t, w, m, status) {
-    const c = OPS.checkModel(t.account, m.model); if (!c.ok) throw bad(c.error);
+    const c = OPS.checkModel(m.model, t.account); if (!c.ok) throw bad(c.error);
     const why = OPS.changeBlocked("model", status, t.account); if (why) throw bad(why, "busy");
     settled(t.id);
     if ((t.model || (OPS.kindOf(t.account) === "copilot" ? "auto" : "")) === c.model) return { op: "model", model: c.model, changed: false };
     if (OPS.kindOf(t.account) === "copilot") return copilotModel(t, w, c, status);
-    lock(t);                                                             // one change at a time; nothing else (not the guard either) may type into the line while /model is going in
+    lock(t);                                                             // one change at a time; nothing else may type into the line while /model is going in
     let res;
     try {
       const mark = t.outTotal || 0;
@@ -84,7 +83,7 @@ function createRestarts({ terms, bad, sleep, log = () => {}, moving = () => fals
     return { op: "model", model: c.model, changed: true };
   }
   async function mode(t, w, m, status) {
-    const c = OPS.checkMode(m.mode, t.account); if (!c.ok) throw bad(c.error);
+    const c = OPS.checkMode(m.mode, allowBypass(), t.account); if (!c.ok) throw bad(c.error);
     const why = OPS.changeBlocked("mode", status, t.account); if (why) throw bad(why, "busy");
     settled(t.id);
     const old = t.permissionMode, shown = w.permMode || old;

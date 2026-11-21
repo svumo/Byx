@@ -1,6 +1,6 @@
-// Claude Code hook for pi-web terminals. Claude runs this on SessionStart / UserPromptSubmit / Stop / Notification ...
-// and pipes the event as JSON on stdin; we append it as one line to the events file given as argv[2]. pi-web tails that file.
-// No network, no secrets: the only thing it can do is append a line to a file inside pi-web's own data folder.
+// Claude Code hook for Byx terminals. Claude runs this on SessionStart / UserPromptSubmit / Stop / Notification ...
+// and pipes the event as JSON on stdin; we append it as one line to the events file given as argv[2]. Byx tails that file.
+// No network, no secrets: the only thing it can do is append a line to a file inside Byx's own data folder.
 const fs = require("fs");
 let buf = "";
 process.stdin.setEncoding("utf8");

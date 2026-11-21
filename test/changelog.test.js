@@ -14,7 +14,7 @@ const git = (cwd, ...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.em
 test("splitSubject takes the squash-merge PR number off the end and only the end", () => {
   assert.deepEqual(splitSubject("Sidebar: clicking a server (#52)"), { text: "Sidebar: clicking a server", pr: 52 });
   assert.deepEqual(splitSubject("Quick change: v2 (builds on #40: cancel) (#48)"), { text: "Quick change: v2 (builds on #40: cancel)", pr: 48 });
-  assert.deepEqual(splitSubject("pi-web: initial commit"), { text: "pi-web: initial commit", pr: undefined });
+  assert.deepEqual(splitSubject("byx: initial commit"), { text: "byx: initial commit", pr: undefined });
   assert.deepEqual(splitSubject("mentions (#7) in the middle"), { text: "mentions (#7) in the middle", pr: undefined });
 });
 
@@ -58,11 +58,11 @@ test("the served changelog is re-checked: bad rows are dropped, kinds are limite
 test("GET /api/v2/changelog is behind the identity gate, read-only, and serves what the deploy wrote", async (t) => {
   const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cl-http-")), "changelog.json");
   fs.writeFileSync(f, JSON.stringify({ generatedAt: 9, entries: [{ date: "2026-11-15", kind: "new", text: "Hello", pr: 3 }] }));
-  const { port } = await startServer(t, { prefix: "piweb-cl-", env: { PI_CHANGELOG: f } });
+  const { port } = await startServer(t, { prefix: "byx-cl-", env: { BYX_CHANGELOG: f } });
   const get = (headers = ID, method = "GET") => request(port, method, "/api/v2/changelog", headers);
   const ok = await get(); assert.equal(ok.status, 200); assert.deepEqual(ok.json, { ok: true, generatedAt: 9, entries: [{ date: "2026-11-15", kind: "new", text: "Hello", pr: 3 }] });
   assert.equal((await get({})).status, 403, "no identity");
-  assert.equal((await get({ ...ID, "x-pi-web": "1" }, "POST")).status, 405);
+  assert.equal((await get({ ...ID, "x-byx": "1" }, "POST")).status, 405);
 });
 
 test("mergeChangelog: live entries win, this file's wording replaces a PR it describes, and no live entries means the built-in list", async () => {

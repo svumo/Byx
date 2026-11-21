@@ -37,5 +37,5 @@ export function failText(r) {
   if (r && r.current !== undefined) return e + ". Reload the note to see the latest version, then re-apply your edit.";
   return e;
 }
-/** One line for a history row: "3 h ago by me@x.com: edit hub/file". */
-export function historyText(row, ago) { return (ago(row.at) || "now") + (row.who ? " · " + row.who : "") + " · " + String(row.subject || "").replace(/^pi-web: /, ""); }
+/** One line for a history row: "3 h ago by me@example.com: edit hub/file". */
+export function historyText(row, ago) { return (ago(row.at) || "now") + (row.who ? " · " + row.who : "") + " · " + String(row.subject || "").replace(/^memory: /, ""); }

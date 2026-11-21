@@ -35,7 +35,7 @@ function readSkillsIn(dir, label, found, { limit = 500 } = {}) {
   }
 }
 
-// -> [{ id, name, description, sources: [{ kind: "user", root: ".claude-work" } | { kind: "project", root: "pi-web" }] }]
+// -> [{ id, name, description, sources: [{ kind: "user", root: ".claude-work" } | { kind: "project", root: "example-app" }] }]
 function discoverSkills({ home, projects = [] }) {
   const found = new Map();
   let names = []; try { names = fs.readdirSync(home); } catch {}

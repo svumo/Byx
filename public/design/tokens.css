@@ -1,0 +1,347 @@
+/* ============================================================
+   Byx design system (MIT)
+   Colour, type, space, shape and motion tokens. Light is the default; dark is html[data-theme="dark"].
+   Same values as docs/design/byx-design-system/colors_and_type.css; only the font paths differ (/fonts/ here, so the app needs no network).
+   ============================================================ */
+/* Bundled fonts (SIL OFL 1.1, see fonts/README.md). Relative paths
+   resolve against this file, so keep fonts/ next to it. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/Inter-variable.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("/fonts/JetBrainsMono.woff2") format("woff2");
+}
+
+/* Light is the default. [data-theme="light"] names it as a theme too, so a light
+   block can sit inside a dark page and design tools list Light beside Dark. */
+:root,
+[data-theme="light"] {
+  /* ── Surfaces ─────────────────────────────────────── */
+  --bg-base:        #ffffff;
+  --bg-tinted:      #fafaf9;   /* footer / sunken section bg */
+  --bg-canvas:      #fcfcfb;   /* the page behind the cards: a very soft off-white, so white cards and pills stand out */
+  --surface:        #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #f6f6f5;   /* code blocks, search bars */
+  --surface-elevated: #ffffff;
+
+  --pill-neutral:      #f4f4f3;
+  --pill-neutral-hover:#ececeb;
+
+  /* ── Borders ──────────────────────────────────────── */
+  --border-subtle: #ececec;
+  --border:        #e5e5e3;
+  --border-strong: #d4d4d2;
+
+  /* ── Ink ──────────────────────────────────────────── */
+  --text-primary:   #0a0a0a;
+  --text-secondary: #525252;
+  --text-muted:     #7d7d7a;
+  --text-faint:     #a8a8a5;
+  --text-inverse:   #ffffff;
+  --text-success:   #0a0a0a;   /* green lives in dots and ticks, not text */
+  --text-danger:    #b91c1c;
+  --text-warn:      #92590a;
+
+  /* ── Accent: ONE green (#2bd373), used thin (ticks, dots, rings). Tints are neutral. ── */
+  --accent:        #2bd373;
+  --accent-strong: #2bd373;
+  --accent-deep:   #0a0a0a;    /* ink on top of the green */
+  --accent-tint:   #f4f4f3;
+  --accent-tint-2: #e5e5e3;
+  --accent-glow:   rgba(0, 0, 0, 0.08);
+
+  /* ── Status ───────────────────────────────────────── */
+  --status-online:     #2bd373;
+  --status-online-bg:  #f4f4f3;
+  --status-warning:    #d97706;
+  --status-warning-bg: #fef3c7;
+  --status-error:      #dc2626;
+  --status-error-bg:   #fee2e2;
+  --status-info:       #2563eb;
+  --status-info-bg:    #dbeafe;
+  --status-inactive:   #7d7d7a;
+  --status-inactive-bg:#f4f4f3;
+
+  /* ── Avatar / category fills (used on quote card etc) ── */
+  --avatar-orange: #d97757;
+  --avatar-orange-deep: #b34a2c;
+
+  /* ── Type ─────────────────────────────────────────── */
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", Consolas, Menlo, monospace;
+
+  --type-display:  700 80px/1.02 var(--font-sans);  /* hero */
+  --type-h1:       700 44px/1.08 var(--font-sans);  /* section title */
+  --type-h2:       600 22px/1.3  var(--font-sans);
+  --type-h3:       600 17px/1.35 var(--font-sans);
+  --type-body:     400 15px/1.55 var(--font-sans);
+  --type-body-s:   400 13px/1.5  var(--font-sans);
+  --type-label:    500 11px/1.3  var(--font-sans);
+  --type-metric:   700 32px/1.1  var(--font-sans);
+  --type-mono:     400 13px/1.55 var(--font-mono);
+  --type-mono-s:   400 11px/1.55 var(--font-mono);
+
+  --track-tight: -0.035em;
+  --track-snug:  -0.02em;
+  --track-wide:  0.12em;
+
+  /* ── Space (4px base) ─────────────────────────────── */
+  --space-1:  4px;
+  --space-2:  8px;
+  --space-3:  12px;
+  --space-4:  16px;
+  --space-5:  20px;
+  --space-6:  24px;
+  --space-8:  32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-24: 96px;
+  --space-32: 128px;
+
+  /* ── Radii ────────────────────────────────────────── */
+  --radius-xs:   4px;
+  --radius-sm:   6px;
+  --radius:      10px;
+  --radius-lg:   14px;
+  --radius-xl:   20px;
+  --radius-pill: 999px;
+
+  /* ── Shadows (very subtle on white) ───────────────── */
+  --shadow-card:   0 1px 2px rgba(0,0,0,0.04);
+  --shadow-pop:    0 16px 40px -12px rgba(0,0,0,0.10), 0 4px 12px -2px rgba(0,0,0,0.04);
+  --shadow-button: 0 1px 2px rgba(0,0,0,0.10);
+  --ring-focus:    0 0 0 2px var(--bg-base), 0 0 0 4px var(--text-primary);   /* neutral: a gap, then ink; never a green glow */
+
+  /* ── Motion ───────────────────────────────────────── */
+  --ease-swift:    cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+  --dur-slow: 280ms;
+
+  --content-max: 1180px;
+}
+
+/* ============================================================
+   Dark theme, <html data-theme="dark">. Layout.astro resolves it
+   before first paint on every page (cookie, then localStorage) and
+   ThemeToggle.astro flips it. Values mirror the dashboard's dark
+   theme so /docs in dark matches the dashboard in dark.
+   ============================================================ */
+[data-theme="dark"] {
+  --bg-base:          #0a0a0a;
+  --bg-tinted:        #050505;
+  --bg-canvas:        #0a0a0a;
+  --surface:          #141414;
+  --surface-raised:   #1a1a1a;
+  --surface-sunken:   #050505;
+  --surface-elevated: #1f1f1f;
+
+  --pill-neutral:       #1f1f1f;
+  --pill-neutral-hover: #2a2a2a;
+
+  --border-subtle: #1f1f1f;
+  --border:        #2a2a2a;
+  --border-strong: #404040;
+
+  --text-primary:   #fafafa;
+  --text-secondary: #a3a3a3;
+  --text-muted:     #737373;
+  --text-faint:     #525252;
+  --text-inverse:   #0a0a0a;
+  --text-success:   #fafafa;
+  --text-danger:    #f87171;
+  --text-warn:      #f59e0b;
+
+  --accent:        #2bd373;
+  --accent-strong: #2bd373;
+  --accent-deep:   #0a0a0a;
+  --accent-tint:   #1f1f1f;
+  --accent-tint-2: #2a2a2a;
+  --accent-glow:   rgba(255, 255, 255, 0.15);
+
+  --status-online:      #2bd373;
+  --status-online-bg:   #1f1f1f;
+  --status-warning:     #f59e0b;
+  --status-warning-bg:  rgba(245, 158, 11, 0.14);
+  --status-error:       #ef4444;
+  --status-error-bg:    rgba(239, 68, 68, 0.14);
+  --status-info:        #3b82f6;
+  --status-info-bg:     rgba(59, 130, 246, 0.14);
+  --status-inactive:    #737373;
+  --status-inactive-bg: rgba(115, 115, 115, 0.14);
+
+  --shadow-card:   0 0 0 1px rgba(255, 255, 255, 0.04);
+  --shadow-pop:    0 24px 48px -12px rgba(0, 0, 0, 0.60), 0 4px 12px -2px rgba(0, 0, 0, 0.40);
+  --shadow-button: 0 1px 2px rgba(0, 0, 0, 0.40);
+  --ring-focus:    0 0 0 2px var(--bg-base), 0 0 0 4px var(--text-primary);
+}
+
+/* Light/dark switch: ThemeToggle.astro wraps it in a View Transition, so the browser crossfades a
+   snapshot of the old page into the new one. A CSS transition on every element used to do this and
+   fell apart on a busy page. Reduced motion skips the transition in the toggle script. */
+::view-transition-group(root),
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 600ms;
+  animation-timing-function: ease-in-out;
+}
+
+html, body {
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font: var(--type-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+::selection { background: var(--accent-tint-2); color: var(--text-primary); }
+
+h1, h2, h3 { color: var(--text-primary); margin: 0; }
+code, pre, kbd { font: var(--type-mono); }
+
+/* ── Reusable helpers ──────────────────────────────── */
+
+.ds-card {
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+.ds-label {
+  font: var(--type-label);
+  letter-spacing: var(--track-wide);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.ds-metric {
+  font: var(--type-metric);
+  letter-spacing: var(--track-snug);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ds-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  display: inline-block; flex-shrink: 0;
+}
+.ds-dot--pulse { position: relative; }
+.ds-dot--pulse::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%;
+  background: inherit; opacity: 0.45;
+  animation: ds-pulse 2s var(--ease-swift) infinite;
+}
+@keyframes ds-pulse {
+  0%   { transform: scale(1);   opacity: 0.45; }
+  70%  { transform: scale(2.6); opacity: 0; }
+  100% { transform: scale(2.6); opacity: 0; }
+}
+
+.ds-pill {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  font: 500 12px var(--font-sans);
+  white-space: nowrap;
+}
+
+/* Buttons (capsule, black solid = primary on white) */
+.ds-btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 11px 20px;
+  font: 500 13.5px/1 var(--font-sans);
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast), transform 80ms;
+  white-space: nowrap;
+}
+.ds-btn:active { transform: scale(0.985); }
+.ds-btn:focus-visible { outline: none; box-shadow: var(--ring-focus); }
+
+.ds-btn--primary {
+  background: var(--text-primary);   /* ink fill, inverse text: black on white, white on near-black */
+  color: var(--text-inverse);
+  box-shadow: var(--shadow-button);
+}
+.ds-btn--primary:hover { background: color-mix(in srgb, var(--text-primary) 90%, var(--bg-base)); }
+
+.ds-btn--secondary {
+  background: var(--pill-neutral);
+  color: var(--text-primary);
+}
+.ds-btn--secondary:hover { background: var(--pill-neutral-hover); }
+
+.ds-btn--outline {
+  background: var(--surface);
+  color: var(--text-primary);
+  border-color: var(--border);
+}
+.ds-btn--outline:hover { border-color: var(--text-primary); }
+
+.ds-btn--ghost {
+  background: transparent;
+  color: var(--text-secondary);
+}
+.ds-btn--ghost:hover { color: var(--text-primary); background: var(--pill-neutral); }
+
+/* .ds-btn.ds-btn--accent (two classes) so the outline beats globals.css's .ds-btn border reset. */
+.ds-btn.ds-btn--accent {
+  /* The Approve button: an ink outline. Not green. */
+  background: transparent;
+  color: var(--text-primary);
+  border-color: var(--text-primary);
+  font-weight: 600;
+}
+.ds-btn.ds-btn--accent:hover { background: var(--pill-neutral); }
+
+/* Icon button, circular outline (like top-right avatar) */
+.ds-icon-btn {
+  width: 36px; height: 36px;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  font: 600 12px var(--font-sans);
+}
+
+/* Inputs */
+.ds-input {
+  width: 100%;
+  padding: 11px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--text-primary);
+  font: var(--type-body);
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+.ds-input::placeholder { color: var(--text-faint); }
+.ds-input:focus { outline: none; border-color: var(--text-primary); box-shadow: var(--ring-focus); }
+.ds-input:disabled { background: var(--surface-sunken); color: var(--text-faint); }
+
+/* Nav item (sidebar) */
+.ds-nav-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  font: 500 13px var(--font-sans);
+  color: var(--text-secondary);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.ds-nav-item:hover { background: var(--pill-neutral); color: var(--text-primary); }
+.ds-nav-item.is-active { background: var(--pill-neutral); color: var(--text-primary); font-weight: 600; }

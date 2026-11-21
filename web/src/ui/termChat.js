@@ -1,10 +1,9 @@
 // The transcript of a Claude terminal: the normalised stream (user and assistant messages, tool calls folded into groups,
-// thinking, turn ends, account-swap dividers) drawn row by row. Each row has a stable key, so an update to one tool call
+// thinking, turn ends) drawn row by row. Each row has a stable key, so an update to one tool call
 // rebuilds that row only and keeps the scroll position and whatever the person had expanded.
 // Everything is built with DOM nodes, never innerHTML.
 import { h } from "../lib/dom.js";
 import { renderMarkdown } from "../lib/markdown.js";
-import { accountColor } from "../lib/group.js";
 import { toolsSummary, decisionLabel, hhmm, askView } from "../lib/termData.js";
 import { lightboxClick } from "./lightbox.js";
 
@@ -56,11 +55,6 @@ function build(e, old) {
     }
     case "turn": return h("div", { class: "tturn" }, h("span", null, "Turn took " + dur(e.ms)));
     case "compact": return h("details", { class: "tcompact" }, h("summary", null, "Conversation compacted" + (e.at ? " · " + hhmm(e.at) : "")), e.text ? h("div", { class: "tthink-b" }, e.text) : null);
-    case "swap": return h("div", { class: "tswap" }, h("span", { class: "tswap-l" }),
-      h("div", { class: "tswap-m" },
-        h("span", { class: "tswap-pill" }, h("span", { class: "dot", style: { background: accountColor(e.from) } }), e.from || "default", h("span", { class: "tswap-arr" }, "›"), h("span", { class: "dot", style: { background: accountColor(e.to) } }), h("b", null, e.to), h("span", { class: "mono tswap-t" }, hhmm(e.at))),
-        h("span", { class: "tswap-s" }, e.continuedIn ? "Continued in a new " + e.to + " chat · this one is kept as history" : e.continuedFrom ? "Continued from an earlier " + e.from + " chat · only a hand-off note carried over" : "Same terminal and session · the next reply comes from " + e.to)),
-      h("span", { class: "tswap-l" }));
     case "note": return h("div", { class: "note" + (e.bad ? " err" : "") }, e.text);
     default: return h("div");
   }

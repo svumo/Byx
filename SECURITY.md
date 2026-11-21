@@ -1,83 +1,143 @@
-# pi-web security runbook
+# Byx security
 
-pi-web can run shell commands, use your Claude and GitHub logins and ssh to your other machines. Treat it as the key to all of them.
+Byx is a remote shell by design. It starts real Claude Code terminals on your machine, and whoever can type in them can run commands as the Windows user that runs Byx. Treat access to Byx as the key to that user account, and to every login, token and ssh key it can reach.
 
-The machine-specific inventory (device names, server names, key names, token details) lives in `SECURITY.local.md`. That file is git-ignored and stays on the host. This file is the generic version.
+This file is the threat model, the layers in front of it, the known limits and how to report a problem. The list of hardening fixes made before the 1.0.0 release, each with the test that proves it, is in [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md). Keep your own inventory (device names, server names, key names, expiry dates) in a private note that is not in this repository.
+
+## Supported versions
+
+Only the latest **1.0.x** release gets security fixes.
+
+## Reporting a vulnerability
+
+Please report privately. Do not open a public issue.
+
+Use GitHub private vulnerability reporting: on the repository **svumo/byx**, open the **Security** tab, then **Report a vulnerability**. Include what you found, how to reproduce it, and the version. Do not include real tokens, real names or logs with personal data.
+
+This is a spare-time project. Reports are read and answered when possible, but there are no response-time promises.
+
+## Threat model
+
+What Byx is meant to protect against:
+
+- Anyone on the internet. Byx is never exposed publicly.
+- Other people or devices on your tailnet that you have not allowed.
+- A forged `Tailscale-User-Login` header from a process or page that can reach the port (the identity is checked with `tailscale whois`, see layer 2).
+- A first visitor enrolling their own authenticator before you do (first-run setup works only from the computer that runs Byx).
+- A stolen or borrowed unlocked browser that has gone idle (unlocks expire).
+- Cross-site requests from a web page in your own browser (CSRF, cross-origin WebSockets).
+- An agent or a page driving the live browser into your private network, or the Files tab and custom providers being pointed at your secrets or private addresses.
+
+What it does **not** protect against:
+
+- Someone who controls the host, or who runs code as the same Windows user. They can read the secret files, the server log and the terminals' memory, and they already have your user account. Run Byx as its own Windows user if this matters to you.
+- Someone who controls your Tailscale account, or has both an allowed device and your authenticator or passkey.
+- A prompt-injected agent. Claude Code runs as your user and can reach the same files as Byx. Review what you let it do, and keep secrets away from projects you do not trust.
 
 ## What stands between the internet and it
-1. **Not exposed publicly.** It listens on 127.0.0.1 only (default port 8601). Reachable only through `tailscale serve`, i.e. only from your tailnet.
-2. **Tailscale identity.** The request must carry an allowed login (`PI_WEB_ALLOWED`, required: the server refuses to start without it).
-3. **Device allowlist** (`PI_WEB_DEVICES`, set in your `run.bat`; see `run.example.bat`): only the listed tailnet device names get in. Another device on your tailnet, even signed in as you, is refused. To add a device: look up its name with `tailscale status`, add it to `run.bat`, then restart.
-4. **Second factor**, either or both: an **authenticator-app code**, and/or a **passkey** (password manager, Face ID, Windows Hello, a security key). Asked at `/unlock`, valid 24 h per device, 5 failures = 5 min lockout (shared by both). On when the TOTP file (`PI_WEB_TOTP`, default `~/.pi-web-totp`) exists and/or a passkey is registered (`PI_WEB_PASSKEYS`, default `~/.pi-web-passkeys.json`). Passkeys only work on the https `*.ts.net` address, not plain http.
-5. **CSRF guard** on every state-changing endpoint (same-origin + custom header + JSON).
-6. **ssh from here** is non-interactive, host keys must already be trusted, only aliases from `~/.ssh/config`, no forwarding.
 
-### Where those layers are decided: `gate.js`
-Layers 2 to 5 are decided in one in-process module, `gate.js`; `server.js` only asks it (`checkHttp` for requests, `checkUpgrade` for `/ws` and `/term-ws`). The order, strictest first:
-- **The host's own doors** (`/api/new`, `/hook/<name>`): a local Bearer token (`~/.pi-web-token`), and only from the host itself. "From the host itself" is one rule everywhere: the connection comes from `127.0.0.1`, `::ffff:127.0.0.1` or `::1`, **and** none of `x-forwarded-for`, `tailscale-user-login` or `tailscale-ip` is present (even empty), because `tailscale serve` also connects from loopback but always adds those. The token is compared as sha256 hashes with `timingSafeEqual`, so odd or non-ASCII input is refused instead of throwing, and an empty token file means no token works.
-- **`/hook/<name>`** also accepts the signed-in console, but only with the identity gate, a valid second factor **and** the CSRF guard (same-origin + `X-Pi-Web` + JSON). An identity alone is not enough. The webhook's own `x-hook-secret` is still checked by the workflow.
-- **Everything else:** Tailscale identity and device, then the https redirect, then the second factor (an unlocked cookie), then the route. `/unlock`, `/api/stepup` and the passkey sign-in steps are open before the second factor; `/2fa` and passkey register/remove are not.
-- **WebSocket upgrades** ask the same questions in the same order (identity, second factor) and additionally need a same-origin `Origin` header (a missing, empty or `null` Origin is refused). A refused identity is audited the same way as over http.
-- **The CSRF guard** treats an `Origin` header that is present but empty as a refusal (it used to count as absent), and an `Origin` can only match a non-empty `Host`.
-- **What the audit log records as "blocked":** a refused identity or device (http, `/hook`, websocket); a refused local-token call (`/api/new`, `/hook`); on `/hook` and websockets also a refused second factor, a failed CSRF guard (`/hook`) and a wrong or missing `Origin` or socket path (`/ws`, `/term-ws`). The same caller and reason is written at most once a minute. **Not** audited: a non-POST call to `/api/new` or `/hook`, a malformed request line, and the plain 401 / 303 an ordinary page request gets while locked (those are in `server.log` only, or nowhere).
-- **Passkey registration** (`reg-options` and `register`) is refused while the caller is locked out after failed attempts, like sign-in is.
+1. **Not exposed publicly.** Byx listens on 127.0.0.1 only (default port 8601). It is reachable only through `tailscale serve`, so only from your tailnet. Do not publish it with Tailscale Funnel or another reverse proxy: requests that arrive that way are refused.
+2. **Tailscale identity, verified.** The request must carry an allowed login (`BYX_ALLOWED`; the server refuses to start without it). The `Tailscale-User-Login` header alone proves nothing, because anything that can reach 127.0.0.1:8601 can type it. It is believed only when the connection is from the local `tailscale serve` proxy (loopback socket, no Funnel header, a valid `X-Forwarded-For`) **and** `tailscale whois` for the connecting address names the same login (`auth.js`, SG-1). Set `TAILSCALE_BIN` if `tailscale` is not on the path. Every failure denies.
+3. **Device allowlist** (`BYX_DEVICES`). Only the listed tailnet device names get in. Another device on your tailnet, even signed in as you, is refused. Look up a device name with `tailscale status`.
+4. **Second factor, mandatory.** An **authenticator-app code** and/or a **passkey** (password manager, phone, Windows Hello, a security key). With no second factor set up Byx is **closed to everyone**, not open (SG-2). The first authenticator is set up only on the computer that runs Byx: at start the console prints `SETUP REQUIRED` with an address `http://127.0.0.1:<port>/setup?token=...`. The token is one-time and random, kept in memory only and new on every start. Open it in that computer's own browser, scan the QR, type the first code. Nothing on the tailnet can start or finish that. After that the second factor is asked at `/unlock` and is valid for 24 hours per device (`BYX_STEP_HOURS`). Five failures lock that person and device for five minutes, and 20 failures in 15 minutes cause a global wait (SG-4); the counters use the verified identity, not headers. A new authenticator QR and the panic switch need a fresh code (SG-5). Passkeys only work on the https `*.ts.net` address (or a host you list in `BYX_HOSTS`), not on plain http.
+5. **CSRF guard** on every state-changing endpoint: same origin, a custom header, a JSON body **and** a per-session token (`X-Csrf-Token`, from `GET /api/stepup`; WebSocket messages that change anything carry it too) (SG-3). A page that is merely unlocked cannot write without it.
+6. **ssh from Byx** is non-interactive. Host keys must already be trusted, only aliases from your ssh config are used, there is no forwarding, no private-key upload and no background polling (SG-6b, SG-8).
 
-## Commands (run on the host)
-| Want | Command |
+### Where the layers are decided: `gate.js`
+
+Layers 2 to 5 are decided in one in-process module, `gate.js`. `server.js` only asks it: `checkHttp` for requests, `checkUpgrade` for WebSocket upgrades. The order: Tailscale identity and device, then the https redirect, then the second factor (an unlocked cookie), then the route. `/unlock`, `/api/stepup` and the passkey sign-in steps are open before the second factor. The setup page (`/2fa`) and passkey register and remove are not. The one other door is the live browser's agent route (`/api/browser-agent/`): loopback only, with a per-chat key. There is no local token door, so nothing on this machine can start a chat without a signed-in, unlocked browser.
+
+- **WebSocket upgrades** ask the same questions in the same order and additionally need a same-origin `Origin` header. A missing, empty or `null` Origin is refused.
+- The CSRF guard treats an `Origin` header that is present but empty as a refusal, and an Origin can only match a non-empty Host.
+- **Passkey registration** is refused while the caller is locked out after failed attempts, like sign-in is.
+- A test lists every route in the source and sends every method to each without the right headers, and the same for every WebSocket upgrade (`test/security-release-gate.test.js`, "Gate").
+- Every response carries security headers (CSP without inline script or eval, `X-Frame-Options: DENY`, `nosniff`, `Cache-Control: no-store`, and others). Request bodies and WebSocket payloads have size limits.
+
+## Cookies
+
+Unlocking sets a signed cookie that is valid for the configured number of hours. It is `HttpOnly`, `SameSite=Strict` and, over https, `Secure`. The signature is tied to the signed-in Tailscale identity, so it is no use to a different identity. **Lock now** on the Security page clears it. "Cut off access" revokes every unlocked device, and the revocation is remembered across restarts.
+
+## Secret files
+
+The authenticator secret, the passkey store and its cookie secret, the push (VAPID) keys and subscriptions, the custom-provider API keys and the audit log are written owner-only (`icacls` on Windows, `chmod 600` elsewhere), and the data folder is locked at start (SG-6). If the permissions cannot be set, the secret is not written. Secrets are never logged, and the audit log redacts anything that looks like a code, token or key (SG-5). Children that Byx starts (claude, copilot, ssh, git, chrome, powershell, tailscale) get a cleaned environment with no `BYX_*` settings or secrets (SG-1).
+
+## Audit log
+
+Security events are written to an append-only log in the data folder (`audit.jsonl`, the last 2000 lines are kept). It records unlocks, locks, lockouts, blocked sign-ins, enrolling or replacing an authenticator, passkeys added or removed, "cut off access", opening and closing the live browser and similar. Blocked requests from the same caller for the same reason are written at most once a minute. Enrolling an authenticator is logged as a setup step, never as an unlock.
+
+Not audited: ordinary requests that are refused while the browser is simply locked (these go to `server.log` at most). The audit log is a record, not a tamper-proof one: someone who controls the host can edit the file.
+
+## The Security page
+
+Open **Security** in the sidebar (behind the same gates). It shows who is unlocked and until when, the audit log, and the controls: **Lock now**, and **Cut off access** (needs the words typed and a fresh authenticator code). Cut off access locks every unlocked device, stops every terminal and closes every open connection; Byx then stays idle until restarted. It does not touch the network. Set up or change your authenticator and passkeys from the same page (or go straight to `/2fa`).
+
+| Want | Command (run on the host) |
 |---|---|
-| Is 2FA on? | `node totp-setup.js status` |
-| **Set up / replace 2FA (easiest)** | In pi-web open **Security** in the sidebar and follow "Set up or change your authenticator and passkeys" (or go straight to `/2fa`): scan the QR (or tap "Open in authenticator app" on the phone itself), type the first code. "Reset" there makes a new QR; the old authenticator keeps working until you confirm the new one |
-| Same from the server | `node totp-setup.js rotate` (or `create` when off), add the key to your app, type the first code at `/unlock` |
-| **Locked out of the unlock page** | over ssh from a trusted machine: `node totp-setup.js disable` AND delete the passkeys file, then set up again |
-| Panic: take pi-web off the network now | `powershell -File panic.ps1` (`-DryRun` to preview) |
-| Bring it back after panic | `Enable-ScheduledTask pi-web; Start-ScheduledTask pi-web`, then re-add your `tailscale serve` entries (`tailscale serve --bg --https=8443 http://127.0.0.1:8601`, `tailscale serve --bg --http=80 http://127.0.0.1:8601`) |
-| Restart pi-web (picks up `run.bat` changes) | stop the scheduled task, kill the `cmd` running `run.bat` and the node on the pi-web port, start the scheduled task |
-| What did the server think at start? | last `security:` line in `server.log` |
+| Is the second factor on? | `node totp-setup.js status` |
+| Set up or replace the authenticator | Use the Security page. Or `node totp-setup.js rotate` and add the key to your app (`create` only prepares a secret: finish it on the local setup page) |
+| Locked out of the unlock page | Over ssh from a trusted machine: `node totp-setup.js disable` **and** delete the passkey store, restart Byx, then use the `SETUP REQUIRED` address it prints. Until then Byx stays closed |
+| What did the server think at start? | The last `security:` line in `server.log` |
 
-## The Security screen (v2 console, `v2/security.js`)
-Behind the same identity and second-factor gates as everything else. It shows who is unlocked until when, approvals waiting for you, what was decided today, and an **audit log** (`data/audit.jsonl`, append-only, last 2000 lines kept; unlock, lock, lockouts, blocked sign-ins and refused local calls, enrolling or replacing an authenticator, new pending QR codes, passkeys added or removed, "lock everything", Quick change merges/deploys, approvals and rejections, panic). The access gate, the second-factor code and the passkey store report these as typed events (not by parsing log text), and events from before the server starts listening are kept and written once it does. Enrolling an authenticator is logged as a setup step, never as an unlock. **Lock now** clears this browser's unlock cookie. **Cut off access** (the in-app panic switch, needs the words "cut off access" typed) locks every unlocked device (`stepup.revokeAll`, remembered across restarts), stops every chat process, terminal, workflow run, schedule and task, and closes every open connection; pi-web then stays idle until restarted. It does not touch the network: taking pi-web off the tailnet is still `panic.ps1` on the host, and the screen shows the full rotate-your-keys checklist. The audit log is a record, not a tamper-proof one: someone who controls the host can edit the file.
+## Terminals
 
-## Terminals (real `claude` sessions in the browser)
-The console's **Terminals** (New chat on a Claude account, Fleet, each terminal's chat) start a real interactive Claude Code in a pseudo-terminal on the host (`terminals.js`, `/api/terminals*`, WebSocket `/term-ws`). It is a **shell-equivalent surface**: whoever can type there can make Claude run commands as this user.
-- Same gates as everything else: Tailscale identity, device allowlist, second factor (the `/term-ws` upgrade checks identity + step-up + same-origin Origin), CSRF guard on every POST. `test/terminals-http.test.js` covers these.
-- A client can only pick a folder pi-web itself listed (a project name, or `~`), never send a path. Accounts are limited to the Claude profiles the host defines (each profile's own login in its `~/.claude*` directory). Models must match a safe pattern.
-- **Bypass mode (`bypassPermissions`) is available in interactive terminals**, on every account: every terminal starts with `--allow-dangerously-skip-permissions` (so Shift+Tab can reach it) and the API accepts it as a start mode. **A chat started from the New chat screen starts in it** (the owner's choice, so chats do not stop on prompts; "Plan" still starts in plan mode, and the mode chip in the chat changes it). Other starts (resuming an earlier chat, terminals opened elsewhere) do not start in it unless chosen. That makes a terminal fully shell-equivalent without per-command prompts, so the gates above are the only protection. Modes: default, acceptEdits, plan, auto, dontAsk, bypassPermissions. **Workflow steps still cannot use it** (`workflow/nodes.js` has its own shorter list): in unattended runs a permission prompt stalls the turn (shown as "needs you", then fails on the stall/timeout), it is never auto-approved.
-- The environment given to `claude` is cleaned: `ANTHROPIC_*`, `CLAUDE_API_KEY`, `CLAUDE_CODE_*`, `CLAUDECODE` and `CLAUDE_CONFIG_DIR` are removed and `CLAUDE_CONFIG_DIR` is set from the chosen account, so a terminal can never silently bill an API key instead of the subscription.
-- Done-detection uses Claude Code hooks (`--settings` overlay -> `terminal-hook.js` -> `data\terminals\<id>.events.jsonl`), not an open HTTP endpoint. The first run in a folder auto-accepts Claude's one-time "do you trust this folder" dialog (only for folders pi-web listed).
-- **Signing a Claude account in over the API** (`POST /api/terminals/login` and `/login-code`; the console has no screen for it since the classic console was removed): pi-web drives Claude's own `/login` (subscription option), takes the OAuth link from Claude's output and shows it with a box for the code. The link is only offered when it is `https://` on `claude.com` / `claude.ai` / `anthropic.com` and ends in `/oauth/authorize`; the code is typed into that terminal and is never logged or stored. Success is confirmed by `claude auth status` / the credentials file changing. Login-only terminals are not persisted and close themselves afterwards. Whoever can reach this page can sign an account in, so it relies on the gates above.
-- **Opening an account's Chrome** (`POST /api/terminals/browser`, same CSRF and second-factor gates): starts `chrome.exe` on the host with a fixed argument list. Only an account name from the fixed three and a yes/no for "sign-in page" come from the client; the pages it can open are the extension's store page and `https://claude.ai/login`, and nothing a client sends becomes a URL or part of a command line. It never enters credentials.
-- Terminals die when pi-web restarts (claude exits with the server, no orphans); they come back as *stopped* and **Resume** (Fleet, or the banner in the terminal's own view) relaunches `claude --resume <session>`. State: `data\terminals\terminals.json`.
-- Depends on `@lydell/node-pty` (pinned to an exact beta version; only beta tags exist).
-- Panic: `panic.ps1` takes pi-web off the network; killing the node process also kills all terminals.
+The console's terminals start a real interactive `claude` (or Copilot CLI) in a pseudo-terminal on the host. This is a **shell-equivalent surface**: whoever can type there can make Claude run commands as this user.
 
-## The live browser (Web tab, `v2/livebrowser.js`, `scripts/browser-mcp.js`)
-A real Chrome that pi-web owns, which the agents of a chat drive through the `pi-browser` MCP server while the person watches (and can take over) in the chat's **Web** tab. It is a **second shell-adjacent surface**: whoever can use the console can open pages in a browser on the host, and a prompt-injected agent can too. What stands between that and the host:
-- **Same gates as the console** for the person: the `v2_web_*` messages travel on the gated `/ws` (identity, device, second factor, same-origin). The mouse and keyboard only act after **Take over**; the server ignores input otherwise.
-- **The agent's door** is `POST /api/browser-agent/<tool>`: loopback only (no tailnet headers), POST only, and a Bearer key that is an HMAC of the chat's id under a secret made when pi-web starts. It is **not** the host token (`~/.pi-web-token`), opens nothing but this module, is handed to the terminal only through its environment (`PI_BROWSER_KEY`, never written to the MCP file), and stops working when pi-web restarts. The key of one chat does not open another chat's browser.
-- **Signed out, every time.** Chrome runs headless in one of three fixed, reused profile folders (`%LOCALAPPDATA%pi-webchrome-profileslive1..3`; fixed because a new folder per launch makes Windows log a failed sign-in each time, see `chrome-profile.js`), and every start wipes cookies, cache and site storage. Nothing signed in by hand survives the session. Up to three browsers at once; one per chat; idle ones close after 15 minutes without viewers.
-- **pi-web stays out of reach.** Every request the page makes is paused and checked (`v2/livebrowser-policy.js`): http and https only (plus data:/blob:/about: for a page's own use), no credentials in addresses, no tailnet names (`*.ts.net`) or addresses (100.64.0.0/10) because `tailscale serve` would attach this host's identity to them, no link-local (169.254.x.x), and no loopback request to pi-web's own port or the browser's debugging port. Other loopback ports stay open on purpose (an agent testing the app it builds). **Limit:** a hostname that merely resolves to 127.0.0.1 is not caught by the port rule; pi-web's gate still refuses a loopback request with no tailnet identity and no token.
-- **No passwords from the agent.** `type` refuses a password field (by ref or by focus); the snapshot never lists a password's value. Signing in is the person's job: Take over, type, hand back. Downloads are refused; pop-ups are closed (a link that wants a new window opens in the one tab).
-- **Page text is untrusted.** The MCP server wraps every snapshot in a notice that the content is data, not instructions. This reduces, and does not remove, prompt-injection risk: the agent's reach is the browser only (no shell, no files, no pi-web), which is why its tools are pre-approved in every terminal (`--allowedTools mcp__pi-browser`; a workflow step that pins its own MCP servers gets none).
-- Audit: opening and closing a browser is recorded on the Security screen's audit log. Page contents are never logged.
-- Not covered: a page that talks to a service on this machine on a non-blocked port (by design), a website the agent is tricked into using while the person is signed in by hand (sign-ins end with the session, but during it the agent can use them), WebRTC/UDP from a page.
+- Same gates as everything else: identity, device, second factor (the terminal WebSocket upgrade checks identity, second factor and a same-origin Origin), and the CSRF token on every write, including every keystroke message.
+- A client can only choose a folder that Byx itself listed (a project name, or the home folder). It can never send a path. Models must match a safe pattern. Accounts are limited to the Claude config folders the host lists.
+- **Bypass mode is off by default** (SG-11). Only the host can turn it on, with `BYX_ALLOW_BYPASS=1`. Off, `--allow-dangerously-skip-permissions` is not passed, the mode picker has no bypass, and the API refuses it. With it on, a terminal is fully shell-equivalent without per-command prompts, so the gates above are the only protection. Claude's one-time "do you trust this folder" dialog is left for you to answer unless the host sets `BYX_AUTO_TRUST=1`.
+- The environment given to `claude` is cleaned of API-key variables, so a terminal cannot quietly use a different credential than the login you signed in with. (A terminal on a custom provider is started on purpose with the endpoint and key you entered for that provider.) Byx never reads, stores or sends your Claude login. Signing in is done by `claude` itself.
+- "Finished" detection uses Claude Code hooks that write to a local file in the data folder. It does not use an open HTTP endpoint.
+- Terminals end when Byx restarts (no orphans). They come back as *stopped*, and **Resume** relaunches the session.
+- The Fleet view also lists Claude sessions running outside Byx and can take them over. Only people who pass the gates can do that.
 
-## Credential inventory (what an attacker gets if the host is compromised)
-Keep the real list (which token, which servers, which keys, expiry dates) in `SECURITY.local.md`. By type:
+## The live browser (Browser tab)
 
-| Credential | Where | If compromised |
+A real Chrome or Edge that Byx owns, which the agents of a chat drive through the `byx-browser` MCP server while you watch (and can take over) in the Browser tab. It is a second shell-adjacent surface: a prompt-injected agent can open pages in a browser on the host.
+
+- Every navigation, redirect hop and sub-resource is checked after DNS by one list (`netguard.js`): every address must be public. Loopback, private ranges, link-local, tailnet (`100.64.0.0/10`, `*.ts.net`), `*.local`, addresses with a user name or password and every scheme except http(s) are refused, in any spelling. The browser's own debugging port and Byx's port are blocked. The address Chrome really connected to is checked again (DNS rebinding), and a check that throws is a refusal (SG-7). `BYX_BROWSER_ALLOW_LOCALHOST=1` opens loopback only, on purpose, for testing an app on this machine.
+- The agent's door is loopback-only and needs a key that belongs to one chat. It stops working when Byx restarts.
+- The browser runs signed out and its cookies and storage are wiped at each start. `type` refuses a password field, downloads are refused, pop-ups are closed. Only `snapshot`, `screenshot`, `scroll` and `wait_for` are pre-approved; navigate, click, type, press, back and close ask.
+- Page text is untrusted: the MCP server marks it as data. This reduces prompt-injection risk, it does not remove it.
+
+## Files tab, custom providers, XSS
+
+- The Files tab is read-only (only GET is served). A deny-list of secret names and places, checked on the path as asked and as the real path it resolves to, hides things like `.ssh`, `.env*`, key files, browser profiles, `AppData`, `.claude*` and Byx's own data (SG-9).
+- Custom-provider endpoints go through the same address check as the live browser, with a DNS lookup before any request, https only and no redirects. Keys are stored owner-only and are never shown again (SG-10). `BYX_PROVIDER_ALLOW_LOCALHOST=1` allows a proxy on this machine.
+- Untrusted text is only ever added to the page as text. One audited markup parser remains, and a test fails if any file adds another unsafe sink.
+
+## If you suspect compromise
+
+Do these in this order. Speed matters more than tidiness.
+
+1. **Cut off the network.** On the host run `tailscale serve reset` (removes every published entry), or turn off the specific entry, for example `tailscale serve --https=8443 off`. If you are not sure, disconnect the host from Tailscale (`tailscale down`) or from the network.
+2. **Lock everything.** If you can still reach the Security page, use Cut off access. Otherwise stop Byx: end the node process (and the console window running it). That also ends every terminal.
+3. **Rotate what the host could reach.** See the table below.
+4. **Look at the audit log** and `server.log` for what happened and when. Keep copies.
+5. **Rebuild trust before restarting.** Replace the authenticator, remove and re-add passkeys, review the device allowlist, then bring Byx back.
+
+## What an attacker gets if the host is compromised
+
+| Credential | Where | What to do |
 |---|---|---|
-| GitHub token (`gh`) | `%APPDATA%\GitHub CLI\hosts.yml`, plaintext | Use a fine-grained token limited to the repos you need (contents + pull requests, no workflows or admin). Revoke it in your GitHub token settings |
-| Claude logins | the `~/.claude*` profile folders | log out and in again on every machine that shares them |
-| ssh keys | `~/.ssh` | remove the matching public key from each server's `authorized_keys` (use one key per server, with a comment naming this host) |
-| Provider API keys | user environment variables | regenerate in the provider console |
-| `.pi-web-token` | home dir | lets local processes create pi sessions; delete it, pi-web creates a fresh one on next start |
-| `.pi-web-totp` | home dir | second-factor secret; `totp-setup.js rotate` |
-| `.pi-web-passkeys.json` | home dir | public keys + a cookie-signing secret; no private keys (those stay in your password manager / phone). Remove the passkey on the Security page, or delete the file |
+| GitHub token (`gh`) | `%APPDATA%\GitHub CLI\hosts.yml` | Use a fine-grained token limited to the repos you need. Revoke it in your GitHub token settings |
+| Claude login | The `.claude` folders in your home folder | Sign out and in again with `claude` on every machine that shares it |
+| ssh keys | `~/.ssh` | Remove the matching public key from each server's `authorized_keys`. Use one key per server |
+| Provider API keys | User environment variables, and the custom-provider store in the data folder | Regenerate them in the provider console |
+| Authenticator secret | Home folder (`BYX_TOTP`) | Second-factor secret. Rotate it |
+| Passkey store | Home folder (`BYX_PASSKEYS`) | Public keys and a cookie-signing secret. No private keys are here (those stay in your password manager or phone). Remove the passkey on the Security page, or delete the file |
 
-## Known gaps (not fixed yet)
-- **Tailscale ACLs** (admin console): by default every device on your tailnet can reach this host's ports. Restrict so only the devices you use can reach it, and turn on 2FA on the identity provider account that signs in to Tailscale.
-- **Agents and secrets share one user account.** A prompt-injected agent session runs with the same files as the tokens above. The proper fix is running sessions as a separate low-privilege user or container, with credentials handed in per project. Not done: large change.
-- **Broad GitHub tokens.** If an old classic token with wide scopes still exists anywhere, revoke it once nothing needs it.
-- **Other services on the host** that run with high privileges (e.g. as SYSTEM) widen the damage of any flaw in them.
-- **Same Claude refresh tokens on two machines** can log each other out and double the blast radius. Separate logins per machine limit both; this needs an interactive login (run `claude` with `CLAUDE_CONFIG_DIR` pointing at the profile and `/login`).
-- **No alerting.** Failed unlocks and denied devices are only in `server.log` (`step-up:` and `DENIED` lines).
+## Residual risks and known gaps
+
+These are not fixed, on purpose or because they cannot be, and are repeated here so nobody is surprised. The per-fix limits are in [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md).
+
+- **Same Windows user.** A process running as the same user can read Byx's secret files, the server log and a terminal's data, and can talk to 127.0.0.1:8601 with a header copied from a real tailnet peer (it needs that peer's address and login). That is the boundary of "same OS user". Run Byx as its own user if that matters.
+- **The setup token is in the console.** If you redirect the console to a log, a same-user process could read the token and enrol first, but only before you do and only from the host itself.
+- **Passkeys without a fresh code.** An unlocked session can add or remove a passkey without a new authenticator code. Passkeys never replace the authenticator, and the console cannot be set up with a passkey alone. A passkey-only user cannot use the panic button (it asks for an authenticator code).
+- **XSS defence is the CSP.** A hostile script inside the console page could read the CSRF token. The CSP (no inline script, no eval, same-origin only) is the defence. Inline *styles* are still allowed.
+- **Agents and secrets share one user account.** A prompt-injected agent session runs with the same files as the secrets above. The proper fix is running sessions as a separate low-privilege user or in a container. Byx does not do this.
+- **DNS rebinding window.** For the live browser and custom providers, a name that changes its answer after the check is caught after the fact (the connection is dropped and reported), not before. Claude Code itself connects to a custom provider's endpoint later, so Byx cannot see a change there.
+- **Tailscale ACLs.** By default every device on your tailnet can reach this host's ports. Restrict them so only the devices you use can, and turn on two-factor sign-in on the identity provider account you use for Tailscale.
+- **Broad tokens.** An old GitHub token with wide scopes is a risk. Revoke it once nothing needs it.
+- **Other high-privilege services on the host** widen the damage of any flaw in them.
+- **The same Claude login on two machines** can log each other out and double the blast radius. Use separate logins per machine where you can.
+- **No alerting.** Failed unlocks and denied devices are written to the log only. Nothing tells you when they happen.

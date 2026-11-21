@@ -1,4 +1,4 @@
-// Attachments reach running Claude Code terminals: a tick made after the conversation started arrives as one "[pi-web note]", either in front of the
+// Attachments reach running Claude Code terminals: a tick made after the conversation started arrives as one "[Byx note]", either in front of the
 // person's next message or by itself when the turn is over. Fake terminals only (no claude, no pty, no home folder, no usage API).
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -37,11 +37,11 @@ function rig(t, over = {}) {
     copyTranscript: () => (over.copyFails ? { ok: false, error: "no transcript yet" } : { ok: true, file: "x", sid: "s" }),
     setAccount: (id, a) => { T.get(id).account = a; return true; }, kill: (id) => { const x = T.get(id); x.p = null; x.pid = null; return true; },
     resume: (id) => { resumed.push(id); const x = T.get(id); x.p = { pid: 12 }; x.pid = 12; x.sessionStarted = true; x.idleSince = clock.now; return x; },
-    accounts: async () => ["work", "personal"].map((name) => ({ name, loggedIn: true })),
+    accounts: async () => ["work", "spare"].map((name) => ({ name, loggedIn: true })),
   };
   const store = A.createStore({ file: path.join(dir, "attachments.json") });
   const sent = [];
-  const bridge = B.createBridge({ terms, dataDir: dir, projScan: () => [{ name: "probe", path: PROBE }, { name: "other", path: OTHER }], bcast: (o) => sent.push(o), push: over.push || null, home: os.tmpdir(), accounts: ["work", "personal"],
+  const bridge = B.createBridge({ terms, dataDir: dir, projScan: () => [{ name: "probe", path: PROBE }, { name: "other", path: OTHER }], bcast: (o) => sent.push(o), push: over.push || null, home: os.tmpdir(), accounts: ["work", "spare"],
     attachments: store, defaultAccount: () => "work", pollMs: 50, now: () => clock.now, interruptMs: 30, modelSettleMs: 0, restartStopMs: 200, usage: over.usage, log: () => {}, ...(over.bridge || {}) });
   // Make an attach change the way v2/index.js does: one store mutation, then tell the bridge.
   const change = (fn) => { let r; fn((scope, type, id, mode) => { r = store.setItem(scope, type, id, mode); bridge.attachmentsChanged(r.before, r.after); }); };
@@ -57,7 +57,7 @@ test("create keeps the first message's preamble (still works), and a tick made a
   const r = rig(t, { noT1: true });
   const [c] = await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "do it", attach: [skill("tdd")] }, "v2_term_created");
   assert.equal(c.terminal.id, "t1");
-  assert.ok(await until(() => r.submitted.length === 1)); assert.match(r.submitted[0][1], /^\[pi-web\] Attached to this chat\. skills: tdd\.[^\n]*\n\ndo it$/, "the preamble goes in front of the first message");
+  assert.ok(await until(() => r.submitted.length === 1)); assert.match(r.submitted[0][1], /^\[byx\] Attached to this chat\. skills: tdd\.[^\n]*\n\ndo it$/i, "the preamble goes in front of the first message");
   const x = r.T.get("t1"); x.turns = 1; x.status = "busy";                       // the first turn is running
   const set = setup(r);
   set("chat:t1", "skill", "ui-check", "on");
@@ -67,7 +67,7 @@ test("create keeps the first message's preamble (still works), and a tick made a
   r.tickNow(2); assert.equal(r.submitted.length, 1, "it waits a moment first, so a message the person queued goes first and carries the note");
   r.clock.now += 1600; r.tickNow(1);
   assert.ok(await until(() => r.submitted.length === 2)); assert.equal(r.submitted[1][0], "t1");
-  assert.equal(r.submitted[1][1], "[pi-web note] Attached skill ui-check. Treat this as current from now on; no reply needed.");
+  assert.equal(r.submitted[1][1], "[Byx note] Attached skill ui-check. Treat this as current from now on; no reply needed.");
   const last = r.notes().at(-1); assert.deepEqual([last.pending, last.delivered], [false, true]); assert.equal(last.at, r.notes()[0].at, "the same chip is updated in place");
   x.status = "busy"; r.tickNow(1); x.status = "idle"; x.idleSince = r.clock.now; r.clock.now += 3000; r.tickNow(3); await tick();
   assert.equal(r.submitted.length, 2, "told once, never twice");
@@ -76,12 +76,12 @@ test("create keeps the first message's preamble (still works), and a tick made a
 
 test("unticking tells the chat too; ticking and unticking before delivery cancels both and sends nothing", async (t) => {
   const r = rig(t), set = setup(r), x = r.T.get("t1");
-  set("chat:t1", "skill", "a", "on"); r.tickNow(1); assert.ok(await until(() => r.submitted.length === 1)); assert.match(r.submitted[0][1], /^\[pi-web note\] Attached skill a\./);
+  set("chat:t1", "skill", "a", "on"); r.tickNow(1); assert.ok(await until(() => r.submitted.length === 1)); assert.match(r.submitted[0][1], /^\[Byx note\] Attached skill a\./);
   x.status = "busy"; set("chat:t1", "skill", "a", null);                          // detach while it works
   assert.equal(r.notes().at(-1).pending, true); assert.equal(r.notes().at(-1).text, "Detached skill a");
-  x.status = "idle"; r.tickNow(1); assert.ok(await until(() => r.submitted.length === 2)); assert.match(r.submitted[1][1], /^\[pi-web note\] Detached skill a\./);
+  x.status = "idle"; r.tickNow(1); assert.ok(await until(() => r.submitted.length === 2)); assert.match(r.submitted[1][1], /^\[Byx note\] Detached skill a\./);
   x.status = "busy"; set("chat:t1", "skill", "b", "on"); set("chat:t1", "skill", "b", null);
-  assert.equal(r.notes().at(-1).cancelled, true, "a change that nets out is cancelled, like a pi chat's"); x.status = "idle"; r.tickNow(2); await tick(); assert.equal(r.submitted.length, 2, "nothing to say");
+  assert.equal(r.notes().at(-1).cancelled, true, "a change that nets out is cancelled, like an earlier chat's"); x.status = "idle"; r.tickNow(2); await tick(); assert.equal(r.submitted.length, 2, "nothing to say");
   assert.deepEqual(r.bridge.pendingNotes(), []);
 });
 
@@ -92,7 +92,7 @@ test("project and everywhere ticks reach the chats they apply to, and only those
   set("everywhere", "skill", "tdd", "on"); r.tickNow(1); assert.ok(await until(() => r.submitted.length === 3)); assert.deepEqual(r.submitted.slice(1).map((s) => s[0]).sort(), ["t1", "t2"]);
 });
 
-test("nothing is typed into a terminal that is working, waiting, changing, moving, interrupted or under the usage guard; it is delivered once that is over", async (t) => {
+test("nothing is typed into a terminal that is working, waiting, changing, interrupted or stopped; it is delivered once that is over", async (t) => {
   const r = rig(t), set = setup(r), x = r.T.get("t1");
   set("chat:t1", "skill", "a", "on");
   const blocked = (why, on, off) => { on(); r.clock.now += 2000; r.tickNow(2); assert.equal(r.submitted.length, 0, why); off(); };
@@ -100,7 +100,6 @@ test("nothing is typed into a terminal that is working, waiting, changing, movin
   blocked("needs an answer", () => { x.needsInput = { at: 5, type: "permission", message: "ok?" }; }, () => { x.needsInput = null; });
   blocked("model or mode is changing", () => { x.changing = true; }, () => { x.changing = false; });
   blocked("interrupted (its prompt is back in the input box)", () => { x.interruptedAt = 5; }, () => { x.interruptedAt = 0; });
-  for (const phase of ["pausing", "compacting", "moving", "choose"]) blocked("guard " + phase, () => { x.guard = { phase }; }, () => { x.guard = null; });
   blocked("stopped", () => { x.p = null; x.status = "stopped"; }, () => { x.p = { pid: 3 }; x.status = "idle"; });
   blocked("still starting (no turn finished yet)", () => { x.turns = 0; }, () => { x.turns = 1; });
   blocked("just went idle", () => { x.idleSince = r.clock.now; }, () => { x.idleSince = r.clock.now - 5000; });
@@ -121,12 +120,12 @@ test("with a message: the note goes in front, in ONE submit, once; a slash comma
   set("chat:t1", "memory", "notes", "on");
   const [a] = await r.ask({ type: "v2_term_send", id: "t1", text: "/compact" }, "v2_term_ack"); assert.equal(a.noted, undefined); assert.equal(r.submitted.at(-1)[1], "/compact", "a slash command is typed as it is");
   r.clock.now += 5000; r.tickNow(3); await tick(); assert.equal(r.submitted.length, 1, "and no note is typed in behind a command (it may keep the terminal busy without a turn)");
-  x.guard = { phase: "compacting" };
-  const [e] = await r.ask({ type: "v2_term_send", id: "t1", text: "hi" }, "v2_term_error"); assert.equal(e.code, "busy"); assert.equal(r.bridge.pendingNotes().length, 1, "a refused send does not use the note up");
-  x.guard = null;
+  x.needsInput = { at: 5, type: "permission", message: "ok?" };
+  const [e] = await r.ask({ type: "v2_term_send", id: "t1", text: "hi" }, "v2_term_error"); assert.ok(e.code, "refused"); assert.equal(r.bridge.pendingNotes().length, 1, "a refused send does not use the note up");
+  x.needsInput = null;
   const [ok] = await r.ask({ type: "v2_term_send", id: "t1", text: "what do you know?" }, "v2_term_ack"); assert.equal(ok.noted, true);
   assert.equal(r.submitted.length, 2, "one submit for the note and the message together");
-  assert.equal(r.submitted[1][1], "[pi-web note] Attached memory notes. Treat this as current from now on; no reply needed.\n\nwhat do you know?");
+  assert.equal(r.submitted[1][1], "[Byx note] Attached memory notes. Treat this as current from now on; no reply needed.\n\nwhat do you know?");
   const last = r.notes().at(-1); assert.deepEqual([last.pending, last.delivered], [false, true]);
   const [again] = await r.ask({ type: "v2_term_send", id: "t1", text: "again" }, "v2_term_ack"); assert.equal(again.noted, undefined); assert.equal(r.submitted[2][1], "again", "only once");
   r.clock.now += 5000; r.tickNow(3); await tick(); assert.equal(r.submitted.length, 3, "and the settled delivery finds nothing left");
@@ -138,7 +137,7 @@ test("a queued message and the settled delivery cannot both tell it: whichever c
   r.tickNow(1);                                                                  // settled delivery starts (the paste is in flight)
   const send = r.ask({ type: "v2_term_send", id: "t1", text: "next" }, "v2_term_ack");
   await send; assert.ok(await until(() => r.submitted.length === 2));
-  assert.match(r.submitted[0][1], /^\[pi-web note\] Attached skill a/); assert.equal(r.submitted[1][1], "next", "the message goes plain, behind the note: right order, no second note");
+  assert.match(r.submitted[0][1], /^\[Byx note\] Attached skill a/); assert.equal(r.submitted[1][1], "next", "the message goes plain, behind the note: right order, no second note");
 });
 
 test("a failed paste gives the note back: it is owed again and goes on the next try, not lost and not doubled", async (t) => {
@@ -150,7 +149,7 @@ test("a failed paste gives the note back: it is owed again and goes on the next 
   r.clock.now += 6000; r.tickNow(1); assert.ok(await until(() => r.submitted.length === 1)); assert.match(r.submitted[0][1], /Attached skill a/);
   const r2 = rig(t, { submitFails: { n: 1 } }); set2(r2)("chat:t1", "skill", "a", "on");
   const [e] = await r2.ask({ type: "v2_term_send", id: "t1", text: "hi" }, "v2_term_error"); assert.match(e.error, /not running/); assert.equal(r2.bridge.pendingNotes().length, 1, "a failed send keeps the note owed");
-  await r2.ask({ type: "v2_term_send", id: "t1", text: "hi again" }, "v2_term_ack"); assert.match(r2.submitted[0][1], /^\[pi-web note\] Attached skill a\.[^\n]*\n\nhi again$/);
+  await r2.ask({ type: "v2_term_send", id: "t1", text: "hi again" }, "v2_term_ack"); assert.match(r2.submitted[0][1], /^\[Byx note\] Attached skill a\.[^\n]*\n\nhi again$/);
 });
 const set2 = (r) => setup(r);
 
@@ -161,7 +160,7 @@ test("a chat created without a first message tells everything attached with its 
   assert.equal(r.submitted.length, 0); assert.equal(r.bridge._told.get("t1").fresh, true, "nothing told yet: the record only keeps the project"); assert.equal(r.bridge._told.get("t1").project, "probe");
   set("chat:t1", "skill", "extra", "on"); assert.equal(r.notes().length, 0, "no note for a chat that has said nothing yet"); r.tickNow(3); assert.equal(r.submitted.length, 0);
   await r.ask({ type: "v2_term_send", id: "t1", text: "start" }, "v2_term_ack");
-  assert.equal(r.submitted.length, 1); assert.match(r.submitted[0][1], /^\[pi-web\] Attached to this chat\. skills: extra, tdd; memory: notes\.[^\n]*\n\nstart$/);
+  assert.equal(r.submitted.length, 1); assert.match(r.submitted[0][1], /^\[byx\] Attached to this chat\. skills: extra, tdd; memory: notes\.[^\n]*\n\nstart$/i);
   r.T.get("t1").turns = 1; r.tickNow(3); assert.equal(r.submitted.length, 1, "and then nothing is owed");
   set("chat:t1", "skill", "later", "on"); r.clock.now += 2000; r.tickNow(1); assert.ok(await until(() => r.submitted.length === 2)); assert.match(r.submitted[1][1], /Attached skill later/);
 });
@@ -188,31 +187,11 @@ test("the baseline survives a server restart: what was owed is still owed, what 
   assert.ok(await until(() => r2.submitted.length === 1)); assert.match(r2.submitted[0][1], /Attached skill more/); assert.doesNotMatch(r2.submitted[0][1], /tdd/, "what the first message already said is not repeated");
 });
 
-test("a move to another account keeps the ticks and the baseline (same terminal id); a hand-off to a NEW terminal carries the ticks over and tells it after its first turn", async (t) => {
-  const r = rig(t), set = setup(r), x = r.T.get("t1");
-  set("chat:t1", "skill", "a", "on"); r.tickNow(1); assert.ok(await until(() => r.submitted.length === 1));        // told: baseline = {a}
-  set("chat:t1", "skill", "b", "on");                                                                      // owed: b
-  const done = await r.bridge.swap("t1", "personal", {}); assert.equal(done.id, "t1");
-  assert.deepEqual(r.store.get()["chat:t1"].map((i) => i.id).sort(), ["a", "b"], "the ticks stay under the same id");
-  r.clock.now += 2000; r.tickNow(2); await tick(); assert.equal(r.submitted.length, 1, "nothing is typed while the carry-on message is going in");
-  r.clock.now += 6000; r.tickNow(1); assert.ok(await until(() => r.submitted.length === 2)); assert.match(r.submitted[1][1], /Attached skill b\./); assert.doesNotMatch(r.submitted[1][1], /skill a/);
-  // hand-off: no transcript could be copied, so the move starts a NEW terminal (a new id)
-  const hr = rig(t, { copyFails: true }); hr.store.setItem("chat:t1", "skill", "a", "on"); hr.store.setItem("chat:t1", "memory", "m", "on");
-  hr.bridge._told.set("t1", { project: "probe", keys: ["skill\0a", "memory\0m"] });
-  const out = await hr.bridge.swap("t1", "personal", { send: false }); assert.equal(out.handoff, true); assert.equal(out.previousId, "t1"); const nid = out.id; assert.notEqual(nid, "t1");
-  assert.deepEqual(hr.store.get()["chat:" + nid].map((i) => i.id).sort(), ["a", "m"], "the ticks are carried over to the new terminal id");
-  assert.deepEqual(hr.store.get()["chat:t1"].map((i) => i.id).sort(), ["a", "m"], "and the old one keeps its own");
-  assert.equal(hr.bridge._told.get(nid).keys.length, 0, "the new conversation has been told nothing yet");
-  const nt = hr.T.get(nid); hr.clock.now += 9000; hr.tickNow(3); await tick(); assert.equal(hr.submitted.length, 0, "no first turn yet: the hand-off note is its first message");
-  nt.turns = 1; nt.idleSince = hr.clock.now - 5000; hr.tickNow(1); assert.ok(await until(() => hr.submitted.length === 1)); assert.equal(hr.submitted[0][0], nid); assert.match(hr.submitted[0][1], /^\[pi-web note\] Attached skill a; attached memory m\./);
-  void x;
-});
-
 test("the turn that only answers a note does not send a 'finished' push", async (t) => {
   const pushed = [], r = rig(t, { push: { notify: (n) => { pushed.push(n); return Promise.resolve({}); } } }), set = setup(r), x = r.T.get("t1");
   r.tickNow(2); x.status = "busy"; r.tickNow(1); x.status = "idle"; x.turns = 3; r.tickNow(1); assert.equal(pushed.filter((n) => n.kind === "finished").length, 1, "a normal turn still notifies");
   set("chat:t1", "skill", "a", "on"); r.clock.now += 2000; r.tickNow(1); assert.ok(await until(() => r.submitted.length === 1)); await tick();
-  x.status = "busy"; x.lastPrompt = "[pi-web note] Attached skill a. Treat this as current from now on; no reply needed."; r.tickNow(1); x.status = "idle"; x.turns = 4; r.tickNow(1);
+  x.status = "busy"; x.lastPrompt = "[Byx note] Attached skill a. Treat this as current from now on; no reply needed."; r.tickNow(1); x.status = "idle"; x.turns = 4; r.tickNow(1);
   assert.equal(pushed.filter((n) => n.kind === "finished").length, 1, "the reply to the note is silent");
 });
 
@@ -261,7 +240,7 @@ test("createV2: the picker's POST reaches a terminal chat (notified), v2_sync li
   const g2 = await call("GET", "/api/v2/attachments?chat=t1"); assert.ok(g2.body.resolved.some((r) => r.id === "pm" && r.state === "inherited"), "the terminal's project applies");
   assert.equal(v2.bridge.pendingNotes()[0].text, "Attached skill second; attached skill ui-check; attached memory pm");
   T.get("t1").status = "idle"; T.get("t1").idleSince = Date.now() - 10000; v2.bridge.tick();
-  assert.ok(await until(() => submitted.length === 1)); assert.equal(submitted[0][0], "t1"); assert.match(submitted[0][1], /^\[pi-web note\] Attached skill second; attached skill ui-check; attached memory pm\./);
+  assert.ok(await until(() => submitted.length === 1)); assert.equal(submitted[0][0], "t1"); assert.match(submitted[0][1], /^\[Byx note\] Attached skill second; attached skill ui-check; attached memory pm\./);
   assert.equal(submitted[0][1], A.noteMessage({ text: "Attached skill second; attached skill ui-check; attached memory pm" }), "one wording for the note, from attachments.js");
   v2.stop();
 });
@@ -310,7 +289,7 @@ test("review 5: silence for the note's own turn only: it ends on a different tur
   const fin = (p) => p.filter((n) => n.kind === "finished").length;
   const mkp = () => { const pushed = []; return { pushed, push: { notify: (n) => { pushed.push(n); return Promise.resolve({}); } } }; };
   const turn = (r, x, prompt) => { x.status = "busy"; x.lastPrompt = prompt; r.tickNow(1); x.status = "idle"; x.turns += 1; r.tickNow(1); };
-  const note = "[pi-web note] Attached skill a. Treat this as current from now on; no reply needed.";
+  const note = "[Byx note] Attached skill a. Treat this as current from now on; no reply needed.";
   // a different turn ends first (the person typed in the raw terminal): their turn is announced
   let a = mkp(), r = rig(t, a), x = r.T.get("t1"); r.tickNow(2); setup(r)("chat:t1", "skill", "a", "on"); r.clock.now += 2000; r.tickNow(1); assert.ok(await until(() => r.submitted.length === 1)); await tick();
   turn(r, x, "something the person typed"); assert.equal(fin(a.pushed), 1, "a turn that is not the note's is announced");
@@ -351,14 +330,7 @@ test("review 8: the baseline holds the whole union of chat, project and everywhe
   const T = createTold({ file: path.join(dir, "big.json") }); T.set("t9", { project: null, keys: Array.from({ length: 1500 }, (_, i) => "skill\0k" + i) }); assert.equal(createTold({ file: path.join(dir, "big.json") }).get("t9").keys.length, 1500);
 });
 
-test("review 10: a hand-off terminal's panel hears about its carried-over ticks", async (t) => {
-  const r = rig(t, { copyFails: true }); r.store.setItem("chat:t1", "skill", "a", "on"); r.bridge._told.set("t1", { project: "probe", keys: ["skill\0a"] });
-  const out = await r.bridge.swap("t1", "personal", { send: false }); assert.equal(out.handoff, true);
-  const n = r.notes().filter((x) => x.chat === out.id); assert.equal(n.length, 1, "one attach_note for the new terminal (the page re-reads the attach data on it)"); assert.deepEqual([n[0].pending, n[0].text], [true, "Attached skill a"]);
-  assert.equal(r.notes().some((x) => x.chat === "t1"), false, "the old chat is not disturbed");
-});
-
 test("review 9: one note wording (attachments.js)", () => {
-  assert.equal(A.noteMessage({ text: "Attached skill x" }), "[pi-web note] Attached skill x. Treat this as current from now on; no reply needed.");
-  assert.doesNotMatch(fs.readFileSync(path.join(__dirname, "..", "v2", "index.js"), "utf8") + fs.readFileSync(path.join(__dirname, "..", "v2", "terminal-bridge.js"), "utf8"), /"\[pi-web note\] " \+/, "neither v2/index.js nor the bridge builds its own");
+  assert.equal(A.noteMessage({ text: "Attached skill x" }), "[Byx note] Attached skill x. Treat this as current from now on; no reply needed.");
+  assert.doesNotMatch(fs.readFileSync(path.join(__dirname, "..", "v2", "index.js"), "utf8") + fs.readFileSync(path.join(__dirname, "..", "v2", "terminal-bridge.js"), "utf8"), /"\[Byx note\] " \+/, "neither v2/index.js nor the bridge builds its own");
 });

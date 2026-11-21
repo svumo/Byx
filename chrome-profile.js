@@ -10,11 +10,12 @@
 // the live server is another process). A lock whose owner died is broken after `staleMs` without a heartbeat.
 const fs = require("fs"), os = require("os"), path = require("path");
 const { execFile } = require("child_process");
+const { scrubEnv } = require("./child-env");
 
 const KIND = /^[a-z][a-z0-9-]{0,29}$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function baseDir(over) {
-  return over || process.env.PI_WEB_CHROME_DIR || (process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "pi-web", "chrome-profiles") : path.join(os.homedir(), ".pi-web", "chrome-profiles"));
+  return over || process.env.BYX_CHROME_DIR || (process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "byx", "chrome-profiles") : path.join(os.homedir(), ".byx", "chrome-profiles"));
 }
 function dirFor(kind, base) {
   if (typeof kind !== "string" || !KIND.test(kind)) throw new Error("bad profile name");
@@ -44,7 +45,7 @@ async function withProfile(kind, fn, { base, waitMs = 240000, staleMs = 120000, 
 function killHolders(dir) {
   return new Promise((resolve) => {
     if (!dir) return resolve();
-    const env = { ...process.env, QPROF: dir };
+    const env = { ...scrubEnv(process.env), QPROF: dir };
     if (process.platform === "win32") execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:QPROF) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"], { env, windowsHide: true, timeout: 15000 }, () => resolve());
     else execFile("pkill", ["-f", "--", dir], { timeout: 10000 }, () => resolve());
   });

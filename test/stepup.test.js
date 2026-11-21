@@ -5,7 +5,7 @@ const { createStepUp, b32encode, b32decode, hotp, totpMatch } = require("../step
 const { qrSvg, otpauthUri, renderTwofa } = require("../twofa-page");
 
 const KEY = Buffer.from("12345678901234567890"); // RFC 6238 SHA-1 test key
-const req = (login = "me@x.com", ip = "100.1.1.1", cookie = "") => ({ headers: { "tailscale-user-login": login, "x-forwarded-for": ip, cookie } });
+const req = (login = "me@example.com", ip = "100.1.1.1", cookie = "") => ({ headers: { "tailscale-user-login": login, "x-forwarded-for": ip, cookie } });
 function mk(over = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stepup-"));
   const file = path.join(dir, "totp"); let t = Date.UTC(2026, 10, 14, 12, 0, 0);
@@ -41,19 +41,23 @@ test("TOTP window accepts one step of drift, not two; rejects junk", () => {
   for (const bad of ["", "12345", "1234567", "abcdef", null, undefined, "12 34 5x"]) assert.equal(totpMatch(KEY, bad, now), -1);
 });
 
-test("off by default: everything valid, attempts say off", () => {
+test("off: nobody is unlocked (SG-2), attempts say off; only a unit test can ask for the old open behaviour with allowOff", () => {
   const { su } = mk();
-  assert.equal(su.enabled(), false); assert.equal(su.valid(req()), true);
+  assert.equal(su.enabled(), false); assert.equal(su.valid(req()), false);
   assert.equal(su.attempt(req(), "123456").reason, "off");
+  assert.equal(mk({ allowOff: true }).su.valid(req()), true);
 });
 
 test("pending secret does nothing until the first correct code, then step-up turns on", () => {
   const { su, file, clock } = mk();
   fs.writeFileSync(file + ".pending", b32encode(KEY));
-  assert.equal(su.enabled(), false); assert.equal(su.pending(), true); assert.equal(su.valid(req()), true);
-  assert.equal(su.attempt(req(), "000000").ok, false);
+  assert.equal(su.enabled(), false); assert.equal(su.pending(), true); assert.equal(su.valid(req()), false);
+  assert.equal(su.attempt(req(), "000000", { setup: true }).ok, false);
   assert.equal(su.enabled(), false);
-  const r = su.attempt(req(), hotp(KEY, Math.floor(clock.t / 30000)));
+  const good = hotp(KEY, Math.floor(clock.t / 30000));
+  assert.equal(su.attempt(req(), good).reason, "setup_required", "the first factor is only switched on through the setup page, never by a code typed at /unlock");
+  assert.equal(su.enabled(), false);
+  const r = su.attempt(req(), good, { setup: true });
   assert.equal(r.ok, true); assert.equal(fs.existsSync(file), true); assert.equal(fs.existsSync(file + ".pending"), false);
   su.refresh(); assert.equal(su.enabled(), true);
   assert.equal(su.valid(req()), false, "no cookie -> locked");
@@ -68,16 +72,16 @@ test("cookie: issued on success, accepted, bound to login and IP, expires, dies 
   assert.equal(su.attempt(req(), code(m)).ok, true);
   const ck = su.issue(req()).split(";")[0];
   assert.match(su.issue(req(), true), /HttpOnly; SameSite=Strict/); assert.match(su.issue(req(), true), /; Secure$/); assert.doesNotMatch(su.issue(req(), false), /Secure/);
-  assert.equal(su.valid(req("me@x.com", "100.1.1.1", ck)), true);
-  assert.equal(su.valid(req("me@x.com", "100.9.9.9", ck)), false, "other device");
-  assert.equal(su.valid(req("evil@x.com", "100.1.1.1", ck)), false, "other login");
-  assert.equal(su.valid(req("me@x.com", "100.1.1.1", ck.replace(/.$/, (c) => (c === "A" ? "B" : "A")))), false, "tampered");
-  assert.equal(su.valid(req("me@x.com", "100.1.1.1", "pi_step=9999999999999.abc")), false, "forged far-future");
-  clock.adv(23 * 3600 * 1000); assert.equal(su.valid(req("me@x.com", "100.1.1.1", ck)), true);
-  clock.adv(2 * 3600 * 1000); assert.equal(su.valid(req("me@x.com", "100.1.1.1", ck)), false, "expired");
+  assert.equal(su.valid(req("me@example.com", "100.1.1.1", ck)), true);
+  assert.equal(su.valid(req("me@example.com", "100.9.9.9", ck)), false, "other device");
+  assert.equal(su.valid(req("evil@example.com", "100.1.1.1", ck)), false, "other login");
+  assert.equal(su.valid(req("me@example.com", "100.1.1.1", ck.replace(/.$/, (c) => (c === "A" ? "B" : "A")))), false, "tampered");
+  assert.equal(su.valid(req("me@example.com", "100.1.1.1", "byx_step=9999999999999.abc")), false, "forged far-future");
+  clock.adv(23 * 3600 * 1000); assert.equal(su.valid(req("me@example.com", "100.1.1.1", ck)), true);
+  clock.adv(2 * 3600 * 1000); assert.equal(su.valid(req("me@example.com", "100.1.1.1", ck)), false, "expired");
   clock.adv(-2 * 3600 * 1000);
   fs.writeFileSync(m.file, b32encode(Buffer.from("another-secret-value"))); su.refresh();
-  assert.equal(su.valid(req("me@x.com", "100.1.1.1", ck)), false, "rotated secret invalidates cookies");
+  assert.equal(su.valid(req("me@example.com", "100.1.1.1", ck)), false, "rotated secret invalidates cookies");
 });
 
 test("a code works once (replay) but the next step's code works", () => {
@@ -93,15 +97,15 @@ test("5 wrong codes lock that caller for 5 minutes, even for the right code; oth
   const m = enabled(); const { su, clock } = m;
   for (let i = 0; i < 5; i++) assert.equal(su.attempt(req(), "000000").reason, "bad");
   const r = su.attempt(req(), code(m)); assert.equal(r.reason, "locked"); assert.ok(r.retryMs > 0);
-  assert.equal(su.attempt(req("me@x.com", "100.2.2.2"), code(m)).ok, true, "different device not locked");
+  assert.equal(su.attempt(req("me@example.com", "100.2.2.2"), code(m)).ok, true, "different device not locked");
   clock.adv(5 * 60 * 1000 + 1000);
   assert.equal(su.attempt(req(), code(m, 1)).ok, true, "after lock expires");
 });
 
 test("global lockout after 20 wrong codes from many callers", () => {
   const m = enabled(); const { su } = m;
-  for (let i = 0; i < 20; i++) su.attempt(req("me@x.com", "100.5.5." + i), "000000");
-  assert.equal(su.attempt(req("me@x.com", "100.7.7.7"), code(m)).reason, "locked");
+  for (let i = 0; i < 20; i++) su.attempt(req("me@example.com", "100.5.5." + i), "000000");
+  assert.equal(su.attempt(req("me@example.com", "100.7.7.7"), code(m)).reason, "locked");
 });
 
 test("createPending writes a usable pending secret; pendingSeed/cancelPending work", () => {
@@ -119,27 +123,27 @@ test("replacing the authenticator: old keeps working until the first code of the
   const seed = su.createPending(); const NEW = b32decode(seed);
   assert.equal(su.enabled(), true); assert.equal(su.pending(), false, "pending() is for first-time set-up only"); assert.equal(su.hasPending(), true);
   clock.adv(60000);
-  assert.equal(su.valid(req("me@x.com", "100.1.1.1", oldCookie)), true, "old cookie still fine while replacement is pending");
-  assert.equal(su.attempt(req("me@x.com", "100.2.2.2"), hotp(KEY, Math.floor(clock.t / 30000))).ok, true, "old authenticator still works");
+  assert.equal(su.valid(req("me@example.com", "100.1.1.1", oldCookie)), true, "old cookie still fine while replacement is pending");
+  assert.equal(su.attempt(req("me@example.com", "100.2.2.2"), hotp(KEY, Math.floor(clock.t / 30000))).ok, true, "old authenticator still works");
   clock.adv(60000);
   assert.equal(su.attempt(req(), hotp(NEW, Math.floor(clock.t / 30000))).ok, true, "new authenticator's first code");
   assert.equal(fs.existsSync(m.file + ".pending"), false); assert.equal(su.hasPending(), false);
-  assert.equal(su.valid(req("me@x.com", "100.1.1.1", oldCookie)), false, "old cookies die with the old secret");
+  assert.equal(su.valid(req("me@example.com", "100.1.1.1", oldCookie)), false, "old cookies die with the old secret");
   assert.ok(su.issue(req()), "can issue a cookie for the new secret");
   clock.adv(60000);
-  assert.equal(su.attempt(req("me@x.com", "100.3.3.3"), hotp(KEY, Math.floor(clock.t / 30000))).ok, false, "old authenticator no longer works");
-  assert.equal(su.attempt(req("me@x.com", "100.3.3.3"), hotp(NEW, Math.floor(clock.t / 30000))).ok, true);
+  assert.equal(su.attempt(req("me@example.com", "100.3.3.3"), hotp(KEY, Math.floor(clock.t / 30000))).ok, false, "old authenticator no longer works");
+  assert.equal(su.attempt(req("me@example.com", "100.3.3.3"), hotp(NEW, Math.floor(clock.t / 30000))).ok, true);
 });
 
 test("security page: QR is one valid svg, otpauth uri is right, nothing from outside is injected unescaped", () => {
   const uri = otpauthUri("JBSWY3DPEHPK3PXP", "my<pc>");
-  assert.equal(uri, "otpauth://totp/pi-web%3Amy%3Cpc%3E?secret=JBSWY3DPEHPK3PXP&issuer=pi-web&algorithm=SHA1&digits=6&period=30");
+  assert.equal(uri, "otpauth://totp/byx%3Amy%3Cpc%3E?secret=JBSWY3DPEHPK3PXP&issuer=byx&algorithm=SHA1&digits=6&period=30");
   const svg = qrSvg(uri); assert.match(svg, /^<svg [^>]*viewBox="0 0 \d+ \d+"/); assert.match(svg, /<path d="M\d+ \d+h1v1h-1z/); assert.equal((svg.match(/<svg/g) || []).length, 1);
   for (const state of ["off", "on", "pending"]) {
     const html = renderTwofa({ state, seed: state === "off" ? null : "JBSWY3DPEHPK3PXP", name: "x\"><script>alert(1)</script>", message: "<b>hi</b>" });
     assert.doesNotMatch(html, /<script>alert/); assert.doesNotMatch(html, /<b>hi<\/b>/);
   }
-  const off = renderTwofa({ state: "off" }); assert.doesNotMatch(off, /<svg/); assert.match(off, /Set up two-step/);
+  const off = renderTwofa({ state: "off" }); assert.doesNotMatch(off, /<svg/); assert.match(off, /setup address printed in its console/, "off: no create button, the QR is only ever made on the host's own /setup page (SG-2)");
   const withSeed = renderTwofa({ state: "pending", seed: "JBSWY3DPEHPK3PXP" }); assert.match(withSeed, /<svg/); assert.match(withSeed, /JBSW Y3DP EHPK 3PXP/); assert.match(withSeed, /href="otpauth:\/\//);
   assert.doesNotMatch(renderTwofa({ state: "on" }), /<svg/, "no secret shown unless a new one was just made");
 });

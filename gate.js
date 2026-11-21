@@ -1,37 +1,40 @@
 "use strict";
-// The access gate: every decision about WHO may talk to pi-web lives here, in one in-process module.
+// The access gate: every decision about WHO may talk to Byx lives here, in one in-process module.
 //
-//   createGate({ logins, devices, whois, tokenFile, totpFile, passkeysFile, ... }) -> gate
+//   createGate({ logins, devices, whois, totpFile, passkeysFile, ... }) -> gate
 //   gate.checkHttp(req)     -> a decision for a plain HTTP request:   allow | redirect (308) | unlock (303 to /unlock) | locked (401) | deny (403)
 //   gate.checkUpgrade(req)  -> a decision for /ws and /term-ws: allow | deny
 //   gate.reply(res, d)      -> writes the response for any decision that is not "allow"
 //   gate.serve(req, res, d) -> serves the pages the gate owns once a request is allowed (/unlock, /api/stepup, /2fa, /api/passkey/*); true when it did
-//   gate.writeAllowed(req)  -> the CSRF guard every state-changing endpoint uses (same-origin + X-Pi-Web + JSON)
+//   gate.writeAllowed(req)  -> the CSRF guard every state-changing endpoint uses (same-origin + X-Byx + JSON)
 //   gate.step / gate.passkeys / gate.audit   the second factor, the passkey store, and the audit-event buffer
 //
 // `whois(ip) -> { login, device }` is injected (server.js passes `tailscale whois`), so tests need no tailscale.
-// Nothing here knows about chats, terminals or workflows. The order of checks, strictest first:
-//   /api/new and /hook/<name>: a local Bearer token (loopback only), or for /hook a tailnet identity that also passed the second factor and the CSRF guard
+// Nothing here knows about chats or terminals. The order of checks:
+//   /api/browser-agent/: loopback only (the live browser's per-chat key is checked by v2/livebrowser.js)
 //   everything else: tailnet identity (login + device) -> https redirect -> second factor -> the route
-const fs = require("fs"), crypto = require("crypto");
+// The one exception is /api/browser-agent/ (the live browser's MCP server on this machine): loopback only, and v2/livebrowser.js checks its own per-chat key.
+// There is no other local door: nothing on this machine can start a chat or fire a webhook without a signed-in, unlocked browser.
+const crypto = require("crypto");
 const { makeAuth } = require("./auth");
 const { createStepUp } = require("./stepup");
 const { createPasskeys } = require("./passkeys");
 const { renderUnlock } = require("./unlock-page");
-const { renderTwofa } = require("./twofa-page");
+const { renderTwofa, renderSetup } = require("./twofa-page");
 const { readBody, sendJson, replyError } = require("./http-kit");
 
 // What may be fetched before the second factor is passed: the unlock page, the passkey sign-in steps and what a phone needs to show/install the icon.
 const OPEN_BEFORE_UNLOCK = /^\/(unlock|passkey\.js|api\/stepup|api\/passkey\/auth-options|api\/passkey\/auth|manifest\.json|icon-192\.png|icon-512\.png|apple-touch-icon\.png|icon\.svg|design\/(tokens|pages)\.css|design\/theme\.js|fonts\/(Inter-variable|JetBrainsMono|SpaceGrotesk-variable)\.woff2)$/;
 const PAGE_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
-const LOOPBACK = new Set(["127.0.0.1", "::ffff:127.0.0.1", "::1"]);
-const HOOK = /^\/hook\/([\w-]{1,40})$/;
 
+const LOOPBACK = new Set(["127.0.0.1", "::ffff:127.0.0.1", "::1"]);
+const LOOPBACK_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/i;      // the Host a browser on this computer sends to the setup page (a DNS-rebinding page cannot make it say this)
+const SETUP_ASSETS = /^\/(icon\.svg|icon-192\.png|design\/(tokens|pages)\.css|design\/theme\.js|fonts\/(Inter-variable|JetBrainsMono|SpaceGrotesk-variable)\.woff2)$/;
+// WebSocket messages that only READ may go without the CSRF token; every other /ws message and a /term-ws keystroke needs it (SG-3).
+const WS_READ_ONLY = new Set(["v2_sync", "v2_term_list", "v2_term_open", "v2_term_close", "v2_web_sub"]);
 const isHttps = (req) => String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https";
 // The one loopback rule. tailscale serve also connects from 127.0.0.1, but it always adds identity headers, so any of these headers (even an empty one) means "not the host's own call".
 const isLoopback = (req) => LOOPBACK.has(req.socket && req.socket.remoteAddress) && ["x-forwarded-for", "tailscale-user-login", "tailscale-ip"].every((h) => req.headers[h] === undefined);
-const sha256 = (s) => crypto.createHash("sha256").update(String(s), "utf8").digest();
-const ident = (req) => String(req.headers["tailscale-user-login"] || "").trim() || (req.socket && req.socket.remoteAddress) || "unknown";
 
 // Audit events written before the server is listening are kept (up to `cap`) and handed over in order when the sink is attached, never dropped.
 function createAuditBuffer(cap = 500) {
@@ -45,35 +48,38 @@ function createAuditBuffer(cap = 500) {
 }
 
 function createGate(o) {
-  const { logins, devices = [], whois, tokenFile, totpFile, passkeysFile, stepHours = 24, httpsOrigin = "", pkHosts = [], log = () => {}, now = Date.now } = o;
-  const HTTPS_ORIGIN = /^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(httpsOrigin || "") ? httpsOrigin : "";   // e.g. https://my-server.tail1234.ts.net:8443
+  const { logins, devices = [], whois, totpFile, passkeysFile, stepHours = 24, httpsOrigin = "", pkHosts = [], log = () => {}, now = Date.now } = o;
+  const HTTPS_ORIGIN = /^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(httpsOrigin || "") ? httpsOrigin : "";   // e.g. https://my-server.example.ts.net:8443
   const PK_HOSTS = pkHosts.map((s) => String(s).trim().toLowerCase()).filter(Boolean);
   const audit = createAuditBuffer();
 
   // Tailscale serve sets Tailscale-User-Login after authenticating the tailnet peer.
+  // SG-1: the identity is only accepted after `tailscale whois` agrees with the header (auth.js). authorized.identity(req) is the verified { login, device, ip }.
   const authorized = makeAuth({ logins, devices, whois, log, now });
-  // Second factor (TOTP and/or passkeys) on top of the Tailscale identity. Off until ~/.pi-web-totp exists or a passkey is registered; see stepup.js and totp-setup.js.
+  // Who to name in the audit log: the verified login, else what the caller claimed (it is untrusted text, the audit log cuts it to one short line) or its address.
+  const ident = (req) => { const i = authorized.identity(req); return i ? i.login : String(req.headers["tailscale-user-login"] || "").trim() || (req.socket && req.socket.remoteAddress) || "unknown"; };
+  // SG-4: lockout counters are keyed on the VERIFIED login + device; the unlock cookie is tied to login + device + ip. The host's own loopback setup page has the fixed key "local-setup" and gets no cookie.
+  const identOf = (req) => { const i = authorized.identity(req); if (i) return { key: i.login + "|" + i.device, bind: i.login + "|" + i.device + "|" + i.ip }; return isLoopback(req) ? { key: "local-setup", bind: null } : null; };
+  // Second factor (TOTP and/or passkeys) on top of the Tailscale identity. Off until ~/.byx-totp exists or a passkey is registered; see stepup.js and totp-setup.js.
   const passkeys = createPasskeys({ file: passkeysFile, log, onEvent: (e) => { if (e.type === "passkey_registered" || e.type === "passkey_removed") step.refresh(); audit.emit(e); } });
-  const step = createStepUp({ file: totpFile, ttlMs: stepHours * 3600 * 1000, log, onEvent: audit.emit, passkeys, now });
-
-  // The local token (~/.pi-web-token): lets processes on this machine create chats and fire webhooks. First run makes one (SECURITY.md says it does).
-  if (!fs.existsSync(tokenFile)) fs.writeFileSync(tokenFile, crypto.randomBytes(32).toString("hex"), { flag: "wx" });
-  const TOKEN = fs.readFileSync(tokenFile, "utf8").trim();
-  const TOKEN_HASH = sha256(TOKEN);
-  // Constant time, and it cannot throw: both sides are hashed first, so the lengths always match whatever bytes (non-ASCII too) the caller sent.
-  // An empty token file means no token works (fail closed), never "Bearer " with nothing after it.
-  const tokenOk = (candidate) => { const same = crypto.timingSafeEqual(sha256(candidate), TOKEN_HASH); return TOKEN.length > 0 && same; };
-  const bearerOk = (req) => { const m = /^Bearer ([\s\S]*)$/.exec(String(req.headers.authorization || "")); return !!m && tokenOk(m[1]); };
-  // The host's own call: from loopback, no tailnet headers, with the right Bearer token.
-  const localToken = (req) => isLoopback(req) && bearerOk(req);
+  const step = createStepUp({ file: totpFile, ttlMs: stepHours * 3600 * 1000, log, onEvent: audit.emit, passkeys, now, identOf });
+  // SG-2: first-run setup. While no second factor exists, the console is closed to everyone and the ONLY door is /setup on loopback with this one-time token (printed to the server console at start, kept only in memory).
+  const setupToken = o.setupToken || crypto.randomBytes(24).toString("base64url");
+  let setupSpent = false; const setupFails = { n: 0, until: 0 };
+  const setup = { needed: () => !setupSpent && !step.broken() && !step.enabled(), token: () => (setup.needed() ? setupToken : null), url: (port) => "http://127.0.0.1:" + port + "/setup?token=" + setupToken };
 
   // Guard for every state-changing endpoint. Your browser reaches this through the tailnet with your identity attached, so a hostile web page could try to POST here.
   // Require same-origin AND a custom header (a cross-site page cannot send it without a CORS preflight).
-  function writeAllowed(req, typeRe = /^application\/json/i) {
+  // SG-3: on top of that, an unlocked session AND its per-session CSRF token (X-Csrf-Token, from GET /api/stepup or the socket's first message). `opts.preSession` is for the few calls that happen BEFORE
+  // there is a session (passkey sign-in), which cannot carry one; everything else, including every v2 POST, needs the token.
+  function writeAllowed(req, typeRe = /^application\/json/i, opts = {}) {
     const h = req.headers, sfs = h["sec-fetch-site"]; if (sfs !== undefined && sfs !== "same-origin") return false;   // the browser itself says it is not one of our pages
     // An Origin header that is present must name this host. An empty one ("") is a refusal, not "absent"; and with no Host to compare against there is nothing to match.
     if (h.origin !== undefined) { if (!h.host) return false; try { if (new URL(h.origin).host !== h.host) return false; } catch { return false; } }
-    return h["x-pi-web"] === "1" && typeRe.test(String(h["content-type"] || ""));
+    if (!(h["x-byx"] === "1" && typeRe.test(String(h["content-type"] || "")))) return false;
+    if (opts.preSession) return true;
+    if (step.csrfOk(req, String(h["x-csrf-token"] || ""))) return true;
+    blocked(req, "csrf"); return false;
   }
   // Is this form POST from one of our own pages? Browsers differ in what they send, so decide from two signals:
   //  - Sec-Fetch-Site (set by the browser, not by page script): anything but "same-origin" is refused (cross-site AND same-site, which would include other *.ts.net machines).
@@ -85,7 +91,7 @@ function createGate(o) {
     if (og === "null") return sfs === "same-origin";
     try { return !!req.headers.host && new URL(og).host === req.headers.host; } catch { return false; }
   }
-  // A ws upgrade cannot carry the X-Pi-Web header, so it needs a real same-origin Origin instead (no Origin, "" or "null" is refused).
+  // A ws upgrade cannot carry the X-Byx header, so it needs a real same-origin Origin instead (no Origin, "" or "null" is refused).
   const originOk = (req) => { const og = req.headers.origin; if (!og || !req.headers.host) return false; try { return new URL(og).host === req.headers.host; } catch { return false; } };
 
   const blocked = (req, why) => audit.emit({ type: "blocked", who: ident(req), why });
@@ -96,41 +102,33 @@ function createGate(o) {
 
   function checkHttp(req) {
     const url = parse(req);
-    if (req.url === "/api/new") {                            // the host's own call: local + token, no tailnet identity
-      if (req.method !== "POST") return deny(req, "token", false);
-      return localToken(req) ? { type: "allow", route: "new", via: "token", url } : deny(req, "token");
-    }
     if (req.url.startsWith("/api/browser-agent/")) {         // the live browser's MCP server on this machine: loopback only, and v2/livebrowser.js checks its own per-chat key
       if (req.method !== "POST" || !isLoopback(req)) return deny(req, "token", req.method === "POST");
       return { type: "allow", route: "browser-agent", via: "key", url };
     }
-    const hm = HOOK.exec(req.url.split("?")[0]);
-    if (hm) {                                                // a webhook: the local token, OR the signed-in console (identity + second factor + CSRF guard)
-      if (req.method !== "POST") return deny(req, "token", false);
-      if (localToken(req)) return { type: "allow", route: "hook", hook: hm[1], via: "token", url };
-      if (!authorized(req)) return deny(req, "identity");
-      if (!step.valid(req)) return deny(req, "stepup");
-      if (!writeAllowed(req)) return deny(req, "csrf");           // the second factor was fine; the same-origin / X-Pi-Web / JSON guard is what failed
-      return { type: "allow", route: "hook", hook: hm[1], via: "tailnet", url };
+    if (url && url.pathname === "/setup") {                     // first-run setup of the second factor: the host's own browser only (loopback, no tailscale headers, a loopback Host), and the one-time token is checked by the page
+      if (!isLoopback(req) || !LOOPBACK_HOST.test(String(req.headers.host || ""))) return deny(req, "setup");
+      return { type: "allow", route: "setup", via: "loopback", url };
     }
+    if (url && req.method === "GET" && SETUP_ASSETS.test(url.pathname) && setup.needed() && isLoopback(req) && LOOPBACK_HOST.test(String(req.headers.host || ""))) return { type: "allow", route: "app", via: "loopback", url };   // what the setup page itself shows
     if (!authorized(req)) return deny(req, "identity");
     if (!url) return { type: "deny", status: 400 };
     const p = url.pathname;
     // A plain-http visit that came in through `tailscale serve --http=80` goes to the https address instead of being served a second time (tailscale serve cannot redirect by itself).
-    // Only when PI_WEB_HTTPS_ORIGIN is set, only for requests that carry the Tailscale identity (the host's own loopback calls do not), and the target is that fixed origin + the path.
+    // Only when BYX_HTTPS_ORIGIN is set, only for requests that carry the Tailscale identity (the host's own loopback calls do not), and the target is that fixed origin + the path.
     if (HTTPS_ORIGIN && req.headers["tailscale-user-login"] && !isHttps(req) && req.url.startsWith("/")) return { type: "redirect", status: 308, location: HTTPS_ORIGIN + req.url };
     if (p === "/unlock") return { type: "allow", route: "unlock", via: "tailnet", url };
     if (p === "/api/stepup") return { type: "allow", route: "stepup", via: "tailnet", url };
-    if (step.enabled() && !step.valid(req) && !OPEN_BEFORE_UNLOCK.test(p)) {   // second factor not passed yet
+    if (!step.valid(req) && !OPEN_BEFORE_UNLOCK.test(p)) {   // second factor not passed yet, or none set up yet (SG-2: that is a closed door, not an open one)
       if (req.method === "GET" && /text\/html/.test(String(req.headers.accept || ""))) return { type: "unlock", status: 303, location: "/unlock" };
-      return { type: "locked", status: 401 };
+      return { type: "locked", status: 401, setup: setup.needed() };
     }
     const route = p === "/2fa" ? "2fa" : p.startsWith("/api/passkey/") ? "passkey" : "app";
     return { type: "allow", route, via: "tailnet", url };
   }
 
   // The same questions, in the same order, for a WebSocket upgrade. /ws and /term-ws need identity, the second factor and a same-origin Origin.
-  // (There used to be a /bridge socket for a pi started in a terminal; pi chats are gone, so it is refused like any other unknown path.)
+  // (There used to be a /bridge socket for an old agent started in a terminal; earlier chats are gone, so it is refused like any other unknown path.)
   // A refused identity writes the same "blocked" audit event as a refused HTTP request.
   function checkUpgrade(req) {
     const url = parse(req); if (!url) return deny(req, "path", false);
@@ -145,14 +143,14 @@ function createGate(o) {
   function reply(res, d) {
     if (d.type === "deny") { res.statusCode = d.status; return res.end(d.status === 400 ? "bad request" : "forbidden"); }
     if (d.type === "redirect" || d.type === "unlock") { res.statusCode = d.status; res.setHeader("Location", d.location); res.setHeader("Cache-Control", "no-store"); return res.end(); }
-    if (d.type === "locked") return sendJson(res, d.status, { ok: false, locked: true, error: "locked: open Byx and enter your code" });
+    if (d.type === "locked") return sendJson(res, d.status, { ok: false, locked: true, ...(d.setup ? { setup: true } : {}), error: d.setup ? "Byx has no second factor yet: finish the first-run setup on the computer that runs it" : "locked: open Byx and enter your code" });
     throw new Error("gate.reply: nothing to say for a decision of type " + d.type);
   }
   // For a ws upgrade: the raw refusal on the socket.
   function refuseSocket(socket) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); socket.destroy(); }
 
   // ---- the pages the gate owns
-  // A passkey is tied to the site's hostname. Only tailnet https names (*.ts.net) or hosts you list in PI_WEB_HOSTS are accepted, so a spoofed Host header can't pick the RP ID.
+  // A passkey is tied to the site's hostname. Only tailnet https names (*.ts.net) or hosts you list in BYX_HOSTS are accepted, so a spoofed Host header can't pick the RP ID.
   function pkCtx(req) {
     const host = String(req.headers.host || "").toLowerCase(), name = host.replace(/:\d+$/, "");
     if (!/^[a-z0-9.-]+$/.test(name) || !(PK_HOSTS.includes(name) || /\.ts\.net$/.test(name))) return null;
@@ -164,7 +162,7 @@ function createGate(o) {
   // JSON endpoints behind /api/passkey/*. Same CSRF guard as every other state-changing endpoint.
   function handlePasskeyApi(req, res, pathname) {
     if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "POST only" });
-    if (!writeAllowed(req)) return sendJson(res, 403, { ok: false, error: "forbidden" });
+    if (!writeAllowed(req, undefined, { preSession: pathname === "/api/passkey/auth-options" || pathname === "/api/passkey/auth" })) return sendJson(res, 403, { ok: false, error: "forbidden" });   // signing in with a passkey happens before there is a session to carry a CSRF token
     const ctx = pkCtx(req); if (!ctx) return sendJson(res, 400, { ok: false, error: "Passkeys only work on the secure https address of this server (the one ending in .ts.net)." });
     readBody(req, { limit: 20000 }).then((m) => {
       const who = step.ident(req), secure = isHttps(req), lk = step.lockedFor(req);
@@ -185,7 +183,7 @@ function createGate(o) {
   }
 
   function handleUnlock(req, res) {
-    const page = (code, extra) => { pageHeaders(res, code); const mt = step.methods(); return res.end(renderUnlock({ pending: step.pending(), broken: step.broken() || passkeys.broken(), passkey: mt.passkey, totp: mt.totp || mt.totpPending, ...extra })); };
+    const page = (code, extra) => { pageHeaders(res, code); const mt = step.methods(); return res.end(renderUnlock({ pending: false, broken: step.broken() || passkeys.broken(), passkey: mt.passkey, totp: mt.totp, setup: !step.enabled() && !step.broken(), ...extra })); };
     if (req.method === "GET") return page(200, {});
     if (req.method !== "POST") { res.statusCode = 405; return res.end(); }
     if (!formSameOrigin(req)) return page(403, { message: "Blocked: request did not come from this page. Reload the page and try again." });
@@ -194,7 +192,7 @@ function createGate(o) {
       if (r.ok) { res.setHeader("Set-Cookie", step.issue(req, isHttps(req))); res.setHeader("Cache-Control", "no-store"); res.statusCode = 303; res.setHeader("Location", "/"); return res.end(); }
       if (r.reason === "locked") return page(429, { message: "Too many wrong codes. Try again in " + Math.max(1, Math.ceil(r.retryMs / 60000)) + " min." });
       if (r.reason === "replay") return page(401, { message: "That code was already used. Wait for the next one." });
-      if (r.reason === "off" || r.reason === "broken") return page(409, {});
+      if (r.reason === "off" || r.reason === "broken" || r.reason === "setup_required") return page(409, {});
       return page(401, { message: "That code is not right." });
     }, (e) => replyError(res, e));
   }
@@ -211,23 +209,76 @@ function createGate(o) {
     readBody(req, { limit: 500, as: "form" }).then((form) => {
       const action = form.get("action");
       try {
-        if (action === "create" || action === "reset") { step.createPending(); log("step-up: new pending secret created from the Security page"); audit.emit({ type: "pending_secret", action, ident: step.ident(req) }); return page(200, action === "reset" ? "New QR made. Your current authenticator keeps working until you confirm the new one." : ""); }
+        if (action === "create" || action === "reset") {
+          // SG-5: a new authenticator QR changes who can sign in, so it needs a fresh code from the CURRENT authenticator (a passkey-only install has no code to ask for).
+          if (step.needsFreshCode()) {
+            const c = step.confirm(req, form.get("code") || "");
+            if (!c.ok) { blocked(req, "fresh"); return page(c.reason === "locked" ? 429 : 403, c.reason === "locked" ? waitMsg(c.retryMs) : c.reason === "replay" ? "That code was already used. Wait for the next one and try again." : "Enter a fresh code from your current authenticator to make a new QR."); }
+          }
+          step.createPending(); log("step-up: new pending secret created from the Security page"); audit.emit({ type: "pending_secret", action, ident: step.ident(req) }); return page(200, action === "reset" ? "New QR made. Your current authenticator keeps working until you confirm the new one." : ""); }
         if (action === "cancel") { step.cancelPending(); audit.emit({ type: "pending_secret", action, ident: step.ident(req) }); return page(200, "Cancelled. Nothing changed."); }
       } catch (e) { return page(500, "Could not save the secret safely, so nothing was changed: " + String(e.message || e).slice(0, 160)); }
       return page(400, "Unknown action.");
     }, (e) => replyError(res, e));
   }
 
+  // First-run setup of the second factor (SG-2). Reached only by checkHttp's loopback rule; this page adds the one-time token. GET shows the QR and key (and makes the pending secret),
+  // POST checks the first code and switches the second factor on. A wrong token or code is counted; five wrong tokens close the page for five minutes. The token is never written to the audit log.
+  const sameToken = (a, b) => { const h = (s) => crypto.createHash("sha256").update(String(s)).digest(); return crypto.timingSafeEqual(h(a), h(b)); };
+  function handleSetup(req, res, url) {
+    const name = (process.env.COMPUTERNAME || "server").toLowerCase();
+    const page = (code, extra = {}) => { pageHeaders(res, code); res.setHeader("Referrer-Policy", "no-referrer"); return res.end(renderSetup({ name, ...extra })); };
+    if (req.method !== "GET" && req.method !== "POST") { res.statusCode = 405; return res.end(); }
+    if (!setup.needed()) return page(404, { state: "closed", message: setupSpent ? "Setup is finished. To start it again, remove the secret with totp-setup.js disable and restart Byx." : "A second factor already exists, so there is nothing to set up here." });
+    const t = now(); if (setupFails.until > t) return page(429, { state: "closed", message: "Too many wrong tries. Try again in " + Math.max(1, Math.ceil((setupFails.until - t) / 60000)) + " min." });
+    const finish = (form) => {
+      const token = form ? form.get("token") || "" : url.searchParams.get("token") || "";
+      if (!token || !sameToken(token, setupToken)) {
+        setupFails.n += 1; if (setupFails.n >= 5) { setupFails.n = 0; setupFails.until = t + 5 * 60 * 1000; }
+        blocked(req, "setup"); return page(403, { state: "closed", message: "The setup address is wrong. Use the exact address printed in the Byx server console." });
+      }
+      setupFails.n = 0;
+      let seed = step.pendingSeed();
+      if (!seed) { try { seed = step.createPending(); audit.emit({ type: "pending_secret", action: "create", ident: "local-setup" }); } catch (e) { return page(500, { state: "closed", message: "Could not save the secret safely, so nothing was changed: " + String(e.message || e).slice(0, 160) }); } }
+      if (!form) return page(200, { state: "pending", seed, token });
+      const r = step.attempt(req, form.get("code") || "", { setup: true });
+      if (r.ok) { setupSpent = true; return page(200, { state: "done" }); }
+      if (r.reason === "locked") return page(429, { state: "pending", seed, token, message: waitMsg(r.retryMs) });
+      if (r.reason === "replay") return page(401, { state: "pending", seed, token, message: "That code was already used. Wait for the next one." });
+      if (r.reason === "bad") return page(401, { state: "pending", seed, token, message: "That code is not right." });
+      return page(409, { state: "closed", message: "Setup could not finish (" + r.reason + ")." });
+    };
+    if (req.method === "GET") return finish(null);
+    if (!formSameOrigin(req)) return page(403, { state: "closed", message: "Blocked: request did not come from this page. Reload the page and try again." });
+    readBody(req, { limit: 600, as: "form" }).then(finish, (e) => replyError(res, e));
+  }
+
+  // The per-session CSRF token for the page that is unlocked right now (null otherwise). Also what the sockets say in their first message.
+  const csrfToken = (req) => step.csrfToken(req);
+  // SG-3 for WebSocket messages: does this message need the token, and does it carry the right one? The token is re-checked against the connection's cookie on EVERY message,
+  // so a session that expired or was cut off by the panic switch cannot keep typing into a terminal over a socket that is still open.
+  function wsNeedsCsrf(kind, m) {
+    if (!m || typeof m.type !== "string") return false;
+    if (kind === "term-ws") return m.type === "in";
+    return m.type.startsWith("v2_") && !WS_READ_ONLY.has(m.type);
+  }
+  function wsAllowed(req, m, kind) {
+    if (!wsNeedsCsrf(kind, m)) return true;
+    if (step.csrfOk(req, typeof m.csrf === "string" ? m.csrf : "")) return true;
+    blocked(req, "csrf"); return false;
+  }
+
   // Serves what the gate owns, for a request checkHttp allowed. Returns true when it did (the caller stops), false when the route is the app's.
   function serve(req, res, d) {
     if (d.route === "unlock") { handleUnlock(req, res); return true; }
-    if (d.route === "stepup") { sendJson(res, 200, { ok: true, enabled: step.enabled(), unlocked: step.valid(req), pending: step.pending(), methods: step.methods() }); return true; }
+    if (d.route === "setup") { handleSetup(req, res, d.url); return true; }
+    if (d.route === "stepup") { const unlocked = step.valid(req); sendJson(res, 200, { ok: true, enabled: step.enabled(), unlocked, setup: setup.needed(), pending: step.pending(), methods: step.methods(), ...(unlocked ? { csrf: csrfToken(req) } : {}) }); return true; }
     if (d.route === "2fa") { handle2fa(req, res); return true; }
     if (d.route === "passkey") { handlePasskeyApi(req, res, d.url.pathname); return true; }
     return false;
   }
 
-  return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, formSameOrigin, isHttps, isLoopback, tokenOk, authorized, step, passkeys, audit };
+  return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, wsAllowed, csrfToken, formSameOrigin, isHttps, isLoopback, authorized, step, passkeys, audit, setup };
 }
 
 module.exports = { createGate, createAuditBuffer, isHttps, isLoopback, OPEN_BEFORE_UNLOCK, PAGE_CSP };

@@ -12,7 +12,7 @@ const { SoftAuth } = require("./softauth");
 const { startServer, request, ID } = require("./helpers/server");
 
 const TOKEN = "tok-" + "x".repeat(30), SECRET = Buffer.from("gate-test-secret-012"), T0 = Date.UTC(2026, 10, 15, 12, 0, 0);
-const HOST = "127.0.0.1:8601", TSHOST = "box.tail1234.ts.net:8443", TSORIGIN = "https://" + TSHOST;
+const HOST = "127.0.0.1:8601", TSHOST = "box.example.ts.net:8443", TSORIGIN = "https://" + TSHOST;
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "gate-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 
 // o.totp: an authenticator is active. o.devices: the device allowlist. o.httpsOrigin: the plain-http redirect target. o.token: the token file's content. o.attach === false: leave the audit sink unattached.
@@ -21,9 +21,10 @@ function rig(t, o = {}) {
   const tokenFile = path.join(dir, "token"), totpFile = path.join(dir, "totp");
   fs.writeFileSync(tokenFile, o.token === undefined ? TOKEN : o.token);
   if (o.totp) fs.writeFileSync(totpFile, b32encode(SECRET) + "\n");
-  const whois = { "100.1.1.1": { login: "me@x.com", device: "laptop" }, "100.2.2.2": { login: "me@x.com", device: "phone2" }, "100.9.9.9": { login: "evil@x.com", device: "laptop" } };
+  const whois = { "100.1.1.1": { login: "me@example.com", device: "laptop" }, "100.2.2.2": { login: "me@example.com", device: "phone2" }, "100.9.9.9": { login: "evil@example.com", device: "laptop" } };
+  for (let i = 0; i < 30; i++) whois["100.8.8." + i] = { login: "me@example.com", device: "d" + i };      // many devices of mine, for the lockout tests
   const gate = createGate({
-    logins: ["me@x.com"], devices: o.devices || [], whois: (ip) => { if (!whois[ip]) throw new Error("not on the tailnet"); return whois[ip]; },
+    logins: ["me@example.com"], devices: o.devices || [], whois: (ip) => { if (!whois[ip]) throw new Error("not on the tailnet"); return whois[ip]; },
     tokenFile, totpFile, passkeysFile: path.join(dir, "passkeys.json"), httpsOrigin: o.httpsOrigin || "", pkHosts: o.pkHosts || [], log: () => {}, now: () => clock.now,
   });
   if (o.attach !== false) gate.audit.attach((e) => events.push(e));
@@ -33,21 +34,22 @@ function rig(t, o = {}) {
     return Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(body)]), { method, url, socket: { remoteAddress: remote }, headers: { host: HOST, ...(id ? ID : {}), ...headers } });
   };
   const res = () => { const r = { statusCode: 200, headers: {}, body: "", done: null, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(b) { this.body += b || ""; this.resolve(); } }; r.done = new Promise((ok) => { r.resolve = ok; }); Object.defineProperty(r, "json", { get() { try { return JSON.parse(r.body); } catch { return null; } } }); return r; };
-  const cookieFor = (headers = ID) => /pi_step=[^;]+/.exec(gate.step.issue({ headers }, false))[0];
+  const cookieFor = (headers = ID) => /byx_step=[^;]+/.exec(gate.step.issue(req({ headers, id: false }), false))[0];
+  const csrfFor = (cookie, headers = ID) => gate.step.csrfToken(req({ headers: { ...headers, cookie }, id: false }));
   // runs a request through checkHttp and, when allowed, serve(): resolves { d, res, served }
   const run = async (over) => { const q = req(over), s = res(), d = gate.checkHttp(q); if (d.type !== "allow") { gate.reply(s, d); return { d, res: s, served: true }; } const served = gate.serve(q, s, d); if (served) await s.done; return { d, res: s, served }; };
-  const lock = (headers = ID) => { for (let i = 0; i < 5; i++) gate.step.noteFailure({ headers }); };
-  return { dir, gate, clock, events, req, res, run, cookieFor, lock, blocked: () => events.filter((e) => e.type === "blocked") };
+  const lock = (headers = ID) => { for (let i = 0; i < 5; i++) gate.step.noteFailure(req({ headers, id: false })); };
+  return { dir, gate, clock, events, req, res, run, cookieFor, csrfFor, lock, blocked: () => events.filter((e) => e.type === "blocked") };
 }
-const J = { "content-type": "application/json", "x-pi-web": "1", "sec-fetch-site": "same-origin" };
+const J = { "content-type": "application/json", "x-byx": "1", "sec-fetch-site": "same-origin" };
 const bearer = (tok) => ({ authorization: "Bearer " + tok });
 
 test("check order over http: identity first (on every route), then the https redirect, then the second factor, then the route", (t) => {
-  const r = rig(t, { totp: true, httpsOrigin: TSORIGIN }), EVIL = { "tailscale-user-login": "evil@x.com", "x-forwarded-for": "100.9.9.9" };
+  const r = rig(t, { totp: true, httpsOrigin: TSORIGIN }), EVIL = { "tailscale-user-login": "evil@example.com", "x-forwarded-for": "100.9.9.9" };
   for (const p of ["/", "/unlock", "/api/stepup", "/2fa", "/api/passkey/auth", "/manifest.json", "/ver", "/hook/x", "/api/new"]) {
     const d = r.gate.checkHttp(r.req({ url: p, headers: EVIL, id: false })); assert.equal(d.type, "deny", p); assert.equal(d.status, 403, p);
   }
-  assert.ok(r.blocked().length >= 7 && r.blocked().every((e) => e.who === "evil@x.com" || e.who === "127.0.0.1"), "every refusal is audited with who it was");
+  assert.ok(r.blocked().length >= 7 && r.blocked().every((e) => e.who === "evil@example.com" || e.who === "127.0.0.1"), "every refusal is audited with who it was");
   assert.deepEqual(r.gate.checkHttp(r.req({ url: "/", id: false })), { type: "deny", status: 403 }, "no identity at all (a loopback caller without the token) is refused too");
 
   // the https redirect: for plain http with the identity, before any second-factor question; the target is the fixed origin + the path and query
@@ -57,8 +59,8 @@ test("check order over http: identity first (on every route), then the https red
   const sec = { "x-forwarded-proto": "https" };
   assert.equal(r.gate.checkHttp(r.req({ url: "/unlock", headers: sec })).route, "unlock", "over https it is served");
   const page = r.gate.checkHttp(r.req({ url: "/", headers: { ...sec, accept: "text/html" } })); assert.deepEqual(page, { type: "unlock", status: 303, location: "/unlock" });
-  assert.deepEqual(r.gate.checkHttp(r.req({ url: "/api/servers", headers: sec })), { type: "locked", status: 401 });
-  assert.deepEqual(r.gate.checkHttp(r.req({ url: "/", method: "POST", headers: { ...sec, accept: "text/html" } })), { type: "locked", status: 401 }, "only a GET that wants html is sent to /unlock");
+  assert.deepEqual(r.gate.checkHttp(r.req({ url: "/api/servers", headers: sec })), { type: "locked", status: 401, setup: false });
+  assert.deepEqual(r.gate.checkHttp(r.req({ url: "/", method: "POST", headers: { ...sec, accept: "text/html" } })), { type: "locked", status: 401, setup: false }, "only a GET that wants html is sent to /unlock");
   for (const p of ["/manifest.json", "/passkey.js", "/api/stepup", "/api/passkey/auth", "/api/passkey/auth-options", "/design/tokens.css"]) assert.equal(r.gate.checkHttp(r.req({ url: p, headers: sec })).type, "allow", p + " is open before the second factor");
   for (const p of ["/2fa", "/api/passkey/register", "/api/passkey/remove", "/api/passkey/reg-options", "/v2/index.html", "/api/v2/quick"]) assert.equal(r.gate.checkHttp(r.req({ url: p, headers: sec })).type, "locked", p + " is not");
   const ck = r.cookieFor(); const ok = r.gate.checkHttp(r.req({ url: "/2fa", headers: { ...sec, cookie: ck } })); assert.equal(ok.type, "allow"); assert.equal(ok.route, "2fa");
@@ -72,11 +74,11 @@ test("check order over http: identity first (on every route), then the https red
 
 test("device allowlist: the caller's device (from whois) must be listed; no ip, a failed whois or someone else's ip is refused", (t) => {
   const r = rig(t, { devices: ["laptop"] });
-  assert.equal(r.gate.checkHttp(r.req({ url: "/ver" })).type, "allow", "100.1.1.1 is me on the laptop");
-  assert.equal(r.gate.checkHttp(r.req({ url: "/ver", headers: { "x-forwarded-for": "100.2.2.2" } })).type, "deny", "my other device is not on the list");
-  assert.equal(r.gate.checkHttp(r.req({ url: "/ver", headers: { "x-forwarded-for": "100.3.3.3" } })).type, "deny", "whois failed: fail closed");
-  assert.equal(r.gate.checkHttp(r.req({ url: "/ver", headers: { "x-forwarded-for": "100.9.9.9" } })).type, "deny", "that ip belongs to another login");
-  const noIp = r.req({ url: "/ver" }); delete noIp.headers["x-forwarded-for"]; assert.equal(r.gate.checkHttp(noIp).type, "deny", "no ip, no way to tell the device");
+  assert.equal(r.gate.checkHttp(r.req({ url: "/unlock" })).type, "allow", "100.1.1.1 is me on the laptop");
+  assert.equal(r.gate.checkHttp(r.req({ url: "/unlock", headers: { "x-forwarded-for": "100.2.2.2" } })).type, "deny", "my other device is not on the list");
+  assert.equal(r.gate.checkHttp(r.req({ url: "/unlock", headers: { "x-forwarded-for": "100.3.3.3" } })).type, "deny", "whois failed: fail closed");
+  assert.equal(r.gate.checkHttp(r.req({ url: "/unlock", headers: { "x-forwarded-for": "100.9.9.9" } })).type, "deny", "that ip belongs to another login");
+  const noIp = r.req({ url: "/unlock" }); delete noIp.headers["x-forwarded-for"]; assert.equal(r.gate.checkHttp(noIp).type, "deny", "no ip, no way to tell the device");
   assert.equal(r.blocked().length, 4);
 });
 
@@ -85,7 +87,7 @@ test("upgrade parity: /ws and /term-ws ask the same questions as http, in the sa
   const r = rig(t, { totp: true }), ORIGIN = "http://" + HOST, ck = r.cookieFor();
   let n = 0;
   for (const ident of [true, false]) for (const unlocked of [true, false]) for (const origin of [undefined, "", "null", "http://evil.example", ORIGIN]) for (const p of ["/ws", "/term-ws", "/other"]) {
-    const who = ident ? ID : { "tailscale-user-login": "evil@x.com", "x-forwarded-for": "100.9.9.9" };
+    const who = ident ? ID : { "tailscale-user-login": "evil@example.com", "x-forwarded-for": "100.9.9.9" };
     const headers = { ...who, ...(unlocked && ident ? { cookie: ck } : {}), ...(origin !== undefined ? { origin } : {}) }, label = JSON.stringify({ ident, unlocked, origin, p });
     const before = r.blocked().length;
     const up = r.gate.checkUpgrade(r.req({ url: p, headers, id: false }));
@@ -95,7 +97,7 @@ test("upgrade parity: /ws and /term-ws ask the same questions as http, in the sa
     assert.equal(up.type === "allow", ident && unlocked && origin === ORIGIN && p !== "/other", "upgrade " + label);
     if (up.type === "allow") assert.equal(up.route, p === "/ws" ? "ws" : "term-ws");
     const added = r.blocked().slice(before); n++;
-    if (!ident) assert.deepEqual(added.map((e) => [e.who, e.why]), [["evil@x.com", "identity"], ["evil@x.com", "identity"]], "both the upgrade and the http request audit the refused identity: " + label);
+    if (!ident) assert.deepEqual(added.map((e) => [e.who, e.why]), [["evil@example.com", "identity"], ["evil@example.com", "identity"]], "both the upgrade and the http request audit the refused identity: " + label);
     else assert.deepEqual(added.filter((e) => e.why === "identity"), [], "a known identity is never reported as an unknown login: " + label);
   }
   assert.equal(n, 60);
@@ -107,18 +109,16 @@ test("ws: a signed-in, unlocked caller with a wrong or missing Origin, or an unk
   const r = rig(t, { totp: true }), ck = r.cookieFor();
   for (const origin of [undefined, "", "null", "http://evil.example"]) {
     const before = r.blocked().length, d = r.gate.checkUpgrade(r.req({ url: "/ws", headers: { cookie: ck, ...(origin !== undefined ? { origin } : {}) } }));
-    assert.equal(d.type, "deny"); assert.deepEqual(r.blocked().slice(before).map((e) => [e.why, e.who]), [["origin", "me@x.com"]], JSON.stringify(origin));
+    assert.equal(d.type, "deny"); assert.deepEqual(r.blocked().slice(before).map((e) => [e.why, e.who]), [["origin", "me@example.com"]], JSON.stringify(origin));
   }
   const before = r.blocked().length; assert.equal(r.gate.checkUpgrade(r.req({ url: "/nope", headers: { cookie: ck, origin: "http://" + HOST } })).type, "deny");
   assert.deepEqual(r.blocked().slice(before).map((e) => e.why), ["path"]);
   const ok = r.blocked().length; assert.equal(r.gate.checkUpgrade(r.req({ url: "/term-ws", headers: { cookie: ck, origin: "http://" + HOST } })).type, "allow"); assert.equal(r.blocked().length, ok, "a good upgrade writes nothing");
-  // still not audited (and SECURITY.md says so): non-POST to the host's doors, malformed request lines
-  const k = r.blocked().length;
-  r.gate.checkHttp(r.req({ method: "GET", url: "/api/new", id: false, headers: bearer(TOKEN) })); r.gate.checkHttp(r.req({ method: "GET", url: "/hook/x", id: false, headers: bearer(TOKEN) })); r.gate.checkHttp(r.req({ url: "//" }));
-  assert.equal(r.blocked().length, k);
+  // still not audited (and SECURITY.md says so): a malformed request line
+  const k = r.blocked().length; r.gate.checkHttp(r.req({ url: "//" })); assert.equal(r.blocked().length, k);
 });
 
-test("/bridge is gone (it belonged to pi chats): a socket upgrade there is refused like any unknown path, even with the right token on loopback", (t) => {
+test("/bridge is gone (it belonged to earlier chats): a socket upgrade there is refused like any unknown path, even with the right token on loopback", (t) => {
   const r = rig(t), up = (q, over = {}) => r.gate.checkUpgrade(r.req({ url: "/bridge" + q, id: false, ...over }));
   assert.equal(up("?token=" + TOKEN).type, "deny");
   assert.equal(up("?token=" + TOKEN, { remote: "::1" }).type, "deny");
@@ -126,94 +126,23 @@ test("/bridge is gone (it belonged to pi chats): a socket upgrade there is refus
 });
 
 // ---- fix 1: the token compare must not throw
-test("token compare is sha256 + timingSafeEqual: a non-ASCII or oddly sized token is refused (it used to throw a RangeError and hang the request)", (t) => {
-  const r = rig(t);
-  // the old code compared the Strings' length, then Buffers of different byte length: these two have the right JS length and the wrong byte length
-  const euro = "€".repeat(TOKEN.length), eacute = "é".repeat(TOKEN.length), pair = "😀".repeat(TOKEN.length / 2);
-  assert.equal(euro.length, TOKEN.length); assert.notEqual(Buffer.byteLength(euro), TOKEN.length); assert.equal(pair.length, TOKEN.length);
-  for (const bad of [euro, eacute, pair, "", " ", TOKEN + " ", TOKEN.toUpperCase(), "\u0000".repeat(TOKEN.length), "x".repeat(10000)]) {
-    for (const url of ["/api/new", "/hook/h"]) {
-      let d; assert.doesNotThrow(() => { d = r.gate.checkHttp(r.req({ method: "POST", url, id: false, headers: bearer(bad) })); }, JSON.stringify(bad.slice(0, 5)));
-      assert.equal(d.type, "deny", url + " " + JSON.stringify(bad.slice(0, 5)));
-    }
-    assert.doesNotThrow(() => r.gate.tokenOk(bad)); assert.equal(r.gate.tokenOk(bad), false);
-  }
-  assert.equal(r.gate.tokenOk(TOKEN), true);
-  assert.equal(r.gate.checkHttp(r.req({ method: "POST", url: "/api/new", id: false, headers: bearer(TOKEN) })).type, "allow");
-  assert.equal(r.gate.checkHttp(r.req({ method: "POST", url: "/api/new", id: false, headers: { authorization: "bearer " + TOKEN } })).type, "deny", "the scheme is exact");
-  assert.equal(r.gate.checkHttp(r.req({ method: "POST", url: "/api/new", id: false, headers: { authorization: TOKEN } })).type, "deny", "no scheme");
-  // a token file that itself holds non-ASCII text works for the caller who has it
-  const u = rig(t, { token: "tök€-" + "y".repeat(20) + "\n" });
-  assert.equal(u.gate.checkHttp(u.req({ method: "POST", url: "/api/new", id: false, headers: bearer("tök€-" + "y".repeat(20)) })).type, "allow");
-  assert.equal(u.gate.tokenOk("tok-" + "y".repeat(20)), false);
-  // an empty token file means no token: "Bearer " with nothing after it must not pass
-  const e = rig(t, { token: "\n" });
-  for (const h of [{ authorization: "Bearer " }, { authorization: "Bearer" }, {}]) assert.equal(e.gate.checkHttp(e.req({ method: "POST", url: "/api/new", id: false, headers: h })).type, "deny", JSON.stringify(h));
-  assert.equal(e.gate.tokenOk(""), false);
-  // the first run makes a token file
-  const f = tmp(t), file = path.join(f, "tok"); createGate({ logins: ["me@x.com"], whois() {}, tokenFile: file, totpFile: path.join(f, "t"), passkeysFile: path.join(f, "p") });
-  assert.match(fs.readFileSync(file, "utf8"), /^[0-9a-f]{64}$/);
-});
-
-// ---- fix 2: one loopback rule
-test("one loopback rule everywhere: 127.0.0.1, ::ffff:127.0.0.1 or ::1, and any of x-forwarded-for, tailscale-user-login, tailscale-ip (even empty) refuses", (t) => {
-  const r = rig(t);
-  for (const remote of ["127.0.0.1", "::ffff:127.0.0.1", "::1"]) { assert.equal(isLoopback(r.req({ id: false, remote })), true, remote); assert.equal(r.gate.checkHttp(r.req({ method: "POST", url: "/api/new", id: false, remote, headers: bearer(TOKEN) })).type, "allow", "/api/new from " + remote); assert.equal(r.gate.checkHttp(r.req({ method: "POST", url: "/hook/h", id: false, remote, headers: bearer(TOKEN) })).type, "allow", "/hook from " + remote); }
+test("loopback rule: 127.0.0.1, ::ffff:127.0.0.1 or ::1 count, and any of x-forwarded-for, tailscale-user-login, tailscale-ip (even empty) disqualify; /api/browser-agent/ is the only door that uses it", (t) => {
+  const r = rig(t, { totp: true }), ba = (over) => r.gate.checkHttp(r.req({ method: "POST", url: "/api/browser-agent/t1/navigate", id: false, ...over }));
+  for (const remote of ["127.0.0.1", "::ffff:127.0.0.1", "::1"]) { assert.equal(isLoopback(r.req({ id: false, remote })), true, remote); assert.equal(ba({ remote }).type, "allow", "browser-agent from " + remote); }
   for (const remote of ["100.1.1.1", "192.168.0.9", "::ffff:192.168.0.9", "127.0.0.2", "::2", null]) assert.equal(isLoopback(r.req({ id: false, remote })), false, String(remote));
-  for (const h of ["x-forwarded-for", "tailscale-user-login", "tailscale-ip"]) for (const v of ["100.1.1.1", "me@x.com", ""]) {
-    const headers = { ...bearer(TOKEN), [h]: v };
-    assert.equal(isLoopback(r.req({ id: false, headers })), false, h);
-    for (const url of ["/api/new", "/hook/h"]) assert.equal(r.gate.checkHttp(r.req({ method: "POST", url, id: false, headers })).type, "deny", url + " with " + h + "=" + JSON.stringify(v));
+  for (const h of ["x-forwarded-for", "tailscale-user-login", "tailscale-ip"]) for (const v of ["100.1.1.1", "me@example.com", ""]) {
+    assert.equal(isLoopback(r.req({ id: false, headers: { [h]: v } })), false, h);
+    assert.equal(ba({ headers: { [h]: v } }).type, "deny", "browser-agent with " + h + "=" + JSON.stringify(v));
   }
-  // /api/new is POST only, exact path, never the tailnet identity
-  assert.equal(r.gate.checkHttp(r.req({ method: "GET", url: "/api/new", id: false, headers: bearer(TOKEN) })).type, "deny");
-  assert.equal(r.gate.checkHttp(r.req({ method: "POST", url: "/api/new", headers: J })).type, "deny", "a signed-in browser cannot use /api/new: it is the host's own door");
-  assert.equal(r.gate.checkHttp(r.req({ method: "POST", url: "/api/new?x=1", id: false, headers: bearer(TOKEN) })).type, "deny", "with a query it is not /api/new (and has no identity)");
+  assert.equal(r.gate.checkHttp(r.req({ method: "GET", url: "/api/browser-agent/t1/navigate", id: false })).type, "deny", "POST only");
+  // the old host doors are gone: a loopback caller with no identity (token or not) gets nothing from /api/new, /hook or a Bearer header
+  for (const url of ["/api/new", "/hook/h", "/api/projects"]) assert.equal(r.gate.checkHttp(r.req({ method: "POST", url, id: false, headers: bearer(TOKEN) })).type, "deny", url + " has no token door any more");
+  assert.equal(r.gate.checkHttp(r.req({ method: "POST", url: "/api/new", headers: { ...J, cookie: r.cookieFor() } })).route, "app", "/api/new is just an unknown app route for a signed-in browser (the server 404s it)");
 });
 
 // ---- fix 3: /hook
-test("/hook: the local token, OR identity + second factor + the CSRF guard; identity alone is no longer enough", (t) => {
-  const off = rig(t), on = rig(t, { totp: true });
-  const hook = (r, over = {}) => r.gate.checkHttp(r.req({ method: "POST", url: "/hook/build-1", ...over }));
-  // token path (the host's own tools): loopback, no tailnet headers
-  const viaToken = hook(off, { id: false, headers: bearer(TOKEN) }); assert.deepEqual([viaToken.type, viaToken.route, viaToken.hook, viaToken.via], ["allow", "hook", "build-1", "token"]);
-  assert.equal(hook(off, { id: false, headers: { ...bearer(TOKEN), "x-forwarded-for": "1.2.3.4" } }).type, "deny", "a forwarded request is not the host's own");
-  assert.equal(hook(on, { id: false, headers: bearer(TOKEN) }).via, "token", "the token needs no second factor: it is the host's own");
-  // tailnet path, second factor off: identity + the CSRF guard
-  const viaTail = hook(off, { headers: J }); assert.deepEqual([viaTail.type, viaTail.via, viaTail.hook], ["allow", "tailnet", "build-1"]);
-  // BEFORE this change an allowed login with no CSRF headers and no second factor got through; each missing piece now refuses
-  assert.equal(hook(off, { headers: {} }).type, "deny", "identity alone (no x-pi-web, no JSON) is refused");
-  assert.equal(hook(off, { headers: { ...J, "x-pi-web": "0" } }).type, "deny");
-  assert.equal(hook(off, { headers: { ...J, "content-type": "text/plain" } }).type, "deny", "the guard wants JSON");
-  assert.equal(hook(off, { headers: { ...J, "sec-fetch-site": "cross-site" } }).type, "deny");
-  assert.equal(hook(off, { headers: { ...J, "sec-fetch-site": "same-site" } }).type, "deny");
-  assert.equal(hook(off, { headers: { ...J, origin: "http://evil.example" } }).type, "deny");
-  assert.equal(hook(off, { headers: { ...J, origin: "" } }).type, "deny", "an empty Origin is a refusal");
-  assert.equal(hook(off, { headers: { ...J, origin: "http://" + HOST } }).type, "allow", "a matching Origin is fine");
-  // with a second factor on, the cookie is needed too
-  assert.deepEqual([hook(on, { headers: J }).type, hook(on, { headers: J }).status], ["deny", 403], "no cookie: refused (not 401: a webhook is not a page)");
-  assert.equal(hook(on, { headers: { ...J, cookie: on.cookieFor() } }).via, "tailnet");
-  assert.equal(hook(on, { headers: { ...J, cookie: on.cookieFor(), "x-pi-web": "" } }).type, "deny", "cookie but no CSRF header");
-  assert.equal(hook(on, { headers: { ...J, cookie: on.cookieFor({ ...ID, "x-forwarded-for": "100.2.2.2" }) } }).type, "deny", "someone else's cookie");
-  // unknown login, wrong method, odd names
-  assert.equal(hook(off, { id: false, headers: { ...J, "tailscale-user-login": "evil@x.com", "x-forwarded-for": "100.9.9.9" } }).type, "deny");
-  assert.ok(off.blocked().some((e) => e.who === "evil@x.com" && e.why === "identity"), "the refused login is audited");
-  assert.ok(on.blocked().some((e) => e.why === "stepup"), "a signed-in caller refused for the second factor is audited as such");
-  // the true reason: unlocked, but the CSRF guard failed, is "csrf" (not "stepup"); second factor missing stays "stepup", even when the guard would also fail
-  const n0 = on.blocked().length;
-  hook(on, { headers: { ...J, cookie: on.cookieFor(), "x-pi-web": "" } }); hook(on, { headers: { ...J, cookie: on.cookieFor(), origin: "http://evil.example" } }); hook(on, { headers: { ...J, cookie: on.cookieFor(), "content-type": "text/plain" } });
-  assert.deepEqual(on.blocked().slice(n0).map((e) => e.why), ["csrf", "csrf", "csrf"], "the second factor was fine, the guard failed");
-  const n1 = on.blocked().length; hook(on, { headers: {} });
-  assert.deepEqual(on.blocked().slice(n1).map((e) => e.why), ["stepup"], "no cookie is a second-factor refusal first");
-  for (const method of ["GET", "PUT", "DELETE"]) assert.equal(hook(off, { method, id: false, headers: bearer(TOKEN) }).type, "deny", method);
-  assert.equal(off.gate.checkHttp(off.req({ method: "POST", url: "/hook/" + "a".repeat(41), id: false, headers: bearer(TOKEN) })).type, "deny", "name too long: not a hook route (and no identity)");
-  assert.equal(off.gate.checkHttp(off.req({ method: "POST", url: "/hook/a.b", id: false, headers: bearer(TOKEN) })).type, "deny");
-  assert.equal(off.gate.checkHttp(off.req({ method: "POST", url: "/hook/ok?x=1", id: false, headers: bearer(TOKEN) })).hook, "ok", "a query string is allowed");
-});
-
-// ---- fix 5: Origin ""
 test("writeAllowed and formSameOrigin: a present Origin must name this host (empty counts as present, and refused); no Origin is left to the other gates", (t) => {
-  const r = rig(t), w = (headers) => r.gate.writeAllowed(r.req({ headers, id: false }));
+  const r = rig(t, { totp: true }), ck = r.cookieFor(), tok = r.csrfFor(ck), w = (headers) => r.gate.writeAllowed(r.req({ headers: { cookie: ck, "x-csrf-token": tok, ...headers } }));      // an unlocked caller with its CSRF token (SG-3); the token is tested in test/security-release-gate.test.js
   assert.equal(w(J), true, "no Origin at all: a non-browser caller with the header");
   assert.equal(w({ ...J, origin: "http://" + HOST }), true);
   assert.equal(w({ ...J, origin: "" }), false, "Origin: (empty) used to count as absent");
@@ -221,8 +150,8 @@ test("writeAllowed and formSameOrigin: a present Origin must name this host (emp
   assert.equal(w({ ...J, origin: "file://" , host: "" }), false, "an empty Host cannot match an Origin that has no host either");
   assert.equal(w({ ...J, origin: "http://" + HOST, "sec-fetch-site": "same-origin" }), true);
   for (const sfs of ["cross-site", "same-site", "none", ""]) assert.equal(w({ ...J, "sec-fetch-site": sfs }), false, "sec-fetch-site=" + JSON.stringify(sfs));
-  assert.equal(w({ ...J, "x-pi-web": "2" }), false); assert.equal(w({ ...J, "content-type": "application/jsonx" }), true, "(the type test is a prefix match, as before)"); assert.equal(w({ ...J, "content-type": "text/plain" }), false);
-  assert.equal(r.gate.writeAllowed(r.req({ headers: { ...J, "content-type": "text/plain" } }), /^text\/plain/), true, "a caller can name another type");
+  assert.equal(w({ ...J, "x-byx": "2" }), false); assert.equal(w({ ...J, "content-type": "application/jsonx" }), true, "(the type test is a prefix match, as before)"); assert.equal(w({ ...J, "content-type": "text/plain" }), false);
+  assert.equal(r.gate.writeAllowed(r.req({ headers: { ...J, "content-type": "text/plain", cookie: ck, "x-csrf-token": tok } }), /^text\/plain/), true, "a caller can name another type");
 
   const f = (headers) => r.gate.formSameOrigin(r.req({ headers, id: false }));
   assert.equal(f({}), true); assert.equal(f({ origin: "http://" + HOST }), true); assert.equal(f({ origin: "" }), false); assert.equal(f({ origin: "http://evil.example" }), false);
@@ -234,10 +163,10 @@ test("writeAllowed and formSameOrigin: a present Origin must name this host (emp
 // ---- fix 6: passkey register while locked
 test("passkey: registering (and asking to register) is refused while this caller is locked out, then works once the lock has run out", async (t) => {
   const r = rig(t, { totp: true }), a = new SoftAuth(), H = { ...J, host: TSHOST, origin: TSORIGIN, "x-forwarded-proto": "https", cookie: r.cookieFor() };
-  const post = (p, body, extra = {}) => r.run({ method: "POST", url: "/api/passkey/" + p, headers: { ...H, ...extra }, body: JSON.stringify(body || {}) });
+  const post = (p, body, extra = {}) => { const h = { ...H, ...extra }; return r.run({ method: "POST", url: "/api/passkey/" + p, headers: { ...h, "x-csrf-token": r.csrfFor(h.cookie) || "" }, body: JSON.stringify(body || {}) }); };
   const o = await post("reg-options"); assert.equal(o.res.statusCode, 200); assert.ok(o.res.json.challenge);
   const body = a.create(o.res.json, TSORIGIN);
-  r.lock(); assert.ok(r.gate.step.lockedFor({ headers: ID }) > 0);
+  r.lock(); assert.ok(r.gate.step.lockedFor(r.req()) > 0);
   // locked: nothing is registered and no challenge is handed out
   const refused = await post("register", body); assert.equal(refused.res.statusCode, 429); assert.match(refused.res.json.error, /Too many failed attempts/);
   assert.equal((await post("reg-options")).res.statusCode, 429); assert.equal(r.gate.passkeys.list().length, 0, "nothing was stored while locked"); assert.equal(r.gate.passkeys.enabled(), false);
@@ -246,37 +175,37 @@ test("passkey: registering (and asking to register) is refused while this caller
   r.clock.now += 5 * 60 * 1000 + 1000;
   const ok = await post("register", body); assert.equal(ok.res.statusCode, 200, ok.res.body); assert.equal(ok.res.json.ok, true);
   assert.equal(r.gate.passkeys.list().length, 1); assert.ok(r.gate.passkeys.enabled());
-  assert.ok(/pi_step=/.test(String(ok.res.headers["set-cookie"])), "a fresh cookie comes with it");
+  assert.ok(/byx_step=/.test(String(ok.res.headers["set-cookie"])), "a fresh cookie comes with it");
   assert.equal(r.gate.step.valid(r.req({ headers: { cookie: H.cookie } })), false, "adding a passkey changes the cookie key: the old cookie is dead (STEP.refresh)");
   assert.deepEqual(r.events.filter((e) => e.type === "passkey_registered").map((e) => [e.name, e.count]), [["Passkey 1", 1]]);
   // the other passkey calls were already refused while locked
-  r.lock(); const cookie2 = /pi_step=[^;]+/.exec(String(ok.res.headers["set-cookie"]))[0];
+  r.lock(); const cookie2 = /byx_step=[^;]+/.exec(String(ok.res.headers["set-cookie"]))[0];
   const ao = await r.run({ method: "POST", url: "/api/passkey/auth-options", headers: { ...H, cookie: cookie2 }, body: "{}" }); assert.equal(ao.res.statusCode, 429);
   const au = await r.run({ method: "POST", url: "/api/passkey/auth", headers: { ...H, cookie: cookie2 }, body: "{}" }); assert.equal(au.res.statusCode, 429);
   // not on a tailnet https name, not a POST, not guarded: refused before anything is read
   r.clock.now += 6 * 60 * 1000;
   assert.equal((await post("reg-options", {}, { host: "evil.example.com", origin: "https://evil.example.com", cookie: cookie2 })).res.statusCode, 400, "a Host that is not *.ts.net or listed cannot pick the RP id");
   assert.equal((await r.run({ method: "GET", url: "/api/passkey/auth-options", headers: { ...H, cookie: cookie2 } })).res.statusCode, 405);
-  assert.equal((await post("reg-options", {}, { "x-pi-web": "", cookie: cookie2 })).res.statusCode, 403);
+  assert.equal((await post("reg-options", {}, { "x-byx": "", cookie: cookie2 })).res.statusCode, 403);
   assert.equal((await post("reg-options", {}, { origin: "", cookie: cookie2 })).res.statusCode, 403, "an empty Origin is refused here too");
   assert.equal((await post("nope", {}, { cookie: cookie2 })).res.statusCode, 404);
   // remove: audited, and the cookie key changes again
   const gone = await post("remove", { id: a.id }, { cookie: cookie2 }); assert.equal(gone.res.statusCode, 200); assert.equal(r.gate.passkeys.list().length, 0);
-  assert.deepEqual(r.events.filter((e) => e.type === "passkey_removed").map((e) => [e.count, e.ident]), [[0, "me@x.com|100.1.1.1"]]);
-  const cookie3 = /pi_step=[^;]+/.exec(String(gone.res.headers["set-cookie"]))[0];
+  assert.deepEqual(r.events.filter((e) => e.type === "passkey_removed").map((e) => [e.count, e.ident]), [[0, "me@example.com|laptop"]]);
+  const cookie3 = /byx_step=[^;]+/.exec(String(gone.res.headers["set-cookie"]))[0];
   assert.equal((await post("reg-options", {}, { cookie: cookie2 })).res.statusCode, 401, "the cookie from before the removal no longer fits");
   assert.equal((await post("remove", { id: "nothing" }, { cookie: cookie3 })).res.statusCode, 400);
 });
 
 test("passkey sign-in through the gate: a good assertion unlocks (event with the passkey's name), a bad one counts as a failure", async (t) => {
   const r = rig(t, { totp: true }), a = new SoftAuth(), H = { ...J, host: TSHOST, origin: TSORIGIN, "x-forwarded-proto": "https" }, ck = r.cookieFor();
-  const post = (p, body, extra = {}) => r.run({ method: "POST", url: "/api/passkey/" + p, headers: { ...H, ...extra }, body: JSON.stringify(body) });
+  const post = (p, body, extra = {}) => { const h = { ...H, ...extra }; return r.run({ method: "POST", url: "/api/passkey/" + p, headers: { ...h, "x-csrf-token": r.csrfFor(h.cookie) || "" }, body: JSON.stringify(body) }); };
   const ro = await post("reg-options", {}, { cookie: ck }); const rg = await post("register", a.create(ro.res.json, TSORIGIN), { cookie: ck }); assert.equal(rg.res.statusCode, 200);
   const none = await post("auth-options", {}); assert.equal(none.res.statusCode, 200, "open before the second factor");
-  const ok = await post("auth", a.get(none.res.json, TSORIGIN)); assert.equal(ok.res.statusCode, 200, ok.res.body); assert.match(String(ok.res.headers["set-cookie"]), /^pi_step=\d+\./);
-  assert.deepEqual(r.events.filter((e) => e.type === "unlocked").map((e) => [e.method, e.name, e.ident]), [["passkey", "Passkey 1", "me@x.com|100.1.1.1"]]);
+  const ok = await post("auth", a.get(none.res.json, TSORIGIN)); assert.equal(ok.res.statusCode, 200, ok.res.body); assert.match(String(ok.res.headers["set-cookie"]), /^byx_step=\d+\./);
+  assert.deepEqual(r.events.filter((e) => e.type === "unlocked").map((e) => [e.method, e.name, e.ident]), [["passkey", "Passkey 1", "me@example.com|laptop"]]);
   const o2 = await post("auth-options", {}); const bad = a.get(o2.res.json, TSORIGIN); bad.response.signature = Buffer.alloc(70, 1).toString("base64url");
-  const no = await post("auth", bad); assert.equal(no.res.statusCode, 401); assert.equal(r.gate.step.lockedFor({ headers: ID }), 0, "one failure is not a lockout"); r.lock(); assert.ok(r.gate.step.lockedFor({ headers: ID }) > 0);
+  const no = await post("auth", bad); assert.equal(no.res.statusCode, 401); assert.equal(r.gate.step.lockedFor(r.req()), 0, "one failure is not a lockout"); r.lock(); assert.ok(r.gate.step.lockedFor(r.req()) > 0);
   assert.equal(r.events.filter((e) => e.type === "lockout").length, 1);
 });
 
@@ -293,41 +222,44 @@ test("audit buffer: events from before the sink is attached are kept and deliver
 
 test("a refusal or a failed unlock before the server is listening is not lost: it reaches the sink when it attaches", (t) => {
   const r = rig(t, { attach: false, totp: true });
-  r.gate.checkHttp(r.req({ url: "/", headers: { "tailscale-user-login": "evil@x.com", "x-forwarded-for": "100.9.9.9" }, id: false }));
-  for (let i = 0; i < 5; i++) r.gate.step.noteFailure({ headers: ID });
+  r.gate.checkHttp(r.req({ url: "/", headers: { "tailscale-user-login": "evil@example.com", "x-forwarded-for": "100.9.9.9" }, id: false }));
+  for (let i = 0; i < 5; i++) r.gate.step.noteFailure(r.req());
   assert.equal(r.events.length, 0, "nothing attached yet");
   r.gate.audit.attach((e) => r.events.push(e));
   assert.deepEqual(r.events.map((e) => e.type), ["blocked", "lockout"], "in the order they happened");
 });
 
 test("typed events: a code unlocks, the first code of a pending secret enrols (and is NOT an unlock), lockouts, revoke-all, and /2fa actions are all emitted", async (t) => {
-  const r = rig(t, { totp: true }), q = { headers: ID }, code = (s = SECRET, d = 0) => hotp(s, Math.floor(r.clock.now / 30000) + d);
+  const r = rig(t, { totp: true }), q = r.req(), code = (s = SECRET, d = 0) => hotp(s, Math.floor(r.clock.now / 30000) + d);
   assert.deepEqual(r.gate.step.attempt(q, code()), { ok: true });
-  assert.deepEqual(r.events, [{ type: "unlocked", ident: "me@x.com|100.1.1.1", method: "code", name: "" }]);
+  assert.deepEqual(r.events, [{ type: "unlocked", ident: "me@example.com|laptop", method: "code", name: "" }]);
   r.events.length = 0;
   // enrolling a replacement: /2fa creates a pending secret (audited), its first code replaces the old one but is not an unlock
   const ck = r.cookieFor();
-  const mk = await r.run({ method: "POST", url: "/2fa", headers: { "content-type": "application/x-www-form-urlencoded", cookie: ck }, body: "action=reset" }); assert.equal(mk.res.statusCode, 200);
-  assert.deepEqual(r.events, [{ type: "pending_secret", action: "reset", ident: "me@x.com|100.1.1.1" }]);
+  r.clock.now += 31000;      // the code that unlocked a moment ago cannot be used again for the new-QR request (SG-5): the next one is needed
+  const noCode = await r.run({ method: "POST", url: "/2fa", headers: { "content-type": "application/x-www-form-urlencoded", cookie: ck }, body: "action=reset" }); assert.equal(noCode.res.statusCode, 403, "a new QR needs a fresh code");
+  r.events.length = 0;
+  const mk = await r.run({ method: "POST", url: "/2fa", headers: { "content-type": "application/x-www-form-urlencoded", cookie: ck }, body: "action=reset&code=" + code() }); assert.equal(mk.res.statusCode, 200);
+  assert.deepEqual(r.events, [{ type: "pending_secret", action: "reset", ident: "me@example.com|laptop" }]);
   const next = require("../stepup").b32decode(fs.readFileSync(path.join(r.dir, "totp.pending"), "utf8").trim()); r.gate.step.refresh();
   r.clock.now += 31000; r.events.length = 0;
-  assert.deepEqual(r.gate.step.attempt({ headers: ID }, code(next)), { ok: true });
-  assert.deepEqual(r.events, [{ type: "totp_enrolled", ident: "me@x.com|100.1.1.1", replaced: true }], "the first code of the new secret is an enrolment, not an unlock");
+  assert.deepEqual(r.gate.step.attempt(r.req(), code(next)), { ok: true });
+  assert.deepEqual(r.events, [{ type: "totp_enrolled", ident: "me@example.com|laptop", replaced: true }], "the first code of the new secret is an enrolment, not an unlock");
   assert.ok(!r.events.some((e) => e.type === "unlocked"));
   const cn = await r.run({ method: "POST", url: "/2fa", headers: { "content-type": "application/x-www-form-urlencoded", cookie: r.cookieFor() }, body: "action=cancel" }); assert.equal(cn.res.statusCode, 200);
   assert.equal(r.events.at(-1).type, "pending_secret"); assert.equal(r.events.at(-1).action, "cancel");
   // lockouts: 5 failures from one caller, 20 from anywhere
-  r.events.length = 0; for (let i = 0; i < 5; i++) r.gate.step.noteFailure({ headers: { "tailscale-user-login": "a@x.com", "x-forwarded-for": "100.7.7.7" } });
-  assert.deepEqual(r.events, [{ type: "lockout", ident: "a@x.com|100.7.7.7" }]);
-  r.events.length = 0; for (let i = 0; i < 25; i++) r.gate.step.noteFailure({ headers: { "tailscale-user-login": "b" + i + "@x.com", "x-forwarded-for": "100.8.8." + i } });
-  assert.ok(r.events.filter((e) => e.type === "global_lockout").length >= 1, "past 20 failures from anywhere the global lock is reported"); assert.ok(r.gate.step.lockedFor({ headers: ID }) > 0);
+  r.events.length = 0; for (let i = 0; i < 5; i++) r.gate.step.noteFailure(r.req({ headers: { "x-forwarded-for": "100.2.2.2" } }));
+  assert.deepEqual(r.events, [{ type: "lockout", ident: "me@example.com|phone2" }]);
+  r.events.length = 0; for (let i = 0; i < 25; i++) r.gate.step.noteFailure(r.req({ headers: { "x-forwarded-for": "100.8.8." + i } }));
+  assert.ok(r.events.filter((e) => e.type === "global_lockout").length >= 1, "past 20 failures from anywhere the global lock is reported"); assert.ok(r.gate.step.lockedFor(r.req()) > 0);
   r.events.length = 0; r.gate.step.revokeAll(); assert.deepEqual(r.events, [{ type: "revoke_all" }]);
   // a sink that throws must never break step-up
-  const s2 = rig(t, { totp: true }); s2.gate.audit.attach(() => { throw new Error("sink"); }); assert.deepEqual(s2.gate.step.attempt({ headers: ID }, hotp(SECRET, Math.floor(s2.clock.now / 30000))), { ok: true });
+  const s2 = rig(t, { totp: true }); s2.gate.audit.attach(() => { throw new Error("sink"); }); assert.deepEqual(s2.gate.step.attempt(s2.req(), hotp(SECRET, Math.floor(s2.clock.now / 30000))), { ok: true });
 });
 
 test("stepup helpers: clearCookie is the one place the cookie is cleared, refresh() re-reads the files, needsFreshCode() is true only with an active authenticator", (t) => {
-  assert.equal(clearCookie(false), "pi_step=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"); assert.equal(clearCookie(true), "pi_step=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Secure");
+  assert.equal(clearCookie(false), "byx_step=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"); assert.equal(clearCookie(true), "byx_step=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Secure");
   const r = rig(t), file = path.join(r.dir, "totp");
   assert.equal(r.gate.step.clearCookie(true), clearCookie(true));
   assert.equal(r.gate.step.needsFreshCode(), false, "nothing set up");
@@ -343,7 +275,7 @@ test("the pages the gate serves: /unlock and /2fa carry the strict page headers,
   assert.equal((await r.run({ method: "PUT", url: "/unlock" })).res.statusCode, 405);
   const xs = await r.run({ method: "POST", url: "/unlock", headers: { ...F, "sec-fetch-site": "cross-site" }, body: "code=" + code() }); assert.equal(xs.res.statusCode, 403); assert.match(xs.res.body, /Blocked/);
   const bad = await r.run({ method: "POST", url: "/unlock", headers: F, body: "code=000000" }); assert.equal(bad.res.statusCode, 401); assert.match(bad.res.body, /not right/);
-  const ok = await r.run({ method: "POST", url: "/unlock", headers: F, body: "code=" + code() }); assert.equal(ok.res.statusCode, 303); assert.equal(ok.res.headers.location, "/"); assert.match(String(ok.res.headers["set-cookie"]), /^pi_step=\d+\..*HttpOnly; SameSite=Strict/); assert.ok(!/Secure/.test(ok.res.headers["set-cookie"]));
+  const ok = await r.run({ method: "POST", url: "/unlock", headers: F, body: "code=" + code() }); assert.equal(ok.res.statusCode, 303); assert.equal(ok.res.headers.location, "/"); assert.match(String(ok.res.headers["set-cookie"]), /^byx_step=\d+\..*HttpOnly; SameSite=Strict/); assert.ok(!/Secure/.test(ok.res.headers["set-cookie"]));
   const rep = await r.run({ method: "POST", url: "/unlock", headers: F, body: "code=" + code() }); assert.equal(rep.res.statusCode, 401); assert.match(rep.res.body, /already used/);
   r.clock.now += 31000; const https = await r.run({ method: "POST", url: "/unlock", headers: { ...F, "x-forwarded-proto": "https" }, body: "code=" + code() }); assert.match(String(https.res.headers["set-cookie"]), /; Secure$/);
   const st = await r.run({ url: "/api/stepup" }); assert.deepEqual([st.res.json.enabled, st.res.json.unlocked, st.res.json.methods.totp], [true, false, true]);
@@ -367,55 +299,29 @@ function rawUpgrade(port, p, headers = {}) {
     s.write(["GET " + p + " HTTP/1.1", "Host: 127.0.0.1:" + port, "Connection: Upgrade", "Upgrade: websocket", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", ...Object.entries(headers).map(([k, v]) => k + ": " + v), "", ""].join("\r\n"));
   });
 }
-test("on the real server: odd tokens get a plain 403 (the request used to hang), /bridge is refused, /hook needs more than an identity", async (t) => {
-  const s = await startServer(t, { prefix: "piweb-gate-" }), token = "tok-" + "x".repeat(30);
+test("on the real server: no token door (a Bearer header opens nothing), /bridge and /hook are gone, a refused ws upgrade answers 403", async (t) => {
+  const s = await startServer(t, { prefix: "byx-gate-" }), token = "tok-" + "x".repeat(30);
   const post = (p, headers, body = "{}") => request(s.port, "POST", p, headers, body);
-  const evil = { authorization: "Bearer " + "é".repeat(token.length) };                   // right length in characters, wrong in bytes: the old compare threw here
-  for (const p of ["/api/new", "/hook/h"]) { const r = await Promise.race([post(p, evil), new Promise((ok) => setTimeout(() => ok({ status: "hung" }), 4000))]); assert.equal(r.status, 403, p + " must answer, not hang"); }
-  assert.equal((await post("/api/new", { authorization: "Bearer " + token, "content-type": "application/json" }, JSON.stringify({ cwd: s.home, message: "" }))).status !== 403, true, "the right token still gets in");
-  assert.equal((await post("/api/new", { authorization: "Bearer " + token, "x-forwarded-for": "100.1.1.1" })).status, 403, "forwarded: not the host's own");
-  assert.equal((await post("/api/new", { authorization: "Bearer " + token, "tailscale-ip": "100.1.1.1" })).status, 403, "tailscale-ip counts too (it used to count for /api/new only)");
-  assert.equal(await rawUpgrade(s.port, "/bridge?token=" + encodeURIComponent("€".repeat(token.length))), "HTTP/1.1 403 Forbidden");
-  assert.equal(await rawUpgrade(s.port, "/bridge?token=" + token), "HTTP/1.1 403 Forbidden", "the pi bridge socket is gone, whatever the token");
-  // /hook: an identity alone used to be enough; now it needs the CSRF headers (the second factor is off on this server)
-  assert.equal((await s.req("POST", "/hook/nothing", {}, "{}")).status, 403, "identity alone is refused");
-  const viaConsole = await s.req("POST", "/hook/nothing", { "content-type": "application/json", "x-pi-web": "1", "sec-fetch-site": "same-origin" }, "{}");
-  assert.notEqual(viaConsole.status, 403, "identity + CSRF guard reaches the workflow (404 or 202 depending on whether a workflow listens)");
-  assert.equal((await post("/hook/nothing", { authorization: "Bearer " + token })).status !== 403, true, "the token reaches the workflow");
-  // the identity gate still comes first on a ws upgrade, and the refusal is in the audit log once unlocked state is on; here: a refused upgrade just answers 403
-  assert.equal(await rawUpgrade(s.port, "/ws", { "tailscale-user-login": "evil@x.com", "x-forwarded-for": "100.9.9.9", Origin: "http://127.0.0.1:" + s.port }), "HTTP/1.1 403 Forbidden");
+  for (const auth of ["Bearer " + token, "Bearer " + "é".repeat(token.length)]) for (const p of ["/api/new", "/hook/h"]) { const r = await Promise.race([post(p, { authorization: auth }), new Promise((ok) => setTimeout(() => ok({ status: "hung" }), 4000))]); assert.equal(r.status, 403, p + " must answer 403, not hang"); }
+  assert.equal(await rawUpgrade(s.port, "/bridge?token=" + token), "HTTP/1.1 403 Forbidden", "there is no bridge socket");
+  assert.equal((await s.req("POST", "/hook/nothing", { "content-type": "application/json", "x-byx": "1", "sec-fetch-site": "same-origin" }, "{}")).status, 404, "a signed-in browser gets a plain 404 for /hook");
+  assert.equal(await rawUpgrade(s.port, "/ws", { "tailscale-user-login": "evil@example.com", "x-forwarded-for": "100.9.9.9", Origin: "http://127.0.0.1:" + s.port }), "HTTP/1.1 403 Forbidden");
   assert.equal(await rawUpgrade(s.port, "/ws", { ...ID, Origin: "" }), "HTTP/1.1 403 Forbidden", "an empty Origin is refused on ws");
-  assert.match(await rawUpgrade(s.port, "/ws", { ...ID, Origin: "http://127.0.0.1:" + s.port }), /^HTTP\/1\.1 101/);
+  assert.match(await rawUpgrade(s.port, "/ws", { ...ID, Origin: "http://127.0.0.1:" + s.port, Cookie: s.cookie }), /^HTTP\/1\.1 101/);
+  assert.equal(await rawUpgrade(s.port, "/ws", { ...ID, Origin: "http://127.0.0.1:" + s.port }), "HTTP/1.1 403 Forbidden", "no unlock cookie, no socket");
 });
 
-test("on the real server with a second factor: /hook from the console also needs the unlock cookie, and refusals reach the audit log", async (t) => {
-  const s = await startServer(t, { prefix: "piweb-gate2-", setup(home) { fs.writeFileSync(path.join(home, "totp"), b32encode(SECRET) + "\n"); } });
-  const H = { "content-type": "application/json", "x-pi-web": "1", "sec-fetch-site": "same-origin" };
-  assert.equal((await s.req("POST", "/hook/nothing", H, "{}")).status, 403, "locked: the console without a cookie gets a 403, not a page");
-  assert.equal((await request(s.port, "POST", "/hook/nothing", { "tailscale-user-login": "evil@x.com", "x-forwarded-for": "100.9.9.9", ...H }, "{}")).status, 403);
-  assert.equal((await request(s.port, "GET", "/api/projects", { "tailscale-user-login": "evil@x.com", "x-forwarded-for": "100.9.9.9" })).status, 403);
+test("on the real server with a second factor: the console needs the unlock cookie, and refusals reach the audit log", async (t) => {
+  const s = await startServer(t, { prefix: "byx-gate2-", factor: false, setup(home) { fs.writeFileSync(path.join(home, "totp"), b32encode(SECRET) + "\n"); } });
+  const H = { "content-type": "application/json", "x-byx": "1", "sec-fetch-site": "same-origin" };
+  assert.equal((await s.req("POST", "/api/projects", H, "{}")).status, 401, "locked: the console without a cookie gets a 401, not a page");
+  assert.equal((await request(s.port, "POST", "/api/projects", { "tailscale-user-login": "evil@example.com", "x-forwarded-for": "100.9.9.9", ...H }, "{}")).status, 403);
+  assert.equal((await request(s.port, "GET", "/api/projects", { "tailscale-user-login": "evil@example.com", "x-forwarded-for": "100.9.9.9" })).status, 403);
   const un = await s.req("POST", "/unlock", { "content-type": "application/x-www-form-urlencoded" }, "code=" + hotp(SECRET, Math.floor(Date.now() / 30000))), cookie = String(un.headers["set-cookie"]).split(";")[0];
-  assert.notEqual((await s.req("POST", "/hook/nothing", { ...H, cookie }, "{}")).status, 403, "unlocked + CSRF guard reaches the workflow");
+  assert.equal((await s.req("GET", "/api/projects", { cookie })).status, 200, "unlocked: the console gets in");
   const audit = (await s.req("GET", "/api/v2/security", { cookie })).json.audit.map((e) => e.res + "|" + e.what + "|" + e.who);
-  assert.ok(audit.some((a) => /^blocked\|Request refused: second factor not passed\|me@x.com$/.test(a)), "the locked hook call: " + audit.join("; "));
-  assert.ok(audit.some((a) => /^blocked\|Sign-in from an unknown device or login\|evil@x.com$/.test(a)), "the stranger: " + audit.join("; "));
+  assert.ok(audit.some((a) => /^ok\|Unlocked with a code/.test(a)), "the unlock: " + audit.join("; "));
+  assert.ok(audit.some((a) => /^blocked\|Sign-in from an unknown device or login\|evil@example.com$/.test(a)), "the stranger: " + audit.join("; "));
 });
 
 // PR 6's swap route (POST /api/v2/term/<id>/swap, reason user or guard from the browser) is an /api/v2 route, so it sits behind the whole gate.
-test("on the real server: the terminal swap route keeps identity, second factor and the CSRF guard (both reasons)", async (t) => {
-  const s = await startServer(t, { prefix: "piweb-gate3-", setup(home) { fs.writeFileSync(path.join(home, "totp"), b32encode(SECRET) + "\n"); } });
-  const swap = (headers, body) => s.req("POST", "/api/v2/term/t1/swap", headers, JSON.stringify(body || { to: "work" }));
-  const stranger = { "tailscale-user-login": "evil@x.com", "x-forwarded-for": "100.9.9.9" };
-  assert.equal((await request(s.port, "POST", "/api/v2/term/t1/swap", { ...stranger, ...J }, "{}")).status, 403, "unknown login");
-  assert.equal((await swap(J)).status, 401, "locked: the console without the unlock cookie");
-  const un = await s.req("POST", "/unlock", { "content-type": "application/x-www-form-urlencoded" }, "code=" + hotp(SECRET, Math.floor(Date.now() / 30000))), cookie = String(un.headers["set-cookie"]).split(";")[0];
-  for (const reason of ["user", "guard"]) {
-    const body = { to: "work", reason };
-    assert.equal((await swap({ cookie }, body)).status, 403, reason + ": unlocked but no CSRF headers");
-    assert.equal((await swap({ ...J, cookie, origin: "" }, body)).status, 403, reason + ": empty Origin");
-    assert.equal((await swap({ ...J, cookie, origin: "http://evil.example" }, body)).status, 403, reason + ": cross-origin");
-    assert.equal((await swap({ ...J, cookie, "sec-fetch-site": "cross-site" }, body)).status, 403, reason + ": cross-site");
-  }
-  const ok = await swap({ ...J, cookie }); assert.equal(ok.status, 404, ok.body); assert.equal(ok.json.code, "no_such_terminal", "unlocked + guard: it reaches the bridge");
-  assert.equal((await swap({ ...J, cookie }, { to: "work", reason: "bogus" })).status, 400);
-});

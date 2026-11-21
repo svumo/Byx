@@ -5,8 +5,8 @@ const fs = require("fs"), path = require("path");
 const SRC = path.join(__dirname, "..", "web", "src");
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith(".js") ? [path.join(d, e.name)] : []));
 
-test("only components.js dispatches pi:sidebar (the menu button); app.js is the one listener", () => {
-  const users = walk(SRC).filter((f) => fs.readFileSync(f, "utf8").includes("pi:sidebar")).map((f) => path.relative(SRC, f).split(path.sep).join("/")).sort();
+test("only components.js dispatches byx:sidebar (the menu button); app.js is the one listener", () => {
+  const users = walk(SRC).filter((f) => fs.readFileSync(f, "utf8").includes("byx:sidebar")).map((f) => path.relative(SRC, f).split(path.sep).join("/")).sort();
   assert.deepEqual(users, ["app.js", "components.js"]);
   const c = fs.readFileSync(path.join(SRC, "components.js"), "utf8");
   assert.match(c, /export const menuButton =/); assert.match(c, /export function topbar\(/);

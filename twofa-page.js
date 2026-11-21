@@ -1,7 +1,7 @@
 // The Security page (/2fa): set up, scan, replace the authenticator. Plain HTML + forms, no script (the CSP forbids inline script anyway).
 const qrcode = require("./vendor/qrcode-generator");
 const { MARK_IMG, byxHtml } = require("./brand-svg");      // an <img>, not inline svg: this page's tests rely on "no <svg unless a QR was just made"
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const esc = (s) => String(s).replace(/[&<>"'`]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "`": "&#96;" }[c]));
 
 // An SVG QR code (white background, black modules, 4-module quiet zone as the spec asks) drawn as ONE path so it stays small and crisp.
 function qrSvg(text, px = 240) {
@@ -11,11 +11,14 @@ function qrSvg(text, px = 240) {
   const s = n + 2 * m;
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + s + " " + s + '" width="' + px + '" height="' + px + '" role="img" aria-label="QR code with the authenticator setup key" shape-rendering="crispEdges"><rect width="' + s + '" height="' + s + '" fill="white"/><path d="' + d + '" fill="black"/></svg>';
 }
-const otpauthUri = (seed, name) => "otpauth://totp/" + encodeURIComponent("pi-web:" + name) + "?secret=" + seed + "&issuer=pi-web&algorithm=SHA1&digits=6&period=30";
+const otpauthUri = (seed, name) => "otpauth://totp/" + encodeURIComponent("byx:" + name) + "?secret=" + seed + "&issuer=byx&algorithm=SHA1&digits=6&period=30";
 
 // state: "off" | "pending" | "on". seed is present when a pending secret exists (first set-up or a replacement).
 function renderTwofa({ state, seed = null, name = "server", message = "", passkeys = [], totpOn = false }) {
-  const post = (action, label, cls = "") => '<form method="post" action="/2fa"><input type="hidden" name="action" value="' + action + '"><button class="' + cls + '" type="submit">' + esc(label) + "</button></form>";
+  // A new QR (create / reset) needs a fresh code from the current authenticator (SG-5), so that form carries a code box when an authenticator is active.
+  const post = (action, label, cls = "") => '<form method="post" action="/2fa"><input type="hidden" name="action" value="' + action + '">' +
+    (totpOn && (action === "reset" || action === "create") ? '<label for="c-' + action + '">Fresh code from your current authenticator</label><input id="c-' + action + '" name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="9" autocomplete="one-time-code" required>' : "") +
+    '<button class="' + cls + '" type="submit">' + esc(label) + "</button></form>";
   let body = "";
   if (seed) {
     const uri = otpauthUri(seed, name), grouped = seed.match(/.{1,4}/g).join(" ");
@@ -31,7 +34,7 @@ function renderTwofa({ state, seed = null, name = "server", message = "", passke
     body += "<h2>Two-step sign-in is ON</h2><p>Each device asks for " + (totpOn && passkeys.length ? "a code from your authenticator app or a passkey" : passkeys.length ? "a passkey" : "a code from your authenticator app") + " once every 24 hours.</p>" +
       (totpOn ? "<p>Got a new phone, or lost the app? Make a new QR, scan it, and confirm with the first code. Nothing changes until you confirm.</p>" + post("reset", "Reset the authenticator app / new phone") : "<p>Prefer a code from an authenticator app too?</p>" + post("create", "Also set up an authenticator app", "ghost"));
   } else {
-    body += "<h2>Two-step sign-in is OFF</h2><p>Anyone on your allowed devices can open " + byxHtml("Byx") + " without a code. Turn it on to also require a code from your phone.</p>" + post("create", "Set up two-step sign-in");
+    body += "<h2>Two-step sign-in is OFF</h2><p>" + byxHtml("Byx") + " stays closed to everyone until it is set up. Setting it up is only possible on the computer that runs " + byxHtml("Byx") + ": open the setup address printed in its console.</p>";
   }
   // Passkeys (Dashlane, Face ID / Touch ID, Windows Hello, a security key): an alternative to the code, or in addition to it.
   const when = (iso) => (iso ? String(iso).slice(0, 10) : "never");
@@ -45,4 +48,22 @@ function renderTwofa({ state, seed = null, name = "server", message = "", passke
     '<script src="/design/theme.js"></script><link rel="stylesheet" href="/design/tokens.css"><link rel="stylesheet" href="/design/pages.css"></head><body><main>' + MARK_IMG +
     '<a class="back" href="/">&larr; Back to ' + byxHtml("Byx") + '</a><h1>Security</h1>' + (message ? '<p class="note" role="status">' + byxHtml(esc(message)) + "</p>" : "") + body + "</main></body></html>";
 }
-module.exports = { renderTwofa, qrSvg, otpauthUri };
+// The first-run setup page (gate.js /setup, loopback only). state: "pending" (QR, key and the first-code form; `token` is sent back as a hidden field), "done", or "closed" (message only).
+function renderSetup({ state = "closed", seed = null, name = "server", token = "", message = "" }) {
+  let body = "";
+  if (state === "pending" && seed) {
+    const uri = otpauthUri(seed, name), grouped = seed.match(/.{1,4}/g).join(" ");
+    body = "<h2>Set up two-step sign-in</h2><p>" + byxHtml("Byx") + " will not open for anyone until this is done. It only works from this computer.</p>" +
+      "<ol><li><b>Scan this</b> with your authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password, ...): add account, scan QR code.</li>" +
+      "<li>Or choose \"enter a setup key\" and type the key below.</li><li>Then type the 6-digit code it shows. That switches it on.</li></ol>" +
+      '<div class="qr">' + qrSvg(uri) + "</div>" + '<p class="key" aria-label="setup key">' + esc(grouped) + '</p><p class="fine">Time-based, 6 digits, 30 seconds. Treat this key like a password.</p>' +
+      '<form method="post" action="/setup" autocomplete="off"><input type="hidden" name="token" value="' + esc(token) + '"><label for="c">Code from the app</label>' +
+      '<input id="c" name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="9" autocomplete="one-time-code" autofocus required><button type="submit">Turn on</button></form>';
+  } else if (state === "done") {
+    body = "<h2>Two-step sign-in is ON</h2><p>Now open " + byxHtml("Byx") + " from your phone or another computer on your tailnet. It will ask for a new code (the one you just used cannot be used twice, so wait for the next one).</p>";
+  }
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">' +
+    '<title>Set up Byx</title><link rel="icon" href="/icon-192.png"><script src="/design/theme.js"></script><link rel="stylesheet" href="/design/tokens.css"><link rel="stylesheet" href="/design/pages.css"></head><body><main>' + MARK_IMG +
+    '<h1>' + byxHtml("Byx") + '</h1>' + (message ? '<p class="note" role="status">' + byxHtml(esc(message)) + "</p>" : "") + body + "</main></body></html>";
+}
+module.exports = { renderTwofa, renderSetup, qrSvg, otpauthUri };

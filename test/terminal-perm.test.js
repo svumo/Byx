@@ -83,13 +83,13 @@ test("hook: never holds Claude's own questions or plan approval (answering them 
 test("hook: gives up after its wait and prints nothing (the terminal's own dialog), leaving no files", async () => {
   const dir = tmp(), b = P.createPermBroker({ dir }); b.prepare();
   const t = setInterval(() => b.touch(), 200); t.unref();
-  const r = await runHook(dir, bash(), { PI_PERM_WAIT_MS: "1000" }); clearInterval(t);
+  const r = await runHook(dir, bash(), { BYX_PERM_WAIT_MS: "1000" }); clearInterval(t);
   assert.equal(r.out, ""); assert.ok(r.ms >= 900 && r.ms < 4000, String(r.ms)); assert.deepEqual(fs.readdirSync(dir), ["alive"]);
 });
 
 test("hook: lets go when the server's heartbeat stops while it waits", async () => {
   const dir = tmp(), b = P.createPermBroker({ dir }); b.prepare();
-  const r = await runHook(dir, bash(), { PI_PERM_WAIT_MS: "60000", PI_PERM_ALIVE_MS: "1000" });      // nobody touches `alive` again: it goes stale after 2 x 1 s
+  const r = await runHook(dir, bash(), { BYX_PERM_WAIT_MS: "60000", BYX_PERM_ALIVE_MS: "1000" });      // nobody touches `alive` again: it goes stale after 2 x 1 s
   assert.equal(r.out, ""); assert.ok(r.ms < 6000, String(r.ms));
 });
 

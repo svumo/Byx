@@ -95,7 +95,7 @@ function summarize(data, scope, { children, above } = {}) {
 // What is switched on for a view, as a Set of "type\0id" (ticked and inherited).
 const effectiveSet = (data, view) => new Set(resolve(data, view).filter((r) => r.state !== "excluded").map((r) => r.type + "\0" + r.id));
 
-// Note to send to an agent when its set changes: "Attached skill ui-check; detached memory pi-web notes".
+// Note to send to an agent when its set changes: "Attached skill ui-check; detached memory Byx notes".
 function diffNotes(before, after, { max = 8 } = {}) {
   const split = (k) => { const i = k.indexOf("\0"); return { type: k.slice(0, i), id: k.slice(i + 1) }; };
   const changes = [];
@@ -107,8 +107,8 @@ function diffNotes(before, after, { max = 8 } = {}) {
   return { changes, text };
 }
 
-// The message a running agent gets when its set changes (d = a diffNotes result). One wording for a pi chat and a terminal chat.
-const noteMessage = (d) => "[pi-web note] " + d.text + ". Treat this as current from now on; no reply needed.";
+// The message a running agent gets when its set changes (d = a diffNotes result). One wording for an earlier chat and a terminal chat.
+const noteMessage = (d) => "[Byx note] " + d.text + ". Treat this as current from now on; no reply needed.";
 
 // Short preamble for a NEW chat's first prompt. `catalog` may map "type\0id" to a display name.
 function preamble(resolved, catalog = {}) {
@@ -118,7 +118,7 @@ function preamble(resolved, catalog = {}) {
   for (const r of on) (by[r.type] = by[r.type] || []).push(catalog[r.type + "\0" + r.id] || r.id);
   const label = { skill: "skills", workflow: "workflows", memory: "memory", project: "projects" };
   const bits = TYPES.filter((t) => by[t]).map((t) => label[t] + ": " + by[t].join(", "));
-  return ("[pi-web] Attached to this chat. " + bits.join("; ") + ". Use the attached skills when they fit the task.").slice(0, 700);
+  return ("[Byx] Attached to this chat. " + bits.join("; ") + ". Use the attached skills when they fit the task.").slice(0, 700);
 }
 
 // One small JSON file, replaced atomically. Every mutator returns { before, after } clones so callers can work out who is affected.

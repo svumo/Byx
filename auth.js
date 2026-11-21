@@ -1,45 +1,79 @@
-// Request authorisation for pi-web. It listens on loopback only and is reached through `tailscale serve`, which sets
+// Request authorisation for Byx. It listens on loopback only and is reached through `tailscale serve`, which sets
 // Tailscale-User-Login (and X-Forwarded-For = the caller's tailnet IP) after authenticating the peer.
-//   1. login must be in `logins`
-//   2. if `devices` is non-empty, the caller's DEVICE (looked up with `tailscale whois`) must be in it too. Fails closed.
+//
+// A request is accepted only when ALL of these hold (SG-1):
+//   1. it arrived on the loopback tailscale-serve path: the socket is loopback, there is no Tailscale-Funnel-Request header, and X-Forwarded-For
+//      names one valid IP (the LAST entry: the proxy appends the real peer after anything the client sent);
+//   2. `tailscale whois` for that IP returns a login, and it is the same login the Tailscale-User-Login header claims (the header alone proves nothing:
+//      anything that can reach 127.0.0.1:8601 can type it);
+//   3. that login is in `logins`, and if `devices` is non-empty the device name from whois is in it too.
+// Every step fails closed. A whois answer is cached briefly (a good answer for a minute, a failure for ten seconds), so a burst of requests costs one lookup.
+// The verified identity (login + device + ip) is kept for the request: authorized.identity(req). Lockouts and cookies are keyed on it, never on the raw headers.
 // Every new (login, device) pair is logged once so you can see what is connecting and decide what to put in `devices`.
 const { execFileSync } = require("child_process");
+const net = require("net");
+const { scrubEnv } = require("./child-env");
 
+const LOOPBACK = new Set(["127.0.0.1", "::ffff:127.0.0.1", "::1"]);
 const shortName = (n) => String(n || "").toLowerCase().replace(/\.$/, "").split(".")[0];
+const defaultBin = () => process.env.TAILSCALE_BIN || (process.platform === "win32" ? "C:\\Program Files\\Tailscale\\tailscale.exe" : "tailscale");
 
-function tailscaleWhois(ip, bin) {
-  const out = execFileSync(bin, ["whois", "--json", ip], { timeout: 3000, windowsHide: true, encoding: "utf8" });
+// The caller's tailnet IP as tailscale serve reports it: the last X-Forwarded-For entry, if it is an IP. "" otherwise.
+function peerIp(req) {
+  const parts = String(req.headers["x-forwarded-for"] || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const ip = (parts[parts.length - 1] || "").replace(/^::ffff:/i, "");
+  return net.isIP(ip) ? ip : "";
+}
+const viaLoopback = (req) => !!(req.socket && LOOPBACK.has(req.socket.remoteAddress));
+
+// `tailscale whois --json <ip>` -> { login, device }. No shell (execFile), the IP is validated first so it can never be read as a flag, and the child gets a scrubbed environment.
+// env.BYX_WHOIS_STUB (a node script standing in for tailscale) is honoured ONLY when NODE_ENV=test, so a production host cannot be pointed at a fake.
+function tailscaleWhois(ip, bin = defaultBin(), env = process.env) {
+  if (!net.isIP(String(ip))) throw new Error("not an IP address");
+  const stub = env.NODE_ENV === "test" && env.BYX_WHOIS_STUB ? env.BYX_WHOIS_STUB : "";
+  const args = ["whois", "--json", String(ip)];
+  const out = stub ? execFileSync(process.execPath, [stub, ...args], { timeout: 3000, windowsHide: true, encoding: "utf8", env: { ...scrubEnv(env), ...(env.BYX_TEST_WHOIS ? { BYX_TEST_WHOIS: env.BYX_TEST_WHOIS } : {}) } })
+    : execFileSync(bin, args, { timeout: 3000, windowsHide: true, encoding: "utf8", env: scrubEnv(env) });
   const j = JSON.parse(out);
   return { login: String((j.UserProfile && j.UserProfile.LoginName) || "").toLowerCase(), device: shortName(j.Node && (j.Node.ComputedName || j.Node.Name)) };
 }
 
-function makeAuth({ logins, devices = [], whois, log = () => {}, ttlMs = 5 * 60 * 1000, now = Date.now }) {
+function makeAuth({ logins, devices = [], whois, log = () => {}, ttlMs = 60 * 1000, failTtlMs = 10 * 1000, now = Date.now }) {
   const L = logins.map((s) => s.trim().toLowerCase()).filter(Boolean);
   const D = devices.map(shortName).filter(Boolean);
-  const cache = new Map(); // ip -> { at, who }
-  const seen = new Set();
+  const cache = new Map(); // ip -> { at, who }  (who === null: whois failed)
+  const seen = new Set(), said = (k) => { if (seen.has(k)) return false; if (seen.size > 500) seen.clear(); seen.add(k); return true; };
   function who(ip) {
     const c = cache.get(ip);
-    if (c && now() - c.at < ttlMs) return c.who;
-    let w = null; try { w = whois(ip); } catch { w = null; }
+    if (c && now() - c.at < (c.who ? ttlMs : failTtlMs)) return c.who;
+    let w = null; try { w = whois(ip) || null; } catch { w = null; }
+    if (w) w = { login: String(w.login || "").toLowerCase(), device: shortName(w.device) };
+    if (cache.size > 1000) cache.clear();
     cache.set(ip, { at: now(), who: w });
     return w;
   }
-  return function authorized(req) {
-    const login = String(req.headers["tailscale-user-login"] || "").toLowerCase();
-    if (!login || !L.includes(login)) return false;
-    const ip = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
-    if (!D.length) { // device allowlist off: still note which device it was, when we can tell
-      if (ip && !seen.has(login + "|" + ip)) { seen.add(login + "|" + ip); const w = who(ip); log("access " + login + " via " + (w ? w.device : "unknown device") + " (" + ip + ")"); }
-      return true;
-    }
-    if (!ip) return false;                      // no way to identify the device: deny
+  const verified = new WeakMap();                                  // req -> identity or null: one decision per request
+  function identity(req) {
+    if (verified.has(req)) return verified.get(req);
+    const id = decide(req); verified.set(req, id); return id;
+  }
+  function decide(req) {
+    const h = req.headers;
+    const login = String(h["tailscale-user-login"] || "").trim().toLowerCase();
+    if (!login || !L.includes(login)) return null;
+    if (h["tailscale-funnel-request"] !== undefined) { if (said("funnel|" + login)) log("DENIED " + login + ": the request came through Tailscale Funnel (public internet), not the tailnet"); return null; }
+    if (!viaLoopback(req)) { if (said("path|" + login)) log("DENIED " + login + ": identity headers on a connection that is not from the local tailscale serve proxy"); return null; }
+    const ip = peerIp(req);
+    if (!ip) return null;                                          // no way to tell who is calling
     const w = who(ip);
-    if (!w || w.login !== login) return false;  // whois failed, or the IP belongs to someone else: deny
-    const ok = D.includes(w.device);
-    const k = login + "|" + w.device + "|" + ok; if (!seen.has(k)) { seen.add(k); log((ok ? "access " : "DENIED ") + login + " via " + w.device + " (" + ip + ")"); }
-    return ok;
-  };
+    if (!w || !w.login || w.login !== login) { if (said("whois|" + login + "|" + ip)) log("DENIED " + login + " (" + ip + "): tailscale whois " + (w ? "says this address belongs to someone else" : "has no answer for this address")); return null; }
+    const ok = !D.length || D.includes(w.device);
+    if (said(login + "|" + w.device + "|" + ok)) log((ok ? "access " : "DENIED ") + login + " via " + (w.device || "unknown device") + " (" + ip + ")");
+    return ok ? { login, device: w.device || "unknown", ip } : null;
+  }
+  const authorized = (req) => !!identity(req);
+  authorized.identity = identity;
+  return authorized;
 }
 
-module.exports = { makeAuth, tailscaleWhois, shortName };
+module.exports = { makeAuth, tailscaleWhois, shortName, peerIp, viaLoopback, LOOPBACK };

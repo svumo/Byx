@@ -7,16 +7,15 @@ import { modeLabel } from "../lib/termControls.js";
 import { statusInfo } from "../lib/termData.js";
 import { attachOffered } from "../lib/termPanel.js";
 import { usageView } from "../lib/termSpend.js";
-import { usageMap } from "../lib/group.js";
 import { meter } from "../components.js";
 import { createFiles } from "./files.js";
 import { createWebView } from "./webview.js";
 import { readSplit, panesOf, moveTab, layoutOf, zonesOf, slotOf, dragRatio, keyRatio, clampPx, MIN_PANE, RATIO, SLOTS, SLOT_LABEL, SIDE_BY_SIDE_MIN } from "../lib/panelSplit.js";
 import { menu } from "../components.js";
 
-const TABS = [["context", "Context"], ["files", "Files"], ["web", "Browser"], ["process", "Process"], ["terminals", "Terminals"]];      // "Browser" is the live in-app browser; the status of the account's own Chrome is a section of Context
+const TABS = [["context", "Context"], ["files", "Files"], ["web", "Browser"], ["process", "Process"], ["terminals", "Terminals"]];      // "Browser" is the live in-app browser
 
-const ids = TABS.map((t) => t[0]), KEY = "pi.v2.panelSplit";          // saved per browser: which pane each tab sits in and where the dividers are
+const ids = TABS.map((t) => t[0]), KEY = "byx.v2.panelSplit";          // saved per browser: which pane each tab sits in and where the dividers are
 const stored = () => { try { return localStorage.getItem(KEY) || ""; } catch { return ""; } };
 
 /** opts.web: { send, on }: the socket and message bus the Web tab talks to the live browser through. */
@@ -31,9 +30,9 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
     h("div", { class: "empty-note" }, empty));
   const kv = (k, v, mono) => h("div", { class: "kv" }, h("span", null, k), h("b", { class: mono ? "mono" : null }, v || "none"));
 
-  // Usage and cost of this chat: the context window, the tokens the whole session used, and what they would cost at API list prices (the numbers come with the chat: v2/term-spend.js).
+  // Usage and cost of this chat: the context window, the tokens the whole session used, and what they would cost at API list prices (local estimate from the chat's own transcript; the numbers come with the chat: v2/term-spend.js).
   function usageSection(st, session, acc) {
-    const ts = st.termStats, v = usageView(ts ? ts.stats : null, (usageMap(st) || {})[acc] || null, { id: session.id, statsFor: ts ? ts.id : "" });
+    const ts = st.termStats, v = usageView(ts ? ts.stats : null, { id: session.id, statsFor: ts ? ts.id : "" });
     const sec = h("section", { class: "psec psec-use" }, h("div", { class: "psec-h" }, h("span", { class: "sec-title" }, "Usage and cost")));
     if (v.state === "loading") { sec.append(h("div", { class: "empty-note" }, "Loading this chat's usage…")); return sec; }
     if (v.context) sec.append(h("div", { class: "kv" }, h("span", null, "Context"), h("b", { class: "use-ctx" }, meter(v.context.pct, { small: true }), h("span", null, v.context.text))));
@@ -45,16 +44,11 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
     return sec;
   }
 
-  // What one tab shows, drawn into `body`. session: a terminal chat as termAsSession() makes it. td: { siblings, browser } from termPanel.js terminalPanelData().
+  // What one tab shows, drawn into `body`. session: a terminal chat as termAsSession() makes it. td: { siblings } from termPanel.js terminalPanelData().
   function renderTab(tab, body, st, session, td) {
     if (!session) { body.append(h("div", { class: "empty-note" }, "Open a chat to see what it can use and what it is running.")); return; }
     const proj = sessionProject(session, st.projects), acct = { acc: session.acc || "" };           // the terminal's own account (termAsSession)
     if (tab === "context") {
-      // A terminal a workflow step is running in: say so first, with a way to the run (what the step is, which run, how to see it).
-      const wf = session.workflow;
-      if (wf && wf.runId) body.append(h("section", { class: "psec psec-wf" }, h("div", { class: "psec-h" }, h("span", { class: "psec-i", style: { color: "var(--accl)" } }, icon("flow", 15)), h("span", { class: "sec-title" }, "Part of a workflow run")),
-        kv("Workflow", wf.workflowName || wf.workflowId), kv("Step", wf.step || wf.nodeId), kv("Run", String(wf.runId).replace(/^r_/, "").slice(-8), true),
-        h("a", { class: "btn", style: { marginTop: "8px", display: "inline-flex" }, href: "#/workflows/run/" + encodeURIComponent(wf.runId) }, "Open the run")));
       body.append(h("section", { class: "psec" }, h("div", { class: "psec-h" }, h("span", { class: "sec-title" }, "This chat")),
         kv("Folder", baseName(session.cwd) || "Home"), kv("Path", session.cwd, true), proj ? kv("Project", proj.name + (proj.branch ? " · " + proj.branch : "")) : null,
         kv("Model", session.model), kv("Mode", modeLabel(session.mode)),
@@ -72,11 +66,8 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
         for (const r of mine) sec.append(h("div", { class: "pk-line" }, h("span", { class: "dot", style: { background: color } }), h("span", { class: "pk-line-t" }, r.id), h("small", null, r.state === "inherited" ? (r.source === "everywhere" ? "everywhere" : r.source.replace(/^project:/, "")) : "this chat")));
         return sec;
       };
-      body.append(attached("workflow", "Workflows", "flow", "var(--accl)", "None attached."));
       body.append(attached("skill", "Skills", "bolt", "var(--skill)", "None attached."));
-      body.append(attached("memory", "Memory", "book", "var(--tx2)", "Nothing attached."));
       body.append(section("Projects", "folder", "var(--proj)", proj ? proj.name + " is the project of this chat." : "This folder is not a saved project."));
-      body.append(chromeSection(session, td));
     } else if (tab === "files") {
       files.show(session.id); body.append(files.el);
     } else if (tab === "web") {
@@ -96,15 +87,6 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
         td && td.siblings && td.siblings.length ? null : h("div", { class: "empty-note" }, "No other terminal is running in " + (baseName(session.cwd) || "this folder") + ".")));
     }
   }
-  // The account's own Chrome (not the live in-app browser): open or closed, the Claude extension, the Claude login. Part of the Context tab.
-  function chromeSection(session, td) {
-    const b = td && td.browser;
-    return h("section", { class: "psec" }, h("div", { class: "psec-h" }, h("span", { class: "sec-title" }, "Chrome for " + (session.account || "this account"))),
-      b && b.row ? [kv("Chrome", b.row.chromeOpen ? "Open" : "Closed"), kv("Claude extension", b.row.extension ? "Installed" : "Not installed"), kv("Claude login", b.row.claudeLoggedIn === true ? "Signed in" : b.row.claudeLoggedIn === false ? "Signed out" : "Unknown")] : null,
-      h("div", { class: "empty-note", role: "status" }, b ? b.text : "The browser status has not loaded yet."),
-      b && b.row && b.row.next ? h("div", { class: "empty-note" }, "Next: " + b.row.next) : null);
-  }
-
   // ---- the grid: four panes (top left, top right, bottom left, bottom right), each with its own tabs. A tab is dragged between them, or moved from the button's menu (touch and keyboard).
   const pane = (slot) => {
     const tabs = h("div", { class: "panel-tabs", role: "tablist" }), body = h("div", { class: "panel-body" });
@@ -132,7 +114,7 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
     split = next; P[to].active = id; save(); redraw();
     // two panes side by side need room: a narrow panel is widened (app.js listens)
     const row = layoutOf(split, ids).rows.find((r) => r.cells.includes(to)), w = el.getBoundingClientRect().width;
-    if (row && row.cells.length === 2 && w && w < SIDE_BY_SIDE_MIN) document.dispatchEvent(new CustomEvent("pi:panel-min", { detail: { width: SIDE_BY_SIDE_MIN } }));
+    if (row && row.cells.length === 2 && w && w < SIDE_BY_SIDE_MIN) document.dispatchEvent(new CustomEvent("byx:panel-min", { detail: { width: SIDE_BY_SIDE_MIN } }));
   };
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   function moveMenu(slot, anchor) {
@@ -146,7 +128,7 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
   }
   addEventListener("dragend", () => { if (dragging) endDrag(); }, true); addEventListener("drop", () => { if (dragging) setTimeout(() => dragging && endDrag(), 0); }, true);
   function startDrag(id, e) {
-    dragId = id; try { e.dataTransfer.setData("application/x-pi-tab", id); e.dataTransfer.effectAllowed = "move"; } catch { /* ignore */ }
+    dragId = id; try { e.dataTransfer.setData("application/x-byx-tab", id); e.dataTransfer.effectAllowed = "move"; } catch { /* ignore */ }
     setTimeout(() => {                                // after the browser has taken its drag image, so the overlay cannot cancel the drag
       if (!dragId) return;
       dragging = true; el.classList.add("panel--dragging");
@@ -204,7 +186,7 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
     p.mv.hidden = !list.length; p.mv.title = "Move this tab to another part of the panel"; p.mv.setAttribute("aria-label", "Move this tab to another part of the panel");
     if (keepWeb) web.show(session.id, st.conn); else if (p.active) renderTab(p.active, p.body, st, session, td);
   }
-  // session: a terminal chat as termAsSession() makes it. td: { siblings, browser } from termPanel.js terminalPanelData().
+  // session: a terminal chat as termAsSession() makes it. td: { siblings } from termPanel.js terminalPanelData().
   function draw(st, session, td) {
     last = { st, session, td };
     if (dragging) { pending = true; return; }         // the tab being dragged must stay in the page until it is dropped

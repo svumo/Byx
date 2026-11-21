@@ -1,6 +1,6 @@
  ▐▛███▛█   Claude Code v2.1.329
 ▝▜██████▀  Haiku 5.5 · Claude Pro
- ▝▝   ▝▝   C:\Users\user\work
+ ▝▝   ▝▝   C:\Users\you\projects\example-app
 
 
 ❯ Use the WebFetch tool to fetch https://example.com and tell me the page title. Do not use any other tool.

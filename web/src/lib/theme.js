@@ -5,7 +5,7 @@ export const THEMES = ["dark", "light", "system"];
 export const LABELS = { dark: "Dark", light: "Light", system: "System" };
 // The browser chrome (address bar, PWA title bar) colour: --bg0 of each palette in tokens.css.
 export const CHROME = { dark: "#0c0d10", light: "#f4f3ef" };
-const KEY = "pi.v2.theme";
+const KEY = "byx.v2.theme";
 
 export const normalize = (v) => (typeof v === "string" && THEMES.includes(v) ? v : "dark");
 /** "system" follows the OS; an explicit choice never does. -> "dark" | "light" */

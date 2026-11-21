@@ -1,10 +1,10 @@
-// Claude Code PermissionRequest hook for pi-web terminals (see terminal-perm.js for the protocol). argv[2] = the terminal's .perm folder.
-// It holds the permission step until the person answers in the pi-web chat, and prints Claude Code's decision JSON. In every other case it prints nothing and exits 0,
+// Claude Code PermissionRequest hook for Byx terminals (see terminal-perm.js for the protocol). argv[2] = the terminal's .perm folder.
+// It holds the permission step until the person answers in the Byx chat, and prints Claude Code's decision JSON. In every other case it prints nothing and exits 0,
 // which leaves the dialog to Claude Code: a server that is gone, a stale heartbeat, the question and plan tools, a timeout, an answer of "terminal instead".
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const P = require("./terminal-perm.js");
 
-const dir = process.argv[2], WAIT_MS = Math.max(1000, Math.min(Number(process.env.PI_PERM_WAIT_MS) || 300000, 600000)), POLL_MS = 100;
+const dir = process.argv[2], WAIT_MS = Math.max(1000, Math.min(Number(process.env.BYX_PERM_WAIT_MS) || 300000, 600000)), POLL_MS = 100;
 let buf = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (d) => { if (buf.length < 8 << 20) buf += d; });

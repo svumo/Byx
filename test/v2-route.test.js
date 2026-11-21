@@ -1,4 +1,4 @@
-// /v2 serves the new console (built from web/ into public/v2) through the SAME handler and gates as the rest of pi-web.
+// /v2 serves the new console (built from web/ into public/v2) through the SAME handler and gates as the rest of byx.
 // Boots the real server.js on a free port with a temp HOME. It does not need a Vite build: if public/v2 has none, a stub is
 // written for the test and removed afterwards (a real build is never touched).
 const test = require("node:test");
@@ -27,7 +27,7 @@ function ensureBuild(t) {
 
 async function boot(t, { totp, root } = {}) {
   const { port } = await startServer(t, {
-    prefix: "piweb-v2-", root,
+    prefix: "byx-v2-", root, factor: !totp,
     setup(home) { if (totp) fs.writeFileSync(path.join(home, "totp"), b32encode(Buffer.from("v2-route-secret-0123"))); },   // an active secret: step-up is enforced from the start
   });
   return port;
@@ -82,7 +82,7 @@ test("only the service worker file may claim scope /: Service-Worker-Allowed is 
 
 test("with no public/v2 build, / answers 503 and says to run the build; it does not fall back to anything else", async (t) => {
   // A copy of the server's own files with no public/v2 (the real folder is never touched, other tests may be using it).
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "piweb-nobuild-")), src = path.join(__dirname, "..");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "byx-nobuild-")), src = path.join(__dirname, "..");
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const skip = new Set(["node_modules", "web", "test", "docs", "scripts", "data", ".git", "local"]);
   for (const e of fs.readdirSync(src, { withFileTypes: true })) if (!skip.has(e.name)) fs.cpSync(path.join(src, e.name), path.join(root, e.name), { recursive: true, filter: (s) => path.relative(src, s).replace(/\\/g, "/") !== "public/v2" });
@@ -105,7 +105,7 @@ test("the unlock page still gets its stylesheet, theme script, passkey script, m
 
 test("/v2 is behind the identity gate and cannot be used to read files outside public/", async (t) => {
   ensureBuild(t); const port = await boot(t);
-  assert.equal((await req(port, "/v2", { "tailscale-user-login": "evil@x.com", "x-forwarded-for": "100.1.1.1" })).status, 403, "wrong login");
+  assert.equal((await req(port, "/v2", { "tailscale-user-login": "evil@example.com", "x-forwarded-for": "100.1.1.1" })).status, 403, "wrong login");
   assert.equal((await req(port, "/v2", {})).status, 403, "no login");
   for (const p of ["/v2/%2e%2e/server.js", "/v2/..%2fserver.js", "/v2/%2e%2e/%2e%2e/package.json", "/v2/missing.js"]) assert.equal((await req(port, p)).status, 404, p);
 });
@@ -114,5 +114,5 @@ test("/v2 is behind the second factor: locked pages redirect to /unlock and asse
   const asset = ensureBuild(t), port = await boot(t, { totp: true });
   const page = await req(port, "/v2", { ...ID, accept: "text/html" }); assert.equal(page.status, 303); assert.equal(page.headers.location, "/unlock");
   const js = await req(port, asset); assert.equal(js.status, 401); assert.match(js.body, /locked/);
-  assert.equal((await req(port, "/v2", { "tailscale-user-login": "evil@x.com" })).status, 403, "the identity gate still comes first");
+  assert.equal((await req(port, "/v2", { "tailscale-user-login": "evil@example.com" })).status, 403, "the identity gate still comes first");
 });

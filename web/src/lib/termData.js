@@ -1,10 +1,10 @@
 // Pure logic for the Claude-terminal chat (no DOM, unit-tested in node): the terminal list, the normalised stream
-// (v2/terminal-bridge.README.md), the permission dialog and the account-swap sheet. Shapes follow that contract exactly.
+// (v2/terminal-bridge.README.md), and the permission dialog. Shapes follow that contract exactly.
 
 export const isTermId = (id) => /^t\d{1,8}$/.test(String(id || ""));
 
 /**
- * One-off messages for terminals that are not on screen yet (the new-chat screen starts a workflow, then opens the terminal).
+ * One-off messages for terminals that are not on screen yet (a note for a chat that is opened a moment later).
  * At most `maxIds` terminals and `perId` messages each (the oldest go first); prune() forgets terminals that no longer exist.
  */
 export function createNoteBox({ maxIds = 20, perId = 5 } = {}) {
@@ -78,7 +78,7 @@ export function termAsSession(t) {
   if (!t || !isTermId(t.id)) return null;
   return {
     id: t.id, name: t.title || t.name || "Claude terminal", cwd: t.cwd || "", model: t.model || "", account: t.account || "", acc: t.account || "", accKnown: !!t.account,
-    workflow: t.workflow || null, mode: t.permissionMode || "default", project: t.project || null, pid: t.pid || null, alive: t.status !== "stopped", running: t.status === "running", started: t.createdAt || 0, term: true, status: t.status || "idle",
+    mode: t.permissionMode || "default", project: t.project || null, pid: t.pid || null, alive: t.status !== "stopped", running: t.status === "running", started: t.createdAt || 0, term: true, status: t.status || "idle",
   };
 }
 
@@ -101,7 +101,7 @@ const textOf = (blocks) => (blocks || []).filter((b) => b.type === "text").map((
 /**
  * Items -> ordered timeline entries with stable keys, so the view can update one row at a time:
  *  user (text, images, notes), text (assistant markdown), thinking, tools (consecutive tool calls folded into one group),
- *  turn (duration), compact, swap. Subagent (sidechain) messages are hidden and counted on the tool group that precedes them.
+ *  turn (duration), compact. Subagent (sidechain) messages are hidden and counted on the tool group that precedes them.
  */
 export function buildTimeline(items, { sidechain = false } = {}) {
   const out = []; let last = null;
@@ -126,7 +126,6 @@ export function buildTimeline(items, { sidechain = false } = {}) {
       });
     } else if (it.type === "turn_end") push({ kind: "turn", key: it.id, ms: it.durationMs || 0 });
     else if (it.type === "compact") push({ kind: "compact", key: it.id, text: it.text || "", at: it.at });
-    else if (it.type === "swap") push({ kind: "swap", key: it.id, from: it.from, to: it.to, at: it.at, continuedIn: it.continuedIn || "", continuedFrom: it.continuedFrom || "" });
   }
   return out;
 }
@@ -262,119 +261,7 @@ export const formMessage = (id, answers, page) => ({ type: "v2_term_answer", id,
 export function failureView(f) {
   if (!f) return null;
   const titles = { rate_limit: "Usage limit reached", auth: "Not signed in", billing: "Billing problem", error: "The last turn failed" };
-  return { kind: f.kind || "error", title: titles[f.kind] || titles.error, message: String(f.message || "").slice(0, 300), canMove: f.kind === "rate_limit" };
+  return { kind: f.kind || "error", title: titles[f.kind] || titles.error, message: String(f.message || "").slice(0, 300) };
 }
 
-// ---- account swap
-
-/** The move suggestion for an account: the server decides (v2/usage.js suggestSwap) and attaches `suggest` to each usage_all row. The page only reads it. */
-export function suggestionFor(rows, accountId) {
-  const row = (Array.isArray(rows) ? rows : []).find((a) => a && a.id === accountId);
-  return (row && row.suggest) || null;
-}
-
-/** Only these statuses can be moved (the server answers `busy` otherwise). */
-export const canSwapNow = (status) => status === "idle" || status === "failed" || status === "stopped";
-export const swapBlockedReason = (status) => canSwapNow(status) ? "" : status === "needs_you" ? "Claude is waiting for you. Answer it first, then move the chat." : status === "starting" ? "The terminal is still starting." : "Claude is working. Wait for it to finish (or stop it), then move the chat.";
-
-/**
- * The body of POST /api/v2/term/<id>/swap for the Move sheet. `carryOn` ("continue my last message") is sent only when ticked, so a plain move stays exactly as it was:
- * { to } or { to, carryOn: true }.
- */
-export const swapBody = ({ to, carryOn }) => (carryOn === true ? { to: String(to), carryOn: true } : { to: String(to) });
-
-/** Is "continue my last message" ticked when the Move sheet opens? Yes for a turn that a usage limit cut off (the failed turn is the one to carry on); no otherwise. */
-export const continueDefault = (summary) => !!(summary && summary.status === "failed" && summary.failure && summary.failure.kind === "rate_limit");
-
-export const hhmm =(ms) => { if (!ms) return ""; const d = new Date(ms); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
-
-/**
- * Rows of the swap sheet: the accounts the server offers (v2_term_list `accounts`), with usage when known.
- * usage: { spare: { pct, resetAt } }; accounts: [{ name, loggedIn?, email?, error? }]; suggestion: { to } | null.
- */
-export function swapRows({ accounts, usage, current, suggestion }) {
-  const rows = (accounts || []).map((a) => {
-    const name = String(a.name || a), u = (usage || {})[name] || null, isCur = name === current;
-    const noLogin = a.loggedIn === false;
-    let sub = a.handoff ? (a.kind === "copilot" ? "GitHub Copilot" : "Claude") + " · new session, hand-off note" : "Claude";
-    if (u && u.resetAt) sub += " · resets " + hhmm(u.resetAt);
-    if (noLogin) sub = "Not logged in on this machine";
-    return { id: name, pct: u ? u.pct : null, sub, tag: isCur ? "Current" : "", disabled: isCur || noLogin, current: isCur };
-  });
-  const free = rows.filter((r) => !r.disabled && r.pct != null).sort((a, b) => a.pct - b.pct || a.id.localeCompare(b.id));
-  if (free.length) free[0].tag = "Most free";
-  const pick = suggestion && rows.find((r) => r.id === suggestion.to && !r.disabled) ? suggestion.to : free.length ? free[0].id : (rows.find((r) => !r.disabled) || {}).id || "";
-  return { rows, pick };
-}
-
-export const SWAP_STEPS = ["copying", "stopping", "resuming", "done"];
-export const SWAP_LABEL = { copying: "Copying the conversation", stopping: "Stopping the terminal on the old account", resuming: "Resuming on the new account", done: "Moved", failed: "Move failed" };
-
-/** Account trail for the header: the account before the first move, then each account moved to. [] when the chat never moved. */
-export function swapTrail(items) {
-  const swaps = (items || []).filter((i) => i.type === "swap");
-  if (!swaps.length) return [];
-  const trail = [{ name: swaps[0].from || "default", note: hhmm(swaps[0].at) }];
-  swaps.forEach((s, i) => trail.push({ name: s.to, note: i === swaps.length - 1 ? "now" : hhmm((swaps[i + 1] || {}).at) }));
-  return trail;
-}
-
-// ---- the usage guard's "which account should carry on?" prompt (terminal-guard.js, row.guard from GET /api/terminals)
-// When a terminal's account reaches the stop point (93%) the server compacts the chat, then waits in phase `choose`. The page
-// answers with POST /api/v2/term/<id>/swap { to, reason: "guard" }; to "" means "stay on this account".
-
-const WINDOW = { five_hour: "5-hour", seven_day: "weekly" };
-export const guardWindow = (kind) => WINDOW[kind] || String(kind || "usage").replace(/_/g, "-");
-
-/** What the guard says about one terminal row, as copy for a banner; null when there is nothing to say (no guard, or declined). */
-export function guardView(row) {
-  const g = row && row.guard;
-  if (!g || !g.phase || g.phase === "declined") return null;
-  const acct = row.account || "This account", pct = g.percent, win = guardWindow(g.kind), at = acct + " is at " + pct + "% of its " + win + " limit";
-  switch (g.phase) {
-    case "pausing": return { phase: "pausing", tone: "wait", title: at + ".", text: g.waitingFor === "answer"
-      ? "Claude is waiting for your answer to a question above. Answer it, then the conversation is saved (compacted) so another account can pick it up. Nothing is interrupted."
-      : "Letting Claude finish what it is doing, then the conversation is saved (compacted) so another account can pick it up." };
-    case "compacting": return { phase: "compacting", tone: "wait", title: at + ".", text: "Saving the conversation (compacting) so another account can pick it up. This usually takes under a minute." };
-    case "choose": return { phase: "choose", tone: "warn", key: row.id + ":" + (g.key || ""), title: at + ".", text: g.compacted ? "The conversation is compacted. Pick the account that should carry on." : "Pick the account that should carry on.", error: g.error || "" };
-    case "moving": return { phase: "moving", tone: "wait", title: at + ".", text: "Moving to " + (g.to || "the new account") + "…" };
-    case "moved": {                                            // the same terminal id: it is now on g.to, so a live one needs no banner unless the carry-on message failed
-      if (row.live && !g.error && !g.handoff) return null;       // a hand-off leaves THIS terminal running on the old account: say so, on every device
-      const to = g.to || "another account";
-      return { phase: "moved", tone: "info", title: (g.from || "The previous account") + " hit its " + win + " limit (" + pct + "%).", error: g.error || "",
-        text: g.handoff ? "A new terminal on " + to + " was started with a short hand-off note; this one stayed as it was." : row.live ? "This conversation was compacted and moved to " + to + " in this terminal." : "This conversation was compacted and moved to " + to + ". This terminal is stopped: resume it to carry on there." };
-    }
-    default: return null;
-  }
-}
-
-/**
- * Rows of the guard's account list, same shape as swapRows. accounts: ["spare", ...] (GET /api/terminals `accounts`);
- * usage: the guard's own rows [{ name, percent, ok, loggedIn }] (GET /api/terminals `usage`). An account that is signed
- * out or at the stop point too is shown but cannot be picked (the server refuses it as well).
- */
-export function guardRows({ accounts, usage, current }) {
-  const rows = (accounts || []).map((a) => {
-    const name = String(a && a.name ? a.name : a), u = (usage || []).find((x) => x && x.name === name) || null, isCur = name === current;
-    const pct = u && Number.isFinite(u.percent) ? u.percent : null, signedOut = !!u && u.loggedIn === false, full = !!u && !signedOut && u.ok === false;
-    const sub = isCur ? "This terminal's account" : signedOut ? "Not logged in on this machine" : full ? (pct != null ? "At " + pct + "% of its limit too" : "Too full") : a && a.handoff ? "GitHub Copilot · new session, hand-off note" : "Claude";
-    return { id: name, pct, sub, tag: isCur ? "Current" : full && !signedOut ? "Too full" : "", disabled: isCur || signedOut || full, current: isCur };
-  });
-  const free = rows.filter((r) => !r.disabled && r.pct != null).sort((a, b) => a.pct - b.pct || a.id.localeCompare(b.id));
-  if (free.length) free[0].tag = "Most free";
-  const hand = new Set((accounts || []).filter((a) => a && a.handoff).map((a) => a.name));      // Copilot is never the default pick
-  const pick = free.length ? free[0].id : (rows.find((r) => !r.disabled && !hand.has(r.id)) || rows.find((r) => !r.disabled) || {}).id || "";
-  return { rows, pick };
-}
-
-/**
- * The POST /api/v2/term/<id>/swap reply -> what the page should do (both the Move sheet, reason "user", and the guard's answer, reason "guard").
- * A move keeps the terminal id; only a hand-off (the history could not be copied) opens a different terminal. An empty `to` with reason guard is "stay".
- */
-export function swapOutcome(r, currentId) {
-  if (!r || r.ok === false) return { ok: false, error: (r && r.error) || "the move failed", code: (r && r.code) || "failed" };
-  if (r.declined) return { ok: true, declined: true, id: currentId, stayed: true, note: "Staying on this account. The question comes back when the limit window changes." };
-  const handoff = !!r.handoff, id = r.id || currentId;
-  const cross = !!(r.marker && r.marker.continuedFrom);
-  return { ok: true, id, handoff, stayed: id === currentId, to: r.to, from: r.from, resumed: !!r.resumed, note: cross ? "Handed off to " + r.to + ": a new terminal with a summary of this chat. This one is kept as history." : handoff ? "The conversation could not be copied, so a new terminal on " + r.to + " started with a short hand-off note." : r.resumed ? "Resumed on " + r.to + "." : "Moved to " + r.to + ". Resume it to start it there." };
-}
+export const hhmm = (ms) => { if (!ms) return ""; const d = new Date(ms); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };

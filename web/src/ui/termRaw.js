@@ -2,6 +2,7 @@
 // (the protocol the current console uses: out / hello / state / exit / gone from the server, in / resize to it).
 // xterm.js is loaded the first time the tab is opened, from /vendor/xterm (served by the same gated static handler).
 import { h } from "../lib/dom.js";
+import { getCsrf, setCsrf } from "../lib/socket.js";
 import { createSwipe, wheelSeq } from "../lib/termTouch.js";
 import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
 
@@ -25,7 +26,7 @@ export function createRawTerm({ attach } = {}) {
   let noteT = 0;          // a short status line in the strip at the top (the chat's flash line is not visible on this tab)
   const note = (t, ms) => { clearTimeout(noteT); if (!t) { msg.hidden = true; return; } msg.hidden = false; msg.textContent = t; if (ms) noteT = setTimeout(() => { msg.hidden = true; }, ms); };
   const screen = h("div", { class: "raw-screen" });
-  const send = (o) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify(o)); };
+  const send = (o) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify(o.type === "in" ? { ...o, csrf: getCsrf() } : o)); };      // keystrokes carry the per-session CSRF token
   const keys = h("div", { class: "raw-keys" }, ...KEYS.map(([label, seq]) => h("button", { type: "button", class: "btn raw-key", onMousedown: (e) => e.preventDefault(), onClick: () => { send({ type: "in", data: seq }); if (term && !touchOnly()) term.focus(); } }, label)));
   const el = h("div", { class: "raw" }, msg, screen, keys);
   touchScroll();
@@ -61,7 +62,8 @@ export function createRawTerm({ attach } = {}) {
     sock.onopen = () => { msg.hidden = true; send({ type: "resize", cols: term.cols, rows: term.rows }); };
     sock.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch { return; }
-      if (m.type === "hello") { term.reset(); send({ type: "resize", cols: term.cols, rows: term.rows }); }
+      if (m.type === "csrf") setCsrf(m.token);
+      else if (m.type === "hello") { term.reset(); send({ type: "resize", cols: term.cols, rows: term.rows }); }
       else if (m.type === "out") term.write(m.data);
       else if (m.type === "exit") term.write("\r\n\x1b[2m[terminal ended]\x1b[0m\r\n");
       else if (m.type === "gone") { msg.hidden = false; msg.textContent = "This terminal no longer exists."; }

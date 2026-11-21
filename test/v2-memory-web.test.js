@@ -10,10 +10,10 @@ const hub = (id, title, notes = 1, updatedAt = 1) => ({ id, title, notes, update
 
 test("groupHubs: the home folder is 'Everywhere', everything else 'Projects', filtered by title or id", async () => {
   const { groupHubs } = await lib("memoryData.js");
-  const hubs = [hub("C--Users-alex", "Home folder (sessions started in your home folder)"), hub("C--Users-alex-Documents-github-pi-web", "pi-web"), hub("consent-app", "consent-app")];
+  const hubs = [hub("C--Users-you", "Home folder (sessions started in your home folder)"), hub("C--Users-you-Documents-github-myapp", "myapp"), hub("named-hub", "named-hub")];
   const g = groupHubs(hubs); assert.deepEqual(g.map((x) => [x.key, x.hubs.length]), [["everywhere", 1], ["projects", 2]]);
-  assert.deepEqual(groupHubs(hubs, "PI-web").map((x) => x.hubs.map((y) => y.title)), [["pi-web"]], "case-insensitive");
-  assert.deepEqual(groupHubs(hubs, "documents-github").map((x) => x.hubs[0].id), ["C--Users-alex-Documents-github-pi-web"], "matches the id too");
+  assert.deepEqual(groupHubs(hubs, "MyApp").map((x) => x.hubs.map((y) => y.title)), [["myapp"]], "case-insensitive");
+  assert.deepEqual(groupHubs(hubs, "documents-github").map((x) => x.hubs[0].id), ["C--Users-you-Documents-github-myapp"], "matches the id too");
   assert.deepEqual(groupHubs(hubs, "zzz"), []); assert.deepEqual(groupHubs(null), []); assert.deepEqual(groupHubs([hub("a", "alpha")]).map((x) => x.key), ["projects"], "no empty groups");
 });
 
@@ -40,7 +40,7 @@ test("small formatters: counts, sizes, dirty check, failure text, history line",
   assert.equal(sizeText(512), "512 B"); assert.equal(sizeText(2048), "2.0 KB"); assert.equal(sizeText(20480), "20 KB");
   assert.equal(isDirty("a", "a"), false); assert.equal(isDirty("a", "b"), true); assert.equal(isDirty(undefined, ""), true, "undefined is not the same as empty");
   assert.match(failText({ ok: false, error: "this note changed since you opened it", current: "AB" }), /Reload the note/); assert.equal(failText({ ok: false, error: "too long" }), "too long"); assert.match(failText(null), /Could not reach/);
-  assert.equal(historyText({ at: 1, who: "me@x.com", subject: "pi-web: edit hub/file by me@x.com" }, () => "3h"), "3h · me@x.com · edit hub/file by me@x.com");
+  assert.equal(historyText({ at: 1, who: "me@example.com", subject: "memory: edit hub/file by me@example.com" }, () => "3h"), "3h · me@example.com · edit hub/file by me@example.com");
   assert.equal(typeLabel("feedback"), "How to work"); assert.equal(typeLabel(""), "Note"); assert.equal(typeLabel("x".repeat(40)).length, 20);
 });
 
@@ -49,7 +49,7 @@ test("route and nav: #/memory is a real destination, with its own sidebar entry"
   assert.deepEqual(parseRoute("#/memory"), { dest: "memory", id: null, draft: false, project: "" }); assert.equal(routeHash(parseRoute("#/memory")), "#/memory");
   assert.equal(parseRoute("#/memoryx").dest, "sessions", "unknown destinations still fall back");
   assert.match(fs.readFileSync(path.join(SRC, "ui", "sidebar.js"), "utf8"), /\{ dest: "memory", label: "Memory", icon: "folder" \}/);
-  const app = fs.readFileSync(path.join(SRC, "app.js"), "utf8"); assert.match(app, /memory: createClaudeMemory\(\{ workflow: createLibrary\(/); assert.match(app, /r\.dest === "memory" \? "memory"/);
+  const app = fs.readFileSync(path.join(SRC, "app.js"), "utf8"); assert.match(app, /memory: createClaudeMemory\(\)/); assert.match(app, /r\.dest === "memory" \? "memory"/);
   assert.match(fs.readFileSync(path.join(SRC, "main.js"), "utf8"), /import "\.\/memory\.css"/);
 });
 

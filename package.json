@@ -1,17 +1,23 @@
 {
-  "name": "pi-web",
+  "name": "byx",
   "version": "1.0.0",
-  "description": "Private web remote control for Claude Code terminals, workflows and ssh servers",
-  "private": true,
+  "description": "Byx: a web remote control for your own Claude Code terminals. The real claude runs in a PTY on your machine, under your own login, and you reach it from a browser over your tailnet.",
+  "homepage": "https://github.com/svumo/byx#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/svumo/byx.git" },
+  "bugs": { "url": "https://github.com/svumo/byx/issues" },
   "scripts": {
+    "start": "node start.js",
+    "doctor": "node start.js --doctor",
     "test": "node --test --test-timeout=180000 \"test/*.test.js\"",
     "web:install": "npm --prefix web ci",
-    "web:build": "npm --prefix web run build"
+    "web:build": "npm --prefix web run build",
+    "web:check": "node scripts/web-check.js"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": ["claude-code", "remote-control", "terminal", "tailscale", "pty"],
+  "author": "svumo",
   "license": "MIT",
   "type": "commonjs",
+  "engines": { "node": ">=24" },
   "dependencies": {
     "@lydell/node-pty": "1.2.0-beta.18",
     "@xterm/headless": "^5.5.0",

@@ -15,7 +15,7 @@ const word = /\bbyx\b/i;
 const SLASH = String.fromCharCode(47), STAR = String.fromCharCode(42);
 const stripComments = (line) => line.split(SLASH + STAR).map((p, i) => (i === 0 ? p : p.slice(Math.max(0, p.indexOf(STAR + SLASH) + 2)))).join("").replace(new RegExp("(^|\\s)" + SLASH + SLASH + ".*$"), "$1");
 // a line may mention Byx when it goes through a helper, or the place cannot carry a font
-const OK = /byxText\(|byxHtml\(|class="byx"|<title>|document\.title|aria-label|title: "Byx"|alt="|alt=/;
+const OK = /byxText\(|byxHtml\(|class="byx"|<title>|document\.title|aria-label|title: "Byx"|alt="|alt=|["'`]byx[.:_]|x-byx|application\/x-byx/;       // the last three: storage keys, event names, the header and drag types are identifiers, never shown
 
 test("every visible Byx in the console and the server-rendered pages goes through byxText / byxHtml", () => {
   const bad = [];
@@ -43,7 +43,7 @@ test("the server pages apply it (text, messages), keep titles plain, and carry t
   const u = renderUnlock({ message: "Wrong code for Byx" }), t = renderTwofa({ state: "off", message: "Byx saved" });
   assert.ok(u.includes("<h1>" + '<span class="byx">Byx</span>' + "</h1>") && u.includes("Wrong code for " + '<span class="byx">Byx</span>'));
   assert.ok(u.includes("<title>Unlock Byx</title>") && t.includes("<title>Security - Byx</title>"), "titles are plain text");
-  assert.ok(t.includes('Back to <span class="byx">Byx</span>') && t.includes('open <span class="byx">Byx</span> without'));
+  assert.ok(t.includes('Back to <span class="byx">Byx</span>') && t.includes('<span class="byx">Byx</span> stays closed'));
   const css = fs.readFileSync(path.join(root, "public/design/pages.css"), "utf8");
   assert.ok(css.includes('font-family: "Space Grotesk"') && css.includes(".byx {") && css.includes("/fonts/SpaceGrotesk-variable.woff2"));
   const gate = fs.readFileSync(path.join(root, "gate.js"), "utf8");

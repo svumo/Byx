@@ -6,14 +6,11 @@ const { pathToFileURL } = require("url");
 const root = path.join(__dirname, "..", "web", "src");
 const lib = () => import(pathToFileURL(path.join(root, "lib", "securityData.js")).href);
 
-test("aboutText: commit, subject, how long ago it was deployed and restarted; honest when there is no record", async () => {
+test("aboutText: when this server process started; empty when unknown", async () => {
   const { aboutText } = await lib(), now = Date.UTC(2026, 10, 15, 12, 0, 0);
-  const a = { deployed: { commit: "3c2c5c3abcdef0123456789abcdef0123456789a", subject: "Test placeholder", at: now - 4 * 60000, restarted: true }, startedAt: now - 3 * 60000 };
-  assert.equal(aboutText(a, now), "Running 3c2c5c3 “Test placeholder” · deployed 4 min ago · restarted 3 min ago");
-  assert.match(aboutText({ ...a, deployed: { ...a.deployed, restarted: false } }, now), /copied 4 min ago/, "copied but not restarted is not called deployed");
-  assert.equal(aboutText({ deployed: null, startedAt: now - 30000 }, now), "Running (no deploy record yet) · restarted just now");
-  assert.equal(aboutText({ deployed: { commit: "abc1234", subject: "x".repeat(80), at: now - 2 * 3600e3 }, startedAt: now - 26 * 3600e3 }, now).includes("…”"), true, "long subjects are cut");
-  assert.equal(aboutText(null, now), "");
+  assert.equal(aboutText({ startedAt: now - 3 * 60000 }, now), "Started 3 min ago");
+  assert.equal(aboutText({ startedAt: now - 30000 }, now), "Started just now"); assert.equal(aboutText({ startedAt: now - 26 * 3600e3 }, now), "Started 1 d ago");
+  assert.equal(aboutText(null, now), ""); assert.equal(aboutText({}, now), "");
 });
 
 test("unlockText: states and the day when it is not today", async () => {
@@ -26,10 +23,8 @@ test("unlockText: states and the day when it is not today", async () => {
   assert.equal(clock(new Date(2026, 10, 15, 3, 5).getTime()), "03:05");
 });
 
-test("only approvals and command permissions are security decisions; the confirm words are exact (case and spaces aside)", async () => {
-  const { isApproval, confirmOk, CONFIRM_WORDS } = await lib();
-  assert.equal(isApproval({ group: "needs", kind: "approval" }), true); assert.equal(isApproval({ group: "needs", kind: "permission" }), true);
-  for (const x of [{ group: "needs", kind: "router" }, { group: "review", kind: "approval" }, { group: "needs", kind: "failed" }, null, undefined]) assert.equal(isApproval(x), false, JSON.stringify(x));
+test("the confirm words are exact (case and spaces aside)", async () => {
+  const { confirmOk, CONFIRM_WORDS } = await lib();
   assert.equal(CONFIRM_WORDS, "cut off access"); assert.equal(confirmOk(" Cut Off Access "), true);
   for (const x of ["", "cut off", "cut off access now", null, undefined, 5]) assert.equal(confirmOk(x), false, String(x));
 });

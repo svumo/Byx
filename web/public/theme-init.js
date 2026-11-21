@@ -2,7 +2,7 @@
 // script-src 'self' (no inline script). The same decision as lib/theme.js (test/v2-theme.test.js runs both and compares them). Keep them in step.
 (function () {
   try {
-    var p = localStorage.getItem("pi.v2.theme");
+    var p = localStorage.getItem("byx.v2.theme");
     if (p !== "light" && p !== "system") p = "dark";
     var t = p === "system" ? (window.matchMedia && !window.matchMedia("(prefers-color-scheme: dark)").matches ? "light" : "dark") : p;
     document.documentElement.setAttribute("data-theme", t);

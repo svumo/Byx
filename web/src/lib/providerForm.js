@@ -1,4 +1,4 @@
-// The "add a provider" form on Settings > Accounts: pure helpers (tested in node, test/v2-custom-providers.test.js). The server checks everything again (v2/custom-providers.js);
+// The "add a provider" form on Settings: pure helpers (tested in node, test/v2-custom-providers.test.js). The server checks everything again (v2/custom-providers.js);
 // these only keep the form honest and fill it in.
 
 /** A short name from the display name: "My DeepSeek!" -> "my-deepseek". Starts with a letter, 2 to 24 characters. */
@@ -23,7 +23,7 @@ export function bodyOf(f) {
 export function formIssue(f, { forTest = false, taken = [] } = {}) {
   if (!forTest && !String(f.label || "").trim()) return "Give the provider a name.";
   if (!String(f.baseUrl || "").trim()) return "Paste the provider's endpoint.";
-  if (!f.key.trim() && !f.hasKey && f.preset !== "local") return "Paste the provider's API key.";
+  if (!f.key.trim() && !f.hasKey) return "Paste the provider's API key.";
   if (!forTest) {
     const id = f.id || slugId(f.label);
     if (!id || id.length < 2) return "Use a name with at least two letters or digits.";

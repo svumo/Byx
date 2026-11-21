@@ -1,7 +1,7 @@
 "use strict";
 // What each terminal chat has been TOLD about its attachments, kept on disk so a server restart loses nothing.
 //
-// A pi chat keeps its pending change in memory (v2/index.js). A terminal chat is long-lived and survives restarts, so the bridge keeps a baseline
+// A earlier chat keeps its pending change in memory (v2/index.js). A terminal chat is long-lived and survives restarts, so the bridge keeps a baseline
 // instead:  { "<terminal id>": { project: "<project name>" | null, keys: ["type\0id", ...] } }
 //   keys    = the attachments the conversation knows about (what the first message's preamble or the last delivered note said was on)
 //   project = the project whose ticks apply to this chat, fixed when the chat was created (a worktree's folder is not inside the project)

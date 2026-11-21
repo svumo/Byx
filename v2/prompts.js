@@ -1,6 +1,6 @@
 "use strict";
 // Custom prompts: text a person saves once and pastes into any chat from the @ menu. Kept per Tailscale login (same keying as settings.js),
-// in one small JSON file under the data folder. The read-only ~/pi-library folder is never written.
+// in one small JSON file under the data folder. The read-only ~/byx-library folder is never written.
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const { loginKey } = require("./settings");
 

@@ -1,6 +1,6 @@
 // Pure helpers of the Files tab (ui/files.js): relative paths, URLs, sizes, preview kinds. Tested in test/v2-filesview.test.js.
 // Paths are always relative to the terminal's folder, with forward slashes: the server owns the real root and never tells the page an absolute path.
-export const FILE_MIME = "application/x-pi-file";
+export const FILE_MIME = "application/x-byx-file";
 
 export const joinPath = (dir, name) => (dir ? dir + "/" + name : name);
 export const parentOf = (p) => { const i = String(p || "").lastIndexOf("/"); return i < 0 ? "" : p.slice(0, i); };

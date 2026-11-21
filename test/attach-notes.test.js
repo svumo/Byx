@@ -10,7 +10,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function rig(over = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "an-")), store = A.createStore({ file: path.join(dir, "attachments.json") }), told = createTold({ file: null });
   const clock = { now: 1_000_000 }, sent = [];
-  const t = { id: "t1", source: "ui", p: { pid: 1 }, turns: 2, status: "idle", idleSince: clock.now - 60000, cwd: "C:\\work\\probe", ...over.t };
+  const t = { id: "t1", source: "ui", p: { pid: 1 }, turns: 2, status: "idle", idleSince: clock.now - 60000, cwd: "C:\\Users\\you\\projects\\example-app", ...over.t };
   const terms = { list: () => [t], get: (id) => (id === t.id ? t : null) };
   let blockedNow = false;
   const notes = createAttachNotes({ terms, attachments: store, told, bcast: (m) => sent.push(m), now: () => clock.now, projectOf: () => "probe", hasConversation: (x) => (x.turns || 0) > 0, blocked: () => blockedNow });

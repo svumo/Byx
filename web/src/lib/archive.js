@@ -4,9 +4,9 @@
 export const DAY = 86400000;
 export const OLD_DAYS = 14;
 
-/** A chat's key in the archive list: "t:<id>" for a Claude terminal chat, "p:<id>" for an earlier pi chat. */
+/** A chat's key in the archive list: "t:<id>" for a Claude terminal chat, "p:<id>" for an earlier chat. */
 export const termKey = (id) => "t:" + id;
-export const piKey = (id) => "p:" + id;
+export const earlierKey = (id) => "p:" + id;
 
 const MAX = 3000;                                        // the server refuses a longer list (v2/settings.js)
 
@@ -28,21 +28,21 @@ export function visibleChats(rows, archived) {
 }
 export const archivedChats = (rows, archived) => (rows || []).filter((r) => has(archived, termKey(r.id)) && !mustShow(r));
 
-/** Earlier pi chats minus the archived ones. */
-export const visiblePi = (list, archived) => (list || []).filter((c) => !has(archived, piKey(c.id)));
-export const archivedPi = (list, archived) => (list || []).filter((c) => has(archived, piKey(c.id)));
+/** Earlier earlier chats minus the archived ones. */
+export const visibleEarlier = (list, archived) => (list || []).filter((c) => !has(archived, earlierKey(c.id)));
+export const archivedEarlier = (list, archived) => (list || []).filter((c) => has(archived, earlierKey(c.id)));
 
 /**
  * Keys of the chats that are safe to sweep away in one go: stopped (not alive, not running) and untouched for `days` days.
- * Terminal rows use lastAt, pi chats use at. A row with no time is skipped (we cannot say it is old).
+ * Terminal rows use lastAt, earlier chats use at. A row with no time is skipped (we cannot say it is old).
  */
 export function staleTermKeys(rows, archived, { now = Date.now(), days = OLD_DAYS } = {}) {
   const cut = now - days * DAY;
   return (rows || []).filter((r) => r.alive === false && !r.running && (r.lastAt || r.started) && (r.lastAt || r.started) < cut && !has(archived, termKey(r.id))).map((r) => termKey(r.id));
 }
-export function stalePiKeys(list, archived, { now = Date.now(), days = OLD_DAYS } = {}) {
+export function staleEarlierKeys(list, archived, { now = Date.now(), days = OLD_DAYS } = {}) {
   const cut = now - days * DAY;
-  return (list || []).filter((c) => c.at && c.at < cut && !has(archived, piKey(c.id))).map((c) => piKey(c.id));
+  return (list || []).filter((c) => c.at && c.at < cut && !has(archived, earlierKey(c.id))).map((c) => earlierKey(c.id));
 }
 
 /** Skills minus the archived ones (or only them). `archived` is the list of skill ids. */

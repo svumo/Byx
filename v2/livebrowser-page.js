@@ -2,10 +2,10 @@
 // Code that runs INSIDE the page (sent to the browser with Runtime.evaluate). Written as real functions and turned into text with toString(), so it is
 // linted and testable like the rest. Each one takes plain JSON arguments and returns plain JSON. Nothing here may use variables from this file.
 
-/** Numbers every visible control with data-pi-ref and lists them, plus the page text. Refs last until the next snapshot. */
+/** Numbers every visible control with data-byx-ref and lists them, plus the page text. Refs last until the next snapshot. */
 function snapshot(limit) {
   const SEL = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[role=switch],[contenteditable=""],[contenteditable=true],[onclick],[tabindex]:not([tabindex="-1"])';
-  document.querySelectorAll("[data-pi-ref]").forEach((e) => e.removeAttribute("data-pi-ref"));
+  document.querySelectorAll("[data-byx-ref]").forEach((e) => e.removeAttribute("data-byx-ref"));
   const clean = (t, n) => String(t || "").replace(/\s+/g, " ").trim().slice(0, n);
   const out = []; let n = 0, skipped = 0;
   for (const el of document.querySelectorAll(SEL)) {
@@ -27,7 +27,7 @@ function snapshot(limit) {
     if (el.checked === true) o.checked = true;
     if (tag === "a") { const h = el.getAttribute("href") || ""; o.href = clean(h, 100); }
     if (r.bottom < 0 || r.top > innerHeight) o.offscreen = true;
-    el.setAttribute("data-pi-ref", String(n));
+    el.setAttribute("data-byx-ref", String(n));
     out.push(o);
   }
   const text = clean(document.body ? document.body.innerText : "", 6000);
@@ -36,7 +36,7 @@ function snapshot(limit) {
 
 /** Scrolls control `ref` into view and says where it is (viewport pixels). null when the ref is gone. */
 function locate(ref) {
-  const el = document.querySelector('[data-pi-ref="' + String(ref).replace(/[^0-9]/g, "") + '"]');
+  const el = document.querySelector('[data-byx-ref="' + String(ref).replace(/[^0-9]/g, "") + '"]');
   if (!el) return null;
   el.scrollIntoView({ block: "center", inline: "center" });
   const r = el.getBoundingClientRect(), tag = el.tagName.toLowerCase();
@@ -53,7 +53,7 @@ function focusInfo() {
 
 /** Selects everything in the focused or given control, so the next typing replaces it. */
 function selectAll(ref) {
-  const el = ref ? document.querySelector('[data-pi-ref="' + String(ref).replace(/[^0-9]/g, "") + '"]') : document.activeElement;
+  const el = ref ? document.querySelector('[data-byx-ref="' + String(ref).replace(/[^0-9]/g, "") + '"]') : document.activeElement;
   if (el && typeof el.select === "function") el.select();
   else if (el && el.isContentEditable) { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
   return !!el;

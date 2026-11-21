@@ -2,7 +2,7 @@ Claude Code's fullscreen renderer didn't finish starting last time on this machi
 renderer. It will try fullscreen again next launch; /tui default keeps the classic renderer.
  ▐▛███▛█   Claude Code v2.1.325
 ▝▜██████▀  Sonnet 5.5 with high effort · Claude Pro
- ▝▝   ▝▝   ~\Documents\github\pi-web
+ ▝▝   ▝▝   C:\Users\you\projects\example-app
 
 
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮

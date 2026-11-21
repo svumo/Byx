@@ -1,15 +1,15 @@
 "use strict";
 // What a terminal has used so far: tokens by kind and an API-equivalent cost, from the chat's items (the assistant messages carry the usage Claude Code wrote
-// to the session file, once per message). The whole session is counted, including everything before a compaction or a move to another account and the work
-// sub-agents did. A chat on a subscription is not billed per token: the dollar figure is "what the same tokens would cost at API list prices" (workflow/prices.js),
+// to the session file, once per message). The whole session is counted, including everything before a compaction and the work
+// sub-agents did. A chat on a subscription is not billed per token: the dollar figure is "what the same tokens would cost at API list prices" (prices.js),
 // always an estimate, and a model with no price is counted in tokens only (`unpriced`).
-const { family, estimateUsd } = require("../workflow/prices");
+const { family, estimateUsd } = require("../prices");
 
 const KINDS = ["input", "output", "cacheWrite", "cacheRead"];
 const n = (x) => (Number.isFinite(+x) && +x > 0 ? Math.round(+x) : 0);
 const sum = (t) => t.input + t.output + t.cacheWrite + t.cacheRead;
 
-/** items: a terminal's chat items. prices: workflow/prices.js (loadPrices). -> { messages, tokens: { input, output, cacheWrite, cacheRead, total }, usd, estimated, unpriced, models: [{ model, messages, tokens, usd, priced }] } */
+/** items: a terminal's chat items. prices: prices.js (loadPrices). -> { messages, tokens: { input, output, cacheWrite, cacheRead, total }, usd, estimated, unpriced, models: [{ model, messages, tokens, usd, priced }] } */
 function spendOf(items, prices) {
   const by = new Map(), total = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
   let messages = 0;

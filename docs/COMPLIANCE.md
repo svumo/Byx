@@ -1,0 +1,53 @@
+# Byx and the Anthropic terms
+
+**This is not legal advice.** The author is not a lawyer. This page explains, in plain words, how Byx is designed with respect to Anthropic's published terms, and which passages you should read yourself. The terms change. Check the current versions before you rely on anything here. You are responsible for your own compliance.
+
+Byx is unofficial. It is not affiliated with, endorsed by or sponsored by Anthropic.
+
+## What Byx does
+
+- It starts the official, unmodified `claude` command line tool that **you** installed and signed in to, inside a pseudo-terminal on your own Windows machine.
+- It shows that terminal in a browser, so you can use your own session from your own devices, over your own private network (Tailscale).
+- It lists Claude Code sessions that are already running on the machine (started outside Byx) and lets you attach to them.
+- It shows files read-only, lists ssh servers you configured, and sends push notifications to your own devices.
+- It has a live browser tab: a Chrome or Edge on your machine that the agent in **your** terminal can drive (through a small MCP server that Byx adds to that terminal) while you watch, and that you can take over. It runs signed out and cannot reach your private networks.
+- It lists your skills, prompts, memory notes and MCP servers, and attaches them to a chat. It reads them from folders on your machine and never sends them anywhere itself.
+- It can list more than one Claude login of **your own** (separate config folders). You pick one when you start a chat, and the chat stays on it.
+- It can start GitHub Copilot CLI as a terminal, using the login the `copilot` program already has. That is GitHub's tool and GitHub's terms, not Anthropic's.
+- It can point a Claude Code terminal at another service that speaks Claude's API (a "custom provider", for example DeepSeek or OpenRouter), using a key you enter for that service. Those requests go to that service, not to Anthropic.
+
+## What Byx does not do
+
+- It does **not** read, copy, store, proxy or send your Claude login, tokens or API keys. Signing in is done by `claude` itself, in the normal way, outside Byx.
+- It does **not** call Anthropic's servers itself. It makes no API calls for you and has no model client of its own.
+- It does **not** run Claude headlessly or on a schedule. There is no workflow engine, no "`claude -p`" loop and no agent that sends prompts for you. A person types in the terminal.
+- It does **not** switch, pool or rotate accounts, move a chat from one login to another, or spread work across several subscriptions. If you list several logins, they must be yours.
+- It is **not** a hosted service, and it has no multi-user mode. One person, one machine, one subscription.
+- It does **not** let anyone else use your login. Access is limited to the Tailscale identity and devices you allow, plus a second factor.
+- It does **not** poll your usage, limits or sign-in state. The usage numbers it shows come from the chat's own transcript on your machine.
+
+## Passages to read yourself
+
+Section numbers and headings can move when the terms are updated, so search for the topic if you cannot find the number.
+
+1. **Consumer Terms of Service, section 2 and section 3.** These cover how you may access the services. Look at what they say about automated or non-human access, and about sharing your account login or credentials with other people.
+2. **Claude Code documentation, section "Authentication and credential use".** This explains how Claude Code expects to be signed in, and what third-party tools may and may not do with subscription credentials.
+3. **Usage Policy, the part on abusing the platform.** Look for what it says about routing requests through consumer subscriptions or circumventing limits. This matters most if you list several logins or use custom providers: keep every login your own, and do not use either to get around a limit.
+4. **Consumer Terms of Service, section 11.** Look at what it says about non-commercial use. As the author reads it, the consumer terms are meant for personal, non-commercial use. If you want to use Claude for work or for a business, look at Anthropic's commercial terms instead, and check what applies to you.
+
+Please read the originals. Do not rely on this summary.
+
+## Design decisions that follow from the terms
+
+- **Official binary only.** Byx starts `claude` and nothing else in its place. It does not reimplement the client, patch it or talk to Anthropic's endpoints.
+- **No token handling.** Byx never opens, copies or forwards credential files or tokens. The environment given to `claude` is cleaned of API-key variables, so a terminal cannot quietly bill a different credential than the one you signed in with. (The one exception is a custom-provider terminal, which is started on purpose with the endpoint and key you entered for that provider.)
+- **No automation.** Nothing in Byx sends prompts on its own. Push notifications only tell you that a session needs you or has finished. The live browser is driven by the agent inside your own interactive session, not by Byx.
+- **Single user.** The security gate exists to keep it that way. Do not give other people access, and do not host it for other people.
+- **No account pooling.** Byx has no feature to switch accounts or move work when a limit is near. A chat stays on the login it started with.
+- **No commercial hosting.** Byx is released for personal use on your own machine. It makes no promise that it is suitable for any other use.
+
+## If you are unsure
+
+Ask Anthropic, or get advice from a qualified person. If you are not sure that your use is allowed, do not do it.
+
+"Claude" and "Anthropic" are trademarks of Anthropic, PBC. They are used here only to describe what Byx works with.

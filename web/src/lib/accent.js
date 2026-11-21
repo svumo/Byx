@@ -45,7 +45,7 @@ export function tok(input, theme = "dark") {
   };
 }
 
-const KEY = "pi.v2.accent";
+const KEY = "byx.v2.accent";
 export function loadAccent(storage) {
   try { const v = storage.getItem(KEY); return isHex(v) ? v : DEFAULT_ACCENT; } catch { return DEFAULT_ACCENT; }
 }

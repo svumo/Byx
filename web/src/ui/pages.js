@@ -7,13 +7,12 @@ import { segmented, topbar } from "../components.js";
 import { THEMES, LABELS } from "../lib/theme.js";
 import { CHANGELOG, KIND_LABEL, groupByDate, mergeChangelog } from "../lib/changelog.js";
 import { getJson } from "../lib/socket.js";
-import { lockup } from "../lib/brand.js";
+import { lockup, byxText } from "../lib/brand.js";
+import { createProviders } from "./providers.js";
 
 const COMING = {
-  workflows: ["Workflows", "flow", "Project workflows, runs, schedules and the approval inbox."],
-  fleet: ["Fleet", "server", "Agents by project, terminals, browsers and servers."],
-  library: ["Library", "book", "Skills, workflows, prompts and memory, with where each one applies."],
-  security: ["Security", "shield", "The Needs you queue, audit log and panic switch."],
+  fleet: ["Fleet", "server", "Agents by project, terminals and servers."],
+  security: ["Security", "shield", "The audit log and panic switch."],
 };
 
 
@@ -31,15 +30,16 @@ export function createPlaceholder() {
   };
 }
 
-export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, accounts = null }) {
+export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {} }) {
   const body = h("div", { class: "page-body settings" });
   const head = h("div", null, topbar("Settings"));
   const el = h("section", { class: "page" }, head, body);
-  // Accounts first (moved here from Fleet, ui/accounts.js), then Appearance, then notifications. Each part is its own element so redrawing one never disturbs another (typing a sign-in code).
-  const acctSec = accounts ? h("div", { class: "set-sec set-sec--wide" }, h("h2", { class: "set-h" }, "Accounts"), h("p", { class: "set-p" }, "The accounts on this machine (Claude, GLM and GitHub Copilot): who is signed in and how much of each limit is used."), accounts.el) : null;
-  const about = h("div", { class: "set-sec set-brand" }, lockup(48), h("p", { class: "set-p" }, "A private console for your own machines: your Claude Code chats, tasks and servers in one place."));
+  // Appearance, then notifications. Each part is its own element so redrawing one never disturbs another.
+  const about = h("div", { class: "set-sec set-brand" }, lockup(48), h("p", { class: "set-p" }, "A private console for your own machines: your Claude Code terminals and servers in one place."));
   const appear = h("div", { class: "set-sec" });
   body.append(about, appear);
+  const providers = createProviders({});      // other providers (Settings): v2/custom-providers.js
+  const provSec = h("div", { class: "set-sec" }, providers.el);
   function draw() {
     const cur = getAccent(), t = tok(cur);
     appear.replaceChildren(
@@ -56,8 +56,8 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
       h("p", { class: "set-p set-note" }, "Saved on the server for your login, so your phone and desktop match. This browser keeps a copy so the page paints in your colour before the server answers."));
   }
   const notify = createNotifyControl(); let last = 0;   // notifications live under the appearance section; checked at most every 4 s
-  body.append(notify.el, ...(acctSec ? [acctSec] : []));      // Appearance, notifications, then the accounts (full width, three across)
-  return { el, update(st) { if (accounts && st) accounts.update(st); draw(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); } } };
+  body.append(notify.el, provSec);
+  return { el, update() { draw(); providers.update(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); } } };
 }
 
 export function createChangelog() {
@@ -74,7 +74,7 @@ export function createChangelog() {
         h("h2", { class: "set-h" }, g.date),
         h("ul", { class: "cl-list" }, ...g.items.map((e) => h("li", { class: "cl-item" },
           h("span", { class: "cl-kind cl-kind--" + e.kind }, KIND_LABEL[e.kind] || e.kind),
-          h("span", { class: "cl-text" }, e.text),
+          h("span", { class: "cl-text" }, ...byxText(e.text)),
           e.pr ? h("span", { class: "cl-pr mono" }, "#" + e.pr) : null)))))));
   }
   return {

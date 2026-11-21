@@ -12,7 +12,7 @@ const fs = require("fs"), path = require("path");
 
 // Claude's own questions and plan approval go through the same permission step. Answering them here would answer FOR the person, so they are never held.
 const NEVER_HOLD = new Set(["AskUserQuestion", "ExitPlanMode"]);
-const ALIVE_MS = Number(process.env.PI_PERM_ALIVE_MS) || 8000;          // (tests shorten it) the server's heartbeat must be this fresh when the hook starts, and stay under 2x this while it waits
+const ALIVE_MS = Number(process.env.BYX_PERM_ALIVE_MS) || 8000;          // (tests shorten it) the server's heartbeat must be this fresh when the hook starts, and stay under 2x this while it waits
 const PREVIEW_MAX = 4000;
 const RID = /^[0-9a-z]{6,24}$/;
 
@@ -32,7 +32,7 @@ function describe(input) {
 /** The hook's stdout for an answer, or null when nothing should be printed (defer, or an answer that does not make sense). */
 function decisionOutput(res, suggestions) {
   if (!res || typeof res !== "object") return null;
-  if (res.behavior === "deny") return { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message: trim(res.message, 2000) || "The person denied this in the pi-web chat." } } };
+  if (res.behavior === "deny") return { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message: trim(res.message, 2000) || "The person denied this in the Byx chat." } } };
   if (res.behavior === "allow") {
     const decision = { behavior: "allow" }, ups = res.always ? sessionSuggestions(suggestions) : [];
     if (ups.length) decision.updatedPermissions = ups;

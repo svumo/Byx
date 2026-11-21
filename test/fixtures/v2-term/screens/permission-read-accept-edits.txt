@@ -1,6 +1,6 @@
  ▐▛███▛█   Claude Code v2.1.329
 ▝▜██████▀  Haiku 5.5 · Claude Pro
- ▝▝   ▝▝   C:\Users\user\work
+ ▝▝   ▝▝   C:\Users\you\projects\example-app
 
 
 ❯ Read hello.txt then use the Edit tool to replace the word hello with goodbye in hello.txt. Do not use any other tool.
@@ -11,7 +11,7 @@
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Read file
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
- Read(C:\Users\user\work\hello.txt)
+ Read(C:\Users\you\projects\example-app\hello.txt)
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  Do you want to proceed?
  ❯ 1. Yes

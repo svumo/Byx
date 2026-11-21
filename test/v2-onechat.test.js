@@ -5,12 +5,12 @@ const path = require("path");
 const { pathToFileURL } = require("url");
 
 const lib = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", f)).href);
-const term = (o = {}) => ({ id: "t1", name: "probe", title: "Probe chat", cwd: "C:\\work\\probe", account: "work", model: "haiku", permissionMode: "plan", status: "idle", pid: 4242, live: true, createdAt: 1000, ...o });
+const term = (o = {}) => ({ id: "t1", name: "probe", title: "Probe chat", cwd: "C:\\Users\\you\\projects\\example-app", account: "work", model: "haiku", permissionMode: "plan", status: "idle", pid: 4242, live: true, createdAt: 1000, ...o });
 
 test("termAsSession: the fields the panel reads, from a terminal summary", async () => {
   const { termAsSession } = await lib("termData.js");
   const s = termAsSession(term({ status: "running" }));
-  assert.deepEqual({ cwd: s.cwd, model: s.model, account: s.account, mode: s.mode, pid: s.pid, alive: s.alive, running: s.running, started: s.started }, { cwd: "C:\\work\\probe", model: "haiku", account: "work", mode: "plan", pid: 4242, alive: true, running: true, started: 1000 });
+  assert.deepEqual({ cwd: s.cwd, model: s.model, account: s.account, mode: s.mode, pid: s.pid, alive: s.alive, running: s.running, started: s.started }, { cwd: "C:\\Users\\you\\projects\\example-app", model: "haiku", account: "work", mode: "plan", pid: 4242, alive: true, running: true, started: 1000 });
   assert.equal(s.term, true); assert.equal(s.id, "t1"); assert.equal(s.name, "Probe chat"); assert.equal(s.accKnown, true);
   const stopped = termAsSession(term({ status: "stopped", pid: null, permissionMode: undefined, account: "" }));
   assert.equal(stopped.alive, false); assert.equal(stopped.running, false); assert.equal(stopped.pid, null); assert.equal(stopped.mode, "default"); assert.equal(stopped.accKnown, false);
@@ -19,29 +19,19 @@ test("termAsSession: the fields the panel reads, from a terminal summary", async
 
 test("termRows carries the pid (the sidebar rows and the panel read it)", async () => {
   const { termRows } = await lib("termData.js");
-  const rows = termRows([term(), term({ id: "t2", pid: null, status: "stopped" }), { id: "pi-1" }]);
+  const rows = termRows([term(), term({ id: "t2", pid: null, status: "stopped" }), { id: "byx-1" }]);
   assert.deepEqual(rows.map((r) => [r.id, r.pid]), [["t1", 4242], ["t2", null]]);
 });
 
-test("panel data for a terminal: its own session, the other live terminals in the same folder (not itself, not stopped ones, not other folders), and this account's Chrome", async () => {
+test("panel data for a terminal: its own session, the other live terminals in the same folder (not itself, not stopped ones, not other folders), (the account's Chrome status is gone with the account tools)", async () => {
   const P = await lib("termPanel.js");
-  const st = { v2terms: [term(), term({ id: "t2", name: "second", pid: 77, cwd: "c:/work/probe/", createdAt: 3000, account: "personal" }), term({ id: "t3", cwd: "C:\\work\\other", pid: 5 }), term({ id: "t4", status: "stopped", pid: null, createdAt: 9000 }), term({ id: "t5", pid: 88, createdAt: 2000, title: null, name: "third" })],
-    terms: { browsers: { available: true, accounts: [{ name: "work", chromeOpen: true, extension: true, claudeLoggedIn: true, next: "ready" }, { name: "personal", chromeOpen: false, extension: true, claudeLoggedIn: true }] } } };
+  const st = { v2terms: [term(), term({ id: "t2", name: "second", pid: 77, cwd: "c:/users/you/projects/example-app/", createdAt: 3000, account: "spare" }), term({ id: "t3", cwd: "C:\\Users\\you\\projects\\other", pid: 5 }), term({ id: "t4", status: "stopped", pid: null, createdAt: 9000 }), term({ id: "t5", pid: 88, createdAt: 2000, title: null, name: "third" })],
+    terms: { browsers: { available: true, accounts: [{ name: "work", chromeOpen: true, extension: true, claudeLoggedIn: true, next: "ready" }, { name: "spare", chromeOpen: false, extension: true, claudeLoggedIn: true }] } } };
   const d = P.terminalPanelData(st, "t1");
   assert.equal(d.session.pid, 4242); assert.equal(d.session.mode, "plan");
-  assert.deepEqual(d.siblings.map((x) => [x.id, x.pid, x.account]), [["t2", 77, "personal"], ["t5", 88, "work"]], "newest first, same folder (slashes and case do not matter), live only");
-  assert.equal(d.browser.state, "ready"); assert.equal(d.browser.row.name, "work");
+  assert.deepEqual(d.siblings.map((x) => [x.id, x.pid, x.account]), [["t2", 77, "spare"], ["t5", 88, "work"]], "newest first, same folder (slashes and case do not matter), live only");
+  assert.equal(d.browser, undefined, "no per-account Chrome status any more");
   assert.equal(P.terminalPanelData(st, "t9"), null, "unknown terminal");
-  assert.equal(P.terminalPanelData({ ...st, terms: {} }, "t1").browser.state, "none", "browsers not loaded yet");
-});
-
-test("browserView: unavailable Chrome, no extension, closed and ready each say so", async () => {
-  const { browserView } = await lib("termPanel.js");
-  assert.equal(browserView({ available: false, reason: "chrome.exe not found" }, "work").state, "unavailable"); assert.match(browserView({ available: false, reason: "chrome.exe not found" }, "work").text, /chrome\.exe/);
-  const b = (row) => ({ available: true, accounts: [{ name: "work", ...row }] });
-  assert.equal(browserView(b({ extension: false, chromeOpen: true }), "work").state, "no-extension"); assert.equal(browserView(b({ extension: true, chromeOpen: false }), "work").state, "closed");
-  assert.equal(browserView(b({ extension: true, chromeOpen: true, claudeLoggedIn: false }), "work").state, "ready"); assert.match(browserView(b({ extension: true, chromeOpen: true, claudeLoggedIn: false }), "work").text, /signed out/);
-  assert.equal(browserView(b({}), "nobody").state, "none"); assert.equal(browserView(b({}), "").state, "none");
 });
 
 test("queued follow-ups: kept while busy, sent once when idle, in order, never twice, and cancellable", async () => {
@@ -77,34 +67,10 @@ test("queue: a failed send keeps the message and blocks the rest until retried; 
   assert.match(queueHint({ status: "running" }), /Sent when Claude finishes/); assert.match(queueHint({ paused: true }), /stopped Claude/); assert.match(queueHint({ status: "stopped" }), /Resume/); assert.match(queueHint({ error: "boom" }), /not sent: boom/); assert.match(queueHint({ held: true, status: "idle" }), /Held/);
 });
 
-test("the Move sheet: a plain move sends { to }, 'continue my last message' adds carryOn only when ticked; a turn a usage limit cut off ticks it by default", async () => {
-  const { swapBody, continueDefault } = await lib("termData.js");
-  assert.deepEqual(swapBody({ to: "personal" }), { to: "personal" }); assert.deepEqual(swapBody({ to: "personal", carryOn: false }), { to: "personal" }); assert.deepEqual(swapBody({ to: "personal", carryOn: true }), { to: "personal", carryOn: true });
-  assert.equal(continueDefault({ status: "failed", failure: { kind: "rate_limit" } }), true);
-  assert.equal(continueDefault({ status: "failed", failure: { kind: "auth" } }), false); assert.equal(continueDefault({ status: "idle", failure: null }), false); assert.equal(continueDefault(null), false);
-});
-
-test("Re-auth is offered exactly for an account the usage service says is signed out (never for stale numbers)", async () => {
-  const { needsReauth, signedOutIds } = await lib("usageView.js");
-  assert.equal(needsReauth({ id: "work", signedOut: true, stale: true }), true);
-  assert.equal(needsReauth({ id: "work", signedOut: false, stale: true, staleReason: "numbers last updated 12 min ago" }), false); assert.equal(needsReauth({ id: "work", tokenExpired: true }), false); assert.equal(needsReauth(null), false);
-  const rows = [{ id: "spare", signedOut: false }, { id: "work", signedOut: true }, { id: "personal", signedOut: true }];
-  assert.deepEqual(signedOutIds(rows), ["work", "personal"]); assert.deepEqual(signedOutIds(rows, ["work", "spare"]), ["work"]); assert.deepEqual(signedOutIds(null), []);
-});
-
-test("the guard's pausing phase has a banner of its own", async () => {
-  const { guardView } = await lib("termData.js");
-  const v = guardView({ id: "t1", account: "work", live: true, guard: { phase: "pausing", kind: "five_hour", percent: 94 } });
-  assert.equal(v.phase, "pausing"); assert.equal(v.tone, "wait"); assert.match(v.title, /94%/); assert.match(v.text, /finish/);
-  const w = guardView({ id: "t1", account: "work", live: true, guard: { phase: "pausing", kind: "five_hour", percent: 94, waitingFor: "answer" } });
-  assert.match(w.text, /waiting for your answer/); assert.match(w.text, /Nothing is interrupted/);
-});
-
-// ---- review fixes
-test("attach picker: offered for a pi chat and for a terminal chat that already exists (the server delivers its ticks as notes), never without a chat", async () => {
+test("attach picker: offered for an earlier chat and for a terminal chat that already exists (the server delivers its ticks as notes), never without a chat", async () => {
   const { attachOffered } = await lib("termPanel.js"), { termAsSession } = await lib("termData.js");
   assert.equal(attachOffered({ id: "s1", cwd: "C:\\x" }), true); assert.equal(attachOffered(termAsSession(term())), true); assert.equal(attachOffered(termAsSession(term({ status: "stopped" }))), true, "a stopped terminal too: the note waits for its next turn"); assert.equal(attachOffered(null), false);
-  assert.equal(attachOffered({ id: "s9", cwd: "C:\\x", term: true }), false, "a pi session that only runs in a terminal window is never sent notes");
+  assert.equal(attachOffered({ id: "s9", cwd: "C:\\x", term: true }), false, "an earlier session that only runs in a terminal window is never sent notes");
 });
 
 test("queue: a failed turn (rate limit) does not block it; starting, stopped, working and waiting terminals still do", async () => {
@@ -142,20 +108,4 @@ test("queue: sendNow hands back the chosen message whatever Claude is doing, fir
   q.fail("t1", b.qid, "boom"); assert.equal(q.list("t1")[0].error, "boom");
   assert.equal(q.sendNow("t1", b.qid).error, "", "Send now on a failed message retries it");
   q.done("t1", b.qid); assert.deepEqual(q.list("t1").map((i) => i.text), ["a", "c"]);
-});
-
-test("chip model lists follow the account table's kind (not the name glm)", async () => {
-  const A = await lib("accounts.js"), C = await lib("termControls.js");
-  A.setAccounts([{ id: "spare", kind: "claude" }, { id: "zed", kind: "glm" }, { id: "glm", kind: "claude" }]);
-  try {
-    assert.equal(C.kindOfAccount("zed"), "glm"); assert.equal(C.kindOfAccount("glm"), "claude", "the name alone decides nothing"); assert.equal(C.kindOfAccount(""), "claude"); assert.equal(C.kindOfAccount("nobody"), "claude");
-    assert.ok(C.modelItems("zed", "").every((i) => /^glm-/.test(i.value)));
-  } finally { A.setAccounts(A.BUILTIN); }
-});
-
-test("Fleet and the terminal chat share one Re-auth instance (one sign-in per account)", async () => {
-  const R = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "reauth.js")).href); R._resetSharedReauth();
-  const opts = { getState: () => ({}), refreshTerms: () => {} }; let n = 0;
-  const a = R.sharedReauth({ ...opts, render: () => n++ }), b = R.sharedReauth({ ...opts, render: () => n++ });
-  assert.equal(a, b); R._resetSharedReauth();
 });

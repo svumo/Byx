@@ -7,32 +7,19 @@ import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { relTime } from "../lib/group.js";
+import { byxText } from "../lib/brand.js";
 import { typeLabel, groupHubs, filterNotes, noteCountText, sizeText, isDirty, slugFile, newNoteText, failText, historyText, TYPE_LABEL } from "../lib/memoryData.js";
 
-// workflow: an embedded Library view of workflow memory (project and step memory, where each applies, suggested additions), shown under the "Workflow memory" switch.
-const KEEP = "pi.v2.memory.mode";
-const keep = { get() { try { return localStorage.getItem(KEEP) === "workflow" ? "workflow" : "notes"; } catch { return "notes"; } }, set(v) { try { localStorage.setItem(KEEP, v); } catch { /* ignore */ } } };
-export function createClaudeMemory({ workflow = null } = {}) {
+export function createClaudeMemory() {
   let hubs = null, head = "", available = true, hub = null, notes = null, note = null, q = "", hits = null, err = "", info = "", busy = false, adding = false, newForm = { name: "", description: "", type: "reference" }, hist = null, viewing = null, confirmDel = false, loading = false, warned = false, stale = false;
   const body = h("div", { class: "mm-body" });
   const sub = h("span");
   const refresh = h("button", { class: "iconbtn", type: "button", "aria-label": "Refresh", title: "Refresh", onClick: () => reload() }, icon("refresh", 18));
-  let mode = workflow ? keep.get() : "notes", lastSt = null;
-  const modeBtn = (id, label) => h("button", { type: "button", "aria-pressed": String(mode === id), onClick: () => setMode(id) }, label);
-  const modes = workflow ? h("div", { class: "seg mm-modes", role: "group", "aria-label": "What to show" }, modeBtn("notes", "Notes"), modeBtn("workflow", "Workflow memory")) : null;
   const head$ = h("header", { class: "page-head" },
     menuButton(),
-    h("div", { class: "page-title" }, h("b", null, "Memory"), sub), h("span", { class: "grow" }), modes, refresh);
+    h("div", { class: "page-title" }, h("b", null, "Memory"), sub), h("span", { class: "grow" }), refresh);
   const pageBody = h("div", { class: "page-body mm-page" }, body);
-  const el = h("section", { class: "page memory", "aria-label": "Memory" }, head$, pageBody, ...(workflow ? [workflow.el] : []));
-  function setMode(m) {
-    mode = m; keep.set(m);
-    if (modes) for (const b of modes.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.textContent === (m === "workflow" ? "Workflow memory" : "Notes")));
-    pageBody.hidden = m === "workflow"; refresh.hidden = m === "workflow"; if (workflow) workflow.el.hidden = m !== "workflow";
-    sub.textContent = m === "workflow" ? "Project and step memory, and which chats use each" : sub.dataset.notes || "The notes Claude remembers";
-    if (m === "workflow" && lastSt) workflow.update(lastSt);
-  }
-  if (workflow) { pageBody.hidden = mode === "workflow"; refresh.hidden = mode === "workflow"; workflow.el.hidden = mode !== "workflow"; }
+  const el = h("section", { class: "page memory", "aria-label": "Memory" }, head$, pageBody);
 
   const ago = (ms) => relTime(ms);
   const url = (p, params) => "/api/v2/claude-memory" + p + (params ? "?" + new URLSearchParams(params) : "");
@@ -130,7 +117,7 @@ export function createClaudeMemory({ workflow = null } = {}) {
       return kids;
     }
     if (!hubs) return [...kids, h("div", { class: "mm-empty" }, err || "Loading…")];
-    if (!available) return [...kids, h("div", { class: "mm-empty" }, "The memory store was not found on this host (expected ~/claude-memory, or PI_WEB_CLAUDE_MEMORY).")];
+    if (!available) return [...kids, h("div", { class: "mm-empty" }, ...byxText("The memory store was not found on this host (expected ~/byx-memory, or the folder named by BYX_MEMORY)."))];
     const groups = groupHubs(hubs);
     if (!groups.length) kids.push(h("div", { class: "mm-empty" }, "No memory yet."));
     for (const g of groups) kids.push(h("div", { class: "mm-sec" }, h("span", { class: "sec-title" }, g.label)), h("div", { class: "mm-list" }, ...g.hubs.map((x) => h("button", { class: "mm-row", type: "button", onClick: () => openHub(x) },
@@ -176,13 +163,12 @@ export function createClaudeMemory({ workflow = null } = {}) {
     kids.push(area, h("div", { class: "mm-btns" }, saveBtn, discardBtn, h("span", { class: "grow" }), closeBtn, ...(note.isNew ? [] : [h("button", { class: "btn", type: "button", onClick: showHistory }, hist ? "Hide history" : "History")]), ...del));
     if (hist) kids.push(h("div", { class: "mm-list" }, ...(hist.length ? hist.map((row) => h("div", { class: "mm-row mm-row--hist" }, h("span", { class: "mm-main" }, h("span", { class: "mm-t mono" }, row.commit), h("span", { class: "mm-d" }, historyText(row, ago))),
       h("button", { class: "btn btn--ghost qc-btnsm", type: "button", onClick: () => viewVersion(row.commit) }, "View"))) : [h("div", { class: "mm-empty" }, "No history yet.")])));
-    kids.push(h("p", { class: "mm-foot" }, "Edits are saved to the master copy on this host and committed to git. PCs pick them up the next time memory-sync runs (every Claude launch and exit)."));
+    kids.push(h("p", { class: "mm-foot" }, "Edits are saved to the memory folder on this host and committed to git there."));
     return kids;
   }
 
   function draw() {
-    sub.dataset.notes = hubs ? hubs.reduce((n, x) => n + x.notes, 0) + " notes in " + hubs.length + " projects" + (head ? " · store " + head : "") : "The notes Claude remembers";
-    if (mode !== "workflow") sub.textContent = sub.dataset.notes;
+    sub.textContent = hubs ? hubs.reduce((n, x) => n + x.notes, 0) + " notes in " + hubs.length + " projects" + (head ? " · store " + head : "") : "The notes Claude remembers";
     refresh.disabled = busy;
     clear(body);
     put(body, ...(note ? drawNote() : hub ? drawNotes() : [...(err && !hubs ? [] : status()), ...drawHubs()]));
@@ -190,10 +176,8 @@ export function createClaudeMemory({ workflow = null } = {}) {
 
   return {
     el,
-    update(st) {                                                                  // first show, and again each time you come back to the screen
-      lastSt = st || lastSt;
+    update() {                                                                    // first show, and again each time you come back to the screen
       if ((!hubs || stale) && !loading) { stale = false; loadHubs(); }
-      if (workflow && mode === "workflow" && lastSt) workflow.update(lastSt);
     },
     hide() { stale = true; },
   };

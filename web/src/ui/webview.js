@@ -1,6 +1,6 @@
-// The Web tab of the details panel: the live browser of this chat (v2/livebrowser.js). The agents of the chat drive it through the pi-browser MCP server and you
+// The Web tab of the details panel: the live browser of this chat (v2/livebrowser.js). The agents of the chat drive it through the byx-browser MCP server and you
 // watch the page here, live. "Take over" hands the mouse and keyboard to you (the agent waits); "Hand back" returns them. Nothing is drawn from the page's own markup:
-// the picture is a JPEG, the rest of this tab is pi-web's own elements and text.
+// the picture is a JPEG, the rest of this tab is Byx's own elements and text.
 // One persistent element (like the Files tab): the panel redraws on every store change, so this keeps its address field, focus and picture across those.
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";

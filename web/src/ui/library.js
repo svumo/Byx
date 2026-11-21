@@ -1,35 +1,31 @@
-// Library: skills, workflows, MCP servers and prompts, and where each one applies (workflow memory is the same screen, embedded in the Memory page: tabs: ["memory"]). The tick tree (Everywhere > project > chat) and
-// the "Live now" list are driven by GET/POST /api/v2/attachments; the lists come from /api/v2/skills, wf_overview, /api/library
-// and wf_mem_list. Closest level wins; a change reaches running agents at their next pause, with no restart.
+// Library: skills, MCP servers and prompts, and where each skill applies. The tick tree (Everywhere > project > chat) and
+// the "Live now" list are driven by GET/POST /api/v2/attachments; the lists come from /api/v2/skills, /api/v2/mcp (read-only) and /api/library.
+// Closest level wins; a change reaches running agents at their next pause, with no restart.
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { switchEl, chip, menuButton } from "../components.js";
 import { projectOf } from "../lib/group.js";
 import { termRows } from "../lib/termData.js";
 import { mcpView } from "../lib/mcpView.js";
+import { byxText } from "../lib/brand.js";
 import { treeRows, nextMode, scopeSummary, withMode, liveHolders, find, summarizeScope, resolveView, chatAliases, chatKey, scopeOf, tickOf } from "../lib/ticks.js";
 import { filterSkills, STATUS_LABEL } from "../lib/fleet.js";
 import { statusOf } from "../lib/group.js";
 import { tickBox } from "./attachPicker.js";
-import { loadSkills, loadWorkflows, loadMemory, loadLibrary, loadLibraryItem, loadMemoryText, setAttach, loadPrompts, savePrompt, deletePrompt } from "../lib/data.js";
+import { loadSkills, loadMcp, loadLibrary, loadLibraryItem, setAttach, loadPrompts, savePrompt, deletePrompt } from "../lib/data.js";
 import { dropPromptCache } from "./mention.js";
 import { setArchived, has, visibleSkills, archivedSkillRows, groupSkills, RULES } from "../lib/archive.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
-const TABS = [["skill", "Skills"], ["workflow", "Workflows"], ["mcp", "MCP"], ["prompt", "Prompts"], ["memory", "Memory"]];
-const KIND_ICON = { skill: "bolt", workflow: "flow", memory: "book", prompt: "book", mcp: "server" };
-const KIND_COLOR = { skill: "var(--skill)", workflow: "var(--accl)", memory: "var(--tx2)", prompt: "var(--tx2)", mcp: "var(--proj)" };
+const TABS = [["skill", "Skills"], ["mcp", "MCP"], ["prompt", "Prompts"]];
+const KIND_ICON = { skill: "bolt", prompt: "book", mcp: "server" };
+const KIND_COLOR = { skill: "var(--skill)", prompt: "var(--tx2)", mcp: "var(--proj)" };
 
-export const memoryName = (scope) => (scope === "project" ? "Project memory" : scope.startsWith("node:") ? "Step memory · " + scope.slice(5) : scope.startsWith("project:") ? scope.slice(8) + " memory" : scope);
-
-// tabs: which tabs this instance shows. The Library page shows all but memory; the Memory page embeds one with only "memory" (embedded: no page header or tab bar of its own).
-export const LIBRARY_TABS = ["skill", "workflow", "mcp", "prompt"];
-export function createLibrary({ ws, getState, setState, openAttach, refreshAttach, setLayout, tabs = LIBRARY_TABS, embedded = false }) {
-  const tabSet = TABS.filter(([id]) => tabs.includes(id)), tabKey = embedded ? "pi.v2.lib.tab.embedded" : "pi.v2.lib.tab";
+export function createLibrary({ getState, setState, openAttach, refreshAttach, setLayout }) {
+  const tabSet = TABS, tabKey = "byx.v2.lib.tab";
   const savedTab = ls.get(tabKey, tabSet[0][0]);
-  let tab = tabSet.some(([id]) => id === savedTab) ? savedTab : tabSet[0][0], sel = {}, chipSel = { skill: "all", workflow: "all", prompt: "all", mcp: "all" }, q = "", sub = "where";
-  if (!TABS.some((t) => t[0] === tab)) tab = "skill";
-  const L = { skill: null, workflow: null, memory: null, library: null, prompts: [], projects: [], mcp: [], queue: [] };      // queue: memory additions waiting for a person (after-run reviews, agents' proposals)      // null = not loaded yet
+  let tab = tabSet.some(([id]) => id === savedTab) ? savedTab : tabSet[0][0], sel = {}, chipSel = { skill: "all", prompt: "all", mcp: "all" }, q = "", sub = "where";
+  const L = { skill: null, library: null, prompts: [], mcp: [] };      // null = not loaded yet
   let edit = null, editEl = null;                                                          // the open new/edit prompt form: { id|null, title, body }; editEl is built once so a background redraw never eats what is being typed
   const text = new Map();                                                                  // "type\0id" -> loaded text result
   let loadedAt = 0, loading = false, last = null;
@@ -38,8 +34,7 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
   const tabsEl = h("div", { class: "tabs", role: "tablist" });
   const listEl = h("section", { class: "lib-list", "aria-label": "Items" });
   const detail = h("section", { class: "lib-detail", "aria-label": "Details" });
-  const el = h("section", { class: "page library" + (embedded ? " library--embedded" : ""), "aria-label": embedded ? "Workflow memory" : "Library" }, head, tabsEl, h("div", { class: "lib-body" }, listEl, detail));
-  head.hidden = embedded; tabsEl.hidden = tabSet.length < 2;
+  const el = h("section", { class: "page library", "aria-label": "Library" }, head, tabsEl, h("div", { class: "lib-body" }, listEl, detail));
 
   // Archived skills (hidden from the list, never deleted): saved per login with the sidebar layout.
   const archived = () => (getState().sidebar || {}).archivedSkills || [];
@@ -48,30 +43,27 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
   async function load(force) {
     if (loading || (!force && L.skill && Date.now() - loadedAt < 20000)) return;
     loading = true;
-    const [sk, wf, mem, lib, pr, qu] = await Promise.all([loadSkills(), loadWorkflows(ws), loadMemory(ws), loadLibrary(), loadPrompts(), ws.call({ type: "wf_mem_queue" }).catch(() => null)]);
-    L.queue = qu && qu.ok ? qu.queue || [] : L.queue;
+    const [sk, mcp, lib, pr] = await Promise.all([loadSkills(), loadMcp(), loadLibrary(), loadPrompts()]);
     if (pr) L.prompts = pr;
-    L.skill = sk || []; L.workflow = wf ? wf.workflows : []; L.projects = wf ? wf.projects : []; L.mcp = wf ? wf.mcp : []; L.memory = mem || []; L.library = lib || { items: [], counts: {}, exists: false };
+    L.skill = sk || []; L.mcp = mcp || []; L.library = lib || { items: [], counts: {}, exists: false };
     loadedAt = Date.now(); loading = false; render();
   }
 
   // ---- the items of the current tab, normalised: { id, name, desc, type }
   const items = (t) => {
     if (t === "skill") return (L.skill || []).map((s) => ({ id: s.id, name: s.name || s.id, desc: s.description || "", type: "skill", sources: s.sources || [] }));
-    if (t === "workflow") return (L.workflow || []).map((w) => ({ id: w.id, name: w.name || w.id, desc: (w.projectId ? "Project · " + w.projectId : "General") + " · " + w.nodes + " steps" + (w.enabled ? "" : " · off"), type: "workflow", projectId: w.projectId || null }));
     if (t === "mcp") return (L.mcp || []).map(mcpView);
-    if (t === "memory") return (L.memory || []).map((m) => { const n = (L.queue || []).filter((x) => x.scope === m.scope).length; return { id: m.scope, name: memoryName(m.scope), desc: (m.exists ? "v" + m.version + " · " + m.size + " characters" : "empty so far") + (n ? " · " + n + " suggested" : ""), type: "memory", exists: m.exists }; });
     const mine = (L.prompts || []).map((p) => ({ id: "my:" + p.id, rawId: p.id, name: p.title, desc: (p.body.split(/\r?\n/).find((l) => l.trim()) || "").trim().slice(0, 140), type: "prompt", ptype: "custom", body: p.body, sources: [] }));
     return [...mine, ...((L.library && L.library.items) || []).map((i) => ({ id: i.id, name: i.name, desc: i.description || "", type: "prompt", ptype: i.type, sources: i.sources || [] }))];
   };
   const attachable = (t) => t !== "prompt" && t !== "mcp";
 
-  function counts() { return { skill: L.skill ? visibleSkills(L.skill, archived()).length : "", workflow: L.workflow ? L.workflow.length : "", mcp: L.skill ? (L.mcp || []).length : "", prompt: L.library ? (L.library.items || []).length + (L.prompts || []).length : "", memory: L.memory ? L.memory.length : "" }; }
+  function counts() { return { skill: L.skill ? visibleSkills(L.skill, archived()).length : "", mcp: L.skill ? (L.mcp || []).length : "", prompt: L.library ? (L.library.items || []).length + (L.prompts || []).length : "" }; }
 
   function drawHead() {
     clear(head);
     put(head, menuButton(),
-      h("div", { class: "page-title" }, h("b", null, "Library"), h("span", null, "Skills, workflows, MCP servers and prompts, and where each one applies")));
+      h("div", { class: "page-title" }, h("b", null, "Library"), h("span", null, "Skills, MCP servers and prompts, and where each skill applies")));
   }
   function drawTabs() {
     clear(tabsEl); const n = counts();
@@ -99,11 +91,9 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
     if (tab === "skill") {
       const all = visibleSkills(L.skill || [], archived()), gone = archivedSkillRows(L.skill || [], archived());
       box.append(mk("all", "All", all.length), mk("active", "Active", filterSkills(all, st.attach, { chip: "active" }).length), mk("off", "Not attached", filterSkills(all, st.attach, { chip: "off" }).length), ...(gone.length || chipSel.skill === "archived" ? [mk("archived", "Archived", gone.length)] : []));
-    } else if (tab === "workflow") {
-      box.append(mk("all", "All"), mk("general", "General"), ...(L.projects || []).slice(0, 6).map((p) => mk("p:" + p.name, p.name)));
     } else if (tab === "mcp") {
       const all = (L.mcp || []).map(mcpView);
-      box.append(mk("all", "All", all.length), mk("ready", "Ready", all.filter((x) => x.ready).length), mk("setup", "Needs setup", all.filter((x) => !x.ready).length), mk("used", "Used by a step", all.filter((x) => (x.raw.usedBy || []).length).length));
+      box.append(mk("all", "All", all.length), mk("ready", "Ready", all.filter((x) => x.ready).length), mk("setup", "Needs setup", all.filter((x) => !x.ready).length));
     } else if (tab === "prompt") {
       const c = (L.library && L.library.counts) || {};
       box.append(mk("all", "All"), mk("mine", "My prompts", (L.prompts || []).length), ...Object.keys(c).sort().map((k) => mk("t:" + k, k, c[k])));
@@ -124,8 +114,7 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
       if (f === "archived") list = list.filter(inArch);
       else { list = list.filter((i) => !inArch(i)); if (f !== "all") { const ok = new Set(filterSkills(L.skill || [], st.attach, { chip: f }).map((s) => s.id)); list = list.filter((i) => ok.has(i.id)); } }
     }
-    if (tab === "workflow") { if (f === "general") list = list.filter((i) => !i.projectId); else if (f.startsWith("p:")) list = list.filter((i) => i.projectId === f.slice(2)); }
-    if (tab === "mcp") { if (f === "ready") list = list.filter((i) => i.ready); else if (f === "setup") list = list.filter((i) => !i.ready); else if (f === "used") list = list.filter((i) => (i.raw.usedBy || []).length); }
+    if (tab === "mcp") { if (f === "ready") list = list.filter((i) => i.ready); else if (f === "setup") list = list.filter((i) => !i.ready); }
     if (tab === "prompt" && f === "mine") list = list.filter((i) => i.ptype === "custom");
     if (tab === "prompt" && f.startsWith("t:")) list = list.filter((i) => i.ptype === f.slice(2));
     if (needle) list = list.filter((i) => (i.name + " " + i.desc).toLowerCase().includes(needle));
@@ -135,7 +124,7 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
     const box = rows; clear(box);
     if (L.skill === null) { box.append(h("div", { class: "empty-note" }, "Loading…")); return; }
     const list = visible(st);
-    if (!list.length) box.append(h("div", { class: "empty-note" }, q ? "Nothing matches " + q : tab === "skill" ? "No skills found on this machine." : tab === "workflow" ? "No workflows here." : tab === "mcp" ? "No MCP servers are set up. Servers you have not installed yet are listed under Prompts." : tab === "memory" ? "No memory yet." : "The prompt library is empty or not installed."));
+    if (!list.length) box.append(h("div", { class: "empty-note" }, ...byxText(q ? "Nothing matches " + q : tab === "skill" ? "No skills found on this machine." : tab === "mcp" ? "No MCP servers are listed. The list is read from the file named by BYX_MCP (default ~/.byx/mcp.json)." : "The prompt library is empty or not installed.")));
     if (tab === "skill" && list.length) box.append(h("p", { class: "lib-rule" }, RULES.skills));
     const buckets = tab === "skill" ? groupSkills(list) : [{ label: "", items: list }], restoring = tab === "skill" && chipSel.skill === "archived";
     for (const bucket of buckets) {
@@ -166,7 +155,7 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
   // ---- custom prompts: the form, saving, deleting and copying a library command into "yours"
   const MAX_TITLE = 80, MAX_BODY = 20000;
   function openEditor(p) {
-    tab = "prompt"; ls.set("pi.v2.lib.tab", "prompt");
+    tab = "prompt"; ls.set("byx.v2.lib.tab", "prompt");
     edit = p ? { id: p.rawId, title: p.name, body: p.body } : { id: null, title: "", body: "" };
     editEl = null; render();
     const t = detail.querySelector(".pr-form input"); if (t) t.focus();
@@ -234,53 +223,28 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
     const sum = attachable(tab) ? scopeSummary(st.attach, tab, cur.id) : null;
     detail.append(h("div", { class: "ld-head" },
       h("span", { class: "ld-i", style: { color: KIND_COLOR[tab] } }, icon(KIND_ICON[tab], 19)),
-      h("div", { class: "ld-title" }, h("b", null, cur.name), h("span", { class: "mono" }, tab === "skill" ? (cur.sources.length ? [...new Set(cur.sources.map((s) => (s.kind === "user" ? "user" : "project") + " skill"))].join(" · ") : "skill") : tab === "workflow" ? cur.id : tab === "memory" ? cur.id : tab === "mcp" ? (cur.raw.transport === "http" ? "HTTP server" : "Command server") : cur.ptype === "custom" ? "Your prompt · type @ in a chat to paste it" : (cur.ptype || "") + " · " + cur.id)),
+      h("div", { class: "ld-title" }, h("b", null, cur.name), h("span", { class: "mono" }, tab === "skill" ? (cur.sources.length ? [...new Set(cur.sources.map((s) => (s.kind === "user" ? "user" : "project") + " skill"))].join(" · ") : "skill") : tab === "mcp" ? (cur.raw.transport === "http" ? "HTTP server" : "Command server") : cur.ptype === "custom" ? "Your prompt · type @ in a chat to paste it" : (cur.ptype || "") + " · " + cur.id)),
       h("span", { class: "grow" }), tab === "skill" ? h("button", { type: "button", class: "btn", onClick: () => archiveSkills([cur.id], !has(archived(), cur.id)) }, has(archived(), cur.id) ? "Restore" : "Archive") : null, sum ? h("span", { class: "ld-active" }, sum.active ? "Active" : "Not attached", switchEl({ checked: sum.text === "Everywhere", label: "Attach everywhere", onChange: (v) => setTick("everywhere", tab, cur.id, v ? "on" : null) })) : null),
       cur.desc ? h("p", { class: "ld-desc" }, cur.desc) : null);
     if (tab === "mcp") { detail.append(drawMcp(cur)); return; }
-    const nq = tab === "memory" ? (L.queue || []).filter((x) => x.scope === cur.id).length : 0;
-    const subs = tab === "memory" ? [["where", "Where it applies"], ["text", "Text"], ["suggest", "Suggested" + (nq ? " (" + nq + ")" : "")]] : attachable(tab) && tab === "skill" ? [["where", "Where it applies"], ["text", "SKILL.md"]] : attachable(tab) ? [["where", "Where it applies"]] : [["text", "Definition"]];
+    const subs = attachable(tab) && tab === "skill" ? [["where", "Where it applies"], ["text", "SKILL.md"]] : attachable(tab) ? [["where", "Where it applies"]] : [["text", "Definition"]];
     if (!attachable(tab)) sub = "text";
     if (!subs.some((s) => s[0] === sub)) sub = subs[0][0];
     detail.append(h("div", { class: "tabs tabs--sub", role: "tablist" }, ...subs.map(([id, label]) => h("button", { type: "button", role: "tab", class: "tab" + (sub === id ? " on" : ""), "aria-selected": String(sub === id), onClick: () => { sub = id; render(); } }, label))));
     const body = h("div", { class: "ld-body" }); detail.append(body, tab === "prompt" ? promptActions(cur) : null, h("div", { class: "lib-msg", role: "status" }));
-    if (sub === "where") drawWhere(body, st, cur); else if (sub === "suggest") drawSuggest(body, cur); else drawText(body, cur);
+    if (sub === "where") drawWhere(body, st, cur); else drawText(body, cur);
   }
 
-  // An MCP server: whether it can start, what it needs, where it runs, and which workflow steps use it. Values of secrets are never here, only the ${NAME} references.
+  // An MCP server (read-only): whether it can start and what it needs. Values of secrets are never here, only the ${NAME} references.
   function drawMcp(cur) {
-    const s = cur.raw, used = s.usedBy || [], ok = (v) => h("span", { class: "mcp-mark " + (v ? "ok" : "no") }, v ? "yes" : "no");
+    const s = cur.raw, ok = (v) => h("span", { class: "mcp-mark " + (v ? "ok" : "no") }, v ? "yes" : "no");
     const env = (s.needsEnv || []).length ? s.needsEnv.map((n) => h("div", { class: "live-i" }, h("span", { class: "dot dot--" + ((s.missingEnv || []).includes(n) ? "failed" : "ok") }), h("span", { class: "live-m" }, h("b", { class: "mono" }, n), h("small", null, (s.missingEnv || []).includes(n) ? "Not set on this server" : "Set")))) : [h("div", { class: "empty-note" }, "Needs no environment variables.")];
-    const steps = used.length ? used.map((u) => h("div", { class: "live-i" }, h("span", { class: "live-m" }, h("b", null, u.workflowName + " · " + u.step), h("small", null, "runs in " + (u.runtime === "terminal" ? "a Claude Code terminal" : "a pi session") + " · " + (u.allow && u.allow.length ? "only " + u.allow.join(", ") : "all tools"))))) : [h("div", { class: "empty-note" }, "No workflow step is wired to this server yet. Add a Tool / MCP node and connect it to a step.")];
     return h("div", { class: "ld-body mcp" },
       h("div", { class: "ld-cols" },
-        h("div", { class: "ld-tree" }, h("div", { class: "ld-th" }, h("b", null, "Works in"), h("span", null, "Where a step wired to this server can run")),
-          h("div", { class: "live-i" }, h("span", { class: "live-m" }, h("b", null, "pi sessions"), h("small", null, "Every server in the list")), ok(s.valid !== false)),
-          h("div", { class: "live-i" }, h("span", { class: "live-m" }, h("b", null, "Claude Code terminals"), h("small", null, "Loaded into that step's terminal only, and only the tools wired to the step are pre-approved")), ok(s.valid !== false)),
+        h("div", { class: "ld-tree" }, h("div", { class: "ld-th" }, h("b", null, "Can start"), h("span", null, "The definition has a command or address and every variable it needs is set")),
+          h("div", { class: "live-i" }, h("span", { class: "live-m" }, h("b", null, "Ready"), h("small", null, "This list is read-only here")), ok(s.valid !== false && !(s.missingEnv || []).length)),
           h("div", { class: "ld-th", style: { marginTop: "14px" } }, h("b", null, "Environment"), h("span", null, "Secrets stay as ${NAME} references; values are never shown")), ...env),
-        h("div", { class: "ld-side" }, h("div", { class: "live" }, h("div", { class: "live-h" }, h("b", null, "Used by"), h("span", null, used.length + " step" + (used.length === 1 ? "" : "s"))), ...steps),
-          h("div", { class: "legend" }, h("b", null, "Where this list comes from"), h("p", null, "One file, shared by pi and Claude Code terminals. Servers you migrated but have not installed are under Prompts.")))));
-  }
-
-  // Additions waiting for a person: an after-run review (workflow/retro.js) or an agent proposed them. Accept appends to this memory
-  // (a new version, so it can be restored); Reject drops it. Nothing reaches the agents until accepted.
-  function drawSuggest(body, cur) {
-    const mine = (L.queue || []).filter((x) => x.scope === cur.id);
-    if (!mine.length) { body.append(h("div", { class: "empty-note" }, "Nothing suggested. After a run that went wrong (a confused answer, a failed step), a short review suggests notes here for you to accept.")); return; }
-    const msg = h("div", { class: "lib-msg", role: "status" });
-    const decide = async (it, accept, btns) => {
-      btns.forEach((b) => { b.disabled = true; });
-      const r = await ws.call({ type: "wf_mem_decide", id: it.id, accept }).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
-      if (!r || !r.ok) { btns.forEach((b) => { b.disabled = false; }); msg.textContent = (r && r.error) || "Could not save that."; return; }
-      L.queue = L.queue.filter((x) => x.id !== it.id); text.delete("memory\0" + cur.id); msg.textContent = accept ? "Added to the memory." : "Dropped."; render();
-    };
-    for (const it of mine) {
-      const yes = h("button", { type: "button", class: "btn btn--primary" }, "Accept"), no = h("button", { type: "button", class: "btn" }, "Reject");
-      yes.addEventListener("click", () => decide(it, true, [yes, no])); no.addEventListener("click", () => decide(it, false, [yes, no]));
-      const from = it.from && it.from.run ? h("a", { href: "#/workflows/run/" + encodeURIComponent(it.from.run) }, "from run " + String(it.from.run).slice(-6)) : null;
-      body.append(h("div", { class: "live-i lib-sugg" }, h("span", { class: "live-m" }, h("b", null, it.text), h("small", null, new Date(it.at).toLocaleString(), from ? " · " : "", from)), h("span", { class: "lib-sugg-b" }, no, yes)));
-    }
-    body.append(msg);
+        h("div", { class: "ld-side" }, h("div", { class: "legend" }, h("b", null, "Where this list comes from"), h("p", null, ...byxText("One JSON file with an mcpServers map, the same shape Claude Code's .mcp.json uses. Set BYX_MCP to use another file (default ~/.byx/mcp.json). Nothing here edits it."))))));
   }
 
   function drawWhere(body, st, cur) {
@@ -313,8 +277,7 @@ export function createLibrary({ ws, getState, setState, openAttach, refreshAttac
     if (got === undefined) {
       body.append(h("div", { class: "empty-note" }, "Loading…")); text.set(key, null);
       const done = (v) => { text.set(key, v); if (last) render(); };
-      if (tab === "memory") loadMemoryText(ws, cur.id).then((m) => done(m ? { ok: true, text: m.text || "", note: "Version " + m.version + (m.updatedAt ? " · saved " + new Date(m.updatedAt).toLocaleString() : "") } : { ok: false, error: "Could not read this memory." }));
-      else if (tab === "skill") loadLibraryItem("skill", cur.id).then((r) => done(r && r.ok ? { ok: true, text: r.text || "", note: r.truncated ? "Shortened" : "", files: r.files } : { ok: false, error: "The text of this skill is not in the prompt library, so it is not shown here." }));
+      if (tab === "skill") loadLibraryItem("skill", cur.id).then((r) => done(r && r.ok ? { ok: true, text: r.text || "", note: r.truncated ? "Shortened" : "", files: r.files } : { ok: false, error: "The text of this skill is not in the prompt library, so it is not shown here." }));
       else loadLibraryItem(cur.ptype === "skill" ? "skill" : cur.ptype, cur.id).then((r) => done(r && r.ok ? { ok: true, text: r.text || cur.desc || "", note: r.truncated ? "Shortened" : "", files: r.files } : { ok: true, text: cur.desc || "No text for this item.", note: "" }));
       return;
     }

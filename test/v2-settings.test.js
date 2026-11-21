@@ -15,25 +15,25 @@ test("settings are stored per login with defaults, merged on update, and survive
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "set-")), file = path.join(dir, "data", "settings.json");
   try {
     let t = 5; const s = S.createSettings({ file, now: () => t++ });
-    assert.deepEqual(s.get("me@x.com"), S.DEFAULTS);
-    assert.deepEqual(s.set("Me@X.com", { accent: "#0F7A70" }), { ok: true, settings: { ...S.DEFAULTS, accent: "#0f7a70", updatedAt: 5 } });
-    assert.equal(s.get("me@x.com").accent, "#0f7a70", "logins are case-insensitive");
-    s.set("me@x.com", { theme: "light" });
-    assert.deepEqual(s.get("me@x.com"), { accent: "#0f7a70", theme: "light", density: "comfortable", updatedAt: 6 });
-    assert.deepEqual(s.get("other@x.com"), S.DEFAULTS, "another person is unaffected");
-    assert.equal(s.set("me@x.com", { accent: "nope" }).ok, false); assert.equal(s.get("me@x.com").accent, "#0f7a70", "a rejected update changes nothing");
+    assert.deepEqual(s.get("me@example.com"), S.DEFAULTS);
+    assert.deepEqual(s.set("Me@example.com", { accent: "#0F7A70" }), { ok: true, settings: { ...S.DEFAULTS, accent: "#0f7a70", updatedAt: 5 } });
+    assert.equal(s.get("me@example.com").accent, "#0f7a70", "logins are case-insensitive");
+    s.set("me@example.com", { theme: "light" });
+    assert.deepEqual(s.get("me@example.com"), { accent: "#0f7a70", theme: "light", density: "comfortable", updatedAt: 6 });
+    assert.deepEqual(s.get("other@example.com"), S.DEFAULTS, "another person is unaffected");
+    assert.equal(s.set("me@example.com", { accent: "nope" }).ok, false); assert.equal(s.get("me@example.com").accent, "#0f7a70", "a rejected update changes nothing");
     assert.equal(s.get("").accent, S.DEFAULTS.accent); s.set("", { density: "compact" }); assert.equal(s.get(undefined).density, "compact", "no login means the 'local' bucket");
     assert.equal(fs.readdirSync(path.dirname(file)).filter((f) => f.endsWith(".tmp")).length, 0);
-    assert.equal(S.createSettings({ file }).get("me@x.com").theme, "light");
+    assert.equal(S.createSettings({ file }).get("me@example.com").theme, "light");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("a hand-edited or corrupt file cannot inject invalid values or crash the server", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "set-")), file = path.join(dir, "settings.json");
   try {
-    fs.writeFileSync(file, JSON.stringify({ "me@x.com": { accent: "javascript:alert(1)", theme: "dark", density: "huge", evil: "<script>", updatedAt: 9 }, "__proto__": { accent: "#ffffff" } }));
+    fs.writeFileSync(file, JSON.stringify({ "me@example.com": { accent: "javascript:alert(1)", theme: "dark", density: "huge", evil: "<script>", updatedAt: 9 }, "__proto__": { accent: "#ffffff" } }));
     const s = S.createSettings({ file });
-    assert.deepEqual(s.get("me@x.com"), { ...S.DEFAULTS, theme: "dark", updatedAt: 9 }, "only the valid values survive");
+    assert.deepEqual(s.get("me@example.com"), { ...S.DEFAULTS, theme: "dark", updatedAt: 9 }, "only the valid values survive");
     assert.equal({}.accent, undefined, "no prototype pollution");
     fs.writeFileSync(file, "{broken"); const logs = [];
     assert.deepEqual(S.createSettings({ file, log: (m) => logs.push(m) }).get("x"), S.DEFAULTS); assert.match(logs[0], /could not read/);
@@ -41,7 +41,7 @@ test("a hand-edited or corrupt file cannot inject invalid values or crash the se
 });
 
 test("loginKey strips anything odd and is never empty", () => {
-  assert.equal(S.loginKey("Me@X.com"), "me@x.com"); assert.equal(S.loginKey("a b/c"), "a_b_c"); assert.equal(S.loginKey(""), "local"); assert.equal(S.loginKey(null), "local");
+  assert.equal(S.loginKey("Me@example.com"), "me@example.com"); assert.equal(S.loginKey("a b/c"), "a_b_c"); assert.equal(S.loginKey(""), "local"); assert.equal(S.loginKey(null), "local");
   assert.equal(S.loginKey("x".repeat(500)).length, 120);
 });
 

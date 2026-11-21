@@ -4,14 +4,10 @@
 //   lockup() the tile and the "Byx" name, for the places that introduce the app (Settings, the welcome screen)
 // The shapes are the ones in public/brand/byx-mark.svg and byx-app-icon.svg (the favicon and installed-app icons keep the fixed brand colour).
 // Colours live in app.css (.brand-mark, .brand-tile), not here, so a test can keep raw colours out of the scripts.
-import { h } from "./dom.js";
+import { h, svgEl } from "./dom.js";
 
 const RING = "M43.57 48.11A19 19 0 1 1 43.57 15.89", CHEVRON = "M31 22L49 32L31 42";
-const svg = (cls, size, inner, box = "0 0 64 64") => {
-  const t = document.createElement("template");
-  t.innerHTML = `<svg class="${cls}" viewBox="${box}" width="${size}" height="${size}" aria-hidden="true" focusable="false">${inner}</svg>`;
-  return t.content.firstChild;
-};
+const svg = (cls, size, inner, box = "0 0 64 64") => svgEl(cls, size, box, inner);
 
 /** THE RULE: wherever the console shows the name "Byx" as text, it is set in Space Grotesk Bold (the .byx class), whatever sentence it sits in.
  *  Text built in script goes through this: it returns the pieces of a string (strings and <span class="byx"> for each Byx), ready for h(), append() or replaceChildren().

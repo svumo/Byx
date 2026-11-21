@@ -6,18 +6,18 @@ const fs = require("fs"), path = require("path");
 const T = require("../v2/transcript");
 
 const FX = path.join(__dirname, "fixtures", "v2-term");
-const real = fs.readFileSync(path.join(FX, "transcript-real.jsonl"));
+const real = fs.readFileSync(path.join(FX, "transcript-sample.jsonl"));
 const L = (o) => JSON.stringify(o) + "\n";
 const base = { isSidechain: false, userType: "external", sessionId: "s1" };
 const u = (uuid, content, extra = {}) => L({ ...base, type: "user", uuid, timestamp: "2026-11-15T03:00:00.000Z", message: { role: "user", content }, ...extra });
 const a = (mid, uuid, content, extra = {}) => L({ ...base, type: "assistant", uuid, timestamp: "2026-11-15T03:00:01.000Z", message: { id: mid, role: "assistant", model: "m", content, usage: { input_tokens: 1, output_tokens: 2, cache_creation_input_tokens: 3, cache_read_input_tokens: 4 } }, ...extra });
 
-test("the real capture becomes: prompt, reply, turn end, prompt, a Write tool call with its result merged in, reply, turn end", () => {
+test("the sample capture becomes: prompt, reply, turn end, prompt, a Write tool call with its result merged in, reply, turn end", () => {
   const n = T.createNormalizer(); n.push(real);
   const items = n.items();
   assert.deepEqual(items.map((i) => i.type + ":" + (i.role || "")), ["message:user", "message:assistant", "turn_end:", "message:user", "message:assistant", "message:assistant", "turn_end:"]);
   assert.equal(items[0].blocks[0].text, "Reply with exactly: hi");
-  assert.equal(items[1].id, "msg_011Ch3vrJDTgEuQsaiKqFMU1"); assert.equal(items[1].model, "claude-sonnet-5-5");
+  assert.equal(items[1].id, "msg_sample01"); assert.equal(items[1].model, "claude-sonnet-5-5");
   assert.deepEqual(items[1].usage, { input: 2, output: 4, cacheWrite: 23434, cacheRead: 34695 });
   assert.equal(items[2].durationMs, 2811);
   const tool = items[4].blocks[0];
@@ -25,7 +25,7 @@ test("the real capture becomes: prompt, reply, turn end, prompt, a Write tool ca
   assert.equal(tool.status, "done"); assert.equal(tool.result.isError, false); assert.equal(tool.result.decision, "once", "the person approved it once");
   assert.match(tool.result.text, /File created successfully/); assert.equal(tool.input.content, "hi");
   assert.equal(n.title, "Greeting reply", "ai-title is the title"); assert.equal(n.errors, 0);
-  assert.ok(!JSON.stringify(items).includes("Vercel Plugin"), "hook attachments never reach the browser");
+  assert.ok(!JSON.stringify(items).includes("Example session hook"), "hook attachments never reach the browser");
   assert.ok(!items.some((i) => i.type === "message" && i.blocks.some((b) => b.type === "tool_result")), "no separate tool-result messages");
 });
 
@@ -121,7 +121,7 @@ test("snapshot keeps the newest items; markers merge by time; context size comes
   assert.deepEqual(T.snapshot(items, 300), { items, truncatedBefore: 0 });
   const many = Array.from({ length: 5000 }, (_, i) => ({ i })), big = T.snapshot(many, 4000);      // the page pages back to the first message: more than 2000 must be reachable
   assert.equal(big.items.length, 4000); assert.equal(big.truncatedBefore, 1000); assert.equal(T.snapshot(many, 99999).items.length, 5000, "the cap is 20000, not the request");
-  const mid = items[3].at - 1, mk = { type: "swap", id: "swap-1", at: mid, from: "personal", to: "work" };
+  const mid = items[3].at - 1, mk = { type: "swap", id: "swap-1", at: mid, from: "spare", to: "work" };
   const merged = T.mergeMarkers(items, [mk]); assert.equal(merged.indexOf(mk), 3, "placed before the item that came after it");
   assert.equal(T.mergeMarkers(items, [{ ...mk, at: 9e15 }]).at(-1).id, "swap-1"); assert.equal(T.mergeMarkers(items, []), items);
   const cs = T.contextStats(items); assert.equal(cs.tokens, 2 + 264 + 63365); assert.equal(cs.window, 200000); assert.equal(cs.pct, 32); assert.equal(cs.model, "claude-sonnet-5-5");
@@ -131,13 +131,13 @@ test("snapshot keeps the newest items; markers merge by time; context size comes
 // ---- images the person attached in the chat: the bridge saves them under term-images and names the file in the prompt ("[image: <path>]" lines)
 test("a prompt that names saved chat images becomes image blocks (by file name, never the path) plus the text; other bracket text stays text", () => {
   const n = T.createNormalizer();
-  n.push(u("u1", "[image: C:\\data\\term-images\\t1-1700000000000-a1b2c3.png]\n[image: /srv/pi/term-images/t1-1700000000001-d4e5f6.jpg]\nwhat is this?"));
+  n.push(u("u1", "[image: C:\\data\\term-images\\t1-1700000000000-a1b2c3.png]\n[image: /srv/byx/term-images/t1-1700000000001-d4e5f6.jpg]\nwhat is this?"));
   n.push(u("u2", "[image: C:\\data\\term-images\\new-1700000000002-0a0b0c.webp]"));
-  n.push(u("u3", "[image: C:\\Users\\me\\secret.png]\nnot ours"));
+  n.push(u("u3", "[image: C:\\Users\\you\\secret.png]\nnot ours"));
   n.push(u("u4", [{ type: "text", text: "[image: C:\\data\\term-images\\t1-1700000000003-112233.gif]\nin an array" }]));
   const [a1, a2, a3, a4] = n.items();
   assert.deepEqual(a1.blocks, [{ type: "image", name: "t1-1700000000000-a1b2c3.png" }, { type: "image", name: "t1-1700000000001-d4e5f6.jpg" }, { type: "text", text: "what is this?" }]);
   assert.deepEqual(a2.blocks, [{ type: "image", name: "new-1700000000002-0a0b0c.webp" }], "an image alone is still a message");
-  assert.deepEqual(a3.blocks, [{ type: "text", text: "[image: C:\\Users\\me\\secret.png]\nnot ours" }], "only files in a term-images folder are ours");
+  assert.deepEqual(a3.blocks, [{ type: "text", text: "[image: C:\\Users\\you\\secret.png]\nnot ours" }], "only files in a term-images folder are ours");
   assert.deepEqual(a4.blocks, [{ type: "image", name: "t1-1700000000003-112233.gif" }, { type: "text", text: "in an array" }]);
 });

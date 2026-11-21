@@ -4,8 +4,12 @@
   const toBuf = (s) => { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; const b = atob(s), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a.buffer; };
   const toB64u = (b) => { let s = ""; for (const x of new Uint8Array(b)) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
   const say = (t, bad) => { const m = document.getElementById("pk-msg"); if (!m) return; m.textContent = t; m.className = bad ? "bad" : "note"; m.hidden = !t; };
+  // The per-session CSRF token (empty before sign-in: signing in with a passkey needs none, registering or removing one does).
+  let csrf = "";
+  async function token() { if (csrf) return csrf; try { const r = await fetch("/api/stepup", { credentials: "same-origin", cache: "no-store" }); const j = await r.json(); csrf = (j && j.csrf) || ""; } catch { /* the call below fails and says so */ } return csrf; }
   async function post(p, body) {
-    const r = await fetch(p, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Pi-Web": "1" }, body: JSON.stringify(body || {}) });
+    await token();
+    const r = await fetch(p, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Byx": "1", "X-Csrf-Token": csrf }, body: JSON.stringify(body || {}) });
     let j = {}; try { j = await r.json(); } catch {}
     if (!r.ok || j.ok === false) throw new Error(j.error || "Request failed (" + r.status + ")");
     return j;

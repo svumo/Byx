@@ -1,8 +1,8 @@
 "use strict";
-// Claude memory (the "Memory" screen). The master copy of every Claude Code memory note lives in a git repo on this host
-// (default ~/claude-memory, override with PI_WEB_CLAUDE_MEMORY): one folder per project ("hub"), one .md note per fact,
-// plus MEMORY.md, the index Claude reads at the start of a session. PCs mirror it with shared-config\memory-sync.ps1 and this
-// host's own sessions write into it through junctions, so an edit made here reaches every session on its next sync.
+// Claude memory (the "Memory" screen). A store of Claude Code memory notes kept in a git repo on this host, OUTSIDE the app's own folder
+// (default ~/byx-memory, override with BYX_MEMORY): one folder per project ("hub"), one .md note per fact,
+// plus MEMORY.md, the index Claude reads at the start of a session. Whatever links or copies a hub's folder into a Claude config folder is up to
+// the person; this module only reads and edits the store.
 //   GET  /api/v2/claude-memory                       { ok, available, head, hubs: [{ id, title, notes, updatedAt }] }
 //   GET  /api/v2/claude-memory/notes?hub=            { ok, hub, notes: [{ file, name, description, type, size, updatedAt, index }] }
 //   GET  /api/v2/claude-memory/note?hub=&file=[&commit=]   { ok, hub, file, text, hash, updatedAt }   (commit = an older version, read only)
@@ -11,9 +11,10 @@
 //   POST /api/v2/claude-memory/note                  { op: "save"|"delete"|"restore", hub, file, text?, base?, commit? }
 // `base` is the hash the editor loaded. A save or delete whose base is not the file's current hash is refused with 409 and
 // { current }, so two people (or a PC sync and this screen) can never silently overwrite each other. The hash is the SHA-256 of the
-// file bytes in upper-case hex, the same value memory-sync.ps1 uses. Notes are plain text: this module never renders markup.
+// file bytes in upper-case hex. Notes are plain text: this module never renders markup.
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const { execFile } = require("child_process");
+const { scrubEnv } = require("../child-env");
 const { createRoutes } = require("../http-kit");
 
 const HUB = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,239}$/, FILE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.md$/, COMMIT = /^[0-9a-f]{7,40}$/;
@@ -36,7 +37,7 @@ function hubTitle(id, homes = []) {
   if (!m) {
     if (/^C--Windows-System32$/i.test(id)) return "System32 (sessions started in C:\\Windows\\System32)";
     const drive = /^C--(.+)$/.exec(id);                               // other folders on C: (worktrees and the like): the path with spaces
-    return drive ? one(drive[1].replace(/-+/g, " "), 70) : id;        // named hubs such as consent-app keep their name
+    return drive ? one(drive[1].replace(/-+/g, " "), 70) : id;        // named hubs such as named-hub keep their name
   }
   const rest = m[1];
   if (rest === "") return "Home folder (sessions started in your home folder)";
@@ -62,8 +63,8 @@ const dropIndexLines = (text, file) => String(text).split("\n").filter((l) => !l
 
 function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.now }) {
   const root = path.resolve(dir);
-  const gitBase = ["-C", root, "-c", "user.name=claude-memory", "-c", "user.email=claude-memory@pi-web.local", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false"];
-  const runGit = (args) => new Promise((resolve) => execFile("git", [...gitBase, ...args], { timeout: 15000, windowsHide: true, maxBuffer: 2 << 20 }, (err, stdout) => resolve({ ok: !err, out: String(stdout || ""), err })));
+  const gitBase = ["-C", root, "-c", "user.name=claude-memory", "-c", "user.email=claude-memory@localhost", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false"];
+  const runGit = (args) => new Promise((resolve) => execFile("git", [...gitBase, ...args], { timeout: 15000, windowsHide: true, maxBuffer: 2 << 20, env: scrubEnv(process.env) }, (err, stdout) => resolve({ ok: !err, out: String(stdout || ""), err })));
   let chain = Promise.resolve();
   const locked = (fn) => { const p = chain.then(fn); chain = p.catch(() => {}); return p; };      // one write at a time: git has a single index
 
@@ -152,7 +153,7 @@ function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.n
       const ip = path.join(hubDir(hub), INDEX), cur = stat(ip) ? fs.readFileSync(ip, "utf8") : "";
       if (!cur.includes("](" + file + ")")) { atomicWrite(ip, (cur && !cur.endsWith("\n") ? cur + "\n" : cur) + indexLine(file, text) + "\n"); paths.push(rel(hub, INDEX)); }
     }
-    const committed = await commit(paths, message || ("pi-web: " + (existed ? "edit " : "add ") + rel(hub, file) + (who ? " by " + one(who, 60) : "")));
+    const committed = await commit(paths, message || ("memory: " + (existed ? "edit " : "add ") + rel(hub, file) + (who ? " by " + one(who, 60) : "")));
     return { hash: sha(Buffer.from(text, "utf8")), committed, created: !existed, indexed: paths.length > 1 };
   });
   // delete: removes the note and its index line. The index itself cannot be deleted.
@@ -164,7 +165,7 @@ function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.n
     fs.unlinkSync(p);
     const paths = [rel(hub, file)], ip = path.join(hubDir(hub), INDEX);
     if (stat(ip)) { const cur = fs.readFileSync(ip, "utf8"), next = dropIndexLines(cur, file); if (next !== cur) { atomicWrite(ip, next); paths.push(rel(hub, INDEX)); } }
-    return { committed: await commit(paths, "pi-web: delete " + rel(hub, file) + (who ? " by " + one(who, 60) : "")) };
+    return { committed: await commit(paths, "memory: delete " + rel(hub, file) + (who ? " by " + one(who, 60) : "")) };
   });
 
   async function history(hub, file) {
@@ -183,7 +184,7 @@ function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.n
   }
   const restore = async (hub, file, commitId, { base = null, who = "" } = {}) => {
     const old = await at(hub, file, commitId);
-    return save(hub, file, old.text, { base, who, message: "pi-web: restore " + rel(hub, file) + " to " + commitId.slice(0, 7) + (who ? " by " + one(who, 60) : "") });
+    return save(hub, file, old.text, { base, who, message: "memory: restore " + rel(hub, file) + " to " + commitId.slice(0, 7) + (who ? " by " + one(who, 60) : "") });
   };
 
   return { available, hubs, notes, read, search, head, save, remove, history, at, restore, root, titleOf };

@@ -5,9 +5,9 @@ const { isInside } = require("./paths");
 
 const SAFE = /^(?!\.{1,2}$)[\w.~@-]{1,120}$/; // item names are directory/file names we created; never accept anything else ("." and ".." included)
 const MAX_TEXT = 200 * 1024;
-// where each kind of item lives inside a project, for pi and for Claude Code (checked against pi's docs: skills.md, mcp.md, prompt-templates.md, pi-subagents agents.md)
+// where each kind of item lives inside a project, for Byx's own project layout and for Claude Code
 const TARGETS = {
-  pi: { skills: ".pi/skills", commands: ".pi/prompts", agents: ".pi/agents", mcp: ".pi/mcp.json" },
+  byx: { skills: ".byx/skills", commands: ".byx/prompts", agents: ".byx/agents", mcp: ".byx/mcp.json" },
   claude: { skills: ".claude/skills", commands: ".claude/commands", agents: ".claude/agents", mcp: ".mcp.json" },
 };
 const SECRETISH = /(key|token|secret|passw|auth|bearer|cookie|credential)/i;
@@ -146,7 +146,7 @@ function createLibrary(root) {
   const looksSecretValue = (v) => typeof v === "string" && (SECRET_VALUE.test(v) || (v.length >= 24 && /^[\w.\-+/=]+$/.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v)));
 
   // Turn a stored MCP definition into one that is safe to write into a repo: secret env/header values become ${VAR} references
-  // (pi and Claude Code both expand them). Secrets in args or the url cannot be referenced, so those servers are refused.
+  // (Byx and Claude Code both expand them). Secrets in args or the url cannot be referenced, so those servers are refused.
   function portableServer(def) {
     const d = JSON.parse(JSON.stringify(def || {})), needsEnv = [];
     const ref = (name) => { const v = name.toUpperCase().replace(/[^A-Z0-9_]/g, "_"); if (!needsEnv.includes(v)) needsEnv.push(v); return "${" + v + "}"; };
@@ -181,7 +181,7 @@ function createLibrary(root) {
       const kind = type === "command" ? "commands" : "agents";
       if (!SAFE.test(id)) return { ok: false, error: "bad name" };
       const src = path.join(R, kind, id); if (!inside(path.join(R, kind), src) || !fs.existsSync(src)) return { ok: false, error: "not found" };
-      // pi wants flat files; Claude Code turns sub-folders into namespaces, so give "a__b.md" back its folder there
+      // Byx wants flat files; Claude Code turns sub-folders into namespaces, so give "a__b.md" back its folder there
       const file = target === "claude" && kind === "commands" ? id.split("__").join(path.sep) : id.split("__").join("-");
       const dest = path.join(P, T[kind], file); if (!inside(P, dest)) return { ok: false, error: "bad destination" };
       if (fs.existsSync(dest)) return { ok: false, error: "already in this project: " + rel(dest) };
@@ -199,7 +199,7 @@ function createLibrary(root) {
       cfg.mcpServers = cfg.mcpServers || {};
       if (Object.keys(cfg.mcpServers).some((k) => k.toLowerCase() === name.toLowerCase())) return { ok: false, error: "already in this project: " + name + " in " + rel(dest) };
       cfg.mcpServers[name] = pj.def; fs.mkdirSync(path.dirname(dest), { recursive: true }); writeJson(dest, cfg);
-      return { ok: true, path: rel(dest), needsEnv: pj.needsEnv, note: target === "pi" ? "Pi reads project MCP servers only after you trust the project." : "" };
+      return { ok: true, path: rel(dest), needsEnv: pj.needsEnv, note: target === "byx" ? "Byx reads project MCP servers only after you trust the project." : "" };
     }
     return { ok: false, error: "this kind of item cannot be added to a project" };
   }

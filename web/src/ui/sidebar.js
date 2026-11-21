@@ -6,15 +6,13 @@ import { showServerDetail } from "./fleet.js";
 import { openAddServer } from "./addServer.js";
 import { statusDot } from "../components.js";
 import { mark } from "../lib/brand.js";
-import { PI_ROUTE, piHash, piTitle, filterPiChats, sidebarEmptyNote } from "../lib/piChats.js";
+import { EARLIER_ROUTE, earlierHash, earlierTitle, filterEarlierChats, sidebarEmptyNote } from "../lib/earlierChats.js";
 import { baseName } from "../lib/group.js";
-import { RULES, termKey, piKey, setArchived, visibleChats, archivedChats, visiblePi, archivedPi, staleTermKeys, stalePiKeys, OLD_DAYS } from "../lib/archive.js";
+import { RULES, termKey, earlierKey, setArchived, visibleChats, archivedChats, visibleEarlier, archivedEarlier, staleTermKeys, staleEarlierKeys, OLD_DAYS } from "../lib/archive.js";
 import { sectionOrder, moveSection, dropSection } from "../lib/layout.js";
 import { groupSessions, filterGroups, statusOf, sessionTitle, relTime, accountColor, projectItems, applyOrder, shiftKey, moveBefore } from "../lib/group.js";
 
 const NAV = [
-  { dest: "tasks", label: "Tasks", icon: "chat", also: ["needs", "newtask", "project"] },
-  { dest: "workflows", label: "Workflows", icon: "flow" },
   { dest: "fleet", label: "Fleet", icon: "server" },
   { dest: "library", label: "Library", icon: "book" },
   { dest: "memory", label: "Memory", icon: "folder" },
@@ -25,8 +23,8 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   let q = "";
   let showAll = false, reorder = false, adding = false, addErr = "", addBusy = false, dragKey = null, secDrag = null, visibleSecs = [];
   let archOpen = false;                                                             // the "Archived" group at the bottom: folded until opened
-  let piOpen = false, piAll = false;                                              // the "Earlier chats (pi)" group: folded until opened (the choice is kept in this browser)
-  try { piOpen = localStorage.getItem("pi.v2.earlierOpen") === "1"; } catch { /* no storage: folded */ }
+  let earlierOpen = false, earlierAll = false;                                              // the "Earlier chats" group: folded until opened (the choice is kept in this browser)
+  try { earlierOpen = localStorage.getItem("byx.v2.earlierOpen") === "1"; } catch { /* no storage: folded */ }
   const layout = () => store.get().sidebar || { collapsed: [], order: [] };       // saved per login on the server, cached in localStorage (app.js)
   const addInput = h("input", { class: "sb-newproj-in", type: "text", name: "project-name", placeholder: "New project name", autocomplete: "off", maxlength: "64", "aria-label": "New project name" });
   addInput.addEventListener("keydown", (e) => {
@@ -59,9 +57,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
 
   function navItem(n, st, route) {
     const running = st.sessions.filter((s) => s.running).length, alive = st.sessions.filter((s) => s.alive !== false).length;
-    const needs = n.dest === "tasks" && st.taskCounts ? st.taskCounts.needs : 0, tRunning = st.taskLoad ? st.taskLoad.running : 0;
-    const badge = n.dest === "tasks" ? (needs ? h("span", { class: "nbadge nbadge--needs" }, h("span", { class: "dot dot--needs" }), needs + " need" + (needs === 1 ? "s" : "") + " you") : tRunning ? h("span", { class: "pill pill--count" }, tRunning + " running") : null)
-      : n.dest === "fleet" && alive ? h("span", { class: "nbadge nbadge--live", title: alive + " running or resting on this machine" }, h("span", { class: "dot", style: { background: "var(--live)" }, ...(running ? { class: "dot dot--running" } : {}) }), alive + " live" + (running ? " · " + running + " working" : "")) : null;
+    const badge = n.dest === "fleet" && alive ? h("span", { class: "nbadge nbadge--live", title: alive + " running or resting on this machine" }, h("span", { class: "dot", style: { background: "var(--live)" }, ...(running ? { class: "dot dot--running" } : {}) }), alive + " live" + (running ? " · " + running + " working" : "")) : null;
     const on = route.dest === n.dest || (n.also || []).includes(route.dest);
     return h("a", { class: "nav-item" + (on ? " on" : ""), href: "#/" + n.dest, "aria-current": on ? "page" : null }, icon(n.icon, 17), h("span", { class: "nav-label" }, n.label), badge);
   }
@@ -116,29 +112,29 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     return ph;
   }
 
-  // Earlier chats (pi): the read-only history of the old pi chats, folded away until opened. Searching opens it when something matches.
+  // Earlier chats: the read-only history of the old chats, folded away until opened. Searching opens it when something matches.
   function drawEarlier(st, route, box) {
-    const all = visiblePi(st.piChats || [], layout().archived); if (!all.length) return 0;
-    const found = filterPiChats(all, q); if (q && !found.length) return 0;
-    const open = q ? true : piOpen, FIRST = 12, shown = open ? (piAll || q ? found : found.slice(0, FIRST)) : [];
+    const all = visibleEarlier(st.earlierChats || [], layout().archived); if (!all.length) return 0;
+    const found = filterEarlierChats(all, q); if (q && !found.length) return 0;
+    const open = q ? true : earlierOpen, FIRST = 12, shown = open ? (earlierAll || q ? found : found.slice(0, FIRST)) : [];
     box.append(dragSection(h("div", { class: "ph ph--earlier" },
-      h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { piOpen = !piOpen; try { localStorage.setItem("pi.v2.earlierOpen", piOpen ? "1" : "0"); } catch { /* ignore */ } draw(store.get()); } },
-        h("span", { class: "dot dot--sq", style: { background: "var(--tx3)" } }), h("span", { class: "ph-t" }, "Earlier chats (pi)")),
+      h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { earlierOpen = !earlierOpen; try { localStorage.setItem("byx.v2.earlierOpen", earlierOpen ? "1" : "0"); } catch { /* ignore */ } draw(store.get()); } },
+        h("span", { class: "dot dot--sq", style: { background: "var(--tx3)" } }), h("span", { class: "ph-t" }, "Earlier chats")),
       reorder ? secMove("earlier", "Earlier chats") : h("span", { class: "pc" }, String(found.length))), "earlier"));
     for (const c of shown) {
-      const on = route.dest === PI_ROUTE && route.id === c.id;
-      box.append(h("a", { class: "srow srow--earlier" + (on ? " on" : ""), href: piHash(c.id), "aria-current": on ? "page" : null, title: "Read-only. Open it to continue in Claude Code." },
-        statusDot("stopped"), h("span", { class: "srow-t" }, piTitle(c)), h("span", { class: "srow-m" }, relTime(c.at)), archBtn([piKey(c.id)], true, piTitle(c))));
+      const on = route.dest === EARLIER_ROUTE && route.id === c.id;
+      box.append(h("a", { class: "srow srow--earlier" + (on ? " on" : ""), href: earlierHash(c.id), "aria-current": on ? "page" : null, title: "Read-only. Open it to continue in Claude Code." },
+        statusDot("stopped"), h("span", { class: "srow-t" }, earlierTitle(c)), h("span", { class: "srow-m" }, relTime(c.at)), archBtn([earlierKey(c.id)], true, earlierTitle(c))));
     }
-    if (open && !q && found.length > FIRST) box.append(h("button", { class: "sb-more", type: "button", "aria-expanded": String(piAll), onClick: () => { piAll = !piAll; draw(store.get()); } }, piAll ? "Show fewer earlier chats" : "Show " + (found.length - FIRST) + " more earlier chats"));
+    if (open && !q && found.length > FIRST) box.append(h("button", { class: "sb-more", type: "button", "aria-expanded": String(earlierAll), onClick: () => { earlierAll = !earlierAll; draw(store.get()); } }, earlierAll ? "Show fewer earlier chats" : "Show " + (found.length - FIRST) + " more earlier chats"));
     return found.length;                                  // how many earlier chats this draw stands for (0 when nothing matched the search)
   }
 
   // Archived: everything put away, with one-tap clean-up for the old stopped chats. Nothing is deleted; Restore brings a chat back.
   function drawArchive(st, route, box) {
     const arch = layout().archived || [], rows = st.sessions || [];
-    const aT = archivedChats(rows, arch), aP = archivedPi(st.piChats || [], arch);
-    const sweepT = staleTermKeys(rows, arch), sweepP = stalePiKeys(st.piChats || [], arch);
+    const aT = archivedChats(rows, arch), aP = archivedEarlier(st.earlierChats || [], arch);
+    const sweepT = staleTermKeys(rows, arch), sweepP = staleEarlierKeys(st.earlierChats || [], arch);
     const n = aT.length + aP.length, sweep = sweepT.length + sweepP.length;
     if (!n && !sweep) return;
     const open = archOpen;
@@ -150,16 +146,16 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     if (sweep) box.append(h("button", { class: "sb-more sb-sweep", type: "button", title: "Stopped chats nobody has touched for " + OLD_DAYS + " days. They are hidden, not deleted.", onClick: () => setLayout({ archived: setArchived(layout().archived || [], [...sweepT, ...sweepP], true) }) },
       "Archive " + sweep + " old chat" + (sweep === 1 ? "" : "s") + " (stopped, over " + OLD_DAYS + " days)"));
     box.append(h("p", { class: "sb-rule" }, RULES.chats));
-    // by project: the folder each chat worked in, so a project's old chats sit together (pi chats carry their folder too)
+    // by project: the folder each chat worked in, so a project's old chats sit together (earlier chats carry their folder too)
     const proj = (cwd) => baseName(cwd || "") || "No folder", byProj = new Map();
     for (const r of aT) { const k = proj(r.cwd); (byProj.get(k) || byProj.set(k, { t: [], p: [] }).get(k)).t.push(r); }
     for (const c of aP) { const k = proj(c.cwd); (byProj.get(k) || byProj.set(k, { t: [], p: [] }).get(k)).p.push(c); }
     for (const [name, g] of [...byProj.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { sensitivity: "base" }))) {
       box.append(h("div", { class: "sb-arch-proj" }, h("span", null, name), h("small", null, String(g.t.length + g.p.length))));
       for (const r of g.t) box.append(h("a", { class: "srow srow--earlier", href: "#/sessions/" + encodeURIComponent(r.id) }, statusDot("stopped"), h("span", { class: "srow-t" }, sessionTitle(r)), h("span", { class: "srow-m" }, relTime(r.lastAt || r.started)), archBtn([termKey(r.id)], false, sessionTitle(r))));
-      for (const c of g.p) box.append(h("a", { class: "srow srow--earlier", href: piHash(c.id) }, statusDot("stopped"), h("span", { class: "srow-t" }, piTitle(c)), h("span", { class: "srow-m" }, relTime(c.at)), archBtn([piKey(c.id)], false, piTitle(c))));
+      for (const c of g.p) box.append(h("a", { class: "srow srow--earlier", href: earlierHash(c.id) }, statusDot("stopped"), h("span", { class: "srow-t" }, earlierTitle(c)), h("span", { class: "srow-m" }, relTime(c.at)), archBtn([earlierKey(c.id)], false, earlierTitle(c))));
     }
-    if (n > 1) box.append(h("button", { class: "sb-more", type: "button", onClick: () => setLayout({ archived: setArchived(layout().archived || [], [...aT.map((r) => termKey(r.id)), ...aP.map((c) => piKey(c.id))], false) }) }, "Restore all " + n));
+    if (n > 1) box.append(h("button", { class: "sb-more", type: "button", onClick: () => setLayout({ archived: setArchived(layout().archived || [], [...aT.map((r) => termKey(r.id)), ...aP.map((c) => earlierKey(c.id))], false) }) }, "Restore all " + n));
   }
 
   function draw(st) {

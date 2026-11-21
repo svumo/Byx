@@ -1,8 +1,7 @@
 "use strict";
-// MCP servers, one place. The list lives in one file (pi's mcp.json, `mcpServers` map, the same shape Claude Code's .mcp.json uses) and is read by:
-//   - the Library page (what exists, what each one needs, which workflow steps use it),
-//   - Session steps that run in a Claude Code terminal (workflow/termsession.js): the servers wired to a step are written to a per-terminal
-//     config that is handed to `claude --mcp-config <file> --strict-mcp-config`, and only the tools allowed on the node are pre-approved.
+// MCP servers, one place. The list lives in one JSON file (BYX_MCP, default ~/.byx/mcp.json; an `mcpServers` map, the same shape Claude Code's .mcp.json uses) and is read by:
+//   - the Library page (what exists and what each one needs; read-only),
+//   - forTerminal(): builds a per-terminal config for `claude --mcp-config <file> --strict-mcp-config` with only the allowed tools pre-approved.
 // Secrets never live in the file: values are ${NAME} references. Claude Code expands them from the terminal's environment when it starts the
 // server, so this module only ever reports the NAMES (and whether each is set), never a value.
 const fs = require("fs");
@@ -54,17 +53,17 @@ function describe(name, def, env = process.env) {
 }
 
 /**
- * What a terminal needs for the MCP tools wired to one step.
+ * What a terminal needs for the MCP tools wired to it.
  *   tools: [{ server, allow: [tool, ...] }]  (allow blank = every tool of that server)
  * -> { mcp: { mcpServers }, allowed: ["mcp__server" | "mcp__server__tool", ...], servers: [names] }
- * Throws (noRetry) when a wired server is not in the file or is missing an environment variable, so the step fails at once with a clear reason
+ * Throws (noRetry) when a wired server is not in the file or is missing an environment variable, so the start fails at once with a clear reason
  * instead of starting a terminal that cannot reach its tool.
  */
 function forTerminal(file, tools, env = process.env) {
   const all = readServers(file), mcpServers = {}, allowed = [], servers = [];
   for (const t of tools || []) {
-    const name = String(t.server || ""); if (!NAME.test(name)) throw noRetry("bad MCP server name on this step: " + name.slice(0, 40));
-    const def = all[name]; if (!def) throw noRetry("MCP server '" + name + "' is wired to this step but is not in " + file + ". Add it in the Library (MCP) or remove the tool node.");
+    const name = String(t.server || ""); if (!NAME.test(name)) throw noRetry("bad MCP server name on this terminal: " + name.slice(0, 40));
+    const def = all[name]; if (!def) throw noRetry("MCP server '" + name + "' is wired to this terminal but is not in " + file + ". Add it to that file or remove it from this terminal.");
     const c = toClaude(def); if (!c) throw noRetry("MCP server '" + name + "' has no command or url");
     const miss = envRefs(def).filter((r) => !env[r]);
     if (miss.length) throw noRetry("MCP server '" + name + "' needs environment variable(s) the server does not have: " + miss.join(", "));

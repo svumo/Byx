@@ -1,10 +1,10 @@
-// Passkeys (WebAuthn) as a second factor for pi-web. Works with any passkey provider: Dashlane, 1Password, iCloud Keychain, Google, a security key.
+// Passkeys (WebAuthn) as a second factor for byx. Works with any passkey provider: Dashlane, 1Password, iCloud Keychain, Google, a security key.
 // Scope is deliberately small: we only need "does this person hold a registered passkey and verified themselves with it" (user verification
 // required), so attestation is NOT checked (we ask for "none"); the proof is the signature at sign-in, verified here with Node's own crypto.
 // Passkeys are bound to the site's hostname (the RP ID), so they only work on the https address, never on plain http.
 const crypto = require("crypto");
 const fs = require("fs");
-const { lockDownFile } = require("./stepup");
+const { writeSecretFile } = require("./secure-file");
 
 const sha256 = (b) => crypto.createHash("sha256").update(b).digest();
 const b64u = (b) => Buffer.from(b).toString("base64url");
@@ -109,7 +109,7 @@ function verifyAssertion({ clientDataJSON, authenticatorData, signature }, cred,
 
 // ---- storage + challenges
 // `onEvent` (optional) receives { type: "passkey_registered", ident, name, count } and { type: "passkey_removed", ident, count } for the audit log; `log` stays free text.
-function createPasskeys({ file, now = Date.now, log = () => {}, onEvent = () => {}, rpName = "pi-web" }) {
+function createPasskeys({ file, now = Date.now, log = () => {}, onEvent = () => {}, rpName = "byx" }) {
   const emit = (e) => { try { onEvent(e); } catch { /* the audit tap must never break registration */ } };
   let cache = { at: -1e12, data: undefined };                        // undefined = no file, null = unreadable (fail closed), object = good
   const brokenSecret = crypto.randomBytes(32).toString("hex");       // unknowable cookie material while the store is unreadable
@@ -121,9 +121,7 @@ function createPasskeys({ file, now = Date.now, log = () => {}, onEvent = () => 
     cache = { at: now(), data }; return data;
   };
   function save(d) {
-    const tmp = file + ".tmp"; fs.writeFileSync(tmp, JSON.stringify(d, null, 1), { mode: 0o600 });
-    try { lockDownFile(tmp); } catch (e) { try { fs.unlinkSync(tmp); } catch {} throw e; }
-    fs.renameSync(tmp, file); cache = { at: -1e12, data: undefined };
+    writeSecretFile(file, JSON.stringify(d, null, 1)); cache = { at: -1e12, data: undefined };      // owner-only before the cookie secret is written (secure-file.js)
   }
   const enabled = () => { const d = load(); return d === null || (!!d && d.credentials.length > 0); };
   const material = () => { const d = load(); if (d === null) return brokenSecret; return d ? d.cookieSecret + "|" + d.credentials.map((c) => c.id).join(",") : ""; };
@@ -137,7 +135,7 @@ function createPasskeys({ file, now = Date.now, log = () => {}, onEvent = () => 
 
   function registrationOptions(who, ctx) {
     const d = load(); if (d === null) throw new Error("passkey store is unreadable");
-    return { challenge: mint("create", who), rp: { id: ctx.rpId, name: rpName }, user: { id: b64u(d ? d.userId : crypto.randomBytes(16)), name: "pi-web", displayName: "pi-web" },
+    return { challenge: mint("create", who), rp: { id: ctx.rpId, name: rpName }, user: { id: b64u(d ? d.userId : crypto.randomBytes(16)), name: "byx", displayName: "byx" },
       pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -8 }, { type: "public-key", alg: -257 }], timeout: 120000, attestation: "none",
       authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
       excludeCredentials: list().map((c) => ({ type: "public-key", id: c.id })) };

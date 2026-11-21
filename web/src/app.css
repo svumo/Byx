@@ -79,8 +79,6 @@ button, input, textarea { font-family: inherit; }
 .as-form { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 8px; }
 .as-row { display: flex; flex-direction: column; gap: 4px; }
 .as-k { font-size: 12.5px; color: var(--tx2); }
-.as-up { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 2px; }
-.as-up-t { font-size: 12.5px; color: var(--tx3); min-width: 0; overflow-wrap: anywhere; }
 .sb-add:hover { color: var(--tx); }
 .sb-block + .sb-block { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 2px; }
 .sec--movable { cursor: grab; }
@@ -342,7 +340,7 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .sb-rule { margin: 4px 0 6px; padding: 0 14px; color: var(--tx3); font-size: 11.5px; line-height: 1.5; }
 .sb-arch-proj { display: flex; justify-content: space-between; margin-top: 8px; padding: 2px 14px; color: var(--tx3); font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
 
-/* Earlier chats (pi): the sidebar group and the read-only view (ui/piChat.js) */
+/* Earlier chats: the sidebar group and the read-only view (ui/earlierChat.js) */
 .ph--earlier .ph-t { color: var(--tx2); }
 .srow--earlier .srow-t { color: var(--tx2); }
 .chat--earlier { display: flex; flex-direction: column; min-width: 0; }

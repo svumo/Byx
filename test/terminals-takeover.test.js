@@ -1,5 +1,5 @@
-// Take over a conversation open in a Claude Code terminal outside pi-web: the outside process is closed (only the one the detector reports, read fresh), then the
-// conversation continues in pi-web with --resume. Nothing else is ever killed.
+// Take over a conversation open in a Claude Code terminal outside Byx: the outside process is closed (only the one the detector reports, read fresh), then the
+// conversation continues in Byx with --resume. Nothing else is ever killed.
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
@@ -43,7 +43,7 @@ test("takeOver refuses without killing anything: not open outside any more, alre
   await assert.rejects(a.m.takeOver({ sid: SID }), /not open outside/); assert.deepEqual(a.killed, []);
   await assert.rejects(a.m.takeOver({ sid: "nope" }), /no conversation/); await assert.rejects(a.m.takeOver({ id: "t99" }), /no such terminal/); assert.deepEqual(a.killed, []);
   const live = a.m.create({ cwd: a.cwd, name: "live" }); open(a.out, live.sid, a.cwd);
-  await assert.rejects(a.m.takeOver({ id: live.id }), /already running in pi-web/); assert.deepEqual(a.killed, [], "a conversation we run ourselves is never 'taken over'");
+  await assert.rejects(a.m.takeOver({ id: live.id }), /already running in byx/i); assert.deepEqual(a.killed, [], "a conversation we run ourselves is never 'taken over'");
   const b = make({ stays: true }); open(b.out, SID, b.cwd, 999);
   await assert.rejects(b.m.takeOver({ sid: SID }), (e) => e.code === "running_outside" && /999/.test(e.message)); assert.equal(b.pty.spawned.length, 0, "nothing started while the other process is still there");
 });

@@ -77,7 +77,7 @@ export const currentRegistration = async (env = defaults()) => (await env.nav.se
 
 /** A message from the service worker -> the #/route to go to, or "" (only same-origin links that carry a route are followed). */
 export function navTarget(data, origin) {
-  if (!data || data.type !== "pi:navigate" || typeof data.url !== "string") return "";
+  if (!data || data.type !== "byx:navigate" || typeof data.url !== "string") return "";
   try { const u = new URL(data.url, origin); return u.origin === origin && u.hash.startsWith("#/") ? u.hash : ""; } catch { return ""; }
 }
 

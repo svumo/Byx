@@ -1,0 +1,22 @@
+<!-- @dsCard group="Colors" name="One green, used thin" subtitle="#2bd373 is the only green: ticks, dots, rings and the Approve outline" viewport="700x230" -->
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../colors_and_type.css"><link rel="stylesheet" href="_card.css">
+<style>
+  .big { width: 112px; height: 112px; border-radius: var(--radius-lg); background: var(--accent); display:flex; align-items:flex-end; padding: 10px; box-sizing:border-box; color: var(--accent-deep); font: var(--type-mono-s); }
+  .use { display:flex; align-items:center; gap:10px; font: 500 13px var(--font-sans); }
+  .dot { width:8px; height:8px; border-radius:50%; background: var(--accent); }
+  .tick { color: var(--accent); font-weight: 700; }
+  .ring { width:16px; height:16px; border-radius:50%; border:2px solid var(--accent); box-sizing:border-box; }
+  .approve { padding: 6px 14px; border-radius: var(--radius-pill); background: transparent; border: 1px solid var(--accent); color: var(--text-primary); font: 600 12px var(--font-sans); }
+</style></head>
+<body><div class="card row" style="gap:28px; align-items:flex-start;">
+  <div class="big">#2bd373</div>
+  <div class="col" style="gap:12px; flex:1;">
+    <div class="lbl">Where it appears</div>
+    <div class="use"><span class="dot"></span> Live and online status dots</div>
+    <div class="use"><span class="tick">&#10003;</span> Completed steps and ticks</div>
+    <div class="use"><span class="ring"></span> Focus ring and pulse rings</div>
+    <div class="use"><span class="approve">Approve</span> The Approve button, as a thin outline</div>
+    <div class="mono" style="margin-top:6px;">Chips, tints and fills stay neutral (--accent-tint is grey). No other greens.</div>
+  </div>
+</div></body></html>

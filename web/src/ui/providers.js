@@ -1,5 +1,5 @@
-// Settings > Accounts > Other providers: add any service that speaks Claude's own API (DeepSeek, Moonshot, MiniMax, Qwen, OpenRouter, a local proxy, ...).
-// Each becomes an account that starts Claude Code terminals pointed at that endpoint, like the built-in glm account. The key is sent to the server once and never comes back
+// Settings > Other providers: add any service that speaks Claude's own API (DeepSeek, Moonshot, MiniMax, Qwen, OpenRouter, ...).
+// Each becomes an account that starts Claude Code terminals pointed at that endpoint. The key is sent to the server once and never comes back
 // (the list only says whether one is saved). Server side: v2/custom-providers.js. Everything the server sends goes in as text.
 import { h, clear } from "../lib/dom.js";
 import { button, armedButton } from "../components.js";
@@ -48,7 +48,7 @@ export function createProviders({ onChanged = () => {} } = {}) {
     const pick = h("select", { class: "field", name: "prov-preset", "aria-label": "Provider" }, ...presets.map((p) => h("option", { value: p.id }, p.label)));
     pick.value = form.preset; pick.disabled = form.editing;
     pick.addEventListener("change", () => { const keep = { key: form.key }; form = { ...formFrom(presets.find((p) => p.id === pick.value)), ...keep }; draw(); });
-    const key = h("input", { class: "field", type: "password", name: "prov-key", autocomplete: "new-password", spellcheck: "false", placeholder: form.hasKey ? "Saved. Leave empty to keep it." : form.preset === "local" ? "Not needed for most local servers" : "Paste the API key" });
+    const key = h("input", { class: "field", type: "password", name: "prov-key", autocomplete: "new-password", spellcheck: "false", placeholder: form.hasKey ? "Saved. Leave empty to keep it." : "Paste the API key" });
     key.value = form.key; key.addEventListener("input", () => { form.key = key.value; });
     const model = (k, label, hint) => field(label, text(k, { list, placeholder: "model name" }), hint);
     return h("div", { class: "acc-card prov-form" },
@@ -76,7 +76,7 @@ export function createProviders({ onChanged = () => {} } = {}) {
     clear(el);
     if (!data) { el.append(h("p", { class: "set-p" }, "Loading…")); return; }
     el.append(h("h3", { class: "prov-h" }, "Other providers"),
-      h("p", { class: "set-p" }, "Add any service that speaks Claude's own API (DeepSeek, Moonshot, MiniMax, Qwen, OpenRouter, a proxy on this machine…). It then appears in the New chat account list and runs in a Claude Code terminal, like GLM. Services that only speak the OpenAI API (OpenAI, Gemini, Mistral, Groq) do not work directly: run a translating proxy (such as LiteLLM) on this machine and add it as a Local proxy."));
+      h("p", { class: "set-p" }, "Add any service that speaks Claude's own API (DeepSeek, Moonshot, MiniMax, Qwen, OpenRouter…). It then appears in the New chat account list and runs in a Claude Code terminal. A chat stays on the account it was started on. Services that only speak the OpenAI API (OpenAI, Gemini, Mistral, Groq) do not work directly."));
     if (data.failed) el.append(h("p", { class: "prov-note prov-note--bad", role: "status" }, "Could not load the providers from the server."));
     if (data.providers.length) el.append(h("div", { class: "acc-grid" }, ...data.providers.map(card)));
     if (form) el.append(drawForm());

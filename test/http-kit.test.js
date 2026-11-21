@@ -71,10 +71,10 @@ test("replyError: an unknown error is a 500 that says only 'internal error' (no 
   const logged = []; const orig = console.error; console.error = (...a) => logged.push(a.join(" "));
   try {
     const out = (e) => { const res = { headers: {}, headersSent: false, setHeader(k, v) { this.headers[k] = v; }, end(b) { this.body = b; } }; replyError(res, e); return res; };
-    let r = out(Object.assign(new Error("ENOENT: no such file or directory, open 'C:\\Users\\someone\\secret.json'"), { code: "ENOENT" }));
+    let r = out(Object.assign(new Error("ENOENT: no such file or directory, open 'C:\\Users\\you\\secret.json'"), { code: "ENOENT" }));
     assert.equal(r.statusCode, 500); assert.deepEqual(JSON.parse(r.body), { ok: false, error: "internal error" }, "no message, no code field");
-    assert.ok(!/someone|secret/.test(r.body));
-    assert.ok(logged.some((l) => /ENOENT/.test(l) && /someone/.test(l)), "the real error is logged server-side");
+    assert.ok(!/you|secret/.test(r.body));
+    assert.ok(logged.some((l) => /ENOENT/.test(l) && /you/.test(l)), "the real error is logged server-side");
     r = out("just a string"); assert.equal(r.statusCode, 500); assert.equal(JSON.parse(r.body).error, "internal error");
     r = out(new Error("disk on fire")); assert.equal(JSON.parse(r.body).error, "internal error");
     r = out(Object.assign(new Error("not an image"), { code: "bad_image" })); assert.equal(r.statusCode, 400); assert.equal(JSON.parse(r.body).error, "not an image", "a known code still shows its message");

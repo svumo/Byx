@@ -10,16 +10,16 @@ const row = (r, type, id) => r.find((x) => x.type === type && x.id === id);
 test("closest scope wins: chat beats project beats everywhere, and the view decides ticked vs inherited", () => {
   const d = D({
     everywhere: [{ type: "skill", id: "ui-check", mode: "on" }, { type: "skill", id: "graphify", mode: "on" }],
-    "project:pi-web": [{ type: "skill", id: "graphify", mode: "off" }, { type: "workflow", id: "intake", mode: "on" }],
+    "project:byx": [{ type: "skill", id: "graphify", mode: "off" }, { type: "workflow", id: "intake", mode: "on" }],
     "chat:C1": [{ type: "skill", id: "graphify", mode: "on" }, { type: "memory", id: "notes", mode: "on" }],
   });
-  const chat = A.resolve(d, { project: "pi-web", chats: ["C1"] });
+  const chat = A.resolve(d, { project: "byx", chats: ["C1"] });
   assert.deepEqual(row(chat, "skill", "graphify"), { type: "skill", id: "graphify", state: "ticked", source: "chat:C1" }, "chat turns the project's exclusion back on");
   assert.equal(row(chat, "skill", "ui-check").state, "inherited");
   assert.equal(row(chat, "skill", "ui-check").source, "everywhere");
   assert.equal(row(chat, "workflow", "intake").state, "inherited");
   assert.equal(row(chat, "memory", "notes").state, "ticked");
-  const proj = A.resolve(d, { project: "pi-web" });
+  const proj = A.resolve(d, { project: "byx" });
   assert.equal(row(proj, "skill", "graphify").state, "excluded", "seen from the project the exclusion is the closest entry");
   assert.equal(row(proj, "workflow", "intake").state, "ticked", "on at the viewed level");
   assert.equal(row(proj, "memory", "notes"), undefined, "a chat's own items do not show on the project");
@@ -74,7 +74,7 @@ test("diffNotes words the change the way the agent will read it, and caps long l
 test("preamble lists what is on, uses display names, and is empty when nothing is attached", () => {
   const d = D({ everywhere: [{ type: "skill", id: "ui-check", mode: "on" }, { type: "skill", id: "x", mode: "off" }], "project:p": [{ type: "workflow", id: "wf1", mode: "on" }] });
   const text = A.preamble(A.resolve(d, { project: "p" }), { "workflow\0wf1": "Intake, plan, implement" });
-  assert.match(text, /^\[pi-web\] Attached to this chat\./); assert.match(text, /skills: ui-check/); assert.match(text, /workflows: Intake, plan, implement/); assert.doesNotMatch(text, /\bx\b/);
+  assert.match(text, /^\[byx\] Attached to this chat\./i); assert.match(text, /skills: ui-check/); assert.match(text, /workflows: Intake, plan, implement/); assert.doesNotMatch(text, /\bx\b/);
   assert.equal(A.preamble([]), "");
   assert.equal(A.preamble(A.resolve(D({ everywhere: [{ type: "skill", id: "x", mode: "off" }] }), {})), "");
 });

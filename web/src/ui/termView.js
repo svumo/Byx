@@ -1,43 +1,31 @@
 // The chat for a Claude Code terminal (route #/sessions/t<N>). Two tabs over one process: Chat (the normalised transcript
 // from the terminal bridge, with the composer) and Terminal (the raw screen). A permission or question dialog shows as an
-// inline card with one button per numbered line on the screen; the header carries Stop (Esc) and the account chip opens the
-// move-to-another-account sheet. Talks to the server over the shared /ws (v2_term_*) and the swap / transcript HTTP routes.
+// inline card with one button per numbered line on the screen; the header carries Stop (Esc). Talks to the server over the shared /ws (v2_term_*)
+// and the transcript HTTP route.
 import "../term.css";
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { chip, segmented, meter, menu, usageRefreshButton, staleBadge, menuButton } from "../components.js";
-import { usageRowOf, updatedText, needsReauth, signedOutIds } from "../lib/usageView.js";
+import { chip, segmented, meter, menu, menuButton } from "../components.js";
 import { createFollowQueue, queueHint } from "../lib/termQueue.js";
-import { modelItems, modeItems, modelChipLabel, modeLabel, changeBlocked, modelMessage, modeMessage, changeNote, kindOfAccount } from "../lib/termControls.js";
-import { accountKind } from "../lib/accounts.js";
-import { sharedReauth } from "./reauth.js";
+import { modelItems, modeItems, modelChipLabel, modeLabel, changeBlocked, modelMessage, modeMessage, changeNote } from "../lib/termControls.js";
 import { createComposer } from "./composer.js";
 import { createTermLog } from "./termChat.js";
-import { createSideChat } from "./sideChat.js";
-import { parseBtw, btwProblem } from "../lib/btw.js";
 import { createRawTerm } from "./termRaw.js";
 import { questionCard, planBlock, reviewBlock } from "./termForm.js";
-import { openSwapSheet } from "./swapSheet.js";
-import { getJson, postJson } from "../lib/socket.js";
-import { baseName, accountColor, usageMap, relTime, duration } from "../lib/group.js";
-import { isTermId, createNoteBox, statusInfo, upsertItems, buildTimeline, runningSince, pendingTool, inputPreview, needsView, answerMessage, formMessage, failureView, suggestionFor, canSwapNow, swapTrail, guardView, swapOutcome, continueDefault } from "../lib/termData.js";
-
-const GUARD_BUSY = ["pausing", "compacting", "choose", "moving"];     // while the usage guard is working on a terminal nothing queued may be sent into it
+import { getJson } from "../lib/socket.js";
+import { baseName, accountColor, relTime, duration } from "../lib/group.js";
+import { isTermId, createNoteBox, statusInfo, upsertItems, buildTimeline, runningSince, pendingTool, inputPreview, needsView, answerMessage, formMessage, failureView } from "../lib/termData.js";
 
 /**
- * refreshTerms: re-reads GET /api/terminals into state.terms (that is where the usage guard's phase for each terminal comes from).
  * onTogglePanel: the details-panel button in the header (the panel itself is drawn by app.js).
  */
-export function createTermView({ ws, bus, getState, nav, refreshTerms = () => {}, onTogglePanel = () => {}, setStats = () => {} }) {
-  let sideSeen = false, curId = null, tab = "chat", opened = false, sheet = null, flashTimer = 0, since = null, runText = null, moreBusy = false, wantLimit = 300;      // wantLimit: how far back the person has paged (kept across a reconnect)
+export function createTermView({ ws, bus, getState, onTogglePanel = () => {}, setStats = () => {} }) {
+  let curId = null, tab = "chat", opened = false, flashTimer = 0, since = null, runText = null, moreBusy = false, wantLimit = 300;      // wantLimit: how far back the person has paged (kept across a reconnect)
   const narrow = window.matchMedia ? window.matchMedia("(max-width: 899px)") : { matches: false };    // phone layout: one slim header row, the Chat/Terminal switch inside it, one row of chips under the composer
-  const queue = createFollowQueue(), swapping = new Set();   // queue: follow-ups typed while Claude works; swapping: terminals an account move is running on
-  const reauth = sharedReauth({ getState, refreshTerms, render: () => { if (curId) draw(getState()); } });     // the same instance Fleet uses: one sign-in per account, visible in both
-  const guardSeen = new Set();   // guard prompts (terminal + usage window) whose sheet has already been opened once; the banner reopens it
+  const queue = createFollowQueue();   // follow-ups typed while Claude works
   let doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" };
-  const drafts = new Map(), dismissed = new Set(), answering = new Map();   // answering: needs.at -> n pressed
+  const drafts = new Map(), answering = new Map();   // answering: needs.at -> n pressed
 
-  const side = createSideChat({ ws, flash: (k, t) => flash(k, t) });
   const log = createTermLog(), raw = createRawTerm({ attach: async (id, images) => {      // a picture pasted on the Terminal tab: the server saves it, the tab types the path
     const r = await ws.call({ type: "v2_term_attach_image", id, images }, 20000);
     if (!r || r.type !== "v2_term_ack" || !Array.isArray(r.paths)) throw new Error(errText(r));
@@ -52,20 +40,18 @@ export function createTermView({ ws, bus, getState, nav, refreshTerms = () => {}
   const body = h("div", { class: "chat-body tbody" }, chatPane, rawPane);
   const flashEl = h("div", { class: "tflash", role: "status", hidden: true });
   const needsHost = h("div", { class: "tneeds-host" }), queueHost = h("div", { class: "tqueue-host" }), notesHost = h("div", { class: "tnotes-host", "aria-label": "Attachment changes" });
-  const dock = h("div", { class: "dock" }, h("div", { class: "dock-in" }, needsHost, notesHost, side.el, queueHost, flashEl, composer.el));
+  const dock = h("div", { class: "dock" }, h("div", { class: "dock-in" }, needsHost, notesHost, queueHost, flashEl, composer.el));
   const tabs = segmented({ options: [{ value: "chat", label: "Chat" }, { value: "term", label: "Terminal" }], value: "chat", onChange: (v) => setTab(v) });
   const el = h("section", { class: "chat tchat", "aria-label": "Claude terminal chat" }, head, banners, body, dock);
 
   const runTail = h("div", { class: "trun" }, h("span", { class: "dot dot--running" }), h("span", null, "Running"));
   const summary = () => (getState().v2terms || []).find((t) => t.id === curId) || null;
-  const guardRow = () => (((getState().terms || {}).terminals) || []).find((t) => t.id === curId) || null;   // the same terminal as GET /api/terminals reports it
-  setInterval(() => { if (curId && document.visibilityState !== "hidden") refreshTerms(); }, 5000);          // the guard moves through compacting -> choose on its own
 
   function flash(kind, text) {
     flashEl.hidden = false; flashEl.className = "tflash" + (kind === "err" ? " err" : ""); flashEl.textContent = text;
     clearTimeout(flashTimer); flashTimer = setTimeout(() => { flashEl.hidden = true; }, 7000);
   }
-  // One-off messages for a terminal that is not on screen yet (the new-chat screen starts a workflow, then opens the terminal). They are shown once the
+  // One-off messages for a terminal that is not on screen yet (the new-chat screen starts one, then opens it). They are shown once the
   // terminal's header is up (the dock is hidden before that), so each gets its full time on screen. Bounded, and dropped for terminals that are gone.
   const parked = createNoteBox();
   function flashFor(id, kind, text) { id = String(id); if (id === curId && summary()) { flash(kind, text); return; } parked.park(id, { kind, text }); }
@@ -98,16 +84,8 @@ export function createTermView({ ws, bus, getState, nav, refreshTerms = () => {}
     return r;
   }
 
-  // ---- the guard or an account move is working on a terminal: nothing queued may go into it meanwhile
-  const guardRowOf = (id) => (((getState().terms || {}).terminals) || []).find((t) => t.id === id) || null;
-  const held = (id) => swapping.has(id) || !!(guardRowOf(id) && guardRowOf(id).guard && GUARD_BUSY.includes(guardRowOf(id).guard.phase));
-
   async function send({ text, images }) {
     const s = summary(); if (!s) return;
-    // /btw <question>: a side question to a forked, tool-less copy of the session. It is never queued, never typed into the terminal and never added to the chat,
-    // so it is allowed while Claude is working or waiting for an answer.
-    const btw = parseBtw(text);
-    if (btw) { const why = btwProblem({ question: btw.question, images, status: s.status }); if (why) return flash("err", why); if (side.ask(btw.question)) { composer.clear(); drafts.delete(curId); } return; }
     if (s.status === "needs_you") return flash("err", "Claude is waiting for your answer above. Answer it first.");
     if (s.status === "stopped") return flash("err", "This terminal is stopped. Resume it first.");
     const id = curId, paused = queue.isPaused(id);
@@ -116,12 +94,12 @@ export function createTermView({ ws, bus, getState, nav, refreshTerms = () => {}
       if (!q.ok) return flash("err", q.error);
       composer.clear(); drafts.delete(id); drawQueue(getState()); flash("", why);
     };
-    // Claude is working (or the guard / a move is busy, or earlier messages are still queued, which go first): keep it and send it when the turn is over.
+    // Claude is working (or earlier messages are still queued, which go first): keep it and send it when the turn is over.
     // A paused queue (the person pressed Stop) does not hold a new message back: it goes out now and the pause ends.
-    if (s.status === "running" || (!paused && queue.size(id)) || held(id)) return keep("Queued. It is sent when Claude finishes, while this chat is open.");
+    if (s.status === "running" || (!paused && queue.size(id))) return keep("Queued. It is sent when Claude finishes, while this chat is open.");
     const r = await ws.call({ type: "v2_term_send", id, text, images });
     if (r && r.type === "v2_term_ack" && r.ok !== false) { composer.clear(); drafts.delete(id); if (paused) { queue.resume(id); draw(getState()); } return; }
-    if (r && r.type === "v2_term_error" && r.code === "busy") return keep("The terminal is busy for a moment (usage limit, restart or a question). Queued: it is sent as soon as that is over, while this chat is open.");   // the server knows better than the page's last poll
+    if (r && r.type === "v2_term_error" && r.code === "busy") return keep("The terminal is busy for a moment (a restart or a question). Queued: it is sent as soon as that is over, while this chat is open.");   // the server knows better than the page's last poll
     flash("err", errText(r));
   }
 
@@ -129,7 +107,7 @@ export function createTermView({ ws, bus, getState, nav, refreshTerms = () => {}
   function pump() {
     const id = curId, s = summary(); if (!id || !s) return;
     queue.noteStatus(id, s.status);
-    const it = queue.next(id, { status: s.status, held: held(id) });
+    const it = queue.next(id, { status: s.status });
     if (!it || !queue.begin(id, it.qid)) return;
     deliver(id, it, false);
   }
@@ -138,7 +116,7 @@ export function createTermView({ ws, bus, getState, nav, refreshTerms = () => {}
     (async () => {
       const r = await ws.call({ type: "v2_term_send", id, text: it.text, images: it.images, ...(force ? { force: true } : {}) }, force ? 20000 : undefined);       // a forced send waits for Claude to stop first
       if (r && r.type === "v2_term_ack" && r.ok !== false) queue.done(id, it.qid);
-      else if (r && r.type === "v2_term_error" && r.code === "busy") { queue.defer(id, it.qid); if (force && id === curId) flash("err", errText(r)); }       // the guard / a restart / a question has the terminal: keep it, try again shortly
+      else if (r && r.type === "v2_term_error" && r.code === "busy") { queue.defer(id, it.qid); if (force && id === curId) flash("err", errText(r)); }       // a restart / a question has the terminal: keep it, try again shortly
       else { const why = r && r.timeout ? "the server did not answer; check the transcript before sending it again" : errText(r); queue.fail(id, it.qid, why); if (id === curId) flash("err", "A queued message was not sent: " + why); }
       if (id === curId) draw(getState());
     })();
@@ -148,16 +126,16 @@ export function createTermView({ ws, bus, getState, nav, refreshTerms = () => {}
     const id = curId, s = summary(); if (!id || !s) return;
     if (s.status === "needs_you") return flash("err", "Claude is waiting for your answer above. Answer it first.");
     if (s.status === "stopped") return flash("err", "This terminal is stopped. Resume it first.");
-    const it = queue.sendNow(id, qid, { held: held(id) });
-    if (!it) return flash("err", "That cannot be sent right now: another message is on its way, or the account limit is being handled.");
+    const it = queue.sendNow(id, qid);
+    if (!it) return flash("err", "That cannot be sent right now: another message is on its way.");
     if (!queue.begin(id, it.qid)) return;
     drawQueue(getState()); deliver(id, it, s.status === "running");
   }
   setInterval(() => { if (curId && queue.size(curId)) { pump(); drawQueue(getState()); } }, 1000);
   function drawQueue(st) {
     const items = curId ? queue.list(curId) : [], s = summary(), paused = curId ? queue.isPaused(curId) : false, err = (items.find((i) => i.error) || {}).error || "";
-    const hint = queueHint({ status: s && s.status, held: curId ? held(curId) : false, paused, error: err });
-    const canNow = !!s && (s.status === "running" || s.status === "idle" || s.status === "failed") && !(curId && held(curId)) && !items.some((i) => i.sending);     // Send now: not over an open question, a stopped terminal, or while the guard holds it
+    const hint = queueHint({ status: s && s.status, paused, error: err });
+    const canNow = !!s && (s.status === "running" || s.status === "idle" || s.status === "failed") && !items.some((i) => i.sending);     // Send now: not over an open question or a stopped terminal
     if (!changed("queue", [curId, items.map((i) => [i.qid, i.sending, i.error]), paused, hint, canNow])) return;
     clear(queueHost); queueHost.hidden = !items.length; if (!items.length) return;
     const id = curId;
@@ -178,38 +156,29 @@ export function createTermView({ ws, bus, getState, nav, refreshTerms = () => {}
 
   // ---- header
   function drawHead(st, s) {
-    const acct = s.account || "", u = usageMap(st)[acct], trail = swapTrail(doc.items), stats = doc.stats;
+    const acct = s.account || "", stats = doc.stats;
     since = s.status === "running" ? runningSince(doc.items) || since || Date.now() : null;
-    const urow = usageRowOf(st, acct);
-    if (!changed("head", [narrow.matches, s.status, s.title, s.name, s.project, s.cwd, s.model, acct, u && u.pct, urow && [urow.stale, urow.signedOut, urow.at, urow.source], st.usageBusy, stats && [stats.pct, stats.tokens, stats.partial, stats.usd], trail, (st.chatRuns || {})[s.id]])) return;
-    const run = (st.chatRuns || {})[s.id];
+    if (!changed("head", [narrow.matches, s.status, s.title, s.name, s.project, s.cwd, s.model, acct, stats && [stats.pct, stats.tokens, stats.partial, stats.usd]])) return;
     clear(head); runText = null;
     const info = statusInfo(s.status);
     const label = s.status === "running" ? "Running" : info.label;
     const pill = h("span", { class: "pill pill--" + info.pill, "aria-live": "polite" }, h("span", { class: "dot dot--" + info.dot }), (runText = h("span", null, label)));
     const proj = s.project;
     const usageBits = [];
-    if (acct) usageBits.push(h("span", { class: "hu", title: (u ? (u.win === "7d" ? "7-day limit" : "Session limit (5h)") + " of " + acct + " · " : acct + " · ") + updatedText(urow) }, u ? [meter(u.pct), u.pct + "% · " + (u.win || "5h")] : null, staleBadge(urow), usageRefreshButton(st)));
     if (stats && stats.window) usageBits.push(h("span", { class: "hu", title: Math.round(stats.tokens / 1000) + "k of " + Math.round(stats.window / 1000) + "k tokens" + (stats.partial ? " (only the newest part of a very large session was read)" : "") }, meter(stats.pct), stats.pct + "% context"));
     if (stats && stats.usd != null) usageBits.push(h("span", { class: "hu mono", title: stats.aic.toFixed(2) + " AI credits this session" + (stats.estimated ? " (estimated)" : "") }, (stats.estimated ? "~$" : "$") + stats.usd.toFixed(2)));
     const stopBtn = s.status === "running" ? h("button", { class: "btn btn--stop", type: "button", title: "Interrupt: sends Esc to Claude", "aria-label": "Stop", onClick: () => { if (queue.size(curId)) queue.pause(curId); call({ type: "v2_term_interrupt", id: curId }); } }, icon("stop", 14), h("span", { class: "btn-t" }, "Stop")) : null;   // Stop means stop: queued follow-ups wait for "Send now" (or Clear)
-    // The chat's workflow run: tap to open it. When the run waits on you it says what for (questions before planning, or an approval).
-    const runChip = run ? chip({ label: run.waiting ? [run.waiting === "questions" ? "Questions for you" : run.waiting === "blocked" ? "Blocked: needs a permission answer" : "Approval needed", " · open run"] : [run.name || "Workflow", " · Run ", String(run.runId).slice(-6)],
-      dot: run.waiting ? "var(--warn)" : "var(--live)", on: !!run.waiting, title: run.waiting ? "The workflow run is waiting on you. Open it to answer." : "This chat started a workflow run. Open it to follow every step.",
-      onClick: () => { location.hash = "#/workflows/run/" + encodeURIComponent(run.runId); } }) : null;
     const menuBtn = menuButton();
     const panelBtn = h("button", { class: "iconbtn", type: "button", "aria-label": "Details: files, context, processes", title: "Details and files", onClick: onTogglePanel }, icon("panel", 18));
     const titleEl = (kids) => h("div", { class: "chat-title" }, h("b", null, s.title || s.name || "Claude terminal"), h("div", { class: "chat-sub" }, ...kids));
     const projChip = chip({ label: proj || baseName(s.cwd) || "Home", dot: proj ? "var(--proj)" : "var(--tx3)", title: s.cwd });
     if (narrow.matches) {
-      // Phone: the title with project + status under it, Stop, and the Chat/Terminal switch. The model, mode and account are the chips under the composer; the
-      // account trail is the "moved to" dividers in the chat (and the account sheet), so none of it is shown twice here.
-      put(head, menuBtn, titleEl([projChip, runChip, pill]), h("span", { class: "grow" }), stopBtn, panelBtn, tabs);
+      // Phone: the title with project + status under it, Stop, and the Chat/Terminal switch. The model, mode and account are the chips under the composer.
+      put(head, menuBtn, titleEl([projChip, pill]), h("span", { class: "grow" }), stopBtn, panelBtn, tabs);
     } else {
-      // Desktop: two quiet lines on the left (title; then the project, the account's usage and the context meter), and on the right only what you act on: the status, Stop,
-      // the details panel and the Chat/Terminal switch. The model, mode and account are the chips under the composer and the details panel; the account history is the
-      // "moved to" dividers in the chat. The usage meter's tooltip names the account.
-      put(head, menuBtn, titleEl([projChip, runChip, ...usageBits]), h("span", { class: "grow" }),
+      // Desktop: two quiet lines on the left (title; then the project and the context meter), and on the right only what you act on: the status, Stop,
+      // the details panel and the Chat/Terminal switch. The model, mode and account are the chips under the composer and the details panel.
+      put(head, menuBtn, titleEl([projChip, ...usageBits]), h("span", { class: "grow" }),
         pill, stopBtn,
         panelBtn,
         tabs);       // the Chat/Terminal switch is the last thing in the header, flush right
@@ -228,22 +197,20 @@ export function createTermView({ ws, bus, getState, nav, refreshTerms = () => {}
 
   // ---- chips under the composer
   function drawChips(st, s) {
-    const acct = s.account || "", u = usageMap(st)[acct];
-    const urow = usageRowOf(st, acct);
-    if (!changed("chips", [narrow.matches, s.model, s.permissionMode, s.status, acct, u && u.pct, urow && [urow.stale, urow.signedOut], s.cwd])) return;
+    const acct = s.account || "";
+    if (!changed("chips", [narrow.matches, s.model, s.permissionMode, s.status, acct, s.cwd])) return;
     const c = composer.chipsEl; clear(c);
-    const modelWhy = changeBlocked("model", s.status, acct), modeWhy = changeBlocked("mode", s.status, acct), cop = kindOfAccount(acct) === "copilot";
+    const modelWhy = changeBlocked("model", s.status), modeWhy = changeBlocked("mode", s.status);
     put(c,
-      chip({ label: [modelChipLabel(acct, s.model || (cop ? "auto" : "")), " ", icon("chevron", 12)], title: modelWhy || (cop ? "Change the model (the terminal restarts and the conversation carries on)" : "Change the model (typed into the terminal as /model)"), onClick: (e) => (modelWhy ? flash("err", modelWhy) : openModelMenu(e.currentTarget, s)) }),
+      chip({ label: [modelChipLabel(s.model), " ", icon("chevron", 12)], title: modelWhy || "Change the model (typed into the terminal as /model)", onClick: (e) => (modelWhy ? flash("err", modelWhy) : openModelMenu(e.currentTarget, s)) }),
       chip({ label: [modeLabel(s.permissionMode), " ", icon("chevron", 12)], title: modeWhy || "Change the permission mode (the terminal restarts and the conversation carries on)", onClick: (e) => (modeWhy ? flash("err", modeWhy) : openModeMenu(e.currentTarget, s)) }),
-      cop ? chip({ label: [acct, h("span", { class: "mono" }, "⇄")], dot: accountColor(acct), title: "Hand this chat off to Claude (a new terminal with a summary; this one is kept)", onClick: () => openSheet() })
-      : acct ? chip({ label: [acct, u ? meter(u.pct, { small: true }) : null, u ? h("span", { class: "mono" }, u.pct + "%") : null, staleBadge(urow), h("span", { class: "mono" }, "⇄")], dot: accountColor(acct), title: "Move this chat to another account", onClick: () => openSheet() })
+      acct ? chip({ label: acct, dot: accountColor(acct), title: "The Claude account this terminal runs on", disabled: true })
         : chip({ label: "account unknown", title: "The server did not say which account this terminal runs on", disabled: true }),
       narrow.matches ? null : chip({ label: baseName(s.cwd) || "Home", title: s.cwd, disabled: true, dot: "var(--proj)" }));     // on a phone the project is already under the title
   }
 
   function openModelMenu(anchor, s) {
-    menu(anchor, [{ title: "Model" }, ...modelItems(s.account, s.model)], async (it) => {
+    menu(anchor, [{ title: "Model" }, ...modelItems(s.model)], async (it) => {
       if (it.value === s.model) return;
       flash("", "Switching to " + it.label + "…");
       const r = await call(modelMessage(curId, it.value));
@@ -251,7 +218,7 @@ export function createTermView({ ws, bus, getState, nav, refreshTerms = () => {}
     });
   }
   function openModeMenu(anchor, s) {
-    menu(anchor, [{ title: "Permission mode" }, ...modeItems(s.permissionMode, s.account)], async (it) => {
+    menu(anchor, [{ title: "Permission mode" }, ...modeItems(s.permissionMode, getState().termModes)], async (it) => {
       if (it.value === s.permissionMode) return;
       flash("", "Restarting in " + it.label + " mode…");
       const r = await call(modeMessage(curId, it.value), "", 60000);                           // stop, resume, wait until Claude is ready again
@@ -259,36 +226,15 @@ export function createTermView({ ws, bus, getState, nav, refreshTerms = () => {}
     });
   }
 
-  // ---- banners: move suggestion, failure, stopped
+  // ---- banners: failure, stopped
   function drawBanners(st, s) {
-    const acct = s.account || "", sug = acct ? suggestionFor(st.usageAll, acct) : null, key = sug ? s.id + ":" + sug.to : "";
-    const gv = guardView(guardRow()), urow = usageRowOf(st, acct), out = needsReauth(urow);
-    if (!changed("banners", [s.status, s.failure, acct, sug, key && dismissed.has(key), gv, out, out && reauth.sig(st, acct)])) return;
-    const a = typeof document !== "undefined" ? document.activeElement : null;
-    if (a && a.tagName === "INPUT" && banners.contains(a)) { delete sigs.banners; return; }   // someone is typing the sign-in code: redraw once they leave the field
+    const acct = s.account || "";
+    if (!changed("banners", [s.status, s.failure, acct])) return;
     clear(banners);
     const f = failureView(s.failure);
-    if (out) {                                              // the usage service says this account's login is gone: sign it in again from here (the same flow as Fleet > Accounts)
-      banners.append(h("div", { class: "tbanner tbanner--err tbanner--reauth", role: "alert" }, h("span", { class: "dot dot--failed" }),
-        h("span", { class: "tb-t" }, h("b", null, acct + " is signed out. "), h("span", null, "Sign it in again to keep using it here, or move this chat to another account.")),
-        reauth.block(st, acct)));
-    }
-    if (gv) {                                                // the usage guard (terminal-guard.js): compacting, asking, moving, moved here / away
-      const asking = gv.phase === "choose";
-      banners.append(h("div", { class: "tbanner" + (asking ? " tbanner--warn" : ""), role: asking ? "alert" : "status" }, h("span", { class: "dot dot--" + (asking ? "needs" : gv.tone === "wait" ? "running" : "idle") }),
-        h("span", { class: "tb-t" }, h("b", null, gv.title + " "), h("span", null, gv.text), gv.error ? h("span", { class: "tb-err" }, " " + gv.error) : null),
-        asking ? h("button", { class: "btn btn--primary", type: "button", onClick: () => openGuardSheet() }, "Pick an account") : null,
-        asking ? h("button", { class: "btn btn--ghost", type: "button", onClick: () => stayOnAccount() }, "Stay on " + (acct || "this account")) : null));
-    }
     if (f) {
       banners.append(h("div", { class: "tbanner tbanner--err", role: "alert" }, h("span", { class: "dot dot--failed" }),
-        h("span", { class: "tb-t" }, h("b", null, f.title + ". "), h("span", null, f.message || "")),
-        f.kind !== "error" && s.status !== "running" ? h("button", { class: "btn", type: "button", onClick: () => openSheet() }, "Move to another account") : null));
-    } else if (!gv && sug && canSwapNow(s.status) && s.status !== "stopped" && !dismissed.has(key)) {
-      banners.append(h("div", { class: "tbanner tbanner--warn" }, h("span", { class: "dot dot--needs" }),
-        h("span", { class: "tb-t" }, h("b", null, acct + " is at " + sug.fromPct + "% of its 5h limit. "), h("span", null, sug.to + " has " + (100 - sug.toPct) + "% free. Move this chat so it doesn't stop mid-task.")),
-        h("button", { class: "btn btn--primary", type: "button", onClick: () => openSheet(sug) }, "Move to " + sug.to),
-        h("button", { class: "btn btn--ghost", type: "button", onClick: () => { dismissed.add(key); draw(getState()); } }, "Dismiss")));
+        h("span", { class: "tb-t" }, h("b", null, f.title + ". "), h("span", null, f.message || ""))));
     }
     if (s.status === "stopped") {
       banners.append(h("div", { class: "tbanner" }, h("span", { class: "dot dot--stopped" }), h("span", { class: "tb-t" }, h("b", null, "This terminal has no running process. "), h("span", null, "The history below is read from its session file. Resume starts Claude again" + (acct ? " on " + acct : "") + ".")),
@@ -378,51 +324,6 @@ export function createTermView({ ws, bus, getState, nav, refreshTerms = () => {}
     draw(getState());
   }
 
-  // ---- swap sheet
-  function openSheet(suggestion) {
-    if (sheet) { sheet.refresh(); return; }
-    const args = () => {
-      const st = getState(), s = summary() || {}, claude = st.termAccounts || [], cur = s.account || "";
-      const curCop = accountKind(cur) === "copilot";
-      // Claude <-> Copilot is a hand-off (a new terminal), so Copilot is listed beside the Claude accounts, and a Copilot chat lists only the Claude ones.
-      const accounts = curCop ? claude.map((a) => ({ name: String(a.name || a), loggedIn: a.loggedIn, kind: "claude", handoff: true })) : [...claude, { name: "copilot", loggedIn: null, kind: "copilot", handoff: true }];
-      return { id: curId, account: s.account || "", status: s.status, accounts, usage: usageMap(st), suggestion: suggestion || (s.account && !curCop ? suggestionFor(st.usageAll, s.account) : null),
-        continueDefault: continueDefault(s), reauth: { ids: signedOutIds(st.usageAll, [s.account, ...accounts.map((a) => String(a.name || a))].filter(Boolean)), block: (id) => reauth.block(getState(), id) } };
-    };
-    sheet = openSwapSheet({
-      bus, args, onClose: () => { sheet = null; },
-      onDone(out) {
-        flash("", out.note);
-        if (!out.stayed) nav("#/sessions/" + encodeURIComponent(out.id));
-      },
-    });
-  }
-
-  // The same sheet in guard mode: the guard has compacted this terminal and is waiting for the account to carry on with.
-  function openGuardSheet() {
-    if (sheet) { sheet.refresh(); return; }
-    const args = () => {
-      const st = getState(), r = guardRow() || {}, g = r.guard || {}, tm = st.terms || {}, asking = (guardView(guardRow()) || {}).phase === "choose";
-      return { id: curId, account: r.account || "", accounts: [...(tm.accounts || []), { name: "copilot", kind: "copilot", handoff: true }], usage: tm.usage || [], guard: asking ? { percent: g.percent, kind: g.kind, compacted: g.compacted, error: g.error } : null };
-    };
-    sheet = openSwapSheet({ bus, args, mode: "guard", onClose: () => { sheet = null; }, onDone: afterGuardAnswer });
-  }
-  function afterGuardAnswer(out) {
-    flash("", out.note); refreshTerms();
-    if (!out.stayed) { ws.send({ type: "v2_term_list" }); nav("#/sessions/" + encodeURIComponent(out.id)); }
-  }
-  async function stayOnAccount() {                         // the banner's own "Stay": answer "" without opening the sheet
-    const out = swapOutcome(await postJson("/api/v2/term/" + encodeURIComponent(curId) + "/swap", { to: "", reason: "guard" }), curId);
-    if (!out.ok) return flash("err", out.error);
-    afterGuardAnswer(out);
-  }
-  // A new guard question for the terminal on screen opens the sheet once; closing it ("Decide later") leaves the banner to reopen it.
-  function guardAutoOpen() {
-    const gv = guardView(guardRow());
-    if (!gv || gv.phase !== "choose" || sheet || guardSeen.has(gv.key)) return;
-    guardSeen.add(gv.key); openGuardSheet();
-  }
-
   function draw(st) {
     const s = summary();
     if (!s) {
@@ -440,8 +341,6 @@ export function createTermView({ ws, bus, getState, nav, refreshTerms = () => {}
     composer.setRunning(s.status === "running");        // a message sent now is queued (follow-up) and goes in when the turn is over
     composer.setPlaceholder(s.status === "needs_you" ? "Answer the question above first" : s.status === "stopped" ? "Resume the terminal to message it" : s.status === "running" ? (narrow.matches ? "Follow-up: sent when Claude finishes" : "Claude is working. Type a follow-up: it is sent when Claude finishes") : "Message Claude");
     pump(); drawQueue(st); drawNotes();
-    if (sheet) sheet.refresh();
-    else guardAutoOpen();
   }
 
   // ---- server events
@@ -449,11 +348,6 @@ export function createTermView({ ws, bus, getState, nav, refreshTerms = () => {}
   bus.on("v2_term_snapshot", (m) => { if (!mine(m)) return; doc = { items: m.items || [], truncatedBefore: m.truncatedBefore || 0, stats: m.stats || null, loaded: true, error: "" }; setStats(curId, doc.stats); draw(getState()); log.scrollEnd(); });
   bus.on("v2_term_items", (m) => { if (!mine(m)) return; doc = { ...doc, items: upsertItems(doc.items, m.upserts), stats: m.stats || doc.stats }; if (m.stats) setStats(curId, doc.stats); draw(getState()); });      // fresh totals ride with every update: the Context tab reads them
   bus.on("v2_term_status", (m) => { if (mine(m)) draw(getState()); });
-  bus.on("v2_term_swap", (m) => {                       // an account move is running on this terminal: queued messages wait until it is over
-    if (!m || !m.id) return;
-    if (m.step === "done" || m.step === "failed") setTimeout(() => { swapping.delete(m.id); if (m.id === curId) draw(getState()); }, 4000);   // a few seconds more: the carry-on message goes in first
-    else swapping.add(m.id);
-  });
   bus.on("v2_term_error", (m) => { if (mine(m) && m.op === "open") { doc = { ...doc, loaded: true, error: m.code === "no_such_terminal" ? "That terminal no longer exists." : m.error || "Could not open the terminal" }; draw(getState()); } });
 
   function close() { if (curId && opened) ws.send({ type: "v2_term_close", id: curId }); opened = false; raw.hide(); }
@@ -465,15 +359,12 @@ export function createTermView({ ws, bus, getState, nav, refreshTerms = () => {}
       if (id !== curId) {
         if (curId) { drafts.set(curId, composer.getText()); close(); }
         for (const k of Object.keys(sigs)) delete sigs[k];
-        flashEl.hidden = true; if (sheet) sheet.close();
+        flashEl.hidden = true;
         curId = id; wantLimit = 300; doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" }; log.reset(); needsSig = ""; since = null;
         composer.setText(drafts.get(id) || ""); tab = "chat"; tabs.setValue("chat"); opened = false;
-        refreshTerms();                                    // the guard's phase for this terminal (GET /api/terminals)
-        side.show(id);
       }
       if (st.termsLoaded) { const live = (st.v2terms || []).map((t) => t.id); parked.prune(live); queue.prune(live); }
-      if (st.conn !== "open") opened = false; else if (!sideSeen) { sideSeen = true; side.reload(); }
-      if (st.conn !== "open") sideSeen = false;
+      if (st.conn !== "open") opened = false;
       if (curId && isTermId(curId) && st.conn === "open" && !opened) { opened = true; ws.send({ type: "v2_term_open", id: curId, limit: wantLimit }); }
       draw(st);
     },

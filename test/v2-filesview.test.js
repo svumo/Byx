@@ -42,7 +42,7 @@ test("previewKind: markdown by name, everything else by what the server says; an
 test("atPath: what the composer gets when a file is dragged in or sent to the chat", async () => {
   const V = await lib();
   assert.equal(V.atPath("src/app.js"), "@src/app.js "); assert.equal(V.atPath("my dir/a b.txt"), "@\"my dir/a b.txt\" ", "a path with a space is quoted");
-  assert.equal(V.FILE_MIME, "application/x-pi-file");
+  assert.equal(V.FILE_MIME, "application/x-byx-file");
 });
 
 test("errorText: a refusal reads as a sentence, never a raw code", async () => {

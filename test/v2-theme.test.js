@@ -25,11 +25,11 @@ test("resolve: system follows the OS, an explicit choice never does", async () =
 
 test("load and save: kept in localStorage for the first paint, a broken or missing store is just dark", async () => {
   const T = await lib("theme.js");
-  const s = store(); assert.equal(T.load(s), "dark"); T.save(s, "light"); assert.equal(s.m["pi.v2.theme"], "light"); assert.equal(T.load(s), "light");
-  T.save(s, "junk"); assert.equal(s.m["pi.v2.theme"], "dark", "a bad value is never stored");
+  const s = store(); assert.equal(T.load(s), "dark"); T.save(s, "light"); assert.equal(s.m["byx.v2.theme"], "light"); assert.equal(T.load(s), "light");
+  T.save(s, "junk"); assert.equal(s.m["byx.v2.theme"], "dark", "a bad value is never stored");
   const broken = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } };
   assert.equal(T.load(broken), "dark"); T.save(broken, "light");
-  assert.equal(T.load(store({ "pi.v2.theme": "purple" })), "dark");
+  assert.equal(T.load(store({ "byx.v2.theme": "purple" })), "dark");
 });
 
 test("apply: sets data-theme to the resolved theme and the browser chrome colour to match", async () => {

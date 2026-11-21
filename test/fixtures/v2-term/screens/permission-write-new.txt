@@ -1,7 +1,7 @@
 
  ▐▛███▛█   Claude Code v2.1.329
 ▝▜██████▀  Haiku 5.5 · Claude Pro
- ▝▝   ▝▝   C:\Users\user\work
+ ▝▝   ▝▝   C:\Users\you\projects\example-app
 
 
 ❯ Use the Write tool to create a new file named brand-new.txt containing the single word hi. Do not use any other tool.

@@ -1,29 +1,27 @@
-// The @ menu in every composer: type "@" at the start of a word and a list of Projects, Skills, Workflows, Servers and Agents opens
+// The @ menu in every composer: type "@" at the start of a word and a list of Projects, Skills, Servers, Agents and Prompts opens
 // above the box. Arrow keys move, Enter or Tab inserts "@name", Esc closes. The lists are real: the store (projects, servers, terminals,
-// chats), /api/v2/skills and wf_overview, refreshed when the menu opens. The inserted text is a plain "@name" in the message.
+// chats), /api/v2/skills and /api/v2/prompts, refreshed when the menu opens. The inserted text is a plain "@name" in the message.
 import { h } from "../lib/dom.js";
-import { loadSkills, loadWorkflows, loadPrompts } from "../lib/data.js";
-import { visibleWorkflows } from "../lib/wfData.js";
+import { loadSkills, loadPrompts } from "../lib/data.js";
 import { KINDS, EMPTY_TEXT, mentionAt, insertMention, insertPrompt, buildMentionItems, filterMentions } from "../lib/mentionData.js";
 
 let source = null;                 // { ws, getState } set once by app.js
 export const setMentionSource = (s) => { source = s; };
 
-const cache = { t: 0, skills: [], workflows: [], prompts: [], loading: false, loaded: false };
+const cache = { t: 0, skills: [], prompts: [], loading: false, loaded: false };
 let gen = 0;                                                  // bumped by dropPromptCache; a refresh that started before it must not mark its (older) answer as fresh
 export const dropPromptCache = () => { cache.t = 0; gen++; };      // Library calls this after saving, so the next "@" sees the change at once
 async function refresh(onDone) {
   if (!source || cache.loading || (cache.loaded && Date.now() - cache.t < 30000)) return;
   cache.loading = true; const started = gen;
-  const [sk, wf, pr] = await Promise.all([loadSkills(), loadWorkflows(source.ws), loadPrompts()]);
+  const [sk, pr] = await Promise.all([loadSkills(), loadPrompts()]);
   if (sk) cache.skills = sk;
   if (pr) cache.prompts = pr;
-  if (wf) cache.workflows = visibleWorkflows(wf.workflows);
   cache.t = started === gen ? Date.now() : 0; cache.loading = false; cache.loaded = true; onDone();
 }
 function items() {
   const st = source ? source.getState() : {};
-  return buildMentionItems({ projects: st.projects || [], skills: cache.skills, workflows: cache.workflows, servers: st.servers || [], terminals: (st.terms && st.terms.terminals) || [], v2terms: st.v2terms || [], prompts: cache.prompts });
+  return buildMentionItems({ projects: st.projects || [], skills: cache.skills, servers: st.servers || [], terminals: (st.terms && st.terms.terminals) || [], v2terms: st.v2terms || [], prompts: cache.prompts });
 }
 
 /** Wire the menu to a textarea. Safe to call before the app has set a source (the menu simply never opens). */

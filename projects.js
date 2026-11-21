@@ -1,6 +1,7 @@
 // Lists the git repos under the projects root (default ~/Documents/github) so the UI can offer them as projects.
 // Read-only and cheap: it only looks at <repo>/.git/HEAD and .git/config. Worktrees (where .git is a file) are skipped on purpose.
 const fs = require("fs"), path = require("path"), { spawnSync } = require("child_process");
+const { scrubEnv } = require("./child-env");
 
 function branchOf(gitDir) {
   try {
@@ -43,7 +44,7 @@ function createProject(root, rawName) {
   const dir = path.join(root, name);
   try { fs.mkdirSync(root, { recursive: true }); fs.mkdirSync(dir); }
   catch (e) { return { ok: false, error: e.code === "EEXIST" ? "a folder called " + name + " already exists" : "could not create the folder: " + e.code }; }
-  const r = spawnSync("git", ["init", "-b", "main"], { cwd: dir, encoding: "utf8", windowsHide: true, timeout: 15000 });
+  const r = spawnSync("git", ["init", "-b", "main"], { cwd: dir, encoding: "utf8", windowsHide: true, timeout: 15000, env: scrubEnv(process.env) });
   if (r.status !== 0) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} return { ok: false, error: "git init failed: " + String(r.stderr || r.error || "").trim().slice(0, 160) }; }
   const g = path.join(dir, ".git");
   return { ok: true, project: { name, path: dir, branch: branchOf(g), repo: "" } };

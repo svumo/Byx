@@ -8,9 +8,8 @@ const { pathToFileURL } = require("url");
 
 const lib = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", f)).href);
 const T = require("../v2/transcript.js");
-const { suggestSwap: serverSuggest, withSuggest: serverWith } = require("../usage.js");
 
-const realItems = () => { const n = T.createNormalizer(); n.push(fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", "transcript-real.jsonl"), "utf8")); return n.items(); };
+const realItems = () => { const n = T.createNormalizer(); n.push(fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", "transcript-sample.jsonl"), "utf8")); return n.items(); };
 
 test("createNoteBox: bounded, oldest first out, taken once, and forgotten for terminals that are gone", async () => {
   const { createNoteBox } = await lib("termData.js");
@@ -23,16 +22,16 @@ test("createNoteBox: bounded, oldest first out, taken once, and forgotten for te
   assert.deepEqual([box.take("t2").length, box.take("t3").length, box.take("t9").length], [0, 1, 1], "a removed terminal's notes are dropped");
 });
 
-test("viewAccount: a terminal chat shows the terminal's own account and never a pi chat's remembered one; a new terminal chat never shows another account", async () => {
+test("viewAccount: a terminal chat shows the terminal's own account and never an earlier chat's remembered one; a new terminal chat never shows another account", async () => {
   const { viewAccount } = await lib("termData.js");
   const terms = [{ id: "t5", account: "work" }, { id: "t6", account: "" }];
-  assert.equal(viewAccount({ routeId: "t5", terms, own: { acc: "personal", known: true }, fallback: "spare" }), "work");
-  assert.equal(viewAccount({ routeId: "t5", terms: [], own: null, fallback: "spare" }), "spare", "not in the list yet: the account new chats start on");
-  assert.equal(viewAccount({ routeId: "t6", terms, own: { acc: "personal", known: true }, fallback: "spare" }), "spare", "a pi record is never read for a terminal id");
-  assert.equal(viewAccount({ routeId: "7", terms, own: { acc: "personal", known: true }, fallback: "spare" }), "personal"); assert.equal(viewAccount({ routeId: "7", terms, own: { acc: "x", known: false }, fallback: "spare" }), "spare");
+  assert.equal(viewAccount({ routeId: "t5", terms, own: { acc: "spare", known: true }, fallback: "default" }), "work");
+  assert.equal(viewAccount({ routeId: "t5", terms: [], own: null, fallback: "default" }), "default", "not in the list yet: the account new chats start on");
+  assert.equal(viewAccount({ routeId: "t6", terms, own: { acc: "spare", known: true }, fallback: "default" }), "default", "an earlier record is never read for a terminal id");
+  assert.equal(viewAccount({ routeId: "7", terms, own: { acc: "spare", known: true }, fallback: "default" }), "spare"); assert.equal(viewAccount({ routeId: "7", terms, own: { acc: "x", known: false }, fallback: "default" }), "default");
 });
 
-test("isTermId only accepts terminal ids, never a pi chat id", async () => {
+test("isTermId only accepts terminal ids, never an earlier chat id", async () => {
   const { isTermId } = await lib("termData.js");
   assert.ok(isTermId("t7")); assert.ok(isTermId("t12345678"));
   for (const bad of ["7", "", null, undefined, "t", "t1x", "tt1", "T1", "/t1", "t123456789"]) assert.equal(isTermId(bad), false, String(bad));
@@ -40,10 +39,10 @@ test("isTermId only accepts terminal ids, never a pi chat id", async () => {
 
 test("reduceTerms: list replaces, state patches by id, status and snapshot carry a whole summary, created adds", async () => {
   const { reduceTerms, termRows, needsYouCount } = await lib("termData.js");
-  let l = reduceTerms([], { type: "v2_term_list", terminals: [{ id: "t1", status: "idle", name: "a", cwd: "C:\\x", account: "spare", createdAt: 5 }, { id: "t2", status: "running", name: "b" }] });
+  let l = reduceTerms([], { type: "v2_term_list", terminals: [{ id: "t1", status: "idle", name: "a", cwd: "C:\\x", account: "default", createdAt: 5 }, { id: "t2", status: "running", name: "b" }] });
   assert.equal(l.length, 2);
-  l = reduceTerms(l, { type: "v2_term_state", id: "t1", status: "needs_you", needs: { kind: "permission" }, failure: null, name: "a2", project: "pi-web" });
-  assert.equal(l[0].status, "needs_you"); assert.equal(l[0].name, "a2"); assert.equal(l[0].project, "pi-web"); assert.equal(l[0].cwd, "C:\\x", "fields the state message does not carry are kept");
+  l = reduceTerms(l, { type: "v2_term_state", id: "t1", status: "needs_you", needs: { kind: "permission" }, failure: null, name: "a2", project: "byx" });
+  assert.equal(l[0].status, "needs_you"); assert.equal(l[0].name, "a2"); assert.equal(l[0].project, "byx"); assert.equal(l[0].cwd, "C:\\x", "fields the state message does not carry are kept");
   assert.equal(needsYouCount(l), 1);
   l = reduceTerms(l, { type: "v2_term_status", id: "t2", summary: { id: "t2", status: "failed", failure: { kind: "rate_limit" } } });
   assert.equal(l[1].status, "failed");
@@ -60,7 +59,7 @@ test("statusOf maps a Claude terminal row to the colours: needs amber, failed re
   const { statusOf } = await lib("group.js");
   const m = { running: "running", needs_you: "needs", failed: "failed", stopped: "stopped", idle: "idle", starting: "idle" };
   for (const [c, want] of Object.entries(m)) assert.equal(statusOf({ cstatus: c }), want, c);
-  assert.equal(statusOf({ running: true }), "running", "pi chats are unchanged");
+  assert.equal(statusOf({ running: true }), "running", "earlier chats are unchanged");
 });
 
 test("upsertItems replaces by id in place and appends new ids", async () => {
@@ -84,21 +83,19 @@ test("buildTimeline on the captured real transcript: user bubble, text, a folded
   assert.ok(runningSince(items.slice(0, 4)) > 0, "a user message after the last turn_end means a turn is running");
 });
 
-test("buildTimeline: consecutive tool calls fold into one group that keeps its key as it grows; sidechain is hidden and counted; swap and compact rows", async () => {
-  const { buildTimeline, toolsSummary, swapTrail } = await lib("termData.js");
+test("buildTimeline: consecutive tool calls fold into one group that keeps its key as it grows; sidechain is hidden and counted; compact rows", async () => {
+  const { buildTimeline, toolsSummary } = await lib("termData.js");
   const tu = (id, status = "done") => ({ type: "tool_use", id, name: id === "k2" ? "Grep" : "Read", label: id, input: {}, status, result: status === "running" ? null : { text: "", isError: status === "error" } });
   const items = [{ type: "message", id: "a1", role: "assistant", at: 1, blocks: [tu("k1"), tu("k2", "running")] }];
   let tl = buildTimeline(items); assert.equal(tl.length, 1); const key = tl[0].key;
   assert.deepEqual(toolsSummary(tl[0].steps), { names: "Read, Grep", n: 2, running: 1, failed: 0 });
   items.push({ type: "message", id: "a2", role: "assistant", at: 2, blocks: [tu("k3", "error")] });
   items.push({ type: "message", id: "s1", role: "assistant", at: 3, sidechain: true, blocks: [{ type: "text", text: "subagent" }] });
-  items.push({ type: "swap", id: "swap-5", at: 5, from: "spare", to: "work" }, { type: "compact", id: "c1", at: 6, text: "sum" });
+  items.push({ type: "compact", id: "c1", at: 6, text: "sum" });
   tl = buildTimeline(items);
-  assert.deepEqual(tl.map((e) => e.kind), ["tools", "swap", "compact"]);
+  assert.deepEqual(tl.map((e) => e.kind), ["tools", "compact"]);
   assert.equal(tl[0].key, key); assert.equal(tl[0].steps.length, 3); assert.equal(tl[0].side, 1);
   assert.equal(buildTimeline(items, { sidechain: true }).some((e) => e.kind === "text"), true);
-  assert.deepEqual(swapTrail(items).map((t) => t.name), ["spare", "work"]);
-  assert.equal(swapTrail(items)[1].note, "now"); assert.deepEqual(swapTrail([]), []);
 });
 
 test("pendingTool finds the newest tool call with no result: what a permission dialog is about", async () => {
@@ -133,34 +130,11 @@ test("needsView: a permission card knows its Deny line, so a note to Claude can 
   assert.equal(needsView({ kind: "permission", message: "m", options: [] }).denyN, null);
 });
 
-test("failureView: titles, and moving to another account is offered for a usage limit", async () => {
+test("failureView: titles", async () => {
   const { failureView } = await lib("termData.js");
   assert.equal(failureView(null), null);
-  const f = failureView({ kind: "rate_limit", message: "limit" }); assert.equal(f.title, "Usage limit reached"); assert.equal(f.canMove, true);
+  const f = failureView({ kind: "rate_limit", message: "limit" }); assert.equal(f.title, "Usage limit reached");
   assert.equal(failureView({ kind: "weird", message: "x" }).title, "The last turn failed");
-});
-
-test("the page reads the server's suggestion for an account (usage_all rows carry `suggest`) and never recomputes it", async () => {
-  const { suggestionFor } = await lib("termData.js");
-  const rows = serverWith([{ id: "spare", kind: "claude", pct5h: 94 }, { id: "work", kind: "claude", pct5h: 31 }, { id: "personal", kind: "claude", pct5h: 78 }, { id: "glm", kind: "glm", pct5h: 5 }, { id: "bad", kind: "claude", pct5h: 10, error: "x" }]);
-  for (const cur of ["spare", "work", "personal", "glm", "nobody"]) { const a = suggestionFor(rows, cur), b = serverSuggest(rows, { current: cur }); assert.equal(a && a.to, b && b.to, cur); }
-  assert.equal(suggestionFor(rows, "spare").to, "work"); assert.equal(suggestionFor(undefined, "spare"), null); assert.equal(suggestionFor([{ id: "spare", pct5h: 99 }], "spare"), null, "no suggest from the server, none on the page");
-  const mod = fs.readFileSync(path.join(__dirname, "..", "web", "src", "lib", "termData.js"), "utf8"); assert.ok(!/export function suggestSwap/.test(mod), "the page has no copy of the rule");
-});
-
-test("swap sheet rows: current and logged-out accounts are disabled, the most free one is tagged and preselected", async () => {
-  const { swapRows, canSwapNow, swapBlockedReason, swapOutcome } = await lib("termData.js");
-  const accounts = [{ name: "spare", loggedIn: true }, { name: "work", loggedIn: true }, { name: "personal", loggedIn: false }];
-  const usage = { spare: { pct: 94, resetAt: 0 }, work: { pct: 31, resetAt: 0 }, personal: { pct: 5, resetAt: 0 } };
-  const { rows, pick } = swapRows({ accounts, usage, current: "spare", suggestion: null });
-  assert.deepEqual(rows.map((r) => [r.id, r.disabled, r.tag]), [["spare", true, "Current"], ["work", false, "Most free"], ["personal", true, ""]]);
-  assert.equal(pick, "work"); assert.match(rows[2].sub, /Not logged in/);
-  assert.equal(swapRows({ accounts, usage, current: "spare", suggestion: { to: "personal" } }).pick, "work", "a suggestion for an account that cannot be used is ignored");
-  for (const s of ["idle", "failed", "stopped"]) assert.ok(canSwapNow(s), s);
-  for (const s of ["running", "starting", "needs_you"]) { assert.equal(canSwapNow(s), false, s); assert.ok(swapBlockedReason(s)); }
-  assert.deepEqual(swapOutcome({ ok: false, error: "busy", code: "busy" }, "t1"), { ok: false, error: "busy", code: "busy" });
-  const ok = swapOutcome({ ok: true, id: "t1", from: "a", to: "b", resumed: true }, "t1"); assert.equal(ok.stayed, true); assert.equal(ok.handoff, false);
-  const hand = swapOutcome({ ok: true, id: "t9", previousId: "t1", from: "a", to: "b", handoff: true }, "t1"); assert.equal(hand.stayed, false); assert.match(hand.note, /hand-off/);
 });
 
 test("pushView: unsupported, blocked, server unavailable, off, on", async () => {
@@ -174,54 +148,6 @@ test("pushView: unsupported, blocked, server unavailable, off, on", async () => 
 });
 
 // ---- the usage guard's prompt in the v2 terminal view (web/src/lib/termData.js guard*), fed with what the REAL terminal-guard.js produces
-test("guard prompt: a terminal the guard has compacted (phase choose) becomes a banner and a swap sheet in guard mode; picking and staying map to the v2 swap route's replies (same terminal id)", async () => {
-  const { guardView, guardRows, swapOutcome } = await lib("termData.js");
-  const { createGuard } = require("../terminal-guard");
-  const { createMover } = require("../terminal-move");
-  const os = require("os");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "guard-ui-")), ct = path.join(dir, "ct"); fs.mkdirSync(path.join(ct, "sessions"), { recursive: true }); fs.mkdirSync(path.join(ct, "usage"), { recursive: true });
-  const sid = "00000000-0000-4000-8000-000000000001", transcript = path.join(dir, "t1.jsonl"); fs.writeFileSync(transcript, '{"type":"user"}\n');
-  const rows = new Map(); let n = 1;
-  const t1 = { id: "t1", name: "chat", cwd: dir, account: "spare", sid, model: "sonnet", permissionMode: "auto", allowedTools: [], source: "ui", p: {}, sessionStarted: true, transcript, status: "idle", launchedAt: Date.now() - 60000, guard: null }; rows.set("t1", t1);
-  const info = (t) => ({ id: t.id, live: !!t.p, source: t.source, login: null, needsLogin: false, guard: t.guard || null, account: t.account });
-  const T = { list: () => [...rows.values()].map(info), get: (id) => rows.get(id) || null, info,
-    setGuard: (id, g) => { rows.get(id).guard = g || null; return true; },
-    async typeLine(id) { setTimeout(() => fs.appendFileSync(rows.get(id).transcript, '{"type":"system","subtype":"compact_boundary"}\n'), 20); },
-    interrupt() { return true; }, write() {}, accounts: async () => [{ name: "spare", loggedIn: true }, { name: "work", loggedIn: true }, { name: "personal", loggedIn: false }],
-    copyTranscript: () => ({ ok: true, sid }), create: (c) => { const id = "t" + ++n; const t = { ...t1, id, account: c.account, guard: null }; rows.set(id, t); return t; },
-    kill: (id) => { rows.get(id).p = null; }, setAccount: (id, a) => { rows.get(id).account = a; return true; }, resume: (id) => { rows.get(id).p = {}; return rows.get(id); }, waitReady: async () => {}, submit: async () => {} };
-  let M = null;
-  const G = createGuard({ terminals: T, dir: ct, limitPct: 93, compactMs: 400, sleep: () => new Promise((r) => setTimeout(r, 5)), move: (...a) => M.move(...a), autoMove: false });
-  M = createMover({ terms: T, usage: (f) => G.usage(f), limitPct: 93 });
-  const future = new Date(Date.now() + 3 * 3600 * 1000).toISOString();
-  const rec = (profile, sess, percent) => fs.writeFileSync(path.join(ct, "sessions", sess + ".json"), JSON.stringify({ id: sess, profile, usage: { kind: "five_hour", resetsAt: future, percent }, seenAt: Date.now() }));
-  rec("default", sid, 94); rec("work", "00000000-0000-4000-8000-0000000000aa", 31);
-  G.tick();
-  assert.equal(guardView(info(t1)).phase, "compacting", "while it saves the chat the page only says so");
-  for (let i = 0; i < 100 && !(t1.guard && t1.guard.phase === "choose"); i++) await new Promise((r) => setTimeout(r, 10));
-  const gv = guardView(info(t1));
-  assert.equal(gv.phase, "choose"); assert.match(gv.title, /spare is at 94% of its 5-hour limit/); assert.match(gv.text, /compacted/); assert.ok(gv.key.startsWith("t1:"), "one key per terminal and usage window: the sheet opens once for it");
-  assert.equal(guardView({ ...info(t1), guard: { ...t1.guard, phase: "declined" } }), null, "declined: nothing to show");
-  const usage = await G.usage(true), accounts = ["spare", "work", "personal"];
-  const { rows: list, pick } = guardRows({ accounts, usage, current: "spare" });
-  assert.deepEqual(list.map((r) => [r.id, r.disabled, r.tag]), [["spare", true, "Current"], ["work", false, "Most free"], ["personal", true, ""]]);
-  assert.equal(pick, "work"); assert.match(list[2].sub, /Not logged in/);
-  const full = guardRows({ accounts, usage: usage.map((u) => (u.name === "work" ? { ...u, percent: 95, ok: false } : u)), current: "spare" });
-  assert.deepEqual([full.rows[1].disabled, full.rows[1].tag, full.pick], [true, "Too full", ""], "an account at the stop point too cannot be picked, so nothing is preselected");
-  // what the page does with the two answers
-  const moved = await G.choose("t1", "work");
-  const out = swapOutcome(moved, "t1");
-  assert.equal(out.ok, true); assert.equal(out.stayed, true, "the move keeps the terminal id: the page stays where it is"); assert.equal(out.id, "t1"); assert.equal(out.to, "work"); assert.match(out.note, /Resumed on work/); assert.equal(rows.size, 1, "no second terminal");
-  assert.equal(guardView({ ...info(t1), live: true }), null, "a live terminal that moved needs no banner");
-  const ho = guardView({ ...info(t1), live: true, guard: { ...t1.guard, handoff: true } }); assert.equal(ho.phase, "moved"); assert.match(ho.text, /new terminal on work was started with a short hand-off note; this one stayed as it was/, "after a hand-off the old terminal is still live on the old account: every device is told");
-  const gm = guardView({ ...info(t1), live: false }); assert.equal(gm.phase, "moved"); assert.equal(gm.title, "spare hit its 5-hour limit (94%)."); assert.match(gm.text, /moved to work\. This terminal is stopped: resume it/);
-  assert.match(guardView({ ...info(t1), live: true, guard: { ...t1.guard, error: "the carry-on message was not sent" } }).error, /carry-on/, "a live moved terminal speaks up only when something went wrong");
-  assert.equal(guardView({ id: "t1", live: true, account: "work", guard: { phase: "arrived", percent: 94 } }), null, "the retired arrived phase shows nothing");
-  const stay = swapOutcome({ ok: true, declined: true }, "t1"); assert.deepEqual([stay.ok, stay.declined, stay.stayed, stay.id], [true, true, true, "t1"]);
-  assert.deepEqual([swapOutcome({ ok: false, error: "work is at 95% of its limit too" }, "t1").ok, swapOutcome(null, "t1").error], [false, "the move failed"]);
-  fs.rmSync(dir, { recursive: true, force: true });
-});
-
 test("needsView: a question with the transcript's form shows every question; without it the screen's page is a one-question form; plan and review get their own shape", async () => {
   const { needsView } = await lib("termData.js");
   const qs = [{ question: "Which colour?", header: "Colour", multiSelect: false, options: [{ label: "Red", description: "warm" }, { label: "Blue", description: "calm" }] }, { question: "Which toppings?", header: "Top", multiSelect: true, options: [{ label: "Ham", description: "" }, { label: "Egg", description: "" }] }];

@@ -1,5 +1,5 @@
 "use strict";
-// The live browser: a real Chrome that pi-web owns, which an agent drives through the pi-browser MCP server (scripts/browser-mcp.js) and the person watches,
+// The live browser: a real Chrome that Byx owns, which an agent drives through the byx-browser MCP server (scripts/browser-mcp.js) and the person watches,
 // and can take over, in the Web tab of the chat's side panel. One browser per chat (terminal id), up to three at once.
 //
 //   agent  --MCP tools--> scripts/browser-mcp.js --HTTP /api/browser-agent/<tool>--> here --CDP--> Chrome
@@ -8,17 +8,27 @@
 // Safety, in the order it matters:
 //   * Chrome runs headless, in one of three fixed, reused profile folders (chrome-profile.js explains why they are fixed), and every start wipes cookies, cache and
 //     site storage, so an agent always starts signed out. Nothing the person signs in to survives the session.
-//   * Every request the page makes is paused and checked against v2/livebrowser-policy.js (no tailnet names or addresses, no pi-web's own port, http/https only).
+//   * Every request the page makes is paused and checked against v2/livebrowser-policy.js (SG-7): the name is resolved and every answer must be a PUBLIC address (no loopback, private,
+//     link-local, tailnet or IPv4-mapped-private address, however it is spelled), every redirect hop is checked again, http/https only, never Byx's own port or the browser's debugging port.
+//     The address Chrome really connected to is checked too, and the page may never be left on chrome:, file:, devtools: or view-source:.
 //   * The agent's door is its own route with a key derived from this process's secret and the terminal id; it is not the host token, and it opens nothing but this module.
 //   * The agent never types into a password field; sign-in is the person's job (Take over, type, hand back). Downloads are refused, pop-ups are closed.
 //   * Page text handed to the agent is marked as untrusted by the MCP server.
 const fs = require("fs"), path = require("path"), crypto = require("crypto"), http = require("http");
 const { spawn } = require("child_process");
+const { scrubEnv } = require("../child-env");
 const { withProfile, killHolders } = require("../chrome-profile");
 const { connect } = require("./cdp");
 const POLICY = require("./livebrowser-policy");
 const PAGE = require("./livebrowser-page");
 const { readBody } = require("../http-kit");
+
+// The Chrome or Edge on this machine (BYX_CHROME overrides), or null.
+function defaultFindBrowser() {
+  const c = [process.env.BYX_CHROME, "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
+    "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].filter(Boolean);
+  return c.find((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } }) || null;
+}
 
 const VIEW = { w: 1280, h: 800 };      // where a browser starts, until a viewer says how wide its picture is
 /** The page size that suits a picture `width` CSS pixels wide on a screen of density `dpr`. Chrome's screencast always draws one pixel per CSS pixel of the page (it ignores the screen's
@@ -47,9 +57,11 @@ function getJson(url) {
 
 function createLiveBrowser(o = {}) {
   const log = o.log || (() => {}), audit = o.audit || (() => {});
-  const findBrowser = o.findBrowser || (() => require("../workflow/shots").findBrowser());
+  const findBrowser = o.findBrowser || defaultFindBrowser;
   const idleMs = o.idleMs != null ? o.idleMs : 15 * 60 * 1000;
-  const policyOpts = () => ({ blockedPorts: [...(o.blockedPorts || [])], blockedHosts: [...(o.blockedHosts || [])] });
+  // SG-7: loopback is forbidden unless the host opted in (BYX_BROWSER_ALLOW_LOCALHOST=1, or allowLoopback: true in tests). The browser's own debugging port is always off limits.
+  const allowLoopback = o.allowLoopback !== undefined ? !!o.allowLoopback : process.env.BYX_BROWSER_ALLOW_LOCALHOST === "1";
+  const policyOpts = (s) => ({ allowLoopback, lookup: o.lookup, blockedPorts: [...(o.blockedPorts || []), ...(s && s.port ? [s.port] : [])], blockedHosts: [...(o.blockedHosts || [])] });
   const secret = crypto.randomBytes(32);
   const keyFor = (id) => crypto.createHmac("sha256", secret).update("browser:" + id).digest("hex");
   const keyOk = (id, got) => { const a = Buffer.from(keyFor(id)), b = Buffer.from(String(got || "")); return a.length === b.length && crypto.timingSafeEqual(a, b); };
@@ -67,7 +79,7 @@ function createLiveBrowser(o = {}) {
               let release; const held = new Promise((r) => { release = r; });
               withProfile(slot, (dir) => { resolve({ dir, release, slot }); return held; }, { waitMs: 300, base: o.chromeDir, staleMs: 60000 }).catch(reject);
             });
-          } catch { /* in use (by another chat, or another pi-web process): try the next */ }
+          } catch { /* in use (by another chat, or another Byx process): try the next */ }
         }
         await sleep(300);
       } while (Date.now() < until);
@@ -80,7 +92,7 @@ function createLiveBrowser(o = {}) {
   };
 
   async function boot(s) {
-    const exe = findBrowser(); if (!exe) throw fail("no Chrome or Edge is installed on this computer (set PI_CHROME to its path)", { code: "no_browser" });
+    const exe = findBrowser(); if (!exe) throw fail("no Chrome or Edge is installed on this computer (set BYX_CHROME to its path)", { code: "no_browser" });
     const L = await lease(); s.lease = L;
     try {
       const profile = L.dir, portFile = path.join(profile, "DevToolsActivePort");      // the fixed folder withProfile handed over (test/chrome-profile.test.js guards this)
@@ -89,7 +101,7 @@ function createLiveBrowser(o = {}) {
       const args = ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--mute-audio", "--disable-extensions", "--disable-sync", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--window-size=" + VIEW.w + "," + VIEW.h, "about:blank"];
       let port = 0;
       for (let attempt = 0; attempt < 2 && !port; attempt++) {
-        const proc = spawn(exe, args, { windowsHide: true, stdio: "ignore" }); s.proc = proc;
+        const proc = spawn(exe, args, { windowsHide: true, stdio: "ignore", env: scrubEnv(process.env) }); s.proc = proc;
         proc.on("exit", () => { if (!s.closed && s.proc === proc) teardown(s, "The browser was closed."); });
         proc.on("error", () => { if (!s.closed && s.proc === proc) teardown(s, "The browser could not be started."); });
         for (let i = 0; i < 70 && !port; i++) { await sleep(150); port = portOf(L.dir); if (s.closed) throw fail("closed while starting"); }
@@ -116,9 +128,18 @@ function createLiveBrowser(o = {}) {
     await soft(c.send("Storage.clearDataForOrigin", { origin: "*", storageTypes: "all" }));
     await soft(c.send("Page.setDownloadBehavior", { behavior: "deny" }));
     // every request the page makes is paused and checked
-    c.on("Fetch.requestPaused", (p) => {
-      const r = POLICY.checkRequest(p.request && p.request.url, policyOpts());
-      if (r.ok) soft(c.send("Fetch.continueRequest", { requestId: p.requestId })); else { s.blockedCount = (s.blockedCount || 0) + 1; soft(c.send("Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" })); }
+    // (a redirect is a new request, so it is paused and judged again: every hop, and the DNS answer for each, goes through the same guard)
+    const guard = POLICY.createRequestGuard({ opts: () => policyOpts(s), send: (m, params) => soft(c.send(m, params)), onBlock: (url, why) => { s.blockedCount = (s.blockedCount || 0) + 1; log("livebrowser: " + s.id + " blocked a request (" + String(why).slice(0, 120) + ")"); } });
+    c.on("Fetch.requestPaused", (p) => { guard(p); });
+    // what Chrome really connected to: a name that answered differently the second time (DNS rebinding) is caught here, the page is dropped and nothing of it is shown
+    c.on("Network.responseReceived", (p) => {
+      const r = p && p.response, why = r && POLICY.remoteAddressRefusal(r.remoteIPAddress, policyOpts(s), r.remotePort);
+      if (why) { s.blockedCount = (s.blockedCount || 0) + 1; log("livebrowser: " + s.id + " dropped a page that connected to a forbidden address (" + String(why).slice(0, 100) + ")"); soft(c.send("Page.stopLoading")); soft(c.send("Page.navigate", { url: "about:blank" })); }
+    });
+    // the page itself may never be left on chrome:, file:, devtools:, view-source: ...
+    c.on("Page.frameNavigated", (p) => {
+      const f = p && p.frame; if (!f || f.parentId) return;
+      const why = POLICY.topFrameRefusal(f.url); if (why) { s.blockedCount = (s.blockedCount || 0) + 1; soft(c.send("Page.navigate", { url: "about:blank" })); }
     });
     await c.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
     c.on("Page.frameStartedLoading", () => { s.loading = true; announce(s); });
@@ -133,7 +154,7 @@ function createLiveBrowser(o = {}) {
       else if (!s.pushTimer) s.pushTimer = setTimeout(() => { s.pushTimer = null; if (!s.closed) { s.lastPushAt = Date.now(); pushFrame(s); } }, wait);
     });
     // title and address come from the browser's own target info; pop-ups are closed (a link that opens a new tab opens in this one instead)
-    c.on("Page.windowOpen", (p) => { const c2 = POLICY.checkUrl(p.url, policyOpts()); if (c2.ok) soft(c.send("Page.navigate", { url: c2.url })); });
+    c.on("Page.windowOpen", (p) => { POLICY.checkUrlAsync(p.url, policyOpts(s)).then((c2) => { if (c2.ok && !s.closed) soft(c.send("Page.navigate", { url: c2.url })); }, () => {}); });
     const b = s.bcdp;
     b.on("Target.targetInfoChanged", (p) => { const t = p.targetInfo; if (t && t.targetId === s.targetId) { s.url = t.url || s.url; s.title = t.title || ""; announce(s); } });
     b.on("Target.targetCreated", (p) => {
@@ -214,7 +235,7 @@ function createLiveBrowser(o = {}) {
   async function go(s, url) {
     const loaded = s.cdp.once("Page.loadEventFired", 20000).catch(() => null);
     const r = await s.cdp.send("Page.navigate", { url });
-    if (r.errorText) throw fail(/BLOCKED_BY_CLIENT/.test(r.errorText) ? "pi-web's browser rules blocked that address" : "could not load the page (" + r.errorText.replace(/^net::/, "") + ")");
+    if (r.errorText) throw fail(/BLOCKED_BY_CLIENT/.test(r.errorText) ? "byx's browser rules blocked that address" : "could not load the page (" + r.errorText.replace(/^net::/, "") + ")");
     await loaded; await sleep(350);
   }
   async function mouse(s, type, x, y, extra) { await s.cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, ...(extra || {}) }); }
@@ -236,7 +257,7 @@ function createLiveBrowser(o = {}) {
   async function doTool(s, tool, a) {
     switch (tool) {
       case "navigate": {
-        const c = POLICY.checkUrl(a.url, policyOpts()); if (!c.ok) throw fail(c.error);
+        const c = await POLICY.checkUrlAsync(a.url, policyOpts(s)); if (!c.ok) throw fail(c.error);
         act(s, "agent", "Open " + c.url.slice(0, 100)); await go(s, c.url); return { ...(await brief(s)), loaded: true };
       }
       case "back": { act(s, "agent", "Go back"); await evalIn(s, "history.back()"); await sleep(600); return await brief(s); }
@@ -331,7 +352,7 @@ function createLiveBrowser(o = {}) {
       const h = await s.cdp.send("Page.getNavigationHistory"), i = h.currentIndex + (m.action === "back" ? -1 : 1), e = h.entries[i];
       if (e) { await s.cdp.send("Page.navigateToHistoryEntry", { entryId: e.id }); act(s, "you", m.action === "back" ? "Back" : "Forward"); } return;
     }
-    const c = POLICY.checkUrl(m.url, policyOpts()); if (!c.ok) throw fail(c.error);
+    const c = await POLICY.checkUrlAsync(m.url, policyOpts(s)); if (!c.ok) throw fail(c.error);
     act(s, "you", "Open " + c.url.slice(0, 100)); await s.cdp.send("Page.navigate", { url: c.url });
   }
 
@@ -349,7 +370,7 @@ function createLiveBrowser(o = {}) {
       if (op === "open") {
         reply({ type: "v2_web_state", id, open: true, starting: true });
         const s = await ensure(id); if (!s.viewers.has(reply)) addViewer(s, reply, ws);
-        if (m.url) { const c = POLICY.checkUrl(m.url, policyOpts()); if (!c.ok) throw fail(c.error); act(s, "you", "Open " + c.url.slice(0, 100)); await s.cdp.send("Page.navigate", { url: c.url }); }
+        if (m.url) { const c = await POLICY.checkUrlAsync(m.url, policyOpts(s)); if (!c.ok) throw fail(c.error); act(s, "you", "Open " + c.url.slice(0, 100)); await s.cdp.send("Page.navigate", { url: c.url }); }
         return;
       }
       const s = S.get(id); if (!s || s.closed) return reply({ type: "v2_web_state", id, open: false });
@@ -363,10 +384,10 @@ function createLiveBrowser(o = {}) {
   }
 
   // ---- the agent's door
-  /** POST /api/browser-agent/<tool>. Headers: x-pi-terminal (the chat id), Authorization: Bearer <key from mcpFor>. Replies { ok, result } or { ok:false, error }. */
+  /** POST /api/browser-agent/<tool>. Headers: x-byx-terminal (the chat id), Authorization: Bearer <key from mcpFor>. Replies { ok, result } or { ok:false, error }. */
   async function handleAgent(req, res, url, { sendJson }) {
     if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "POST only" });
-    const tool = decodeURIComponent(url.pathname.slice("/api/browser-agent/".length)), id = String(req.headers["x-pi-terminal"] || "");
+    const tool = decodeURIComponent(url.pathname.slice("/api/browser-agent/".length)), id = String(req.headers["x-byx-terminal"] || "");
     const bearer = /^Bearer (.+)$/.exec(String(req.headers.authorization || ""));
     if (!ID.test(id) || !bearer || !keyOk(id, bearer[1])) return sendJson(res, 403, { ok: false, error: "not allowed" });
     let args; try { args = await readBody(req, { limit: 20000 }); } catch (e) { return sendJson(res, 400, { ok: false, error: "bad request" }); }
@@ -378,14 +399,14 @@ function createLiveBrowser(o = {}) {
   /** What a terminal needs to reach its browser: an MCP definition for claude, and the environment the MCP server reads. */
   function mcpFor(id, { url, script, node = process.execPath }) {
     return {
-      config: { mcpServers: { "pi-browser": { command: node, args: [String(script).replace(/\\/g, "/")] } } },
-      env: { PI_BROWSER_URL: url, PI_BROWSER_KEY: keyFor(id), PI_BROWSER_TERM: id },
+      config: { mcpServers: { "byx-browser": { command: node, args: [String(script).replace(/\\/g, "/")] } } },
+      env: { BYX_BROWSER_URL: url, BYX_BROWSER_KEY: keyFor(id), BYX_BROWSER_TERM: id },
     };
   }
 
   function start() { if (!sweeper) { sweeper = setInterval(() => { for (const s of [...S.values()]) if (!s.closed && !s.viewers.size && !s.busy && Date.now() - s.lastAct > idleMs) teardown(s, "Closed after being idle."); }, 30000); if (sweeper.unref) sweeper.unref(); } }
-  function stop() { if (sweeper) { clearInterval(sweeper); sweeper = null; } for (const s of [...S.values()]) teardown(s, "pi-web is stopping."); }
+  function stop() { if (sweeper) { clearInterval(sweeper); sweeper = null; } for (const s of [...S.values()]) teardown(s, "byx is stopping."); }
   return { handleWs, handleAgent, matchesAgent, mcpFor, agentCall, start, stop, keyFor, session, ensure, _S: S };
 }
 
-module.exports = { createLiveBrowser, VIEW, pickView };
+module.exports = { createLiveBrowser, VIEW, pickView, findBrowser: defaultFindBrowser };

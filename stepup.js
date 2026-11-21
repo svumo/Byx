@@ -1,14 +1,15 @@
-// Step-up second factor for pi-web: a TOTP code (RFC 6238, the kind an authenticator app shows) on top of the Tailscale identity.
+// Step-up second factor for Byx: a TOTP code (RFC 6238, the kind an authenticator app shows) on top of the Tailscale identity.
 // Why: Tailscale identity says "a device of mine"; this says "and I am holding my phone". A stolen/compromised tailnet device alone is not enough.
 //
-//   ~/.pi-web-totp          active secret. Its existence turns step-up ON for pages, API and WebSocket.
-//   ~/.pi-web-totp.pending  secret written by totp-setup.js. Does nothing until the first correct code is entered at /unlock,
+//   ~/.byx-totp          active secret. Its existence turns step-up ON for pages, API and WebSocket.
+//   ~/.byx-totp.pending  secret written by totp-setup.js. Does nothing until the first correct code is entered at /unlock,
 //                           which promotes it to active. So enrolling can never lock you out.
 //
 // Unlocking sets a cookie that is HMAC-signed with a key derived from the secret and bound to (login, tailnet IP): it is useless from another
 // device, and replacing the secret invalidates every cookie. Wrong codes are rate-limited; a code can be used once.
 const crypto = require("crypto");
 const fs = require("fs");
+const { writeSecretFile } = require("./secure-file");
 
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 function b32encode(buf) {
@@ -49,14 +50,21 @@ function totpMatch(key, code, nowMs, { window = 1, period = 30, digits = 6 } = {
 const b64u = (b) => Buffer.from(b).toString("base64url");
 
 // The unlock cookie: its name, and the header that clears it (lock now, the panic switch). One place, so a flag change cannot miss one of them.
-const COOKIE = "pi_step";
+const COOKIE = "byx_step";
 const clearCookie = (secure) => COOKIE + "=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" + (secure ? "; Secure" : "");
 
 // `onEvent` (optional) receives the typed audit events: { type: "unlocked"|"lockout"|"global_lockout"|"revoke_all"|"totp_enrolled", ident, ... }.
 // They are what the Security screen's audit log is built from; `log` stays free text for server.log and nothing parses it.
 // `passkeys` (optional) is a second way to pass the gate: { enabled(): bool, material(): string }. material() changes whenever a passkey is
 // added/removed so existing cookies stop working; see passkeys.js. Either factor on its own switches step-up on.
-function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = () => {}, onEvent = () => {}, maxFails = 5, lockMs = 5 * 60 * 1000, globalFails = 20, globalLockMs = 15 * 60 * 1000, passkeys = { enabled: () => false, material: () => "" } }) {
+//
+// SG-2: the second factor is MANDATORY. With no factor configured, valid() is false for everyone (nobody is "unlocked by default"); gate.js then serves only the
+// loopback /setup page. `allowOff: true` exists for unit tests of this module only and server.js never passes it.
+// SG-4: `identOf(req)` -> { key, bind } | null is the VERIFIED identity (gate.js: tailscale whois, see auth.js). Failed-code lockouts are counted per key (login + device), the unlock cookie
+// is bound to `bind` (login + device + ip), and a request with no verified identity can neither get a cookie nor pass one. Without `identOf` (this module on its own, in unit tests) the old
+// header-derived identity is used.
+// SG-3: csrfToken(req) is a per-session token derived from the unlock cookie (HMAC with the same key family); it is handed only to the unlocked page and has to come back on every state-changing call.
+function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = () => {}, onEvent = () => {}, maxFails = 5, lockMs = 5 * 60 * 1000, globalFails = 20, globalLockMs = 15 * 60 * 1000, passkeys = { enabled: () => false, material: () => "" }, identOf = null, allowOff = false }) {
   const pendingFile = file + ".pending";
   const emit = (e) => { try { onEvent(e); } catch { /* the audit tap must never break sign-in */ } };
   let cache = { at: -1e12, active: null, pending: null };
@@ -70,28 +78,31 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
   // A corrupt/unreadable active secret must FAIL CLOSED (everything locked), never silently switch step-up off.
   const broken = () => load().active === null;
   const enabled = () => { const a = load().active; return a === null || !!a || passkeys.enabled(); };
-  const ident = (req) => String(req.headers["tailscale-user-login"] || "").toLowerCase() + "|" + String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  const legacyId = (req) => { const k = String(req.headers["tailscale-user-login"] || "").toLowerCase() + "|" + String(req.headers["x-forwarded-for"] || "").split(",")[0].trim(); return { key: k, bind: k }; };
+  const idOf = (req) => (identOf ? identOf(req) : legacyId(req));
+  const ident = (req) => { const i = idOf(req); return i ? i.key : "unverified"; };      // lockout key and audit name
+  const bindOf = (req) => { const i = idOf(req); return i ? i.bind : null; };             // what an unlock cookie is tied to
   // Cookie key material = the TOTP secret (if any) + the passkey store's current material (if any). Changing either invalidates every cookie.
   const material = () => { const { active } = load(); if (active === null) return null; if (!active && !passkeys.enabled()) return null; return Buffer.concat([active || Buffer.alloc(0), Buffer.from(String(passkeys.material()))]); };
-  const cookieKey = (secret) => crypto.createHmac("sha256", secret).update("pi-web step-up cookie v1").digest();
+  const cookieKey = (secret) => crypto.createHmac("sha256", secret).update("byx step-up cookie v1").digest();
   const sign = (secret, exp, id) => b64u(crypto.createHmac("sha256", cookieKey(secret)).update(exp + "|" + id).digest());
   function issue(req, secure) {
-    const mat = material(); if (!mat) return null;
+    const mat = material(), bind = bindOf(req); if (!mat || !bind) return null;
     const exp = now() + ttlMs;
-    return COOKIE + "=" + exp + "." + sign(mat, exp, ident(req)) + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" + Math.floor(ttlMs / 1000) + (secure ? "; Secure" : "");
+    return COOKIE + "=" + exp + "." + sign(mat, exp, bind) + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" + Math.floor(ttlMs / 1000) + (secure ? "; Secure" : "");
   }
   // Panic switch: every cookie issued up to now stops working (a cookie's issue time is its expiry minus the lifetime). Kept in a file so a restart does not undo it.
   const revFile = file + ".revoked";
   let revokedAt = 0; try { revokedAt = Number(fs.readFileSync(revFile, "utf8")) || 0; } catch { /* never revoked */ }
   function revokeAll() { revokedAt = now(); try { fs.writeFileSync(revFile, String(revokedAt)); } catch (e) { log("step-up: could not save the revocation time: " + e.message); } log("step-up: every unlocked device was locked (revoke all)"); emit({ type: "revoke_all" }); return revokedAt; }
-  const expiryOf = (req) => { const m = /(?:^|;\s*)pi_step=(\d+)\.([\w-]+)/.exec(String(req.headers.cookie || "")); return m ? Number(m[1]) : 0; };
+  const expiryOf = (req) => { const m = /(?:^|;\s*)byx_step=(\d+)\.([\w-]+)/.exec(String(req.headers.cookie || "")); return m ? Number(m[1]) : 0; };
   function valid(req) {
-    const { active } = load(); if (active === undefined && !passkeys.enabled()) return true; // no factor configured: step-up off
-    const mat = material(); if (!mat) return false;                                           // secret file present but unusable: locked
-    const m = /(?:^|;\s*)pi_step=(\d+)\.([\w-]+)/.exec(String(req.headers.cookie || "")); if (!m) return false;
+    const { active } = load(); if (active === undefined && !passkeys.enabled()) return allowOff; // no factor configured: nobody is unlocked (SG-2); only a unit test may say otherwise
+    const mat = material(), bind = bindOf(req); if (!mat || !bind) return false;               // secret file present but unusable, or no verified identity: locked
+    const m = /(?:^|;\s*)byx_step=(\d+)\.([\w-]+)/.exec(String(req.headers.cookie || "")); if (!m) return false;
     const exp = Number(m[1]); if (!(exp > now()) || exp - now() > ttlMs + 60000) return false;
     if (exp - ttlMs <= revokedAt) return false;                                               // issued before the last revoke-all
-    const want = Buffer.from(sign(mat, exp, ident(req))), got = Buffer.from(m[2]);
+    const want = Buffer.from(sign(mat, exp, bind)), got = Buffer.from(m[2]);
     return want.length === got.length && crypto.timingSafeEqual(want, got);
   }
   const fails = new Map(); let g = { n: 0, until: 0, start: 0 };
@@ -109,9 +120,12 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
   const methods = () => { const L = load(); return { totp: !!L.active, totpPending: !!L.pending && L.active === undefined, passkey: passkeys.enabled() }; };
   const last = { a: -1, p: -1 };                                  // newest time-step accepted, kept per secret (a code is only "used" for the secret it came from)
   // Try a code. Returns { ok } or { ok:false, reason: "bad"|"locked"|"replay"|"off", retryMs? }
-  function attempt(req, code) {
+  // The FIRST authenticator (no active secret, no passkey) is only ever switched on by the loopback setup page (opts.setup, gate.js): a code typed at /unlock from the tailnet is refused with "setup_required",
+  // so nobody who reaches the console first can enrol a second factor of their own (SG-2). Replacing an existing authenticator works from an unlocked session as before.
+  function attempt(req, code, { setup = false } = {}) {
     const L = load(); if (L.active === null) return { ok: false, reason: "broken" };
     if (!L.active && !L.pending) return { ok: false, reason: "off" };
+    if (!L.active && !passkeys.enabled() && !setup) return { ok: false, reason: "setup_required" };
     const id = ident(req), t = now();
     const lk = lockedFor(req); if (lk > 0) return { ok: false, reason: "locked", retryMs: lk };
     // The active secret is tried first. While a replacement is pending (reset in progress) the first correct code from the NEW secret
@@ -128,11 +142,32 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
     } else { log("step-up: unlocked " + id); emit({ type: "unlocked", ident: id, method: "code", name: "" }); }
     return { ok: true };
   }
-  // Create (or replace) the pending secret and return its base32 text. The file is locked down to the owner + SYSTEM before it is kept.
+  // A FRESH code for a dangerous action (the panic switch, a new authenticator QR): the active secret only, never a passkey, a code that was not used before (so the one that just unlocked this
+  // browser does not count: wait for the next), counted in the same lockout as a wrong unlock code. Returns { ok } or { ok:false, reason: "bad"|"locked"|"replay"|"no_totp"|"broken", retryMs? }.
+  function confirm(req, code) {
+    const L = load(); if (L.active === null) return { ok: false, reason: "broken" };
+    if (!L.active) return { ok: false, reason: "no_totp" };
+    const lk = lockedFor(req); if (lk > 0) return { ok: false, reason: "locked", retryMs: lk };
+    const c = totpMatch(L.active, code, now());
+    if (c < 0) { noteFailure(req); return { ok: false, reason: "bad" }; }
+    if (c <= last.a) return { ok: false, reason: "replay" };
+    last.a = c; fails.delete(ident(req)); return { ok: true };
+  }
+  // The per-session CSRF token (SG-3): an HMAC of the unlock cookie itself, so it exists only while the cookie is valid and changes with every new unlock. Not stored anywhere.
+  const csrfKey = (mat) => crypto.createHmac("sha256", mat).update("byx csrf token v1").digest();
+  function csrfToken(req) {
+    if (!valid(req)) return null;
+    const m = /(?:^|;\s*)byx_step=(\d+)\.([\w-]+)/.exec(String(req.headers.cookie || "")); const mat = material(); if (!m || !mat) return null;
+    return b64u(crypto.createHmac("sha256", csrfKey(mat)).update(m[1] + "." + m[2]).digest());
+  }
+  function csrfOk(req, token) {
+    const want = csrfToken(req); if (!want || typeof token !== "string") return false;
+    const a = Buffer.from(want), b = Buffer.from(token); return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+  // Create (or replace) the pending secret and return its base32 text. The file is locked down to the owner + SYSTEM before the seed is written into it.
   function createPending() {
     const seed = b32encode(crypto.randomBytes(20));
-    fs.writeFileSync(pendingFile, seed + "\n", { mode: 0o600 });
-    try { lockDownFile(pendingFile); } catch (e) { try { fs.unlinkSync(pendingFile); } catch {} throw e; }
+    writeSecretFile(pendingFile, seed + "\n");                  // locked before the seed is written (secure-file.js); fails closed
     cache.at = -1e12; last.p = -1; return seed;
   }
   const cancelPending = () => { try { fs.unlinkSync(pendingFile); } catch {} cache.at = -1e12; last.p = -1; };
@@ -141,18 +176,7 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
   const refresh = () => { cache.at = -1e12; };
   // Does shipping need a fresh authenticator code (a TOTP secret is active)? With a passkey only there is no code to type, so the unlocked session is what counts.
   const needsFreshCode = () => !!load().active;
-  return { enabled, broken, ident, lockedFor, noteFailure, noteSuccess, methods, pending: () => !!load().pending && load().active === undefined, hasPending: () => !!load().pending, createPending, cancelPending, pendingSeed, issue, valid, attempt, revokeAll, expiryOf, refresh, needsFreshCode, clearCookie };
+  return { enabled, broken, ident, lockedFor, noteFailure, noteSuccess, methods, pending: () => !!load().pending && load().active === undefined, hasPending: () => !!load().pending, createPending, cancelPending, pendingSeed, issue, valid, attempt, revokeAll, expiryOf, refresh, needsFreshCode, clearCookie, confirm, csrfToken, csrfOk };
 }
 
-// Owner + SYSTEM only. Granted by SID, never by name: on some machines the user and the computer share a name and icacls resolves it to the MACHINE.
-function lockDownFile(f) {
-  if (process.platform !== "win32") return fs.chmodSync(f, 0o600);
-  const { execFileSync } = require("child_process");
-  // Full paths to the Windows tools: a bare "whoami" can resolve to a different program (Git Bash ships one) or a planted one.
-  const sys = require("path").join(process.env.SystemRoot || "C:\\Windows", "System32");
-  const sid = (/(S-1-5-21-[\d-]+)/.exec(execFileSync(require("path").join(sys, "whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true })) || [])[1];
-  if (!sid) throw new Error("could not determine your SID, so the secret was not saved");
-  execFileSync(require("path").join(sys, "icacls.exe"), [f, "/inheritance:r", "/grant:r", "*" + sid + ":F", "*S-1-5-18:F"], { stdio: "ignore", windowsHide: true });
-}
-
-module.exports = { createStepUp, clearCookie, COOKIE, lockDownFile, b32encode, b32decode, hotp, totpMatch };
+module.exports = { createStepUp, clearCookie, COOKIE, b32encode, b32decode, hotp, totpMatch };

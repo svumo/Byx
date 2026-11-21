@@ -18,10 +18,10 @@ export function fmtUsd(x) {
 const shortModel = (m) => String(m || "").replace(/^claude-/, "").replace(/-(\d)-(\d)$/, " $1.$2").replace(/-/g, " ") || "unknown";
 
 /**
- * stats: doc.stats of the open chat (or null before it has loaded). acct: this account's limit row ({ pct, win }) or null. id: the chat the stats belong to.
+ * stats: doc.stats of the open chat (or null before it has loaded). id: the chat the stats belong to.
  * -> { state: "loading" | "ready", context, tokens, rows, cost, models, notes }
  */
-export function usageView(stats, acct, { id = "", statsFor = "" } = {}) {
+export function usageView(stats, { id = "", statsFor = "" } = {}) {
   if (!stats || (id && statsFor && statsFor !== id)) return { state: "loading", context: null, tokens: null, rows: [], cost: null, models: [], notes: [] };
   const out = { state: "ready", context: null, tokens: null, rows: [], cost: null, models: [], notes: [] };
   if (stats.window) out.context = { pct: stats.pct || 0, text: (stats.pct || 0) + "% · " + fmtTokens(stats.tokens) + " of " + fmtTokens(stats.window) };
@@ -36,11 +36,7 @@ export function usageView(stats, acct, { id = "", statsFor = "" } = {}) {
     if (s.unpriced) out.notes.push(fmtTokens(s.unpriced) + " tokens came from a model with no price and are not in the cost.");
   } else if (s && !s.messages) {
     out.tokens = "0"; out.cost = { text: "~$0.00", title: "Nothing used yet" };
-  } else if (stats.usd != null) {         // a chat that reports its own cost (Copilot)
-    out.cost = { text: (stats.estimated ? "~" : "") + fmtUsd(stats.usd), title: Number(stats.aic || 0).toFixed(2) + " AI credits this session" };
-    out.rows.push({ label: "AI credits", value: Number(stats.aic || 0).toFixed(2) });
   }
-  if (acct && Number.isFinite(+acct.pct)) out.rows.push({ label: "Account limit", value: Math.round(acct.pct) + "% · " + (acct.win === "7d" ? "7 day" : "5 hour") });
   if (stats.partial) out.notes.push("Only the newest part of a very large session was read, so these totals are low.");
   return out;
 }

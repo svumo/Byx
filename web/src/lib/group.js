@@ -1,4 +1,4 @@
-// Pure helpers that turn the server's flat lists (sessions from /ws, projects from /api/projects, usage sections)
+// Pure helpers that turn the server's flat lists (sessions from /ws, projects from /api/projects)
 // into what the sidebar and headers show. No DOM, so they are unit-tested in node.
 
 // The account table comes from the server (lib/accounts.js); these are re-exported because every screen already imports them from here.
@@ -97,18 +97,6 @@ export function filterGroups(model, q) {
   return { groups: model.groups.map(keep).filter(Boolean), others: model.others.map(keep).filter(Boolean), empty: model.empty.filter((p) => p.name.toLowerCase().includes(q)) };
 }
 
-/** account name -> { pct, resetAt } from the usage sections the server sends ("claude-<name>", "glm..."). */
-export function accountUsage(sections) {
-  const out = {};
-  for (const sec of sections || []) {
-    const m = ((sec && sec.meters) || []).filter((x) => x.label !== "MCP")[0];
-    if (!m) continue;
-    const name = String(sec.id || "").startsWith("claude-") ? sec.id.slice(7) : String(sec.id || "").startsWith("glm") ? "glm" : null;
-    if (name) out[name] = { pct: Math.round(m.percent), resetAt: m.resetAt || 0 };
-  }
-  return out;
-}
-
 /** Bars stay grey until they matter: amber from 75%, red from 90%. */
 export function meterLevel(pct) { return pct >= 90 ? "hot" : pct >= 75 ? "warn" : "ok"; }
 
@@ -132,35 +120,9 @@ export function parseRoute(hash) {
   const parts = pathPart.split("/").filter(Boolean), q = new URLSearchParams(query);
   const first = parts[0] || "sessions";
   if (first === "new") return { dest: "sessions", id: null, draft: true, project: q.get("project") || "" };
-  const dests = ["sessions", "earlier", "workflows", "fleet", "library", "memory", "security", "settings", "changelog", "tasks", "needs", "newtask", "project"];
+  const dests = ["sessions", "earlier", "fleet", "library", "memory", "security", "settings", "changelog"];
   const dest = dests.includes(first) ? first : "sessions";
-  if (dest === "project") return { dest, id: parts[1] ? decodeURIComponent(parts[1]) : null, draft: false, project: "" };   // project names can have spaces
-  if (dest === "earlier") { let id = null; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; } catch { /* a bad escape: no chat */ } return { dest, id, draft: false, project: "" }; }   // an earlier pi chat (read-only)
-  return { dest, id: (dest === "sessions" || dest === "tasks") && parts[1] ? parts[1] : null, draft: false, project: "" };
+  if (dest === "earlier") { let id = null; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; } catch { /* a bad escape: no chat */ } return { dest, id, draft: false, project: "" }; }   // an earlier chat (read-only)
+  return { dest, id: dest === "sessions" && parts[1] ? parts[1] : null, draft: false, project: "" };
 }
 export const routeHash = (r) => (r.draft ? "#/new" + (r.project ? "?project=" + encodeURIComponent(r.project) : "") : "#/" + r.dest + (r.id ? "/" + r.id : ""));
-
-// ---- v2 server data (usage_all, per-chat account, workflow project ids)
-
-/** Same rule the server applies to a workflow's projectId. Folders with spaces or odd characters cannot be one. */
-export const PROJECT_ID = /^[\w.-]{1,64}$/;
-export const workflowProjectId = (name) => (typeof name === "string" && PROJECT_ID.test(name) ? name : null);
-
-/**
- * usage_all accounts -> { spare: { pct, resetAt, pct7d, error, at, stale, staleReason, source, signedOut } } (accounts with no 5h number are left out).
- * at / stale / staleReason / source / signedOut are the server's own words about how far to trust the numbers (usage.js).
- */
-export function usageFromAccounts(accounts) {
-  const out = {};
-  for (const a of accounts || []) {
-    if (!a || !a.id || (a.pct5h == null && a.pct7d == null)) continue;
-    // An account with only a 7-day number is kept: pct is then that number and win says "7d", so the labels do not call it the 5-hour limit.
-    const only7 = a.pct5h == null;
-    out[a.id] = { pct: Math.round(only7 ? a.pct7d : a.pct5h), win: only7 ? "7d" : "5h", resetAt: (only7 ? a.resetAt7d : a.resetAt) || 0, pct7d: a.pct7d == null ? null : Math.round(a.pct7d), error: a.error || null, at: a.at || 0, stale: !!a.stale, staleReason: a.staleReason || "", source: a.source || null, signedOut: !!a.signedOut };
-  }
-  return out;
-}
-
-/** The usage the UI shows: the server's pushed usage_all when we have it, else the per-chat usage sections. */
-export function usageMap(st) { return st.usageAll && st.usageAll.length ? usageFromAccounts(st.usageAll) : accountUsage(st.usageSections || []); }
-

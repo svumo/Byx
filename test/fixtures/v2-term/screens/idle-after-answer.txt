@@ -2,7 +2,7 @@ Claude Code's fullscreen renderer didn't finish starting last time on this machi
 renderer. It will try fullscreen again next launch; /tui default keeps the classic renderer.
  ▐▛███▛█   Claude Code v2.1.325
 ▝▜██████▀  Sonnet 5.5 with high effort · Claude Pro
- ▝▝   ▝▝   ~\Documents\github\pi-web
+ ▝▝   ▝▝   C:\Users\you\projects\example-app
 
 
 ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮      
@@ -16,9 +16,9 @@ renderer. It will try fullscreen again next launch; /tui default keeps the class
 Green. 
 ◆ Done in 5s  ·  1 tool
  
-● token-ledger: cost · this turn $0.080 / £0.062 · session $0.080 / £0.062
- sesh: pi-web                                                                                                       [-]
- brnch: chat-questions-and-plans · cost $0.080 · £0.062                                                                 
+● ledger: cost · this turn $0.080 · session $0.080
+ session: example-app                                                                                              [-]
+ branch: main · cost $0.080                                                                 
           ▰▱▱▱▱▱▱▱ 14% context             ▰▱▱▱▱▱▱▱ 10% 5h             ▰▰▰▰▰▰▰▱ 82% 7d              0: Compact
  ████░░░░ 53% gh · default · reset 1 Dec
 

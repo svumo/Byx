@@ -4,6 +4,7 @@
 // has not run `npm ci` yet still starts (push then reports available:false). A payload never contains transcript text.
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const { createRoutes } = require("../http-kit");
+const { writeSecretFile } = require("../secure-file");
 const { loginKey, NOTIFY_DEFAULTS } = require("./settings");
 
 const KIND_PREF = { needs_you: "needsYou", failed: "failed", review: "review", finished: "anyFinish" };
@@ -29,12 +30,12 @@ function validSubscription(s) {
 }
 
 // sender(subscription, payloadString, options) -> Promise; throws an error with .statusCode when the push service refuses. Default: web-push.
-function createPush({ dataDir, getPrefs = () => ({ ...NOTIFY_DEFAULTS }), sender = null, allowEndpoint = okEndpoint, now = Date.now, log = () => {}, subject = process.env.PI_WEB_PUSH_SUBJECT || "mailto:pi-web@localhost.invalid" }) {
+function createPush({ dataDir, getPrefs = () => ({ ...NOTIFY_DEFAULTS }), sender = null, allowEndpoint = okEndpoint, now = Date.now, log = () => {}, subject = process.env.BYX_PUSH_SUBJECT || "mailto:byx@localhost.invalid" }) {
   const vapidFile = path.join(dataDir, "push-vapid.json"), subsFile = path.join(dataDir, "push-subs.json");
   let vapid = null, subs = null, lib, libErr = null;
   const recent = new Map();                                      // tag -> time last sent
 
-  const writeJson = (file, v) => { fs.mkdirSync(path.dirname(file), { recursive: true }); const tmp = file + "." + process.pid + ".tmp"; fs.writeFileSync(tmp, JSON.stringify(v, null, 2), { mode: 0o600 }); fs.renameSync(tmp, file); };
+  const writeJson = (file, v) => writeSecretFile(file, JSON.stringify(v, null, 2));       // the VAPID private key and the browsers' push endpoints: owner-only (secure-file.js)
   function keys() {                                              // generated on first use; only the public half ever leaves this module
     if (vapid) return vapid;
     try { const j = JSON.parse(fs.readFileSync(vapidFile, "utf8")); if (B64U.test(j.publicKey) && B64U.test(j.privateKey)) return (vapid = { publicKey: j.publicKey, privateKey: j.privateKey }); } catch (e) { if (e.code !== "ENOENT") log("push: could not read " + vapidFile + ": " + e.message); }

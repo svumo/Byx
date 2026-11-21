@@ -1,17 +1,26 @@
-// The account table as the server sends it (GET /api/v2/accounts: id, kind, color, default; the table itself lives in accounts.js
-// at the server root). Loaded once at boot, before the first screen is drawn, so every screen reads the same list.
+// The account table as the server sends it (GET /api/v2/accounts: id, kind, label, color, default; the table itself lives in accounts.js
+// at the server root: the Claude config folders from BYX_ACCOUNTS or data/accounts.json, plus "default" for Claude's own default, Copilot CLI, and providers added in Settings).
+// Loaded once at boot, before the first screen is drawn, so every screen reads the same list.
 // If the server cannot be reached the last good copy (localStorage) or a built-in list is used, so the app always starts.
 
 export const FALLBACK_COLOR = "#8a8e9c";
+
+/** A colour for an id: FNV-1a hash -> hue, fixed saturation and lightness, as #rrggbb. The same function as colorFor() in accounts.js at the server root (a test checks they agree). */
+export function colorFor(id) {
+  let hsh = 2166136261;
+  for (const ch of String(id)) { hsh ^= ch.codePointAt(0); hsh = Math.imul(hsh, 16777619) >>> 0; }
+  const hue = hsh % 360, s = 0.62, l = 0.64, a = s * Math.min(l, 1 - l);
+  const f = (n) => { const k = (n + hue / 30) % 12, c = l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); return Math.round(255 * c).toString(16).padStart(2, "0"); };
+  return "#" + f(0) + f(8) + f(4);
+}
 
 let list = [];
 
 const clean = (rows) => (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r.id === "string" && r.id)
   .map((r) => {
-    const kind = r.kind === "glm" || r.kind === "copilot" || r.kind === "api" ? r.kind : "claude";
-    const out = { id: r.id, kind, color: typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : FALLBACK_COLOR, default: !!r.default };
-    if (kind === "api") {      // a provider added in Settings: its name and the model names it offers
-      out.label = typeof r.label === "string" && r.label ? r.label.slice(0, 40) : r.id;
+    const kind = r.kind === "copilot" || r.kind === "api" ? r.kind : "claude";
+    const out = { id: r.id, kind, label: typeof r.label === "string" && r.label ? r.label.slice(0, 40) : r.id, color: typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : FALLBACK_COLOR, default: !!r.default };
+    if (kind === "api") {      // a provider added in Settings: the model names it offers
       out.models = r.models && typeof r.models === "object" ? { haiku: String(r.models.haiku || ""), sonnet: String(r.models.sonnet || ""), opus: String(r.models.opus || "") } : {};
       out.modelList = (Array.isArray(r.modelList) ? r.modelList : []).filter((m) => typeof m === "string" && m).slice(0, 300);
     }
@@ -21,13 +30,13 @@ const clean = (rows) => (Array.isArray(rows) ? rows : []).filter((r) => r && typ
 /** Replace the list (tests call this directly; boot calls it with the server's answer). */
 export function setAccounts(rows) { list = clean(rows); }
 
-/** [{ id, kind, color, default }] in the server's order. */
+/** [{ id, kind, label, color, default }] in the server's order. */
 export const accountList = () => list;
 export const accountIds = () => list.map((a) => a.id);
 export const accountColor = (id) => (list.find((a) => a.id === id) || { color: FALLBACK_COLOR }).color;
-/** "claude", "glm" or "copilot"; "" for an id that is not in the table. */
+/** "claude", "copilot" or "api"; "" for an id that is not in the table. */
 export const accountKind = (id) => (list.find((a) => a.id === id) || { kind: "" }).kind;
-/** The name to show for an account: a provider added in Settings has a label of its own, every other account is shown by its id. */
+/** The name to show for an account (its label; the id for an id that is not in the table). */
 export const accountLabel = (id) => (list.find((a) => a.id === id) || {}).label || id;
 /** The model names a provider added in Settings offers, its three aliases first (main, best, fast), then whatever its endpoint listed: [[id, id]]. */
 export function accountModelList(id) {
@@ -36,23 +45,19 @@ export function accountModelList(id) {
   return ids.map((m) => [m, m]);
 }
 /** What the model lists are keyed by: the account's kind, and for a provider added in Settings "api:<id>" (each has its own models). */
-export const modelKind = (id) => { const k = accountKind(String(id || "")); return k === "api" ? "api:" + id : k === "glm" || k === "copilot" ? k : "claude"; };
+export const modelKind = (id) => { const k = accountKind(String(id || "")); return k === "api" ? "api:" + id : k === "copilot" ? k : "claude"; };
 export const isKnownAccount = (id) => list.some((a) => a.id === id);
 /** The account new chats start on: the one the server marks default, else the first. "" while the list is empty. */
 export const defaultAccountId = () => (list.find((a) => a.default) || list[0] || { id: "" }).id;
 /** A remembered choice (localStorage) if it is still an account, else the default. */
 export const accountOrDefault = (id) => (isKnownAccount(id) ? id : defaultAccountId());
 
-// Last resort when the server cannot be asked and nothing was saved: the same list the server has today (accounts.js at the server
+// Last resort when the server cannot be asked and nothing was saved: the same default the server has (accounts.js at the server
 // root is the source of truth; test/accounts.test.js fails if this copy drifts from it).
 export const BUILTIN = [
-  { id: "spare", kind: "claude", color: "#8b7bff", default: true },
-  { id: "work", kind: "claude", color: "#5db8ff", default: false },
-  { id: "personal", kind: "claude", color: "#ff8fb1", default: false },
-  { id: "glm", kind: "glm", color: "#ff9d5c", default: false },
-  { id: "copilot", kind: "copilot", color: "#3fb950", default: false },
+  { id: "default", kind: "claude", label: "Claude", color: colorFor("default"), default: true },
 ];
-const STORE_KEY = "pi.v2.accountTable";
+const STORE_KEY = "byx.v2.accountTable";
 const defaultStore = () => { try { return globalThis.localStorage || null; } catch { return null; } };
 const saved = (store) => { try { const rows = clean(JSON.parse(store.getItem(STORE_KEY))); return rows.length ? rows : null; } catch { return null; } };
 const keep = (store, rows) => { try { store.setItem(STORE_KEY, JSON.stringify(rows)); } catch { /* private window or full: the list still works for this visit */ } };

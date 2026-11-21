@@ -1,26 +1,18 @@
 // Fleet: every agent that is running or resting on this machine, grouped by project, with a detail drawer.
-// Real sources only: GET /api/terminals (Claude Code terminals), GET /api/servers and usage_all. CPU, memory and browsers are not reported by anything today, so they are not shown.
+// Real sources only: GET /api/terminals (Claude Code terminals) and GET /api/servers. CPU, memory and browsers are not reported by anything today, so they are not shown.
+import { byxText } from "../lib/brand.js";
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { chip, meter, armedButton, button, segmented, statusDot, modal, menuButton } from "../components.js";
-import { usageStatus } from "../lib/usageView.js";
+import { chip, armedButton, button, segmented, statusDot, modal, menuButton } from "../components.js";
 import { relTime, duration, projectOf, baseName, accountColor, groupSessions } from "../lib/group.js";
-import { buildAgents, groupAgents, fleetCounts, filterAgents, filterCounts, FLEET_STATES, sharedSummary, accountStrip, STATUS_LABEL } from "../lib/fleet.js";
+import { buildAgents, groupAgents, fleetCounts, filterAgents, filterCounts, FLEET_STATES, sharedSummary, STATUS_LABEL } from "../lib/fleet.js";
 import { terminalAction, takeOverTerminal, checkServer, loadServerDetail } from "../lib/data.js";
 import { serverState } from "../lib/servers.js";
 import { openAddServer } from "./addServer.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
-const TABS = [["agents", "Agents"], ["terminals", "Terminals"], ["browsers", "Browsers"]];      // Accounts moved to Settings (ui/accounts.js)
+const TABS = [["agents", "Agents"], ["terminals", "Terminals"]];
 
-export function untilText(ms, now = Date.now()) {
-  if (!ms) return "";
-  const s = Math.round((ms - now) / 1000);
-  if (s <= 0) return "resetting";
-  const m = Math.round(s / 60); if (m < 60) return "resets in " + m + "m";
-  const hr = Math.floor(m / 60); if (hr < 24) return "resets in " + hr + "h " + (m % 60) + "m";
-  return "resets in " + Math.round(hr / 24) + "d";
-}
 const letter = (id) => h("span", { class: "abadge", style: { color: accountColor(id), background: "color-mix(in srgb, " + accountColor(id) + " 20%, transparent)" }, title: id || "account unknown" }, (id || "?")[0]);
 
 // The full story behind a server's dot: what ssh was asked, what it answered, how many checks in a row have failed, and recent changes.
@@ -37,7 +29,7 @@ export function showServerDetail(s, refreshLists) {
     if (!d || !d.ok) { body.append(h("p", { class: "srvd-bad" }, "Could not load the details" + (d && d.error ? ": " + d.error : "") + ".")); return; }
     const st = d.status, v = serverState({ status: st }), sv = d.server;
     body.append(h("p", { class: "srvd-head" }, statusDot(v.ok ? "running" : v.tried ? "failed" : "idle", v.label), " ", h("b", null, v.ok ? "Reachable" : v.tried ? (st.state === "error" ? "Connected, but the check failed" : "Not reachable") : "Not checked yet")));
-    if (!st) { body.append(h("p", { class: "empty-note" }, "The background check has not finished for this server yet. Press Check now.")); return; }
+    if (!st) { body.append(h("p", { class: "empty-note" }, "This server has not been checked yet. Press Check now (a server is only contacted when you ask).")); return; }
     if (st.error) body.append(h("p", { class: "srvd-err" }, st.error));
     if (d.hint) body.append(h("p", { class: "srvd-hint" }, d.hint));
     put(body, row("Server", (sv.user ? sv.user + "@" : "") + sv.host + (sv.port && sv.port !== 22 ? ":" + sv.port : "") + (sv.proxied ? " (via a jump host)" : "") + (sv.key ? " · key " + sv.key : "")),
@@ -57,11 +49,11 @@ export function showServerDetail(s, refreshLists) {
 }
 
 export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
-  let tab = ls.get("pi.v2.fleet.tab", "agents"), mode = ls.get("pi.v2.fleet.mode", "project"), sel = null, drawerOpen = false;
-  let stateFilter = ls.get("pi.v2.fleet.state", "all"), accountFilter = ls.get("pi.v2.fleet.account", "all");
+  let tab = ls.get("byx.v2.fleet.tab", "agents"), mode = ls.get("byx.v2.fleet.mode", "project"), sel = null, drawerOpen = false;
+  let stateFilter = ls.get("byx.v2.fleet.state", "all"), accountFilter = ls.get("byx.v2.fleet.account", "all");
   if (!FLEET_STATES.some(([id]) => id === stateFilter)) stateFilter = "all";
-  const setState = (v) => { stateFilter = v; ls.set("pi.v2.fleet.state", v); render(); };
-  const setAccount = (v) => { accountFilter = v; ls.set("pi.v2.fleet.account", v); render(); };
+  const setState = (v) => { stateFilter = v; ls.set("byx.v2.fleet.state", v); render(); };
+  const setAccount = (v) => { accountFilter = v; ls.set("byx.v2.fleet.account", v); render(); };
   if (!TABS.some((t) => t[0] === tab)) tab = "agents";
   const head = h("header", { class: "page-head" });
   const tabsEl = h("div", { class: "tabs", role: "tablist" });
@@ -71,8 +63,8 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
   const el = h("section", { class: "page fleet", "aria-label": "Fleet" }, head, tabsEl, msg, h("div", { class: "fl-body" }, content, drawer));
   let last = null, msgTimer = 0;
   const say = (text) => { msg.textContent = text; msg.hidden = !text; clearTimeout(msgTimer); if (text) msgTimer = setTimeout(() => say(""), 6000); };
-  const kindLabel = (a) => (a.outsideInfo ? "Outside pi-web" : a.source === "terminal" ? "Claude Code" : "pi");
-  // Stop and Resume belong to terminals pi-web runs. A plain resume of a conversation open outside pi-web is refused (two processes on one conversation); "Take over" is the explicit way:
+  const kindLabel = (a) => (a.outsideInfo ? byxText("Outside Byx") : a.source === "terminal" ? "Claude Code" : "Earlier");
+  // Stop and Resume belong to terminals Byx runs. A plain resume of a conversation open outside Byx is refused (two processes on one conversation); "Take over" is the explicit way:
   // the server closes that process (only the one it reported for this conversation) and continues the conversation here.
   async function takeOver(a) {
     say("Closing the other Claude Code process…");
@@ -81,11 +73,11 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     say((r && r.error) || "Could not take it over."); refreshTerms();
   }
   const takeOverButton = (a, variant = "primary") => armedButton({ label: "Take over here", confirmLabel: "Close it and take over", variant, onConfirm: () => takeOver(a) });
-  const outsideNote = (a) => (a.outsideInfo ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, "Running outside pi-web"),
+  const outsideNote = (a) => (a.outsideInfo ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, ...byxText("Running outside Byx")),
     h("span", null, "This conversation is open in a Claude Code terminal on this computer" + (a.outsideInfo.pid ? " (pid " + a.outsideInfo.pid + ")" : "") + ". Take over closes that process and carries on the same conversation here, with its whole history. Anything typed there but not sent is lost."),
     takeOverButton(a)) : null);
 
-  // The server refuses a resume while the conversation is open outside pi-web (or on any other failure): say why instead of doing nothing.
+  // The server refuses a resume while the conversation is open outside Byx (or on any other failure): say why instead of doing nothing.
   async function resumeRow(id) { const r = await terminalAction("resume", id); if (r && r.ok === false) say(r.error || "Could not resume this terminal."); refreshTerms(); }
 
   const menuBtn = () => menuButton();
@@ -96,18 +88,15 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     put(head, menuBtn(),
       h("div", { class: "page-title" }, h("b", null, "Fleet"), h("span", null, "This computer · " + c.all + " agent" + (c.all === 1 ? "" : "s") + " · " + c.running + " running" + (c.needs ? " · " + c.needs + " need you" : ""))),
       h("span", { class: "grow" }),
-      h("div", { class: "ustrip", "aria-label": "Usage per account" }, ...accountStrip(st).map((a) =>
-        h("div", { class: "ustrip-i" + (usageStatus(a.row).level !== "ok" ? " ustrip-i--" + usageStatus(a.row).level : ""), title: (a.known ? a.id + " " + a.pct + "% of the " + a.win + " limit" + (a.resetAt ? ", " + untilText(a.resetAt) : "") : a.id + ": no usage reported") + (usageStatus(a.row).level !== "ok" ? " · " + usageStatus(a.row).label + ": " + usageStatus(a.row).reason : "") }, letter(a.id),
-          h("div", { class: "ustrip-m" }, a.known ? meter(a.pct, { small: true }) : h("span", { class: "meter meter--sm" }), h("small", null, (a.known ? a.pct + "% · " + a.win : usageStatus(a.row).level === "signedout" ? "signed out" : "no data") + (a.known && usageStatus(a.row).level !== "ok" ? " !" : "")))))),
       h("a", { class: "btn btn--primary", href: "#/new" }, icon("plus", 15), "New session"));
   }
 
   function drawTabs(st, agents) {
     clear(tabsEl);
-    const counts = { agents: agents.length, terminals: (st.terms.terminals || []).length, browsers: "" };
-    for (const [id, label] of TABS) tabsEl.append(h("button", { type: "button", role: "tab", class: "tab" + (tab === id ? " on" : ""), "aria-selected": String(tab === id), onClick: () => { tab = id; ls.set("pi.v2.fleet.tab", id); if (id === "terminals" || id === "accounts") refreshTerms(); render(); } }, label, counts[id] !== "" ? h("span", { class: "tab-n" }, String(counts[id])) : null));
+    const counts = { agents: agents.length, terminals: (st.terms.terminals || []).length };
+    for (const [id, label] of TABS) tabsEl.append(h("button", { type: "button", role: "tab", class: "tab" + (tab === id ? " on" : ""), "aria-selected": String(tab === id), onClick: () => { tab = id; ls.set("byx.v2.fleet.tab", id); if (id === "terminals") refreshTerms(); render(); } }, label, counts[id] !== "" ? h("span", { class: "tab-n" }, String(counts[id])) : null));
     tabsEl.append(h("span", { class: "grow" }));
-    if (tab === "agents") tabsEl.append(segmented({ options: [{ value: "project", label: "By project" }, { value: "account", label: "By account" }, { value: "table", label: "Table" }], value: mode, onChange: (v) => { mode = v; ls.set("pi.v2.fleet.mode", v); render(); } }));
+    if (tab === "agents") tabsEl.append(segmented({ options: [{ value: "project", label: "By project" }, { value: "account", label: "By account" }, { value: "table", label: "Table" }], value: mode, onChange: (v) => { mode = v; ls.set("byx.v2.fleet.mode", v); render(); } }));
   }
 
   // ---- servers strip
@@ -153,10 +142,10 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
   function drawAgents(st, all) {
     clear(content); content.append(serversStrip(st));
     if (!all.length) { content.append(h("div", { class: "empty" }, h("b", null, "No agents yet"), h("p", null, "Start a chat or a terminal and it shows up here."), h("a", { class: "btn btn--primary", href: "#/new" }, "New session"))); return; }
-    if (accountFilter !== "all" && !all.some((a) => (a.account || "unknown") === accountFilter)) { accountFilter = "all"; ls.set("pi.v2.fleet.account", "all"); }
+    if (accountFilter !== "all" && !all.some((a) => (a.account || "unknown") === accountFilter)) { accountFilter = "all"; ls.set("byx.v2.fleet.account", "all"); }
     content.append(filterBar(all));
     const agents = filterAgents(all, { state: stateFilter, account: accountFilter });
-    if (!agents.length) { content.append(h("div", { class: "empty" }, h("b", null, "No agents match these filters"), button("Show all agents", { onClick: () => { stateFilter = accountFilter = "all"; ls.set("pi.v2.fleet.state", "all"); ls.set("pi.v2.fleet.account", "all"); render(); } }))); return; }
+    if (!agents.length) { content.append(h("div", { class: "empty" }, h("b", null, "No agents match these filters"), button("Show all agents", { onClick: () => { stateFilter = accountFilter = "all"; ls.set("byx.v2.fleet.state", "all"); ls.set("byx.v2.fleet.account", "all"); render(); } }))); return; }
     if (mode === "table") {
       const rows = agents.slice().sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
       content.append(h("div", { class: "table" }, h("div", { class: "trow thead" }, h("span", { class: "dot" }), h("span", { class: "trow-t" }, "Agent"), h("span", { class: "trow-c" }, "Account"), h("span", { class: "trow-c" }, "State"), h("span", { class: "trow-c" }, "Model"), h("span", { class: "trow-c" }, "PID"), h("span", { class: "trow-c" }, "Last active")), ...rows.map((a) => agentRow(a, st))));
@@ -186,7 +175,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     clear(drawer);
     const proj = projectOf(a.cwd, st.projects), up = a.started ? duration(Date.now() - a.started) : "";
     const actions = h("div", { class: "fd-actions" });
-    const t = a.terminal;                               // a Claude Code terminal row (the pi chats are read-only history in the sidebar), or null for a session running outside pi-web
+    const t = a.terminal;                               // a Claude Code terminal row (the earlier chats are read-only history in the sidebar), or null for a session running outside Byx
     if (t) put(actions, h("a", { class: "btn btn--primary grow", href: "#/sessions/" + encodeURIComponent(a.id) }, "Open chat"),
       t.live ? armedButton({ label: "Stop", confirmLabel: "Confirm stop", onConfirm: async () => { await terminalAction("kill", a.id); refreshTerms(); } })
         : a.outsideInfo ? takeOverButton(a) : button("Resume", { variant: "primary", onClick: () => resumeRow(a.id) }));
@@ -196,8 +185,8 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
         h("button", { class: "iconbtn", type: "button", "aria-label": "Close details", onClick: () => { drawerOpen = false; render(); } }, icon("x", 16))),
       actions,
       h("div", { class: "tiles" }, tile("Account", a.account ? [letter(a.account), " ", a.account + (a.accountKnown ? "" : " (unconfirmed)")] : "unknown"),
-        ...(a.source === "outside" ? [tile("Kind", "Claude Code, outside pi-web"), tile("Folder", proj ? proj.name : baseName(a.cwd) || "Home"), tile("Started", relTime(a.started) || "")]
-          : [tile("Model", a.model || "default"), tile(a.kind === "claude" ? "Permission mode" : "Mode", a.mode || ""), tile("Kind", a.source === "terminal" ? "Claude Code terminal" : a.session && a.session.term ? "pi in a terminal" : "pi session"),
+        ...(a.source === "outside" ? [tile("Kind", byxText("Claude Code, outside Byx")), tile("Folder", proj ? proj.name : baseName(a.cwd) || "Home"), tile("Started", relTime(a.started) || "")]
+          : [tile("Model", a.model || "default"), tile(a.kind === "claude" ? "Permission mode" : "Mode", a.mode || ""), tile("Kind", a.source === "terminal" ? "Claude Code terminal" : a.session && a.session.term ? "terminal" : "earlier session"),
             tile("Folder", proj ? proj.name : baseName(a.cwd) || "Home"), tile(a.kind === "claude" ? "Turns" : "Last active", a.kind === "claude" ? String(a.turns || 0) : relTime(a.lastAt) || "")])),
       outsideNote(a),
       a.needsInput ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, "Waiting for you"), h("span", null, a.needsInput.message || "A permission prompt is open in this terminal.")) : null,
@@ -207,7 +196,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
   // A terminal's attachments are managed from its own chat (the + Attach in the right panel); this drawer only points there.
   function attachedSection() {
     return h("div", { class: "fd-attached" }, h("div", { class: "fd-ah" }, h("b", null, "Attached to this agent")),
-      h("p", { class: "fd-p" }, "Skills, workflows and memory are attached from the chat's own panel. Open the chat to see and change them."));
+      h("p", { class: "fd-p" }, "Skills are attached from the chat's own panel. Open the chat to see and change them."));
   }
 
   // ---- terminals tab
@@ -216,7 +205,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     const info = st.terms;
     if (info.available === false) content.append(h("div", { class: "banner banner--err" }, h("b", null, "Terminals are not available on this machine."), h("span", null, info.reason || "Terminal support is not installed.")));
     const list = info.terminals || [];
-    if (!list.length) { content.append(h("div", { class: "empty" }, h("b", null, "No terminals"), h("p", null, "Claude Code terminals started by you or by a workflow appear here, and stay here after a restart so they can be resumed."))); return; }
+    if (!list.length) { content.append(h("div", { class: "empty" }, h("b", null, "No terminals"), h("p", null, "Claude Code terminals you started appear here, and stay here after a restart so they can be resumed."))); return; }
     const rows = agentsOf(st).filter((a) => a.source === "terminal");
     content.append(h("div", { class: "table" }, h("div", { class: "trow thead trow--term" }, h("span", { class: "dot" }), h("span", { class: "trow-t" }, "Terminal"), h("span", { class: "trow-c" }, "Account"), h("span", { class: "trow-c" }, "State"), h("span", { class: "trow-c" }, "Mode"), h("span", { class: "trow-c" }, "PID"), h("span", { class: "trow-c" }, "Turns"), h("span", { class: "trow-a" })),
       ...rows.map((a) => {
@@ -226,22 +215,17 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
           h("span", { class: "trow-t" }, h("b", null, a.title), h("small", null, (p ? p.name : baseName(a.cwd)) + (t.source && t.source !== "ui" ? " · from " + t.source : "") + (a.needsInput ? " · " + (a.needsInput.message || "needs you") : ""))),
           h("span", { class: "trow-c" }, letter(a.account), a.account || "default"), h("span", { class: "trow-c st st--" + a.status }, STATUS_LABEL[a.status]), h("span", { class: "trow-c" }, a.mode), h("span", { class: "trow-c mono" }, a.pid ? String(a.pid) : ""), h("span", { class: "trow-c" }, String(a.turns || 0)),
           h("span", { class: "trow-a" }, t.live ? armedButton({ label: "Stop", confirmLabel: "Confirm", onConfirm: async () => { await terminalAction("kill", a.id); refreshTerms(); } })
-            : [a.outsideInfo ? [h("span", { class: "empty-note", title: "Open in a terminal outside pi-web" }, "Running outside pi-web"), takeOverButton(a, "ghost")] : button("Resume", { onClick: () => resumeRow(a.id) }), armedButton({ label: "Remove", confirmLabel: "Confirm", variant: "ghost", onConfirm: async () => { await terminalAction("remove", a.id); refreshTerms(); } })]));
+            : [a.outsideInfo ? [h("span", { class: "empty-note", title: "Open in a terminal outside this console" }, ...byxText("Running outside Byx")), takeOverButton(a, "ghost")] : button("Resume", { onClick: () => resumeRow(a.id) }), armedButton({ label: "Remove", confirmLabel: "Confirm", variant: "ghost", onConfirm: async () => { await terminalAction("remove", a.id); refreshTerms(); } })]));
       })));
   }
 
-  // ---- browsers / accounts
-  function drawBrowsers() {
-    clear(content);
-    content.append(h("div", { class: "empty" }, h("b", null, "No browsers reported"), h("p", null, "Browsers an agent opens are not reported to the server yet, so there is nothing real to list here. They will appear once that exists."), h("p", { class: "fd-p" }, "Until then, browser checks run in the agent's own chat.")));
-  }
   const agentsOf = (st) => buildAgents({ terminals: st.terms.terminals || [], outside: st.terms.outside || [] });
   function render() {
     if (!last) return;
     const st = last, agents = agentsOf(st);
     if (sel && !agents.some((a) => a.key === sel)) { sel = null; drawerOpen = false; }
     drawHead(st, agents); drawTabs(st, agents);
-    if (tab === "agents") drawAgents(st, agents); else if (tab === "terminals") drawTerminals(st); else drawBrowsers();
+    if (tab === "agents") drawAgents(st, agents); else drawTerminals(st);
     drawDrawer(st, agents);
   }
   return { el, update(st) { last = st; render(); } };

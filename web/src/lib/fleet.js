@@ -1,14 +1,14 @@
 // Fleet and Library data shaping. Pure and DOM-free (unit-tested in node).
 // Agents are the Claude Code terminals from GET /api/terminals (every chat is one). Nothing here is invented: where the server does not report something (CPU, memory, browsers) the
 // screens say so instead of showing a number.
-import { groupSessions, baseName, accountColor, accountIds, usageMap } from "./group.js";
+import { groupSessions, baseName } from "./group.js";
 import { summarizeScope, find } from "./ticks.js";
 
 /** Claude Code terminal status (from terminals.js) -> the status language used everywhere. */
 export function terminalStatus(t) {
   if (!t) return "stopped";
   if (t.needsInput) return "needs";
-  if (t.outside && !t.live) return "running";          // the conversation is open in a Claude Code terminal outside pi-web: it is running, just not here
+  if (t.outside && !t.live) return "running";          // the conversation is open in a Claude Code terminal outside Byx: it is running, just not here
   if (t.status === "busy") return "running";
   if (t.status === "starting") return "running";
   if (t.status === "stopped" || t.live === false) return t.exitCode && t.exitCode !== 0 ? "failed" : "stopped";
@@ -19,9 +19,9 @@ export const STATUS_LABEL = { running: "Running", idle: "Idle", needs: "Needs yo
 export const STATUS_ORDER = { needs: 0, failed: 1, running: 2, idle: 3, stopped: 4 };
 
 /**
- * One list of agents for the Agents tab: a Claude Code terminal each (kind "claude"), plus the sessions running outside pi-web that have no terminal row
+ * One list of agents for the Agents tab: a Claude Code terminal each (kind "claude"), plus the sessions running outside this console that have no terminal row
  * (source "outside"). `live` is one question for both: is a claude process running this conversation right now? A terminal row whose conversation is open outside
- * pi-web also carries outsideInfo (its status says running, but pi-web cannot stop it and will not resume it).
+ * The console also carries outsideInfo (its status says running, but the console cannot stop it and will not resume it).
  */
 export function buildAgents({ terminals, outside }) {
   const out = [];
@@ -86,26 +86,6 @@ export function sharedSummary(data, projectName) {
   if (n("workflow")) bits.push(n("workflow") + " workflow" + (n("workflow") === 1 ? "" : "s"));
   if (n("memory")) bits.push(n("memory") + " memory");
   return bits.length ? bits.join(" · ") + " shared" : "";
-}
-
-/** Usage strip: every account in the table with a 5h number from usage_all (or the per-chat sections). */
-export function accountStrip(st) {
-  const u = usageMap(st), ids = accountIds(), raw = Object.fromEntries(((st && st.usageAll) || []).filter((a) => a && a.id).map((a) => [a.id, a]));
-  // `row` is the server's own usage_all row (freshness: at, source, stale, staleReason, signedOut, error), kept even when the account has no numbers, so a signed-out or
-  // never-answered account can still say so out loud.
-  return ids.map((id) => ({ id, color: accountColor(id), pct: u[id] ? u[id].pct : null, win: u[id] && u[id].win === "7d" ? "7d" : "5h", pct7d: u[id] ? u[id].pct7d ?? null : null, resetAt: u[id] ? u[id].resetAt : 0, resetAt7d: raw[id] ? raw[id].resetAt7d || 0 : 0, error: u[id] ? u[id].error : raw[id] ? raw[id].error || null : null, known: !!u[id], row: raw[id] || null }));
-}
-
-/** Terminal accounts rows (GET /api/terminals accountStatus) joined with usage. */
-export function accountRows(termInfo, st) {
-  const strip = Object.fromEntries(accountStrip(st).map((a) => [a.id, a]));
-  const seen = new Set(), rows = [];
-  for (const a of (termInfo && termInfo.accountStatus) || []) {
-    seen.add(a.name);
-    rows.push({ id: a.name, color: accountColor(a.name), loggedIn: a.loggedIn, email: a.email || "", expiresAt: a.expiresAt || null, error: a.error || null, usage: strip[a.name] || null, terminals: 0 });
-  }
-  for (const id of accountIds()) if (!seen.has(id) && strip[id] && (strip[id].known || strip[id].row)) rows.push({ id, color: accountColor(id), loggedIn: null, email: "", expiresAt: null, error: null, usage: strip[id], terminals: 0 });
-  return rows;
 }
 
 /** Library: how many items a tab holds and the filter chips (All / Active / Not attached) over the attach data. */

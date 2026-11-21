@@ -1,4 +1,4 @@
-// pi-web v2 service worker: web push and notification clicks only. No caching, no fetch handler (the server sends no-store on purpose).
+// Byx v2 service worker: web push and notification clicks only. No caching, no fetch handler (the server sends no-store on purpose).
 // Served at /v2/sw.js but registered with scope / (server.js sends Service-Worker-Allowed: / for this one file), because the console lives at /.
 // The payload is { title, body, url, tag, kind } and never holds transcript text.
 self.addEventListener("install", () => self.skipWaiting());
@@ -29,7 +29,7 @@ self.addEventListener("notificationclick", (e) => {
         // listens for this message and follows only same-origin links that carry a #/ route.
         let moved = false;
         try { if ("navigate" in c) { await c.navigate(url); moved = true; } } catch { /* fall through to the message */ }
-        if (!moved) { try { c.postMessage({ type: "pi:navigate", url }); } catch { /* the window is gone */ } }
+        if (!moved) { try { c.postMessage({ type: "byx:navigate", url }); } catch { /* the window is gone */ } }
         try { return await c.focus(); } catch { break; }   // focus() is refused for a window that closed meanwhile: open a new one below
       }
     }

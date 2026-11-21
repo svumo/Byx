@@ -1,9 +1,9 @@
-// The read-only message log for an earlier pi chat (ui/piChat.js). It draws the message list the server read from the old pi file
-// (pi-history.js: user text, assistant text, tool calls and their output): assistant text as markdown, tool calls folded into a
+// The read-only message log for an earlier chat (ui/earlierChat.js). It draws the message list the server read from the old file
+// (earlier-history.js: user text, assistant text, tool calls and their output): assistant text as markdown, tool calls folded into a
 // "N steps" group with the output under each step. Everything is built with DOM nodes, never innerHTML. Nothing here is live: no stream, no composer.
 import { h } from "../lib/dom.js";
 import { renderMarkdown } from "../lib/markdown.js";
-import { toolArgsView } from "../lib/piChats.js";
+import { toolArgsView } from "../lib/earlierChats.js";
 
 export function createChatLog() {
   const el = h("div", { class: "log", role: "log", "aria-label": "Earlier chat transcript" });

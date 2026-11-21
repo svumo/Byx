@@ -1,0 +1,14 @@
+# gitleaks configuration (used by release/byx.js check and by anyone who runs gitleaks on this repository).
+# Keep the default rules, and skip only the places where a long random-looking string is a made-up test value or vendored minified code.
+# Paths are matched with either slash, because gitleaks sees Windows paths.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "fake keys in tests and vendored xterm.js"
+paths = [
+  '''(^|[/\\])test[/\\]gate\.test\.js$''',
+  '''(^|[/\\])test[/\\]security-release-gate\.test\.js$''',
+  '''(^|[/\\])test[/\\]v2-custom-providers\.test\.js$''',
+  '''(^|[/\\])public[/\\]vendor[/\\]xterm[/\\]xterm\.js$''',
+]

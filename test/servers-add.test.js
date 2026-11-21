@@ -3,7 +3,7 @@ const test = require("node:test"), assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { createServers, validateNewHost, parseConfig } = require("../servers");
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "pi-ssh-"));
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "byx-ssh-"));
 const rig = (dir) => createServers({ sshDir: dir, stub: "unused.js", log: () => {} });
 const CR = String.fromCharCode(13), LF = String.fromCharCode(10);
 
@@ -34,10 +34,10 @@ test("addHost appends one block, keeps the old config as a backup and the new se
   const text = fs.readFileSync(file, "utf8");
   assert.ok(text.startsWith("Host old" + LF + "  HostName 1.2.3.4" + LF), "the old entries are untouched");
   assert.match(text, /Host new-box/); assert.match(text, /HostName 10\.0\.0\.9/); assert.match(text, /Port 2200/); assert.match(text, /IdentityFile ~\/\.ssh\/id_x/); assert.match(text, /IdentitiesOnly yes/);
-  assert.equal(fs.readFileSync(file + ".pi-web.bak", "utf8"), "Host old" + LF + "  HostName 1.2.3.4" + LF);
+  assert.equal(fs.readFileSync(file + ".byx.bak", "utf8"), "Host old" + LF + "  HostName 1.2.3.4" + LF);
   assert.deepEqual(parseConfig(text).map((h) => h.alias), ["old", "new-box"]);
   assert.deepEqual(s.list().map((h) => h.alias).sort(), ["new-box", "old"]);
-  assert.equal(fs.existsSync(file + ".pi-web.tmp"), false, "no temp file left behind");
+  assert.equal(fs.existsSync(file + ".byx.tmp"), false, "no temp file left behind");
 });
 
 test("addHost keeps CRLF line endings, handles a missing config and a file with no trailing newline", () => {
@@ -56,5 +56,5 @@ test("addHost refuses a duplicate name (any case), a missing key file and a bad 
   assert.match(s.addHost({ alias: "box", host: "h" }).error, /already exists/);
   assert.match(s.addHost({ alias: "other", host: "h", key: "nokey" }).error, /No key file/);
   assert.equal(s.addHost({ alias: "other", host: "-bad" }).ok, false);
-  assert.equal(fs.readFileSync(file, "utf8"), before); assert.equal(fs.existsSync(file + ".pi-web.bak"), false);
+  assert.equal(fs.readFileSync(file, "utf8"), before); assert.equal(fs.existsSync(file + ".byx.bak"), false);
 });

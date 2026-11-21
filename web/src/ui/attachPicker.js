@@ -1,12 +1,14 @@
-// "Attach to this chat": pick skills, workflows, memory or projects and choose how far the change reaches (this chat,
+// "Attach to this chat": pick skills or projects and choose how far the change reaches (this chat,
 // its project, or everywhere). Nothing is saved until Attach is pressed; then each change is one POST to
 // /api/v2/attachments, and the server tells any running agent at its next pause (the chat shows that as a chip).
 import { h, clear } from "../lib/dom.js";
 import { modal, button, segmented } from "../components.js";
 import { projectOf, sessionProject, baseName } from "../lib/group.js";
 import { termRows } from "../lib/termData.js";
-import { TYPES, TYPE_LABEL, resolveView, find, tickOf, chatAliases, scopeOf, chatKey } from "../lib/ticks.js";
-import { loadSkills, loadWorkflows, loadMemory, loadAttach, setAttach } from "../lib/data.js";
+import { TYPE_LABEL, resolveView, find, tickOf, chatAliases, scopeOf, chatKey } from "../lib/ticks.js";
+import { loadSkills, loadAttach, setAttach } from "../lib/data.js";
+
+const TYPES = ["skill", "project"];          // what this build can attach (the attach model itself also knows workflows and memory)
 
 export const tickBox = (state, extra) => h("span", { class: "tick " + tickOf(state).cls + (extra ? " " + extra : ""), "aria-hidden": "true" }, tickOf(state).glyph);
 
@@ -19,7 +21,7 @@ export function openAttachPicker({ ws, getState, session, onApplied, tab: startT
   const proj = session ? sessionProject(session, st0.projects) : null;
   const levels = [...(session ? [["chat", "This chat"]] : []), ...(proj ? [["project", proj.name]] : []), ["everywhere", "Everywhere"]];
   let tab = TYPES.includes(startTab) ? startTab : "skill", level = levels[0][0], q = "";
-  let data = st0.attach || {}, lists = { skill: null, workflow: null, memory: null, project: (st0.projects || []).map((p) => ({ id: p.name, name: p.name, description: p.path })) };
+  let data = st0.attach || {}, lists = { skill: null, project: (st0.projects || []).map((p) => ({ id: p.name, name: p.name, description: p.path })) };
   const pending = new Map();                                   // "type\0id" -> mode ("on" or null = remove)
   const keyOf = (t, i) => t + "\0" + i;
 
@@ -76,7 +78,7 @@ export function openAttachPicker({ ws, getState, session, onApplied, tab: startT
     if (list === null) { rowsEl.append(h("div", { class: "empty-note" }, "Loading…")); return; }
     const needle = q.trim().toLowerCase();
     const shown = list.filter((it) => !needle || (it.name + " " + (it.description || "")).toLowerCase().includes(needle));
-    if (!shown.length) rowsEl.append(h("div", { class: "empty-note" }, needle ? "Nothing matches " + q : tab === "skill" ? "No skills found on this machine." : tab === "workflow" ? "No workflows yet." : tab === "memory" ? "No memory scopes yet." : "No projects found."));
+    if (!shown.length) rowsEl.append(h("div", { class: "empty-note" }, needle ? "Nothing matches " + q : tab === "skill" ? "No skills found on this machine." : "No projects found."));
     for (const it of shown) {
       const info = rowInfo(tab, it), locked = info.cur.state === "inherited" && !info.pend;
       rowsEl.append(h("button", { type: "button", class: "pk-row" + (info.pend ? " pend" : "") + (locked ? " locked" : ""), "aria-pressed": String(info.state === "ticked"), title: locked ? "Already on from a broader level" : null,
@@ -105,11 +107,9 @@ export function openAttachPicker({ ws, getState, session, onApplied, tab: startT
 
   draw();
   (async () => {
-    const [sk, wf, mem, at] = await Promise.all([loadSkills(), loadWorkflows(ws), loadMemory(ws), loadAttach()]);
+    const [sk, at] = await Promise.all([loadSkills(), loadAttach()]);
     if (at) data = at;
     lists.skill = (sk || []).map((s) => ({ id: s.id, name: s.name || s.id, description: s.description || "" }));
-    lists.workflow = ((wf && wf.workflows) || []).map((w) => ({ id: w.id, name: w.name || w.id, description: (w.projectId ? w.projectId + " · " : "General · ") + w.nodes + " steps" }));
-    lists.memory = (mem || []).map((x) => ({ id: x.scope, name: x.scope === "project" ? "Project memory" : x.scope, description: (x.exists ? "v" + x.version + " · " + x.size + " chars" : "empty") }));
     draw();
   })();
   return { close: m.close };

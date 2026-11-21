@@ -1,3 +1,5 @@
+> **Contributor notes, partly out of date.** Written in the private codebase. Usage polling, the usage guard, moving a chat to another account, the deploy script and workflows are not part of Byx 1.0.0, and the routes and messages below that mention them do not exist. The code is the source of truth.
+
 # v2 terminal bridge and web push (contract)
 
 Lane D2. Everything here is additive: new files under `v2/` (`transcript.js`, `terminal-bridge.js`, `push.js`), a few marked lines in `v2/index.js`
@@ -8,7 +10,7 @@ context `server.js` hands to `V2.handleWs`. `v2/settings.js` gains the `notify` 
 same Claude Code process.
 
 Gates: HTTP routes sit after the identity and step-up gates in `server.js`; every POST also needs `writeAllowed(req)` (same origin,
-`x-pi-web: 1`, JSON). The ws messages arrive on the existing authenticated `/ws`.
+`x-byx: 1`, JSON). The ws messages arrive on the existing authenticated `/ws`.
 
 ## What a real Claude Code terminal writes (captured from one real run on one account, 2026-11-15)
 
@@ -48,7 +50,7 @@ per tool (a Bash prompt has "Yes, and don't ask again for ..."; some prompts hav
 **The PermissionRequest hook (answers from the chat without keys).** Claude Code 2.1.329 runs a `PermissionRequest` hook when a permission dialog is about to show, beside the
 dialog (the dialog still draws; the first answer wins). The hook (`terminal-perm-hook.js`, protocol in `terminal-perm.js`) gets `tool_name`, `tool_input` and
 `permission_suggestions` and may print `{ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow"|"deny", message?, updatedPermissions? } } }`; printing nothing leaves the
-dialog to Claude Code. pi-web's hook holds the step (up to ~5 min), the chat card is drawn from the request (Yes / Yes for this session when Claude offered a session-scoped suggestion / No / Answer in the
+dialog to Claude Code. Byx's hook holds the step (up to ~5 min), the chat card is drawn from the request (Yes / Yes for this session when Claude offered a session-scoped suggestion / No / Answer in the
 terminal instead) and the answer is written back through plain files in `<dataDir>/<id>.perm/`. It never holds `AskUserQuestion` or `ExitPlanMode` (answering those would answer for the person), and it
 answers nothing at all when the server's heartbeat file is stale. Verified live with an interactive Claude Code in a pty: allow, defer (the real dialog shows), an answer typed in the raw Terminal tab
 (the hook is released once the dialog was seen and is gone). Screen reading stays as the fallback for everything the hook does not hold.
@@ -72,7 +74,7 @@ answers nothing at all when the server's heartbeat file is stale. Verified live 
 { "type": "message", "id": "68289cb3-...", "role": "user", "at": ..., "blocks": [{ "type": "text", "text": "Reply with exactly: hi" }] }
 { "type": "turn_end", "id": "...", "at": ..., "durationMs": 2811 }
 { "type": "compact", "id": "...", "at": ..., "text": "summary..." }
-{ "type": "swap", "id": "swap-1794710000000", "at": 1794710000000, "from": "personal", "to": "work" }
+{ "type": "swap", "id": "swap-1794710000000", "at": 1794710000000, "from": "spare", "to": "work" }
 ```
 
 Rules: a `tool_result` is merged into the `tool_use` block it answers (`status`/`result`), so the stream has no separate tool-result
@@ -115,7 +117,7 @@ Dialogs are read from the PTY screen (`v2/screen.js` + `v2/dialog.js`, `@xterm/h
 | `{ type:"v2_term_interrupt", id }` | ack, then a `v2_term_status` with `status:"idle"` |
 | `{ type:"v2_term_answer", id, choice:"allow_once"\|"allow_task"\|"deny"\|"option", n? }` | ack, then `v2_term_status` (`running`). The bridge presses the digit the open dialog assigns to that choice. |
 | `{ type:"v2_term_answer", id, choice:"form", answers:[{ picks:[option index], other? }], page? }` | fills in an AskUserQuestion form key by key (`v2/form-answer.js`), checks the review page against the picks, then submits. The questions are the server's own; the page only sends picks. `page:true` answers just the one question on screen. Errors: `bad_request` (answer does not fit), `no_prompt` (screen no longer matches; nothing more is sent, finish in the Terminal tab). |
-| `{ type:"v2_term_create", cwd?, project?, account, model?, permissionMode?, name?, worktree?, text? }` | `{ type:"v2_term_created", terminal: summary, worktree: { branch, dir } \| null }`. The folder is `project` (a registered project name, or `"~"` for home) or a `cwd` that is home or inside a registered project: never an arbitrary path. `account` empty means the server's active account. `worktree: true` or `{ name }` makes a git worktree `<C:\wt>\<short>` (`PI_WT_ROOT` overrides the root) on a new branch `pi/<short>` and starts the terminal there (the same sub-folder if `cwd` was inside the repo). `text` is sent as the first message once Claude is ready. |
+| `{ type:"v2_term_create", cwd?, project?, account, model?, permissionMode?, name?, worktree?, text? }` | `{ type:"v2_term_created", terminal: summary, worktree: { branch, dir } \| null }`. The folder is `project` (a registered project name, or `"~"` for home) or a `cwd` that is home or inside a registered project: never an arbitrary path. `account` empty means the server's active account. `worktree: true` or `{ name }` makes a git worktree `<home>\byx-worktrees\<short>` (`BYX_WT_ROOT` overrides the root) on a new branch `byx/<short>` and starts the terminal there (the same sub-folder if `cwd` was inside the repo). `text` is sent as the first message once Claude is ready. |
 | `{ type:"v2_term_resume", id }` / `{ type:"v2_term_stop", id }` | ack + `v2_term_status` |
 | `{ type:"v2_term_model", id, model }` | ack with `changed`. Types `/model <alias>` into an idle terminal (Claude aliases for Claude accounts, `glm-*` ids for glm), answers Claude Code's "Switch model?" question with Yes, then records the model. Refused with `busy` while the terminal is working, waiting for an answer, moving or restarting. Note: Claude Code itself saves the choice as that account's default model. |
 | `{ type:"v2_term_mode", id, mode:"plan"\|"acceptEdits"\|"default" }` | ack with `changed`. The mode is a launch flag, so the terminal is stopped and resumed with the new `--permission-mode` (same terminal id, same session; a terminal with no conversation yet restarts fresh). A failed restart goes back to the old mode. A stopped terminal only records the mode for its next start. Same `busy` rules as the model. |
@@ -160,7 +162,7 @@ Per-login settings gain an optional `notify`: `POST /api/v2/settings { notify:{ 
   it); an endpoint that answers 404/410 is deleted. Only https endpoints on the real push services are accepted (`*.googleapis.com`,
   `*.push.services.mozilla.com`, `*.notify.windows.com`, `*.push.apple.com`), because the server POSTs to whatever the browser hands it.
 - `web-push` is loaded lazily: on a host that has not run `npm ci`, the server still starts and `/api/v2/push/key` and `/status` answer 503.
-  The VAPID `subject` is `mailto:pi-web@localhost.invalid` unless `PI_WEB_PUSH_SUBJECT` is set.
+  The VAPID `subject` is `mailto:byx@localhost.invalid` unless `BYX_PUSH_SUBJECT` is set.
 - Sent for: `needs_you` and `failed` (terminals), `review` (called by the tasks lane: `V2.push.notify({ kind:"review", title, body, tag })`),
   and `finished` only if `anyFinish`. The payload is `{ title, body, url:"/v2/#/tasks/needs-you", tag, kind }`; it never contains transcript text.
   The same (tag) is not sent twice within 60 s.

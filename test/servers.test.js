@@ -7,7 +7,7 @@ const CONFIG = `
 Host host-a
     HostName 203.0.113.11
     User ubuntu
-    IdentityFile C:/Users/x/.ssh/id_example_a
+    IdentityFile C:/Users/you/.ssh/id_example_a
 Host *
     ServerAliveInterval 30
 Host web1 web2
@@ -82,40 +82,9 @@ test("check: connection failures become readable offline states; a hang is cut o
 test("unknown or malformed aliases are refused before ssh is ever started", async () => {
   const calls = [], s = createServers({ sshDir: mkdir(), spawnFn: fakeSpawn({}, calls) });
   for (const bad of ["nope", "bad;rm -rf /", "../x", "", "-oProxyCommand=evil", "web1 web2"]) {
-    assert.equal((await s.check(bad)).ok, false, bad); assert.equal(s.install(bad).ok, false, bad); assert.equal((await s.run(bad, "id")).ok, false, bad);
+    assert.equal((await s.check(bad)).ok, false, bad);
   }
   assert.equal(calls.length, 0, "ssh was never spawned");
-});
-
-test("install job: runs the official installer for the detected OS, streams output, re-checks, ends done", async () => {
-  const calls = [], s = createServers({ sshDir: mkdir(), spawnFn: fakeSpawn({
-    "curl -fsSL https://claude.ai/install.sh": { out: "Installing Claude Code...\nSuccess\n" },
-    "host-a": (() => { let n = 0; return () => (++n < 2 ? { out: "Linux\nNOCLAUDE\n" } : { out: "Linux\n2.1.4 (Claude Code)\n" }); })(),
-  }, calls) });
-  const r = s.install("host-a"); assert.equal(r.ok, true);
-  assert.equal(s.install("host-a").ok, false, "second install while one is running is refused");
-  for (let i = 0; i < 50 && s.job(r.job).state === "running"; i++) await new Promise((x) => setTimeout(x, 10));
-  const j = s.job(r.job); assert.equal(j.state, "done"); assert.match(j.log, /curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash/); assert.match(j.log, /Success/); assert.match(j.log, /2\.1\.4/);
-  assert.ok(calls.some((c) => c.argv[c.argv.length - 1].includes("claude.ai/install.sh")));
-  assert.equal(s.list().find((x) => x.alias === "host-a").busy, false, "busy flag cleared");
-});
-
-test("install job on Windows uses the PowerShell installer; failures are reported, not thrown", async () => {
-  const calls = [];
-  let s = createServers({ sshDir: mkdir(), spawnFn: fakeSpawn({ "uname -s": { code: 1, err: "not recognized" }, "-EncodedCommand": (cmd) => (Buffer.from(cmd.split(" ").pop(), "base64").toString("utf16le").includes("install.ps1") ? { out: "ok\n" } : { out: "NOCLAUDE\n" }) }, calls) });
-  let r = s.install("web1"); for (let i = 0; i < 50 && s.job(r.job).state === "running"; i++) await new Promise((x) => setTimeout(x, 10));
-  assert.match(s.job(r.job).log, /irm https:\/\/claude\.ai\/install\.ps1 \| iex/); assert.equal(s.job(r.job).state, "failed", "installed nothing -> claude still missing -> failed, honestly");
-  s = createServers({ sshDir: mkdir(), spawnFn: fakeSpawn({ "host-a": { code: 255, err: "Connection refused" } }) });
-  r = s.install("host-a"); for (let i = 0; i < 50 && s.job(r.job).state === "running"; i++) await new Promise((x) => setTimeout(x, 10));
-  assert.equal(s.job(r.job).state, "failed"); assert.match(s.job(r.job).log, /Could not reach/);
-});
-
-test("run: returns output and exit code, caps size, rejects empty/huge commands, times out hangs", async () => {
-  const s = createServers({ sshDir: mkdir(), spawnFn: fakeSpawn({ "echo hi": { out: "hi\n" }, "false": { code: 1, err: "boom" }, "big": { out: "x".repeat(200000) } }) });
-  assert.deepEqual(await s.run("host-a", "echo hi"), { ok: true, code: 0, output: "hi\n", timedOut: false });
-  const f = await s.run("host-a", "false"); assert.equal(f.code, 1); assert.match(f.output, /boom/);
-  assert.equal((await s.run("host-a", "big")).output.length, 64 * 1024);
-  for (const bad of ["", "   ", "x".repeat(2001), "a\0b"]) assert.equal((await s.run("host-a", bad)).ok, false);
 });
 
 test("list never exposes key paths or contents, and carries cached status", async () => {
@@ -123,45 +92,6 @@ test("list never exposes key paths or contents, and carries cached status", asyn
   assert.equal(s.list().find((x) => x.alias === "host-a").status, null);
   await s.check("host-a"); assert.equal(s.list().find((x) => x.alias === "host-a").status.os, "linux");
   assert.ok(!JSON.stringify(s.list()).match(/C:\/Users|D:\\|PRIVATE KEY/));
-});
-
-test("pollOnce: checks every server so list() already has a status without anyone pressing Check", async () => {
-  const calls = [];
-  const s = createServers({ sshDir: mkdir(), spawnFn: fakeSpawn({ "host-a": { out: "Linux\nclaude 2.1.0\n" }, "web1": { out: "Darwin\nNOCLAUDE\n" } }, calls) });
-  assert.ok(s.list().every((x) => x.status === null));
-  await s.pollOnce();
-  const by = Object.fromEntries(s.list().map((x) => [x.alias, x.status]));
-  assert.equal(by["host-a"].state, "online"); assert.equal(by["web1"].state, "online");
-  assert.equal(by["web2"].state, "offline", "unknown to the fake ssh -> refused -> offline, but still has a status");
-  assert.ok(Object.values(by).every((st) => st && st.at > 0), "every listed server got a status with a check time");
-  assert.equal(new Set(calls.map((c) => c.argv[c.argv.length - 2])).size, 5, "all five aliases were probed");
-});
-
-test("startPolling: checks at once, then on the interval; stopPolling ends it", async () => {
-  const calls = [];
-  const s = createServers({ sshDir: mkdir(), spawnFn: fakeSpawn({ "host-a": { out: "Linux\nNOCLAUDE\n" } }, calls) });
-  s.startPolling(30);
-  await new Promise((r) => setTimeout(r, 10));
-  assert.ok(calls.length >= 1, "first round starts immediately, not after one interval");
-  await new Promise((r) => setTimeout(r, 150));
-  assert.ok(calls.length >= 10, "later rounds keep running (got " + calls.length + " probes)");
-  s.stopPolling(); await new Promise((r) => setTimeout(r, 60));
-  const after = calls.length; await new Promise((r) => setTimeout(r, 100));
-  assert.equal(calls.length, after, "no probes once stopped");
-});
-
-test("startPolling(0) is off; polling leaves a server alone while a command runs on it", async () => {
-  const calls = [], kids = [], base = fakeSpawn({ "host-a": { hang: true }, "web1": { out: "Linux\nNOCLAUDE\n" } }, calls);
-  const s = createServers({ sshDir: mkdir(), spawnFn: (bin, argv) => { const c = base(bin, argv); kids.push(c); return c; } });
-  s.startPolling(0); await new Promise((r) => setTimeout(r, 30)); assert.equal(calls.length, 0);
-  const busy = s.run("host-a", "sleep 99");           // hangs; holds the "running" slot
-  await new Promise((r) => setTimeout(r, 10));
-  const probes = () => calls.filter((c) => c.argv[c.argv.length - 2] === "host-a").length, before = probes();
-  await s.pollOnce();
-  assert.equal(probes(), before, "host-a was left alone");
-  assert.ok(s.list().find((x) => x.alias === "web1").status, "the others were still checked");
-  assert.equal(s.list().find((x) => x.alias === "host-a").busy, true);
-  kids[0].kill(); await busy;                          // let the hung fake ssh end so the test process can exit
 });
 
 test("a failing server keeps its full ssh result, counts failures, and every state change is logged with the reason", async () => {

@@ -4,7 +4,7 @@ const fs = require("fs"), os = require("os"), path = require("path"), crypto = r
 const { createPasskeys, cborDecode } = require("../passkeys");
 const { SoftAuth, enc } = require("./softauth");
 
-const CTX = { rpId: "box.tail1234.ts.net", origins: ["https://box.tail1234.ts.net:8443"] }, ORIGIN = CTX.origins[0], WHO = "me@x.com|100.1.1.1";
+const CTX = { rpId: "box.example.ts.net", origins: ["https://box.example.ts.net:8443"] }, ORIGIN = CTX.origins[0], WHO = "me@example.com|100.1.1.1";
 function mk() { const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pk-")); const file = path.join(dir, "pk.json"); let t = 1e12; const clock = { adv: (ms) => (t += ms) }; return { file, clock, pk: createPasskeys({ file, now: () => t }) }; }
 const reg = (m, a, who = WHO, tweak) => { const o = m.pk.registrationOptions(who, CTX); return m.pk.register(who, a.create(o, ORIGIN, tweak && { ...tweak, challenge: tweak.challenge === "SAME" ? o.challenge : tweak.challenge }), CTX); };
 const login = (m, a, who = WHO, tweak) => { const o = m.pk.authOptions(who, CTX); return m.pk.authenticate(who, a.get(o, ORIGIN, tweak), CTX); };
@@ -34,7 +34,7 @@ test("challenge is single-use, bound to who asked, and expires", () => {
   assert.doesNotThrow(() => m.pk.authenticate(WHO, resp, CTX));
   assert.throws(() => m.pk.authenticate(WHO, resp, CTX), /challenge/, "replay of the same response");
   const o2 = m.pk.authOptions(WHO, CTX);
-  assert.throws(() => m.pk.authenticate("evil@x.com|100.9.9.9", a.get(o2, ORIGIN), CTX), /challenge/, "issued to someone else");
+  assert.throws(() => m.pk.authenticate("evil@example.com|100.9.9.9", a.get(o2, ORIGIN), CTX), /challenge/, "issued to someone else");
   const o3 = m.pk.authOptions(WHO, CTX); m.clock.adv(121000);
   assert.throws(() => m.pk.authenticate(WHO, a.get(o3, ORIGIN), CTX), /challenge/, "expired");
 });
@@ -43,7 +43,7 @@ test("refuses: wrong origin, wrong rpId, wrong ceremony type, no user verificati
   const m = mk(), a = new SoftAuth(); reg(m, a);
   const tryGet = (auth, tweak, who = WHO) => { const o = m.pk.authOptions(who, CTX); return m.pk.authenticate(who, auth.get(o, ORIGIN, tweak), CTX); };
   assert.throws(() => tryGet(a, { origin: "https://evil.example" }), /origin/);
-  assert.throws(() => tryGet(a, { origin: "http://box.tail1234.ts.net:8443" }), /origin/, "plain http origin");
+  assert.throws(() => tryGet(a, { origin: "http://box.example.ts.net:8443" }), /origin/, "plain http origin");
   assert.throws(() => tryGet(a, { rpId: "evil.example" }), /rpId/);
   assert.throws(() => tryGet(a, { type: "webauthn.create" }), /ceremony/);
   assert.throws(() => tryGet(a, { challenge: "AAAA" }), /challenge/);

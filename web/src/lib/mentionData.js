@@ -1,13 +1,13 @@
-// The @ mention menu: finding the "@word" at the caret, building the five lists from real data, filtering and ranking. Pure and
-// DOM-free (unit-tested in node). Sources, all real: /api/projects (Projects), /api/v2/skills (Skills), wf_overview (Workflows),
-// /api/servers (Servers), the Claude terminals (Agents).
+// The @ mention menu: finding the "@word" at the caret, building the lists from real data, filtering and ranking. Pure and
+// DOM-free (unit-tested in node). Sources, all real: /api/projects (Projects), /api/v2/skills (Skills),
+// /api/servers (Servers), the Claude terminals (Agents), /api/v2/prompts (Prompts).
 import { buildAgents, STATUS_LABEL } from "./fleet.js";
 import { projectOf } from "./group.js";
 import { serverState } from "./servers.js";
 
-export const KINDS = [["all", "All"], ["project", "Projects"], ["skill", "Skills"], ["workflow", "Workflows"], ["server", "Servers"], ["agent", "Agents"], ["prompt", "Prompts"]];
-export const GROUP_TITLE = { project: "Projects", skill: "Skills", workflow: "Workflows", server: "Servers", agent: "Agents", prompt: "Prompts" };
-export const EMPTY_TEXT = { project: "No projects found", skill: "No skills found", workflow: "No workflows yet", server: "No ssh servers in ~/.ssh/config", agent: "No agents running", prompt: "No saved prompts yet. Add one in Library > Prompts" };
+export const KINDS = [["all", "All"], ["project", "Projects"], ["skill", "Skills"], ["server", "Servers"], ["agent", "Agents"], ["prompt", "Prompts"]];
+export const GROUP_TITLE = { project: "Projects", skill: "Skills", server: "Servers", agent: "Agents", prompt: "Prompts" };
+export const EMPTY_TEXT = { project: "No projects found", skill: "No skills found", server: "No ssh servers in ~/.ssh/config", agent: "No agents running", prompt: "No saved prompts yet. Add one in Library > Prompts" };
 
 /** The "@query" the caret is in: the @ must start the text or follow whitespace, and the query stays on one line. -> { start, query } | null */
 export function mentionAt(text, caret) {
@@ -32,25 +32,20 @@ const statusTone = { running: "run", needs: "needs", idle: "idle", failed: "fail
 
 /**
  * Every mentionable thing as { kind, id, name, detail, note, tone, dot }. tone colours the note (online/running green, needs amber,
- * failed red, else grey); dot is the small coloured dot (entity colours: projects teal, skills pink, workflows accent).
+ * failed red, else grey); dot is the small coloured dot (entity colours: projects teal, skills pink).
  */
-export function buildMentionItems({ projects = [], skills = [], workflows = [], servers = [], terminals = [], v2terms = [], prompts = [] } = {}) {
+export function buildMentionItems({ projects = [], skills = [], servers = [], terminals = [], v2terms = [], prompts = [] } = {}) {
   const items = [];
   for (const p of prompts) {
     const first = String(p.body || "").split(/\r?\n/).find((l) => l.trim()) || "";
     items.push({ kind: "prompt", id: p.id, name: p.title, detail: first.trim().slice(0, 120), body: p.body, note: "", tone: "", dot: "var(--tx2)" });
   }
   for (const p of projects) {
-    const n = workflows.filter((w) => w.projectId === p.name).length;
-    items.push({ kind: "project", id: p.name, name: p.name, detail: p.path || "", note: n ? n + " workflow" + (n === 1 ? "" : "s") : "", tone: "", dot: "var(--proj)" });
+    items.push({ kind: "project", id: p.name, name: p.name, detail: p.path || "", note: "", tone: "", dot: "var(--proj)" });
   }
   for (const s of skills) {
     const proj = (s.sources || []).filter((x) => x && x.kind === "project").map((x) => x.root);
     items.push({ kind: "skill", id: s.id, name: s.name || s.id, detail: s.description || "", note: proj.length ? proj[0] + (proj.length > 1 ? " +" + (proj.length - 1) : "") : "", tone: "", dot: "var(--skill)" });
-  }
-  for (const w of workflows) {
-    const trig = (w.triggers || []).map((t) => t.kind).filter((x, i, a) => x && a.indexOf(x) === i).join(", ");
-    items.push({ kind: "workflow", id: w.id, name: w.name || w.id, detail: w.nodes + " step" + (w.nodes === 1 ? "" : "s") + (trig ? " · " + trig : ""), note: (w.projectId || "General") + (w.enabled ? "" : " · off"), tone: "", dot: "var(--accl)" });
   }
   for (const s of servers) {
     const { ok, tried } = serverState(s);

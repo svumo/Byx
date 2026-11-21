@@ -28,11 +28,11 @@ test("a chat that is running or waiting for you is never hidden, an archived sto
   assert.deepEqual(a.archivedChats(rows, arch).map((r) => r.id), ["1"]);
 });
 
-test("earlier pi chats split into shown and archived", async () => {
+test("earlier chats split into shown and archived", async () => {
   const a = await lib();
   const list = [{ id: "a" }, { id: "b" }];
-  assert.deepEqual(a.visiblePi(list, ["p:a"]).map((c) => c.id), ["b"]);
-  assert.deepEqual(a.archivedPi(list, ["p:a"]).map((c) => c.id), ["a"]);
+  assert.deepEqual(a.visibleEarlier(list, ["p:a"]).map((c) => c.id), ["b"]);
+  assert.deepEqual(a.archivedEarlier(list, ["p:a"]).map((c) => c.id), ["a"]);
 });
 
 test("the sweep takes only stopped chats untouched for 14 days, and skips what is already archived or has no time", async () => {
@@ -45,8 +45,8 @@ test("the sweep takes only stopped chats untouched for 14 days, and skips what i
     { id: "notime", alive: false, running: false },
   ];
   assert.deepEqual(a.staleTermKeys(rows, ["t:done"], { now: NOW }), ["t:old"]);
-  const pi = [{ id: "p1", at: NOW - 15 * D }, { id: "p2", at: NOW - D }, { id: "p3", at: 0 }];
-  assert.deepEqual(a.stalePiKeys(pi, [], { now: NOW }), ["p:p1"]);
+  const old = [{ id: "p1", at: NOW - 15 * D }, { id: "p2", at: NOW - D }, { id: "p3", at: 0 }];
+  assert.deepEqual(a.staleEarlierKeys(old, [], { now: NOW }), ["p:p1"]);
 });
 
 test("skills: archived ones leave the list and come back", async () => {
