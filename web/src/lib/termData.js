@@ -192,7 +192,8 @@ export function needsView(needs) {
   const dflt = { question: "Claude is asking you a question", plan: "Claude wants to exit plan mode", review: "Submit your answers?" }[kind] || "Claude needs your permission";
   const deny = kind === "permission" ? buttons.find((b) => b.choice === "deny") : null;       // Deny with a note: pressing it ends the prompt, and the note is sent as the next message
   const out = { kind, title: q || msg || dflt, message: q && msg && q !== msg ? msg : "", buttons, onScreen: buttons.length > 0, denyN: deny ? deny.n : null, via: needs.via === "hook" ? "hook" : null,
-    held: needs.via === "hook" ? { tool: String(needs.tool || ""), preview: String(needs.preview || "") } : null };
+    held: needs.via === "hook" ? { tool: String(needs.tool || ""), preview: String(needs.preview || "") } : null,
+    stalled: typeof needs.stalled === "string" ? needs.stalled.trim().slice(0, 300) : "" };      // set when typing the answer into the terminal did not get through: the card says why and offers the Terminal tab
   if (kind === "question") {
     // all of Claude's questions at once when the server knows them (the transcript's call); otherwise the one page the screen is on
     out.form = needs.form && Array.isArray(needs.form.questions) && needs.form.questions.length ? { page: false, canOther: true, questions: needs.form.questions }

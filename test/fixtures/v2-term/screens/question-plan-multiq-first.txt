@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.330
+▝▜██████▀  Sonnet 5.5 with high effort · Claude Pro
+ ▝▝   ▝▝   C:\Users\you\projects\example-app
+
+
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Call the AskUserQuestion tool once with TWO questions: (1) 'Which colour?' header 'Colour' multiSelect false options │
+│ Red (description: warm), Green (description: cool); (2) 'Which size?' header 'Size' multiSelect false options Small  │
+│ (description: tiny), Large (description: big). Do nothing else.                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+┃
+○─ Other 1  ▸
+▍ Colour  ·  Size
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Planning: C:\Users\you\.claude\plans\call-the-askuserquestion-tool-example-plan-of-aaaaaaaa-0000-4000-8000-
+000000000001.md
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☐ Colour  ☐ Size  ✔ Submit  →
+
+Which colour?
+
+❯ 1. Red
+     warm
+  2. Green
+     cool
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

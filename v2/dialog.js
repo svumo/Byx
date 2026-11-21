@@ -57,6 +57,8 @@ function reviewDialog(L) {
   for (let i = r + 1; i < L.length; i++) {
     const t = L[i].trim();
     if (/Ready to submit/i.test(t)) { ask = i; break; }
+    const first = OPT.exec(L[i]);      // Claude Code 2.1.330 (plan mode too) has no "Ready to submit your answers?" line: the menu follows the answers straight away
+    if (first && first[2] === "1" && answers.length && /^submit/i.test(clean(first[3]))) { ask = i - 1; break; }
     const q = /^●\s+(.*)$/.exec(t); if (q) { answers.push({ question: clean(q[1]), answer: "" }); continue; }
     const a = /^→\s+(.*)$/.exec(t); if (a && answers.length) { answers[answers.length - 1].answer = clean(a[1]); continue; }
     const w = /^⚠\s+(.*)$/.exec(t); if (w) warning = clean(w[1]);

@@ -1,0 +1,39 @@
+
+ ▐▛███▛█   Claude Code v2.1.330
+▝▜██████▀  Sonnet 5.5 with high effort · Claude Pro
+ ▝▝   ▝▝   C:\Users\you\projects\example-app
+
+
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Call the AskUserQuestion tool once with TWO questions: (1) 'Which colour?' header 'Colour' multiSelect false options │
+│ Red (description: warm), Green (description: cool); (2) 'Which toppings?' header 'Toppings' multiSelect true         │
+│ options Cheese (description: a), Ham (description: b), Olives (description: c). After the answers, call ExitPlanMode │
+│ with the plan 'say hello'.                                                                                           │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+┃
+●─ Other 1  ▸
+
+● Answered Claude's questions:
+  ⎿  · Which colour? → Red
+     · Which toppings? → Cheese, Ham
+┃
+○─ Other 1  ▸
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   Exit plan mode?
+
+    Claude wants to exit plan mode
+
+    ❯ 1. Yes, and switch to default (ask each time) for this session
+      2. No

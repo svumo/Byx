@@ -206,3 +206,10 @@ test("needsView for a prompt held by the hook: via and the request's tool and pr
   assert.deepEqual(answerMessage("t1", 2), { type: "v2_term_answer", id: "t1", choice: "option", n: 2 });
   assert.deepEqual(answerMessage("t1", 2, "use the dev db"), { type: "v2_term_answer", id: "t1", choice: "option", n: 2, note: "use the dev db" });
 });
+
+test("needsView: a stalled answer (typing it into the terminal did not get through) carries the server's reason, on any kind of card", async () => {
+  const { needsView } = await lib("termData.js");
+  assert.equal(needsView({ kind: "review", question: "q", stalled: "  the answers were not accepted  ", review: { answers: [], warning: "" }, options: [{ n: 1, label: "Submit answers", choice: "allow_once" }, { n: 2, label: "Cancel", choice: "deny" }] }).stalled, "the answers were not accepted");
+  const none = needsView({ kind: "permission", stalled: "x".repeat(900), options: [] }); assert.equal(none.stalled.length, 300); assert.equal(none.onScreen, false, "nothing readable: the card still has the reason, and its Terminal button");
+  assert.equal(needsView({ kind: "plan", question: "q", options: [{ n: 1, label: "Yes", choice: "allow_once" }] }).stalled, "", "no error unless the server said so");
+});

@@ -1,0 +1,28 @@
+
+ ▐▛███▛█   Claude Code v2.1.330
+▝▜██████▀  Sonnet 5.5 with high effort · Claude Pro
+ ▝▝   ▝▝   C:\Users\you\projects\example-app
+
+
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Call the AskUserQuestion tool once with TWO questions: (1) 'Which colour?' header 'Colour' multiSelect false options │
+│ Red (description: warm), Green (description: cool); (2) 'Which size?' header 'Size' multiSelect false options Small  │
+│ (description: tiny), Large (description: big). Do nothing else.                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+┃
+○─ Other 1  ▸
+▍ Colour  ·  Size
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Colour  ☒ Size  ✔ Submit  →
+
+Review your answers
+
+ ● Which colour?
+   → Red
+ ● Which size?
+   → Large
+
+❯ 1. Submit answers
+  2. Cancel

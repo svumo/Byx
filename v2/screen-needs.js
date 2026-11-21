@@ -12,9 +12,11 @@
 //   sn.questionsOf(w)       the questions of a pending AskUserQuestion, from the transcript
 //   sn.ioFor(t)             rows / write / sleep for v2/form-answer.js (keys go in as a person's would, keeping the needs flag)
 //   sn.answered(w, t)       the dialog was answered: forget it and do not look again for a moment
+//   sn.arm(w)               a page of a form was answered from the chat: when the review page comes up with every question answered, Submit is pressed once by itself
+//   sn.stalled(w, t, why)   typing an answer did not get through: the card says why and offers the Terminal tab (the need is kept until the person or Claude moves on)
 // `w` is the bridge's watcher for the terminal: it supplies w.scr (state), w.norm (the transcript normaliser, for the pending call) and, with no emulator, w.dialog / w.needsKey.
 const DIALOG = require("./dialog");
-const { surveyForm } = require("./form-answer");
+const { surveyForm, submitReview, FormError } = require("./form-answer");
 const { classify, parseDialog } = require("./raw-dialog");
 const PERM = require("../terminal-perm");
 
@@ -25,7 +27,8 @@ const sameText = (a, b) => { a = str(a, 400).toLowerCase(); b = str(b, 400).toLo
 const optOut = (o) => ({ n: o.n, label: o.label, description: o.description || "", choice: classify(o.label), checked: o.checked == null ? undefined : o.checked, other: o.other || undefined, chat: o.chat || undefined });
 const formQuestion = (d) => ({ question: str(d.question, 400), header: str(d.header || (d.tabs[0] && d.tabs[0].label), 40), multiSelect: !!d.multi,
   options: d.options.filter((o) => !o.other && !o.chat).map((o) => ({ label: str(o.label, 120), description: str(o.description, 300) })) });
-const newState = () => ({ d: null, at: 0, sig: "", cand: "", seen: 0, miss: 0, hold: 0, busy: false, last: null, has: false, form: null, tried: false });
+const newState = () => ({ d: null, at: 0, sig: "", cand: "", seen: 0, miss: 0, hold: 0, busy: false, last: null, has: false, form: null, tried: false, auto: 0, stall: null, stallSeen: false });
+const AUTO_MS = 60000;      // a page answered from the chat arms the review page for this long
 
 // The newest AskUserQuestion / ExitPlanMode call that has no result yet, from the transcript: clean question text, option descriptions and all the questions at once
 function pendingCall(w, name) {
@@ -45,7 +48,7 @@ function questionsOf(w) {
   return out.every((q) => q.question && q.options.length >= 2) ? out : null;
 }
 
-function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 1500, sleep = sleepReal, log = () => {} }) {
+function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 1500, sleep = sleepReal, log = () => {}, onChange = () => {} }) {
   const rowsOf = (t) => (t.p && typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null);
   // keys go to the PTY exactly as a person's would, but keep terminals.js's needs flag: the form is still open until the last key
   const ioFor = (t) => ({ rows: () => terms.screenLines(t.id), sleep, write: (k) => terms.write(t.id, k, { keepNeeds: true }) });
@@ -64,6 +67,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
   function scan(w, t) {
     const s = w.scr, rows = rowsOf(t);
     s.has = !!rows;
+    if (s.stall) { if (t.needsInput) s.stallSeen = true; else if (s.stallSeen) { s.stall = null; s.stallSeen = false; } }      // someone else moved on (a key in the Terminal tab, a hook): the error is over
     if (s.busy || now() < s.hold) return;
     const d = rows ? DIALOG.parseScreen(rows) : null; s.last = d;
     if (d && SCREEN_KINDS.has(d.kind)) {
@@ -77,6 +81,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
         if (d.kind === "question" && fresh && !s.tried && d.tabs.length >= 2 && d.tabs.every((x) => !x.done) && !questionsOf(w)) { s.tried = true; surveyDialog(w, t); return; }
         if (fresh) { s.at = now(); s.sig = sig; if (d.kind === "question" && d.tabs.length < 2 && !s.form) s.form = [formQuestion(d)]; }
         s.d = d;
+        if (d.kind === "review" && s.auto && now() < s.auto) { autoSubmit(w, t); return; }
       } else if (s.d) s.d = d;
     } else {
       s.cand = ""; s.seen = 0;
@@ -84,10 +89,16 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     }
     // terminals.js's flag is what the usage guard and every other reader looks at: keep it equal to what the screen shows
     if (s.d) terms.flagNeeds(t.id, { type: "screen_" + s.d.kind, message: s.d.question || "", at: s.at });          // only sets it when the hooks have not already
+    else if (s.stall) terms.flagNeeds(t.id, { type: "screen_stalled", message: s.stall.msg, at: s.stall.at });      // typing the answer failed and the screen shows nothing readable: the need stays, with the reason
     else terms.clearNeeds(t.id, { screenOnly: true });                                                         // only a flag the screen set: a hook's own flag is the hooks' to clear
   }
 
   function needsOf(w, t) {
+    const n = needsFrom(w, t);
+    if (n && w.scr.stall) n.stalled = w.scr.stall.msg;
+    return n;
+  }
+  function needsFrom(w, t) {
     if (!t.needsInput) return null;
     const hookKind = /elicit|question/i.test(String(t.needsInput.type)) ? "question" : "permission";
     const base = { message: String(t.needsInput.message || ""), at: t.needsInput.at };
@@ -124,9 +135,26 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
   }
 
   // A screen-found dialog is over once it is answered: forget it, and do not look again for a moment (the old frame is still on the screen for a little)
-  const answered = (w, t) => { w.scr.d = null; w.scr.sig = ""; w.scr.form = null; w.scr.tried = false; w.scr.hold = now() + formHoldMs; terms.clearNeeds(t.id, { screenOnly: true }); };
+  const answered = (w, t) => { const s = w.scr; s.d = null; s.sig = ""; s.form = null; s.tried = false; s.auto = 0; s.stall = null; s.stallSeen = false; s.hold = now() + formHoldMs; terms.clearNeeds(t.id, { screenOnly: true }); };
 
-  return { newState, scan, needsOf, page, dialogOf, questionsOf, ioFor, answered };
+  // Typing an answer into the form did not get through (the screen did not follow, the review page was refused ...). The need stays, now carrying the reason, so the chat shows
+  // an error and the way out (the Terminal tab) instead of a card that waits for ever. It ends when the person or Claude moves on (terminals.js clears the flag on a key or a hook).
+  function stalled(w, t, why) {
+    const s = w.scr; s.stall = { msg: str(why, 300) || "the answer did not go through", at: now() };
+    terms.flagNeeds(t.id, { type: "screen_stalled", message: s.stall.msg, at: s.stall.at });
+    s.stallSeen = !!t.needsInput;
+  }
+  // A page of a form was answered from the chat: the review page that comes next is submitted by itself, once, when every question has an answer on it (no warning, nothing empty).
+  const arm = (w) => { w.scr.auto = now() + AUTO_MS; };
+  function autoSubmit(w, t) {
+    const s = w.scr; s.busy = true; s.auto = 0; s.stall = null;
+    submitReview(ioFor(t), formOpts)
+      .then(() => { answered(w, t); terms.clearNeeds(t.id); })
+      .catch((e) => { log("terminal bridge: " + w.id + ": submitting the review page: " + e.message); stalled(w, t, e instanceof FormError ? e.message : "the answers could not be submitted"); })
+      .finally(() => { s.busy = false; s.cand = ""; s.seen = 0; try { onChange(w); } catch { /* nothing to tell */ } });
+  }
+
+  return { newState, scan, needsOf, page, dialogOf, questionsOf, ioFor, answered, arm, stalled };
 }
 
 module.exports = { createScreenNeeds };

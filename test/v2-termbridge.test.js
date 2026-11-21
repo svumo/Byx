@@ -606,3 +606,68 @@ test("the Context tab's numbers: the snapshot carries what the session used, and
   const upd = r.msgs.find((m) => m.type === "v2_term_items"); assert.ok(upd && upd.stats && upd.stats.spend, "the update carries stats");
   assert.equal(upd.stats.spend.messages, before.messages + 1); assert.equal(upd.stats.spend.tokens.total, before.tokens.total + 1150); assert.ok(upd.stats.spend.usd > before.usd);
 });
+
+// ---- plan mode: the form submits itself, and a stall says so instead of spinning
+const planRig = (s, over = {}) => {
+  const r = rig({ screen: () => s.rows(), formHoldMs: 0, formOpts: { pollMs: 2, timeoutMs: 120, typeMs: 1 }, ...over });
+  const wr = r.terms.write; r.terms.write = (id, d, o) => { s.key(d); return wr(id, d, o); };      // the keys reach the simulated Claude
+  return r;
+};
+const settle = async (r) => { for (let i = 0; i < 60 && !r.t1.needsInput; i++) { await new Promise((ok) => setTimeout(ok, 5)); r.sync(); } };
+const ansForm = async (r, m) => {
+  const n = r.msgs.length, done = (x) => x.type === "v2_term_ack" || x.type === "v2_term_error";
+  assert.equal(r.bridge.handleWs({ type: "v2_term_answer", id: "t1", choice: "form", ...m }, r.ctx), true); await until(() => r.msgs.slice(n).some(done), 3000);
+  return r.msgs.slice(n).find(done);
+};
+
+test("plan mode: a two-question form read off the screen is answered and submitted by itself, the plan menu that follows is its own card, and nothing is left busy", async () => {
+  const s = sim([Q.colour, Q.size], { plan: true, afterPlan: true }), r = planRig(s);
+  r.sync(); r.sync(); await settle(r);
+  assert.equal(sumOf(r).needs.kind, "question"); assert.equal(sumOf(r).needs.form.questions.length, 2);
+  const ack = await ansForm(r, { answers: [{ picks: [1] }, { picks: [0] }] });
+  assert.equal(ack.type, "v2_term_ack"); assert.equal(ack.submitted, true); assert.equal(s.S.done, true, "Submit answers was pressed without a second click");
+  assert.deepEqual(r.calls.write.map(([, k]) => k).slice(-3), ["2", "1", "1"], "digit, digit, then Submit on the review page");
+  r.sync(); r.sync(); const n = sumOf(r).needs; assert.equal(n.kind, "plan", "Claude's plan menu is the next card"); assert.equal(n.stalled, undefined);
+  r.t1.needsInput = null; r.sync(); r.sync();
+  const again = await ansForm(r, { answers: [{ picks: [0] }, { picks: [0] }] }); assert.notEqual(again.code, "busy", "the form is not stuck 'being filled in'");
+});
+
+test("plan mode, one page at a time (a form the server could not read as a whole): the review page that follows the last page is submitted by itself, once", async () => {
+  const s = sim([Q.colour, Q.size], { plan: true }), r = planRig(s);
+  r.t1.needsInput = null; r.sync(); r.sync(); await settle(r);
+  const page = async (picks) => { const a = await ansForm(r, { page: true, answers: [{ picks }] }); assert.equal(a.type, "v2_term_ack", JSON.stringify(a)); assert.equal(a.submitted, false); r.sync(); r.sync(); };
+  await page([0]); assert.equal(s.S.page, 1, "on to the second question"); assert.equal(s.S.review, false);
+  await page([1]); assert.equal(s.S.review, true, "the review page is up");
+  await until(() => s.S.done, 1000); assert.equal(s.S.done, true, "and it was submitted with no click on the chat");
+  assert.deepEqual(r.calls.write.map(([, k]) => k).filter((k) => k === "1").length, 2, "digit for question 1 and Submit: Submit is pressed once");
+  await new Promise((ok) => setTimeout(ok, 30)); r.sync(); r.sync(); assert.deepEqual(r.calls.write.map(([, k]) => k).slice(-2), ["2", "1"], "no further key after Submit");
+});
+
+test("a review page the person reached in the Terminal tab is NOT submitted for them (a review page with a warning is covered in v2-needscards)", async () => {
+  const s = sim([Q.colour, Q.size], { plan: true }); s.S.review = true; s.S.answers[0].picks.add(0); s.S.answers[1].picks.add(1);
+  const r = planRig(s); r.sync(); r.sync(); r.sync(); assert.equal(sumOf(r).needs.kind, "review"); assert.deepEqual(r.calls.write, [], "not armed: nothing pressed");
+  const warn = planRig({ rows: () => screenRows("review-unanswered.txt"), key: () => {} }); warn.sync(); warn.sync();
+  assert.equal(sumOf(warn).needs.review.warning.length > 0, true); assert.deepEqual(warn.calls.write, []);
+});
+
+test("a stall is shown: the answer is refused with the reason, the need stays with an error the card can show, busy is cleared, and it ends when the person moves on", async () => {
+  const s = sim([Q.colour, Q.size], { plan: true, stuckReview: true }), r = planRig(s);
+  r.sync(); r.sync(); await settle(r);
+  const e = await ansForm(r, { answers: [{ picks: [0] }, { picks: [1] }] });
+  assert.equal(e.type, "v2_term_error"); assert.equal(e.code, "no_prompt"); assert.match(e.error, /not accepted/);
+  r.sync(); r.sync(); const sum = sumOf(r); assert.equal(sum.status, "needs_you"); assert.match(sum.needs.stalled, /not accepted/);
+  assert.equal(sum.needs.kind, "review", "the review page is still on the screen: its Submit button stays on the card");
+  assert.deepEqual(r.calls.write.map(([, k]) => k).filter((k) => k === "1").length, 2, "Submit was pressed once (the digit of question 1 is the other 1)");
+  const again = await ansForm(r, { answers: [{ picks: [0] }, { picks: [1] }] }); assert.notEqual(again.code, "busy", "busy was cleared");
+  r.t1.needsInput = null; r.sync(); r.sync(); assert.equal(sumOf(r).needs && sumOf(r).needs.stalled, undefined, "a key in the Terminal tab ends the error");
+});
+
+test("a stall with nothing readable on the screen keeps the need (with its reason) instead of showing an idle chat that waits for ever", async () => {
+  const s = sim([Q.colour, Q.size]); let blank = false, mute = false;
+  const r = planRig({ rows: () => (blank ? ["", "  Claude is thinking", ""] : s.rows()), key: (k) => { if (!mute) s.key(k); }, S: s.S }, { formOpts: { pollMs: 2, timeoutMs: 30, typeMs: 1 } });
+  r.sync(); r.sync(); await settle(r); mute = true;          // the form was read; now the TUI stops following the keys
+  const e = await ansForm(r, { answers: [{ picks: [0] }, { picks: [1] }] }); assert.equal(e.type, "v2_term_error"); assert.equal(e.code, "no_prompt");
+  blank = true; r.sync(); r.sync(); r.sync();
+  const sum = sumOf(r); assert.equal(sum.status, "needs_you"); assert.match(sum.needs.stalled, /no longer what was expected/); assert.deepEqual(sum.needs.options, []);
+  r.t1.needsInput = null; r.sync(); r.sync(); assert.equal(sumOf(r).status, "idle");
+});

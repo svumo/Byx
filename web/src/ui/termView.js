@@ -11,7 +11,7 @@ import { modelItems, modeItems, modelChipLabel, modeLabel, changeBlocked, modelM
 import { createComposer } from "./composer.js";
 import { createTermLog } from "./termChat.js";
 import { createRawTerm } from "./termRaw.js";
-import { questionCard, planBlock, reviewBlock } from "./termForm.js";
+import { questionCard, planBlock, reviewBlock, stalledBlock } from "./termForm.js";
 import { getJson } from "../lib/socket.js";
 import { baseName, accountColor, relTime, duration } from "../lib/group.js";
 import { isTermId, createNoteBox, statusInfo, upsertItems, buildTimeline, runningSince, pendingTool, inputPreview, needsView, answerMessage, formMessage, failureView } from "../lib/termData.js";
@@ -25,6 +25,8 @@ export function createTermView({ ws, bus, getState, onTogglePanel = () => {}, se
   const queue = createFollowQueue();   // follow-ups typed while Claude works
   let doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" };
   const drafts = new Map(), answering = new Map();   // answering: needs.at -> n pressed
+  const stalls = new Map();                          // needs.at -> why an answer sent from this page did not get through (the server's own reason is nv.stalled)
+  const STALL_MS = 20000;                            // an answer the server took but Claude has not reacted to: the card stops spinning and offers the Terminal tab
 
   const log = createTermLog(), raw = createRawTerm({ attach: async (id, images) => {      // a picture pasted on the Terminal tab: the server saves it, the tab types the path
     const r = await ws.call({ type: "v2_term_attach_image", id, images }, 20000);
@@ -75,11 +77,12 @@ export function createTermView({ ws, bus, getState, onTogglePanel = () => {}, se
     if (id === curId) drawNotes();
   }
   const errText = (r) => (r && (r.error || (r.type === "v2_term_error" ? "the request failed" : ""))) || "the server did not answer";
+  let lastErr = "";                                     // the reason the last failed call() gave (the card shows it, the toast goes away)
 
   async function call(msg, okText, ms) {
     const r = await ws.call(msg, ms);
-    if (r && r.type === "v2_term_error") { flash("err", errText(r)); return null; }
-    if (!r || r.ok === false || r.type !== "v2_term_ack") { flash("err", errText(r)); return null; }
+    if (r && r.type === "v2_term_error") { lastErr = errText(r); flash("err", lastErr); return null; }
+    if (!r || r.ok === false || r.type !== "v2_term_ack") { lastErr = errText(r); flash("err", lastErr); return null; }
     if (okText) flash("", okText);
     return r;
   }
@@ -249,11 +252,15 @@ export function createTermView({ ws, bus, getState, onTogglePanel = () => {}, se
     const nv = needsView(s.status === "needs_you" ? s.needs : null);
     const isForm = !!(nv && nv.kind === "question" && nv.form);       // a form keeps its card while it is being sent: the selection must stay visible
     const asks = !!nv && (nv.kind === "question" || nv.kind === "plan" || nv.kind === "review");     // Claude's own questions: the pending tool is the question itself, not worth a line
-    const sig = nv ? JSON.stringify([s.needs.at, nv.kind, nv.buttons.map((b) => b.n + b.label), isForm ? nv.form.questions.map((q) => q.question + "|" + q.options.map((o) => o.label).join(",")) : 0, nv.plan ? nv.plan.length : 0, nv.review ? nv.review.answers.map((a) => a.answer) : 0, isForm ? 0 : answering.get(s.needs.at) || 0, !asks && doc.items.length ? (pendingTool(doc.items) || {}).id : ""]) : "";
+    const sig = nv ? JSON.stringify([s.needs.at, nv.kind, nv.buttons.map((b) => b.n + b.label), isForm ? nv.form.questions.map((q) => q.question + "|" + q.options.map((o) => o.label).join(",")) : 0, nv.plan ? nv.plan.length : 0, nv.review ? nv.review.answers.map((a) => a.answer) : 0, nv.stalled || stalls.get(s.needs.at) || "", isForm ? 0 : answering.get(s.needs.at) || 0, !asks && doc.items.length ? (pendingTool(doc.items) || {}).id : ""]) : "";
     if (sig === needsSig) return; needsSig = sig;
     clear(needsHost); if (!nv) return;
-    const at = s.needs.at, sent = answering.get(at), tool = asks ? null : nv.held ? { name: nv.held.tool, label: "" } : pendingTool(doc.items), prev = nv.held ? nv.held.preview : tool ? inputPreview(tool) : "";      // held by the hook: the request itself says what is being asked
-    const pickDigit = async (n, note) => { answering.set(at, n); needsSig = ""; drawNeeds(summary() || s); const r = await call(answerMessage(curId, n, note)); if (!r) { answering.delete(at); needsSig = ""; drawNeeds(summary() || s); } return !!r; };
+    const at = s.needs.at, sent = answering.get(at), why = nv.stalled || stalls.get(at) || "", tool = asks ? null : nv.held ? { name: nv.held.tool, label: "" } : pendingTool(doc.items), prev = nv.held ? nv.held.preview : tool ? inputPreview(tool) : "";      // held by the hook: the request itself says what is being asked
+    // A sent answer that Claude never reacts to must not spin for ever: after STALL_MS the card unlocks with an error and the Terminal tab; a failed send says why on the card too.
+    const redraw = () => { needsSig = ""; drawNeeds(summary() || s); };
+    const failed = (why) => { answering.delete(at); stalls.set(at, why); redraw(); };
+    const armStall = () => setTimeout(() => { const cur = summary(); if (answering.has(at) && cur && cur.status === "needs_you" && cur.needs && cur.needs.at === at) failed("Claude has not reacted after " + STALL_MS / 1000 + " seconds."); }, STALL_MS);
+    const pickDigit = async (n, note) => { stalls.delete(at); answering.set(at, n); redraw(); const r = await call(answerMessage(curId, n, note)); if (!r) failed(lastErr || "the answer was not sent"); else armStall(); return !!r; };
     // Deny with a note: pressing the Deny line ends the prompt (Claude Code returns to its normal input), so the note goes in as the next message. It is queued first
     // and sent by the queue once Claude is idle, like any follow-up; if the denial itself fails the note is taken back out.
     const denyNote = (n, sentNow) => {
@@ -274,9 +281,9 @@ export function createTermView({ ws, bus, getState, onTogglePanel = () => {}, se
     let body;
     if (isForm) {
       const fc = questionCard({ form: nv.form, sent, onTerminal: () => setTab("term"), onSubmit: async (answers) => {
-        answering.set(at, "form"); fc.lock("Typing your answer into the terminal…");
+        stalls.delete(at); answering.set(at, "form"); fc.lock("Typing your answer into the terminal…");
         const r = await call(formMessage(curId, answers, nv.form.page), "", 45000);       // up to a few seconds a question: each key waits for the screen to follow
-        if (!r) { answering.delete(at); fc.unlock(); }
+        if (!r) { answering.delete(at); fc.unlock(); stalls.set(at, lastErr || "the answer was not sent"); redraw(); } else armStall();
       } });
       if (sent) fc.lock("Sent. Waiting for Claude to carry on.");
       body = fc.el;
@@ -288,6 +295,7 @@ export function createTermView({ ws, bus, getState, onTogglePanel = () => {}, se
       body = nv.denyN ? h("div", { class: "tneeds-w" }, row, denyNote(nv.denyN, sent)) : row;
     }
     else body = h("div", { class: "tneeds-b" }, h("span", { class: "tneeds-m" }, "The options could not be read from the screen. Answer it in the Terminal tab."), h("button", { class: "btn", type: "button", onClick: () => setTab("term") }, "Open Terminal"));
+    if (why) body = h("div", { class: "tneeds-w" }, stalledBlock(why, { onTerminal: isForm ? null : () => setTab("term") }), nv.onScreen ? body : null);       // the reason first (the question card has its own Terminal button), then the options if there are any
     const card = h("div", { class: "tneeds", role: "group", "aria-label": "Claude needs you" },
       h("div", { class: "tneeds-h" }, h("span", { class: "dot dot--needs" }), h("b", null, nv.title), h("span", { class: "grow" }), h("span", { class: "tneeds-t" }, at ? relTime(at) === "now" ? "just now" : relTime(at) + " ago" : "")),
       nv.message && !isForm ? h("div", { class: "tneeds-m" }, nv.message) : null,

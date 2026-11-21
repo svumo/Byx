@@ -3,7 +3,7 @@
 //   free text      the digit of the "Type something" row puts the cursor in its text box; type; Enter sends it / goes on
 //   multi-select   a digit ticks or unticks that row in place; Right moves on (to the next question, or to the review page)
 //   multi + text   arrive on the "Type something" row with Down, type (it ticks itself), Down leaves the box
-//   review page    lists every answer; "1" submits
+//   review page    lists every answer; "1" submits (answerForm presses it by itself after the last answer; submitReview does it for a review page that is already open)
 // Every step waits for the screen to show the step happened. If it does not, nothing more is sent (the form stays open for the Terminal tab).
 // The review page is checked against what the person chose BEFORE "1" is sent.
 const { parseScreen } = require("./dialog.js");
@@ -87,15 +87,32 @@ async function answerForm(io, spec, opt = {}) {
     if (!(await waitFor((d) => !isQ(d))).ok) throw lost("the answer was not accepted");
     return { submitted: true };
   }
+  // after the last answer the form submits itself: the review page is checked against what was chosen, then Submit is pressed once
+  await submitReview(io, opt, (review) => questions.forEach((q, i) => {
+    const got = norm((review.answers[i] || {}).answer), a = answers[i];
+    const wants = [...a.picks.map((p) => q.options[p].label), ...(typed(a.other) ? [typed(a.other)] : [])];
+    if (!review.answers[i] || !wants.every((w) => got.includes(norm(w)))) throw lost("the review page shows '" + ((review.answers[i] || {}).answer || "nothing") + "' for question " + (i + 1));
+  }));
+  return { submitted: true };
+}
+
+/**
+ * The review page of a form ("Review your answers" and 1. Submit answers / 2. Cancel): wait for it, check it, press Submit ONCE, and wait for it to go.
+ * Nothing is pressed when the page warns that a question is unanswered, lists an empty answer, has no Submit as its first option, or when `verify(review)` (optional)
+ * throws. Throws FormError("screen_changed") for each of those and when the page is still there after the key (never pressed twice: a second "1" could land on whatever
+ * Claude shows next). -> { submitted: true }
+ */
+async function submitReview(io, opt = {}, verify) {
+  const poll = opt.pollMs != null ? opt.pollMs : 40, limit = opt.timeoutMs != null ? opt.timeoutMs : 5000, now = opt.now || Date.now;
+  const screen = () => { const r = io.rows(); return r ? parseScreen(r) : null; };
+  const waitFor = async (pred) => { const t0 = now(); for (;;) { const d = screen(); if (pred(d)) return { ok: true, d }; if (now() - t0 > limit) return { ok: false, d }; await io.sleep(poll); } };
+  const lost = (what) => new FormError("screen_changed", "the question on the screen is no longer what was expected (" + what + "); finish it in the Terminal tab");
   const rv = await waitFor((d) => d && d.kind === "review");
   if (!rv.ok) throw lost("the review page did not open");
   const review = rv.d;
   if (review.warning) throw lost("the review page says " + review.warning);
-  questions.forEach((q, i) => {
-    const got = norm((review.answers[i] || {}).answer), a = answers[i];
-    const wants = [...a.picks.map((p) => q.options[p].label), ...(typed(a.other) ? [typed(a.other)] : [])];
-    if (!review.answers[i] || !wants.every((w) => got.includes(norm(w)))) throw lost("the review page shows '" + ((review.answers[i] || {}).answer || "nothing") + "' for question " + (i + 1));
-  });
+  if (!review.answers.length || review.answers.some((a) => !a.answer)) throw lost("the review page lists a question with no answer");
+  if (verify) verify(review);
   if (!/submit/i.test((review.options[0] || {}).label || "")) throw lost("no Submit option on the review page");
   io.write("1");
   if (!(await waitFor((d) => !d || d.kind !== "review")).ok) throw lost("the answers were not accepted");
@@ -127,4 +144,4 @@ async function surveyForm(io, opt = {}) {
   return pages;
 }
 
-module.exports = { answerForm, surveyForm, FormError, check };
+module.exports = { answerForm, submitReview, surveyForm, FormError, check };
