@@ -43,3 +43,42 @@ p.bad { border: 1px solid var(--status-error); border-radius: var(--radius-lg); 
 .pks li { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); padding: 8px 14px; margin: 8px 0; }
 .pks b { display: block; color: var(--text-primary); }
 .pks small { color: var(--text-muted); font: var(--type-mono-s); }
+
+/* ---- First-run setup page (/setup): body.setup. One centred card, a three-step header, numbered panels. Tokens only. ---- */
+body.setup { min-height: 100dvh; padding: var(--space-6) var(--space-4); display: grid; align-content: start; justify-items: center; }
+body.setup main { max-width: 480px; }
+body.setup .brand { display: flex; align-items: center; gap: var(--space-3); margin: var(--space-4) 0 var(--space-5); }
+body.setup .brand .brandmark { margin: 0; width: 44px; height: 44px; border-radius: var(--radius-lg); }
+body.setup .brand h1 { margin: 0; font: var(--type-h2); line-height: 1.1; }
+body.setup .eyebrow { margin: 2px 0 0; font: var(--type-label); letter-spacing: var(--track-wide); text-transform: uppercase; color: var(--text-muted); }
+body.setup .card { background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-xl); box-shadow: var(--shadow-pop); padding: var(--space-6); }
+body.setup h2 { margin: var(--space-5) 0 var(--space-2); font: var(--type-h2); letter-spacing: var(--track-snug); }
+body.setup .lead { margin: 0 0 var(--space-5); color: var(--text-secondary); }
+body.setup .center-text { text-align: center; }
+body.setup .steps { list-style: none; display: flex; align-items: center; gap: 0; margin: 0 0 var(--space-5); padding: 0; }
+body.setup .steps li { flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-2); margin: 0; font: var(--type-body-s); color: var(--text-muted); white-space: nowrap; }
+body.setup .steps li:not(:last-child) { flex: 1 1 auto; }
+body.setup .steps li:not(:last-child)::after { content: ""; flex: 1 1 auto; min-width: var(--space-4); height: 1px; margin: 0 var(--space-3); background: var(--border-strong); }
+body.setup .steps .done:not(:last-child)::after { background: var(--accent); }
+body.setup .steps .dot { display: inline-grid; place-items: center; flex: 0 0 auto; width: 24px; height: 24px; border-radius: var(--radius-pill); border: 1px solid var(--border-strong); font: 600 12px/1 var(--font-sans); color: var(--text-muted); background: var(--surface); }
+body.setup .steps .now { color: var(--text-primary); font-weight: 600; }
+body.setup .steps .now .dot { background: var(--text-primary); border-color: var(--text-primary); color: var(--text-inverse); }
+body.setup .steps .done { color: var(--text-primary); }
+body.setup .steps .done .dot { background: var(--accent); border-color: var(--accent); color: var(--accent-deep); }
+body.setup .panel { background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-4); margin: 0 0 var(--space-4); }
+body.setup .panel h3 { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2); font: var(--type-h3); color: var(--text-primary); }
+body.setup .num { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-pill); background: var(--text-primary); color: var(--text-inverse); font: 600 12px/1 var(--font-sans); }
+body.setup .fine { margin: var(--space-2) 0; }
+body.setup .fine.left { text-align: left; margin-top: 0; }
+body.setup .qr { margin: var(--space-4) 0; }
+body.setup .qr svg { width: 208px; height: 208px; max-width: 100%; border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); }
+body.setup .key { background: var(--surface); font: 600 16px/1.4 var(--font-mono); margin: var(--space-2) 0; }
+body.setup input { font-size: 24px; background: var(--surface); }
+body.setup input::placeholder { color: var(--text-faint); letter-spacing: .2em; }
+body.setup .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+body.setup .note { margin: var(--space-4) 0 0; }
+body.setup .success { display: grid; place-items: center; width: 56px; height: 56px; margin: var(--space-4) auto 0; border-radius: var(--radius-pill); background: var(--accent); color: var(--accent-deep); font: 700 28px/1 var(--font-sans); }
+body.setup .btn.wide { display: block; width: 100%; padding: var(--space-3) var(--space-4); margin-top: var(--space-2); background: var(--text-primary); color: var(--text-inverse); text-decoration: none; line-height: 24px; box-shadow: var(--shadow-button); }
+body.setup .btn.wide .byx { color: inherit; }
+body.setup code { font: var(--type-mono); background: var(--surface-sunken); padding: 1px 6px; border-radius: var(--radius-sm); }
+@media (max-width: 420px) { body.setup .card { padding: var(--space-4); } body.setup .steps li:not(.now) span:last-child { display: none; } body.setup .steps li:not(:last-child)::after { margin: 0 var(--space-2); } }

@@ -49,25 +49,40 @@ function renderTwofa({ state, seed = null, name = "server", message = "", passke
     '<a class="back" href="/">&larr; Back to ' + byxHtml("Byx") + '</a><h1>Security</h1>' + (message ? '<p class="note" role="status">' + byxHtml(esc(message)) + "</p>" : "") + body + "</main></body></html>";
 }
 // The first-run setup page (gate.js /setup, loopback only). state: "pending" (QR, key and the first-code form; `token` is sent back as a hidden field), "done", or "closed" (message only).
+// Laid out as one card with a three-step header (Scan, Enter code, Done). All styling is in design/pages.css under body.setup (tokens only, no inline style).
 function renderSetup({ state = "closed", seed = null, name = "server", token = "", message = "", next = "" }) {
+  const step = state === "done" ? 3 : state === "pending" && seed ? 1 : 0;      // 0 = no step header (closed / error)
+  const steps = ["Scan", "Enter code", "Done"];
+  const header = step
+    ? '<ol class="steps" aria-label="Setup progress">' + steps.map((label, i) => {
+      const n = i + 1, cls = n < step || step === 3 ? "done" : n === step ? "now" : "";
+      return '<li class="' + cls + '"' + (n === step || (step === 3 && n === 3) ? ' aria-current="step"' : "") + '><span class="dot">' + (cls === "done" || (step === 3 && n === 3) ? "&#10003;" : n) + "</span><span>" + label + "</span></li>";
+    }).join("") + "</ol>"
+    : "";
   let body = "";
   if (state === "pending" && seed) {
     const uri = otpauthUri(seed, name), grouped = seed.match(/.{1,4}/g).join(" ");
-    body = "<h2>Set up two-step sign-in</h2><p>" + byxHtml("Byx") + " will not open for anyone until this is done. It only works from this computer.</p>" +
-      "<ol><li><b>Scan this</b> with your authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password, ...): add account, scan QR code.</li>" +
-      "<li>Or choose \"enter a setup key\" and type the key below.</li><li>Then type the 6-digit code it shows. That switches it on.</li></ol>" +
-      '<div class="qr">' + qrSvg(uri) + "</div>" + '<p class="key" aria-label="setup key">' + esc(grouped) + '</p><p class="fine">Time-based, 6 digits, 30 seconds. Treat this key like a password.</p>' +
-      '<form method="post" action="/setup" autocomplete="off"><input type="hidden" name="token" value="' + esc(token) + '"><label for="c">Code from the app</label>' +
-      '<input id="c" name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="9" autocomplete="one-time-code" autofocus required><button type="submit">Turn on</button></form>';
+    body = "<h2>Turn on two-step sign-in</h2>" +
+      "<p class=\"lead\">" + byxHtml("Byx") + " stays closed to everyone until this is done. It only works from this computer.</p>" +
+      '<section class="panel"><h3><span class="num">1</span>Scan with your authenticator app</h3>' +
+      '<p class="fine left">Google Authenticator, Microsoft Authenticator, Authy, 1Password, ... Add account, then scan.</p>' +
+      '<div class="qr">' + qrSvg(uri) + "</div>" +
+      '<p class="fine">Cannot scan? Choose &ldquo;enter a setup key&rdquo; and type this:</p>' +
+      '<p class="key" aria-label="setup key">' + esc(grouped) + '</p><p class="fine">Time-based, 6 digits, 30 seconds. Treat this key like a password.</p></section>' +
+      '<section class="panel"><h3><span class="num">2</span>Type the 6-digit code it shows</h3>' +
+      '<form method="post" action="/setup" autocomplete="off"><input type="hidden" name="token" value="' + esc(token) + '"><label for="c" class="sr">Code from the app</label>' +
+      '<input id="c" name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="9" placeholder="000 000" autocomplete="one-time-code" autofocus required><button type="submit">Turn on</button></form></section>';
   } else if (state === "done") {
-    body = "<h2>Two-step sign-in is ON</h2><p>Now open " + byxHtml("Byx") + " from your phone or another computer on your tailnet. It will ask for a new code (the one you just used cannot be used twice, so wait for the next one).</p>";
+    body = '<div class="success" aria-hidden="true">&#10003;</div><h2 class="center-text">Two-step sign-in is ON</h2>' +
+      "<p class=\"lead center-text\">Now open " + byxHtml("Byx") + " from your phone or another computer on your tailnet. It will ask for a new code. The one you just used cannot be used twice, so wait for the next one.</p>";
     // `next` is the https address Byx is reached at (gate.js builds it from BYX_HTTPS_ORIGIN or the tailnet host name); only an https URL is ever used.
-    if (/^https:\/\/[^\s"'<>]+$/.test(next)) body += '<p><a class="btn" href="' + esc(next) + '">Open ' + byxHtml("Byx") + '</a></p><p class="fine">Taking you there in a few seconds. If it does not open, publish Byx with the <code>tailscale serve</code> line printed in the console first.</p>';
+    if (/^https:\/\/[^\s"'<>]+$/.test(next)) body += '<p class="center-text"><a class="btn wide" href="' + esc(next) + '">Open ' + byxHtml("Byx") + '</a></p><p class="fine">Taking you there in a few seconds. If it does not open, publish Byx with the <code>tailscale serve</code> line printed in the console first.</p>';
     else next = "";
   }
   const refresh = state === "done" && next ? '<meta http-equiv="refresh" content="6;url=' + esc(next) + '">' : "";
   return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">' + refresh +
-    '<title>Set up Byx</title><link rel="icon" href="/icon-192.png"><script src="/design/theme.js"></script><link rel="stylesheet" href="/design/tokens.css"><link rel="stylesheet" href="/design/pages.css"></head><body><main>' + MARK_IMG +
-    '<h1>' + byxHtml("Byx") + '</h1>' + (message ? '<p class="note" role="status">' + byxHtml(esc(message)) + "</p>" : "") + body + "</main></body></html>";
+    '<title>Set up Byx</title><link rel="icon" href="/icon-192.png"><script src="/design/theme.js"></script><link rel="stylesheet" href="/design/tokens.css"><link rel="stylesheet" href="/design/pages.css"></head><body class="setup"><main>' +
+    '<header class="brand">' + MARK_IMG + '<div><h1>' + byxHtml("Byx") + '</h1><p class="eyebrow">First-time setup</p></div></header>' +
+    '<div class="card">' + header + (message ? '<p class="note" role="status">' + byxHtml(esc(message)) + "</p>" : "") + body + "</div></main></body></html>";
 }
 module.exports = { renderTwofa, renderSetup, qrSvg, otpauthUri };

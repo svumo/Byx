@@ -7,7 +7,7 @@ const { renderSetup } = require("../twofa-page");
 test("setup done page: button and a meta refresh to the https address", () => {
   const html = renderSetup({ state: "done", next: "https://box.example.ts.net:8443/" });
   assert.match(html, /<meta http-equiv="refresh" content="6;url=https:\/\/box\.example\.ts\.net:8443\/">/);
-  assert.match(html, /<a class="btn" href="https:\/\/box\.example\.ts\.net:8443\/">/);
+  assert.match(html, /<a class="btn wide" href="https:\/\/box\.example\.ts\.net:8443\/">/);
 });
 
 test("setup done page: no address, no redirect", () => {
