@@ -11,7 +11,7 @@ import { modelItems, modeItems, modelChipLabel, modeLabel, changeBlocked, modelM
 import { createComposer } from "./composer.js";
 import { createTermLog } from "./termChat.js";
 import { createRawTerm } from "./termRaw.js";
-import { questionCard, planBlock, reviewBlock } from "./termForm.js";
+import { questionCard, planBlock, reviewBlock, startupBlock } from "./termForm.js";
 import { getJson } from "../lib/socket.js";
 import { baseName, accountColor, relTime, duration } from "../lib/group.js";
 import { isTermId, createNoteBox, statusInfo, upsertItems, buildTimeline, runningSince, pendingTool, inputPreview, needsView, answerMessage, formMessage, failureView } from "../lib/termData.js";
@@ -248,7 +248,7 @@ export function createTermView({ ws, bus, getState, onTogglePanel = () => {}, se
   function drawNeeds(s) {
     const nv = needsView(s.status === "needs_you" ? s.needs : null);
     const isForm = !!(nv && nv.kind === "question" && nv.form);       // a form keeps its card while it is being sent: the selection must stay visible
-    const asks = !!nv && (nv.kind === "question" || nv.kind === "plan" || nv.kind === "review");     // Claude's own questions: the pending tool is the question itself, not worth a line
+    const asks = !!nv && (nv.kind === "question" || nv.kind === "plan" || nv.kind === "review" || nv.kind === "startup");     // Claude's own questions: the pending tool is the question itself, not worth a line
     const sig = nv ? JSON.stringify([s.needs.at, nv.kind, nv.buttons.map((b) => b.n + b.label), isForm ? nv.form.questions.map((q) => q.question + "|" + q.options.map((o) => o.label).join(",")) : 0, nv.plan ? nv.plan.length : 0, nv.review ? nv.review.answers.map((a) => a.answer) : 0, isForm ? 0 : answering.get(s.needs.at) || 0, !asks && doc.items.length ? (pendingTool(doc.items) || {}).id : ""]) : "";
     if (sig === needsSig) return; needsSig = sig;
     clear(needsHost); if (!nv) return;
@@ -280,7 +280,8 @@ export function createTermView({ ws, bus, getState, onTogglePanel = () => {}, se
       } });
       if (sent) fc.lock("Sent. Waiting for Claude to carry on.");
       body = fc.el;
-    } else if (nv.kind === "plan" && nv.onScreen) body = planBlock(nv, { sent, onPick: pickDigit });
+    } else if (nv.kind === "startup") body = startupBlock(nv, { onTerminal: () => setTab("term") });
+    else if (nv.kind === "plan" && nv.onScreen) body = planBlock(nv, { sent, onPick: pickDigit });
     else if (nv.kind === "review" && nv.onScreen) body = reviewBlock(nv, { sent, onPick: pickDigit });
     else if (nv.onScreen) {
       const row = h("div", { class: "tneeds-b" }, ...nv.buttons.map((b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : "") + (b.danger ? " btn--danger" : ""), title: b.title, disabled: !!sent, onClick: () => pickDigit(b.n) },

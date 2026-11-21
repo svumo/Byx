@@ -17,6 +17,7 @@ const DIALOG = require("./dialog");
 const { surveyForm } = require("./form-answer");
 const { classify, parseDialog } = require("./raw-dialog");
 const PERM = require("../terminal-perm");
+const { startupPrompt } = require("./startup-prompt");
 
 const SCREEN_KINDS = new Set(["question", "review", "plan"]);
 const sleepReal = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -25,7 +26,7 @@ const sameText = (a, b) => { a = str(a, 400).toLowerCase(); b = str(b, 400).toLo
 const optOut = (o) => ({ n: o.n, label: o.label, description: o.description || "", choice: classify(o.label), checked: o.checked == null ? undefined : o.checked, other: o.other || undefined, chat: o.chat || undefined });
 const formQuestion = (d) => ({ question: str(d.question, 400), header: str(d.header || (d.tabs[0] && d.tabs[0].label), 40), multiSelect: !!d.multi,
   options: d.options.filter((o) => !o.other && !o.chat).map((o) => ({ label: str(o.label, 120), description: str(o.description, 300) })) });
-const newState = () => ({ d: null, at: 0, sig: "", cand: "", seen: 0, miss: 0, hold: 0, busy: false, last: null, has: false, form: null, tried: false });
+const newState = () => ({ d: null, at: 0, sig: "", cand: "", seen: 0, miss: 0, hold: 0, busy: false, last: null, has: false, form: null, tried: false, st: null, stCand: "", stSeen: 0, stMiss: 0, stAt: 0 });
 
 // The newest AskUserQuestion / ExitPlanMode call that has no result yet, from the transcript: clean question text, option descriptions and all the questions at once
 function pendingCall(w, name) {
@@ -66,6 +67,12 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     s.has = !!rows;
     if (s.busy || now() < s.hold) return;
     const d = rows ? DIALOG.parseScreen(rows) : null; s.last = d;
+    // A terminal that has not started its session yet can be stopped at a question of Claude Code's own (trust this folder, try the fullscreen display, ...).
+    // Two reads in a row confirm it and two misses end it, like the dialogs below. Byx never answers these: the card tells the person to use the Terminal tab.
+    const starting = !!rows && t.status === "starting" && !t.sessionStarted;
+    const sp = starting ? startupPrompt(rows, { quietMs: now() - (t.lastOutAt || now()) }) : null;
+    if (sp) { if (s.stCand === sp.id) s.stSeen++; else { s.stCand = sp.id; s.stSeen = 1; } s.stMiss = 0; if (s.stSeen >= 2) { if (!s.st || s.st.id !== sp.id) s.stAt = now(); s.st = sp; } else if (s.st) s.st = sp; }
+    else { s.stCand = ""; s.stSeen = 0; if (s.st && (++s.stMiss >= 2 || !starting)) { s.st = null; s.stMiss = 0; } }
     if (d && SCREEN_KINDS.has(d.kind)) {
       const sig = d.kind === "plan" ? "plan" : "form";             // a form keeps one identity across its pages
       if (s.cand === sig) s.seen++; else { s.cand = sig; s.seen = 1; }
@@ -84,6 +91,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     }
     // terminals.js's flag is what the usage guard and every other reader looks at: keep it equal to what the screen shows
     if (s.d) terms.flagNeeds(t.id, { type: "screen_" + s.d.kind, message: s.d.question || "", at: s.at });          // only sets it when the hooks have not already
+    else if (s.st) terms.flagNeeds(t.id, { type: "screen_startup", message: s.st.title, at: s.stAt });
     else terms.clearNeeds(t.id, { screenOnly: true });                                                         // only a flag the screen set: a hook's own flag is the hooks' to clear
   }
 
@@ -95,6 +103,10 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     if (held) {                                                         // the PermissionRequest hook is holding it for the chat: Claude Code shows no dialog, so the card is drawn from the request itself
       const options = PERM.optionsOf(held).map((o) => ({ n: o.n, label: o.label, choice: o.choice })), choices = options.map((o) => o.choice).filter(Boolean);
       return { ...base, kind: "permission", via: "hook", question: base.message, options, choices, tool: held.tool, preview: held.preview };
+    }
+    if (w.scr.has && w.scr.st && String(t.needsInput.type) === "screen_startup") {      // Claude Code is stopped at its own question before the chat started: say so, in words, and point at the Terminal tab
+      const st = w.scr.st;
+      return { ...base, kind: "startup", prompt: st.id, question: st.title, message: st.message, screen: st.screen, options: [], choices: [] };
     }
     if (w.scr.has) {                                                    // read from the screen
       const d = w.scr.d || w.scr.last;

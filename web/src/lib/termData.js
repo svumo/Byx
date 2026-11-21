@@ -187,9 +187,9 @@ export function needsView(needs) {
     return b;
   });
   if (!primary && buttons.length && !buttons[0].danger) buttons[0].primary = true;
-  const kind = ["question", "plan", "review"].includes(needs.kind) ? needs.kind : "permission";
+  const kind = ["question", "plan", "review", "startup"].includes(needs.kind) ? needs.kind : "permission";
   const q = String(needs.question || "").trim(), msg = String(needs.message || "").trim();
-  const dflt = { question: "Claude is asking you a question", plan: "Claude wants to exit plan mode", review: "Submit your answers?" }[kind] || "Claude needs your permission";
+  const dflt = { question: "Claude is asking you a question", plan: "Claude wants to exit plan mode", review: "Submit your answers?", startup: "Claude Code is waiting for you in the terminal" }[kind] || "Claude needs your permission";
   const deny = kind === "permission" ? buttons.find((b) => b.choice === "deny") : null;       // Deny with a note: pressing it ends the prompt, and the note is sent as the next message
   const out = { kind, title: q || msg || dflt, message: q && msg && q !== msg ? msg : "", buttons, onScreen: buttons.length > 0, denyN: deny ? deny.n : null, via: needs.via === "hook" ? "hook" : null,
     held: needs.via === "hook" ? { tool: String(needs.tool || ""), preview: String(needs.preview || "") } : null };
@@ -199,6 +199,7 @@ export function needsView(needs) {
       : pageForm(needs);
     out.onScreen = !!out.form; out.title = out.form && out.form.questions.length > 1 ? "Claude has " + out.form.questions.length + " questions for you" : out.form ? "Claude has a question for you" : out.title;
   }
+  if (kind === "startup") { out.onScreen = false; out.prompt = String(needs.prompt || ""); out.screen = Array.isArray(needs.screen) ? needs.screen.map((l) => String(l).slice(0, 160)).slice(0, 10) : []; }      // Claude Code stopped at its own question before the chat started: no buttons, the person answers in the Terminal tab
   if (kind === "plan") out.plan = typeof needs.plan === "string" ? needs.plan : "";
   if (kind === "review") { out.review = needs.review && Array.isArray(needs.review.answers) ? needs.review : { answers: [], warning: "" }; }
   return out;
