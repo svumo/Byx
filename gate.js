@@ -66,6 +66,7 @@ function createGate(o) {
   // SG-2: first-run setup. While no second factor exists, the console is closed to everyone and the ONLY door is /setup on loopback with this one-time token (printed to the server console at start, kept only in memory).
   const setupToken = o.setupToken || crypto.randomBytes(24).toString("base64url");
   let setupSpent = false; const setupFails = { n: 0, until: 0 };
+  let setupDoneAt = 0; const SETUP_DONE_GRACE_MS = 2 * 60 * 1000;   // how long after setup finishes the host-only setup assets (css, theme, icon) are still served to loopback
   const setup = { needed: () => !setupSpent && !step.broken() && !step.enabled(), token: () => (setup.needed() ? setupToken : null), url: (port) => "http://127.0.0.1:" + port + "/setup?token=" + setupToken };
 
   // Guard for every state-changing endpoint. Your browser reaches this through the tailnet with your identity attached, so a hostile web page could try to POST here.
@@ -110,7 +111,7 @@ function createGate(o) {
       if (!isLoopback(req) || !LOOPBACK_HOST.test(String(req.headers.host || ""))) return deny(req, "setup");
       return { type: "allow", route: "setup", via: "loopback", url };
     }
-    if (url && req.method === "GET" && SETUP_ASSETS.test(url.pathname) && setup.needed() && isLoopback(req) && LOOPBACK_HOST.test(String(req.headers.host || ""))) return { type: "allow", route: "app", via: "loopback", url };   // what the setup page itself shows
+    if (url && req.method === "GET" && SETUP_ASSETS.test(url.pathname) && (setup.needed() || now() - setupDoneAt < SETUP_DONE_GRACE_MS) && isLoopback(req) && LOOPBACK_HOST.test(String(req.headers.host || ""))) return { type: "allow", route: "app", via: "loopback", url };   // what the setup page itself shows (and for two minutes after it finishes, so the "done" page is styled)
     if (!authorized(req)) return deny(req, "identity");
     if (!url) return { type: "deny", status: 400 };
     const p = url.pathname;
@@ -225,6 +226,9 @@ function createGate(o) {
   // First-run setup of the second factor (SG-2). Reached only by checkHttp's loopback rule; this page adds the one-time token. GET shows the QR and key (and makes the pending secret),
   // POST checks the first code and switches the second factor on. A wrong token or code is counted; five wrong tokens close the page for five minutes. The token is never written to the audit log.
   const sameToken = (a, b) => { const h = (s) => crypto.createHash("sha256").update(String(s)).digest(); return crypto.timingSafeEqual(h(a), h(b)); };
+  // Where the setup page sends the host once the factor is on: the configured https address, else the first *.ts.net host Byx knows on the port the wizard publishes (8443). Empty = no redirect.
+  const tsHost = () => PK_HOSTS.find((h) => /^[a-z0-9.-]+\.ts\.net$/.test(h));
+  const doneUrl = () => (HTTPS_ORIGIN ? HTTPS_ORIGIN + "/" : tsHost() ? "https://" + tsHost() + ":8443/" : "");
   function handleSetup(req, res, url) {
     const name = (process.env.COMPUTERNAME || "server").toLowerCase();
     const page = (code, extra = {}) => { pageHeaders(res, code); res.setHeader("Referrer-Policy", "no-referrer"); return res.end(renderSetup({ name, ...extra })); };
@@ -242,7 +246,7 @@ function createGate(o) {
       if (!seed) { try { seed = step.createPending(); audit.emit({ type: "pending_secret", action: "create", ident: "local-setup" }); } catch (e) { return page(500, { state: "closed", message: "Could not save the secret safely, so nothing was changed: " + String(e.message || e).slice(0, 160) }); } }
       if (!form) return page(200, { state: "pending", seed, token });
       const r = step.attempt(req, form.get("code") || "", { setup: true });
-      if (r.ok) { setupSpent = true; return page(200, { state: "done" }); }
+      if (r.ok) { setupSpent = true; setupDoneAt = now(); return page(200, { state: "done", next: doneUrl() }); }
       if (r.reason === "locked") return page(429, { state: "pending", seed, token, message: waitMsg(r.retryMs) });
       if (r.reason === "replay") return page(401, { state: "pending", seed, token, message: "That code was already used. Wait for the next one." });
       if (r.reason === "bad") return page(401, { state: "pending", seed, token, message: "That code is not right." });

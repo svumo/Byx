@@ -206,7 +206,7 @@ test("SG-2: the setup page: QR and key on the host's own browser, the first corr
   const key = /class="key"[^>]*>([^<]+)</.exec(page.body)[1].replace(/\s+/g, ""); const secret = b32decode(key);
   assert.equal(fs.existsSync(totp), false, "a QR is only a pending secret: nothing is on until a code is typed");
   assert.equal((await request(s.port, "GET", url, {})).body.includes(key.slice(0, 4) + " " + key.slice(4, 8)), true, "reloading shows the same secret");
-  // static assets the page needs, loopback only while setup is open
+  // static assets the page needs, loopback only (still served after setup finishes, for the "done" page)
   assert.equal((await request(s.port, "GET", "/design/pages.css", {})).status, 200, "the page's stylesheet loads for the host's own browser");
   const post = (body, h = {}) => request(s.port, "POST", "/setup", { ...FORM, ...h }, body);
   assert.equal((await post("token=" + token + "&code=000000")).status, 401, "wrong code");
@@ -215,6 +215,7 @@ test("SG-2: the setup page: QR and key on the host's own browser, the first corr
   assert.equal((await post("token=" + token + "&code=" + codeFor(secret), { "sec-fetch-site": "cross-site" })).status, 403);
   assert.equal(fs.existsSync(totp), false);
   const ok = await post("token=" + token + "&code=" + codeFor(secret)); assert.equal(ok.status, 200); assert.match(ok.body, /Two-step sign-in is ON/); assert.equal(fs.existsSync(totp), true);
+  for (const a of ["/design/tokens.css", "/design/pages.css", "/design/theme.js", "/icon-192.png"]) assert.equal((await request(s.port, "GET", a, {})).status, 200, a + " still loads on the host, so the done page is styled");
   assert.equal(fs.existsSync(totp + ".pending"), false);
   // closed for good, whoever asks
   const again = await request(s.port, "GET", url, {}); assert.equal(again.status, 404); assert.doesNotMatch(again.body, /<svg|class="key"/);

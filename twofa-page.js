@@ -49,7 +49,7 @@ function renderTwofa({ state, seed = null, name = "server", message = "", passke
     '<a class="back" href="/">&larr; Back to ' + byxHtml("Byx") + '</a><h1>Security</h1>' + (message ? '<p class="note" role="status">' + byxHtml(esc(message)) + "</p>" : "") + body + "</main></body></html>";
 }
 // The first-run setup page (gate.js /setup, loopback only). state: "pending" (QR, key and the first-code form; `token` is sent back as a hidden field), "done", or "closed" (message only).
-function renderSetup({ state = "closed", seed = null, name = "server", token = "", message = "" }) {
+function renderSetup({ state = "closed", seed = null, name = "server", token = "", message = "", next = "" }) {
   let body = "";
   if (state === "pending" && seed) {
     const uri = otpauthUri(seed, name), grouped = seed.match(/.{1,4}/g).join(" ");
@@ -61,8 +61,12 @@ function renderSetup({ state = "closed", seed = null, name = "server", token = "
       '<input id="c" name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="9" autocomplete="one-time-code" autofocus required><button type="submit">Turn on</button></form>';
   } else if (state === "done") {
     body = "<h2>Two-step sign-in is ON</h2><p>Now open " + byxHtml("Byx") + " from your phone or another computer on your tailnet. It will ask for a new code (the one you just used cannot be used twice, so wait for the next one).</p>";
+    // `next` is the https address Byx is reached at (gate.js builds it from BYX_HTTPS_ORIGIN or the tailnet host name); only an https URL is ever used.
+    if (/^https:\/\/[^\s"'<>]+$/.test(next)) body += '<p><a class="btn" href="' + esc(next) + '">Open ' + byxHtml("Byx") + '</a></p><p class="fine">Taking you there in a few seconds. If it does not open, publish Byx with the <code>tailscale serve</code> line printed in the console first.</p>';
+    else next = "";
   }
-  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">' +
+  const refresh = state === "done" && next ? '<meta http-equiv="refresh" content="6;url=' + esc(next) + '">' : "";
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">' + refresh +
     '<title>Set up Byx</title><link rel="icon" href="/icon-192.png"><script src="/design/theme.js"></script><link rel="stylesheet" href="/design/tokens.css"><link rel="stylesheet" href="/design/pages.css"></head><body><main>' + MARK_IMG +
     '<h1>' + byxHtml("Byx") + '</h1>' + (message ? '<p class="note" role="status">' + byxHtml(esc(message)) + "</p>" : "") + body + "</main></body></html>";
 }
