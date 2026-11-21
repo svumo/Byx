@@ -14,7 +14,7 @@ const until = async (cond, ms = 2000) => { const end = Date.now() + ms; while (D
 function rig(over = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-")), eventsFile = path.join(dir, "t1.events.jsonl"), transcript = path.join(dir, SID + ".jsonl");
   fs.copyFileSync(path.join(FX, "events-sample.jsonl"), eventsFile); fs.copyFileSync(path.join(FX, "transcript-sample.jsonl"), transcript);
-  const calls = { perm: [], write: [], submit: [], create: [], resume: [], kill: [], copy: [], ready: [], remove: [], typed: [], model: [], mode: [], resumeOpts: [] }, T = new Map();
+  const calls = { perm: [], write: [], submit: [], create: [], resume: [], kill: [], copy: [], ready: [], remove: [], typed: [], model: [], mode: [], note: [], resumeOpts: [] }, T = new Map();
   const mk = (id, o = {}) => ({ id, name: "probe", cwd: "C:\\Users\\you\\projects\\example-app", status: "idle", needsInput: null, p: { pid: 42 }, pid: 42, buf: "", outTotal: 0, subs: new Set(), eventsFile, transcript, account: "spare", model: "", permissionMode: "default",
     source: "ui", createdAt: 1000, lastActiveAt: null, turns: 2, sid: SID, exitCode: null, turnStart: 0, sessionStarted: true, lastPrompt: "", lastText: "", ...o });
   const t1 = mk("t1", { allowedTools: ["Bash(git:*)"], disallowedTools: ["WebFetch"] }); T.set("t1", t1);
@@ -47,6 +47,7 @@ function rig(over = {}) {
     },
     setModel: (id, m) => { calls.model.push([id, m]); T.get(id).model = m; return true; },
     setPermissionMode: (id, m) => { calls.mode.push([id, m]); T.get(id).permissionMode = m; return true; },
+    noteMode: (id, m) => { const t = T.get(id); if (!t || !t.p || t.permissionMode === m) return false; calls.note.push([id, m]); t.permissionMode = m; return true; },      // terminals.js's no-restart record of the mode Claude Code is really in
     create: (c) => { calls.create.push(c); if (over.createThrows) throw over.createThrows; const t = mk("t" + (T.size + 1), { cwd: c.cwd, account: c.account, name: c.name || "n", transcript: null, turns: 0, sid: "new-sid", allowedTools: c.allowedTools, disallowedTools: c.disallowedTools }); T.set(t.id, t); return t; },
     setAccount: (id, a) => { T.get(id).account = a; return true; },
     resume: (id, opts) => { calls.resume.push([id, T.get(id).account]); calls.resumeOpts.push(opts || null); if (over.resumeThrows) throw over.resumeThrows; const t = T.get(id); t.p = over.resumeExits && calls.resume.length === 1 ? null : { pid: 43 }; if (!t.p) t.exitCode = 1; t.sessionStarted = false; return t; },
@@ -605,4 +606,67 @@ test("the Context tab's numbers: the snapshot carries what the session used, and
   r.t1.status = "busy"; r.sync();
   const upd = r.msgs.find((m) => m.type === "v2_term_items"); assert.ok(upd && upd.stats && upd.stats.spend, "the update carries stats");
   assert.equal(upd.stats.spend.messages, before.messages + 1); assert.equal(upd.stats.spend.tokens.total, before.tokens.total + 1150); assert.ok(upd.stats.spend.usd > before.usd);
+});
+
+// ---- the mode shown follows the mode Claude Code is really in (its footer line), without a restart
+const { modeOfRows } = require("../v2/screen-mode");
+const foot = (text) => ["\u276F ", "  " + text];
+test("modeOfRows: the footer of each mode, the old default, Claude's own text never counts, and no footer means unknown", () => {
+  const m = (text) => modeOfRows(foot(text));
+  assert.equal(m("\u23F8 plan mode on (shift+tab to cycle)"), "plan"); assert.equal(m("\u23F5\u23F5 accept edits on (shift+tab to cycle)"), "acceptEdits");
+  assert.equal(m("\u23F5\u23F5 bypass permissions on (shift+tab to cycle)"), "bypassPermissions"); assert.equal(m("\u23F5\u23F5 auto mode on"), "auto");
+  assert.equal(m("\u23F8 manual mode on \u00B7 esc to interrupt \u00B7 \u2190 2 agents"), "default"); assert.equal(m("\u23F5\u23F5 auto-accept edits on"), "acceptEdits");
+  assert.equal(m("? for shortcuts"), "default"); assert.equal(m("\u23F5\u23F5 don't ask on"), "dontAsk");
+  assert.equal(modeOfRows(["\u25CF the footer says: plan mode on", "plan mode on", "\u2502 \u23F8 plan mode on \u2502"]), null, "text that does not start with the glyph is not a footer");
+  assert.equal(modeOfRows(screenRows("plan-exit-dialog.txt")), null, "a dialog has no footer"); assert.equal(modeOfRows(screenRows("idle-after-answer.txt")), "default"); assert.equal(modeOfRows(null), null);
+});
+
+async function planThenAnswer(after, over = {}) {
+  let rows = () => screenRows("plan-exit-dialog.txt"); const r = rig({ screen: () => rows(), formHoldMs: 0, ...over }); r.t1.permissionMode = "plan";
+  fs.writeFileSync(r.eventsFile, JSON.stringify(ev("UserPromptSubmit", { permission_mode: "plan" })) + "\n");      // a plan-mode chat's hooks say plan
+  await r.ask({ type: "v2_term_open", id: "t1" }, "v2_term_snapshot"); r.sync(); r.sync();
+  assert.equal(sumOf(r).needs.kind, "plan"); assert.equal(sumOf(r).permissionMode, "plan", "while the plan is being asked about, it is still plan mode");
+  r.msgs.length = 0; await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 1 }, "v2_term_ack");
+  rows = () => foot(after); return r;
+}
+const noRestart = (r) => { assert.deepEqual(r.calls.kill, [], "no restart"); assert.deepEqual(r.calls.resume, []); assert.deepEqual(r.calls.mode, [], "the picker's restart path was not used"); };
+
+test("plan approved with accept edits: the header says Edits allowed, the terminal record follows, nobody is restarted, and the open chat is told", async () => {
+  const r = await planThenAnswer("\u23F5\u23F5 accept edits on (shift+tab to cycle)");
+  r.bridge.tick(); assert.equal(r.t1.permissionMode, "plan", "one read of the footer is not enough (summaries() reads too, so the record is looked at); the first tick after the answer saw the footer once"); r.bridge.tick();
+  assert.equal(sumOf(r).permissionMode, "acceptEdits"); assert.equal(r.t1.permissionMode, "acceptEdits"); assert.deepEqual(r.calls.note, [["t1", "acceptEdits"]]); noRestart(r);
+  const st = r.msgs.filter((m) => m.type === "v2_term_status"); assert.equal(st.at(-1).summary.permissionMode, "acceptEdits", "pushed to the open chat: no reload needed");
+  r.sync(); r.sync(); assert.equal(r.calls.note.length, 1, "told once");
+});
+
+test("plan approved with bypass: the true label shows, bypass is still not on offer without BYX_ALLOW_BYPASS, and it is on offer with it", async () => {
+  const r = await planThenAnswer("\u23F5\u23F5 bypass permissions on (shift+tab to cycle)"); r.sync(); r.sync();
+  assert.equal(sumOf(r).permissionMode, "bypassPermissions"); noRestart(r);
+  const [l] = await r.ask({ type: "v2_term_list" }, "v2_term_list"); assert.ok(!l.modes.includes("bypassPermissions"), "the picker's list is unchanged"); assert.equal(l.terminals[0].permissionMode, "bypassPermissions");
+  const [e] = await r.ask({ type: "v2_term_mode", id: "t1", mode: "bypassPermissions" }, "v2_term_error"); assert.match(e.error, /mode must be one of/); noRestart(r);
+  const on = await planThenAnswer("\u23F5\u23F5 bypass permissions on (shift+tab to cycle)"); on.terms.allowBypass = true; on.sync(); on.sync();
+  assert.equal(sumOf(on).permissionMode, "bypassPermissions"); assert.ok((await on.ask({ type: "v2_term_list" }, "v2_term_list"))[0].modes.includes("bypassPermissions"));
+});
+
+test("a plain plan approval stays correct: back to default shows Asks first's mode, and a footer that still says plan changes nothing", async () => {
+  const d = await planThenAnswer("\u23F8 manual mode on \u00B7 ? for shortcuts"); d.sync(); d.sync(); assert.equal(sumOf(d).permissionMode, "default"); assert.equal(d.t1.permissionMode, "default"); noRestart(d);
+  const p = await planThenAnswer("\u23F8 plan mode on (shift+tab to cycle)"); p.sync(); p.sync(); p.sync(); assert.equal(sumOf(p).permissionMode, "plan"); assert.deepEqual(p.calls.note, []); noRestart(p);
+});
+
+test("Shift+Tab in the raw tab: the footer changes with no plan dialog and the header follows; a flicker of one read does not", async () => {
+  let rows = () => foot("\u23F8 manual mode on \u00B7 ? for shortcuts"); const r = rig({ screen: () => rows() }); r.sync(); r.sync(); assert.equal(sumOf(r).permissionMode, "default");
+  rows = () => foot("\u23F5\u23F5 accept edits on"); r.sync(); rows = () => foot("\u23F8 manual mode on"); r.sync(); r.sync(); assert.equal(sumOf(r).permissionMode, "default", "a frame that is gone by the next read is not believed");
+  rows = () => foot("\u23F5\u23F5 accept edits on"); r.sync(); r.sync(); assert.equal(sumOf(r).permissionMode, "acceptEdits");
+  rows = () => ["a dialog covers the footer"]; r.sync(); r.sync(); assert.equal(sumOf(r).permissionMode, "acceptEdits", "no footer on the screen: what was last seen stands");
+});
+
+test("a mode change from the chip still restarts, and an old footer on the screen does not undo it", async () => {
+  let r; r = rig({ screen: () => foot(r.calls.resume.length ? "\u23F8 plan mode on (shift+tab to cycle)" : "\u23F8 manual mode on \u00B7 ? for shortcuts") }); r.sync(); r.sync();
+  const [m] = await r.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_ack"); assert.equal(m.restarted, true); assert.deepEqual(r.calls.mode, [["t1", "plan"]]);
+  assert.equal(r.t1.permissionMode, "plan", "the old process's footer, read while it was stopping, did not write default back"); r.sync(); r.sync(); assert.equal(sumOf(r).permissionMode, "plan"); assert.deepEqual(r.calls.note, [], "the new process's footer agrees with the record");
+});
+
+test("without an emulator the hook's permission_mode is what is shown and recorded", () => {
+  const r = rig(); r.append(r.eventsFile, ev("PostToolUse", { permission_mode: "acceptEdits" })); r.sync();
+  assert.equal(sumOf(r).permissionMode, "acceptEdits"); assert.equal(r.t1.permissionMode, "acceptEdits");
 });

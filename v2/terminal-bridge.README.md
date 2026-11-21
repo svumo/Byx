@@ -104,6 +104,7 @@ Dialogs are read from the PTY screen (`v2/screen.js` + `v2/dialog.js`, `@xterm/h
 `summary` (used in lists and in every status message):
 `{ id, name, cwd, project, account, model, permissionMode, source, status, needs, failure, live, pid, turns, sid, title, createdAt, lastActiveAt, exitCode }`.
 `project` is the registered project folder name that contains `cwd` (or null).
+`permissionMode` is the mode Claude Code is really in, not only the launch mode: the footer line of the screen (`v2/screen-mode.js`: plan / accept edits / bypass permissions / auto / manual mode on, confirmed by 2 reads) or, with no footer, the hook's `permission_mode`. When it differs from the record, `terms.noteMode` updates and persists it without a restart (answering a plan with another mode, Shift+Tab in the raw tab). It never widens the picker: `modes` still leaves out bypass unless BYX_ALLOW_BYPASS=1.
 
 ## WebSocket (on `/ws`; every reply echoes `rid` when the request had one)
 

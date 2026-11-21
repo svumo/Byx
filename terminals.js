@@ -397,6 +397,12 @@ function createTerminals(o = {}) {
     mode = String(mode || ""); if (!modes().includes(mode)) throw fail("permission mode must be one of " + modes().join(", "), { noRetry: true });
     t.permissionMode = mode; notify(t, { type: "state", info: info(t) }); persist(); return true;
   }
+  // The mode a RUNNING terminal is really in, seen by the bridge (screen footer, hooks): record it for the chips and the next launch. No restart. Any known mode, bypass
+  // included: it only says what is true, and a launch still starts in "default" for a mode modes() does not allow.
+  function noteMode(id, mode) {
+    const t = get(id); if (!t || !t.p || !MODES.includes(mode) || t.permissionMode === mode) return false;
+    t.permissionMode = mode; notify(t, { type: "state", info: info(t) }); persist(); return true;
+  }
   function kill(id) { const t = get(id); if (!t) return false; if (t.p) { t.killed = true; try { t.p.kill(); } catch {} } return true; }
   function remove(id) { const t = get(id); if (!t) return false; if (t.p) { t.killed = true; try { t.p.kill(); } catch {} } for (const s of t.subs) { try { s({ type: "gone" }); } catch {} } T.delete(t.id); try { fs.unlinkSync(t.eventsFile); } catch {} try { fs.rmSync(permDir(t), { recursive: true, force: true }); } catch {} persist(); return true; }
   // Keystrokes to the TUI. A write clears the needs-input flag (typing is an answer), unless keepNeeds: the bridge pressing keys inside a form it is
@@ -500,7 +506,7 @@ function createTerminals(o = {}) {
   const statsOf = (t, since, from) => (isCop(t) ? copilotStats(t.transcript, from) : transcriptStats(t.transcript, since, from));
   function stop() { clearInterval(timer); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } t.killed = true; try { t.p.kill(); } catch {} } }
   load(); if (T.size) ensureTimer();
-  return { modes, allowBypass, liveOwn, outside, takeOver, available, create, setModel, setPermissionMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, _poll: tick, _T: T };
+  return { modes, allowBypass, liveOwn, outside, takeOver, available, create, setModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, _poll: tick, _T: T };
 }
 
 module.exports = { createTerminals, cleanEnv, cleanInput, stripAnsi, findClaude, findCopilot, copilotEnv, copilotStats, copilotReady, transcriptStats, MODES, HOOK_EVENTS };
