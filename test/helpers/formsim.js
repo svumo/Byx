@@ -1,20 +1,24 @@
 // A simulated Claude Code AskUserQuestion form for tests (v2-formanswer, v2-termbridge). It follows what real runs of Claude Code 2.1.x did (header of v2/form-answer.js)
 // and draws the same layout as the captured screens (test/fixtures/v2-term/screens), so the parser and the key sequence are tested together.
 const RIGHT = "[C", LEFT = "[D", DOWN = "[B";
-function sim(qs, { lie = false, deaf = false } = {}) {
+// plan: the screen of a chat in plan mode (Claude Code 2.1.330 draws "Planning: <plan file>" between the header and the tab bar, and its review page has no
+// "Ready to submit your answers?" line; the real captures are in screens/*plan*.txt). stuckReview: "1" on the review page is not taken. afterPlan: once submitted, Claude presents its plan.
+function sim(qs, { lie = false, deaf = false, plan = false, stuckReview = false, afterPlan = false } = {}) {
   const S = { page: 0, review: false, done: false, text: "", textMode: false, cursor: 1, answers: qs.map(() => ({ picks: new Set(), text: "" })), log: [] };
   const q = () => qs[S.page], multi = () => !!q().multiSelect, otherN = () => q().options.length + 1;
   const advance = () => { S.textMode = false; S.cursor = 1; if (S.page < qs.length - 1) S.page++; else if (qs.length === 1 && !multi()) S.done = true; else S.review = true; };
   const ansText = (i) => [...[...S.answers[i].picks].sort().map((j) => qs[i].options[j].label), ...(S.answers[i].text ? [S.answers[i].text] : [])].join(", ");
   function rows() {
-    if (S.done) return ["● User answered Claude's questions:", "", "❯ "];
+    if (S.done) return afterPlan ? ["● Answered Claude's questions:", "", "  ────────────────────────────────────────────────────────────", "   Exit plan mode?", "", "    Claude wants to exit plan mode", "", "    ❯ 1. Yes, and switch to default (ask each time) for this session", "      2. No"] : ["● User answered Claude's questions:", "", "❯ "];
     const r = [], tabs = qs.map((x, i) => (S.answers[i].picks.size || S.answers[i].text ? "☒ " : "☐ ") + x.header).join("  ");
     if (qs.length > 1) r.push("▍ " + qs.map((x) => x.header).join("  ·  "));
+    if (plan) r.push("─".repeat(100), "Planning: C:\\Users\\you\\.claude\\plans\\example-plan-of-aaaaaaaa-0000-4000-8000-", "000000000001.md");
     r.push("─".repeat(100), "←  " + tabs + "  ✔ Submit  →");
     if (S.review) {
       r.push("Review your answers");
       qs.forEach((x, i) => { r.push(" ● " + x.question, "   → " + (lie ? "Something else" : ansText(i))); });
-      r.push("Ready to submit your answers?", "❯ 1. Submit answers", "  2. Cancel"); return r;
+      if (!plan) r.push("Ready to submit your answers?");
+      r.push("❯ 1. Submit answers", "  2. Cancel"); return r;
     }
     const a = S.answers[S.page];
     r.push("", q().question, "");
@@ -28,7 +32,7 @@ function sim(qs, { lie = false, deaf = false } = {}) {
     S.log.push(k); if (deaf) return;
     const a = S.answers[S.page];
     if (S.done) return;
-    if (S.review) { if (k === "1") S.done = true; return; }
+    if (S.review) { if (k === "1" && !stuckReview) S.done = true; return; }
     if (S.textMode) {
       if (k === DOWN) { S.textMode = false; S.cursor = multi() ? "submit" : S.cursor; return; }
       if (k === "\r") { if (!multi()) { a.text = S.text; advance(); } return; }

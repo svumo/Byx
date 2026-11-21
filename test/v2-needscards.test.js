@@ -44,3 +44,23 @@ test("a screen with no dialog on it is the only case that falls back to 'answer 
   const n = needsFor(rows("idle-after-answer.txt"), true), v = view(n);
   assert.equal(v.kind, "permission"); assert.equal(v.onScreen, false, "the hook said it needs you but nothing readable is on the screen");
 });
+
+// ---- the review page submits itself, but only for a form that was being answered from the chat (sn.arm), and never over a warning or an empty answer
+function reviewRun(screen, { armed }) {
+  const t = { id: "t1", p: { pid: 1 }, needsInput: null }, writes = [];
+  const terms = { screenLines: () => screen, flagNeeds: (id, f) => { if (t.needsInput || !f) return false; t.needsInput = f; return true; }, clearNeeds: () => { t.needsInput = null; return true; }, write: (id, k) => { writes.push(k); return true; } };
+  const sn = createScreenNeeds({ terms, now: () => 1000, formHoldMs: 0, sleep: async () => {}, formOpts: { pollMs: 1, timeoutMs: 15 } });
+  const w = { id: "t1", scr: sn.newState(), norm: null }; if (armed) sn.arm(w);
+  sn.scan(w, t); sn.scan(w, t);
+  return { writes, sn, w, t, done: new Promise((ok) => setTimeout(ok, 60)) };
+}
+test("an armed review page with every answer is submitted once; the screen not following ends as a stall with a reason, not a spin", async () => {
+  const r = reviewRun(rows("review-answers-no-ready.txt"), { armed: true }); await r.done;
+  assert.deepEqual(r.writes, ["1"], "Submit pressed once"); assert.equal(r.w.scr.busy, false, "busy is cleared");
+  assert.match(r.sn.needsOf(r.w, r.t).stalled, /not accepted/); assert.ok(r.t.needsInput, "the need stays so the card can show the error");
+});
+test("an unarmed review page (the person got there in the Terminal tab) and an armed one with a warning are left to the person", async () => {
+  const a = reviewRun(rows("review-answers-no-ready.txt"), { armed: false }); await a.done; assert.deepEqual(a.writes, []);
+  const b = reviewRun(rows("review-unanswered.txt"), { armed: true }); await b.done; assert.deepEqual(b.writes, [], "a warning is never submitted over");
+  assert.equal(view(b.sn.needsOf(b.w, b.t)).kind, "review", "its card (with the Submit button) is shown instead");
+});

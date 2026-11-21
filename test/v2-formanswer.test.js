@@ -74,3 +74,31 @@ test("real captured screens: the multi-select free-text states parse (cursor on 
   const t = parseScreen(screens("question-multi-text.txt")); assert.equal(t.cursor, 4); assert.equal(t.options[3].checked, true); assert.equal(t.options[3].label, "Pineapple");
   assert.equal(parseScreen(screens("question-multi-submitrow.txt")).cursor, "submit");
 });
+
+// ---- plan mode (Claude Code 2.1.330): the form that hung on "Submit answers"
+// The review page of a chat in plan mode has no "Ready to submit your answers?" line, so it was not recognised as a review page: answerForm waited for it, gave up, and
+// left the form open on "1. Submit answers" with nothing on the chat able to press it.
+test("real captured plan-mode screens parse: the form with its 'Planning: <file>' lines, the multi-select page, and the review page that has no 'Ready to submit' line", () => {
+  const q = parseScreen(screens("question-plan-multiq-first.txt")); assert.equal(q.kind, "question"); assert.equal(q.question, "Which colour?"); assert.deepEqual(q.tabs.map((t) => t.label), ["Colour", "Size"]);
+  const m = parseScreen(screens("question-plan-multi-ticked.txt")); assert.equal(m.kind, "question"); assert.equal(m.multi, true); assert.deepEqual(m.options.slice(0, 3).map((o) => o.checked), [true, true, false]);
+  const r = parseScreen(screens("review-answers-no-ready.txt")); assert.ok(r, "the review page is recognised"); assert.equal(r.kind, "review");
+  assert.deepEqual(r.answers, [{ question: "Which colour?", answer: "Red" }, { question: "Which size?", answer: "Large" }]); assert.deepEqual(r.options.map((o) => o.label), ["Submit answers", "Cancel"]); assert.equal(r.cursor, 1);
+  assert.equal(parseScreen(screens("plan-exit-after-answers.txt")).kind, "plan", "after Submit Claude presents its plan: a plan menu, not a review page");
+});
+
+test("plan mode, two questions: the last answer submits the form by itself (digit, digit, Submit once), and Claude's plan menu after it is not mistaken for the review page", async () => {
+  const s = sim([Q.colour, Q.size], { plan: true, afterPlan: true }); assert.equal(parseScreen(s.rows()).kind, "question");
+  const r = await answerForm(mk(s), { questions: [Q.colour, Q.size], answers: [{ picks: [0] }, { picks: [1] }] }, fast);
+  assert.deepEqual(s.S.log, ["1", "2", "1"]); assert.equal(r.submitted, true); assert.equal(s.S.done, true);
+});
+
+test("plan mode, a multi-select question last: ticks, Right, the review page, Submit once", async () => {
+  const s = sim([Q.colour, Q.top], { plan: true }); await answerForm(mk(s), { questions: [Q.colour, Q.top], answers: [{ picks: [1] }, { picks: [0, 1] }] }, fast);
+  assert.deepEqual(s.S.log, ["2", "1", "2", RIGHT, "1"]); assert.equal(s.S.done, true);
+});
+
+test("a review page that does not take Submit stops with screen_changed (nothing spins, Submit is pressed once)", async () => {
+  const s = sim([Q.colour, Q.size], { plan: true, stuckReview: true });
+  await assert.rejects(answerForm(mk(s), { questions: [Q.colour, Q.size], answers: [{ picks: [0] }, { picks: [1] }] }, fast), (e) => e instanceof FormError && e.code === "screen_changed" && /not accepted/.test(e.message));
+  assert.deepEqual(s.S.log, ["1", "2", "1"], "Submit once, not repeated");
+});

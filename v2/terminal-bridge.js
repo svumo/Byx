@@ -58,7 +58,7 @@ function createBridge(o) {
   const accounts = o.accounts || ACC.claudeIds(), creatable = o.createAccounts || accounts, now = o.now || Date.now, pollMs = o.pollMs || 500, interruptMs = o.interruptMs != null ? o.interruptMs : 2000, forceWaitMs = o.forceWaitMs != null ? o.forceWaitMs : interruptMs + 1500;
   const noteDelayMs = o.noteDelayMs != null ? o.noteDelayMs : 1500, noteHoldMs = o.noteHoldMs != null ? o.noteHoldMs : 6000;   // a note for a chat that just went idle waits this long, so a message the person queued goes first and carries it
   const formOpts = o.formOpts || {}, formHoldMs = o.formHoldMs != null ? o.formHoldMs : 1500;      // formOpts: pollMs / timeoutMs / typeMs of v2/form-answer.js (a test makes them tiny)
-  const sn = createScreenNeeds({ terms, now, formOpts, formHoldMs, sleep, log });                  // reads Claude's question forms, plan approval and permission menus off the screen (v2/screen-needs.js)
+  const sn = createScreenNeeds({ terms, now, formOpts, formHoldMs, sleep, log, onChange: (w) => setImmediate(() => update(w)) });                  // reads Claude's question forms, plan approval and permission menus off the screen (v2/screen-needs.js)
   const modelSettleMs = o.modelSettleMs != null ? o.modelSettleMs : 1000, modelDialogMs = o.modelDialogMs != null ? o.modelDialogMs : 6000, restartStopMs = o.restartStopMs || 8000, restartReadyMs = o.restartReadyMs || 30000;
   const git = o.git || gitRun, wtRoot = o.worktreeRoot || process.env.BYX_WT_ROOT || path.join(home || process.env.USERPROFILE || process.env.HOME || ".", "byx-worktrees");
   const dirExists = o.dirExists || ((p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } });     // a test can say which folders exist
@@ -312,10 +312,15 @@ function createBridge(o) {
     else { questions = sn.questionsOf(w) || s.form; if (!questions) throw bad("Claude's questions are not known yet; answer in the Terminal tab", "no_prompt"); }
     const answers = (Array.isArray(m.answers) ? m.answers : []).slice(0, 4).map((a) => ({ picks: Array.isArray(a && a.picks) ? a.picks.map(Number) : [], other: typeof (a && a.other) === "string" ? a.other : "" }));
     const io = sn.ioFor(t);
-    s.busy = true;
-    try { const r = await answerForm(io, { questions, answers, submit }, formOpts); sn.answered(w, t); terms.clearNeeds(t.id); setImmediate(() => update(w)); return { op: "answer", submitted: r.submitted }; }
-    catch (e) { if (e instanceof FormError) throw bad(e.message, e.code === "bad_answer" ? "bad_request" : "no_prompt"); throw e; }
-    finally { s.busy = false; }
+    s.busy = true; s.stall = null;
+    try {
+      const r = await answerForm(io, { questions, answers, submit }, formOpts); sn.answered(w, t); terms.clearNeeds(t.id);
+      if (!submit) sn.arm(w);                      // one page of a longer form: the review page after the last page is submitted by itself
+      setImmediate(() => update(w)); return { op: "answer", submitted: r.submitted };
+    } catch (e) {
+      if (e instanceof FormError) { if (e.code !== "bad_answer") sn.stalled(w, t, e.message); setImmediate(() => update(w)); throw bad(e.message, e.code === "bad_answer" ? "bad_request" : "no_prompt"); }       // keys were sent and the screen did not follow: the card says so and offers the Terminal tab
+      throw e;
+    } finally { s.busy = false; }       // always: a failed or stalled answer must never leave the form "being filled in"
   }
   async function opAnswer(m) {
     const { t, w } = need(m.id, { running: true });

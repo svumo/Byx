@@ -48,6 +48,13 @@ export function questionCard({ form, sent, onSubmit, onTerminal }) {
   return { el, lock: (text) => setLock(true, text), unlock: () => setLock(false, "") };
 }
 
+/** The answer did not get through (the server's reason, or "no reaction"): a visible error and the way out. Shown on the card instead of a spinner that waits for ever. */
+export function stalledBlock(message, { onTerminal }) {
+  return h("div", { class: "qf-stalled", role: "alert" },
+    h("div", { class: "tneeds-m tneeds-err" }, "The answer did not go through: " + message),
+    onTerminal ? h("div", { class: "tneeds-b" }, h("button", { type: "button", class: "btn", onClick: onTerminal }, "Answer in the Terminal")) : null);
+}
+
 /** The plan Claude wants approved: the plan text (when known), then one button per option on the screen (its own words: they say what each choice does). */
 export function planBlock(nv, { sent, onPick }) {
   return h("div", { class: "qf-plan" },
