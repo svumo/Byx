@@ -38,6 +38,8 @@ That is all of it. The first `npm start` runs a short wizard:
 3. It shows a **one-time setup address** on `127.0.0.1`. Open it in the browser **on this computer** to scan the authenticator QR code and type the first code. Until you do, Byx is closed to everyone.
 4. It prints the `tailscale serve` line that publishes Byx to your tailnet, for example `tailscale serve --bg --https=8443 http://127.0.0.1:8601`. It runs it for you only if you type `y`.
 
+> **Byx is not usable until the `tailscale serve` step has been run.** Byx only accepts requests that arrive through Tailscale, so until then the only page that works on this computer is the one-time setup address; `http://127.0.0.1:8601` itself answers 403 and every other address refuses the connection. `npm start -- --yes` (and answering `N` at the prompt) does **not** run it for you: run `tailscale serve --bg --https=8443 http://127.0.0.1:8601` yourself, then open `https://<this-computer>.<your-tailnet>.ts.net:8443` from any device on your tailnet. `tailscale serve status` shows whether it is on.
+
 The built web console (`public/v2`) is included in the repository, so you do not need Vite or any build step. Later runs of `npm start` check the same things quickly and then start the server under a small supervisor that restarts it if it exits. `npm run doctor` prints the checks without starting anything. `npm start -- --reconfigure` runs the questions again.
 
 Then open `https://<this-computer>.<your-tailnet>.ts.net:8443` from any of your devices, unlock with your authenticator code, and start a chat. Add a passkey on the Security page if you want one (passkeys need that https address).
