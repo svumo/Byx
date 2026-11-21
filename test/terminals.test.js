@@ -343,3 +343,12 @@ test("permission hook: a request whose dialog never shows on the screen is kept 
   assert.equal(S.m.get(t.id).needsInput.type, "permission_hook"); assert.ok(S.m.permRequest(t.id));
   S.m.stop();
 });
+
+test("noteMode: records the mode a running terminal is really in, no restart; bypass is recorded as true but never launched unless allowed; a stopped terminal takes nothing", () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd, permissionMode: "plan" }), seen = []; t.subs.add((m) => { if (m.type === "state") seen.push(m.info.permissionMode); });
+  assert.equal(S.m.noteMode(t.id, "acceptEdits"), true); assert.equal(t.permissionMode, "acceptEdits"); assert.deepEqual(seen, ["acceptEdits"], "state is pushed"); assert.equal(S.pty.spawned.length, 1, "no restart"); assert.equal(S.h().killed, false);
+  assert.equal(S.m.noteMode(t.id, "acceptEdits"), false, "no change, no notify"); assert.equal(S.m.noteMode(t.id, "yolo"), false); assert.equal(t.permissionMode, "acceptEdits");
+  assert.equal(S.m.noteMode(t.id, "bypassPermissions"), true, "the true mode is recorded even though bypass is not allowed here"); assert.ok(!S.m.modes().includes("bypassPermissions"), "and it is still not offered");
+  S.h().p.kill(); const stopped = S.m.noteMode(t.id, "plan"); assert.equal(stopped, false, "a stopped terminal has no real mode to note");
+  S.m.resume(t.id); assert.equal(S.h(1).args[S.h(1).args.indexOf("--permission-mode") + 1], "default", "a launch never starts in bypass unless BYX_ALLOW_BYPASS");
+});

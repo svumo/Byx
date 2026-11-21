@@ -24,6 +24,7 @@ const { loadPrices } = require("../prices");
 const { earlierHandoffText } = require("./earlier-handoff");
 const { createScreenNeeds } = require("./screen-needs");      // what a terminal is waiting for, read off its screen
 const { answerForm, FormError } = require("./form-answer");
+const { modeOfRows } = require("./screen-mode");              // the permission mode Claude Code's footer line shows
 
 const ID = /^t\d{1,8}$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -98,6 +99,18 @@ function createBridge(o) {
     }
   }
 
+  // The mode shown follows the mode Claude Code is really in: answering a plan with "accept edits" / "bypass permissions" or Shift+Tab in the raw tab changes it without
+  // a restart, and the launch mode in terminals.js would stay behind. The footer line is the truth while it is on the screen (two reads in a row, so a half-painted frame
+  // changes nothing); a hook's permission_mode says the same when there is no emulator. Never while the bridge itself is restarting the terminal for a mode change.
+  function followMode(w, t) {
+    if (w.cop || !t.p || restarts.busy(t.id)) { w.modeSeen = null; return; }
+    const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null, seen = rows ? modeOfRows(rows) : null;
+    let m = null;
+    if (seen) { if (seen === w.modeSeen) m = seen; w.modeSeen = seen; } else { w.modeSeen = null; m = w.permMode; }       // no footer on the screen (a dialog is open, or no emulator): the hook's value
+    if (!m) return;
+    w.permMode = m; if (m !== t.permissionMode && typeof terms.noteMode === "function") terms.noteMode(t.id, m);
+  }
+
   // ---- transcript tailing (only for terminals someone has open, or asked for in the last minute)
   const hot = (w) => w.subs.size > 0 || now() < w.hotUntil;
   function readTail(w, file) {
@@ -163,6 +176,7 @@ function createBridge(o) {
     const t = terms.get(w.id); if (!t) return dropWatcher(w.id);
     readEvents(w, t);
     try { sn.scan(w, t); } catch (e) { log("terminal bridge: " + w.id + ": screen: " + e.message); }
+    try { followMode(w, t); } catch (e) { log("terminal bridge: " + w.id + ": mode: " + e.message); }
     let items = [];
     if (hot(w)) {
       const r = syncTranscript(w, t);
