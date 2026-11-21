@@ -2,7 +2,9 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
+const { spawn } = require("child_process");
 const { createTerminals } = require("../terminals");
+const { createOutside } = require("../outside-sessions");
 
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const U = (n) => String(n).padStart(8, "0") + "-0000-4000-8000-000000000000";
@@ -65,4 +67,65 @@ test("outside() lists only sessions with no row here, so each conversation shows
 test("the list the console reads carries the marker too", () => {
   const { m, cwd, out } = make(); const t = m.create({ cwd, name: "a" }); m.kill(t.id); open(out, t.sid);
   assert.equal(m.list().find((x) => x.id === t.id).outside.pid, 777);
+});
+
+// ---- closeOutside: Stop for a session running outside Byx. Real outside-sessions.js over real session files, a throwaway node child standing in for claude, and the real closer.
+const FT = "133000000000000000";                                   // a process creation time (FILETIME) written in the session file
+const FT_OTHER = "133000000000000000".replace(/^1330/, "1331");      // a different one: hours apart, far beyond the 2 s tolerance
+function spawnChild() { return spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", windowsHide: true }); }
+const exited = (c) => (c.exitCode !== null || c.signalCode !== null ? Promise.resolve() : new Promise((r) => c.once("exit", r)));
+function realOutside(actual) {
+  const cfg = tmp("co-cfg-"), dir = tmp("co-"), cwd = tmp("co-cwd-"), pty = fakePty();
+  const startTime = { sync: () => actual, async: async () => actual };       // what the live process's creation time reads as
+  let m; const out = createOutside({ profiles: [{ account: "", dir: cfg }], startTime, ttlMs: 0, ownPids: () => m.liveOwn().pids, ownSids: () => m.liveOwn().sids });      // wired like server.js
+  m = createTerminals({ pty, claudeBin: "C:\\fake\\claude.exe", dataDir: dir, hookScript: "C:\\x\\terminal-hook.js", nodeBin: "C:\\node\\node.exe", env: { PATH: "x", USERPROFILE: dir }, outside: out, takeOverPollMs: 20 });
+  const write = (pid, sid, procStart = FT) => { fs.mkdirSync(path.join(cfg, "sessions"), { recursive: true }); fs.writeFileSync(path.join(cfg, "sessions", pid + ".json"), JSON.stringify({ pid, sessionId: sid, cwd, startedAt: 1700000000000, kind: "interactive", entrypoint: "cli", name: "ordinary terminal", procStart })); };
+  return { m, cfg, cwd, pty, write };
+}
+
+test("closeOutside closes the process outside-sessions.js reports for that conversation, once its creation time is verified", async (t) => {
+  const { m, write } = realOutside(FT), child = spawnChild(); t.after(() => { try { child.kill(); } catch {} });
+  const bystander = spawnChild(); t.after(() => { try { bystander.kill(); } catch {} });
+  write(child.pid, U(21)); write(bystander.pid, U(22));
+  assert.equal(m.outside().length, 2);
+  const r = await m.closeOutside({ sid: U(21).toUpperCase() });          // case does not matter, like the HTTP route
+  assert.equal(r.sid, U(21)); assert.equal(r.pid, child.pid); assert.equal(r.account, "");
+  await exited(child); assert.notEqual(child.exitCode === null && child.signalCode === null, true, "the child is gone");
+  assert.equal(bystander.exitCode, null); assert.equal(bystander.signalCode, null, "another outside session is untouched");
+  assert.deepEqual(m.outside().map((x) => x.sid), [U(22)]);
+});
+
+test("closeOutside refuses a pid whose creation time does not match the session file (a reused pid), and kills nothing", async (t) => {
+  const { m, write } = realOutside(FT_OTHER), child = spawnChild(); t.after(() => { try { child.kill(); } catch {} });
+  write(child.pid, U(23), FT);
+  await assert.rejects(m.closeOutside({ sid: U(23) }), (e) => e.code === "not_outside" && e.noRetry === true);
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(child.exitCode, null); assert.equal(child.signalCode, null, "the process that now owns the pid is alive");
+});
+
+test("closeOutside refuses an unknown or malformed conversation id, a conversation Byx runs itself, and with no detector", async (t) => {
+  const { m, cwd, write } = realOutside(FT), child = spawnChild(), spare = spawnChild(); t.after(() => { try { child.kill(); spare.kill(); } catch {} });
+  write(child.pid, U(24));
+  await assert.rejects(m.closeOutside({ sid: U(25) }), (e) => e.code === "not_outside");
+  for (const bad of [undefined, "", "nope", String(child.pid), "../../x"]) await assert.rejects(m.closeOutside({ sid: bad }), (e) => e.code === "bad_sid", String(bad));
+  const own = m.create({ cwd, name: "mine" });                           // a session Byx runs: it can never be closed as "outside", even if a session file names it
+  write(spare.pid, own.sid);
+  await assert.rejects(m.closeOutside({ sid: own.sid }), (e) => e.code === "not_outside");
+  await assert.rejects(createTerminals({ pty: fakePty(), claudeBin: "x", dataDir: tmp("co2-"), env: { PATH: "x", USERPROFILE: "x" } }).closeOutside({ sid: U(24) }), (e) => e.code === "not_outside");
+  assert.equal(child.exitCode, null); assert.equal(spare.exitCode, null); assert.equal(child.signalCode, null); assert.equal(spare.signalCode, null, "nothing was closed");
+});
+
+test("closeOutside reports running_outside when the process will not close", async () => {
+  const s = U(26), dir = tmp("co3-"), out = stub(); open(out, s, 4242);
+  const stuck = createTerminals({ pty: fakePty(), claudeBin: "x", dataDir: dir, env: { PATH: "x", USERPROFILE: dir }, outside: out, killOutside: async () => true, takeOverPollMs: 1 });
+  await assert.rejects(stuck.closeOutside({ sid: s }), (e) => e.code === "running_outside" && e.pid === 4242);
+});
+
+test("takeOver still closes the outside process and resumes the conversation here (through closeOutside)", async (t) => {
+  const { m, write, pty, cwd } = realOutside(FT), child = spawnChild(); t.after(() => { try { child.kill(); } catch {} });
+  write(child.pid, U(27));
+  const row = await m.takeOver({ sid: U(27) });
+  await exited(child);
+  assert.equal(row.sid, U(27)); assert.equal(row.cwd, path.resolve(cwd));
+  const args = pty.spawned.at(-1).args; assert.ok(args.includes("--resume") && args.includes(U(27)), args.join(" "));
 });

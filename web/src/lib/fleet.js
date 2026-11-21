@@ -45,6 +45,37 @@ export function buildAgents({ terminals, outside }) {
   return out;
 }
 
+/**
+ * What Stop does for one agent, or null when it has nothing live to stop. A terminal this console runs is stopped by its id; a conversation open in a Claude Code terminal started elsewhere
+ * (an outside agent with no row, or a stopped row whose conversation is open outside) is closed by its conversation id: the server only ever closes the process it reports for that id.
+ */
+export function stopTarget(a) {
+  if (!a || !a.live) return null;
+  if (a.terminal && a.terminal.live) return { kind: "terminal", id: a.id };
+  if (a.source === "outside" && a.id) return { kind: "outside", sid: a.id };
+  if (a.outsideInfo && a.terminal && a.terminal.sid) return { kind: "outside", sid: a.terminal.sid };
+  return null;
+}
+
+/** The live agents Stop all would close: { terminals: [agent], outside: [agent], total }. A live agent with no way to stop it is left out. */
+export function liveSet(agents) {
+  const terminals = [], outside = [];
+  for (const a of agents || []) { const t = stopTarget(a); if (t) (t.kind === "outside" ? outside : terminals).push(a); }
+  return { terminals, outside, total: terminals.length + outside.length };
+}
+
+/** One line for what a Stop all request did, from the server's { stopped, closed, failed } answer (or its error). */
+export function stopAllMessage(r) {
+  if (!r || r.ok === false) return (r && r.error) || "Could not stop the live agents.";
+  const n = (v, w) => v + " " + w + (v === 1 ? "" : "s"), bits = [];
+  if (r.stopped) bits.push("stopped " + n(r.stopped, "terminal"));
+  if (r.closed) bits.push("closed " + n(r.closed, "outside session"));
+  const fails = Array.isArray(r.failed) ? r.failed : [];
+  let text = bits.length ? bits[0][0].toUpperCase() + bits.join(" and ").slice(1) + "." : "Nothing was live.";
+  if (fails.length) text += " " + fails.length + " could not be stopped: " + fails.slice(0, 3).map((f) => (f.name || f.id || (f.sid || "").slice(0, 8)) + " (" + f.error + ")").join("; ") + (fails.length > 3 ? "; and " + (fails.length - 3) + " more" : "") + ".";
+  return text;
+}
+
 /** Agents grouped under their project (groupSessions only needs cwd and lastAt/started, which every agent has). */
 export function groupAgents(agents, projects) {
   const m = groupSessions(agents, projects);          // it only reads cwd, lastAt and started, and keeps the objects as they are in .sessions
@@ -67,6 +98,16 @@ const inAccount = (a, account) => !account || account === "all" || (a.account ||
 export function filterAgents(agents, { state = "all", account = "all" } = {}) {
   const st = FLEET_STATES.some(([id]) => id === state) ? state : "all";
   return (agents || []).filter((a) => inState(a, st) && inAccount(a, account));
+}
+
+/**
+ * The Fleet filters as they are saved in localStorage right now. Other screens set them before sending the person here (the sidebar's "N live" badge sets the state to "live"), and the
+ * Fleet page is built once, so it re-reads them every time it is shown. `read(key)` gives the saved text, or null when nothing is saved or storage is unavailable (then the current
+ * choice stays). An unknown state means "all", like at start-up; the account is checked against the agents when they are drawn.
+ */
+export function syncFleetFilters(read, cur = {}) {
+  const s = read("byx.v2.fleet.state"), a = read("byx.v2.fleet.account");
+  return { state: s == null ? cur.state || "all" : FLEET_STATES.some(([id]) => id === s) ? s : "all", account: a == null || a === "" ? cur.account || "all" : String(a) };
 }
 
 /** Counts for the filter buttons. Each row's numbers respect the other row's choice, so a number is what a click will show. */
