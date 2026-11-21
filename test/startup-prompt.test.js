@@ -6,7 +6,7 @@ const { startupPrompt } = require("../v2/startup-prompt");
 const { createScreenNeeds } = require("../v2/screen-needs");
 
 const TRUST = [
-  " Accessing workspace:", "", " C:\\Users\\demo-pc\\projects\\demo", "",
+  " Accessing workspace:", "", " C:\\work\\demo", "",
   " Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team).", "",
   " \u276f 1. Yes, I trust this folder", "   2. No, exit", "", " Enter to confirm \u00b7 Esc to cancel",
 ];
@@ -14,7 +14,7 @@ const RENDERER = [
   " Try the new fullscreen display?", "", " Claude Code has a new fullscreen renderer with smoother scrolling.", "",
   " \u276f 1. Yes, try it", "   2. Not now", "", " Enter to confirm \u00b7 Esc to cancel",
 ];
-const BANNER = ["", " \u2733 Welcome to Claude Code", "", "   /help for help, /status for your current setup", "", "   cwd: C:\\Users\\demo-pc\\projects\\demo", ""];
+const BANNER = ["", " \u2733 Welcome to Claude Code", "", "   /help for help, /status for your current setup", "", "   cwd: C:\\work\\demo", ""];
 const MENU = [" Choose a theme", "", " \u276f 1. Dark", "   2. Light", "", " Enter to select \u00b7 Esc to cancel"];
 const PRESS_ENTER = ["", " Something changed in this version.", "", " Press Enter to continue"];
 
