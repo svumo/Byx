@@ -55,6 +55,14 @@ export function planBlock(nv, { sent, onPick }) {
     h("div", { class: "tneeds-b" }, ...nv.buttons.map((b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : "") + (b.danger ? " btn--danger" : ""), title: b.title, disabled: !!sent, onClick: () => onPick(b.n) }, h("span", { class: "mono nkey" }, String(b.n)), b.title || b.label))));
 }
 
+/** Claude Code stopped at a question of its own before this chat started (trust this folder, the fullscreen display ...). Byx does not answer it: what the terminal shows, and a button to the Terminal tab. */
+const NL = String.fromCharCode(10);
+export function startupBlock(nv, { onTerminal }) {
+  return h("div", { class: "qf-startup" },
+    nv.screen && nv.screen.length ? h("pre", { class: "tneeds-pre" }, h("code", null, nv.screen.join(NL))) : null,
+    h("div", { class: "tneeds-b" }, h("button", { class: "btn btn--primary", type: "button", onClick: onTerminal }, "Open Terminal"), h("span", { class: "tneeds-m" }, "This chat carries on by itself once you have answered it there.")));
+}
+
 /** The review page of a longer form: each question with the answer Claude shows, then Submit / Cancel. */
 export function reviewBlock(nv, { sent, onPick }) {
   const r = nv.review || { answers: [], warning: "" };
