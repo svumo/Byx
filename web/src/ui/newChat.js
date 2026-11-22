@@ -9,6 +9,7 @@ import { createComposer } from "./composer.js";
 import { openFolderPicker } from "./folderPicker.js";
 import { lockup, byxText } from "../lib/brand.js";
 import { accountList, accountColor, accountOrDefault, baseName, projectOf } from "../lib/group.js";
+import { modelKind } from "../lib/accounts.js";
 import { modelsFor, modelStorageKey, termModel, modelLabel as labelOf, newChatMessage, folderIssue, createStartTracker } from "../lib/newChatModels.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
@@ -19,7 +20,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor }) {
   const pick = () => accountOrDefault(pref);
   let account = pick();
   let routeKey = null, lastSig = "";
-  const kind = () => "claude";
+  const kind = () => modelKind(account);      // the model list follows the account's tool: Claude aliases, Copilot's models, Codex's own default
   const modelKey = () => modelStorageKey(kind());
   const modelId = () => termModel(kind(), ls.get(modelKey(), ""));
   const modelLabel = () => labelOf(kind(), modelId());

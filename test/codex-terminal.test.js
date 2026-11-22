@@ -161,3 +161,16 @@ test("launch: each tool gets its own shared-setup flags, and a failing hook neve
   assert.equal(spawned.length, 3, "a failing hook still starts the chat");
   rm(dir, cwd);
 });
+
+test("a Claude-only model alias is not passed to Copilot or Codex; their own model names still are", () => {
+  const { createTerminals } = require("../terminals");
+  const dir = tmp(), cwd = tmp(); const spawned = [];
+  const pty = { spawn(file, args, opts) { const h = { file, args, opts }; h.p = { pid: 8000 + spawned.length, onData() {}, onExit() {}, resize() {}, kill() {}, write() {} }; spawned.push(h); return h.p; } };
+  const m = createTerminals({ pty, screen: () => ({ write() {}, resize() {}, dispose() {}, lines: () => [] }), claudeBin: "C:\\fake\\claude.exe", codexBin: "C:\\fake\\codex.cmd", copilotBin: "C:\\fake\\copilot.cmd", dataDir: path.join(dir, "terms"), hookScript: "C:\\x\\terminal-hook.js", nodeBin: "C:\\node\\node.exe", pollMs: 1000000, env: { PATH: "x", USERPROFILE: dir }, log() {} });
+  const has = (h) => h.args.includes("--model");
+  m.create({ cwd, name: "a", account: "copilot", model: "sonnet" }); assert.equal(has(spawned[0]), false, "copilot: sonnet is Claude's alias");
+  m.create({ cwd, name: "b", account: "codex", model: "opus" }); assert.equal(has(spawned[1]), false);
+  m.create({ cwd, name: "c", account: "copilot", model: "claude-sonnet-5.5" }); assert.equal(spawned[2].args[spawned[2].args.indexOf("--model") + 1], "claude-sonnet-5.5");
+  m.create({ cwd, name: "d", account: "codex", model: "gpt-5-codex" }); assert.equal(spawned[3].args[spawned[3].args.indexOf("--model") + 1], "gpt-5-codex");
+  rm(dir, cwd);
+});
