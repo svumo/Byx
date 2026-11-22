@@ -137,6 +137,6 @@ export function parseRoute(hash) {
   const dests = ["sessions", "earlier", "fleet", "library", "memory", "security", "settings", "changelog"];
   const dest = dests.includes(first) ? first : "sessions";
   if (dest === "earlier") { let id = null; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; } catch { /* a bad escape: no chat */ } return { dest, id, draft: false, project: "" }; }   // an earlier chat (read-only)
-  return { dest, id: dest === "sessions" && parts[1] ? parts[1] : null, draft: false, project: "" };
+  return { dest, id: dest === "sessions" && parts[1] ? parts[1] : null, draft: false, project: "", ...(dest === "sessions" && parts[1] && q.get("tab") === "term" ? { tab: "term" } : {}) };      // tab: "term" opens a chat on its Terminal tab (the sign-in chat of Settings > Accounts)
 }
 export const routeHash = (r) => (r.draft ? "#/new" + (r.project ? "?project=" + encodeURIComponent(r.project) : "") : "#/" + r.dest + (r.id ? "/" + r.id : ""));

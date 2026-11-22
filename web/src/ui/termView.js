@@ -13,6 +13,7 @@ import { createTermLog } from "./termChat.js";
 import { createRawTerm } from "./termRaw.js";
 import { questionCard, planBlock, reviewBlock, startupBlock, stalledBlock } from "./termForm.js";
 import { getJson } from "../lib/socket.js";
+import { accountKind } from "../lib/accounts.js";
 import { baseName, accountColor, relTime, duration } from "../lib/group.js";
 import { isTermId, createNoteBox, statusInfo, upsertItems, buildTimeline, runningSince, pendingTool, inputPreview, needsView, answerMessage, formMessage, failureView } from "../lib/termData.js";
 
@@ -20,7 +21,7 @@ import { isTermId, createNoteBox, statusInfo, upsertItems, buildTimeline, runnin
  * onTogglePanel: the details-panel button in the header (the panel itself is drawn by app.js).
  */
 export function createTermView({ ws, bus, getState, onTogglePanel = () => {}, setStats = () => {} }) {
-  let curId = null, tab = "chat", opened = false, flashTimer = 0, since = null, runText = null, moreBusy = false, wantLimit = 300;      // wantLimit: how far back the person has paged (kept across a reconnect)
+  let wantTerm = false, curId = null, tab = "chat", opened = false, flashTimer = 0, since = null, runText = null, moreBusy = false, wantLimit = 300;      // wantLimit: how far back the person has paged (kept across a reconnect)
   const narrow = window.matchMedia ? window.matchMedia("(max-width: 899px)") : { matches: false };    // phone layout: one slim header row, the Chat/Terminal switch inside it, one row of chips under the composer
   const queue = createFollowQueue();   // follow-ups typed while Claude works
   let doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" };
@@ -232,12 +233,17 @@ export function createTermView({ ws, bus, getState, onTogglePanel = () => {}, se
   // ---- banners: failure, stopped
   function drawBanners(st, s) {
     const acct = s.account || "";
-    if (!changed("banners", [s.status, s.failure, acct])) return;
+    if (!changed("banners", [s.status, s.failure, acct, !!s.needsLogin, s.live])) return;
     clear(banners);
     const f = failureView(s.failure);
     if (f) {
       banners.append(h("div", { class: "tbanner tbanner--err", role: "alert" }, h("span", { class: "dot dot--failed" }),
         h("span", { class: "tb-t" }, h("b", null, f.title + ". "), h("span", null, f.message || ""))));
+    }
+    if (s.needsLogin && s.live) {      // the tool is showing its own sign-in screen: Byx cannot sign in for you and never touches the login
+      const k = accountKind(acct), how = k === "codex" ? "choose how to sign in" : k === "copilot" ? "type /login" : "sign in (or type /login)";
+      banners.append(h("div", { class: "tbanner", role: "status" }, h("span", { class: "dot dot--needs" }), h("span", { class: "tb-t" }, h("b", null, "This account is not signed in. "), h("span", null, "Open the Terminal tab and " + how + ". The login stays in this account's own folder.")),
+        h("button", { class: "btn btn--primary", type: "button", onClick: () => setTab("term") }, "Open Terminal")));
     }
     if (s.status === "stopped") {
       banners.append(h("div", { class: "tbanner" }, h("span", { class: "dot dot--stopped" }), h("span", { class: "tb-t" }, h("b", null, "This terminal has no running process. "), h("span", null, "The history below is read from its session file. Resume starts Claude again" + (acct ? " on " + acct : "") + ".")),
@@ -370,11 +376,12 @@ export function createTermView({ ws, bus, getState, onTogglePanel = () => {}, se
         for (const k of Object.keys(sigs)) delete sigs[k];
         flashEl.hidden = true;
         curId = id; wantLimit = 300; doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" }; log.reset(); needsSig = ""; since = null;
-        composer.setText(drafts.get(id) || ""); tab = "chat"; tabs.setValue("chat"); opened = false;
+        composer.setText(drafts.get(id) || ""); tab = "chat"; tabs.setValue("chat"); opened = false; wantTerm = (st.route && st.route.tab) === "term";
       }
       if (st.termsLoaded) { const live = (st.v2terms || []).map((t) => t.id); parked.prune(live); queue.prune(live); }
       if (st.conn !== "open") opened = false;
       if (curId && isTermId(curId) && st.conn === "open" && !opened) { opened = true; ws.send({ type: "v2_term_open", id: curId, limit: wantLimit }); }
+      if (wantTerm && opened) { wantTerm = false; setTab("term"); return; }      // opened by link on the Terminal tab (sign-in chat): once, after the chat is open
       draw(st);
     },
     hide() { if (curId) { drafts.set(curId, composer.getText()); close(); curId = null; } },

@@ -9,6 +9,7 @@ import { CHANGELOG, KIND_LABEL, groupByDate, mergeChangelog } from "../lib/chang
 import { getJson } from "../lib/socket.js";
 import { lockup, byxText } from "../lib/brand.js";
 import { createProviders } from "./providers.js";
+import { createLogins } from "./logins.js";
 
 const COMING = {
   fleet: ["Fleet", "server", "Agents by project, terminals and servers."],
@@ -30,14 +31,16 @@ export function createPlaceholder() {
   };
 }
 
-export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {} }) {
+export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {} }) {
   const body = h("div", { class: "page-body settings" });
   const head = h("div", null, topbar("Settings"));
   const el = h("section", { class: "page" }, head, body);
   // Appearance, then notifications. Each part is its own element so redrawing one never disturbs another.
   const about = h("div", { class: "set-sec set-brand" }, lockup(48), h("p", { class: "set-p" }, "A private console for your own machines: your Claude Code terminals and servers in one place."));
   const appear = h("div", { class: "set-sec" });
-  body.append(about, appear);
+  const logins = createLogins({ ws, bus, nav, onChanged: onAccountsChanged });      // the logins of Claude Code, Copilot and Codex (Settings): v2/account-store.js
+  const loginSec = h("div", { class: "set-sec" }, logins.el);
+  body.append(about, loginSec, appear);
   const providers = createProviders({});      // other providers (Settings): v2/custom-providers.js
   const provSec = h("div", { class: "set-sec" }, providers.el);
   function draw() {
@@ -57,7 +60,7 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   }
   const notify = createNotifyControl(); let last = 0;   // notifications live under the appearance section; checked at most every 4 s
   body.append(notify.el, provSec);
-  return { el, update() { draw(); providers.update(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); } } };
+  return { el, update() { draw(); logins.update(); providers.update(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); } } };
 }
 
 export function createChangelog() {

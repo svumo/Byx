@@ -414,3 +414,10 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .prov-note--bad { color: var(--err); }
 @media (max-width: 899px) { .prov .acc-grid { grid-template-columns: minmax(0, 1fr); } }
 .prov-form .prov-btns { margin-top: 4px; }
+.lg .acc-h .st { font-size: 12px; }
+.lg .acc-card .kv b.mono { max-width: 62%; }
+.lg-adv summary { cursor: pointer; font-size: 12.5px; color: var(--tx2); padding: 4px 0; }
+.lg-adv[open] summary { margin-bottom: 6px; }
+.lg-next { gap: 8px; border-color: color-mix(in srgb, var(--acc) 55%, transparent); max-width: 640px; }
+.lg-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--tx2); }
+.lg .acc-grid { margin-bottom: 12px; }
