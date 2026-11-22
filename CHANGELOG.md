@@ -4,6 +4,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- A "Terminate session" button on the Process tab of a chat's side panel. The first click arms it ("Click again to terminate"), the second ends the terminal process; the chat stays in the sidebar and can be resumed.
+
 ### Fixed
 
 - Tapping a push notification opened the Tasks inbox instead of the chat it was about. Every notification now carries the link of its own chat.
