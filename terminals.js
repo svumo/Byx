@@ -408,6 +408,8 @@ function createTerminals(o = {}) {
       catch (e) { log("terminals: the live browser could not be added to " + t.id + ": " + e.message); }
     }
     }
+    // Settings > Accounts > "Share my setup": the MCP servers every account gets, as launch flags (v2/shared-setup.js). Nothing is written into a tool's folder.
+    if (typeof o.sharedArgs === "function") { try { const x = o.sharedArgs({ kind: cdx ? "codex" : cop ? "copilot" : "claude", account: t.account, id: t.id }); if (Array.isArray(x)) args.push(...x); } catch (e) { log("terminals: shared setup flags not added to " + t.id + ": " + e.message); } }
     const env = cdx ? codexEnv(baseEnv()) : cop ? copilotEnv(baseEnv()) : baseEnv(); env.TERM = "xterm-256color";
     if (browserEnv) Object.assign(env, browserEnv);
     t.launchedAt = Date.now();

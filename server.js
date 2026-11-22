@@ -78,11 +78,15 @@ const LIVEBROWSER = require("./v2/livebrowser").createLiveBrowser({
   blockedPorts: [PORT], blockedHosts: [process.env.BYX_HTTPS_ORIGIN ? (() => { try { return new URL(process.env.BYX_HTTPS_ORIGIN).hostname.toLowerCase(); } catch { return ""; } })() : ""].filter(Boolean),
   audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break the browser */ } }, log: (s) => console.log(new Date().toISOString() + " " + s),
 });
-const TERMS = createTerminals({ browserMcp: (id) => LIVEBROWSER.mcpFor(id, { url: "http://127.0.0.1:" + PORT, script: path.join(__dirname, "scripts", "browser-mcp.js") }), dataDir: TERMS_DIR, env: process.env, log: (s) => console.log(new Date().toISOString() + " " + s), outside: OUTSIDE });
+const TERMS = createTerminals({ browserMcp: (id) => LIVEBROWSER.mcpFor(id, { url: "http://127.0.0.1:" + PORT, script: path.join(__dirname, "scripts", "browser-mcp.js") }), dataDir: TERMS_DIR, env: process.env, log: (s) => console.log(new Date().toISOString() + " " + s), outside: OUTSIDE,
+  sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; return r && r.kind === "api" ? [] : SHARED.mcpFlags(c.kind, c.id); } });
 // Settings > Accounts (v2/account-store.js): add, rename and remove the logins of Claude Code, Copilot and Codex. Writes data/accounts.json, then rebuilds the table and the lists above.
 const ACCOUNT_STORE = require("./v2/account-store").createAccountStore({ home: HOME, env: process.env, busy: (id) => TERMS.list().some((t) => t.account === id && t.live), onChange: refreshAccounts,
   tools: () => Object.fromEntries([["claude", "default"], ["copilot", "copilot"], ["codex", "codex"]].map(([k, a]) => { const r = TERMS.available(a); return [k, r.ok ? { found: true } : { found: false, error: String(r.error || "") }]; })),
   audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break a save */ } }, log: (s) => console.log(new Date().toISOString() + " " + s) });
+// Settings > Accounts > Share my setup (v2/shared-setup.js): one set of instructions, skills and MCP servers for every account; links for named items, launch flags for MCP. Writes data/shared-setup.json.
+const SHARED = require("./v2/shared-setup").createSharedSetup({ file: path.join(DATA, "shared-setup.json"), home: HOME, env: process.env, dataDir: TERMS_DIR, accounts: () => ACCOUNT_STORE.list(),
+  mcpFile: () => process.env.BYX_MCP || path.join(HOME, ".byx", "mcp.json"), audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break a save */ } }, log: (s) => console.log(new Date().toISOString() + " " + s) });
 const CHAT = createChatStarter({ terms: TERMS, creatable: TERM_CREATE, defaultAccount: () => ACC.defaultId(), log });   // starting a terminal chat from the console's /api/terminals/new
 for (const sig of ["exit", "SIGINT", "SIGTERM"]) process.on(sig, () => { try { TERMS.stop(); } catch {} if (sig !== "exit") process.exit(0); });
 function handleTerminalsApi(req, res, url) {
@@ -149,6 +153,7 @@ const V2 = require("./v2").createV2({
   termAccounts: TERM_ACCOUNTS, createAccounts: TERM_CREATE, defaultAccount: () => ACC.defaultId(),      // terminal bridge (uses `terminals` below) and web push
   terminals: TERMS, changelogFile: process.env.BYX_CHANGELOG || undefined,
   customProviders: CUSTOM,                                                               // Settings: providers added by the person (/api/v2/custom-providers)
+  sharedSetup: SHARED,
   accountStore: ACCOUNT_STORE,                                                           // Settings: the logins of Claude Code, Copilot and Codex (/api/v2/logins)
   liveBrowser: LIVEBROWSER,                                                              // the Browser tab (v2_web_* ws messages)
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state

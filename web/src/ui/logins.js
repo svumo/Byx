@@ -6,6 +6,7 @@ import { button, armedButton, segmented } from "../components.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { loadAccounts, modelKind } from "../lib/accounts.js";
 import { byxText } from "../lib/brand.js";
+import { createSharedSetup } from "./sharedSetup.js";
 import { TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash } from "../lib/loginsData.js";
 
 const URL_ = "/api/v2/logins";
@@ -14,6 +15,7 @@ const URL_ = "/api/v2/logins";
 export function createLogins({ ws = null, bus = null, nav = (hash) => { location.hash = hash; }, onChanged = () => {} } = {}) {
   let data = null, form = null, note = "", noteBad = false, busy = false, loadedAt = 0, fresh = null, rid = 0, waiting = null, renaming = null;
   const el = h("div", { class: "prov lg" });
+  const shared = createSharedSetup();      // the tickbox under the accounts: one setup for all of them
 
   async function load(force) {
     if (busy || (!force && data && Date.now() - loadedAt < 15000)) return;
@@ -116,5 +118,5 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
     }
   }
   draw();
-  return { el, update() { load(false); } };
+  return { el: h("div", null, el, shared.el), update() { load(false); shared.update(); } };
 }

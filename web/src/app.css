@@ -421,3 +421,16 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .lg-next { gap: 8px; border-color: color-mix(in srgb, var(--acc) 55%, transparent); max-width: 640px; }
 .lg-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--tx2); }
 .lg .acc-grid { margin-bottom: 12px; }
+
+/* Settings > Accounts > Share my setup */
+.sh { margin-top: 22px; display: flex; flex-direction: column; gap: 10px; max-width: 760px; }
+.sh-tick { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; font-size: 13.5px; }
+.sh-tick .switch { flex: none; margin-top: 2px; }
+.sh-tick > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sh-hint { font-size: 12.5px; color: var(--tx3); }
+.sh-items { display: flex; flex-direction: column; gap: 8px; padding-left: 4px; }
+.sh-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.sh-box { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--bd); border-radius: 10px; }
+.sh-text { width: 100%; min-height: 120px; resize: vertical; font-family: inherit; box-sizing: border-box; }
+.sh-st--ok { color: var(--live); }
+@media (max-width: 899px) { .sh-grid { grid-template-columns: minmax(0, 1fr); } }

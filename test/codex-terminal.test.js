@@ -146,3 +146,18 @@ test("codex session files: names with a rollout suffix, days newest first, a fir
   assert.equal(CS.discover(home, { since: 0, cwd, claimed: new Set([f]) }), null);
   rm(home);
 });
+
+test("launch: each tool gets its own shared-setup flags, and a failing hook never stops a chat from starting", () => {
+  const { createTerminals } = require("../terminals");
+  const dir = tmp(), cwd = tmp(); const spawned = [];
+  const pty = { spawn(file, args, opts) { const h = { file, args, opts }; h.p = { pid: 7000 + spawned.length, onData() {}, onExit() {}, resize() {}, kill() {}, write() {} }; spawned.push(h); return h.p; } };
+  const calls = []; let boom = false;
+  const m = createTerminals({ allowBypass: true, pty, screen: () => ({ write() {}, resize() {}, dispose() {}, lines: () => [] }), claudeBin: "C:\\fake\\claude.exe", codexBin: "C:\\fake\\codex.cmd", copilotBin: "C:\\fake\\copilot.cmd", dataDir: path.join(dir, "terms"), hookScript: "C:\\x\\terminal-hook.js", nodeBin: "C:\\node\\node.exe", pollMs: 1000000,
+    env: { PATH: "x", USERPROFILE: dir }, log() {}, sharedArgs: (c) => { calls.push(c.kind); if (boom) throw new Error("boom"); return ["--shared-flag", c.kind]; } });
+  for (const account of ["codex", "copilot"]) m.create({ cwd, name: account, account });
+  assert.deepEqual(calls.slice(0, 2), ["codex", "copilot"]);
+  assert.ok(spawned[0].args.join(" ").includes("--shared-flag codex")); assert.ok(spawned[1].args.join(" ").includes("--shared-flag copilot"));
+  boom = true; m.create({ cwd, name: "x", account: "codex" });
+  assert.equal(spawned.length, 3, "a failing hook still starts the chat");
+  rm(dir, cwd);
+});

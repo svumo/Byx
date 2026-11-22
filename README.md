@@ -83,6 +83,8 @@ BYX_ACCOUNTS=work:Claude work:D:\claude-work,home:Claude home:D:\claude-home,cod
 
 Easier: **Settings → Accounts → Add an account** (pick Claude, GitHub Copilot or OpenAI Codex, name it, press Sign in) does the same without editing anything, and several accounts of one tool are fine. The same list can also live in `data/accounts.json`. Each account gets its own colour, so you can see at a glance which login a chat is on, in the sidebar, the Fleet view and the Context tab. Full syntax and how to sign a second login in: [docs/accounts.md](docs/accounts.md).
 
+**One setup for all of them.** Settings → Accounts → **Share my setup between accounts** gives every account, of any tool, the same instructions, skills and MCP servers (links for files, launch flags for MCP; it never replaces a file an account already has and never opens a login). Details and limits: [docs/accounts.md](docs/accounts.md#share-my-setup-between-accounts).
+
 **What Byx does with accounts, and what it does not:**
 
 - It **never touches credentials**: it does not read, copy, store, proxy or send a login, a token or an API key. You sign in with the tool itself, and the credential files stay in the tool's own folder.

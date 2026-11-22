@@ -82,6 +82,30 @@ For Codex use `$env:CODEX_HOME` and `codex login`; for Copilot, `$env:COPILOT_HO
 
 The environment is cleaned so that a terminal cannot quietly bill a different credential than the login you chose. The one deliberate exception is a **custom provider** account (Settings), which is a Claude Code terminal started on purpose with the endpoint and key you entered.
 
+### Share my setup between accounts
+
+Settings → Accounts has one tickbox, **Share my setup between accounts**. Tick it and every account, of any of the three tools, starts with the same instructions, skills and MCP servers, so a second login is not a blank install.
+
+| Shared item | Claude Code | GitHub Copilot CLI | OpenAI Codex CLI |
+|---|---|---|---|
+| Instructions (one file you write in Settings) | `CLAUDE.md` in the account's folder | `copilot-instructions.md` | `AGENTS.md` |
+| Skills | `skills/` | `skills/` | `skills/` |
+| Commands, agents | `commands/`, `agents/` | no | no |
+| MCP servers (from `~/.byx/mcp.json`) | all of them | those with no secret in them | those with no secret in them |
+
+How it works, and what it will not do:
+
+- **The source** is one folder of yours: `~/.byx/shared` (`BYX_SHARED` to use another, for example a folder you already keep your Claude files in), holding `instructions.md`, `skills/`, `commands/`, `agents/`. You can write the instructions in Settings, or copy one account's existing file into it with one button.
+- **Files are linked, not copied**, and only the named items above. A folder gets a link (a junction on Windows), a file gets a symbolic link, or a hard link on Windows when symbolic links are not allowed there. Nothing is copied, so there is nothing to drift apart.
+- **It never replaces anything an account already has.** A real file or folder, or a link you made yourself, is kept and shown as "has its own, kept". Untick removes only the links Byx made (the ones that point into the shared folder), and never the shared files.
+- **It never opens a login.** It looks only at those few names in each account's folder (is there a link, is there a file); it does not list the folder, and it does not read `.credentials.json`, `auth.json`, `config.json` or any session file for this.
+- **MCP servers are passed when a chat starts**, not written into any tool's folder: `--mcp-config` for Claude, `--additional-mcp-config` for Copilot, `-c mcp_servers.<name>…` for Codex. A server whose definition holds a secret (an `env` value, a header, a `${VAR}`) goes to Claude only, which fills the secret in itself; Settings says why it was left out of the other two.
+- **Chat history and memory of past chats are not shared**, because each tool keeps its own and Byx does not rewrite them. For one conversation, use Carry on in a new chat above.
+- Where a link cannot be made (for example a file on another drive on Windows without Developer Mode), the card says so and links nothing, instead of copying quietly.
+- If you already link your accounts to a shared folder yourself, nothing changes: those links show as "your own link, kept".
+
+Tested with real Claude Code: the extra MCP config merges with Byx's own, and a link set made in Byx's tests (temporary folders). Not yet tested with a signed-in Copilot or Codex: their flags and file names come from each tool's help output and docs, and Codex's personal `AGENTS.md` and `skills/` locations were not run against a live account.
+
 ## Choosing, not balancing
 
 Byx does not look at your usage or limits (it makes no calls to Anthropic, GitHub or OpenAI), and it does nothing when a limit is reached except show you the tool's own message. If one login is out of room, you start the next chat on another of your own logins yourself, as you would in two terminal windows.
