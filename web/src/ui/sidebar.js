@@ -21,7 +21,7 @@ const NAV = [
 
 export const LIVE_ONLY_KEY = "byx.v2.sidebar.liveOnly", FLEET_STATE_KEY = "byx.v2.fleet.state";   // the second is Fleet's own state filter (ui/fleet.js reads it)
 
-export function createSidebar({ store, nav, newChat, refreshLists, setLayout, createProject }) {
+export function createSidebar({ store, nav, newChat, refreshLists, setLayout, createProject, openBeside = () => {} }) {
   let q = "";
   let showAll = false; const unfolded = new Set();      // project keys whose older chats are shown
   let reorder = false, adding = false, addErr = "", addBusy = false, dragKey = null, secDrag = null, visibleSecs = [];
@@ -80,8 +80,11 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   function sessionRow(s, route) {
     const on = route.dest === "sessions" && route.id === s.id, st = statusOf(s);
     const meta = st === "running" ? "running" : st === "needs" ? "needs you" : st === "failed" ? "failed" : relTime(s.lastAt || s.started);
-    return h("a", { class: "srow" + (on ? " on" : ""), href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null },
-      statusDot(st), h("span", { class: "srow-t" }, sessionTitle(s)), h("span", { class: "srow-m" + (st === "running" ? " run" : st === "needs" ? " needs" : st === "failed" ? " failed" : "") }, meta), st === "running" || st === "needs" ? null : archBtn([termKey(s.id)], true, sessionTitle(s)));
+    const mx = store.get().mux, split = !!mx && mx.ids.length >= 2, inSplit = split && mx.ids.includes(s.id);
+    return h("a", { class: "srow" + (on ? " on" : "") + (inSplit ? " srow--split" : ""), href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null },
+      statusDot(st), h("span", { class: "srow-t" }, sessionTitle(s)), h("span", { class: "srow-m" + (st === "running" ? " run" : st === "needs" ? " needs" : st === "failed" ? " failed" : "") }, meta),
+      inSplit ? null : h("button", { class: "srow-x srow-split", type: "button", title: "Open beside the current chat", "aria-label": "Open " + sessionTitle(s) + " beside the current chat", onClick: (e) => { e.preventDefault(); e.stopPropagation(); openBeside(s.id); } }, icon("layout", 14)),
+      st === "running" || st === "needs" ? null : archBtn([termKey(s.id)], true, sessionTitle(s)));
   }
 
   // Sections (Servers, Projects, Earlier chats, Archived): in Reorder mode each head shows up/down buttons and can be dragged onto another. The order is saved with the sidebar layout.

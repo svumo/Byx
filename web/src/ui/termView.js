@@ -5,7 +5,7 @@
 import "../term.css";
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { chip, segmented, meter, menu, menuButton } from "../components.js";
+import { chip, segmented, meter, menu, menuButton, sidebarToggle } from "../components.js";
 import { createFollowQueue, queueHint } from "../lib/termQueue.js";
 import { modelItems, modeItems, modelChipLabel, modeLabel, changeBlocked, modelMessage, modeMessage, changeNote, carryOnItems, carryOnMessage } from "../lib/termControls.js";
 import { createComposer } from "./composer.js";
@@ -19,8 +19,10 @@ import { isTermId, createNoteBox, statusInfo, upsertItems, buildTimeline, runnin
 
 /**
  * onTogglePanel: the details-panel button in the header (the panel itself is drawn by app.js).
+ * compact: a multiplexer window (ui/mux.js): the window bar above carries the title and the panel buttons, so the header is one slim row of status, Stop and usage.
+ * onSplit(anchor, id): the "open another chat beside this one" button of the full-size header.
  */
-export function createTermView({ ws, bus, getState, nav = (hash) => { location.hash = hash; }, onTogglePanel = () => {}, setStats = () => {} }) {
+export function createTermView({ ws, bus, getState, nav = (hash) => { location.hash = hash; }, onTogglePanel = () => {}, setStats = () => {}, compact = false, onSplit = null }) {
   let wantTerm = false, curId = null, tab = "chat", opened = false, flashTimer = 0, since = null, runText = null, moreBusy = false, wantLimit = 300;      // wantLimit: how far back the person has paged (kept across a reconnect)
   const narrow = window.matchMedia ? window.matchMedia("(max-width: 899px)") : { matches: false };    // phone layout: one slim header row, the Chat/Terminal switch inside it, one row of chips under the composer
   const who = (s) => toolWord(accountKind((s && s.account) || ""));      // "Claude", "Copilot" or "Codex": the tool this chat runs, for every sentence that names it
@@ -171,14 +173,18 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     const pill = h("span", { class: "pill pill--" + info.pill, "aria-live": "polite" }, h("span", { class: "dot dot--" + info.dot }), (runText = h("span", null, label)));
     const proj = s.project;
     const usageBits = [];
-    if (stats && stats.window) usageBits.push(h("span", { class: "hu", title: Math.round(stats.tokens / 1000) + "k of " + Math.round(stats.window / 1000) + "k tokens" + (stats.partial ? " (only the newest part of a very large session was read)" : "") }, meter(stats.pct), stats.pct + "% context"));
-    if (stats && stats.usd != null) usageBits.push(h("span", { class: "hu mono", title: stats.aic.toFixed(2) + " AI credits this session" + (stats.estimated ? " (estimated)" : "") }, (stats.estimated ? "~$" : "$") + stats.usd.toFixed(2)));
+    if (stats && stats.window) usageBits.push(h("span", { class: "hu hu--ctx", title: Math.round(stats.tokens / 1000) + "k of " + Math.round(stats.window / 1000) + "k tokens" + (stats.partial ? " (only the newest part of a very large session was read)" : "") }, meter(stats.pct), stats.pct + "% context"));
+    if (stats && stats.usd != null) usageBits.push(h("span", { class: "hu hu--ctx mono", title: stats.aic.toFixed(2) + " AI credits this session" + (stats.estimated ? " (estimated)" : "") }, (stats.estimated ? "~$" : "$") + stats.usd.toFixed(2)));
     const stopBtn = s.status === "running" ? h("button", { class: "btn btn--stop", type: "button", title: "Interrupt: stops " + who(s) + "'s current turn", "aria-label": "Stop", onClick: () => { if (queue.size(curId)) queue.pause(curId); call({ type: "v2_term_interrupt", id: curId }); } }, icon("stop", 14), h("span", { class: "btn-t" }, "Stop")) : null;   // Stop means stop: queued follow-ups wait for "Send now" (or Clear)
-    const menuBtn = menuButton();
+    const menuBtn = sidebarToggle();
     const panelBtn = h("button", { class: "iconbtn", type: "button", "aria-label": "Details: files, context, processes", title: "Details and files", onClick: onTogglePanel }, icon("panel", 18));
+    const splitBtn = onSplit ? h("button", { class: "iconbtn", type: "button", "aria-label": "Open another chat beside this one", title: "Open another chat beside this one", onClick: (e) => onSplit(e.currentTarget, curId) }, icon("layout", 18)) : null;
     const titleEl = (kids) => h("div", { class: "chat-title" }, h("b", null, s.title || s.name || who(s) + " terminal"), h("div", { class: "chat-sub" }, ...kids));
     const projChip = chip({ label: proj || baseName(s.cwd) || "Home", dot: proj ? "var(--proj)" : "var(--tx3)", title: s.cwd });
-    if (narrow.matches) {
+    if (compact) {
+      // A multiplexer window: status, context and cost, Stop and the Chat/Terminal switch. Title, close and the window's tabs are the bar above.
+      put(head, pill, ...usageBits, h("span", { class: "grow" }), stopBtn, tabs);
+    } else if (narrow.matches) {
       // Phone: the title with project + status under it, Stop, and the Chat/Terminal switch. The model, mode and account are the chips under the composer.
       put(head, menuBtn, titleEl([projChip, pill]), h("span", { class: "grow" }), stopBtn, panelBtn, tabs);
     } else {
@@ -186,7 +192,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
       // the details panel and the Chat/Terminal switch. The model, mode and account are the chips under the composer and the details panel.
       put(head, menuBtn, titleEl([projChip, ...usageBits]), h("span", { class: "grow" }),
         pill, stopBtn,
-        panelBtn,
+        splitBtn, panelBtn,
         tabs);       // the Chat/Terminal switch is the last thing in the header, flush right
     }
     tick();
@@ -213,7 +219,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
       chip({ label: [modeLabel(s.permissionMode), " ", icon("chevron", 12)], title: modeWhy || "Change the permission mode (the terminal restarts and the conversation carries on)", onClick: (e) => (modeWhy ? flash("err", modeWhy) : openModeMenu(e.currentTarget, s)) }),
       acct ? chip({ label: [acct, " ", icon("chevron", 12)], dot: accountColor(acct), title: "The " + who(s) + " account this chat runs on, for good. Open to carry the chat on in a NEW chat on another account", onClick: (e) => openCarryMenu(e.currentTarget, s) })
         : chip({ label: "account unknown", title: "The server did not say which account this terminal runs on", disabled: true }),
-      narrow.matches ? null : chip({ label: baseName(s.cwd) || "Home", title: s.cwd, disabled: true, dot: "var(--proj)" }));     // on a phone the project is already under the title
+      narrow.matches || compact ? null : chip({ label: baseName(s.cwd) || "Home", title: s.cwd, disabled: true, dot: "var(--proj)" }));     // on a phone the project is already under the title; a split window has it in its bar
   }
 
   // A new chat on an account the person picks (the same one, or another of their own), started with a note of the last turns and the newest compaction summary.
@@ -371,7 +377,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     replayParked();
     drawHead(st, s); drawBanners(st, s); drawChips(st, s); drawNeeds(s); drawLog(st, s);
     composer.setRunning(s.status === "running");        // a message sent now is queued (follow-up) and goes in when the turn is over
-    composer.setPlaceholder(s.status === "needs_you" ? "Answer the question above first" : s.status === "stopped" ? "Resume the terminal to message it" : s.status === "running" ? (narrow.matches ? "Follow-up: sent when " + who(s) + " finishes" : who(s) + " is working. Type a follow-up: it is sent when " + who(s) + " finishes") : "Message " + who(s));
+    composer.setPlaceholder(s.status === "needs_you" ? "Answer the question above first" : s.status === "stopped" ? "Resume the terminal to message it" : s.status === "running" ? (narrow.matches || compact ? "Follow-up: sent when " + who(s) + " finishes" : who(s) + " is working. Type a follow-up: it is sent when " + who(s) + " finishes") : "Message " + who(s));
     pump(); drawQueue(st); drawNotes();
   }
 

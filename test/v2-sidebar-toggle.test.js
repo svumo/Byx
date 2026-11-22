@@ -1,0 +1,11 @@
+// The sidebar toggle: always on screen in a chat header and the split toolbar, and Ctrl+\ does the same.
+const test = require("node:test"), assert = require("node:assert/strict"), fs = require("fs"), path = require("path");
+const rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+
+test("the sidebar toggle is wired: the button, the chat header, the split toolbar and the shortcut", () => {
+  const comp = rd("web/src/components.js"), tv = rd("web/src/ui/termView.js"), mx = rd("web/src/ui/mux.js"), app = rd("web/src/app.js");
+  assert.ok(comp.includes("export const sidebarToggle") && comp.includes('"byx:sidebar"'), "the button asks app.js to hide or show the sidebar");
+  assert.ok(tv.includes("const menuBtn = sidebarToggle();"), "the chat header has it at every width");
+  assert.ok(mx.includes('h("div", { class: "mux-bar" }, sidebarToggle(),'), "so does the split toolbar");
+  assert.ok(app.includes('e.key === "\\\\"') && app.includes('.closest(".raw-screen")'), "Ctrl+\\ toggles it, except inside the raw terminal where it is SIGQUIT");
+});
