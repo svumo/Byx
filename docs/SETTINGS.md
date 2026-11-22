@@ -27,7 +27,7 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 | `BYX_LIBRARY` | Library folder (skills, commands, agents, MCP definitions, plugins), read-only | `~/byx-library` |
 | `BYX_MEMORY` | Memory notes folder (one folder per project, one `.md` per note) | `~/byx-memory` |
 | `BYX_MCP` | MCP servers file (an `mcpServers` map, same shape as Claude Code's `.mcp.json`) | `~/.byx/mcp.json` |
-| `BYX_ACCOUNTS` | Your Claude logins, `id:Label:configDir,id2:Label2:configDir2`. Without it there is one account, `default`, on `~/.claude` | one account |
+| `BYX_ACCOUNTS` | Your logins, `id:Label:folder,id2:Label2:folder2`. A plain entry is a Claude login (its config folder); `codex=id:Label:folder` and `copilot=id:Label:folder` add a login of that tool. Without it there are the built-in accounts `default` (Claude, `~/.claude`), `copilot` and `codex`. See [accounts.md](accounts.md) | built-in accounts |
 | `BYX_ACCOUNTS_FILE` | A JSON file for the same list | `<data>/accounts.json` |
 | `BYX_SESSIONS_DIR` | A folder of earlier chat transcripts (`.jsonl`) to list read-only. Nothing in Byx writes there | `~/.byx/sessions` |
 | `BYX_WT_ROOT` | Where git worktrees made for a chat would go (the Worktree option on the new-chat screen is switched off in this release) | `~/byx-worktrees` |
@@ -39,6 +39,7 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 |---|---|---|
 | `BYX_CLAUDE_BIN` | Full path to `claude` if it is not found on its own | found automatically |
 | `BYX_COPILOT_BIN` | Full path to the GitHub Copilot CLI | found automatically |
+| `BYX_CODEX_BIN` | Full path to the OpenAI Codex CLI | found automatically |
 | `BYX_CHROME` | Full path to Chrome or Edge for the Browser tab | found automatically |
 | `BYX_CHROME_DIR` | Folder for the live browser's profiles (wiped at every start) | `%LOCALAPPDATA%\byx\chrome-profiles` |
 | `BYX_SSH_DIR` | ssh config folder | `~/.ssh` |

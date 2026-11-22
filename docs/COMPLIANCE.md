@@ -1,8 +1,8 @@
-# Byx and the Anthropic terms
+# Byx and the terms of the tools it runs
 
 **This is not legal advice.** The author is not a lawyer. This page explains, in plain words, how Byx is designed with respect to Anthropic's published terms, and which passages you should read yourself. The terms change. Check the current versions before you rely on anything here. You are responsible for your own compliance.
 
-Byx is unofficial. It is not affiliated with, endorsed by or sponsored by Anthropic.
+Byx is unofficial. It is not affiliated with, endorsed by or sponsored by Anthropic, GitHub or OpenAI. The sections below are about Anthropic's terms, because Claude Code is what Byx was built for; [GitHub Copilot and OpenAI Codex](#github-copilot-and-openai-codex) have a section of their own at the end.
 
 ## What Byx does
 
@@ -13,7 +13,7 @@ Byx is unofficial. It is not affiliated with, endorsed by or sponsored by Anthro
 - It has a live browser tab: a Chrome or Edge on your machine that the agent in **your** terminal can drive (through a small MCP server that Byx adds to that terminal) while you watch, and that you can take over. It runs signed out and cannot reach your private networks.
 - It lists your skills, prompts, memory notes and MCP servers, and attaches them to a chat. It reads them from folders on your machine and never sends them anywhere itself.
 - It can list more than one Claude login of **your own** (separate config folders). You pick one when you start a chat, and the chat stays on it.
-- It can start GitHub Copilot CLI as a terminal, using the login the `copilot` program already has. That is GitHub's tool and GitHub's terms, not Anthropic's.
+- It can start GitHub Copilot CLI and OpenAI Codex CLI as terminals, each using the login its own program already has. Those are GitHub's and OpenAI's tools under their terms, not Anthropic's.
 - It can point a Claude Code terminal at another service that speaks Claude's API (a "custom provider", for example DeepSeek or OpenRouter), using a key you enter for that service. Those requests go to that service, not to Anthropic.
 
 ## What Byx does not do
@@ -46,8 +46,19 @@ Please read the originals. Do not rely on this summary.
 - **No account pooling.** Byx has no feature to switch accounts or move work when a limit is near. A chat stays on the login it started with.
 - **No commercial hosting.** Byx is released for personal use on your own machine. It makes no promise that it is suitable for any other use.
 
+## GitHub Copilot and OpenAI Codex
+
+Byx treats these two the way it treats Claude Code: it runs the official, unmodified program in a terminal on your machine, under the login that program already has, and a person types in it.
+
+- It does **not** read, copy, store, proxy or send a GitHub or OpenAI login, token or API key, and does not open the login folders (`~/.copilot`, `~/.codex`, or the ones you list). It does not call GitHub or OpenAI itself and has no model client for either.
+- The terminal's environment is cleaned: `GH_TOKEN` and `GITHUB_TOKEN` for Copilot, and every `OPENAI_*` and `CODEX_*` variable for Codex (then `CODEX_HOME` is set to the login you chose), so a key in your environment cannot silently replace the login you picked.
+- It does not run either tool headlessly, through an SDK or app server, or on a schedule (no `codex exec`, no Copilot `-p`), and it does not switch, pool or rotate logins. If you list several logins of one of these tools, they must be your own, and a chat stays on the one it started with.
+- It reads each tool's own session file on your machine to show the conversation, and its screen to show permission questions. Nothing is sent anywhere by Byx.
+
+Read the terms for yourself: [GitHub's site policies](https://docs.github.com/en/site-policy) (the Copilot and GitHub Terms) and [OpenAI's policies](https://openai.com/policies/) (the terms for ChatGPT and for Codex). As with Anthropic's terms, the author has not checked them against this use and this is not legal advice. Codex support in particular was built without a Codex account (see [codex.md](codex.md)).
+
 ## If you are unsure
 
 Ask Anthropic, or get advice from a qualified person. If you are not sure that your use is allowed, do not do it.
 
-"Claude" and "Anthropic" are trademarks of Anthropic, PBC. They are used here only to describe what Byx works with.
+"Claude" and "Anthropic" are trademarks of Anthropic, PBC. "GitHub" and "GitHub Copilot" are trademarks of GitHub, Inc. "OpenAI", "ChatGPT" and "Codex" are trademarks of OpenAI. They are used here only to describe what Byx works with.

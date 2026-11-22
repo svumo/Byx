@@ -2,6 +2,25 @@
 
 All notable changes to this project are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to follow [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-11-22
+
+### Added
+
+- **OpenAI Codex CLI** as a third kind of terminal chat, next to Claude Code and GitHub Copilot. Byx finds the session file Codex writes (it chooses its own id and creates the file at the first message), shows it as a chat (messages, thinking summaries, tool calls, turn end, context use), reads approval questions off the screen as cards, and resumes with `codex resume <id>`. Modes map to Codex's sandbox and approval flags (plan = read-only, ask each time = workspace-write, bypass only with `BYX_ALLOW_BYPASS=1`), the model is a launch flag, and Esc stops a turn. `BYX_CODEX_BIN` points at the program. **Built without a Codex account**, from the open-source sources, the public session-file format and the unauthenticated `codex` 0.171.0; not yet run against a signed-in session. See [docs/codex.md](docs/codex.md).
+- **Several logins of Copilot and Codex**, like Claude: `codex=id:Label:folder` and `copilot=id:Label:folder` entries in `BYX_ACCOUNTS`, or `"kind"` in `data/accounts.json`. Each login is launched with its own `CODEX_HOME` / `COPILOT_HOME`.
+- Every `OPENAI_*` and `CODEX_*` variable is removed from a Codex terminal's environment, so a key in the host environment cannot replace the chosen login.
+- [docs/accounts.md](docs/accounts.md): how several logins work across the three tools, and what Byx never does with them.
+
+### Changed
+
+- README, `docs/COMPLIANCE.md`, `docs/SETTINGS.md` and `docs/copilot.md` now describe multiple accounts and all three tools (the Copilot page was marked stale).
+- Account ids `copilot` and `codex` are reserved for the built-in accounts.
+
+### Known limits
+
+- Two brand-new Codex chats started in the same folder, before either has had its first message, can swap session files.
+- The Windows sandbox set-up prompt and the keys Codex's approval dialog takes are untested on a live session. The Terminal tab always works.
+
 ## [1.1.1] - 2026-11-22
 
 ### Fixed
