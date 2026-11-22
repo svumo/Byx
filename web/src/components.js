@@ -50,6 +50,8 @@ export function armedButton({ label, confirmLabel = "Confirm", onConfirm, varian
   return b;
 }
 
+/** The sidebar toggle for the chat screens, shown at every width: takes the left side away for room (a phone: closes the drawer) and brings it back. Ctrl+\ does the same (app.js). */
+export const sidebarToggle = () => h("button", { class: "iconbtn sb-toggle", type: "button", "aria-label": "Hide or show the sidebar", title: "Hide or show the sidebar (Ctrl+\\)", onClick: () => document.dispatchEvent(new CustomEvent("byx:sidebar")) }, icon("sidebar", 19));
 /** The hamburger in every page header: opens the drawer on a phone, brings the sidebar back on a desktop (app.js listens for byx:sidebar). Hidden above 899px by .only-narrow unless the sidebar is folded. */
 export const menuButton = () => h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("byx:sidebar")) }, icon("menu", 20));
 /** The page header every screen shares: the menu button, the title, then anything trailing (a .grow spacer is added before the trailing items). */

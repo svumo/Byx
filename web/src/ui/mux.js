@@ -3,7 +3,7 @@
 // panel shows, ui/tabContent.js). A window is dragged by its grip to a new place in the grid. Windows are pooled: closing one keeps its pieces for the next.
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { segmented, menuButton } from "../components.js";
+import { segmented, sidebarToggle } from "../components.js";
 import { createTermView } from "./termView.js";
 import { createTabContent } from "./tabContent.js";
 import { terminalPanelData } from "../lib/termPanel.js";
@@ -65,7 +65,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
   const modes = segmented({ options: MUX_MODES.map((m) => ({ value: m, label: MUX_MODE_LABEL[m] })), value: "auto", onChange: (m) => cb.onMode(m) });
   const addBtn = h("button", { class: "btn", type: "button", onClick: (e) => cb.onAdd(e.currentTarget) }, icon("plus", 14), h("span", { class: "btn-t" }, "Add chat"));
   const countEl = h("small", null);
-  const bar = h("div", { class: "mux-bar" }, menuButton(), h("b", { class: "mux-bar-t" }, "Split view"), countEl, h("span", { class: "grow" }), modes, addBtn,
+  const bar = h("div", { class: "mux-bar" }, sidebarToggle(), h("b", { class: "mux-bar-t" }, "Split view"), countEl, h("span", { class: "grow" }), modes, addBtn,
     h("button", { class: "btn", type: "button", title: "Back to one chat (the focused one)", onClick: () => cb.onExit() }, "Exit split"));
   const grid = h("div", { class: "mux-grid" });
   const el = h("section", { class: "mux", "aria-label": "Split view of chats" }, bar, grid);

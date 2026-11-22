@@ -26,7 +26,7 @@ const P = {
   layout: '<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M12 4v16M4 12h16"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   panel: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M15 5v14"/>',
-  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',  check: '<path d="M5 12l5 5 9-10"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>', sidebar: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9 5v14"/>',  check: '<path d="M5 12l5 5 9-10"/>',
   branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10M18 11c0 4-6 3-12 6"/>',
   grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>',
   swap: '<path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',

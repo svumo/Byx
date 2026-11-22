@@ -190,6 +190,7 @@ export function start(root) {
   root.replaceChildren(app);
   // The menu button: on a phone it opens the drawer; on a desktop it brings back a sidebar that was folded away.
   const phone = window.matchMedia ? window.matchMedia("(max-width: 899px)") : { matches: false };
+  addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === "\\" && !(e.target.closest && e.target.closest(".raw-screen"))) { e.preventDefault(); document.dispatchEvent(new CustomEvent("byx:sidebar")); } });      // Ctrl+\ : more room, and back
   document.addEventListener("byx:sidebar", () => { if (phone.matches) app.classList.toggle("app--drawer"); else setLayout({ hidden: !readLayout(store.get().sidebar).hidden }); });
 
   let shown = null, lastRouteId = null;

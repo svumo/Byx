@@ -5,7 +5,7 @@
 import "../term.css";
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { chip, segmented, meter, menu, menuButton } from "../components.js";
+import { chip, segmented, meter, menu, menuButton, sidebarToggle } from "../components.js";
 import { createFollowQueue, queueHint } from "../lib/termQueue.js";
 import { modelItems, modeItems, modelChipLabel, modeLabel, changeBlocked, modelMessage, modeMessage, changeNote } from "../lib/termControls.js";
 import { createComposer } from "./composer.js";
@@ -173,7 +173,7 @@ export function createTermView({ ws, bus, getState, onTogglePanel = () => {}, se
     if (stats && stats.window) usageBits.push(h("span", { class: "hu hu--ctx", title: Math.round(stats.tokens / 1000) + "k of " + Math.round(stats.window / 1000) + "k tokens" + (stats.partial ? " (only the newest part of a very large session was read)" : "") }, meter(stats.pct), stats.pct + "% context"));
     if (stats && stats.usd != null) usageBits.push(h("span", { class: "hu hu--ctx mono", title: stats.aic.toFixed(2) + " AI credits this session" + (stats.estimated ? " (estimated)" : "") }, (stats.estimated ? "~$" : "$") + stats.usd.toFixed(2)));
     const stopBtn = s.status === "running" ? h("button", { class: "btn btn--stop", type: "button", title: "Interrupt: sends Esc to Claude", "aria-label": "Stop", onClick: () => { if (queue.size(curId)) queue.pause(curId); call({ type: "v2_term_interrupt", id: curId }); } }, icon("stop", 14), h("span", { class: "btn-t" }, "Stop")) : null;   // Stop means stop: queued follow-ups wait for "Send now" (or Clear)
-    const menuBtn = menuButton();
+    const menuBtn = sidebarToggle();
     const panelBtn = h("button", { class: "iconbtn", type: "button", "aria-label": "Details: files, context, processes", title: "Details and files", onClick: onTogglePanel }, icon("panel", 18));
     const splitBtn = onSplit ? h("button", { class: "iconbtn", type: "button", "aria-label": "Open another chat beside this one", title: "Open another chat beside this one", onClick: (e) => onSplit(e.currentTarget, curId) }, icon("layout", 18)) : null;
     const titleEl = (kids) => h("div", { class: "chat-title" }, h("b", null, s.title || s.name || "Claude terminal"), h("div", { class: "chat-sub" }, ...kids));
