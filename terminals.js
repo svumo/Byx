@@ -17,6 +17,8 @@ const ACC = require("./accounts");
 const { createTail } = require("./jsonl-tail");
 const { failureKind, failureMessage } = require("./turn-failure");
 const { createTranslator: createCopilotTranslator } = require("./copilot-events");
+const { createTranslator: createCodexTranslator } = require("./codex-events");
+const CS = require("./codex-session");
 const SCREEN = require("./v2/screen.js");     // the terminal's visible rows as text, for the chat to read dialogs from (v2/dialog.js)
 
 const MAX_BUF = 256 * 1024;
@@ -69,6 +71,53 @@ function copilotEnv(base) {
   const e = {};
   for (const [k, v] of Object.entries(base || {})) { if (/^(?:GH_TOKEN|GITHUB_TOKEN)$/i.test(k) || /^COPILOT_HOME$/i.test(k)) continue; if (v != null) e[k] = String(v); }
   return e;
+}
+// OpenAI Codex CLI (account kind "codex"). On Windows it is an npm .cmd shim (or a native codex.exe), which node-pty starts fine.
+function findCodex(env = process.env) {
+  if (env.BYX_CODEX_BIN && fs.existsSync(env.BYX_CODEX_BIN)) return env.BYX_CODEX_BIN;
+  const names = process.platform === "win32" ? ["codex.exe", "codex.cmd", "codex.bat"] : ["codex"];
+  for (const d of String(env.PATH || env.Path || "").split(path.delimiter).filter(Boolean)) for (const n of names) { const f = path.join(d, n); try { if (fs.statSync(f).isFile()) return f; } catch {} }
+  return null;
+}
+// Byx never reads an OpenAI key or a Codex login and never passes one on. Every OPENAI_* and CODEX_* variable of the host is dropped (an OPENAI_API_KEY would outrank the ChatGPT
+// sign-in the codex program already has, and a CODEX_HOME would put the terminal on another account's folder); CODEX_HOME is then set to the account's own folder, which Byx never opens.
+function codexEnv(base) {
+  const e = {};
+  for (const [k, v] of Object.entries(base || {})) { if (/^(?:OPENAI_|CODEX_)/i.test(k)) continue; if (v != null) e[k] = String(v); }
+  return e;
+}
+// The sign-in screen codex draws when it has no login ("Welcome to Codex ... Choose how you want to use Codex. Sign in with ChatGPT ..."), captured from codex-cli 0.171.
+const CODEX_NOT_LOGGED = /Choose how you want to use Codex|Sign in with Device Code|Welcome to Codex, OpenAI/i;
+// Codex is ready for a first message when its footer offers "for shortcuts" (or shows "N% context left") and no task is running ("esc to interrupt" is on screen while one does).
+const codexReady = (rows) => { const s = rows.join("\n"); return /for shortcuts|\d+% context left/i.test(s) && !/esc to interrupt/i.test(s) && !CODEX_NOT_LOGGED.test(s); };
+// `codex --no-daemon` keeps the terminal's agent inside its own process (and on its own CODEX_HOME). Older codex versions do not have the flag, so ask once per program; unknown = yes.
+const NO_DAEMON = new Map();
+function codexNoDaemon(bin) {
+  if (NO_DAEMON.has(bin)) return NO_DAEMON.get(bin);
+  let ok = true;
+  try {
+    if (/\.(?:cmd|bat)$/i.test(bin)) throw new Error("an npm shim needs a shell to run; never start one just to ask");      // (no shell anywhere in Byx), so for a shim the answer is "assume yes"
+    const r = require("child_process").spawnSync(bin, ["--help"], { encoding: "utf8", timeout: 10000, windowsHide: true });
+    if (!r.error && r.status === 0 && typeof r.stdout === "string" && r.stdout.length > 200) ok = r.stdout.includes("--no-daemon");
+  } catch { /* unknown: assume it is there */ }
+  NO_DAEMON.set(bin, ok); return ok;
+}
+// Tokens a Codex session used from `fromByte` on: token_count events carry running totals, so it is the last total in range minus the total just before it.
+function codexStats(file, fromByte = 0) {
+  const out = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0, tokens: 0, text: "" };
+  let raw; try { raw = fs.readFileSync(file); } catch { return out; }
+  const head = fromByte > 0 ? raw.subarray(0, fromByte).toString("utf8") : "", body = (fromByte > 0 ? raw.subarray(fromByte) : raw).toString("utf8");
+  const totalOf = (text) => { let last = null; for (const line of text.split("\n")) { if (line.indexOf("token_count") < 0) continue; try { const j = JSON.parse(line), u = j && j.payload && j.payload.info && j.payload.info.total_token_usage; if (u) last = u; } catch { /* partial line */ } } return last; };
+  const before = totalOf(head) || {}, after = totalOf(body);
+  for (const line of body.split("\n")) {
+    if (line.indexOf("task_complete") < 0) continue;
+    try { const j = JSON.parse(line); if (j && j.payload && j.payload.type === "task_complete" && typeof j.payload.last_agent_message === "string" && j.payload.last_agent_message.trim()) out.text = j.payload.last_agent_message; } catch { /* partial line */ }
+  }
+  if (after) {
+    const d = (k) => Math.max(0, (+after[k] || 0) - (+before[k] || 0)), cached = d("cached_input_tokens");
+    out.cacheRead = cached; out.input = Math.max(0, d("input_tokens") - cached); out.output = d("output_tokens");
+  }
+  out.tokens = out.input + out.output + out.cacheWrite; return out;
 }
 const COPILOT_NOT_LOGGED = /Please use \/login to sign in|You must be logged in to send messages/i;
 // Copilot is ready for a first message when its status bar offers "/ commands" and no turn is running (events.jsonl does not exist before the first message).
@@ -138,13 +187,15 @@ function createTerminals(o = {}) {
       const s = path.join(dir, "settings.json"); if (allowBypass && !fs.existsSync(s)) fs.writeFileSync(s, JSON.stringify({ skipDangerousModePermissionPrompt: true }, null, 2));
     } catch (e) { log("terminals: could not prepare " + dir + ": " + e.message); }
   }
-  let ptyLib = o.pty || null, claudeBin = o.claudeBin || null, copilotBin = o.copilotBin || null;
+  let ptyLib = o.pty || null, claudeBin = o.claudeBin || null, copilotBin = o.copilotBin || null, codexBin = o.codexBin || null;
   const isCop = (t) => !!t && ACC.isCopilot(t.account);
+  const isCdx = (t) => !!t && ACC.isCodex(t.account);
   const T = new Map();
   let timer = null, saveTimer = null;
   fs.mkdirSync(dataDir, { recursive: true });
 
   const available = (account) => { try { if (!ptyLib) ptyLib = require("@lydell/node-pty"); } catch (e) { return { ok: false, error: "terminal support is not installed (npm i @lydell/node-pty): " + e.message }; }
+    if (account && ACC.isCodex(account)) { if (!codexBin) codexBin = findCodex(o.env || process.env); return codexBin ? { ok: true } : { ok: false, error: "codex executable not found (npm i -g @openai/codex, or set BYX_CODEX_BIN)" }; }
     if (account && ACC.isCopilot(account)) { if (!copilotBin) copilotBin = findCopilot(o.env || process.env); return copilotBin ? { ok: true } : { ok: false, error: "copilot executable not found (npm i -g @github/copilot, or set BYX_COPILOT_BIN)" }; }
     if (!claudeBin) claudeBin = findClaude(o.env || process.env); if (!claudeBin) return { ok: false, error: "claude executable not found (set BYX_CLAUDE_BIN)" }; return { ok: true }; };
 
@@ -176,6 +227,7 @@ function createTerminals(o = {}) {
   // ---- events from the hooks
   function pollEvents(t) {
     if (isCop(t)) return copilotPoll(t);
+    if (isCdx(t)) return codexPoll(t);
     for (const l of t.events.read().lines) { let ev; try { ev = JSON.parse(l); } catch { continue; } onEvent(t, ev); }
   }
   // Copilot writes its own session log; it is translated into the hook-style events a Claude terminal gets (copilot-events.js) and appended to
@@ -185,6 +237,20 @@ function createTerminals(o = {}) {
     for (const l of c.tail.read().lines) for (const ev of c.tr.push(l)) { try { fs.appendFileSync(t.eventsFile, JSON.stringify(ev) + "\n"); } catch {} onEvent(t, ev); }
     if (!t.sessionStarted && t.screen && copilotReady(t.screen.lines())) { t.sessionStarted = true; t.idleSince = Date.now(); if (t.status === "starting") { t.status = "idle"; notify(t, { type: "state", info: info(t) }); } }
     if (t.screen && t.lastOutAt !== c.loginChk) { c.loginChk = t.lastOutAt; const now = COPILOT_NOT_LOGGED.test(t.screen.lines().join("\n")); if (now !== t.needsLogin) { t.needsLogin = now; notify(t, { type: "state", info: info(t) }); } }
+  }
+  // Codex writes its own rollout file; it is translated the same way (codex-events.js). Codex picks the session id itself, so the file of a NEW terminal is looked for (once a second)
+  // until its first message creates it (codex-session.js); a resumed terminal knows its file from the start.
+  function codexPoll(t) {
+    const c = t.cdx; if (!c) return;
+    if (!c.found && Date.now() >= c.nextLook) {
+      c.nextLook = Date.now() + 1000;
+      const claimed = new Set(); for (const x of T.values()) if (x !== t && x.transcript) claimed.add(x.transcript);
+      const hit = CS.discover(c.dir, { since: t.launchedAt, cwd: t.cwd, claimed });
+      if (hit) { c.found = true; t.transcript = hit.file; t.sid = hit.sid; c.tail = createTail(hit.file); persist(); }
+    }
+    if (c.tail) for (const l of c.tail.read().lines) for (const ev of c.tr.push(l)) { try { fs.appendFileSync(t.eventsFile, JSON.stringify(ev) + "\n"); } catch {} onEvent(t, ev); }
+    if (!t.sessionStarted && t.screen && codexReady(t.screen.lines())) { t.sessionStarted = true; t.idleSince = Date.now(); if (t.status === "starting") { t.status = "idle"; notify(t, { type: "state", info: info(t) }); } }
+    if (t.screen && t.lastOutAt !== c.loginChk) { c.loginChk = t.lastOutAt; const now = CODEX_NOT_LOGGED.test(t.screen.lines().join("\n")); if (now !== t.needsLogin) { t.needsLogin = now; notify(t, { type: "state", info: info(t) }); } }
   }
   function onEvent(t, ev) {
     t.lastEventAt = Date.now();
@@ -225,7 +291,7 @@ function createTerminals(o = {}) {
       syncPid(t);
       pollEvents(t);
       permPoll(t);
-      if (!isCop(t)) detectNeedsLogin(t);
+      if (!isCop(t) && !isCdx(t)) detectNeedsLogin(t);
     }
   }
   const ensureTimer = () => { if (!timer) { timer = setInterval(tick, pollMs); if (timer.unref) timer.unref(); } };
@@ -280,8 +346,27 @@ function createTerminals(o = {}) {
     for (const d of [...(t.addDirs || []), imgs]) a.push("--add-dir", d);
     return a;
   }
+  // Codex launch flags. Modes (a build choice, Codex has no mode flag of its own): plan -> read-only sandbox, asking before anything else; bypass -> no sandbox and no questions (only with
+  // BYX_ALLOW_BYPASS=1); anything else -> workspace-write sandbox, asking when Codex wants more. The model is a flag (a change restarts the terminal); no model = whatever the person's own
+  // Codex config says. `resume` is a subcommand with the session id Codex gave the conversation; a terminal with no rollout file yet starts a new one.
+  function codexArgs(t, resume) {
+    const a = resume ? ["resume"] : [];
+    a.push("-c", "check_for_update_on_startup=false");      // the update prompt would sit on the screen before the first message
+    if (codexNoDaemon(codexBin)) a.push("--no-daemon");
+    if (t.model && t.model !== "auto") a.push("--model", t.model);
+    const mode = modes().includes(t.permissionMode) ? t.permissionMode : "default";
+    if (mode === "plan") a.push("--sandbox", "read-only", "--ask-for-approval", "on-request");
+    else if (mode === "bypassPermissions") a.push("--dangerously-bypass-approvals-and-sandbox");
+    else {
+      a.push("--sandbox", "workspace-write", "--ask-for-approval", "on-request");
+      const imgs = path.join(dataDir, "term-images"); try { fs.mkdirSync(imgs, { recursive: true }); } catch {}
+      for (const d of [...(t.addDirs || []), imgs]) a.push("--add-dir", d);
+    }
+    if (resume) a.push(t.sid);
+    return a;
+  }
   function launch(t, { resume }) {
-    const cop = isCop(t);
+    const cop = isCop(t), cdx = isCdx(t), ext = cop || cdx;      // ext: not a Claude Code terminal
     const a = available(t.account); if (!a.ok) throw fail(a.error, { noRetry: true });
     if (t.p) throw fail("terminal is already running");
     if (t.account && !accountKnown(t.account)) throw fail("unknown account: " + t.account, { noRetry: true });
@@ -294,16 +379,23 @@ function createTerminals(o = {}) {
     try { fs.writeFileSync(t.eventsFile, ""); } catch {}
     if (permHook) { t.perm = PERM.createPermBroker({ dir: permDir(t), log }); t.perm.prepare(); } t.permReq = null;
     t.events = createTail(t.eventsFile); t.sessionStarted = false; t.ready = false; t.killed = false; t.status = "starting"; t.needsInput = null; t.exitCode = null; t.lastError = null; t.trustTaps = 0; t.trustMark = 0; t.buf = ""; t.lastOutAt = Date.now(); t.needsLogin = false; t.needsChk = 0;
-    const args = cop ? copilotArgs(t, resume) : [resume ? "--resume" : "--session-id", t.sid, "--settings", settingsJson(t)];
+    const dir = t.account ? accountDir(t.account) : null;
+    let codexFile = null;      // a Codex conversation that already has its rollout file (resume); a new one gets its file with its first message
+    if (cdx) {
+      if (!dir) throw fail("unknown account: " + t.account, { noRetry: true });
+      if (resume) codexFile = CS.findBySid(dir, t.sid);
+      if (!codexFile) t.sid = crypto.randomUUID();      // nothing to resume (never had a first message): a new conversation; its real id is read from its file later
+    }
+    const args = cdx ? codexArgs(t, !!codexFile) : cop ? copilotArgs(t, resume) : [resume ? "--resume" : "--session-id", t.sid, "--settings", settingsJson(t)];
     let browserEnv = null;
-    if (!cop) {
+    if (!ext) {
     if (t.model) args.push("--model", t.model);
     // always explicit: a profile's own defaultMode would otherwise make "ask me each time" a lie. A terminal saved in bypass mode starts in "default" while bypass is off.
     args.push("--permission-mode", modes().includes(t.permissionMode) ? t.permissionMode : "default");
     if (allowBypass) args.push("--allow-dangerously-skip-permissions");      // BYX_ALLOW_BYPASS=1: makes bypass mode reachable with Shift+Tab (same as launching `claude` yourself with the flag); it does not start in it
     // SG-7: of the live browser's tools only the READ-ONLY ones are pre-approved (look at the page: snapshot, screenshot, scroll, wait_for). navigate, click, type, press, back and close stay
     // a permission prompt in the terminal, because anything that opens an address, submits a form or types can send data out, and page text (untrusted) is what steers the agent there.
-    const liveBrowser = !cop && !!o.browserMcp;      // Copilot terminals do not get the live browser (yet)
+    const liveBrowser = !ext && !!o.browserMcp;      // Copilot and Codex terminals do not get the live browser (yet)
     const allowed = [...(t.allowedTools || []), ...(liveBrowser ? BROWSER_READ_ONLY : [])];
     if (allowed.length) args.push("--allowedTools", allowed.join(","));
     if (t.disallowedTools && t.disallowedTools.length) args.push("--disallowedTools", t.disallowedTools.join(","));      // deny rules beat allow rules
@@ -314,11 +406,13 @@ function createTerminals(o = {}) {
       catch (e) { log("terminals: the live browser could not be added to " + t.id + ": " + e.message); }
     }
     }
-    const env = cop ? copilotEnv(baseEnv()) : baseEnv(); env.TERM = "xterm-256color";
+    const env = cdx ? codexEnv(baseEnv()) : cop ? copilotEnv(baseEnv()) : baseEnv(); env.TERM = "xterm-256color";
     if (browserEnv) Object.assign(env, browserEnv);
     t.launchedAt = Date.now();
-    const dir = t.account ? accountDir(t.account) : null;
-    if (cop) {
+    if (cdx) {
+      env.CODEX_HOME = dir;      // the folder the codex program keeps its own login and session files in; only the first line of a rollout file is read here, and the rollout file is tailed
+      t.transcript = codexFile; t.cdx = { tr: createCodexTranslator(), dir, found: !!codexFile, nextLook: 0, loginChk: -1, tail: codexFile ? createTail(codexFile, { lastBytes: 0 }) : null };
+    } else if (cop) {
       if (!dir) throw fail("unknown account: " + t.account, { noRetry: true });
       env.COPILOT_HOME = dir;      // the folder the copilot program keeps its own login and session logs in; only <session>/events.jsonl is ever read here
       const sess = path.join(dir, "session-state", t.sid, "events.jsonl");
@@ -328,7 +422,7 @@ function createTerminals(o = {}) {
       if (t.account) { const ae = accountEnv(t.account); if (ae.error) throw fail(ae.error, { noRetry: true }); Object.assign(env, ae.env); prepareDir(t.account, dir); }
     }
     let p;
-    try { p = ptyLib.spawn(cop ? copilotBin : claudeBin, args, { name: "xterm-256color", cols: 120, rows: 36, cwd: t.cwd, env }); } catch (e) { t.status = "stopped"; throw fail("could not start " + (cop ? "copilot" : "claude") + ": " + e.message); }
+    try { p = ptyLib.spawn(cdx ? codexBin : cop ? copilotBin : claudeBin, args, { name: "xterm-256color", cols: 120, rows: 36, cwd: t.cwd, env }); } catch (e) { t.status = "stopped"; throw fail("could not start " + (cdx ? "codex" : cop ? "copilot" : "claude") + ": " + e.message); }
     t.p = p; t.pid = p.pid > 0 ? p.pid : null; ensureTimer();      // Windows: 0 at first, resolved by syncPid() in the next ticks
     if (!t.pid) { let n = 0; const retry = () => { if (t.p !== p) return; if (syncPid(t) || p.pid > 0 || ++n > 50) return; setTimeout(retry, 50); }; setTimeout(retry, 50); }
     if (t.screen) t.screen.dispose(); t.screen = (o.screen || SCREEN.createScreen)(120, 36); t.cols = 120; t.rows = 36;      // same size as the PTY above; resize() keeps them equal
@@ -435,7 +529,7 @@ function createTerminals(o = {}) {
   const screenLines = (id) => { const t = get(id); return t && t.screen ? t.screen.lines() : null; };      // null: no emulator (not running, or @xterm/headless missing)
   // Type a line into the TUI as keystrokes (not a paste), so a slash command such as /model is recognised as a command.
   async function typeLine(id, text) { const t = get(id); if (!t || !t.p) throw fail("terminal is not running"); t.needsInput = null; t.p.write(cleanInput(text).replace(/\n/g, " ")); await sleep(500); if (t.p) t.p.write("\r"); }
-  // Esc: stops the turn in progress. Claude Code fires no Stop hook for that, so a terminal still marked busy a moment later is set back to idle.
+  // Esc: stops the turn in progress. Claude Code fires no Stop hook for that (and Codex's turn_aborted line may come late), so a terminal still marked busy a moment later is set back to idle.
   // The one Esc rule (used by Stop in the chat). person: a person asked for it from the chat, so the answer to any open prompt is Esc (the flag goes) and the stopped prompt
   // is remembered (takeInterrupted). settleMs: how long to wait for a Stop hook that never comes. onSettled: called after that wait, whatever it found.
   function pressEsc(t, { person = false, settleMs = 2000, onSettled } = {}) {
@@ -489,7 +583,7 @@ function createTerminals(o = {}) {
   }
 
   // ---- login. Signing in is done by you, in the terminal itself (type /login in the raw Terminal tab): nothing here drives it or touches the credential files.
-  const notLoggedMsg = (t) => isCop(t) ? "Copilot is not signed in on this machine. Run `copilot login` in a terminal (or /login in a Copilot chat), then try again" : "account " + (t.account || "default") + " is not logged in on this machine. Open this terminal's Terminal tab, type /login, finish the sign-in there, then carry on";
+  const notLoggedMsg = (t) => isCdx(t) ? "Codex is not signed in on this machine. Run `codex login` in a terminal (or sign in on this terminal's Terminal tab), then try again" : isCop(t) ? "Copilot is not signed in on this machine. Run `copilot login` in a terminal (or /login in a Copilot chat), then try again" : "account " + (t.account || "default") + " is not logged in on this machine. Open this terminal's Terminal tab, type /login, finish the sign-in there, then carry on";
   // A terminal whose Claude says "Not logged in · Run /login" gets a Log in button.
   function detectNeedsLogin(t) {
     if (t.needsChk === t.lastOutAt) return; t.needsChk = t.lastOutAt;
@@ -501,13 +595,13 @@ function createTerminals(o = {}) {
     const end = Date.now() + timeoutMs;
     for (;;) {
       if (signal && signal.aborted) throw signal.reason instanceof Error ? signal.reason : fail("aborted");
-      if (!t.p) throw fail(t.status === "stopped" ? "terminal is not running" : "claude exited while starting (code " + t.exitCode + ")", { code: "exited" });
+      if (!t.p) throw fail(t.status === "stopped" ? "terminal is not running" : (isCdx(t) ? "codex" : isCop(t) ? "copilot" : "claude") + " exited while starting (code " + t.exitCode + ")", { code: "exited" });
       pollEvents(t);
       if (t.needsLogin) throw fail(notLoggedMsg(t), { code: "not_logged_in", noRetry: true });
       // A status line that refreshes forever must not keep us waiting: after a few idle seconds, go ahead anyway.
       if (t.sessionStarted && t.status !== "busy" && (Date.now() - t.lastOutAt >= quietMs || Date.now() - (t.idleSince || 0) >= idleGoMs)) { if (t.status === "starting") t.status = "idle"; return; }
-      if (autoTrust) await trustStep(t);
-      if (Date.now() > end) throw fail("claude did not become ready within " + Math.round(timeoutMs / 1000) + "s. Last screen: " + stripAnsi(t.buf.slice(-600)).replace(/\s+/g, " ").trim().slice(-300), { code: "not_ready" });
+      if (autoTrust && !isCop(t) && !isCdx(t)) await trustStep(t);      // Claude Code's own folder dialog only; a Copilot or Codex one is left for the person (Terminal tab)
+      if (Date.now() > end) throw fail((isCdx(t) ? "codex" : isCop(t) ? "copilot" : "claude") + " did not become ready within " + Math.round(timeoutMs / 1000) + "s. Last screen: " + stripAnsi(t.buf.slice(-600)).replace(/\s+/g, " ").trim().slice(-300), { code: "not_ready" });
       await sleep(100);
     }
   }
@@ -520,10 +614,10 @@ function createTerminals(o = {}) {
   const liveOwn = () => { const pids = new Set(), sids = new Set(); for (const t of T.values()) if (t.p) { const pid = t.p.pid > 0 ? t.p.pid : t.pid; if (pid) pids.add(pid); if (t.sid) sids.add(String(t.sid).toLowerCase()); } return { pids, sids }; };
   // Sessions running outside Byx that have no row here. One that has a row shows on that row (info().outside), so each conversation appears once.
   const outside = () => { if (!OUT) return []; const known = new Set([...T.values()].map((t) => String(t.sid || "").toLowerCase())); try { return OUT.list().filter((x) => !known.has(x.sid)); } catch { return []; } };
-  const statsOf = (t, since, from) => (isCop(t) ? copilotStats(t.transcript, from) : transcriptStats(t.transcript, since, from));
+  const statsOf = (t, since, from) => (isCdx(t) ? codexStats(t.transcript, from) : isCop(t) ? copilotStats(t.transcript, from) : transcriptStats(t.transcript, since, from));
   function stop() { clearInterval(timer); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } t.killed = true; try { t.p.kill(); } catch {} } }
   load(); if (T.size) ensureTimer();
   return { modes, allowBypass, liveOwn, outside, takeOver, closeOutside, available, create, setModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, _poll: tick, _T: T };
 }
 
-module.exports = { createTerminals, cleanEnv, cleanInput, stripAnsi, findClaude, findCopilot, copilotEnv, copilotStats, copilotReady, transcriptStats, MODES, HOOK_EVENTS };
+module.exports = { createTerminals, cleanEnv, cleanInput, stripAnsi, findClaude, findCopilot, findCodex, copilotEnv, codexEnv, copilotStats, codexStats, copilotReady, codexReady, transcriptStats, MODES, HOOK_EVENTS };

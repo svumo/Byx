@@ -22,6 +22,9 @@ const PERM = require("../terminal-perm");
 const { startupPrompt } = require("./startup-prompt");
 
 const SCREEN_KINDS = new Set(["question", "review", "plan"]);
+// Codex writes no approval request to its session log, so for a Codex terminal the permission menu itself is read off the screen (Claude's come from its hooks, and a numbered list in
+// Claude's own text must never be taken for one).
+const CODEX_KINDS = new Set([...SCREEN_KINDS, "permission"]);
 const sleepReal = (ms) => new Promise((r) => setTimeout(r, ms));
 const str = (v, n) => (typeof v === "string" ? v : "").replace(/\s+/g, " ").trim().slice(0, n);
 const sameText = (a, b) => { a = str(a, 400).toLowerCase(); b = str(b, 400).toLowerCase(); return !!a && !!b && (a.startsWith(b) || b.startsWith(a)); };
@@ -77,8 +80,8 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     const sp = starting ? startupPrompt(rows, { quietMs: now() - (t.lastOutAt || now()) }) : null;
     if (sp) { if (s.stCand === sp.id) s.stSeen++; else { s.stCand = sp.id; s.stSeen = 1; } s.stMiss = 0; if (s.stSeen >= 2) { if (!s.st || s.st.id !== sp.id) s.stAt = now(); s.st = sp; } else if (s.st) s.st = sp; }
     else { s.stCand = ""; s.stSeen = 0; if (s.st && (++s.stMiss >= 2 || !starting)) { s.st = null; s.stMiss = 0; } }
-    if (d && SCREEN_KINDS.has(d.kind)) {
-      const sig = d.kind === "plan" ? "plan" : "form";             // a form keeps one identity across its pages
+    if (d && (w.cli === "codex" ? CODEX_KINDS : SCREEN_KINDS).has(d.kind)) {
+      const sig = d.kind === "plan" ? "plan" : d.kind === "permission" ? "perm:" + str(d.question, 80) : "form";             // a form keeps one identity across its pages
       if (s.cand === sig) s.seen++; else { s.cand = sig; s.seen = 1; }
       s.miss = 0;
       if (s.seen >= 2) {

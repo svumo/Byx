@@ -80,7 +80,7 @@ test("the picture scales with the panel in both directions and the tab never scr
 test("the server side is wired in: the agent's door on the gate (loopback, POST), the MCP file added to terminals, the browser handed to V2, its key never written to a file", () => {
   const g = read("gate.js"), s = read("server.js"), t = read("terminals.js"), i = read("v2/index.js");
   assert.match(g, /\/api\/browser-agent\//); assert.match(g, /!isLoopback\(req\)/); assert.match(s, /gate\.route === "browser-agent"/);
-  assert.match(t, /const liveBrowser = !cop && !!o\.browserMcp;/, "added to every Claude terminal when the server offers it (Copilot terminals do not get it)");
+  assert.match(t, /const liveBrowser = !ext && !!o\.browserMcp;/, "added to every Claude terminal when the server offers it (Copilot and Codex terminals do not get it)");
   assert.match(t, /BROWSER_READ_ONLY = \["snapshot", "screenshot", "scroll", "wait_for"\]/, "only its read-only tools are pre-approved"); assert.match(t, /"--mcp-config", f\);/, "added next to the person's own MCP servers, not instead of them (no strict flag on this one)");
   assert.match(s, /liveBrowser: LIVEBROWSER/); assert.match(i, /liveBrowser\.handleWs/); assert.match(i, /liveBrowser\.stop\(\)/);
   assert.match(s, /blockedPorts: \[PORT\]/, "byx's own port is off limits to the browser");

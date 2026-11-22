@@ -63,7 +63,7 @@ const projScan = () => { if (Date.now() - projCache.at > 5000) projCache = { at:
 // Done-detection and replies come from Claude Code hooks, not screen scraping. New chats are made through the console's own v2_term_create message (v2/terminal-bridge.js).
 const { createTerminals } = require("./terminals");
 const TERM_ACCOUNTS = ACC.claudeIds();                   // Claude accounts (config folders): Claude Code sessions outside the console are looked for on these
-const TERM_CREATE = ACC.chatIds();                       // accounts a chat can be started on: the Claude ones, Copilot CLI and the providers added in Settings
+const TERM_CREATE = ACC.chatIds();                       // accounts a chat can be started on: the Claude ones, Copilot CLI, Codex CLI (and any further Copilot / Codex logins) and the providers added in Settings
 // Providers added from Settings (v2/custom-providers.js): loaded before anything reads the account table; saving or removing one updates TERM_CREATE in place (the chat starters hold this same array).
 const CUSTOM = require("./v2/custom-providers").createCustomProviders({ file: path.join(DATA, "custom-providers.json"), audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break a save */ } },
   onChange: () => { TERM_CREATE.splice(0, TERM_CREATE.length, ...ACC.chatIds()); }, log: (s) => console.log(new Date().toISOString() + " " + s) });

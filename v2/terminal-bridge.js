@@ -73,7 +73,7 @@ function createBridge(o) {
   function watcherFor(id) {
     let w = W.get(id); if (w) return w;
     const t = terms.get(id); if (!t) return null;
-    w = { id, cop: ACC.isCopilot(t.account), subs: new Set(), events: null, failure: null, permMode: null, model: "", norm: null, trFile: null, trOff: 0, partialRead: false, hotUntil: 0,
+    w = { id, cop: ACC.isCopilot(t.account) || ACC.isCodex(t.account), cli: ACC.isCodex(t.account) ? "codex" : ACC.isCopilot(t.account) ? "copilot" : null, subs: new Set(), events: null, failure: null, permMode: null, model: "", norm: null, trFile: null, trOff: 0, partialRead: false, hotUntil: 0,
       markers: [], title: null, titleAt: 0, titleKey: "", last: null, lastStatus: undefined, lastPushKey: "", lastNeedsOpts: null, needsKey: "",
       scr: sn.newState() };                                                                                                            // scr: what the screen shows (v2/screen-needs.js)
     w.hook = (m) => { if (!m || m.type === "out") return; if (m.type === "gone") return dropWatcher(id); setImmediate(() => update(w)); };
@@ -116,7 +116,7 @@ function createBridge(o) {
   function readTail(w, file) {
     let st; try { st = fs.statSync(file); } catch { return null; }
     let reset = false;
-    const mk = () => (w.cop ? require("./copilot-transcript") : TR).createNormalizer();
+    const mk = () => (w.cli === "codex" ? require("./codex-transcript") : w.cop ? require("./copilot-transcript") : TR).createNormalizer();
     if (w.trFile !== file || st.size < w.trOff) { w.norm = mk(); w.trFile = file; w.trOff = 0; w.partialRead = false; reset = true; }
     if (!w.norm) { w.norm = mk(); w.trOff = 0; reset = true; }
     let changed = [];
@@ -352,7 +352,7 @@ function createBridge(o) {
     const dialog = sn.dialogOf(w, t);
     if (!dialog) throw bad("the question is not on the screen (answer it in the terminal)", "no_prompt");
     const opt = pickOption(dialog, choice, m.n | 0); if (!opt) throw bad(choice === "option" ? "that option is not on the screen" : "this prompt does not offer " + choice, "not_offered");
-    // Copilot: a digit on an accept row answers at once; on a "No, and tell Copilot..." row it only moves the cursor and Enter opens a feedback box, so a refusal is Esc.
+    // Copilot: a digit on an accept row answers at once; on a "No, and tell Copilot..." row it only moves the cursor and Enter opens a feedback box, so a refusal is Esc. Codex: its "No, and tell Codex what to do differently" row is Esc too.
     terms.write(t.id, w.cop && choice === "deny" ? "\x1b" : String(opt.n)); sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
   }
   function cwdFor(m) {
