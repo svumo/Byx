@@ -21,7 +21,7 @@ const { createAttachNotes } = require("./attach-notes");      // what each chat 
 const { createRestarts } = require("./term-restarts");          // the model and mode chips
 const { spendOf } = require("./term-spend");                 // tokens used and the API-equivalent cost, from the chat's items
 const { loadPrices } = require("../prices");
-const { earlierHandoffText } = require("./earlier-handoff");
+const { earlierHandoffText, carryOnText } = require("./earlier-handoff");
 const { createScreenNeeds } = require("./screen-needs");      // what a terminal is waiting for, read off its screen
 const { answerForm, FormError } = require("./form-answer");
 const { modeOfRows } = require("./screen-mode");              // the permission mode Claude Code's footer line shows
@@ -418,6 +418,28 @@ function createBridge(o) {
     const out = await opCreate({ cwd, account, name: String(chat.name || "Earlier chat").slice(0, 60), text, permissionMode: "default" });
     return { ...out, handoff: { from: chat.id, turns: HANDOFF_TURNS, folderFellBack: fellBack, cwd: chat.cwd || "" } };
   }
+  // "Carry on in a new chat" from a chat of this console (any tool): a NEW terminal, on the account asked for (default: the same one), that starts with a note made from the
+  // old chat's last turns and its newest compaction summary. Only when a person presses it; nothing watches a limit or moves work by itself. The old chat is not touched.
+  const toolOf = (account) => (ACC.isCodex(account) ? "OpenAI Codex" : ACC.isCopilot(account) ? "GitHub Copilot" : "Claude");
+  async function opCarryOn(m) {
+    const { t, w } = need(m.id), info = terms.info(t);
+    let cwd = "", fellBack = false;
+    try { cwd = cwdFor({ cwd: info.cwd }); if (!dirExists(cwd)) throw new Error("gone"); } catch { cwd = home; fellBack = true; }
+    if (!cwd) throw bad("there is no folder to start the terminal in", "failed");
+    const account = m.account ? String(m.account) : info.account || defaultAccount() || "";
+    const items = snapshotOf(w, 300).items;
+    const text = carryOnText({ name: info.name, cwd: info.cwd, fellBack, from: { tool: toolOf(info.account), account: info.account || "" }, to: { tool: toolOf(account), account }, items }, { n: HANDOFF_TURNS });
+    const out = await opCreate({ cwd, account, name: String((info.name || "Chat") + " (carried on)").slice(0, 60), text, permissionMode: "default" });
+    return { ...out, handoff: { from: t.id, turns: HANDOFF_TURNS, folderFellBack: fellBack, cwd: info.cwd || "", compacted: items.some((i) => i && i.type === "compact") } };
+  }
+  function carryOnce(m) {
+    if (m.rid == null || m.rid === "") return opCarryOn(m);
+    const k = "chat:" + String(m.id) + "|" + String(m.rid).slice(0, 80), t = now();
+    for (const [kk, v] of continuing) if (t - v.at > 300000) continuing.delete(kk);
+    const hit = continuing.get(k); if (hit) return hit.p;
+    const p = opCarryOn(m); continuing.set(k, { at: t, p }); p.catch(() => continuing.delete(k));
+    return p;
+  }
   // The same request id for the same earlier chat starts ONE terminal: a retry (a lost answer, a second click, a reconnect) gets the first answer back.
   // A request that failed is forgotten at once, so trying again works. Entries live five minutes.
   const continuing = new Map();                                     // "<earlier chat id>|<request id>" -> { at, p }
@@ -466,6 +488,7 @@ function createBridge(o) {
         case "answer": { const r = await opAnswer(m); out({ type: "v2_term_ack", id: m.id, ...r }); break; }
         case "create": out({ ...(await opCreate(m)) }); break;
         case "continue": out({ ...(await continueOnce(m)) }); break;
+        case "carry_on": out({ ...(await carryOnce(m)) }); break;
         case "resume": { const r = opResume(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); break; }
         case "stop": { const r = opStop(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); break; }
         case "model": { const r = await opModel(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); break; }

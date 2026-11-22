@@ -735,3 +735,27 @@ test("without an emulator the hook's permission_mode is what is shown and record
   const r = rig(); r.append(r.eventsFile, ev("PostToolUse", { permission_mode: "acceptEdits" })); r.sync();
   assert.equal(sumOf(r).permissionMode, "acceptEdits"); assert.equal(r.t1.permissionMode, "acceptEdits");
 });
+
+test("carry on in a new chat: a NEW terminal on the account asked for, with a note of the last turns; the old chat is not touched; the same request id starts one terminal", async () => {
+  const r = rig({ dirExists: () => true });
+  const [c] = await r.ask({ type: "v2_term_carry_on", id: "t1", account: "work", rid: 5 }, "v2_term_created");
+  assert.equal(c.rid, 5); assert.equal(c.terminal.account, "work"); assert.equal(r.calls.create.length, 1);
+  assert.equal(r.calls.create[0].account, "work"); assert.equal(r.calls.create[0].name, "probe (carried on)"); assert.equal(r.calls.create[0].cwd, path.resolve("C:\\Users\\you\\projects\\example-app"));
+  assert.equal(c.handoff.from, "t1"); assert.equal(c.handoff.folderFellBack, false);
+  assert.ok(await until(() => r.calls.submit.length === 1)); const note = r.calls.submit[0][1];
+  assert.match(note, /^\[Byx new chat\] You are carrying on a chat \(probe\)\. The old chat ran on Claude \(account spare\) and stays open there, untouched\. This new chat runs on Claude \(account work\), so it has none of the old chat's memory/);
+  assert.match(note, /Recent turns \(oldest first\):/); assert.match(note, /You asked: /);
+  assert.deepEqual(r.calls.kill, [], "the old chat is left running"); assert.deepEqual(r.calls.resume, []);
+  const [c2] = await r.ask({ type: "v2_term_carry_on", id: "t1", account: "work", rid: 5 }, "v2_term_created");
+  assert.equal(r.calls.create.length, 1, "a retry with the same request id does not start a second terminal"); assert.equal(c2.terminal.id, c.terminal.id);
+});
+
+test("carry on: no account = the same one (the note then does not say the memory is lost); an unknown account, an unknown chat and a chat outside a project are handled", async () => {
+  const r = rig({ dirExists: () => true });
+  await r.ask({ type: "v2_term_carry_on", id: "t1" }, "v2_term_created"); assert.equal(r.calls.create[0].account, "spare");
+  assert.ok(await until(() => r.calls.submit.length === 1)); assert.doesNotMatch(r.calls.submit[0][1], /none of the old chat's memory/);
+  const [e] = await r.ask({ type: "v2_term_carry_on", id: "t1", account: "nope" }, "v2_term_error"); assert.equal(e.code, "unknown_account"); assert.equal(r.calls.create.length, 1);
+  const [e2] = await r.ask({ type: "v2_term_carry_on", id: "t99" }, "v2_term_error"); assert.equal(e2.code, "no_such_terminal");
+  const o = rig({ dirExists: () => true }); o.T.get("t1").cwd = "C:\\Windows\\elsewhere";
+  const [c] = await o.ask({ type: "v2_term_carry_on", id: "t1", account: "work" }, "v2_term_created"); assert.equal(c.handoff.folderFellBack, true); assert.equal(o.calls.create[0].cwd, "C:\\Users\\you");
+});
