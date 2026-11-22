@@ -8,9 +8,13 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 - **Settings → Accounts**: add, rename and remove logins of Claude Code, GitHub Copilot and OpenAI Codex without editing environment variables. Pick the tool, name the account, and Byx makes its login folder and lists it in New chat at once (no restart). **Sign in** opens a chat on that account at its Terminal tab; while a tool is on its own sign-in screen the chat says "This account is not signed in". Several accounts of one tool are supported. Removing an account leaves its folder and login alone.
 - `GET/POST /api/v2/logins`, behind the same login and second factor as the rest. Accounts added in Settings are saved in `data/accounts.json` and are read together with `BYX_ACCOUNTS` (the variable wins on an id clash).
+- **Carry a chat on in a new chat**: the account chip under the composer opens a menu of your accounts; picking one starts a new chat there with a note of the old chat's last turns and its newest compaction summary. Works between Claude, Copilot and Codex in any direction, only when pressed, and leaves the old chat alone (`v2_term_carry_on`). See [docs/accounts.md](docs/accounts.md#carrying-a-chat-on-in-a-new-chat), which also has a table of what each tool gets in Byx.
 - A chat link can open on the Terminal tab: `#/sessions/<id>?tab=term`.
 
 ### Fixed
+
+- Copilot and Codex chats no longer get Claude's choices and wording: the model menu lists that tool's models, the mode menu leaves out "Edits allowed" (the server already refused it), a model change on them counts as a restart like the server does, and the placeholder, status and error sentences, Fleet and Details name the right tool.
+- The previous chat's question card stayed on screen after switching to another chat.
 
 Found by running the real, unauthenticated `codex` 0.171.0 in a terminal:
 

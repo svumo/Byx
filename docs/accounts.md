@@ -85,3 +85,28 @@ The environment is cleaned so that a terminal cannot quietly bill a different cr
 ## Choosing, not balancing
 
 Byx does not look at your usage or limits (it makes no calls to Anthropic, GitHub or OpenAI), and it does nothing when a limit is reached except show you the tool's own message. If one login is out of room, you start the next chat on another of your own logins yourself, as you would in two terminal windows.
+
+### Carrying a chat on in a new chat
+
+The **account chip** under the composer (the coloured name next to the model) opens a menu of your accounts. Picking one starts a **new chat** on that account, in the same folder, whose first message is a short note: where the old chat ran, its last turns, and the summary the old chat wrote if it had compacted itself. The old chat is not touched, stays open on its own login and keeps its own history. It works the same way from and to Claude, Copilot and Codex chats, and the note says which tool and account each side is.
+
+- It happens only when you press it. Byx does not decide when, and does not look at limits to offer it.
+- It is a note, not a transfer: the new chat does not have the old one's memory, tool results or files read. For a long job it is a way to pick the thread up, not a copy of the conversation.
+- The same account is in the menu too (marked "same account"): a fresh chat that starts with the note, which is the nearest thing to a compact start.
+
+## What each tool gets in Byx
+
+| | Claude Code | GitHub Copilot CLI | OpenAI Codex CLI |
+|---|---|---|---|
+| Several accounts, Settings → Accounts, sign-in chat | yes | yes | yes |
+| Chat view of the conversation, follow-up queue, Stop | yes | yes (Ctrl+C) | yes (Esc) |
+| Permission questions as cards | yes (plus its question forms and plan approval) | yes | yes (read off the screen, hand-made fixtures only) |
+| Model and mode chips | model typed as `/model`; plan, asks first, edits allowed, bypass | model is a launch flag (restart); plan, asks first, bypass | model is a launch flag (restart); plan, asks first, bypass |
+| Compaction shown in the chat | yes | yes | yes |
+| Context window in the header | yes | yes | yes |
+| Tokens and an API-price cost estimate | yes | tokens only | tokens only |
+| "Hit its usage limit" banner | yes (from Claude Code's own hook) | no: read the Terminal tab | no: read the Terminal tab |
+| Carry on in a new chat, to any account | yes | yes | yes |
+| Live browser tab | yes | no | no |
+| Skills and library attachments (a text note to the chat) | yes | offered, not checked against Copilot | offered, not checked against Codex |
+| Earlier chats (read-only history of the old agent) | yes | no | no |

@@ -87,7 +87,7 @@ Easier: **Settings → Accounts → Add an account** (pick Claude, GitHub Copilo
 
 - It **never touches credentials**: it does not read, copy, store, proxy or send a login, a token or an API key. You sign in with the tool itself, and the credential files stay in the tool's own folder.
 - The terminal's environment is cleaned of API-key variables (`OPENAI_*` and `CODEX_*` for Codex, `GH_TOKEN` and `GITHUB_TOKEN` for Copilot), so a key lying around in your environment cannot quietly replace the login you chose.
-- A chat **stays on the login it started with**, including when you resume it. Nothing switches, pools or rotates logins for you, and Byx does not watch your usage or limits. If one login is out of room, you start the next chat on another of your own.
+- A chat **stays on the login it started with**, including when you resume it. Nothing switches, pools or rotates logins for you, and Byx does not watch your usage or limits. If one login is out of room, you start the next chat on another of your own: the account chip under the composer starts a **new** chat on any account you pick, with a short note of the last turns, and the old chat stays where it was.
 - Every login you list must be yours.
 
 <a id="using-byx-within-anthropics-terms"></a>
@@ -180,7 +180,7 @@ The policy, the reporting route (GitHub private vulnerability reporting) and the
 
 - **No credential handling.** It never reads, stores, proxies or sends your Claude, GitHub or OpenAI login, tokens or API keys.
 - **No headless or automated runs.** No `claude -p` or `codex exec` loops, no SDK or app-server use, no scheduler, no agent that sends prompts on its own. A person types in the terminal.
-- **No account switching, pooling or rotating.** You choose one login per chat and it stays on it. Byx does not watch your usage or limits either.
+- **No account switching, pooling or rotating.** You choose one login per chat and it stays on it. Byx does not watch your usage or limits either. Starting a new chat on another of your own accounts is a manual step (the account chip).
 - **No hosted service.** One person, one machine. No multi-user mode.
 - **No workflows**, and **no calls to Anthropic's, GitHub's or OpenAI's servers of its own**: no model client, no polling of usage or sign-in state.
 

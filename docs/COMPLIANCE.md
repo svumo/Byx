@@ -21,7 +21,7 @@ Byx is unofficial. It is not affiliated with, endorsed by or sponsored by Anthro
 - It does **not** read, copy, store, proxy or send your Claude login, tokens or API keys. Signing in is done by `claude` itself, in the normal way, outside Byx.
 - It does **not** call Anthropic's servers itself. It makes no API calls for you and has no model client of its own.
 - It does **not** run Claude headlessly or on a schedule. There is no workflow engine, no "`claude -p`" loop and no agent that sends prompts for you. A person types in the terminal.
-- It does **not** switch, pool or rotate accounts, move a chat from one login to another, or spread work across several subscriptions. If you list several logins, they must be yours.
+- It does **not** switch, pool or rotate accounts for you, move a chat from one login to another, or spread work across several subscriptions. If you list several logins, they must be yours. The one related thing is manual: the account chip of a chat can start a **new** chat on another of your own accounts, with a short note of the last turns. You press it, Byx never looks at limits to offer it, and the old chat stays on its own login (see [accounts.md](accounts.md#carrying-a-chat-on-in-a-new-chat)).
 - It is **not** a hosted service, and it has no multi-user mode. One person, one machine, one subscription.
 - It does **not** let anyone else use your login. Access is limited to the Tailscale identity and devices you allow, plus a second factor.
 - It does **not** poll your usage, limits or sign-in state. The usage numbers it shows come from the chat's own transcript on your machine.
@@ -43,7 +43,7 @@ Please read the originals. Do not rely on this summary.
 - **No token handling.** Byx never opens, copies or forwards credential files or tokens. The environment given to `claude` is cleaned of API-key variables, so a terminal cannot quietly bill a different credential than the one you signed in with. (The one exception is a custom-provider terminal, which is started on purpose with the endpoint and key you entered for that provider.)
 - **No automation.** Nothing in Byx sends prompts on its own. Push notifications only tell you that a session needs you or has finished. The live browser is driven by the agent inside your own interactive session, not by Byx.
 - **Single user.** The security gate exists to keep it that way. Do not give other people access, and do not host it for other people.
-- **No account pooling.** Byx has no feature to switch accounts or move work when a limit is near. A chat stays on the login it started with.
+- **No account pooling.** Byx has no feature that switches accounts, or moves work when a limit is near: it does not look at limits at all. A chat stays on the login it started with. Starting a new chat on another of your own accounts is something you do, by pressing the account chip (the new chat gets a short note); it is not triggered by anything.
 - **No commercial hosting.** Byx is released for personal use on your own machine. It makes no promise that it is suitable for any other use.
 
 ## GitHub Copilot and OpenAI Codex
