@@ -10,7 +10,7 @@ import { EARLIER_ROUTE, earlierHash, earlierTitle, filterEarlierChats, sidebarEm
 import { baseName } from "../lib/group.js";
 import { RULES, termKey, earlierKey, setArchived, visibleChats, archivedChats, visibleEarlier, archivedEarlier, staleTermKeys, staleEarlierKeys, OLD_DAYS } from "../lib/archive.js";
 import { sectionOrder, moveSection, dropSection } from "../lib/layout.js";
-import { groupSessions, filterGroups, filterLive, isLive, statusOf, sessionTitle, relTime, accountColor, projectItems, applyOrder, shiftKey, moveBefore } from "../lib/group.js";
+import { groupSessions, foldChats, filterGroups, filterLive, isLive, statusOf, sessionTitle, relTime, accountColor, projectItems, applyOrder, shiftKey, moveBefore } from "../lib/group.js";
 
 const NAV = [
   { dest: "fleet", label: "Fleet", icon: "server" },
@@ -23,7 +23,8 @@ export const LIVE_ONLY_KEY = "byx.v2.sidebar.liveOnly", FLEET_STATE_KEY = "byx.v
 
 export function createSidebar({ store, nav, newChat, refreshLists, setLayout, createProject }) {
   let q = "";
-  let showAll = false, reorder = false, adding = false, addErr = "", addBusy = false, dragKey = null, secDrag = null, visibleSecs = [];
+  let showAll = false; const unfolded = new Set();      // project keys whose older chats are shown
+  let reorder = false, adding = false, addErr = "", addBusy = false, dragKey = null, secDrag = null, visibleSecs = [];
   let archOpen = false;                                                             // the "Archived" group at the bottom: folded until opened
   let earlierOpen = false, earlierAll = false;                                              // the "Earlier chats" group: folded until opened (the choice is kept in this browser)
   try { earlierOpen = localStorage.getItem("byx.v2.earlierOpen") === "1"; } catch { /* no storage: folded */ }
@@ -208,17 +209,26 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     if (typing) addInput.focus();                     // the rebuild above detached the box while the person was typing in it
     const FIRST = 6, foldEmpty = !q && !showAll && !reorder;
     let emptyN = 0;
+    // Each project shows its newest few chats and the ones in use or just finished; the rest fold behind one button (not while searching or reordering).
+    const foldOn = !q && !reorder, openId = route.dest === "sessions" ? route.id : "";
+    const chatRows = (g) => {
+      if (!foldOn) { g.sessions.forEach((s) => pj.append(sessionRow(s, route))); return; }
+      const f = foldChats(g.sessions, { openId }), all = unfolded.has(g.key);
+      (all ? g.sessions : f.shown).forEach((s) => pj.append(sessionRow(s, route)));
+      if (f.hidden > 0) pj.append(h("button", { class: "sb-more sb-fold", type: "button", "aria-expanded": String(all), onClick: () => { if (unfolded.has(g.key)) unfolded.delete(g.key); else unfolded.add(g.key); draw(store.get()); } },
+        all ? "Show fewer chats" : "Show " + f.hidden + " older chat" + (f.hidden === 1 ? "" : "s")));
+    };
     for (const g of heads) {
       const isEmpty = g.sessions.length === 0;
       if (isEmpty && foldEmpty && ++emptyN > FIRST) continue;
       const open = isEmpty ? false : q ? true : !collapsed.has(g.key);
       pj.append(projectHead(g, g.sessions.length, open, allKeys));
-      if (open) g.sessions.forEach((s) => pj.append(sessionRow(s, route)));
+      if (open) chatRows(g);
     }
     for (const g of model.others) {
       const open = q ? true : !collapsed.has(g.key);
       pj.append(projectHead(g, g.sessions.length, open, null));
-      if (open) g.sessions.forEach((s) => pj.append(sessionRow(s, route)));
+      if (open) chatRows(g);
     }
     if (st.route.draft) pj.append(h("div", { class: "srow on draftrow" }, statusDot("idle"), h("span", { class: "srow-t" }, "New chat")));
     const earlierN = liveOn ? 0 : drawEarlier(st, route, blocks.earlier);       // earlier and archived chats are never live

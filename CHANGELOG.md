@@ -4,6 +4,12 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+
+- The sidebar shows each project's newest 3 chats, plus any chat that is running or waiting on you, any that was last active in the last 15 minutes, and the chat you have open. The rest fold behind "Show N older chats". The count on the project still shows the total, and searching or reordering shows everything.
+
+## [Unreleased]
+
 ### Added
 
 - A "Terminate session" button on the Process tab of a chat's side panel. The first click arms it ("Click again to terminate"), the second ends the terminal process; the chat stays in the sidebar and can be resumed.

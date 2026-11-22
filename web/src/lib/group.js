@@ -68,6 +68,21 @@ export function groupSessions(sessions, projects) {
   return { groups, others, empty };
 }
 
+/** How many chats a project shows before the rest fold away, and how recent a chat must be to stay out of the fold. */
+export const FOLD_MAX = 3, FOLD_RECENT_MS = 15 * 60 * 1000;
+
+/**
+ * The chats of ONE project that the sidebar draws. `sessions` is in sidebar order (groupSessions sorts them: live first, then newest).
+ * Shown: the first FOLD_MAX, plus any chat that is running or waiting on the person, any that was last active within
+ * FOLD_RECENT_MS (just finished, just went idle or stopped), and the chat that is open right now. -> { shown, hidden } (shown keeps the order; hidden is a count).
+ */
+export function foldChats(sessions, { now = Date.now(), max = FOLD_MAX, recentMs = FOLD_RECENT_MS, openId = "" } = {}) {
+  const list = sessions || [];
+  const keep = (s, i) => i < max || (!!openId && s.id === openId) || statusOf(s) === "running" || statusOf(s) === "needs" || now - (s.lastAt || s.started || 0) < recentMs;
+  const shown = list.filter(keep);
+  return { shown, hidden: list.length - shown.length };
+}
+
 /** Project heads in sidebar order: chats-first groups, then projects with no chat yet, each as { key, name, path, project, sessions }. */
 export function projectItems(model) {
   return [...model.groups, ...model.empty.map((p) => ({ key: norm(p.path), name: p.name, path: p.path, project: true, sessions: [] }))];
