@@ -10,9 +10,9 @@ It is not a hosted service and not a SaaS. There is nothing to sign up for. It i
 
 ![Byx in dark mode: a Claude Code chat with the 2x2 side panel showing Files, Browser, Context and Process](docs/images/hero-dark.png)
 
-## Released for the love of the game
+## Why I made this, and why it is public
 
-Byx started as a private tool for the author's own use. It is released under the MIT licence, all of it, including the Byx design system, because the author likes building this kind of thing and would rather see it used than keep it in a drawer. There is no company behind it, no paid tier and no plan to make one. It is a spare-time project: fixes and improvements come when there is time (see [Project status](#project-status)).
+I built Byx for myself, so my own Claude Code chats are never further away than my phone. I made it public because it felt like a shame to leave it in a drawer, and maybe it is useful to you too. It is all MIT licensed, with no company behind it and no paid tier. It is a spare-time project, so things move when I have time (see [Project status](#project-status)).
 
 ## What you need
 
@@ -101,66 +101,7 @@ On a phone: the same chat, with the approval at your thumb.
 
 ## Settings
 
-A table of every `BYX_*` environment variable the code reads. Set them in your environment before `npm start`; a variable that is set and not empty wins over `data/config.json`. Only `BYX_ALLOWED` is required (the wizard saves it for you).
-
-### Access and security
-
-| Variable | Meaning | Default |
-|---|---|---|
-| `BYX_ALLOWED` | Tailscale login(s) allowed in, comma separated. **Required**: the server refuses to start without it | none |
-| `BYX_DEVICES` | Tailnet device names allowed in (see `tailscale status`). Empty means any device signed in as an allowed login | any |
-| `BYX_HOSTS` | Extra host names passkeys may be used on, besides `*.ts.net` names | none |
-| `BYX_HTTPS_ORIGIN` | Your https address, for example `https://box.example.ts.net:8443`. If you also publish a plain-http entry, Byx answers it with a redirect to this address | none |
-| `BYX_TOTP` | Authenticator secret file | `~/.byx-totp` |
-| `BYX_PASSKEYS` | Passkey store | `~/.byx-passkeys.json` |
-| `BYX_STEP_HOURS` | How many hours an unlock stays valid | 24 |
-| `BYX_ALLOW_BYPASS` | Set to exactly `1` to let terminals start with `--allow-dangerously-skip-permissions` and offer the bypass mode. Off by default | off |
-| `BYX_AUTO_TRUST` | Set to exactly `1` to press Enter on Claude Code's "do you trust this folder" dialog for a folder Byx listed. Off by default | off |
-| `BYX_BROWSER_ALLOW_LOCALHOST` | Set to exactly `1` to let the live browser open this computer's loopback addresses (other private ranges stay blocked) | off |
-| `BYX_PROVIDER_ALLOW_LOCALHOST` | Set to exactly `1` to let a custom provider point at a proxy on this computer (loopback, http) | off |
-
-### Folders and files
-
-| Variable | Meaning | Default |
-|---|---|---|
-| `BYX_DATA` | Where Byx keeps its own state (config, terminals, settings, push keys, audit log, provider keys). Setting it on an install that already has data starts empty from the new folder; copy the old files first | `data/` next to `server.js` |
-| `BYX_PROJECTS` | Folder whose git repos are offered as projects | `~/Documents/github` |
-| `BYX_LIBRARY` | Library folder (skills, commands, agents, MCP definitions, plugins), read-only | `~/byx-library` |
-| `BYX_MEMORY` | Memory notes folder (one folder per project, one `.md` per note) | `~/byx-memory` |
-| `BYX_MCP` | MCP servers file (an `mcpServers` map, same shape as Claude Code's `.mcp.json`) | `~/.byx/mcp.json` |
-| `BYX_ACCOUNTS` | Your Claude logins, `id:Label:configDir,id2:Label2:configDir2`. Without it there is one account, `default`, on `~/.claude` | one account |
-| `BYX_ACCOUNTS_FILE` | A JSON file for the same list | `<data>/accounts.json` |
-| `BYX_SESSIONS_DIR` | A folder of earlier chat transcripts (`.jsonl`) to list read-only. Nothing in Byx writes there | `~/.byx/sessions` |
-| `BYX_WT_ROOT` | Where git worktrees made for a chat would go (the Worktree option on the new-chat screen is switched off in this release) | `~/byx-worktrees` |
-| `BYX_CHANGELOG` | A `changelog.json` for the What's new page (written by `scripts/gen-changelog.js`); without one the page uses its built-in list | none |
-
-### Programs
-
-| Variable | Meaning | Default |
-|---|---|---|
-| `BYX_CLAUDE_BIN` | Full path to `claude` if it is not found on its own | found automatically |
-| `BYX_COPILOT_BIN` | Full path to the GitHub Copilot CLI | found automatically |
-| `BYX_CHROME` | Full path to Chrome or Edge for the Browser tab | found automatically |
-| `BYX_CHROME_DIR` | Folder for the live browser's profiles (wiped at every start) | `%LOCALAPPDATA%\byx\chrome-profiles` |
-| `BYX_SSH_DIR` | ssh config folder | `~/.ssh` |
-| `BYX_SSH_BIN` | The `ssh` program | Windows OpenSSH |
-| `BYX_PUSH_SUBJECT` | The contact address sent with push messages (the VAPID subject) | `mailto:byx@localhost.invalid` |
-
-Two variables that are not `BYX_` ones: `PORT` (listen port, default 8601) and `TAILSCALE_BIN` (full path to `tailscale`).
-
-### Internal and test-only
-
-You should not need these. Byx sets some itself, and others exist for the test suite.
-
-| Variable | What it is |
-|---|---|
-| `BYX_BROWSER_URL`, `BYX_BROWSER_KEY`, `BYX_BROWSER_TERM` | Set by Byx for the Browser tab's MCP server in each terminal. The key belongs to one chat and stops working when Byx restarts. Never set them yourself |
-| `BYX_PERM_WAIT_MS` | How long the permission hook waits for your answer, in milliseconds (default 300000, between 1000 and 600000) |
-| `BYX_PERM_ALIVE_MS` | How fresh the server's heartbeat must be for the permission hook (default 8000). Tests shorten it |
-| `BYX_TERMINALS_DIR` | Terminal state folder (default `data/terminals`). Meant for tests |
-| `BYX_SSH_STUB` | Test hook: a script that stands in for ssh |
-| `BYX_DENYLIST` | Development: a file of your own identifiers (one regex per line) that `scripts/prepush-scan.js` and `test/no-personal-data.test.js` also look for. Keep it outside the repository |
-| `BYX_WHOIS_STUB`, `BYX_TEST_WHOIS` | Test hooks for the `tailscale whois` check. Only honoured when `NODE_ENV=test` |
+Every setting is a `BYX_*` environment variable, and the first-run wizard saves the one you need. Only `BYX_ALLOWED` (the Tailscale login(s) allowed in) is required. The full list, with defaults, is in [docs/SETTINGS.md](docs/SETTINGS.md).
 
 ## Security
 
