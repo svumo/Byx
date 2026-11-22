@@ -1,5 +1,5 @@
 // The Byx mark, drawn inline so it takes the colours of the console instead of a fixed picture:
-//   mark()   the bare prompt-in-ring, in the accent colour (--acc), so it follows the accent chosen in Settings and the light/dark theme
+//   mark()   the bare prompt-in-ring, in the ink colour (--tx): white in dark, near-black in light, whatever the accent
 //   tile()   the app icon: a rounded square in the accent with the mark in white (--on-acc)
 //   lockup() the tile and the "Byx" name, for the places that introduce the app (Settings, the welcome screen)
 // The shapes are the ones in public/brand/byx-mark.svg and byx-app-icon.svg (the favicon and installed-app icons keep the fixed brand colour).
