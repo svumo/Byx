@@ -55,7 +55,7 @@ test("the page's size follows the picture: the server's w and h are kept, clicks
 });
 
 test("the tab is wired in: Web tab in the panel with its own persistent element, the socket and bus handed over, the stylesheet imported, no innerHTML", () => {
-  const p = read("web/src/ui/panel.js"), a = read("web/src/app.js"), v = read("web/src/ui/webview.js");
+  const p = read("web/src/ui/panel.js") + read("web/src/ui/tabContent.js"), a = read("web/src/app.js"), v = read("web/src/ui/webview.js");
   assert.match(p, /\["web", "Browser"\]/); assert.match(p, /createWebView\(\{ \.\.\.webIO/); assert.match(p, /keepWeb/, "redraws keep the address field and focus"); assert.match(p, /web\.hide\(\)/, "the picture stream stops when another tab shows");
   assert.match(a, /web: \{ send: \(m\) => ws\.send\(m\), on: \(t, fn\) => bus\.on\(t, fn\) \}/);
   assert.match(read("web/src/main.js"), /import "\.\/web\.css"/);

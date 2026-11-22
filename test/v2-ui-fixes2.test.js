@@ -22,7 +22,7 @@ test("the Web tab's large view dims the page with its own shadow: no layer on <b
 });
 
 test("one browser tab: Web is called Browser, the old Browser tab is gone, and the account's Chrome status is gone from Context", () => {
-  const p = rd("web/src/ui/panel.js");
+  const p = rd("web/src/ui/panel.js") + rd("web/src/ui/tabContent.js");
   assert.match(p, /\["web", "Browser"\]/);
   assert.ok(!/\["browser", "Browser"\]/.test(p));
   assert.ok(!p.includes("chromeSection"), "the per-account Chrome status section was cut with the account tools");

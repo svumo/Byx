@@ -6,6 +6,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- Split view: open up to four chats side by side (or stacked) and work in them at the same time. Each window is a full chat with its own tab strip (Chat, Context, Browser, Terminals, Files, Process), a grip to drag it to a new place, a close button and a "New chat" button; the toolbar above picks Auto grid, Side by side or Stacked and adds or exits the split. Open a chat beside the current one with the new button on a sidebar row or in the chat header. The layout is remembered per browser, and a phone still shows one chat at a time.
 - A "Terminate session" button on the Process tab of a chat's side panel. The first click arms it ("Click again to terminate"), the second ends the terminal process; the chat stays in the sidebar and can be resumed.
 
 ### Fixed

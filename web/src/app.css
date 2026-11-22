@@ -414,3 +414,38 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .prov-note--bad { color: var(--err); }
 @media (max-width: 899px) { .prov .acc-grid { grid-template-columns: minmax(0, 1fr); } }
 .prov-form .prov-btns { margin-top: 4px; }
+
+/* ---- split view (ui/mux.js): several chats side by side, each window with its own tab strip */
+.mux { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mux-bar { flex: none; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 14px; border-bottom: 1px solid var(--line); }
+.mux-bar-t { font-size: 14px; font-weight: 600; }
+.mux-bar small { color: var(--tx3); font-size: 12.5px; }
+.mux-grid { flex: 1; min-height: 0; display: grid; gap: 1px; background: var(--line); overflow: auto; }
+.mwin { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg0); }
+.mwin-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; padding: 0 6px 0 6px; border-bottom: 1px solid var(--line); background: var(--bg2); box-shadow: inset 0 -2px 0 transparent; }
+.mwin--focus .mwin-bar { box-shadow: inset 0 -2px 0 var(--acc); }
+.mwin-grip { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 32px; color: var(--tx3); cursor: grab; border-radius: 6px; touch-action: none; }
+.mwin-grip:hover, .mwin-grip:focus-visible { background: var(--bg3); color: var(--tx); }
+.mwin-grip:active { cursor: grabbing; }
+.mwin-name { flex: 1 1 0; min-width: 0; min-height: 42px; justify-content: center; display: flex; flex-direction: column; line-height: 1.25; }
+.mwin-t { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mwin-s { font-size: 11.5px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mwin-tabs { order: 5; flex: 1 0 100%; min-width: 0; display: flex; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; margin: 0 -6px; padding: 0 6px; }      /* the tabs get a row of their own: six words do not fit beside a title in a half-width window */
+.mwin-tabs .ptab { padding: 6px 9px; }
+.mtab-new { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; border: 0; border-left: 1px solid var(--line); background: none; color: var(--tx2); padding: 6px 4px 6px 10px; font: 500 13px var(--font); cursor: pointer; white-space: nowrap; }
+.mtab-new:hover { color: var(--tx); }
+.mwin-x { flex: none; width: 30px; height: 30px; }
+.mwin-bar > .mwin-grip, .mwin-bar > .dot, .mwin-bar > .mwin-x { align-self: center; }
+.mwin-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.mwin-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mwin-chat[hidden], .mwin-tab[hidden] { display: none; }
+.mwin-tab { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 16px 20px; }
+.mwin .tchat .chat-head { min-height: 44px; padding: 6px 12px; gap: 8px; flex-wrap: wrap; }
+.mwin .tchat .chat-head .hu--ctx { display: none; }
+.mwin .tchat .dock { padding-left: 10px; padding-right: 10px; }
+.mwin--over-before::before, .mwin--over-after::after { content: ""; position: absolute; z-index: 9; top: 0; bottom: 0; width: 4px; background: var(--acc); pointer-events: none; }
+.mwin--over-before::before { left: 0; }
+.mwin--over-after::after { right: 0; }
+.mux--dragging .mwin-body { pointer-events: none; }
+.srow--split { box-shadow: inset 2px 0 0 var(--acc); }
+@media (max-width: 899px) { .mux { display: none; } }
