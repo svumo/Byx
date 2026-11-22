@@ -3,7 +3,7 @@
 // Keyed by the Tailscale login that reached the server ("local" when there is no header, e.g. a loopback probe).
 const fs = require("fs"), path = require("path");
 
-const DEFAULTS = Object.freeze({ accent: "#6f5cf5", theme: "dark", density: "comfortable" });
+const DEFAULTS = Object.freeze({ accent: "#2bd373", theme: "dark", density: "comfortable" });
 const ENUMS = { theme: ["dark", "light", "system"], density: ["compact", "comfortable"] };
 const HEX = /^#[0-9a-f]{6}$/i;
 // Which push notifications this person wants (v2/push.js). Only present in get() once set; notifyPrefs() always has all four.

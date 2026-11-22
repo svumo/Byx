@@ -55,6 +55,15 @@ test("accent tints follow the theme: dark tints are deep, light tints are pale, 
   for (const hex of A.PRESETS.map((p) => p.hex)) { const l = A.tok(hex, "light"); assert.ok(/^#[0-9a-f]{6}$/.test(l.accbg) && /^#[0-9a-f]{6}$/.test(l.accl) && /^#[0-9a-f]{6}$/.test(l.run), hex); }
 });
 
+test("the Byx green is used as chosen with ink text, and on light its links and focus ring are a darker green that reads on the pale page", async () => {
+  const A = await lib("accent.js");
+  assert.equal(A.DEFAULT_ACCENT, "#2bd373");
+  const d = A.tok("#2bd373", "dark"), l = A.tok("#2bd373", "light");
+  assert.equal(d.acc, "#2bd373"); assert.equal(l.acc, "#2bd373"); assert.equal(d.onAcc, "#0a0a0a"); assert.ok(d.contrast >= 7);
+  assert.ok(A.whiteContrast([...Buffer.from(l.accl.slice(1), "hex")]) >= 4.5, "link text on light reads: " + l.accl);
+  assert.equal(A.tok("#b4690e").onAcc, "#ffffff", "a mid colour such as amber keeps white text");
+});
+
 // ---- the stylesheets
 const walk = (d, out = []) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p, out); else out.push(p); } return out; };
 const css = walk(SRC).filter((f) => f.endsWith(".css")), rel = (f) => path.relative(SRC, f).replace(/\\/g, "/");

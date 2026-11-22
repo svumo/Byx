@@ -8,20 +8,22 @@ const { pathToFileURL } = require("url");
 const lib = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", f)).href);
 
 // ---- accent
-test("tok: every preset (and awkward colours) gives white text at least 4.5:1, and the derived tints exist", async () => {
+test("tok: every preset (and awkward colours) gives text at least 4.5:1 on the accent (white, or ink on a bright colour), and the derived tints exist", async () => {
   const { tok, PRESETS, DEFAULT_ACCENT } = await lib("accent.js");
   for (const hex of [...PRESETS.map((p) => p.hex), "#ffff00", "#ffffff", "#00ff88", "#000000"]) {
     const t = tok(hex);
     assert.ok(t.contrast >= 4.5, hex + " -> " + t.contrast);
+    assert.ok(t.onAcc === "#ffffff" || t.onAcc === "#0a0a0a", hex + " onAcc " + t.onAcc);
     for (const k of ["acc", "accl", "accbg", "run"]) assert.match(t[k], /^#[0-9a-f]{6}$/, hex + " " + k);
   }
   assert.equal(tok("not a colour").acc, tok(DEFAULT_ACCENT).acc, "bad input falls back to the default accent");
 });
 
-test("tok: a colour that already passes is left alone; a light colour is darkened", async () => {
+test("tok: a colour that already passes is left alone; a bright colour keeps its colour and gets ink text; a mid colour is darkened for white text", async () => {
   const { tok } = await lib("accent.js");
   assert.equal(tok("#0f7a70").acc, "#0f7a70");
-  const y = tok("#ffff00"); assert.notEqual(y.acc, "#ffff00");
+  const y = tok("#ffff00"); assert.equal(y.acc, "#ffff00"); assert.equal(y.onAcc, "#0a0a0a");
+  const m = tok("#b4690e"); assert.notEqual(m.acc, "#b4690e"); assert.equal(m.onAcc, "#ffffff");
 });
 
 test("accent storage tolerates a missing or throwing localStorage", async () => {

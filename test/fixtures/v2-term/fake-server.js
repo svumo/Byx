@@ -6,7 +6,7 @@
 const http = require("http"), fs = require("fs"), path = require("path");
 const { WebSocketServer } = require("ws");
 const T = require("../../../v2/transcript.js");
-const { spendOf } = require("../../../v2/term-spend.js"), { DEFAULTS: PRICES } = require("../../../workflow/prices.js");      // the real totals, over the fixture's own messages
+const { spendOf } = require("../../../v2/term-spend.js"), { DEFAULTS: PRICES } = require("../../../prices.js");      // the real totals, over the fixture's own messages
 
 const PORT = +process.argv[2] || 8618, ROOT = path.join(__dirname, "..", "..", "..", "public");
 // The REAL live browser (v2/livebrowser.js) runs here too, so the Web tab can be driven in a browser against a real Chrome. It uses its own profile slot ("livetest").
@@ -111,7 +111,7 @@ const server = http.createServer(async (req, res) => {
     return json(res, 400, { ok: false, error: "bad op" });
   }
   if (p === "/api/v2/accounts") return json(res, 200, { ok: true, accounts: [{ id: "default", kind: "claude", color: "#8b7bff", default: true }, { id: "work", kind: "claude", color: "#5db8ff", default: false }, { id: "spare", kind: "claude", color: "#ff8fb1", default: false }, { id: "glm", kind: "glm", color: "#ff9d5c", default: false }, ...(global.__prov || []).map((r) => ({ id: r.id, kind: "api", color: r.color, default: false, label: r.label, models: r.models, modelList: r.modelList }))] });
-  if (p === "/api/v2/settings") return json(res, 200, { ok: true, settings: { accent: "#6f5cf5", ...(global.__notify ? { notify: global.__notify } : {}) } });
+  if (p === "/api/v2/settings") return json(res, 200, { ok: true, settings: { accent: "#2bd373", ...(global.__notify ? { notify: global.__notify } : {}) } });
   if (p === "/api/projects") return json(res, 200, { projects: [{ name: "byx", path: "C:\\Users\\you\\byx", branch: "main" }] });
   if (p === "/api/servers") return json(res, 200, { servers: [] });
   if (p === "/api/v2/attachments") return json(res, 200, { ok: true, data: {} });

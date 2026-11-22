@@ -61,7 +61,7 @@ test("attachments: round trip through the real server, stored in BYX_DATA, resol
 
 test("settings: per login, strict, and the write guard applies", async (t) => {
   const { port, login } = await boot(t);
-  assert.deepEqual((await call(port, "GET", "/api/v2/settings")).json, { ok: true, settings: { accent: "#6f5cf5", theme: "dark", density: "comfortable" } });
+  assert.deepEqual((await call(port, "GET", "/api/v2/settings")).json, { ok: true, settings: { accent: "#2bd373", theme: "dark", density: "comfortable" } });
   assert.equal((await call(port, "POST", "/api/v2/settings", { headers: ID, body: { accent: "#0f7a70" } })).status, 403, "no x-byx header: cross-site pages cannot write");
   assert.equal((await call(port, "POST", "/api/v2/settings", { headers: { ...W, "sec-fetch-site": "cross-site" }, body: { accent: "#0f7a70" } })).status, 403);
   assert.equal((await call(port, "POST", "/api/v2/settings", { headers: { ...W, origin: "http://evil.example" }, body: { accent: "#0f7a70" } })).status, 403);

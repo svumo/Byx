@@ -9,8 +9,8 @@
   --line: #272a33; --line2: #343844;
   --tx: #e8e9ee; --tx2: #a3a6b3; --tx3: #8a8e9c;
 
-  /* accent: set at runtime by lib/accent.js (these are the defaults) */
-  --acc: #6f5cf5; --accl: #b3a8ff; --accbg: #262250; --run: #8b7bff;
+  /* accent: set at runtime by lib/accent.js (these are the defaults: the Byx green, with ink text on it) */
+  --acc: #2bd373; --accl: #2bd373; --accbg: #173628; --run: #2bd373;
 
   /* status language */
   --live: #3ddc97;   /* running */
@@ -21,8 +21,8 @@
   /* entity dots */
   --proj: #46d6c8; --skill: #e879c8;
 
-  /* text on a filled accent / error / warning surface, outlines of an empty radio or step, the fill of a running step */
-  --on-acc: #fff; --on-err: #1a0707; --on-warn: #1a1405; --ring: #4a4f5e; --live-fill: #1d7a4f;
+  /* text on a filled accent (set with the accent) / error / warning surface, the switch knob, outlines of an empty radio or step, the fill of a running step */
+  --on-acc: #0a0a0a; --knob: #fff; --on-err: #1a0707; --on-warn: #1a1405; --ring: #4a4f5e; --live-fill: #1d7a4f;
   /* the dim behind a dialog or the drawer, the lightbox backdrop, and shadows: --shade at (alpha * --sh) */
   --scrim: rgba(8, 9, 12, .66); --scrim-lb: rgba(6, 7, 9, .93); --shade: #000; --sh: 1;
   /* the raw terminal stays dark in every theme: Claude Code draws its 16 colours for a dark background */
@@ -43,10 +43,10 @@
   --bg0: #f3f1ec; --bg1: #fbfaf7; --bg2: #eeece6; --bg3: #e4e1d9;
   --line: #e3e0d8; --line2: #cfcbc1;
   --tx: #1c1b19; --tx2: #55534d; --tx3: #67655f;
-  --acc: #6f5cf5; --accl: #5a47d9; --accbg: #ebe8fd; --run: #5a47d9;
+  --acc: #2bd373; --accl: #1b8046; --accbg: #e6faee; --run: #1b8046;
   --live: #12875a; --rest: #67655f; --warn: #a35f00; --err: #cf3535;
   --proj: #0e8a80; --skill: #bf3a98;
-  --on-acc: #ffffff; --on-err: #ffffff; --on-warn: #ffffff; --ring: #b7b3a8; --live-fill: #1d7a4f;
+  --on-acc: #0a0a0a; --knob: #ffffff; --on-err: #ffffff; --on-warn: #ffffff; --ring: #b7b3a8; --live-fill: #1d7a4f;
   --scrim: rgba(28, 30, 38, .42); --scrim-lb: rgba(6, 7, 9, .93); --shade: #1c2030; --sh: .35;
   --term-bg: #121317; --term-tx: #e8e9ee;
 }
@@ -56,10 +56,10 @@
     --bg0: #f3f1ec; --bg1: #fbfaf7; --bg2: #eeece6; --bg3: #e4e1d9;
     --line: #e3e0d8; --line2: #cfcbc1;
     --tx: #1c1b19; --tx2: #55534d; --tx3: #67655f;
-    --acc: #6f5cf5; --accl: #5a47d9; --accbg: #ebe8fd; --run: #5a47d9;
+    --acc: #2bd373; --accl: #1b8046; --accbg: #e6faee; --run: #1b8046;
     --live: #12875a; --rest: #67655f; --warn: #a35f00; --err: #cf3535;
     --proj: #0e8a80; --skill: #bf3a98;
-    --on-acc: #ffffff; --on-err: #ffffff; --on-warn: #ffffff; --ring: #b7b3a8; --live-fill: #1d7a4f;
+    --on-acc: #0a0a0a; --knob: #ffffff; --on-err: #ffffff; --on-warn: #ffffff; --ring: #b7b3a8; --live-fill: #1d7a4f;
     --scrim: rgba(28, 30, 38, .42); --scrim-lb: rgba(6, 7, 9, .93); --shade: #1c2030; --sh: .35;
   --term-bg: #121317; --term-tx: #e8e9ee;
   }
