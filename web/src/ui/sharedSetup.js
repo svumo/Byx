@@ -39,7 +39,7 @@ export function createSharedSetup() {
     return h("div", { class: "sh-box" },
       h("b", null, "Shared instructions"),
       h("p", { class: "set-p" }, "Written once here; every account reads it as its own instructions file. Anything an account already has in its own file stays as it is."),
-      (() => { const t = h("textarea", { class: "field sh-text", rows: "7", maxlength: "20000", "aria-label": "Shared instructions", placeholder: "For example: answer briefly, use British spelling, run the tests before saying done." }); t.value = draft || ""; t.addEventListener("input", () => { draft = t.value; }); return t; })(),
+      (() => { const t = h("textarea", { class: "field sh-text", rows: "7", maxlength: "20000", name: "shared-instructions", "aria-label": "Shared instructions", placeholder: "For example: answer briefly, use British spelling, run the tests before saying done." }); t.value = draft || ""; t.addEventListener("input", () => { draft = t.value; }); return t; })(),
       h("div", { class: "prov-btns" },
         button("Save instructions", { variant: "primary", disabled: busy, onClick: () => send({ op: "instructions", text: draft || "" }, () => "Saved. Every account that has no instructions of its own now uses them.") }),
         ...seed.map((a) => button("Start from " + a.label + "'s file", { variant: "ghost", disabled: busy, title: "Copies this account's own instruction file into the shared one (once, you can edit it after)", onClick: () => send({ op: "import", account: a.id }, () => "Copied from " + a.label + ". Its own file was left as it was.") }))));

@@ -424,7 +424,7 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 
 /* Settings > Accounts > Share my setup */
 .sh { margin-top: 22px; display: flex; flex-direction: column; gap: 10px; max-width: 760px; }
-.sh-tick { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; font-size: 13.5px; }
+.sh-tick { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; font-size: 13.5px; min-height: 44px; }
 .sh-tick .switch { flex: none; margin-top: 2px; }
 .sh-tick > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .sh-hint { font-size: 12.5px; color: var(--tx3); }
