@@ -19,9 +19,9 @@ test("a normal terminal gets the byx-browser MCP file next to the person's own s
   assert.deepEqual(JSON.parse(fs.readFileSync(f, "utf8")).mcpServers["byx-browser"].args, ["C:/app/scripts/browser-mcp.js"]);
   assert.equal(fs.readFileSync(f, "utf8").includes(lb.keyFor(t.id)), false, "the key is not in the file");
   assert.equal(h.opts.env.BYX_BROWSER_KEY, lb.keyFor(t.id)); assert.equal(h.opts.env.BYX_BROWSER_TERM, t.id); assert.equal(h.opts.env.BYX_BROWSER_URL, "http://127.0.0.1:8601");
-  assert.equal(a[a.indexOf("--allowedTools") + 1], "mcp__pi-browser__snapshot,mcp__pi-browser__screenshot,mcp__pi-browser__scroll,mcp__pi-browser__wait_for", "only the read-only browser tools are pre-approved (SG-7)");
+  assert.equal(a[a.indexOf("--allowedTools") + 1], "mcp__byx-browser__snapshot,mcp__byx-browser__screenshot,mcp__byx-browser__scroll,mcp__byx-browser__wait_for", "only the read-only browser tools are pre-approved (SG-7)");
   assert.notEqual(h.opts.env.BYX_BROWSER_KEY, lb.keyFor("t99"), "each terminal has its own key");
-  const hint = a[a.indexOf("--append-system-prompt") + 1]; assert.match(hint, /mcp__pi-browser__navigate/); assert.match(hint, /Web tab/); assert.match(hint, /do not use a Chrome extension/);
+  const hint = a[a.indexOf("--append-system-prompt") + 1]; assert.match(hint, /mcp__byx-browser__navigate/); assert.match(hint, /Web tab/); assert.match(hint, /do not use a Chrome extension/);
   assert.equal(hint.includes('"'), false, "one plain argument: no quotes to mangle on the command line"); assert.equal(hint.includes("\n"), false);
   fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(cwd, { recursive: true, force: true });
 });
@@ -30,7 +30,7 @@ test("the pre-approval joins a terminal's own allow list instead of replacing it
   const dir = tmp(), cwd = tmp(), pty = fakePty(), m = rig(dir, pty);
   m.create({ cwd, name: "x", permissionMode: "default", allowedTools: ["Bash(git status:*)"] });
   const a = pty.spawned[0].args; assert.equal(a.filter((x) => x === "--allowedTools").length, 1, "one flag");
-  assert.equal(a[a.indexOf("--allowedTools") + 1], "Bash(git status:*),mcp__pi-browser__snapshot,mcp__pi-browser__screenshot,mcp__pi-browser__scroll,mcp__pi-browser__wait_for");
+  assert.equal(a[a.indexOf("--allowedTools") + 1], "Bash(git status:*),mcp__byx-browser__snapshot,mcp__byx-browser__screenshot,mcp__byx-browser__scroll,mcp__byx-browser__wait_for");
   fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(cwd, { recursive: true, force: true });
 });
 

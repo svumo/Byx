@@ -827,8 +827,8 @@ test("SG-7: loopback is off unless the host opts in, the browser's debugging por
   assert.match(lb, /--remote-debugging-address=127\.0\.0\.1/); assert.ok(!/--remote-debugging-address=0\.0\.0\.0/.test(lb));
   assert.match(read("server.js"), /blockedPorts: \[PORT\]/);
   const tm = read("terminals.js");
-  assert.match(tm, /const BROWSER_READ_ONLY = \["snapshot", "screenshot", "scroll", "wait_for"\]\.map\(\(n\) => "mcp__pi-browser__" \+ n\)/, "exactly these four are pre-approved: they only look at the page");
-  assert.ok(!/["']mcp__pi-browser["']/.test(tm.replace(/\/\/[^\n]*/g, "")), "the whole server is not pre-approved");
+  assert.match(tm, /const BROWSER_READ_ONLY = \["snapshot", "screenshot", "scroll", "wait_for"\]\.map\(\(n\) => "mcp__byx-browser__" \+ n\)/, "exactly these four are pre-approved: they only look at the page");
+  assert.ok(!/["']mcp__byx-browser["']/.test(tm.replace(/\/\/[^\n]*/g, "")), "the whole server is not pre-approved");
   assert.match(tm, /\.\.\.\(liveBrowser \? BROWSER_READ_ONLY : \[\]\)/);
 });
 

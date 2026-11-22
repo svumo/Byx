@@ -2,6 +2,12 @@
 
 All notable changes to this project are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to follow [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] - 2026-11-22
+
+### Fixed
+
+- The live browser's read-only tools (snapshot, screenshot, scroll, wait_for) were pre-approved, and advertised to the agent, under the old name `mcp__pi-browser__*`, but the server is registered as `byx-browser`. They now use `mcp__byx-browser__*`, so reading a page no longer asks for approval and the agent is told the right tool names.
+
 ## [1.1.0] - 2026-11-21
 
 ### Added
@@ -41,5 +47,6 @@ First release of Byx, a web remote control for your own Claude Code terminals. W
 - Left out on purpose: workflows, scheduled or headless runs, account pooling or switching, usage and sign-in polling, and deploy scripts. See [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
 - No CI is shipped. Run `npm test` locally.
 
+[1.1.1]: https://github.com/svumo/Byx/releases/tag/v1.1.1
 [1.1.0]: https://github.com/svumo/Byx/releases/tag/v1.1.0
 [1.0.0]: https://github.com/svumo/Byx/releases/tag/v1.0.0
