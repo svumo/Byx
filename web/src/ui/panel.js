@@ -7,7 +7,8 @@ import { modeLabel } from "../lib/termControls.js";
 import { statusInfo } from "../lib/termData.js";
 import { attachOffered } from "../lib/termPanel.js";
 import { usageView } from "../lib/termSpend.js";
-import { meter } from "../components.js";
+import { meter, armedButton } from "../components.js";
+import { terminalAction } from "../lib/data.js";
 import { createFiles } from "./files.js";
 import { createWebView } from "./webview.js";
 import { readSplit, panesOf, moveTab, layoutOf, zonesOf, slotOf, dragRatio, keyRatio, clampPx, MIN_PANE, RATIO, SLOTS, SLOT_LABEL, SIDE_BY_SIDE_MIN } from "../lib/panelSplit.js";
@@ -29,6 +30,21 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
   const section = (title, icn, color, empty) => h("section", { class: "psec" },
     h("div", { class: "psec-h" }, h("span", { class: "psec-i", style: { color } }, icon(icn, 15)), h("span", { class: "sec-title" }, title)),
     h("div", { class: "empty-note" }, empty));
+  // Terminate: ONE persistent section. The panel redraws every second and clears its panes, so a fresh button each time would lose its armed state before the second click.
+  const killNote = h("div", { class: "empty-note" }), killBox = h("div", { class: "kill-box" }), killSec = h("section", { class: "psec psec--kill" }, h("div", { class: "psec-h" }, h("span", { class: "sec-title" }, "Session")), killBox, killNote);
+  let killFor = "", killAlive = null;
+  function killSection(session) {
+    const alive = session.alive !== false;
+    if (killFor !== session.id || killAlive !== alive) {         // rebuilt only when the chat or its running state changes
+      killFor = session.id; killAlive = alive; clear(killBox);
+      killNote.textContent = alive ? "Ends the terminal process for this chat. The chat stays in the sidebar and can be resumed." : "This session is not running.";
+      if (alive) killBox.append(armedButton({ label: "Terminate session", confirmLabel: "Click again to terminate", onConfirm: async () => {
+        const id = session.id, r = await terminalAction("kill", id);
+        if (killFor === id && !(r && r.ok)) killNote.textContent = (r && r.error) || "Could not terminate this session.";
+      } }));
+    }
+    return killSec;
+  }
   const kv = (k, v, mono) => h("div", { class: "kv" }, h("span", null, k), h("b", { class: mono ? "mono" : null }, v || "none"));
 
   // Usage and cost of this chat: the context window, the tokens the whole session used, and what they would cost at API list prices (local estimate from the chat's own transcript; the numbers come with the chat: v2/term-spend.js).
@@ -78,7 +94,8 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
       body.append(h("section", { class: "psec" }, h("div", { class: "psec-h" }, h("span", { class: "sec-title" }, "Process")),
         kv("PID", session.pid ? String(session.pid) : "", true), kv("Status", status),
         kv("Started", session.started ? new Date(session.started).toLocaleTimeString() : ""), kv("Up for", session.started ? duration(Date.now() - session.started) : ""),
-        kv("Kind", toolFull(accountKind(session.account || "")) + " terminal")));
+        kv("Kind", toolFull(accountKind(session.account || "")) + " terminal")),
+        killSection(session));
     } else if (tab === "terminals") {
       // This chat's own process first, then the other live terminals in the same folder (what else is running there).
       const line = (t, me) => h("div", { class: "pk-line" }, h("span", { class: "dot dot--" + statusInfo(t.status).dot }), h("span", { class: "pk-line-t" }, (me ? "This chat" : t.name) + (t.account ? " · " + t.account : "")), h("small", { class: "mono" }, t.pid ? "pid " + t.pid : "no process"));

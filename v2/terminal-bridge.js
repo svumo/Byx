@@ -199,15 +199,16 @@ function createBridge(o) {
     if (w.quiet && (now() > w.quiet.until || s.turns > w.quiet.turn)) w.quiet = null;     // the note's turn did not happen as expected: the silence ends, a real "finished" is never dropped later
     if (!push) return;
     const name = s.name || s.project || s.id, acct = s.account ? " (" + s.account + ")" : "";
+    const url = "/v2/#/sessions/" + encodeURIComponent(s.id);          // a tap on the notification opens this chat (push.js defaulted to the Tasks inbox)
     const go = (n) => { try { Promise.resolve(push.notify(n)).catch((e) => log("terminal bridge: push failed: " + e.message)); } catch (e) { log("terminal bridge: push failed: " + e.message); } };
     if (s.status === "needs_you" && (prev.status !== "needs_you" || (prev.needs && prev.needs.at) !== s.needs.at))
-      go({ kind: "needs_you", title: name + acct, body: s.needs.kind === "question" ? "Has a question for you" : "Needs your approval", tag: s.id + ":needs:" + s.needs.at });
+      go({ kind: "needs_you", title: name + acct, body: s.needs.kind === "question" ? "Has a question for you" : "Needs your approval", tag: s.id + ":needs:" + s.needs.at, url });
     else if (s.status === "failed" && (prev.status !== "failed" || (prev.failure && prev.failure.at) !== s.failure.at))
-      go({ kind: "failed", title: name + acct, body: failBody(s.failure), tag: s.id + ":failed:" + s.failure.at });
+      go({ kind: "failed", title: name + acct, body: failBody(s.failure), tag: s.id + ":failed:" + s.failure.at, url });
     else if (s.status === "idle" && prev.status === "running") {
       // The turn that only answered an attachment note: nothing to tell the person. Only when that really was the turn that just ended (its prompt is the note).
       if (w.quiet && s.turns === w.quiet.turn) { const t = terms.get(w.id), mine = !!t && /^\[Byx note\]/.test(String(t.lastPrompt || "")); w.quiet = null; if (mine) return; }
-      go({ kind: "finished", title: name + acct, body: "Finished its turn", tag: s.id + ":finished:" + s.turns });
+      go({ kind: "finished", title: name + acct, body: "Finished its turn", tag: s.id + ":finished:" + s.turns, url });
     }
   }
   function tick() {

@@ -86,6 +86,24 @@ test("groupSessions: groups by project, newest first, other folders apart, proje
   assert.equal(statusOf(s[1]), "running"); assert.equal(statusOf(s[0]), "idle"); assert.equal(statusOf(s[3]), "stopped");
 });
 
+test("foldChats: the newest 3, plus running or waiting chats, anything active in the last 15 minutes, and the open chat; the rest fold", async () => {
+  const { foldChats } = await lib("group.js");
+  const NOW = 10_000_000, MIN = 60_000;
+  const mk = (id, ageMin, extra = {}) => ({ id, lastAt: NOW - ageMin * MIN, alive: true, running: false, ...extra });
+  const six = [mk("a", 60), mk("b", 120), mk("c", 180), mk("d", 240), mk("e", 300), mk("f", 360)];      // newest first, all old
+  let f = foldChats(six, { now: NOW });
+  assert.deepEqual(f.shown.map((s) => s.id), ["a", "b", "c"]); assert.equal(f.hidden, 3);
+  f = foldChats([mk("a", 60), mk("b", 120), mk("c", 180), mk("d", 240, { running: true }), mk("e", 300, { cstatus: "needs_you" }), mk("f", 360)], { now: NOW });
+  assert.deepEqual(f.shown.map((s) => s.id), ["a", "b", "c", "d", "e"], "running and needs-you chats are never folded"); assert.equal(f.hidden, 1);
+  f = foldChats([mk("a", 1), mk("b", 2), mk("c", 3), mk("d", 14), mk("e", 16), mk("f", 400)], { now: NOW });
+  assert.deepEqual(f.shown.map((s) => s.id), ["a", "b", "c", "d"], "14 minutes is recent, 16 is not"); assert.equal(f.hidden, 2);
+  f = foldChats([mk("a", 60), mk("b", 120), mk("c", 180), mk("d", 240, { alive: false, lastAt: NOW - 5 * MIN })], { now: NOW });
+  assert.equal(f.hidden, 0, "a chat that stopped 5 minutes ago is still shown");
+  f = foldChats(six, { now: NOW, openId: "e" });
+  assert.deepEqual(f.shown.map((s) => s.id), ["a", "b", "c", "e"], "the chat that is open stays visible"); assert.equal(foldChats(six.slice(0, 3), { now: NOW }).hidden, 0);
+  assert.equal(foldChats([], { now: NOW }).hidden, 0); assert.deepEqual(foldChats(null).shown, []);
+});
+
 test("filterGroups keeps a whole group when its project name matches, else only matching chats", async () => {
   const { groupSessions, filterGroups } = await lib("group.js");
   const m = groupSessions([{ id: "1", name: "Fix usage", cwd: projects[0].path, lastAt: 1 }, { id: "2", name: "Other", cwd: projects[0].path, lastAt: 2 }], projects);

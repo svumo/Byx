@@ -11,17 +11,23 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - **Carry a chat on in a new chat**: the account chip under the composer opens a menu of your accounts; picking one starts a new chat there with a note of the old chat's last turns and its newest compaction summary. Works between Claude, Copilot and Codex in any direction, only when pressed, and leaves the old chat alone (`v2_term_carry_on`). See [docs/accounts.md](docs/accounts.md#carrying-a-chat-on-in-a-new-chat), which also has a table of what each tool gets in Byx.
 - **Share my setup between accounts** (Settings → Accounts, off until ticked): one set of instructions, skills, commands, agents and MCP servers for every Claude, Copilot and Codex account. Files are linked into each account's folder only where nothing exists yet (junction for folders; symbolic link or, where Windows refuses those, a hard link for a file), never over a real file or a link of yours; unticking removes only Byx's own links. MCP servers from `~/.byx/mcp.json` are passed as launch flags (Claude `--mcp-config`, Copilot `--additional-mcp-config`, Codex `-c mcp_servers`); a server with a secret goes to Claude only. `GET/POST /api/v2/shared`, `BYX_SHARED`. Chat history is not shared.
 - A chat link can open on the Terminal tab: `#/sessions/<id>?tab=term`.
+- A "Terminate session" button on the Process tab of a chat's side panel. The first click arms it ("Click again to terminate"), the second ends the terminal process; the chat stays in the sidebar and can be resumed.
 
 ### Fixed
 
 - Copilot and Codex chats no longer get Claude's choices and wording: the model menu lists that tool's models, the mode menu leaves out "Edits allowed" (the server already refused it), a model change on them counts as a restart like the server does, and the placeholder, status and error sentences, Fleet and Details name the right tool.
 - The previous chat's question card stayed on screen after switching to another chat.
+- Tapping a push notification opened the Tasks inbox instead of the chat it was about. Every notification now carries the link of its own chat.
 
 Found by running the real, unauthenticated `codex` 0.171.0 in a terminal:
 
 - Codex exits at once when its `CODEX_HOME` folder does not exist; Byx now creates it first.
 - Codex refuses to start with `--add-dir` when its sandbox ends up read-only (an untrusted folder); Byx no longer passes it.
 - A Codex chat counted as ready while Codex was still on its loading splash, just before the sign-in screen. It now waits for the screen to settle.
+
+### Changed
+
+- The sidebar shows each project's newest 3 chats, plus any chat that is running or waiting on you, any that was last active in the last 15 minutes, and the chat you have open. The rest fold behind "Show N older chats". The count on the project still shows the total, and searching or reordering shows everything.
 
 ## [1.2.0] - 2026-11-22
 
