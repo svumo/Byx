@@ -42,7 +42,8 @@ test("the data file: accounts.json is read when BYX_ACCOUNTS is not set; a bad f
   delete env.BYX_ACCOUNTS; env.BYX_ACCOUNTS_FILE = f;
   t.after(() => { for (const [k, v] of [["BYX_ACCOUNTS", before[0]], ["BYX_ACCOUNTS_FILE", before[1]]]) { if (v === undefined) delete env[k]; else env[k] = v; } ACC.configure(""); });
   ACC.configure(); assert.deepEqual(ACC.claudeIds(), ["default", "w"]);
-  env.BYX_ACCOUNTS = "e:Env:/e"; ACC.configure(); assert.deepEqual(ACC.claudeIds(), ["default", "e"], "the environment variable wins over the file");
+  env.BYX_ACCOUNTS = "e:Env:/e"; ACC.configure(); assert.deepEqual(ACC.claudeIds(), ["default", "e", "w"], "both are read: the environment variable's accounts first, then the file's");
+  env.BYX_ACCOUNTS = "w:Env work:/ew"; ACC.configure(); assert.equal(ACC.label("w"), "Env work", "an id in both is the environment variable's"); assert.equal(ACC.terminalDir("w", HOME), path.resolve("/ew"));
   delete env.BYX_ACCOUNTS; fs.writeFileSync(f, "garbage"); ACC.configure(); assert.deepEqual(ACC.claudeIds(), ["default"]);
 });
 

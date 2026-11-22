@@ -65,18 +65,24 @@ const { createTerminals } = require("./terminals");
 const TERM_ACCOUNTS = ACC.claudeIds();                   // Claude accounts (config folders): Claude Code sessions outside the console are looked for on these
 const TERM_CREATE = ACC.chatIds();                       // accounts a chat can be started on: the Claude ones, Copilot CLI, Codex CLI (and any further Copilot / Codex logins) and the providers added in Settings
 // Providers added from Settings (v2/custom-providers.js): loaded before anything reads the account table; saving or removing one updates TERM_CREATE in place (the chat starters hold this same array).
+// The lists above are shared arrays (the chat starters and the terminal bridge hold these same ones), so a change to the accounts, from Settings, is spliced into them in place.
+const refreshAccounts = () => { TERM_CREATE.splice(0, TERM_CREATE.length, ...ACC.chatIds()); TERM_ACCOUNTS.splice(0, TERM_ACCOUNTS.length, ...ACC.claudeIds()); };
 const CUSTOM = require("./v2/custom-providers").createCustomProviders({ file: path.join(DATA, "custom-providers.json"), audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break a save */ } },
-  onChange: () => { TERM_CREATE.splice(0, TERM_CREATE.length, ...ACC.chatIds()); }, log: (s) => console.log(new Date().toISOString() + " " + s) });
+  onChange: refreshAccounts, log: (s) => console.log(new Date().toISOString() + " " + s) });
 CUSTOM.load();
 const TERMS_DIR = process.env.BYX_TERMINALS_DIR || path.join(__dirname, "data", "terminals"); // the override is for tests, so they don't write into the repo's data/
 // Claude Code sessions somebody runs outside Byx on these accounts (outside-sessions.js): shown in Fleet as running, and a resume of the same conversation is refused while they run.
-const OUTSIDE = require("./outside-sessions").createOutside({ profiles: TERM_ACCOUNTS.map((a) => ({ account: a, dir: ACC.configDir(a, HOME) })).filter((p) => p.dir), ownPids: () => TERMS.liveOwn().pids, ownSids: () => TERMS.liveOwn().sids, log: (s) => console.log(new Date().toISOString() + " " + s) });
+const OUTSIDE = require("./outside-sessions").createOutside({ profiles: () => TERM_ACCOUNTS.map((a) => ({ account: a, dir: ACC.configDir(a, HOME) })).filter((p) => p.dir), ownPids: () => TERMS.liveOwn().pids, ownSids: () => TERMS.liveOwn().sids, log: (s) => console.log(new Date().toISOString() + " " + s) });
 // The live browser (v2/livebrowser.js): a Chrome the terminals' agents drive through the byx-browser MCP server and the Browser tab shows. Its pages may never reach Byx itself.
 const LIVEBROWSER = require("./v2/livebrowser").createLiveBrowser({
   blockedPorts: [PORT], blockedHosts: [process.env.BYX_HTTPS_ORIGIN ? (() => { try { return new URL(process.env.BYX_HTTPS_ORIGIN).hostname.toLowerCase(); } catch { return ""; } })() : ""].filter(Boolean),
   audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break the browser */ } }, log: (s) => console.log(new Date().toISOString() + " " + s),
 });
 const TERMS = createTerminals({ browserMcp: (id) => LIVEBROWSER.mcpFor(id, { url: "http://127.0.0.1:" + PORT, script: path.join(__dirname, "scripts", "browser-mcp.js") }), dataDir: TERMS_DIR, env: process.env, log: (s) => console.log(new Date().toISOString() + " " + s), outside: OUTSIDE });
+// Settings > Accounts (v2/account-store.js): add, rename and remove the logins of Claude Code, Copilot and Codex. Writes data/accounts.json, then rebuilds the table and the lists above.
+const ACCOUNT_STORE = require("./v2/account-store").createAccountStore({ home: HOME, env: process.env, busy: (id) => TERMS.list().some((t) => t.account === id && t.live), onChange: refreshAccounts,
+  tools: () => Object.fromEntries([["claude", "default"], ["copilot", "copilot"], ["codex", "codex"]].map(([k, a]) => { const r = TERMS.available(a); return [k, r.ok ? { found: true } : { found: false, error: String(r.error || "") }]; })),
+  audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break a save */ } }, log: (s) => console.log(new Date().toISOString() + " " + s) });
 const CHAT = createChatStarter({ terms: TERMS, creatable: TERM_CREATE, defaultAccount: () => ACC.defaultId(), log });   // starting a terminal chat from the console's /api/terminals/new
 for (const sig of ["exit", "SIGINT", "SIGTERM"]) process.on(sig, () => { try { TERMS.stop(); } catch {} if (sig !== "exit") process.exit(0); });
 function handleTerminalsApi(req, res, url) {
@@ -143,6 +149,7 @@ const V2 = require("./v2").createV2({
   termAccounts: TERM_ACCOUNTS, createAccounts: TERM_CREATE, defaultAccount: () => ACC.defaultId(),      // terminal bridge (uses `terminals` below) and web push
   terminals: TERMS, changelogFile: process.env.BYX_CHANGELOG || undefined,
   customProviders: CUSTOM,                                                               // Settings: providers added by the person (/api/v2/custom-providers)
+  accountStore: ACCOUNT_STORE,                                                           // Settings: the logins of Claude Code, Copilot and Codex (/api/v2/logins)
   liveBrowser: LIVEBROWSER,                                                              // the Browser tab (v2_web_* ws messages)
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state
   panic: (o) => panicNow(o),                                                             // Security screen: "Cut off access" (v2/security.js)

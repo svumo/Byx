@@ -1,0 +1,113 @@
+// Settings > Accounts: adding, renaming and removing the logins of Claude Code, Copilot and Codex (v2/account-store.js), and the /api/v2/logins routes on the real server.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs"), os = require("os"), path = require("path");
+const ACC = require("../accounts");
+const { createAccountStore } = require("../v2/account-store");
+const { startServer } = require("./helpers/server");
+
+const J = { "content-type": "application/json", "x-byx": "1", "sec-fetch-site": "same-origin" };
+
+function mk(t, o = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "byx-as-")), file = path.join(home, "data", "accounts.json"), env = { ...process.env };
+  delete env.CLAUDE_CONFIG_DIR; delete env.CODEX_HOME; delete env.COPILOT_HOME;
+  const before = [process.env.BYX_ACCOUNTS, process.env.BYX_ACCOUNTS_FILE];
+  delete process.env.BYX_ACCOUNTS; process.env.BYX_ACCOUNTS_FILE = file;
+  if (o.envAccounts) process.env.BYX_ACCOUNTS = o.envAccounts;
+  ACC.configure();
+  const log = [], changes = [];
+  t.after(() => { for (const [k, v] of [["BYX_ACCOUNTS", before[0]], ["BYX_ACCOUNTS_FILE", before[1]]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } ACC.configure(""); fs.rmSync(home, { recursive: true, force: true }); });
+  const store = createAccountStore({ file, home, env, busy: o.busy, audit: (e) => log.push(e), onChange: () => changes.push(ACC.ids().join(",")) });
+  return { store, home, file, log, changes };
+}
+
+test("a new account gets a short name from its label, a folder of its own that is created, and shows up in the table and the file", (t) => {
+  const { store, home, file, log, changes } = mk(t);
+  const a = store.add({ kind: "claude", label: "Work Max" }, "me");
+  assert.equal(a.id, "work-max"); assert.equal(a.kind, "claude"); assert.equal(a.label, "Work Max"); assert.equal(a.source, "file"); assert.equal(a.removable, true);
+  assert.equal(a.folder, path.join(home, ".byx", "accounts", "work-max")); assert.ok(fs.statSync(a.folder).isDirectory(), "the folder is made");
+  assert.deepEqual(fs.readdirSync(a.folder), [], "nothing is put in it: no credential file, no settings");
+  assert.deepEqual(ACC.claudeIds(), ["default", "work-max"]); assert.equal(ACC.terminalDir("work-max", home), a.folder);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { accounts: [{ id: "work-max", label: "Work Max", kind: "claude", configDir: a.folder }] });
+  assert.equal(changes.length, 1); assert.match(log[0].what, /Added the Claude account Work Max \(work-max\)/); assert.equal(log[0].who, "me");
+  const c = store.add({ kind: "codex", label: "Codex two" }), p = store.add({ kind: "copilot", label: "Copilot work" });
+  assert.equal(ACC.kindOf(c.id), "codex"); assert.equal(ACC.kindOf(p.id), "copilot"); assert.equal(ACC.terminalDir(c.id, home), c.folder);
+  assert.deepEqual(store.list().map((x) => x.id).sort(), ["default", "copilot", "codex", "work-max", c.id, p.id].sort());
+  assert.deepEqual(store.list().filter((x) => x.source === "builtin").map((x) => x.id), ["default", "copilot", "codex"]);
+});
+
+test("names that are taken or reserved get another short name; the same label twice is two accounts", (t) => {
+  const { store } = mk(t);
+  assert.equal(store.add({ kind: "claude", label: "Work" }).id, "work"); assert.equal(store.add({ kind: "claude", label: "Work" }).id, "work-2");
+  assert.equal(store.add({ kind: "codex", label: "Codex" }).id, "codex-codex", "codex is the built-in account's name");
+  assert.equal(store.add({ kind: "claude", label: "default" }).id, "claude-default"); assert.equal(store.add({ kind: "claude", label: "!!!" }).id, "claude");
+  assert.match(store.add({ kind: "claude", label: "x".repeat(60) }).id, /^[a-z0-9-]{1,20}$/);
+  assert.equal(store.add({ kind: "claude", label: "  Mixed \t CASE\n name  " }).label, "Mixed CASE name");
+});
+
+test("bad input is refused with a sentence and changes nothing", (t) => {
+  const { store, file, changes } = mk(t);
+  for (const [m, re] of [[{ kind: "gemini", label: "x" }, /pick Claude/], [{ kind: "claude", label: "   " }, /give the account a name/], [{ kind: "claude" }, /give the account a name/], [null, /pick Claude/], [{ kind: "claude", label: "a", dir: "relative/path" }, /full path/], [{ kind: "claude", label: "a", dir: "C:\\x\u0000y" }, /not a valid path/]])
+    assert.throws(() => store.add(m), re);
+  assert.equal(fs.existsSync(file), false); assert.equal(changes.length, 0);
+});
+
+test("an existing folder can be used, but never one another account already uses", (t) => {
+  const { store, home } = mk(t), own = path.join(home, "my-claude");
+  const a = store.add({ kind: "claude", label: "Mine", dir: own }); assert.equal(a.folder, own); assert.ok(fs.existsSync(own));
+  assert.throws(() => store.add({ kind: "claude", label: "Again", dir: own }), /already the login folder of the account Mine/);
+  assert.throws(() => store.add({ kind: "claude", label: "Again", dir: path.join(home, ".claude") }), /already the login folder of the account Claude/, "the default Claude folder");
+  assert.throws(() => store.add({ kind: "codex", label: "Again", dir: path.join(home, ".codex") }), /already the login folder of the account OpenAI Codex/);
+});
+
+test("rename and remove work on the file's accounts only; remove leaves the folder alone and is refused while a chat runs on it", (t) => {
+  let live = false; const { store, file, log } = mk(t, { busy: () => live });
+  const a = store.add({ kind: "claude", label: "Work" });
+  assert.equal(store.rename("work", "Day job").label, "Day job"); assert.equal(ACC.label("work"), "Day job");
+  assert.throws(() => store.rename("default", "x"), (e) => e.code === "fixed" && /built in/.test(e.message)); assert.throws(() => store.remove("codex"), (e) => e.code === "fixed");
+  assert.throws(() => store.rename("nope", "x"), (e) => e.code === "missing"); assert.throws(() => store.rename("work", " "), /give the account a name/);
+  live = true; assert.throws(() => store.remove("work"), (e) => e.code === "busy" && /stop it first/.test(e.message)); assert.ok(ACC.isKnown("work"));
+  live = false; fs.writeFileSync(path.join(a.folder, "login-stays.txt"), "x");
+  assert.deepEqual(store.remove("work"), { id: "work" }); assert.equal(ACC.isKnown("work"), false); assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).accounts, []);
+  assert.ok(fs.existsSync(path.join(a.folder, "login-stays.txt")), "the folder and what is in it are left alone");
+  assert.equal(store.add({ kind: "claude", label: "Work" }).folder, a.folder, "adding the same name again gets the same login back");
+  assert.match(log.map((e) => e.what).join("\n"), /Removed the account Day job \(work\)\. Its folder and the login in it were left alone/);
+});
+
+test("accounts set in BYX_ACCOUNTS are listed as such, cannot be changed here, and their names are not reused", (t) => {
+  const { store, home } = mk(t, { envAccounts: "env1:Env one:" + path.join(os.tmpdir(), "env-one") });
+  const l = store.list().find((x) => x.id === "env1"); assert.equal(l.source, "env"); assert.equal(l.removable, false);
+  assert.throws(() => store.remove("env1"), (e) => e.code === "fixed" && /BYX_ACCOUNTS/.test(e.message));
+  const b = store.add({ kind: "claude", label: "Env1" }); assert.equal(b.id, "env1-2", "the name in BYX_ACCOUNTS is not reused");
+  assert.ok(ACC.isKnown("env1") && ACC.isKnown("env1-2"), "both are in the table together"); assert.ok(home);
+});
+
+test("the list never holds providers added under Other providers, and no key or credential", (t) => {
+  const { store } = mk(t);
+  ACC.setExtra([{ id: "deepseek", kind: "api", label: "DeepSeek", terminal: { dir: ".byx/providers/deepseek", baseUrl: "https://x", getKey: () => "sk-secret-123", models: {} } }]);
+  t.after(() => ACC.setExtra([]));
+  assert.ok(!store.list().some((x) => x.id === "deepseek")); assert.doesNotMatch(JSON.stringify(store.list()), /sk-secret|apiKey|token/i);
+  assert.equal(store.add({ kind: "claude", label: "DeepSeek" }).id, "deepseek-2", "a provider's name is taken too");
+});
+
+test("HTTP: add, rename and remove from the console's own routes; a new chat can then be started on the account; a write needs the CSRF token", async (t) => {
+  const s = await startServer(t, { prefix: "byx-as-", env: () => ({ BYX_CLAUDE_BIN: process.execPath }) });
+  const get = async () => (await s.req("GET", "/api/v2/logins")).json;
+  const first = await get();
+  assert.deepEqual(first.accounts.map((a) => a.id), ["default", "copilot", "codex"]); assert.deepEqual(Object.keys(first.tools).sort(), ["claude", "codex", "copilot"]); assert.equal(first.tools.claude.found, true);
+  const add = await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "add", kind: "claude", label: "Work" }));
+  assert.equal(add.status, 200, JSON.stringify(add.json)); assert.equal(add.json.account.id, "work"); assert.ok(fs.statSync(path.join(s.home, ".byx", "accounts", "work")).isDirectory());
+  assert.deepEqual((await s.req("GET", "/api/v2/accounts")).json.accounts.map((a) => a.id), ["default", "work", "copilot", "codex"], "the console's account list has it without a restart");
+  assert.deepEqual(Object.keys((await s.req("GET", "/api/v2/accounts")).json.accounts[1]).sort(), ["color", "default", "id", "kind", "label"], "that list still has no folder");
+  const term = await s.req("POST", "/api/terminals/new", J, JSON.stringify({ project: "~", account: "work", name: "t" }));
+  assert.notEqual(term.json && term.json.error, "unknown account", "the server accepts a chat on the new account");
+  assert.equal((await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "rename", id: "work", label: "Day job" }))).json.account.label, "Day job");
+  assert.equal((await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "add", kind: "codex", label: "Codex two" }))).json.account.kind, "codex");
+  assert.equal((await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "remove", id: "codex" }))).status, 400, "a built-in account cannot be removed");
+  assert.equal((await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "remove", id: "nope" }))).status, 404);
+  assert.equal((await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "explode" }))).status, 400);
+  const bad = await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "add", kind: "claude", label: "" })); assert.equal(bad.status, 400); assert.match(bad.json.error, /name/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(s.home, "data", "accounts.json"), "utf8")).accounts.length, 2);
+  assert.equal((await s.req("POST", "/api/v2/logins", { "content-type": "application/json" }, JSON.stringify({ op: "add", kind: "claude", label: "No csrf" }))).status, 403, "no CSRF header, no write");
+  assert.match(await fs.promises.readFile(path.join(s.home, "data", "audit.log"), "utf8").catch(() => ""), /Added the Claude account Work|^$/);
+});

@@ -4,7 +4,8 @@
 //
 //   kind "claude":  a Claude Code login: its own config folder (CLAUDE_CONFIG_DIR). The list comes from, in this order:
 //                     1. the environment variable BYX_ACCOUNTS, "id:Label:configDir,id2:Label2:configDir2"  (Label may be empty; a Windows folder may contain a colon)
-//                     2. the data file data/accounts.json  ({ "accounts": [{ "id", "label", "configDir" }] }, or a bare array); BYX_ACCOUNTS_FILE moves it
+//                     2. the data file data/accounts.json  ({ "accounts": [{ "id", "label", "configDir" }] }, or a bare array); BYX_ACCOUNTS_FILE moves it.
+//                      Settings > Accounts (v2/account-store.js) writes this file. Both are read and added together; an id in both is the environment variable's.
 //                   With neither there is ONE account, id "default", labelled "Claude", on the normal Claude folder (CLAUDE_CONFIG_DIR as the server has it, else ~/.claude).
 //                   An entry whose id is "default" only relabels it (and may point it at another folder).
 //   kind "copilot": GitHub Copilot CLI, a chat-only terminal that uses the login the copilot program already has on this machine (COPILOT_HOME, ~/.copilot).
@@ -64,9 +65,11 @@ function parseFile(text) {
   return dedupe(arr.map(cleanEntry));
 }
 const defaultFile = (env = process.env) => env.BYX_ACCOUNTS_FILE || path.join(env.BYX_DATA || path.join(__dirname, "data"), "accounts.json");
+/** Both places are read and added together: the environment variable first, then the data file (Settings writes it). An id in both is the environment variable's. */
 function load(env = process.env) {
-  if (typeof env.BYX_ACCOUNTS === "string" && env.BYX_ACCOUNTS.trim()) return parseAccounts(env.BYX_ACCOUNTS);
-  try { return parseFile(fs.readFileSync(defaultFile(env), "utf8")); } catch { return []; }
+  const fromEnv = typeof env.BYX_ACCOUNTS === "string" && env.BYX_ACCOUNTS.trim() ? parseAccounts(env.BYX_ACCOUNTS) : [];
+  let fromFile = []; try { fromFile = parseFile(fs.readFileSync(defaultFile(env), "utf8")); } catch { /* no file yet */ }
+  return dedupe([...fromEnv, ...fromFile]);
 }
 
 const COPILOT = Object.freeze({ id: "copilot", kind: "copilot", label: "GitHub Copilot", dir: null, color: colorFor("copilot"), default: false, terminal: Object.freeze({ cli: "copilot", dir: ".copilot" }) });
@@ -165,4 +168,4 @@ function sentence(list = claudeIds()) {
   return list.length <= 1 ? list.join("") : list.slice(0, -1).join(", ") + " or " + list[list.length - 1];
 }
 
-module.exports = { configure, parseAccounts, parseFile, colorFor, FALLBACK_COLOR, KIND_LABEL, get, isKnown, isClaude, isCopilot, isCodex, kindOf, isTaken, ids, claudeIds, terminalIds, chatIds, defaultId, color, label, terminalDir, configDir, terminalEnv, setExtra, publicList, sentence };
+module.exports = { configure, parseAccounts, parseFile, defaultFile, ID, colorFor, FALLBACK_COLOR, KIND_LABEL, get, isKnown, isClaude, isCopilot, isCodex, kindOf, isTaken, ids, claudeIds, terminalIds, chatIds, defaultId, color, label, terminalDir, configDir, terminalEnv, setExtra, publicList, sentence };

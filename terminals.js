@@ -89,7 +89,8 @@ function codexEnv(base) {
 // The sign-in screen codex draws when it has no login ("Welcome to Codex ... Choose how you want to use Codex. Sign in with ChatGPT ..."), captured from codex-cli 0.171.
 const CODEX_NOT_LOGGED = /Choose how you want to use Codex|Sign in with Device Code|Welcome to Codex, OpenAI/i;
 // Codex is ready for a first message when its footer offers "for shortcuts" (or shows "N% context left") and no task is running ("esc to interrupt" is on screen while one does).
-const codexReady = (rows) => { const s = rows.join("\n"); return /for shortcuts|\d+% context left/i.test(s) && !/esc to interrupt/i.test(s) && !CODEX_NOT_LOGGED.test(s); };
+// (codex draws its input box under a "loading" splash before it knows whether anyone is signed in, so the splash is not "ready" either)
+const codexReady = (rows) => { const s = rows.join("\n"); return /for shortcuts|\d+% context left/i.test(s) && !/esc to interrupt/i.test(s) && !CODEX_NOT_LOGGED.test(s) && !/^\s*loading\s*$/im.test(s); };
 // `codex --no-daemon` keeps the terminal's agent inside its own process (and on its own CODEX_HOME). Older codex versions do not have the flag, so ask once per program; unknown = yes.
 const NO_DAEMON = new Map();
 function codexNoDaemon(bin) {
@@ -249,8 +250,9 @@ function createTerminals(o = {}) {
       if (hit) { c.found = true; t.transcript = hit.file; t.sid = hit.sid; c.tail = createTail(hit.file); persist(); }
     }
     if (c.tail) for (const l of c.tail.read().lines) for (const ev of c.tr.push(l)) { try { fs.appendFileSync(t.eventsFile, JSON.stringify(ev) + "\n"); } catch {} onEvent(t, ev); }
-    if (!t.sessionStarted && t.screen && codexReady(t.screen.lines())) { t.sessionStarted = true; t.idleSince = Date.now(); if (t.status === "starting") { t.status = "idle"; notify(t, { type: "state", info: info(t) }); } }
-    if (t.screen && t.lastOutAt !== c.loginChk) { c.loginChk = t.lastOutAt; const now = CODEX_NOT_LOGGED.test(t.screen.lines().join("\n")); if (now !== t.needsLogin) { t.needsLogin = now; notify(t, { type: "state", info: info(t) }); } }
+    // ready: the footer is up and the screen has been still for a moment (the sign-in screen can follow the splash)
+    if (!t.sessionStarted && t.screen && Date.now() - (t.lastOutAt || 0) >= 1500 && codexReady(t.screen.lines())) { t.sessionStarted = true; t.idleSince = Date.now(); if (t.status === "starting") { t.status = "idle"; notify(t, { type: "state", info: info(t) }); } }
+    if (t.screen && t.lastOutAt !== c.loginChk) { c.loginChk = t.lastOutAt; const now = CODEX_NOT_LOGGED.test(t.screen.lines().join("\n")); if (now !== t.needsLogin) { t.needsLogin = now; if (now && !c.found) { t.sessionStarted = false; if (t.status === "idle") t.status = "starting"; } notify(t, { type: "state", info: info(t) }); } }
   }
   function onEvent(t, ev) {
     t.lastEventAt = Date.now();
@@ -358,9 +360,9 @@ function createTerminals(o = {}) {
     if (mode === "plan") a.push("--sandbox", "read-only", "--ask-for-approval", "on-request");
     else if (mode === "bypassPermissions") a.push("--dangerously-bypass-approvals-and-sandbox");
     else {
+      // No --add-dir: codex stops with "Ignoring --add-dir ... the effective permissions do not allow additional writable roots" when it has put a folder it does not trust yet
+      // in a read-only sandbox (seen on codex 0.171). A pasted picture only has to be read, and the workspace-write sandbox can read the whole disk.
       a.push("--sandbox", "workspace-write", "--ask-for-approval", "on-request");
-      const imgs = path.join(dataDir, "term-images"); try { fs.mkdirSync(imgs, { recursive: true }); } catch {}
-      for (const d of [...(t.addDirs || []), imgs]) a.push("--add-dir", d);
     }
     if (resume) a.push(t.sid);
     return a;
@@ -410,6 +412,7 @@ function createTerminals(o = {}) {
     if (browserEnv) Object.assign(env, browserEnv);
     t.launchedAt = Date.now();
     if (cdx) {
+      try { fs.mkdirSync(dir, { recursive: true }); } catch { /* codex says so itself */ }      // codex stops with "CODEX_HOME points to ..., but that path does not exist" for a login folder it has not made yet; an empty folder is all this makes
       env.CODEX_HOME = dir;      // the folder the codex program keeps its own login and session files in; only the first line of a rollout file is read here, and the rollout file is tailed
       t.transcript = codexFile; t.cdx = { tr: createCodexTranslator(), dir, found: !!codexFile, nextLook: 0, loginChk: -1, tail: codexFile ? createTail(codexFile, { lastBytes: 0 }) : null };
     } else if (cop) {

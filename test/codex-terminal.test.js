@@ -31,7 +31,7 @@ test("codex launch: its own binary, no session id flag, update prompt off, works
   assert.equal(h.file, "C:\\fake\\codex.cmd"); assert.notEqual(a[0], "resume");
   assert.deepEqual(at("-c"), ["-c", "check_for_update_on_startup=false"]); assert.ok(a.includes("--no-daemon"));
   assert.deepEqual(at("--sandbox"), ["--sandbox", "workspace-write"]); assert.deepEqual(at("--ask-for-approval"), ["--ask-for-approval", "on-request"]);
-  assert.ok(!a.includes("--model"), "auto = whatever the person's own Codex config says"); assert.ok(a.includes("--add-dir") && a.some((x) => /term-images$/.test(x)));
+  assert.ok(!a.includes("--model"), "auto = whatever the person's own Codex config says"); assert.ok(!a.includes("--add-dir"), "no extra folder: Codex refuses to start with --add-dir when its sandbox ends up read-only (an untrusted folder)");
   assert.ok(!a.includes("--settings") && !a.includes("--permission-mode") && !a.includes("--session-id") && !a.includes("--mcp-config"), "no Claude flags, no live browser");
   assert.equal(h.opts.env.CODEX_HOME, path.join(dir, ".codex")); assert.equal(h.opts.env.OPENAI_API_KEY, undefined); assert.equal(h.opts.env.OPENAI_BASE_URL, undefined); assert.equal(h.opts.env.CODEX_API_KEY, undefined); assert.equal(h.opts.env.KEEP_ME, "1");
   assert.equal(h.opts.env.CLAUDE_CONFIG_DIR, undefined); assert.equal(h.opts.cwd, cwd);

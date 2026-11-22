@@ -20,7 +20,7 @@ const { createSecurity } = require("./security");              // Security scree
 const { createClaudeMemory } = require("./claude-memory");      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder), see v2/claude-memory.js
 const MCPS = require("../mcp");                                 // Library > MCP: the servers listed in one JSON file (read-only)
 
-function createV2({ dataDir, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, memoryDir = undefined, mcpFile = undefined, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, memoryDir = undefined, mcpFile = undefined, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below once readJson exists
   const bcast = bcastRaw;
@@ -105,6 +105,19 @@ function createV2({ dataDir, home, projScan, bcast: bcastRaw, sendJson, writeAll
         if (m.op === "test") return sendJson(res, 200, await customProviders.test(m.provider));
         return sendJson(res, 400, { ok: false, error: "bad op: must be save, remove or test" });
       } catch (e) { return sendJson(res, e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not save that provider" }); }
+    });
+  }
+  // Logins of Claude Code, Copilot and Codex (v2/account-store.js): the folder each one lives in is shown here (this is the settings page, behind the same gate), never a credential.
+  if (accountStore) {
+    api.get("/api/v2/logins", (req, res) => sendJson(res, 200, { ok: true, accounts: accountStore.list(), tools: accountStore.tools() }));
+    api.post("/api/v2/logins", async (req, res) => {
+      const m = await readJson(req, 8192) || {}, who = loginOf(req);
+      try {
+        if (m.op === "add") { const account = accountStore.add(m, who); return sendJson(res, 200, { ok: true, account, accounts: accountStore.list() }); }
+        if (m.op === "rename") { const account = accountStore.rename(m.id, m.label, who); return sendJson(res, 200, { ok: true, account, accounts: accountStore.list() }); }
+        if (m.op === "remove") return sendJson(res, 200, { ok: true, ...accountStore.remove(m.id, who), accounts: accountStore.list() });
+        return sendJson(res, 400, { ok: false, error: "bad op: must be add, rename or remove" });
+      } catch (e) { return sendJson(res, e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not change the accounts" }); }
     });
   }
   api.get("/api/v2/earlier-chats", async (req, res) => sendJson(res, 200, { ok: true, chats: earlierHistory ? await earlierHistory.list() : [] }));
