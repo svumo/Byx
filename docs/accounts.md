@@ -18,7 +18,18 @@ With nothing configured you have these three. If a tool's program cannot be foun
 
 ## Adding more logins
 
-List each extra login with a short id, a label and the folder it lives in. Either of two places works; the environment variable is read first.
+### The simple way: Settings → Accounts
+
+1. Open **Settings → Accounts** and press **Add an account**.
+2. Pick the tool (Claude, GitHub Copilot or OpenAI Codex) and give the account a name, for example *Work*. Byx makes an empty folder for its login and lists the account in New chat straight away. No restart.
+3. Press **Sign in**. Byx opens a chat on that account at its **Terminal** tab and you sign in inside the tool: Claude Code asks you to pick a text style and then to sign in (or type `/login`), Copilot asks you to trust the folder and then `/login`, Codex shows its own sign-in screen. The chat also shows a "not signed in" banner while the tool is on its sign-in screen.
+4. When the tool shows its prompt, you are done. Pick the account in New chat. Add as many as you like, also several of the same tool.
+
+The built-in accounts are on the same screen. Accounts added here can be renamed and removed. Removing one only forgets the name: the folder and the login in it are left alone, so adding the same name again brings the login back. "Use a folder I already have" points a new account at a login you already signed in somewhere else. Accounts added here are saved in `data/accounts.json`. Byx never reads what is in the folder.
+
+### By hand
+
+You can still list logins yourself. Both places below are read and added together with the ones from Settings (if an id is in both, the environment wins). List each extra login with a short id, a label and the folder it lives in. Either of two places works; the environment variable is read first.
 
 **In the environment** (`BYX_ACCOUNTS`, comma separated, `id:Label:folder`):
 
@@ -43,7 +54,7 @@ Rules: an id is 1 to 20 letters, digits, `_` or `-`. `copilot`, `codex`, `new`, 
 
 ### Signing a second login in
 
-Do it yourself, with the tool, once. For a second Claude login, in PowerShell:
+The Sign in button in Settings does this for you. To do it by hand, with the tool, once. For a second Claude login, in PowerShell:
 
 ```
 $env:CLAUDE_CONFIG_DIR = "D:\claude-work"

@@ -81,7 +81,7 @@ An **account** in Byx is a name for the folder one tool keeps its login in. Star
 BYX_ACCOUNTS=work:Claude work:D:\claude-work,home:Claude home:D:\claude-home,codex=cx2:Codex second:D:\codex-two
 ```
 
-The same list can live in `data/accounts.json`. Each account gets its own colour, so you can see at a glance which login a chat is on, in the sidebar, the Fleet view and the Context tab. Full syntax and how to sign a second login in: [docs/accounts.md](docs/accounts.md).
+Easier: **Settings → Accounts → Add an account** (pick Claude, GitHub Copilot or OpenAI Codex, name it, press Sign in) does the same without editing anything, and several accounts of one tool are fine. The same list can also live in `data/accounts.json`. Each account gets its own colour, so you can see at a glance which login a chat is on, in the sidebar, the Fleet view and the Context tab. Full syntax and how to sign a second login in: [docs/accounts.md](docs/accounts.md).
 
 **What Byx does with accounts, and what it does not:**
 

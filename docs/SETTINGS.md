@@ -27,7 +27,7 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 | `BYX_LIBRARY` | Library folder (skills, commands, agents, MCP definitions, plugins), read-only | `~/byx-library` |
 | `BYX_MEMORY` | Memory notes folder (one folder per project, one `.md` per note) | `~/byx-memory` |
 | `BYX_MCP` | MCP servers file (an `mcpServers` map, same shape as Claude Code's `.mcp.json`) | `~/.byx/mcp.json` |
-| `BYX_ACCOUNTS` | Your logins, `id:Label:folder,id2:Label2:folder2`. A plain entry is a Claude login (its config folder); `codex=id:Label:folder` and `copilot=id:Label:folder` add a login of that tool. Without it there are the built-in accounts `default` (Claude, `~/.claude`), `copilot` and `codex`. See [accounts.md](accounts.md) | built-in accounts |
+| `BYX_ACCOUNTS` | Your logins, `id:Label:folder,id2:Label2:folder2`. A plain entry is a Claude login (its config folder); `codex=id:Label:folder` and `copilot=id:Label:folder` add a login of that tool. Added together with the accounts you add in Settings → Accounts (those are kept in `data/accounts.json`; on an id clash this variable wins). Without either there are the built-in accounts `default` (Claude, `~/.claude`), `copilot` and `codex`. See [accounts.md](accounts.md) | built-in accounts |
 | `BYX_ACCOUNTS_FILE` | A JSON file for the same list | `<data>/accounts.json` |
 | `BYX_SESSIONS_DIR` | A folder of earlier chat transcripts (`.jsonl`) to list read-only. Nothing in Byx writes there | `~/.byx/sessions` |
 | `BYX_WT_ROOT` | Where git worktrees made for a chat would go (the Worktree option on the new-chat screen is switched off in this release) | `~/byx-worktrees` |

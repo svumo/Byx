@@ -2,6 +2,22 @@
 
 All notable changes to this project are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Settings → Accounts**: add, rename and remove logins of Claude Code, GitHub Copilot and OpenAI Codex without editing environment variables. Pick the tool, name the account, and Byx makes its login folder and lists it in New chat at once (no restart). **Sign in** opens a chat on that account at its Terminal tab; while a tool is on its own sign-in screen the chat says "This account is not signed in". Several accounts of one tool are supported. Removing an account leaves its folder and login alone.
+- `GET/POST /api/v2/logins`, behind the same login and second factor as the rest. Accounts added in Settings are saved in `data/accounts.json` and are read together with `BYX_ACCOUNTS` (the variable wins on an id clash).
+- A chat link can open on the Terminal tab: `#/sessions/<id>?tab=term`.
+
+### Fixed
+
+Found by running the real, unauthenticated `codex` 0.171.0 in a terminal:
+
+- Codex exits at once when its `CODEX_HOME` folder does not exist; Byx now creates it first.
+- Codex refuses to start with `--add-dir` when its sandbox ends up read-only (an untrusted folder); Byx no longer passes it.
+- A Codex chat counted as ready while Codex was still on its loading splash, just before the sign-in screen. It now waits for the screen to settle.
+
 ## [1.2.0] - 2026-11-22
 
 ### Added
