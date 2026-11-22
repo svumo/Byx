@@ -1,26 +1,42 @@
-# Byx
+<p align="center">
+  <img src="public/brand/byx-mark.svg" alt="Byx logo" width="84" height="84">
+</p>
 
-**Your own private cloud harness for Claude Code. Self-hosted, on your own Windows PC.**
+<h1 align="center">Byx</h1>
+
+<p align="center"><b>Your own private cloud harness for Claude Code.</b><br>Self-hosted, on your own Windows PC.</p>
+
+<p align="center">
+  <a href="#install">Install</a> &middot;
+  <a href="#what-you-get">Features</a> &middot;
+  <a href="#security">Security</a> &middot;
+  <a href="#design-system">Design system</a> &middot;
+  <a href="docs/SETTINGS.md">Settings</a> &middot;
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+<p align="center"><sub>Windows 11 &nbsp;|&nbsp; Node.js 24 &nbsp;|&nbsp; MIT licence &nbsp;|&nbsp; Unofficial, not affiliated with Anthropic</sub></p>
+
+<p align="center">
+  <img src="docs/images/hero-dark.png" alt="Byx in dark mode: a Claude Code chat with the 2x2 side panel showing Files, Browser, Context and Process" width="900">
+</p>
 
 Byx is a web remote control for your own Claude Code terminals. The real `claude` runs in a pseudo-terminal on your machine, under your own login. You reach it from a browser or a phone, over your own private network (Tailscale), with a second factor in front. Start a chat at your desk, answer its permission prompts from the sofa, watch what it is doing in a live browser tab, pick it up again from your phone.
 
-It is not a hosted service and not a SaaS. There is nothing to sign up for. It is one Node program that listens on `127.0.0.1` on your computer, and `tailscale serve` makes it reachable from your own devices only.
+It is not a hosted service and not a SaaS: nothing to sign up for. It is one Node program that listens on `127.0.0.1`, and `tailscale serve` makes it reachable from your own devices only.
 
 > **Unofficial.** Byx is an independent open-source project. It is not affiliated with, endorsed by or sponsored by Anthropic. "Claude" and "Claude Code" are trademarks of Anthropic, PBC.
 
-![Byx in dark mode: a Claude Code chat with the 2x2 side panel showing Files, Browser, Context and Process](docs/images/hero-dark.png)
+## Why I made this, and why I released it
 
-## Why I made this, and why it is public
+I built Byx for myself, so my own Claude Code chats are never further away than my phone. I released it because it felt like a shame to leave it in a drawer, and maybe it is useful to you too. It is all MIT licensed, with no company behind it and no paid tier. It is a spare-time project, so things move when I have time (see [Project status](#project-status)).
 
-I built Byx for myself, so my own Claude Code chats are never further away than my phone. I made it public because it felt like a shame to leave it in a drawer, and maybe it is useful to you too. It is all MIT licensed, with no company behind it and no paid tier. It is a spare-time project, so things move when I have time (see [Project status](#project-status)).
+## Requirements
 
-## What you need
-
-- **Windows.** Byx is Windows-first and tested on Windows 11. Windows 10 and other systems are not tested.
-- **Node.js 24** or newer.
-- The **`claude` command line tool** (Claude Code), installed and signed in by you.
-- **[Tailscale](https://tailscale.com)**, installed and signed in on this computer and on the devices you want to use. Byx only listens on 127.0.0.1; `tailscale serve` is how it reaches your tailnet. For `https` addresses (needed for passkeys and push notifications) turn on HTTPS certificates for your tailnet in the Tailscale admin console.
-- Optional: Chrome or Edge on this computer (for the Browser tab), `git` (projects and worktrees), `ssh` (the ssh servers list), the GitHub Copilot CLI (a Copilot terminal).
+- **Windows** (tested on Windows 11) and **Node.js 24** or newer.
+- The **`claude` command line tool**, installed and signed in by you.
+- **[Tailscale](https://tailscale.com)**, signed in on this computer and on the devices you want to use. For `https` addresses (needed for passkeys and push notifications) turn on HTTPS certificates for your tailnet in the Tailscale admin console.
+- Optional: Chrome or Edge (Browser tab), `git` (projects and worktrees), `ssh` (servers list), the GitHub Copilot CLI (Copilot terminal).
 
 ## Install
 
@@ -31,58 +47,58 @@ npm install
 npm start
 ```
 
-That is all of it. The first `npm start` runs a short wizard:
+The first `npm start` runs a short wizard. The built web console is in the repository, so there is no build step.
 
-1. It checks Node 24, the `claude` CLI and Tailscale, and tells you plainly what is missing.
-2. It asks a few questions (which Tailscale login may open Byx, an optional list of allowed devices, the port, the folder that holds your projects) and writes them to `data/config.json`. That file holds no secrets. Environment variables always win over it.
-3. It shows a **one-time setup address** on `127.0.0.1`. Open it in the browser **on this computer** to scan the authenticator QR code and type the first code. Until you do, Byx is closed to everyone.
-4. It prints the `tailscale serve` line that publishes Byx to your tailnet, for example `tailscale serve --bg --https=8443 http://127.0.0.1:8601`. It runs it for you only if you type `y`.
+> **Byx is not usable until the `tailscale serve` step has been run.** Byx only accepts requests that arrive through Tailscale. Run `tailscale serve --bg --https=8443 http://127.0.0.1:8601` (the wizard offers to; `--yes` does not), then open `https://<this-computer>.<your-tailnet>.ts.net:8443` from any device on your tailnet and unlock with your authenticator code. Add a passkey on the Security page if you like.
 
-> **Byx is not usable until the `tailscale serve` step has been run.** Byx only accepts requests that arrive through Tailscale, so until then the only page that works on this computer is the one-time setup address; `http://127.0.0.1:8601` itself answers 403 and every other address refuses the connection. `npm start -- --yes` (and answering `N` at the prompt) does **not** run it for you: run `tailscale serve --bg --https=8443 http://127.0.0.1:8601` yourself, then open `https://<this-computer>.<your-tailnet>.ts.net:8443` from any device on your tailnet. `tailscale serve status` shows whether it is on.
+<details>
+<summary><b>What the wizard does</b></summary>
 
-The built web console (`public/v2`) is included in the repository, so you do not need Vite or any build step. Later runs of `npm start` check the same things quickly and then start the server under a small supervisor that restarts it if it exits. `npm run doctor` prints the checks without starting anything. `npm start -- --reconfigure` runs the questions again.
+1. Checks Node 24, the `claude` CLI and Tailscale, and says plainly what is missing.
+2. Asks a few questions (which Tailscale login may open Byx, an optional device list, the port, your projects folder) and writes them to `data/config.json`. That file holds no secrets, and environment variables always win over it.
+3. Shows a **one-time setup address** on `127.0.0.1`. Open it in the browser **on this computer** to scan the authenticator QR code and type the first code. Until you do, Byx is closed to everyone.
+4. Prints the `tailscale serve` line, and runs it only if you type `y`.
 
-Then open `https://<this-computer>.<your-tailnet>.ts.net:8443` from any of your devices, unlock with your authenticator code, and start a chat. Add a passkey on the Security page if you want one (passkeys need that https address).
+Later runs check the same things quickly and start the server under a small supervisor that restarts it if it exits. `npm run doctor` prints the checks without starting anything. `npm start -- --reconfigure` asks the questions again. Until `tailscale serve` is on, `http://127.0.0.1:8601` answers 403 and every other address refuses the connection; `tailscale serve status` shows whether it is on.
 
-## How to use any Claude subscription
+</details>
 
-Byx does not know or care which Claude plan you have. It runs whatever login your own `claude` command line tool already has.
+## Claude accounts and Anthropic's terms
 
-- **You sign in with `claude` itself**, the normal way, in a normal terminal (`claude`, then `/login`). Byx has no sign-in screen and never asks for a password or a token.
-- **Byx never touches credentials.** It does not read, copy, store, proxy or send your Claude login. Each terminal is the real `claude` started with its own config folder (`CLAUDE_CONFIG_DIR`); Claude Code reads its own login from there.
-- If you have more than one Claude login of your own (for example a personal one and a work one), list their config folders in `BYX_ACCOUNTS` and choose one when you start a chat. A terminal stays on the login it started with. Nothing switches, pools or rotates logins for you.
-- Whether your plan allows this kind of use is for you to check. See [Using Byx within Anthropic's terms](#using-byx-within-anthropics-terms).
+Byx does not know or care which Claude plan you have. It runs whatever login your own `claude` already has, and **never touches credentials**: it does not read, copy, store, proxy or send your login. You sign in with `claude` itself (`claude`, then `/login`). If you have more than one login of your own, list their config folders in `BYX_ACCOUNTS` and pick one per chat; a chat stays on the login it started with. Nothing switches, pools or rotates logins for you.
 
-## Using Byx within Anthropic's terms
+<a id="using-byx-within-anthropics-terms"></a>
+Byx launches the official, unmodified `claude` binary in a pseudo-terminal on your machine and shows it in your own browser, and a person types in it. It is built for **personal, interactive use of your own Claude Code, from your own devices**, and only that. It is not for automation, scheduled or looped runs, sharing a login or hosting Claude for others; it has no feature for those, and pull requests for them are declined ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
-Byx launches the official, unmodified `claude` binary inside a pseudo-terminal (a PTY) on your own machine, and shows that terminal in your own browser. A person types in it. That is the whole idea, and it is the use Byx is built for: **personal, interactive use of your own Claude Code, from your own devices.**
-
-We advocate personal interactive use, and only that. Byx is **not** for automation, scheduled or looped runs, sharing a login with other people, or hosting Claude for others. It has no feature for any of those, and pull requests for them are declined (see [CONTRIBUTING.md](CONTRIBUTING.md)).
-
-Anthropic's published terms do not speak about a PTY wrapper like this one. The author's reading is that it is **low risk, not a green light**. This is not legal advice, the terms change, and you are responsible for your own use. [docs/COMPLIANCE.md](docs/COMPLIANCE.md) lists what Byx does and does not do and which passages of the terms to read yourself.
+Anthropic's published terms do not speak about a wrapper like this one. The author's reading is that it is **low risk, not a green light**. This is not legal advice, the terms change, and your use is your responsibility. [docs/COMPLIANCE.md](docs/COMPLIANCE.md) lists what Byx does and does not do and which passages of the terms to read.
 
 ## What you get
 
-**The side panel is the headline.** Every chat has a details panel that is a 2x2 grid. Drag its tabs between the four corners (or use the move menu on touch), resize the dividers, and the layout is remembered per browser. The tabs:
+**The side panel is the headline.** Every chat has a details panel laid out as a 2x2 grid. Drag its tabs between the four corners (or use the move menu on touch), resize the dividers, and the layout is remembered per browser.
 
-- **Files** is a read-only file browser for the chat's folder, with previews. Secret-looking files and places are hidden (see [Security](#security)).
-- **Browser** is a live Chrome or Edge that the chat's agents drive through a built-in MCP server while you watch. You can take over the mouse and keyboard, then hand it back. It runs signed out and is blocked from your private networks.
-- **Context** shows the folder, project, model, mode, account, a context-window meter, token use and an estimated cost from the chat's own transcript, and what skills are attached.
-- **Process** shows the process id, status and uptime.
-- **Terminals** shows this chat's terminal and the other live terminals in the same folder.
+| Tab | What it shows |
+|---|---|
+| **Files** | A read-only file browser for the chat's folder, with previews. Secret-looking files and places are hidden. |
+| **Browser** | A live Chrome or Edge the chat's agents drive through a built-in MCP server while you watch. You can take over, then hand back. Signed out, and blocked from your private networks. |
+| **Context** | Folder, project, model, mode, account, a context-window meter, token use and estimated cost, and attached skills. |
+| **Process** | Process id, status and uptime. |
+| **Terminals** | This chat's terminal and the other live terminals in the same folder. |
 
-And around it:
+<details>
+<summary><b>Everything around the panel</b></summary>
 
-- **Chat view and Terminal view.** Every chat is a real terminal. The Chat view reads its transcript as a conversation, with cards for permission requests and questions that you can answer with a tap. The Terminal view is the raw terminal (xterm). Switch at any time.
-- **Fleet view and take-over.** One page lists all your terminals and also the Claude Code sessions running on this computer outside Byx. Take over closes the outside process and carries on the same conversation inside Byx. Terminals end when Byx restarts; Resume brings a stopped one back.
-- **Picture paste.** Paste or attach up to four pictures into a chat, from the message box or the Terminal view. They are shrunk in the browser first.
+- **Chat view and Terminal view.** Every chat is a real terminal. The Chat view reads its transcript as a conversation, with cards for permission requests and questions you can answer with a tap. The Terminal view is the raw terminal (xterm). Switch at any time.
+- **Fleet view and take-over.** One page lists all your terminals and the Claude Code sessions running on this computer outside Byx. Take over closes the outside process and carries on the same conversation inside Byx. Terminals end when Byx restarts; Resume brings a stopped one back.
+- **Picture paste.** Paste or attach up to four pictures into a chat. They are shrunk in the browser first.
 - **Push notifications.** Your phone or browser is told when a chat needs you or has finished (never the transcript text). Needs the https address.
-- **ssh servers.** Lists the hosts in your `~/.ssh/config`, adds one from a form, and checks a server only when you press Check. Byx stores no passwords and takes no private keys.
-- **Library, Memory and MCP.** Browse your skills, commands, agents and saved prompts; browse and edit your Claude memory notes; see your MCP servers (read-only). Attach skills to a chat, a project or everywhere.
-- **GitHub Copilot.** Start a Copilot CLI terminal next to the Claude Code ones. It uses the login the `copilot` program already has.
+- **ssh servers.** Lists the hosts in your `~/.ssh/config`, adds one from a form, and checks a server only when you press Check. No passwords stored, no private keys taken.
+- **Library, Memory and MCP.** Browse skills, commands, agents and saved prompts; browse and edit Claude memory notes; see your MCP servers (read-only). Attach skills to a chat, a project or everywhere.
+- **GitHub Copilot.** Start a Copilot CLI terminal next to the Claude Code ones, using the login `copilot` already has.
 - **Custom providers.** Add other services that speak Claude's API (DeepSeek, Moonshot, MiniMax, Qwen, OpenRouter or your own endpoint) as extra accounts for a Claude Code terminal.
-- **Archive and projects.** Put chats and skills away without deleting them. The git repos in your projects folder are offered as projects. Earlier chat transcripts (`.jsonl` files in the folder named by `BYX_SESSIONS_DIR`, if you have any) are listed read-only, with a Continue in Claude Code button.
-- **Themes.** Dark, light or follow the system, and an accent colour of your choice. Phone-friendly, and installable to the home screen.
+- **Archive and projects.** Put chats and skills away without deleting them. The git repos in your projects folder are offered as projects. Earlier chat transcripts (`.jsonl` files in `BYX_SESSIONS_DIR`, if you have any) are listed read-only, with a Continue in Claude Code button.
+- **Themes.** Dark, light or follow the system, and an accent colour of your choice. Phone-friendly and installable to the home screen.
+
+</details>
 
 ## Screenshots
 
@@ -95,9 +111,30 @@ All screenshots use made-up data.
 | ![A permission request shown as a card in the chat, with Allow and Deny buttons](docs/images/permission.png) | ![The Security page showing who is unlocked and the audit log](docs/images/security.png) |
 | A permission request answered from a card. | The Security page: unlocked devices, audit log, lock controls. |
 
-![Byx on a phone showing a chat and its permission card](docs/images/phone.png)
+<p align="center">
+  <img src="docs/images/phone.png" alt="Byx on a phone showing a chat and its permission card" width="320"><br>
+  <sub>On a phone: the same chat, with the approval at your thumb.</sub>
+</p>
 
-On a phone: the same chat, with the approval at your thumb.
+## Design system
+
+Byx has a small, calm design system, released under the same MIT licence: white surfaces, pure-black ink, one thin green, and capsule-shaped controls.
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="public/brand/byx-mark.svg" alt="The Byx mark: a ring with a prompt chevron" width="72"><br><sub><b>Mark</b><br>A ring with a prompt chevron</sub></td>
+    <td align="center" width="50%"><img src="public/brand/byx-app-icon.svg" alt="The Byx app icon" width="72"><br><sub><b>App icon</b><br>The mark in white on a brand-colour tile</sub></td>
+  </tr>
+</table>
+
+<p align="center"><img src="docs/images/palette.svg" alt="The colour palette: light surfaces, dark surfaces, accent and status colours" width="900"></p>
+
+- **Colour.** One green, `#2bd373`, used thin for ticks and status dots. Buttons, focus rings, toggles and text are ink, never green. The logo uses the brand colour `#c23b7a`.
+- **Type.** Inter for text, JetBrains Mono for anything that names a thing (paths, ids, commands, models), and the name "Byx" always in Space Grotesk Bold. Fonts are bundled (SIL OFL 1.1).
+- **Shape.** Capsule buttons, inputs and pills (fully rounded), 14px cards, hairline borders, very soft shadows. A 4px spacing base.
+- **Voice.** Plain, calm and specific. Icons are simple 2px line icons.
+
+The tokens, fonts, logo files and static preview cards you can open straight from disk are in [docs/design/byx-design-system](docs/design/byx-design-system/README.md).
 
 ## Settings
 
@@ -105,25 +142,27 @@ Every setting is a `BYX_*` environment variable, and the first-run wizard saves 
 
 ## Security
 
-Byx is a remote shell by design: whoever can type in a terminal can run commands as your Windows user. So it is built to be closed unless everything lines up:
+Byx is a remote shell by design: whoever can type in a terminal can run commands as your Windows user. So it is closed unless everything lines up:
 
-- Listens on 127.0.0.1 only. Reachable only through `tailscale serve`, never published to the internet (Funnel requests are refused).
+- Listens on 127.0.0.1 only, reachable only through `tailscale serve`, never the internet (Funnel requests are refused).
 - The Tailscale identity is **verified with `tailscale whois`**, not trusted from a header. Optional device allowlist.
-- A **second factor is mandatory**: an authenticator app and/or passkeys. With none set up, Byx is closed to everyone. The first one can only be set up from the computer that runs Byx.
-- Every write carries a per-session CSRF token. Lockouts, an audit log, secret files that are owner-only, a read-only Files tab with a secret deny-list, a live browser that cannot reach private networks, and bypass mode and auto-trust that are off unless you switch them on.
+- A **second factor is mandatory**: an authenticator app and/or passkeys. With none set up, Byx is closed to everyone, and the first one can only be set up from the computer that runs Byx.
+- Every write carries a per-session CSRF token. Lockouts, an audit log, owner-only secret files, a read-only Files tab with a secret deny-list, a live browser that cannot reach private networks, and bypass mode and auto-trust that are off unless you switch them on.
 
 The policy, the reporting route (GitHub private vulnerability reporting) and the residual risks are in [SECURITY.md](SECURITY.md). Every hardening fix made before release, with the test that proves it, is in [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md). If you are going to run Byx, read both.
 
 ## What Byx deliberately does not do
 
-- **No credential handling.** It never reads, stores, proxies or sends your Claude login, tokens or API keys. Signing in is done by `claude` itself.
+- **No credential handling.** It never reads, stores, proxies or sends your Claude login, tokens or API keys.
 - **No headless or automated runs.** No `claude -p` loops, no scheduler, no agent that sends prompts on its own. A person types in the terminal.
-- **No account switching or pooling.** Several logins can be listed, but you choose one per chat and a chat stays on it. Nothing moves work between logins or spreads it over subscriptions.
-- **No hosted service.** One person, one machine. No multi-user mode, and no sharing your login with anyone.
-- **No workflows.** There is no workflow engine in Byx.
-- **No calls to Anthropic's servers of its own.** Byx has no model client and does not poll usage or sign-in state.
+- **No account switching or pooling.** You choose one login per chat and it stays on it.
+- **No hosted service.** One person, one machine. No multi-user mode.
+- **No workflows**, and **no calls to Anthropic's servers of its own**: no model client, no polling of usage or sign-in state.
 
 ## Documentation status
+
+<details>
+<summary><b>Which pages are current</b></summary>
 
 | Topic | Page | Status |
 |---|---|---|
@@ -131,15 +170,20 @@ The policy, the reporting route (GitHub private vulnerability reporting) and the
 | Memory | [docs/memory.md](docs/memory.md) | stale, to be replaced |
 | MCP | [docs/mcp.md](docs/mcp.md) | stale, to be replaced |
 | Copilot | [docs/copilot.md](docs/copilot.md) | stale, to be replaced |
-| Server notes | [v2/README.md](v2/README.md), [v2/terminal-bridge.README.md](v2/terminal-bridge.README.md) | partly out of date (they mention features that are not in 1.0.0) |
+| Server notes | [v2/README.md](v2/README.md), [v2/terminal-bridge.README.md](v2/terminal-bridge.README.md) | partly out of date |
 
-The other pages are current: [SECURITY.md](SECURITY.md), [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md), [docs/COMPLIANCE.md](docs/COMPLIANCE.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the design notes in [docs/design](docs/design/README.md).
+The other pages are current: [SECURITY.md](SECURITY.md), [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md), [docs/COMPLIANCE.md](docs/COMPLIANCE.md), [docs/SETTINGS.md](docs/SETTINGS.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the [design notes](docs/design/README.md).
+
+</details>
 
 ## Project status
 
-Version 1.0.0, the first release. It is the tool the author built for their own use, and it is a spare-time project: there are no response-time promises, and the author may say no to things that do not fit (see [CONTRIBUTING.md](CONTRIBUTING.md)). Windows is the supported platform. There is no CI in this repository; run the tests yourself. See [CHANGELOG.md](CHANGELOG.md).
+Byx is the tool the author built for their own use, and it is a spare-time project: there are no response-time promises, and the author may say no to things that do not fit (see [CONTRIBUTING.md](CONTRIBUTING.md)). Windows is the supported platform. There is no CI in this repository; run the tests yourself. See [CHANGELOG.md](CHANGELOG.md) for the current version and what changed.
 
 ## Development
+
+<details>
+<summary><b>Commands and guards</b></summary>
 
 ```
 npm test                  node --test --test-timeout=180000 "test/*.test.js" (about a minute; one stuck test fails after 3 minutes)
@@ -150,6 +194,8 @@ npm --prefix web run dev  Vite dev server on port 5173
 ```
 
 The console is a Vite app in `web/`; the server (plain Node, no framework) serves the built `public/v2` at `/`, behind the same gates as everything else. If you change `web/`, rebuild and commit `public/v2`. `npm test` includes guards: no personal data in the tree (set `BYX_DENYLIST` to a file of your own identifiers to extend it), every security fix has a test (`test/security-release-gate.test.js`), and every visible "Byx" uses the brand font. Before you push, `node scripts/install-hooks.js` installs a pre-push hook that runs `scripts/prepush-scan.js` (secrets, plus the identifiers in the file named by `BYX_DENYLIST` or in a git-ignored `scripts/.pii-denylist.txt`).
+
+</details>
 
 ## Contributing
 
