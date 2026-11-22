@@ -69,10 +69,11 @@ a.btn--primary { color: var(--on-acc); }
 .agent-wrap { position: relative; min-width: 0; }
 .agent-wrap.has-stop .agent-top { padding-right: 84px; }
 .agent-stop { position: absolute; top: 9px; right: 12px; display: flex; }
-.agent-stop .btn { position: relative; height: 28px; padding: 0 10px; font-size: 12px; }
-.agent-stop .btn::after { content: ""; position: absolute; inset: -8px -4px; }            /* a 44px tap target without a taller button */
+.agent-stop .btn { position: relative; height: 28px; min-height: 28px; padding: 0 10px; font-size: 12px; }   /* min-height: the touch rule makes every .btn 44px tall, which would cover the card's meta row; the ::after below is the tap target */
+.agent-stop .btn::after { content: ""; position: absolute; inset: -9px -4px; }            /* a 44px tap target without a taller button */
 .sa-list { margin: 6px 0 12px; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
 .sa-tick { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; cursor: pointer; }
+@media (max-width: 899px) { .sa-tick { min-height: 44px; } .sa-tick input { width: 22px; height: 22px; flex: none; } }   /* the whole label is the tap target */
 .agent.on { border-color: var(--run); }
 .agent-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .agent-name { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
