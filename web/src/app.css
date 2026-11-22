@@ -296,6 +296,9 @@ pre code { background: none; padding: 0; }
 }
 @media (hover: none) { .pl { display: flex; } .pc { display: none; } .srv-i { display: inline-flex; width: 36px; height: 36px; right: 0; } }      /* no hover on touch: the (i) is always there, and it is the only way in */
 
+/* a page's own New session button only shows when the sidebar's is not on screen (sidebar folded, or a phone, where the sidebar is a drawer) */
+@media (min-width: 900px) { .app:not(.app--sb-off) .pg-new { display: none; } }
+
 /* ---- changelog */
 .changelog { max-width: 640px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 14px; }
 .cl-day { display: flex; flex-direction: column; gap: 8px; }
