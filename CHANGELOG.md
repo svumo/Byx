@@ -2,6 +2,12 @@
 
 All notable changes to this project are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Tapping a push notification opened the Tasks inbox instead of the chat it was about. Every notification now carries the link of its own chat.
+
 ## [1.1.1] - 2026-11-22
 
 ### Fixed

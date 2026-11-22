@@ -121,9 +121,9 @@ test("the compact v2_term_state goes to everyone only when something real change
   r.t1.status = "busy"; r.sync(); assert.equal(r.sent.at(-1).status, "running");
   r.t1.buf = SCREEN; r.t1.needsInput = { type: "permission_prompt", message: "m", at: 100 }; r.sync(); r.sync();
   const st = r.sent.at(-1); assert.deepEqual([st.type, st.id, st.status, st.name, st.project], ["v2_term_state", "t1", "needs_you", "probe", "probe"]); assert.equal(st.needs.options.length, 3);
-  assert.deepEqual(r.pushed.map((p) => [p.kind, p.body]), [["needs_you", "Needs your approval"]]); assert.equal(r.pushed[0].title, "probe (spare)"); assert.ok(!JSON.stringify(r.pushed).includes("probe.txt"), "no screen or transcript text in a notification");
+  assert.deepEqual(r.pushed.map((p) => [p.kind, p.body]), [["needs_you", "Needs your approval"]]); assert.equal(r.pushed[0].title, "probe (spare)"); assert.deepEqual(r.pushed.map((p) => p.url), ["/v2/#/sessions/t1"], "a notification opens its own chat, not the Tasks inbox"); assert.ok(!JSON.stringify(r.pushed).includes("probe.txt"), "no screen or transcript text in a notification");
   r.t1.needsInput = null; r.t1.status = "idle"; r.append(r.eventsFile, ev("StopFailure", { error: "rate_limit", t: 9 })); r.sync();
-  assert.deepEqual(r.pushed.map((p) => p.kind), ["needs_you", "failed"]); assert.equal(r.pushed[1].body, "Hit its usage limit");
+  assert.deepEqual(r.pushed.map((p) => p.kind), ["needs_you", "failed"]); assert.equal(r.pushed[1].body, "Hit its usage limit"); assert.equal(r.pushed[1].url, "/v2/#/sessions/t1");
   r.append(r.eventsFile, ev("UserPromptSubmit")); r.t1.status = "busy"; r.sync(); r.t1.status = "idle"; r.sync();
   assert.equal(r.pushed.at(-1).kind, "finished", "a finish is reported (push.js drops it unless the person wants every finish)");
 });
