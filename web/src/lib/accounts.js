@@ -37,6 +37,9 @@ export const accountColor = (id) => (list.find((a) => a.id === id) || { color: F
 /** "claude", "copilot", "codex" or "api"; "" for an id that is not in the table. */
 export const accountKind = (id) => (list.find((a) => a.id === id) || { kind: "" }).kind;
 /** The name to show for an account (its label; the id for an id that is not in the table). */
+/** The tool a kind of account runs, for a sentence: "Claude", "Copilot" or "Codex" (a provider added in Settings runs in Claude Code). */
+export const toolWord = (kind) => (kind === "copilot" || String(kind).startsWith("copilot") ? "Copilot" : kind === "codex" || String(kind).startsWith("codex") ? "Codex" : "Claude");
+export const toolFull = (kind) => ({ Claude: "Claude Code", Copilot: "GitHub Copilot CLI", Codex: "OpenAI Codex CLI" }[toolWord(kind)]);
 export const accountLabel = (id) => (list.find((a) => a.id === id) || {}).label || id;
 /** The model names a provider added in Settings offers, its three aliases first (main, best, fast), then whatever its endpoint listed: [[id, id]]. */
 export function accountModelList(id) {

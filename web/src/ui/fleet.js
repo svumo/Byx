@@ -8,6 +8,7 @@ import { relTime, duration, projectOf, baseName, accountColor, groupSessions } f
 import { buildAgents, groupAgents, fleetCounts, filterAgents, filterCounts, FLEET_STATES, syncFleetFilters, sharedSummary, STATUS_LABEL, stopTarget, liveSet, stopAllMessage } from "../lib/fleet.js";
 import { terminalAction, takeOverTerminal, killOutsideTerminal, killAllLive, checkServer, loadServerDetail } from "../lib/data.js";
 import { serverState } from "../lib/servers.js";
+import { accountKind, toolFull } from "../lib/accounts.js";
 import { openAddServer } from "./addServer.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
@@ -63,7 +64,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
   const el = h("section", { class: "page fleet", "aria-label": "Fleet" }, head, tabsEl, msg, h("div", { class: "fl-body" }, content, drawer));
   let last = null, msgTimer = 0;
   const say = (text) => { msg.replaceChildren(...byxText(text || "")); msg.hidden = !text; clearTimeout(msgTimer); if (text) msgTimer = setTimeout(() => say(""), 6000); };
-  const kindLabel = (a) => (a.outsideInfo ? byxText("Outside Byx") : a.source === "terminal" ? "Claude Code" : "Earlier");
+  const kindLabel = (a) => (a.outsideInfo ? byxText("Outside Byx") : a.source === "terminal" ? toolFull(accountKind(a.account)) : "Earlier");
   // Stop and Resume belong to terminals Byx runs. A plain resume of a conversation open outside Byx is refused (two processes on one conversation); "Take over" is the explicit way:
   // the server closes that process (only the one it reported for this conversation) and continues the conversation here.
   async function takeOver(a) {
@@ -218,7 +219,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
       actions,
       h("div", { class: "tiles" }, tile("Account", a.account ? [letter(a.account), " ", a.account + (a.accountKnown ? "" : " (unconfirmed)")] : "unknown"),
         ...(a.source === "outside" ? [tile("Kind", byxText("Claude Code, outside Byx")), tile("Folder", proj ? proj.name : baseName(a.cwd) || "Home"), tile("Started", relTime(a.started) || "")]
-          : [tile("Model", a.model || "default"), tile(a.kind === "claude" ? "Permission mode" : "Mode", a.mode || ""), tile("Kind", a.source === "terminal" ? "Claude Code terminal" : a.session && a.session.term ? "terminal" : "earlier session"),
+          : [tile("Model", a.model || "default"), tile(a.kind === "claude" ? "Permission mode" : "Mode", a.mode || ""), tile("Kind", a.source === "terminal" ? toolFull(accountKind(a.account)) + " terminal" : a.session && a.session.term ? "terminal" : "earlier session"),
             tile("Folder", proj ? proj.name : baseName(a.cwd) || "Home"), tile(a.kind === "claude" ? "Turns" : "Last active", a.kind === "claude" ? String(a.turns || 0) : relTime(a.lastAt) || "")])),
       outsideNote(a),
       a.needsInput ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, "Waiting for you"), h("span", null, a.needsInput.message || "A permission prompt is open in this terminal.")) : null,
@@ -237,7 +238,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     const info = st.terms;
     if (info.available === false) content.append(h("div", { class: "banner banner--err" }, h("b", null, "Terminals are not available on this machine."), h("span", null, info.reason || "Terminal support is not installed.")));
     const list = info.terminals || [];
-    if (!list.length) { content.append(h("div", { class: "empty" }, h("b", null, "No terminals"), h("p", null, "Claude Code terminals you started appear here, and stay here after a restart so they can be resumed."))); return; }
+    if (!list.length) { content.append(h("div", { class: "empty" }, h("b", null, "No terminals"), h("p", null, "Terminals you started (Claude Code, GitHub Copilot or OpenAI Codex) appear here, and stay here after a restart so they can be resumed."))); return; }
     const rows = agentsOf(st).filter((a) => a.source === "terminal");
     content.append(h("div", { class: "table" }, h("div", { class: "trow thead trow--term" }, h("span", { class: "dot" }), h("span", { class: "trow-t" }, "Terminal"), h("span", { class: "trow-c" }, "Account"), h("span", { class: "trow-c" }, "State"), h("span", { class: "trow-c" }, "Mode"), h("span", { class: "trow-c" }, "PID"), h("span", { class: "trow-c" }, "Turns"), h("span", { class: "trow-a" })),
       ...rows.map((a) => {

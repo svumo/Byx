@@ -12,6 +12,7 @@ import { createFiles } from "./files.js";
 import { createWebView } from "./webview.js";
 import { readSplit, panesOf, moveTab, layoutOf, zonesOf, slotOf, dragRatio, keyRatio, clampPx, MIN_PANE, RATIO, SLOTS, SLOT_LABEL, SIDE_BY_SIDE_MIN } from "../lib/panelSplit.js";
 import { menu } from "../components.js";
+import { accountKind, toolFull } from "../lib/accounts.js";
 
 const TABS = [["context", "Context"], ["files", "Files"], ["web", "Browser"], ["process", "Process"], ["terminals", "Terminals"]];      // "Browser" is the live in-app browser
 
@@ -77,7 +78,7 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
       body.append(h("section", { class: "psec" }, h("div", { class: "psec-h" }, h("span", { class: "sec-title" }, "Process")),
         kv("PID", session.pid ? String(session.pid) : "", true), kv("Status", status),
         kv("Started", session.started ? new Date(session.started).toLocaleTimeString() : ""), kv("Up for", session.started ? duration(Date.now() - session.started) : ""),
-        kv("Kind", "Claude Code terminal")));
+        kv("Kind", toolFull(accountKind(session.account || "")) + " terminal")));
     } else if (tab === "terminals") {
       // This chat's own process first, then the other live terminals in the same folder (what else is running there).
       const line = (t, me) => h("div", { class: "pk-line" }, h("span", { class: "dot dot--" + statusInfo(t.status).dot }), h("span", { class: "pk-line-t" }, (me ? "This chat" : t.name) + (t.account ? " · " + t.account : "")), h("small", { class: "mono" }, t.pid ? "pid " + t.pid : "no process"));
