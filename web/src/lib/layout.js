@@ -27,6 +27,17 @@ export function readLayout(s) {
   return { width: clampWidth("sidebar", o.width), panelWidth: clampWidth("panel", o.panelWidth), hidden: o.hidden === true };
 }
 
+/**
+ * The destinations list (Fleet, Library ...) can be tucked away by dragging the handle under it up, and pulled back down. Heights are px of the list's own box; null = all of it showing.
+ * `min` keeps the first row on screen (with a peek of the next), so the handle always has something to pull back; `full` is the height of the whole list, whatever it holds.
+ */
+export function navHeight(saved, min, full) {
+  if (typeof saved !== "number" || !Number.isFinite(saved) || saved >= full) return null;
+  return Math.max(min, Math.round(saved));
+}
+/** A drag of `dy` px from `startH`: the new height, null once it is all the way open again. */
+export const dragNav = (startH, dy, min, full) => navHeight(Math.min(full, Math.max(min, Math.round(startH + dy))), min, full);
+
 /** The sidebar's movable sections, in their default order. The server's validator (v2/settings.js SECTION_IDS) accepts exactly these. */
 export const SECTIONS = ["servers", "projects", "earlier", "archive"];
 /** A saved order made whole: unknown and repeated ids dropped, any missing section added back in the default order. */

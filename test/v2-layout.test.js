@@ -76,3 +76,11 @@ test("dragHides: only the sidebar, and only well past its smallest width", async
   assert.equal(L.dragHides("sidebar", 264, -100), false); assert.equal(L.dragHides("sidebar", 264, -(264 - past)), false, "exactly at the line is still a resize");
   assert.equal(L.dragHides("sidebar", 264, -(264 - past) - 1), true); assert.equal(L.dragHides("panel", 340, -900), false);
 });
+
+test("navHeight and dragNav: the destinations list tucks away to its first row and comes back to all of it", async () => {
+  const L = await lib("layout.js"), min = 44, full = 180;
+  assert.equal(L.navHeight(null, min, full), null); assert.equal(L.navHeight(NaN, min, full), null); assert.equal(L.navHeight(180, min, full), null, "all of it: no limit, so a new row still shows");
+  assert.equal(L.navHeight(300, min, full), null, "a list that has since got shorter"); assert.equal(L.navHeight(10, min, full), min, "never less than the first row");
+  assert.equal(L.navHeight(100, min, full), 100);
+  assert.equal(L.dragNav(180, -500, min, full), min); assert.equal(L.dragNav(min, 500, min, full), null); assert.equal(L.dragNav(180, -50, min, full), 130); assert.equal(L.dragNav(100, 80, min, full), null);
+});
