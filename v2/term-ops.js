@@ -8,9 +8,12 @@ const MODES = ["plan", "acceptEdits", "default", "bypassPermissions"];         /
 const modesFor = (allowBypass) => MODES.filter((m) => allowBypass || m !== "bypassPermissions");
 const COPILOT_MODELS = ["auto", "claude-sonnet-5.5", "claude-opus-5.5"];   // "auto" = no --model flag
 const COPILOT_MODES = ["plan", "default", "bypassPermissions"];             // acceptEdits has no Copilot equivalent
+const CODEX_MODELS = ["auto"];                                              // "auto" = no --model flag: the model in the person's own Codex config. Any other name Codex knows is accepted (CODEX_MODEL)
+const CODEX_MODEL = /^[\w.:/@\-]{1,60}$/;
+const CODEX_MODES = COPILOT_MODES;                                          // plan = read-only sandbox, default = workspace-write, bypass = no sandbox (terminals.js codexArgs); no acceptEdits
 const API_MODEL = /^[\w.:/@\-]{1,100}$/;                                      // a provider added in Settings: whatever model name that service uses
-/** "claude", "copilot" or "api" (a provider added in Settings): the model family a terminal on `account` speaks ("" = the default Claude account). */
-const kindOf = (account) => { if (account && ACC.isCopilot(account)) return "copilot"; const r = account ? ACC.get(account) : null; return r && r.kind === "api" ? "api" : "claude"; };
+/** "claude", "copilot", "codex" or "api" (a provider added in Settings): the model family a terminal on `account` speaks ("" = the default Claude account). */
+const kindOf = (account) => { if (account && ACC.isCopilot(account)) return "copilot"; if (account && ACC.isCodex(account)) return "codex"; const r = account ? ACC.get(account) : null; return r && r.kind === "api" ? "api" : "claude"; };
 const CLAUDE_MODEL = /^(?:(?:sonnet|opus|haiku|fable|opusplan|default)(?:\[1m\])?|claude-[\w.\-]{1,50}(?:\[1m\])?)$/;
 
 /** -> { ok: true, model } or { ok: false, error }. `account` (optional): the terminal's account; a Copilot or provider terminal has its own model names. */
@@ -18,6 +21,7 @@ function checkModel(model, account) {
   const m = typeof model === "string" ? model.trim() : "";
   if (!m) return { ok: false, error: "a model is required" };
   const kind = kindOf(account);
+  if (kind === "codex") return CODEX_MODELS.includes(m) || CODEX_MODEL.test(m) ? { ok: true, model: m } : { ok: false, error: m.slice(0, 40) + " is not a model name a Codex terminal accepts" };
   if (kind === "copilot") return COPILOT_MODELS.includes(m) ? { ok: true, model: m } : { ok: false, error: m.slice(0, 40) + " is not a model a Copilot terminal offers" };
   if (!(kind === "api" ? API_MODEL : CLAUDE_MODEL).test(m)) return { ok: false, error: m.slice(0, 40) + " is not a model a " + (kind === "api" ? "provider" : "Claude") + " terminal accepts" };
   return { ok: true, model: m };
@@ -25,9 +29,12 @@ function checkModel(model, account) {
 
 /** -> { ok: true, mode } or { ok: false, error }. allowBypass: bypassPermissions is a choice only when true (default: off). `account` (optional): a Copilot terminal has no acceptEdits. */
 function checkMode(mode, allowBypass = false, account) {
-  const m = typeof mode === "string" ? mode : "", list = modesFor(allowBypass).filter((x) => kindOf(account) !== "copilot" || COPILOT_MODES.includes(x));
+  const m = typeof mode === "string" ? mode : "", list = modesFor(allowBypass).filter((x) => !["copilot", "codex"].includes(kindOf(account)) || COPILOT_MODES.includes(x));
   return list.includes(m) ? { ok: true, mode: m } : { ok: false, error: "mode must be one of " + list.join(", ") };
 }
+
+/** Does a model change on this account restart the terminal (a launch flag), rather than being typed into the running TUI as /model? */
+const modelIsFlag = (account) => ["copilot", "codex"].includes(kindOf(account));
 
 /**
  * Can this terminal take a model or mode change right now? `status` is the bridge's own status (idle, failed, running, needs_you, starting, stopped).
@@ -35,14 +42,14 @@ function checkMode(mode, allowBypass = false, account) {
  * -> "" when yes, else the sentence to show.
  */
 function changeBlocked(what, status, account) {
-  const cop = kindOf(account) === "copilot", restart = what === "mode" || cop;
+  const cop = modelIsFlag(account), restart = what === "mode" || cop;
   if (restart && status === "stopped") return "";
   if (status === "idle" || status === "failed") return "";
   if (status === "stopped") return "The terminal is stopped. Resume it first.";
-  const who = cop ? "Copilot" : "Claude";
+  const who = kindOf(account) === "codex" ? "Codex" : cop ? "Copilot" : "Claude";
   if (status === "needs_you") return who + " is waiting for your answer. Answer it first, then change the " + what + ".";
   if (status === "starting") return "The terminal is still starting. Try again in a moment.";
   return who + " is working. Wait for it to finish (or stop it), then change the " + what + ".";
 }
 
-module.exports = { MODES, COPILOT_MODELS, COPILOT_MODES, modesFor, kindOf, checkModel, checkMode, changeBlocked };
+module.exports = { MODES, COPILOT_MODELS, COPILOT_MODES, CODEX_MODELS, CODEX_MODES, modesFor, kindOf, modelIsFlag, checkModel, checkMode, changeBlocked };

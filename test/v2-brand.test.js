@@ -17,7 +17,8 @@ test("the in-console mark, the page mark and the shipped SVG files all draw the 
 test("the in-console mark takes its colours from the theme tokens, never from a fixed colour", () => {
   assert.doesNotMatch(rd("web/src/lib/brand.js"), /#[0-9a-fA-F]{3,8}\b|rgb\(/, "no raw colour in the script");
   const css = rd("web/src/app.css");
-  assert.match(css, /\.brand-mark \{[^}]*stroke: var\(--acc\)/);
+  assert.match(css, /\.brand-mark \{[^}]*stroke: var\(--tx\)/);
+  assert.match(css, /\.brand-mark \.brand-chev \{[^}]*stroke: var\(--accl\)/);
   assert.match(css, /\.brand-tile rect \{ fill: var\(--acc\)/);
   assert.match(css, /\.brand-tile g \{[^}]*stroke: var\(--on-acc\)/);
 });

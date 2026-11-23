@@ -4,6 +4,7 @@
 //   mode:  plan / acceptEdits / default / bypassPermissions, applied by stopping and resuming the SAME terminal with the new --permission-mode (ws v2_term_mode).
 //   Both refuse a busy terminal; the chips say why instead of failing.
 import { modelsFor, modelLabel } from "./newChatModels.js";
+import { toolWord } from "./accounts.js";
 
 export const MODE_LABEL = { default: "Asks first", acceptEdits: "Edits allowed", plan: "Plan only", auto: "Auto", dontAsk: "Never asks", bypassPermissions: "Bypass permissions" };
 export const MODE_CHOICES = [
@@ -16,26 +17,33 @@ export const MODE_CHOICES = [
 export const modeLabel = (mode) => MODE_LABEL[mode] || mode || "Asks first";
 
 /** The chip's model text: the label of the alias in this terminal's list, the id itself when it is not in the list, "Model" when none is known. */
-export const modelChipLabel = (model) => (model ? modelLabel("claude", model) : "Model");
+export const modelChipLabel = (model, kind) => (model ? modelLabel(kind || "claude", model) : "Model");      // kind: "copilot", "codex", "api:<id>", or Claude when empty (modelKind() in accounts.js)
 
 /** The menu rows for the model chip: [{ value, label, hint, selected }]. */
-export const modelItems = (current) => modelsFor().map(([value, label]) => ({ value, label, hint: value === label ? "" : value, selected: value === current }));
+export const modelItems = (current, kind) => modelsFor(kind).map(([value, label]) => ({ value, label, hint: value === label ? "" : value, selected: value === current }));
 
 /** The menu rows for the mode chip. `modes`: the list the server offers (v2_term_list `modes`); bypass is left out unless it is in that list (the host sets BYX_ALLOW_BYPASS=1). */
-export const modeItems = (current, modes) => MODE_CHOICES.filter((m) => m.value !== "bypassPermissions" || (modes || []).includes(m.value)).map((m) => ({ ...m, selected: m.value === current }));
+export const modeItems = (current, modes, kind) => MODE_CHOICES.filter((m) => (m.value !== "bypassPermissions" || (modes || []).includes(m.value)) && (!(kind === "copilot" || kind === "codex") || m.value !== "acceptEdits")).map((m) => ({ ...m, selected: m.value === current }));
 
 /**
  * Can the chip change `what` ("model" or "mode") now? -> "" when yes, else the sentence to show. Same rule as the server (v2/term-ops.js changeBlocked):
  * a Claude model is typed into an idle terminal; a mode is a restart, so a stopped terminal takes it for its next start; anything else waits.
  */
-export function changeBlocked(what, status) {
-  if (what === "mode" && status === "stopped") return "";
+export function changeBlocked(what, status, kind) {
+  const flag = kind === "copilot" || kind === "codex";                  // a Copilot or Codex model is a launch flag: a restart, like a mode
+  if ((what === "mode" || flag) && status === "stopped") return "";
   if (status === "idle" || status === "failed") return "";
   if (status === "stopped") return "The terminal is stopped. Resume it first.";
-  if (status === "needs_you") return "Claude is waiting for your answer. Answer it first, then change the " + what + ".";
+  const who = toolWord(kind);
+  if (status === "needs_you") return who + " is waiting for your answer. Answer it first, then change the " + what + ".";
   if (status === "starting") return "The terminal is still starting. Try again in a moment.";
-  return "Claude is working. Wait for it to finish (or stop it), then change the " + what + ".";
+  return who + " is working. Wait for it to finish (or stop it), then change the " + what + ".";
 }
+
+/** The menu rows of the account chip: a new chat on any account. `accounts`: [{ id, label, color, kind }]; `current`: this chat's account id. */
+export const carryOnItems = (accounts, current) => [{ title: "Carry on in a new chat on" }, { title: "The last turns go in as a note. This chat stays as it is." },
+  ...(accounts || []).map((a) => ({ value: a.id, label: a.label || a.id, dot: a.color, hint: a.id === current ? "same account" : toolWord(a.kind) }))];
+export const carryOnMessage = (id, account, rid) => ({ type: "v2_term_carry_on", id, account: String(account), rid });
 
 export const modelMessage = (id, model) => ({ type: "v2_term_model", id, model: String(model) });
 export const modeMessage = (id, mode) => ({ type: "v2_term_mode", id, mode: String(mode) });

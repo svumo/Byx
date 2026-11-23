@@ -37,12 +37,12 @@ function sameProcess(procStart, actual) {
 }
 
 /**
- * o.profiles    [{ account, dir }]   the Claude config folders to read (dir/sessions/*.json)
+ * o.profiles    [{ account, dir }] or a function returning that   the Claude config folders to read (dir/sessions/*.json); a function is asked on every read, so accounts added in Settings count at once
  * o.ownPids()   Set of pids Byx started          o.ownSids()   Set of session ids Byx is running
  * o.alive(pid)  injectable for tests                 o.startTime   { sync(pid), async(pid) } injectable for tests
  */
 function createOutside(o = {}) {
-  const profiles = o.profiles || [], ownPids = o.ownPids || (() => new Set()), ownSids = o.ownSids || (() => new Set());
+  const profilesOf = typeof o.profiles === "function" ? o.profiles : () => o.profiles || [], ownPids = o.ownPids || (() => new Set()), ownSids = o.ownSids || (() => new Set());
   const alive = o.alive || pidAlive, startTime = o.startTime || defaultStartTime, now = o.now || Date.now, log = o.log || (() => {});
   const ttlMs = o.ttlMs != null ? o.ttlMs : 2000;
   const checked = new Map();                 // "pid:procStart" -> true | false (the creation time matched / did not) ; absent = not checked yet
@@ -51,7 +51,7 @@ function createOutside(o = {}) {
 
   function read() {
     const rows = [];
-    for (const p of profiles) {
+    for (const p of profilesOf()) {
       let names = []; try { names = fs.readdirSync(path.join(p.dir, "sessions")); } catch { continue; }
       for (const n of names) {
         if (!/^\d{1,10}\.json$/.test(n)) continue;

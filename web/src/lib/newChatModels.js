@@ -1,5 +1,5 @@
 // The new-chat screen's model choices, folder rule, start tracking and the `v2_term_create` message it sends (pure, unit-tested in node).
-// A new chat is a Claude Code terminal (a Claude account takes Claude Code's own aliases: sonnet, fable, opus, haiku), a GitHub Copilot CLI terminal,
+// A new chat is a Claude Code terminal (a Claude account takes Claude Code's own aliases: sonnet, fable, opus, haiku), a GitHub Copilot CLI terminal, an OpenAI Codex CLI terminal (Auto = the model in its own config),
 // or a Claude Code terminal pointed at a provider added in Settings (which takes that provider's own model names, passed to `claude --model` as they are).
 
 import { accountModelList } from "./accounts.js";
@@ -7,16 +7,17 @@ import { accountModelList } from "./accounts.js";
 export const MODELS = {
   claude: [["sonnet", "Sonnet 5.5"], ["fable", "Fable 5.1"], ["opus", "Opus 5.5"], ["haiku", "Haiku"]],
   copilot: [["auto", "Auto"], ["claude-sonnet-5.5", "Claude Sonnet 5.5"], ["claude-opus-5.5", "Claude Opus 5.5"]],
+  codex: [["auto", "Auto (your Codex default)"]],
 };
 
-/** The model list for an account kind ("copilot", "api:<id>" for a provider added in Settings, or anything else = Claude). */
+/** The model list for an account kind ("copilot", "codex", "api:<id>" for a provider added in Settings, or anything else = Claude). */
 export const modelsFor = (kind) => {
   if (typeof kind === "string" && kind.startsWith("api:")) { const l = accountModelList(kind.slice(4)); return l.length ? l : [["default", "Default"]]; }      // a provider added in Settings: its own models
-  return kind === "copilot" ? MODELS.copilot : MODELS.claude;
+  return kind === "copilot" ? MODELS.copilot : kind === "codex" ? MODELS.codex : MODELS.claude;
 };
 
 /** The localStorage key of the saved model choice for an account kind (the key the old new-chat screen used for Claude, so saved choices survive). */
-export const modelStorageKey = (kind) => "byx.v2.model." + (kind === "copilot" ? "copilot" : typeof kind === "string" && kind.startsWith("api:") ? kind : "byx-claude-code-provider");
+export const modelStorageKey = (kind) => "byx.v2.model." + (kind === "copilot" || kind === "codex" ? kind : typeof kind === "string" && kind.startsWith("api:") ? kind : "byx-claude-code-provider");
 
 /** The model id to start the terminal with: `want` if it is in the list (a provider prefix such as "zai/" is ignored), else the list's first. */
 export function termModel(kind, want) {

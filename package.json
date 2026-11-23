@@ -1,6 +1,6 @@
 {
   "name": "byx",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Byx: a web remote control for your own Claude Code terminals. The real claude runs in a PTY on your machine, under your own login, and you reach it from a browser over your tailnet.",
   "homepage": "https://github.com/svumo/Byx#readme",
   "repository": { "type": "git", "url": "git+https://github.com/svumo/Byx.git" },

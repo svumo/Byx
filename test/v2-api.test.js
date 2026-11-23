@@ -42,7 +42,7 @@ test("accounts: the table is served as id, kind, colour and default only (no fol
   const { port, home } = await boot(t);
   const r = await call(port, "GET", "/api/v2/accounts");
   assert.equal(r.status, 200); assert.equal(r.json.ok, true);
-  assert.deepEqual(r.json.accounts.map((a) => a.id), ["default", "copilot"], "one Claude account until BYX_ACCOUNTS lists more, plus the Copilot CLI"); assert.equal(r.json.accounts[0].id, "default"); assert.equal(r.json.accounts[0].kind, "claude"); assert.equal(r.json.accounts[0].default, true); assert.deepEqual(Object.keys(r.json.accounts[0]).sort(), ["color", "default", "id", "kind", "label"]);
+  assert.deepEqual(r.json.accounts.map((a) => a.id), ["default", "copilot", "codex"], "one Claude account until BYX_ACCOUNTS lists more, plus the Copilot and Codex CLIs"); assert.equal(r.json.accounts[0].id, "default"); assert.equal(r.json.accounts[0].kind, "claude"); assert.equal(r.json.accounts[0].default, true); assert.deepEqual(Object.keys(r.json.accounts[0]).sort(), ["color", "default", "id", "kind", "label"]);
   assert.ok(!/\.claude|chrome|profile|configDir/i.test(r.body) && !r.body.includes(home.slice(0, 12)), "no paths or profile names leave the server");
   assert.equal((await call(port, "POST", "/api/v2/accounts", { headers: W, body: {} })).status, 405);
 });
@@ -61,7 +61,7 @@ test("attachments: round trip through the real server, stored in BYX_DATA, resol
 
 test("settings: per login, strict, and the write guard applies", async (t) => {
   const { port, login } = await boot(t);
-  assert.deepEqual((await call(port, "GET", "/api/v2/settings")).json, { ok: true, settings: { accent: "#6f5cf5", theme: "dark", density: "comfortable" } });
+  assert.deepEqual((await call(port, "GET", "/api/v2/settings")).json, { ok: true, settings: { accent: "#2bd373", theme: "dark", density: "comfortable" } });
   assert.equal((await call(port, "POST", "/api/v2/settings", { headers: ID, body: { accent: "#0f7a70" } })).status, 403, "no x-byx header: cross-site pages cannot write");
   assert.equal((await call(port, "POST", "/api/v2/settings", { headers: { ...W, "sec-fetch-site": "cross-site" }, body: { accent: "#0f7a70" } })).status, 403);
   assert.equal((await call(port, "POST", "/api/v2/settings", { headers: { ...W, origin: "http://evil.example" }, body: { accent: "#0f7a70" } })).status, 403);

@@ -1,5 +1,5 @@
 // The Byx mark, drawn inline so it takes the colours of the console instead of a fixed picture:
-//   mark()   the bare prompt-in-ring, in the accent colour (--acc), so it follows the accent chosen in Settings and the light/dark theme
+//   mark()   the bare prompt-in-ring: the ring in the ink colour (--tx, white in dark, near-black in light), the chevron in the accent (--accl)
 //   tile()   the app icon: a rounded square in the accent with the mark in white (--on-acc)
 //   lockup() the tile and the "Byx" name, for the places that introduce the app (Settings, the welcome screen)
 // The shapes are the ones in public/brand/byx-mark.svg and byx-app-icon.svg (the favicon and installed-app icons keep the fixed brand colour).
@@ -24,7 +24,7 @@ export function byxParts(s) {
 /** The bare mark, transparent. tight: crop the box to the artwork (the full box is mostly padding), so at small sizes the ring is drawn
  *  bigger and with a thicker stroke: a 2px hairline curve breaks into visible steps, a 4px one stays smooth. */
 export function mark(size = 24, { tight = false } = {}) {
-  const el = svg(tight ? "brand-mark brand-mark--tight" : "brand-mark", size, `<path d="${RING}"/><path d="${CHEVRON}"/>`, tight ? "8 8 48 48" : "0 0 64 64");
+  const el = svg(tight ? "brand-mark brand-mark--tight" : "brand-mark", size, `<path d="${RING}"/><path class="brand-chev" d="${CHEVRON}"/>`, tight ? "8 8 48 48" : "0 0 64 64");
   return el;
 }
 /** The app icon: the mark on an accent tile (the same artwork as public/brand/byx-app-icon.svg, with rounded corners).

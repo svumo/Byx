@@ -8,20 +8,22 @@ const { pathToFileURL } = require("url");
 const lib = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", f)).href);
 
 // ---- accent
-test("tok: every preset (and awkward colours) gives white text at least 4.5:1, and the derived tints exist", async () => {
+test("tok: every preset (and awkward colours) gives text at least 4.5:1 on the accent (white, or ink on a bright colour), and the derived tints exist", async () => {
   const { tok, PRESETS, DEFAULT_ACCENT } = await lib("accent.js");
   for (const hex of [...PRESETS.map((p) => p.hex), "#ffff00", "#ffffff", "#00ff88", "#000000"]) {
     const t = tok(hex);
     assert.ok(t.contrast >= 4.5, hex + " -> " + t.contrast);
+    assert.ok(t.onAcc === "#ffffff" || t.onAcc === "#0a0a0a", hex + " onAcc " + t.onAcc);
     for (const k of ["acc", "accl", "accbg", "run"]) assert.match(t[k], /^#[0-9a-f]{6}$/, hex + " " + k);
   }
   assert.equal(tok("not a colour").acc, tok(DEFAULT_ACCENT).acc, "bad input falls back to the default accent");
 });
 
-test("tok: a colour that already passes is left alone; a light colour is darkened", async () => {
+test("tok: a colour that already passes is left alone; a bright colour keeps its colour and gets ink text; a mid colour is darkened for white text", async () => {
   const { tok } = await lib("accent.js");
   assert.equal(tok("#0f7a70").acc, "#0f7a70");
-  const y = tok("#ffff00"); assert.notEqual(y.acc, "#ffff00");
+  const y = tok("#ffff00"); assert.equal(y.acc, "#ffff00"); assert.equal(y.onAcc, "#0a0a0a");
+  const m = tok("#b4690e"); assert.notEqual(m.acc, "#b4690e"); assert.equal(m.onAcc, "#ffffff");
 });
 
 test("accent storage tolerates a missing or throwing localStorage", async () => {
@@ -82,6 +84,26 @@ test("groupSessions: groups by project, newest first, other folders apart, proje
   assert.deepEqual(m.others.map((g) => g.name), ["scratch"]);
   assert.deepEqual(m.empty.map((p) => p.name), ["empty"]);
   assert.equal(statusOf(s[1]), "running"); assert.equal(statusOf(s[0]), "idle"); assert.equal(statusOf(s[3]), "stopped");
+});
+
+test("foldChats: the newest 3, plus running or waiting chats, anything active in the last 15 minutes, and the open chat; the rest fold", async () => {
+  const { foldChats } = await lib("group.js");
+  const NOW = 10_000_000, MIN = 60_000;
+  const mk = (id, ageMin, extra = {}) => ({ id, lastAt: NOW - ageMin * MIN, alive: true, running: false, ...extra });
+  const six = [mk("a", 60), mk("b", 120), mk("c", 180), mk("d", 240), mk("e", 300), mk("f", 360)];      // newest first, all old
+  let f = foldChats(six, { now: NOW });
+  assert.deepEqual(f.shown.map((s) => s.id), ["a", "b", "c"]); assert.equal(f.hidden, 3);
+  f = foldChats([mk("a", 60), mk("b", 120), mk("c", 180), mk("d", 240, { running: true }), mk("e", 300, { cstatus: "needs_you" }), mk("f", 360)], { now: NOW });
+  assert.deepEqual(f.shown.map((s) => s.id), ["a", "b", "c", "d", "e"], "running and needs-you chats are never folded"); assert.equal(f.hidden, 1);
+  f = foldChats([mk("a", 1), mk("b", 2), mk("c", 3), mk("d", 14), mk("e", 16), mk("f", 400)], { now: NOW });
+  assert.deepEqual(f.shown.map((s) => s.id), ["a", "b", "c", "d"], "14 minutes is recent, 16 is not"); assert.equal(f.hidden, 2);
+  f = foldChats([mk("a", 60), mk("b", 120), mk("c", 180), mk("d", 240, { alive: false, lastAt: NOW - 5 * MIN })], { now: NOW });
+  assert.equal(f.hidden, 0, "a chat that stopped 5 minutes ago is still shown");
+  f = foldChats(six, { now: NOW, openId: "e" });
+  assert.deepEqual(f.shown.map((s) => s.id), ["a", "b", "c", "e"], "the chat that is open stays visible"); assert.equal(foldChats(six.slice(0, 3), { now: NOW }).hidden, 0);
+  f = foldChats(six, { now: NOW, openIds: ["e", "f"] });
+  assert.deepEqual(f.shown.map((s) => s.id), ["a", "b", "c", "e", "f"], "every chat open in a split window stays visible");
+  assert.equal(foldChats([], { now: NOW }).hidden, 0); assert.deepEqual(foldChats(null).shown, []);
 });
 
 test("filterGroups keeps a whole group when its project name matches, else only matching chats", async () => {

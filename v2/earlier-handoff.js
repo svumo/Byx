@@ -4,8 +4,9 @@
 
 // The one shape every hand-off note has: a header line, then (when there is something to say) the last request, the last reply and a few recent turns, then a closing line.
 // `recent` is a list of { who, text } oldest first; each text is cut so the note stays short whatever the old chat held.
-function composeHandoff(header, { ask = "", said = "", recent = [], closing = "Carry on from there (check the folder and git status for what was already done)." } = {}) {
+function composeHandoff(header, { ask = "", said = "", recent = [], summary = "", closing = "Carry on from there (check the folder and git status for what was already done)." } = {}) {
   let out = header + "\n";
+  if (summary) out += "\nSummary the old chat wrote when it compacted its own conversation:\n" + String(summary).slice(0, 3000) + "\n";
   if (recent.length) out += "\nRecent turns (oldest first):\n" + recent.map((r) => r.who + ": " + String(r.text).slice(0, 700)).join("\n") + "\n";
   if (ask) out += "\nLast request:\n" + ask.slice(0, 1500) + "\n";
   if (said) out += "\nYour last reply:\n" + said.slice(0, 1500) + "\n";
@@ -24,4 +25,22 @@ function earlierHandoffText(chat, { n = 8, fellBack = false } = {}) {
   return composeHandoff(header, { recent });
 }
 
-module.exports = { earlierHandoffText, composeHandoff };
+// The note a NEW chat starts with when a person carries a chat on (any of the three tools) to a new chat, on the same or another of their own accounts.
+// `items` = the old chat's transcript items (v2/transcript.js shape, the same for Claude, Copilot and Codex); the newest compaction summary in them is carried too.
+// `from` / `to` = { tool, account }: the tool's name and the account id. The old chat is not touched and stays where it is.
+function carryOnText({ name = "", cwd = "", fellBack = false, from = {}, to = {}, items = [] } = {}, { n = 8 } = {}) {
+  const textOf = (blocks) => (Array.isArray(blocks) ? blocks : []).map((b) => (b && b.type === "text" && b.text) || "").join(" ").replace(/\s+/g, " ").trim();
+  const turns = []; let summary = "";
+  for (const it of items || []) {
+    if (!it) continue;
+    if (it.type === "compact" && it.text) summary = it.text;
+    else if (it.type === "message" && !it.sidechain && (it.role === "user" || it.role === "assistant")) { const text = textOf(it.blocks); if (text) turns.push({ who: it.role === "user" ? "You asked" : (from.tool || "The assistant") + " replied", text }); }
+  }
+  const same = from.account && from.account === to.account;
+  const header = "[Byx new chat] You are carrying on a chat" + (name ? " (" + String(name).slice(0, 80) + ")" : "") + ". The old chat ran on " + (from.tool || "another tool") + (from.account ? " (account " + from.account + ")" : "") + " and stays open there, untouched." +
+    " This new chat runs on " + (to.tool || "this tool") + (to.account ? " (account " + to.account + ")" : "") + (same ? "" : ", so it has none of the old chat's memory except what is written here") + ". This is where it stood." +
+    (cwd ? "\nThe old chat ran in " + String(cwd).slice(0, 200) + (fellBack ? ", which is not a project Byx knows, so this chat runs in the home folder instead. Find the right folder first if the work was elsewhere." : ".") : "");
+  return composeHandoff(header, { recent: turns.slice(-Math.max(1, n)), summary });
+}
+
+module.exports = { earlierHandoffText, composeHandoff, carryOnText };

@@ -1,0 +1,136 @@
+# Accounts: several logins, one console
+
+Byx runs the real command line tools (`claude`, `copilot`, `codex`) in terminals on your own PC. Each tool keeps its login in a folder of its own. An **account** in Byx is just a name for one of those folders. Start a chat on an account and the terminal is launched with that folder, so it uses that login and no other.
+
+That is how Byx handles more than one Claude subscription: you sign each one in once, with `claude` itself, in its own folder, and then pick one when you start a chat. The same goes for Copilot and Codex.
+
+> **What Byx never does.** It never reads, copies, stores, proxies or sends a login. It never switches a chat from one account to another, rotates between accounts when a limit is near, or pools them. A chat stays on the login it started with, for good (also when you resume it). Every login you list must be your own. See [COMPLIANCE.md](COMPLIANCE.md).
+
+## The built-in accounts
+
+| Id | Tool | Login folder | Environment variable Byx sets |
+|---|---|---|---|
+| `default` | Claude Code | `~/.claude` | `CLAUDE_CONFIG_DIR` (kept as the server has it, if you set one) |
+| `copilot` | GitHub Copilot CLI | `~/.copilot` | `COPILOT_HOME` |
+| `codex` | OpenAI Codex CLI | `~/.codex` | `CODEX_HOME` |
+
+With nothing configured you have these three. If a tool's program cannot be found when you start a chat, Byx says so in plain words and starts nothing. Install and sign in to each tool the normal way first (see [codex.md](codex.md) and [copilot.md](copilot.md) for those two).
+
+## Adding more logins
+
+### The simple way: Settings → Accounts
+
+1. Open **Settings → Accounts** and press **Add an account**.
+2. Pick the tool (Claude, GitHub Copilot or OpenAI Codex) and give the account a name, for example *Work*. Byx makes an empty folder for its login and lists the account in New chat straight away. No restart.
+3. Press **Sign in**. Byx opens a chat on that account at its **Terminal** tab and you sign in inside the tool: Claude Code asks you to pick a text style and then to sign in (or type `/login`), Copilot asks you to trust the folder and then `/login`, Codex shows its own sign-in screen. The chat also shows a "not signed in" banner while the tool is on its sign-in screen.
+4. When the tool shows its prompt, you are done. Pick the account in New chat. Add as many as you like, also several of the same tool.
+
+The built-in accounts are on the same screen. Accounts added here can be renamed and removed. Removing one only forgets the name: the folder and the login in it are left alone, so adding the same name again brings the login back. "Use a folder I already have" points a new account at a login you already signed in somewhere else. Accounts added here are saved in `data/accounts.json`. Byx never reads what is in the folder.
+
+### By hand
+
+You can still list logins yourself. Both places below are read and added together with the ones from Settings (if an id is in both, the environment wins). List each extra login with a short id, a label and the folder it lives in. Either of two places works; the environment variable is read first.
+
+**In the environment** (`BYX_ACCOUNTS`, comma separated, `id:Label:folder`):
+
+```
+BYX_ACCOUNTS=work:Claude work:D:\claude-work,home:Claude home:D:\claude-home
+BYX_ACCOUNTS=work:Claude work:D:\claude-work,codex=cx2:Codex second:D:\codex-two,copilot=cp2:Copilot work:D:\copilot-work
+```
+
+A plain entry is a Claude login. A `codex=` or `copilot=` prefix makes it a login for that tool. The label may be empty, and a Windows folder may contain a colon (`D:\...`).
+
+**In a file**, `data/accounts.json` (or the path in `BYX_ACCOUNTS_FILE`):
+
+```json
+{ "accounts": [
+  { "id": "work",  "label": "Claude work",  "configDir": "D:\\claude-work" },
+  { "id": "cx2",   "label": "Codex second", "configDir": "D:\\codex-two",   "kind": "codex" },
+  { "id": "cp2",   "label": "Copilot work", "configDir": "D:\\copilot-work", "kind": "copilot" }
+] }
+```
+
+Rules: an id is 1 to 20 letters, digits, `_` or `-`. `copilot`, `codex`, `new`, `me`, `all` and `everywhere` are reserved. An entry with the id `default` does not add an account, it only relabels the built-in Claude one (or points it at another folder). An entry that does not parse is ignored, never half-applied. Restart Byx after changing the environment variable.
+
+### Signing a second login in
+
+The Sign in button in Settings does this for you. To do it by hand, with the tool, once. For a second Claude login, in PowerShell:
+
+```
+$env:CLAUDE_CONFIG_DIR = "D:\claude-work"
+claude          # then type /login
+```
+
+For Codex use `$env:CODEX_HOME` and `codex login`; for Copilot, `$env:COPILOT_HOME` and `copilot login`. You can also start a chat on the account in Byx and sign in on that chat's **Terminal** tab; Byx shows a "not signed in" message and does nothing else. The credential files stay in that folder, under your Windows user, and Byx never opens them.
+
+## In the console
+
+- New chat has an account picker.
+- Each account has a colour, taken from a hash of its id, so it is the same on every device. It marks the chat in the sidebar and the Fleet view.
+- The Context tab shows the account of the chat you are in.
+- Models and modes are per tool: Claude has its aliases and modes, Codex and Copilot take a model name and a smaller set of modes. A model change on Codex or Copilot, and a mode change on any tool, restarts that terminal on the same conversation (Claude's model is changed in place).
+
+## What a terminal gets (and does not get)
+
+| | Claude Code | GitHub Copilot | OpenAI Codex |
+|---|---|---|---|
+| Login folder variable | `CLAUDE_CONFIG_DIR` | `COPILOT_HOME` | `CODEX_HOME` |
+| Credentials from the host environment | API-key variables removed | `GH_TOKEN`, `GITHUB_TOKEN` removed | every `OPENAI_*` and `CODEX_*` variable removed |
+| Reads the conversation from | its transcript | `events.jsonl` in its session folder | its `rollout-*.jsonl` session file |
+| Live browser tab | yes | no | no |
+| Permission prompts as cards | yes, through hooks | yes, read off the screen | yes, read off the screen |
+
+The environment is cleaned so that a terminal cannot quietly bill a different credential than the login you chose. The one deliberate exception is a **custom provider** account (Settings), which is a Claude Code terminal started on purpose with the endpoint and key you entered.
+
+### Share my setup between accounts
+
+Settings → Accounts has one tickbox, **Share my setup between accounts**. Tick it and every account, of any of the three tools, starts with the same instructions, skills and MCP servers, so a second login is not a blank install.
+
+| Shared item | Claude Code | GitHub Copilot CLI | OpenAI Codex CLI |
+|---|---|---|---|
+| Instructions (one file you write in Settings) | `CLAUDE.md` in the account's folder | `copilot-instructions.md` | `AGENTS.md` |
+| Skills | `skills/` | `skills/` | `skills/` |
+| Commands, agents | `commands/`, `agents/` | no | no |
+| MCP servers (from `~/.byx/mcp.json`) | all of them | those with no secret in them | those with no secret in them |
+
+How it works, and what it will not do:
+
+- **The source** is one folder of yours: `~/.byx/shared` (`BYX_SHARED` to use another, for example a folder you already keep your Claude files in), holding `instructions.md`, `skills/`, `commands/`, `agents/`. You can write the instructions in Settings, or copy one account's existing file into it with one button.
+- **Files are linked, not copied**, and only the named items above. A folder gets a link (a junction on Windows), a file gets a symbolic link, or a hard link on Windows when symbolic links are not allowed there. Nothing is copied, so there is nothing to drift apart.
+- **It never replaces anything an account already has.** A real file or folder, or a link you made yourself, is kept and shown as "has its own, kept". Untick removes only the links Byx made (the ones that point into the shared folder), and never the shared files.
+- **It never opens a login.** It looks only at those few names in each account's folder (is there a link, is there a file); it does not list the folder, and it does not read `.credentials.json`, `auth.json`, `config.json` or any session file for this.
+- **MCP servers are passed when a chat starts**, not written into any tool's folder: `--mcp-config` for Claude, `--additional-mcp-config` for Copilot, `-c mcp_servers.<name>…` for Codex. A server whose definition holds a secret (an `env` value, a header, a `${VAR}`) goes to Claude only, which fills the secret in itself; Settings says why it was left out of the other two.
+- **Chat history and memory of past chats are not shared**, because each tool keeps its own and Byx does not rewrite them. For one conversation, use Carry on in a new chat above.
+- Where a link cannot be made (for example a file on another drive on Windows without Developer Mode), the card says so and links nothing, instead of copying quietly.
+- If you already link your accounts to a shared folder yourself, nothing changes: those links show as "your own link, kept".
+
+Tested with real Claude Code: the extra MCP config merges with Byx's own, and a link set made in Byx's tests (temporary folders). Not yet tested with a signed-in Copilot or Codex: their flags and file names come from each tool's help output and docs, and Codex's personal `AGENTS.md` and `skills/` locations were not run against a live account.
+
+## Choosing, not balancing
+
+Byx does not look at your usage or limits (it makes no calls to Anthropic, GitHub or OpenAI), and it does nothing when a limit is reached except show you the tool's own message. If one login is out of room, you start the next chat on another of your own logins yourself, as you would in two terminal windows.
+
+### Carrying a chat on in a new chat
+
+The **account chip** under the composer (the coloured name next to the model) opens a menu of your accounts. Picking one starts a **new chat** on that account, in the same folder, whose first message is a short note: where the old chat ran, its last turns, and the summary the old chat wrote if it had compacted itself. The old chat is not touched, stays open on its own login and keeps its own history. It works the same way from and to Claude, Copilot and Codex chats, and the note says which tool and account each side is.
+
+- It happens only when you press it. Byx does not decide when, and does not look at limits to offer it.
+- It is a note, not a transfer: the new chat does not have the old one's memory, tool results or files read. For a long job it is a way to pick the thread up, not a copy of the conversation.
+- The same account is in the menu too (marked "same account"): a fresh chat that starts with the note, which is the nearest thing to a compact start.
+
+## What each tool gets in Byx
+
+| | Claude Code | GitHub Copilot CLI | OpenAI Codex CLI |
+|---|---|---|---|
+| Several accounts, Settings → Accounts, sign-in chat | yes | yes | yes |
+| Chat view of the conversation, follow-up queue, Stop | yes | yes (Ctrl+C) | yes (Esc) |
+| Permission questions as cards | yes (plus its question forms and plan approval) | yes | yes (read off the screen, hand-made fixtures only) |
+| Model and mode chips | model typed as `/model`; plan, asks first, edits allowed, bypass | model is a launch flag (restart); plan, asks first, bypass | model is a launch flag (restart); plan, asks first, bypass |
+| Compaction shown in the chat | yes | yes | yes |
+| Context window in the header | yes | yes | yes |
+| Tokens and an API-price cost estimate | yes | tokens only | tokens only |
+| "Hit its usage limit" banner | yes (from Claude Code's own hook) | no: read the Terminal tab | no: read the Terminal tab |
+| Carry on in a new chat, to any account | yes | yes | yes |
+| Live browser tab | yes | no | no |
+| Skills and library attachments (a text note to the chat) | yes | offered, not checked against Copilot | offered, not checked against Codex |
+| Earlier chats (read-only history of the old agent) | yes | no | no |

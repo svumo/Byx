@@ -37,7 +37,7 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
     if (!answered && /switch\s*model\?/i.test(last)) terms.write(t.id, "\x1b");           // a question we could not answer: do not leave it open on the screen
     return { ok: false, why: answered ? "Claude Code did not confirm the change" : "Claude Code did not take the /model line" };
   }
-  // A Copilot model is a launch flag (--model), so changing it restarts the terminal on the same session, like a mode change. "auto" = no flag.
+  // A Copilot or Codex model is a launch flag (--model), so changing it restarts the terminal on the same session, like a mode change. "auto" = no flag.
   async function copilotModel(t, w, c, status) {
     const old = t.model, wasLive = !!t.p, fresh = !hasTranscript(t);
     try { terms.setModel(t.id, c.model); } catch (e) { throw bad(String((e && e.message) || e).slice(0, 200), "failed"); }
@@ -67,8 +67,8 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
     const c = OPS.checkModel(m.model, t.account); if (!c.ok) throw bad(c.error);
     const why = OPS.changeBlocked("model", status, t.account); if (why) throw bad(why, "busy");
     settled(t.id);
-    if ((t.model || (OPS.kindOf(t.account) === "copilot" ? "auto" : "")) === c.model) return { op: "model", model: c.model, changed: false };
-    if (OPS.kindOf(t.account) === "copilot") return copilotModel(t, w, c, status);
+    if ((t.model || (OPS.modelIsFlag(t.account) ? "auto" : "")) === c.model) return { op: "model", model: c.model, changed: false };
+    if (OPS.modelIsFlag(t.account)) return copilotModel(t, w, c, status);
     lock(t);                                                             // one change at a time; nothing else may type into the line while /model is going in
     let res;
     try {

@@ -4,10 +4,14 @@
 //
 //   kind "claude":  a Claude Code login: its own config folder (CLAUDE_CONFIG_DIR). The list comes from, in this order:
 //                     1. the environment variable BYX_ACCOUNTS, "id:Label:configDir,id2:Label2:configDir2"  (Label may be empty; a Windows folder may contain a colon)
-//                     2. the data file data/accounts.json  ({ "accounts": [{ "id", "label", "configDir" }] }, or a bare array); BYX_ACCOUNTS_FILE moves it
+//                     2. the data file data/accounts.json  ({ "accounts": [{ "id", "label", "configDir" }] }, or a bare array); BYX_ACCOUNTS_FILE moves it.
+//                      Settings > Accounts (v2/account-store.js) writes this file. Both are read and added together; an id in both is the environment variable's.
 //                   With neither there is ONE account, id "default", labelled "Claude", on the normal Claude folder (CLAUDE_CONFIG_DIR as the server has it, else ~/.claude).
 //                   An entry whose id is "default" only relabels it (and may point it at another folder).
-//   kind "copilot": GitHub Copilot CLI, a chat-only terminal that uses the login the copilot program already has on this machine.
+//   kind "copilot": GitHub Copilot CLI, a chat-only terminal that uses the login the copilot program already has on this machine (COPILOT_HOME, ~/.copilot).
+//   kind "codex":   OpenAI Codex CLI, the same idea: the login the codex program already has (CODEX_HOME, ~/.codex).
+//                   More than one Copilot or Codex login of your own: list each one with a folder and a kind ("kind": "codex" in the data file, or a "codex=" / "copilot=" prefix in BYX_ACCOUNTS,
+//                   "codex=work:Codex work:D:\\codex-work"); the folder is that login's COPILOT_HOME / CODEX_HOME.
 //   kind "api":     a provider added in Settings (v2/custom-providers.js): a Claude Code terminal pointed at another endpoint.
 //
 // Colours come from the id (a hash), never from a list of people. Every lookup by id returns null for an id that is not in the table;
@@ -16,7 +20,7 @@ const fs = require("fs"), path = require("path");
 
 const FALLBACK_COLOR = "#8a8e9c";
 const ID = /^[A-Za-z0-9_-]{1,20}$/;
-const RESERVED = new Set(["copilot", "new", "me", "all", "everywhere", "constructor", "prototype", "__proto__"]);   // "default" is the one built-in Claude id
+const RESERVED = new Set(["copilot", "codex", "new", "me", "all", "everywhere", "constructor", "prototype", "__proto__"]);   // "default" is the one built-in Claude id
 
 /** A colour for an id: FNV-1a hash -> hue, fixed saturation and lightness, as #rrggbb. The same id always gets the same colour (web/src/lib/accounts.js has the same function). */
 function colorFor(id) {
@@ -27,22 +31,29 @@ function colorFor(id) {
   return "#" + f(0) + f(8) + f(4);
 }
 
+const KINDS = ["claude", "copilot", "codex"];
+const KIND_LABEL = { claude: "Claude", copilot: "GitHub Copilot", codex: "OpenAI Codex" };
 const cleanEntry = (x) => {
   if (!x || typeof x !== "object") return null;
   const id = String(x.id || "").trim(), label = String(x.label || "").trim().slice(0, 40), dir = String(x.configDir || x.dir || "").trim();
+  const kind = x.kind == null || x.kind === "" ? "claude" : String(x.kind).trim().toLowerCase();
+  if (!KINDS.includes(kind)) return null;
   if (!ID.test(id) || RESERVED.has(id.toLowerCase())) return null;
+  if (kind !== "claude" && id === "default") return null;
   if (id !== "default" && !dir) return null;
-  return { id, label: label || (id === "default" ? "Claude" : id), dir: dir || null };
+  return { id, kind, label: label || (id === "default" ? "Claude" : id), dir: dir || null };
 };
 const dedupe = (list) => { const seen = new Set(); return list.filter((x) => x && !seen.has(x.id) && seen.add(x.id)); };
 
-/** "id:Label:configDir,id2:Label2:configDir2" -> [{ id, label, dir }]. A bad entry is skipped, never guessed at. */
+/** "id:Label:configDir,id2:Label2:configDir2" -> [{ id, kind, label, dir }]. An entry may start with "codex=" or "copilot=" to say which program the folder belongs to
+ *  (no prefix = a Claude config folder). A bad entry is skipped, never guessed at. */
 function parseAccounts(text) {
   const out = [];
-  for (const part of String(text || "").split(",")) {
+  for (const raw of String(text || "").split(",")) {
+    const k = /^\s*([A-Za-z]+)=/.exec(raw), part = k ? raw.slice(k[0].length) : raw;
     const a = part.indexOf(":"); if (a < 1) continue;
     const b = part.indexOf(":", a + 1); if (b < 0) continue;
-    const e = cleanEntry({ id: part.slice(0, a), label: part.slice(a + 1, b), configDir: part.slice(b + 1) });
+    const e = cleanEntry({ id: part.slice(0, a), kind: k ? k[1] : "claude", label: part.slice(a + 1, b), configDir: part.slice(b + 1) });
     if (e) out.push(e);
   }
   return dedupe(out);
@@ -54,22 +65,27 @@ function parseFile(text) {
   return dedupe(arr.map(cleanEntry));
 }
 const defaultFile = (env = process.env) => env.BYX_ACCOUNTS_FILE || path.join(env.BYX_DATA || path.join(__dirname, "data"), "accounts.json");
+/** Both places are read and added together: the environment variable first, then the data file (Settings writes it). An id in both is the environment variable's. */
 function load(env = process.env) {
-  if (typeof env.BYX_ACCOUNTS === "string" && env.BYX_ACCOUNTS.trim()) return parseAccounts(env.BYX_ACCOUNTS);
-  try { return parseFile(fs.readFileSync(defaultFile(env), "utf8")); } catch { return []; }
+  const fromEnv = typeof env.BYX_ACCOUNTS === "string" && env.BYX_ACCOUNTS.trim() ? parseAccounts(env.BYX_ACCOUNTS) : [];
+  let fromFile = []; try { fromFile = parseFile(fs.readFileSync(defaultFile(env), "utf8")); } catch { /* no file yet */ }
+  return dedupe([...fromEnv, ...fromFile]);
 }
 
 const COPILOT = Object.freeze({ id: "copilot", kind: "copilot", label: "GitHub Copilot", dir: null, color: colorFor("copilot"), default: false, terminal: Object.freeze({ cli: "copilot", dir: ".copilot" }) });
-let ROWS = [], BY_ID = new Map(), EXTRA = [];
-const all = () => [...ROWS, COPILOT, ...EXTRA];
+const CODEX = Object.freeze({ id: "codex", kind: "codex", label: "OpenAI Codex", dir: null, color: colorFor("codex"), default: false, terminal: Object.freeze({ cli: "codex", dir: ".codex" }) });
+let ROWS = [], BY_ID = new Map(), EXTRA = [], CLIS = [];       // ROWS: Claude logins; CLIS: further Copilot / Codex logins listed by the person
+const all = () => [...ROWS, COPILOT, CODEX, ...CLIS, ...EXTRA];
 const reindex = () => { BY_ID = new Map(all().map((r) => [r.id, r])); };
 
 /** (Re)build the table. `spec` is the BYX_ACCOUNTS text (or a parsed list); left out, the environment and the data file are read. Called once at start-up; tests call it with their own. */
 function configure(spec) {
   const entries = Array.isArray(spec) ? dedupe(spec.map(cleanEntry)) : typeof spec === "string" ? parseAccounts(spec) : load();
-  const own = entries.find((e) => e.id === "default");
-  const rows = [{ id: "default", kind: "claude", label: own ? own.label : "Claude", dir: own ? own.dir : null, default: true }, ...entries.filter((e) => e.id !== "default").map((e) => ({ id: e.id, kind: "claude", label: e.label, dir: e.dir, default: false }))];
+  const claude = entries.filter((e) => e.kind === "claude");
+  const own = claude.find((e) => e.id === "default");
+  const rows = [{ id: "default", kind: "claude", label: own ? own.label : "Claude", dir: own ? own.dir : null, default: true }, ...claude.filter((e) => e.id !== "default").map((e) => ({ id: e.id, kind: "claude", label: e.label, dir: e.dir, default: false }))];
   ROWS = rows.map((r) => Object.freeze({ ...r, color: colorFor(r.id) }));
+  CLIS = entries.filter((e) => e.kind !== "claude").map((e) => Object.freeze({ id: e.id, kind: e.kind, label: e.label, dir: e.dir, default: false, color: colorFor(e.id), terminal: Object.freeze({ cli: e.kind, dir: e.kind === "codex" ? ".codex" : ".copilot" }) }));
   reindex();
 }
 configure();
@@ -77,7 +93,7 @@ configure();
 /** Providers added from Settings: rows of kind "api" kept apart from the built-in table. setExtra replaces the whole set; a row whose id is already taken is ignored. */
 function setExtra(rows) {
   EXTRA = [];
-  const taken = new Set([...ROWS.map((r) => r.id), COPILOT.id]);
+  const taken = new Set([...ROWS.map((r) => r.id), COPILOT.id, CODEX.id, ...CLIS.map((r) => r.id)]);
   for (const r of Array.isArray(rows) ? rows : []) { if (r && typeof r.id === "string" && !taken.has(r.id) && r.terminal) { taken.add(r.id); EXTRA.push(Object.freeze({ ...r })); } }
   reindex();
 }
@@ -89,6 +105,9 @@ const get = (id) => (typeof id === "string" ? BY_ID.get(id) || null : null);
 const isKnown = (id) => get(id) !== null;
 const isClaude = (id) => { const r = get(id); return !!r && r.kind === "claude"; };
 const isCopilot = (id) => { const r = get(id); return !!r && r.kind === "copilot"; };
+const isCodex = (id) => { const r = get(id); return !!r && r.kind === "codex"; };
+/** "claude" | "copilot" | "codex" | "api" for a known account, else "". */
+const kindOf = (id) => { const r = get(id); return r ? r.kind : ""; };
 const ids = () => all().map((r) => r.id);
 const claudeIds = () => ROWS.map((r) => r.id);
 /** Accounts a terminal can run Claude Code on: the Claude ones and the providers added in Settings. */
@@ -108,7 +127,11 @@ function terminalDir(id, home, env = process.env) {
     if (r.dir) return path.resolve(String(r.dir));
     return env.CLAUDE_CONFIG_DIR ? path.resolve(String(env.CLAUDE_CONFIG_DIR)) : null;
   }
-  return r.terminal && home ? path.join(String(home), r.terminal.dir) : null;       // copilot: its COPILOT_HOME; api: its own Claude config folder
+  if (r.kind === "codex" || r.kind === "copilot") {
+    if (r.dir) return path.resolve(String(r.dir));                                                    // a login of their own, listed with its own folder
+    if (r.kind === "codex" && env.CODEX_HOME) return path.resolve(String(env.CODEX_HOME));           // the folder codex itself would use
+  }
+  return r.terminal && home ? path.join(String(home), r.terminal.dir) : null;       // copilot: its COPILOT_HOME; codex: its CODEX_HOME; api: its own Claude config folder
 }
 /** The folder that holds a Claude account's sessions (sessions/<pid>.json, projects/...): its own folder, else CLAUDE_CONFIG_DIR, else ~/.claude. Null for an unknown or non-Claude account, or no home folder. */
 function configDir(id, home, env = process.env) {
@@ -145,4 +168,4 @@ function sentence(list = claudeIds()) {
   return list.length <= 1 ? list.join("") : list.slice(0, -1).join(", ") + " or " + list[list.length - 1];
 }
 
-module.exports = { configure, parseAccounts, parseFile, colorFor, FALLBACK_COLOR, get, isKnown, isClaude, isCopilot, isTaken, ids, claudeIds, terminalIds, chatIds, defaultId, color, label, terminalDir, configDir, terminalEnv, setExtra, publicList, sentence };
+module.exports = { configure, parseAccounts, parseFile, defaultFile, ID, colorFor, FALLBACK_COLOR, KIND_LABEL, get, isKnown, isClaude, isCopilot, isCodex, kindOf, isTaken, ids, claudeIds, terminalIds, chatIds, defaultId, color, label, terminalDir, configDir, terminalEnv, setExtra, publicList, sentence };

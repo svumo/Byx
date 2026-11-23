@@ -6,7 +6,10 @@ import { migrateOldPush, navTarget } from "./lib/push.js";
 import { createBus } from "./lib/bus.js";
 import { createSocket, getJson, postJson } from "./lib/socket.js";
 import { loadAttach, loadTerminals } from "./lib/data.js";
-import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyOrder } from "./lib/group.js";
+import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyOrder, statusOf, sessionTitle, relTime, accountColor } from "./lib/group.js";
+import { menu } from "./components.js";
+import { createMux } from "./ui/mux.js";
+import { readMux, saveMux, isMulti, MUX_MAX, open as muxOpen, close as muxClose, move as muxMove, follow as muxFollow, prune as muxPrune, setTab as muxSetTab } from "./lib/mux.js";
 import { cleanEarlierChats, EARLIER_ROUTE } from "./lib/earlierChats.js";
 import { loadAccent, saveAccent, applyAccent } from "./lib/accent.js";
 import * as Theme from "./lib/theme.js";
@@ -48,6 +51,7 @@ export function start(root) {
   const store = createStore({
     route: parseRoute(location.hash), earlierChats: [], projects: [], servers: [], attach: {}, terms: {},
     v2terms: [], termAccounts: [], termModes: [], termsLoaded: false,   // Claude terminals from the terminal bridge (v2_term_*); `terms` above is Fleet's GET /api/terminals. Chats are exactly these terminals (termRows(v2terms) where a screen wants chat rows); earlierChats is the read-only history
+    mux: readMux(ls.get("byx.v2.mux", "")),             // the split view: which chats are open side by side (lib/mux.js), kept per browser
     sidebar: readSidebar(ls.get("byx.v2.sidebar", "")),   // folded projects and their order: saved on the server per login, cached here so the first paint is right
     account: accountOrDefault(ls.get("byx.v2.account", "")), conn: "connecting", panel: ls.get("byx.v2.panel", "1") === "1",
   });
@@ -63,7 +67,7 @@ export function start(root) {
         if (m.type === "v2_term_state" && !prev.some((t) => t.id === m.id)) ws.send({ type: "v2_term_list" });   // a terminal we have not heard of: fetch the full list
         bus.emit(m.type, m); return;
       }
-      if (m.type === "ver") { if (ver === null) ver = m.v; else if (m.v !== ver) { if (!views.fresh.composer.hasContent() && !views.term.composer.hasContent()) location.reload(); } return; }
+      if (m.type === "ver") { if (ver === null) ver = m.v; else if (m.v !== ver) { if (!views.fresh.composer.hasContent() && !views.term.composer.hasContent() && !views.mux.hasContent()) location.reload(); } return; }
       if (m.type === "v2_settings") {
         const a = m.settings && m.settings.accent;
         if (a && a.toLowerCase() !== accent.toLowerCase()) setAccent(a, false);
@@ -71,7 +75,7 @@ export function start(root) {
         if (m.settings && m.settings.sidebar) setSidebar({ ...store.get().sidebar, ...m.settings.sidebar }, false);
       } else if (m.type === "attach_note" || m.type === "attach_pending") {
         if (m.type === "attach_note") refreshAttach();
-        for (const n of m.type === "attach_pending" ? m.pending || [] : [m]) if (isTermId(String(n.chat))) views.term.attachNote(n);     // a terminal chat's chips are drawn by its own view
+        for (const n of m.type === "attach_pending" ? m.pending || [] : [m]) if (isTermId(String(n.chat))) { views.term.attachNote(n); views.mux.attachNote(n); }     // a terminal chat's chips are drawn by its own view
         return;
       }
       bus.emit(m.type, m);
@@ -81,12 +85,39 @@ export function start(root) {
   const nav = (hash) => { location.hash = hash; };
   const newChat = (projectPath) => nav("#/new" + (projectPath ? "?project=" + encodeURIComponent(projectPath) : ""));
 
+  // ---- the multiplexer: several chats open at once, one window each. State and rules in lib/mux.js (saved per browser); the windows are drawn by ui/mux.js.
+  const hashOf = (id) => "#/sessions/" + encodeURIComponent(id);
+  const setMux = (next, extra) => { if (next === store.get().mux && !extra) return; ls.set("byx.v2.mux", saveMux(next)); store.set({ mux: next, ...(extra || {}) }); };
+  // Moves the page to a chat and changes the windows in one step (the route is set with them, so nothing draws a half-changed state while the hash event is on its way).
+  const go = (hash, next) => { location.hash = hash; setMux(next, { route: parseRoute(hash) }); };
+  const curChat = () => { const r = store.get().route; return r.dest === "sessions" && isTermId(r.id) ? r.id : ""; };
+  function openBeside(id) { const st = store.get(); go(hashOf(id), muxOpen(st.mux, id, curChat())); }
+  function besideMenu(anchor) {
+    const st = store.get(), full = isMulti(st.mux) && st.mux.ids.length >= MUX_MAX, taken = isMulti(st.mux) ? st.mux.ids : [curChat()];
+    const rank = (s) => { const k = statusOf(s); return k === "needs" ? 0 : k === "running" ? 1 : 2; };
+    const rows = termRows(st.v2terms).filter((s) => !taken.includes(s.id)).sort((a, b) => rank(a) - rank(b) || (b.lastAt || b.started || 0) - (a.lastAt || a.started || 0)).slice(0, 14);
+    menu(anchor, [{ title: full ? "All " + MUX_MAX + " windows are open: replace the focused one with" : "Open beside" },
+      ...(rows.length ? rows.map((s) => ({ label: sessionTitle(s), value: s.id, hint: statusOf(s) === "running" ? "running" : statusOf(s) === "needs" ? "needs you" : relTime(s.lastAt || s.started), dot: accountColor(s.account || s.acc || "") })) : [{ title: "No other chats to open" }])],
+      (it) => openBeside(it.value));
+  }
+  const muxCb = {
+    onFocus: (id) => { const m = store.get().mux; if (isMulti(m) && m.focus !== id) go(hashOf(id), { ...m, focus: id }); },
+    onClose: (id) => { const r = muxClose(store.get().mux, id); if (r.last) go(hashOf(r.last), r.mux); else setMux(r.mux); },
+    onMove: (id, before) => setMux(muxMove(store.get().mux, id, before)),
+    onTab: (id, tab) => setMux(muxSetTab(store.get().mux, id, tab)),
+    onMode: (mode) => setMux({ ...store.get().mux, mode }),
+    onAdd: (anchor) => besideMenu(anchor),
+    onNew: (id) => { const s = (store.get().v2terms || []).find((t) => t.id === id); newChat((s && s.cwd) || ""); },      // the new chat takes this window (the route follows the focused one)
+    onExit: () => { const m = store.get().mux; go(hashOf(m.focus || m.ids[0]), { ...m, ids: [], focus: "", tabs: {} }); },
+  };
+  function flashAny(id, kind, text) { if (!views.mux.flashFor(id, kind, text)) views.term.flashFor(id, kind, text); }
+
   // The sidebar footer shows the account you are acting as: the open terminal chat's own, else the one new chats start on.
   const viewState = () => {
     const st = store.get();
     return { ...st, sessions: termRows(st.v2terms), account: viewAccount({ routeId: st.route.id, terms: st.v2terms, own: null, fallback: accountOrDefault(ls.get("byx.v2.account", "")) }) };
   };
-  const sidebar = createSidebar({ store: { get: viewState }, nav, newChat, refreshLists: () => loadLists(), setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), createProject });
+  const sidebar = createSidebar({ store: { get: viewState }, nav, newChat, openBeside, refreshLists: () => loadLists(), setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), createProject });
   const openAttach = (session, tab) => openAttachPicker({ ws, getState: () => store.get(), session, tab, onApplied: refreshAttach });
   const panel = createPanel({ openAttach, useFile: (rel) => views.term.composer.insertText(atPath(rel)), web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) } });
   const togglePanel = () => { const v = !store.get().panel; ls.set("byx.v2.panel", v ? "1" : "0"); store.set({ panel: v }); };
@@ -96,16 +127,17 @@ export function start(root) {
   const onTogglePanel = () => { if (narrowPanel.matches) setSheet(!sheet); else togglePanel(); };
   let lastStats = "";
   const views = {
-    earlier: createEarlierChatView({ ws, bus, getState: () => store.get(), nav, noteFor(id, kind, text) { views.term.flashFor(id, kind, text); } }),
+    earlier: createEarlierChatView({ ws, bus, getState: () => store.get(), nav, noteFor(id, kind, text) { flashAny(id, kind, text); } }),
     fresh: createNewChat({ ws, bus, getState: () => store.get(), nav }),
-    term: createTermView({ ws, bus, getState: () => store.get(), onTogglePanel, setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
+    term: createTermView({ ws, bus, getState: () => store.get(), nav, refreshTerms, onTogglePanel, onSplit: besideMenu, setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
+    mux: createMux({ ws, bus, getState: () => store.get(), nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists() }),
     library: createLibrary({ getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true) }),
     memory: createClaudeMemory(),
     security: createSecurity({ getState: () => store.get() }),
     changelog: createChangelog(),
     soon: createPlaceholder(),
-    settings: createSettings({ getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true) }),
+    settings: createSettings({ getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }) }),
   };
   // The accent lives on the server per login (so phone and desktop match); localStorage stays as the first-paint fallback.
   function setSidebar(next, save) {
@@ -158,9 +190,11 @@ export function start(root) {
   root.replaceChildren(app);
   // The menu button: on a phone it opens the drawer; on a desktop it brings back a sidebar that was folded away.
   const phone = window.matchMedia ? window.matchMedia("(max-width: 899px)") : { matches: false };
+  addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === "\\" && !(e.target.closest && e.target.closest(".raw-screen"))) { e.preventDefault(); document.dispatchEvent(new CustomEvent("byx:sidebar")); } });      // Ctrl+\ : more room, and back
   document.addEventListener("byx:sidebar", () => { if (phone.matches) app.classList.toggle("app--drawer"); else setLayout({ hidden: !readLayout(store.get().sidebar).hidden }); });
 
-  let shown = null;
+  let shown = null, lastRouteId = null;
+  if (phone.addEventListener) phone.addEventListener("change", () => render(store.get()));      // a phone shows one chat; a wide window brings the split back
   function show(key) { if (shown !== key) { if (shown && views[shown].hide) views[shown].hide(); shown = key; main.replaceChildren(views[key].el); } }
 
   function render(st) {
@@ -172,8 +206,17 @@ export function start(root) {
       location.replace(pick ? "#/sessions/" + encodeURIComponent(pick.id) : "#/new"); return;
     }
     if (key === "term" && isTermId(r.id)) ls.set("byx.v2.last", r.id);
+    // Split view: two or more chats open side by side (not on a phone, which shows the one chat the route names). Opening another chat from the sidebar or a link
+    // puts it in the focused window; a chat that no longer exists closes its window. The windows change first, then this draws again.
+    const routeChanged = lastRouteId !== r.id; lastRouteId = r.id;
+    if (key === "term" && isMulti(st.mux) && !phone.matches) {
+      let next = routeChanged ? muxFollow(st.mux, r.id) : st.mux;
+      if (st.termsLoaded) { const p = muxPrune(next, st.v2terms.map((t) => t.id)); if (p.mux !== next) { next = p.mux; if (p.last) { go(hashOf(p.last), next); return; } } }
+      if (next !== st.mux) { setMux(next); return; }
+      key = "mux";
+    }
     show(key);
-    views[key].update(st);
+    if (key === "mux") views.mux.update(st, st.mux); else views[key].update(st);
     sidebar.draw(viewState());
     // The right panel is the terminal chat's: drawn from its summary (termAsSession) and the server's terminal and browser status.
     const tpanel = key === "term" ? terminalPanelData(st, r.id) : null;
@@ -187,7 +230,7 @@ export function start(root) {
     app.style.setProperty("--sidebar-w", lay.width + "px"); app.style.setProperty("--panel-w", lay.panelWidth + "px");
     app.classList.toggle("app--sb-off", lay.hidden); rzSidebar.set(lay.width); rzPanel.set(lay.panelWidth);
     if (showPanel || sheetOn) panel.draw(st, tpanel.session, tpanel);
-    const tsum = key === "term" ? st.v2terms.find((t) => t.id === r.id) : null;
+    const tsum = key === "term" || key === "mux" ? st.v2terms.find((t) => t.id === r.id) : null;
     const earlier = key === "earlier" ? (st.earlierChats || []).find((c) => c.id === r.id) : null;
     document.title = (earlier ? (earlier.name || "Earlier chat") + " (read-only) · " : tsum ? (tsum.title || tsum.name || "Terminal") + " · " : "") + "Byx";
   }

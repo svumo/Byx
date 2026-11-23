@@ -21,7 +21,7 @@ const { createAttachNotes } = require("./attach-notes");      // what each chat 
 const { createRestarts } = require("./term-restarts");          // the model and mode chips
 const { spendOf } = require("./term-spend");                 // tokens used and the API-equivalent cost, from the chat's items
 const { loadPrices } = require("../prices");
-const { earlierHandoffText } = require("./earlier-handoff");
+const { earlierHandoffText, carryOnText } = require("./earlier-handoff");
 const { createScreenNeeds } = require("./screen-needs");      // what a terminal is waiting for, read off its screen
 const { answerForm, FormError } = require("./form-answer");
 const { modeOfRows } = require("./screen-mode");              // the permission mode Claude Code's footer line shows
@@ -73,7 +73,7 @@ function createBridge(o) {
   function watcherFor(id) {
     let w = W.get(id); if (w) return w;
     const t = terms.get(id); if (!t) return null;
-    w = { id, cop: ACC.isCopilot(t.account), subs: new Set(), events: null, failure: null, permMode: null, model: "", norm: null, trFile: null, trOff: 0, partialRead: false, hotUntil: 0,
+    w = { id, cop: ACC.isCopilot(t.account) || ACC.isCodex(t.account), cli: ACC.isCodex(t.account) ? "codex" : ACC.isCopilot(t.account) ? "copilot" : null, subs: new Set(), events: null, failure: null, permMode: null, model: "", norm: null, trFile: null, trOff: 0, partialRead: false, hotUntil: 0,
       markers: [], title: null, titleAt: 0, titleKey: "", last: null, lastStatus: undefined, lastPushKey: "", lastNeedsOpts: null, needsKey: "",
       scr: sn.newState() };                                                                                                            // scr: what the screen shows (v2/screen-needs.js)
     w.hook = (m) => { if (!m || m.type === "out") return; if (m.type === "gone") return dropWatcher(id); setImmediate(() => update(w)); };
@@ -116,7 +116,7 @@ function createBridge(o) {
   function readTail(w, file) {
     let st; try { st = fs.statSync(file); } catch { return null; }
     let reset = false;
-    const mk = () => (w.cop ? require("./copilot-transcript") : TR).createNormalizer();
+    const mk = () => (w.cli === "codex" ? require("./codex-transcript") : w.cop ? require("./copilot-transcript") : TR).createNormalizer();
     if (w.trFile !== file || st.size < w.trOff) { w.norm = mk(); w.trFile = file; w.trOff = 0; w.partialRead = false; reset = true; }
     if (!w.norm) { w.norm = mk(); w.trOff = 0; reset = true; }
     let changed = [];
@@ -168,7 +168,7 @@ function createBridge(o) {
     const rec = told.get(t.id);                                               // the project a chat was made in is kept with it: a worktree's folder is not inside the project
     return { id: t.id, name: i.name, cwd: i.cwd, project: rec ? rec.project : projectOf(i.cwd), account: i.account || "", model: i.model || w.model || "", permissionMode: w.permMode || i.permissionMode, source: i.source, workflow: i.wf || null, status,
       needs: status === "needs_you" ? sn.needsOf(w, t) : null, failure: status === "failed" ? w.failure : null, live: !!i.live, pid: i.pid || null, turns: i.turns || 0, sid: i.sid || null,
-      title: w.title || null, createdAt: i.createdAt, lastActiveAt: i.lastActiveAt || null, exitCode: i.exitCode == null ? null : i.exitCode, outside: i.outside || null };
+      title: w.title || null, createdAt: i.createdAt, lastActiveAt: i.lastActiveAt || null, exitCode: i.exitCode == null ? null : i.exitCode, outside: i.outside || null, needsLogin: !!i.needsLogin };      // needsLogin: the tool is showing its own sign-in screen (Byx only reads that off the screen)
   }
 
   // Recompute one terminal; tell whoever needs to know (subscribers, everyone for the compact state, web push).
@@ -353,7 +353,7 @@ function createBridge(o) {
     const dialog = sn.dialogOf(w, t);
     if (!dialog) throw bad("the question is not on the screen (answer it in the terminal)", "no_prompt");
     const opt = pickOption(dialog, choice, m.n | 0); if (!opt) throw bad(choice === "option" ? "that option is not on the screen" : "this prompt does not offer " + choice, "not_offered");
-    // Copilot: a digit on an accept row answers at once; on a "No, and tell Copilot..." row it only moves the cursor and Enter opens a feedback box, so a refusal is Esc.
+    // Copilot: a digit on an accept row answers at once; on a "No, and tell Copilot..." row it only moves the cursor and Enter opens a feedback box, so a refusal is Esc. Codex: its "No, and tell Codex what to do differently" row is Esc too.
     terms.write(t.id, w.cop && choice === "deny" ? "\x1b" : String(opt.n)); sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
   }
   function cwdFor(m) {
@@ -419,6 +419,28 @@ function createBridge(o) {
     const out = await opCreate({ cwd, account, name: String(chat.name || "Earlier chat").slice(0, 60), text, permissionMode: "default" });
     return { ...out, handoff: { from: chat.id, turns: HANDOFF_TURNS, folderFellBack: fellBack, cwd: chat.cwd || "" } };
   }
+  // "Carry on in a new chat" from a chat of this console (any tool): a NEW terminal, on the account asked for (default: the same one), that starts with a note made from the
+  // old chat's last turns and its newest compaction summary. Only when a person presses it; nothing watches a limit or moves work by itself. The old chat is not touched.
+  const toolOf = (account) => (ACC.isCodex(account) ? "OpenAI Codex" : ACC.isCopilot(account) ? "GitHub Copilot" : "Claude");
+  async function opCarryOn(m) {
+    const { t, w } = need(m.id), info = terms.info(t);
+    let cwd = "", fellBack = false;
+    try { cwd = cwdFor({ cwd: info.cwd }); if (!dirExists(cwd)) throw new Error("gone"); } catch { cwd = home; fellBack = true; }
+    if (!cwd) throw bad("there is no folder to start the terminal in", "failed");
+    const account = m.account ? String(m.account) : info.account || defaultAccount() || "";
+    const items = snapshotOf(w, 300).items;
+    const text = carryOnText({ name: info.name, cwd: info.cwd, fellBack, from: { tool: toolOf(info.account), account: info.account || "" }, to: { tool: toolOf(account), account }, items }, { n: HANDOFF_TURNS });
+    const out = await opCreate({ cwd, account, name: String((info.name || "Chat") + " (carried on)").slice(0, 60), text, permissionMode: "default" });
+    return { ...out, handoff: { from: t.id, turns: HANDOFF_TURNS, folderFellBack: fellBack, cwd: info.cwd || "", compacted: items.some((i) => i && i.type === "compact") } };
+  }
+  function carryOnce(m) {
+    if (m.rid == null || m.rid === "") return opCarryOn(m);
+    const k = "chat:" + String(m.id) + "|" + String(m.rid).slice(0, 80), t = now();
+    for (const [kk, v] of continuing) if (t - v.at > 300000) continuing.delete(kk);
+    const hit = continuing.get(k); if (hit) return hit.p;
+    const p = opCarryOn(m); continuing.set(k, { at: t, p }); p.catch(() => continuing.delete(k));
+    return p;
+  }
   // The same request id for the same earlier chat starts ONE terminal: a retry (a lost answer, a second click, a reconnect) gets the first answer back.
   // A request that failed is forgotten at once, so trying again works. Entries live five minutes.
   const continuing = new Map();                                     // "<earlier chat id>|<request id>" -> { at, p }
@@ -467,6 +489,7 @@ function createBridge(o) {
         case "answer": { const r = await opAnswer(m); out({ type: "v2_term_ack", id: m.id, ...r }); break; }
         case "create": out({ ...(await opCreate(m)) }); break;
         case "continue": out({ ...(await continueOnce(m)) }); break;
+        case "carry_on": out({ ...(await carryOnce(m)) }); break;
         case "resume": { const r = opResume(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); break; }
         case "stop": { const r = opStop(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); break; }
         case "model": { const r = await opModel(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); break; }

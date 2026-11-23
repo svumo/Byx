@@ -26,7 +26,7 @@ test("terminals API and /term-ws are behind identity, second factor and CSRF che
   assert.equal((await req(port, "GET", "/api/terminals", { "tailscale-user-login": "evil@example.com" })).status, 403);
   // unlocked (the helper already did the second factor): the list works and exposes only what the UI needs
   const list = JSON.parse((await req(port, "GET", "/api/terminals", { cookie })).body);
-  assert.equal(list.ok, true); assert.deepEqual(list.accounts, ["default", "copilot"], "the default Claude account, plus the Copilot CLI"); assert.deepEqual(list.terminals, []);
+  assert.equal(list.ok, true); assert.deepEqual(list.accounts, ["default", "copilot", "codex"], "the default Claude account, plus the Copilot and Codex CLIs"); assert.deepEqual(list.terminals, []);
   assert.ok(list.modes.includes("plan") && !list.modes.includes("bypassPermissions"), "bypassPermissions is not offered unless BYX_ALLOW_BYPASS=1");
   assert.equal(await wsTry(port, "/term-ws?id=t1", { cookie }), "closed:4404", "unknown terminal id is closed with 4404");
   assert.equal(await wsTry(port, "/term-ws?id=../../x", { cookie }), "closed:4404", "malformed id is refused as unknown");

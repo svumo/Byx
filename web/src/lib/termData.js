@@ -176,7 +176,7 @@ const FRIENDLY = { allow_once: "Allow once", allow_task: "Allow for this task", 
  * needs -> what to draw. Every numbered line on the screen is a button; a button always answers with the number that line has on
  * the screen ({ choice:"option", n }), so two similar lines can never be mixed up. `null` when nothing is waiting.
  */
-export function needsView(needs) {
+export function needsView(needs, tool = "Claude") {      // tool: "Claude", "Copilot" or "Codex", the name in the card's default title
   if (!needs) return null;
   const options = Array.isArray(needs.options) ? needs.options : [];
   let primary = false;
@@ -189,7 +189,7 @@ export function needsView(needs) {
   if (!primary && buttons.length && !buttons[0].danger) buttons[0].primary = true;
   const kind = ["question", "plan", "review", "startup"].includes(needs.kind) ? needs.kind : "permission";
   const q = String(needs.question || "").trim(), msg = String(needs.message || "").trim();
-  const dflt = { question: "Claude is asking you a question", plan: "Claude wants to exit plan mode", review: "Submit your answers?", startup: "Claude Code is waiting for you in the terminal" }[kind] || "Claude needs your permission";
+  const dflt = { question: tool + " is asking you a question", plan: tool + " wants to exit plan mode", review: "Submit your answers?", startup: tool + " is waiting for you in the terminal" }[kind] || tool + " needs your permission";
   const deny = kind === "permission" ? buttons.find((b) => b.choice === "deny") : null;       // Deny with a note: pressing it ends the prompt, and the note is sent as the next message
   const out = { kind, title: q || msg || dflt, message: q && msg && q !== msg ? msg : "", buttons, onScreen: buttons.length > 0, denyN: deny ? deny.n : null, via: needs.via === "hook" ? "hook" : null,
     held: needs.via === "hook" ? { tool: String(needs.tool || ""), preview: String(needs.preview || "") } : null,

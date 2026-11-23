@@ -1,0 +1,75 @@
+// Settings > Accounts > Share my setup between accounts. One tickbox: every account of Claude Code, GitHub Copilot and OpenAI Codex gets the same instructions, skills and MCP
+// servers. Files are linked (never over something an account already has), MCP servers are passed when a chat starts, no login is ever opened. Server: v2/shared-setup.js.
+// Everything the server sends goes in as text.
+import { h, clear } from "../lib/dom.js";
+import { button, switchEl } from "../components.js";
+import { getJson, postJson } from "../lib/socket.js";
+import { ITEMS, stateWord, summaryLine, resultLine, mcpTools, importable, itemName } from "../lib/sharedData.js";
+import { toolName } from "../lib/loginsData.js";
+
+const URL_ = "/api/v2/shared";
+
+export function createSharedSetup() {
+  let v = null, note = "", noteBad = false, busy = false, loadedAt = 0, draft = null;
+  const el = h("div", { class: "prov lg sh" });
+
+  async function load(force) {
+    if (busy || (!force && v && Date.now() - loadedAt < 15000)) return;
+    const r = await getJson(URL_); loadedAt = Date.now();
+    if (r && r.ok) { v = r; if (draft === null) draft = r.instructions || ""; } else if (!v) v = { failed: true, accounts: [], sources: {}, mcp: { servers: [] }, items: {} };
+    draw();
+  }
+  const say = (t, bad) => { note = t; noteBad = !!bad; draw(); };
+  async function send(body, done) {
+    busy = true; say("Working…"); const r = await postJson(URL_, body); busy = false;
+    if (r && r.ok) { v = r.view || r; draft = (r.view || r).instructions || ""; note = done ? done(r) : resultLine(r); noteBad = !!(r.problems && r.problems.length); draw(); return; }
+    say((r && r.error) || "That did not work.", true);
+  }
+
+  const tick = (label, checked, onChange, hint) => h("label", { class: "sh-tick" }, switchEl({ checked, onChange, label }), h("span", null, h("b", null, label), hint ? h("span", { class: "sh-hint" }, hint) : null));
+
+  function accountsTable() {
+    if (!v.enabled || !v.accounts.length) return null;
+    return h("div", { class: "sh-grid" }, ...v.accounts.map((a) => h("div", { class: "acc-card" },
+      h("div", { class: "acc-h" }, h("b", null, a.label), h("span", { class: "grow" }), h("span", { class: "st st--idle" }, toolName(a.kind))),
+      ...(a.rows.filter((r) => r.state !== "no-source").length ? a.rows.filter((r) => r.state !== "no-source").map((r) => { const [t, tone] = stateWord(r.state); return h("div", { class: "kv" }, h("span", null, itemName(r.item)), h("b", { class: "sh-st sh-st--" + tone }, t)); }) : [h("div", { class: "kv" }, h("span", null, "Nothing in the shared folder for this tool yet"), h("b", null, "-"))]))));
+  }
+  function instructionsBox() {
+    const seed = importable(v);
+    return h("div", { class: "sh-box" },
+      h("b", null, "Shared instructions"),
+      h("p", { class: "set-p" }, "Written once here; every account reads it as its own instructions file. Anything an account already has in its own file stays as it is."),
+      (() => { const t = h("textarea", { class: "field sh-text", rows: "7", maxlength: "20000", name: "shared-instructions", "aria-label": "Shared instructions", placeholder: "For example: answer briefly, use British spelling, run the tests before saying done." }); t.value = draft || ""; t.addEventListener("input", () => { draft = t.value; }); return t; })(),
+      h("div", { class: "prov-btns" },
+        button("Save instructions", { variant: "primary", disabled: busy, onClick: () => send({ op: "instructions", text: draft || "" }, () => "Saved. Every account that has no instructions of its own now uses them.") }),
+        ...seed.map((a) => button("Start from " + a.label + "'s file", { variant: "ghost", disabled: busy, title: "Copies this account's own instruction file into the shared one (once, you can edit it after)", onClick: () => send({ op: "import", account: a.id }, () => "Copied from " + a.label + ". Its own file was left as it was.") }))));
+  }
+  function mcpBox() {
+    if (!v.items.mcp) return null;
+    const s = v.mcp.servers;
+    return h("div", { class: "sh-box" },
+      h("b", null, "MCP servers"),
+      s.length ? null : h("p", { class: "set-p" }, "None listed yet. Servers are read from " + v.mcp.file + " (an mcpServers list, the same shape Claude Code's .mcp.json uses); add one there and it is passed to the next chat on every account."),
+      ...s.map((x) => h("div", { class: "kv" }, h("span", { class: "mono" }, x.name), h("b", null, mcpTools(x) + (x.why ? "  -  " + x.why : "")))),
+      s.length ? h("p", { class: "set-p" }, "A server with a secret in it (an environment value or a header) goes to Claude only, which fills the secret in itself. For Copilot and Codex, add that one inside the tool.") : null);
+  }
+
+  function draw() {
+    clear(el);
+    if (!v) { return; }
+    if (v.failed) { el.append(h("p", { class: "prov-note prov-note--bad", role: "status" }, "Could not load the shared setup from the server.")); return; }
+    el.append(
+      h("h2", { class: "set-h" }, "Share my setup between accounts"),
+      h("p", { class: "set-p" }, "Tick this and every account, whichever tool it is, starts with the same instructions, skills and MCP servers, so a second login is not a blank install. It never touches a login, never replaces a file an account already has, and untick removes only the links it made. Chat history is not shared: each tool keeps its own. To bring a conversation across, use Carry on in a new chat."),
+      tick("Share my setup between accounts", v.enabled, (on) => send({ op: "set", enabled: on }), summaryLine(v)));
+    if (v.enabled) {
+      el.append(h("div", { class: "sh-items" }, ...ITEMS.map((i) => tick(i.label, !!v.items[i.key], (on) => send({ op: "set", items: { [i.key]: on } }), i.hint + (i.key !== "mcp" && v.sources[i.key] !== undefined ? "  (" + (typeof v.sources[i.key] === "number" ? v.sources[i.key] + " in the shared folder" : v.sources[i.key] ? "file found" : "no file yet") + ")" : "")))),
+        h("div", { class: "kv" }, h("span", null, "Shared folder"), h("b", { class: "mono" }, v.dir)),
+        accountsTable(), v.items.instructions ? instructionsBox() : null, mcpBox(),
+        h("div", { class: "prov-btns" }, button("Check again", { variant: "ghost", disabled: busy, onClick: () => send({ op: "recheck" }) })));
+    }
+    if (note) el.append(h("div", { class: "prov-note" + (noteBad ? " prov-note--bad" : ""), role: "status" }, note));
+  }
+  draw();
+  return { el, update() { load(false); } };
+}

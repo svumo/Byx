@@ -6,11 +6,49 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- **Settings → Accounts**: add, rename and remove logins of Claude Code, GitHub Copilot and OpenAI Codex without editing environment variables. Pick the tool, name the account, and Byx makes its login folder and lists it in New chat at once (no restart). **Sign in** opens a chat on that account at its Terminal tab; while a tool is on its own sign-in screen the chat says "This account is not signed in". Several accounts of one tool are supported. Removing an account leaves its folder and login alone.
+- `GET/POST /api/v2/logins`, behind the same login and second factor as the rest. Accounts added in Settings are saved in `data/accounts.json` and are read together with `BYX_ACCOUNTS` (the variable wins on an id clash).
+- **Carry a chat on in a new chat**: the account chip under the composer opens a menu of your accounts; picking one starts a new chat there with a note of the old chat's last turns and its newest compaction summary. Works between Claude, Copilot and Codex in any direction, only when pressed, and leaves the old chat alone (`v2_term_carry_on`). See [docs/accounts.md](docs/accounts.md#carrying-a-chat-on-in-a-new-chat), which also has a table of what each tool gets in Byx.
+- **Share my setup between accounts** (Settings → Accounts, off until ticked): one set of instructions, skills, commands, agents and MCP servers for every Claude, Copilot and Codex account. Files are linked into each account's folder only where nothing exists yet (junction for folders; symbolic link or, where Windows refuses those, a hard link for a file), never over a real file or a link of yours; unticking removes only Byx's own links. MCP servers from `~/.byx/mcp.json` are passed as launch flags (Claude `--mcp-config`, Copilot `--additional-mcp-config`, Codex `-c mcp_servers`); a server with a secret goes to Claude only. `GET/POST /api/v2/shared`, `BYX_SHARED`. Chat history is not shared.
+- A chat link can open on the Terminal tab: `#/sessions/<id>?tab=term`.
+- A button at the top-left of every chat header and of the split view toolbar hides the left sidebar to give the chat more room, and brings it back (Ctrl+\ does the same, except inside the raw terminal). It was only reachable from the small icon at the bottom of the sidebar, and the way back appeared only once the sidebar was hidden.
+- Split view: open up to four chats side by side (or stacked) and work in them at the same time. Each window is a full chat with its own tab strip (Chat, Context, Browser, Terminals, Files, Process), a grip to drag it to a new place, a close button and a "New chat" button; the toolbar above picks Auto grid, Side by side or Stacked and adds or exits the split. Open a chat beside the current one with the new button on a sidebar row or in the chat header. The layout is remembered per browser, and a phone still shows one chat at a time.
 - A "Terminate session" button on the Process tab of a chat's side panel. The first click arms it ("Click again to terminate"), the second ends the terminal process; the chat stays in the sidebar and can be resumed.
 
 ### Fixed
 
+- Copilot and Codex chats no longer get Claude's choices and wording: the model menu lists that tool's models, the mode menu leaves out "Edits allowed" (the server already refused it), a model change on them counts as a restart like the server does, and the placeholder, status and error sentences, Fleet and Details name the right tool.
+- The previous chat's question card stayed on screen after switching to another chat.
 - Tapping a push notification opened the Tasks inbox instead of the chat it was about. Every notification now carries the link of its own chat.
+
+Found by running the real, unauthenticated `codex` 0.171.0 in a terminal:
+
+- Codex exits at once when its `CODEX_HOME` folder does not exist; Byx now creates it first.
+- Codex refuses to start with `--add-dir` when its sandbox ends up read-only (an untrusted folder); Byx no longer passes it.
+- A Codex chat counted as ready while Codex was still on its loading splash, just before the sign-in screen. It now waits for the screen to settle.
+
+### Changed
+
+- The sidebar shows each project's newest 3 chats, plus any chat that is running or waiting on you, any that was last active in the last 15 minutes, and the chat you have open. The rest fold behind "Show N older chats". The count on the project still shows the total, and searching or reordering shows everything.
+
+## [1.2.0] - 2026-11-22
+
+### Added
+
+- **OpenAI Codex CLI** as a third kind of terminal chat, next to Claude Code and GitHub Copilot. Byx finds the session file Codex writes (it chooses its own id and creates the file at the first message), shows it as a chat (messages, thinking summaries, tool calls, turn end, context use), reads approval questions off the screen as cards, and resumes with `codex resume <id>`. Modes map to Codex's sandbox and approval flags (plan = read-only, ask each time = workspace-write, bypass only with `BYX_ALLOW_BYPASS=1`), the model is a launch flag, and Esc stops a turn. `BYX_CODEX_BIN` points at the program. **Built without a Codex account**, from the open-source sources, the public session-file format and the unauthenticated `codex` 0.171.0; not yet run against a signed-in session. See [docs/codex.md](docs/codex.md).
+- **Several logins of Copilot and Codex**, like Claude: `codex=id:Label:folder` and `copilot=id:Label:folder` entries in `BYX_ACCOUNTS`, or `"kind"` in `data/accounts.json`. Each login is launched with its own `CODEX_HOME` / `COPILOT_HOME`.
+- Every `OPENAI_*` and `CODEX_*` variable is removed from a Codex terminal's environment, so a key in the host environment cannot replace the chosen login.
+- [docs/accounts.md](docs/accounts.md): how several logins work across the three tools, and what Byx never does with them.
+
+### Changed
+
+- README, `docs/COMPLIANCE.md`, `docs/SETTINGS.md` and `docs/copilot.md` now describe multiple accounts and all three tools (the Copilot page was marked stale).
+- Account ids `copilot` and `codex` are reserved for the built-in accounts.
+
+### Known limits
+
+- Two brand-new Codex chats started in the same folder, before either has had its first message, can swap session files.
+- The Windows sandbox set-up prompt and the keys Codex's approval dialog takes are untested on a live session. The Terminal tab always works.
 
 ## [1.1.1] - 2026-11-22
 

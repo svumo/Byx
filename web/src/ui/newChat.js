@@ -9,6 +9,7 @@ import { createComposer } from "./composer.js";
 import { openFolderPicker } from "./folderPicker.js";
 import { lockup, byxText } from "../lib/brand.js";
 import { accountList, accountColor, accountOrDefault, baseName, projectOf } from "../lib/group.js";
+import { modelKind } from "../lib/accounts.js";
 import { modelsFor, modelStorageKey, termModel, modelLabel as labelOf, newChatMessage, folderIssue, createStartTracker } from "../lib/newChatModels.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
@@ -19,7 +20,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor }) {
   const pick = () => accountOrDefault(pref);
   let account = pick();
   let routeKey = null, lastSig = "";
-  const kind = () => "claude";
+  const kind = () => modelKind(account);      // the model list follows the account's tool: Claude aliases, Copilot's models, Codex's own default
   const modelKey = () => modelStorageKey(kind());
   const modelId = () => termModel(kind(), ls.get(modelKey(), ""));
   const modelLabel = () => labelOf(kind(), modelId());
@@ -77,7 +78,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor }) {
       h("span", { class: "grow" }),
       chip({ label: [modelLabel(), " ", icon("chevron", 12)], onClick: (e) => menu(e.currentTarget, modelsFor(kind()).map((m) => ({ label: m[1], value: m[0], selected: m[0] === modelId() })), (it) => { ls.set(modelKey(), it.value); redraw(); }), title: "Model" }),
       accounts.length > 1
-        ? chip({ label: [account, " ", icon("chevron", 12)], dot: accountColor(account), title: "The Claude login (config folder) for this chat. It stays fixed for the whole chat.",
+        ? chip({ label: [account, " ", icon("chevron", 12)], dot: accountColor(account), title: "The login for this chat (a Claude, GitHub Copilot or OpenAI Codex account). It stays fixed for the whole chat.",
           onClick: (e) => menu(e.currentTarget, accounts.map((a) => ({ label: a.id, dot: a.color, selected: account === a.id, value: a.id })), (it) => { pref = it.value; ls.set("byx.v2.accountPref", pref); account = pick(); redraw(); }) })
         : null);
   }

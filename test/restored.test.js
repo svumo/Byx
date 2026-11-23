@@ -52,8 +52,10 @@ test("the custom provider presets have no local proxy", () => {
 
 test("the docs for the restored screens carry the stale banner and the README lists them as stale", () => {
   const BANNER = "> **STALE DOCUMENTATION — to be replaced.**";
-  for (const d of ["library", "memory", "mcp", "copilot"]) assert.equal(read("docs/" + d + ".md").split(/\r?\n/)[0], BANNER, d + ".md starts with the banner");
+  for (const d of ["library", "memory", "mcp"]) assert.equal(read("docs/" + d + ".md").split(/\r?\n/)[0], BANNER, d + ".md starts with the banner");
+  for (const d of ["copilot", "codex", "accounts"]) assert.notEqual(read("docs/" + d + ".md").split(/\r?\n/)[0], BANNER, d + ".md was rewritten and is current");
   const readme = read("README.md");
   assert.match(readme, /## Documentation status/);
-  for (const d of ["library", "memory", "mcp", "copilot"]) assert.match(readme, new RegExp("docs/" + d + "\\.md\\).*stale"), d + " listed as stale");
+  for (const d of ["library", "memory", "mcp"]) assert.match(readme, new RegExp("docs/" + d + "\\.md\\).*stale"), d + " listed as stale");
+  for (const d of ["copilot", "codex", "accounts"]) assert.doesNotMatch(readme, new RegExp("docs/" + d + "\\.md\\)[^\\n]*stale"), d + " is not listed as stale");
 });

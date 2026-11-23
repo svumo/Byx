@@ -68,6 +68,21 @@ export function groupSessions(sessions, projects) {
   return { groups, others, empty };
 }
 
+/** How many chats a project shows before the rest fold away, and how recent a chat must be to stay out of the fold. */
+export const FOLD_MAX = 3, FOLD_RECENT_MS = 15 * 60 * 1000;
+
+/**
+ * The chats of ONE project that the sidebar draws. `sessions` is in sidebar order (groupSessions sorts them: live first, then newest).
+ * Shown: the first FOLD_MAX, plus any chat that is running or waiting on the person, any that was last active within
+ * FOLD_RECENT_MS (just finished, just went idle or stopped), and the chat that is open right now. -> { shown, hidden } (shown keeps the order; hidden is a count).
+ */
+export function foldChats(sessions, { now = Date.now(), max = FOLD_MAX, recentMs = FOLD_RECENT_MS, openId = "", openIds = [] } = {}) {
+  const list = sessions || [], open = new Set([openId, ...openIds].filter(Boolean));      // the chat on screen, and every chat open in a split window
+  const keep = (s, i) => i < max || open.has(s.id) || statusOf(s) === "running" || statusOf(s) === "needs" || now - (s.lastAt || s.started || 0) < recentMs;
+  const shown = list.filter(keep);
+  return { shown, hidden: list.length - shown.length };
+}
+
 /** Project heads in sidebar order: chats-first groups, then projects with no chat yet, each as { key, name, path, project, sessions }. */
 export function projectItems(model) {
   return [...model.groups, ...model.empty.map((p) => ({ key: norm(p.path), name: p.name, path: p.path, project: true, sessions: [] }))];
@@ -137,6 +152,6 @@ export function parseRoute(hash) {
   const dests = ["sessions", "earlier", "fleet", "library", "memory", "security", "settings", "changelog"];
   const dest = dests.includes(first) ? first : "sessions";
   if (dest === "earlier") { let id = null; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; } catch { /* a bad escape: no chat */ } return { dest, id, draft: false, project: "" }; }   // an earlier chat (read-only)
-  return { dest, id: dest === "sessions" && parts[1] ? parts[1] : null, draft: false, project: "" };
+  return { dest, id: dest === "sessions" && parts[1] ? parts[1] : null, draft: false, project: "", ...(dest === "sessions" && parts[1] && q.get("tab") === "term" ? { tab: "term" } : {}) };      // tab: "term" opens a chat on its Terminal tab (the sign-in chat of Settings > Accounts)
 }
 export const routeHash = (r) => (r.draft ? "#/new" + (r.project ? "?project=" + encodeURIComponent(r.project) : "") : "#/" + r.dest + (r.id ? "/" + r.id : ""));

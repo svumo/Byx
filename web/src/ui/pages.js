@@ -9,6 +9,7 @@ import { CHANGELOG, KIND_LABEL, groupByDate, mergeChangelog } from "../lib/chang
 import { getJson } from "../lib/socket.js";
 import { lockup, byxText } from "../lib/brand.js";
 import { createProviders } from "./providers.js";
+import { createLogins } from "./logins.js";
 
 const COMING = {
   fleet: ["Fleet", "server", "Agents by project, terminals and servers."],
@@ -30,14 +31,16 @@ export function createPlaceholder() {
   };
 }
 
-export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {} }) {
+export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {} }) {
   const body = h("div", { class: "page-body settings" });
   const head = h("div", null, topbar("Settings"));
   const el = h("section", { class: "page" }, head, body);
   // Appearance, then notifications. Each part is its own element so redrawing one never disturbs another.
   const about = h("div", { class: "set-sec set-brand" }, lockup(48), h("p", { class: "set-p" }, "A private console for your own machines: your Claude Code terminals and servers in one place."));
   const appear = h("div", { class: "set-sec" });
-  body.append(about, appear);
+  const logins = createLogins({ ws, bus, nav, onChanged: onAccountsChanged });      // the logins of Claude Code, Copilot and Codex (Settings): v2/account-store.js
+  const loginSec = h("div", { class: "set-sec" }, logins.el);
+  body.append(about, loginSec, appear);
   const providers = createProviders({});      // other providers (Settings): v2/custom-providers.js
   const provSec = h("div", { class: "set-sec" }, providers.el);
   function draw() {
@@ -49,15 +52,15 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
       h("p", { class: "set-p" }, "The accent colour is used for buttons, selection and links. Status colours never change: running is always green, idle grey, needs you amber, failed red."),
       h("div", { class: "swatches", role: "radiogroup", "aria-label": "Accent colour" },
         ...PRESETS.map((p) => { const on = p.hex.toLowerCase() === cur.toLowerCase(); return h("button", { type: "button", class: "swatch" + (on ? " on" : ""), role: "radio", "aria-checked": String(on), title: p.name, onClick: () => { onAccent(p.hex); draw(); } }, h("span", { class: "sw", style: { background: tok(p.hex).acc } }), h("span", null, p.name)); })),
-      h("div", { class: "set-read mono" }, "Using " + t.acc + " · white text contrast " + t.contrast + ":1" + (t.acc.toLowerCase() !== cur.toLowerCase() ? " (darkened from " + cur + " so text stays readable)" : "")),
+      h("div", { class: "set-read mono" }, "Using " + t.acc + " · " + (t.onAcc === "#ffffff" ? "white" : "ink") + " text contrast " + t.contrast + ":1" + (t.acc.toLowerCase() !== cur.toLowerCase() ? " (darkened from " + cur + " so text stays readable)" : "")),
       h("div", { class: "set-prev" }, h("button", { class: "btn btn--primary", type: "button" }, "Primary action"), h("span", { class: "pill pill--running" }, h("span", { class: "dot dot--running" }), "Running"), h("span", { class: "pill pill--idle" }, h("span", { class: "dot dot--idle" }), "Idle"),
         h("span", { class: "pill", style: { background: "var(--bg3)", color: "var(--warn)" } }, h("span", { class: "dot dot--needs" }), "Needs you"), h("span", { class: "pill", style: { background: "var(--bg3)", color: "var(--err)" } }, h("span", { class: "dot dot--failed" }), "Failed")),
-      h("div", null, h("button", { class: "btn btn--ghost", type: "button", onClick: () => { onAccent(DEFAULT_ACCENT); draw(); } }, "Reset to violet")),
+      h("div", null, h("button", { class: "btn btn--ghost", type: "button", onClick: () => { onAccent(DEFAULT_ACCENT); draw(); } }, "Reset to green")),
       h("p", { class: "set-p set-note" }, "Saved on the server for your login, so your phone and desktop match. This browser keeps a copy so the page paints in your colour before the server answers."));
   }
   const notify = createNotifyControl(); let last = 0;   // notifications live under the appearance section; checked at most every 4 s
   body.append(notify.el, provSec);
-  return { el, update() { draw(); providers.update(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); } } };
+  return { el, update() { draw(); logins.update(); providers.update(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); } } };
 }
 
 export function createChangelog() {

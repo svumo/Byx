@@ -1,5 +1,7 @@
 // What Claude Code is asking, read from the rows of its screen (v2/screen.js). Layouts below were captured from Claude Code 2.1.x, in both the
 // fullscreen and the classic renderer (test/fixtures/v2-term/screens/*.txt). A screen that is not one of these gives null, never a guess.
+// OpenAI Codex's approval overlay ("Would you like to run the following command?", a "› 1. Yes, proceed (y)" menu, "Press enter to confirm or esc to cancel") reads as a permission
+// dialog too; its layout is from the open-source TUI and a hand-made fixture (test/fixtures/codex-term/), not a capture of a live session.
 //
 //   question  - AskUserQuestion: a tab bar ("☐ Colour  ☐ Size  ✔ Submit"), the question, numbered options (with a description line each), a
 //               "Type something" row (free text) and a "Chat about this" row; multi-select adds "[ ]" boxes and an unnumbered "Submit" row
@@ -82,7 +84,14 @@ function menuDialog(L, footer) {
     if (m && +m[2] === options.length + 1) { options.push({ n: options.length + 1, label: clean(m[3]), description: "" }); if (CURSOR.test(line)) cursor = options.length; }
     else if (options.length && !RULE.test(line)) options[options.length - 1].label = clean(options[options.length - 1].label + " " + line);
   }
-  let question = ""; for (let i = start - 1; i >= 0; i--) { const l = L[i].replace(/[│┃|]/g, "").trim(); if (l && !RULE.test(l)) { question = l.slice(0, 300); break; } }
+  let question = "", q = -1; for (let i = start - 1; i >= 0; i--) { const l = L[i].replace(/[│┃|]/g, "").trim(); if (l && !RULE.test(l)) { question = l.slice(0, 300); q = i; break; } }
+  // OpenAI Codex asks "Would you like to run the following command?" and then shows the command (and a reason) between the question and the options: keep all of it, question first.
+  if (q >= 0 && !/\?$/.test(question)) {
+    for (let i = q - 1; i >= Math.max(0, q - 14); i--) {
+      const l = L[i].replace(/[│┃|]/g, "").trim();
+      if (/^(?:Would you like to|Do you want to approve)\b.*\?$/i.test(l)) { question = [l, ...L.slice(i + 1, q + 1).map((x) => x.replace(/[│┃|]/g, "").trim()).filter((x) => x && !RULE.test(x))].join(" · ").slice(0, 300); break; }
+    }
+  }
   if (options.length < 2) return null;
   const plan = /would you like to proceed|ready to code|keep planning|exit plan mode/i.test(question + " " + options.map((o) => o.label).join(" "));
   return { kind: plan ? "plan" : "permission", question, options, cursor };
