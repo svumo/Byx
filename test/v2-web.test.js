@@ -101,6 +101,8 @@ test("foldChats: the newest 3, plus running or waiting chats, anything active in
   assert.equal(f.hidden, 0, "a chat that stopped 5 minutes ago is still shown");
   f = foldChats(six, { now: NOW, openId: "e" });
   assert.deepEqual(f.shown.map((s) => s.id), ["a", "b", "c", "e"], "the chat that is open stays visible"); assert.equal(foldChats(six.slice(0, 3), { now: NOW }).hidden, 0);
+  f = foldChats(six, { now: NOW, openIds: ["e", "f"] });
+  assert.deepEqual(f.shown.map((s) => s.id), ["a", "b", "c", "e", "f"], "every chat open in a split window stays visible");
   assert.equal(foldChats([], { now: NOW }).hidden, 0); assert.deepEqual(foldChats(null).shown, []);
 });
 

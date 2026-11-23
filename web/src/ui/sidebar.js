@@ -216,7 +216,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     const foldOn = !q && !reorder, openId = route.dest === "sessions" ? route.id : "";
     const chatRows = (g) => {
       if (!foldOn) { g.sessions.forEach((s) => pj.append(sessionRow(s, route))); return; }
-      const f = foldChats(g.sessions, { openId }), all = unfolded.has(g.key);
+      const mx = store.get().mux, f = foldChats(g.sessions, { openId, openIds: mx && mx.ids ? mx.ids : [] }), all = unfolded.has(g.key);
       (all ? g.sessions : f.shown).forEach((s) => pj.append(sessionRow(s, route)));
       if (f.hidden > 0) pj.append(h("button", { class: "sb-more sb-fold", type: "button", "aria-expanded": String(all), onClick: () => { if (unfolded.has(g.key)) unfolded.delete(g.key); else unfolded.add(g.key); draw(store.get()); } },
         all ? "Show fewer chats" : "Show " + f.hidden + " older chat" + (f.hidden === 1 ? "" : "s")));

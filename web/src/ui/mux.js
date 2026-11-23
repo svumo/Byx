@@ -19,7 +19,9 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
   const statsById = new Map();                  // each window's chat has its own context/cost numbers (the single chat's store.termStats holds one chat's)
   const scoped = (id) => {
     const st = getState(), s = statsById.get(id);
-    return { ...st, route: { ...st.route, dest: "sessions", id }, termStats: s ? { id, stats: s } : null };
+    const route = { ...st.route, dest: "sessions", id };
+    if (id !== st.route.id) route.tab = "";      // a ?tab=term link is for the chat it names, not for every window of the split
+    return { ...st, route, termStats: s ? { id, stats: s } : null };
   };
   const wins = new Map(), pool = [], all = [];       // id -> window; windows not in use; every window ever made (notes are told to all of them)
   let mux = null, dragId = "", gridNow = { cols: 1, rows: 1 };

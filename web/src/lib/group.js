@@ -76,9 +76,9 @@ export const FOLD_MAX = 3, FOLD_RECENT_MS = 15 * 60 * 1000;
  * Shown: the first FOLD_MAX, plus any chat that is running or waiting on the person, any that was last active within
  * FOLD_RECENT_MS (just finished, just went idle or stopped), and the chat that is open right now. -> { shown, hidden } (shown keeps the order; hidden is a count).
  */
-export function foldChats(sessions, { now = Date.now(), max = FOLD_MAX, recentMs = FOLD_RECENT_MS, openId = "" } = {}) {
-  const list = sessions || [];
-  const keep = (s, i) => i < max || (!!openId && s.id === openId) || statusOf(s) === "running" || statusOf(s) === "needs" || now - (s.lastAt || s.started || 0) < recentMs;
+export function foldChats(sessions, { now = Date.now(), max = FOLD_MAX, recentMs = FOLD_RECENT_MS, openId = "", openIds = [] } = {}) {
+  const list = sessions || [], open = new Set([openId, ...openIds].filter(Boolean));      // the chat on screen, and every chat open in a split window
+  const keep = (s, i) => i < max || open.has(s.id) || statusOf(s) === "running" || statusOf(s) === "needs" || now - (s.lastAt || s.started || 0) < recentMs;
   const shown = list.filter(keep);
   return { shown, hidden: list.length - shown.length };
 }
