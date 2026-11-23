@@ -11,6 +11,9 @@ export function clampWidth(kind, v) {
 }
 /** startW is the width when the drag began, dx how far the pointer has moved since (px, + is right). */
 export const dragWidth = (kind, startW, dx) => clampWidth(kind, startW + (kind === "sidebar" ? dx : -dx));
+/** Dragging the sidebar's edge well past its smallest width and letting go folds it away (the toggle button brings it back). */
+export const HIDE_PAST = 70;
+export const dragHides = (kind, startW, dx) => kind === "sidebar" && startW + dx < LIMITS.sidebar.min - HIDE_PAST;
 /** Arrow keys on a focused handle: the way the handle moves is the way it goes. Home resets. null = not a resize key. */
 export function keyWidth(kind, w, key, shift) {
   if (key === "Home") return LIMITS[kind].def;
@@ -23,6 +26,17 @@ export function readLayout(s) {
   const o = s && typeof s === "object" ? s : {};
   return { width: clampWidth("sidebar", o.width), panelWidth: clampWidth("panel", o.panelWidth), hidden: o.hidden === true };
 }
+
+/**
+ * The destinations list (Fleet, Library ...) can be tucked away by dragging the handle under it up, and pulled back down. Heights are px of the list's own box; null = all of it showing.
+ * `min` keeps the first row on screen (with a peek of the next), so the handle always has something to pull back; `full` is the height of the whole list, whatever it holds.
+ */
+export function navHeight(saved, min, full) {
+  if (typeof saved !== "number" || !Number.isFinite(saved) || saved >= full) return null;
+  return Math.max(min, Math.round(saved));
+}
+/** A drag of `dy` px from `startH`: the new height, null once it is all the way open again. */
+export const dragNav = (startH, dy, min, full) => navHeight(Math.min(full, Math.max(min, Math.round(startH + dy))), min, full);
 
 /** The sidebar's movable sections, in their default order. The server's validator (v2/settings.js SECTION_IDS) accepts exactly these. */
 export const SECTIONS = ["servers", "projects", "earlier", "archive"];

@@ -2,18 +2,18 @@
 // pointer leaving the 8px strip. The width is applied live as a CSS variable on the app element; it is saved once, when the drag ends.
 // Keyboard: a focused handle takes the arrow keys (Shift = bigger step) and Home (reset). Double click resets. The maths is lib/layout.js (tested).
 import { h } from "../lib/dom.js";
-import { LIMITS, clampWidth, dragWidth, keyWidth } from "../lib/layout.js";
+import { LIMITS, clampWidth, dragWidth, dragHides, keyWidth } from "../lib/layout.js";
 
 const VAR = { sidebar: "--sidebar-w", panel: "--panel-w" };
 
-/** opts: { kind: "sidebar" | "panel", app: the .app element, getWidth(): current width, onCommit(width): save it } */
-export function createResizer({ kind, app, getWidth, onCommit }) {
+/** opts: { kind: "sidebar" | "panel", app: the .app element, getWidth(): current width, onCommit(width): save it, onHide(): the sidebar was dragged shut } */
+export function createResizer({ kind, app, getWidth, onCommit, onHide = () => {} }) {
   const L = LIMITS[kind];
   let startX = 0, startW = 0, live = 0;
   const apply = (w) => { live = w; app.style.setProperty(VAR[kind], w + "px"); el.setAttribute("aria-valuenow", String(w)); };
   const el = h("div", {
     class: "rz " + (kind === "sidebar" ? "rz--sb" : "rz--pn"), role: "separator", "aria-orientation": "vertical", tabindex: "0",
-    "aria-label": kind === "sidebar" ? "Resize the sidebar" : "Resize the details panel", title: "Drag to resize, double click to reset",
+    "aria-label": kind === "sidebar" ? "Resize the sidebar" : "Resize the details panel", title: kind === "sidebar" ? "Drag to resize, drag all the way left to hide, double click to reset" : "Drag to resize, double click to reset",
     "aria-valuemin": String(L.min), "aria-valuemax": String(L.max), "aria-valuenow": String(L.def),
   });
   el.addEventListener("pointerdown", (e) => {
@@ -23,10 +23,16 @@ export function createResizer({ kind, app, getWidth, onCommit }) {
     // A narrow window holds the panel back from its saved width (app.css --panel-eff): the drag starts from what is on screen, so the edge follows the pointer.
     if (kind === "panel") { const pe = app.querySelector(".panel"), w = pe && pe.getBoundingClientRect().width; if (w > 0) { startW = clampWidth("panel", w); live = startW; } } app.classList.add("app--resizing"); el.classList.add("rz--drag");
   });
-  el.addEventListener("pointermove", (e) => { if (!el.classList.contains("rz--drag")) return; apply(dragWidth(kind, startW, e.clientX - startX)); });
+  el.addEventListener("pointermove", (e) => {
+    if (!el.classList.contains("rz--drag")) return;
+    apply(dragWidth(kind, startW, e.clientX - startX));
+    app.classList.toggle("app--rz-hide", dragHides(kind, startW, e.clientX - startX));      // past the limit: the sidebar dims, letting go folds it
+  });
   const end = (e) => {
     if (!el.classList.contains("rz--drag")) return;
     el.classList.remove("rz--drag"); app.classList.remove("app--resizing"); try { el.releasePointerCapture(e.pointerId); } catch {}
+    const fold = app.classList.contains("app--rz-hide"); app.classList.remove("app--rz-hide");
+    if (fold) { apply(startW); onHide(); return; }      // the width it had stays saved; the sidebar comes back at it
     if (live !== startW) onCommit(live);
   };
   el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);

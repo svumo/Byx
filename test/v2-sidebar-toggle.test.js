@@ -9,3 +9,10 @@ test("the sidebar toggle is wired: the button, the chat header, the split toolba
   assert.ok(mx.includes('h("div", { class: "mux-bar" }, sidebarToggle(),'), "so does the split toolbar");
   assert.ok(app.includes('e.key === "\\\\"') && app.includes('.closest(".raw-screen")'), "Ctrl+\\ toggles it, except inside the raw terminal where it is SIGQUIT");
 });
+
+test("the sidebar folds its Servers and Projects, and the destinations list has a handle", () => {
+  const sb = rd("web/src/ui/sidebar.js"), css = rd("web/src/app.css");
+  assert.ok(sb.includes('secToggle("servers", "Servers")') && sb.includes('secToggle("projects", "Projects")'), "both titles fold their section");
+  assert.ok(sb.includes("top, navEl, navGrip, scroll, foot"), "the handle sits right under the destinations");
+  assert.ok(css.includes(".sb-grip") && css.includes(".sec-toggle[aria-expanded=\"false\"]"), "both are styled");
+});
