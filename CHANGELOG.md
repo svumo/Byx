@@ -4,6 +4,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-11-23
+
 ### Added
 
 - **Settings → Accounts**: add, rename and remove logins of Claude Code, GitHub Copilot and OpenAI Codex without editing environment variables. Pick the tool, name the account, and Byx makes its login folder and lists it in New chat at once (no restart). **Sign in** opens a chat on that account at its Terminal tab; while a tool is on its own sign-in screen the chat says "This account is not signed in". Several accounts of one tool are supported. Removing an account leaves its folder and login alone.
@@ -99,6 +101,8 @@ First release of Byx, a web remote control for your own Claude Code terminals. W
 - Left out on purpose: workflows, scheduled or headless runs, account pooling or switching, usage and sign-in polling, and deploy scripts. See [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
 - No CI is shipped. Run `npm test` locally.
 
+[1.3.0]: https://github.com/svumo/Byx/releases/tag/v1.3.0
+[1.2.0]: https://github.com/svumo/Byx/releases/tag/v1.2.0
 [1.1.1]: https://github.com/svumo/Byx/releases/tag/v1.1.1
 [1.1.0]: https://github.com/svumo/Byx/releases/tag/v1.1.0
 [1.0.0]: https://github.com/svumo/Byx/releases/tag/v1.0.0
