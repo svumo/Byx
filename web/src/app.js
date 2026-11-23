@@ -9,7 +9,7 @@ import { loadAttach, loadTerminals } from "./lib/data.js";
 import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyOrder, statusOf, sessionTitle, relTime, accountColor } from "./lib/group.js";
 import { menu } from "./components.js";
 import { createMux } from "./ui/mux.js";
-import { readMux, saveMux, isMulti, MUX_MAX, open as muxOpen, close as muxClose, move as muxMove, follow as muxFollow, prune as muxPrune, setTab as muxSetTab } from "./lib/mux.js";
+import { readMux, saveMux, isMulti, allIds as muxAll, endSplit as muxEnd, open as muxOpen, addTab as muxAddTab, activate as muxActivate, close as muxClose, closeTab as muxCloseTab, move as muxMove, follow as muxFollow, prune as muxPrune, setTab as muxSetTab } from "./lib/mux.js";
 import { cleanEarlierChats, EARLIER_ROUTE } from "./lib/earlierChats.js";
 import { loadAccent, saveAccent, applyAccent } from "./lib/accent.js";
 import * as Theme from "./lib/theme.js";
@@ -91,24 +91,28 @@ export function start(root) {
   // Moves the page to a chat and changes the windows in one step (the route is set with them, so nothing draws a half-changed state while the hash event is on its way).
   const go = (hash, next) => { location.hash = hash; setMux(next, { route: parseRoute(hash) }); };
   const curChat = () => { const r = store.get().route; return r.dest === "sessions" && isTermId(r.id) ? r.id : ""; };
-  function openBeside(id) { const st = store.get(); go(hashOf(id), muxOpen(st.mux, id, curChat())); }
-  function besideMenu(anchor) {
-    const st = store.get(), full = isMulti(st.mux) && st.mux.ids.length >= MUX_MAX, taken = isMulti(st.mux) ? st.mux.ids : [curChat()];
+  // into: the chat of a window that takes the new chat as another of its tabs; without it the chat opens in a window of its own (a full view makes it a tab of the focused window).
+  function openBeside(id, into) { const st = store.get(); go(hashOf(id), into ? muxAddTab(st.mux, id, into) : muxOpen(st.mux, id, curChat())); }
+  function besideMenu(anchor, into) {
+    const st = store.get(), taken = isMulti(st.mux) ? muxAll(st.mux) : [curChat()];
     const rank = (s) => { const k = statusOf(s); return k === "needs" ? 0 : k === "running" ? 1 : 2; };
     const rows = termRows(st.v2terms).filter((s) => !taken.includes(s.id)).sort((a, b) => rank(a) - rank(b) || (b.lastAt || b.started || 0) - (a.lastAt || a.started || 0)).slice(0, 14);
-    menu(anchor, [{ title: full ? "All " + MUX_MAX + " windows are open: replace the focused one with" : "Open beside" },
+    menu(anchor, [{ title: into ? "Add as a tab in this window" : "Open beside" },
       ...(rows.length ? rows.map((s) => ({ label: sessionTitle(s), value: s.id, hint: statusOf(s) === "running" ? "running" : statusOf(s) === "needs" ? "needs you" : relTime(s.lastAt || s.started), dot: accountColor(s.account || s.acc || "") })) : [{ title: "No other chats to open" }])],
-      (it) => openBeside(it.value));
+      (it) => openBeside(it.value, into));
   }
   const muxCb = {
     onFocus: (id) => { const m = store.get().mux; if (isMulti(m) && m.focus !== id) go(hashOf(id), { ...m, focus: id }); },
     onClose: (id) => { const r = muxClose(store.get().mux, id); if (r.last) go(hashOf(r.last), r.mux); else setMux(r.mux); },
     onMove: (id, before) => setMux(muxMove(store.get().mux, id, before)),
     onTab: (id, tab) => setMux(muxSetTab(store.get().mux, id, tab)),
+    onTabSelect: (id) => { const m = muxActivate(store.get().mux, id); if (m !== store.get().mux) go(hashOf(id), m); },
+    onTabClose: (id) => { const r = muxCloseTab(store.get().mux, id); if (r.last) go(hashOf(r.last), r.mux); else setMux(r.mux); },
+    onTabAdd: (anchor, id) => besideMenu(anchor, id),
     onMode: (mode) => setMux({ ...store.get().mux, mode }),
     onAdd: (anchor) => besideMenu(anchor),
     onNew: (id) => { const s = (store.get().v2terms || []).find((t) => t.id === id); newChat((s && s.cwd) || ""); },      // the new chat takes this window (the route follows the focused one)
-    onExit: () => { const m = store.get().mux; go(hashOf(m.focus || m.ids[0]), { ...m, ids: [], focus: "", tabs: {} }); },
+    onExit: () => { const m = store.get().mux; go(hashOf(m.focus || m.ids[0]), muxEnd(m)); },
   };
   function flashAny(id, kind, text) { if (!views.mux.flashFor(id, kind, text)) views.term.flashFor(id, kind, text); }
 
@@ -182,7 +186,7 @@ export function start(root) {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && sheet) setSheet(false); });
   if (narrowPanel.addEventListener) narrowPanel.addEventListener("change", () => { if (sheet && !narrowPanel.matches) setSheet(false); });
   const setLayout = (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true);
-  const rzSidebar = createResizer({ kind: "sidebar", app, getWidth: () => readLayout(store.get().sidebar).width, onCommit: (w) => setLayout({ width: w }) });
+  const rzSidebar = createResizer({ kind: "sidebar", app, getWidth: () => readLayout(store.get().sidebar).width, onCommit: (w) => setLayout({ width: w }), onHide: () => setLayout({ hidden: true }) });
   const rzPanel = createResizer({ kind: "panel", app, getWidth: () => readLayout(store.get().sidebar).panelWidth, onCommit: (w) => setLayout({ panelWidth: w }) });
   app.append(rzSidebar.el, rzPanel.el);
   // Two panes side by side need room: the panel asks for a minimum width when a tab goes to a right-hand pane (ui/panel.js); a panel already that wide is left alone.

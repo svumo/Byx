@@ -11,6 +11,9 @@ export function clampWidth(kind, v) {
 }
 /** startW is the width when the drag began, dx how far the pointer has moved since (px, + is right). */
 export const dragWidth = (kind, startW, dx) => clampWidth(kind, startW + (kind === "sidebar" ? dx : -dx));
+/** Dragging the sidebar's edge well past its smallest width and letting go folds it away (the toggle button brings it back). */
+export const HIDE_PAST = 70;
+export const dragHides = (kind, startW, dx) => kind === "sidebar" && startW + dx < LIMITS.sidebar.min - HIDE_PAST;
 /** Arrow keys on a focused handle: the way the handle moves is the way it goes. Home resets. null = not a resize key. */
 export function keyWidth(kind, w, key, shift) {
   if (key === "Home") return LIMITS[kind].def;

@@ -8,6 +8,7 @@ import { statusDot } from "../components.js";
 import { mark } from "../lib/brand.js";
 import { EARLIER_ROUTE, earlierHash, earlierTitle, filterEarlierChats, sidebarEmptyNote } from "../lib/earlierChats.js";
 import { baseName } from "../lib/group.js";
+import { isMulti, allIds as muxAll } from "../lib/mux.js";
 import { RULES, termKey, earlierKey, setArchived, visibleChats, archivedChats, visibleEarlier, archivedEarlier, staleTermKeys, staleEarlierKeys, OLD_DAYS } from "../lib/archive.js";
 import { sectionOrder, moveSection, dropSection } from "../lib/layout.js";
 import { groupSessions, foldChats, filterGroups, filterLive, isLive, statusOf, sessionTitle, relTime, accountColor, projectItems, applyOrder, shiftKey, moveBefore } from "../lib/group.js";
@@ -53,8 +54,10 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
 
   const top = h("div", { class: "sb-top" },
     h("div", { class: "sb-toprow" },
-      h("a", { class: "sb-brand", href: "#/new", title: "Byx", "aria-label": "Byx: start a new chat" }, mark(34, { tight: true })),      // the transparent mark, left of New session: it takes the accent and the theme
-      h("button", { class: "btn btn--primary sb-new", type: "button", onClick: () => newChat("") }, icon("plus", 16), "New session")),
+      h("a", { class: "sb-brand", href: "#/new", title: "Byx", "aria-label": "Byx: start a new chat" }, mark(34, { tight: true })),      // the transparent mark, top left: it takes the accent and the theme
+      h("span", { class: "grow" }),
+      h("button", { class: "iconbtn sb-hide", type: "button", "aria-label": "Hide the sidebar", title: "Hide the sidebar (Ctrl+\\)", onClick: () => setLayout({ hidden: true }) }, icon("sidebar", 19))),
+    h("button", { class: "btn btn--primary sb-new", type: "button", onClick: () => newChat("") }, icon("plus", 16), "New session"),      // as wide as the search box under it, and plainly the main action
     h("label", { class: "sb-searchwrap" }, icon("search", 15), search, h("kbd", null, "Ctrl K")));
   const navEl = h("nav", { class: "sb-nav", "aria-label": "Destinations" });
   const scroll = h("div", { class: "sb-scroll" });
@@ -80,7 +83,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   function sessionRow(s, route) {
     const on = route.dest === "sessions" && route.id === s.id, st = statusOf(s);
     const meta = st === "running" ? "running" : st === "needs" ? "needs you" : st === "failed" ? "failed" : relTime(s.lastAt || s.started);
-    const mx = store.get().mux, split = !!mx && mx.ids.length >= 2, inSplit = split && mx.ids.includes(s.id);
+    const mx = store.get().mux, inSplit = isMulti(mx) && muxAll(mx).includes(s.id);
     return h("a", { class: "srow" + (on ? " on" : "") + (inSplit ? " srow--split" : ""), href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null },
       statusDot(st), h("span", { class: "srow-t" }, sessionTitle(s)), h("span", { class: "srow-m" + (st === "running" ? " run" : st === "needs" ? " needs" : st === "failed" ? " failed" : "") }, meta),
       inSplit ? null : h("button", { class: "srow-x srow-split", type: "button", title: "Open beside the current chat", "aria-label": "Open " + sessionTitle(s) + " beside the current chat", onClick: (e) => { e.preventDefault(); e.stopPropagation(); openBeside(s.id); } }, icon("layout", 14)),
@@ -216,7 +219,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     const foldOn = !q && !reorder, openId = route.dest === "sessions" ? route.id : "";
     const chatRows = (g) => {
       if (!foldOn) { g.sessions.forEach((s) => pj.append(sessionRow(s, route))); return; }
-      const mx = store.get().mux, f = foldChats(g.sessions, { openId, openIds: mx && mx.ids ? mx.ids : [] }), all = unfolded.has(g.key);
+      const mx = store.get().mux, f = foldChats(g.sessions, { openId, openIds: isMulti(mx) ? muxAll(mx) : [] }), all = unfolded.has(g.key);
       (all ? g.sessions : f.shown).forEach((s) => pj.append(sessionRow(s, route)));
       if (f.hidden > 0) pj.append(h("button", { class: "sb-more sb-fold", type: "button", "aria-expanded": String(all), onClick: () => { if (unfolded.has(g.key)) unfolded.delete(g.key); else unfolded.add(g.key); draw(store.get()); } },
         all ? "Show fewer chats" : "Show " + f.hidden + " older chat" + (f.hidden === 1 ? "" : "s")));
@@ -252,7 +255,6 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     foot.append(h("div", { class: "acct" },
       h("span", { class: "dot", style: { background: accountColor(st.account) } }),
       h("div", { class: "acct-main" }, h("b", null, st.account)),
-      h("button", { class: "iconbtn sb-hide", type: "button", "aria-label": "Hide the sidebar", title: "Hide the sidebar", onClick: () => setLayout({ hidden: true }) }, icon("panel", 17)),
       h("a", { class: "iconbtn", href: "#/changelog", "aria-label": "What's new", title: "What's new" }, icon("bolt", 17)),
       h("a", { class: "iconbtn", href: "#/settings", "aria-label": "Settings", title: "Settings" }, icon("gear", 17))));
   }

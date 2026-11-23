@@ -70,3 +70,9 @@ test("moveSection: a step skips sections that are not showing; a drop lands afte
   assert.deepEqual(L.dropSection(order, "archive", "projects"), ["servers", "archive", "projects", "earlier"], "dragged up: before the target");
   assert.deepEqual(L.dropSection(order, "servers", "servers"), order);
 });
+
+test("dragHides: only the sidebar, and only well past its smallest width", async () => {
+  const L = await lib("layout.js"), past = L.LIMITS.sidebar.min - L.HIDE_PAST;
+  assert.equal(L.dragHides("sidebar", 264, -100), false); assert.equal(L.dragHides("sidebar", 264, -(264 - past)), false, "exactly at the line is still a resize");
+  assert.equal(L.dragHides("sidebar", 264, -(264 - past) - 1), true); assert.equal(L.dragHides("panel", 340, -900), false);
+});
