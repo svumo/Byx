@@ -6,6 +6,12 @@ const { EventEmitter } = require("events");
 const B = require("../v2/terminal-bridge");
 
 const FX = path.join(__dirname, "fixtures", "v2-term");
+// A fake home and a folder outside it, in this OS's own path form: the bridge resolves folders and checks they sit inside a project or the home, and a C:\ path
+// is not absolute on Linux (path.resolve would put the current folder in front of it).
+const WIN = process.platform === "win32";
+const HOMEP = WIN ? "C:\\Users\\you" : "/home/you", OUTSIDE = WIN ? "C:\\Windows" : "/usr";
+const at = (...p) => path.join(HOMEP, ...p);
+const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const SCREEN = fs.readFileSync(path.join(FX, "screen-permission-write.raw"), "utf8");
 const SID = "00000000-0000-4000-8000-000000000001";
 const until = async (cond, ms = 2000) => { const end = Date.now() + ms; while (Date.now() < end) { if (cond()) return true; await new Promise((r) => setTimeout(r, 10)); } return cond(); };
@@ -15,7 +21,7 @@ function rig(over = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-")), eventsFile = path.join(dir, "t1.events.jsonl"), transcript = path.join(dir, SID + ".jsonl");
   fs.copyFileSync(path.join(FX, "events-sample.jsonl"), eventsFile); fs.copyFileSync(path.join(FX, "transcript-sample.jsonl"), transcript);
   const calls = { perm: [], write: [], submit: [], create: [], resume: [], kill: [], copy: [], ready: [], remove: [], typed: [], model: [], mode: [], note: [], resumeOpts: [] }, T = new Map();
-  const mk = (id, o = {}) => ({ id, name: "probe", cwd: "C:\\Users\\you\\projects\\example-app", status: "idle", needsInput: null, p: { pid: 42 }, pid: 42, buf: "", outTotal: 0, subs: new Set(), eventsFile, transcript, account: "spare", model: "", permissionMode: "default",
+  const mk = (id, o = {}) => ({ id, name: "probe", cwd: at("projects", "example-app"), status: "idle", needsInput: null, p: { pid: 42 }, pid: 42, buf: "", outTotal: 0, subs: new Set(), eventsFile, transcript, account: "spare", model: "", permissionMode: "default",
     source: "ui", createdAt: 1000, lastActiveAt: null, turns: 2, sid: SID, exitCode: null, turnStart: 0, sessionStarted: true, lastPrompt: "", lastText: "", ...o });
   const t1 = mk("t1", { allowedTools: ["Bash(git:*)"], disallowedTools: ["WebFetch"] }); T.set("t1", t1);
   const terms = {
@@ -58,8 +64,8 @@ function rig(over = {}) {
     accounts: async () => ["default", "work", "spare"].map((name) => ({ name, loggedIn: true })),
   };
   const sent = [], pushed = [];
-  const bridge = B.createBridge({ terms, dataDir: dir, projScan: () => [{ name: "probe", path: "C:\\Users\\you\\projects\\example-app" }, { name: "other", path: "C:\\Users\\you\\projects\\other" }], bcast: (o) => sent.push(o), push: { notify: (n) => { pushed.push(n); return Promise.resolve({}); } },
-    home: "C:\\Users\\you", accounts: ["default", "work", "spare"], createAccounts: over.createAccounts, attachments: over.attachments, earlierHistory: over.earlierHistory, dirExists: over.dirExists, defaultAccount: () => "default", formOpts: over.formOpts, formHoldMs: over.formHoldMs, pollMs: 50, interruptMs: 30, forceWaitMs: 300, modelSettleMs: 0, modelDialogMs: 500, restartStopMs: 400, worktreeRoot: path.join(dir, "wt"), git: over.git, guard: over.guard, usage: over.usage, log: () => {} });
+  const bridge = B.createBridge({ terms, dataDir: dir, projScan: () => [{ name: "probe", path: at("projects", "example-app") }, { name: "other", path: at("projects", "other") }], bcast: (o) => sent.push(o), push: { notify: (n) => { pushed.push(n); return Promise.resolve({}); } },
+    home: HOMEP, accounts: ["default", "work", "spare"], createAccounts: over.createAccounts, attachments: over.attachments, earlierHistory: over.earlierHistory, dirExists: over.dirExists, defaultAccount: () => "default", formOpts: over.formOpts, formHoldMs: over.formHoldMs, pollMs: 50, interruptMs: 30, forceWaitMs: 300, modelSettleMs: 0, modelDialogMs: 500, restartStopMs: 400, worktreeRoot: path.join(dir, "wt"), git: over.git, guard: over.guard, usage: over.usage, log: () => {} });
   const msgs = [], ws = new EventEmitter(), ctx = { reply: (o) => { msgs.push(o); }, login: "me@x", ws };
   const ask = async (m, expect) => { const n = msgs.length; assert.equal(bridge.handleWs(m, ctx), true); if (expect === null) { await new Promise((x) => setTimeout(x, 20)); return msgs.slice(n); } await until(() => msgs.length > n && (!expect || msgs.slice(n).some((x) => x.type === expect))); return msgs.slice(n); };
   const append = (file, ...lines) => fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + "\n").join(""));
@@ -231,19 +237,19 @@ test("send with force: if Claude does not stop in time the message is NOT typed 
 });
 
 test("create: account checked, folder only from a registered project or home, worktree via git, first message once ready", async () => {
-  const gits = []; const git = async (args, cwd) => { gits.push([args, cwd]); if (args[0] === "rev-parse") return "C:\\Users\\you\\projects\\example-app\n"; if (cwd && /notgit/.test(cwd)) throw new Error("fatal"); return ""; };
+  const gits = []; const git = async (args, cwd) => { gits.push([args, cwd]); if (args[0] === "rev-parse") return at("projects", "example-app") + "\n"; if (cwd && /notgit/.test(cwd)) throw new Error("fatal"); return ""; };
   const r = rig({ git });
   const err = async (m, code) => { const [e] = await r.ask({ type: "v2_term_create", ...m }, "v2_term_error"); assert.equal(e.code, code, JSON.stringify(e)); };
-  await err({ project: "probe", account: "root" }, "unknown_account"); await err({ project: "nope", account: "spare" }, "bad_request"); await err({ cwd: "C:\\Windows", account: "spare" }, "bad_request"); await err({ account: "spare" }, "bad_request");
+  await err({ project: "probe", account: "root" }, "unknown_account"); await err({ project: "nope", account: "spare" }, "bad_request"); await err({ cwd: OUTSIDE, account: "spare" }, "bad_request"); await err({ account: "spare" }, "bad_request");
   const [c1] = await r.ask({ type: "v2_term_create", project: "probe", account: "work", model: "sonnet", permissionMode: "acceptEdits", name: "Fix it", text: "start here", rid: 4 }, "v2_term_created");
   assert.equal(c1.rid, 4); assert.equal(c1.terminal.id, "t2"); assert.equal(c1.terminal.account, "work"); assert.equal(c1.worktree, null);
-  assert.deepEqual(r.calls.create[0], { cwd: "C:\\Users\\you\\projects\\example-app", name: "Fix it", model: "sonnet", permissionMode: "acceptEdits", account: "work", source: "ui" });
+  assert.deepEqual(r.calls.create[0], { cwd: at("projects", "example-app"), name: "Fix it", model: "sonnet", permissionMode: "acceptEdits", account: "work", source: "ui" });
   assert.ok(await until(() => r.calls.submit.length === 1)); assert.deepEqual(r.calls.submit[0], ["t2", "start here"]); assert.deepEqual(r.calls.ready, ["t2"]);
-  await r.ask({ type: "v2_term_create", cwd: "C:\\Users\\you\\projects\\example-app\\sub\\dir", account: "spare" }, "v2_term_created"); assert.equal(r.calls.create[1].cwd, path.resolve("C:\\Users\\you\\projects\\example-app\\sub\\dir"));
-  await r.ask({ type: "v2_term_create", project: "~", account: "" }, "v2_term_created"); assert.equal(r.calls.create[2].cwd, "C:\\Users\\you"); assert.equal(r.calls.create[2].account, "default", "default account when none is given");
+  await r.ask({ type: "v2_term_create", cwd: at("projects", "example-app", "sub", "dir"), account: "spare" }, "v2_term_created"); assert.equal(r.calls.create[1].cwd, path.resolve(at("projects", "example-app", "sub", "dir")));
+  await r.ask({ type: "v2_term_create", project: "~", account: "" }, "v2_term_created"); assert.equal(r.calls.create[2].cwd, HOMEP); assert.equal(r.calls.create[2].account, "default", "default account when none is given");
   const [c3] = await r.ask({ type: "v2_term_create", project: "probe", account: "spare", worktree: { name: "My Feature!" } }, "v2_term_created");
   const dest = path.join(r.dir, "wt", "my-feature"); assert.deepEqual(c3.worktree, { branch: "byx/my-feature", dir: dest }); assert.equal(r.calls.create[3].cwd, dest);
-  assert.deepEqual(gits.at(-1), [["worktree", "add", "-b", "byx/my-feature", dest], "C:\\Users\\you\\projects\\example-app"]);
+  assert.deepEqual(gits.at(-1), [["worktree", "add", "-b", "byx/my-feature", dest], at("projects", "example-app")]);
   const [c4] = await r.ask({ type: "v2_term_create", project: "probe", account: "spare", worktree: true }, "v2_term_created"); assert.match(c4.worktree.branch, /^byx\/[0-9a-f]{6}$/);
   const rr = rig({ git: async () => { throw new Error("fatal: not a git repository"); } });
   const [e] = await rr.ask({ type: "v2_term_create", project: "probe", account: "spare", worktree: true }, "v2_term_error"); assert.equal(e.code, "not_git"); assert.equal(rr.calls.create.length, 0);
@@ -305,7 +311,7 @@ test("create: a reused terminal id never inherits the ticks of the chat that had
 });
 
 test("create: images are saved before a worktree or a terminal exists; a failure after that removes the terminal, the worktree and its branch, the ticks and the files", async () => {
-  const gits = []; const git = async (args, cwd) => { gits.push(args.join(" ")); if (args[0] === "rev-parse") return "C:\\Users\\you\\projects\\example-app\n"; return ""; };
+  const gits = []; const git = async (args, cwd) => { gits.push(args.join(" ")); if (args[0] === "rev-parse") return at("projects", "example-app") + "\n"; return ""; };
   const imgDir = (r) => path.join(r.dir, "term-images"), imgs = (r) => (fs.existsSync(imgDir(r)) ? fs.readdirSync(imgDir(r)) : []);
   // 1. the images cannot be written: nothing else was started
   const r1 = rig({ git }); fs.writeFileSync(imgDir(r1), "a file where the folder should be");
@@ -419,7 +425,7 @@ test("mode chip failures say what is really running: old process would not stop 
 });
 
 // ---- "Continue in Claude Code" on an earlier chat (earlier-history.js): a NEW terminal that starts with a hand-off note
-const EARLIER_CHAT = (over = {}) => ({ id: "2026-11-13T00-21-51-349Z_aaaa1111", name: "Fix the login page", cwd: "C:\\Users\\you\\projects\\example-app\\sub", model: "sonnet", account: "work", at: 1, messages: [
+const EARLIER_CHAT = (over = {}) => ({ id: "2026-11-13T00-21-51-349Z_aaaa1111", name: "Fix the login page", cwd: at("projects", "example-app", "sub"), model: "sonnet", account: "work", at: 1, messages: [
   { role: "user", content: [{ type: "text", text: "the login page 500s on submit" }] },
   { role: "assistant", content: [{ type: "text", text: "I will look at the handler." }, { type: "toolCall", id: "c1", name: "bash", arguments: "{\"command\":\"ls\"}" }] },
   { role: "toolResult", toolCallId: "c1", toolName: "bash", content: [{ type: "text", text: "TOOL-OUTPUT-NOT-IN-NOTE" }] },
@@ -431,22 +437,22 @@ test("continue an earlier chat: a new terminal in the chat's own folder when it 
   const chat = EARLIER_CHAT(), r = rig({ earlierHistory: fakeHist(chat), dirExists: () => true });
   const [c] = await r.ask({ type: "v2_term_continue", earlierId: chat.id, rid: 9 }, "v2_term_created");
   assert.equal(c.rid, 9); assert.equal(c.terminal.account, "work", "the chat's last account (signed in)");
-  assert.deepEqual(c.handoff, { from: chat.id, turns: 8, folderFellBack: false, cwd: "C:\\Users\\you\\projects\\example-app\\sub" });
-  assert.equal(r.calls.create.length, 1); assert.equal(r.calls.create[0].cwd, path.resolve("C:\\Users\\you\\projects\\example-app\\sub")); assert.equal(r.calls.create[0].name, "Fix the login page"); assert.equal(r.calls.create[0].permissionMode, "default");
+  assert.deepEqual(c.handoff, { from: chat.id, turns: 8, folderFellBack: false, cwd: at("projects", "example-app", "sub") });
+  assert.equal(r.calls.create.length, 1); assert.equal(r.calls.create[0].cwd, path.resolve(at("projects", "example-app", "sub"))); assert.equal(r.calls.create[0].name, "Fix the login page"); assert.equal(r.calls.create[0].permissionMode, "default");
   assert.ok(await until(() => r.calls.submit.length === 1)); const note = r.calls.submit[0][1];
   assert.match(note, /^\[Byx earlier chat\] You are continuing an earlier chat \(Fix the login page\)/);
-  assert.match(note, /It ran in C:\\Users\\you\\projects\\example-app\\sub\./); assert.doesNotMatch(note, /home folder/);
+  assert.match(note, new RegExp("It ran in " + reEsc(at("projects", "example-app", "sub")) + "\\.")); assert.doesNotMatch(note, /home folder/);
   assert.match(note, /You asked: the login page 500s on submit\nClaude replied: I will look at the handler\.\nClaude replied: The handler reads req\.body\.email before parsing\. Fixed in auth\.js\.\nYou asked: now add a test/, "the last turns, oldest first");
   assert.doesNotMatch(note, /TOOL-OUTPUT-NOT-IN-NOTE/, "tool output stays out of the note");
 });
 
 test("continue: a folder Byx does not list, or one that is gone, falls back to home and the note says so", async () => {
-  const outside = EARLIER_CHAT({ cwd: "C:\\Windows\\elsewhere" }), r = rig({ earlierHistory: fakeHist(outside), dirExists: () => true });
+  const outside = EARLIER_CHAT({ cwd: path.join(OUTSIDE, "elsewhere") }), r = rig({ earlierHistory: fakeHist(outside), dirExists: () => true });
   const [c] = await r.ask({ type: "v2_term_continue", earlierId: outside.id }, "v2_term_created");
-  assert.equal(r.calls.create[0].cwd, "C:\\Users\\you"); assert.equal(c.handoff.folderFellBack, true); assert.equal(c.handoff.cwd, "C:\\Windows\\elsewhere");
+  assert.equal(r.calls.create[0].cwd, HOMEP); assert.equal(c.handoff.folderFellBack, true); assert.equal(c.handoff.cwd, path.join(OUTSIDE, "elsewhere"));
   assert.ok(await until(() => r.calls.submit.length === 1)); assert.match(r.calls.submit[0][1], /which is not a project Byx knows, so this terminal runs in the home folder instead/);
   const gone = EARLIER_CHAT(), g = rig({ earlierHistory: fakeHist(gone), dirExists: (p) => !/sub$/.test(p) });
-  const [c2] = await g.ask({ type: "v2_term_continue", earlierId: gone.id }, "v2_term_created"); assert.equal(c2.handoff.folderFellBack, true); assert.equal(g.calls.create[0].cwd, "C:\\Users\\you", "a registered folder that no longer exists is not used");
+  const [c2] = await g.ask({ type: "v2_term_continue", earlierId: gone.id }, "v2_term_created"); assert.equal(c2.handoff.folderFellBack, true); assert.equal(g.calls.create[0].cwd, HOMEP, "a registered folder that no longer exists is not used");
 });
 
 test("continue: an account can be chosen, a bad one, an unknown chat and a server without history are refused, and nothing is started for any of them", async () => {
@@ -740,7 +746,7 @@ test("carry on in a new chat: a NEW terminal on the account asked for, with a no
   const r = rig({ dirExists: () => true });
   const [c] = await r.ask({ type: "v2_term_carry_on", id: "t1", account: "work", rid: 5 }, "v2_term_created");
   assert.equal(c.rid, 5); assert.equal(c.terminal.account, "work"); assert.equal(r.calls.create.length, 1);
-  assert.equal(r.calls.create[0].account, "work"); assert.equal(r.calls.create[0].name, "probe (carried on)"); assert.equal(r.calls.create[0].cwd, path.resolve("C:\\Users\\you\\projects\\example-app"));
+  assert.equal(r.calls.create[0].account, "work"); assert.equal(r.calls.create[0].name, "probe (carried on)"); assert.equal(r.calls.create[0].cwd, path.resolve(at("projects", "example-app")));
   assert.equal(c.handoff.from, "t1"); assert.equal(c.handoff.folderFellBack, false);
   assert.ok(await until(() => r.calls.submit.length === 1)); const note = r.calls.submit[0][1];
   assert.match(note, /^\[Byx new chat\] You are carrying on a chat \(probe\)\. The old chat ran on Claude \(account spare\) and stays open there, untouched\. This new chat runs on Claude \(account work\), so it has none of the old chat's memory/);
@@ -756,6 +762,6 @@ test("carry on: no account = the same one (the note then does not say the memory
   assert.ok(await until(() => r.calls.submit.length === 1)); assert.doesNotMatch(r.calls.submit[0][1], /none of the old chat's memory/);
   const [e] = await r.ask({ type: "v2_term_carry_on", id: "t1", account: "nope" }, "v2_term_error"); assert.equal(e.code, "unknown_account"); assert.equal(r.calls.create.length, 1);
   const [e2] = await r.ask({ type: "v2_term_carry_on", id: "t99" }, "v2_term_error"); assert.equal(e2.code, "no_such_terminal");
-  const o = rig({ dirExists: () => true }); o.T.get("t1").cwd = "C:\\Windows\\elsewhere";
-  const [c] = await o.ask({ type: "v2_term_carry_on", id: "t1", account: "work" }, "v2_term_created"); assert.equal(c.handoff.folderFellBack, true); assert.equal(o.calls.create[0].cwd, "C:\\Users\\you");
+  const o = rig({ dirExists: () => true }); o.T.get("t1").cwd = path.join(OUTSIDE, "elsewhere");
+  const [c] = await o.ask({ type: "v2_term_carry_on", id: "t1", account: "work" }, "v2_term_created"); assert.equal(c.handoff.folderFellBack, true); assert.equal(o.calls.create[0].cwd, HOMEP);
 });
