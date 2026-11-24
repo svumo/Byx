@@ -22,6 +22,9 @@ const { createPasskeys } = require("./passkeys");
 const { renderUnlock } = require("./unlock-page");
 const { renderTwofa, renderSetup } = require("./twofa-page");
 const { readBody, sendJson, replyError } = require("./http-kit");
+const { hostname } = require("./src/platform/index.ts");
+// The name the setup and Security pages show and the authenticator entry is labelled with: os.hostname() (on Windows that is COMPUTERNAME).
+const machineName = () => (hostname() || "server").toLowerCase();
 
 // What may be fetched before the second factor is passed: the unlock page, the passkey sign-in steps and what a phone needs to show/install the icon.
 const OPEN_BEFORE_UNLOCK = /^\/(unlock|passkey\.js|api\/stepup|api\/passkey\/auth-options|api\/passkey\/auth|manifest\.json|icon-192\.png|icon-512\.png|apple-touch-icon\.png|icon\.svg|design\/(tokens|pages)\.css|design\/theme\.js|fonts\/(Inter-variable|JetBrainsMono|SpaceGrotesk-variable)\.woff2)$/;
@@ -203,7 +206,7 @@ function createGate(o) {
   function handle2fa(req, res, msg = "") {
     const page = (code, message = "") => { const seed = step.pendingSeed(), state = step.enabled() ? "on" : seed ? "pending" : "off";
       pageHeaders(res, code);
-      return res.end(renderTwofa({ state, seed, name: (process.env.COMPUTERNAME || "server").toLowerCase(), message: message || msg, passkeys: passkeys.list(), totpOn: step.methods().totp })); };
+      return res.end(renderTwofa({ state, seed, name: machineName(), message: message || msg, passkeys: passkeys.list(), totpOn: step.methods().totp })); };
     if (req.method === "GET") return page(200);
     if (req.method !== "POST") { res.statusCode = 405; return res.end(); }
     if (!formSameOrigin(req)) return page(403, "Blocked: request did not come from this page. Reload the page and try again.");
@@ -230,7 +233,7 @@ function createGate(o) {
   const tsHost = () => PK_HOSTS.find((h) => /^[a-z0-9.-]+\.ts\.net$/.test(h));
   const doneUrl = () => (HTTPS_ORIGIN ? HTTPS_ORIGIN + "/" : tsHost() ? "https://" + tsHost() + ":8443/" : "");
   function handleSetup(req, res, url) {
-    const name = (process.env.COMPUTERNAME || "server").toLowerCase();
+    const name = machineName();
     const page = (code, extra = {}) => { pageHeaders(res, code); res.setHeader("Referrer-Policy", "no-referrer"); return res.end(renderSetup({ name, ...extra })); };
     if (req.method !== "GET" && req.method !== "POST") { res.statusCode = 405; return res.end(); }
     if (!setup.needed()) return page(404, { state: "closed", message: setupSpent ? "Setup is finished. To start it again, remove the secret with totp-setup.js disable and restart Byx." : "A second factor already exists, so there is nothing to set up here." });

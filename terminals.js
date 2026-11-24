@@ -12,7 +12,7 @@
 // Two behaviours that act on the person's behalf are OFF unless the host turns them on (env vars, read from the `env` option or process.env):
 //   BYX_AUTO_TRUST=1   press Enter on Claude Code's one-time "Do you trust this folder?" dialog for the folder Byx itself listed. Off: the dialog is left for the person to answer in the Terminal tab.
 //   BYX_ALLOW_BYPASS=1 start every terminal with --allow-dangerously-skip-permissions and offer the bypassPermissions mode in the mode picker. Off: the flag is not passed and the picker has no bypass.
-const fs = require("fs"), path = require("path"), crypto = require("crypto"), { execFile } = require("child_process");
+const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const ACC = require("./accounts");
 const { createTail } = require("./jsonl-tail");
 const { failureKind, failureMessage } = require("./turn-failure");
@@ -26,6 +26,7 @@ const MODES = ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermi
 const PERM = require("./terminal-perm");
 const DIALOG = require("./v2/dialog");
 const { scrubEnv } = require("./child-env");
+const PLAT = require("./src/platform/index.ts");      // what differs per operating system (src/platform): program names, the home folder, stopping a process tree
 const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Notification", "SessionEnd"];
 const ANSI = /\x1b\[[0-9;?<>=]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Za-z0-9]|\x1b[=>MNOP78c]/g;
 const stripAnsi = (s) => String(s).replace(ANSI, "");
@@ -51,19 +52,14 @@ const cleanInput = (s) => String(s).replace(/\r\n?/g, "\n").replace(/[\x00-\x08\
 
 function findClaude(env = process.env) {
   if (env.BYX_CLAUDE_BIN && fs.existsSync(env.BYX_CLAUDE_BIN)) return env.BYX_CLAUDE_BIN;
-  const names = process.platform === "win32" ? ["claude.exe"] : ["claude"];
-  for (const d of String(env.PATH || env.Path || "").split(path.delimiter).filter(Boolean)) for (const n of names) { const f = path.join(d, n); try { if (fs.statSync(f).isFile()) return f; } catch {} }
-  const home = env.USERPROFILE || env.HOME || "";
-  for (const f of [path.join(home, ".local", "bin", names[0]), path.join(home, ".claude", "local", names[0])]) if (fs.existsSync(f)) return f;
-  return null;
+  const home = PLAT.homeDir(env);
+  return PLAT.findBinary("claude", { env, extraDirs: [path.join(home, ".local", "bin"), path.join(home, ".claude", "local")] });
 }
 
 // GitHub Copilot CLI (account kind "copilot"). On Windows it is an npm .cmd shim, which node-pty starts fine.
 function findCopilot(env = process.env) {
   if (env.BYX_COPILOT_BIN && fs.existsSync(env.BYX_COPILOT_BIN)) return env.BYX_COPILOT_BIN;
-  const names = process.platform === "win32" ? ["copilot.exe", "copilot.cmd", "copilot.bat"] : ["copilot"];
-  for (const d of String(env.PATH || env.Path || "").split(path.delimiter).filter(Boolean)) for (const n of names) { const f = path.join(d, n); try { if (fs.statSync(f).isFile()) return f; } catch {} }
-  return null;
+  return PLAT.findBinary("copilot", { env, shims: true });
 }
 // Byx never reads a GitHub token and never passes one on. A host GH_TOKEN / GITHUB_TOKEN would outrank Copilot's own stored login, so it is dropped here:
 // the terminal uses whatever login the copilot program already has in COPILOT_HOME (which this module sets, and never opens).
@@ -75,9 +71,7 @@ function copilotEnv(base) {
 // OpenAI Codex CLI (account kind "codex"). On Windows it is an npm .cmd shim (or a native codex.exe), which node-pty starts fine.
 function findCodex(env = process.env) {
   if (env.BYX_CODEX_BIN && fs.existsSync(env.BYX_CODEX_BIN)) return env.BYX_CODEX_BIN;
-  const names = process.platform === "win32" ? ["codex.exe", "codex.cmd", "codex.bat"] : ["codex"];
-  for (const d of String(env.PATH || env.Path || "").split(path.delimiter).filter(Boolean)) for (const n of names) { const f = path.join(d, n); try { if (fs.statSync(f).isFile()) return f; } catch {} }
-  return null;
+  return PLAT.findBinary("codex", { env, shims: true });
 }
 // Byx never reads an OpenAI key or a Codex login and never passes one on. Every OPENAI_* and CODEX_* variable of the host is dropped (an OPENAI_API_KEY would outrank the ChatGPT
 // sign-in the codex program already has, and a CODEX_HOME would put the terminal on another account's folder); CODEX_HOME is then set to the account's own folder, which Byx never opens.
@@ -174,7 +168,7 @@ function createTerminals(o = {}) {
   const on = (name, over) => (over != null ? !!over : String((o.env || process.env)[name] || "") === "1");
   const autoTrustDefault = on("BYX_AUTO_TRUST", o.autoTrust), allowBypass = on("BYX_ALLOW_BYPASS", o.allowBypass);
   const modes = () => MODES.filter((m) => allowBypass || m !== "bypassPermissions");      // the permission modes a terminal may be in
-  const envHome = () => (o.env || process.env).USERPROFILE || (o.env || process.env).HOME || "";
+  const envHome = () => PLAT.homeDir(o.env || process.env);
   // The Claude config folder of one of the user's own accounts (accounts.js), or null for the default login (claude is then left on its own default). An unknown name is refused in launch().
   const accountDir = o.accountDir || ((name) => ACC.terminalDir(name, envHome(), o.env || process.env));
   const accountKnown = o.accountKnown || ((name) => ACC.isKnown(name));
@@ -460,11 +454,11 @@ function createTerminals(o = {}) {
   // Take over a conversation that is open in a Claude Code terminal OUTSIDE Byx: close that process, then continue the same conversation here (claude --resume <sid>).
   // The process to close is only ever one outside-sessions.js reports (read fresh, creation time checked) for this conversation; nothing else is killed. What was typed but not
   // sent in the old window is lost, and the old window's claude ends (its shell stays). { id } is a terminal row of ours, { sid } an outside session that has no row yet.
-  const killOutside = o.killOutside || ((pid) => new Promise((resolve) => {
-    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return resolve(false);
-    if (process.platform === "win32") return execFile(path.join((o.env || process.env).SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true, env: scrubEnv(process.env) }, (err) => resolve(!err));
-    try { process.kill(pid, "SIGTERM"); resolve(true); } catch { resolve(false); }
-  }));
+  // Windows: taskkill /T /F (the process and what it started); elsewhere SIGTERM (src/platform killTree).
+  const killOutside = o.killOutside || ((pid) => {
+    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return Promise.resolve(false);
+    return PLAT.killTree(pid, { env: o.env || process.env });
+  });
   // Close the Claude Code process outside Byx that is running ONE conversation. The only process ever closed is the one outside-sessions.js reports right now (session files read
   // fresh, creation time checked against the file, so a reused pid is never touched, and never one of Byx's own terminals). Nothing else is killed: not a pid, a name or a folder.
   // Resolves { sid, pid, account, cwd, name } once the session is gone. Throws code "not_outside" (not open outside Byx, or gone already) and "running_outside" (it would not close).

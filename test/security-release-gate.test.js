@@ -129,9 +129,11 @@ test("SG-1: the child environment is scrubbed: a process Byx starts (claude, cop
   for (const k of ["BYX_ALLOW_BYPASS", "BYX_AUTO_TRUST", "BYX_ALLOWED", "TS_AUTHKEY", "MY_TOTP_SEED", "SETUP_TOKEN"]) assert.equal(t[k], undefined, "terminal env: " + k);
   assert.equal(t.ANTHROPIC_API_KEY, undefined, "and a billing key never moves a subscription terminal onto the API");
   // every place that starts a program takes the scrubbed environment
-  for (const [f, n] of [["terminals.js", 2], ["servers.js", 1], ["projects.js", 1], ["outside-sessions.js", 2], ["v2/livebrowser.js", 1], ["v2/terminal-bridge.js", 1], ["v2/claude-memory.js", 1], ["auth.js", 2]]) {
+  for (const [f, n] of [["terminals.js", 2], ["servers.js", 1], ["projects.js", 1], ["src/platform/win32.ts", 4], ["src/platform/posix.ts", 1], ["v2/livebrowser.js", 1], ["v2/terminal-bridge.js", 1], ["v2/claude-memory.js", 1], ["auth.js", 2]]) {
     assert.ok((read(f).match(/scrubEnv|cleanEnv|copilotEnv/g) || []).length >= n, f + " passes a scrubbed environment to what it starts");
   }
+  // the modules whose programs moved into the platform layer (process start times, killing a process tree, stopping Chrome profile holders) start none of their own
+  for (const f of ["outside-sessions.js", "chrome-profile.js"]) assert.ok(!/child_process|execFile|spawn/.test(read(f).replace(/\/\/[^\n]*/g, "")), f + " leaves starting programs to src/platform");
 });
 
 test("SG-1: a server over the real HTTP path: the header alone proves nothing (forged login, wrong address, no address, Funnel, spoofed chain)", async (t) => {

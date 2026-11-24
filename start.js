@@ -8,7 +8,8 @@
 // projects folder and the https name. Environment variables ALWAYS win over it (a variable that is set and not empty). The server itself still refuses to start with no allowed login.
 // Everything outside this machine's own files is run with execFile (no shell): claude --version, tailscale status --json, and, only after an explicit y, tailscale serve and explorer.exe.
 // Nothing is ever started or changed on the tailnet without a typed y (the default is always No).
-const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process"), readline = require("readline");
+const fs = require("fs"), path = require("path"), cp = require("child_process"), readline = require("readline");
+const { forPlatform } = require("./src/platform/index.ts");      // what differs per operating system (src/platform); start.js asks for the one its deps name, so a test can be any OS
 
 const ROOT = __dirname;
 const MIN_NODE = 24, DEFAULT_PORT = 8601, HTTPS_PORT = 8443;
@@ -34,7 +35,7 @@ function makeDeps(over = {}) {
   const env = over.env || process.env, platform = over.platform || process.platform;
   const scrub = () => require("./child-env").scrubEnv(env);          // programs started from here never see BYX_* / TAILSCALE_* values
   const d = {
-    env, platform, nodeVersion: process.versions.node, root: ROOT, home: env.USERPROFILE || env.HOME || os.homedir(),
+    env, platform, nodeVersion: process.versions.node, root: ROOT, home: forPlatform(platform).defaultDirs(env).home,      // USERPROFILE on Windows, HOME elsewhere, else the OS's answer
     isTTY: !!(process.stdin.isTTY && process.stdout.isTTY),
     out: (s) => console.log(s), err: (s) => console.error(s),
     execFile: (file, args, opts = {}) => new Promise((resolve, reject) => cp.execFile(file, args, { windowsHide: true, timeout: 15000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8", ...opts, shell: false, env: scrub() },
@@ -46,7 +47,7 @@ function makeDeps(over = {}) {
     prompter: null, readyMs: 20000,
     ...over,
   };
-  if (!d.dataDir) d.dataDir = env.BYX_DATA || path.join(d.root, "data");
+  if (!d.dataDir) d.dataDir = forPlatform(d.platform).defaultDirs(env, { root: d.root }).data;
   return d;
 }
 
@@ -62,7 +63,7 @@ function makePrompter() {
 const yes = (a) => /^y(es)?$/i.test(String(a).trim());
 
 // ---- the checks. Each is { id, status: "ok" | "warn" | "fail", text, ... }
-const defaultTailscaleBin = (env, platform) => env.TAILSCALE_BIN || (platform === "win32" ? "C:\\Program Files\\Tailscale\\tailscale.exe" : "tailscale");
+const defaultTailscaleBin = (env, platform) => forPlatform(platform).tailscaleBin(env);
 
 function checkNode(d) {
   const major = parseInt(String(d.nodeVersion).split(".")[0], 10);
@@ -243,10 +244,10 @@ async function run(argv, over = {}) {
     say("  2. Scan the QR code with an authenticator app and type the 6-digit code it shows.");
     say("  3. Publish Byx to your tailnet with the tailscale serve line below, then open " + (address || "your https address") + " on your phone.");
     say("============================================================================");
-    if (interactive && d.platform === "win32") {
+    if (interactive && forPlatform(d.platform).canOpenUrl) {
       d.prompter = d.prompter || makePrompter();
       if (yes(await d.prompter.ask("Open the setup address in your default browser now? (y/N)", "N"))) {
-        try { await d.execFile(path.join(d.env.SystemRoot || "C:\\Windows", "explorer.exe"), [setupUrl]); } catch { /* explorer reports 1 even on success */ }
+        await forPlatform(d.platform).openUrl(setupUrl, { env: d.env, execFile: d.execFile });      // Windows: explorer.exe <address> (src/platform)
       }
     }
   } else if (started) {

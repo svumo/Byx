@@ -14,21 +14,17 @@
 //
 // Reading is cheap and cached for `ttlMs`; `fresh: true` (the guard before a resume) always re-reads. A pid that has not been checked against its
 // creation time yet counts as running (the safe answer) until the check, which runs in the background, says otherwise. `fresh` checks it on the spot.
-const fs = require("fs"), path = require("path"), { execFile, execFileSync } = require("child_process");
-const { scrubEnv } = require("./child-env");
+const fs = require("fs"), path = require("path");
+const PLAT = require("./src/platform/index.ts");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOLERANCE_TICKS = 20000000n;      // 2 s: the same process, whatever rounding sits between the two readers
 
 function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return !!e && e.code === "EPERM"; } }
 
-// Process creation time as a FILETIME string, or null when it cannot be read (not Windows, no access, the process is gone).
-const PS_ARGS = (pid) => ["-NoProfile", "-NonInteractive", "-Command", "try { [Console]::Out.Write([System.Diagnostics.Process]::GetProcessById(" + (pid | 0) + ").StartTime.ToFileTimeUtc()) } catch { }"];
+// Process creation time as a FILETIME string, or null when it cannot be read (not Windows, no access, the process is gone): the platform layer reads it (src/platform, win32.ts).
 const clean = (s) => { const v = String(s || "").trim(); return /^\d{15,20}$/.test(v) ? v : null; };
-const defaultStartTime = {
-  sync(pid) { if (process.platform !== "win32") return null; try { return clean(execFileSync("powershell.exe", PS_ARGS(pid), { encoding: "utf8", windowsHide: true, timeout: 8000, env: scrubEnv(process.env) })); } catch { return null; } },
-  async(pid) { return new Promise((resolve) => { if (process.platform !== "win32") return resolve(null); try { execFile("powershell.exe", PS_ARGS(pid), { encoding: "utf8", windowsHide: true, timeout: 8000, env: scrubEnv(process.env) }, (err, out) => resolve(err ? null : clean(out))); } catch { resolve(null); } }); },
-};
+const defaultStartTime = PLAT.procStartTime;
 
 /** The same process? `procStart` from the session file against the creation time read from the live process. null = cannot tell. */
 function sameProcess(procStart, actual) {

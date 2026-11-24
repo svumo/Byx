@@ -7,6 +7,7 @@
 //   - answers: the permission dialog is a numbered menu on the screen; the bridge reads the numbers there and presses the digit
 const fs = require("fs"), path = require("path"), crypto = require("crypto"), { execFile } = require("child_process");
 const { scrubEnv } = require("../child-env");
+const PLAT = require("../src/platform/index.ts");
 const { createRoutes } = require("../http-kit");
 const { createTail } = require("../jsonl-tail");
 const { failureOf } = require("../turn-failure");
@@ -61,7 +62,7 @@ function createBridge(o) {
   const formOpts = o.formOpts || {}, formHoldMs = o.formHoldMs != null ? o.formHoldMs : 1500;      // formOpts: pollMs / timeoutMs / typeMs of v2/form-answer.js (a test makes them tiny)
   const sn = createScreenNeeds({ terms, now, formOpts, formHoldMs, sleep, log, onChange: (w) => setImmediate(() => update(w)) });                  // reads Claude's question forms, plan approval and permission menus off the screen (v2/screen-needs.js)
   const modelSettleMs = o.modelSettleMs != null ? o.modelSettleMs : 1000, modelDialogMs = o.modelDialogMs != null ? o.modelDialogMs : 6000, restartStopMs = o.restartStopMs || 8000, restartReadyMs = o.restartReadyMs || 30000;
-  const git = o.git || gitRun, wtRoot = o.worktreeRoot || process.env.BYX_WT_ROOT || path.join(home || process.env.USERPROFILE || process.env.HOME || ".", "byx-worktrees");
+  const git = o.git || gitRun, wtRoot = o.worktreeRoot || process.env.BYX_WT_ROOT || path.join(home || PLAT.homeDir(process.env) || ".", "byx-worktrees");
   const dirExists = o.dirExists || ((p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } });     // a test can say which folders exist
   const projectOf = (cwd) => { for (const p of projScan()) if (inside(cwd, p.path)) return p.name; return null; };
 

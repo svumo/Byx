@@ -23,12 +23,14 @@ if (!ALLOWED.length) { console.error("byx: BYX_ALLOWED is not set. Set it to the
 // Connections are logged as "access <login> via <device>" so you can see the names to put here.
 const DEVICES = (process.env.BYX_DEVICES || "").split(",").map((s) => s.trim()).filter(Boolean);
 const PUB = path.join(__dirname, "public");
-const HOME = process.env.USERPROFILE || process.env.HOME;
+const PLAT = require("./src/platform/index.ts");      // what differs per operating system (src/platform)
+const DIRS = PLAT.defaultDirs(process.env, { root: __dirname });      // home (USERPROFILE on Windows, HOME elsewhere), projects root, data folder
+const HOME = DIRS.home;
 const clients = new Set();
 const bcast = (o) => { const s = JSON.stringify(o); for (const c of clients) if (c.readyState === 1) c.send(s); };
 const ACC = require("./accounts");                       // the accounts a terminal can be started on (accounts.js): BYX_ACCOUNTS, data/accounts.json, or one default account on ~/.claude
 // Where Byx keeps its own state (terminals.json, settings.json, push subscriptions, the audit log). BYX_DATA overrides it, for tests and for a second copy.
-const DATA = process.env.BYX_DATA || path.join(__dirname, "data");
+const DATA = DIRS.data;
 // SG-6: the data folder (secrets, audit log, push keys, provider keys) is readable by its owner only, and so is everything created in it later (secure-file.js).
 try { fs.mkdirSync(DATA, { recursive: true }); require("./secure-file").lockDownDir(DATA); } catch (e) { console.error("byx: could not restrict the data folder to its owner (" + String(e.code || e.message).slice(0, 100) + "): secrets are still written one file at a time with owner-only permissions"); }
 
@@ -47,7 +49,7 @@ const STEP = GATE.step, PASSKEYS = GATE.passkeys, writeAllowed = GATE.writeAllow
 // SSH servers (Host entries in ~/.ssh/config): a connection check that runs only when the person presses Check (SG-8: no background polling, no installer, no command runner, no key upload).
 const SERVERS = createServers({
   sshDir: process.env.BYX_SSH_DIR || path.join(HOME, ".ssh"),
-  sshBin: process.env.BYX_SSH_BIN || (process.platform === "win32" ? "C:\\Windows\\System32\\OpenSSH\\ssh.exe" : "ssh"),
+  sshBin: PLAT.sshBin(process.env),      // BYX_SSH_BIN, else the system ssh
   stub: process.env.BYX_SSH_STUB || "", // test hook only: a node script that stands in for ssh
   log: (s) => console.log(new Date().toISOString() + " " + s),
 });
@@ -56,7 +58,7 @@ const LIBRARY = createLibrary(process.env.BYX_LIBRARY || path.join(HOME, "byx-li
 let libCache = { at: 0, v: null };
 const libScan = () => { if (Date.now() - libCache.at > 10000) libCache = { at: Date.now(), v: LIBRARY.scan() }; return libCache.v; };
 // Git repos under the projects root, offered as projects in the new-chat picker and the Projects tab. BYX_PROJECTS overrides the root (default ~/Documents/github).
-const PROJECTS_ROOT = process.env.BYX_PROJECTS || path.join(HOME, "Documents/github");
+const PROJECTS_ROOT = DIRS.projects;
 let projCache = { at: 0, v: [] };
 const projScan = () => { if (Date.now() - projCache.at > 5000) projCache = { at: Date.now(), v: scanProjects(PROJECTS_ROOT) }; return projCache.v; };
 // ---- Terminals: real interactive `claude` sessions in pseudo-terminals Byx owns (terminals.js; the v2 console is web/src/ui/termView.js).

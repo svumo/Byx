@@ -22,11 +22,11 @@ const { connect } = require("./cdp");
 const POLICY = require("./livebrowser-policy");
 const PAGE = require("./livebrowser-page");
 const { readBody } = require("../http-kit");
+const PLAT = require("../src/platform/index.ts");
 
 // The Chrome or Edge on this machine (BYX_CHROME overrides), or null.
 function defaultFindBrowser() {
-  const c = [process.env.BYX_CHROME, "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
-    "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].filter(Boolean);
+  const c = [process.env.BYX_CHROME, ...PLAT.chromeCandidates()].filter(Boolean);      // where Chrome and Edge usually live on this OS (src/platform)
   return c.find((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } }) || null;
 }
 

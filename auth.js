@@ -13,10 +13,11 @@
 const { execFileSync } = require("child_process");
 const net = require("net");
 const { scrubEnv } = require("./child-env");
+const PLAT = require("./src/platform/index.ts");
 
 const LOOPBACK = new Set(["127.0.0.1", "::ffff:127.0.0.1", "::1"]);
 const shortName = (n) => String(n || "").toLowerCase().replace(/\.$/, "").split(".")[0];
-const defaultBin = () => process.env.TAILSCALE_BIN || (process.platform === "win32" ? "C:\\Program Files\\Tailscale\\tailscale.exe" : "tailscale");
+const defaultBin = () => PLAT.tailscaleBin(process.env);      // TAILSCALE_BIN, else where tailscale is installed on this OS (src/platform)
 
 // The caller's tailnet IP as tailscale serve reports it: the last X-Forwarded-For entry, if it is an IP. "" otherwise.
 function peerIp(req) {

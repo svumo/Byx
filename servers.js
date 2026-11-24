@@ -5,6 +5,7 @@
 const fs = require("fs"), path = require("path");
 const { spawn: realSpawn } = require("child_process");
 const { scrubEnv } = require("./child-env");
+const PLAT = require("./src/platform/index.ts");
 
 const ALIAS = /^[A-Za-z][\w.-]{0,63}$/;
 const MAX_OUT = 64 * 1024;
@@ -90,7 +91,7 @@ function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
     if (v.key) { try { if (!fs.statSync(path.join(sshDir, v.key)).isFile()) throw new Error("not a file"); } catch { return { ok: false, error: "No key file called " + v.key + " in " + sshDir } } }
     let text = ""; try { text = fs.readFileSync(file, "utf8"); } catch (e) { if (e.code !== "ENOENT") return { ok: false, error: "Could not read the ssh config: " + String(e.message).slice(0, 120) }; }
     const CR = String.fromCharCode(13), LF = String.fromCharCode(10);      // keep the file's own line endings (Windows ssh configs are usually CRLF)
-    const eol = text.includes(CR + LF) || (!text && process.platform === "win32") ? CR + LF : LF;
+    const eol = text.includes(CR + LF) || (!text && PLAT.eol === CR + LF) ? CR + LF : LF;
     const block = ["# added by Byx " + new Date().toISOString().slice(0, 19) + "Z", "Host " + v.alias, "  HostName " + v.host]
       .concat(v.user ? ["  User " + v.user] : [], v.port !== 22 ? ["  Port " + v.port] : [], v.key ? ["  IdentityFile ~/.ssh/" + v.key, "  IdentitiesOnly yes"] : []).join(eol) + eol;
     const next = text + (text && !text.endsWith(LF) ? eol : "") + (text ? eol : "") + block;
