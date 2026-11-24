@@ -105,7 +105,10 @@ test("path safety: an id is only a lookup key. Traversal, separators, absolute p
 test("the chat's last account comes from the saved map (keyed by the old agent's own path, any slashes or case) and only when it is a plain account name", async (t) => {
   const r = rig(t, { ["a/" + ID1 + ".jsonl"]: chatFile() });
   const file = path.join(r.dir, "a", ID1 + ".jsonl");
+  const folds = require("../src/platform/index.ts").foldsCase;      // letter case is ignored only where the file system ignores it (Windows, macOS)
   fs.writeFileSync(path.join(r.root, "session-accounts.json"), JSON.stringify({ [file.replace(/\\/g, "/").toUpperCase()]: "work" }));
+  assert.equal((await r.hist.read(ID1)).chat.account, folds ? "work" : "");
+  fs.writeFileSync(path.join(r.root, "session-accounts.json"), JSON.stringify({ [file.replace(/\\/g, "/")]: "work" }));
   assert.equal((await r.hist.read(ID1)).chat.account, "work");
   fs.writeFileSync(path.join(r.root, "session-accounts.json"), JSON.stringify({ [file]: "../evil" })); assert.equal((await r.hist.read(ID1)).chat.account, "");
   fs.writeFileSync(path.join(r.root, "session-accounts.json"), "not json"); assert.equal((await r.hist.read(ID1)).chat.account, "");

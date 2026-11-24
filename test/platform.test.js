@@ -39,8 +39,8 @@ test("defaultDirs: the home prefers USERPROFILE on Windows and HOME elsewhere; B
 });
 
 test("findBinary: PATH first (a file, not a folder of that name), then the extra folders; the names follow the platform", (t) => {
-  const d = tmp(t), a = path.join(d, "a"), b = path.join(d, "b"), extra = path.join(d, "extra");
-  for (const x of [a, b, extra]) fs.mkdirSync(x);
+  const d = tmp(t), a = path.join(d, "a"), b = path.join(d, "b"), c = path.join(d, "c"), extra = path.join(d, "extra");
+  for (const x of [a, b, c, extra]) fs.mkdirSync(x);
   const names = PLAT.binaryNames("tool"), shimNames = PLAT.binaryNames("tool", { shims: true });
   fs.mkdirSync(path.join(a, names[0]));                                   // a folder called like the program is skipped
   assert.equal(PLAT.findBinary("tool", { env: { PATH: [a, b].join(path.delimiter) } }), null);
@@ -48,8 +48,8 @@ test("findBinary: PATH first (a file, not a folder of that name), then the extra
   assert.equal(PLAT.findBinary("tool", { env: { PATH: a }, extraDirs: [extra] }), path.join(extra, names[0]), "an extra folder is the fallback");
   fs.writeFileSync(path.join(b, names[0]), "");
   assert.equal(PLAT.findBinary("tool", { env: { Path: [a, b].join(path.delimiter) }, extraDirs: [extra] }), path.join(b, names[0]), "PATH wins, and Windows' Path spelling is read");
-  fs.writeFileSync(path.join(a, shimNames[shimNames.length - 1]), "");
-  assert.equal(PLAT.findBinary("tool", { env: { PATH: [a, b].join(path.delimiter) }, shims: true }), path.join(a, shimNames[shimNames.length - 1]), "shims: an npm wrapper counts");
+  fs.writeFileSync(path.join(c, shimNames[shimNames.length - 1]), "");
+  assert.equal(PLAT.findBinary("tool", { env: { PATH: [a, c, b].join(path.delimiter) }, shims: true }), path.join(c, shimNames[shimNames.length - 1]), "shims: an npm wrapper counts");
   assert.deepEqual(PLAT.forPlatform("win32").binaryNames("codex", { shims: true }), ["codex.exe", "codex.cmd", "codex.bat"]);
   assert.deepEqual(PLAT.forPlatform("win32").binaryNames("claude"), ["claude.exe"]);
   assert.deepEqual(PLAT.forPlatform("linux").binaryNames("codex", { shims: true }), ["codex"]);
