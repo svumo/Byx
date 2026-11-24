@@ -131,6 +131,8 @@ test("--doctor on Linux: whois as this user, the agents on the service's PATH, t
     r = await ok.run(["--doctor"]); assert.equal(by("data").status, "ok", by("data").text);
   }
   const win = harness(t, { platform: "win32" }); r = await win.run(["--doctor"]); assert.equal(by("linger").id, undefined, "Windows: no server-profile checks");
+  const svc = harness(t, { env: { BYX_ALLOWED: "a@example.com" } }); await svc.run(["--install-service"]); svc.out.length = 0;
+  await svc.run(["--doctor"]); assert.match(svc.text(), /No config\.json: the service reads its settings from .*byx[\\/]env/); assert.doesNotMatch(svc.text(), /No config yet/);
 });
 
 test("under systemd (INVOCATION_ID) npm start logs to stdout for the journal, keeps no server.log and does not say to leave a window open", async (t) => {

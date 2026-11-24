@@ -15,6 +15,7 @@ const fs = require("fs"), os = require("os"), path = require("path"), cp = requi
 const { forPlatform, resolveDirs } = require("./src/platform/index.ts");
 const { installService, uninstallService } = require("./src/service/install.ts");      // Linux server profile: the systemd user unit (src/service)
 const { linuxChecks } = require("./src/service/doctor.ts");
+const { servicePaths } = require("./src/service/systemd.ts");
 const { enrol } = require("./src/enrol.ts");      // the authenticator from a terminal, for a machine with no browser      // what differs per operating system (src/platform); start.js asks for the one its deps name, so a test can be any OS
 
 const ROOT = __dirname;
@@ -219,7 +220,9 @@ async function run(argv, over = {}) {
   let cfg;
   try { cfg = readConfig(d); } catch (e) { d.err("  [FAIL] " + e.message); return { code: 1, checks }; }
   if (args.doctor) {
-    say("  " + (cfg ? "[ok]   Config: " + configFile(d) + " (login(s): " + (cfg.allowed.join(", ") || "none") + "; port " + cfg.port + ")" : "[warn] No config yet: run  npm start  to set it up."));
+    const svcEnv = forPlatform(d.platform).name === "linux" ? servicePaths(d.env, d.home).envFile : "";      // the systemd service reads its settings from there, not from config.json
+    say("  " + (cfg ? "[ok]   Config: " + configFile(d) + " (login(s): " + (cfg.allowed.join(", ") || "none") + "; port " + cfg.port + ")"
+      : svcEnv && fs.existsSync(svcEnv) ? "[ok]   No config.json: the service reads its settings from " + svcEnv : "[warn] No config yet: run  npm start  to set it up."));
     if (cfg && !splitList(serverEnv(d.env, cfg, d.dataDir).BYX_ALLOWED).length) { d.err("  [FAIL] The config has no allowed login (and BYX_ALLOWED is not set): Byx will refuse to start. Run  npm start -- --reconfigure."); return { code: 1, checks }; }
     if (forPlatform(d.platform).name === "linux") {      // the server profile: reports only, changes nothing
       say("  Linux server profile:");
