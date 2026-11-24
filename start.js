@@ -6,6 +6,7 @@
 //   node start.js --doctor        print the checks only (npm run doctor); on Linux also the server-profile checks (src/service/doctor.ts)
 //   node start.js --install-service    Linux: write the systemd user unit and ~/.config/byx/env, then print the next steps (src/service/install.ts; npm run install-service)
 //   node start.js --uninstall-service  Linux: stop and remove that unit (the data folder and the authenticator stay)
+//   node start.js --enrol [--reset]    set up the authenticator from this terminal: a QR drawn here, then the first code (src/enrol.ts; for a machine with no browser)
 // Config is <data folder>/config.json (BYX_DATA, else src/platform/dirs.ts), written owner-only through secure-file.js. It holds no secret: the allowed login(s), an optional device allowlist, the port, the
 // projects folder and the https name. Environment variables ALWAYS win over it (a variable that is set and not empty). The server itself still refuses to start with no allowed login.
 // Everything outside this machine's own files is run with execFile (no shell): claude --version, tailscale status --json, and, only after an explicit y, tailscale serve and explorer.exe.
@@ -13,7 +14,8 @@
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process"), readline = require("readline");
 const { forPlatform, resolveDirs } = require("./src/platform/index.ts");
 const { installService, uninstallService } = require("./src/service/install.ts");      // Linux server profile: the systemd user unit (src/service)
-const { linuxChecks } = require("./src/service/doctor.ts");      // what differs per operating system (src/platform); start.js asks for the one its deps name, so a test can be any OS
+const { linuxChecks } = require("./src/service/doctor.ts");
+const { enrol } = require("./src/enrol.ts");      // the authenticator from a terminal, for a machine with no browser      // what differs per operating system (src/platform); start.js asks for the one its deps name, so a test can be any OS
 
 const ROOT = __dirname;
 const MIN_NODE = 24, DEFAULT_PORT = 8601, HTTPS_PORT = 8443;
@@ -22,9 +24,9 @@ const CLAUDE_HELP = "Install Claude Code from https://docs.claude.com/en/docs/cl
 const SETUP_URL = /(http:\/\/127\.0\.0\.1:(\d{1,5})\/setup\?token=[A-Za-z0-9_-]+)/;
 
 const usage = () => "usage: npm start [-- --yes] [-- --reconfigure]    npm run doctor\n  --yes          no questions (defaults, the detected Tailscale login, BYX_* variables)\n  --reconfigure  run the first-run questions again\n  --doctor       print the checks only"
-  + "\n  --install-service    Linux: install Byx as a systemd user service (prints the steps to start it)\n  --uninstall-service  Linux: stop and remove that service";
+  + "\n  --install-service    Linux: install Byx as a systemd user service (prints the steps to start it)\n  --uninstall-service  Linux: stop and remove that service\n  --enrol [--reset]    set up the authenticator from this terminal (no browser needed)";
 function parseArgs(argv) {
-  const a = { yes: false, reconfigure: false, doctor: false, help: false, install: false, uninstall: false, bad: [] };
+  const a = { yes: false, reconfigure: false, doctor: false, help: false, install: false, uninstall: false, enrol: false, reset: false, bad: [] };
   for (const x of argv) {
     if (x === "--yes" || x === "-y") a.yes = true;
     else if (x === "--reconfigure") a.reconfigure = true;
@@ -32,9 +34,12 @@ function parseArgs(argv) {
     else if (x === "--help" || x === "-h") a.help = true;
     else if (x === "--install-service") a.install = true;
     else if (x === "--uninstall-service") a.uninstall = true;
+    else if (x === "--enrol" || x === "--enroll") a.enrol = true;
+    else if (x === "--reset") a.reset = true;
     else a.bad.push(x);
   }
-  if ([a.install, a.uninstall, a.doctor].filter(Boolean).length > 1) a.conflict = "--install-service, --uninstall-service and --doctor work one at a time";
+  if (a.reset && !a.enrol) a.conflict = "--reset goes with --enrol";
+  if ([a.install, a.uninstall, a.enrol, a.doctor].filter(Boolean).length > 1) a.conflict = "--install-service, --uninstall-service, --enrol and --doctor work one at a time";
   return a;
 }
 
@@ -196,6 +201,13 @@ async function run(argv, over = {}) {
   if (args.conflict && !args.bad.length) { d.err(args.conflict + "\n" + usage()); return { code: 2 }; }
   if (args.help || args.bad.length) { (args.bad.length ? d.err : say)((args.bad.length ? "unknown option: " + args.bad[0].slice(0, 40) + "\n" : "") + usage()); return { code: args.bad.length ? 2 : 0 }; }
   const linuxOnly = (what) => { if (forPlatform(d.platform).name === "linux") return false; d.err(what + " is for Linux (a systemd user service). On this system run Byx with  npm start ."); return true; };
+  if (args.enrol) {      // the authenticator, from this terminal (src/enrol.ts): no checks, no config, no server
+    d.prompter = d.prompter || (d.isTTY ? makePrompter() : null);
+    const code = await enrol({ file: d.env.BYX_TOTP || path.join(d.home, ".byx-totp"), isTTY: d.isTTY && !!d.prompter, ask: (q) => d.prompter.ask(q, ""), out: d.out, err: d.err,
+      secure: d.secure, secureOpts: d.secureOpts, name: forPlatform(d.platform).hostname(), ansi: !d.env.NO_COLOR && d.env.TERM !== "dumb" }, { reset: args.reset });
+    if (d.prompter) d.prompter.close();
+    return { code };
+  }
   if (args.uninstall) { if (linuxOnly("--uninstall-service")) return { code: 2 }; return { code: await uninstallService(serviceDeps(d)) }; }
   const version = (() => { try { return require("./package.json").version; } catch { return ""; } })();
   say("Byx " + version + (args.doctor ? " - checks" : args.install ? " - install the service" : ""));

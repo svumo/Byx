@@ -10,6 +10,7 @@
     "doctor": "node start.js --doctor",
     "install-service": "node start.js --install-service",
     "uninstall-service": "node start.js --uninstall-service",
+    "enrol": "node start.js --enrol",
     "test": "node --test --test-timeout=180000 \"test/*.test.js\"",
     "web:install": "npm --prefix web ci",
     "web:build": "npm --prefix web run build",
