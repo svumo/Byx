@@ -64,7 +64,7 @@ function parseFile(text) {
   const arr = Array.isArray(j) ? j : j && Array.isArray(j.accounts) ? j.accounts : [];
   return dedupe(arr.map(cleanEntry));
 }
-const defaultFile = (env = process.env) => env.BYX_ACCOUNTS_FILE || path.join(env.BYX_DATA || path.join(__dirname, "data"), "accounts.json");
+const defaultFile = (env = process.env) => env.BYX_ACCOUNTS_FILE || path.join(require("./src/platform/index.ts").defaultDirs(env, { root: __dirname }).data, "accounts.json");      // the server's own data folder (src/platform/dirs.ts)
 /** Both places are read and added together: the environment variable first, then the data file (Settings writes it). An id in both is the environment variable's. */
 function load(env = process.env) {
   const fromEnv = typeof env.BYX_ACCOUNTS === "string" && env.BYX_ACCOUNTS.trim() ? parseAccounts(env.BYX_ACCOUNTS) : [];

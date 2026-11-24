@@ -9,7 +9,7 @@ const { createLockedFile, lockDownFile } = require("./secure-file");
 function supervise(o = {}) {
   const cwd = o.cwd || __dirname, env = o.env || process.env, delay = o.delayMs === undefined ? 2000 : o.delayMs;
   const spawnFn = o.spawn || spawn, warn = o.warn || ((m) => console.error(m));
-  const logFile = o.logFile === undefined ? path.join(env.BYX_DATA || path.join(__dirname, "data"), "server.log") : o.logFile;
+  const logFile = o.logFile === undefined ? path.join(require("./src/platform/index.ts").defaultDirs(env, { root: __dirname }).data, "server.log") : o.logFile;
   let fd = null, child = null, timer = null, stopped = false;
   if (logFile) {
     try { if (!createLockedFile(logFile)) lockDownFile(logFile); fd = fs.openSync(logFile, "a"); }

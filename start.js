@@ -9,7 +9,7 @@
 // Everything outside this machine's own files is run with execFile (no shell): claude --version, tailscale status --json, and, only after an explicit y, tailscale serve and explorer.exe.
 // Nothing is ever started or changed on the tailnet without a typed y (the default is always No).
 const fs = require("fs"), path = require("path"), cp = require("child_process"), readline = require("readline");
-const { forPlatform } = require("./src/platform/index.ts");      // what differs per operating system (src/platform); start.js asks for the one its deps name, so a test can be any OS
+const { forPlatform, resolveDirs } = require("./src/platform/index.ts");      // what differs per operating system (src/platform); start.js asks for the one its deps name, so a test can be any OS
 
 const ROOT = __dirname;
 const MIN_NODE = 24, DEFAULT_PORT = 8601, HTTPS_PORT = 8443;
@@ -140,7 +140,8 @@ function serverEnv(env, cfg, dataDir) {
   return out;
 }
 const splitList = (s) => String(s || "").split(",").map((x) => x.trim()).filter(Boolean);
-const defaultProjects = (d) => { const g = path.join(d.home, "Documents", "github"); try { if (fs.statSync(g).isDirectory()) return g; } catch { /* no such folder */ } return d.home; };
+// The platform's projects root for this home (src/platform/dirs.ts: ~/Documents/github on Windows; ~/projects, ~/src or ~/Documents/github on Linux), else the home folder itself.
+const defaultProjects = (d) => { const g = resolveDirs({ name: forPlatform(d.platform).name, env: {}, home: d.home, root: d.root }).projects; try { if (fs.statSync(g).isDirectory()) return g; } catch { /* no such folder */ } return d.home; };
 
 // The questions. Interactive: ask, with the default shown. Not interactive: the defaults, and fail when there is no allowed login to default to.
 async function wizard(d, checks, existing, interactive, say) {
