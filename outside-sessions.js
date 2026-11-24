@@ -4,8 +4,9 @@
 // Claude Code writes <config folder>/sessions/<pid>.json for every live session (pid, sessionId, cwd, startedAt, procStart, kind, entrypoint, name ...).
 // This module reads those files and keeps only the ones that are really running:
 //   - the process is alive (a file left by a crash or a kill points at a dead pid);
-//   - the process is the same one that wrote the file. Windows reuses pids, so `procStart` (the process creation time as a FILETIME, 100 ns ticks since
-//     1601) is compared with the live process's creation time. A mismatch means the pid now belongs to something else: the file is stale.
+//   - the process is the same one that wrote the file. Pids get reused, so `procStart` (the process creation time: on Windows a FILETIME, 100 ns ticks since
+//     1601; on Linux field 22 of /proc/<pid>/stat, clock ticks since boot) is compared with the live process's own. A mismatch, or a pid that now belongs to
+//     another user, means the pid belongs to something else: the file is stale.
 //   - it is an interactive session (headless `sdk-cli` runs are not conversations a person could resume);
 //   - it is not one of Byx's own terminals (their pid and session id are excluded through ownPids / ownSids).
 //
@@ -18,18 +19,21 @@ const fs = require("fs"), path = require("path");
 const PLAT = require("./src/platform/index.ts");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const TOLERANCE_TICKS = 20000000n;      // 2 s: the same process, whatever rounding sits between the two readers
+const TOLERANCE_TICKS = 20000000n;      // 2 s of FILETIME ticks: the default for a reader that does not give its own (each platform's reader says how far apart its readings may be)
 
 function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return !!e && e.code === "EPERM"; } }
 
-// Process creation time as a FILETIME string, or null when it cannot be read (not Windows, no access, the process is gone): the platform layer reads it (src/platform, win32.ts).
-const clean = (s) => { const v = String(s || "").trim(); return /^\d{15,20}$/.test(v) ? v : null; };
+// Process creation time as a string of digits (a FILETIME on Windows, clock ticks on Linux), or null when it cannot be read (no reader on this OS, no access, the process
+// is gone): the platform layer reads it (src/platform: win32.ts, linux.ts). It says PLAT.OTHER_USER for a pid that is now another user's process.
+const clean = (s) => { const v = String(s || "").trim(); return /^\d{1,20}$/.test(v) ? v : null; };
 const defaultStartTime = PLAT.procStartTime;
 
-/** The same process? `procStart` from the session file against the creation time read from the live process. null = cannot tell. */
-function sameProcess(procStart, actual) {
-  const a = clean(procStart), b = clean(actual); if (!a || !b) return null;
-  const d = BigInt(a) - BigInt(b); return (d < 0n ? -d : d) <= TOLERANCE_TICKS;
+/** The same process? `procStart` from the session file against the creation time read from the live process, at most `tolerance` apart. null = cannot tell. */
+function sameProcess(procStart, actual, tolerance = TOLERANCE_TICKS) {
+  const a = clean(procStart); if (!a) return null;
+  if (actual === PLAT.OTHER_USER) return false;      // another user's process: never the one that wrote a session file in our own config folder
+  const b = clean(actual); if (!b) return null;
+  const d = BigInt(a) - BigInt(b); return (d < 0n ? -d : d) <= BigInt(tolerance);
 }
 
 /**
@@ -40,6 +44,7 @@ function sameProcess(procStart, actual) {
 function createOutside(o = {}) {
   const profilesOf = typeof o.profiles === "function" ? o.profiles : () => o.profiles || [], ownPids = o.ownPids || (() => new Set()), ownSids = o.ownSids || (() => new Set());
   const alive = o.alive || pidAlive, startTime = o.startTime || defaultStartTime, now = o.now || Date.now, log = o.log || (() => {});
+  const tolerance = startTime.tolerance != null ? BigInt(startTime.tolerance) : TOLERANCE_TICKS;
   const ttlMs = o.ttlMs != null ? o.ttlMs : 2000;
   const checked = new Map();                 // "pid:procStart" -> true | false (the creation time matched / did not) ; absent = not checked yet
   const pending = new Set();
@@ -66,12 +71,12 @@ function createOutside(o = {}) {
   function verifyLater(r) {
     const k = key(r); if (pending.has(k) || checked.has(k) || !r.procStart) return;
     pending.add(k);
-    Promise.resolve(startTime.async(r.pid)).then((t) => { const same = sameProcess(r.procStart, t); if (same !== null) { checked.set(k, same); if (!same) { cache = null; if (onChange) try { onChange(); } catch {} } } }, () => {}).finally(() => pending.delete(k));
+    Promise.resolve(startTime.async(r.pid)).then((t) => { const same = sameProcess(r.procStart, t, tolerance); if (same !== null) { checked.set(k, same); if (!same) { cache = null; if (onChange) try { onChange(); } catch {} } } }, () => {}).finally(() => pending.delete(k));
   }
   function verifyNow(r) {
     const k = key(r); if (checked.has(k)) return checked.get(k);
     if (!r.procStart) return true;
-    const same = sameProcess(r.procStart, startTime.sync(r.pid)); if (same === null) return true;      // cannot read the creation time: trust that the pid is alive
+    const same = sameProcess(r.procStart, startTime.sync(r.pid), tolerance); if (same === null) return true;      // cannot read the creation time: trust that the pid is alive
     checked.set(k, same); return same;
   }
   function scan(fresh) {

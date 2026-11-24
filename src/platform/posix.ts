@@ -9,7 +9,7 @@ const { scrubEnv } = childEnv;
 const envOf = (env?: Env): Env => env || process.env;
 
 // No reader of a process creation time: every live pid is taken as the session file's own (the same answer as before this layer existed).
-export const noStartTime: StartTimeReader = { sync: () => null, async: () => Promise.resolve(null) };
+export const noStartTime: StartTimeReader = { sync: () => null, async: () => Promise.resolve(null), tolerance: 0 };
 
 // One SIGTERM to the process itself.
 function killTree(pid: number): Promise<boolean> {
@@ -31,8 +31,10 @@ export function makePosix(name: PlatformName, over: Partial<Platform> = {}): Pla
     dirLinkType: "dir",
     procStartTime: noStartTime,
     killTree,
+    killPtyGroup: () => Promise.resolve(false),      // only Linux has its own for now (linux.ts); macOS keeps node-pty's kill() alone
     binaryNames: (n) => [n],
     chromeCandidates: () => ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"],
+    chromeArgs: () => [],
     chromeProfileBase: (env) => { const e = envOf(env); return e.LOCALAPPDATA ? path.join(e.LOCALAPPDATA, "byx", "chrome-profiles") : path.join(os.homedir(), ".byx", "chrome-profiles"); },      // as before this layer: LOCALAPPDATA when set
     killProfileHolders,
     homeDir: (env) => { const e = envOf(env); return e.HOME || e.USERPROFILE || ""; },

@@ -3,6 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { createOutside, sameProcess } = require("../outside-sessions");
+const PLAT = require("../src/platform/index.ts");
 
 const sid = (n) => String(n).padStart(8, "0") + "-0000-4000-8000-000000000000";
 const FT = (n) => String(134000000000000000n + BigInt(n) * 10000000n);      // a FILETIME, n seconds apart
@@ -96,6 +97,15 @@ test("sameProcess compares FILETIMEs within two seconds and says null when it ca
   assert.equal(sameProcess(FT(5), null), null); assert.equal(sameProcess("", FT(5)), null); assert.equal(sameProcess("abc", FT(5)), null);
 });
 
+test("sameProcess on Linux readings: clock ticks compared exactly (tolerance 0), and another user's process is never the session", () => {
+  assert.equal(sameProcess("123456", "123456", 0), true); assert.equal(sameProcess("123456", "123457", 0), false, "one tick apart is another process");
+  assert.equal(sameProcess("123456", PLAT.OTHER_USER, 0), false); assert.equal(sameProcess("", PLAT.OTHER_USER, 0), null, "no procStart in the file: still cannot tell");
+  const T = setup({ startTime: { sync: () => "5000", async: async () => "5000", tolerance: 0 }, alive: () => true }); T.file("work", 62, 41, { procStart: "5001" }); T.file("work", 63, 42, { procStart: "5000" });
+  assert.deepEqual(sids(T, { fresh: true }), [sid(42)], "the reader's own tolerance is used: ticks one apart do not match");
+  const U = setup({ startTime: { sync: () => PLAT.OTHER_USER, async: async () => PLAT.OTHER_USER, tolerance: 0 }, alive: () => true }); U.file("work", 64, 43, { procStart: "5000" });
+  assert.equal(U.o.list({ fresh: true }).length, 0, "a pid that is now another user's process is stale");
+});
+
 test("on this machine a real running process matches its own creation time (Windows) and is trusted elsewhere", () => {
   const home = tmp(), d = path.join(home, "sessions"); fs.mkdirSync(d);
   const o = createOutside({ profiles: [{ account: "work", dir: home }] });
@@ -103,6 +113,11 @@ test("on this machine a real running process matches its own creation time (Wind
   const pid = process.ppid;
   fs.writeFileSync(path.join(d, pid + ".json"), JSON.stringify({ pid, sessionId: sid(30), cwd: home, procStart: "134000000000000001", kind: "interactive" }));
   const found = o.list({ fresh: true });
-  if (process.platform === "win32") assert.equal(found.length, 0, "a wrong creation time is stale on the real process table");
+  if (process.platform === "win32" || process.platform === "linux") assert.equal(found.length, 0, "a wrong creation time is stale on the real process table");
   else assert.equal(found.length, 1, "without a way to read the creation time the live pid is trusted");
+  if (process.platform === "linux") {      // the real procStart (field 22 of /proc/<pid>/stat, as Claude Code writes it) is the same process
+    const st = fs.readFileSync("/proc/" + pid + "/stat", "utf8"), start = st.slice(st.lastIndexOf(")") + 2).split(" ")[19];
+    fs.writeFileSync(path.join(d, pid + ".json"), JSON.stringify({ pid, sessionId: sid(31), cwd: home, procStart: start, kind: "interactive" }));
+    assert.deepEqual(createOutside({ profiles: [{ account: "work", dir: home }] }).list({ fresh: true }).map((x) => x.sid), [sid(31)]);
+  }
 });
