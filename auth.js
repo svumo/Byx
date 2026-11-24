@@ -14,8 +14,8 @@ const { execFileSync } = require("child_process");
 const net = require("net");
 const { scrubEnv } = require("./child-env");
 const PLAT = require("./src/platform/index.ts");
+const { LOOPBACK, isLoopback } = require("./src/lib/net.ts");      // the one list of loopback socket addresses (gate.js reads the same one)
 
-const LOOPBACK = new Set(["127.0.0.1", "::ffff:127.0.0.1", "::1"]);
 const shortName = (n) => String(n || "").toLowerCase().replace(/\.$/, "").split(".")[0];
 const defaultBin = () => PLAT.tailscaleBin(process.env);      // TAILSCALE_BIN, else where tailscale is installed on this OS (src/platform)
 
@@ -25,7 +25,7 @@ function peerIp(req) {
   const ip = (parts[parts.length - 1] || "").replace(/^::ffff:/i, "");
   return net.isIP(ip) ? ip : "";
 }
-const viaLoopback = (req) => !!(req.socket && LOOPBACK.has(req.socket.remoteAddress));
+const viaLoopback = (req) => !!(req.socket && isLoopback(req.socket.remoteAddress));
 
 // `tailscale whois --json <ip>` -> { login, device }. No shell (execFile), the IP is validated first so it can never be read as a flag, and the child gets a scrubbed environment.
 // env.BYX_WHOIS_STUB (a node script standing in for tailscale) is honoured ONLY when NODE_ENV=test, so a production host cannot be pointed at a fake.

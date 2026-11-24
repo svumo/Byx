@@ -25,6 +25,7 @@ if (!ALLOWED.length) { console.error("byx: BYX_ALLOWED is not set. Set it to the
 const DEVICES = (process.env.BYX_DEVICES || "").split(",").map((s) => s.trim()).filter(Boolean);
 const PUB = path.join(__dirname, "public");
 const PLAT = require("./src/platform/index.ts");      // what differs per operating system (src/platform)
+const LOG = require("./src/lib/log.ts");               // "<time> <level> <scope>: message" on stdout / stderr (src/lib/log.ts)
 const DIRS = PLAT.defaultDirs(process.env, { root: __dirname });      // home (USERPROFILE on Windows, HOME elsewhere), projects root, data folder
 const HOME = DIRS.home;
 const clients = new Set();
@@ -36,11 +37,11 @@ const DATA = DIRS.data;
 try { fs.mkdirSync(DATA, { recursive: true }); require("./secure-file").lockDownDir(DATA); } catch (e) { console.error("byx: could not restrict the data folder to its owner (" + String(e.code || e.message).slice(0, 100) + "): secrets are still written one file at a time with owner-only permissions"); }
 
 // Earlier chats (earlier-history.js): the read-only history of the old chats (nothing in it runs an agent).
-const EARLIERHIST = createEarlierHistory({ dir: process.env.BYX_SESSIONS_DIR || path.join(HOME, ".byx/sessions"), accountsFile: path.join(DATA, "session-accounts.json"), log: (m) => console.log(new Date().toISOString() + " " + m) });
+const EARLIERHIST = createEarlierHistory({ dir: process.env.BYX_SESSIONS_DIR || path.join(HOME, ".byx/sessions"), accountsFile: path.join(DATA, "session-accounts.json"), log: LOG.scoped("history") });
 
 // The access gate (gate.js): Tailscale identity, device allowlist, second factor (TOTP and passkeys), CSRF guard, and the /unlock, /2fa and /api/passkey pages.
 // Every decision about who may reach the rest of this file is made there; this file only asks it (gate.checkHttp / gate.checkUpgrade below).
-const log = (s) => console.log(new Date().toISOString() + " " + s);
+const log = LOG.scoped("server");
 const GATE = createGate({
   logins: ALLOWED, devices: DEVICES, whois: (ip) => tailscaleWhois(ip), log,      // `tailscale whois` (TAILSCALE_BIN, else the default install path): every request's identity headers are checked against it (SG-1)
   totpFile: process.env.BYX_TOTP || path.join(HOME, ".byx-totp"), passkeysFile: process.env.BYX_PASSKEYS || path.join(HOME, ".byx-passkeys.json"),
@@ -52,7 +53,7 @@ const SERVERS = createServers({
   sshDir: process.env.BYX_SSH_DIR || path.join(HOME, ".ssh"),
   sshBin: PLAT.sshBin(process.env),      // BYX_SSH_BIN, else the system ssh
   stub: process.env.BYX_SSH_STUB || "", // test hook only: a node script that stands in for ssh
-  log: (s) => console.log(new Date().toISOString() + " " + s),
+  log: LOG.scoped("servers"),
 });
 // Read-only list of skills, prompts and other items kept in a library folder (library.js): BYX_LIBRARY, default ~/byx-library. Shown in the Library page.
 const LIBRARY = createLibrary(process.env.BYX_LIBRARY || path.join(HOME, "byx-library"));
@@ -71,25 +72,25 @@ const TERM_CREATE = ACC.chatIds();                       // accounts a chat can 
 // The lists above are shared arrays (the chat starters and the terminal bridge hold these same ones), so a change to the accounts, from Settings, is spliced into them in place.
 const refreshAccounts = () => { TERM_CREATE.splice(0, TERM_CREATE.length, ...ACC.chatIds()); TERM_ACCOUNTS.splice(0, TERM_ACCOUNTS.length, ...ACC.claudeIds()); };
 const CUSTOM = require("./v2/custom-providers").createCustomProviders({ file: path.join(DATA, "custom-providers.json"), audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break a save */ } },
-  onChange: refreshAccounts, log: (s) => console.log(new Date().toISOString() + " " + s) });
+  onChange: refreshAccounts, log: LOG.scoped("providers") });
 CUSTOM.load();
 const TERMS_DIR = DIRS.terminals;      // BYX_TERMINALS_DIR, else <data folder>/terminals (src/platform/dirs.ts)
 // Claude Code sessions somebody runs outside Byx on these accounts (outside-sessions.js): shown in Fleet as running, and a resume of the same conversation is refused while they run.
-const OUTSIDE = require("./outside-sessions").createOutside({ profiles: () => TERM_ACCOUNTS.map((a) => ({ account: a, dir: ACC.configDir(a, HOME) })).filter((p) => p.dir), ownPids: () => TERMS.liveOwn().pids, ownSids: () => TERMS.liveOwn().sids, log: (s) => console.log(new Date().toISOString() + " " + s) });
+const OUTSIDE = require("./outside-sessions").createOutside({ profiles: () => TERM_ACCOUNTS.map((a) => ({ account: a, dir: ACC.configDir(a, HOME) })).filter((p) => p.dir), ownPids: () => TERMS.liveOwn().pids, ownSids: () => TERMS.liveOwn().sids, log: LOG.scoped("outside") });
 // The live browser (v2/livebrowser.js): a Chrome the terminals' agents drive through the byx-browser MCP server and the Browser tab shows. Its pages may never reach Byx itself.
 const LIVEBROWSER = require("./v2/livebrowser").createLiveBrowser({
   blockedPorts: [PORT], blockedHosts: [process.env.BYX_HTTPS_ORIGIN ? (() => { try { return new URL(process.env.BYX_HTTPS_ORIGIN).hostname.toLowerCase(); } catch { return ""; } })() : ""].filter(Boolean),
-  audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break the browser */ } }, log: (s) => console.log(new Date().toISOString() + " " + s),
+  audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break the browser */ } }, log: LOG.scoped("browser"),
 });
-const TERMS = createTerminals({ browserMcp: (id) => LIVEBROWSER.mcpFor(id, { url: "http://127.0.0.1:" + PORT, script: path.join(__dirname, "scripts", "browser-mcp.js") }), dataDir: TERMS_DIR, env: process.env, log: (s) => console.log(new Date().toISOString() + " " + s), outside: OUTSIDE,
+const TERMS = createTerminals({ browserMcp: (id) => LIVEBROWSER.mcpFor(id, { url: "http://127.0.0.1:" + PORT, script: path.join(__dirname, "scripts", "browser-mcp.js") }), dataDir: TERMS_DIR, env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE,
   sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; return r && r.kind === "api" ? [] : SHARED.mcpFlags(c.kind, c.id); } });
 // Settings > Accounts (v2/account-store.js): add, rename and remove the logins of Claude Code, Copilot and Codex. Writes data/accounts.json, then rebuilds the table and the lists above.
 const ACCOUNT_STORE = require("./v2/account-store").createAccountStore({ home: HOME, env: process.env, busy: (id) => TERMS.list().some((t) => t.account === id && t.live), onChange: refreshAccounts,
   tools: () => Object.fromEntries([["claude", "default"], ["copilot", "copilot"], ["codex", "codex"]].map(([k, a]) => { const r = TERMS.available(a); return [k, r.ok ? { found: true } : { found: false, error: String(r.error || "") }]; })),
-  audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break a save */ } }, log: (s) => console.log(new Date().toISOString() + " " + s) });
+  audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break a save */ } }, log: LOG.scoped("accounts") });
 // Settings > Accounts > Share my setup (v2/shared-setup.js): one set of instructions, skills and MCP servers for every account; links for named items, launch flags for MCP. Writes data/shared-setup.json.
 const SHARED = require("./v2/shared-setup").createSharedSetup({ file: path.join(DATA, "shared-setup.json"), home: HOME, env: process.env, dataDir: TERMS_DIR, accounts: () => ACCOUNT_STORE.list(),
-  mcpFile: () => process.env.BYX_MCP || path.join(HOME, ".byx", "mcp.json"), audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break a save */ } }, log: (s) => console.log(new Date().toISOString() + " " + s) });
+  mcpFile: () => process.env.BYX_MCP || path.join(HOME, ".byx", "mcp.json"), audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break a save */ } }, log: LOG.scoped("shared-setup") });
 const CHAT = createChatStarter({ terms: TERMS, creatable: TERM_CREATE, defaultAccount: () => ACC.defaultId(), log });   // starting a terminal chat from the console's /api/terminals/new
 for (const sig of ["exit", "SIGINT", "SIGTERM"]) process.on(sig, () => { try { TERMS.stop(); } catch {} if (sig !== "exit") process.exit(0); });
 function handleTerminalsApi(req, res, url) {
@@ -106,27 +107,27 @@ function handleTerminalsApi(req, res, url) {
         if (!m.project || m.project === "~") cwd = HOME; else { const pr = projScan().find((x) => x.name === m.project); if (!pr) return sendJson(res, 400, { ok: false, error: "unknown project" }); cwd = pr.path; }
         let t; try { t = CHAT.start({ cwd, name: m.name ? String(m.name).slice(0, 60) : m.project || "claude", model: m.model, permissionMode: m.permissionMode || "default", account: m.account, message: m.message }); }   // new-chat box: the first message is typed in once claude is ready
         catch (e) { if (e.code === "unknown_account") return sendJson(res, 400, { ok: false, error: "unknown account" }); throw e; }
-        console.log(new Date().toISOString() + " terminal new " + t.id + " " + cwd);
+        log("terminal new " + t.id + " " + cwd);
         return sendJson(res, 200, { ok: true, terminal: TERMS.info(t) });
       }
       if (p === "/api/terminals/takeover") {                               // close a Claude Code process running outside Byx and carry on its conversation here (terminals.js takeOver)
         const id = m.id ? String(m.id) : "", sid = m.sid ? String(m.sid) : "";
         if (id && !/^t\d{1,8}$/.test(id)) return sendJson(res, 400, { ok: false, error: "bad terminal id" });
         if (!id && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sid)) return sendJson(res, 400, { ok: false, error: "a terminal or a conversation id is required" });
-        const t = await TERMS.takeOver({ id, sid }); console.log(new Date().toISOString() + " terminal take-over " + t.id);
+        const t = await TERMS.takeOver({ id, sid }); log("terminal take-over " + t.id);
         return sendJson(res, 200, { ok: true, terminal: TERMS.info(t) });
       }
       if (p === "/api/terminals/kill-outside") {                           // Stop for a Claude Code process running outside Byx: closes only the process the detector reports for this conversation (terminals.js closeOutside)
         const sid = m.sid ? String(m.sid) : "";
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sid)) return sendJson(res, 400, { ok: false, error: "a conversation id is required" });
-        const r = await TERMS.closeOutside({ sid }); console.log(new Date().toISOString() + " terminal closed outside " + r.sid.slice(0, 8) + " pid " + r.pid);
+        const r = await TERMS.closeOutside({ sid }); log("terminal closed outside " + r.sid.slice(0, 8) + " pid " + r.pid);
         return sendJson(res, 200, { ok: true, sid: r.sid, pid: r.pid });
       }
       if (p === "/api/terminals/kill-all") {                               // Stop all live: every terminal Byx runs; { outside: true } also closes every session running outside Byx. A failure on one does not stop the rest.
         const stopped = [], closed = [], failed = [];
         for (const t of TERMS.list()) {
           if (!t.live) continue;
-          try { TERMS.kill(t.id); stopped.push(t.id); console.log(new Date().toISOString() + " terminal kill-all stopped " + t.id); }
+          try { TERMS.kill(t.id); stopped.push(t.id); log("terminal kill-all stopped " + t.id); }
           catch (e) { failed.push({ kind: "terminal", id: t.id, name: t.name || "", error: String((e && e.message) || e).slice(0, 200) }); }
         }
         if (m.outside === true) {
@@ -134,7 +135,7 @@ function handleTerminalsApi(req, res, url) {
           const settled = await Promise.allSettled(found.map((x) => TERMS.closeOutside({ sid: x.sid })));
           settled.forEach((r, i) => {
             const x = found[i];
-            if (r.status === "fulfilled") { closed.push(x.sid); console.log(new Date().toISOString() + " terminal kill-all closed outside " + x.sid.slice(0, 8) + " pid " + r.value.pid); }
+            if (r.status === "fulfilled") { closed.push(x.sid); log("terminal kill-all closed outside " + x.sid.slice(0, 8) + " pid " + r.value.pid); }
             else if (r.reason && r.reason.code === "not_outside") closed.push(x.sid);      // it went away on its own meanwhile: that is what was asked for
             else failed.push({ kind: "outside", sid: x.sid, name: x.name || "", error: String((r.reason && r.reason.message) || r.reason).slice(0, 200) });
           });
@@ -161,7 +162,7 @@ const V2 = require("./v2").createV2({
   liveBrowser: LIVEBROWSER,                                                              // the Browser tab (v2_web_* ws messages)
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state
   panic: (o) => panicNow(o),                                                             // Security screen: "Cut off access" (v2/security.js)
-  log: (s) => console.log(new Date().toISOString() + " " + s),
+  log: LOG.scoped("v2"),
 });
 const server = http.createServer((req, res) => {
   applySecurityHeaders(req, res);                            // CSP, nosniff, frame, referrer, no-store on every answer, including refusals

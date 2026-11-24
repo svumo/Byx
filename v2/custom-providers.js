@@ -24,7 +24,7 @@ const PRESETS = Object.freeze([
   { id: "custom", label: "Other (any Anthropic-compatible endpoint)", baseUrl: "", modelsUrl: "" },
 ].map((p) => Object.freeze(p)));
 
-const RESERVED = new Set(["copilot", "default", "new", "me", "all", "everywhere", "constructor", "prototype", "__proto__"]);
+const { PROVIDER_RESERVED: RESERVED } = require("../src/lib/reserved.ts");   // the shared names plus "default" (a new id is also checked against the account table)
 const ID = /^[a-z][a-z0-9-]{1,23}$/, MODEL = /^[\w.:/@\-]{1,100}$/, KEY = /^[\x21-\x7e]{8,400}$/;
 const str = (v, n) => (typeof v === "string" ? v.trim().slice(0, n) : "");
 const bad = (m) => Object.assign(new Error(m), { code: "bad" });

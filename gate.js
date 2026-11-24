@@ -23,6 +23,7 @@ const { renderUnlock } = require("./unlock-page");
 const { renderTwofa, renderSetup } = require("./twofa-page");
 const { readBody, sendJson, replyError } = require("./http-kit");
 const { hostname } = require("./src/platform/index.ts");
+const { LOOPBACK } = require("./src/lib/net.ts");      // the one list of loopback socket addresses (auth.js reads the same one)
 // The name the setup and Security pages show and the authenticator entry is labelled with: os.hostname() (on Windows that is COMPUTERNAME).
 const machineName = () => (hostname() || "server").toLowerCase();
 
@@ -30,7 +31,6 @@ const machineName = () => (hostname() || "server").toLowerCase();
 const OPEN_BEFORE_UNLOCK = /^\/(unlock|passkey\.js|api\/stepup|api\/passkey\/auth-options|api\/passkey\/auth|manifest\.json|icon-192\.png|icon-512\.png|apple-touch-icon\.png|icon\.svg|design\/(tokens|pages)\.css|design\/theme\.js|fonts\/(Inter-variable|JetBrainsMono|SpaceGrotesk-variable)\.woff2)$/;
 const PAGE_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
-const LOOPBACK = new Set(["127.0.0.1", "::ffff:127.0.0.1", "::1"]);
 const LOOPBACK_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/i;      // the Host a browser on this computer sends to the setup page (a DNS-rebinding page cannot make it say this)
 const SETUP_ASSETS = /^\/(icon\.svg|icon-192\.png|design\/(tokens|pages)\.css|design\/theme\.js|fonts\/(Inter-variable|JetBrainsMono|SpaceGrotesk-variable)\.woff2)$/;
 // WebSocket messages that only READ may go without the CSRF token; every other /ws message and a /term-ws keystroke needs it (SG-3).

@@ -2,6 +2,7 @@
 // Nothing here installs, enables or executes anything. It only lists what is on disk under the library root so it shows up in the UI.
 const fs = require("fs"), path = require("path");
 const { isInside } = require("./paths");
+const { parseFrontmatter } = require("./src/lib/frontmatter.ts");
 
 const SAFE = /^(?!\.{1,2}$)[\w.~@-]{1,120}$/; // item names are directory/file names we created; never accept anything else ("." and ".." included)
 const MAX_TEXT = 200 * 1024;
@@ -13,18 +14,8 @@ const TARGETS = {
 const SECRETISH = /(key|token|secret|passw|auth|bearer|cookie|credential)/i;
 const SECRET_VALUE = /^(sk-|ghp_|gho_|xox[abp]-|eyJ|AKIA|AIza|Bearer\s)/;
 
-function frontmatter(text) {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
-  const out = {};
-  if (!m) return out;
-  let key = null;
-  for (const line of m[1].split(/\r?\n/)) {
-    const kv = /^([\w-]+):\s*(.*)$/.exec(line);
-    if (kv) { key = kv[1]; out[key] = kv[2].replace(/^["']|["']$/g, "").trim(); }
-    else if (key && /^\s+\S/.test(line)) out[key] = (out[key] + " " + line.trim()).trim();
-  }
-  return out;
-}
+// The front matter of a skill, prompt or agent file (src/lib/frontmatter.ts). This caller's reading: an indented line is added to the key above it, and a quote at either end comes off.
+const frontmatter = (text) => parseFrontmatter(text, { continuation: "append", quotes: "ends-raw" });
 const firstHeading = (t) => { const m = /^#\s+(.+)$/m.exec(t); return m ? m[1].trim() : ""; };
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
