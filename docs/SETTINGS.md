@@ -22,8 +22,8 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `BYX_DATA` | Where Byx keeps its own state (config, terminals, settings, push keys, audit log, provider keys). Setting it on an install that already has data starts empty from the new folder; copy the old files first | `data/` next to `server.js` |
-| `BYX_PROJECTS` | Folder whose git repos are offered as projects | `~/Documents/github` |
+| `BYX_DATA` | Where Byx keeps its own state (config, terminals, settings, push keys, audit log, provider keys). Setting it on an install that already has data starts empty from the new folder; copy the old files first | `data/` next to `server.js`. On Linux, when that folder does not exist: `$XDG_STATE_HOME/byx` (`~/.local/state/byx`) |
+| `BYX_PROJECTS` | Folder whose git repos are offered as projects | `~/Documents/github`. On Linux: `~/projects`, else `~/src`, else `~/Documents/github`, else the home folder |
 | `BYX_LIBRARY` | Library folder (skills, commands, agents, MCP definitions, plugins), read-only | `~/byx-library` |
 | `BYX_MEMORY` | Memory notes folder (one folder per project, one `.md` per note) | `~/byx-memory` |
 | `BYX_SHARED` | Folder for Settings → Accounts → Share my setup (`instructions.md`, `skills/`, `commands/`, `agents/`) | `~/.byx/shared` |
@@ -58,7 +58,7 @@ You should not need these. Byx sets some itself, and others exist for the test s
 | `BYX_BROWSER_URL`, `BYX_BROWSER_KEY`, `BYX_BROWSER_TERM` | Set by Byx for the Browser tab's MCP server in each terminal. The key belongs to one chat and stops working when Byx restarts. Never set them yourself |
 | `BYX_PERM_WAIT_MS` | How long the permission hook waits for your answer, in milliseconds (default 300000, between 1000 and 600000) |
 | `BYX_PERM_ALIVE_MS` | How fresh the server's heartbeat must be for the permission hook (default 8000). Tests shorten it |
-| `BYX_TERMINALS_DIR` | Terminal state folder (default `data/terminals`). Meant for tests |
+| `BYX_TERMINALS_DIR` | Terminal state folder (default `<data folder>/terminals`; an older install that set `BYX_DATA` keeps `data/terminals` until the new folder exists). Meant for tests |
 | `BYX_SSH_STUB` | Test hook: a script that stands in for ssh |
 | `BYX_DENYLIST` | Development: a file of your own identifiers (one regex per line) that `scripts/prepush-scan.js` and `test/no-personal-data.test.js` also look for. Keep it outside the repository |
 | `BYX_WHOIS_STUB`, `BYX_TEST_WHOIS` | Test hooks for the `tailscale whois` check. Only honoured when `NODE_ENV=test` |

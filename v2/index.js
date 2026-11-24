@@ -20,7 +20,7 @@ const { createSecurity } = require("./security");              // Security scree
 const { createClaudeMemory } = require("./claude-memory");      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder), see v2/claude-memory.js
 const MCPS = require("../mcp");                                 // Library > MCP: the servers listed in one JSON file (read-only)
 
-function createV2({ dataDir, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, memoryDir = undefined, mcpFile = undefined, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, memoryDir = undefined, mcpFile = undefined, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below once readJson exists
   const bcast = bcastRaw;
@@ -56,7 +56,7 @@ function createV2({ dataDir, home, projScan, bcast: bcastRaw, sendJson, writeAll
   // The Files tab browses the folder the SERVER has on record for that terminal (terminals.js t.cwd); the page sends only a relative path.
   // SG-9: whole folders the explorer never opens, however they are reached (a link, a junction, a terminal started in or above them): Byx's own data and terminals folders, the browser
   // profiles Byx runs, the second-factor and passkey files, and the home folder's ssh / cloud / token stores and AppData.
-  const protectDirs = () => [dataDir, process.env.BYX_TERMINALS_DIR, require("../chrome-profile").baseDir(), process.env.BYX_TOTP, process.env.BYX_PASSKEYS, ...(home ? [".byx-totp", ".byx-totp.pending", ".byx-passkeys.json", ".byx-token", ".ssh", ".aws", ".gnupg", ".kube", ".azure", ".docker", ".config", ".byx", ".claude", ".claude.json", "AppData"].map((n) => path.join(home, n)) : [])].filter(Boolean);
+  const protectDirs = () => [dataDir, termsDir, process.env.BYX_TERMINALS_DIR, require("../chrome-profile").baseDir(), process.env.BYX_TOTP, process.env.BYX_PASSKEYS, ...(home ? [".byx-totp", ".byx-totp.pending", ".byx-passkeys.json", ".byx-token", ".ssh", ".aws", ".gnupg", ".kube", ".azure", ".docker", ".config", ".byx", ".claude", ".claude.json", "AppData"].map((n) => path.join(home, n)) : [])].filter(Boolean);
   const files = createFiles({ rootOf: (id) => { const t = terminals && terminals.get ? terminals.get(id) : null; return t && typeof t.cwd === "string" ? t.cwd : null; }, protect: protectDirs, log });
 
   security = createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf, panic, log });

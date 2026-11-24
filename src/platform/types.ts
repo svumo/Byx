@@ -60,10 +60,12 @@ export interface Platform {
 export interface Dirs {
   /** the user's home folder */
   home: string;
-  /** the projects root: BYX_PROJECTS, else ~/Documents/github */
+  /** the projects root: BYX_PROJECTS, else ~/Documents/github (Linux: ~/projects, ~/src, ~/Documents/github, the first that exists, else home). See dirs.ts. */
   projects: string;
-  /** Byx's own data folder: BYX_DATA, else <root>/data */
+  /** Byx's own data folder: BYX_DATA, else <root>/data when it exists, else (Linux) $XDG_STATE_HOME/byx. See dirs.ts. */
   data: string;
+  /** the terminals' state (terminals.json and each terminal's files): BYX_TERMINALS_DIR, else <data>/terminals. See dirs.ts. */
+  terminals: string;
 }
 
 /** A Platform plus the helpers that are the same everywhere but read its answers. */

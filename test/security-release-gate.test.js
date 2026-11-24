@@ -1,6 +1,6 @@
 // The release gate for the open-source Byx: every fix in docs/SECURITY-FIXES.md has a test here, named SG-n. Nothing is marked FIXED in that file without one passing.
 //   SG-1  identity headers are checked with `tailscale whois` and only trusted on the loopback tailscale-serve path; child processes get a scrubbed environment
-//   SG-2  a second factor is mandatory; the first one is set up only from this computer (loopback) with a one-time token printed in the server console
+//   SG-2  a second factor is mandatory; the first one is set up only from this computer (loopback) with a one-time token printed in the server console, or from a terminal on it (--enrol)
 //   SG-3  CSRF: an unlocked session AND a per-session token for every write (HTTP and WebSocket)
 //   SG-4  lockout and rate limit are keyed on the VERIFIED identity plus device, not on headers anyone can type
 //   SG-5  the panic switch and a new authenticator QR need a fresh code; the audit log never holds a secret, a code or a token
@@ -243,6 +243,67 @@ test("SG-2: deleting the secret closes Byx again instead of opening it, and a br
 });
 
 // ===================================================================================================== SG-3
+// SG-2 / SG-5, the terminal path (start.js --enrol, src/enrol.ts): for a machine with no browser. A person at a terminal on this machine scans a QR drawn there and types the first code.
+const enrolRun = async (t, { file, tty = true, answers = [], argv = ["--enrol"], env = {} } = {}) => {
+  const out = [], err = [], asked = [];
+  const deps = { env: { BYX_TOTP: file, TERM: "dumb", ...env }, home: path.dirname(file), isTTY: tty, out: (s) => out.push(s), err: (s) => err.push(s),
+    prompter: tty ? { ask: async (q) => { asked.push(q); const a = answers.shift(); return typeof a === "function" ? a(out.join("\n")) : (a === undefined ? "" : a); }, close() {} } : null,
+    startSupervisor: () => { throw new Error("--enrol must not start a server"); }, execFile: async (f) => { throw new Error("--enrol must not run a program: " + f); } };
+  const r = await require("../start").run(argv, deps);
+  return { code: r.code, out: out.join("\n"), err: err.join("\n"), asked, text: out.concat(err).join("\n") };
+};
+const seedIn = (text) => { const m = /by hand:\s+([A-Z2-7]{4}(?: [A-Z2-7]{1,4})+)/.exec(text); return m ? b32decode(m[1].replace(/ /g, "")) : null; };
+
+test("SG-2: enrolling from the terminal needs a terminal on this machine and a matching code; only then is the secret written, owner-only, and a half-made pending one is removed", async (t) => {
+  const d = tmp(t, "sg2e-"), file = path.join(d, "totp");
+  const piped = await enrolRun(t, { file, tty: false }); assert.equal(piped.code, 1); assert.match(piped.err, /needs a terminal/); assert.equal(fs.existsSync(file), false, "no terminal: nothing");
+  const wrong = await enrolRun(t, { file, answers: ["000000", "111111", "222222"] }); assert.equal(wrong.code, 1); assert.match(wrong.err, /nothing was saved/);
+  assert.equal(fs.existsSync(file), false, "three wrong codes: nothing written"); assert.deepEqual(fs.readdirSync(d), [], "and no temp or pending file either");
+  const stopped = await enrolRun(t, { file, answers: [""] }); assert.equal(stopped.code, 1); assert.equal(fs.existsSync(file), false, "Enter on its own stops");
+  fs.writeFileSync(file + ".pending", b32encode(Buffer.from("half-made-pending-secret")) + "\n");
+  const ok = await enrolRun(t, { file, answers: ["123", (shown) => codeFor(seedIn(shown))] });
+  assert.equal(ok.code, 0, ok.text); assert.match(ok.out, /Second factor ON/);
+  assert.match(ok.out, /[\u2580\u2584\u2588]{20,}/, "the QR is drawn in the terminal"); assert.ok(seedIn(ok.out), "and the key is shown for typing by hand");
+  assert.equal(fs.readFileSync(file, "utf8").trim(), b32encode(seedIn(ok.out)), "the secret written is the one shown");
+  assert.deepEqual(aclProblems(file), [], "owner-only, through secure-file.js"); assert.equal(fs.existsSync(file + ".pending"), false, "the old pending secret cannot replace it later");
+  // nothing here is a network path: no server, no port, no setup token
+  const code = read("src/enrol.ts").replace(/\/\/[^\n]*/g, "");
+  assert.ok(!/node:(http|https|net|dgram|tls)|createServer|\.listen\(|fetch\(|WebSocket/.test(code), "src/enrol.ts opens no port and talks to no server");
+  assert.ok(!/setupToken|setup\.token|SETUP_TOKEN/.test(code), "it has nothing to do with the loopback setup token");
+  assert.match(code, /writeSecretFile\(/); assert.ok(!/fs\.writeFileSync\(/.test(code), "the secret is written only through secure-file.js");
+});
+
+test("SG-2: a running Byx takes the terminal enrolment by itself: the one-time /setup page closes, the token stays out of every file, and the tailnet still enrols nothing", async (t) => {
+  const s = await startServer(t, { prefix: "byx-sg2e-", factor: false, session: false, env: { INVOCATION_ID: "0123abcd" } });      // as under systemd: no browser to open
+  const token = /setup\?token=([\w-]+)/.exec(s.output())[1];
+  assert.match(s.output(), /No browser on this machine\? In a terminal here run  node start\.js --enrol .*ssh -L \d+:127\.0\.0\.1:\d+ /, "the console says how to do it with no browser");
+  const r = await enrolRun(t, { file: s.env.BYX_TOTP, answers: [(shown) => codeFor(seedIn(shown))] }); assert.equal(r.code, 0, r.text);
+  assert.ok(!r.text.includes(token), "the terminal path never sees the setup token");
+  await sleep(2300);      // stepup.js reads the secret files again after 2 s
+  const page = await request(s.port, "GET", "/setup?token=" + token); assert.equal(page.status, 404, "setup is over: " + page.body.slice(0, 80)); assert.match(page.body, /already exists/);
+  const locked = await s.req("GET", "/api/projects"); assert.equal(locked.status, 401); assert.equal(locked.json.setup, undefined, "locked, no longer 'setup needed'");
+  const files = []; const walk = (dd) => { for (const e of fs.readdirSync(dd, { withFileTypes: true })) { const p = path.join(dd, e.name); if (e.isDirectory()) walk(p); else files.push(p); } }; walk(s.home);
+  assert.ok(!files.some((f) => fs.readFileSync(f, "utf8").includes(token)), "the setup token is in no file");
+  const mk = await s.req("POST", "/2fa", FORM, "action=create"); assert.ok([401, 303, 403].includes(mk.status), "no enrolment from the tailnet: " + mk.status);
+});
+
+test("SG-5: --enrol refuses when an authenticator exists; --enrol --reset needs the typed words AND a fresh code from the CURRENT authenticator", async (t) => {
+  const d = tmp(t, "sg5e-"), file = path.join(d, "totp"), OLD = Buffer.from("current-authenticator-key"); fs.writeFileSync(file, b32encode(OLD) + "\n");
+  const same = () => fs.readFileSync(file, "utf8").trim() === b32encode(OLD);
+  const plain = await enrolRun(t, { file }); assert.equal(plain.code, 1); assert.match(plain.err, /already set up/); assert.ok(same()); assert.equal(plain.asked.length, 0, "not even a question");
+  const noWords = await enrolRun(t, { file, argv: ["--enrol", "--reset"], answers: ["yes", codeFor(OLD)] }); assert.equal(noWords.code, 1); assert.ok(same(), "the words are needed");
+  const noCode = await enrolRun(t, { file, argv: ["--enrol", "--reset"], answers: ["replace my authenticator", "000000"] }); assert.equal(noCode.code, 1); assert.match(noCode.err, /not a current code/); assert.ok(same(), "a fresh code from the current authenticator is needed");
+  assert.ok(!seedIn(noCode.out), "no new key is shown before both checks pass");
+  const ok = await enrolRun(t, { file, argv: ["--enrol", "--reset"], answers: ["Replace my authenticator", codeFor(OLD), (shown) => codeFor(seedIn(shown))] });
+  assert.equal(ok.code, 0, ok.text); assert.match(ok.out, /REPLACED/); assert.ok(!same()); assert.equal(fs.readFileSync(file, "utf8").trim(), b32encode(seedIn(ok.out)));
+  // the file changed while the person was scanning (the setup page finished first, say): nothing is written over it
+  const cur = seedIn(ok.out), other = b32encode(Buffer.from("written-meanwhile-key-01")) + "\n";
+  const race = await enrolRun(t, { file, argv: ["--enrol", "--reset"], answers: ["replace my authenticator", codeFor(cur), (shown) => { fs.writeFileSync(file, other); return codeFor(seedIn(shown)); }] });
+  assert.equal(race.code, 1); assert.match(race.err, /changed while you were scanning/); assert.equal(fs.readFileSync(file, "utf8"), other);
+  const broken = path.join(d, "broken"); fs.writeFileSync(broken, "not base32 !!"); const b = await enrolRun(t, { file: broken, argv: ["--enrol", "--reset"] }); assert.equal(b.code, 1); assert.match(b.err, /cannot be read/);
+  assert.equal((await enrolRun(t, { file, argv: ["--reset"] })).code, 2, "--reset alone is not an option");
+});
+
 test("SG-3: every write over HTTP needs the unlock cookie AND this session's CSRF token (and the same-origin and header guards still apply)", async (t) => {
   const s = await startServer(t, { prefix: "byx-sg3a-" });
   const other = await s.login({ ...ID, "x-forwarded-for": "100.1.1.2" });
@@ -723,7 +784,7 @@ test("SG-6: with the real tools, every file Byx keeps a secret in ends up readab
 });
 
 test("SG-6: no secret is written any other way: the writers use secure-file.js and nothing else sets '0o600' or calls icacls/chmod", () => {
-  for (const [f, what] of [["stepup.js", "authenticator seed"], ["passkeys.js", "passkey store and cookie secret"], ["totp-setup.js", "authenticator seed (cli)"], ["v2/push.js", "VAPID keys and subscriptions"], ["v2/custom-providers.js", "provider keys"]]) {
+  for (const [f, what] of [["stepup.js", "authenticator seed"], ["passkeys.js", "passkey store and cookie secret"], ["totp-setup.js", "authenticator seed (cli)"], ["src/enrol.ts", "authenticator seed (terminal enrolment)"], ["v2/push.js", "VAPID keys and subscriptions"], ["v2/custom-providers.js", "provider keys"]]) {
     const code = read(f).replace(/\/\/[^\n]*/g, "");
     assert.match(code, /writeSecretFile\(/, f + " (" + what + ") writes through writeSecretFile");
     assert.ok(!(f === "stepup.js" ? /writeFileSync\(\s*(pendingFile|file)\b/ : /fs\.writeFileSync\(/).test(code), f + " has no direct writeFileSync of its own");      // (stepup.js also saves a non-secret revocation time)

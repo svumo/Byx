@@ -4,6 +4,18 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- **Linux server profile** ([docs/linux.md](docs/linux.md)): `node start.js --install-service` writes a systemd user unit and an owner-only `~/.config/byx/env`, and prints the steps to start it (`systemctl --user`, `loginctl enable-linger`, `tailscale set --operator`, `tailscale serve`); Byx never runs sudo. `--uninstall-service` removes it and keeps the data. Under systemd the log goes to the journal. The unit allows 65536 open files and sets `TERM=xterm-256color`, `COLORTERM=truecolor` and `LANG=C.UTF-8` for the terminals.
+- `node start.js --enrol`: set up the authenticator from a terminal on the machine (a QR code drawn in the terminal, then the first code), for a machine with no browser. `--enrol --reset` replaces one with the typed words and a fresh code from the current authenticator.
+- `npm run doctor` on Linux also checks `tailscale whois` as your user, `claude`/`copilot`/`codex` on the service's PATH, the data folder's permissions, the acl tools, lingering, the unit, the inotify limits and cgroup delegation (cpu, memory, pids). It changes nothing.
+
+### Changed
+
+- On Linux, a new install keeps its data in `$XDG_STATE_HOME/byx` (`~/.local/state/byx`) instead of `data/` in the repo. An install that already has `data/`, or sets `BYX_DATA`, keeps it.
+- The terminals folder follows `BYX_DATA` (it stayed in the repo before). An older install with chats in `data/terminals` keeps using it until the new folder exists.
+- The default projects folder on Linux is `~/projects`, else `~/src`, else `~/Documents/github`, else your home folder.
+
 ## [1.3.0] - 2026-11-23
 
 ### Added

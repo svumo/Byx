@@ -3,13 +3,20 @@
 //   node start.js                 first run: a short wizard (checks, one config file); every run: checks, then the server under the supervisor (restarts it if it exits)
 //   node start.js --yes           no questions: defaults, the detected Tailscale login, and BYX_* / PORT from the environment (also what happens with no terminal)
 //   node start.js --reconfigure   run the wizard again (the saved answers are the defaults)
-//   node start.js --doctor        print the checks only (npm run doctor)
-// Config is <BYX_DATA or ./data>/config.json, written owner-only through secure-file.js. It holds no secret: the allowed login(s), an optional device allowlist, the port, the
+//   node start.js --doctor        print the checks only (npm run doctor); on Linux also the server-profile checks (src/service/doctor.ts)
+//   node start.js --install-service    Linux: write the systemd user unit and ~/.config/byx/env, then print the next steps (src/service/install.ts; npm run install-service)
+//   node start.js --uninstall-service  Linux: stop and remove that unit (the data folder and the authenticator stay)
+//   node start.js --enrol [--reset]    set up the authenticator from this terminal: a QR drawn here, then the first code (src/enrol.ts; for a machine with no browser)
+// Config is <data folder>/config.json (BYX_DATA, else src/platform/dirs.ts), written owner-only through secure-file.js. It holds no secret: the allowed login(s), an optional device allowlist, the port, the
 // projects folder and the https name. Environment variables ALWAYS win over it (a variable that is set and not empty). The server itself still refuses to start with no allowed login.
 // Everything outside this machine's own files is run with execFile (no shell): claude --version, tailscale status --json, and, only after an explicit y, tailscale serve and explorer.exe.
 // Nothing is ever started or changed on the tailnet without a typed y (the default is always No).
-const fs = require("fs"), path = require("path"), cp = require("child_process"), readline = require("readline");
-const { forPlatform } = require("./src/platform/index.ts");      // what differs per operating system (src/platform); start.js asks for the one its deps name, so a test can be any OS
+const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process"), readline = require("readline");
+const { forPlatform, resolveDirs } = require("./src/platform/index.ts");
+const { installService, uninstallService } = require("./src/service/install.ts");      // Linux server profile: the systemd user unit (src/service)
+const { linuxChecks } = require("./src/service/doctor.ts");
+const { servicePaths } = require("./src/service/systemd.ts");
+const { enrol } = require("./src/enrol.ts");      // the authenticator from a terminal, for a machine with no browser      // what differs per operating system (src/platform); start.js asks for the one its deps name, so a test can be any OS
 
 const ROOT = __dirname;
 const MIN_NODE = 24, DEFAULT_PORT = 8601, HTTPS_PORT = 8443;
@@ -17,16 +24,23 @@ const CLAUDE_HELP = "Install Claude Code from https://docs.claude.com/en/docs/cl
 // The one-time second-factor setup address the server prints. Only this exact loopback shape is ever opened in a browser.
 const SETUP_URL = /(http:\/\/127\.0\.0\.1:(\d{1,5})\/setup\?token=[A-Za-z0-9_-]+)/;
 
-const usage = () => "usage: npm start [-- --yes] [-- --reconfigure]    npm run doctor\n  --yes          no questions (defaults, the detected Tailscale login, BYX_* variables)\n  --reconfigure  run the first-run questions again\n  --doctor       print the checks only";
+const usage = () => "usage: npm start [-- --yes] [-- --reconfigure]    npm run doctor\n  --yes          no questions (defaults, the detected Tailscale login, BYX_* variables)\n  --reconfigure  run the first-run questions again\n  --doctor       print the checks only"
+  + "\n  --install-service    Linux: install Byx as a systemd user service (prints the steps to start it)\n  --uninstall-service  Linux: stop and remove that service\n  --enrol [--reset]    set up the authenticator from this terminal (no browser needed)";
 function parseArgs(argv) {
-  const a = { yes: false, reconfigure: false, doctor: false, help: false, bad: [] };
+  const a = { yes: false, reconfigure: false, doctor: false, help: false, install: false, uninstall: false, enrol: false, reset: false, bad: [] };
   for (const x of argv) {
     if (x === "--yes" || x === "-y") a.yes = true;
     else if (x === "--reconfigure") a.reconfigure = true;
     else if (x === "--doctor") a.doctor = true;
     else if (x === "--help" || x === "-h") a.help = true;
+    else if (x === "--install-service") a.install = true;
+    else if (x === "--uninstall-service") a.uninstall = true;
+    else if (x === "--enrol" || x === "--enroll") a.enrol = true;
+    else if (x === "--reset") a.reset = true;
     else a.bad.push(x);
   }
+  if (a.reset && !a.enrol) a.conflict = "--reset goes with --enrol";
+  if ([a.install, a.uninstall, a.enrol, a.doctor].filter(Boolean).length > 1) a.conflict = "--install-service, --uninstall-service, --enrol and --doctor work one at a time";
   return a;
 }
 
@@ -45,11 +59,16 @@ function makeDeps(over = {}) {
     secure: require("./secure-file"), secureOpts: undefined,
     startSupervisor: (o) => require("./supervise").supervise(o),
     prompter: null, readyMs: 20000,
+    nodePath: process.execPath, uid: typeof process.getuid === "function" ? process.getuid() : null,
+    user: (() => { try { return os.userInfo().username; } catch { return env.USER || ""; } })(),
+    findAgent: (name, e) => { const T = require("./terminals"); return (name === "copilot" ? T.findCopilot : name === "codex" ? T.findCodex : T.findClaude)(e); },
     ...over,
   };
   if (!d.dataDir) d.dataDir = forPlatform(d.platform).defaultDirs(env, { root: d.root }).data;
   return d;
 }
+
+const serviceDeps = (d) => ({ env: d.env, home: d.home, root: d.root, nodePath: d.nodePath, uid: d.uid, out: d.out, err: d.err, execFile: d.execFile, secure: d.secure, secureOpts: d.secureOpts });
 
 function makePrompter() {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -99,9 +118,10 @@ async function checkTailscale(d) {
   const self = j.Self || {}, user = (j.User && j.User[String(self.UserID)]) || {};
   const login = String(user.LoginName || "").trim().toLowerCase(), dns = String(self.DNSName || "").replace(/\.$/, "").toLowerCase();
   const httpsOn = Array.isArray(j.CertDomains) ? j.CertDomains.length > 0 : true;
+  const ip = Array.isArray(self.TailscaleIPs) ? String(self.TailscaleIPs[0] || "") : "";
   const text = "Tailscale: " + (login ? "signed in as " + login : "signed in (a tagged machine: no login name)") + (dns ? ", this machine is " + dns : "")
     + (httpsOn ? "" : ". HTTPS certificates are not enabled for your tailnet: turn them on at https://login.tailscale.com/admin/dns before using the https address");
-  return { id: "tailscale", status: httpsOn ? "ok" : "warn", bin, state: "ok", login, dns, text };
+  return { id: "tailscale", status: httpsOn ? "ok" : "warn", bin, state: "ok", login, dns, ip, text };
 }
 
 async function runChecks(d) {
@@ -140,7 +160,8 @@ function serverEnv(env, cfg, dataDir) {
   return out;
 }
 const splitList = (s) => String(s || "").split(",").map((x) => x.trim()).filter(Boolean);
-const defaultProjects = (d) => { const g = path.join(d.home, "Documents", "github"); try { if (fs.statSync(g).isDirectory()) return g; } catch { /* no such folder */ } return d.home; };
+// The platform's projects root for this home (src/platform/dirs.ts: ~/Documents/github on Windows; ~/projects, ~/src or ~/Documents/github on Linux), else the home folder itself.
+const defaultProjects = (d) => { const g = resolveDirs({ name: forPlatform(d.platform).name, env: {}, home: d.home, root: d.root }).projects; try { if (fs.statSync(g).isDirectory()) return g; } catch { /* no such folder */ } return d.home; };
 
 // The questions. Interactive: ask, with the default shown. Not interactive: the defaults, and fail when there is no allowed login to default to.
 async function wizard(d, checks, existing, interactive, say) {
@@ -178,9 +199,20 @@ async function wizard(d, checks, existing, interactive, say) {
 // ---- the run
 async function run(argv, over = {}) {
   const d = makeDeps(over), args = parseArgs(argv), say = d.out;
+  if (args.conflict && !args.bad.length) { d.err(args.conflict + "\n" + usage()); return { code: 2 }; }
   if (args.help || args.bad.length) { (args.bad.length ? d.err : say)((args.bad.length ? "unknown option: " + args.bad[0].slice(0, 40) + "\n" : "") + usage()); return { code: args.bad.length ? 2 : 0 }; }
+  const linuxOnly = (what) => { if (forPlatform(d.platform).name === "linux") return false; d.err(what + " is for Linux (a systemd user service). On this system run Byx with  npm start ."); return true; };
+  if (args.enrol) {      // the authenticator, from this terminal (src/enrol.ts): no checks, no config, no server
+    d.prompter = d.prompter || (d.isTTY ? makePrompter() : null);
+    const code = await enrol({ file: d.env.BYX_TOTP || path.join(d.home, ".byx-totp"), isTTY: d.isTTY && !!d.prompter, ask: (q) => d.prompter.ask(q, ""), out: d.out, err: d.err,
+      secure: d.secure, secureOpts: d.secureOpts, name: forPlatform(d.platform).hostname(), ansi: !d.env.NO_COLOR && d.env.TERM !== "dumb" }, { reset: args.reset });
+    if (d.prompter) d.prompter.close();
+    return { code };
+  }
+  if (args.uninstall) { if (linuxOnly("--uninstall-service")) return { code: 2 }; return { code: await uninstallService(serviceDeps(d)) }; }
   const version = (() => { try { return require("./package.json").version; } catch { return ""; } })();
-  say("Byx " + version + (args.doctor ? " - checks" : ""));
+  say("Byx " + version + (args.doctor ? " - checks" : args.install ? " - install the service" : ""));
+  if (args.install && linuxOnly("--install-service")) return { code: 2 };
   const checks = await runChecks(d);
   printChecks(d, checks);
   if (checks.some((c) => c.status === "fail")) { d.err("Fix the line marked FAIL and run this again."); return { code: 1, checks }; }
@@ -188,9 +220,21 @@ async function run(argv, over = {}) {
   let cfg;
   try { cfg = readConfig(d); } catch (e) { d.err("  [FAIL] " + e.message); return { code: 1, checks }; }
   if (args.doctor) {
-    say("  " + (cfg ? "[ok]   Config: " + configFile(d) + " (login(s): " + (cfg.allowed.join(", ") || "none") + "; port " + cfg.port + ")" : "[warn] No config yet: run  npm start  to set it up."));
+    const svcEnv = forPlatform(d.platform).name === "linux" ? servicePaths(d.env, d.home).envFile : "";      // the systemd service reads its settings from there, not from config.json
+    say("  " + (cfg ? "[ok]   Config: " + configFile(d) + " (login(s): " + (cfg.allowed.join(", ") || "none") + "; port " + cfg.port + ")"
+      : svcEnv && fs.existsSync(svcEnv) ? "[ok]   No config.json: the service reads its settings from " + svcEnv : "[warn] No config yet: run  npm start  to set it up."));
     if (cfg && !splitList(serverEnv(d.env, cfg, d.dataDir).BYX_ALLOWED).length) { d.err("  [FAIL] The config has no allowed login (and BYX_ALLOWED is not set): Byx will refuse to start. Run  npm start -- --reconfigure."); return { code: 1, checks }; }
+    if (forPlatform(d.platform).name === "linux") {      // the server profile: reports only, changes nothing
+      say("  Linux server profile:");
+      const more = await linuxChecks({ ...serviceDeps(d), dataDir: d.dataDir, user: d.user, findAgent: d.findAgent, readText: d.readText, isFile: d.isFile }, checks.find((c) => c.id === "tailscale") || {});
+      printChecks(d, more); checks.push(...more);
+    }
     return { code: 0, checks };
+  }
+  if (args.install) {      // the environment file gets what the server would get from npm start: the config's values, the environment's when set, and the data folder
+    const env = serverEnv(d.env, cfg || { allowed: [], devices: [], port: DEFAULT_PORT, projects: "", hosts: [] }, d.dataDir), port = +env.PORT || DEFAULT_PORT;
+    const vars = { BYX_ALLOWED: splitList(env.BYX_ALLOWED).map((s) => s.toLowerCase()).join(","), PORT: String(port), BYX_DATA: d.dataDir, BYX_DEVICES: env.BYX_DEVICES, BYX_PROJECTS: env.BYX_PROJECTS, BYX_HOSTS: env.BYX_HOSTS };
+    return { code: await installService(serviceDeps(d), { vars, port, httpsPort: HTTPS_PORT }), checks };
   }
 
   const interactive = d.isTTY && !args.yes;
@@ -224,7 +268,9 @@ async function run(argv, over = {}) {
     if (/^security:/.test(l)) resolveReady();
   };
   say("Starting Byx...");
-  const sup = d.startSupervisor({ cwd: d.root, env, logFile: path.join(d.dataDir, "server.log"), onLine, warn: d.err });
+  // Under systemd (INVOCATION_ID is set for every unit) the journal is the log: the server's lines go to stdout and no server.log is kept.
+  const underSystemd = !!d.env.INVOCATION_ID;
+  const sup = d.startSupervisor({ cwd: d.root, env, logFile: underSystemd ? null : path.join(d.dataDir, "server.log"), onLine: underSystemd ? (l) => { d.out(l); onLine(l); } : onLine, warn: d.err });
   const timer = setTimeout(resolveReady, d.readyMs); await ready; clearTimeout(timer);
 
   const ts = checks.find((c) => c.id === "tailscale") || {};
@@ -232,7 +278,7 @@ async function run(argv, over = {}) {
   const address = ts.dns ? "https://" + ts.dns + ":" + HTTPS_PORT + "/" : "";
   say("");
   if (started) say("Byx is running on this computer: http://127.0.0.1:" + port + "  (it is not reachable from anywhere else until you publish it with Tailscale, below)");
-  else say("Byx has not said it started yet. Look at the log, it says why: " + path.join(d.dataDir, "server.log"));
+  else say("Byx has not said it started yet. Look at the log, it says why: " + (underSystemd ? "journalctl --user -u byx -e" : path.join(d.dataDir, "server.log")));
   say("");
   if (setupUrl) {
     say("============================================================================");
@@ -267,7 +313,8 @@ async function run(argv, over = {}) {
   }
   if (d.prompter) d.prompter.close();
   say("");
-  say("Leave this window open. Press Ctrl+C to stop Byx. Log: " + path.join(d.dataDir, "server.log"));
+  if (underSystemd) say("Running under systemd: the log is in the journal (journalctl --user -u byx -f).");
+  else say("Leave this window open. Press Ctrl+C to stop Byx. Log: " + path.join(d.dataDir, "server.log"));
   return { code: 0, checks, supervisor: sup, config: cfg, env, setupUrl };
 }
 

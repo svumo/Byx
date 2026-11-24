@@ -73,7 +73,7 @@ const refreshAccounts = () => { TERM_CREATE.splice(0, TERM_CREATE.length, ...ACC
 const CUSTOM = require("./v2/custom-providers").createCustomProviders({ file: path.join(DATA, "custom-providers.json"), audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break a save */ } },
   onChange: refreshAccounts, log: (s) => console.log(new Date().toISOString() + " " + s) });
 CUSTOM.load();
-const TERMS_DIR = process.env.BYX_TERMINALS_DIR || path.join(__dirname, "data", "terminals"); // the override is for tests, so they don't write into the repo's data/
+const TERMS_DIR = DIRS.terminals;      // BYX_TERMINALS_DIR, else <data folder>/terminals (src/platform/dirs.ts)
 // Claude Code sessions somebody runs outside Byx on these accounts (outside-sessions.js): shown in Fleet as running, and a resume of the same conversation is refused while they run.
 const OUTSIDE = require("./outside-sessions").createOutside({ profiles: () => TERM_ACCOUNTS.map((a) => ({ account: a, dir: ACC.configDir(a, HOME) })).filter((p) => p.dir), ownPids: () => TERMS.liveOwn().pids, ownSids: () => TERMS.liveOwn().sids, log: (s) => console.log(new Date().toISOString() + " " + s) });
 // The live browser (v2/livebrowser.js): a Chrome the terminals' agents drive through the byx-browser MCP server and the Browser tab shows. Its pages may never reach Byx itself.
@@ -152,7 +152,7 @@ function handleTerminalsApi(req, res, url) {
 }
 // ---- v2 console server pieces (v2/): attach model, skill discovery, per-person settings, push, files. Additive: nothing above depends on it.
 const V2 = require("./v2").createV2({
-  dataDir: DATA, home: HOME, projScan, bcast, sendJson, writeAllowed, earlierHistory: EARLIERHIST,
+  dataDir: DATA, termsDir: TERMS_DIR, home: HOME, projScan, bcast, sendJson, writeAllowed, earlierHistory: EARLIERHIST,
   termAccounts: TERM_ACCOUNTS, createAccounts: TERM_CREATE, defaultAccount: () => ACC.defaultId(),      // terminal bridge (uses `terminals` below) and web push
   terminals: TERMS, changelogFile: process.env.BYX_CHANGELOG || undefined,
   customProviders: CUSTOM,                                                               // Settings: providers added by the person (/api/v2/custom-providers)
@@ -295,6 +295,8 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log("byx on 127.0.0.1:" + PORT);
   // SG-2: with no second factor the console is closed to everyone. This line (and only this line) says how to open the one door: the host's own browser, loopback, with this one-time token.
   if (GATE.setup.needed()) console.log("SETUP REQUIRED: the second factor is not set up, so Byx is closed. On THIS computer open  " + GATE.setup.url(PORT) + "  (one-time address; it is not saved anywhere; restart Byx for a new one).");
+  // A machine with no browser (a Linux server, a systemd service: INVOCATION_ID): the two other local ways in. Neither is a network path (SG-2).
+  if (GATE.setup.needed() && (process.env.INVOCATION_ID || !PLAT.canOpenUrl)) console.log("No browser on this machine? In a terminal here run  node start.js --enrol  (a QR code in the terminal), or from your own computer run  ssh -L " + PORT + ":127.0.0.1:" + PORT + " <this machine>  and open the address above there.");
   V2.start(); GATE.audit.attach((e) => V2.observeEvent(e));   // events from before this point (a start-up refusal, a passkey line) are handed over now, in order
   console.log("security: logins=" + ALLOWED.join(",") + " devices=" + (DEVICES.join(",") || "ANY") + " second-factor=" + (STEP.broken() || PASSKEYS.broken() ? "BROKEN-LOCKED" : STEP.enabled() ? "on" : STEP.pending() ? "pending" : "off") + " totp=" + STEP.methods().totp + " passkeys=" + PASSKEYS.list().length);
 });

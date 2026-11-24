@@ -19,9 +19,11 @@ import type { Env, Platform, PlatformApi, PlatformName } from "./types.ts";
 import win32 from "./win32.ts";
 import linux from "./linux.ts";
 import posix, { makePosix } from "./posix.ts";
+import { resolveDirs } from "./dirs.ts";
 
 export type { Env, Platform, PlatformApi, PlatformName, Dirs, StartTimeReader, ExecFileAsync } from "./types.ts";
 export { OTHER_USER } from "./types.ts";
+export { resolveDirs, stateHome } from "./dirs.ts";
 
 const ROOT = path.join(import.meta.dirname, "..", "..");
 const darwin = makePosix("darwin");
@@ -38,8 +40,8 @@ function withHelpers(p: Platform): PlatformApi {
       return null;
     },
     defaultDirs(env, o = {}) {
-      const e = envOf(env), home = p.homeDir(e) || os.homedir();
-      return { home, projects: e.BYX_PROJECTS || path.join(home, "Documents/github"), data: e.BYX_DATA || path.join(o.root || ROOT, "data") };
+      const e = envOf(env);
+      return resolveDirs({ name: p.name, env: e, home: p.homeDir(e) || os.homedir(), root: o.root || ROOT });      // dirs.ts: the rules, per platform
     },
     pathKey: (s) => (p.foldsCase ? s.toLowerCase() : s),
     hostname: () => os.hostname(),

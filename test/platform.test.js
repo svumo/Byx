@@ -28,14 +28,57 @@ test("defaultDirs: the home prefers USERPROFILE on Windows and HOME elsewhere; B
   const env = { USERPROFILE: path.join(os.tmpdir(), "up"), HOME: path.join(os.tmpdir(), "hm") };
   const w = PLAT.forPlatform("win32").defaultDirs(env, { root: "R" }), l = PLAT.forPlatform("linux").defaultDirs(env, { root: "R" });
   assert.equal(w.home, env.USERPROFILE); assert.equal(l.home, env.HOME);
-  assert.equal(w.projects, path.join(env.USERPROFILE, "Documents/github")); assert.equal(l.projects, path.join(env.HOME, "Documents/github"));
-  assert.equal(w.data, path.join("R", "data"));
+  assert.equal(w.projects, path.join(env.USERPROFILE, "Documents/github")); assert.equal(l.projects, env.HOME, "Linux: no projects folder exists there, so the home folder");
+  assert.equal(w.data, path.join("R", "data")); assert.equal(w.terminals, path.join("R", "data", "terminals"));
   assert.equal(PLAT.forPlatform("linux").defaultDirs({ USERPROFILE: "u" }).home, "u", "either name works when only one is set");
   assert.equal(PLAT.defaultDirs({}).home, os.homedir(), "no name set: the OS's own answer");
   assert.equal(PLAT.homeDir({}), "", "homeDir says when the environment names no home");
   const o = PLAT.defaultDirs({ HOME: "h", USERPROFILE: "h", BYX_PROJECTS: "P", BYX_DATA: "D" });
   assert.deepEqual([o.projects, o.data], ["P", "D"]);
-  assert.equal(PLAT.defaultDirs({ HOME: "h", USERPROFILE: "h" }).data, path.join(__dirname, "..", "data"), "the repo's data folder by default");
+  const repoData = path.join(__dirname, "..", "data");
+  if (PLAT.name !== "linux" || fs.existsSync(repoData)) assert.equal(PLAT.defaultDirs({ HOME: "h", USERPROFILE: "h" }).data, repoData, "the repo's data folder by default");
+});
+
+test("dirs (Linux): an install with a repo data folder or BYX_DATA keeps it; otherwise data goes to $XDG_STATE_HOME/byx (else ~/.local/state/byx); other systems keep <repo>/data", (t) => {
+  const d = tmp(t), root = path.join(d, "repo"), home = path.join(d, "home"); fs.mkdirSync(root); fs.mkdirSync(home);
+  const lin = (env) => PLAT.forPlatform("linux").defaultDirs({ HOME: home, ...env }, { root });
+  assert.equal(lin({}).data, path.join(home, ".local", "state", "byx"), "no repo data folder, no XDG_STATE_HOME: ~/.local/state/byx");
+  assert.equal(lin({ XDG_STATE_HOME: path.join(d, "xdg") }).data, path.join(d, "xdg", "byx"));
+  assert.equal(lin({ XDG_STATE_HOME: "relative/dir" }).data, path.join(home, ".local", "state", "byx"), "a relative XDG_STATE_HOME is ignored (XDG spec)");
+  assert.equal(lin({}).terminals, path.join(home, ".local", "state", "byx", "terminals"), "the terminals folder follows the data folder");
+  assert.equal(PLAT.forPlatform("win32").defaultDirs({ USERPROFILE: home }, { root }).data, path.join(root, "data"), "Windows: the repo folder, as before, even when it does not exist yet");
+  assert.equal(PLAT.forPlatform("darwin").defaultDirs({ HOME: home }, { root }).data, path.join(root, "data"));
+  fs.mkdirSync(path.join(root, "data"));
+  assert.equal(lin({ XDG_STATE_HOME: path.join(d, "xdg") }).data, path.join(root, "data"), "a repo data folder that exists wins: nothing moves for an existing install");
+  assert.equal(lin({ BYX_DATA: path.join(d, "mine") }).data, path.join(d, "mine"), "BYX_DATA wins over everything");
+});
+
+test("dirs: the terminals folder follows BYX_DATA unless BYX_TERMINALS_DIR is set; an older install's chats in <repo>/data/terminals are kept", (t) => {
+  const d = tmp(t), root = path.join(d, "repo"), home = path.join(d, "home"), mine = path.join(d, "mine"); fs.mkdirSync(home, { recursive: true }); fs.mkdirSync(root);
+  for (const name of ["win32", "linux"]) {
+    const dirs = (env) => PLAT.forPlatform(name).defaultDirs({ HOME: home, USERPROFILE: home, ...env }, { root });
+    assert.equal(dirs({ BYX_DATA: mine }).terminals, path.join(mine, "terminals"), name + ": BYX_DATA moves the terminals folder too (it used to stay in the repo)");
+    assert.equal(dirs({ BYX_DATA: mine, BYX_TERMINALS_DIR: path.join(d, "t") }).terminals, path.join(d, "t"), name + ": BYX_TERMINALS_DIR wins");
+  }
+  const legacy = path.join(root, "data", "terminals"); fs.mkdirSync(legacy, { recursive: true }); fs.writeFileSync(path.join(legacy, "terminals.json"), "[]");
+  const win = (env) => PLAT.forPlatform("win32").defaultDirs({ USERPROFILE: home, ...env }, { root });
+  assert.equal(win({ BYX_DATA: mine }).terminals, legacy, "BYX_DATA set, chats only in the old place: the old place is kept (no surprise move)");
+  fs.mkdirSync(path.join(mine, "terminals"), { recursive: true });
+  assert.equal(win({ BYX_DATA: mine }).terminals, path.join(mine, "terminals"), "once the new folder exists it is used");
+  assert.equal(win({}).terminals, legacy, "no BYX_DATA: the repo's own, as before");
+});
+
+test("dirs (Linux): the projects root is ~/projects, else ~/src, else ~/Documents/github, else home; BYX_PROJECTS wins; Windows keeps ~/Documents/github", (t) => {
+  const home = tmp(t), lin = (env = {}) => PLAT.forPlatform("linux").defaultDirs({ HOME: home, ...env }, { root: home }).projects;
+  assert.equal(lin(), home);
+  fs.mkdirSync(path.join(home, "Documents", "github"), { recursive: true }); assert.equal(lin(), path.join(home, "Documents", "github"));
+  fs.mkdirSync(path.join(home, "src")); assert.equal(lin(), path.join(home, "src"));
+  fs.writeFileSync(path.join(home, "projects"), ""); assert.equal(lin(), path.join(home, "src"), "a file called projects is not a folder");
+  fs.rmSync(path.join(home, "projects")); fs.mkdirSync(path.join(home, "projects")); assert.equal(lin(), path.join(home, "projects"));
+  assert.equal(lin({ BYX_PROJECTS: "P" }), "P");
+  assert.equal(PLAT.forPlatform("win32").defaultDirs({ USERPROFILE: home }).projects, path.join(home, "Documents/github"));
+  const r = PLAT.resolveDirs({ name: "linux", env: {}, home: "/h", root: "/r", isDir: (p) => p === path.join("/h", "src"), isFile: () => false });
+  assert.deepEqual(r, { home: "/h", projects: path.join("/h", "src"), data: path.join("/h", ".local", "state", "byx"), terminals: path.join("/h", ".local", "state", "byx", "terminals") }, "the pure form takes its own file-system answers");
 });
 
 test("findBinary: PATH first (a file, not a folder of that name), then the extra folders; the names follow the platform", (t) => {

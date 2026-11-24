@@ -83,6 +83,8 @@ npm start
 
 The first `npm start` walks you through a short setup. The web console is already built, so there is no build step.
 
+> **On a Linux server with no desktop?** Run Byx as a systemd user service instead, and set up the authenticator from the terminal: see [docs/linux.md](docs/linux.md).
+
 > **One step you cannot skip.** Byx only answers requests that come through Tailscale. Run `tailscale serve --bg --https=8443 http://127.0.0.1:8601` (the setup offers to do it for you, `--yes` does not), then open `https://<this-computer>.<your-tailnet>.ts.net:8443` on any of your devices and unlock it with your authenticator code.
 
 <details>
