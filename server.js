@@ -3,6 +3,7 @@
 // Opt-in behaviours (both OFF unless the host sets them; read by terminals.js, see its header):
 //   BYX_AUTO_TRUST=1    press Enter on Claude Code's "Do you trust this folder?" dialog for a folder Byx itself listed
 //   BYX_ALLOW_BYPASS=1  start terminals with --allow-dangerously-skip-permissions and offer the bypassPermissions mode in the picker
+require("./secure-file").ownerOnlyProcess();      // SG-6, before anything else: umask 077 (every file and folder Byx makes is its owner's only) and no data folder of another user
 const http = require("http"), fs = require("fs"), path = require("path");
 const { WebSocketServer } = require("ws");
 const { tailscaleWhois } = require("./auth");
