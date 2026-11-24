@@ -14,7 +14,7 @@ test("the module chosen is this machine's: win32 on Windows, linux on Linux, dar
   assert.equal(PLAT.forPlatform(process.platform), PLAT.forPlatform(), "one object per platform");
   for (const n of ["win32", "linux", "darwin"]) assert.equal(PLAT.forPlatform(n).name, n);
   assert.equal(PLAT.forPlatform("freebsd").name, "posix");
-  for (const k of ["procStartTime", "killTree", "findBinary", "openUrl", "chromeCandidates", "chromeProfileBase", "killProfileHolders", "defaultDirs", "pathKey", "hostname", "tailscaleBin", "sshBin"]) assert.ok(PLAT[k], k + " is exported");
+  for (const k of ["procStartTime", "killTree", "killPtyGroup", "chromeArgs", "OTHER_USER", "findBinary", "openUrl", "chromeCandidates", "chromeProfileBase", "killProfileHolders", "defaultDirs", "pathKey", "hostname", "tailscaleBin", "sshBin"]) assert.ok(PLAT[k], k + " is exported");
 });
 
 test("pathKey folds case only where the file system ignores it (Windows, macOS); Linux keeps it", () => {
@@ -76,9 +76,12 @@ test("openUrl runs explorer.exe with the address as one argument on Windows only
   assert.equal(PLAT.forPlatform("win32").canOpenUrl, true); assert.equal(PLAT.forPlatform("linux").canOpenUrl, false);
 });
 
-test("killTree never signals a bad pid or Byx itself; procStartTime reads this process on Windows and says null elsewhere", async () => {
+test("killTree never signals a bad pid or Byx itself; procStartTime reads this process on Windows and Linux and says null elsewhere", async () => {
   for (const pid of [0, -1, 1.5, NaN, process.pid]) assert.equal(await PLAT.killTree(pid), false, String(pid));
-  assert.equal(PLAT.forPlatform("linux").procStartTime.sync(process.pid), null);
-  assert.equal(await PLAT.forPlatform("linux").procStartTime.async(process.pid), null);
+  for (const pid of [0, -1, 1.5, NaN, process.pid]) assert.equal(await PLAT.killPtyGroup(pid), false, "killPtyGroup " + pid);
+  if (process.platform !== "linux") { assert.equal(PLAT.forPlatform("linux").procStartTime.sync(process.pid), null, "no /proc here"); assert.equal(await PLAT.forPlatform("linux").procStartTime.async(process.pid), null); }
+  assert.equal(PLAT.forPlatform("darwin").procStartTime.sync(process.pid), null);
   if (process.platform === "win32") assert.match(String(await PLAT.procStartTime.async(process.pid)), /^\d{15,20}$/);
+  if (process.platform === "linux") assert.match(String(await PLAT.procStartTime.async(process.pid)), /^\d{1,20}$/);
+  assert.equal(PLAT.forPlatform("win32").procStartTime.tolerance, 20000000); assert.equal(PLAT.forPlatform("linux").procStartTime.tolerance, 0);
 });

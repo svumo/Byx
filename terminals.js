@@ -185,6 +185,15 @@ function createTerminals(o = {}) {
     } catch (e) { log("terminals: could not prepare " + dir + ": " + e.message); }
   }
   let ptyLib = o.pty || null, claudeBin = o.claudeBin || null, copilotBin = o.copilotBin || null, codexBin = o.codexBin || null;
+  // Stopping a terminal: node-pty's kill() (on Linux a SIGHUP to the first process only), then what is left of the PTY's session and process group, so a background job or an
+  // MCP server does not outlive it (src/platform killPtyGroup; nothing more on Windows, where ConPTY closes the whole tree). A test that brings its own pty (fake pids) gets no
+  // group kill unless it passes killPtyGroup too: a fake pid must never be signalled for real.
+  const killPtyGroup = o.killPtyGroup || (o.pty ? null : PLAT.killPtyGroup);
+  function stopPty(t) {
+    const pid = t.p.pid; t.killed = true;
+    try { t.p.kill(); } catch {}
+    if (killPtyGroup && Number.isInteger(pid) && pid > 0) Promise.resolve().then(() => killPtyGroup(pid)).catch(() => {});
+  }
   const isCop = (t) => !!t && ACC.isCopilot(t.account);
   const isCdx = (t) => !!t && ACC.isCodex(t.account);
   const T = new Map();
@@ -515,8 +524,8 @@ function createTerminals(o = {}) {
     const t = get(id); if (!t || !t.p || !MODES.includes(mode) || t.permissionMode === mode) return false;
     t.permissionMode = mode; notify(t, { type: "state", info: info(t) }); persist(); return true;
   }
-  function kill(id) { const t = get(id); if (!t) return false; if (t.p) { t.killed = true; try { t.p.kill(); } catch {} } return true; }
-  function remove(id) { const t = get(id); if (!t) return false; if (t.p) { t.killed = true; try { t.p.kill(); } catch {} } for (const s of t.subs) { try { s({ type: "gone" }); } catch {} } T.delete(t.id); try { fs.unlinkSync(t.eventsFile); } catch {} try { fs.rmSync(permDir(t), { recursive: true, force: true }); } catch {} persist(); return true; }
+  function kill(id) { const t = get(id); if (!t) return false; if (t.p) stopPty(t); return true; }
+  function remove(id) { const t = get(id); if (!t) return false; if (t.p) stopPty(t); for (const s of t.subs) { try { s({ type: "gone" }); } catch {} } T.delete(t.id); try { fs.unlinkSync(t.eventsFile); } catch {} try { fs.rmSync(permDir(t), { recursive: true, force: true }); } catch {} persist(); return true; }
   // Keystrokes to the TUI. A write clears the needs-input flag (typing is an answer), unless keepNeeds: the bridge pressing keys inside a form it is
   // still filling in. person: it is the human typing in the raw Terminal tab, so the bridge never pastes an attachment note over a half-typed draft.
   const write = (id, data, { keepNeeds = false, person = false } = {}) => { const t = get(id); if (!t || !t.p) return false; if (!keepNeeds) t.needsInput = null; if (person) t.lastInputAt = Date.now(); t.p.write(String(data).slice(0, 65536)); return true; };
@@ -616,7 +625,7 @@ function createTerminals(o = {}) {
   // Sessions running outside Byx that have no row here. One that has a row shows on that row (info().outside), so each conversation appears once.
   const outside = () => { if (!OUT) return []; const known = new Set([...T.values()].map((t) => String(t.sid || "").toLowerCase())); try { return OUT.list().filter((x) => !known.has(x.sid)); } catch { return []; } };
   const statsOf = (t, since, from) => (isCdx(t) ? codexStats(t.transcript, from) : isCop(t) ? copilotStats(t.transcript, from) : transcriptStats(t.transcript, since, from));
-  function stop() { clearInterval(timer); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } t.killed = true; try { t.p.kill(); } catch {} } }
+  function stop() { clearInterval(timer); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } stopPty(t); } }
   load(); if (T.size) ensureTimer();
   return { modes, allowBypass, liveOwn, outside, takeOver, closeOutside, available, create, setModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, _poll: tick, _T: T };
 }

@@ -5,6 +5,8 @@ const fs = require("fs"), os = require("os"), path = require("path"), { spawnSyn
 const { createTerminals, cleanEnv, cleanInput, transcriptStats } = require("../terminals");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The host's own Claude config folder in the launch test: an absolute path on this OS (terminals.js resolves it, and a C:\ path is not absolute on Linux).
+const OTHER_CFG = path.join(os.tmpdir(), "byx-other-claude-config");
 // pidDelayMs: like node-pty on Windows, pid is 0 right after spawn and the real pid shows up later.
 // echo: { ms, fn(text) } = the TUI shows fn(pasted text) ms after a bracketed paste arrives (Claude Code absorbs a paste asynchronously); h.times holds when each write came in.
 function fakePty({ pidDelayMs = 0, echo = null } = {}) {
@@ -22,7 +24,7 @@ function setup(extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "term-t-")), cwd = fs.mkdtempSync(path.join(os.tmpdir(), "term-cwd-"));
   const pty = fakePty({ pidDelayMs: extra.pidDelayMs, echo: extra.echo });
   const mk = () => createTerminals({ pty, claudeBin: "C:\\fake\\claude.exe", dataDir: dir, pollMs: 15, quietMs: 40, idleGoMs: 120, submitMs: 150, pasteWaitMs: 100, pasteQuietMs: 30, hookScript: "C:\\x\\terminal-hook.js", nodeBin: "C:\\node\\node.exe",
-    env: { PATH: "x", USERPROFILE: dir, CLAUDE_CODE_CHILD_SESSION: "1", CLAUDECODE: "1", ANTHROPIC_API_KEY: "sk-secret", CLAUDE_CONFIG_DIR: "C:\\other" }, ...extra });
+    env: { PATH: "x", USERPROFILE: dir, CLAUDE_CODE_CHILD_SESSION: "1", CLAUDECODE: "1", ANTHROPIC_API_KEY: "sk-secret", CLAUDE_CONFIG_DIR: OTHER_CFG }, ...extra });
   const m = mk();
   const ev = (t, e) => fs.appendFileSync(t.eventsFile, JSON.stringify({ t: Date.now(), session_id: t.sid, transcript_path: path.join(dir, "tr.jsonl"), ...e }) + "\n");
   return { dir, cwd, pty, m, mk, ev, h: (i = 0) => pty.spawned[i] };
@@ -39,7 +41,7 @@ test("launch: claude args, hooks overlay and a cleaned environment", () => {
   assert.match(s.hooks.Stop[0].hooks[0].command, /^"C:\/node\/node.exe" "C:\/x\/terminal-hook.js" ".*\.events\.jsonl"$/, "forward slashes, quoted");
   assert.equal(a[a.indexOf("--model") + 1], "sonnet"); assert.equal(a[a.indexOf("--permission-mode") + 1], "acceptEdits"); assert.equal(a[a.indexOf("--allowedTools") + 1], "Bash(git:*),Read");
   const env = h.opts.env; assert.equal(env.CLAUDE_CODE_CHILD_SESSION, undefined); assert.equal(env.CLAUDECODE, undefined); assert.equal(env.ANTHROPIC_API_KEY, undefined, "an API key would silently move billing off the subscription");
-  assert.equal(env.CLAUDE_CONFIG_DIR, "C:\\other", "the default account follows the host's own CLAUDE_CONFIG_DIR, and the account setting is the only other place it comes from"); assert.equal(h.opts.cwd, path.resolve(S.cwd));
+  assert.equal(env.CLAUDE_CONFIG_DIR, OTHER_CFG, "the default account follows the host's own CLAUDE_CONFIG_DIR, and the account setting is the only other place it comes from"); assert.equal(h.opts.cwd, path.resolve(S.cwd));
   assert.ok(!a.includes("--allow-dangerously-skip-permissions"), "no bypass flag unless BYX_ALLOW_BYPASS=1");
   S.m.stop();
 });
@@ -52,6 +54,15 @@ test("launch: validation", () => {
   assert.throws(() => S.m.create({}), /folder is required/);
   assert.equal(S.pty.spawned.length, 0); assert.equal(S.m.list().length, 0, "failed launches leave nothing behind");
   S.m.stop();
+});
+test("stopping a terminal: node-pty's kill(), then the platform's group kill on the same pid (kill, remove and stop); a test pty alone never gets a real one", async () => {
+  const seen = [], S = setup({ killPtyGroup: (pid) => { seen.push(pid); return Promise.resolve(true); } });
+  const a = S.m.create({ cwd: S.cwd }), b = S.m.create({ cwd: S.cwd }), c = S.m.create({ cwd: S.cwd });
+  const pids = [0, 1, 2].map((i) => S.h(i).p.pid);
+  S.m.kill(a.id); S.m.remove(b.id); S.m.stop(); await sleep(20);
+  assert.ok([0, 1, 2].every((i) => S.h(i).killed), "node-pty's own kill() first"); assert.deepEqual(seen.sort(), pids.sort(), "then the group of each pid");
+  assert.ok(c);
+  const plain = setup(); plain.m.create({ cwd: plain.cwd }); plain.m.stop(); assert.equal(plain.h().killed, true, "(no killPtyGroup given with a fake pty: only the fake's kill)");
 });
 test("cleanEnv drops NO_COLOR and FORCE_COLOR: they stop Claude Code's folder-trust dialog taking the arrow key", () => {
   assert.deepEqual(cleanEnv({ A: "1", NO_COLOR: "1", no_color: "1", FORCE_COLOR: "0" }), { A: "1" });

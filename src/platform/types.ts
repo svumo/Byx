@@ -7,10 +7,15 @@ export type Env = Record<string, string | undefined>;
 /** Runs a program with an argument array (never a shell) and resolves when it ends. start.js passes its own, so tests can see the call. */
 export type ExecFileAsync = (file: string, args: string[]) => Promise<unknown>;
 
-/** The creation time of a live process, as the string the Claude Code session file stores in `procStart`, or null when it cannot be read. */
+/** What a StartTimeReader answers for a live pid that belongs to another user: it cannot be the session in our own config folder, so the file is stale. */
+export const OTHER_USER = "other-user";
+
+/** The creation time of a live process, as the string the Claude Code session file stores in `procStart`, OTHER_USER, or null when it cannot be read. */
 export interface StartTimeReader {
   sync(pid: number): string | null;
   async(pid: number): Promise<string | null>;
+  /** How far apart two readings of one process may be, in the reader's own units (Windows: FILETIME ticks; Linux: 0, both sides read the same /proc field). */
+  readonly tolerance: number;
 }
 
 export type PlatformName = "win32" | "linux" | "darwin" | "posix";
@@ -27,12 +32,17 @@ export interface Platform {
   readonly dirLinkType: "junction" | "dir";
   /** outside-sessions.js: tells a live process from one that reused the pid of a session file. */
   readonly procStartTime: StartTimeReader;
-  /** Stop a process and the processes it started. Resolves true when it was signalled. */
-  killTree(pid: number, o?: { env?: Env }): Promise<boolean>;
+  /** Stop a process and the processes it started. Resolves true when it was signalled. graceMs: how long a polite stop may take before a forced one (where there are two). */
+  killTree(pid: number, o?: { env?: Env; graceMs?: number }): Promise<boolean>;
+  /** After node-pty's own kill(): stop what is left of one of Byx's terminals (background jobs, MCP servers). Linux: the PTY's session and process group, SIGTERM then SIGKILL;
+   *  a no-op where the PTY already takes its whole tree down (Windows' ConPTY). Resolves true when something was signalled. */
+  killPtyGroup(pid: number, o?: { graceMs?: number }): Promise<boolean>;
   /** The file names a program called `name` can have here. shims: also the npm .cmd / .bat wrappers (Windows). */
   binaryNames(name: string, o?: { shims?: boolean }): string[];
   /** Where Chrome or Edge usually lives here, most likely first. */
   chromeCandidates(): string[];
+  /** Extra Chrome flags this OS needs (Linux: --disable-dev-shm-usage, since a container's /dev/shm is often too small for it). */
+  chromeArgs(): string[];
   /** The folder that holds Byx's fixed Chrome profiles (chrome-profile.js), before BYX_CHROME_DIR. */
   chromeProfileBase(env?: Env): string;
   /** Stop every process whose command line carries this profile folder. */

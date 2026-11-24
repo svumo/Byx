@@ -3,14 +3,19 @@
 // store and cookie secret, the push (VAPID) keys and subscriptions, custom-provider API keys, the audit log) and so does the data folder itself.
 //   Windows: icacls, by SID (never by name: on some machines the user and the computer share a name and icacls resolves it to the MACHINE), inheritance removed, owner and
 //            SYSTEM only; Everyone / Authenticated Users / Users are stripped even from a file that already had them.
-//   elsewhere: chmod 600 (700 for a folder).
+//   elsewhere: chmod 600 (700 for a folder). A folder also has what is already in it tightened (group and others lose every permission bit; links are never followed),
+//            and on Linux, where the acl tools are installed, a default ACL (owner only) so that a file another program creates in it later is owner-only too: the
+//            counterpart of the inherited ACL on Windows. A folder that belongs to another user is refused (code EOWNER), never taken over.
+//   ownerOnlyProcess()   server.js, first thing: umask 077, so every file and folder this process creates is its owner's only, and a data folder owned by another
+//                        user ends the process with a clear message (POSIX) instead of being used.
 // It FAILS CLOSED: if the permissions cannot be set, the secret is not written (writeSecretFile deletes what it started and throws). It never logs or throws file CONTENT.
 //   lockDownFile(file)            restrict an existing file (throws)
-//   lockDownDir(dir)              restrict a folder and everything created in it later (children inherit), and what is in it now (throws)
+//   lockDownDir(dir)              restrict a folder and everything created in it later (children inherit), and what is in it now (throws; EOWNER: another user's folder)
 //   writeSecretFile(file, data)   write atomically: an empty file is created, locked, THEN filled, then renamed over the target (no moment where the secret is readable)
 //   createLockedFile(file)        make an empty locked file if there is none (for logs that are appended to)
 // Every function takes an optional last argument { platform, execFileSync, chmodSync, sid } so a test can see exactly what would be run.
 const fs = require("fs"), path = require("path"), cp = require("child_process");
+const { scrubEnv } = require("./child-env");
 
 const SYSTEM_SID = "*S-1-5-18";                                 // NT AUTHORITY\SYSTEM
 const OTHERS = ["*S-1-1-0", "*S-1-5-11", "*S-1-5-32-545"];      // Everyone, Authenticated Users, Users
@@ -41,8 +46,48 @@ function lockDownFile(file, o) {
   if (!isWin(o)) return ((o && o.chmodSync) || fs.chmodSync)(file, 0o600);
   acl(file, false, o);
 }
+let exitOnForeignOwner = false;
+function ownerOnlyProcess() {
+  if (process.platform !== "win32") process.umask(0o077);
+  exitOnForeignOwner = true;
+}
+// POSIX: the folder must be ours. Root may be asked to use any folder, so the check is the same for it. No getuid (Windows, or a test faking POSIX there): not checked.
+function checkOwner(dir, o) {
+  const getuid = (o && o.getuid) || process.getuid; if (typeof getuid !== "function") return;
+  const me = getuid(), owner = ((o && o.statSync) || fs.statSync)(dir).uid;
+  if (owner === me) return;
+  const e = new Error("the data folder " + dir + " belongs to another user (uid " + owner + "), not to you (uid " + me + "). Byx will not use it: give it back to your own user, or set BYX_DATA to a folder of your own.");
+  e.code = "EOWNER"; throw e;
+}
+// What is already inside: group and others lose every bit. lstat, so a link is skipped (chmod would change whatever it points at); a file that is not ours is left as it is.
+function tightenTree(dir, chmod) {
+  const todo = [dir];
+  while (todo.length) {
+    const d = todo.pop(); let names = []; try { names = fs.readdirSync(d); } catch { continue; }
+    for (const n of names) {
+      const p = path.join(d, n); let st; try { st = fs.lstatSync(p); } catch { continue; }
+      if (st.isSymbolicLink()) continue;
+      if (st.mode & 0o077) { try { chmod(p, st.mode & 0o7700); } catch { /* not ours, or gone */ } }
+      if (st.isDirectory()) todo.push(p);
+    }
+  }
+}
+// Linux: a default ACL of owner only on the folder and the folders in it, so what any program creates there later gets no group or other bits whatever its umask.
+// Best effort: without the acl tools (Debian/Ubuntu: apt install acl) or on a file system without ACLs, Byx's own files are still owner-only through its umask.
+function defaultAcl(dir, o) {
+  const setfacl = ["/usr/bin/setfacl", "/bin/setfacl"].find((f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }); if (!setfacl) return false;
+  try { ((o && o.execFileSync) || cp.execFileSync)(setfacl, ["-R", "-P", "-d", "-m", "u::rwx,g::---,o::---", "--", dir], { stdio: "ignore", env: scrubEnv(process.env) }); return true; } catch { return false; }
+}
 function lockDownDir(dir, o) {
-  if (!isWin(o)) return ((o && o.chmodSync) || fs.chmodSync)(dir, 0o700);
+  if (!isWin(o)) {
+    try { checkOwner(dir, o); }
+    catch (e) { if (e.code === "EOWNER" && exitOnForeignOwner) { console.error("byx: " + e.message); process.exit(1); } throw e; }
+    const chmod = (o && o.chmodSync) || fs.chmodSync;
+    chmod(dir, 0o700);
+    if (!(o && o.chmodSync) || (o && o.children)) tightenTree(dir, chmod);      // a test that fakes chmodSync sees the folder call only, unless it asks for the children too
+    if (((o && o.platform) || process.platform) === "linux") defaultAcl(dir, o);
+    return;
+  }
   acl(dir, true, o);
 }
 function createLockedFile(file, o) {
@@ -66,4 +111,4 @@ function writeSecretFile(file, data, o) {
   }
 }
 
-module.exports = { lockDownFile, lockDownDir, writeSecretFile, createLockedFile };
+module.exports = { lockDownFile, lockDownDir, writeSecretFile, createLockedFile, ownerOnlyProcess };

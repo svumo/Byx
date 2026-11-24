@@ -665,6 +665,35 @@ test("SG-6: the ACL helper (unit): Windows runs icacls by SID, no inheritance, o
   assert.equal(createLockedFile(path.join(d, "log.jsonl"), win), true); assert.equal(createLockedFile(path.join(d, "log.jsonl"), win), false, "an existing file is left alone");
 });
 
+test("SG-6: a folder that is locked has what is already in it tightened too (POSIX: group and others lose every bit, links are not followed), and another user's folder is refused", (t) => {
+  const d = tmp(t), sub = path.join(d, "sub"); fs.mkdirSync(sub); fs.writeFileSync(path.join(d, "a.json"), "{}"); fs.writeFileSync(path.join(sub, "b.json"), "{}");
+  const outside = path.join(tmp(t), "outside.txt"); fs.writeFileSync(outside, "x"); let linked = false; try { fs.symlinkSync(outside, path.join(d, "link")); linked = true; } catch { /* no link rights here (Windows) */ }
+  const modes = new Map(), fake = { platform: "linux", children: true, chmodSync: (p, m) => modes.set(path.relative(d, p).replace(/\\/g, "/"), m), execFileSync: () => { throw new Error("no setfacl here"); } };
+  lockDownDir(d, fake);
+  assert.deepEqual([...modes.keys()].sort(), ["", "a.json", "sub", "sub/b.json"], "the folder and everything in it, never the link" + (linked ? "" : " (no link made on this machine)"));
+  assert.equal(modes.get(""), 0o700); for (const [k, m] of modes) assert.equal(m & 0o077, 0, k + " keeps no group or other bit");
+  // another user's folder: refused before anything is changed, with a code the server acts on
+  const seen = []; assert.throws(() => lockDownDir(d, { platform: "linux", getuid: () => 4242, statSync: () => ({ uid: 1000 }), chmodSync: (p) => seen.push(p) }), (e) => e.code === "EOWNER" && /belongs to another user \(uid 1000\), not to you \(uid 4242\)/.test(e.message));
+  assert.deepEqual(seen, [], "nothing was changed in a folder that is not ours");
+  assert.match(read("secure-file.js"), /process\.umask\(0o077\)/, "the process umask is owner-only");
+  const srv = read("server.js").split("\n"), first = srv.findIndex((l) => /^(const|let|var|require)\b/.test(l) || /require\(/.test(l));
+  assert.match(srv[first], /require\("\.\/secure-file"\)\.ownerOnlyProcess\(\)/, "server.js makes itself owner-only before it loads or writes anything else");
+});
+
+test("SG-6 (POSIX, real): lockDownDir tightens the files already there and leaves what a link points at alone; the server refuses a data folder of another user", { skip: process.platform === "win32" }, (t) => {
+  const d = tmp(t), sub = path.join(d, "sub"), f = path.join(sub, "old.json"), outside = path.join(tmp(t), "outside.txt");
+  fs.mkdirSync(sub); fs.writeFileSync(f, "{}"); fs.writeFileSync(outside, "x");
+  fs.chmodSync(sub, 0o775); fs.chmodSync(f, 0o664); fs.chmodSync(outside, 0o644); fs.symlinkSync(outside, path.join(d, "link"));      // widened on purpose
+  lockDownDir(d);
+  assert.deepEqual([d, sub, f].map(aclProblems), [[], [], []], "the folder, a folder in it and an old file in that are owner-only");
+  assert.equal(fs.statSync(outside).mode & 0o777, 0o644, "the file a link points at is not touched");
+  if (typeof process.getuid === "function" && process.getuid() !== 0) {
+    const { runOnce } = require("./helpers/server");
+    const r = runOnce({ env: { BYX_DATA: "/" } });
+    assert.equal(r.status, 1, "it does not start"); assert.match(String(r.stderr), /the data folder \/ belongs to another user \(uid 0\)/);
+  }
+});
+
 test("SG-6: with the real tools, every file Byx keeps a secret in ends up readable by the owner (and SYSTEM) only: authenticator seed, passkeys, push keys and subscriptions, provider keys, the audit log, the data folder", async (t) => {
   const d = tmp(t);
   // 1. the helper itself, on real files

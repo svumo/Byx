@@ -14,6 +14,8 @@ const code = (fn) => { try { fn(); } catch (e) { return e.code || e.message; } r
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]);
 
 test("cleanRel: only a plain relative path of ordinary names gets through", () => {
+  // "a\\b" is refused on every OS, Linux too, where a backslash is an ordinary file name character: the page only ever sends "/" paths, and one rule everywhere means a
+  // path that is a single name on Linux can never be two folders deep on Windows. (A Linux file whose name has a backslash in it is listed, but opening it is refused.)
   assert.deepEqual(F.cleanRel(""), []); assert.deepEqual(F.cleanRel("."), []); assert.deepEqual(F.cleanRel(undefined), []);
   assert.deepEqual(F.cleanRel("src/app.js"), ["src", "app.js"]); assert.deepEqual(F.cleanRel("a//b/"), ["a", "b"], "empty parts are dropped");
   for (const bad of ["..", "../x", "a/../b", "a/..", "/etc/passwd", "\\windows", "C:/x", "C:\\x", "c:", "a/b:stream", "file.txt:Zone.Identifier", "//server/share", "\\\\server\\share", "\\\\?\\C:\\x", "a\\b",

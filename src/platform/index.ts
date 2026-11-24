@@ -21,6 +21,7 @@ import linux from "./linux.ts";
 import posix, { makePosix } from "./posix.ts";
 
 export type { Env, Platform, PlatformApi, PlatformName, Dirs, StartTimeReader, ExecFileAsync } from "./types.ts";
+export { OTHER_USER } from "./types.ts";
 
 const ROOT = path.join(import.meta.dirname, "..", "..");
 const darwin = makePosix("darwin");
@@ -56,4 +57,4 @@ export function forPlatform(name: string = process.platform): PlatformApi {
 
 /** This machine's. */
 export const current: PlatformApi = forPlatform();
-export const { name, foldsCase, canOpenUrl, eol, dirLinkType, procStartTime, killTree, binaryNames, findBinary, openUrl, chromeCandidates, chromeProfileBase, killProfileHolders, homeDir, defaultDirs, pathKey, hostname, tailscaleBin, sshBin } = current;
+export const { name, foldsCase, canOpenUrl, eol, dirLinkType, procStartTime, killTree, killPtyGroup, binaryNames, findBinary, openUrl, chromeCandidates, chromeArgs, chromeProfileBase, killProfileHolders, homeDir, defaultDirs, pathKey, hostname, tailscaleBin, sshBin } = current;

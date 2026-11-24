@@ -102,7 +102,7 @@ function createLiveBrowser(o = {}) {
       const profile = L.dir, portFile = path.join(profile, "DevToolsActivePort");      // the fixed folder withProfile handed over (test/chrome-profile.test.js guards this)
       // We hold this folder's lock, so a browser still using it is a leftover of a crash: stop it (a slow sweep, so only when its port file was left behind).
       if (fs.existsSync(portFile)) { await killHolders(L.dir); try { fs.unlinkSync(portFile); } catch { /* gone */ } }
-      const args = ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--mute-audio", "--disable-extensions", "--disable-sync", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--window-size=" + VIEW.w + "," + VIEW.h, "about:blank"];
+      const args = ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--mute-audio", "--disable-extensions", "--disable-sync", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--window-size=" + VIEW.w + "," + VIEW.h, ...PLAT.chromeArgs(), "about:blank"];      // chromeArgs: what this OS needs (Linux: --disable-dev-shm-usage)
       let port = 0;
       for (let attempt = 0; attempt < 2 && !port; attempt++) {
         const proc = spawn(exe, args, { windowsHide: true, stdio: "ignore", env: scrubEnv(process.env) }); s.proc = proc;

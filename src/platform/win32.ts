@@ -14,6 +14,7 @@ const filetime = (s: unknown): string | null => { const v = String(s || "").trim
 const procStartTime: StartTimeReader = {
   sync(pid) { try { return filetime(cp.execFileSync("powershell.exe", PS_ARGS(pid), { encoding: "utf8", windowsHide: true, timeout: 8000, env: scrubEnv(process.env) })); } catch { return null; } },
   async(pid) { return new Promise((resolve) => { try { cp.execFile("powershell.exe", PS_ARGS(pid), { encoding: "utf8", windowsHide: true, timeout: 8000, env: scrubEnv(process.env) }, (err, out) => resolve(err ? null : filetime(out))); } catch { resolve(null); } }); },
+  tolerance: 20000000,      // 2 s of 100 ns ticks: the same process, whatever rounding sits between Claude Code's reader and this one
 };
 
 // taskkill /T /F: the process and every process it started. The full path, so a planted taskkill.exe on PATH is never the one run.
@@ -40,8 +41,10 @@ const win32: Platform = {
   dirLinkType: "junction",
   procStartTime,
   killTree,
+  killPtyGroup: () => Promise.resolve(false),      // ConPTY closes the whole tree of a terminal itself
   binaryNames: (name, o = {}) => (o.shims ? [name + ".exe", name + ".cmd", name + ".bat"] : [name + ".exe"]),
   chromeCandidates: () => ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe"],
+  chromeArgs: () => [],
   chromeProfileBase: (env) => { const e = envOf(env); return e.LOCALAPPDATA ? path.join(e.LOCALAPPDATA, "byx", "chrome-profiles") : path.join(os.homedir(), ".byx", "chrome-profiles"); },
   killProfileHolders,
   homeDir: (env) => { const e = envOf(env); return e.USERPROFILE || e.HOME || ""; },
