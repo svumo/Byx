@@ -3,21 +3,10 @@
 // <project>/.claude/skills/<name>/SKILL.md for each project the server lists. Read-only; only name, description and where it was found
 // are returned (never absolute paths or the skill body).
 const fs = require("fs"), path = require("path");
+const FM = require("../src/lib/frontmatter.ts");
 
-function parseFrontmatter(text) {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(String(text || ""));
-  if (!m) return {};
-  const lines = m[1].split(/\r?\n/), out = {};
-  for (let i = 0; i < lines.length; i++) {
-    const kv = /^([\w-]+):\s*(.*)$/.exec(lines[i]);
-    if (!kv) continue;
-    let v = kv[2].trim();
-    if (/^[>|][+-]?$/.test(v)) { const buf = []; while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1])) buf.push(lines[++i].trim()); v = buf.join(" "); }
-    else if (v.length > 1 && ((v[0] === '"' && v.endsWith('"')) || (v[0] === "'" && v.endsWith("'")))) v = v.slice(1, -1);
-    out[kv[1]] = v;
-  }
-  return out;
-}
+// The front matter of a SKILL.md (src/lib/frontmatter.ts with its defaults: > and | block scalars, quotes removed in matching pairs).
+const parseFrontmatter = (text) => FM.parseFrontmatter(text);
 
 function readSkillsIn(dir, label, found, { limit = 500 } = {}) {
   let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }

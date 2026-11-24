@@ -16,6 +16,7 @@ const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const { execFile } = require("child_process");
 const { scrubEnv } = require("../child-env");
 const { createRoutes } = require("../http-kit");
+const { parseFrontmatter, MEMORY } = require("../src/lib/frontmatter.ts");
 
 const HUB = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,239}$/, FILE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.md$/, COMMIT = /^[0-9a-f]{7,40}$/;
 const MAX_NOTE = 64 * 1024, INDEX = "MEMORY.md";
@@ -51,12 +52,8 @@ function hubTitle(id, homes = []) {
 
 /** name, description and type from the leading --- block of a note (never throws; missing fields are ""). */
 function frontMatter(text) {
-  const out = { name: "", description: "", type: "" };
-  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(String(text || ""));
-  if (!m) return out;
-  const val = (key) => { const r = new RegExp("^\\s*" + key + ":\\s*(.*)$", "m").exec(m[1]); return r ? r[1].trim().replace(/^["']|["']$/g, "") : ""; };
-  out.name = one(val("name"), 120); out.description = one(val("description"), 300); out.type = one(val("type"), 20);
-  return out;
+  const f = parseFrontmatter(text, MEMORY);       // src/lib/frontmatter.ts: a key may be indented, the first one counts, and an empty value takes the next line
+  return { name: one(f.name, 120), description: one(f.description, 300), type: one(f.type, 20) };
 }
 const indexLine = (file, text) => { const f = frontMatter(text), base = file.replace(/\.md$/, ""); return "- [" + (f.name || base) + "](" + file + ")" + (f.description ? " - " + f.description : ""); };
 const dropIndexLines = (text, file) => String(text).split("\n").filter((l) => !l.includes("](" + file + ")")).join("\n");
