@@ -1,0 +1,56 @@
+// Windows. Every program is started with execFile and an argument array (no shell), with a scrubbed environment (child-env.js).
+import cp from "node:child_process";
+import path from "node:path";
+import os from "node:os";
+import childEnv from "../../child-env.js";
+import type { Env, Platform, StartTimeReader } from "./types.ts";
+
+const { scrubEnv } = childEnv;
+const envOf = (env?: Env): Env => env || process.env;
+
+// Process creation time as a FILETIME string (100 ns ticks since 1601), or null when it cannot be read (no access, the process is gone).
+const PS_ARGS = (pid: number): string[] => ["-NoProfile", "-NonInteractive", "-Command", "try { [Console]::Out.Write([System.Diagnostics.Process]::GetProcessById(" + (pid | 0) + ").StartTime.ToFileTimeUtc()) } catch { }"];
+const filetime = (s: unknown): string | null => { const v = String(s || "").trim(); return /^\d{15,20}$/.test(v) ? v : null; };
+const procStartTime: StartTimeReader = {
+  sync(pid) { try { return filetime(cp.execFileSync("powershell.exe", PS_ARGS(pid), { encoding: "utf8", windowsHide: true, timeout: 8000, env: scrubEnv(process.env) })); } catch { return null; } },
+  async(pid) { return new Promise((resolve) => { try { cp.execFile("powershell.exe", PS_ARGS(pid), { encoding: "utf8", windowsHide: true, timeout: 8000, env: scrubEnv(process.env) }, (err, out) => resolve(err ? null : filetime(out))); } catch { resolve(null); } }); },
+};
+
+// taskkill /T /F: the process and every process it started. The full path, so a planted taskkill.exe on PATH is never the one run.
+function killTree(pid: number, o: { env?: Env } = {}): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return resolve(false);
+    cp.execFile(path.join(envOf(o.env).SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true, env: scrubEnv(process.env) }, (err) => resolve(!err));
+  });
+}
+
+// The profile folder is passed through the environment (QPROF), never put into the command.
+function killProfileHolders(dir: string): Promise<void> {
+  return new Promise((resolve) => {
+    const env = { ...scrubEnv(process.env), QPROF: dir };
+    cp.execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:QPROF) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"], { env, windowsHide: true, timeout: 15000 }, () => resolve());
+  });
+}
+
+const win32: Platform = {
+  name: "win32",
+  foldsCase: true,
+  canOpenUrl: true,
+  eol: "\r\n",
+  dirLinkType: "junction",
+  procStartTime,
+  killTree,
+  binaryNames: (name, o = {}) => (o.shims ? [name + ".exe", name + ".cmd", name + ".bat"] : [name + ".exe"]),
+  chromeCandidates: () => ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe"],
+  chromeProfileBase: (env) => { const e = envOf(env); return e.LOCALAPPDATA ? path.join(e.LOCALAPPDATA, "byx", "chrome-profiles") : path.join(os.homedir(), ".byx", "chrome-profiles"); },
+  killProfileHolders,
+  homeDir: (env) => { const e = envOf(env); return e.USERPROFILE || e.HOME || ""; },
+  tailscaleBin: (env) => envOf(env).TAILSCALE_BIN || "C:\\Program Files\\Tailscale\\tailscale.exe",
+  sshBin: (env) => envOf(env).BYX_SSH_BIN || "C:\\Windows\\System32\\OpenSSH\\ssh.exe",
+  async openUrl(url, o) {
+    try { await o.execFile(path.join(envOf(o.env).SystemRoot || "C:\\Windows", "explorer.exe"), [url]); } catch { /* explorer reports 1 even on success */ }
+    return true;
+  },
+};
+
+export default win32;

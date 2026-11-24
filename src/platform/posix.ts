@@ -1,0 +1,46 @@
+// Linux, macOS and other Unix-likes: what they share. linux.ts adds what only Linux has; macOS uses this as it is (with case folding) for now.
+import cp from "node:child_process";
+import path from "node:path";
+import os from "node:os";
+import childEnv from "../../child-env.js";
+import type { Env, Platform, PlatformName, StartTimeReader } from "./types.ts";
+
+const { scrubEnv } = childEnv;
+const envOf = (env?: Env): Env => env || process.env;
+
+// No reader of a process creation time: every live pid is taken as the session file's own (the same answer as before this layer existed).
+export const noStartTime: StartTimeReader = { sync: () => null, async: () => Promise.resolve(null) };
+
+// One SIGTERM to the process itself.
+function killTree(pid: number): Promise<boolean> {
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return Promise.resolve(false);
+  try { process.kill(pid, "SIGTERM"); return Promise.resolve(true); } catch { return Promise.resolve(false); }
+}
+
+// pkill -f matches the folder against every command line ("--" so a folder that starts with "-" is not read as an option).
+function killProfileHolders(dir: string): Promise<void> {
+  return new Promise((resolve) => { cp.execFile("pkill", ["-f", "--", dir], { timeout: 10000, env: scrubEnv(process.env) }, () => resolve()); });
+}
+
+export function makePosix(name: PlatformName, over: Partial<Platform> = {}): Platform {
+  return {
+    name,
+    foldsCase: name === "darwin",
+    canOpenUrl: false,
+    eol: "\n",
+    dirLinkType: "dir",
+    procStartTime: noStartTime,
+    killTree,
+    binaryNames: (n) => [n],
+    chromeCandidates: () => ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"],
+    chromeProfileBase: () => path.join(os.homedir(), ".byx", "chrome-profiles"),
+    killProfileHolders,
+    homeDir: (env) => { const e = envOf(env); return e.HOME || e.USERPROFILE || ""; },
+    tailscaleBin: (env) => envOf(env).TAILSCALE_BIN || "tailscale",
+    sshBin: (env) => envOf(env).BYX_SSH_BIN || "ssh",
+    openUrl: () => Promise.resolve(false),
+    ...over,
+  };
+}
+
+export default makePosix("posix");

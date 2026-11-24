@@ -1,0 +1,66 @@
+// The one interface every operating system implements (win32.ts, posix.ts, linux.ts). index.ts picks the one for this machine.
+// Keep it small: a member belongs here only when the code would otherwise branch on process.platform.
+
+/** A process environment, as process.env or a test's fake. */
+export type Env = Record<string, string | undefined>;
+
+/** Runs a program with an argument array (never a shell) and resolves when it ends. start.js passes its own, so tests can see the call. */
+export type ExecFileAsync = (file: string, args: string[]) => Promise<unknown>;
+
+/** The creation time of a live process, as the string the Claude Code session file stores in `procStart`, or null when it cannot be read. */
+export interface StartTimeReader {
+  sync(pid: number): string | null;
+  async(pid: number): Promise<string | null>;
+}
+
+export type PlatformName = "win32" | "linux" | "darwin" | "posix";
+
+export interface Platform {
+  readonly name: PlatformName;
+  /** The file system ignores case (Windows, macOS by default): paths are compared lower-cased. */
+  readonly foldsCase: boolean;
+  /** openUrl can open the default browser here (the setup wizard only offers it then). */
+  readonly canOpenUrl: boolean;
+  /** The line ending a new text file gets when there is no existing file to copy it from. */
+  readonly eol: "\r\n" | "\n";
+  /** The kind of link fs.symlinkSync makes for a folder (a junction needs no admin rights on Windows). */
+  readonly dirLinkType: "junction" | "dir";
+  /** outside-sessions.js: tells a live process from one that reused the pid of a session file. */
+  readonly procStartTime: StartTimeReader;
+  /** Stop a process and the processes it started. Resolves true when it was signalled. */
+  killTree(pid: number, o?: { env?: Env }): Promise<boolean>;
+  /** The file names a program called `name` can have here. shims: also the npm .cmd / .bat wrappers (Windows). */
+  binaryNames(name: string, o?: { shims?: boolean }): string[];
+  /** Where Chrome or Edge usually lives here, most likely first. */
+  chromeCandidates(): string[];
+  /** The folder that holds Byx's fixed Chrome profiles (chrome-profile.js), before BYX_CHROME_DIR. */
+  chromeProfileBase(env?: Env): string;
+  /** Stop every process whose command line carries this profile folder. */
+  killProfileHolders(dir: string): Promise<void>;
+  /** The home folder named by the environment, or "" when it names none. */
+  homeDir(env?: Env): string;
+  /** tailscale: TAILSCALE_BIN, else where it is installed here. */
+  tailscaleBin(env?: Env): string;
+  /** ssh: BYX_SSH_BIN, else the system one. */
+  sshBin(env?: Env): string;
+  /** Open an address in the default browser. Resolves false where that is not offered. */
+  openUrl(url: string, o: { env?: Env; execFile: ExecFileAsync }): Promise<boolean>;
+}
+
+export interface Dirs {
+  /** the user's home folder */
+  home: string;
+  /** the projects root: BYX_PROJECTS, else ~/Documents/github */
+  projects: string;
+  /** Byx's own data folder: BYX_DATA, else <root>/data */
+  data: string;
+}
+
+/** A Platform plus the helpers that are the same everywhere but read its answers. */
+export interface PlatformApi extends Platform {
+  findBinary(name: string, o?: { env?: Env; extraDirs?: string[]; shims?: boolean }): string | null;
+  defaultDirs(env?: Env, o?: { root?: string }): Dirs;
+  /** The form of a path used to compare it: lower-cased only where the file system ignores case. */
+  pathKey(p: string): string;
+  hostname(): string;
+}
