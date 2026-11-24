@@ -1,0 +1,22 @@
+{
+  // Type checking only (npm run typecheck): Node 24 runs the .ts files under src/ itself (type stripping), so nothing is emitted.
+  // The server stays CommonJS JavaScript while it moves; checkJs is off until a JS file is ported or opts in with // @ts-check.
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": false,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "noUncheckedIndexedAccess": true,
+    "isolatedModules": true,
+    "skipLibCheck": true
+  },
+  "include": ["src/**/*.ts", "*.js", "v2/**/*.js"]
+}

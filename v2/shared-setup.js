@@ -10,6 +10,7 @@
 //             Copilot and Codex only get a server that needs no secret (no env, no headers, no ${VAR}); Claude Code expands ${VAR} itself.
 // No path ever comes from a request: every path is built here from the account table and the names below.
 const fs = require("fs"), path = require("path");
+const PLAT = require("../src/platform/index.ts");
 const MCPS = require("../mcp");
 
 const MAX_TEXT = 20000;
@@ -25,7 +26,7 @@ const KINDS = ["claude", "copilot", "codex"];
 const DEFAULTS = { enabled: false, items: { instructions: true, skills: true, commands: true, agents: true, mcp: true } };
 
 const bad = (m, code = "bad") => Object.assign(new Error(m), { code });
-const same = (a, b) => { const n = (p) => (process.platform === "win32" ? String(p).toLowerCase() : String(p)); return n(a) === n(b); };
+const same = (a, b) => PLAT.pathKey(String(a)) === PLAT.pathKey(String(b));
 const exists = (p) => { try { fs.statSync(p); return true; } catch { return false; } };
 
 function createSharedSetup({ file, dir, home = "", accounts = () => [], mcpFile = () => "", env = process.env, dataDir = "", audit = () => {}, log = () => {}, onChange = () => {} } = {}) {
@@ -106,7 +107,7 @@ function createSharedSetup({ file, dir, home = "", accounts = () => [], mcpFile 
   // A folder gets a junction on Windows (no privilege needed) or a symbolic link. A file gets a symbolic link; where Windows refuses those (Developer Mode off) a hard link on the same drive,
   // which is the same file under two names. Nothing is ever copied: a copy would drift apart, and a hidden copy is worse than saying it did not work.
   function link(s, dest, isDir) {
-    try { fs.symlinkSync(s, dest, isDir ? (process.platform === "win32" ? "junction" : "dir") : "file"); return null; }
+    try { fs.symlinkSync(s, dest, isDir ? PLAT.dirLinkType : "file"); return null; }
     catch (e) {
       if (!isDir && (e.code === "EPERM" || e.code === "EACCES" || e.code === "UNKNOWN")) { try { fs.linkSync(s, dest); return null; } catch (e2) { if (e2.code === "EXDEV") return "this account is on another drive, so a file cannot be shared with it (turn on Windows Developer Mode and tick again)"; } }
       return e.code === "EPERM" || e.code === "EACCES" ? "Windows did not allow a link here (turn on Developer Mode, or run Byx as administrator once)" : String(e.message || e).slice(0, 160);

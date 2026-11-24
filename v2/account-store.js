@@ -7,6 +7,7 @@
 // An account that is not in the file (the built-in ones, or BYX_ACCOUNTS in the environment) is listed but cannot be changed or removed here. Removing an account forgets its name only:
 // its folder, and the login in it, stay where they are, so adding the same name again gets the same login back.
 const fs = require("fs"), path = require("path");
+const { pathKey } = require("../src/platform/index.ts");
 const ACC = require("../accounts");
 const { writeSecretFile } = require("../secure-file");
 
@@ -16,7 +17,7 @@ const MAX_FILE_ACCOUNTS = 12;
 const bad = (m, code = "bad") => Object.assign(new Error(m), { code });
 const label40 = (v) => String(typeof v === "string" ? v : "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
 const slug = (s) => String(s).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-const same = (a, b) => (process.platform === "win32" ? String(a).toLowerCase() === String(b).toLowerCase() : a === b);
+const same = (a, b) => pathKey(String(a)) === pathKey(String(b));
 
 function createAccountStore({ file = ACC.defaultFile(), accounts = ACC, home, env = process.env, busy = () => false, tools = () => ({}), audit = () => {}, onChange = () => {}, log = () => {} } = {}) {
   const readFile = () => { try { return accounts.parseFile(fs.readFileSync(file, "utf8")); } catch { return []; } };

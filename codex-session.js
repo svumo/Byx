@@ -8,6 +8,7 @@
 // So a new Codex terminal finds its file afterwards: the newest rollout that appeared since the terminal started, in the terminal's folder, that no other terminal owns.
 // Format notes: public descriptions of the rollout files and the open-source codex-rs sources; the layout can change between Codex versions (checked against codex-cli 0.171).
 const fs = require("fs"), path = require("path");
+const { pathKey } = require("./src/platform/index.ts");
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const ROLLOUT = new RegExp("^rollout-.*?(" + UUID + ")(?:_[^.]*)?\\.jsonl$", "i");
@@ -46,7 +47,7 @@ function readMeta(file) {
     return { id: typeof p.id === "string" ? p.id.toLowerCase() : null, cwd: typeof p.cwd === "string" ? p.cwd : null };
   } catch { return null; } finally { try { fs.closeSync(fd); } catch { /* closed */ } }
 }
-const norm = (p) => String(p || "").replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+const norm = (p) => pathKey(String(p || "").replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, ""));      // case folded only where the file system ignores case (src/platform)
 const sameDir = (a, b) => !!a && !!b && norm(a) === norm(b);
 
 /**

@@ -11,7 +11,8 @@
     "test": "node --test --test-timeout=180000 \"test/*.test.js\"",
     "web:install": "npm --prefix web ci",
     "web:build": "npm --prefix web run build",
-    "web:check": "node scripts/web-check.js"
+    "web:check": "node scripts/web-check.js",
+    "typecheck": "tsc --noEmit"
   },
   "keywords": ["claude-code", "remote-control", "terminal", "tailscale", "pty"],
   "author": "svumo",
@@ -23,5 +24,9 @@
     "@xterm/headless": "^5.5.0",
     "web-push": "^4.0.0",
     "ws": "^8.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^7.0.2"
   }
 }

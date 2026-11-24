@@ -8,7 +8,8 @@
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const { b32encode } = require("./stepup");
 const { writeSecretFile } = require("./secure-file");
-const HOME = process.env.USERPROFILE || process.env.HOME;
+const PLAT = require("./src/platform/index.ts");
+const HOME = PLAT.defaultDirs(process.env).home;
 const FILE = process.env.BYX_TOTP || path.join(HOME, ".byx-totp"), PEND = FILE + ".pending";
 const cmd = process.argv[2] || "create";
 const state = () => (fs.existsSync(FILE) ? (fs.existsSync(PEND) ? "on (a replacement is pending)" : "on") : fs.existsSync(PEND) ? "pending (not enforced yet)" : "off");
@@ -18,7 +19,7 @@ if (cmd === "create" && fs.existsSync(FILE)) { console.error("A second factor is
 if (cmd !== "create" && cmd !== "rotate") { console.error("usage: node totp-setup.js [create|rotate|status|disable]"); process.exit(1); }
 const seed = b32encode(crypto.randomBytes(20));
 try { writeSecretFile(PEND, seed + "\n"); } catch (e) { console.error("could not restrict permissions on the secret, so it was NOT saved: " + e.message); process.exit(1); }      // owner + SYSTEM only, set before the seed is written (secure-file.js)
-const label = encodeURIComponent("byx:" + (process.env.COMPUTERNAME || "server").toLowerCase());
+const label = encodeURIComponent("byx:" + (PLAT.hostname() || "server").toLowerCase());      // os.hostname(): COMPUTERNAME on Windows, the host name elsewhere
 console.log("New secret saved as pending (nothing is enforced yet; until it is switched on Byx stays closed to everyone).\n");
 console.log("1. In your authenticator app add a time-based key (\"enter a setup key\") with:");
 console.log("     key:    " + seed.match(/.{1,4}/g).join(" "));

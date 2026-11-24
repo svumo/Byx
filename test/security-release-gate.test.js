@@ -26,6 +26,9 @@ const { createTerminals, cleanEnv } = require("../terminals");
 
 const ROOT = path.join(__dirname, "..");
 const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
+// Source files are JavaScript and, under src/, TypeScript that Node runs by type stripping. Every source scan below reads both, so nothing escapes the gate by moving to .ts.
+const SOURCE = /\.[cm]?[jt]s$/;
+const srcTs = () => { const out = []; const walk = (d) => { for (const e of fs.readdirSync(path.join(ROOT, d), { withFileTypes: true })) { const r = d + "/" + e.name; if (e.isDirectory()) walk(r); else if (/\.[cm]?ts$/.test(e.name)) out.push(r); } }; walk("src"); return out; };
 const step = () => Math.floor(Date.now() / 30000);
 const codeFor = (secret, off = 0) => hotp(secret, step() + off);
 const FORM = { "content-type": "application/x-www-form-urlencoded" };
@@ -126,9 +129,11 @@ test("SG-1: the child environment is scrubbed: a process Byx starts (claude, cop
   for (const k of ["BYX_ALLOW_BYPASS", "BYX_AUTO_TRUST", "BYX_ALLOWED", "TS_AUTHKEY", "MY_TOTP_SEED", "SETUP_TOKEN"]) assert.equal(t[k], undefined, "terminal env: " + k);
   assert.equal(t.ANTHROPIC_API_KEY, undefined, "and a billing key never moves a subscription terminal onto the API");
   // every place that starts a program takes the scrubbed environment
-  for (const [f, n] of [["terminals.js", 2], ["servers.js", 1], ["projects.js", 1], ["outside-sessions.js", 2], ["v2/livebrowser.js", 1], ["v2/terminal-bridge.js", 1], ["v2/claude-memory.js", 1], ["auth.js", 2]]) {
+  for (const [f, n] of [["terminals.js", 2], ["servers.js", 1], ["projects.js", 1], ["src/platform/win32.ts", 4], ["src/platform/posix.ts", 1], ["v2/livebrowser.js", 1], ["v2/terminal-bridge.js", 1], ["v2/claude-memory.js", 1], ["auth.js", 2]]) {
     assert.ok((read(f).match(/scrubEnv|cleanEnv|copilotEnv/g) || []).length >= n, f + " passes a scrubbed environment to what it starts");
   }
+  // the modules whose programs moved into the platform layer (process start times, killing a process tree, stopping Chrome profile holders) start none of their own
+  for (const f of ["outside-sessions.js", "chrome-profile.js"]) assert.ok(!/child_process|execFile|spawn/.test(read(f).replace(/\/\/[^\n]*/g, "")), f + " leaves starting programs to src/platform");
 });
 
 test("SG-1: a server over the real HTTP path: the header alone proves nothing (forged login, wrong address, no address, Funnel, spoofed chain)", async (t) => {
@@ -472,7 +477,7 @@ const METHODS = ["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"];
 test("gate: every route the source mentions is in the route list this test walks (a new route cannot be added without being listed here)", () => {
   const known = [...OPEN, ...CLOSED, ...OTHER];
   const found = new Set();
-  for (const f of ["server.js", "gate.js", ...fs.readdirSync(path.join(ROOT, "v2")).filter((n) => n.endsWith(".js")).map((n) => "v2/" + n)]) {
+  for (const f of ["server.js", "gate.js", ...fs.readdirSync(path.join(ROOT, "v2")).filter((n) => SOURCE.test(n)).map((n) => "v2/" + n), ...srcTs()]) {
     for (const m of read(f).matchAll(/["'`](\/(?:api|ws|term-ws|setup|unlock|2fa|ver|v2|passkey|hook|bridge)[A-Za-z0-9_./:\-]*)/g)) found.add(m[1]);
   }
   const missing = [...found].filter((p) => !known.some((k) => k === p || k.startsWith(p) || (p.endsWith("/") && k.startsWith(p.slice(0, -1))) || p.startsWith(k + "/")));
@@ -595,7 +600,7 @@ test("limits: request bodies are capped (413), a stalled upload is dropped, and 
   const ws = wsConnect(s.port, "/ws"); await new Promise((r, j) => { ws.on("open", r); ws.on("error", j); });
   const closed = new Promise((r) => ws.on("close", (c) => r(c))); ws.send(Buffer.alloc(13 << 20, 97).toString()); assert.equal(await closed, 1009, "a 13 MB message closes the socket (limit 12 MB)");
   // every body read in the code states a limit or takes the default; nothing reads a body by hand
-  for (const f of ["server.js", "gate.js", ...fs.readdirSync(path.join(ROOT, "v2")).filter((n) => n.endsWith(".js")).map((n) => "v2/" + n)]) {
+  for (const f of ["server.js", "gate.js", ...fs.readdirSync(path.join(ROOT, "v2")).filter((n) => SOURCE.test(n)).map((n) => "v2/" + n), ...srcTs()]) {
     const code = read(f); assert.ok(!/req\.on\(["']data["']/.test(code), f + " reads a request body by hand");
     for (const m of code.matchAll(/readBody\(req(?:, \{([^}]*)\})?/g)) assert.ok(!m[1] || /limit:\s*[\w.]+/.test(m[1]) || /as:/.test(m[1]), f + ": readBody with a strange option " + m[0]);
   }
@@ -603,8 +608,8 @@ test("limits: request bodies are capped (413), a stalled upload is dropped, and 
 
 // ===================================================================================================== child_process hygiene
 test("no shell: no shell:true, no exec()/execSync(), no command string built by concatenation anywhere in the shipped code", () => {
-  const files = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (["node_modules", ".git", "test", "public", "web", "data", "vendor"].includes(e.name)) continue; const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (e.name.endsWith(".js")) files.push(p); } };
-  walk(ROOT); assert.ok(files.length > 30);
+  const files = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (["node_modules", ".git", "test", "public", "web", "data", "vendor"].includes(e.name)) continue; const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (SOURCE.test(e.name)) files.push(p); } };
+  walk(ROOT); assert.ok(files.length > 30); assert.ok(srcTs().every((f) => files.includes(path.join(ROOT, f))), "the TypeScript sources are scanned too");
   const bad = [];
   for (const f of files) {
     const code = fs.readFileSync(f, "utf8").replace(/\/\/[^\n]*/g, ""), rel = path.relative(ROOT, f);
@@ -612,6 +617,8 @@ test("no shell: no shell:true, no exec()/execSync(), no command string built by 
     if (/\b(?:child_process|cp)\.(exec|execSync)\(/.test(code)) bad.push(rel + ": child_process.exec");
     const imp = /const\s*\{([^}]*)\}\s*=\s*require\(["'](?:node:)?child_process["']\)/g; let m;
     while ((m = imp.exec(code))) { const names = m[1].split(",").map((x) => x.trim().split(":")[0].trim()); for (const n of names) if (n === "exec" || n === "execSync") bad.push(rel + ": imports " + n); }
+    const esm = /import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*["'](?:node:)?child_process["']/g;
+    while ((m = esm.exec(code))) { const names = m[1].split(",").map((x) => x.trim().split(/\s+as\s+/)[0].trim()); for (const n of names) if (n === "exec" || n === "execSync") bad.push(rel + ": imports " + n); }
     for (const c of code.matchAll(/\b(spawn|spawnSync|execFile|execFileSync)\(\s*([^,)]*)/g)) { const first = c[2].trim(); if (/^`/.test(first) || /["'`]\s*\+|\+\s*["'`]/.test(first)) bad.push(rel + ": " + c[1] + "(" + first.slice(0, 40)); }
   }
   assert.deepEqual(bad, [], "use execFile/spawn with an argument array, never a shell or a string");
@@ -693,7 +700,7 @@ test("SG-6: no secret is written any other way: the writers use secure-file.js a
     assert.ok(!(f === "stepup.js" ? /writeFileSync\(\s*(pendingFile|file)\b/ : /fs\.writeFileSync\(/).test(code), f + " has no direct writeFileSync of its own");      // (stepup.js also saves a non-secret revocation time)
   }
   assert.match(read("v2/security.js"), /createLockedFile\(/, "the audit log is created locked"); assert.match(read("server.js"), /lockDownDir\(DATA\)/, "the data folder is locked at startup");
-  const offenders = [], walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { if (["node_modules", ".git", "test", "public", "web", "data", "vendor"].includes(e.name)) continue; const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (e.name.endsWith(".js")) { const rel = path.relative(ROOT, p).replace(/\\/g, "/"), code = fs.readFileSync(p, "utf8").replace(/\/\/[^\n]*/g, ""); if (rel !== "secure-file.js" && /icacls|chmodSync|\bwhoami\b/.test(code)) offenders.push(rel + ": own ACL code"); if (rel !== "secure-file.js" && rel !== "servers.js" && /mode:\s*0o[67]00/.test(code)) offenders.push(rel + ": own file mode"); } } };
+  const offenders = [], walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { if (["node_modules", ".git", "test", "public", "web", "data", "vendor"].includes(e.name)) continue; const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (SOURCE.test(e.name)) { const rel = path.relative(ROOT, p).replace(/\\/g, "/"), code = fs.readFileSync(p, "utf8").replace(/\/\/[^\n]*/g, ""); if (rel !== "secure-file.js" && /icacls|chmodSync|\bwhoami\b/.test(code)) offenders.push(rel + ": own ACL code"); if (rel !== "secure-file.js" && rel !== "servers.js" && /mode:\s*0o[67]00/.test(code)) offenders.push(rel + ": own file mode"); } } };
   walk(ROOT); assert.deepEqual(offenders, [], "one helper for permissions, not one per file");
 });
 

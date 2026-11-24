@@ -11,6 +11,7 @@
 //   - only regular files directly inside the sessions folder's own sub-folders are listed (a symlink or a file elsewhere is skipped);
 //   - nothing is trusted: a malformed line is skipped, a huge file is read from its tail only (MAX_READ_BYTES), the message count and every text are capped.
 const fs = require("fs"), path = require("path");
+const { pathKey } = require("./src/platform/index.ts");
 const fsp = fs.promises;
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,150}$/;
@@ -160,7 +161,7 @@ function createEarlierHistory({ dir, accountsFile = "", log = () => {}, now = Da
 
   const accountOf = (file) => {
     if (!accountsFile) return "";
-    const key = (p) => String(p).replace(/\\/g, "/").toLowerCase();        // the old agent reported the path with its own slashes and case
+    const key = (p) => pathKey(String(p).replace(/\\/g, "/"));        // the old agent reported the path with its own slashes (and, where the file system ignores it, its own case)
     try {
       const j = JSON.parse(fs.readFileSync(accountsFile, "utf8")); if (!j || typeof j !== "object" || Array.isArray(j)) return "";
       for (const [k, a] of Object.entries(j)) if (key(k) === key(file) && typeof a === "string" && /^[\w.-]{1,20}$/.test(a)) return a;

@@ -137,9 +137,10 @@ test("codexStats: running totals -> what a range of the file used; the last fini
 });
 
 test("codex session files: names with a rollout suffix, days newest first, a first line that is not session_meta is no match, a verbatim-path cwd matches", () => {
-  const home = tmp(), cwd = "C:\\work\\Demo";
+  const home = tmp(), cwd = "C:\\work\\demo";
   const f = rollout(home, UUID, "\\\\?\\C:\\work\\demo\\");
   assert.deepEqual(CS.readMeta(f), { id: UUID, cwd: "\\\\?\\C:\\work\\demo\\" }); assert.equal(CS.sameDir("\\\\?\\C:\\work\\demo\\", cwd), true); assert.equal(CS.sameDir("C:\\work", cwd), false);
+  assert.equal(CS.sameDir("C:\\work\\Demo", cwd), require("../src/platform/index.ts").foldsCase, "letter case is ignored only where the file system ignores it (Windows, macOS)");
   const d = path.join(home, "sessions", "2026", "11", "23"); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, "rollout-2026-11-23T01-00-00-" + UUID2 + "_x1.jsonl"), "{not json}\n");
   assert.deepEqual(CS.recentDays(home, 5).map((x) => path.basename(x)), ["23", "22"]); assert.equal(CS.readMeta(path.join(d, "rollout-2026-11-23T01-00-00-" + UUID2 + "_x1.jsonl")), null);
   assert.equal(CS.discover(home, { since: 0, cwd }).sid, UUID); assert.equal(CS.discover(home, { since: Date.now() + 60000, cwd }), null, "older than the terminal");

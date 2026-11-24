@@ -28,10 +28,10 @@ test("a file-system root as the parent contains its children", () => {
   assert.equal(isInside(base, root), true);
 });
 
-test("case: ignored on Windows, kept elsewhere", () => {
-  const upper = base.toUpperCase();
-  assert.equal(isInside(upper, base), process.platform === "win32");
-  assert.equal(norm(upper) === norm(base), process.platform === "win32");
+test("case: ignored on Windows and macOS, kept elsewhere", () => {
+  const upper = base.toUpperCase(), folds = process.platform === "win32" || process.platform === "darwin";
+  assert.equal(isInside(upper, base), folds);
+  assert.equal(norm(upper) === norm(base), folds);
 });
 
 test("empty or odd input does not throw", () => {
