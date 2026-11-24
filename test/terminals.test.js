@@ -55,6 +55,15 @@ test("launch: validation", () => {
   assert.equal(S.pty.spawned.length, 0); assert.equal(S.m.list().length, 0, "failed launches leave nothing behind");
   S.m.stop();
 });
+test("stopping a terminal: node-pty's kill(), then the platform's group kill on the same pid (kill, remove and stop); a test pty alone never gets a real one", async () => {
+  const seen = [], S = setup({ killPtyGroup: (pid) => { seen.push(pid); return Promise.resolve(true); } });
+  const a = S.m.create({ cwd: S.cwd }), b = S.m.create({ cwd: S.cwd }), c = S.m.create({ cwd: S.cwd });
+  const pids = [0, 1, 2].map((i) => S.h(i).p.pid);
+  S.m.kill(a.id); S.m.remove(b.id); S.m.stop(); await sleep(20);
+  assert.ok([0, 1, 2].every((i) => S.h(i).killed), "node-pty's own kill() first"); assert.deepEqual(seen.sort(), pids.sort(), "then the group of each pid");
+  assert.ok(c);
+  const plain = setup(); plain.m.create({ cwd: plain.cwd }); plain.m.stop(); assert.equal(plain.h().killed, true, "(no killPtyGroup given with a fake pty: only the fake's kill)");
+});
 test("cleanEnv drops NO_COLOR and FORCE_COLOR: they stop Claude Code's folder-trust dialog taking the arrow key", () => {
   assert.deepEqual(cleanEnv({ A: "1", NO_COLOR: "1", no_color: "1", FORCE_COLOR: "0" }), { A: "1" });
 });
