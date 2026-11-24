@@ -14,7 +14,7 @@ test("unitText: the exact unit (restart always, start limit, UMask 0077, the con
   const lines = u.split("\n");
   for (const want of ["[Unit]", "StartLimitIntervalSec=60", "StartLimitBurst=10", "[Service]", "Type=simple", "WorkingDirectory=/home/me/Byx", "ExecStart=/opt/node/bin/node /home/me/Byx/server.js",
     "EnvironmentFile=/home/me/.config/byx/env", 'Environment="PATH=/home/me/.local/bin:/home/me/.npm-global/bin:/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"', 'Environment="LANG=C.UTF-8"',
-    "Restart=always", "RestartSec=2", "UMask=0077", "KillMode=control-group", "TimeoutStopSec=15", "NoNewPrivileges=yes", "[Install]", "WantedBy=default.target"]) assert.ok(lines.includes(want), "the unit has: " + want + "\n" + u);
+    'Environment="TERM=xterm-256color"', 'Environment="COLORTERM=truecolor"', "Restart=always", "RestartSec=2", "UMask=0077", "KillMode=control-group", "TimeoutStopSec=15", "LimitNOFILE=65536", "NoNewPrivileges=yes", "[Install]", "WantedBy=default.target"]) assert.ok(lines.includes(want), "the unit has: " + want + "\n" + u);
   assert.ok(lines.indexOf("StartLimitBurst=10") < lines.indexOf("[Service]"), "the start limit is a [Unit] setting");
   assert.ok(!/ProtectHome|ProtectSystem|ReadOnlyPaths|PrivateTmp|User=|sudo/.test(u), "nothing that would make the home read-only for the agents, no other user, no sudo");
   assert.ok(u.endsWith("\n"));
@@ -52,6 +52,8 @@ function harness(t, o = {}) {
   h.deps = {
     env: { PATH: "/usr/bin", TAILSCALE_BIN: "ts-fake", ...(o.env || {}) }, platform: o.platform || "linux", nodeVersion: "24.1.0", home, root: "/srv/byx", dataDir: h.dataDir, nodePath: "/opt/node/bin/node", uid: o.uid === undefined ? 1000 : o.uid, user: "me",
     isTTY: false, out: (s) => h.out.push(s), err: (s) => h.err.push(s), readyMs: 300, findClaude: () => "claude", hasModule: () => true,
+    readText: o.readText || ((p) => ({ "/proc/sys/fs/inotify/max_user_instances": "1024\n", "/proc/sys/fs/inotify/max_user_watches": "1048576\n", ["/sys/fs/cgroup/user.slice/user-1000.slice/user" + "@1000.service/cgroup.controllers"]: "cpuset cpu io memory pids\n" })[p] ?? null),
+    isFile: o.isFile || ((p) => p === "/usr/bin/setfacl"),
     findAgent: o.findAgent || ((name, e) => (String(e.PATH).split(":").includes("/home/x") ? null : name === "claude" ? "/usr/bin/claude" : null)),
     execFile: async (file, args) => {
       h.calls.push([file, ...args]);
@@ -116,15 +118,20 @@ test("--doctor on Linux: whois as this user, the agents on the service's PATH, t
   assert.equal(by("agent-claude").status, "ok"); assert.match(by("agent-copilot").text, /not found \(optional\)/);
   assert.equal(by("unit").status, "warn"); assert.match(by("unit").text, /--install-service/);
   assert.equal(by("data").status, "warn"); assert.match(by("data").text, /does not exist yet/);
+  for (const id of ["acl", "inotify", "cgroup"]) assert.equal(by(id).status, "ok", id + ": " + by(id).text);
   assert.equal(fs.existsSync(h.dataDir), false, "the doctor made no folder"); assert.ok(!fs.existsSync(path.join(h.home, ".config")), "and wrote no file");
   assert.ok(!h.calls.some((c) => /enable|start|set|serve|daemon-reload/.test(c.slice(1).join(" ")) && c[0] !== "npm"), "it never changes anything: " + JSON.stringify(h.calls));
 
-  const bad = harness(t, { exec: (file, a) => (file === "ts-fake" && a[0] === "whois" ? Object.assign(new Error("x"), { stderr: "Access denied: whois access denied" }) : file === "loginctl" ? { stdout: "Linger=no\n" } : null),
+  const bad = harness(t, { readText: (p) => (/max_user_instances/.test(p) ? "128\n" : /max_user_watches/.test(p) ? "65536" : /cgroup\.controllers/.test(p) ? "memory pids\n" : null), isFile: () => false, exec: (file, a) => (file === "ts-fake" && a[0] === "whois" ? Object.assign(new Error("x"), { stderr: "Access denied: whois access denied" }) : file === "loginctl" ? { stdout: "Linger=no\n" } : null),
     findAgent: (name, e) => (name === "claude" && !String(e.PATH).includes(".local/bin") ? "/home/me/odd/claude" : null) });
   r = await bad.run(["--doctor"]); assert.equal(r.code, 0, "warnings only");
   assert.match(by("whois").text, /does not work as me \(Access denied[^)]*\)[^]*sudo tailscale set --operator=me/);
   assert.match(by("linger").text, /Lingering is off[^]*sudo loginctl enable-linger me/);
   assert.match(by("agent-claude").text, /on your PATH but not on the service's/);
+  assert.match(by("acl").text, /sudo apt install acl/);
+  assert.match(by("inotify").text, /max_user_instances is 128 \(want 1024\), fs\.inotify\.max_user_watches is 65536 \(want 1048576\)[^]*90-byx\.conf/);
+  assert.match(by("cgroup").text, /does not delegate cpu/);
+  assert.ok(!bad.calls.some((c) => c[0] === "sysctl" || c[0] === "setfacl" || c[0] === "apt"), "the doctor fixes nothing itself");
 
   if (process.platform !== "win32") {      // real file modes: only meaningful where they exist
     const ok = harness(t); fs.mkdirSync(ok.dataDir, { recursive: true }); require("../secure-file").lockDownDir(ok.dataDir);

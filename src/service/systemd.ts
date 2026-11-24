@@ -59,7 +59,8 @@ export interface UnitInput {
   path: string;
 }
 
-/** The unit: server.js under node, restarted always (2 s apart, at most 10 starts a minute), owner-only files (UMask), the whole control group stopped together. The home folder stays writable: the agents work in it. */
+/** The unit: server.js under node, restarted always (2 s apart, at most 10 starts a minute), owner-only files (UMask), the whole control group stopped together, 65536 open files,
+ *  TERM/COLORTERM/LANG for the terminals. The home folder stays writable: the agents work in it. */
 export function unitText(i: UnitInput): string {
   for (const k of ["node", "root", "envFile"] as const) if (!i[k] || !path.isAbsolute(i[k])) throw new Error("the unit needs an absolute " + k);
   if (!i.path) throw new Error("the unit needs a PATH");
@@ -78,11 +79,14 @@ export function unitText(i: UnitInput): string {
     "EnvironmentFile=" + pct(noBreak("the environment file", i.envFile)),
     "Environment=" + envAssign("PATH", i.path),
     "Environment=" + envAssign("LANG", "C.UTF-8"),
+    "Environment=" + envAssign("TERM", "xterm-256color"),      // what the terminals' programs see: colours, and the same answers on every start
+    "Environment=" + envAssign("COLORTERM", "truecolor"),
     "Restart=always",
     "RestartSec=2",
     "UMask=0077",
     "KillMode=control-group",
     "TimeoutStopSec=15",
+    "LimitNOFILE=65536",      // many terminals, each with its CLI, MCP servers and watchers: the default 1024 open files runs out
     "NoNewPrivileges=yes",
     "",
     "[Install]",

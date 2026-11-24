@@ -4,6 +4,9 @@
 //   the data folder belongs to this user and nobody else can read it
 //   lingering is on (loginctl), so the user service runs without a login session and starts at boot
 //   the unit is installed (and whether it is running)
+//   the acl tools are there (setfacl: secure-file.js gives the data folder an owner-only default ACL with it)
+//   the inotify limits are high enough for many CLIs and watchers (fs.inotify.max_user_instances >= 1024, max_user_watches >= 1048576; docs/linux.md has the sysctl file)
+//   systemd delegates the cpu, memory and pids controllers to this user's manager (needed later for per-terminal limits)
 import fs from "node:fs";
 import path from "node:path";
 import type { Env } from "../platform/types.ts";
@@ -23,6 +26,38 @@ export interface DoctorDeps {
   execFile(file: string, args: string[]): Promise<{ stdout: string; stderr: string }>;
   /** the server's own lookup of each program (terminals.js), so "found here" means "found there" */
   findAgent(name: "claude" | "copilot" | "codex", env: Env): string | null;
+  /** reads a small system file (/proc, /sys), or null; a test passes its own */
+  readText?: (p: string) => string | null;
+  /** is this a file? */
+  isFile?: (p: string) => boolean;
+}
+const readText = (d: DoctorDeps, p: string): string | null => { if (d.readText) return d.readText(p); try { return fs.readFileSync(p, "utf8"); } catch { return null; } };
+const isFile = (d: DoctorDeps, p: string): boolean => { if (d.isFile) return d.isFile(p); try { return fs.statSync(p).isFile(); } catch { return false; } };
+
+export const INOTIFY_MIN = { max_user_instances: 1024, max_user_watches: 1048576 } as const;
+
+function aclTools(d: DoctorDeps): Check {
+  if (["/usr/bin/setfacl", "/bin/setfacl"].some((f) => isFile(d, f))) return { id: "acl", status: "ok", text: "acl tools installed (the data folder gets an owner-only default ACL)" };
+  return { id: "acl", status: "warn", text: "The acl tools are not installed, so the data folder gets no owner-only default ACL (Byx's own files are still owner-only).  Fix:  sudo apt install acl" };
+}
+
+function inotify(d: DoctorDeps): Check {
+  const low: string[] = [];
+  for (const [k, min] of Object.entries(INOTIFY_MIN)) {
+    const v = Number(String(readText(d, "/proc/sys/fs/inotify/" + k) || "").trim());
+    if (!(v >= min)) low.push("fs.inotify." + k + " is " + (Number.isFinite(v) && v > 0 ? v : "unreadable") + " (want " + min + ")");
+  }
+  return low.length ? { id: "inotify", status: "warn", text: low.join(", ") + ". Many CLIs and watchers run out of these.  Fix: install /etc/sysctl.d/90-byx.conf from docs/linux.md, then  sudo sysctl --system" }
+    : { id: "inotify", status: "ok", text: "inotify limits are high enough for many terminals" };
+}
+
+function cgroups(d: DoctorDeps): Check {
+  if (d.uid === null) return { id: "cgroup", status: "warn", text: "cgroup delegation: not checked (no user id)" };
+  const f = "/sys/fs/cgroup/user.slice/user-" + d.uid + ".slice/user@" + d.uid + ".service/cgroup.controllers", t = readText(d, f);
+  if (t === null) return { id: "cgroup", status: "warn", text: "cgroup delegation: " + f + " cannot be read (no cgroup v2, or the user manager is not running; in a container this can be its limit)" };
+  const have = t.trim().split(/\s+/), miss = ["cpu", "memory", "pids"].filter((c) => !have.includes(c));
+  return miss.length ? { id: "cgroup", status: "warn", text: "systemd does not delegate " + miss.join(", ") + " to your user manager (it has: " + (have.join(" ") || "none") + "), so per-terminal limits will not work. See docs/linux.md (Delegate=)" }
+    : { id: "cgroup", status: "ok", text: "cgroup delegation includes cpu, memory and pids" };
 }
 /** what start.js's tailscale check found */
 export interface TailscaleSeen { state?: string; bin?: string; ip?: string }
@@ -83,5 +118,5 @@ async function unit(d: DoctorDeps): Promise<Check> {
 
 export async function linuxChecks(d: DoctorDeps, ts: TailscaleSeen): Promise<Check[]> {
   const [w, a, l, u] = await Promise.all([whois(d, ts), agents(d), linger(d), unit(d)]);
-  return [w, ...a, dataDir(d), l, u];
+  return [w, ...a, dataDir(d), aclTools(d), l, u, inotify(d), cgroups(d)];
 }

@@ -8,10 +8,24 @@ What you need:
 - **Node.js 24** or newer.
 - At least one of `claude`, `copilot` or `codex`, installed and signed in **as the same user** that will run Byx.
 - **[Tailscale](https://tailscale.com)**, signed in on this machine and on the devices you want to use.
+- The `acl` package (`sudo apt install acl`). With it, Byx gives its data folder an owner-only default ACL, so a file another program creates there is private too. Without it, Byx's own files are still owner-only.
+- Usually nothing else: `npm ci` uses node-pty's prebuilt linux-x64 binary. If there is none for your machine, it compiles one and needs `sudo apt install build-essential python3`.
 
 ## 1. Install Node 24
 
-Use your distribution's package, [NodeSource](https://github.com/nodesource/distributions) or a version manager. Check it with `node --version`.
+Pin Node 24 LTS with [NodeSource](https://github.com/nodesource/distributions) (`node_24.x`) or a version manager such as [mise](https://mise.jdx.dev) (`mise use -g node@24`). Debian's own package is often older. Check it with `node --version`.
+
+## Raise the inotify limits
+
+Every `claude`, `copilot` and `codex` watches files, and so does Byx. Debian's default of 128 inotify instances per user runs out with a handful of terminals. Byx never changes system settings itself, so save this as `/etc/sysctl.d/90-byx.conf`:
+
+```
+# Byx: many CLIs and file watchers per user
+fs.inotify.max_user_instances = 1024
+fs.inotify.max_user_watches = 1048576
+```
+
+Then load it with `sudo sysctl --system`. The doctor checks both values.
 
 ## 2. Get Byx
 
@@ -20,6 +34,10 @@ git clone https://github.com/svumo/Byx.git ~/byx
 cd ~/byx
 npm ci
 ```
+
+### Your own repos
+
+Clone your projects again on Linux instead of copying them over from a Windows folder. A copy brings Windows line endings and loses the executable bits of scripts. Set `git config --global core.autocrlf input` first, clone, and carry across only uncommitted work, as patches (`git diff > work.patch` there, `git apply work.patch` here).
 
 ## 3. Install the service
 
@@ -31,7 +49,7 @@ BYX_ALLOWED=you@example.com node start.js --install-service
 
 This writes two files and runs nothing:
 
-- `~/.config/systemd/user/byx.service`: runs `server.js` with this Node, restarts it 2 seconds after it stops (at most 10 times a minute), creates files readable by you only (`UMask=0077`), and stops every process a chat started when the service stops (`KillMode=control-group`). Your home folder stays writable, because the agents work in it.
+- `~/.config/systemd/user/byx.service`: runs `server.js` with this Node, restarts it 2 seconds after it stops (at most 10 times a minute), creates files readable by you only (`UMask=0077`), and stops every process a chat started when the service stops (`KillMode=control-group`). It allows 65536 open files (`LimitNOFILE`) and gives the terminals `TERM=xterm-256color`, `COLORTERM=truecolor` and `LANG=C.UTF-8`. Your home folder stays writable, because the agents work in it.
 - `~/.config/byx/env` (owner-only): `BYX_ALLOWED`, `PORT`, `BYX_DATA` and any optional settings (`BYX_DEVICES`, `BYX_PROJECTS`, `BYX_HOSTS`). No secret goes in it.
 
 It prints the next steps. Run them yourself, in this order. Byx never runs `sudo` for you.
@@ -98,9 +116,17 @@ Then open `https://<this-machine>.<your-tailnet>.ts.net:8443` on your phone and 
 node start.js --doctor
 ```
 
-On Linux the doctor also checks that `tailscale whois` works as you, that `claude`, `copilot` and `codex` are on the PATH the service uses, that the data folder is yours only, that lingering is on and that the unit is installed and running. It only reports. It changes nothing.
+On Linux the doctor also checks that `tailscale whois` works as you, that `claude`, `copilot` and `codex` are on the PATH the service uses, that the data folder is yours only, that the acl tools are there, that lingering is on, that the unit is installed and running, the inotify limits above, and that systemd hands the `cpu`, `memory` and `pids` controllers to your user manager (`/sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/cgroup.controllers`). It only reports. It changes nothing.
+
+Missing controllers: most systemd distributions delegate only `memory pids` to user managers by default. A drop-in such as `/etc/systemd/system/user@.service.d/delegate.conf` with `[Service]` and `Delegate=cpu cpuset io memory pids`, then `sudo systemctl daemon-reload` and a fresh login, adds the rest. Byx does not need them yet; later versions use them to cap each terminal. Inside an LXC container the host decides what is delegated.
 
 The service's PATH is `~/.local/bin`, the npm global bin, the folder Node is in, then the system folders. If `claude` is somewhere else, link it into `~/.local/bin`, or set `BYX_CLAUDE_BIN` in `~/.config/byx/env`.
+
+## Signing in the agents on a headless machine
+
+Sign each CLI in once, in an ssh session, as the user that runs Byx: `claude` (then `/login`), `codex login`, `copilot`. Expect a fresh sign-in per account; tokens copied from another machine often stop working when they rotate.
+
+GitHub Copilot CLI keeps its token in the system keyring, and a headless server usually has none (no libsecret). Sign in with `gh auth login` (the GitHub CLI stores its token in a file), or let Copilot store it in a file under its own folder (`COPILOT_HOME`, `~/.copilot` by default) when it offers to.
 
 ## Change a setting
 

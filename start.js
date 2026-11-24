@@ -226,7 +226,7 @@ async function run(argv, over = {}) {
     if (cfg && !splitList(serverEnv(d.env, cfg, d.dataDir).BYX_ALLOWED).length) { d.err("  [FAIL] The config has no allowed login (and BYX_ALLOWED is not set): Byx will refuse to start. Run  npm start -- --reconfigure."); return { code: 1, checks }; }
     if (forPlatform(d.platform).name === "linux") {      // the server profile: reports only, changes nothing
       say("  Linux server profile:");
-      const more = await linuxChecks({ ...serviceDeps(d), dataDir: d.dataDir, user: d.user, findAgent: d.findAgent }, checks.find((c) => c.id === "tailscale") || {});
+      const more = await linuxChecks({ ...serviceDeps(d), dataDir: d.dataDir, user: d.user, findAgent: d.findAgent, readText: d.readText, isFile: d.isFile }, checks.find((c) => c.id === "tailscale") || {});
       printChecks(d, more); checks.push(...more);
     }
     return { code: 0, checks };
