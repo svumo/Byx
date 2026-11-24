@@ -20,7 +20,7 @@ const fs = require("fs"), path = require("path");
 
 const FALLBACK_COLOR = "#8a8e9c";
 const ID = /^[A-Za-z0-9_-]{1,20}$/;
-const RESERVED = new Set(["copilot", "codex", "new", "me", "all", "everywhere", "constructor", "prototype", "__proto__"]);   // "default" is the one built-in Claude id
+const { ACCOUNT_RESERVED: RESERVED } = require("./src/lib/reserved.ts");   // the shared names plus "codex"; "default" is the one built-in Claude id
 
 /** A colour for an id: FNV-1a hash -> hue, fixed saturation and lightness, as #rrggbb. The same id always gets the same colour (web/src/lib/accounts.js has the same function). */
 function colorFor(id) {
