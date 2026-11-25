@@ -1,0 +1,205 @@
+// The WebSocket protocol: every message on /ws and /term-ws, in both directions, as discriminated unions on `type`.
+// Taken from the code that sends and reads them: server.js (the two sockets), v2/index.js (v2_sync), v2/terminal-bridge.js and v2/term-ws.js
+// (v2_term_*), v2/livebrowser.js (v2_web_*), v2/attach-notes.js (attach_note), terminals.js (the raw stream) and web/src (the page).
+//
+//   WS_CLIENT_TYPES           every message type the page may send on /ws (TERM_WS_CLIENT_TYPES: on /term-ws)
+//   WS_READ_ONLY_TYPES        the ones that only read, so they go without the CSRF token. gate.js keeps its own list (WS_READ_ONLY), which
+//                             test/ws-protocol.test.js checks against this one: every other client type needs the token (SG-3)
+//   checkClient(m, kind)      a parsed message: a JSON object with a string type, and the fields a known type reads in their right kinds.
+//                             An unknown type is reported as such and handled as it always was (the server passes it on).
+//   refusal(m, check)         what the server answers a known type whose fields are of the wrong kind (null: nothing)
+//   WS_MAX_PAYLOAD, TERM_WS_MAX_PAYLOAD   the frame size caps of the two sockets (server.js writes the same numbers out, as the release gate reads them there)
+//
+// Loaded by server.js as require("./src/protocol.ts") (see src/platform/index.ts for how that works), by v2/term-ws.js for its types
+// (JSDoc, @ts-check), and by web/src/lib/socket.js and bus.js for theirs (a type-only import: nothing of this file reaches the page).
+
+export const WS_MAX_PAYLOAD = 12 << 20;            // /ws: pictures go over it (v2_term_send, v2_term_create, v2_term_attach_image)
+export const TERM_WS_MAX_PAYLOAD = 128 << 10;      // /term-ws: keystrokes and resizes only
+
+/** The request id the page puts on a message; every direct answer echoes it. */
+export type Rid = string | number;
+interface Req { rid?: Rid; csrf?: string }
+
+// ---------------------------------------------------------------------------------------------------- shapes inside messages
+export type TermStatus = "stopped" | "needs_you" | "running" | "starting" | "failed" | "idle";
+/** What a chat needs from the person (v2/screen-needs.js): a question, a permission, a plan to approve. */
+export interface TermNeeds { kind: string; at: number; [k: string]: unknown }
+export interface TermFailure { at: number; [k: string]: unknown }
+/** One chat as the page lists it (terminal-bridge.js summaryOf). */
+export interface TermSummary {
+  id: string; name?: string; cwd: string; project: string | null; account: string; model: string; permissionMode?: string; source?: string;
+  workflow: unknown; status: TermStatus; needs: TermNeeds | null; failure: TermFailure | null; live: boolean; pid: number | null; turns: number;
+  sid: string | null; title: string | null; createdAt?: number; lastActiveAt: number | null; exitCode: number | null; outside: unknown; needsLogin: boolean;
+}
+/** A transcript item (v2/transcript.js): a message, a tool call, a marker. */
+export interface TranscriptItem { type: string; [k: string]: unknown }
+/** The context window and the spend (terminal-bridge.js statsOf). */
+export interface TermStats { title: string | null; partial?: unknown; spend?: unknown; [k: string]: unknown }
+/** A picture the page sends (images.js checks it). */
+export interface ImageIn { [k: string]: unknown }
+/** An attachment tick (v2/attachments.js validItem). */
+export interface AttachItem { type: string; id: string; mode?: string }
+/** One answer of Claude's question form (v2/form-answer.js). */
+export interface FormAnswer { picks?: number[]; other?: string }
+/** The raw terminal's own view of a terminal (terminals.js info). */
+export interface TermInfo { id: string; name?: string; cwd: string; status: string; [k: string]: unknown }
+/** A line of the live browser's action log. */
+export interface WebLogEntry { t: number; who: string; text: string }
+/** A mouse, key or text event for the live browser (livebrowser.js userInput). */
+export type WebInputEvent =
+  | { t: "mouse"; type: "move" | "down" | "up" | "wheel"; x: number; y: number; button?: string; clicks?: number; dx?: number; dy?: number }
+  | { t: "key"; key: string; code?: string; mods?: { Alt?: boolean; Control?: boolean; Meta?: boolean; Shift?: boolean }; vk?: number; text?: string; down?: boolean }
+  | { t: "text"; text: string };
+/** An attachment note's chip (v2/attach-notes.js). */
+export interface AttachNote { chat: string; file: null; at: number; text?: string; changes?: unknown[]; pending?: boolean; delivered?: boolean; cancelled?: boolean; [k: string]: unknown }
+
+// ---------------------------------------------------------------------------------------------------- /ws: the page to the server
+export type TermOp = "list" | "open" | "close" | "send" | "attach_image" | "interrupt" | "answer" | "create" | "continue" | "carry_on" | "resume" | "stop" | "model" | "mode";
+export type WsClientMessage =
+  | ({ type: "v2_sync" } & Req)
+  | ({ type: "v2_term_list" } & Req)
+  | ({ type: "v2_term_open"; id: string; limit?: number } & Req)
+  | ({ type: "v2_term_close"; id: string } & Req)
+  | ({ type: "v2_term_create"; account?: string; model?: string | null; permissionMode?: string; name?: string; project?: string; cwd?: string; text?: string; images?: ImageIn[]; attach?: AttachItem[]; worktree?: boolean | { name?: string } } & Req)
+  | ({ type: "v2_term_send"; id: string; text?: string; images?: ImageIn[]; force?: boolean } & Req)
+  | ({ type: "v2_term_answer"; id: string; choice: "allow_once" | "allow_task" | "deny" | "option" | "form"; n?: number; note?: string; answers?: FormAnswer[]; page?: boolean } & Req)
+  | ({ type: "v2_term_attach_image"; id: string; images: ImageIn[] } & Req)
+  | ({ type: "v2_term_carry_on"; id: string; account?: string } & Req)
+  | ({ type: "v2_term_continue"; earlierId: string | number; account?: string } & Req)
+  | ({ type: "v2_term_interrupt"; id: string } & Req)
+  | ({ type: "v2_term_mode"; id: string; mode: string } & Req)
+  | ({ type: "v2_term_model"; id: string; model: string } & Req)
+  | ({ type: "v2_term_resume"; id: string } & Req)
+  | ({ type: "v2_term_stop"; id: string } & Req)
+  | ({ type: "v2_web_open"; id: string; url?: string } & Req)
+  | ({ type: "v2_web_sub"; id: string } & Req)
+  | ({ type: "v2_web_unsub"; id: string } & Req)
+  | ({ type: "v2_web_close"; id: string } & Req)
+  | ({ type: "v2_web_pause"; id: string; paused: boolean } & Req)
+  | ({ type: "v2_web_view"; id: string; width: number; dpr?: number } & Req)
+  | ({ type: "v2_web_nav"; id: string; action?: "reload" | "back" | "forward"; url?: string } & Req)
+  | ({ type: "v2_web_input"; id: string; ev: WebInputEvent } & Req);
+export type WsClientType = WsClientMessage["type"];
+export type ClientMessageOf<K extends WsClientType> = Extract<WsClientMessage, { type: K }>;
+export type TermWsType = Extract<WsClientType, `v2_term_${string}`>;
+/** The bridge's handler map (v2/term-ws.js): one handler per v2_term_* type, each given its own message. */
+export type TermHandlers<X> = { [K in TermWsType]: (m: ClientMessageOf<K>, x: X) => void | Promise<void> };
+
+// ---------------------------------------------------------------------------------------------------- /ws: the server to the page
+type Answer = { rid?: Rid };
+export type TermAck = { type: "v2_term_ack"; id: string; op: TermOp; noted?: boolean; interrupted?: boolean; paths?: string[]; submitted?: boolean; n?: number; model?: string; mode?: string; changed?: boolean; restarted?: boolean } & Answer;
+export type TermCreated = { type: "v2_term_created"; terminal: TermSummary; worktree: { branch: string; dir: string } | null; handoff?: { from: string; turns: number; folderFellBack: boolean; cwd: string; compacted?: boolean } } & Answer;
+export type WsServerMessage =
+  | { type: "ver"; v: string }
+  | { type: "csrf"; token: string | null }
+  | ({ type: "v2_denied"; ok: false; error: string } & Answer)
+  | { type: "v2_settings"; settings: { accent: string; theme: string; density: string; [k: string]: unknown } }
+  | { type: "attach_pending"; pending: AttachNote[] }
+  | ({ type: "attach_note" } & AttachNote)
+  | ({ type: "v2_term_list"; terminals: TermSummary[]; accounts: { name: string }[]; modes: string[] } & Answer)
+  | ({ type: "v2_term_snapshot"; id: string; summary: TermSummary; items: TranscriptItem[]; truncatedBefore: number; stats: TermStats } & Answer)
+  | ({ type: "v2_term_status"; id: string; summary: TermSummary } & Answer)
+  | { type: "v2_term_state"; id: string; status: TermStatus; needs: TermNeeds | null; failure: TermFailure | null; name?: string; project: string | null }
+  | { type: "v2_term_items"; id: string; upserts: TranscriptItem[]; stats: TermStats }
+  | TermCreated
+  | TermAck
+  | ({ type: "v2_term_error"; id?: string; op: string; error: string; code: string } & Answer)
+  | ({ type: "v2_web_state"; id: string; open: boolean; starting?: boolean; reason?: string; error?: string; url?: string; title?: string; loading?: boolean; paused?: boolean; busy?: boolean; w?: number; h?: number; log?: WebLogEntry[] } & Answer)
+  | { type: "v2_web_frame"; id: string; data: string; w: number; h: number }
+  | { type: "v2_web_log"; id: string; entry: WebLogEntry }
+  | ({ type: "v2_web_error"; id: string; error: string } & Answer);
+export type WsServerType = WsServerMessage["type"];
+export type ServerMessageOf<K extends WsServerType> = Extract<WsServerMessage, { type: K }>;
+
+// ---------------------------------------------------------------------------------------------------- /term-ws (one terminal per socket)
+export type TermWsClientMessage = { type: "in"; data: string; csrf?: string } | { type: "resize"; cols: number; rows: number };
+/** "out" is the raw stream: the PTY's output as it comes, the first one being the buffer so far. */
+export type TermWsServerMessage =
+  | { type: "csrf"; token: string | null }
+  | { type: "hello"; info: TermInfo }
+  | { type: "out"; data: string }
+  | { type: "state"; info: TermInfo }
+  | { type: "exit"; info: TermInfo }
+  | { type: "gone" };
+
+// ---------------------------------------------------------------------------------------------------- the validator
+/** The kinds a field may be: "scalar" is a string or a number. A field that is absent (or null) is never checked: the handlers decide what is required. */
+export type FieldKind = "string" | "number" | "boolean" | "array" | "object" | "scalar";
+interface Spec { readOnly: boolean; fields: Readonly<Record<string, FieldKind>> }
+const ID = { id: "string" } as const;
+/** Every client type, whether it only reads (no CSRF token needed), and the fields its handler reads. */
+const WS_CLIENT = {
+  v2_sync: { readOnly: true, fields: {} },
+  v2_term_list: { readOnly: true, fields: {} },
+  v2_term_open: { readOnly: true, fields: { ...ID, limit: "number" } },
+  v2_term_close: { readOnly: true, fields: ID },
+  v2_term_create: { readOnly: false, fields: { account: "string", model: "string", permissionMode: "string", name: "string", project: "string", cwd: "string", text: "string", images: "array", attach: "array" } },
+  v2_term_send: { readOnly: false, fields: { ...ID, text: "string", images: "array", force: "boolean" } },
+  v2_term_answer: { readOnly: false, fields: { ...ID, choice: "string", n: "number", note: "string", answers: "array", page: "boolean" } },
+  v2_term_attach_image: { readOnly: false, fields: { ...ID, images: "array" } },
+  v2_term_carry_on: { readOnly: false, fields: { ...ID, account: "string" } },
+  v2_term_continue: { readOnly: false, fields: { earlierId: "scalar", account: "string" } },
+  v2_term_interrupt: { readOnly: false, fields: ID },
+  v2_term_mode: { readOnly: false, fields: { ...ID, mode: "string" } },
+  v2_term_model: { readOnly: false, fields: { ...ID, model: "string" } },
+  v2_term_resume: { readOnly: false, fields: ID },
+  v2_term_stop: { readOnly: false, fields: ID },
+  v2_web_open: { readOnly: false, fields: { ...ID, url: "string" } },
+  v2_web_sub: { readOnly: true, fields: ID },
+  v2_web_unsub: { readOnly: false, fields: ID },
+  v2_web_close: { readOnly: false, fields: ID },
+  v2_web_pause: { readOnly: false, fields: { ...ID, paused: "boolean" } },
+  v2_web_view: { readOnly: false, fields: { ...ID, width: "number", dpr: "number" } },
+  v2_web_nav: { readOnly: false, fields: { ...ID, action: "string", url: "string" } },
+  v2_web_input: { readOnly: false, fields: { ...ID, ev: "object" } },
+} as const satisfies Record<WsClientType, Spec>;
+const TERM_WS_CLIENT = {
+  in: { readOnly: false, fields: { data: "string" } },
+  resize: { readOnly: true, fields: { cols: "number", rows: "number" } },
+} as const satisfies Record<TermWsClientMessage["type"], Spec>;
+
+// The unions above and the tables must name the same types (a type error here when one is added to only one side).
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+const sameWs: Same<keyof typeof WS_CLIENT, WsClientType> = true;
+const sameTermWs: Same<keyof typeof TERM_WS_CLIENT, TermWsClientMessage["type"]> = true;
+void sameWs; void sameTermWs;
+
+export const WS_CLIENT_TYPES = Object.freeze(Object.keys(WS_CLIENT) as WsClientType[]);
+export const WS_READ_ONLY_TYPES = Object.freeze(WS_CLIENT_TYPES.filter((t) => WS_CLIENT[t].readOnly));
+export const TERM_WS_CLIENT_TYPES = Object.freeze(Object.keys(TERM_WS_CLIENT) as TermWsClientMessage["type"][]);
+
+export type SocketKind = "ws" | "term-ws";
+export type Check =
+  | { ok: true; known: true; type: string }
+  | { ok: false; known: false; type: string; why: "unknown_type" }
+  | { ok: false; known: boolean; type?: string; why: "not_object" | "no_type" | "bad_field"; field?: string; want?: FieldKind };
+
+const kindOk = (v: unknown, k: FieldKind): boolean =>
+  k === "array" ? Array.isArray(v) : k === "object" ? typeof v === "object" && !Array.isArray(v) : k === "scalar" ? typeof v === "string" || typeof v === "number" : typeof v === k;
+
+/** Type and basic shape of a parsed client message. Nothing is changed or dropped from `m`. */
+export function checkClient(m: unknown, kind: SocketKind): Check {
+  if (!m || typeof m !== "object" || Array.isArray(m)) return { ok: false, known: false, why: "not_object" };
+  const o = m as Record<string, unknown>;
+  if (typeof o.type !== "string") return { ok: false, known: false, why: "no_type" };
+  const table: Readonly<Record<string, Spec>> = kind === "term-ws" ? TERM_WS_CLIENT : WS_CLIENT;
+  const spec = Object.hasOwn(table, o.type) ? table[o.type] : undefined;
+  if (!spec) return { ok: false, known: false, type: o.type, why: "unknown_type" };
+  if (kind === "ws" && o.rid != null && !kindOk(o.rid, "scalar")) return { ok: false, known: true, type: o.type, why: "bad_field", field: "rid", want: "scalar" };
+  for (const [f, k] of Object.entries(spec.fields)) {
+    const v = o[f];
+    if (v != null && !kindOk(v, k)) return { ok: false, known: true, type: o.type, why: "bad_field", field: f, want: k };
+  }
+  return { ok: true, known: true, type: o.type };
+}
+
+const KIND_WORDS: Record<FieldKind, string> = { string: "a string", number: "a number", boolean: "true or false", array: "a list", object: "an object", scalar: "a string or a number" };
+/** The answer to a /ws message of a known type with a field of the wrong kind, in that family's own error message (null: no answer). */
+export function refusal(m: unknown, c: Check): WsServerMessage | null {
+  if (c.ok || c.why !== "bad_field" || !c.type || !m || typeof m !== "object") return null;
+  const o = m as Record<string, unknown>, rid = o.rid !== undefined ? { rid: o.rid as Rid } : {};
+  const error = "bad message: " + c.field + " must be " + (c.want ? KIND_WORDS[c.want] : "something else");
+  if (c.type.startsWith("v2_term_")) return { type: "v2_term_error", id: typeof o.id === "string" ? o.id : undefined, op: c.type.slice(8), error, code: "bad_request", ...rid };
+  if (c.type.startsWith("v2_web_")) return { type: "v2_web_error", id: typeof o.id === "string" ? o.id : "", error, ...rid };
+  return null;
+}
