@@ -1,11 +1,13 @@
-// node start.js --install-service / --uninstall-service (Linux only): writes or removes Byx's systemd user unit and its environment file, then says what to run next.
-// It runs no sudo, ever, and install runs no systemctl either: the person starts the service themselves (the steps are printed). Uninstall stops and disables it first
-// (systemctl --user, as this user) so no orphan keeps running, and leaves the data folder and the authenticator alone.
-// Files go through secure-file.js (passed in as deps.secure): the environment file and the unit are owner-only, and so is ~/.config/byx.
+// node start.js --install-service / --uninstall-service (Linux and macOS): writes or removes Byx's service files, then says what to run next.
+//   Linux: the systemd user unit and its environment file (systemd.ts). macOS: the launchd user agent ~/Library/LaunchAgents/com.byx.server.plist and its log folder (launchd.ts).
+// It runs no sudo, ever, and install runs no systemctl or launchctl either: the person starts the service themselves (the steps are printed). Uninstall stops it first
+// (systemctl --user disable --now, or launchctl bootout gui/<uid>/com.byx.server, as this user) so no orphan keeps running, and leaves the data folder and the authenticator alone.
+// Files go through secure-file.js (passed in as deps.secure): the environment file, the unit, the plist and the log are owner-only, and so are ~/.config/byx and ~/Library/Logs/byx.
 import fs from "node:fs";
 import path from "node:path";
 import type { Env } from "../platform/types.ts";
 import { envFileText, nextSteps, servicePath, servicePaths, slicePath, sliceText, unitText, UNIT_NAME } from "./systemd.ts";
+import { agentPaths, LABEL, maxFiles, nextStepsDarwin, plistText, servicePathDarwin } from "./launchd.ts";
 
 export interface ServiceDeps {
   env: Env;
@@ -20,8 +22,12 @@ export interface ServiceDeps {
   err(s: string): void;
   /** runs a program with an argument array, never a shell (start.js's, with a scrubbed environment) */
   execFile(file: string, args: string[]): Promise<{ stdout: string; stderr: string }>;
-  secure: { writeSecretFile(file: string, data: string, o?: unknown): void; lockDownDir(dir: string, o?: unknown): void };
+  secure: { writeSecretFile(file: string, data: string, o?: unknown): void; lockDownDir(dir: string, o?: unknown): void; createLockedFile?(file: string, o?: unknown): boolean; lockDownFile?(file: string, o?: unknown): void };
   secureOpts?: unknown;
+  /** the platform layer's name ("linux", "darwin", ...): which service manager. Unset: linux, as before */
+  platform?: string;
+  /** macOS: the login shell for the agent (os.userInfo().shell); /bin/zsh when unset */
+  loginShell?: string;
 }
 
 const firstLine = (e: unknown): string => { const x = e as { stderr?: string; message?: string; code?: string } | null; return String((x && (x.stderr || x.message || x.code)) || e).split("\n")[0]!.slice(0, 160); };
@@ -38,10 +44,13 @@ export interface InstallInput {
   httpsPort: number;
 }
 
-/** Writes the unit and the environment file. Returns the exit code. */
+const isDarwin = (d: ServiceDeps): boolean => d.platform === "darwin";
+
+/** Writes the service files (Linux: the unit and the environment file; macOS: the plist and the log). Returns the exit code. */
 export async function installService(d: ServiceDeps, i: InstallInput): Promise<number> {
   if (d.uid === 0) { d.err("Refusing to install Byx as root: run this as the user whose Claude Code logins and projects Byx should use (a user service, no sudo)."); return 1; }
   if (!String(i.vars.BYX_ALLOWED || "").trim()) { d.err("No allowed login: set BYX_ALLOWED=you@example.com (your Tailscale login), or run  npm start -- --reconfigure  first, then run this again."); return 1; }
+  if (isDarwin(d)) return installDarwin(d, i);
   const p = servicePaths(d.env, d.home), npmBin = await npmGlobalBin(d);
   const unit = unitText({ node: d.nodePath, root: d.root, envFile: p.envFile, path: servicePath({ home: d.home, nodeDir: path.posix.dirname(d.nodePath), npmBin }) });
   const envText = envFileText(i.vars), had = fs.existsSync(p.unit);
@@ -64,8 +73,9 @@ export async function installService(d: ServiceDeps, i: InstallInput): Promise<n
   return 0;
 }
 
-/** Stops and disables the service, removes the unit and the environment file. The data folder and the authenticator stay. Returns the exit code. */
+/** Stops and disables the service, removes the unit and the environment file (macOS: unloads the agent, removes the plist). The data folder and the authenticator stay. Returns the exit code. */
 export async function uninstallService(d: ServiceDeps): Promise<number> {
+  if (isDarwin(d)) return uninstallDarwin(d);
   const p = servicePaths(d.env, d.home), there = [p.unit, p.envFile].filter((f) => fs.existsSync(f));
   if (!there.length) { d.out("The Byx service is not installed (no " + p.unit + "). Nothing to do."); return 0; }
   try { await d.execFile("systemctl", ["--user", "disable", "--now", UNIT_NAME]); d.out("Stopped and disabled " + UNIT_NAME + "."); }
@@ -77,4 +87,63 @@ export async function uninstallService(d: ServiceDeps): Promise<number> {
   try { await d.execFile("systemctl", ["--user", "daemon-reload"]); } catch { /* systemd forgets the unit at the next reload anyway */ }
   d.out("Your data folder and your authenticator are kept. If nothing else needs it:  sudo loginctl disable-linger $USER");
   return code;
+}
+
+// ---- macOS: the launchd user agent (launchd.ts)
+
+/** min(65536, kern.maxfilesperproc), asked of sysctl; its fallback when sysctl does not answer. */
+async function openFilesLimit(d: Pick<ServiceDeps, "execFile">): Promise<number> {
+  try { return maxFiles((await d.execFile("/usr/sbin/sysctl", ["-n", "kern.maxfilesperproc"])).stdout); } catch { return maxFiles(null); }
+}
+
+/** Is the agent loaded already (launchctl print exits 0)? Read-only. */
+async function agentLoaded(d: Pick<ServiceDeps, "execFile" | "uid">): Promise<boolean> {
+  if (d.uid === null) return false;
+  try { await d.execFile("/bin/launchctl", ["print", "gui/" + d.uid + "/" + LABEL]); return true; } catch { return false; }
+}
+
+async function installDarwin(d: ServiceDeps, i: InstallInput): Promise<number> {
+  const s = d.secure;
+  if (!s.createLockedFile || !s.lockDownFile) { d.err("Could not write the service files: the owner-only file helper is incomplete"); return 1; }
+  const p = agentPaths(d.home), [npmBin, files, loaded] = await Promise.all([npmGlobalBin(d), openFilesLimit(d), agentLoaded(d)]);
+  let text: string;
+  try {
+    text = plistText({ node: d.nodePath, root: d.root, home: d.home, loginShell: d.loginShell || "/bin/zsh", path: servicePathDarwin({ home: d.home, nodeDir: path.posix.dirname(d.nodePath), npmBin }), log: p.log, maxFiles: files, vars: i.vars });
+  } catch (e) { d.err("Could not write the service files: " + firstLine(e)); return 1; }
+  const had = fs.existsSync(p.plist);
+  try {
+    // The log is owner-only before launchd ever opens it (launchd opens an existing file in append mode and keeps its mode): the SETUP REQUIRED line carries the one-time token (SG-2).
+    fs.mkdirSync(p.logDir, { recursive: true }); s.lockDownDir(p.logDir, d.secureOpts);
+    if (!s.createLockedFile(p.log, d.secureOpts)) s.lockDownFile(p.log, d.secureOpts);
+    fs.mkdirSync(p.agentDir, { recursive: true }); s.writeSecretFile(p.plist, text, d.secureOpts);      // 600: launchd refuses a group- or world-writable plist, and a user agent may be owner-only
+    const data = i.vars.BYX_DATA; if (data) { fs.mkdirSync(data, { recursive: true }); s.lockDownDir(data, d.secureOpts); }      // owner-only from the start (the server does it again at every start)
+  } catch (e) { d.err("Could not write the service files: " + firstLine(e)); return 1; }
+  d.out((had ? "Updated " : "Wrote ") + p.plist + " (owner-only; the allowed login(s), the port and the data folder" + (i.vars.BYX_DATA ? ": " + i.vars.BYX_DATA : "") + ", open files " + files + ")");
+  d.out("Log: " + p.log + " (owner-only; Byx rotates it past 20 MB)");
+  d.out("");
+  d.out("Next, in this order (Byx never runs launchctl bootstrap or sudo for you):");
+  for (const step of nextStepsDarwin({ port: i.port, httpsPort: i.httpsPort, root: d.root, loaded })) d.out("    " + step);
+  d.out("");
+  d.out("The agent runs in your GUI login session (gui/<uid>): Claude Code keeps its login in the login Keychain, which only a logged-in console session has. On a Mac used as a server,");
+  d.out("turn on automatic login, or log in and lock the screen. macOS may show \"Background item added\"; keep it allowed in System Settings, General, Login Items.");
+  d.out("Changed a setting later (npm start -- --reconfigure, or BYX_* variables)? Run  node start.js --install-service  again, then  launchctl kickstart -k gui/$(id -u)/" + LABEL + ".");
+  d.out("Update Byx: git pull && npm ci && launchctl kickstart -k gui/$(id -u)/" + LABEL + ".   Remove the service: node start.js --uninstall-service.");
+  return 0;
+}
+
+async function uninstallDarwin(d: ServiceDeps): Promise<number> {
+  const p = agentPaths(d.home);
+  if (!fs.existsSync(p.plist)) { d.out("The Byx service is not installed (no " + p.plist + "). Nothing to do."); return 0; }
+  if (d.uid === null) d.err("No user id, so the agent was not unloaded; removing the plist anyway. If Byx still runs:  launchctl bootout gui/$(id -u)/" + LABEL);
+  else {
+    try { await d.execFile("/bin/launchctl", ["bootout", "gui/" + d.uid + "/" + LABEL]); d.out("Stopped and unloaded " + LABEL + "."); }
+    catch (e) {      // not loaded (launchctl says "No such process") is fine: there is nothing to stop
+      const why = firstLine(e);
+      if (/no such process|could not find|not find service/i.test(why)) d.out(LABEL + " was not loaded.");
+      else d.err("launchctl bootout gui/" + d.uid + "/" + LABEL + " did not work (" + why + "); removing the plist anyway. If Byx still runs:  launchctl bootout gui/$(id -u)/" + LABEL);
+    }
+  }
+  try { fs.unlinkSync(p.plist); d.out("Removed " + p.plist); } catch (e) { d.err("Could not remove " + p.plist + ": " + firstLine(e)); return 1; }
+  d.out("Your data folder, your authenticator and the log folder (" + p.logDir + ") are kept.");
+  return 0;
 }
