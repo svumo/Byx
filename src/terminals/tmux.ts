@@ -1,0 +1,198 @@
+// The tmux backend (Linux and macOS): each terminal's agent runs in a session of Byx's own tmux server, so a restart of Byx leaves it running and the next Byx re-attaches.
+//   tmux -L <socket> -f <data>/tmux.conf new-session -d -s byx-<id> -- node tmux-exec.js <launch file>       the agent (the pane), started once
+//   tmux -L <socket> attach-session -t byx-<id>                                                             the PTY Byx reads and types into (node-pty), any number of times
+// Its own socket (-L byx; BYX_TMUX_SOCKET for a second copy or a test) and its own minimal config (no user tmux.conf, no status bar, no prefix key, history limit set,
+// remain-on-exit off), so a person's own tmux is never touched and every key goes to the agent.
+// Never started twice: a lock file per terminal (session name, conversation id, pane pid and its start time) is checked before a re-attach, a session that is already
+// there is attached to instead of started again, and the instance lock (<data>/byx.lock) keeps a second Byx off the same socket.
+// On the systemd server profile the tmux server is started in its own user scope inside byx-terminals.slice, outside byx.service's control group: a restart of the
+// service does not take the terminals with it. Every tmux and systemd-run call is execFile with an argument array and a small scrubbed environment.
+import cp from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import childEnv from "../../child-env.js";
+import SF from "../../secure-file.js";
+import * as PLAT from "../platform/index.ts";
+import type { Env } from "../platform/types.ts";
+import type { Pty, PtyLib } from "./types.ts";
+
+const { scrubEnv } = childEnv;
+export const MIN_VERSION = [3, 2] as const;
+const NAME = /^byx-(t\d{1,8})$/;
+const EXEC = path.join(import.meta.dirname, "tmux-exec.js");
+
+export const CONF = [
+  "# Byx's own tmux settings: only Byx's server reads them (tmux -L <socket> -f <this file>); your own ~/.tmux.conf is not read. Byx rewrites this file at every start.",
+  "set -g status off",
+  "set -g history-limit 10000",
+  "set -g remain-on-exit off",
+  "set -g exit-empty on",
+  "set -g destroy-unattached off",
+  "set -g escape-time 0",
+  "set -g prefix None",
+  "set -g prefix2 None",
+  "unbind-key -a",
+  "unbind-key -a -T root",
+  "set -g mouse off",
+  "set -g set-titles off",
+  "set -g allow-rename off",
+  "set -g window-size latest",
+  "set -g bell-action none",
+  "set -g visual-bell off",
+  "",
+].join("\n");
+
+/** "tmux 3.5a" -> [3, 5]; null when it is not a tmux version line. */
+export function parseVersion(s: string): [number, number] | null { const m = /tmux\s+(?:next-)?(\d+)\.(\d+)/.exec(String(s || "")); return m ? [Number(m[1]), Number(m[2])] : null; }
+export const versionOk = (v: [number, number] | null): boolean => !!v && (v[0] > MIN_VERSION[0] || (v[0] === MIN_VERSION[0] && v[1] >= MIN_VERSION[1]));
+
+/** tmux on PATH (BYX_TMUX_BIN first), or null. */
+export function findTmux(env: Env): string | null { if (env.BYX_TMUX_BIN && fs.existsSync(env.BYX_TMUX_BIN)) return env.BYX_TMUX_BIN; return PLAT.findBinary("tmux", { env }); }
+
+/** The tmux version found, or null (no tmux, or it does not answer). */
+export function tmuxVersion(bin: string): [number, number] | null {
+  try { return parseVersion(cp.execFileSync(bin, ["-V"], { encoding: "utf8", timeout: 5000, windowsHide: true, env: scrubEnv(process.env) })); } catch { return null; }
+}
+
+/** The systemd server profile: the unit Byx installs sets BYX_PROFILE=server (an older unit: systemd's INVOCATION_ID). */
+export const serverProfile = (env: Env): boolean => env.BYX_PROFILE === "server" || !!env.INVOCATION_ID;
+/**
+ * Whether terminals run under tmux. Windows: never (node-pty directly). Elsewhere BYX_TMUX=1 / 0 decides; unset, it is on for the systemd server profile (the unit sets
+ * BYX_PROFILE=server) when tmux 3.2 or newer is found. -> { on, why, bin }
+ */
+export function tmuxWanted(env: Env, platform: string = process.platform): { on: boolean; why: string; bin: string | null } {
+  if (platform === "win32") return { on: false, why: "Windows runs terminals with node-pty directly", bin: null };
+  const v = String(env.BYX_TMUX || "").trim();
+  if (v === "0") return { on: false, why: "BYX_TMUX=0", bin: null };
+  if (v !== "1" && !serverProfile(env)) return { on: false, why: "off outside the server profile (BYX_TMUX=1 turns it on)", bin: null };
+  const bin = findTmux(env); if (!bin) return { on: false, why: "tmux is not installed", bin: null };
+  const ver = tmuxVersion(bin); if (!versionOk(ver)) return { on: false, why: "tmux " + (ver ? ver.join(".") : "?") + " is older than " + MIN_VERSION.join("."), bin };
+  return { on: true, why: v === "1" ? "BYX_TMUX=1" : "the server profile", bin };
+}
+
+export interface Pane { name: string; id: string | null; pid: number; cols: number; rows: number }
+export interface Lock { session: string; sid: string; pid: number; procStart: string | null; at: number }
+
+export interface TmuxOpts {
+  bin: string;
+  dataDir: string;
+  socket?: string;
+  env: Env;
+  log: (s: string) => void;
+  /** start the tmux server in its own systemd user scope (byx-terminals.slice) */
+  scope?: boolean;
+  procStart?: (pid: number) => string | null;
+}
+
+export function createTmux(o: TmuxOpts) {
+  const socket = /^[A-Za-z0-9_.-]{1,40}$/.test(String(o.socket || "")) ? String(o.socket) : "byx";
+  const conf = path.join(o.dataDir, "tmux.conf"), log = o.log;
+  const procStart = o.procStart || ((pid: number) => { const v = PLAT.procStartTime.sync(pid); return v && /^\d+$/.test(v) ? v : null; });
+  // The environment tmux itself runs with: enough to find its socket and draw, nothing else (an agent's own environment reaches it through its launch file).
+  const clientEnv = (): Record<string, string> => {
+    const e: Record<string, string> = {}, src = scrubEnv(o.env) as Env;
+    for (const k of ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "TMUX_TMPDIR", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) if (src[k]) e[k] = String(src[k]);
+    e.TERM = "xterm-256color"; return e;
+  };
+  const base = () => ["-L", socket, "-f", conf];
+  const run = (args: string[]): string => cp.execFileSync(o.bin, [...base(), ...args], { encoding: "utf8", timeout: 10000, windowsHide: true, env: clientEnv(), stdio: ["ignore", "pipe", "pipe"] });
+  const tryRun = (args: string[]): string | null => { try { return run(args); } catch { return null; } };
+  fs.mkdirSync(o.dataDir, { recursive: true }); fs.writeFileSync(conf, CONF);
+  const lockFile = (id: string) => path.join(o.dataDir, id + ".tmux.lock");
+
+  /** Byx's panes on this socket now (one per session: Byx makes one window and one pane). The fields are split on "|" (tmux prints a tab in a format as "_"); a byx-tN name never holds one. */
+  function list(): Pane[] {
+    const out = tryRun(["list-panes", "-a", "-F", "#{session_name}|#{pane_pid}|#{window_width}|#{window_height}"]); if (!out) return [];
+    const rows: Pane[] = [];
+    for (const l of out.split("\n")) { const [name, pid, w, h] = l.split("|"); if (!name || !/^byx-/.test(name) || rows.some((r) => r.name === name)) continue; const m = NAME.exec(name); rows.push({ name, id: m ? m[1]! : null, pid: Number(pid) || 0, cols: Number(w) || 120, rows: Number(h) || 36 }); }
+    return rows;
+  }
+  const pane = (name: string): Pane | null => list().find((p) => p.name === name) || null;
+  const alive = (name: string): boolean => tryRun(["has-session", "-t", "=" + name]) !== null;
+  function readLock(id: string): Lock | null { try { const j = JSON.parse(fs.readFileSync(lockFile(id), "utf8")); return j && typeof j.session === "string" ? j : null; } catch { return null; } }
+  function writeLock(id: string, l: Lock): void { try { SF.writeSecretFile(lockFile(id), JSON.stringify(l)); } catch (e) { log("terminals: could not write the lock of " + id + ": " + (e as Error).message); } }
+  const dropLock = (id: string): void => { try { fs.unlinkSync(lockFile(id)); } catch { /* none */ } };
+  /** The same agent the lock was written for: the pane's pid, started at the same moment (a reused pid has another start time). */
+  function lockMatches(p: Pane, l: Lock | null, sid: string | null): boolean {
+    if (!l || l.session !== p.name || l.pid !== p.pid) return false;
+    if (sid && l.sid && l.sid !== sid) return false;
+    const now = procStart(p.pid); return !l.procStart || !now || l.procStart === now;
+  }
+
+  // The first session starts the tmux server. On the server profile that happens inside a user scope of byx-terminals.slice, so the server (and every pane it forks)
+  // lives outside byx.service: systemd-run --user --scope runs the tmux client there, the server it forks stays. If systemd-run is not usable, tmux starts plainly.
+  function newSession(args: string[]): void {
+    const running = tryRun(["list-sessions"]) !== null;
+    if (o.scope && !running) {
+      try { cp.execFileSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "--slice=byx-terminals.slice", "--unit=byx-tmux-" + socket + "-" + Date.now().toString(36), "--", o.bin, ...base(), ...args], { encoding: "utf8", timeout: 15000, windowsHide: true, env: clientEnv(), stdio: ["ignore", "pipe", "pipe"] }); return; }
+      catch (e) { log("terminals: systemd-run did not start the tmux server in byx-terminals.slice (" + String((e as { stderr?: string }).stderr || (e as Error).message).trim().split("\n")[0] + "); starting it plainly"); }
+    }
+    run(args);
+  }
+
+  /** Start the agent in a new session (or find the one already there). The launch file is owner-only and the pane removes it before anything else runs. */
+  function start(id: string, sid: string, file: string, args: string[], s: { cwd: string; env: Record<string, string>; cols: number; rows: number }): Pane {
+    const name = "byx-" + id;
+    if (alive(name)) { const p = pane(name); if (p) { log("terminals: " + name + " is already running in tmux; attaching to it instead of starting it again"); return p; } }
+    const spec = path.join(o.dataDir, id + ".launch." + process.pid + "." + Date.now().toString(36) + ".json");
+    SF.writeSecretFile(spec, JSON.stringify({ file, args, cwd: s.cwd, env: s.env }));
+    try { newSession(["new-session", "-d", "-s", name, "-x", String(s.cols), "-y", String(s.rows), "-c", s.cwd, "--", process.execPath, "--no-warnings", EXEC, spec]); }
+    catch (e) { try { fs.unlinkSync(spec); } catch { /* the pane took it */ } throw new Error("tmux could not start the session: " + String((e as { stderr?: string }).stderr || (e as Error).message).trim().split("\n")[0]); }
+    const p = pane(name); if (!p) { try { fs.unlinkSync(spec); } catch { /* gone */ } throw new Error("the tmux session ended at once (the program could not start)"); }
+    writeLock(id, { session: name, sid, pid: p.pid, procStart: procStart(p.pid), at: Date.now() });
+    return p;
+  }
+  /** The scrollback and screen of a session, with its colours, for a fresh emulator. */
+  const capture = (name: string): string => (tryRun(["capture-pane", "-p", "-e", "-S", "-", "-t", "=" + name + ":"]) || "").replace(/\n+$/, "").replace(/\n/g, "\r\n");
+  /** End a session (tmux sends its pane SIGHUP). */
+  const kill = (name: string): void => { tryRun(["kill-session", "-t", "=" + name]); };
+
+  /**
+   * The PTY Byx reads: a tmux client attached to the session, wrapped so that pid is the agent's own (the pane), kill() ends the session, and the exit is the session's:
+   * a client that drops while the session lives is attached again (at most 3 times in a row). detach() ends only the client (Byx stopping: the agent runs on).
+   */
+  function attach(pty: PtyLib, p: Pane, size: { cols: number; rows: number }): Pty & { detach(): void } {
+    const exitCbs: ((e: { exitCode?: number | null } | undefined) => void)[] = [], dataCbs: ((d: string) => void)[] = [];
+    let client: Pty, killed = false, detached = false, tries = 0, cols = size.cols, rows = size.rows;
+    const open = () => {
+      client = pty.spawn(o.bin, [...base(), "attach-session", "-t", "=" + p.name], { name: "xterm-256color", cols, rows, cwd: o.dataDir, env: clientEnv() });
+      client.onData((d) => { tries = 0; for (const f of dataCbs) f(d); });
+      client.onExit(() => {
+        if (detached) return;
+        if (!killed && alive(p.name) && ++tries <= 3) { setTimeout(() => { if (!killed && !detached) open(); }, 300 * tries); return; }
+        dropLock(p.id || "");
+        for (const f of exitCbs) f({ exitCode: null });
+      });
+    };
+    open();
+    return {
+      pid: p.pid,
+      onData: (cb) => { dataCbs.push(cb); },
+      onExit: (cb) => { exitCbs.push(cb); },
+      write: (d) => client.write(d),
+      resize: (c, r) => { cols = c; rows = r; client.resize(c, r); },
+      kill: () => { killed = true; kill(p.name); try { client.kill(); } catch { /* gone */ } },
+      detach: () => { detached = true; try { client.kill(); } catch { /* gone */ } },
+    };
+  }
+  return { socket, conf, list, pane, alive, start, attach, capture, kill, readLock, lockMatches, dropLock, run };
+}
+export type Tmux = ReturnType<typeof createTmux>;
+
+/**
+ * The instance lock: one Byx per tmux socket and data folder. An exclusive file holding Byx's pid and its start time; a file left by a Byx that is gone (or a pid that now
+ * belongs to another process) is taken over. -> release(), or null when another live Byx holds it.
+ */
+export function instanceLock(file: string, o: { procStart?: (pid: number) => string | null } = {}): { release(): void } | null {
+  const ps = o.procStart || ((pid: number) => { const v = PLAT.procStartTime.sync(pid); return v && /^\d+$/.test(v) ? v : null; });
+  const me = JSON.stringify({ pid: process.pid, procStart: ps(process.pid) });
+  for (let i = 0; i < 2; i++) {
+    if (SF.createLockedFile(file)) { fs.writeFileSync(file, me); return { release() { try { if (fs.readFileSync(file, "utf8") === me) fs.unlinkSync(file); } catch { /* gone */ } } }; }
+    let j: { pid?: number; procStart?: string | null } | null = null; try { j = JSON.parse(fs.readFileSync(file, "utf8")); } catch { /* empty or half written */ }
+    const pid = j && Number.isInteger(j.pid) ? j.pid! : 0;
+    let live = false; if (pid > 0 && pid !== process.pid) { try { process.kill(pid, 0); live = true; } catch (e) { live = !!e && (e as { code?: string }).code === "EPERM"; } }
+    if (live && (!j!.procStart || !ps(pid) || ps(pid) === j!.procStart)) return null;
+    try { fs.unlinkSync(file); } catch { /* raced */ }
+  }
+  return null;
+}

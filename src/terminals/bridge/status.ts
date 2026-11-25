@@ -21,7 +21,7 @@ export function createSummaries(d: StatusDeps) {
     const rec = told.get(t.id);                                               // the project a chat was made in is kept with it: a worktree's folder is not inside the project
     return { id: t.id, name: i.name, cwd: i.cwd, project: rec ? rec.project : projectOf(i.cwd), account: i.account || "", model: i.model || w.model || "", permissionMode: w.permMode || i.permissionMode, source: i.source, workflow: i.wf || null, status,
       needs: status === "needs_you" ? sn.needsOf(w, t) : null, failure: status === "failed" ? w.failure : null, live: !!i.live, pid: i.pid || null, turns: i.turns || 0, sid: i.sid || null,
-      title: w.title || null, createdAt: i.createdAt, lastActiveAt: i.lastActiveAt || null, exitCode: i.exitCode == null ? null : i.exitCode, outside: i.outside || null, needsLogin: !!i.needsLogin };      // needsLogin: the tool is showing its own sign-in screen (Byx only reads that off the screen)
+      title: w.title || null, createdAt: i.createdAt, lastActiveAt: i.lastActiveAt || null, exitCode: i.exitCode == null ? null : i.exitCode, outside: i.outside || null, needsLogin: !!i.needsLogin, ...(i.closedIdle ? { closedIdle: i.closedIdle } : {}) };      // needsLogin: the tool is showing its own sign-in screen (Byx only reads that off the screen)
   }
   function pushFor(w: Any, prev: Any, s: Any): void {                  // the first look at a terminal (server start) never notifies
     if (w.quiet && (now() > w.quiet.until || s.turns > w.quiet.turn)) w.quiet = null;     // the note's turn did not happen as expected: the silence ends, a real "finished" is never dropped later

@@ -8,10 +8,10 @@ import { IMAGE_TYPES } from "./images.ts";
 type Any = any;      // req, res and the helpers arrive from http-kit, which is JavaScript
 const HTTP: Record<string, number> = { no_such_terminal: 404, bad_request: 400, unknown_account: 400, not_git: 400, busy: 409, not_running: 409, no_prompt: 409, not_offered: 409 };
 
-export function createHttp(d: { dataDir: string; summaries: () => unknown[]; accountRows: () => unknown[]; modeList: () => unknown; snapshot: (id: string, limit: number) => Any; BridgeError: new (...a: Any[]) => Error }) {
+export function createHttp(d: { dataDir: string; summaries: () => unknown[]; capacity?: () => unknown; accountRows: () => unknown[]; modeList: () => unknown; snapshot: (id: string, limit: number) => Any; BridgeError: new (...a: Any[]) => Error }) {
   const { dataDir } = d;
   const api = httpKit.createRoutes();                                    // the helpers (sendJson, needPost, readJson) arrive with each call, as ctx
-  api.get("/api/v2/term", async (req: Any, res: Any, url: Any, m: Any, { sendJson }: Any) => sendJson(res, 200, { ok: true, terminals: d.summaries(), accounts: d.accountRows(), modes: d.modeList() }));
+  api.get("/api/v2/term", async (req: Any, res: Any, url: Any, m: Any, { sendJson }: Any) => sendJson(res, 200, { ok: true, terminals: d.summaries(), accounts: d.accountRows(), modes: d.modeList(), ...(d.capacity && d.capacity() ? { capacity: d.capacity() } : {}) }));
   // A chat image the person attached: only a name saveImages could have made (the id, a time, six hex digits, an image extension), read from the one term-images folder.
   api.get(/^\/api\/v2\/term-images\/([A-Za-z0-9]+-\d+-[0-9a-f]{6}\.(png|jpg|webp|gif))$/, (req: Any, res: Any, url: Any, m: Any, { sendJson }: Any) => {
     const f = path.join(dataDir, "term-images", m[1]), type = Object.keys(IMAGE_TYPES).find((k) => IMAGE_TYPES[k] === m[2]);

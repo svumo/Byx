@@ -29,6 +29,9 @@ import type { OutsideSource } from "./outside.ts";
 import { createPtyRunner } from "./pty-runner.ts";
 import { createSessionStore } from "./session-store.ts";
 import { createStatus } from "./status.ts";
+import { counts, fullMessage, idleSince, idleToClose, pickRecycle, readLimits } from "./capacity.ts";
+import { createTmux, instanceLock, serverProfile, tmuxWanted } from "./tmux.ts";
+import type { Pane, Tmux } from "./tmux.ts";
 import { fail } from "./text.ts";
 import type { Core, Msg, PtyLib, Screen, Term } from "./types.ts";
 
@@ -46,6 +49,10 @@ export interface TerminalsOpts {
   permScript: string;
   /** false: never hold a permission prompt for the chat (screen reading only) */
   permHook?: boolean;
+  /** BYX_MAX_TERMINALS (capacity.ts); maxLive is its old name */
+  maxTerminals?: number; idleCloseMin?: number;
+  /** the audit log (V2): a line for each terminal Byx closes by itself */
+  audit?: (e: { kind: string; what: string; who?: string; res?: string }) => void;
   pollMs?: number; quietMs?: number; idleGoMs?: number; submitMs?: number; maxLive?: number; pasteWaitMs?: number; pasteQuietMs?: number; takeOverPollMs?: number;
   /** outside-sessions.js: claude processes somebody else started on these accounts */
   outside?: OutsideSource | null;
@@ -60,6 +67,8 @@ export interface TerminalsOpts {
   screen?: ((cols: number, rows: number) => Screen) | null;
   /** Settings > Accounts > "Share my setup": the MCP servers every account gets, as launch flags (v2/shared-setup.js) */
   sharedArgs?: (x: { kind: string; account: string; id: string }) => unknown;
+  /** the tmux backend: true / false over BYX_TMUX and the profile (tmux.ts tmuxWanted). Never with a test's own pty. */
+  tmux?: boolean;
   /** the live browser's grant for one terminal (terminals.js) */
   browserGrant?: BrowserGrant | null;
 }
@@ -68,7 +77,7 @@ export function createTerminals(o: TerminalsOpts) {
   const log: (s: string) => void = o.log || (() => {});
   const dataDir = o.dataDir, stateFile = o.stateFile || path.join(dataDir, "terminals.json");
   const nodeBin = o.nodeBin || process.execPath, hookScript = o.hookScript, permScript = o.permScript, permHook = o.permHook !== false;
-  const pollMs = o.pollMs || 200, quietMs = o.quietMs != null ? o.quietMs : 900, idleGoMs = o.idleGoMs || 5000, maxLive = o.maxLive || 8, pasteWaitMs = o.pasteWaitMs != null ? o.pasteWaitMs : 60000, pasteQuietMs = o.pasteQuietMs != null ? o.pasteQuietMs : 250;
+  const pollMs = o.pollMs || 200, quietMs = o.quietMs != null ? o.quietMs : 900, idleGoMs = o.idleGoMs || 5000, pasteWaitMs = o.pasteWaitMs != null ? o.pasteWaitMs : 60000, pasteQuietMs = o.pasteQuietMs != null ? o.pasteQuietMs : 250;
   const OUT = o.outside || null;      // outside-sessions.js: claude processes somebody else started on these accounts (see runningOutside below)
   const envOf = (): Env => o.env || process.env;
   const baseEnv = () => cleanEnv(envOf());
@@ -81,9 +90,23 @@ export function createTerminals(o: TerminalsOpts) {
   const accountKnown = o.accountKnown || ((name: string) => ACC.isKnown(name));
   // A provider added in Settings (account kind "api"): the extra environment (its endpoint, key and model map) and a config folder that already counts as set up, so Claude Code starts with no sign-in or welcome screens.
   const accountEnv = o.accountEnv || ((name: string) => ACC.terminalEnv(name) as { env?: Record<string, string>; error?: string });
+  // The cap and idle closing (capacity.ts). queued: does the bridge have text waiting to be typed into this terminal (it says so through setQueued).
+  const limits = readLimits(envOf(), { max: o.maxTerminals != null ? o.maxTerminals : o.maxLive, idleCloseMin: o.idleCloseMin });
+  let queued: (id: string) => boolean = () => false, idleCheckAt = 0;
+  const audit = o.audit || (() => {});
   const bins: Record<string, string | null> = { claude: o.claudeBin || null, copilot: o.copilotBin || null, codex: o.codexBin || null };
 
   const store = createSessionStore({ dataDir, stateFile, log });
+  // ---- the tmux backend (tmux.ts): Linux and macOS, never with a test's own pty, and only for the one Byx that holds the instance lock of this data folder
+  let tmux: Tmux | null = null, instance: { release(): void } | null = null;
+  if (!o.pty && o.tmux !== false) {
+    const e = envOf(), w = o.tmux === true ? tmuxWanted({ ...e, BYX_TMUX: "1" }) : tmuxWanted(e);
+    if (w.on && w.bin) {
+      instance = instanceLock(path.join(dataDir, "byx.lock"));
+      if (!instance) log("terminals: another Byx holds " + path.join(dataDir, "byx.lock") + " (the same data folder and tmux socket): terminals run without tmux here");
+      else { tmux = createTmux({ bin: w.bin, dataDir, socket: e.BYX_TMUX_SOCKET, env: e, log, scope: serverProfile(e) && process.platform === "linux" && !!e.XDG_RUNTIME_DIR }); log("terminals: tmux backend on (" + w.why + ", socket " + tmux.socket + ")"); }
+    } else if (String(e.BYX_TMUX || "") === "1" || o.tmux === true) log("terminals: tmux backend off: " + w.why);
+  }
   const { T, persist, blank, get } = store;
   let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -105,7 +128,7 @@ export function createTerminals(o: TerminalsOpts) {
 
   const info = (t: Term) => { const x = glue.runningOutside(t); return { id: t.id, name: t.name, cwd: t.cwd, status: t.status, needsInput: t.needsInput, model: t.model, permissionMode: t.permissionMode, account: t.account, pid: t.p ? (t.p.pid > 0 ? t.p.pid : t.pid) || null : null, source: t.source,
     createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin,
-    outside: x ? { pid: x.pid, account: x.account, since: x.startedAt } : null }; };
+    outside: x ? { pid: x.pid, account: x.account, since: x.startedAt } : null, ...(t.closedIdle ? { closedIdle: t.closedIdle } : {}) }; };
   const notify = (t: Term, msg: Msg) => { for (const s of t.subs) { try { s(msg); } catch {} } };
 
   const status = createStatus({ get, agentOf, notify, info, persist, log });
@@ -113,7 +136,7 @@ export function createTerminals(o: TerminalsOpts) {
   const pollEvents = (t: Term) => agentOf(t).poll(t, core);
   const input = createInput({ core, get, agentOf, pollEvents, pasteWaitMs, pasteQuietMs, quietMs, idleGoMs, autoTrust: autoTrustDefault });
 
-  const runner = createPtyRunner({ pty: o.pty, killPtyGroup: o.killPtyGroup, screen: o.screen, notify, syncPid: status.syncPid,
+  const runner = createPtyRunner({ pty: o.pty, killPtyGroup: o.killPtyGroup, screen: o.screen, notify, syncPid: status.syncPid, tmux,
     exited(t, e) {
       pollEvents(t); if (t.perm) { try { t.perm.releaseAll(); } catch {} } t.permReq = null; t.p = null; t.pid = null; t.exitCode = e && e.exitCode != null ? e.exitCode : null; t.status = t.killed ? "stopped" : "exited"; t.needsInput = null;
       notify(t, { type: "exit", info: info(t) }); persist(); log("terminal " + t.id + " exited code=" + t.exitCode);
@@ -126,6 +149,14 @@ export function createTerminals(o: TerminalsOpts) {
       status.permPoll(t);
       const a = agentOf(t); if (a.watch) a.watch(t, core);
     }
+    if (limits.idleCloseMs > 0 && Date.now() >= idleCheckAt) { idleCheckAt = Date.now() + 15000; for (const t of idleToClose(T.values(), { now: Date.now(), idleCloseMs: limits.idleCloseMs, queued })) closeIdle(t, "idle"); }
+  }
+  // Byx closes a terminal by itself (idle too long, or to make room for a new chat): the process goes, the row stays and says so ("closed (idle), resume to continue"), and the audit log gets a line.
+  function closeIdle(t: Term, why: "idle" | "recycled") {
+    const mins = Math.max(0, Math.round((Date.now() - idleSince(t)) / 60000));
+    t.closedIdle = { at: Date.now(), why }; runner.stop(t); persist(); notify(t, { type: "state", info: info(t) });
+    const what = "Closed terminal " + t.id + " (" + t.name + ") after " + mins + " minute" + (mins === 1 ? "" : "s") + " idle" + (why === "recycled" ? ", to make room for a new chat (" + limits.max + " may run at once)" : "") + ". Resume it to continue";
+    log("terminals: " + what); try { audit({ kind: "terminal", what, who: "byx", res: "ok" }); } catch { /* the audit tap must never break a close */ }
   }
   const ensureTimer = () => { if (!timer) { timer = setInterval(tick, pollMs); if (timer.unref) timer.unref(); } };
 
@@ -135,12 +166,21 @@ export function createTerminals(o: TerminalsOpts) {
     const a = available(t.account); if (!a.ok) throw fail(a.error!, { noRetry: true });
     if (t.p) throw fail("terminal is already running");
     if (t.account && !accountKnown(t.account)) throw fail("unknown account: " + t.account, { noRetry: true });
+    // tmux: a session of this terminal that is still running is picked up, never started a second time; one that is not this terminal's own (its lock does not match) is refused.
+    if (tmux && tmux.alive("byx-" + t.id)) {
+      const p = tmux.pane("byx-" + t.id);
+      if (p && tmux.lockMatches(p, tmux.readLock(t.id), ag.kind === "codex" ? null : t.sid)) { reattach(t, p); return; }
+      throw fail("a tmux session byx-" + t.id + " is still running and is not this terminal's own; stop it in Fleet first", { code: "running_tmux", noRetry: true });
+    }
     // Every way of starting or resuming a conversation ends here (the Fleet and chat buttons, a take-over, a restart in another mode), so this is the one place
     // that keeps two processes off one conversation. It reads the session files fresh: the person may have opened it in a terminal a moment ago.
     const ox = glue.runningOutside(t, { fresh: true });
     if (ox) throw fail("this conversation is open in a Claude Code terminal outside Byx (" + (ox.account || "an account") + ", pid " + ox.pid + "). Close it there first, then resume it here.", { code: "running_outside", noRetry: true, pid: ox.pid });
-    const live = [...T.values()].filter((x) => x.p).length; if (live >= maxLive) throw fail("too many running terminals (" + maxLive + "); close one first");
     if (!fs.existsSync(t.cwd) || !fs.statSync(t.cwd).isDirectory()) throw fail("folder does not exist: " + t.cwd, { noRetry: true });
+    // The cap: when every slot is taken, the terminal idle longest gives way (capacity.ts); when none may, the new one is refused.
+    const others = [...T.values()].filter((x) => x !== t && counts(x));
+    if (others.length >= limits.max) { const v = pickRecycle(others, queued); if (!v) throw fail(fullMessage(others.length, limits.max), { code: "at_capacity" }); closeIdle(v, "recycled"); }
+    t.closedIdle = null;
     try { fs.writeFileSync(t.eventsFile, ""); } catch {}
     if (permHook) { t.perm = PERM.createPermBroker({ dir: permDir(t), log } as Parameters<typeof PERM.createPermBroker>[0]) as unknown as Term["perm"]; t.perm!.prepare(); } t.permReq = null;
     t.events = createTail(t.eventsFile); t.sessionStarted = false; t.ready = false; t.killed = false; t.status = "starting"; t.needsInput = null; t.exitCode = null; t.lastError = null; t.trustTaps = 0; t.trustMark = 0; t.buf = ""; t.lastOutAt = Date.now(); t.needsLogin = false; t.needsChk = 0;
@@ -156,6 +196,38 @@ export function createTerminals(o: TerminalsOpts) {
     runner.start(t, bins[ag.kind]!, args, { cwd: t.cwd, env, label: ag.label });
     ensureTimer();
     persist(); log("terminal " + t.id + " started" + (t.pid ? " pid=" + t.pid : " (pid follows)") + " cwd=" + t.cwd + " model=" + (t.model || "default") + " mode=" + t.permissionMode + (t.account ? " account=" + t.account : ""));
+  }
+
+  // A terminal whose tmux session outlived the Byx that started it (tmux.ts): its CLI's own reading state is set up again (nothing is started), the permission folder is
+  // kept as it is (a request may be waiting in it), the screen is seeded from the session, and its hook events are read again from the start so the status is what it is now.
+  function reattach(t: Term, p: Pane) {
+    const ag = agentOf(t), lock = tmux!.readLock(t.id), l: Launch = { resume: true, dir: t.account ? accountDir(t.account) : null };
+    t.launchedAt = (lock && lock.at) || Date.now(); t.sessionStarted = false; t.ready = false; t.killed = false; t.status = "starting"; t.needsInput = null; t.exitCode = null; t.lastError = null; t.trustTaps = 5; t.lastOutAt = Date.now(); t.needsLogin = false; t.needsChk = 0; t.closedIdle = null;
+    try { if (ag.reattach) ag.reattach(t, l); else ag.finish(t, {}, l); } catch (e) { log("terminals: " + t.id + ": " + (e as Error).message); }
+    if (permHook) { t.perm = PERM.createPermBroker({ dir: permDir(t), log } as Parameters<typeof PERM.createPermBroker>[0]) as unknown as Term["perm"]; try { t.perm!.touch(); } catch {} } t.permReq = null;
+    t.events = createTail(t.eventsFile);
+    runner.reattach(t, p);
+    const turns = t.turns, last = t.lastActiveAt; pollEvents(t); t.turns = turns; t.lastActiveAt = last;      // (the replayed Stop lines are turns already counted)
+    ensureTimer(); persist(); log("terminal " + t.id + " re-attached to its tmux session (pid " + p.pid + ")");
+  }
+  // At start: every tmux session of ours is matched with terminals.json. A live one with a matching lock is re-attached; one without (no row, another conversation,
+  // a reused pid) is an orphan, listed in Fleet with Stop. A row whose session is gone stays stopped and can be resumed.
+  function adopt() {
+    if (!tmux) return;
+    for (const p of tmux.list()) {
+      const t = p.id ? T.get(p.id) : null;
+      if (t && !t.p && tmux.lockMatches(p, tmux.readLock(t.id), agentOf(t).kind === "codex" ? null : t.sid)) { try { reattach(t, p); } catch (e) { t.status = "stopped"; t.p = null; log("terminals: could not re-attach " + p.name + ": " + (e as Error).message); } }
+      else log("terminals: tmux session " + p.name + " (pid " + p.pid + ") has no terminal of its own here: listed as an orphan");
+    }
+  }
+  /** tmux sessions of ours with no terminal attached to them. */
+  const orphans = () => { if (!tmux) return []; return tmux.list().filter((p) => { const t = p.id ? T.get(p.id) : null; return !(t && t.p && t.pid === p.pid); }).map((p) => ({ name: p.name, pid: p.pid, id: p.id })); };
+  /** Stop: an orphan's whole session and its process group. */
+  function stopOrphan(name: unknown) {
+    const p = orphans().find((x) => x.name === name); if (!p) return false;
+    tmux!.kill(p.name); if (p.id) tmux!.dropLock(p.id);
+    const kg = o.killPtyGroup || PLAT.killPtyGroup; if (p.pid > 0) Promise.resolve().then(() => kg(p.pid)).catch(() => {});
+    log("terminals: stopped the orphan tmux session " + p.name + " (pid " + p.pid + ")"); return true;
   }
 
   // ---- public
@@ -201,12 +273,19 @@ export function createTerminals(o: TerminalsOpts) {
   const write = (id: unknown, data: unknown, { keepNeeds = false, person = false } = {}) => { const t = get(id); if (!t || !t.p) return false; if (!keepNeeds) t.needsInput = null; if (person) t.lastInputAt = Date.now(); t.p.write(String(data).slice(0, 65536)); return true; };
   const resize = (id: unknown, cols: number, rows: number) => { const t = get(id); cols = Math.max(20, Math.min(400, cols | 0)); rows = Math.max(5, Math.min(200, rows | 0)); if (t && t.p) runner.resize(t, cols, rows); };
   const screenLines = (id: unknown) => { const t = get(id); return t && t.screen ? t.screen.lines() : null; };      // null: no emulator (not running, or @xterm/headless missing)
-  function attach(id: unknown, send: (m: Msg) => unknown) { const t = get(id); if (!t) return null; if (t.p) status.syncPid(t); t.subs.add(send); send({ type: "hello", info: info(t) }); if (t.buf) send({ type: "out", data: t.buf }); return () => t.subs.delete(send); }
+  // The raw Terminal tab: a viewer while it is open (so idle closing leaves the terminal alone, and for 5 minutes after).
+  function attach(id: unknown, send: (m: Msg) => unknown) { const t = get(id); if (!t) return null; if (t.p) status.syncPid(t); t.subs.add(send); t.viewers = (t.viewers || 0) + 1; t.viewedAt = Date.now(); send({ type: "hello", info: info(t) }); if (t.buf) send({ type: "out", data: t.buf }); let on = true; return () => { if (on) { on = false; t.viewers = Math.max(0, (t.viewers || 1) - 1); t.viewedAt = Date.now(); } return t.subs.delete(send); }; }
+  /** The chat page has this terminal open (the bridge says so while it does). */
+  const viewed = (id: unknown) => { const t = get(id); if (t) t.viewedAt = Date.now(); };
+  /** How many run now, of how many may. */
+  const capacity = () => ({ running: [...T.values()].filter(counts).length, max: limits.max, tmux: !!tmux });
   const statsOf = (t: Term, since: number, from: number) => agentOf(t).stats(t, since, from);
-  function stop() { if (timer) clearInterval(timer); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } runner.stop(t); } }
-  store.load(); if (T.size) ensureTimer();
+  function stop() { if (timer) clearInterval(timer); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } runner.stop(t); } if (instance) instance.release(); }
+  // Byx is going away (an exit or a restart): with tmux the terminals keep running and the next Byx re-attaches; without, they stop as before.
+  function detach() { if (!tmux) return stop(); if (timer) clearInterval(timer); timer = null; for (const t of T.values()) if (t.p) runner.detach(t); if (instance) instance.release(); }
+  store.load(); adopt(); if (T.size) ensureTimer();
   const { liveOwn, outside, takeOver, closeOutside } = glue;
   const { typeLine, waitReady, submit } = input;
   const { interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted } = status;
-  return { modes, allowBypass, liveOwn, outside, takeOver, closeOutside, available, create, setModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, _poll: tick, _T: T };
+  return { detach, orphans, stopOrphan, capacity, viewed, setQueued: (fn: (id: string) => boolean) => { queued = typeof fn === "function" ? fn : () => false; }, limits, modes, allowBypass, liveOwn, outside, takeOver, closeOutside, available, create, setModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, _poll: tick, _T: T };
 }

@@ -24,6 +24,7 @@
  * @property {(id: unknown, o?: { running?: boolean }) => { t: any, w: Watcher }} need
  * @property {(id: string, limit?: number) => { summary: TermSummary, items: import("../src/protocol.ts").TranscriptItem[], truncatedBefore: number, stats: import("../src/protocol.ts").TermStats }} snapshot
  * @property {() => TermSummary[]} summaries
+ * @property {() => import("../src/protocol.ts").TermCapacity | undefined} [capacity]
  * @property {() => { name: string }[]} accountRows
  * @property {() => string[]} modeList
  * @property {(w: Watcher, t: any) => TermSummary} summaryOf
@@ -53,7 +54,7 @@ function createTermWs(d) {
 
   /** @type {import("../src/protocol.ts").TermHandlers<HandlerCtx>} */
   const HANDLERS = {
-    v2_term_list: (m, { out }) => { out({ type: "v2_term_list", terminals: summaries(), accounts: accountRows(), modes: modeList() }); },
+    v2_term_list: (m, { out }) => { out({ type: "v2_term_list", terminals: summaries(), accounts: accountRows(), modes: modeList(), ...(d.capacity && d.capacity() ? { capacity: d.capacity() } : {}) }); },
     v2_term_open: (m, { out, reply }) => {
       const { w } = need(m.id), snap = snapshot(m.id, m.limit); w.subs.add(reply);
       out({ type: "v2_term_snapshot", id: m.id, ...snap });

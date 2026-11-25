@@ -30,7 +30,11 @@ export interface TermSummary {
   id: string; name?: string; cwd: string; project: string | null; account: string; model: string; permissionMode?: string; source?: string;
   workflow: unknown; status: TermStatus; needs: TermNeeds | null; failure: TermFailure | null; live: boolean; pid: number | null; turns: number;
   sid: string | null; title: string | null; createdAt?: number; lastActiveAt: number | null; exitCode: number | null; outside: unknown; needsLogin: boolean;
+  /** Byx closed it by itself (idle too long, or to make room under the cap): "closed (idle), resume to continue" */
+  closedIdle?: { at: number; why: "idle" | "recycled" } | null;
 }
+/** How many terminals run now, of how many may (BYX_MAX_TERMINALS), and whether they run under tmux. */
+export interface TermCapacity { running: number; max: number; tmux?: boolean }
 /** A transcript item (v2/transcript.js): a message, a tool call, a marker. */
 export interface TranscriptItem { type: string; [k: string]: unknown }
 /** The context window and the spend (terminal-bridge.js statsOf). */
@@ -96,7 +100,7 @@ export type WsServerMessage =
   | { type: "v2_settings"; settings: { accent: string; theme: string; density: string; [k: string]: unknown } }
   | { type: "attach_pending"; pending: AttachNote[] }
   | ({ type: "attach_note" } & AttachNote)
-  | ({ type: "v2_term_list"; terminals: TermSummary[]; accounts: { name: string }[]; modes: string[] } & Answer)
+  | ({ type: "v2_term_list"; terminals: TermSummary[]; accounts: { name: string }[]; modes: string[]; capacity?: TermCapacity } & Answer)
   | ({ type: "v2_term_snapshot"; id: string; summary: TermSummary; items: TranscriptItem[]; truncatedBefore: number; stats: TermStats } & Answer)
   | ({ type: "v2_term_status"; id: string; summary: TermSummary } & Answer)
   | { type: "v2_term_state"; id: string; status: TermStatus; needs: TermNeeds | null; failure: TermFailure | null; name?: string; project: string | null }

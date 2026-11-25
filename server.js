@@ -90,7 +90,7 @@ const LIVEBROWSER = require("./v2/livebrowser").createLiveBrowser({
   blockedPorts: [PORT], blockedHosts: [process.env.BYX_HTTPS_ORIGIN ? (() => { try { return new URL(process.env.BYX_HTTPS_ORIGIN).hostname.toLowerCase(); } catch { return ""; } })() : ""].filter(Boolean),
   audit, log: LOG.scoped("browser"),
 });
-const TERMS = createTerminals({ browserMcp: (id) => LIVEBROWSER.mcpFor(id, { url: "http://127.0.0.1:" + PORT, script: path.join(__dirname, "scripts", "browser-mcp.js") }), dataDir: TERMS_DIR, env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE,
+const TERMS = createTerminals({ browserMcp: (id) => LIVEBROWSER.mcpFor(id, { url: "http://127.0.0.1:" + PORT, script: path.join(__dirname, "scripts", "browser-mcp.js") }), dataDir: TERMS_DIR, env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
   sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; return r && r.kind === "api" ? [] : later("shared").mcpFlags(c.kind, c.id); } });
 built.terms = TERMS;
 // Settings > Accounts (v2/account-store.js): add, rename and remove the logins of Claude Code, Copilot and Codex. Writes data/accounts.json, then rebuilds the table.
@@ -102,14 +102,15 @@ const SHARED = require("./v2/shared-setup").createSharedSetup({ file: path.join(
   mcpFile: () => process.env.BYX_MCP || path.join(HOME, ".byx", "mcp.json"), audit, log: LOG.scoped("shared-setup") });
 built.shared = SHARED;
 const CHAT = createChatStarter({ terms: TERMS, creatable: () => ACC.chatIds(), defaultAccount: () => ACC.defaultId(), log });   // starting a terminal chat from the console's /api/terminals/new
-// Shutdown, in one place: Ctrl+C or a service stop exits, and on exit every terminal is stopped, then V2 (once it is built).
-process.on("exit", () => { try { TERMS.stop(); } catch {} try { if (built.v2) built.v2.stop(); } catch {} });
+// Shutdown, in one place: Ctrl+C or a service stop exits, and on exit every terminal is let go of, then V2 (once it is built). With tmux (src/terminals/tmux.ts) the
+// terminals keep running and the next start re-attaches; without it, letting go is stopping. The panic switch and Stop all still stop them.
+process.on("exit", () => { try { TERMS.detach(); } catch {} try { if (built.v2) built.v2.stop(); } catch {} });
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(0));
 function handleTerminalsApi(req, res, url) {
   const p = url.pathname;
   if (p === "/api/terminals" && req.method === "GET") {
     const av = TERMS.available();
-    return sendJson(res, 200, { ok: true, available: av.ok, reason: av.ok ? null : av.error, terminals: TERMS.list(), outside: TERMS.outside(), projects: projScan().map((x) => x.name), accounts: ACC.chatIds(), account: ACC.defaultId(), modes: TERMS.modes() });
+    return sendJson(res, 200, { ok: true, available: av.ok, reason: av.ok ? null : av.error, terminals: TERMS.list(), outside: TERMS.outside(), orphans: TERMS.orphans(), capacity: TERMS.capacity(), projects: projScan().map((x) => x.name), accounts: ACC.chatIds(), account: ACC.defaultId(), modes: TERMS.modes() });
   }
   if (!needPost(req, res, writeAllowed)) return;
   readBody(req, { limit: 120000 }).then(async (m) => {
@@ -135,6 +136,12 @@ function handleTerminalsApi(req, res, url) {
         const r = await TERMS.closeOutside({ sid }); log("terminal closed outside " + r.sid.slice(0, 8) + " pid " + r.pid);
         return sendJson(res, 200, { ok: true, sid: r.sid, pid: r.pid });
       }
+      if (p === "/api/terminals/kill-orphan") {                           // Stop for a tmux session of Byx's that no terminal owns (after a crash, or a row removed meanwhile): its whole session and process group
+        const name = m.name ? String(m.name) : "";
+        if (!/^byx-[A-Za-z0-9_-]{1,40}$/.test(name)) return sendJson(res, 400, { ok: false, error: "a session name is required" });
+        if (!TERMS.stopOrphan(name)) return sendJson(res, 404, { ok: false, error: "no such orphan session" });
+        log("terminal stopped orphan " + name); return sendJson(res, 200, { ok: true });
+      }
       if (p === "/api/terminals/kill-all") {                               // Stop all live: every terminal Byx runs; { outside: true } also closes every session running outside Byx. A failure on one does not stop the rest.
         const stopped = [], closed = [], failed = [];
         for (const t of TERMS.list()) {
@@ -142,6 +149,7 @@ function handleTerminalsApi(req, res, url) {
           try { TERMS.kill(t.id); stopped.push(t.id); log("terminal kill-all stopped " + t.id); }
           catch (e) { failed.push({ kind: "terminal", id: t.id, name: t.name || "", error: String((e && e.message) || e).slice(0, 200) }); }
         }
+        for (const o of TERMS.orphans()) { if (TERMS.stopOrphan(o.name)) { stopped.push(o.name); log("terminal kill-all stopped orphan " + o.name); } }      // tmux sessions no terminal owns
         if (m.outside === true) {
           const found = OUTSIDE.list({ fresh: true });
           const settled = await Promise.allSettled(found.map((x) => TERMS.closeOutside({ sid: x.sid })));

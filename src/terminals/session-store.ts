@@ -27,7 +27,7 @@ export function createSessionStore(o: { dataDir: string; stateFile: string; log:
 
   function save(): void {
     try {
-      const rows = [...T.values()].map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, sid: t.sid, model: t.model, permissionMode: t.permissionMode, account: t.account, allowedTools: t.allowedTools, disallowedTools: t.disallowedTools, addDirs: t.addDirs && t.addDirs.length ? t.addDirs : undefined, source: t.source, createdAt: t.createdAt, turns: t.turns, lastActiveAt: t.lastActiveAt, pid: t.p ? t.pid : null }));      // pid: only while the process is alive (a restart brings every terminal back stopped)
+      const rows = [...T.values()].map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, sid: t.sid, model: t.model, permissionMode: t.permissionMode, account: t.account, allowedTools: t.allowedTools, disallowedTools: t.disallowedTools, addDirs: t.addDirs && t.addDirs.length ? t.addDirs : undefined, source: t.source, createdAt: t.createdAt, turns: t.turns, lastActiveAt: t.lastActiveAt, pid: t.p ? t.pid : null, closedIdle: t.closedIdle || undefined }));      // pid: only while the process is alive (a restart brings every terminal back stopped)
       fs.writeFileSync(stateFile + ".tmp", JSON.stringify({ v: 1, terminals: rows }, null, 1)); fs.renameSync(stateFile + ".tmp", stateFile);
     } catch (e) { log("terminals: could not save state: " + (e as Error).message); }
   }
@@ -36,7 +36,7 @@ export function createSessionStore(o: { dataDir: string; stateFile: string; log:
   function blank(r: Partial<Term> & { id: string }): Term {
     return { id: r.id, name: r.name || "claude", cwd: r.cwd!, sid: r.sid!, model: r.model || "", permissionMode: r.permissionMode || "default", account: r.account || "", allowedTools: r.allowedTools || [], disallowedTools: r.disallowedTools || [], addDirs: r.addDirs || [], source: r.source || "ui",
       createdAt: r.createdAt || Date.now(), lastActiveAt: r.lastActiveAt || null, turns: r.turns || 0, launchedAt: 0, status: r.status || "stopped", needsInput: null, p: null, pid: null, buf: "", subs: new Set(),
-      eventsFile: path.join(dataDir, r.id + ".events.jsonl"), events: createTail(path.join(dataDir, r.id + ".events.jsonl")), sessionStarted: false, ready: false, lastOutAt: 0, lastEventAt: 0, transcript: null, promptId: null, lastPrompt: "", lastText: "", killed: false, trustTaps: 0, exitCode: null, lastError: null, needsLogin: false, needsChk: 0 };
+      eventsFile: path.join(dataDir, r.id + ".events.jsonl"), events: createTail(path.join(dataDir, r.id + ".events.jsonl")), sessionStarted: false, ready: false, lastOutAt: 0, lastEventAt: 0, transcript: null, promptId: null, lastPrompt: "", lastText: "", killed: false, trustTaps: 0, exitCode: null, lastError: null, needsLogin: false, needsChk: 0, closedIdle: r.closedIdle || null };
   }
   function load(): void {
     let j; try { j = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { return; }
