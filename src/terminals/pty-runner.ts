@@ -2,7 +2,8 @@
 // reads dialogs from), resize it, type into it and stop it. Everything that touches the PTY goes through here, so another backend can take node-pty's place.
 // Stopping: node-pty's kill() (on Linux a SIGHUP to the first process only), then what is left of the PTY's session and process group, so a background job or an
 // MCP server does not outlive it (src/platform killPtyGroup; nothing more on Windows, where ConPTY closes the whole tree). A test that brings its own pty (fake pids) gets no
-// group kill unless it passes killPtyGroup too: a fake pid must never be signalled for real.
+// group kill unless it passes killPtyGroup too: a fake pid must never be signalled for real. detach() without tmux (Byx exiting) also sends the group its signals
+// synchronously (killPtyGroupSync), since no promise runs after process.exit.
 // With the tmux backend (tmux.ts) the agent runs in a tmux session and the PTY here is a tmux client attached to it: pid is the agent's (the pane), stop() ends the
 // session and the agent's process group, detach() only lets go of it (Byx stopping or restarting), and reattach() picks a running one up again after a restart.
 import { createRequire } from "node:module";
@@ -22,6 +23,8 @@ export interface PtyRunnerOpts {
   /** a test's fake node-pty */
   pty?: PtyLib | null;
   killPtyGroup?: ((pid: number) => Promise<unknown>) | null;
+  /** the exit path's group kill (synchronous: process.exit runs no promise); like killPtyGroup, a test pty gets none unless it passes its own */
+  killPtyGroupSync?: ((pid: number) => unknown) | null;
   /** a test's fake screen emulator */
   screen?: ((cols: number, rows: number) => Screen) | null;
   notify: (t: Term, msg: Msg) => void;
@@ -36,6 +39,7 @@ export interface PtyRunnerOpts {
 export function createPtyRunner(o: PtyRunnerOpts) {
   let ptyLib: PtyLib | null = o.pty || null;
   const killPtyGroup = o.killPtyGroup || (o.pty ? null : PLAT.killPtyGroup);
+  const killPtyGroupSync = o.killPtyGroupSync || (o.pty ? null : PLAT.killPtyGroupSync);
   /** null when node-pty is there, else what to tell the person */
   function load(): string | null {
     try { if (!ptyLib) ptyLib = req("@lydell/node-pty") as PtyLib; } catch (e) { return "terminal support is not installed (npm i @lydell/node-pty): " + (e as Error).message; }
@@ -74,10 +78,15 @@ export function createPtyRunner(o: PtyRunnerOpts) {
     try { p.kill(); } catch {}
     if (killPtyGroup && Number.isInteger(pid) && pid > 0) Promise.resolve().then(() => killPtyGroup(pid)).catch(() => {});
   }
-  /** Let go of a running terminal without stopping it (tmux only; without tmux the process cannot outlive Byx, so it is stopped). */
+  /** Let go of a running terminal without stopping it (tmux only; without tmux the process cannot outlive Byx, so it is stopped).
+   *  This runs on Byx's way out (server.js's exit handler), where the promise stop() queues for the group kill never runs: so the group also gets its signals
+   *  synchronously here, or background jobs and MCP servers would outlive Byx (Linux outside systemd, macOS). */
   function detach(t: Term): void {
     const p = t.p as (Pty & { detach?: () => void }) | null; if (!p) return;
-    if (tmux && p.detach) p.detach(); else stop(t);
+    if (tmux && p.detach) { p.detach(); return; }
+    const pid = p.pid;
+    stop(t);
+    if (killPtyGroupSync && Number.isInteger(pid) && pid > 0) { try { killPtyGroupSync(pid); } catch {} }
   }
   function resize(t: Term, cols: number, rows: number): void { if (t.p) { try { t.p.resize(cols, rows); t.cols = cols; t.rows = rows; if (t.screen) t.screen.resize(cols, rows); } catch {} } }
   return { load, start, reattach, stop, detach, resize, tmux };

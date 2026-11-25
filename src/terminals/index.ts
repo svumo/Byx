@@ -64,6 +64,7 @@ export interface TerminalsOpts {
   pty?: PtyLib | null;
   claudeBin?: string | null; copilotBin?: string | null; codexBin?: string | null;
   killPtyGroup?: ((pid: number) => Promise<unknown>) | null;
+  killPtyGroupSync?: ((pid: number) => unknown) | null;
   killOutside?: (pid: number) => Promise<unknown>;
   screen?: ((cols: number, rows: number) => Screen) | null;
   /** Settings > Accounts > "Share my setup": the MCP servers every account gets, as launch flags (v2/shared-setup.js) */
@@ -139,7 +140,7 @@ export function createTerminals(o: TerminalsOpts) {
   const pollEvents = (t: Term, o?: Lazy) => agentOf(t).poll(t, core, o);
   const input = createInput({ core, get, agentOf, pollEvents, pasteWaitMs, pasteQuietMs, quietMs, idleGoMs, autoTrust: autoTrustDefault });
 
-  const runner = createPtyRunner({ pty: o.pty, killPtyGroup: o.killPtyGroup, screen: o.screen, notify, syncPid: status.syncPid, tmux,
+  const runner = createPtyRunner({ pty: o.pty, killPtyGroup: o.killPtyGroup, killPtyGroupSync: o.killPtyGroupSync, screen: o.screen, notify, syncPid: status.syncPid, tmux,
     exited(t, e) {
       pollEvents(t); if (t.perm) { try { t.perm.releaseAll(); } catch {} } t.permReq = null; t.p = null; t.pid = null; t.exitCode = e && e.exitCode != null ? e.exitCode : null; t.status = t.killed ? "stopped" : "exited"; t.needsInput = null;
       notify(t, { type: "exit", info: info(t) }); persist(); log("terminal " + t.id + " exited code=" + t.exitCode);
@@ -286,9 +287,11 @@ export function createTerminals(o: TerminalsOpts) {
   /** How many run now, of how many may. */
   const capacity = () => ({ running: [...T.values()].filter(counts).length, max: limits.max, tmux: !!tmux });
   const statsOf = (t: Term, since: number, from: number) => agentOf(t).stats(t, since, from);
-  function stop() { if (timer) timer(); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } runner.stop(t); } if (instance) instance.release(); }
+  // exiting: Byx's exit handler, where no promise runs any more, so runner.detach() also sends each group its signals synchronously (pty-runner.ts)
+  function stopAll(exiting: boolean) { if (timer) timer(); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } if (exiting) runner.detach(t); else runner.stop(t); } if (instance) instance.release(); }
+  function stop() { stopAll(false); }
   // Byx is going away (an exit or a restart): with tmux the terminals keep running and the next Byx re-attaches; without, they stop as before.
-  function detach() { if (!tmux) return stop(); if (timer) timer(); timer = null; for (const t of T.values()) if (t.p) runner.detach(t); if (instance) instance.release(); }
+  function detach() { if (!tmux) return stopAll(true); if (timer) timer(); timer = null; for (const t of T.values()) if (t.p) runner.detach(t); if (instance) instance.release(); }
   store.load(); adopt(); if (T.size) ensureTimer();
   const { liveOwn, outside, takeOver, closeOutside } = glue;
   const { typeLine, waitReady, submit } = input;

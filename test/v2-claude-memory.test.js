@@ -67,6 +67,20 @@ test("hubTitle on Linux: -home-<user>, /root and /srv hubs get readable names; t
   assert.equal(hubTitle("-home-you-AppData-x"), "Scratch workspace");
 });
 
+test("hubTitle on macOS: -Users-<user> is the home folder; ~/Developer, ~/code and the Linux roots are projects roots; macOS temp folders are scratch", () => {
+  assert.match(hubTitle("-Users-you"), /^Home folder/);
+  assert.equal(hubTitle("-Users-you-Developer-myapp"), "myapp");
+  assert.equal(hubTitle("-Users-you-code-my-tool"), "my-tool");
+  assert.equal(hubTitle("-Users-you-projects-myapp"), "myapp"); assert.equal(hubTitle("-Users-you-src-x"), "x"); assert.equal(hubTitle("-Users-you-github-x"), "x");
+  assert.equal(hubTitle("-Users-you-Documents-github-myapp"), "myapp");
+  assert.match(hubTitle("-Users-you-Developer"), /^Developer folder/); assert.match(hubTitle("-Users-you-code"), /^code folder/);
+  assert.equal(hubTitle("-Users-you-Library-Mobile-Documents-x"), "Library Mobile Documents x", "any other folder under home: the path with spaces");
+  assert.equal(hubTitle("-Users-jane-doe-Developer-app", ["-Users-jane-doe"]), "app", "a hyphenated user name known from this machine or hubs.json");
+  assert.equal(hubTitle("-private-var-folders-ab-T-x"), "Scratch workspace"); assert.equal(hubTitle("-var-folders-ab-T-x"), "Scratch workspace"); assert.equal(hubTitle("-private-tmp-x"), "Scratch workspace");
+  assert.equal(hubTitle("-Usersx-y"), "Usersx y", "a folder that only starts with Users is not a home");
+  assert.equal(hubTitle("C--Users-you-Developer-x"), "Developer x", "the Windows rules are untouched");
+});
+
 test("hubTitle: hubs.json can list a Linux host next to a Windows one", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cmem-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const h of ["-home-jane-doe-projects-site", "C--Users-you-Documents-github-site"]) { fs.mkdirSync(path.join(dir, h)); fs.writeFileSync(path.join(dir, h, "a.md"), note("A", "a")); }

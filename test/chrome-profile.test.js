@@ -11,8 +11,17 @@ test("the folder is fixed: the same path every call, in every process, never ran
   const base = tmp(t); assert.equal(dirFor("quick", base), path.join(base, "quick")); assert.equal(dirFor("quick", base), dirFor("quick", base)); assert.notEqual(dirFor("quick", base), dirFor("shots", base));
   for (const bad of ["", "..", "a/b", "A", "x y", "-a", "a".repeat(31), undefined, null, "a\\b"]) assert.throws(() => dirFor(bad, base), /bad profile name/, String(bad));
   const saved = { a: process.env.BYX_CHROME_DIR, b: process.env.LOCALAPPDATA };
-  try { process.env.BYX_CHROME_DIR = path.join(base, "over"); assert.equal(baseDir(), path.join(base, "over")); delete process.env.BYX_CHROME_DIR; process.env.LOCALAPPDATA = path.join(base, "local"); assert.equal(baseDir(), path.join(base, "local", "byx", "chrome-profiles"), "under the user's own local app data"); }
+  try { process.env.BYX_CHROME_DIR = path.join(base, "over"); assert.equal(baseDir(), path.join(base, "over")); delete process.env.BYX_CHROME_DIR; process.env.LOCALAPPDATA = path.join(base, "local");
+    if (process.platform === "darwin") assert.equal(baseDir(), path.posix.join(process.env.HOME || os.homedir(), "Library", "Caches", "byx", "chrome-profiles"), "macOS: the user's Caches folder (LOCALAPPDATA is Windows')");
+    else assert.equal(baseDir(), path.join(base, "local", "byx", "chrome-profiles"), "under the user's own local app data"); }
   finally { for (const [k, v] of [["BYX_CHROME_DIR", saved.a], ["LOCALAPPDATA", saved.b]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+});
+
+test("macOS: the profiles live in ~/Library/Caches/byx/chrome-profiles (no space in it, so the holders' command-line match is exact); BYX_CHROME_DIR still wins", () => {
+  const PLAT = require("../src/platform/index.ts"), mac = PLAT.forPlatform("darwin");
+  assert.equal(mac.chromeProfileBase({ HOME: "/Users/you", LOCALAPPDATA: "L" }), "/Users/you/Library/Caches/byx/chrome-profiles");
+  assert.ok(!/\s/.test(mac.chromeProfileBase({ HOME: "/Users/you" })));
+  assert.equal(baseDir("/over"), "/over", "an explicit base wins over the platform's");
 });
 
 test("withProfile creates the folder once, hands the same path to every caller, keeps it, and releases the lock (also when the work throws)", async (t) => {
