@@ -6,7 +6,7 @@ Byx is unofficial. It is not affiliated with, endorsed by or sponsored by Anthro
 
 ## What Byx does
 
-- It starts the official, unmodified `claude` command line tool that **you** installed and signed in to, inside a pseudo-terminal on your own Windows machine.
+- It starts the official, unmodified `claude` command line tool that **you** installed and signed in to, inside a pseudo-terminal on your own computer (Windows, Linux or macOS).
 - It shows that terminal in a browser, so you can use your own session from your own devices, over your own private network (Tailscale).
 - It lists Claude Code sessions that are already running on the machine (started outside Byx) and lets you attach to them.
 - It shows files read-only, lists ssh servers you configured, and sends push notifications to your own devices.
@@ -40,7 +40,7 @@ Please read the originals. Do not rely on this summary.
 ## Design decisions that follow from the terms
 
 - **Official binary only.** Byx starts `claude` and nothing else in its place. It does not reimplement the client, patch it or talk to Anthropic's endpoints.
-- **No token handling.** Byx never opens, copies or forwards credential files or tokens. The environment given to `claude` is cleaned of API-key variables, so a terminal cannot quietly bill a different credential than the one you signed in with. (The one exception is a custom-provider terminal, which is started on purpose with the endpoint and key you entered for that provider.)
+- **No token handling.** Byx never opens, copies or forwards credential files or tokens. On macOS it never opens the Keychain, where Claude Code and Copilot keep their logins: no `security` command, and the Files tab refuses `Keychains` folders and keychain files. The environment given to `claude` is cleaned of API-key variables, so a terminal cannot quietly bill a different credential than the one you signed in with. (The one exception is a custom-provider terminal, which is started on purpose with the endpoint and key you entered for that provider.)
 - **No automation.** Nothing in Byx sends prompts on its own. Push notifications only tell you that a session needs you or has finished. The live browser is driven by the agent inside your own interactive session, not by Byx.
 - **Single user.** The security gate exists to keep it that way. Do not give other people access, and do not host it for other people.
 - **No account pooling.** Byx has no feature that switches accounts, or moves work when a limit is near: it does not look at limits at all. A chat stays on the login it started with. Starting a new chat on another of your own accounts is something you do, by pressing the account chip (the new chat gets a short note); it is not triggered by anything.
