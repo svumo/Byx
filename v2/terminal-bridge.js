@@ -58,7 +58,9 @@ function allowedFolder({ cwd, home = "", projScan = () => [] }) {
 function createBridge(o) {
   const { terms, dataDir, projScan = () => [], bcast = () => {}, push = null, log = () => {}, home = "", defaultAccount = () => "", attachments = null, earlierHistory = null } = o;     // attachments: the v2 attach store (a new chat's ticks and what applies to it go in front of its first message)
   const PRICES = loadPrices(path.join(dataDir, "prices.json"));      // price overrides (prices.js): only a local estimate from the transcript
-  const accounts = o.accounts || ACC.claudeIds(), creatable = o.createAccounts || accounts, now = o.now || Date.now, pollMs = o.pollMs || 500, interruptMs = o.interruptMs != null ? o.interruptMs : 2000, forceWaitMs = o.forceWaitMs != null ? o.forceWaitMs : interruptMs + 1500;
+  // o.accounts / o.createAccounts: a list, or a function read each time (server.js passes accounts.js's, so a change in Settings is seen at once)
+  const listOf = (v, dflt) => (typeof v === "function" ? v : v ? () => v : dflt);
+  const accounts = listOf(o.accounts, () => ACC.claudeIds()), creatable = listOf(o.createAccounts, accounts), now = o.now || Date.now, pollMs = o.pollMs || 500, interruptMs = o.interruptMs != null ? o.interruptMs : 2000, forceWaitMs = o.forceWaitMs != null ? o.forceWaitMs : interruptMs + 1500;
   const noteDelayMs = o.noteDelayMs != null ? o.noteDelayMs : 1500, noteHoldMs = o.noteHoldMs != null ? o.noteHoldMs : 6000;   // a note for a chat that just went idle waits this long, so a message the person queued goes first and carries it
   const formOpts = o.formOpts || {}, formHoldMs = o.formHoldMs != null ? o.formHoldMs : 1500;      // formOpts: pollMs / timeoutMs / typeMs of v2/form-answer.js (a test makes them tiny)
   const sn = createScreenNeeds({ terms, now, formOpts, formHoldMs, sleep, log, onChange: (w) => setImmediate(() => update(w)) });                  // reads Claude's question forms, plan approval and permission menus off the screen (v2/screen-needs.js)
@@ -243,7 +245,7 @@ function createBridge(o) {
   function summaries() { tick(); return [...W.values()].map((w) => w.last && JSON.parse(w.last)).filter(Boolean); }
   const bypassOn = () => (o.allowBypass != null ? !!o.allowBypass : terms.allowBypass === true);      // BYX_ALLOW_BYPASS=1 on the terminals (terminals.js); off by default
   const modeList = () => OPS.modesFor(bypassOn());                                                  // the permission modes the page may offer
-  const accountRows = () => accounts.map((name) => ({ name }));      // the names of the accounts a terminal can be started on (accounts.js); nothing here asks anyone's login status
+  const accountRows = () => accounts().map((name) => ({ name }));      // the names of the accounts a terminal can be started on (accounts.js); nothing here asks anyone's login status
 
   // ---- operations. Each returns the ws reply (without rid) or throws a BridgeError.
   const need = (id, { running = false } = {}) => {
@@ -382,7 +384,7 @@ function createBridge(o) {
     if (wt) { try { await git(["worktree", "remove", "--force", wt.dir], wt.top); } catch (e) { log("terminal bridge: could not remove the worktree " + wt.dir + ": " + String((e && (e.stderr || e.message)) || e).trim().slice(0, 150)); } try { await git(["branch", "-D", wt.branch], wt.top); } catch { /* the branch may not exist */ } }
   }
   async function opCreate(m) {
-    const account = m.account ? String(m.account) : defaultAccount() || ""; if (account && !creatable.includes(account)) throw bad("unknown account", "unknown_account");
+    const account = m.account ? String(m.account) : defaultAccount() || ""; if (account && !creatable().includes(account)) throw bad("unknown account", "unknown_account");
     const text = typeof m.text === "string" ? m.text.slice(0, 100000) : "";
     const checked = checkedImages(m.images);                         // refused before anything (a worktree, a terminal) exists
     const attach = Array.isArray(m.attach) ? m.attach.filter(A.validItem).slice(0, 200).map((i) => ({ type: i.type, id: i.id, mode: i.mode })) : [];
@@ -416,7 +418,7 @@ function createBridge(o) {
     try { cwd = cwdFor({ cwd: chat.cwd }); if (!dirExists(cwd)) throw new Error("gone"); } catch { cwd = home; fellBack = true; }
     if (!cwd) throw bad("there is no folder to start the terminal in", "failed");
     let account = m.account ? String(m.account) : "";
-    if (!account && chat.account && creatable.includes(chat.account)) { const rows = await accountRows(); const row = rows.find((x) => x && x.name === chat.account); if (!row || row.loggedIn !== false) account = chat.account; }
+    if (!account && chat.account && creatable().includes(chat.account)) { const rows = await accountRows(); const row = rows.find((x) => x && x.name === chat.account); if (!row || row.loggedIn !== false) account = chat.account; }
     const text = earlierHandoffText(chat, { n: HANDOFF_TURNS, fellBack });
     const out = await opCreate({ cwd, account, name: String(chat.name || "Earlier chat").slice(0, 60), text, permissionMode: "default" });
     return { ...out, handoff: { from: chat.id, turns: HANDOFF_TURNS, folderFellBack: fellBack, cwd: chat.cwd || "" } };

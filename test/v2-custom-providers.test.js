@@ -123,12 +123,13 @@ test("page side: a provider's account is keyed api:<id>, its model list is its o
   A.setAccounts([]);
 });
 
-test("wiring: the routes (list, save, remove, test) sit behind needPost and are audited, the server updates the chat starters' account list in place, and the form is one persistent element under the cards", () => {
+test("wiring: the routes (list, save, remove, test) sit behind needPost and are audited, the chat starters read the account table each time (nothing is patched in place), and the form is one persistent element under the cards", () => {
   const rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
   const idx = rd("v2/index.js"), srv = rd("server.js"), prov = rd("web/src/ui/providers.js");
   assert.match(idx, /api\.get\("\/api\/v2\/custom-providers"/); assert.match(idx, /api\.post\("\/api\/v2\/custom-providers"/); assert.match(idx, /op === "save"[\s\S]*op === "remove"[\s\S]*op === "test"/);
-  assert.match(srv, /TERM_CREATE\.splice\(0, TERM_CREATE\.length, \.\.\.ACC\.(terminalIds|chatIds)\(\)\)/); assert.ok(srv.includes("customProviders: CUSTOM") && srv.includes("CUSTOM.load()"));
-  assert.ok(srv.indexOf("const TERM_CREATE") < srv.indexOf("CUSTOM.load()"), "the list exists before the first load updates it");
+  assert.match(srv, /creatable: \(\) => ACC\.chatIds\(\)/); assert.match(srv, /createAccounts: \(\) => ACC\.chatIds\(\)/); assert.ok(srv.includes("customProviders: CUSTOM") && srv.includes("CUSTOM.load()"));
+  assert.ok(!/TERM_CREATE|\.splice\(/.test(srv), "no shared copy of the list is spliced");
+  assert.ok(srv.indexOf("CUSTOM.load()") < srv.indexOf("const OUTSIDE"), "the providers are in the table before the first user of it is built");
   assert.ok(rd("web/src/ui/pages.js").includes("createProviders(") && rd("web/src/ui/pages.js").includes("providers.update()"), "the form is one persistent element in Settings");
   assert.ok(prov.includes('type: "password"') && prov.includes('autocomplete: "new-password"') && !/innerHTML/.test(prov), "a password box, and server text only as text");
 });
