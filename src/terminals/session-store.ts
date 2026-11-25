@@ -19,7 +19,8 @@ export interface SessionStore {
   get(id: unknown): Term | null;
 }
 
-export function createSessionStore(o: { dataDir: string; stateFile: string; log: (s: string) => void }): SessionStore {
+/** transcriptOf: a stopped row's session file when it can be found without its hook events (index.ts: where Claude Code keeps it), or null. */
+export function createSessionStore(o: { dataDir: string; stateFile: string; log: (s: string) => void; transcriptOf?: (t: Term) => string | null }): SessionStore {
   const { dataDir, stateFile, log } = o;
   const T = new Map<string, Term>();
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -48,7 +49,9 @@ export function createSessionStore(o: { dataDir: string; stateFile: string; log:
     let j; try { j = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { return; }
     for (const r of (j && j.terminals) || []) {
       if (!r || !/^t\d{1,8}$/.test(r.id) || T.has(r.id)) continue;
-      T.set(r.id, blank({ ...r, status: "stopped" }));
+      const t = blank({ ...r, status: "stopped" });
+      if (o.transcriptOf) { try { t.transcript = o.transcriptOf(t); } catch { /* not found: the hook events may still name it */ } }
+      T.set(r.id, t);
     }
   }
   const nextId = (): string => { let n = 1; for (const k of T.keys()) n = Math.max(n, +k.slice(1) + 1); return "t" + n; };

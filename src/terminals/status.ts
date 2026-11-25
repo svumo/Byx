@@ -1,6 +1,7 @@
 // The status machine: starting -> idle <-> busy, plus "needs you" (needsInput) and the held permission request. It moves on the hook events (Claude Code's own, or the
 // other CLIs' translated into the same: agents/*.ts poll), on the permission hook's request files (terminal-perm.js), on the screen (a dialog answered in the raw tab),
 // and on an Esc that stops a turn (no hook fires for that). Other modules (the bridge) change a record only through the verbs here.
+import fs from "node:fs";
 import DIALOG from "../../v2/dialog.js";
 import turnFailure from "../../turn-failure.js";
 import type { Agent } from "./agents/types.ts";
@@ -23,10 +24,14 @@ export function createStatus(d: StatusDeps) {
   const touch = (t: Term): void => { t.lastActiveAt = Date.now(); persist(); };
   const shownMemo = new WeakMap<Term, { rows: readonly string[]; shown: boolean }>();      // permPoll: was a dialog on these rows
 
+  // An old event (replayed from the events file at start-up) may name a session file in a folder that is not on this machine: a row carried over from another computer
+  // or OS. It does not replace a session file that is there. A live session's new file may not exist yet, but its folder does.
+  // (its folder cut at either separator: path.dirname on Linux reads a whole C:\... path as one name in ".")
+  const staleTranscript = (t: Term, p: string): boolean => { try { return !!t.transcript && fs.existsSync(t.transcript) && !fs.existsSync(String(p).replace(/[\\/][^\\/]*$/, "")); } catch { return false; } };
   function onEvent(t: Term, ev: HookEvent): void {
     t.lastEventAt = Date.now();
     if (ev.session_id && ev.session_id !== t.sid && /^[0-9a-f-]{36}$/i.test(ev.session_id) && d.agentOf(t).adoptsSid) { t.sid = ev.session_id; persist(); }
-    if (ev.transcript_path) t.transcript = ev.transcript_path;
+    if (ev.transcript_path && ev.transcript_path !== t.transcript && !staleTranscript(t, ev.transcript_path)) t.transcript = ev.transcript_path;
     const k = ev.hook_event_name;
     if (k === "Abort") { if (t.status === "busy") { t.status = "idle"; t.idleSince = Date.now(); } t.needsInput = null; }
     else if (k === "PermissionResolved") { if (t.needsInput && !/^screen_/.test(String(t.needsInput.type))) t.needsInput = null; }
