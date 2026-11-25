@@ -92,7 +92,7 @@ launchctl kickstart -k gui/$(id -u)/com.byx.server
 - Projects: see [section 1](#1-where-your-repos-should-live).
 - The authenticator secret: `~/.byx-totp` (`BYX_TOTP` overrides it).
 
-Byx makes its data folder 700 and removes every ACL entry from it and from what is in it (`chmod -N`): a macOS ACL "allow" entry would let others in whatever the mode bits say. Two optional extras Byx does not do for you: `touch "<data folder>/.metadata_never_index"` keeps Spotlight out, and `tmutil addexclusion "<data folder>"` keeps the secrets out of Time Machine.
+Byx makes its data folder 700 and removes every ACL entry from it and from what is in it (`chmod -N`): a macOS ACL "allow" entry would let others in whatever the mode bits say. Then it gives the folder two inherited entries, you allowed and everyone else denied, so a file another program makes there later is yours only even when its mode is 644 (the counterpart of the default ACL on Linux). Two optional extras Byx does not do for you: `touch "<data folder>/.metadata_never_index"` keeps Spotlight out, and `tmutil addexclusion "<data folder>"` keeps the secrets out of Time Machine.
 
 ### Terminals survive a restart
 
@@ -158,7 +158,7 @@ On macOS the doctor checks, and changes nothing:
 | `gui-session` | Someone is logged in at the console (`launchctl print gui/<uid>`) |
 | `tmux` | tmux 3.2 or newer on the service PATH, or in the Homebrew and MacPorts folders |
 | `maxfiles` | The plist's open-files limit against `kern.maxfilesperproc` and launchd's default |
-| `data` | The data folder is yours only and has no ACL "allow" entries |
+| `data` | The data folder is yours only and has no ACL "allow" entries for anyone else |
 | `log` | `~/Library/Logs/byx` is 700 and `byx.log` is 600 |
 | `tcc` | The projects folder is not under a protected folder ([section 1](#1-where-your-repos-should-live)), and whether the agent could list it at its last start (Byx writes that to `<data folder>/startup-checks.json`; it reads a folder listing only, never a file) |
 | `node-pty` | The darwin prebuild is there, `spawn-helper` is executable, and neither it nor `pty.node` carries the quarantine flag |

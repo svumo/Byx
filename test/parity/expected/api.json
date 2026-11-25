@@ -1,0 +1,462 @@
+{
+ "/": {
+  "status": 200,
+  "type": "text/html",
+  "body": "html"
+ },
+ "/ver": {
+  "status": 200,
+  "type": "",
+  "body": "number"
+ },
+ "/api/stepup": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "csrf": "string",
+   "enabled": "boolean",
+   "methods": {
+    "passkey": "boolean",
+    "totp": "boolean",
+    "totpPending": "boolean"
+   },
+   "ok": "boolean",
+   "pending": "boolean",
+   "setup": "boolean",
+   "unlocked": "boolean"
+  }
+ },
+ "/api/terminals": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "account": "string",
+   "accounts": [
+    "array of",
+    "string"
+   ],
+   "available": "boolean",
+   "capacity": {
+    "max": "number",
+    "running": "number",
+    "tmux": "boolean"
+   },
+   "modes": [
+    "array of",
+    "string"
+   ],
+   "ok": "boolean",
+   "orphans": [
+    "empty array"
+   ],
+   "outside": [
+    "empty array"
+   ],
+   "projects": [
+    "empty array"
+   ],
+   "reason": "null",
+   "terminals": [
+    "empty array"
+   ]
+  }
+ },
+ "/api/projects": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "ok": "boolean",
+   "projects": [
+    "empty array"
+   ],
+   "root": "string"
+  }
+ },
+ "/api/library": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "counts": {},
+   "exists": "boolean",
+   "installed": "boolean",
+   "items": [
+    "empty array"
+   ],
+   "ok": "boolean",
+   "root": "string"
+  }
+ },
+ "/api/servers": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "ok": "boolean",
+   "servers": [
+    "empty array"
+   ]
+  }
+ },
+ "/api/v2/accounts": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "accounts": [
+    "array of",
+    {
+     "color": "string",
+     "default": "boolean",
+     "id": "string",
+     "kind": "string",
+     "label": "string"
+    }
+   ],
+   "ok": "boolean"
+  }
+ },
+ "/api/v2/attachments": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "data": {},
+   "ok": "boolean"
+  }
+ },
+ "/api/v2/changelog": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "entries": [
+    "empty array"
+   ],
+   "generatedAt": "null",
+   "ok": "boolean"
+  }
+ },
+ "/api/v2/claude-memory": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "available": "boolean",
+   "head": "string",
+   "hubs": [
+    "empty array"
+   ],
+   "ok": "boolean"
+  }
+ },
+ "/api/v2/custom-providers": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "ok": "boolean",
+   "presets": [
+    "array of",
+    {
+     "baseUrl": "string",
+     "id": "string",
+     "label": "string",
+     "modelsUrl": "string"
+    }
+   ],
+   "providers": [
+    "empty array"
+   ]
+  }
+ },
+ "/api/v2/logins": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "accounts": [
+    "array of",
+    {
+     "color": "string",
+     "default": "boolean",
+     "folder": "string",
+     "id": "string",
+     "kind": "string",
+     "label": "string",
+     "removable": "boolean",
+     "source": "string"
+    }
+   ],
+   "ok": "boolean",
+   "tools": {
+    "claude": "found or not, with the error when not",
+    "codex": "found or not, with the error when not",
+    "copilot": "found or not, with the error when not"
+   }
+  }
+ },
+ "/api/v2/shared": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "accounts": [
+    "array of",
+    {
+     "folder": "string",
+     "id": "string",
+     "kind": "string",
+     "label": "string",
+     "rows": [
+      "empty array"
+     ]
+    }
+   ],
+   "dir": "string",
+   "enabled": "boolean",
+   "instructions": "string",
+   "items": {
+    "agents": "boolean",
+    "commands": "boolean",
+    "instructions": "boolean",
+    "mcp": "boolean",
+    "skills": "boolean"
+   },
+   "mcp": {
+    "file": "string",
+    "servers": [
+     "empty array"
+    ]
+   },
+   "ok": "boolean",
+   "sources": {
+    "agents": "number",
+    "commands": "number",
+    "instructions": "boolean",
+    "skills": "number"
+   }
+  }
+ },
+ "/api/v2/mcp": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "file": "string",
+   "ok": "boolean",
+   "servers": [
+    "empty array"
+   ]
+  }
+ },
+ "/api/v2/earlier-chats": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "chats": [
+    "empty array"
+   ],
+   "ok": "boolean"
+  }
+ },
+ "/api/v2/prompts": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "ok": "boolean",
+   "prompts": [
+    "empty array"
+   ]
+  }
+ },
+ "/api/v2/push/key": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "ok": "boolean",
+   "publicKey": "string"
+  }
+ },
+ "/api/v2/push/status": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "ok": "boolean",
+   "prefs": {
+    "anyFinish": "boolean",
+    "failed": "boolean",
+    "needsYou": "boolean",
+    "review": "boolean"
+   },
+   "publicKey": "string",
+   "subscriptions": "number"
+  }
+ },
+ "/api/v2/security": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "about": {
+    "startedAt": "number"
+   },
+   "audit": [
+    "array of",
+    {
+     "at": "number",
+     "kind": "string",
+     "res": "string",
+     "what": "string",
+     "who": "string"
+    }
+   ],
+   "checklist": [
+    "array of",
+    {
+     "id": "string",
+     "note": "string",
+     "title": "string"
+    }
+   ],
+   "ok": "boolean",
+   "panicReady": "boolean",
+   "unlock": {
+    "enabled": "boolean",
+    "methods": {
+     "passkey": "boolean",
+     "totp": "boolean",
+     "totpPending": "boolean"
+    },
+    "unlocked": "boolean",
+    "until": "number"
+   }
+  }
+ },
+ "/api/v2/settings": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "ok": "boolean",
+   "settings": {
+    "accent": "string",
+    "density": "string",
+    "theme": "string"
+   }
+  }
+ },
+ "/api/v2/skills": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "ok": "boolean",
+   "skills": [
+    "empty array"
+   ]
+  }
+ },
+ "/api/v2/term": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "accounts": [
+    "array of",
+    {
+     "name": "string"
+    }
+   ],
+   "capacity": {
+    "max": "number",
+    "running": "number",
+    "tmux": "boolean"
+   },
+   "modes": [
+    "array of",
+    "string"
+   ],
+   "ok": "boolean",
+   "terminals": [
+    "empty array"
+   ]
+  }
+ },
+ "/api/v2/term/t1/transcript": {
+  "status": 404,
+  "type": "application/json",
+  "body": {
+   "code": "string",
+   "error": "string",
+   "ok": "boolean"
+  }
+ },
+ "/api/v2/nothing-here": {
+  "status": 404,
+  "type": "application/json",
+  "body": {
+   "error": "string",
+   "ok": "boolean"
+  }
+ },
+ "/v2/index.html": {
+  "status": 200,
+  "type": "text/html",
+  "body": "html"
+ },
+ "/manifest.json": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "background_color": "string",
+   "display": "string",
+   "icons": [
+    "array of",
+    {
+     "purpose": "string",
+     "sizes": "string",
+     "src": "string",
+     "type": "string"
+    }
+   ],
+   "name": "string",
+   "scope": "string",
+   "short_name": "string",
+   "start_url": "string",
+   "theme_color": "string"
+  }
+ },
+ "/fonts/Inter-variable.woff2": {
+  "status": 200,
+  "type": "font/woff2",
+  "body": "string"
+ },
+ "/fonts/JetBrainsMono.woff2": {
+  "status": 200,
+  "type": "font/woff2",
+  "body": "string"
+ },
+ "/nonexistent": {
+  "status": 404,
+  "type": "",
+  "body": "string"
+ },
+ "/server.js": {
+  "status": 404,
+  "type": "",
+  "body": "string"
+ },
+ "values": {
+  "accounts": [
+   "default",
+   "copilot",
+   "codex"
+  ],
+  "account": "default",
+  "modes": [
+   "default",
+   "acceptEdits",
+   "plan",
+   "auto",
+   "dontAsk"
+  ],
+  "available": true,
+  "capacity": {
+   "running": 0,
+   "max": 4,
+   "tmux": false
+  },
+  "logins": [
+   "default",
+   "copilot",
+   "codex"
+  ]
+ }
+}

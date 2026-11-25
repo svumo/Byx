@@ -439,6 +439,15 @@ test("--doctor on macOS: an ACL allow entry on the data folder is reported (the 
   const r = await h.run(["--doctor"]); assert.equal(h.by(r, "data").status, "warn"); assert.match(h.by(r, "data").text, /ACL allow entries \(0: group:everyone allow list,search, and 1 more\)[^]*Restart Byx/);
 });
 
+test("--doctor on macOS: the owner-allow, everyone-deny pair secure-file.js puts on the data folder is not a problem; another user's allow entry still is", { skip: process.platform === "win32" && "real POSIX modes" }, async (t) => {
+  const pair = " 0: user:me allow list,add_file,search,delete,add_subdirectory,delete_child,file_inherit,directory_inherit\n 1: group:everyone deny list,add_file,search,delete,add_subdirectory,delete_child,file_inherit,directory_inherit\n";
+  for (const [extra, status] of [["", "ok"], [" 2: user:meow allow read\n", "warn"]]) {
+    const h = macDoctor(t, { uid: REAL_UID, exec: (k) => (/^\/bin\/ls -led /.test(k) ? { stdout: "drwx------+ 2 me  staff  64 Nov 25 10:00 /d\n" + pair + extra } : undefined) });
+    fs.mkdirSync(h.dataDir, { recursive: true }); require("../secure-file").lockDownDir(h.dataDir);
+    const r = await h.run(["--doctor"]); assert.equal(h.by(r, "data").status, status, extra || "the pair alone");
+  }
+});
+
 test("doctor helpers: tailscaleVersion, the TCC-protected folders", () => {
   assert.deepEqual(DR.tailscaleVersion("1.76.1\n  go version: go1.23"), [1, 76]); assert.deepEqual(DR.tailscaleVersion("1.52"), [1, 52]); assert.equal(DR.tailscaleVersion("tailscale"), null); assert.equal(DR.tailscaleVersion(""), null);
   assert.deepEqual(DR.tccProtected("/Users/me"), ["/Users/me/Documents", "/Users/me/Desktop", "/Users/me/Downloads", "/Users/me/Library/Mobile Documents", "/Volumes"]);

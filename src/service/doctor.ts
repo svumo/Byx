@@ -249,7 +249,9 @@ async function dataDarwin(d: DoctorDeps): Promise<Check> {
   if (base.status !== "ok") return base;
   const r = await out(d, MAC.ls, ["-led", d.dataDir]);
   if (!r.ok) return { ...base, text: base.text + " (its ACL could not be read: " + firstLine(r.err) + ")" };
-  const allow = r.stdout.split("\n").filter((l) => /^\s*\d+:\s.*\sallow\s/.test(l));
+  // the owner's own allow entry is secure-file.js's (it comes with an everyone-deny entry after it, so files made there later are owner-only): not a problem
+  const mine = (l: string) => !!d.user && new RegExp("^\\s*\\d+:\\s+user:" + d.user.replace(/[.]/g, "\\.") + " (inherited )?allow ").test(l);
+  const allow = r.stdout.split("\n").filter((l) => /^\s*\d+:\s.*\sallow\s/.test(l) && !mine(l));
   if (allow.length) return { id: "data", status: "warn", text: "Data folder " + d.dataDir + " has ACL allow entries (" + allow[0]!.trim().slice(0, 80) + (allow.length > 1 ? ", and " + (allow.length - 1) + " more" : "") + "), which let others in whatever the mode says. Restart Byx: it removes them (secure-file.js)" };
   return { ...base, text: base.text + ", with no ACL allow entries" };
 }

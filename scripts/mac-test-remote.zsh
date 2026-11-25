@@ -47,7 +47,7 @@ main() {
   node --test --test-concurrency=2 --test-timeout=300000 \
     --test-reporter=spec --test-reporter-destination=stdout \
     --test-reporter=junit --test-reporter-destination=mac-results.xml \
-    "test/*.test.js"
+    "test/*.test.js" "test/parity/*.test.js"
   tests=$?
 
   echo "== done: tests exit $tests, typecheck exit $typecheck"
