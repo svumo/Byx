@@ -1,0 +1,117 @@
+"use strict";
+// The tmux backend for real (Linux, tmux 3.2 or newer; skipped elsewhere). The agent is test/fixtures/fake-agent.js (BYX_CLAUDE_BIN), which starts one marked sleep child.
+//   - two terminals survive a restart of Byx (the first Byx is killed outright) and are re-attached with the same pids, and no third agent is started
+//   - the cap (BYX_MAX_TERMINALS) recycles the terminal idle longest, and its processes are gone
+//   - Stop leaves no process behind (the agent, its child, the tmux session)
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const cp = require("node:child_process");
+
+const ROOT = path.join(__dirname, "..");
+const tmuxOk = (() => {
+  if (process.platform !== "linux") return false;
+  try { const v = /tmux\s+(\d+)\.(\d+)/.exec(cp.execFileSync("tmux", ["-V"], { encoding: "utf8" })); return !!v && (+v[1] > 3 || (+v[1] === 3 && +v[2] >= 2)); } catch { return false; }
+})();
+const SKIP = !tmuxOk && "needs Linux with tmux 3.2 or newer";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 15000, what = "condition") { const end = Date.now() + ms; for (;;) { const v = fn(); if (v) return v; if (Date.now() > end) throw new Error("timed out waiting for " + what); await sleep(50); } }
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+/** pids whose command line has every word (this user's processes, read from /proc) */
+function pidsWith(...words) {
+  const out = [];
+  for (const d of fs.readdirSync("/proc")) { if (!/^\d+$/.test(d)) continue; let c = ""; try { c = fs.readFileSync("/proc/" + d + "/cmdline", "utf8").split("\0").join(" "); } catch { continue; } if (words.every((w) => c.includes(w))) out.push(Number(d)); }
+  return out.filter((p) => p !== process.pid);
+}
+
+function setup(t, extra = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-tmux-")), sock = "byxtest" + process.pid + "x" + Math.random().toString(36).slice(2, 7), mark = String(80000 + Math.floor(Math.random() * 9000));
+  const bin = path.join(dir, "claude"); fs.copyFileSync(path.join(ROOT, "test", "fixtures", "fake-agent.js"), bin); fs.chmodSync(bin, 0o755); fs.writeFileSync(path.join(dir, "mark"), mark);      // (test only: an executable stand-in for claude, and the number its sleep child runs with)
+  const env = { ...process.env, BYX_CLAUDE_BIN: bin, BYX_TMUX: "1", BYX_TMUX_SOCKET: sock, BYX_IDLE_CLOSE_MIN: "0", ...extra };
+  delete env.INVOCATION_ID; delete env.BYX_PROFILE; delete env.TMUX;
+  const made = [];
+  const open = (o = {}) => { const { createTerminals } = require("../terminals"); const T = createTerminals({ dataDir: path.join(dir, "terminals"), env, log: () => {}, pollMs: 50, ...o }); made.push(T); return T; };
+  t.after(() => {
+    for (const T of made) { try { T.stop(); } catch { /* gone */ } }
+    try { cp.execFileSync("tmux", ["-L", sock, "kill-server"], { stdio: "ignore" }); } catch { /* no server */ }
+    for (const p of pidsWith("sleep", mark)) { try { process.kill(p, "SIGKILL"); } catch { /* gone */ } }
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  return { dir, sock, mark, env, open, agents: () => pidsWith(bin), kids: () => pidsWith("sleep", mark), sessions: () => { try { return cp.execFileSync("tmux", ["-L", sock, "ls", "-F", "#{session_name}"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n").filter(Boolean); } catch { return []; } } };
+}
+const started = (T, id) => until(() => { const t = T._T.get(id); return t && t.p && t.pid && t.sessionStarted && t.status === "idle"; }, 15000, id + " to start");
+
+test("tmux: two terminals survive a restart of Byx (killed outright) and are re-attached with the same pids; no third agent is started", { skip: SKIP, timeout: 90000 }, async (t) => {
+  const s = setup(t);
+  // the first Byx is its own process, killed with SIGKILL once both terminals run (no detach, no exit handler: the worst case)
+  const script = path.join(s.dir, "first.js");
+  fs.writeFileSync(script, [
+    "const { createTerminals } = require(" + JSON.stringify(path.join(ROOT, "terminals.js")) + ");",
+    "const T = createTerminals({ dataDir: " + JSON.stringify(path.join(s.dir, "terminals")) + ", env: process.env, log: () => {}, pollMs: 50 });",
+    "const a = T.create({ cwd: " + JSON.stringify(s.dir) + ", name: 'a' }), b = T.create({ cwd: " + JSON.stringify(s.dir) + ", name: 'b' });",
+    "const iv = setInterval(() => { const x = T._T.get(a.id), y = T._T.get(b.id); if (x.sessionStarted && y.sessionStarted && x.pid && y.pid) { clearInterval(iv); process.stdout.write(JSON.stringify({ a: [a.id, x.pid, x.sid], b: [b.id, y.pid, y.sid] }) + '\\n'); } }, 50);",
+  ].join("\n"));
+  const child = cp.spawn(process.execPath, [script], { env: s.env, stdio: ["ignore", "pipe", "inherit"] });
+  let out = ""; child.stdout.on("data", (d) => { out += d; });
+  const first = JSON.parse(await until(() => out.includes("\n") && out.split("\n")[0], 30000, "the first Byx"));
+  await sleep(600);      // (terminals.json is written 300 ms after a change)
+  child.kill("SIGKILL"); await new Promise((r) => child.on("exit", r));
+  assert.ok(alive(first.a[1]) && alive(first.b[1]), "both agents outlived the Byx that started them");
+  assert.deepEqual(s.sessions().sort(), ["byx-" + first.a[0], "byx-" + first.b[0]].sort());
+  const before = s.agents().sort((x, y) => x - y);
+  assert.equal(before.length, 2, "two agents run"); assert.equal(s.kids().length, 2, "with one child each");
+
+  // the next Byx: re-attaches both, with the same pids and conversations, and a working screen
+  const T = s.open();
+  for (const k of ["a", "b"]) {
+    const [id, pid, sid] = first[k], r = await until(() => T._T.get(id).p && T._T.get(id), 15000, id + " re-attached");
+    assert.equal(r.pid, pid, id + ": the same agent pid"); assert.equal(r.sid, sid, id + ": the same conversation");
+    await until(() => r.sessionStarted && r.status === "idle", 10000, id + " idle again");
+    assert.match(r.buf, /fake agent \d+ ready/, id + ": the screen was seeded from the session");
+  }
+  assert.deepEqual(s.agents().sort((x, y) => x - y), before, "no third agent was started, and none restarted");
+  assert.equal(s.kids().length, 2);
+  // typing still reaches the agent through the new client
+  await T.typeLine(first.a[0], "hello there");
+  await until(() => /you said: hello there/.test(T._T.get(first.a[0]).buf), 10000, "the echo");
+  // a resume of a re-attached terminal is a no-op; a fresh Byx's launch of a running session attaches instead of starting a second one
+  T.resume(first.a[0]); assert.equal(s.agents().length, 2);
+  assert.deepEqual(T.orphans(), [], "no orphans: every session has its terminal");
+  assert.deepEqual(T.capacity(), { running: 2, max: 4, tmux: true });
+});
+
+test("tmux: the cap recycles the terminal idle longest, and its whole session goes", { skip: SKIP, timeout: 90000 }, async (t) => {
+  const s = setup(t, { BYX_MAX_TERMINALS: "2" });
+  const T = s.open();
+  const a = T.create({ cwd: s.dir, name: "a" }); await started(T, a.id);
+  await sleep(100);
+  const b = T.create({ cwd: s.dir, name: "b" }); await started(T, b.id);
+  T._T.get(a.id).idleSince = Date.now() - 60000; T._T.get(b.id).idleSince = Date.now() - 1000;
+  const aPid = T._T.get(a.id).pid;
+  const c = T.create({ cwd: s.dir, name: "c" }); await started(T, c.id);
+  await until(() => !alive(aPid), 10000, "a's agent to end");
+  assert.equal(T._T.get(a.id).p, null); assert.equal(T.info(T._T.get(a.id)).closedIdle.why, "recycled");
+  assert.ok(T._T.get(b.id).p); await until(() => s.agents().length === 2 && s.kids().length === 2, 10000, "two agents and two children");
+  assert.deepEqual(s.sessions().sort(), ["byx-" + b.id, "byx-" + c.id].sort(), "a's tmux session is gone");
+});
+
+test("tmux: Stop leaves no process behind (the agent, its child and the session); an orphan session is listed and stopped the same way", { skip: SKIP, timeout: 90000 }, async (t) => {
+  const s = setup(t);
+  const T = s.open();
+  const a = T.create({ cwd: s.dir, name: "a" }); await started(T, a.id);
+  assert.equal(s.kids().length, 1);
+  T.kill(a.id);
+  await until(() => s.agents().length === 0 && s.kids().length === 0 && s.sessions().length === 0, 10000, "everything to end");
+  // an orphan: a terminal removed while Byx was away (here: its row dropped from a second Byx's state)
+  const b = T.create({ cwd: s.dir, name: "b" }); await started(T, b.id);
+  T.detach(); await sleep(600);
+  const state = path.join(s.dir, "terminals", "terminals.json"), rows = JSON.parse(fs.readFileSync(state, "utf8"));
+  fs.writeFileSync(state, JSON.stringify(Array.isArray(rows) ? rows.filter((r) => r.id !== b.id) : { ...rows, terminals: (rows.terminals || []).filter((r) => r.id !== b.id) }));
+  const T2 = s.open();
+  await until(() => T2.orphans().length === 1, 5000, "the orphan");
+  assert.equal(T2.orphans()[0].name, "byx-" + b.id);
+  assert.equal(T2.stopOrphan("byx-" + b.id), true);
+  await until(() => s.agents().length === 0 && s.kids().length === 0 && s.sessions().length === 0, 10000, "the orphan to end");
+});
