@@ -108,3 +108,13 @@ test("idle closing: a terminal idle past BYX_IDLE_CLOSE_MIN closes on the tick, 
   detach(); assert.equal(tt.viewers, 0); assert.ok(CAP.recentlyViewed(tt, Date.now()), "and for 5 minutes after it closes");
   detach(); assert.equal(tt.viewers, 0, "a second detach does not count twice");
 });
+
+test("the page: capacityText says 'N of M running'; closedIdleText labels only a stopped row Byx closed", async () => {
+  const { pathToFileURL } = require("node:url");
+  const F = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "fleet.js")).href);
+  assert.equal(F.capacityText({ running: 2, max: 4 }), "2 of 4 running"); assert.equal(F.capacityText(null), ""); assert.equal(F.capacityText({ running: 1 }), "");
+  assert.equal(F.closedIdleText({ live: false, closedIdle: { why: "idle", at: 1 } }), "closed (idle), resume to continue");
+  assert.match(F.closedIdleText({ live: false, closedIdle: { why: "recycled", at: 1 } }), /resume to continue$/);
+  assert.equal(F.closedIdleText({ live: true, closedIdle: { why: "idle", at: 1 } }), ""); assert.equal(F.closedIdleText({ live: false }), "");
+  assert.equal(F.buildAgents({ terminals: [{ id: "t1", cwd: "/p", live: false, status: "stopped", closedIdle: { why: "idle", at: 1 } }] })[0].closedNote, "closed (idle), resume to continue");
+});

@@ -143,7 +143,7 @@ export function createTmux(o: TmuxOpts) {
     return p;
   }
   /** The scrollback and screen of a session, with its colours, for a fresh emulator. */
-  const capture = (name: string): string => (tryRun(["capture-pane", "-p", "-e", "-S", "-", "-t", "=" + name + ":"]) || "").replace(/\n+$/, "").replace(/\n/g, "\r\n");
+  const capture = (name: string): string => (tryRun(["capture-pane", "-ep", "-S", "-", "-t", "=" + name + ":"]) || "").replace(/\n+$/, "").replace(/\n/g, "\r\n");
   /** End a session (tmux sends its pane SIGHUP). */
   const kill = (name: string): void => { tryRun(["kill-session", "-t", "=" + name]); };
 

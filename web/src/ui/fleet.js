@@ -223,7 +223,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
             tile("Folder", proj ? proj.name : baseName(a.cwd) || "Home"), tile(a.kind === "claude" ? "Turns" : "Last active", a.kind === "claude" ? String(a.turns || 0) : relTime(a.lastAt) || "")])),
       outsideNote(a),
       a.needsInput ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, "Waiting for you"), h("span", null, a.needsInput.message || "A permission prompt is open in this terminal.")) : null,
-      a.closedNote ? h("div", { class: "fd-note" }, h("b", null, "Closed by Byx"), h("span", null, "It was idle, so Byx " + (t && t.closedIdle && t.closedIdle.why === "recycled" ? "closed it to make room for a new chat" : "closed it to save memory") + ". The conversation is kept: Resume carries it on.")) : null,
+      a.closedNote ? h("div", { class: "fd-note" }, h("b", null, ...byxText("Closed by Byx")), h("span", null, ...byxText("It was idle, so Byx " + (t && t.closedIdle && t.closedIdle.why === "recycled" ? "closed it to make room for a new chat" : "closed it to save memory") + ". The conversation is kept: Resume carries it on."))) : null,
       a.error ? h("div", { class: "fd-note fd-note--err" }, h("b", null, "Last error"), h("span", null, String(a.error).slice(0, 300))) : null,
       a.source === "outside" ? null : attachedSection());
   }
@@ -242,7 +242,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     // tmux sessions of Byx's that no terminal owns (a row removed while it ran, or a crash): listed with Stop, which ends the whole session
     const orphans = info.orphans || [];
     if (orphans.length) content.append(h("div", { class: "banner" }, h("b", null, orphans.length + " terminal session" + (orphans.length === 1 ? "" : "s") + " with no chat"),
-      h("span", null, "Still running in Byx's tmux, but no terminal here owns " + (orphans.length === 1 ? "it" : "them") + ". Stop ends the session and everything it started."),
+      h("span", null, ...byxText("Still running in Byx's tmux, but no terminal here owns " + (orphans.length === 1 ? "it" : "them") + ". Stop ends the session and everything it started.")),
       ...orphans.map((o) => h("span", { class: "srvitem" }, h("span", { class: "mono" }, o.name + (o.pid ? " · PID " + o.pid : "")), armedButton({ label: "Stop", confirmLabel: "Confirm stop", variant: "danger", onConfirm: async () => { const r = await killOrphan(o.name); say(r && r.ok ? "Stopped " + o.name + "." : (r && r.error) || "Could not stop " + o.name + "."); refreshTerms(); } })))));
     if (!list.length) { content.append(h("div", { class: "empty" }, h("b", null, "No terminals"), h("p", null, "Terminals you started (Claude Code, GitHub Copilot or OpenAI Codex) appear here, and stay here after a restart so they can be resumed."))); return; }
     const rows = agentsOf(st).filter((a) => a.source === "terminal");

@@ -3,6 +3,7 @@
 // inline card with one button per numbered line on the screen; the header carries Stop (Esc). Talks to the server over the shared /ws (v2_term_*)
 // and the transcript HTTP route.
 import "../term.css";
+import { byxText } from "../lib/brand.js";
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { chip, segmented, meter, menu, menuButton, sidebarToggle } from "../components.js";
@@ -268,7 +269,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
         h("button", { class: "btn btn--primary", type: "button", onClick: () => setTab("term") }, "Open Terminal")));
     }
     if (s.status === "stopped") {
-      banners.append(h("div", { class: "tbanner" }, h("span", { class: "dot dot--stopped" }), h("span", { class: "tb-t" }, h("b", null, s.closedIdle ? "Closed (idle), resume to continue. " : "This terminal has no running process. "), h("span", null, (s.closedIdle ? (s.closedIdle.why === "recycled" ? "Byx closed it to make room for a new chat. " : "Byx closed it after it sat idle. ") : "") + "The history below is read from its session file. Resume starts " + who(s) + " again" + (acct ? " on " + acct : "") + ".")),
+      banners.append(h("div", { class: "tbanner" }, h("span", { class: "dot dot--stopped" }), h("span", { class: "tb-t" }, h("b", null, s.closedIdle ? "Closed (idle), resume to continue. " : "This terminal has no running process. "), h("span", null, ...byxText((s.closedIdle ? (s.closedIdle.why === "recycled" ? "Byx closed it to make room for a new chat. " : "Byx closed it after it sat idle. ") : "") + "The history below is read from its session file. Resume starts " + who(s) + " again" + (acct ? " on " + acct : "") + "."))),
         h("button", { class: "btn btn--primary", type: "button", onClick: () => call({ type: "v2_term_resume", id: curId }, "Resuming…") }, "Resume")));
     }
     banners.hidden = !banners.childElementCount;

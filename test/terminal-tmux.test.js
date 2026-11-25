@@ -1,5 +1,5 @@
 "use strict";
-// The tmux backend for real (Linux, tmux 3.2 or newer; skipped elsewhere). The agent is test/fixtures/fake-agent.js (BYX_CLAUDE_BIN), which starts one marked sleep child.
+// The tmux backend for real (Linux, tmux 3.2 or newer; skipped elsewhere). The agent is test/fixtures/tmux-agent.js (BYX_CLAUDE_BIN), which starts one marked sleep child.
 //   - two terminals survive a restart of Byx (the first Byx is killed outright) and are re-attached with the same pids, and no third agent is started
 //   - the cap (BYX_MAX_TERMINALS) recycles the terminal idle longest, and its processes are gone
 //   - Stop leaves no process behind (the agent, its child, the tmux session)
@@ -28,7 +28,7 @@ function pidsWith(...words) {
 
 function setup(t, extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-tmux-")), sock = "byxtest" + process.pid + "x" + Math.random().toString(36).slice(2, 7), mark = String(80000 + Math.floor(Math.random() * 9000));
-  const bin = path.join(dir, "claude"); fs.copyFileSync(path.join(ROOT, "test", "fixtures", "fake-agent.js"), bin); fs.chmodSync(bin, 0o755); fs.writeFileSync(path.join(dir, "mark"), mark);      // (test only: an executable stand-in for claude, and the number its sleep child runs with)
+  const bin = path.join(dir, "claude"); fs.copyFileSync(path.join(ROOT, "test", "fixtures", "tmux-agent.js"), bin); fs.chmodSync(bin, 0o755); fs.writeFileSync(path.join(dir, "mark"), mark);      // (test only: an executable stand-in for claude, and the number its sleep child runs with)
   const env = { ...process.env, BYX_CLAUDE_BIN: bin, BYX_TMUX: "1", BYX_TMUX_SOCKET: sock, BYX_IDLE_CLOSE_MIN: "0", ...extra };
   delete env.INVOCATION_ID; delete env.BYX_PROFILE; delete env.TMUX;
   const made = [];
