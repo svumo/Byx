@@ -267,6 +267,7 @@ const server = http.createServer((req, res) => {
 
 // The messages of both sockets, typed (src/protocol.ts): each one is checked for its type and basic shape before it is handed on. The frame caps stay written out here (the release gate reads them); protocol.ts names the same numbers.
 const PROTOCOL = require("./src/protocol.ts");
+const { wire } = require("./src/lib/wire.ts");      // a message that goes to several sockets is stringified once (src/lib/wire.ts)
 const wss = new WebSocketServer({ noServer: true, maxPayload: 12 << 20 });
 server.on("upgrade", (req, socket, head) => {
   const gate = GATE.checkUpgrade(req);                       // the same gate as HTTP (gate.js): /ws and /term-ws need identity + second factor + same-origin
@@ -278,7 +279,7 @@ server.on("upgrade", (req, socket, head) => {
 const tws = new WebSocketServer({ noServer: true, maxPayload: 128 << 10 });
 tws.on("connection", (ws, req) => {
   const id = String(new URL(req.url, "http://x").searchParams.get("id") || "");
-  const send = (o) => { if (ws.readyState !== 1) return; if (ws.bufferedAmount > 8 << 20) return ws.terminate(); ws.send(JSON.stringify(o)); };
+  const send = (o) => { if (ws.readyState !== 1) return; if (ws.bufferedAmount > 8 << 20) return ws.terminate(); ws.send(wire(o)); };
   const off = /^t\d{1,8}$/.test(id) ? TERMS.attach(id, send) : null;
   if (!off) { ws.close(4404, "no such terminal"); return; }
   send({ type: "csrf", token: GATE.csrfToken(req) });          // the page puts this in every "in" message
@@ -298,7 +299,7 @@ wss.on("connection", (ws, req) => {
   ws.send(JSON.stringify({ type: "ver", v: VERSION }));      // the page reloads when this differs from the one it first saw (a deploy, which restarts the server)
   ws.send(JSON.stringify({ type: "csrf", token: GATE.csrfToken(req) }));      // the page puts this in every message that changes anything (SG-3)
   ws.on("close", () => clients.delete(ws));
-  const reply = (o) => ws.readyState === 1 && ws.send(JSON.stringify(o));
+  const reply = (o) => ws.readyState === 1 && ws.send(wire(o));
   ws.on("message", async (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (!GATE.wsAllowed(req, m, "ws")) return reply({ type: "v2_denied", ...(m.rid !== undefined ? { rid: m.rid } : {}), ok: false, error: "forbidden: reload the page and try again" });   // SG-3: no valid token, nothing happens
