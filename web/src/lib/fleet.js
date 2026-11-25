@@ -28,6 +28,11 @@ export function closedIdleText(t) {
   if (t.closedIdle.why === "memory") return "closed (memory limit), resume to continue";
   return t.closedIdle.why === "recycled" ? "closed (idle, to make room), resume to continue" : "closed (idle), resume to continue";
 }
+/** Why a row was closed by Byx, for the Fleet drawer under "Closed by Byx". */
+export function closedWhy(t) {
+  const why = t && t.closedIdle ? t.closedIdle.why : "";
+  return why === "memory" ? "It used too much memory, or the machine ran short of it" : why === "recycled" ? "It was idle, and a new chat needed its place" : "It was idle, and closing it saves memory";
+}
 /** "2.5 GB", "700 MB" (the same rounding as the server's capacity.ts sizeText). */
 export function memText(b) {
   if (!Number.isFinite(b) || b < 0) return "";
@@ -37,7 +42,7 @@ export function memText(b) {
 export function memWarnText(t) {
   const w = t && t.memWarn;
   if (!w || !t.live || !(w.max > 0) || !(w.rss >= 0)) return "";
-  return "Uses " + memText(w.rss) + " of its " + memText(w.max) + " memory limit. Byx closes it if it stays over the limit (Resume carries it on).";
+  return "Uses " + memText(w.rss) + " of its " + memText(w.max) + " memory limit. It is closed if it stays over the limit (Resume carries it on).";
 }
 export const STATUS_ORDER = { needs: 0, failed: 1, running: 2, idle: 3, stopped: 4 };
 

@@ -232,9 +232,10 @@ test("the page: a row closed for memory says so; memWarnText only for a running 
   const { pathToFileURL } = require("node:url");
   const F = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "fleet.js")).href);
   assert.equal(F.closedIdleText({ live: false, closedIdle: { why: "memory", at: 1 } }), "closed (memory limit), resume to continue");
-  assert.equal(F.memWarnText({ live: true, memWarn: { rss: 2.6 * G, max: 3 * G } }), "Uses 2.6 GB of its 3 GB memory limit. Byx closes it if it stays over the limit (Resume carries it on).");
+  assert.equal(F.memWarnText({ live: true, memWarn: { rss: 2.6 * G, max: 3 * G } }), "Uses 2.6 GB of its 3 GB memory limit. It is closed if it stays over the limit (Resume carries it on).");
   assert.equal(F.memWarnText({ live: false, memWarn: { rss: 2.6 * G, max: 3 * G } }), ""); assert.equal(F.memWarnText({ live: true }), ""); assert.equal(F.memWarnText({ live: true, memWarn: { rss: 1, max: 0 } }), "");
   assert.equal(F.memText(700 * M), "700 MB"); assert.equal(F.memText(1.5 * G), CAP.sizeText(1.5 * G), "the same rounding as the server");
+  assert.match(F.closedWhy({ closedIdle: { why: "memory" } }), /too much memory/); assert.match(F.closedWhy({ closedIdle: { why: "recycled" } }), /new chat needed its place/); assert.match(F.closedWhy({ closedIdle: { why: "idle" } }), /^It was idle/);
   assert.match(F.buildAgents({ terminals: [{ id: "t1", cwd: "/p", live: true, status: "idle", memWarn: { rss: 900 * M, max: G } }] })[0].memNote, /^Uses 900 MB of its 1 GB memory limit/);
 });
 
