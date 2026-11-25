@@ -115,3 +115,17 @@ test("tmux: Stop leaves no process behind (the agent, its child and the session)
   assert.equal(T2.stopOrphan("byx-" + b.id), true);
   await until(() => s.agents().length === 0 && s.kids().length === 0 && s.sessions().length === 0, 10000, "the orphan to end");
 });
+
+test("tmux: with the macOS socket folder (<data>/tmux, TMUX_TMPDIR) every call reaches the same server; the folder is owner-only", { skip: SKIP, timeout: 30000 }, async (t) => {
+  const { createTmux, socketPath } = require("../src/terminals/tmux.ts");
+  const dir = fs.mkdtempSync("/tmp/byxs-"), sock = "byxtest" + process.pid + "s", env = { ...process.env }; delete env.TMUX_TMPDIR; delete env.TMUX;
+  const lines = [], tx = createTmux({ bin: TMUX, dataDir: dir, socket: sock, env, log: (l) => lines.push(l), platform: "darwin" });
+  t.after(() => { try { tx.run(["kill-server"]); } catch { /* gone */ } fs.rmSync(dir, { recursive: true, force: true }); });
+  assert.equal(tx.socketDir, path.join(dir, "tmux")); assert.deepEqual(lines, []);
+  assert.equal(fs.statSync(tx.socketDir).mode & 0o777, 0o700);
+  tx.run(["new-session", "-d", "-s", "byx-t1", "-x", "80", "-y", "24", "--", "sleep", "30"]);
+  assert.ok(fs.existsSync(socketPath(tx.socketDir, process.getuid(), sock)), "the socket is in <data>/tmux/tmux-<uid>/");
+  assert.equal(fs.existsSync(path.join("/tmp", "tmux-" + process.getuid(), sock)), false, "and not in /tmp");
+  assert.deepEqual(tx.list().map((p) => p.name), ["byx-t1"]); assert.ok(tx.alive("byx-t1"));
+  tx.kill("byx-t1"); await until(() => !tx.alive("byx-t1"), 5000, "the session to end");
+});
