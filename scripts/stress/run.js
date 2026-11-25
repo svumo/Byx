@@ -16,6 +16,7 @@
 //                                     writes <root>/out/<label>.jsonl and <label>.json (a summary). Stops early, exit 3, when <root>/ABORT exists.
 // --root defaults to two folders above this file's repo (the layout <root>/byx = this checkout).
 const fs = require("fs"), path = require("path"), os = require("os"), cp = require("child_process"), crypto = require("crypto"), http = require("http");
+const SF = require("../../secure-file.js");      // files with secrets (the instance's authenticator seed, token, session) through the one permissions helper
 const BYX = path.join(__dirname, "..", "..");
 const argv = process.argv.slice(2), cmd = argv[0], pos = [], opt = {};
 for (let i = 1; i < argv.length; i++) { if (argv[i].startsWith("--")) { opt[argv[i].slice(2)] = argv[i + 1]; i++; } else pos.push(argv[i]); }
@@ -41,11 +42,11 @@ function b32(buf) { const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; let bits = 0, 
 function hotp(key, counter) { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(counter)); const h = crypto.createHmac("sha1", key).update(b).digest(); const off = h[h.length - 1] & 15; return String(((h.readUInt32BE(off) & 0x7fffffff) % 1e6)).padStart(6, "0"); }
 
 function prep() {
-  for (const d of Object.values(P)) if (d !== P.abort) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+  for (const d of Object.values(P)) if (d !== P.abort) { fs.mkdirSync(d, { recursive: true }); SF.lockDownDir(d); }
   const secretF = path.join(P.inst, "secret.hex");
-  if (!fs.existsSync(secretF)) fs.writeFileSync(secretF, crypto.randomBytes(20).toString("hex"), { mode: 0o600 });
-  fs.writeFileSync(path.join(P.inst, "totp"), b32(Buffer.from(fs.readFileSync(secretF, "utf8"), "hex")) + "\n", { mode: 0o600 });
-  const tok = path.join(P.home, ".byx-token"); if (!fs.existsSync(tok)) fs.writeFileSync(tok, crypto.randomBytes(24).toString("hex"), { mode: 0o600 });
+  if (!fs.existsSync(secretF)) SF.writeSecretFile(secretF, crypto.randomBytes(20).toString("hex"));
+  SF.writeSecretFile(path.join(P.inst, "totp"), b32(Buffer.from(fs.readFileSync(secretF, "utf8"), "hex")) + "\n");
+  const tok = path.join(P.home, ".byx-token"); if (!fs.existsSync(tok)) SF.writeSecretFile(tok, crypto.randomBytes(24).toString("hex"));
   fs.mkdirSync(path.join(P.home, ".byx"), { recursive: true });
   const data = path.join(P.inst, "data");
   if (opt.data && !fs.existsSync(data)) fs.cpSync(opt.data, data, { recursive: true });
@@ -54,10 +55,10 @@ function prep() {
   // the copy's accounts plus "stress" (its own config folder: replayed transcripts go there, never into a real account's)
   const accF = path.join(data, "accounts.json"); let acc = { accounts: [] }; try { acc = JSON.parse(fs.readFileSync(accF, "utf8")); } catch { /* none */ }
   if (!acc.accounts.some((x) => x.id === "stress")) acc.accounts.push({ id: "stress", label: "stress", configDir: P.cfg });
-  fs.writeFileSync(accF, JSON.stringify(acc, null, 2), { mode: 0o600 });
-  if (opt["settings-login"]) { const sf = path.join(data, "settings.json"); try { const s = JSON.parse(fs.readFileSync(sf, "utf8")); if (s[opt["settings-login"]]) { s[ID["tailscale-user-login"]] = s[opt["settings-login"]]; delete s[opt["settings-login"]]; fs.writeFileSync(sf, JSON.stringify(s), { mode: 0o600 }); } } catch { /* no settings */ } }
+  SF.writeSecretFile(accF, JSON.stringify(acc, null, 2));
+  if (opt["settings-login"]) { const sf = path.join(data, "settings.json"); try { const s = JSON.parse(fs.readFileSync(sf, "utf8")); if (s[opt["settings-login"]]) { s[ID["tailscale-user-login"]] = s[opt["settings-login"]]; delete s[opt["settings-login"]]; SF.writeSecretFile(sf, JSON.stringify(s)); } } catch { /* no settings */ } }
   const mem = path.join(P.inst, "memory"); if (opt.memory && !fs.existsSync(mem)) fs.cpSync(opt.memory, mem, { recursive: true });
-  for (const d of ["library", "ssh", "wt"]) fs.mkdirSync(path.join(P.inst, d), { recursive: true, mode: 0o700 });
+  for (const d of ["library", "ssh", "wt"]) { fs.mkdirSync(path.join(P.inst, d), { recursive: true }); SF.lockDownDir(path.join(P.inst, d)); }
   const n = Number(opt.terminals || 5);
   for (let i = 1; i <= n; i++) {
     const dir = path.join(P.repos, "s" + i);
@@ -80,7 +81,7 @@ function prep() {
     BYX_STRESS_PROBE: path.join(P.out, "probe.jsonl"), LANG: "C.UTF-8", TERM: "xterm-256color", COLORTERM: "truecolor",
     XDG_RUNTIME_DIR: "/run/user/" + uid, DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/" + uid + "/bus",
   };
-  fs.writeFileSync(ENVF, Object.entries(env).map(([k, v]) => k + "=" + v).join("\n") + "\n", { mode: 0o600 });
+  SF.writeSecretFile(ENVF, Object.entries(env).map(([k, v]) => k + "=" + v).join("\n") + "\n");
   console.log(JSON.stringify({ root: ROOT, port: env.PORT, repos: n, data, env: ENVF }));
 }
 
@@ -113,7 +114,7 @@ async function login() {
   const m = /byx_step=[^;]+/.exec([].concat(r.headers["set-cookie"] || []).join(";")); if (!m) throw new Error("unlock failed: " + r.status + " " + r.body.slice(0, 200));
   const st = await req("GET", "/api/stepup", null, { raw: true, headers: { cookie: m[0], "x-forwarded-proto": "https" } });
   const ses = { cookie: m[0], csrf: (st.json && st.json.csrf) || "", step, at: Date.now(), port: Number(readEnv().PORT) };
-  fs.writeFileSync(SES, JSON.stringify(ses), { mode: 0o600 }); console.log(JSON.stringify({ ok: true, csrf: !!ses.csrf }));
+  SF.writeSecretFile(SES, JSON.stringify(ses)); console.log(JSON.stringify({ ok: true, csrf: !!ses.csrf }));
 }
 async function open(n) {
   const from = Number(opt.from || 1), outR = [];
