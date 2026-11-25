@@ -79,8 +79,9 @@ let libCache = { at: 0, v: null };
 const libScan = () => { if (Date.now() - libCache.at > 10000) libCache = { at: Date.now(), v: LIBRARY.scan() }; return libCache.v; };
 // Git repos under the projects root, offered as projects in the new-chat picker and the Projects tab. BYX_PROJECTS overrides the root (default ~/Documents/github).
 const PROJECTS_ROOT = DIRS.projects;
+const WT_ROOT = process.env.BYX_WT_ROOT || path.join(HOME, "byx-worktrees");      // Byx's own worktrees for chats (v2/terminal-bridge.js): its worktrees are never listed as projects, even inside the projects root
 let projCache = { at: 0, v: [] };
-const projScan = () => { if (Date.now() - projCache.at > 5000) projCache = { at: Date.now(), v: scanProjects(PROJECTS_ROOT) }; return projCache.v; };
+const projScan = () => { if (Date.now() - projCache.at > 5000) projCache = { at: Date.now(), v: scanProjects(PROJECTS_ROOT, { skip: [WT_ROOT] }) }; return projCache.v; };
 // ---- Terminals: real interactive `claude` sessions in pseudo-terminals Byx owns (terminals.js; the v2 console is web/src/ui/termView.js).
 // Done-detection and replies come from Claude Code hooks, not screen scraping. New chats are made through the console's own v2_term_create message (v2/terminal-bridge.js).
 const { createTerminals } = require("./terminals");

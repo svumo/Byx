@@ -1,6 +1,6 @@
 // Lists the git repos under the projects root (default ~/Documents/github) so the UI can offer them as projects.
-// Read-only and cheap: it only looks at <repo>/.git/HEAD and .git/config. A linked git worktree (its .git is a FILE, "gitdir: <path>") is a project too: one directly
-// under the root, and every worktree of a listed repo wherever it lives (read from <repo>/.git/worktrees/*/gitdir, and only when the worktree's own .git points back).
+// Read-only and cheap: it only looks at <repo>/.git/HEAD and .git/config. A linked git worktree directly under the root (its .git is a FILE, "gitdir: <path>")
+// is a project too. Worktrees elsewhere (~/wt/..., Byx's own byx-worktrees) are not listed: on a real machine there are dozens of them.
 const fs = require("fs"), path = require("path"), { spawnSync } = require("child_process");
 const { scrubEnv } = require("./child-env");
 
@@ -39,38 +39,16 @@ function gitDirsOf(dir) {
 // one spelling of a path for comparing (links and Windows 8.3 short names resolved; case folded where the file system ignores it)
 const key = (p) => { let r = path.resolve(p); try { r = fs.realpathSync.native(r); } catch { /* not there: compared as written */ } return process.platform === "win32" || process.platform === "darwin" ? r.toLowerCase() : r; };
 
-// The linked worktrees of one repo (its <common>/worktrees/<n>/gitdir names the worktree's .git file), each only when that folder's .git points back at the same entry.
-function worktreesOf(common) {
-  let ents; try { ents = fs.readdirSync(path.join(common, "worktrees"), { withFileTypes: true }); } catch { return []; }
-  const out = [];
-  for (const e of ents) {
-    if (!e.isDirectory()) continue;
-    const entry = path.join(common, "worktrees", e.name);
-    let gf; try { gf = fs.readFileSync(path.join(entry, "gitdir"), "utf8").trim(); } catch { continue; }
-    if (!gf) continue;
-    const dir = path.dirname(path.resolve(entry, gf)), g = gitDirsOf(dir);
-    if (g && g.linked && key(g.gitDir) === key(entry)) out.push({ dir, g });
-  }
-  return out;
-}
-
-function scanProjects(root) {
+// skip: folders whose worktrees are never listed (Byx's own worktree folder for chats, BYX_WT_ROOT); a real repo in one still is
+function scanProjects(root, { skip = [] } = {}) {
   let ents; try { ents = fs.readdirSync(root, { withFileTypes: true }); } catch { return []; }
-  const out = [], seen = new Set(), names = new Set();
-  const add = (name, dir, g, extra) => { const k = key(dir); if (seen.has(k)) return; seen.add(k); names.add(name.toLowerCase()); out.push({ name, path: dir, branch: branchOf(g.gitDir), repo: remoteOf(g.common), ...extra }); };
-  const repos = [];
+  const out = [], seen = new Set(), never = skip.filter(Boolean).map(key);
   for (const e of ents) {
     if (e.name.startsWith(".")) continue;
     const dir = path.join(root, e.name), g = gitDirsOf(dir);      // (statSync follows links: a repo folder can be a junction/symlink, which readdir reports as "not a directory")
     if (!g) continue;
-    add(e.name, dir, g, g.linked ? { worktree: true } : {});
-    if (!g.linked) repos.push({ name: e.name, g });
-  }
-  // a listed repo's worktrees elsewhere (~/wt/..., Byx's own byx-worktrees): named after their folder, or "<folder> (<repo>)" when that name is taken
-  for (const r of repos) for (const w of worktreesOf(r.g.common)) {
-    let name = path.basename(w.dir); if (names.has(name.toLowerCase())) name = name + " (" + r.name + ")";
-    for (let n = 2; names.has(name.toLowerCase()); n++) name = path.basename(w.dir) + " (" + r.name + " " + n + ")";
-    add(name, w.dir, w.g, { worktree: true, of: r.name });
+    const k = key(dir); if (seen.has(k) || (g.linked && never.some((n) => k.startsWith(n + path.sep)))) continue; seen.add(k);
+    out.push({ name: e.name, path: dir, branch: branchOf(g.gitDir), repo: remoteOf(g.common), ...(g.linked ? { worktree: true } : {}) });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 }
