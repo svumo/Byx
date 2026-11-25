@@ -14,6 +14,9 @@
 //                   "codex=work:Codex work:D:\\codex-work"); the folder is that login's COPILOT_HOME / CODEX_HOME.
 //   kind "api":     a provider added in Settings (v2/custom-providers.js): a Claude Code terminal pointed at another endpoint.
 //
+// The table itself is one immutable snapshot in src/accounts/store.ts: configure and setExtra build a whole new list and swap it in (checked first, so a bad
+// list leaves the old table), and subscribe(fn) hears about each swap. Nothing outside holds a copy that has to be patched in place.
+//
 // Colours come from the id (a hash), never from a list of people. Every lookup by id returns null for an id that is not in the table;
 // callers treat null one way: they refuse the request.
 const fs = require("fs"), path = require("path");
@@ -21,6 +24,7 @@ const fs = require("fs"), path = require("path");
 const FALLBACK_COLOR = "#8a8e9c";
 const ID = /^[A-Za-z0-9_-]{1,20}$/;
 const { ACCOUNT_RESERVED: RESERVED } = require("./src/lib/reserved.ts");   // the shared names plus "codex"; "default" is the one built-in Claude id
+const { createStore } = require("./src/accounts/store.ts");
 
 /** A colour for an id: FNV-1a hash -> hue, fixed saturation and lightness, as #rrggbb. The same id always gets the same colour (web/src/lib/accounts.js has the same function). */
 function colorFor(id) {
@@ -74,48 +78,64 @@ function load(env = process.env) {
 
 const COPILOT = Object.freeze({ id: "copilot", kind: "copilot", label: "GitHub Copilot", dir: null, color: colorFor("copilot"), default: false, terminal: Object.freeze({ cli: "copilot", dir: ".copilot" }) });
 const CODEX = Object.freeze({ id: "codex", kind: "codex", label: "OpenAI Codex", dir: null, color: colorFor("codex"), default: false, terminal: Object.freeze({ cli: "codex", dir: ".codex" }) });
-let ROWS = [], BY_ID = new Map(), EXTRA = [], CLIS = [];       // ROWS: Claude logins; CLIS: further Copilot / Codex logins listed by the person
-const all = () => [...ROWS, COPILOT, CODEX, ...CLIS, ...EXTRA];
-const reindex = () => { BY_ID = new Map(all().map((r) => [r.id, r])); };
-
-/** (Re)build the table. `spec` is the BYX_ACCOUNTS text (or a parsed list); left out, the environment and the data file are read. Called once at start-up; tests call it with their own. */
-function configure(spec) {
-  const entries = Array.isArray(spec) ? dedupe(spec.map(cleanEntry)) : typeof spec === "string" ? parseAccounts(spec) : load();
+/** The logins part of the table (everything but the providers), from the parsed entries: the default Claude login first, the other Claude logins,
+ *  Copilot and Codex, then the further Copilot / Codex logins listed by the person. */
+function loginRows(entries) {
   const claude = entries.filter((e) => e.kind === "claude");
   const own = claude.find((e) => e.id === "default");
   const rows = [{ id: "default", kind: "claude", label: own ? own.label : "Claude", dir: own ? own.dir : null, default: true }, ...claude.filter((e) => e.id !== "default").map((e) => ({ id: e.id, kind: "claude", label: e.label, dir: e.dir, default: false }))];
-  ROWS = rows.map((r) => Object.freeze({ ...r, color: colorFor(r.id) }));
-  CLIS = entries.filter((e) => e.kind !== "claude").map((e) => Object.freeze({ id: e.id, kind: e.kind, label: e.label, dir: e.dir, default: false, color: colorFor(e.id), terminal: Object.freeze({ cli: e.kind, dir: e.kind === "codex" ? ".codex" : ".copilot" }) }));
-  reindex();
+  const clis = entries.filter((e) => e.kind !== "claude").map((e) => Object.freeze({ id: e.id, kind: e.kind, label: e.label, dir: e.dir, default: false, color: colorFor(e.id), terminal: Object.freeze({ cli: e.kind, dir: e.kind === "codex" ? ".codex" : ".copilot" }) }));
+  return [...rows.map((r) => Object.freeze({ ...r, color: colorFor(r.id) })), COPILOT, CODEX, ...clis];
 }
-configure();
+/** The providers of a list, minus any whose id the logins already use (a provider can never take a login's id). */
+function providerRows(logins, rows) {
+  const taken = new Set(logins.map((r) => r.id)), out = [];
+  for (const r of Array.isArray(rows) ? rows : []) { if (r && typeof r.id === "string" && !taken.has(r.id) && r.terminal) { taken.add(r.id); out.push(Object.freeze({ ...r })); } }
+  return out;
+}
+const specEntries = (spec) => (Array.isArray(spec) ? dedupe(spec.map(cleanEntry)) : typeof spec === "string" ? parseAccounts(spec) : load());
+
+const STORE = createStore(loginRows(specEntries(undefined)));
+const snap = () => STORE.get();
+const all = () => snap().rows;
+const providers = () => all().filter((r) => r.kind === "api");
+
+/** (Re)build the table. `spec` is the BYX_ACCOUNTS text (or a parsed list); left out, the environment and the data file are read. Called once at start-up; tests call it with their own.
+ *  The providers added in Settings are kept (one whose id is now a login's is dropped). */
+function configure(spec) {
+  const logins = loginRows(specEntries(spec));
+  STORE.replace([...logins, ...providerRows(logins, providers())]);
+}
 
 /** Providers added from Settings: rows of kind "api" kept apart from the built-in table. setExtra replaces the whole set; a row whose id is already taken is ignored. */
 function setExtra(rows) {
-  EXTRA = [];
-  const taken = new Set([...ROWS.map((r) => r.id), COPILOT.id, CODEX.id, ...CLIS.map((r) => r.id)]);
-  for (const r of Array.isArray(rows) ? rows : []) { if (r && typeof r.id === "string" && !taken.has(r.id) && r.terminal) { taken.add(r.id); EXTRA.push(Object.freeze({ ...r })); } }
-  reindex();
+  const logins = all().filter((r) => r.kind !== "api");
+  STORE.replace([...logins, ...providerRows(logins, rows)]);
 }
+/** The current table, frozen (src/accounts/store.ts): rows, byId, ids, claudeIds, terminalIds, defaultId, version. */
+const snapshot = () => snap();
+/** fn(next, prev) after every change of the table (Settings > Accounts, a provider saved or removed, configure). Returns the function that unsubscribes. */
+const subscribe = (fn) => STORE.subscribe(fn);
 /** Ids that may not be used for a new provider. */
-const isTaken = (id) => BY_ID.has(String(id)) || RESERVED.has(String(id).toLowerCase());
+const isTaken = (id) => snap().byId.has(String(id)) || RESERVED.has(String(id).toLowerCase());
 
 /** The row for an id, or null when the id is not in the table (also for non-strings and for names like "constructor"). */
-const get = (id) => (typeof id === "string" ? BY_ID.get(id) || null : null);
+const get = (id) => (typeof id === "string" ? snap().byId.get(id) || null : null);
 const isKnown = (id) => get(id) !== null;
 const isClaude = (id) => { const r = get(id); return !!r && r.kind === "claude"; };
 const isCopilot = (id) => { const r = get(id); return !!r && r.kind === "copilot"; };
 const isCodex = (id) => { const r = get(id); return !!r && r.kind === "codex"; };
 /** "claude" | "copilot" | "codex" | "api" for a known account, else "". */
 const kindOf = (id) => { const r = get(id); return r ? r.kind : ""; };
-const ids = () => all().map((r) => r.id);
-const claudeIds = () => ROWS.map((r) => r.id);
+// The lists are fresh arrays each call (a caller may keep or change its copy); snapshot() has the frozen ones.
+const ids = () => [...snap().ids];
+const claudeIds = () => [...snap().claudeIds];
 /** Accounts a terminal can run Claude Code on: the Claude ones and the providers added in Settings. */
-const terminalIds = () => [...ROWS, ...EXTRA].map((r) => r.id);
-/** Accounts a New chat can start on: terminalIds() plus Copilot CLI. */
-const chatIds = () => all().map((r) => r.id);
+const terminalIds = () => [...snap().terminalIds];
+/** Accounts a New chat can start on: every account (Claude, Copilot, Codex, further Copilot / Codex logins, providers). */
+const chatIds = () => [...snap().ids];
 /** The account new chats start on when nothing else says. */
-const defaultId = () => (ROWS.find((r) => r.default) || ROWS[0]).id;
+const defaultId = () => snap().defaultId;
 const color = (id) => { const r = get(id); return r ? r.color : FALLBACK_COLOR; };
 const label = (id) => { const r = get(id); return r ? r.label || r.id : ""; };
 
@@ -168,4 +188,4 @@ function sentence(list = claudeIds()) {
   return list.length <= 1 ? list.join("") : list.slice(0, -1).join(", ") + " or " + list[list.length - 1];
 }
 
-module.exports = { configure, parseAccounts, parseFile, defaultFile, ID, colorFor, FALLBACK_COLOR, KIND_LABEL, get, isKnown, isClaude, isCopilot, isCodex, kindOf, isTaken, ids, claudeIds, terminalIds, chatIds, defaultId, color, label, terminalDir, configDir, terminalEnv, setExtra, publicList, sentence };
+module.exports = { configure, snapshot, subscribe, parseAccounts, parseFile, defaultFile, ID, colorFor, FALLBACK_COLOR, KIND_LABEL, get, isKnown, isClaude, isCopilot, isCodex, kindOf, isTaken, ids, claudeIds, terminalIds, chatIds, defaultId, color, label, terminalDir, configDir, terminalEnv, setExtra, publicList, sentence };
