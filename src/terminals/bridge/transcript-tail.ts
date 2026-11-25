@@ -1,0 +1,51 @@
+// The bridge's read of a terminal's session file: tailed incrementally into the terminal's reader (src/terminals/transcript/*), only while someone has the chat open;
+// and the title of a chat nobody has open, from the start and the end of the file only.
+import fs from "node:fs";
+import type { Normalizer } from "../transcript/base.ts";
+import * as claude from "../transcript/claude.ts";
+import * as codex from "../transcript/codex.ts";
+import * as copilot from "../transcript/copilot.ts";
+
+export const MAX_INITIAL_BYTES = 12 << 20, READ_CHUNK = 8 << 20;
+
+/** The part of a watcher (terminal-bridge.js) this reads and keeps. cli: "codex" | "copilot" | null (Claude Code); cop: not Claude Code. */
+export interface TailState { cli: string | null; cop: boolean; norm: Normalizer | null; trFile: string | null; trOff: number; partialRead: boolean; title: string | null; titleAt: number; titleKey: string }
+
+/** The reader for the terminal's CLI. */
+export const readerFor = (w: { cli: string | null; cop: boolean }): Normalizer => (w.cli === "codex" ? codex : w.cop ? copilot : claude).createNormalizer();
+
+/** Read what was added to the file since the last call. reset: the reader started over (a new file, or the file got shorter). null: the file cannot be read. */
+export function readTail(w: TailState, file: string): { reset: boolean; changed: unknown[] } | null {
+  let st: fs.Stats; try { st = fs.statSync(file); } catch { return null; }
+  let reset = false;
+  if (w.trFile !== file || st.size < w.trOff) { w.norm = readerFor(w); w.trFile = file; w.trOff = 0; w.partialRead = false; reset = true; }
+  if (!w.norm) { w.norm = readerFor(w); w.trOff = 0; reset = true; }
+  let changed: unknown[] = [];
+  let fd: number; try { fd = fs.openSync(file, "r"); } catch { return null; }
+  try {
+    if (w.trOff === 0 && st.size > MAX_INITIAL_BYTES) {          // a huge session: keep the newest part, from a whole line
+      w.trOff = st.size - MAX_INITIAL_BYTES; w.partialRead = true;
+      const b = Buffer.alloc(Math.min(1 << 20, st.size - w.trOff)); const n = fs.readSync(fd, b, 0, b.length, w.trOff); const nl = b.slice(0, n).indexOf(10);
+      w.trOff += nl >= 0 ? nl + 1 : n;
+    }
+    for (let guard = 0; guard < 4 && w.trOff < st.size; guard++) {
+      const b = Buffer.alloc(Math.min(st.size - w.trOff, READ_CHUNK)); const n = fs.readSync(fd, b, 0, b.length, w.trOff); if (!n) break;
+      w.trOff += n; changed = changed.concat(w.norm!.push(b.slice(0, n)));
+    }
+  } finally { fs.closeSync(fd); }
+  return { reset, changed };
+}
+
+// The title of a terminal nobody has open: look only at the start and the end of the file (ai-title lines are small). At most every 10 s, and only when the file changed.
+export function scanTitle(w: TailState, file: string | null, now: number): void {
+  if (!file || now - w.titleAt < 10000) return;
+  w.titleAt = now; let st: fs.Stats; try { st = fs.statSync(file); } catch { return; }
+  const key = file + ":" + st.size; if (key === w.titleKey) return; w.titleKey = key;
+  let fd: number; try { fd = fs.openSync(file, "r"); } catch { return; }
+  try {
+    const parts: string[] = [], size = st.size, span = 96 * 1024;
+    const rd = (pos: number, len: number) => { const b = Buffer.alloc(len); const n = fs.readSync(fd, b, 0, len, pos); return b.slice(0, n).toString("utf8"); };
+    parts.push(rd(0, Math.min(size, span))); if (size > span * 2) parts.push(rd(size - span, span));
+    for (const part of parts) for (const l of part.split("\n")) if (l.includes('"ai-title"')) { try { const j = JSON.parse(l); if (j.type === "ai-title" && typeof j.aiTitle === "string" && j.aiTitle) w.title = j.aiTitle.slice(0, 120); } catch {} }
+  } finally { fs.closeSync(fd); }
+}
