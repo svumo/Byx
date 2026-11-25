@@ -335,3 +335,111 @@ test("startup check: under a service the projects root is listed (readdir only) 
   const server = fs.readFileSync(path.join(ROOT, "server.js"), "utf8");
   assert.match(server, /if \(UNDER_SERVICE\) \{ const r = SERVICE\.writeStartupChecks\(/, "server.js runs it under a service only"); assert.match(server, /startLogRotation\(/);
 });
+
+// ---- macOS doctor (src/service/doctor.ts darwinChecks): every program a fake, every file mode a fake, so it runs on any host
+const DR = require("../src/service/doctor.ts");
+function macDoctor(t, o = {}) {
+  const env = { BYX_ALLOWED: "a@example.com", ...(o.env || {}) };
+  const h0 = harness(t, { platform: "darwin", env, exec: (file, a) => {
+    const k = [file, ...a].join(" "), f = o.exec && o.exec(k); if (f !== undefined) return f;
+    if (a[0] === "whois") return { stdout: JSON.stringify({ UserProfile: { LoginName: "a@example.com" } }) };
+    if (a[0] === "version") return { stdout: "1.76.1\n  tailscale commit: x\n" };
+    if (k === "/bin/launchctl print-disabled gui/1000") return { stdout: 'disabled services = {\n\t"com.apple.x" => disabled\n\t"com.byx.server" => enabled\n}\n' };
+    if (k === "/bin/launchctl print gui/1000/com.byx.server") return { stdout: "gui/1000/com.byx.server = {\n\tactive count = 1\n\tstate = running\n\tpid = 4242\n}\n" };
+    if (k === "/bin/launchctl print gui/1000") return { stdout: "gui/1000 = {\n}\n" };
+    if (k === "/bin/launchctl limit maxfiles") return { stdout: "\tmaxfiles    256            unlimited      \n" };
+    if (k === "/usr/sbin/sysctl -n kern.maxfilesperproc") return { stdout: "24576\n" };
+    if (k === "/usr/sbin/sysctl -n sysctl.proc_translated") return { stdout: "0\n" };
+    if (k === "/usr/bin/pmset -g") return { stdout: "System-wide power settings:\nCurrently in use:\n standby              0\n sleep                0\n displaysleep         10\n" };
+    if (file === "/usr/bin/xattr") return Object.assign(new Error("No such xattr: com.apple.quarantine"), { code: 1 });
+    if (file === "/bin/ls") return { stdout: "drwx------  2 me  staff  64 Nov 25 10:00 " + a[1] + "\n" };
+    if (a[0] === "-V") return { stdout: "tmux 3.5a\n" };
+    return null;
+  } });
+  const h = h0, home = h.home, A0 = L.agentPaths(home), root = "/Users/me/byx", arch = o.arch || "arm64";
+  const prebuild = root + "/node_modules/@lydell/node-pty-darwin-" + arch, dir = prebuild + "/prebuilds/darwin-" + arch;
+  const files = { [A0.plist]: o.plist === undefined ? "<plist><key>NumberOfFiles</key><integer>24576</integer></plist>" : o.plist,
+    [path.join(h.dataDir, "startup-checks.json")]: o.startup === undefined ? JSON.stringify({ version: 1, projects: { at: Date.UTC(2026, 10, 25, 9, 30), root: home + "/Developer", ok: true } }) : o.startup };
+  const isFiles = new Set([A0.plist, "/opt/homebrew/bin/tmux", ...(o.isFiles || [])].filter((f) => !(o.notFiles || []).includes(f)));
+  const stats = { [A0.logDir]: { mode: 0o40700, dir: true, file: false }, [A0.log]: { mode: 0o100600, dir: false, file: true }, [prebuild]: { mode: 0o40755, dir: true, file: false },
+    [dir + "/pty.node"]: { mode: 0o100644, dir: false, file: true }, [dir + "/spawn-helper"]: { mode: 0o100755, dir: false, file: true }, ...(o.stats || {}) };
+  Object.assign(h.deps, { root, arch, readText: (p) => (files[p] === null ? null : files[p] ?? null), isFile: (p) => isFiles.has(p), stat: (p) => stats[p] || null,
+    findAgent: (name, e) => (name === "claude" && String(e.PATH).split(":").includes(home + "/.local/bin") ? home + "/.local/bin/claude" : null) });
+  h.by = (r, id) => r.checks.find((c) => c.id === id) || {};
+  h.helper = dir + "/spawn-helper"; h.pty = dir + "/pty.node"; h.prebuild = prebuild;
+  return h;
+}
+
+test("--doctor on macOS: the launchd agent's checks all green with fakes; every program by absolute path, never sudo, the Keychain, TCC.db or a launchctl change", async (t) => {
+  const h = macDoctor(t, { env: { BYX_PROJECTS: "" } }); h.deps.env.BYX_PROJECTS = "/Users/me/Developer";
+  if (process.platform !== "win32") { fs.mkdirSync(h.dataDir, { recursive: true }); require("../secure-file").lockDownDir(h.dataDir); }
+  const r = await h.run(["--doctor"]); assert.equal(r.code, 0, h.text());
+  assert.match(h.text(), /macOS server profile \(launchd agent\):/);
+  const ids = ["whois", "tailscale-path", "agent-claude", "agent-copilot", "agent-codex", "agent-loaded", "gui-session", "tmux", "maxfiles", "log", "tcc", "node-pty", "rosetta", "sleep"].concat(process.platform !== "win32" ? ["data"] : []);
+  for (const id of ids) assert.equal(h.by(r, id).status, "ok", id + ": " + h.by(r, id).text);
+  assert.match(h.by(r, "agent-loaded").text, /running \(pid 4242\)/); assert.match(h.by(r, "tmux").text, /tmux 3\.5/); assert.match(h.by(r, "maxfiles").text, /sets 24576 \(kern\.maxfilesperproc 24576\); launchd's default is 256 \(soft\)/);
+  assert.match(h.by(r, "tcc").text, /not in a folder macOS protects[^]*2026-11-25 09:30 UTC\) the agent could list/); assert.match(h.by(r, "agent-claude").text, /\.local\/bin\/claude \(the service finds it too\)/);
+  if (process.platform !== "win32") assert.match(h.by(r, "data").text, /no ACL allow entries/);
+  assert.equal(r.checks.find((c) => c.id === "linger"), undefined, "no Linux checks on macOS");
+  for (const c of h.calls) {
+    assert.notEqual(c[0], "sudo"); assert.ok(!/(^|\/)security$/.test(c[0]), "never the Keychain tool"); assert.ok(!c.some((x) => /TCC\.db/.test(String(x))), "never TCC.db");
+    if (!["ts-fake", "npm", "claude"].includes(c[0])) assert.ok(c[0].startsWith("/"), "absolute path: " + c.join(" "));
+    if (c[0] === "/bin/launchctl") assert.ok(["print", "print-disabled", "limit"].includes(c[1]), "launchctl only reads: " + c.join(" "));
+    if (c[0] === "/usr/bin/xattr") assert.equal(c[1], "-p", "xattr only reads");
+  }
+  for (const want of ["/usr/bin/xattr -p com.apple.quarantine " + h.helper, "/usr/bin/xattr -p com.apple.quarantine " + h.pty, "/usr/bin/pmset -g", "/usr/sbin/sysctl -n sysctl.proc_translated", "/opt/homebrew/bin/tmux -V"])
+    assert.ok(h.calls.some((c) => c.join(" ") === want), "asked: " + want + "\n" + h.calls.map((c) => c.join(" ")).join("\n"));
+  assert.deepEqual(h.saved, [], "the doctor writes nothing");
+  const app = macDoctor(t, { env: { TAILSCALE_BIN: DR.TAILSCALE_APP } }); const ra = await app.run(["--doctor"]);
+  assert.match(app.by(ra, "tailscale-path").text, /the app's CLI/); assert.ok(!app.calls.some((c) => c[1] === "version"), "the app needs no version check");
+});
+
+test("--doctor on macOS provokes each warning: Login Items off, no GUI session, no tmux, NumberOfFiles too high, log modes, a protected projects folder and EPERM, a quarantined spawn-helper, Rosetta, sleep", async (t) => {
+  const h = macDoctor(t, { env: { BYX_PROJECTS: "" }, notFiles: ["/opt/homebrew/bin/tmux"], plist: "<key>NumberOfFiles</key><integer>65536</integer>",
+    startup: JSON.stringify({ version: 1, projects: { at: 1, root: "/x/Documents/x", ok: false, code: "EPERM" } }),
+    exec: (k) => (k === "/bin/launchctl print-disabled gui/1000" ? { stdout: '\t"com.byx.server" => disabled\n' }
+      : k === "/bin/launchctl print gui/1000" ? Object.assign(new Error("x"), { stderr: "Could not find domain for user gui: 1000" })
+      : k === "/usr/sbin/sysctl -n sysctl.proc_translated" ? { stdout: "1\n" }
+      : k === "/usr/bin/pmset -g" ? { stdout: " sleep                10 (sleep prevented by sharingd)\n" }
+      : /^\/usr\/bin\/xattr -p com\.apple\.quarantine .*spawn-helper$/.test(k) ? { stdout: "0083;6745a1b2;Safari;\n" }
+      : /^ts-fake whois/.test(k) ? Object.assign(new Error("x"), { stderr: "Access denied" })
+      : /^ts-fake version/.test(k) ? { stdout: "1.40.0\n" } : undefined) });
+  h.deps.env.BYX_PROJECTS = h.home + "/Documents/x";
+  const A0 = L.agentPaths(h.home); const st = h.deps.stat; h.deps.stat = (p) => (p === A0.log ? { mode: 0o100644, dir: false, file: true } : p === A0.logDir ? { mode: 0o40755, dir: true, file: false } : p === h.helper ? { mode: 0o100644, dir: false, file: true } : st(p));
+  const r = await h.run(["--doctor"]); assert.equal(r.code, 0, "warnings only: " + h.text());
+  const w = (id, re) => { assert.equal(h.by(r, id).status, "warn", id + ": " + h.by(r, id).text); assert.match(h.by(r, id).text, re); };
+  w("whois", /does not work as me \(Access denied\)[^]*open Tailscale\.app and sign in[^]*tailscale set --operator=me/);
+  w("tailscale-path", /1\.40, older than 1\.52/);
+  w("agent-loaded", /turned off[^]*Login Items/);
+  w("gui-session", /No one is logged in at the console[^]*automatic login/);
+  w("tmux", /not installed on the service's PATH[^]*brew install tmux/);
+  w("maxfiles", /asks for 65536, more than kern\.maxfilesperproc \(24576\)[^]*--install-service/);
+  w("log", /Logs\/byx is 755 \(want 700\)[^]*byx\.log is 644 \(want 600/);
+  w("tcc", /Documents\/x is under [^ ]*Documents, which macOS protects[^]*could not list \/x\/Documents\/x \(EPERM\): macOS privacy settings[^]*Never give node Full Disk Access/);
+  w("node-pty", /spawn-helper is not executable; spawn-helper carry the quarantine flag[^]*xattr -dr com\.apple\.quarantine '\/Users\/me\/byx\/node_modules'[^]*chmod \+x '[^']*spawn-helper'/);
+  w("rosetta", /Rosetta[^]*arm64 Node/);
+  w("sleep", /sleeps after 10 min[^]*prevent automatic sleeping/);
+  assert.ok(!h.calls.some((c) => c[0] === "/bin/chmod" || /chmod|xattr -d|bootstrap|kickstart|enable/.test(c.join(" ")) && c[0] !== "ts-fake"), "the doctor prints fixes and runs none: " + JSON.stringify(h.calls));
+
+  const none = macDoctor(t, { plist: null, startup: null }); none.deps.isFile = (p) => p === "/opt/homebrew/bin/tmux"; none.deps.stat = () => null;      // nothing installed yet
+  const r2 = await none.run(["--doctor"]);
+  assert.match(none.by(r2, "agent-loaded").text, /not installed[^]*--install-service/); assert.equal(none.by(r2, "maxfiles").status, "ok"); assert.match(none.by(r2, "maxfiles").text, /not installed yet/);
+  assert.equal(none.by(r2, "log").status, "ok"); assert.match(none.by(r2, "log").text, /not there yet/);
+  assert.match(none.by(r2, "node-pty").text, /node-pty-darwin-arm64 is not installed[^]*npm ci/);
+  const nl = macDoctor(t, { exec: (k) => (k === "/bin/launchctl print gui/1000/com.byx.server" ? Object.assign(new Error("x"), { stderr: "Could not find service \"com.byx.server\" in domain for user gui: 1000" }) : undefined) });
+  const r3 = await nl.run(["--doctor"]); assert.match(nl.by(r3, "agent-loaded").text, /installed but not loaded \(Could not find service[^]*launchctl bootstrap gui\/\$\(id -u\)/);
+});
+
+test("--doctor on macOS: an ACL allow entry on the data folder is reported (the mode bits alone do not keep others out)", { skip: process.platform === "win32" && "real POSIX modes" }, async (t) => {
+  const h = macDoctor(t, { exec: (k) => (/^\/bin\/ls -led /.test(k) ? { stdout: "drwx------+ 2 me  staff  64 Nov 25 10:00 /d\n 0: group:everyone allow list,search\n 1: user:other allow read\n" } : undefined) });
+  fs.mkdirSync(h.dataDir, { recursive: true }); require("../secure-file").lockDownDir(h.dataDir);
+  const r = await h.run(["--doctor"]); assert.equal(h.by(r, "data").status, "warn"); assert.match(h.by(r, "data").text, /ACL allow entries \(0: group:everyone allow list,search, and 1 more\)[^]*Restart Byx/);
+});
+
+test("doctor helpers: tailscaleVersion, the TCC-protected folders", () => {
+  assert.deepEqual(DR.tailscaleVersion("1.76.1\n  go version: go1.23"), [1, 76]); assert.deepEqual(DR.tailscaleVersion("1.52"), [1, 52]); assert.equal(DR.tailscaleVersion("tailscale"), null); assert.equal(DR.tailscaleVersion(""), null);
+  assert.deepEqual(DR.tccProtected("/Users/me"), ["/Users/me/Documents", "/Users/me/Desktop", "/Users/me/Downloads", "/Users/me/Library/Mobile Documents", "/Volumes"]);
+  const src = fs.readFileSync(path.join(ROOT, "src/service/doctor.ts"), "utf8").replace(/\/\/[^\n]*/g, "");
+  assert.doesNotMatch(src, /["']security["']|find-generic-password|TCC\.db/, "no Keychain tool and no TCC.db read in the code");
+  assert.doesNotMatch(src, /chmodSync|["']sudo["']/, "no chmod (SG-6: secure-file.js only) and no sudo");
+});

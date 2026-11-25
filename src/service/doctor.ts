@@ -228,7 +228,7 @@ async function guiSession(d: DoctorDeps): Promise<Check> {
 async function tmuxDarwin(d: DoctorDeps): Promise<Check> {
   const svcPath = await darwinPath(d);
   const bin = d.env.BYX_TMUX_BIN || svcPath.split(":").map((dir) => path.posix.join(dir, "tmux")).find((f) => isFile(d, f)) || null;
-  return tmuxCheck(d, bin, "  Fix:  brew install tmux  (or MacPorts:  sudo port install tmux). Without it terminals run directly and stop when Byx restarts.");
+  return tmuxCheck(d, bin, "  Fix:  brew install tmux  (or MacPorts:  sudo port install tmux); without it terminals run directly, outside tmux.");
 }
 
 async function maxfilesCheck(d: DoctorDeps): Promise<Check> {
