@@ -59,6 +59,7 @@ Two variables that are not `BYX_` ones: `PORT` (listen port, default 8601) and `
 | `BYX_TMUX_SOCKET` | The name of Byx's own tmux socket (`tmux -L <name>`). Letters, digits, `.`, `_` and `-` | `byx` |
 | `BYX_TMUX_BIN` | Full path to `tmux` if it is not found on its own | found automatically |
 | `BYX_TERMINALS_MEMORY_HIGH`, `BYX_TERMINALS_MEMORY_MAX` | The memory limits of `byx-terminals.slice` (all terminals together), read by `--install-service`: a percentage of the machine's memory or a size such as `6G` | `75%`, `85%` |
+| `BYX_TERMINAL_MEMORY_MAX` | The memory limit of each terminal on the Linux service (its own systemd scope in `byx-terminals.slice`): a percentage of the machine's memory or a size such as `3G`. An agent that goes over it is stopped by the kernel and only its terminal ends | `40%` |
 
 ## Internal and test-only
 

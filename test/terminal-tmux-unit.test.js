@@ -97,3 +97,17 @@ test("the doctor's tmux check: 3.2 or newer is ok; older, missing or BYX_TMUX=0 
   const none = await run(no); assert.equal(none.status, "warn"); assert.match(none.text, /apt install tmux/);
   assert.match((await run(no, { BYX_TMUX: "0" })).text, /off \(BYX_TMUX=0\)/);
 });
+
+test("each agent's memory limit: a percentage, a size or infinity; anything else is the default (40%)", () => {
+  assert.equal(TX.AGENT_MEMORY_MAX, "40%");
+  for (const ok of ["40%", "100%", "3G", "512M", "2048", "infinity"]) assert.equal(TX.memMax(ok), ok, ok);
+  for (const bad of ["", null, undefined, "101%", "3GB", "1;rm -rf", "-1G", "max"]) assert.equal(TX.memMax(bad), "40%", String(bad));
+});
+
+test("one agent killed for memory stops only its own terminal: agents get a scope of their own, the tmux server's scope does not stop on an OOM kill", () => {
+  const tmuxSrc = fs.readFileSync(path.join(__dirname, "..", "src", "terminals", "tmux.ts"), "utf8"), exec = fs.readFileSync(path.join(__dirname, "..", "src", "terminals", "tmux-exec.js"), "utf8");
+  assert.match(tmuxSrc, /"--slice=byx-terminals\.slice", "--property=OOMPolicy=continue"/, "the tmux server's scope keeps running when the kernel kills one process in it");
+  assert.match(tmuxSrc, /unit: "byx-agent-" \+ socket \+ "-" \+ id/, "the launch file names the agent's own scope");
+  assert.match(exec, /"--scope"[^\n]*"--slice=" \+ sc\.slice[^\n]*"--property=MemoryMax=" \+ sc\.memoryMax[^\n]*"--property=OOMPolicy=stop", "--", spec\.file/, "the pane execs systemd-run --scope, which execs the agent (same pid)");
+  assert.doesNotMatch(exec, /shell:\s*true|\bexec\(/, "no shell");
+});

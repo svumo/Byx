@@ -104,7 +104,17 @@ export function createTerminals(o: TerminalsOpts) {
   const audit = o.audit || (() => {});
   const bins: Record<string, string | null> = { claude: o.claudeBin || null, copilot: o.copilotBin || null, codex: o.codexBin || null };
 
-  const store = createSessionStore({ dataDir, stateFile, log });
+  // Where Claude Code keeps a conversation: <config dir>/projects/<the folder, every character but a letter or a digit as "-">/<sid>.jsonl, when that file is there.
+  // Otherwise a row's session file is only known from its hook events, so a row imported from another machine (no events) or carried over from another OS (events that
+  // name a path that does not exist here) would show no history until it is resumed. Claude Code shortens a folder name over 200 characters with a hash: not guessed.
+  function claudeTranscript(t: Term): string | null {
+    if (agentFor(t.account).kind !== "claude" || !/^[0-9a-f-]{36}$/i.test(String(t.sid || "")) || !t.cwd) return null;
+    const slug = String(t.cwd).replace(/[^A-Za-z0-9]/g, "-"); if (slug.length > 200) return null;
+    const dir = accountDir(t.account || ACC.defaultId()) || path.join(envHome(), ".claude");
+    const f = path.join(dir, "projects", slug, t.sid + ".jsonl");
+    try { return fs.statSync(f).isFile() ? f : null; } catch { return null; }
+  }
+  const store = createSessionStore({ dataDir, stateFile, log, transcriptOf: claudeTranscript });
   // ---- the tmux backend (tmux.ts): Linux and macOS, never with a test's own pty, and only for the one Byx that holds the instance lock of this data folder
   let tmux: Tmux | null = null, instance: { release(): void } | null = null;
   if (!o.pty && o.tmux !== false) {
@@ -113,7 +123,7 @@ export function createTerminals(o: TerminalsOpts) {
       instance = instanceLock(path.join(dataDir, "byx.lock"));
       if (!instance) log("terminals: another Byx holds " + path.join(dataDir, "byx.lock") + " (the same data folder and tmux socket): terminals run without tmux here");
       // scope (systemd-run, byx-terminals.slice) stays Linux-only: macOS has no systemd, and its tmux server leaves launchd's process group by itself (daemon() calls setsid)
-      else { tmux = createTmux({ bin: w.bin, dataDir, socket: e.BYX_TMUX_SOCKET, env: e, log, scope: serverProfile(e) && process.platform === "linux" && !!e.XDG_RUNTIME_DIR }); log("terminals: tmux backend on (" + w.why + ", socket " + tmux.socket + (tmux.socketDir ? " in " + tmux.socketDir : "") + ")"); }
+      else { tmux = createTmux({ bin: w.bin, dataDir, socket: e.BYX_TMUX_SOCKET, env: e, log, scope: serverProfile(e) && process.platform === "linux" && !!e.XDG_RUNTIME_DIR, agentMemoryMax: e.BYX_TERMINAL_MEMORY_MAX || null }); log("terminals: tmux backend on (" + w.why + ", socket " + tmux.socket + (tmux.socketDir ? " in " + tmux.socketDir : "") + ")"); }
     } else if (String(e.BYX_TMUX || "") === "1" || o.tmux === true || (serverProfile(e) && String(e.BYX_TMUX || "") !== "0")) log(fallbackText(w.why, w.bin, process.platform));
   }
   const { T, persist, blank, get } = store;
