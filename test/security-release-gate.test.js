@@ -694,9 +694,14 @@ test("no shell: no shell:true, no exec()/execSync(), no command string built by 
 // ===================================================================================================== SG-6 / SG-6b
 const { lockDownFile, lockDownDir, writeSecretFile, createLockedFile } = require("../secure-file");
 const SID = "S-1-5-21-111-222-333-1001";
-// Who may open this file? win32: every principal icacls lists; elsewhere: the mode bits. Returns a list of problems (empty = owner only).
+// Who may open this file? win32: every principal icacls lists; elsewhere: the mode bits, and on macOS also every ACL entry `ls -le` shows (an allow entry gets past
+// the mode bits, and Byx removes them all). Returns a list of problems (empty = owner only).
 function aclProblems(file) {
-  if (process.platform !== "win32") { const m = fs.statSync(file).mode & 0o777; return m & 0o077 ? ["mode " + m.toString(8)] : []; }
+  if (process.platform !== "win32") {
+    const m = fs.statSync(file).mode & 0o777, bad = m & 0o077 ? ["mode " + m.toString(8)] : [];
+    if (process.platform === "darwin") for (const line of cp.execFileSync("/bin/ls", ["-led", file], { encoding: "utf8" }).split("\n").slice(1)) if (/^\s*\d+:\s/.test(line)) bad.push("acl " + line.trim());
+    return bad;
+  }
   const out = cp.execFileSync(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "icacls.exe"), [file], { encoding: "utf8" });
   const me = os.userInfo().username.toLowerCase(), bad = [];
   for (const line of out.split(/\r?\n/)) {
@@ -759,6 +764,47 @@ test("SG-6 (POSIX, real): lockDownDir tightens the files already there and leave
     const r = runOnce({ env: { BYX_DATA: "/" } });
     assert.equal(r.status, 1, "it does not start"); assert.match(String(r.stderr), /the data folder \/ belongs to another user \(uid 0\)/);
   }
+});
+
+test("SG-6 (macOS, unit): every ACL entry is removed with /bin/chmod -N from a locked file, the folder and what is in it (never a link); a failure still leaves the mode bits; other systems never run it", (t) => {
+  const d = tmp(t), sub = path.join(d, "sub"), f = path.join(sub, "b.json"); fs.mkdirSync(sub); fs.writeFileSync(path.join(d, "a.json"), "{}"); fs.writeFileSync(f, "{}");
+  const outside = path.join(tmp(t), "outside.txt"); fs.writeFileSync(outside, "x"); let linked = false; try { fs.symlinkSync(outside, path.join(d, "link")); linked = true; } catch { /* no link rights here (Windows) */ }
+  const calls = [], modes = [], mac = { platform: "darwin", getuid: () => 501, statSync: () => ({ uid: 501 }), chmodSync: (p, m) => modes.push([p, m]), execFileSync: (file, args, opts) => { calls.push({ file, args, opts }); } };
+  lockDownFile(f, mac);
+  assert.deepEqual(modes, [[f, 0o600]], "the mode bits first"); assert.deepEqual(calls.map((c) => [c.file, c.args]), [["/bin/chmod", ["-N", "--", f]]], "then the ACL is removed, by the full path to chmod, with '--' before the path");
+  assert.equal(calls[0].opts.stdio, "ignore"); assert.ok(calls[0].opts.env && !calls[0].opts.shell, "a scrubbed environment and no shell");
+  calls.length = 0; lockDownDir(d, { ...mac, children: true });
+  assert.equal(calls.length, 1, "one call for the whole folder (paths are batched)"); assert.equal(calls[0].file, "/bin/chmod"); assert.deepEqual(calls[0].args.slice(0, 2), ["-N", "--"]);
+  assert.deepEqual(calls[0].args.slice(2).map((p) => path.relative(d, p).replace(/\\/g, "/")).sort(), ["", "a.json", "sub", "sub/b.json"], "the folder and everything in it, never the link" + (linked ? "" : " (no link made on this machine)"));
+  calls.length = 0; lockDownDir(d, mac); assert.deepEqual(calls.map((c) => c.args), [["-N", "--", d]], "a test that fakes chmodSync without children sees the folder only");
+  // best effort: chmod -N failing never stops the lock or the write, and the mode bits are still set
+  const failing = { ...mac, execFileSync: () => { throw new Error("chmod: Operation not supported"); } };
+  modes.length = 0; lockDownFile(f, failing); lockDownDir(d, failing); assert.deepEqual(modes.map((x) => x[1]), [0o600, 0o700]);
+  writeSecretFile(path.join(d, "s.json"), "VALUE", failing); assert.equal(fs.readFileSync(path.join(d, "s.json"), "utf8"), "VALUE");
+  // writeSecretFile: the ACL comes off the temp file while it is still EMPTY (an ACL the folder passed on at create time never sees the secret)
+  const seen = []; writeSecretFile(path.join(d, "ordered.json"), "VALUE", { ...mac, execFileSync: (_f, a) => { seen.push(fs.readFileSync(a[2], "utf8")); } });
+  assert.deepEqual(seen, [""], "stripped before the secret is written");
+  // many paths: batched, and each batch has '--' before its paths
+  for (let i = 0; i < 450; i++) fs.writeFileSync(path.join(sub, "n" + i), "");
+  calls.length = 0; lockDownDir(d, { ...mac, children: true }); assert.equal(calls.length, 3, "200 paths per call"); assert.ok(calls.every((c) => c.args[0] === "-N" && c.args[1] === "--"));
+  // Linux and Windows never run chmod -N
+  for (const platform of ["linux", "win32"]) {
+    const ran = []; const o = { platform, sid: SID, chmodSync: () => {}, children: true, execFileSync: (file, args) => { ran.push(file); } };
+    lockDownFile(f, o); lockDownDir(d, o); assert.ok(!ran.includes("/bin/chmod"), platform + " does not run chmod -N");
+  }
+});
+
+test("SG-6 (macOS, real): an ACL allow entry on the data folder, a file in it and a new secret file is removed; ls -le shows none afterwards", { skip: process.platform !== "darwin" }, (t) => {
+  const d = tmp(t, "byx-sg6-acl-"), sub = path.join(d, "sub"), old = path.join(sub, "old.json"), lone = path.join(tmp(t), "lone.json");
+  fs.mkdirSync(sub); fs.writeFileSync(old, "{}"); fs.writeFileSync(lone, "{}");
+  const addAcl = (p, rule) => cp.execFileSync("/bin/chmod", ["+a", rule, p], { stdio: "ignore" });
+  addAcl(d, "everyone allow list,search,read,file_inherit,directory_inherit"); addAcl(sub, "everyone allow list,search"); addAcl(old, "everyone allow read"); addAcl(lone, "everyone allow read");
+  assert.ok(aclProblems(d).some((x) => x.startsWith("acl ")) && aclProblems(old).some((x) => x.startsWith("acl ")), "(the checker does see an everyone entry)");
+  const born = path.join(d, "born.json"); fs.writeFileSync(born, "{}"); assert.ok(aclProblems(born).some((x) => x.startsWith("acl ")), "(a file made in the folder inherits the entry)");
+  lockDownDir(d); lockDownFile(lone);
+  assert.deepEqual([d, sub, old, born, lone].map(aclProblems), [[], [], [], [], []], "no ACL entry and owner-only mode bits on the folder, what is in it and a single locked file");
+  addAcl(d, "everyone allow read,file_inherit"); const sec = path.join(d, "secret.json"); writeSecretFile(sec, "{}");
+  assert.deepEqual(aclProblems(sec), [], "a secret written into a folder that passes on an ACL is owner-only anyway");
 });
 
 test("SG-6: with the real tools, every file Byx keeps a secret in ends up readable by the owner (and SYSTEM) only: authenticator seed, passkeys, push keys and subscriptions, provider keys, the audit log, the data folder", async (t) => {
@@ -952,9 +998,10 @@ test("SG-9: the deny-list is case-insensitive and applies to every path segment:
     "Google/Chrome/User Data/Default/Login Data", "x/User Data/Default/Cookies", "Default/Login Data", "Default/Web Data", "Local State", ".mozilla/firefox/p/logins.json", "p/key4.db", "chrome-profiles/live1/Default/Cookies", "BraveSoftware/Brave-Browser/x", "brave-browser/y",
     ".byx/anything", ".byx/x", ".byx-totp", ".BYX-TOKEN", "data/audit.jsonl", "data/push-vapid.json", "data/push-subs.json", "data/custom-providers.json", "passkeys.json", "byx-totp", ".claude/settings.json", ".claude.json",
     "tokens.json", "token", "Token.txt", "api_key.json", "client_secret_123.json", "service-account-prod.json", "terraform.tfstate", "prod.tfvars", "keys.kdbx", "putty.ppk", "secrets.yml", "secret", "db.SECRETS", ".config/gh/hosts.yml", ".config/gcloud/credentials.db", "hosts.yml", ".git/config", "sub/.git/HEAD", "auth.json",
+    "Library/Keychains/login.keychain-db", "library/keychains/x", "x.keychain-db", "Old.Keychain", "backup/login.KEYCHAIN-DB", "Keychains",
   ];
   for (const p of SECRET_PATHS) assert.equal(FILES.denied(FILES.cleanRel(p)), true, p + " must be denied");
-  for (const p of ["README.md", "src/app.js", "env.js", "environment.txt", "keyboard.md", "monkey.txt", "docs/ssh-howto.md", "sshd.md", "tokenizer.js", "credentials-howto.md".replace("credentials-howto", "creds-howto"), ".gitignore", ".github/workflows/ci.yml", "package.json", "src/cookie-banner.js", "keys.md", "public/index.html", "aws-notes.md", "config/app.json", ".config/prettier/x.json", "Documents/notes.txt"]) assert.equal(FILES.denied(FILES.cleanRel(p)), false, p + " is an ordinary file");
+  for (const p of ["README.md", "src/app.js", "env.js", "environment.txt", "keyboard.md", "monkey.txt", "docs/ssh-howto.md", "sshd.md", "tokenizer.js", "credentials-howto.md".replace("credentials-howto", "creds-howto"), ".gitignore", ".github/workflows/ci.yml", "package.json", "src/cookie-banner.js", "keys.md", "public/index.html", "aws-notes.md", "config/app.json", ".config/prettier/x.json", "Documents/notes.txt", "Library/notes.md", "src/library/index.js", "keychain.md", "docs/keychain-howto.md"]) assert.equal(FILES.denied(FILES.cleanRel(p)), false, p + " is an ordinary file");
   // the deny-list looks at each segment of what the page asked for, and cleanRel() refuses the tricks that would hide a name
   for (const bad of ["..\\.ssh\\id_rsa", ".ssh::$DATA", "id_rsa.", "id_rsa ", ".ssh./x", "a/./../.ssh", "%2e%73sh/x", ".ssh%2fid_rsa", "x\u0000.png", "COM1", "nul.txt", "~/.ssh", "/home/u/.ssh", "C:/Users/you/.ssh"]) assert.equal(errCode(() => FILES.cleanRel(bad)), "bad_path", JSON.stringify(bad));
 });
@@ -993,6 +1040,25 @@ test("SG-9: on a real folder: secrets are hidden from listings and unreadable, l
     for (const q of ["path=.ENV", "path=data%2Faudit.jsonl", "path=.Ssh%2Fid_rsa", "path=id_ed25519"]) { const r = await call(q); assert.equal(r.status, 403, q); assert.ok(!/TOKEN=abc|KEY|"\{\}"/.test(r.body), "no content in a refusal"); }
     const ok = await call("path=README.md"); assert.equal(ok.status, 200); assert.match(ok.body, /# hi/);
   })();
+});
+
+test("SG-9 (macOS layout, any OS): a home listing hides Library like AppData and dot-folders, Library and the Keychains cannot be opened, a project's own library folder is ordinary", (t) => {
+  const home = withHome(t);
+  put(path.join(home, "Library", "Keychains", "login.keychain-db"), "KC"); put(path.join(home, "Library", "Application Support", "App", "x", "state.json"), "{}");
+  put(path.join(home, "AppData", "Roaming", "y.json"), "{}"); put(path.join(home, ".zshrc"), "x"); put(path.join(home, "Developer", "proj", "library", "index.js"), "LIB");
+  const listed = FILES.browse(home, "", []); assert.equal(listed.broad, true, "the home folder is a wide folder");
+  assert.deepEqual(listed.entries.map((e) => e.name), ["Developer"], "no Library, no AppData, no dot-file in a home listing");
+  for (const rel of ["Library", "Library/Keychains", "Library/Application Support"]) assert.equal(errCode(() => FILES.browse(home, rel, [])), "denied", rel + " is not listed from the home folder");
+  for (const rel of ["library", "LIBRARY/Keychains"]) assert.ok(["denied", "not_found"].includes(errCode(() => FILES.browse(home, rel, []))), rel + ": denied (or not found where the file system keeps case)");
+  for (const p of ["Library", "Library/Application Support", "Library/Application Support/App/x"]) assert.equal(FILES.tooBroad(path.join(home, p)), true, "~/" + p + " is too broad to open as a terminal folder");
+  assert.equal(errCode(() => FILES.readFile(path.join(home, "Library", "Application Support", "App", "x"), "state.json", [])), "too_broad", "so no file is read from it");
+  const kc = tmp(t, "sg9-kc-"); put(path.join(kc, "Keychains", "login.keychain-db"), "KC"); put(path.join(kc, "a.keychain-db"), "KC"); put(path.join(kc, "ok.md"), "ok");
+  assert.deepEqual(FILES.browse(kc, "", []).entries.map((e) => e.name), ["ok.md"], "a Keychains folder and a keychain file are hidden wherever they are");
+  for (const p of ["Keychains/login.keychain-db", "a.keychain-db", "A.KEYCHAIN-DB"]) assert.equal(errCode(() => FILES.readFile(kc, p, [])), "denied", p);
+  if (link(path.join(kc, "Keychains"), path.join(kc, "harmless"))) assert.equal(errCode(() => FILES.browse(kc, "harmless", [])), "denied", "a link to a Keychains folder is judged by where it goes");
+  const proj = path.join(home, "Developer", "proj");
+  assert.equal(FILES.tooBroad(proj), false); assert.deepEqual(FILES.browse(proj, "", []).entries.map((e) => e.name), ["library"], "a project's library folder is listed");
+  assert.equal(FILES.readFile(proj, "library/index.js", []).text, "LIB");
 });
 
 test("SG-9: a short 8.3 name or a different letter case cannot get past the deny-list (Windows: the real path is what is judged)", (t) => {
