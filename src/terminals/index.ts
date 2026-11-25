@@ -1,0 +1,212 @@
+// Real terminals: the core behind terminals.js. Each terminal is an official, unmodified agent CLI (Claude Code, GitHub Copilot CLI or OpenAI Codex CLI) running
+// interactively in a pseudo-terminal that Byx owns, under the user's own login, so you (from the phone) get exactly what typing in a terminal does. Nothing here runs an agent headless.
+//
+// Output / done detection does NOT scrape the screen: Claude Code's hooks (and the other CLIs' own session logs, translated into the same events) drive the status machine.
+// The raw PTY stream is only for the human watching in the browser (xterm.js) and for a ring buffer so a reload can catch up.
+//   session-store.ts  the records and terminals.json          pty-runner.ts  the process          status.ts  idle / busy / starting / needs-you
+//   agents/*.ts       one adapter per CLI                      outside.ts     sessions outside Byx  input.ts   typing into the TUI
+//
+// Two behaviours that act on the person's behalf are OFF unless the host turns them on (env vars, read from the `env` option or process.env):
+//   BYX_AUTO_TRUST=1   press Enter on Claude Code's one-time "Do you trust this folder?" dialog for the folder Byx itself listed. Off: the dialog is left for the person to answer in the Terminal tab.
+//   BYX_ALLOW_BYPASS=1 start every terminal with --allow-dangerously-skip-permissions and offer the bypassPermissions mode in the mode picker. Off: the flag is not passed and the picker has no bypass.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import ACC from "../../accounts.js";
+import jsonlTail from "../../jsonl-tail.js";
+import PERM from "../../terminal-perm.js";
+import * as PLAT from "../platform/index.ts";
+import type { Env } from "../platform/types.ts";
+import { createClaude } from "./agents/claude.ts";
+import type { BrowserGrant } from "./agents/claude.ts";
+import { createCodex } from "./agents/codex.ts";
+import { createCopilot } from "./agents/copilot.ts";
+import type { Agent, Launch } from "./agents/types.ts";
+import { cleanEnv } from "./env.ts";
+import { createInput } from "./input.ts";
+import { createOutsideGlue } from "./outside.ts";
+import type { OutsideSource } from "./outside.ts";
+import { createPtyRunner } from "./pty-runner.ts";
+import { createSessionStore } from "./session-store.ts";
+import { createStatus } from "./status.ts";
+import { fail } from "./text.ts";
+import type { Core, Msg, PtyLib, Screen, Term } from "./types.ts";
+
+const { createTail } = jsonlTail;
+
+export const MODES = ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"];       // bypassPermissions: interactive terminals only
+
+export interface TerminalsOpts {
+  dataDir: string;
+  stateFile?: string;
+  log?: (s: string) => void;
+  env?: Env;
+  nodeBin?: string;
+  hookScript: string;
+  permScript: string;
+  /** false: never hold a permission prompt for the chat (screen reading only) */
+  permHook?: boolean;
+  pollMs?: number; quietMs?: number; idleGoMs?: number; submitMs?: number; maxLive?: number; pasteWaitMs?: number; pasteQuietMs?: number; takeOverPollMs?: number;
+  /** outside-sessions.js: claude processes somebody else started on these accounts */
+  outside?: OutsideSource | null;
+  autoTrust?: boolean; allowBypass?: boolean;
+  accountDir?: (name: string) => string | null;
+  accountKnown?: (name: string) => boolean;
+  accountEnv?: (name: string) => { env?: Record<string, string>; error?: string };
+  pty?: PtyLib | null;
+  claudeBin?: string | null; copilotBin?: string | null; codexBin?: string | null;
+  killPtyGroup?: ((pid: number) => Promise<unknown>) | null;
+  killOutside?: (pid: number) => Promise<unknown>;
+  screen?: ((cols: number, rows: number) => Screen) | null;
+  /** Settings > Accounts > "Share my setup": the MCP servers every account gets, as launch flags (v2/shared-setup.js) */
+  sharedArgs?: (x: { kind: string; account: string; id: string }) => unknown;
+  /** the live browser's grant for one terminal (terminals.js) */
+  browserGrant?: BrowserGrant | null;
+}
+
+export function createTerminals(o: TerminalsOpts) {
+  const log: (s: string) => void = o.log || (() => {});
+  const dataDir = o.dataDir, stateFile = o.stateFile || path.join(dataDir, "terminals.json");
+  const nodeBin = o.nodeBin || process.execPath, hookScript = o.hookScript, permScript = o.permScript, permHook = o.permHook !== false;
+  const pollMs = o.pollMs || 200, quietMs = o.quietMs != null ? o.quietMs : 900, idleGoMs = o.idleGoMs || 5000, maxLive = o.maxLive || 8, pasteWaitMs = o.pasteWaitMs != null ? o.pasteWaitMs : 60000, pasteQuietMs = o.pasteQuietMs != null ? o.pasteQuietMs : 250;
+  const OUT = o.outside || null;      // outside-sessions.js: claude processes somebody else started on these accounts (see runningOutside below)
+  const envOf = (): Env => o.env || process.env;
+  const baseEnv = () => cleanEnv(envOf());
+  const on = (name: string, over: unknown) => (over != null ? !!over : String(envOf()[name] || "") === "1");
+  const autoTrustDefault = on("BYX_AUTO_TRUST", o.autoTrust), allowBypass = on("BYX_ALLOW_BYPASS", o.allowBypass);
+  const modes = () => MODES.filter((m) => allowBypass || m !== "bypassPermissions");      // the permission modes a terminal may be in
+  const envHome = () => PLAT.homeDir(envOf());
+  // The Claude config folder of one of the user's own accounts (accounts.js), or null for the default login (claude is then left on its own default). An unknown name is refused in launch().
+  const accountDir = o.accountDir || ((name: string) => ACC.terminalDir(name, envHome(), envOf()));
+  const accountKnown = o.accountKnown || ((name: string) => ACC.isKnown(name));
+  // A provider added in Settings (account kind "api"): the extra environment (its endpoint, key and model map) and a config folder that already counts as set up, so Claude Code starts with no sign-in or welcome screens.
+  const accountEnv = o.accountEnv || ((name: string) => ACC.terminalEnv(name) as { env?: Record<string, string>; error?: string });
+  const bins: Record<string, string | null> = { claude: o.claudeBin || null, copilot: o.copilotBin || null, codex: o.codexBin || null };
+
+  const store = createSessionStore({ dataDir, stateFile, log });
+  const { T, persist, blank, get } = store;
+  let timer: ReturnType<typeof setInterval> | null = null;
+
+  const permDir = (t: Term) => path.join(dataDir, t.id + ".perm");
+  const agents: Record<string, Agent> = {
+    claude: createClaude({ nodeBin, hookScript, permScript, permHook, permDir, modes, allowBypass, accountEnv, browser: o.browserGrant || null, log, fail }),
+    copilot: createCopilot({ dataDir, modes, fail }),
+    codex: createCodex({ modes, bin: () => bins.codex!, fail }),
+  };
+  const agentFor = (account: string): Agent => (account && ACC.isCodex(account) ? agents.codex! : account && ACC.isCopilot(account) ? agents.copilot! : agents.claude!);
+  const agentOf = (t: Term): Agent => agentFor(t.account);
+
+  const available = (account?: string) => {
+    const e = runner.load(); if (e) return { ok: false, error: e };
+    const a = agentFor(account || "");
+    if (!bins[a.kind]) bins[a.kind] = a.find(envOf());
+    return bins[a.kind] ? { ok: true } : { ok: false, error: a.notFound };
+  };
+
+  const info = (t: Term) => { const x = glue.runningOutside(t); return { id: t.id, name: t.name, cwd: t.cwd, status: t.status, needsInput: t.needsInput, model: t.model, permissionMode: t.permissionMode, account: t.account, pid: t.p ? (t.p.pid > 0 ? t.p.pid : t.pid) || null : null, source: t.source,
+    createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin,
+    outside: x ? { pid: x.pid, account: x.account, since: x.startedAt } : null }; };
+  const notify = (t: Term, msg: Msg) => { for (const s of t.subs) { try { s(msg); } catch {} } };
+
+  const status = createStatus({ get, agentOf, notify, info, persist, log });
+  const core: Core = { T, dataDir, env: envOf, log, notify, info, persist, onEvent: status.onEvent, modes, allowBypass };
+  const pollEvents = (t: Term) => agentOf(t).poll(t, core);
+  const input = createInput({ core, get, agentOf, pollEvents, pasteWaitMs, pasteQuietMs, quietMs, idleGoMs, autoTrust: autoTrustDefault });
+
+  const runner = createPtyRunner({ pty: o.pty, killPtyGroup: o.killPtyGroup, screen: o.screen, notify, syncPid: status.syncPid,
+    exited(t, e) {
+      pollEvents(t); if (t.perm) { try { t.perm.releaseAll(); } catch {} } t.permReq = null; t.p = null; t.pid = null; t.exitCode = e && e.exitCode != null ? e.exitCode : null; t.status = t.killed ? "stopped" : "exited"; t.needsInput = null;
+      notify(t, { type: "exit", info: info(t) }); persist(); log("terminal " + t.id + " exited code=" + t.exitCode);
+    } });
+
+  function tick() {
+    for (const t of T.values()) if (t.p) {
+      status.syncPid(t);
+      pollEvents(t);
+      status.permPoll(t);
+      const a = agentOf(t); if (a.watch) a.watch(t, core);
+    }
+  }
+  const ensureTimer = () => { if (!timer) { timer = setInterval(tick, pollMs); if (timer.unref) timer.unref(); } };
+
+  // ---- process
+  function launch(t: Term, { resume }: { resume: boolean }) {
+    const ag = agentOf(t);
+    const a = available(t.account); if (!a.ok) throw fail(a.error!, { noRetry: true });
+    if (t.p) throw fail("terminal is already running");
+    if (t.account && !accountKnown(t.account)) throw fail("unknown account: " + t.account, { noRetry: true });
+    // Every way of starting or resuming a conversation ends here (the Fleet and chat buttons, a take-over, a restart in another mode), so this is the one place
+    // that keeps two processes off one conversation. It reads the session files fresh: the person may have opened it in a terminal a moment ago.
+    const ox = glue.runningOutside(t, { fresh: true });
+    if (ox) throw fail("this conversation is open in a Claude Code terminal outside Byx (" + (ox.account || "an account") + ", pid " + ox.pid + "). Close it there first, then resume it here.", { code: "running_outside", noRetry: true, pid: ox.pid });
+    const live = [...T.values()].filter((x) => x.p).length; if (live >= maxLive) throw fail("too many running terminals (" + maxLive + "); close one first");
+    if (!fs.existsSync(t.cwd) || !fs.statSync(t.cwd).isDirectory()) throw fail("folder does not exist: " + t.cwd, { noRetry: true });
+    try { fs.writeFileSync(t.eventsFile, ""); } catch {}
+    if (permHook) { t.perm = PERM.createPermBroker({ dir: permDir(t), log } as Parameters<typeof PERM.createPermBroker>[0]) as unknown as Term["perm"]; t.perm!.prepare(); } t.permReq = null;
+    t.events = createTail(t.eventsFile); t.sessionStarted = false; t.ready = false; t.killed = false; t.status = "starting"; t.needsInput = null; t.exitCode = null; t.lastError = null; t.trustTaps = 0; t.trustMark = 0; t.buf = ""; t.lastOutAt = Date.now(); t.needsLogin = false; t.needsChk = 0;
+    const l: Launch = { resume, dir: t.account ? accountDir(t.account) : null };
+    if (ag.begin) ag.begin(t, l);
+    const args = ag.args(t, l);
+    // Settings > Accounts > "Share my setup": the MCP servers every account gets, as launch flags (v2/shared-setup.js). Nothing is written into a tool's folder.
+    if (typeof o.sharedArgs === "function") { try { const x = o.sharedArgs({ kind: ag.kind, account: t.account, id: t.id }); if (Array.isArray(x)) args.push(...x); } catch (e) { log("terminals: shared setup flags not added to " + t.id + ": " + (e as Error).message); } }
+    const env = ag.env(baseEnv()); env.TERM = "xterm-256color";
+    if (l.browserEnv) Object.assign(env, l.browserEnv);
+    t.launchedAt = Date.now();
+    ag.finish(t, env, l);
+    runner.start(t, bins[ag.kind]!, args, { cwd: t.cwd, env, label: ag.label });
+    ensureTimer();
+    persist(); log("terminal " + t.id + " started" + (t.pid ? " pid=" + t.pid : " (pid follows)") + " cwd=" + t.cwd + " model=" + (t.model || "default") + " mode=" + t.permissionMode + (t.account ? " account=" + t.account : ""));
+  }
+
+  // ---- public
+  function create(c: Record<string, unknown> = {}) {
+    const cwd = path.resolve(String(c.cwd || "")); if (!c.cwd) throw fail("a folder is required", { noRetry: true });
+    const model = c.model ? String(c.model) : ""; if (model && !/^[\w.:\-\[\]]{1,60}$/.test(model)) throw fail("bad model name", { noRetry: true });
+    const mode = (c.permissionMode as string) || "default"; if (!modes().includes(mode)) throw fail("permission mode must be one of " + modes().join(", "), { noRetry: true });
+    const denied = (Array.isArray(c.disallowedTools) ? c.disallowedTools : []).map(String).filter((x) => x && x.length < 200 && !/[\r\n,]/.test(x)).slice(0, 40);
+    const tools = (Array.isArray(c.allowedTools) ? c.allowedTools : []).map(String).filter((x) => x && x.length < 200 && !/[\r\n,]/.test(x)).slice(0, 40);
+    const addDirs = (Array.isArray(c.addDirs) ? c.addDirs : []).map((d) => path.resolve(String(d))).filter((d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } }).slice(0, 4);
+    const resumeSid = c.resumeSid && /^[0-9a-f-]{36}$/i.test(String(c.resumeSid)) ? String(c.resumeSid) : null;      // continue an existing conversation (a take-over of one running outside Byx)
+    const t = blank({ id: store.nextId(), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account: c.account ? String(c.account).slice(0, 20) : "", allowedTools: tools, disallowedTools: denied, addDirs, source: "ui" });
+    T.set(t.id, t);
+    try { launch(t, { resume: !!resumeSid }); } catch (e) { T.delete(t.id); throw e; }
+    return t;
+  }
+  const glue = createOutsideGlue({ OUT, T, get, env: envOf, log, killOutside: o.killOutside, takeOverPollMs: o.takeOverPollMs, launch, create });
+
+  // opts.fresh: start the same terminal (same session id) as a new conversation: for a terminal that never got a first message, so there is nothing to resume.
+  function resume(id: unknown, opts: { fresh?: boolean } = {}) { const t = get(id); if (!t) throw fail("no such terminal"); if (t.p) return t; launch(t, { resume: !(opts && opts.fresh) }); return t; }
+  // What the next launch (a resume) starts with, and what the chips show. The running process is not touched here: a model change is typed into it
+  // (typeLine "/model ..."), a permission-mode change is a restart (the mode is a launch flag), done by the caller (v2/terminal-bridge.js).
+  function setModel(id: unknown, model: unknown) {
+    const t = get(id); if (!t) throw fail("no such terminal");
+    model = model ? String(model) : ""; if (model && !/^[\w.:\-\[\]]{1,60}$/.test(model as string)) throw fail("bad model name", { noRetry: true });
+    t.model = model as string; notify(t, { type: "state", info: info(t) }); persist(); return true;
+  }
+  function setPermissionMode(id: unknown, mode: unknown) {
+    const t = get(id); if (!t) throw fail("no such terminal");
+    mode = String(mode || ""); if (!modes().includes(mode as string)) throw fail("permission mode must be one of " + modes().join(", "), { noRetry: true });
+    t.permissionMode = mode as string; notify(t, { type: "state", info: info(t) }); persist(); return true;
+  }
+  // The mode a RUNNING terminal is really in, seen by the bridge (screen footer, hooks): record it for the chips and the next launch. No restart. Any known mode, bypass
+  // included: it only says what is true, and a launch still starts in "default" for a mode modes() does not allow.
+  function noteMode(id: unknown, mode: string) {
+    const t = get(id); if (!t || !t.p || !MODES.includes(mode) || t.permissionMode === mode) return false;
+    t.permissionMode = mode; notify(t, { type: "state", info: info(t) }); persist(); return true;
+  }
+  function kill(id: unknown) { const t = get(id); if (!t) return false; if (t.p) runner.stop(t); return true; }
+  function remove(id: unknown) { const t = get(id); if (!t) return false; if (t.p) runner.stop(t); for (const s of t.subs) { try { s({ type: "gone" }); } catch {} } T.delete(t.id); try { fs.unlinkSync(t.eventsFile); } catch {} try { fs.rmSync(permDir(t), { recursive: true, force: true }); } catch {} persist(); return true; }
+  // Keystrokes to the TUI. A write clears the needs-input flag (typing is an answer), unless keepNeeds: the bridge pressing keys inside a form it is
+  // still filling in. person: it is the human typing in the raw Terminal tab, so the bridge never pastes an attachment note over a half-typed draft.
+  const write = (id: unknown, data: unknown, { keepNeeds = false, person = false } = {}) => { const t = get(id); if (!t || !t.p) return false; if (!keepNeeds) t.needsInput = null; if (person) t.lastInputAt = Date.now(); t.p.write(String(data).slice(0, 65536)); return true; };
+  const resize = (id: unknown, cols: number, rows: number) => { const t = get(id); cols = Math.max(20, Math.min(400, cols | 0)); rows = Math.max(5, Math.min(200, rows | 0)); if (t && t.p) runner.resize(t, cols, rows); };
+  const screenLines = (id: unknown) => { const t = get(id); return t && t.screen ? t.screen.lines() : null; };      // null: no emulator (not running, or @xterm/headless missing)
+  function attach(id: unknown, send: (m: Msg) => unknown) { const t = get(id); if (!t) return null; if (t.p) status.syncPid(t); t.subs.add(send); send({ type: "hello", info: info(t) }); if (t.buf) send({ type: "out", data: t.buf }); return () => t.subs.delete(send); }
+  const statsOf = (t: Term, since: number, from: number) => agentOf(t).stats(t, since, from);
+  function stop() { if (timer) clearInterval(timer); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } runner.stop(t); } }
+  store.load(); if (T.size) ensureTimer();
+  const { liveOwn, outside, takeOver, closeOutside } = glue;
+  const { typeLine, waitReady, submit } = input;
+  const { interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted } = status;
+  return { modes, allowBypass, liveOwn, outside, takeOver, closeOutside, available, create, setModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, _poll: tick, _T: T };
+}

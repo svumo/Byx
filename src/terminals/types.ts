@@ -1,0 +1,71 @@
+// The shapes the terminal core passes around. One record per terminal (Term); the modules of src/terminals each own a part of it:
+//   session-store.ts  who exists (the persisted fields, terminals.json)       pty-runner.ts  the process (p, pid, buf, screen, the output counters)
+//   status.ts         idle / busy / starting / needs-you and the held permission request                          agents/*.ts    each CLI's own state (cop, cdx)
+// Other modules (the bridge) never assign to it: they call the verbs index.ts returns.
+import type { Env } from "../platform/types.ts";
+
+export type Status = "starting" | "idle" | "busy" | "stopped" | "exited";
+export type AgentKind = "claude" | "copilot" | "codex";
+
+/** What node-pty's spawn() returns, as far as Byx uses it (a test passes a fake with the same members). */
+export interface Pty {
+  pid: number;
+  onData(cb: (d: string) => void): unknown;
+  onExit(cb: (e: { exitCode?: number | null; signal?: number } | undefined) => void): unknown;
+  write(d: string): void;
+  resize(cols: number, rows: number): void;
+  kill(signal?: string): void;
+}
+export interface PtyLib { spawn(file: string, args: string[], opts: { name: string; cols: number; rows: number; cwd: string; env: Record<string, string> }): Pty }
+
+/** The headless screen emulator (v2/screen.js), or a test's fake. */
+export interface Screen { write(d: string): void; lines(): string[]; resize(cols: number, rows: number): void; dispose(): void }
+
+/** jsonl-tail.js */
+export interface Tail { file?: string; read(): { lines: string[]; reset?: boolean } }
+
+/** A held permission request (terminal-perm.js), plus what the screen watch has learned about it. */
+export interface PermReq { rid: string; tool?: string; label?: string; at?: number; canAlways?: boolean; seen?: boolean; gone?: number; [k: string]: unknown }
+export interface PermBroker { prepare(): void; touch(): void; poll(): PermReq | null; answer(rid: string, a: { behavior: string; message?: string; always?: boolean }): boolean; releaseAll(): void }
+
+export interface NeedsInput { type: string; message?: string; at?: number; hook?: boolean; [k: string]: unknown }
+export type Msg = { type: string; [k: string]: unknown };
+
+/** One hook-style event (terminal-hook.js writes them for Claude Code; copilot-events.js and codex-events.js translate the other CLIs into the same). */
+export type HookEvent = Record<string, any>;
+
+export interface Term {
+  // ---- persisted (session-store.ts)
+  id: string; name: string; cwd: string; sid: string; model: string; permissionMode: string; account: string;
+  allowedTools: string[]; disallowedTools: string[]; addDirs: string[]; source: string; createdAt: number; lastActiveAt: number | null; turns: number;
+  // ---- the process (pty-runner.ts)
+  p: Pty | null; pid: number | null; buf: string; subs: Set<(m: Msg) => unknown>; launchedAt: number; lastOutAt: number; outTotal?: number; killed: boolean; exitCode: number | null;
+  screen?: Screen | null; cols?: number; rows?: number;
+  // ---- status (status.ts)
+  status: Status; needsInput: NeedsInput | null; sessionStarted: boolean; ready: boolean; idleSince?: number; turnStart?: number; lastEventAt: number;
+  promptId: string | null; lastPrompt: string; lastText: string; lastError: string | null; needsLogin: boolean; needsChk: number;
+  perm?: PermBroker | null; permReq?: PermReq | null; interruptedAt?: number; changing?: boolean; lastInputAt?: number;
+  // ---- files
+  eventsFile: string; events: Tail; transcript: string | null;
+  // ---- Claude Code's folder-trust dialog (agents/claude.ts)
+  trustTaps: number; trustMark?: number;
+  // ---- each CLI's own reading state (agents/copilot.ts, agents/codex.ts)
+  cop?: { tr: { push(l: string): HookEvent[] }; tail: Tail; loginChk: number };
+  cdx?: { tr: { push(l: string): HookEvent[] }; dir: string; found: boolean; nextLook: number; loginChk: number; tail: Tail | null };
+}
+
+export type Notify = (t: Term, msg: Msg) => void;
+
+/** What the agents, the status machine and the input helpers need from the core (index.ts builds it once per createTerminals). */
+export interface Core {
+  T: Map<string, Term>;
+  dataDir: string;
+  env: () => Env;
+  log: (s: string) => void;
+  notify: Notify;
+  info: (t: Term) => Record<string, unknown>;
+  persist: () => void;
+  onEvent: (t: Term, ev: HookEvent) => void;
+  modes: () => string[];
+  allowBypass: boolean;
+}
