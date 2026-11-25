@@ -49,6 +49,17 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 
 Two variables that are not `BYX_` ones: `PORT` (listen port, default 8601) and `TAILSCALE_BIN` (full path to `tailscale`).
 
+## Terminals
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `BYX_MAX_TERMINALS` | How many terminals may run at once, idle ones included (1 to 64). When all are taken, a new chat closes the terminal that has been idle longest: its conversation is kept and Resume carries it on. A terminal that is busy, waiting on you, starting or has a message queued is never closed; when every one is like that, the new chat is refused with a message saying so. Fleet and the sidebar show `N of 4 running` | 4 |
+| `BYX_IDLE_CLOSE_MIN` | Close a terminal that has been idle this many minutes, by the same rules. Not one you had open in the last 5 minutes. Each close is a line in the audit log, and the chat says `closed (idle), resume to continue`. `0` turns it off | 30 |
+| `BYX_TMUX` | `1`: run terminals in tmux (Linux and macOS, tmux 3.2 or newer), so they keep running when Byx restarts and Byx attaches to them again. `0`: never. Unset: on for the systemd service (`--install-service`), off otherwise. Windows never uses tmux. See [linux.md](linux.md#terminals-survive-a-restart) | on for the service |
+| `BYX_TMUX_SOCKET` | The name of Byx's own tmux socket (`tmux -L <name>`). Letters, digits, `.`, `_` and `-` | `byx` |
+| `BYX_TMUX_BIN` | Full path to `tmux` if it is not found on its own | found automatically |
+| `BYX_TERMINALS_MEMORY_HIGH`, `BYX_TERMINALS_MEMORY_MAX` | The memory limits of `byx-terminals.slice` (all terminals together), read by `--install-service`: a percentage of the machine's memory or a size such as `6G` | `75%`, `85%` |
+
 ## Internal and test-only
 
 You should not need these. Byx sets some itself, and others exist for the test suite.
