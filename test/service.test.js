@@ -138,7 +138,7 @@ test("--doctor on Linux: whois as this user, the agents on the service's PATH, t
   assert.ok(!bad.calls.some((c) => c[0] === "sysctl" || c[0] === "setfacl" || c[0] === "apt"), "the doctor fixes nothing itself");
 
   if (process.platform !== "win32") {      // real file modes: only meaningful where they exist
-    const ok = harness(t); fs.mkdirSync(ok.dataDir, { recursive: true }); require("../secure-file").lockDownDir(ok.dataDir);
+    const ok = harness(t, { uid: REAL_UID }); fs.mkdirSync(ok.dataDir, { recursive: true }); require("../secure-file").lockDownDir(ok.dataDir);
     r = await ok.run(["--doctor"]); assert.equal(by("data").status, "ok", by("data").text);
   }
   const win = harness(t, { platform: "win32" }); r = await win.run(["--doctor"]); assert.equal(by("linger").id, undefined, "Windows: no server-profile checks");
@@ -338,15 +338,17 @@ test("startup check: under a service the projects root is listed (readdir only) 
 
 // ---- macOS doctor (src/service/doctor.ts darwinChecks): every program a fake, every file mode a fake, so it runs on any host
 const DR = require("../src/service/doctor.ts");
+// The data-folder check compares the real folder's owner with the uid the doctor is given: a test that makes a real folder passes this user's own (the fakes use 1000).
+const REAL_UID = typeof process.getuid === "function" ? process.getuid() : 1000;
 function macDoctor(t, o = {}) {
-  const env = { BYX_ALLOWED: "a@example.com", ...(o.env || {}) };
-  const h0 = harness(t, { platform: "darwin", env, exec: (file, a) => {
+  const env = { BYX_ALLOWED: "a@example.com", ...(o.env || {}) }, U = o.uid === undefined ? 1000 : o.uid;      // o.uid: the real one, for a test that makes a real data folder
+  const h0 = harness(t, { platform: "darwin", env, uid: U, exec: (file, a) => {
     const k = [file, ...a].join(" "), f = o.exec && o.exec(k); if (f !== undefined) return f;
     if (a[0] === "whois") return { stdout: JSON.stringify({ UserProfile: { LoginName: "a@example.com" } }) };
     if (a[0] === "version") return { stdout: "1.76.1\n  tailscale commit: x\n" };
-    if (k === "/bin/launchctl print-disabled gui/1000") return { stdout: 'disabled services = {\n\t"com.apple.x" => disabled\n\t"com.byx.server" => enabled\n}\n' };
-    if (k === "/bin/launchctl print gui/1000/com.byx.server") return { stdout: "gui/1000/com.byx.server = {\n\tactive count = 1\n\tstate = running\n\tpid = 4242\n}\n" };
-    if (k === "/bin/launchctl print gui/1000") return { stdout: "gui/1000 = {\n}\n" };
+    if (k === "/bin/launchctl print-disabled gui/" + U) return { stdout: 'disabled services = {\n\t"com.apple.x" => disabled\n\t"com.byx.server" => enabled\n}\n' };
+    if (k === "/bin/launchctl print gui/" + U + "/com.byx.server") return { stdout: "gui/" + U + "/com.byx.server = {\n\tactive count = 1\n\tstate = running\n\tpid = 4242\n}\n" };
+    if (k === "/bin/launchctl print gui/" + U) return { stdout: "gui/" + U + " = {\n}\n" };
     if (k === "/bin/launchctl limit maxfiles") return { stdout: "\tmaxfiles    256            unlimited      \n" };
     if (k === "/usr/sbin/sysctl -n kern.maxfilesperproc") return { stdout: "24576\n" };
     if (k === "/usr/sbin/sysctl -n sysctl.proc_translated") return { stdout: "0\n" };
@@ -364,14 +366,14 @@ function macDoctor(t, o = {}) {
   const stats = { [A0.logDir]: { mode: 0o40700, dir: true, file: false }, [A0.log]: { mode: 0o100600, dir: false, file: true }, [prebuild]: { mode: 0o40755, dir: true, file: false },
     [dir + "/pty.node"]: { mode: 0o100644, dir: false, file: true }, [dir + "/spawn-helper"]: { mode: 0o100755, dir: false, file: true }, ...(o.stats || {}) };
   Object.assign(h.deps, { root, arch, readText: (p) => (files[p] === null ? null : files[p] ?? null), isFile: (p) => isFiles.has(p), stat: (p) => stats[p] || null,
-    findAgent: (name, e) => (name === "claude" && String(e.PATH).split(":").includes(home + "/.local/bin") ? home + "/.local/bin/claude" : null) });
+    findAgent: (name, e) => (name === "claude" && (":" + String(e.PATH) + ":").includes(":" + home + "/.local/bin:") ? home + "/.local/bin/claude" : null) });      // (not split on ":": a Windows home has a drive colon)
   h.by = (r, id) => r.checks.find((c) => c.id === id) || {};
   h.helper = dir + "/spawn-helper"; h.pty = dir + "/pty.node"; h.prebuild = prebuild;
   return h;
 }
 
 test("--doctor on macOS: the launchd agent's checks all green with fakes; every program by absolute path, never sudo, the Keychain, TCC.db or a launchctl change", async (t) => {
-  const h = macDoctor(t, { env: { BYX_PROJECTS: "" } }); h.deps.env.BYX_PROJECTS = "/Users/me/Developer";
+  const h = macDoctor(t, { env: { BYX_PROJECTS: "" }, uid: REAL_UID }); h.deps.env.BYX_PROJECTS = "/Users/me/Developer";
   if (process.platform !== "win32") { fs.mkdirSync(h.dataDir, { recursive: true }); require("../secure-file").lockDownDir(h.dataDir); }
   const r = await h.run(["--doctor"]); assert.equal(r.code, 0, h.text());
   assert.match(h.text(), /macOS server profile \(launchd agent\):/);
@@ -431,7 +433,7 @@ test("--doctor on macOS provokes each warning: Login Items off, no GUI session, 
 });
 
 test("--doctor on macOS: an ACL allow entry on the data folder is reported (the mode bits alone do not keep others out)", { skip: process.platform === "win32" && "real POSIX modes" }, async (t) => {
-  const h = macDoctor(t, { exec: (k) => (/^\/bin\/ls -led /.test(k) ? { stdout: "drwx------+ 2 me  staff  64 Nov 25 10:00 /d\n 0: group:everyone allow list,search\n 1: user:other allow read\n" } : undefined) });
+  const h = macDoctor(t, { uid: REAL_UID, exec: (k) => (/^\/bin\/ls -led /.test(k) ? { stdout: "drwx------+ 2 me  staff  64 Nov 25 10:00 /d\n 0: group:everyone allow list,search\n 1: user:other allow read\n" } : undefined) });
   fs.mkdirSync(h.dataDir, { recursive: true }); require("../secure-file").lockDownDir(h.dataDir);
   const r = await h.run(["--doctor"]); assert.equal(h.by(r, "data").status, "warn"); assert.match(h.by(r, "data").text, /ACL allow entries \(0: group:everyone allow list,search, and 1 more\)[^]*Restart Byx/);
 });
