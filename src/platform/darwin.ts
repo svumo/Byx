@@ -166,10 +166,13 @@ export function makeDarwin(o: DarwinOpts = {}): Platform {
     if (refused(pid, first)) return Promise.resolve(false);
     const lead = first.find((x) => x.pid === pid) || first.find((x) => x.pgid === pid);
     const tty = lead && ours(lead) ? lead.tty : "";
+    // The tty decides membership once, from this first table: once the terminal's processes are gone macOS hands the same /dev/ttysNNN to the next PTY
+    // (a restarted chat, a Terminal.app window), whose processes must never join the list on a later poll.
+    const onTty = new Set<number>(tty ? first.filter((r) => r.tty === tty).map((r) => r.pid) : []);
     const members = (rows: ProcRow[]): number[] => {
       const inTree = new Set<number>([pid]);
       for (let grew = true; grew;) { grew = false; for (const r of rows) if (!inTree.has(r.pid) && inTree.has(r.ppid)) { inTree.add(r.pid); grew = true; } }
-      return scan(rows, (r) => r.pgid === pid || (!!tty && r.tty === tty) || inTree.has(r.pid));
+      return scan(rows, (r) => r.pgid === pid || (onTty.has(r.pid) && r.tty === tty) || inTree.has(r.pid));
     };
     return escalate(() => members(table()), k.graceMs != null ? k.graceMs : GRACE_MS);
   }
