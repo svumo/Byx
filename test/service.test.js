@@ -419,7 +419,7 @@ test("--doctor on macOS provokes each warning: Login Items off, no GUI session, 
   w("maxfiles", /asks for 65536, more than kern\.maxfilesperproc \(24576\)[^]*--install-service/);
   w("log", /Logs\/byx is 755 \(want 700\)[^]*byx\.log is 644 \(want 600/);
   w("tcc", /Documents\/x is under [^ ]*Documents, which macOS protects[^]*could not list \/x\/Documents\/x \(EPERM\): macOS privacy settings[^]*Never give node Full Disk Access/);
-  w("node-pty", /spawn-helper is not executable; spawn-helper carry the quarantine flag[^]*xattr -dr com\.apple\.quarantine '\/Users\/me\/byx\/node_modules'[^]*chmod \+x '[^']*spawn-helper'/);
+  w("node-pty", /spawn-helper is not executable; spawn-helper carries the quarantine flag[^]*xattr -dr com\.apple\.quarantine '\/Users\/me\/byx\/node_modules'[^]*chmod \+x '[^']*spawn-helper'/);
   w("rosetta", /Rosetta[^]*arm64 Node/);
   w("sleep", /sleeps after 10 min[^]*prevent automatic sleeping/);
   assert.ok(!h.calls.some((c) => c[0] === "/bin/chmod" || /chmod|xattr -d|bootstrap|kickstart|enable/.test(c.join(" ")) && c[0] !== "ts-fake"), "the doctor prints fixes and runs none: " + JSON.stringify(h.calls));

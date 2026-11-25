@@ -301,7 +301,7 @@ async function nodePty(d: DoctorDeps): Promise<Check> {
     const r = await out(d, MAC.xattr, ["-p", "com.apple.quarantine", f]);      // exit 1: no such attribute, which is what we want
     if (r.ok) flagged.push(path.posix.basename(f));
   }
-  if (flagged.length) { problems.push(flagged.join(" and ") + " carry the quarantine flag (Gatekeeper blocks spawn-helper: \"posix_spawnp failed\")"); fixes.unshift("xattr -dr com.apple.quarantine '" + path.posix.join(d.root, "node_modules") + "'"); }
+  if (flagged.length) { problems.push(flagged.join(" and ") + (flagged.length > 1 ? " carry" : " carries") + " the quarantine flag (Gatekeeper blocks spawn-helper: \"posix_spawnp failed\")"); fixes.unshift("xattr -dr com.apple.quarantine '" + path.posix.join(d.root, "node_modules") + "'"); }
   if (problems.length) return { id: "node-pty", status: "warn", text: "node-pty: " + problems.join("; ") + "." + (fixes.length ? "  Fix (run these yourself):  " + fixes.join("   ") : "  Fix: run  npm ci  again") + ". Clone Byx with git rather than downloading a zip in a browser." };
   return { id: "node-pty", status: "ok", text: "node-pty: the darwin-" + arch + " prebuild is there, spawn-helper is executable, no quarantine flag" };
 }
