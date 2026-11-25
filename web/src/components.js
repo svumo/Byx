@@ -2,6 +2,7 @@
 import { h } from "./lib/dom.js";
 import { icon } from "./lib/icons.js";
 import { meterLevel } from "./lib/group.js";
+import { createArms } from "./lib/armed.js";
 
 /** status: running | idle | needs | failed | stopped */
 export const statusDot = (status, title) => h("span", { class: "dot dot--" + status, title: title || status, role: "img", "aria-label": status });
@@ -39,14 +40,23 @@ export const button = (label, { variant, onClick, icon: ic, title, disabled } = 
   h("button", { class: "btn" + (variant ? " btn--" + variant : ""), type: "button", title, disabled, onClick }, ic ? icon(ic, 15) : null, label);
 
 /** Two-step destructive button: the first click arms it ("Confirm"), the second runs it; it disarms itself after 4s. */
-export function armedButton({ label, confirmLabel = "Confirm", onConfirm, variant = "danger" }) {
-  let armed = false, timer = 0;
+export function armedButton({ label, confirmLabel = "Confirm", onConfirm, variant = "danger", arms, armKey }) {
+  // With arms (lib/armed.js) and an armKey the armed state is kept outside the element, so a screen that redraws between the two presses gets a button
+  // that is still armed (for the time left). Without them the button keeps its own state, as before.
+  const keyed = !!arms && armKey != null, store = keyed ? arms : createArms(), key = keyed ? String(armKey) : "self";
+  let timer = 0;
   const b = h("button", { class: "btn btn--" + variant, type: "button" }, label);
-  const reset = () => { armed = false; b.className = "btn btn--" + variant; b.textContent = label; clearTimeout(timer); };
+  const show = () => {
+    clearTimeout(timer);
+    const l = store.left(key);
+    b.className = l > 0 ? "btn btn--armed" : "btn btn--" + variant; b.textContent = l > 0 ? confirmLabel : label;
+    if (l > 0) timer = setTimeout(show, l);
+  };
   b.addEventListener("click", () => {
-    if (!armed) { armed = true; b.className = "btn btn--armed"; b.textContent = confirmLabel; timer = setTimeout(reset, 4000); return; }
-    reset(); onConfirm();
+    if (!store.armed(key)) { store.arm(key); show(); return; }
+    store.disarm(key); show(); onConfirm();
   });
+  show();
   return b;
 }
 
