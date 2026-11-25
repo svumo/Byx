@@ -139,8 +139,9 @@ async function main() {
     fs.writeFileSync(probeFile + ".reset", String(Date.now()));
     for (const k of kids) k.stdin.write("start\n");
     const t0 = Date.now(); log("measuring for " + o.seconds + " s");
-    const agentRss = [], tmuxRss = [];
-    while (Date.now() - t0 < o.seconds * 1000) { await sleep(10000); const a = procRss(agentWord), tm = procRss("-L " + sock); if (a) agentRss.push(a); if (tm && tm.count) tmuxRss.push(tm); }
+    const agentRss = [], tmuxRss = [], sys = [];
+    let cpu0 = cpuTimes();
+    while (Date.now() - t0 < o.seconds * 1000) { await sleep(10000); const c = cpuTimes(); sys.push(Math.round((1 - (c.idle - cpu0.idle) / (c.all - cpu0.all)) * 1000) / 10); cpu0 = c; const a = procRss(agentWord), tm = procRss("-L " + sock); if (a) agentRss.push(a); if (tm && tm.count) tmuxRss.push(tm); }
     for (const k of kids) k.stdin.write("stop\n");
     if (o.prof) { fs.writeFileSync(probeFile + ".stop", "1"); for (let i = 0; i < 50 && !fs.existsSync(probeFile + ".cpuprofile"); i++) await sleep(200); try { fs.copyFileSync(probeFile + ".cpuprofile", path.join(o.out, label + ".cpuprofile")); } catch { log("no CPU profile was written"); } }
     for (let i = 0; i < 50 && results.length < kids.length; i++) await sleep(100);
@@ -155,6 +156,7 @@ async function main() {
         perTerminalRssMb: running ? mb((avg(win.map((x) => x.rss)) - baseRss) / running) : null,
         cpuAvgPct: Math.round(avg(win.map((x) => x.cpu)) * 10) / 10, cpuMaxPct: Math.max(...win.map((x) => x.cpu)),
         lag: { p50: last.run ? last.run.p50 : null, p99: last.run ? last.run.p99 : null, max: last.run ? last.run.max : null, worstSecondP99: Math.max(...win.map((x) => x.lag.p99)) } },
+      machineCpuPct: { avg: Math.round(avg(sys) * 10) / 10, max: Math.max(...sys) },
       latencyMs: lat,
       client: results.map((r) => ({ n: r.n, p50: r.p50, p99: r.p99, frames: r.counts.frames, bytes: r.counts.bytes, ws: r.counts.ws, wsBytes: r.counts.wsBytes, types: r.counts.types })),
       linux: fdsW.length ? { fdMax: Math.max(...fdsW.map((x) => x.fd)), inotifyInstances: Math.max(...fdsW.map((x) => x.inotify)), inotifyWatches: Math.max(...fdsW.map((x) => x.watches)),
@@ -171,6 +173,7 @@ async function main() {
     process.exitCode = 1;
   } finally { await finish(); }
 }
+function cpuTimes() { let idle = 0, all = 0; for (const c of os.cpus()) { idle += c.times.idle; all += c.times.user + c.times.nice + c.times.sys + c.times.idle + c.times.irq; } return { idle, all }; }
 function log(s) { process.stderr.write("[load] " + s + "\n"); }
 function summary(r) {
   const L = r.server.lag, l = r.latencyMs;
@@ -184,6 +187,7 @@ function summary(r) {
     "| output to client frame p50 / p99 / max | " + l.p50 + " / " + l.p99 + " / " + l.max + " ms (" + l.n + " samples) |",
     "| server RSS baseline / avg / max | " + r.server.baselineRssMb + " / " + r.server.rssAvgMb + " / " + r.server.rssMaxMb + " MB (" + r.server.perTerminalRssMb + " MB per running terminal) |",
     "| server CPU avg / max (one core = 100) | " + r.server.cpuAvgPct + " / " + r.server.cpuMaxPct + " % |",
+    "| whole machine CPU avg / max (all cores = 100) | " + r.machineCpuPct.avg + " / " + r.machineCpuPct.max + " % |",
     ...(r.linux ? ["| fds / inotify instances / watches (max) | " + r.linux.fdMax + " / " + r.linux.inotifyInstances + " / " + r.linux.inotifyWatches + " |",
       ...(r.linux.agents ? ["| fake agents (not claude): count / RSS avg | " + r.linux.agents.count + " / " + r.linux.agents.rssAvgMb + " MB |"] : []),
       ...(r.linux.tmuxServerRssMb != null ? ["| tmux server RSS | " + r.linux.tmuxServerRssMb + " MB |"] : [])] : []),
