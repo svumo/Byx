@@ -106,8 +106,8 @@ test("each agent's memory limit: a percentage, a size or infinity; anything else
 
 test("one agent killed for memory stops only its own terminal: agents get a scope of their own, the tmux server's scope does not stop on an OOM kill", () => {
   const tmuxSrc = fs.readFileSync(path.join(__dirname, "..", "src", "terminals", "tmux.ts"), "utf8"), exec = fs.readFileSync(path.join(__dirname, "..", "src", "terminals", "tmux-exec.js"), "utf8");
-  assert.match(tmuxSrc, /"--slice=byx-terminals\.slice", "-p", "OOMPolicy=continue"/, "the tmux server's scope keeps running when the kernel kills one process in it");
+  assert.match(tmuxSrc, /"--slice=byx-terminals\.slice", "--property=OOMPolicy=continue"/, "the tmux server's scope keeps running when the kernel kills one process in it");
   assert.match(tmuxSrc, /unit: "byx-agent-" \+ socket \+ "-" \+ id/, "the launch file names the agent's own scope");
-  assert.match(exec, /"--scope"[^\n]*"--slice=" \+ sc\.slice[^\n]*"MemoryMax=" \+ sc\.memoryMax[^\n]*"OOMPolicy=stop", "--", spec\.file/, "the pane execs systemd-run --scope, which execs the agent (same pid)");
+  assert.match(exec, /"--scope"[^\n]*"--slice=" \+ sc\.slice[^\n]*"--property=MemoryMax=" \+ sc\.memoryMax[^\n]*"--property=OOMPolicy=stop", "--", spec\.file/, "the pane execs systemd-run --scope, which execs the agent (same pid)");
   assert.doesNotMatch(exec, /shell:\s*true|\bexec\(/, "no shell");
 });

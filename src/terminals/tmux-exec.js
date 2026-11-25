@@ -15,7 +15,7 @@ const SYSTEMD_RUN = ["/usr/bin/systemd-run", "/bin/systemd-run"].find((f) => { t
 const sc = spec.scope;
 if (sc && SYSTEMD_RUN && process.env.XDG_RUNTIME_DIR && typeof process.execve === "function" && /^byx-agent-[A-Za-z0-9_.-]{1,80}\.scope$/.test(String(sc.unit)) && /^[A-Za-z0-9_.-]{1,80}\.slice$/.test(String(sc.slice)) && /^[0-9A-Za-z%]{1,16}$/.test(String(sc.memoryMax))) {
   const env = { ...spec.env, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}) };
-  process.execve(SYSTEMD_RUN, [SYSTEMD_RUN, "--user", "--scope", "--quiet", "--collect", "--slice=" + sc.slice, "--unit=" + sc.unit, "-p", "MemoryMax=" + sc.memoryMax, "-p", "OOMPolicy=stop", "--", spec.file, ...spec.args], env);
+  process.execve(SYSTEMD_RUN, [SYSTEMD_RUN, "--user", "--scope", "--quiet", "--collect", "--slice=" + sc.slice, "--unit=" + sc.unit, "--property=MemoryMax=" + sc.memoryMax, "--property=OOMPolicy=stop", "--", spec.file, ...spec.args], env);
 }
 if (typeof process.execve === "function") process.execve(spec.file, [spec.file, ...spec.args], spec.env);
 // (a Node without execve: run it as a child, the same terminal, and end with its code)

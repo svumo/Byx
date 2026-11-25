@@ -166,7 +166,7 @@ export function createTmux(o: TmuxOpts) {
     const running = tryRun(["list-sessions"]) !== null;
     if (o.scope && !running) {
       // OOMPolicy=continue: when the kernel kills one agent for memory, systemd leaves the scope (the tmux server and every other terminal) running; its default stops it all
-      try { cp.execFileSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "--slice=byx-terminals.slice", "-p", "OOMPolicy=continue", "--unit=byx-tmux-" + socket + "-" + Date.now().toString(36), "--", o.bin, ...base(), ...args], { encoding: "utf8", timeout: 15000, windowsHide: true, env: clientEnv(), stdio: ["ignore", "pipe", "pipe"] }); return; }
+      try { cp.execFileSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "--slice=byx-terminals.slice", "--property=OOMPolicy=continue", "--unit=byx-tmux-" + socket + "-" + Date.now().toString(36), "--", o.bin, ...base(), ...args], { encoding: "utf8", timeout: 15000, windowsHide: true, env: clientEnv(), stdio: ["ignore", "pipe", "pipe"] }); return; }
       catch (e) { log("terminals: systemd-run did not start the tmux server in byx-terminals.slice (" + String((e as { stderr?: string }).stderr || (e as Error).message).trim().split("\n")[0] + "); starting it plainly"); }
     }
     run(args);
