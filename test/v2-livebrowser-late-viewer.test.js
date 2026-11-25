@@ -2,6 +2,7 @@
 // Against a REAL headless Chrome (skipped when none is installed), in its own profile slot.
 const test = require("node:test"), assert = require("node:assert");
 const http = require("http");
+const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");      // never the real ~/.byx/chrome-profiles
 const { createLiveBrowser, findBrowser } = require("../v2/livebrowser");
 const HAVE = !!findBrowser();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -11,7 +12,7 @@ test.before(async () => {
   if (!HAVE) return;
   site = http.createServer((q, r) => { r.setHeader("content-type", "text/html"); r.end("<!doctype html><title>Late viewer</title><h1>Hello</h1>"); });
   await new Promise((res) => site.listen(0, "127.0.0.1", res)); base = "http://127.0.0.1:" + site.address().port;
-  lb = createLiveBrowser({ slots: ["livelate", "livelate2"], allowLoopback: true, blockedPorts: [], log: () => {}, idleMs: 600000, leaseWaitMs: 8000 });
+  lb = createLiveBrowser({ slots: ["livelate", "livelate2"], chromeDir: TEST_CHROME_DIR, allowLoopback: true, blockedPorts: [], log: () => {}, idleMs: 600000, leaseWaitMs: 8000 });
 });
 test.after(async () => { if (lb) lb.stop(); if (site) site.close(); await sleep(500); });
 

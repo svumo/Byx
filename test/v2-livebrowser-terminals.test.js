@@ -3,11 +3,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { createTerminals } = require("../terminals");
+const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");      // never the real ~/.byx/chrome-profiles
 const { createLiveBrowser } = require("../v2/livebrowser");
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "lb-t-"));
 function fakePty() { const spawned = []; return { spawned, spawn(file, args, opts) { const h = { file, args, opts }; h.p = { pid: 4000 + spawned.length, onData() {}, onExit() {}, resize() {}, kill() {}, write() {} }; spawned.push(h); return h.p; } }; }
-const lb = createLiveBrowser({ slots: ["livetest"], log() {} });
+const lb = createLiveBrowser({ slots: ["livetest"], chromeDir: TEST_CHROME_DIR, log() {} });
 const rig = (dir, pty, extra) => createTerminals({ pty, claudeBin: "C:\\fake\\claude.exe", dataDir: dir, hookScript: "C:\\x\\terminal-hook.js", nodeBin: "C:\\node\\node.exe", env: { PATH: "x", USERPROFILE: dir },
   browserMcp: (id) => lb.mcpFor(id, { url: "http://127.0.0.1:8601", script: "C:\\app\\scripts\\browser-mcp.js", node: "C:\\node\\node.exe" }), ...(extra || {}) });
 
