@@ -14,7 +14,7 @@ test("the module chosen is this machine's: win32 on Windows, linux on Linux, dar
   assert.equal(PLAT.forPlatform(process.platform), PLAT.forPlatform(), "one object per platform");
   for (const n of ["win32", "linux", "darwin"]) assert.equal(PLAT.forPlatform(n).name, n);
   assert.equal(PLAT.forPlatform("freebsd").name, "posix");
-  for (const k of ["procStartTime", "killTree", "killPtyGroup", "chromeArgs", "OTHER_USER", "findBinary", "openUrl", "chromeCandidates", "chromeProfileBase", "killProfileHolders", "defaultDirs", "pathKey", "hostname", "tailscaleBin", "sshBin"]) assert.ok(PLAT[k], k + " is exported");
+  for (const k of ["procStartTime", "killTree", "killPtyGroup", "killPtyGroupSync", "chromeArgs", "OTHER_USER", "findBinary", "openUrl", "chromeCandidates", "chromeProfileBase", "killProfileHolders", "defaultDirs", "pathKey", "hostname", "tailscaleBin", "sshBin"]) assert.ok(PLAT[k], k + " is exported");
 });
 
 test("pathKey folds case only where the file system ignores it (Windows, macOS); Linux keeps it", () => {
