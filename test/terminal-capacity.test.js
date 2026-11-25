@@ -228,6 +228,16 @@ test("the watchdog: all terminals together over BYX_TERMINALS_MEMORY_MAX close t
   assert.match(audits.at(-1).what, /terminals together used more than their limit of 2 GB \(BYX_TERMINALS_MEMORY_MAX\)/);
 });
 
+test("the page: a row closed for memory says so; memWarnText only for a running terminal with a warning", async () => {
+  const { pathToFileURL } = require("node:url");
+  const F = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "fleet.js")).href);
+  assert.equal(F.closedIdleText({ live: false, closedIdle: { why: "memory", at: 1 } }), "closed (memory limit), resume to continue");
+  assert.equal(F.memWarnText({ live: true, memWarn: { rss: 2.6 * G, max: 3 * G } }), "Uses 2.6 GB of its 3 GB memory limit. Byx closes it if it stays over the limit (Resume carries it on).");
+  assert.equal(F.memWarnText({ live: false, memWarn: { rss: 2.6 * G, max: 3 * G } }), ""); assert.equal(F.memWarnText({ live: true }), ""); assert.equal(F.memWarnText({ live: true, memWarn: { rss: 1, max: 0 } }), "");
+  assert.equal(F.memText(700 * M), "700 MB"); assert.equal(F.memText(1.5 * G), CAP.sizeText(1.5 * G), "the same rounding as the server");
+  assert.match(F.buildAgents({ terminals: [{ id: "t1", cwd: "/p", live: true, status: "idle", memWarn: { rss: 900 * M, max: G } }] })[0].memNote, /^Uses 900 MB of its 1 GB memory limit/);
+});
+
 test("the watchdog is off for a test's own pty unless it brings a process table (fake pids are never matched with real processes)", async (t) => {
   const { T, dir } = core(t, { maxTerminals: 4 });
   T.create({ cwd: dir, name: "a" }); T._poll(); assert.deepEqual(T.capacity(), { running: 1, max: 4, tmux: false });

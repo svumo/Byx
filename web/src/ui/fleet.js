@@ -228,7 +228,9 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
             tile("Folder", proj ? proj.name : baseName(a.cwd) || "Home"), tile(a.kind === "claude" ? "Turns" : "Last active", a.kind === "claude" ? String(a.turns || 0) : relTime(a.lastAt) || "")])),
       outsideNote(a),
       a.needsInput ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, "Waiting for you"), h("span", null, a.needsInput.message || "A permission prompt is open in this terminal.")) : null,
-      a.closedNote ? h("div", { class: "fd-note" }, h("b", null, ...byxText("Closed by Byx")), h("span", null, ...byxText("It was idle, so Byx " + (t && t.closedIdle && t.closedIdle.why === "recycled" ? "closed it to make room for a new chat" : "closed it to save memory") + ". The conversation is kept: Resume carries it on."))) : null,
+      a.closedNote ? h("div", { class: "fd-note" }, h("b", null, ...byxText("Closed by Byx")), h("span", null, ...byxText((t && t.closedIdle && t.closedIdle.why === "memory" ? "It used too much memory (or the machine ran short), so Byx closed it"
+        : "It was idle, so Byx " + (t && t.closedIdle && t.closedIdle.why === "recycled" ? "closed it to make room for a new chat" : "closed it to save memory")) + ". The conversation is kept: Resume carries it on."))) : null,
+      a.memNote ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, "Near its memory limit"), h("span", null, ...byxText(a.memNote))) : null,
       a.error ? h("div", { class: "fd-note fd-note--err" }, h("b", null, "Last error"), h("span", null, String(a.error).slice(0, 300))) : null,
       a.source === "outside" ? null : attachedSection());
   }

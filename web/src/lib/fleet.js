@@ -25,7 +25,19 @@ export function capacityText(cap) {
 /** The note on a row Byx closed by itself (idle too long, or to make room for a new chat), or "" for any other row. Only while it is stopped. */
 export function closedIdleText(t) {
   if (!t || !t.closedIdle || t.live) return "";
+  if (t.closedIdle.why === "memory") return "closed (memory limit), resume to continue";
   return t.closedIdle.why === "recycled" ? "closed (idle, to make room), resume to continue" : "closed (idle), resume to continue";
+}
+/** "2.5 GB", "700 MB" (the same rounding as the server's capacity.ts sizeText). */
+export function memText(b) {
+  if (!Number.isFinite(b) || b < 0) return "";
+  return b >= 1024 ** 3 ? Math.round((b / 1024 ** 3) * 10) / 10 + " GB" : Math.max(1, Math.round(b / 1024 ** 2)) + " MB";
+}
+/** The memory watchdog's warning for a running terminal at 80% of its limit or more, or "" (not running, no warning, or nonsense). */
+export function memWarnText(t) {
+  const w = t && t.memWarn;
+  if (!w || !t.live || !(w.max > 0) || !(w.rss >= 0)) return "";
+  return "Uses " + memText(w.rss) + " of its " + memText(w.max) + " memory limit. Byx closes it if it stays over the limit (Resume carries it on).";
 }
 export const STATUS_ORDER = { needs: 0, failed: 1, running: 2, idle: 3, stopped: 4 };
 
@@ -41,7 +53,7 @@ export function buildAgents({ terminals, outside }) {
       key: "t" + t.id, kind: "claude", source: "terminal", id: t.id, title: t.name || baseName(t.cwd) || "claude", cwd: t.cwd || "",
       status: terminalStatus(t), model: t.model || "default", pid: t.pid || (t.outside && t.outside.pid) || null, account: t.account || "", accountKnown: !!t.account, mode: t.permissionMode || "default",
       started: t.createdAt || 0, lastAt: t.lastActiveAt || t.createdAt || 0, file: null, terminal: t, needsInput: t.needsInput || null, turns: t.turns || 0, error: t.error || null,
-      live: !!t.live || !!t.outside, outsideInfo: t.outside || null, closedNote: closedIdleText(t),
+      live: !!t.live || !!t.outside, outsideInfo: t.outside || null, closedNote: closedIdleText(t), memNote: memWarnText(t),
     });
   }
   for (const x of outside || []) {

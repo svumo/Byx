@@ -1,15 +1,17 @@
 // The banners over a terminal chat (ui/termView.js): why it failed, that its account is not signed in, and that it is stopped
-// (or closed by Byx when idle) with Resume.
+// (or closed by Byx when idle or for memory) with Resume, and the memory watchdog's warning while it runs.
 import { byxText } from "../lib/brand.js";
 import { h, clear } from "../lib/dom.js";
 import { accountKind } from "../lib/accounts.js";
 import { failureView } from "../lib/termData.js";
+import { memWarnText } from "../lib/fleet.js";
 
 /** v: the chat view's shared state and actions (viewContext in termView.js). banners: the box under the header. */
 export function createTermBanners(v, { banners }) {
   function draw(s) {
     const acct = s.account || "";
-    if (!v.changed("banners", [s.status, s.failure, acct, !!s.needsLogin, s.live])) return;
+    const mem = memWarnText(s);
+    if (!v.changed("banners", [s.status, s.failure, acct, !!s.needsLogin, s.live, mem, s.closedIdle ? s.closedIdle.why : ""])) return;
     clear(banners);
     const f = failureView(s.failure);
     if (f) {
@@ -21,8 +23,12 @@ export function createTermBanners(v, { banners }) {
       banners.append(h("div", { class: "tbanner", role: "status" }, h("span", { class: "dot dot--needs" }), h("span", { class: "tb-t" }, h("b", null, "This account is not signed in. "), h("span", null, "Open the Terminal tab and " + how + ". The login stays in this account's own folder.")),
         h("button", { class: "btn btn--primary", type: "button", onClick: () => v.setTab("term") }, "Open Terminal")));
     }
+    if (mem && s.status !== "stopped") {      // the memory watchdog: 80% of this terminal's limit or more
+      banners.append(h("div", { class: "tbanner", role: "status" }, h("span", { class: "dot dot--needs" }), h("span", { class: "tb-t" }, h("b", null, "Near its memory limit. "), h("span", null, ...byxText(mem)))));
+    }
     if (s.status === "stopped") {
-      banners.append(h("div", { class: "tbanner" }, h("span", { class: "dot dot--stopped" }), h("span", { class: "tb-t" }, h("b", null, s.closedIdle ? "Closed (idle), resume to continue. " : "This terminal has no running process. "), h("span", null, ...byxText((s.closedIdle ? (s.closedIdle.why === "recycled" ? "Byx closed it to make room for a new chat. " : "Byx closed it after it sat idle. ") : "") + "The history below is read from its session file. Resume starts " + v.who(s) + " again" + (acct ? " on " + acct : "") + "."))),
+      const why = s.closedIdle ? s.closedIdle.why : "";
+      banners.append(h("div", { class: "tbanner" }, h("span", { class: "dot dot--stopped" }), h("span", { class: "tb-t" }, h("b", null, why === "memory" ? "Closed (memory limit), resume to continue. " : s.closedIdle ? "Closed (idle), resume to continue. " : "This terminal has no running process. "), h("span", null, ...byxText((why === "memory" ? "Byx closed it because it used too much memory, or the machine ran short. " : why === "recycled" ? "Byx closed it to make room for a new chat. " : why ? "Byx closed it after it sat idle. " : "") + "The history below is read from its session file. Resume starts " + v.who(s) + " again" + (acct ? " on " + acct : "") + "."))),
         h("button", { class: "btn btn--primary", type: "button", onClick: () => v.call({ type: "v2_term_resume", id: v.id() }, "Resuming…") }, "Resume")));
     }
     banners.hidden = !banners.childElementCount;
