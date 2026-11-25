@@ -212,7 +212,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     const alive = st.sessions.filter(isLive).length;
     sv.append(dragSection(h("div", { class: "sb-sec" }, secToggle("servers", "Servers"), reorder ? secMove("servers", "Servers") : h("button", { class: "sb-add", type: "button", title: "Add an ssh server", "aria-label": "Add a server", onClick: () => openAddServer({ refreshLists }) }, "+ Add")), "servers"));
     const svOpen = q || !closed.has("servers");
-    if (svOpen) sv.append(h("a", { class: "srv", href: "#/fleet" }, icon("desktop", 15), h("span", { class: "srv-t" }, "This computer"), h("span", { class: "dot", style: { background: st.conn === "open" ? "var(--live)" : "var(--rest)" }, title: st.conn }), h("span", { class: "srv-n" + (alive ? " srv-n--live" : "") }, String(alive))));
+    if (svOpen) sv.append(h("a", { class: "srv", href: "#/fleet" }, icon("desktop", 15), h("span", { class: "srv-t" }, "This computer"), st.termMax ? h("span", { class: "srv-cap", title: "Terminals running now, of the " + st.termMax + " that may run at once (BYX_MAX_TERMINALS). A new chat closes the one idle longest when all are taken." }, alive + " of " + st.termMax + " running") : null, h("span", { class: "dot", style: { background: st.conn === "open" ? "var(--live)" : "var(--rest)" }, title: st.conn }), h("span", { class: "srv-n" + (alive ? " srv-n--live" : "") }, String(alive))));
     for (const s of svOpen ? st.servers : []) {
       const { ok, tried, label } = serverState(s);
       // Only the (i) opens the server's full result: a stray click on the row does nothing. The (i) is a real button (keyboard, and always shown on touch screens).

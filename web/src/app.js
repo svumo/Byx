@@ -50,7 +50,7 @@ export function start(root) {
 
   const store = createStore({
     route: parseRoute(location.hash), earlierChats: [], projects: [], servers: [], attach: {}, terms: {},
-    v2terms: [], termAccounts: [], termModes: [], termsLoaded: false,   // Claude terminals from the terminal bridge (v2_term_*); `terms` above is Fleet's GET /api/terminals. Chats are exactly these terminals (termRows(v2terms) where a screen wants chat rows); earlierChats is the read-only history
+    v2terms: [], termAccounts: [], termModes: [], termMax: 0, termsLoaded: false,   // Claude terminals from the terminal bridge (v2_term_*); `terms` above is Fleet's GET /api/terminals. Chats are exactly these terminals (termRows(v2terms) where a screen wants chat rows); earlierChats is the read-only history
     mux: readMux(ls.get("byx.v2.mux", "")),             // the split view: which chats are open side by side (lib/mux.js), kept per browser
     sidebar: readSidebar(ls.get("byx.v2.sidebar", "")),   // folded projects and their order: saved on the server per login, cached here so the first paint is right
     account: accountOrDefault(ls.get("byx.v2.account", "")), conn: "connecting", panel: ls.get("byx.v2.panel", "1") === "1",
@@ -63,7 +63,7 @@ export function start(root) {
     onMessage(m) {
       if (typeof m.type === "string" && m.type.startsWith("v2_term_")) {
         const prev = store.get().v2terms, next = reduceTerms(prev, m);
-        if (next !== prev || m.type === "v2_term_list") store.set({ v2terms: next, ...(m.type === "v2_term_list" ? { termsLoaded: true, termAccounts: m.accounts || [], termModes: m.modes || [] } : {}) });
+        if (next !== prev || m.type === "v2_term_list") store.set({ v2terms: next, ...(m.type === "v2_term_list" ? { termsLoaded: true, termAccounts: m.accounts || [], termModes: m.modes || [], termMax: (m.capacity && m.capacity.max) || 0 } : {}) });
         if (m.type === "v2_term_state" && !prev.some((t) => t.id === m.id)) ws.send({ type: "v2_term_list" });   // a terminal we have not heard of: fetch the full list
         bus.emit(m.type, m); return;
       }

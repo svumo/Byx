@@ -19,6 +19,8 @@ export const terminalAction = (action, id) => postJson("/api/terminals/" + actio
 export const takeOverTerminal = (a) => postJson("/api/terminals/takeover", a && a.terminal ? { id: a.id } : { sid: a && a.id });
 // Stop a Claude Code process running outside Byx (by its conversation id; the server closes only the process it reports for that conversation), and Stop all live (outside: also close every session running outside Byx).
 export const killOutsideTerminal = (sid) => postJson("/api/terminals/kill-outside", { sid });
+/** Stop for a tmux session of Byx's that no terminal owns (an orphan): the server ends its whole session and process group. */
+export const killOrphan = (name) => postJson("/api/terminals/kill-orphan", { name });
 export const killAllLive = ({ outside = false } = {}) => postJson("/api/terminals/kill-all", { outside: !!outside });
 export const checkServer = (alias) => postJson("/api/servers/check", { alias });
 export const addServer = (fields) => postJson("/api/servers/add", fields);      // appends one Host block to ~/.ssh/config (the server validates every field)
