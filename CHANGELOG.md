@@ -25,6 +25,12 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - The sidebar's This computer row shows only `N of 4 running` when the server sends its cap (the second count said the same), so its name fits. On a phone the destinations handle and the Thinking and Conversation compacted lines of a chat are 44px tap targets.
 - The console's chat view and sidebar are split into smaller modules, and its message bus is typed from `src/protocol.ts`. Nothing a person sees changes.
 
+### Fixed
+
+- Memory lists the hubs of a Linux machine. Their folder names start with `-` (`-home-<you>-projects-<repo>`), which the hub check refused, so they never showed. A hub name still cannot hold a separator, `:` or `..`, and git is always given it as a path, never as an option.
+- In Fleet, a Stop (on a card, a row or an orphan session), Remove or Take over pressed once stays armed for its 4 seconds when the page redraws, so the second press confirms instead of starting over.
+- The live-browser tests no longer use the real Chrome profile folders (`~/.byx/chrome-profiles`, `%LOCALAPPDATA%\byx\chrome-profiles`); they and the servers the tests start use a fixed folder under the temp folder, and a test fails if one does not.
+
 ## [1.3.0] - 2026-11-23
 
 ### Added
