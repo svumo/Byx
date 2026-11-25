@@ -5,7 +5,8 @@
 //            SYSTEM only; Everyone / Authenticated Users / Users are stripped even from a file that already had them.
 //   elsewhere: chmod 600 (700 for a folder). A folder also has what is already in it tightened (group and others lose every permission bit; links are never followed),
 //            and on Linux, where the acl tools are installed, a default ACL (owner only) so that a file another program creates in it later is owner-only too: the
-//            counterpart of the inherited ACL on Windows. A folder that belongs to another user is refused (code EOWNER), never taken over.
+//            counterpart of the inherited ACL on Windows. On macOS every ACL entry is removed (chmod -N) from the file, the folder and what is in it: an allow
+//            entry there bypasses the mode bits. A folder that belongs to another user is refused (code EOWNER), never taken over.
 //   ownerOnlyProcess()   server.js, first thing: umask 077, so every file and folder this process creates is its owner's only, and a data folder owned by another
 //                        user ends the process with a clear message (POSIX) instead of being used.
 // It FAILS CLOSED: if the permissions cannot be set, the secret is not written (writeSecretFile deletes what it started and throws). It never logs or throws file CONTENT.
@@ -42,8 +43,17 @@ function acl(target, inherit, o) {
   if (inherit) { let n = 0; try { n = fs.readdirSync(target).length; } catch { /* no folder */ } if (n) run(icacls, [path.join(target, "*"), "/reset", "/T", "/C", "/Q"], { stdio: "ignore", windowsHide: true }); }
 }
 
+// macOS: ACL allow entries add to the mode bits and get past them (an inherited "everyone allow read" survives chmod 700), so every entry is removed with /bin/chmod -N.
+// Best effort, like defaultAcl: if it fails the mode bits still apply (the doctor reports a leftover ACL). Several paths per call; links were already left out by the caller.
+const isMac = (o) => ((o && o.platform) || process.platform) === "darwin";
+function stripAcl(paths, o) {
+  const run = (o && o.execFileSync) || cp.execFileSync;
+  for (let i = 0; i < paths.length; i += 200) {
+    try { run("/bin/chmod", ["-N", "--", ...paths.slice(i, i + 200)], { stdio: "ignore", env: scrubEnv(process.env) }); } catch { /* not ours, gone, or no ACL support: the mode bits still apply */ }
+  }
+}
 function lockDownFile(file, o) {
-  if (!isWin(o)) return ((o && o.chmodSync) || fs.chmodSync)(file, 0o600);
+  if (!isWin(o)) { ((o && o.chmodSync) || fs.chmodSync)(file, 0o600); if (isMac(o)) stripAcl([file], o); return; }
   acl(file, false, o);
 }
 let exitOnForeignOwner = false;
@@ -60,13 +70,14 @@ function checkOwner(dir, o) {
   e.code = "EOWNER"; throw e;
 }
 // What is already inside: group and others lose every bit. lstat, so a link is skipped (chmod would change whatever it points at); a file that is not ours is left as it is.
-function tightenTree(dir, chmod) {
+function tightenTree(dir, chmod, seen) {
   const todo = [dir];
   while (todo.length) {
     const d = todo.pop(); let names = []; try { names = fs.readdirSync(d); } catch { continue; }
     for (const n of names) {
       const p = path.join(d, n); let st; try { st = fs.lstatSync(p); } catch { continue; }
       if (st.isSymbolicLink()) continue;
+      if (seen) seen.push(p);                                               // (macOS: its ACL is removed too, whatever its mode bits say)
       if (st.mode & 0o077) { try { chmod(p, st.mode & 0o7700); } catch { /* not ours, or gone */ } }
       if (st.isDirectory()) todo.push(p);
     }
@@ -84,8 +95,10 @@ function lockDownDir(dir, o) {
     catch (e) { if (e.code === "EOWNER" && exitOnForeignOwner) { console.error("byx: " + e.message); process.exit(1); } throw e; }
     const chmod = (o && o.chmodSync) || fs.chmodSync;
     chmod(dir, 0o700);
-    if (!(o && o.chmodSync) || (o && o.children)) tightenTree(dir, chmod);      // a test that fakes chmodSync sees the folder call only, unless it asks for the children too
+    const kids = isMac(o) ? [] : null;
+    if (!(o && o.chmodSync) || (o && o.children)) tightenTree(dir, chmod, kids);      // a test that fakes chmodSync sees the folder call only, unless it asks for the children too
     if (((o && o.platform) || process.platform) === "linux") defaultAcl(dir, o);
+    if (kids) stripAcl([dir, ...kids], o);
     return;
   }
   acl(dir, true, o);
