@@ -5,12 +5,15 @@
 //   node scripts/parity/diff.js <baseline folder> <other folder> [<diff folder>]
 //
 // Two checks per screenshot, both from what shots.js saved:
-//   1. the layout: every element with text and every run of text has the same box on both OSes (report.json, to 0.05 px). A line that wraps elsewhere, a box a
+//   1. the layout: every element with text and every run of text has the same box on both OSes (report.json, to 0.1 px). A line that wraps elsewhere, a box a
 //      pixel lower, a missing or extra element all fail here, with the element named.
 //   2. the pixels: outside the text runs they must be identical. Inside a text run (grown by 2 px for ink outside the line box) a pixel may differ: that is the
 //      OS's font rasteriser drawing the same glyph at the same place (look.textRaster in test/parity/differences.js), the one tolerance. Those pixels are counted,
 //      and also split by a neighbourhood test (is the colour within the range of its neighbours in the other picture, on an edge: anti-aliasing in the narrow sense).
-// Writes <name>.diff.png (grey: same, yellow: inside text, red: unexplained) and summary.json. Exit code: 0 when every layout matches and nothing outside text
+//   3. outside text, a pixel that is at most 3 (of 255) off in each channel is counted as "edge coverage" and not failed: the anti-aliased edge of a rounded
+//      corner, covered a hair differently (Skia rounding between Chrome builds, or a box a few hundredths of a pixel along). Invisible; anything more is unexplained.
+// Boxes are compared to 0.1 px: macOS's CoreText gives text advances a few hundredths of a pixel different, and an auto-width table column passes that on.
+// Writes <name>.diff.png (grey: same, yellow: inside text, blue: edge coverage, red: unexplained) and summary.json. Exit code: 0 when every layout matches and nothing outside text
 // differs, 1 otherwise, 2 when a picture is missing or of another size.
 const fs = require("fs"), path = require("path");
 const { decode, encode } = require("./png");
@@ -45,7 +48,7 @@ function textMask(layout, width, height) {
 
 /** element-by-element differences between two layouts (empty: the same) */
 function layoutDiffs(a, b) {
-  const key = (e) => e.tag + "." + e.cls + " '" + e.text + "'", out = [], near = (p, q) => p.length === q.length && p.every((v, i) => Math.abs(v - q[i]) <= 0.05);
+  const key = (e) => e.tag + "." + e.cls + " '" + e.text + "'", out = [], near = (p, q) => p.length === q.length && p.every((v, i) => Math.abs(v - q[i]) <= 0.1);
   const n = Math.max(a.length, b.length);
   for (let i = 0; i < n && out.length < 20; i++) {
     const x = a[i], y = b[i];
@@ -58,7 +61,7 @@ function layoutDiffs(a, b) {
 
 function compare(A, B, mask) {
   const { width, height } = A, out = Buffer.alloc(width * height * 4);
-  let diff = 0, aa = 0, raster = 0, unexplained = 0, box = null;
+  let diff = 0, aa = 0, raster = 0, rounding = 0, unexplained = 0, box = null;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     const i = (y * width + x) * 4, a = A.data, b = B.data;
     const same = a[i] === b[i] && a[i + 1] === b[i + 1] && a[i + 2] === b[i + 2];
@@ -66,10 +69,11 @@ function compare(A, B, mask) {
     if (same) { out[i] = out[i + 1] = out[i + 2] = g; out[i + 3] = 255; continue; }
     diff++;
     if (mask && mask[y * width + x]) { raster++; if (between(A, x, y, b[i], b[i + 1], b[i + 2]) && between(B, x, y, a[i], a[i + 1], a[i + 2])) aa++; out[i] = 255; out[i + 1] = 210; out[i + 2] = 0; out[i + 3] = 255; continue; }
+    if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) <= 3) { rounding++; out[i] = 90; out[i + 1] = 160; out[i + 2] = 255; out[i + 3] = 255; continue; }
     unexplained++; out[i] = 255; out[i + 1] = 0; out[i + 2] = 40; out[i + 3] = 255;
     if (!box) box = [x, y, x, y]; else { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y); }
   }
-  return { diff, raster, aa, unexplained, box, image: { width, height, data: out } };
+  return { diff, raster, aa, rounding, unexplained, box, image: { width, height, data: out } };
 }
 
 function main() {
@@ -79,7 +83,7 @@ function main() {
   const files = fs.readdirSync(baseDir).filter((f) => f.endsWith(".png") && !f.endsWith(".diff.png")).sort();
   const rep = (d) => { try { return JSON.parse(fs.readFileSync(path.join(d, "report.json"), "utf8")); } catch { return { screens: {} }; } };
   const RA = rep(baseDir), RB = rep(otherDir);
-  const summary = { baseline: path.resolve(baseDir), other: path.resolve(otherDir), chrome: [RA.chrome, RB.chrome], raster: [RA.raster || expect("look.textRaster", "linux"), RB.raster], tolerated: "pixels inside text runs (the font rasteriser); nothing else", files: {} };
+  const summary = { baseline: path.resolve(baseDir), other: path.resolve(otherDir), chrome: [RA.chrome, RB.chrome], raster: [RA.raster || expect("look.textRaster", "linux"), RB.raster], tolerated: "pixels inside text runs (the font rasteriser), and edge coverage up to 3 of 255 elsewhere; nothing else", files: {} };
   let worst = 0;
   for (const f of files) {
     const o = path.join(otherDir, f);
@@ -90,9 +94,9 @@ function main() {
     const lay = la && lb ? layoutDiffs(la, lb) : [{ why: "no layout in report.json" }];
     const r = compare(A, B, la ? textMask(la, A.width, A.height) : null);
     fs.writeFileSync(path.join(outDir, f.replace(/\.png$/, ".diff.png")), encode(r.image));
-    summary.files[f] = { pixels: A.width * A.height, differ: r.diff, insideText: r.raster, insideTextAntiAliasing: r.aa, unexplained: r.unexplained, unexplainedBox: r.box, layout: lay };
+    summary.files[f] = { pixels: A.width * A.height, differ: r.diff, insideText: r.raster, insideTextAntiAliasing: r.aa, edgeCoverage: r.rounding, unexplained: r.unexplained, unexplainedBox: r.box, layout: lay };
     if ((r.unexplained || lay.length) && worst < 1) worst = 1;
-    console.log((r.unexplained || lay.length ? "DIFFERS " : r.diff ? "text    " : "same    ") + f + "  layout " + (lay.length ? lay.length + " differ (" + lay[0].why + ": " + (lay[0].el || lay[0].baseline) + ")" : "same") + ", pixels differ " + r.diff + ", inside text " + r.raster + " (edge-like " + r.aa + "), unexplained " + r.unexplained + (r.box ? " in [" + r.box.join(",") + "]" : ""));
+    console.log((r.unexplained || lay.length ? "DIFFERS " : r.diff ? "text    " : "same    ") + f + "  layout " + (lay.length ? lay.length + " differ (" + lay[0].why + ": " + (lay[0].el || lay[0].baseline) + ")" : "same") + ", pixels differ " + r.diff + ", inside text " + r.raster + " (edge-like " + r.aa + "), off by 1 " + r.rounding + ", unexplained " + r.unexplained + (r.box ? " in [" + r.box.join(",") + "]" : ""));
   }
   fs.writeFileSync(path.join(outDir, "summary.json"), JSON.stringify(summary, null, 1) + "\n");
   return worst;
