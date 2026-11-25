@@ -62,8 +62,10 @@ function createPermBroker({ dir, now = Date.now, alive = isAlive, log = () => {}
   function wipe() { for (const n of names()) if (n !== "alive") rm(path.join(dir, n)); }
   let touchedAt = 0, seen = null, fullAt = 0, held = true;
   /** The heartbeat. lazy (the timer): skipped when the last one is under TOUCH_MS old. The folder is made only when the file is not there. */
+  // The timer's touch is asynchronous (on a busy Windows box a synchronous utimes was seen to block the event loop for over a second); a direct one is synchronous, as before.
   const touch = ({ lazy = false } = {}) => {
     const t = now(); if (lazy && t - touchedAt < TOUCH_MS) return; touchedAt = t;
+    if (lazy) { const d = new Date(t); fs.utimes(aliveFile, d, d, (e) => { if (e) fs.mkdir(dir, { recursive: true }, () => fs.writeFile(aliveFile, "", (e2) => { if (e2) log("perm: cannot touch " + aliveFile + ": " + e2.message); })); }); return; }
     try { const d = new Date(t); try { fs.utimesSync(aliveFile, d, d); } catch { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(aliveFile, ""); } } catch (e) { log("perm: cannot touch " + aliveFile + ": " + e.message); }
   };
   /** Fresh start (the terminal is launching): stale requests from a previous run would show as questions nobody is waiting on. */

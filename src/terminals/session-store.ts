@@ -25,11 +25,17 @@ export function createSessionStore(o: { dataDir: string; stateFile: string; log:
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   fs.mkdirSync(dataDir, { recursive: true });
 
+  // The write is asynchronous (off the event loop: on a busy Windows box a synchronous write was seen to block it for 2 s), one at a time; a change meanwhile saves again after it.
+  let saving = false, again = false;
   function save(): void {
+    if (saving) { again = true; return; }
     try {
       const rows = [...T.values()].map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, sid: t.sid, model: t.model, permissionMode: t.permissionMode, account: t.account, allowedTools: t.allowedTools, disallowedTools: t.disallowedTools, addDirs: t.addDirs && t.addDirs.length ? t.addDirs : undefined, source: t.source, createdAt: t.createdAt, turns: t.turns, lastActiveAt: t.lastActiveAt, pid: t.p ? t.pid : null, closedIdle: t.closedIdle || undefined }));      // pid: only while the process is alive (a restart brings every terminal back stopped)
-      fs.writeFileSync(stateFile + ".tmp", JSON.stringify({ v: 1, terminals: rows }, null, 1)); fs.renameSync(stateFile + ".tmp", stateFile);
-    } catch (e) { log("terminals: could not save state: " + (e as Error).message); }
+      const text = JSON.stringify({ v: 1, terminals: rows }, null, 1), tmp = stateFile + ".tmp";
+      saving = true;
+      const done = (e: NodeJS.ErrnoException | null) => { if (e) log("terminals: could not save state: " + e.message); saving = false; if (again) { again = false; save(); } };
+      fs.writeFile(tmp, text, (e) => { if (e) return done(e); fs.rename(tmp, stateFile, done); });
+    } catch (e) { saving = false; log("terminals: could not save state: " + (e as Error).message); }
   }
   const persist = (): void => { if (saveTimer) return; saveTimer = setTimeout(() => { saveTimer = null; save(); }, 300); };
 
