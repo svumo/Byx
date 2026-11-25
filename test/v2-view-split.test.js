@@ -24,4 +24,13 @@ test("the views keep their exports", () => {
   const tv = fs.readFileSync(path.join(UI, "termView.js"), "utf8");
   assert.match(tv, /export function createTermView\(\{ ws, bus, getState, nav = /);
   assert.match(tv, /flashFor, attachNote,\r?\n/);
+  const sb = fs.readFileSync(path.join(UI, "sidebar.js"), "utf8");
+  assert.match(sb, /export function createSidebar\(\{ store, nav, newChat, refreshLists, setLayout, createProject, openBeside = /);
+  assert.ok(sb.includes("export { NAV_H_KEY, FLEET_STATE_KEY }") && sb.includes("export { CLOSED_KEY, LIVE_ONLY_KEY }"), "the four storage keys are still exported from sidebar.js");
+});
+
+test("the sidebar's storage keys keep their values (each is kept in the browser: a new name would forget the person's choice)", async () => {
+  const nav = fs.readFileSync(path.join(UI, "sidebarNav.js"), "utf8"), tg = fs.readFileSync(path.join(UI, "sidebarToggles.js"), "utf8");
+  assert.ok(nav.includes('NAV_H_KEY = "byx.v2.sidebar.navH"') && nav.includes('FLEET_STATE_KEY = "byx.v2.fleet.state"'));
+  assert.ok(tg.includes('CLOSED_KEY = "byx.v2.sidebar.closed"') && tg.includes('LIVE_ONLY_KEY = "byx.v2.sidebar.liveOnly"'));
 });

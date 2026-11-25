@@ -5,6 +5,7 @@ const fs = require("fs"), path = require("path");
 const UI = path.join(__dirname, "..", "..", "web", "src", "ui");
 const VIEWS = {
   termView: ["termView.js", "termHead.js", "termBanners.js", "termChips.js", "termNeeds.js", "termFollowUps.js"],
+  sidebar: ["sidebar.js", "sidebarNav.js", "sidebarToggles.js", "sidebarServers.js", "sidebarGroups.js", "sidebarRows.js", "sidebarFoot.js"],
 };
 /** The source of a split view (or of one plain file under web/src/ui), its files joined in order. */
 function viewSource(name) {

@@ -1,0 +1,59 @@
+// The sidebar's destinations (ui/sidebar.js): Fleet with its "N live" badge, Library, Memory and Security, and the handle under them
+// that tucks the list away (its height is kept in this browser).
+import { h, clear } from "../lib/dom.js";
+import { icon } from "../lib/icons.js";
+import { isLive } from "../lib/group.js";
+import { navHeight, dragNav } from "../lib/layout.js";
+
+export const NAV = [
+  { dest: "fleet", label: "Fleet", icon: "server" },
+  { dest: "library", label: "Library", icon: "book" },
+  { dest: "memory", label: "Memory", icon: "folder" },
+  { dest: "security", label: "Security", icon: "shield" },
+];
+
+export const NAV_H_KEY = "byx.v2.sidebar.navH";                  // the destinations list's height, kept in this browser
+export const FLEET_STATE_KEY = "byx.v2.fleet.state";             // Fleet's own state filter (ui/fleet.js reads it): the live badge sets it
+
+export function createSidebarNav() {
+  const navEl = h("nav", { class: "sb-nav", "aria-label": "Destinations" });
+  // The handle under the destinations: drag it up to tuck them away (the first one stays, so there is always something to pull back down), drag it down to bring them back.
+  const navGrip = h("div", { class: "sb-grip", role: "separator", "aria-orientation": "horizontal", tabindex: "0", "aria-label": "Resize the destinations list", title: "Drag up to tuck the destinations away, down to bring them back (double click toggles)" }, h("span", { class: "sb-grip-pill" }));
+  let navSaved = null; try { const v = parseFloat(localStorage.getItem(NAV_H_KEY)); if (Number.isFinite(v)) navSaved = v; } catch { /* no storage: all showing */ }
+  const navMetrics = () => { const first = navEl.firstElementChild, pad = parseFloat(getComputedStyle(navEl).paddingTop) || 0; return { full: navEl.scrollHeight, min: first ? Math.round(pad + first.offsetHeight + 6) : 0, row: first ? first.offsetHeight + 2 : 36 }; };
+  function paintNav(v) { navEl.style.maxHeight = v == null ? "" : v + "px"; navEl.classList.toggle("sb-nav--short", v != null); navGrip.setAttribute("aria-valuenow", String(v == null ? navEl.scrollHeight : v)); }      // v: px, or null for all of it
+  function setNav(v) {      // the person's choice: kept in this browser
+    navSaved = v; paintNav(v);
+    try { if (v == null) localStorage.removeItem(NAV_H_KEY); else localStorage.setItem(NAV_H_KEY, String(v)); } catch { /* ignore */ }
+  }
+  let gy = 0, gh = 0, gdrag = false, glive = null;
+  navGrip.addEventListener("pointerdown", (e) => { if (e.button != null && e.button !== 0) return; e.preventDefault(); try { navGrip.setPointerCapture(e.pointerId); } catch { /* ignore */ } gy = e.clientY; gh = navEl.getBoundingClientRect().height; glive = navSaved; gdrag = true; navGrip.classList.add("rz--drag"); });
+  navGrip.addEventListener("pointermove", (e) => { if (!gdrag) return; const m = navMetrics(); glive = dragNav(gh, e.clientY - gy, m.min, m.full); paintNav(glive); });
+  const gend = (e) => { if (!gdrag) return; gdrag = false; navGrip.classList.remove("rz--drag"); try { navGrip.releasePointerCapture(e.pointerId); } catch { /* ignore */ } setNav(glive); };
+  navGrip.addEventListener("pointerup", gend); navGrip.addEventListener("pointercancel", gend);
+  navGrip.addEventListener("dblclick", () => { const m = navMetrics(); setNav(navSaved == null ? m.min : null); });
+  navGrip.addEventListener("keydown", (e) => {
+    const m = navMetrics(), cur = navSaved == null ? m.full : navHeight(navSaved, m.min, m.full) ?? m.full;
+    const next = e.key === "ArrowUp" ? dragNav(cur, -m.row, m.min, m.full) : e.key === "ArrowDown" ? dragNav(cur, m.row, m.min, m.full) : e.key === "Home" ? null : e.key === "End" ? m.min : undefined;
+    if (next === undefined) return; e.preventDefault(); setNav(next);
+  });
+
+  function navItem(n, st, route) {
+    const running = st.sessions.filter((s) => s.running).length, alive = st.sessions.filter(isLive).length;
+    const text = alive + " live" + (running ? " · " + running + " working" : "");
+    // The "N live" badge is its own link (a link inside a link is not valid): it opens Fleet already filtered to live agents. Fleet reads this key for its state filter.
+    const badge = n.dest === "fleet" && alive ? h("a", { class: "nbadge nbadge--live", href: "#/fleet", title: alive + " running or resting on this machine. Show them in Fleet", "aria-label": text + ". Show live agents in Fleet",
+      onClick: () => { try { localStorage.setItem(FLEET_STATE_KEY, "live"); } catch { /* no storage: Fleet opens as it was */ } } },
+      h("span", { class: "dot", style: { background: "var(--live)" }, ...(running ? { class: "dot dot--running" } : {}) }), text) : null;
+    const on = route.dest === n.dest || (n.also || []).includes(route.dest);
+    const link = h("a", { class: "nav-item" + (on ? " on" : ""), href: "#/" + n.dest, "aria-current": on ? "page" : null }, icon(n.icon, 17), h("span", { class: "nav-label" }, n.label));
+    return badge ? h("div", { class: "nav-wrap" }, link, badge) : link;
+  }
+
+  // Rebuilt on every draw: the badge counts the live chats. The saved height is applied against what the list holds now (it can be more or fewer rows than when it was saved).
+  function draw(st, route) {
+    const keepTop = navEl.scrollTop; clear(navEl); NAV.forEach((n) => navEl.append(navItem(n, st, route)));
+    if (!gdrag) { const m = navMetrics(); paintNav(m.full ? navHeight(navSaved, m.min, m.full) : navSaved); navEl.scrollTop = keepTop; }
+  }
+  return { navEl, navGrip, draw };
+}
