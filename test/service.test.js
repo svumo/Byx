@@ -169,7 +169,7 @@ test("plistText: the exact agent (label, node server.js, the settings in Environ
   assert.equal(u, [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-    "<!-- Byx: written by node start.js with the install-service option. Run that again after changing a setting, then launchctl kickstart -k gui/UID/com.byx.server. The uninstall-service option removes it. -->",
+    "<!-- Byx: written by node start.js with the install-service option. Run that again after changing a setting, then launchctl bootout gui/UID/com.byx.server and launchctl bootstrap gui/UID with this file (launchd reads it only then). The uninstall-service option removes it. -->",
     '<plist version="1.0">',
     "<dict>",
     "  <key>Label</key><string>com.byx.server</string>",
@@ -256,7 +256,8 @@ test("--install-service on macOS writes the log (owner-only before launchd opens
   assert.ok(!h.calls.some((c) => /launchctl|sudo|systemctl/.test(c[0])), "nothing is loaded or started: " + JSON.stringify(h.calls));
   assert.ok(h.calls.some((c) => c.join(" ") === "/usr/sbin/sysctl -n kern.maxfilesperproc"), "the open-files limit is asked of sysctl by its absolute path");
   for (const s of ["launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.byx.server.plist", "launchctl print gui/$(id -u)/com.byx.server", "tail -f ~/Library/Logs/byx/byx.log", "/srv/byx/start.js --enrol", "tailscale serve --bg --https=8443 http://127.0.0.1:8609", "launchctl kickstart -k gui/$(id -u)/com.byx.server", "Login Items", "Keychain"]) assert.ok(h.text().includes(s), "prints: " + s);
-  assert.doesNotMatch(h.text(), /launchctl bootout/, "a first install has nothing to unload"); assert.doesNotMatch(h.text(), /^\s+sudo /m, "no step runs sudo on macOS");
+  assert.match(h.text(), /Changed a setting later[^\n]*--install-service  again, then  launchctl bootout gui\/\$\(id -u\)\/com\.byx\.server  and  launchctl bootstrap /, "a changed setting needs bootout and bootstrap: kickstart -k keeps the loaded plist");
+  assert.doesNotMatch(h.text().split("Changed a setting later")[0], /launchctl bootout/, "a first install has nothing to unload (the steps start with bootstrap)"); assert.doesNotMatch(h.text(), /^\s+sudo /m, "no step runs sudo on macOS");
   assert.equal(fs.existsSync(servicePathsUnit(h.home)), false, "no systemd unit on macOS"); assert.equal(h.sup, null, "the server is not started from here");
   h.saved.length = 0; h.out.length = 0;
   const again = await h.run(["--install-service"]); assert.equal(again.code, 0);
@@ -295,7 +296,7 @@ test("macOS: --doctor says the service reads its settings from the plist; under 
 test("log rotation (unit): only fd 1 that is the agent's own regular log, past the limit; old .1 removed, copy made exclusively and locked through secure-file, then fd 1 truncated", () => {
   const calls = [], st = (o) => ({ isFile: () => true, size: 10, dev: 1, ino: 7, ...o });
   const mk = (out, file, fail) => ({ fstatSync: (fd) => { calls.push(["fstat", fd]); if (out instanceof Error) throw out; return out; }, statSync: () => { if (file instanceof Error) throw file; return file; },
-    rmSync: (p, o) => calls.push(["rm", p, o.force]), copyFileSync: (a, b, m) => { if (fail) throw Object.assign(new Error("x"), { code: fail }); calls.push(["copy", a, b, m]); }, ftruncateSync: (fd, n) => calls.push(["truncate", fd, n]) });
+    rmSync: (p, o) => calls.push(["rm", p, o.force]), copyFileSync: (a, b, m) => { if (fail) throw Object.assign(new Error("x"), { code: fail }); calls.push(["copy", a, b, m]); }, ftruncateSync: (fd, n) => calls.push(["truncate", fd, n]), renameSync: (a, b) => calls.push(["rename", a, b]) });
   const secure = { lockDownFile: (f) => calls.push(["lock", f]) }, log = "/Users/you/Library/Logs/byx/byx.log";
   assert.equal(LR.rotateOnce({ log, secure, fs: mk(st({ isFile: () => false, size: 1e9 }), st()) }), "not-a-file", "a pipe or a terminal: nothing");
   assert.equal(LR.rotateOnce({ log, secure, fs: mk(new Error("EBADF"), st()) }), "not-a-file");
@@ -304,9 +305,9 @@ test("log rotation (unit): only fd 1 that is the agent's own regular log, past t
   assert.equal(LR.rotateOnce({ log, secure, fs: mk(st({ size: LR.ROTATE_BYTES }), st()) }), "small", "20 MB is not past the limit");
   calls.length = 0;
   assert.equal(LR.rotateOnce({ log, secure, fs: mk(st({ size: LR.ROTATE_BYTES + 1 }), st()) }), "rotated");
-  assert.deepEqual(calls, [["fstat", 1], ["rm", log + ".1", true], ["copy", log, log + ".1", fs.constants.COPYFILE_EXCL], ["lock", log + ".1"], ["truncate", 1, 0]]);
+  assert.deepEqual(calls, [["fstat", 1], ["rm", log + ".1.tmp", true], ["copy", log, log + ".1.tmp", fs.constants.COPYFILE_EXCL], ["lock", log + ".1.tmp"], ["rename", log + ".1.tmp", log + ".1"], ["truncate", 1, 0]]);
   calls.length = 0;
-  assert.equal(LR.rotateOnce({ log, secure, fs: mk(st({ size: 1e9 }), st(), "ENOSPC") }), "failed: ENOSPC"); assert.ok(!calls.some((c) => c[0] === "truncate"), "a failed copy never truncates the log");
+  assert.equal(LR.rotateOnce({ log, secure, fs: mk(st({ size: 1e9 }), st(), "ENOSPC") }), "failed: ENOSPC"); assert.ok(!calls.some((c) => c[0] === "truncate" || c[0] === "rename" || (c[0] === "rm" && c[1] === log + ".1")), "a failed copy never truncates the log and keeps the previous .1");
   assert.equal(LR.startLogRotation({ env: {}, home: "/h", secure }), null, "not under Byx's launchd agent: no rotation");
   assert.equal(LR.startLogRotation({ env: { INVOCATION_ID: "x" }, home: "/h", secure }), null, "systemd's journal rotates itself");
   const src = fs.readFileSync(path.join(ROOT, "src/service/logrotate.ts"), "utf8").replace(/\/\/[^\n]*/g, ""); assert.doesNotMatch(src, /chmod/, "SG-6: no chmod outside secure-file.js");

@@ -84,7 +84,7 @@ export function plistText(i: PlistInput): string {
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-    "<!-- Byx: written by node start.js with the install-service option. Run that again after changing a setting, then launchctl kickstart -k gui/UID/" + LABEL + ". The uninstall-service option removes it. -->",
+    "<!-- Byx: written by node start.js with the install-service option. Run that again after changing a setting, then launchctl bootout gui/UID/" + LABEL + " and launchctl bootstrap gui/UID with this file (launchd reads it only then). The uninstall-service option removes it. -->",
     '<plist version="1.0">',
     "<dict>",
     "  " + key("Label") + str("the label", LABEL),

@@ -237,7 +237,7 @@ async function maxfilesCheck(d: DoctorDeps): Promise<Check> {
   const perProc = /^\s*\d+\s*$/.test(sys.stdout) ? Number(sys.stdout.trim()) : null;
   const plist = readText(d, p.plist);
   if (plist === null) return { id: "maxfiles", status: "ok", text: "Open files: the agent is not installed yet (" + defText + "; --install-service sets a higher limit)" };
-  const m = /<key>NumberOfFiles<\/key><integer>(\d+)<\/integer>/.exec(plist), n = m ? Number(m[1]) : null, fix = "  Fix: run  node start.js --install-service  again, then  launchctl kickstart -k gui/$(id -u)/" + LABEL;
+  const m = /<key>NumberOfFiles<\/key><integer>(\d+)<\/integer>/.exec(plist), n = m ? Number(m[1]) : null, fix = "  Fix: run  node start.js --install-service  again, then  launchctl bootout gui/$(id -u)/" + LABEL + "  and  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/" + LABEL + ".plist  (kickstart -k keeps the settings launchd already loaded)";
   if (n === null) return { id: "maxfiles", status: "warn", text: "Open files: the plist sets no NumberOfFiles, so the agent gets " + defText.replace(/^launchd's default is /, "launchd's default ") + "." + fix };
   if (perProc !== null && n > perProc) return { id: "maxfiles", status: "warn", text: "Open files: the plist asks for " + n + ", more than kern.maxfilesperproc (" + perProc + "), so launchd cannot set it." + fix };
   if (perProc !== null && n < maxFiles(String(perProc))) return { id: "maxfiles", status: "warn", text: "Open files: the plist sets " + n + ", lower than this Mac allows (" + maxFiles(String(perProc)) + ")." + fix };
