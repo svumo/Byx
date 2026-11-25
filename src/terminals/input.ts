@@ -36,6 +36,7 @@ export function inputBox(rows: readonly string[] | null | undefined): string | n
 const rowsOf = (t: Term): readonly string[] | null => { try { return t.screen ? t.screen.lines() : null; } catch { return null; } };
 
 // does the input box (inputBox) hold the pasted text: Claude Code's "[Pasted text #1 +n lines]" placeholder, or the start or the end of the text itself
+const HOLD_MAX_MS = 60 * 60000;      // waitReady: the longest a queued message waits for the person to answer a question on the screen
 const holds = (box: string | null, head: string, tail: string): boolean => !!box && (PASTED.test(box) || (!!head && box.includes(head)) || (!!tail && box.includes(tail)));
 
 export function createInput(d: InputDeps) {
@@ -101,15 +102,21 @@ export function createInput(d: InputDeps) {
     try { await waitLoop(t, timeoutMs, signal, autoTrust); } finally { t.waitingReady = Math.max(0, (t.waitingReady || 1) - 1); }
   }
   async function waitLoop(t: Term, timeoutMs: number, signal: AbortSignal | undefined, autoTrust: boolean): Promise<void> {
-    let end = Date.now() + timeoutMs, wasHeld: string | null = null; const a = d.agentOf(t);
+    let end = Date.now() + timeoutMs, wasHeld: string | null = null, heldSince = 0; const a = d.agentOf(t);
     for (;;) {
       if (signal && signal.aborted) throw signal.reason instanceof Error ? signal.reason : fail("aborted");
+      if (t.killed) throw fail("terminal is not running");      // stopped (Fleet, a restart, Byx going away) while it waited
       if (!t.p) throw fail(t.status === "stopped" ? "terminal is not running" : a.label + " exited while starting (code " + t.exitCode + ")", { code: "exited" });
       d.pollEvents(t);
       if (t.needsLogin) throw fail(a.notLoggedMsg(t), { code: "not_logged_in", noRetry: true });
       const held = heldBy(t);
       if (held !== wasHeld) { log("terminal " + t.id + (held ? ": waiting for the person to answer \"" + held.slice(0, 120) + "\" in the terminal before typing the message" : ": the question is gone, carrying on")); wasHeld = held; }
-      if (held) { end = Date.now() + timeoutMs; if (autoTrust && a.trust) await a.trust(t, core); await sleep(100); continue; }
+      if (held) {
+        if (!heldSince) heldSince = Date.now();
+        if (Date.now() - heldSince > HOLD_MAX_MS) throw fail(a.label + " waited " + Math.round(HOLD_MAX_MS / 60000) + " minutes for an answer to \"" + held.slice(0, 120) + "\" in the Terminal tab, so the message was not sent", { code: "not_ready" });
+        end = Date.now() + timeoutMs; if (autoTrust && a.trust) await a.trust(t, core); await sleep(100); continue;
+      }
+      heldSince = 0;
       // A status line that refreshes forever must not keep us waiting: after a few idle seconds, go ahead anyway.
       if (t.sessionStarted && t.status !== "busy" && (Date.now() - t.lastOutAt >= d.quietMs || Date.now() - (t.idleSince || 0) >= d.idleGoMs)) { if (t.status === "starting") t.status = "idle"; return; }
       if (autoTrust && a.trust) await a.trust(t, core);      // Claude Code's own folder dialog only; a Copilot or Codex one is left for the person (Terminal tab)
