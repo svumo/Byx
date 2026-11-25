@@ -1,5 +1,6 @@
 // Lists the git repos under the projects root (default ~/Documents/github) so the UI can offer them as projects.
-// Read-only and cheap: it only looks at <repo>/.git/HEAD and .git/config. Worktrees (where .git is a file) are skipped on purpose.
+// Read-only and cheap: it only looks at <repo>/.git/HEAD and .git/config. A linked git worktree directly under the root (its .git is a FILE, "gitdir: <path>")
+// is a project too. Worktrees elsewhere (~/wt/..., Byx's own byx-worktrees) are not listed: on a real machine there are dozens of them.
 const fs = require("fs"), path = require("path"), { spawnSync } = require("child_process");
 const { scrubEnv } = require("./child-env");
 
@@ -21,16 +22,33 @@ function remoteOf(gitDir) {
   } catch { return ""; }
 }
 
-function scanProjects(root) {
+// A folder's git dirs: { gitDir, common, linked } for a repo (<dir>/.git a folder) or a linked worktree (<dir>/.git a file "gitdir: <path>", relative to <dir>;
+// HEAD lives in that gitdir, config in its commondir). null when it is neither, or when the gitdir it names is not there (a stale or broken worktree).
+function gitDirsOf(dir) {
+  const g = path.join(dir, ".git");
+  let st; try { if (!fs.statSync(dir).isDirectory()) return null; st = fs.statSync(g); } catch { return null; }
+  if (st.isDirectory()) return { gitDir: g, common: g, linked: false };
+  if (!st.isFile() || st.size > 4096) return null;
+  let m; try { m = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(g, "utf8")); } catch { return null; }
+  if (!m) return null;
+  const gitDir = path.resolve(dir, m[1]);
+  try { if (!fs.statSync(path.join(gitDir, "HEAD")).isFile()) return null; } catch { return null; }
+  let common = gitDir; try { common = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, "commondir"), "utf8").trim()); } catch { /* no commondir: a plain gitdir */ }
+  return { gitDir, common, linked: true };
+}
+// one spelling of a path for comparing (links and Windows 8.3 short names resolved; case folded where the file system ignores it)
+const key = (p) => { let r = path.resolve(p); try { r = fs.realpathSync.native(r); } catch { /* not there: compared as written */ } return process.platform === "win32" || process.platform === "darwin" ? r.toLowerCase() : r; };
+
+// skip: folders whose worktrees are never listed (Byx's own worktree folder for chats, BYX_WT_ROOT); a real repo in one still is
+function scanProjects(root, { skip = [] } = {}) {
   let ents; try { ents = fs.readdirSync(root, { withFileTypes: true }); } catch { return []; }
-  const out = [];
+  const out = [], seen = new Set(), never = skip.filter(Boolean).map(key);
   for (const e of ents) {
     if (e.name.startsWith(".")) continue;
-    const dir = path.join(root, e.name), g = path.join(dir, ".git");
-    // statSync follows links: a repo folder can be a junction/symlink, which readdir reports as "not a directory"
-    let st; try { if (!fs.statSync(dir).isDirectory()) continue; st = fs.statSync(g); } catch { continue; }
-    if (!st.isDirectory()) continue;
-    out.push({ name: e.name, path: dir, branch: branchOf(g), repo: remoteOf(g) });
+    const dir = path.join(root, e.name), g = gitDirsOf(dir);      // (statSync follows links: a repo folder can be a junction/symlink, which readdir reports as "not a directory")
+    if (!g) continue;
+    const k = key(dir); if (seen.has(k) || (g.linked && never.some((n) => k.startsWith(n + path.sep)))) continue; seen.add(k);
+    out.push({ name: e.name, path: dir, branch: branchOf(g.gitDir), repo: remoteOf(g.common), ...(g.linked ? { worktree: true } : {}) });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 }
