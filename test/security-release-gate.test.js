@@ -543,6 +543,12 @@ test("gate: every route the source mentions is in the route list this test walks
   }
   const missing = [...found].filter((p) => !known.some((k) => k === p || k.startsWith(p) || (p.endsWith("/") && k.startsWith(p.slice(0, -1))) || p.startsWith(k + "/")));
   assert.deepEqual(missing, [], "add these routes to OPEN/CLOSED in test/security-release-gate.test.js so they are walked");
+  // server.js answers from one route table (src/http/router.ts). Every entry names its path as a string literal the scan above reads, so a new entry fails here until it is listed.
+  const table = /const ROUTES = createRouter\(\[([\s\S]*?)\n\], \{/.exec(read("server.js"));
+  assert.ok(table, "server.js has its route table");
+  const entries = [...table[1].matchAll(/^ {2}\{ (?:path|prefix|match): /gm)].length, literal = [...table[1].matchAll(/^ {2}\{ (?:path|prefix): "(\/[^"]*)"/gm)].map((m) => m[1]);
+  assert.equal(literal.length + 1, entries, "every entry but the /v2 redirect (a RegExp; /v2/index.html is walked) names its path as a string literal");
+  for (const p of literal) if (p !== "/") assert.ok(found.has(p), p + " (a route table entry) is read by the scan");
 });
 
 test("gate: every route, every method, without a login, with the wrong login, with forged headers: 403; with the login but not unlocked: locked", async (t) => {
