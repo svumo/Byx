@@ -14,7 +14,9 @@ const { createLibrary } = require("./library");
 const { createChatStarter } = require("./chat-start");
 const { scanProjects, createProject } = require("./projects");
 const { createServers } = require("./servers");
-const { readBody, sendJson, replyError, onlyMethod, needPost } = require("./http-kit");
+const { readBody, sendJson, replyError, needPost } = require("./http-kit");
+const { createRouter } = require("./src/http/router.ts");      // the route table (src/http/router.ts)
+const { frontVersion } = require("./src/http/version.ts");     // the front-end's version, worked out once at startup
 
 const PORT = +process.env.PORT || 8601;
 // Required, no default: with no allowed login configured the server refuses to start (fail closed).
@@ -42,6 +44,14 @@ const EARLIERHIST = createEarlierHistory({ dir: process.env.BYX_SESSIONS_DIR || 
 // The access gate (gate.js): Tailscale identity, device allowlist, second factor (TOTP and passkeys), CSRF guard, and the /unlock, /2fa and /api/passkey pages.
 // Every decision about who may reach the rest of this file is made there; this file only asks it (gate.checkHttp / gate.checkUpgrade below).
 const log = LOG.scoped("server");
+// ---- Construction order. The singletons below are built top to bottom, each from the ones above it; nothing is handed one that does not exist yet.
+// Where one has to call a later one at run time (the outside detector asks the terminals for their own pids, the terminals ask the shared setup
+// for MCP flags, the stores and the live browser write to the audit log in V2), the call goes through `built`, which is filled in as each one
+// is made. Such calls only happen once requests come in; one made too early fails with a plain message, not a variable read before it is set.
+const built = {};
+const later = (name) => { const v = built[name]; if (!v) throw new Error("byx: " + name + " is used before it is built (server.js construction order)"); return v; };
+// The audit tap the stores and the live browser are given: it writes to V2's audit log. An event from before V2 exists is dropped, as it always was (none is sent that early).
+const audit = (e) => { try { later("v2").record(e); } catch { /* the audit tap must never break a save or the browser */ } };
 const GATE = createGate({
   logins: ALLOWED, devices: DEVICES, whois: (ip) => tailscaleWhois(ip), log,      // `tailscale whois` (TAILSCALE_BIN, else the default install path): every request's identity headers are checked against it (SG-1)
   totpFile: process.env.BYX_TOTP || path.join(HOME, ".byx-totp"), passkeysFile: process.env.BYX_PASSKEYS || path.join(HOME, ".byx-passkeys.json"),
@@ -71,28 +81,32 @@ const TERM_CREATE = ACC.chatIds();                       // accounts a chat can 
 // Providers added from Settings (v2/custom-providers.js): loaded before anything reads the account table; saving or removing one updates TERM_CREATE in place (the chat starters hold this same array).
 // The lists above are shared arrays (the chat starters and the terminal bridge hold these same ones), so a change to the accounts, from Settings, is spliced into them in place.
 const refreshAccounts = () => { TERM_CREATE.splice(0, TERM_CREATE.length, ...ACC.chatIds()); TERM_ACCOUNTS.splice(0, TERM_ACCOUNTS.length, ...ACC.claudeIds()); };
-const CUSTOM = require("./v2/custom-providers").createCustomProviders({ file: path.join(DATA, "custom-providers.json"), audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break a save */ } },
+const CUSTOM = require("./v2/custom-providers").createCustomProviders({ file: path.join(DATA, "custom-providers.json"), audit,
   onChange: refreshAccounts, log: LOG.scoped("providers") });
 CUSTOM.load();
 const TERMS_DIR = DIRS.terminals;      // BYX_TERMINALS_DIR, else <data folder>/terminals (src/platform/dirs.ts)
 // Claude Code sessions somebody runs outside Byx on these accounts (outside-sessions.js): shown in Fleet as running, and a resume of the same conversation is refused while they run.
-const OUTSIDE = require("./outside-sessions").createOutside({ profiles: () => TERM_ACCOUNTS.map((a) => ({ account: a, dir: ACC.configDir(a, HOME) })).filter((p) => p.dir), ownPids: () => TERMS.liveOwn().pids, ownSids: () => TERMS.liveOwn().sids, log: LOG.scoped("outside") });
+const OUTSIDE = require("./outside-sessions").createOutside({ profiles: () => TERM_ACCOUNTS.map((a) => ({ account: a, dir: ACC.configDir(a, HOME) })).filter((p) => p.dir), ownPids: () => later("terms").liveOwn().pids, ownSids: () => later("terms").liveOwn().sids, log: LOG.scoped("outside") });
 // The live browser (v2/livebrowser.js): a Chrome the terminals' agents drive through the byx-browser MCP server and the Browser tab shows. Its pages may never reach Byx itself.
 const LIVEBROWSER = require("./v2/livebrowser").createLiveBrowser({
   blockedPorts: [PORT], blockedHosts: [process.env.BYX_HTTPS_ORIGIN ? (() => { try { return new URL(process.env.BYX_HTTPS_ORIGIN).hostname.toLowerCase(); } catch { return ""; } })() : ""].filter(Boolean),
-  audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break the browser */ } }, log: LOG.scoped("browser"),
+  audit, log: LOG.scoped("browser"),
 });
 const TERMS = createTerminals({ browserMcp: (id) => LIVEBROWSER.mcpFor(id, { url: "http://127.0.0.1:" + PORT, script: path.join(__dirname, "scripts", "browser-mcp.js") }), dataDir: TERMS_DIR, env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE,
-  sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; return r && r.kind === "api" ? [] : SHARED.mcpFlags(c.kind, c.id); } });
+  sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; return r && r.kind === "api" ? [] : later("shared").mcpFlags(c.kind, c.id); } });
+built.terms = TERMS;
 // Settings > Accounts (v2/account-store.js): add, rename and remove the logins of Claude Code, Copilot and Codex. Writes data/accounts.json, then rebuilds the table and the lists above.
 const ACCOUNT_STORE = require("./v2/account-store").createAccountStore({ home: HOME, env: process.env, busy: (id) => TERMS.list().some((t) => t.account === id && t.live), onChange: refreshAccounts,
   tools: () => Object.fromEntries([["claude", "default"], ["copilot", "copilot"], ["codex", "codex"]].map(([k, a]) => { const r = TERMS.available(a); return [k, r.ok ? { found: true } : { found: false, error: String(r.error || "") }]; })),
-  audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break a save */ } }, log: LOG.scoped("accounts") });
+  audit, log: LOG.scoped("accounts") });
 // Settings > Accounts > Share my setup (v2/shared-setup.js): one set of instructions, skills and MCP servers for every account; links for named items, launch flags for MCP. Writes data/shared-setup.json.
 const SHARED = require("./v2/shared-setup").createSharedSetup({ file: path.join(DATA, "shared-setup.json"), home: HOME, env: process.env, dataDir: TERMS_DIR, accounts: () => ACCOUNT_STORE.list(),
-  mcpFile: () => process.env.BYX_MCP || path.join(HOME, ".byx", "mcp.json"), audit: (e) => { try { V2.record(e); } catch { /* the audit tap must never break a save */ } }, log: LOG.scoped("shared-setup") });
+  mcpFile: () => process.env.BYX_MCP || path.join(HOME, ".byx", "mcp.json"), audit, log: LOG.scoped("shared-setup") });
+built.shared = SHARED;
 const CHAT = createChatStarter({ terms: TERMS, creatable: TERM_CREATE, defaultAccount: () => ACC.defaultId(), log });   // starting a terminal chat from the console's /api/terminals/new
-for (const sig of ["exit", "SIGINT", "SIGTERM"]) process.on(sig, () => { try { TERMS.stop(); } catch {} if (sig !== "exit") process.exit(0); });
+// Shutdown, in one place: Ctrl+C or a service stop exits, and on exit every terminal is stopped, then V2 (once it is built).
+process.on("exit", () => { try { TERMS.stop(); } catch {} try { if (built.v2) built.v2.stop(); } catch {} });
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(0));
 function handleTerminalsApi(req, res, url) {
   const p = url.pathname;
   if (p === "/api/terminals" && req.method === "GET") {
@@ -164,66 +178,59 @@ const V2 = require("./v2").createV2({
   panic: (o) => panicNow(o),                                                             // Security screen: "Cut off access" (v2/security.js)
   log: LOG.scoped("v2"),
 });
-const server = http.createServer((req, res) => {
-  applySecurityHeaders(req, res);                            // CSP, nosniff, frame, referrer, no-store on every answer, including refusals
-  const gate = GATE.checkHttp(req);                          // identity, device, https redirect, second factor: all in gate.js
-  if (gate.type !== "allow") return GATE.reply(res, gate);
-  if (GATE.serve(req, res, gate)) return;                    // /unlock, /api/stepup, /2fa, /api/passkey/*
-  if (gate.route === "browser-agent") return LIVEBROWSER.handleAgent(req, res, gate.url, { sendJson });
-  const url = gate.url;
-  if (url.pathname === "/ver") { res.setHeader("Cache-Control", "no-store"); return res.end(version()); }
-  if (url.pathname.startsWith("/api/v2/")) return V2.handleApi(req, res, url);              // after the identity and step-up gates above
-  if (url.pathname === "/api/projects") {
-    if (req.method !== "GET") { res.statusCode = 405; return res.end(); }
-    res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("X-Content-Type-Options", "nosniff");
-    return res.end(JSON.stringify({ ok: true, root: PROJECTS_ROOT, projects: projScan() }));
-  }
-  if (url.pathname === "/api/projects/new") {            // "+" on Projects in the sidebar: a new folder under the projects root, git-initialised
-    if (!needPost(req, res, writeAllowed)) return;
+built.v2 = V2;
+// ---- The HTTP side. Every request goes through these steps, in this order, and stops at the first one that answers:
+//   1. the security headers (CSP, nosniff, frame, referrer, no-store) on every answer, including refusals
+//   2. the gate's check (gate.js): identity, device, https redirect, second factor; anything it refuses ends here
+//   3. the gate's own pages: /unlock, /api/stepup, /2fa, /api/passkey/*
+//   4. the live browser's agent door (loopback and a per-chat key, decided by the gate)
+//   5. ROUTES below, top to bottom: the first entry whose path matches answers (src/http/router.ts). The last entry takes every path.
+// Body limits are set where each body is read; a wrong method is answered as the entry says (a JSON 405, an empty 405, or the next entry).
+const VERSION = frontVersion(PUB);      // the front-end's version, once at startup (src/http/version.ts); a deploy restarts the server and so changes it
+const sendList = (res, status, o) => { res.statusCode = status; res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("X-Content-Type-Options", "nosniff"); return res.end(JSON.stringify(o)); };
+const ROUTES = createRouter([
+  { path: "/ver", handler: (req, res) => { res.setHeader("Cache-Control", "no-store"); res.end(VERSION); } },
+  { prefix: "/api/v2/", handler: (req, res, url) => V2.handleApi(req, res, url) },                 // after the identity and step-up gates above
+  { path: "/api/projects", methods: ["GET"], wrongMethod: "empty", handler: (req, res) => sendList(res, 200, { ok: true, root: PROJECTS_ROOT, projects: projScan() }) },
+  { path: "/api/projects/new", write: true, handler: (req, res) => {      // "+" on Projects in the sidebar: a new folder under the projects root, git-initialised
     readBody(req, { limit: 2000 }).then((m) => {
       const r = createProject(PROJECTS_ROOT, m && m.name);
       if (r.ok) projCache = { at: 0, v: [] };
       sendJson(res, r.ok ? 200 : 400, r);
     }, (e) => replyError(res, e));
-    return;
-  }
-  if (url.pathname === "/api/library" || url.pathname === "/api/library/item") {
-    if (req.method !== "GET") { res.statusCode = 405; return res.end(); }
-    res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("X-Content-Type-Options", "nosniff");
-    const out = url.pathname === "/api/library" ? libScan() : LIBRARY.read(url.searchParams.get("type"), url.searchParams.get("id"));
-    if (out.ok === false) res.statusCode = 404;
-    return res.end(JSON.stringify(out));
-  }
-  if (url.pathname.startsWith("/api/terminals")) return handleTerminalsApi(req, res, url);
-  if (url.pathname === "/api/servers" && req.method === "GET") return sendJson(res, 200, { ok: true, servers: SERVERS.list() });
-  if (url.pathname === "/api/servers/detail") {          // the full result of the last check (ssh output, exit code, command) plus recent state changes
-    if (!onlyMethod(req, res, "GET", sendJson)) return;
+  } },
+  { path: "/api/library", methods: ["GET"], wrongMethod: "empty", handler: (req, res) => { const out = libScan(); sendList(res, out.ok === false ? 404 : 200, out); } },
+  { path: "/api/library/item", methods: ["GET"], wrongMethod: "empty", handler: (req, res, url) => { const out = LIBRARY.read(url.searchParams.get("type"), url.searchParams.get("id")); sendList(res, out.ok === false ? 404 : 200, out); } },
+  { prefix: "/api/terminals", handler: handleTerminalsApi },                                        // GET /api/terminals, the rest POST (handleTerminalsApi above)
+  { path: "/api/servers", methods: ["GET"], wrongMethod: "next", handler: (req, res) => sendJson(res, 200, { ok: true, servers: SERVERS.list() }) },
+  { path: "/api/servers/detail", methods: ["GET"], handler: (req, res, url) => {      // the full result of the last check (ssh output, exit code, command) plus recent state changes
     const r = SERVERS.detail(String(url.searchParams.get("alias") || ""));
-    return sendJson(res, r.ok ? 200 : 404, r);
-  }
-  if (url.pathname === "/api/servers/add") {          // append one Host block to ~/.ssh/config (servers.js addHost: whitelisted fields only)
-    if (!needPost(req, res, writeAllowed)) return;
+    sendJson(res, r.ok ? 200 : 404, r);
+  } },
+  { path: "/api/servers/add", write: true, handler: (req, res) => {      // append one Host block to ~/.ssh/config (servers.js addHost: whitelisted fields only)
     readBody(req, { limit: 20000 }).then((m) => { const r = SERVERS.addHost(m); sendJson(res, r.ok ? 200 : 400, r); }, (e) => replyError(res, e));
-    return;
-  }
-  if (url.pathname === "/api/servers/check") {
-    if (!needPost(req, res, writeAllowed)) return;
+  } },
+  { path: "/api/servers/check", write: true, handler: (req, res) => {
     readBody(req, { limit: 20000 }).then(async (m) => {
       let r;
       try { r = await SERVERS.check(String(m.alias || "")); }
       catch (e) { r = { ok: false, error: "failed: " + String(e.message || e).slice(0, 200) }; }
       sendJson(res, r.ok ? 200 : 400, r);
     }, (e) => replyError(res, e));
-    return;
-  }
+  } },
   // The console (web/, built into public/v2 by `npm run web:build`) is served at /. /v2 and /v2/ redirect to / (the query and #fragment
   // survive, so old links and push notifications still land on the right screen). It all goes through this same handler, so it gets the
-  // same gates, CSP and headers. With no build (a deploy that skipped the build step) / answers 503 and says how to fix it.
-  if (/^\/v2\/?$/.test(url.pathname)) { res.statusCode = 308; res.setHeader("Location", "/" + url.search); res.setHeader("Cache-Control", "no-store"); return res.end(); }
+  // same gates, CSP and headers.
+  { match: /^\/v2\/?$/, handler: (req, res, url) => { res.statusCode = 308; res.setHeader("Location", "/" + url.search); res.setHeader("Cache-Control", "no-store"); res.end(); } },
+  { prefix: "/", handler: serveStatic },                                                            // the console page and the files under public/; anything else is a 404
+], { send: sendJson, needPost: (req, res) => needPost(req, res, writeAllowed) });
+const NOT_BUILT = "<!doctype html><meta charset=\"utf-8\"><title>Byx: not built</title><body style=\"font-family:sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem\"><h1>The console is not built</h1><p>This deploy has no <code>public/v2</code> build. Run <code>npm run web:build</code> and reload.</p></body>";
+// The console page and the static files. With no build (a deploy that skipped the build step) / answers 503 and says how to fix it.
+function serveStatic(req, res, url) {
   const v2Index = path.join(PUB, "v2", "index.html");
   if (url.pathname === "/" && !fs.existsSync(v2Index)) {
     res.statusCode = 503; res.setHeader("Content-Type", "text/html; charset=utf-8"); res.setHeader("Cache-Control", "no-store"); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
-    return res.end("<!doctype html><meta charset=\"utf-8\"><title>Byx: not built</title><body style=\"font-family:sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem\"><h1>The console is not built</h1><p>This deploy has no <code>public/v2</code> build. Run <code>npm run web:build</code> and reload.</p></body>");
+    return res.end(NOT_BUILT);
   }
   let rel; try { rel = url.pathname === "/" ? "v2/index.html" : decodeURIComponent(url.pathname).replace(/^\/+/, ""); } catch { res.statusCode = 400; return res.end("bad request"); }   // a malformed %-escape is the client's mistake, not a crash
   const f = path.resolve(PUB, rel);
@@ -238,11 +245,18 @@ const server = http.createServer((req, res) => {
   if (rel === "v2/sw.js") res.setHeader("Service-Worker-Allowed", "/");   // the console is served at /, so its worker (web/public/sw.js, built to v2/sw.js) needs scope / ; only this file may ask for it
   if (path.extname(f) === ".html") {
     // Stamp the page with its own version so a stale page can tell it is stale.
-    const v = version();
-    const html = fs.readFileSync(f, "utf8").replace("</head>", '<meta name="ver" content="' + v + '"></head>');
+    const html = fs.readFileSync(f, "utf8").replace("</head>", '<meta name="ver" content="' + VERSION + '"></head>');
     return res.end(html);
   }
   fs.createReadStream(f).pipe(res);
+}
+const server = http.createServer((req, res) => {
+  applySecurityHeaders(req, res);                            // CSP, nosniff, frame, referrer, no-store on every answer, including refusals
+  const gate = GATE.checkHttp(req);                          // identity, device, https redirect, second factor: all in gate.js
+  if (gate.type !== "allow") return GATE.reply(res, gate);
+  if (GATE.serve(req, res, gate)) return;                    // /unlock, /api/stepup, /2fa, /api/passkey/*
+  if (gate.route === "browser-agent") return LIVEBROWSER.handleAgent(req, res, gate.url, { sendJson });
+  if (!ROUTES(req, res, gate.url)) { res.statusCode = 404; res.end(); }      // not reached: the last route takes every path
 });
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 12 << 20 });
@@ -269,16 +283,10 @@ tws.on("connection", (ws, req) => {
   ws.on("close", off); ws.on("error", off);
 });
 
-// Version of the front-end = newest mtime of public files + server.js. Clients reload when it changes.
-const newest = (dir) => { let v = 0; for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); v = Math.max(v, e.isDirectory() ? newest(p) : fs.statSync(p).mtimeMs); } return v; }; // recursive: public/design/* counts too
-const version = () => { let v = 0; try { v = Math.max(newest(PUB), fs.statSync(__filename).mtimeMs); } catch {} return String(Math.round(v)); };
-let lastVer = version();
-setInterval(() => { const v = version(); if (v !== lastVer) { lastVer = v; bcast({ type: "ver", v }); } }, 1500);
-
 wss.on("connection", (ws, req) => {
   const login = String((req && req.headers["tailscale-user-login"]) || "").toLowerCase();
   clients.add(ws);
-  ws.send(JSON.stringify({ type: "ver", v: lastVer }));
+  ws.send(JSON.stringify({ type: "ver", v: VERSION }));      // the page reloads when this differs from the one it first saw (a deploy, which restarts the server)
   ws.send(JSON.stringify({ type: "csrf", token: GATE.csrfToken(req) }));      // the page puts this in every message that changes anything (SG-3)
   ws.on("close", () => clients.delete(ws));
   const reply = (o) => ws.readyState === 1 && ws.send(JSON.stringify(o));
@@ -313,8 +321,5 @@ function panicNow() {
   done.push(c + " open connection" + (c === 1 ? "" : "s") + " closed");
   return done;
 }
-const cleanup = () => { try { V2.stop(); } catch {} };
-process.on("exit", cleanup);
 process.on("uncaughtException", (e) => console.error("uncaught", e));
 process.on("unhandledRejection", (e) => console.error("unhandled", e));
-process.on("SIGINT", () => process.exit(0));
