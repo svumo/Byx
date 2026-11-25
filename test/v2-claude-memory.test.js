@@ -169,6 +169,57 @@ test("a failed git commit leaves the file written and says committed:false (the 
   assert.equal(r.committed, false); assert.equal(s.read(HUB, "usage-guard.md").text, "kept\n");
 });
 
+// Linux hubs: Claude Code names a project after its folder with every other character turned into "-", so /home/<user>/projects/<repo> is -home-<user>-projects-<repo>.
+// A leading "-" must be listed and readable, and must never reach git as an option (every git call passes it after "--" or after "<commit>:").
+const LHUB = "-home-you-projects-myapp";
+function seedLinux(t) {
+  const dir = seed(t);
+  for (const hb of [LHUB, "-home-you", "-", "--version", "-C"]) { fs.mkdirSync(path.join(dir, hb)); fs.writeFileSync(path.join(dir, hb, "linux-note.md"), note("Linux note " + hb, "from a Linux host", "penguin " + hb)); }
+  fs.writeFileSync(path.join(dir, LHUB, "MEMORY.md"), "- [Linux note](linux-note.md) - from a Linux host\n");
+  g(dir, "-c", "user.name=t", "-c", "user.email=t@t", "add", "-A", "--", "."); g(dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "linux hubs");
+  return dir;
+}
+
+test("Linux hubs (a leading -): listed with their titles, notes and reads work, search finds them", (t) => {
+  const dir = seedLinux(t), s = store(dir);
+  const hubs = s.hubs(), ids = hubs.map((h) => h.id).sort();
+  assert.deepEqual(ids, ["-", "--version", "-C", "-home-you", LHUB, "named-hub", HUB].sort(), "every Linux slug is a hub; .tools is still skipped");
+  assert.equal(hubs.find((h) => h.id === LHUB).title, "myapp"); assert.equal(hubs.find((h) => h.id === LHUB).notes, 2);
+  assert.match(hubs.find((h) => h.id === "-home-you").title, /^Home folder/);
+  assert.match(hubs.find((h) => h.id === "-").title, /^Root folder/);
+  const ns = s.notes(LHUB); assert.equal(ns[0].file, "MEMORY.md"); assert.deepEqual(ns.slice(1).map((n) => n.file), ["linux-note.md"]);
+  const r = s.read(LHUB, "linux-note.md"); assert.match(r.text, /penguin/); assert.equal(r.hash, sha(fs.readFileSync(path.join(dir, LHUB, "linux-note.md"))));
+  assert.match(s.read("--version", "linux-note.md").text, /penguin --version/);
+  assert.ok(s.search("penguin").some((x) => x.hub === LHUB && x.title === "myapp"));
+});
+
+test("Linux hubs: save, history, an old version, restore and delete go through git with the slug as a path, never as an option", async (t) => {
+  const dir = seedLinux(t), s = store(dir);
+  for (const hb of [LHUB, "--version", "-C", "-"]) {
+    const cur = s.read(hb, "linux-note.md");
+    const r = await s.save(hb, "linux-note.md", note("Linux note", "edited", "tux " + hb), { base: cur.hash, who: "me@example.com" });
+    assert.equal(r.committed, true, hb + ": the edit is committed");
+    assert.deepEqual(g(dir, "show", "--name-only", "--pretty=format:", "HEAD").split("\n").map((l) => l.trim()).filter(Boolean), [hb + "/linux-note.md"], hb + ": the commit holds exactly that note");
+    const h = await s.history(hb, "linux-note.md"); assert.equal(h.length, 2, hb + ": seed + edit"); assert.match(h[0].subject, /edit /);
+    const old = await s.at(hb, "linux-note.md", h[1].commit); assert.match(old.text, new RegExp("penguin " + hb.replace(/-/g, "\\-")));
+    const rr = await s.restore(hb, "linux-note.md", h[1].commit, { base: r.hash }); assert.equal(rr.committed, true); assert.match(s.read(hb, "linux-note.md").text, /penguin/);
+  }
+  const made = await s.save(LHUB, "fresh.md", note("Fresh", "new on Linux"), {}); assert.equal(made.indexed, true);
+  assert.match(fs.readFileSync(path.join(dir, LHUB, "MEMORY.md"), "utf8"), /\(fresh\.md\)/);
+  const del = await s.remove(LHUB, "fresh.md", { base: made.hash }); assert.equal(del.committed, true); assert.equal(fs.existsSync(path.join(dir, LHUB, "fresh.md")), false);
+  assert.equal(g(dir, "status", "--porcelain"), "", "every write was committed");
+  assert.equal(fs.existsSync(path.join(dir, "--version", ".git")), false); assert.deepEqual(fs.readdirSync(dir).filter((f) => !fs.statSync(path.join(dir, f)).isDirectory()), [], "git wrote no stray file (an --output or the like) into the store");
+});
+
+test("hub names: a leading - is allowed, traversal and separators still are not", async (t) => {
+  const dir = seedLinux(t), s = store(dir);
+  for (const bad of ["..", ".", "...", "-..", "-home-..-x", "a..b", "-home/you", "-home\\you", "-home:you", ":(top)", ".hidden", "-home-you\u0000", "", "-".repeat(241)]) {
+    assert.throws(() => s.notes(bad), (e) => e.status === 400, JSON.stringify(bad) + " is refused as a bad hub");
+    await assert.rejects(() => s.save(bad, "x.md", "x\n", {}), (e) => e.status === 400, JSON.stringify(bad));
+  }
+  assert.throws(() => s.notes("-home-nobody"), (e) => e.status === 404, "a well-formed slug with no folder is unknown");
+});
+
 function rig(t, o = {}) {
   const dir = o.dir || seed(t), audit = [];
   const M = createClaudeMemory({ dir, sendJson: (res, code, b) => { res.code = code; res.body = b; return res; },
@@ -198,6 +249,17 @@ test("HTTP: traversal and bad names are refused on every route", async (t) => {
     for (const route of ["note", "history"]) { const x = await r.call("GET", `/api/v2/claude-memory/${route}?${q}`); assert.ok(x.code === 400 || x.code === 404, `${route} ${q} -> ${x.code}`); assert.equal(x.body.ok, false); }
   }
   const x = await r.call("GET", `/api/v2/claude-memory/note?hub=${HUB}&file=usage-guard.md&commit=%3Bcalc`); assert.equal(x.code, 400);
+});
+
+test("HTTP: Linux hubs are listed, readable and writable through the routes", async (t) => {
+  const r = rig(t, { dir: seedLinux(t) });
+  const l = await r.call("GET", "/api/v2/claude-memory"); assert.equal(l.code, 200);
+  assert.deepEqual(l.body.hubs.filter((x) => x.id === LHUB).map((x) => x.title), ["myapp"], "the Linux project hub is listed with its title");
+  const n = await r.call("GET", "/api/v2/claude-memory/notes?hub=" + encodeURIComponent(LHUB)); assert.equal(n.code, 200); assert.deepEqual(n.body.hub, { id: LHUB, title: "myapp" });
+  const one = await r.call("GET", "/api/v2/claude-memory/note?" + new URLSearchParams({ hub: LHUB, file: "linux-note.md" })); assert.equal(one.code, 200); assert.match(one.body.text, /penguin/);
+  const saved = await r.call("POST", "/api/v2/claude-memory/note", { op: "save", hub: LHUB, file: "linux-note.md", text: note("Linux note", "via http"), base: one.body.hash }); assert.equal(saved.code, 200); assert.equal(saved.body.committed, true);
+  assert.equal((await r.call("GET", "/api/v2/claude-memory/history?" + new URLSearchParams({ hub: LHUB, file: "linux-note.md" }))).body.history.length, 2);
+  for (const hub of ["-..", "-home%2Fyou", "-home%5Cyou", "-home%3Ayou"]) assert.equal((await r.call("GET", "/api/v2/claude-memory/notes?hub=" + hub)).code, 400, hub);
 });
 
 test("HTTP POST: save/delete/restore need the write guard, report conflicts as 409 with current, and write an audit entry", async (t) => {
