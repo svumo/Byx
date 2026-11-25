@@ -118,3 +118,117 @@ test("the page: capacityText says 'N of M running'; closedIdleText labels only a
   assert.equal(F.closedIdleText({ live: true, closedIdle: { why: "idle", at: 1 } }), ""); assert.equal(F.closedIdleText({ live: false }), "");
   assert.equal(F.buildAgents({ terminals: [{ id: "t1", cwd: "/p", live: false, status: "stopped", closedIdle: { why: "idle", at: 1 } }] })[0].closedNote, "closed (idle), resume to continue");
 });
+
+// ---- the memory watchdog (BYX_TERMINAL_MEMORY_MAX, BYX_TERMINALS_MEMORY_MAX, the kernel's pressure level)
+const G = 1024 ** 3, M = 1024 ** 2;
+
+test("parseSize and readMemLimits: sizes, percentages and off; 3G per terminal on the server profile only, 85% together unless the systemd slice holds them", () => {
+  const mem = 16 * G;
+  assert.equal(CAP.parseSize("3G", mem), 3 * G); assert.equal(CAP.parseSize("512m", mem), 512 * M); assert.equal(CAP.parseSize("1.5GB", mem), 1.5 * G); assert.equal(CAP.parseSize("2GiB", mem), 2 * G);
+  assert.equal(CAP.parseSize("1048576", mem), M); assert.equal(CAP.parseSize("50%", mem), 8 * G);
+  for (const off of ["0", "off", "OFF", "infinity"]) assert.equal(CAP.parseSize(off, mem), 0, off);
+  for (const bad of ["", null, "lots", "-1G", "0%", "101%", "3 G", "1e9", "3X"]) assert.equal(CAP.parseSize(bad, mem), null, String(bad));
+  assert.deepEqual(CAP.readMemLimits({}, { server: true, totalmem: mem }), { perTerminal: 3 * G, total: Math.floor(mem * 0.85) });
+  assert.deepEqual(CAP.readMemLimits({}, { server: false, totalmem: mem }), { perTerminal: 0, total: Math.floor(mem * 0.85) }, "the desktop profile: no per-terminal limit by default");
+  assert.deepEqual(CAP.readMemLimits({ BYX_TERMINAL_MEMORY_MAX: "1G", BYX_TERMINALS_MEMORY_MAX: "6G" }, { server: false, totalmem: mem }), { perTerminal: G, total: 6 * G });
+  assert.deepEqual(CAP.readMemLimits({ BYX_TERMINAL_MEMORY_MAX: "off", BYX_TERMINALS_MEMORY_MAX: "0" }, { server: true, totalmem: mem }), { perTerminal: 0, total: 0 });
+  assert.deepEqual(CAP.readMemLimits({ BYX_TERMINAL_MEMORY_MAX: "nonsense" }, { server: true, totalmem: mem }).perTerminal, 3 * G, "nonsense: the default");
+  assert.equal(CAP.readMemLimits({ BYX_TERMINALS_MEMORY_MAX: "6G" }, { server: true, totalmem: mem, slice: true }).total, 0, "the Linux slice already caps them together");
+});
+
+test("memoryVerdict: a warning at 80%, a stop only on the second sample in a row over the limit (busy or not), a dip resets the count", () => {
+  const lim = { perTerminal: G, total: 0 }, a = term("a", { status: "busy" }), b = term("b");
+  let v = CAP.memoryVerdict([{ t: a, rss: 0.5 * G }, { t: b, rss: 0.85 * G }], lim, null);
+  assert.deepEqual(v.warn, ["b"]); assert.deepEqual(v.stop, []); assert.equal(v.refuseNew, false);
+  v = CAP.memoryVerdict([{ t: a, rss: 1.2 * G }, { t: b, rss: 0.85 * G }], lim, null, { prev: v.state });
+  assert.deepEqual(v.stop, [], "one sample over is not enough (a spike)"); assert.deepEqual(v.warn.sort(), ["a", "b"]);
+  const once = v.state;
+  v = CAP.memoryVerdict([{ t: a, rss: 1.3 * G }, { t: b, rss: 0.85 * G }], lim, null, { prev: once });
+  assert.deepEqual(v.stop, [{ id: "a", why: "terminal", rss: 1.3 * G }], "the second in a row: stopped, though it is busy"); assert.deepEqual(v.warn, ["b"], "a stopped one is not warned about");
+  v = CAP.memoryVerdict([{ t: a, rss: 0.9 * G }], lim, null, { prev: once });
+  assert.deepEqual(v.stop, []); assert.equal(v.state.over.get("a"), undefined, "back under: the count starts again");
+  v = CAP.memoryVerdict([{ t: a, rss: 9 * G }], { perTerminal: 0, total: 0 }, null, { prev: once }); assert.deepEqual(v.stop, []); assert.deepEqual(v.warn, [], "both limits off");
+});
+
+test("memoryVerdict: all together over the total picks the biggest that may give way, never one busy or waiting on you; nothing when none may", () => {
+  const lim = { perTerminal: 0, total: 4 * G };
+  const s = [{ t: term("busy", { status: "busy" }), rss: 3 * G }, { t: term("asks", { needsInput: { m: 1 } }), rss: 2 * G }, { t: term("small"), rss: 0.2 * G }, { t: term("big"), rss: G }];
+  let v = CAP.memoryVerdict(s, lim, null);
+  assert.deepEqual(v.stop, [], "the first sample over"); assert.equal(v.state.totalOver, 1);
+  v = CAP.memoryVerdict(s, lim, null, { prev: v.state });
+  assert.deepEqual(v.stop, [{ id: "big", why: "total", rss: G }], "the biggest of those that may give way, one per sample");
+  v = CAP.memoryVerdict(s, lim, null, { prev: v.state, queued: (id) => id === "big" }); assert.deepEqual(v.stop.map((x) => x.id), ["small"], "queued input keeps one");
+  v = CAP.memoryVerdict(s.slice(0, 2), lim, null, { prev: v.state }); assert.deepEqual(v.stop, [], "only busy and waiting ones: none is stopped");
+  v = CAP.memoryVerdict(s.slice(2), lim, null, { prev: v.state }); assert.equal(v.state.totalOver, 0, "under again");
+  const both = CAP.memoryVerdict([{ t: term("x"), rss: 3 * G }, { t: term("y"), rss: 2 * G }], { perTerminal: 2.5 * G, total: 4 * G }, null, { prev: { over: new Map([["x", 1]]), totalOver: 1 } });
+  assert.deepEqual(both.stop.map((x) => x.id + ":" + x.why), ["x:terminal"], "what x frees counts: the rest (2G) is under the total");
+});
+
+test("memoryVerdict: critical pressure (4) refuses new chats and closes idle terminals nobody looked at lately; 1 and 2 do nothing", () => {
+  const now = 100 * 60000, s = [{ t: term("idle"), rss: M }, { t: term("seen", { viewedAt: now - 60000 }), rss: M }, { t: term("busy", { status: "busy" }), rss: M }];
+  let v = CAP.memoryVerdict(s, { perTerminal: 0, total: 0 }, 4, { now });
+  assert.equal(v.refuseNew, true); assert.deepEqual(v.close, ["idle"]);
+  for (const p of [1, 2, null]) { v = CAP.memoryVerdict(s, { perTerminal: 0, total: 0 }, p, { now }); assert.equal(v.refuseNew, false); assert.deepEqual(v.close, []); }
+  assert.match(CAP.pressureMessage(), /critically short of memory/); assert.equal(CAP.sizeText(1.5 * G), "1.5 GB"); assert.equal(CAP.sizeText(700 * M), "700 MB");
+});
+
+// The core with a fake pty and a fake process table: each spawned pid has a child (an MCP server) whose memory the test sets.
+function memCore(t, { env = {}, pressure = () => 1, maxTerminals = 4 } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-mem-")); t.after(() => { try { T.stop(); } catch {} fs.rmSync(dir, { recursive: true, force: true }); });
+  const bin = path.join(dir, process.platform === "win32" ? "claude.exe" : "claude"); fs.writeFileSync(bin, "");
+  const audits = [], pty = fakePty(), rss = new Map(), level = { now: pressure };
+  const processTable = () => pty.spawned.filter((p) => !p.killed).flatMap((p) => [
+    { pid: p.pid, ppid: 1, pgid: p.pid, uid: 501, stat: "S", tty: "ttys" + p.pid, rss: 100 * 1024, command: "claude" },
+    { pid: p.pid + 50000, ppid: p.pid, pgid: p.pid + 50000, uid: 501, stat: "S", tty: "", rss: (rss.get(p.pid) || 0) / 1024, command: "mcp-server" },
+  ]);
+  const T = createTerminals({ dataDir: dir, env: { ...process.env, BYX_CLAUDE_BIN: bin, BYX_TMUX: "0", BYX_PROFILE: "", INVOCATION_ID: "", ...env }, log: () => {}, pty, claudeBin: bin, audit: (e) => audits.push(e),
+    maxTerminals, idleCloseMin: 0, processTable, memoryPressure: () => level.now(), totalmem: 64 * G, memSampleMs: 1 });
+  const sample = async () => { await new Promise((r) => setTimeout(r, 3)); T._poll(); };
+  return { T, pty, audits, dir, rss, level, sample };
+}
+
+test("the watchdog: a terminal at 80% gets a warning (memWarn, one audit line), over its limit twice in a row it is closed (memory) and can be resumed", async (t) => {
+  const { T, pty, audits, dir, rss, sample } = memCore(t, { env: { BYX_TERMINAL_MEMORY_MAX: "1G" } });
+  const a = T.create({ cwd: dir, name: "a" }), b = T.create({ cwd: dir, name: "b" }); ready(T, a.id); ready(T, b.id, { status: "busy" });
+  const pa = pty.spawned[0].pid, pb = pty.spawned[1].pid;
+  rss.set(pa, 0.8 * G); await sample();
+  const w = T.info(T._T.get(a.id)).memWarn; assert.ok(w && w.max === G && w.rss > 0.8 * G, JSON.stringify(w)); assert.equal(T.info(T._T.get(b.id)).memWarn, undefined);
+  assert.equal(audits.length, 1); assert.match(audits[0].what, new RegExp("Terminal " + a.id + " \\(a\\) uses 919 MB, near its memory limit of 1 GB"));
+  await sample(); assert.equal(audits.length, 1, "the warning is written once");
+  rss.set(pb, 1.5 * G); await sample();
+  assert.ok(T._T.get(b.id).p, "one sample over: still running");
+  await sample();
+  assert.equal(T._T.get(b.id).p, null, "the second sample over: closed, busy or not"); assert.equal(T.info(T._T.get(b.id)).closedIdle.why, "memory");
+  assert.match(audits.at(-1).what, new RegExp("Closed terminal " + b.id + " \\(b\\): it used 1\\.6 GB, over its memory limit of 1 GB \\(BYX_TERMINAL_MEMORY_MAX\\), on two samples in a row\\. Resume it to continue"));
+  assert.ok(T._T.get(a.id).p, "a (under its limit) runs on");
+  rss.set(pa, 0); await sample(); assert.equal(T.info(T._T.get(a.id)).memWarn, undefined, "under 80% again: the warning goes");
+  T.resume(b.id); assert.ok(T._T.get(b.id).p, "resumed"); assert.equal(T.info(T._T.get(b.id)).closedIdle, undefined);
+});
+
+test("the watchdog: critical pressure refuses a new chat (memory_pressure) and closes an idle one; it starts again when the pressure eases", async (t) => {
+  const { T, audits, dir, level, sample } = memCore(t, { env: { BYX_TERMINAL_MEMORY_MAX: "off", BYX_TERMINALS_MEMORY_MAX: "off" } });
+  const a = T.create({ cwd: dir, name: "a" }), b = T.create({ cwd: dir, name: "b" }); ready(T, a.id); ready(T, b.id, { status: "busy" });
+  level.now = () => 4; await sample();
+  assert.equal(T.capacity().memoryLow, true);
+  assert.throws(() => T.create({ cwd: dir, name: "c" }), (e) => /critically short of memory/.test(e.message) && e.code === "memory_pressure");
+  assert.equal(T._T.get(a.id).p, null, "idle and not viewed: closed"); assert.equal(T.info(T._T.get(a.id)).closedIdle.why, "memory"); assert.ok(T._T.get(b.id).p, "busy: kept");
+  assert.ok(audits.some((x) => /memory pressure is critical: new chats are refused/.test(x.what))); assert.ok(audits.some((x) => new RegExp("Closed terminal " + a.id + " \\(a\\): the machine's memory pressure is critical and it was idle").test(x.what)));
+  level.now = () => 1; await sample();
+  assert.equal(T.capacity().memoryLow, undefined); assert.ok(audits.some((x) => /no longer critical/.test(x.what)));
+  assert.ok(T.create({ cwd: dir, name: "c" }).p, "new chats start again");
+});
+
+test("the watchdog: all terminals together over BYX_TERMINALS_MEMORY_MAX close the biggest idle one", async (t) => {
+  const { T, audits, dir, rss, pty, sample } = memCore(t, { env: { BYX_TERMINAL_MEMORY_MAX: "off", BYX_TERMINALS_MEMORY_MAX: "2G" } });
+  const a = T.create({ cwd: dir, name: "a" }), b = T.create({ cwd: dir, name: "b" }), c = T.create({ cwd: dir, name: "c" });
+  ready(T, a.id); ready(T, b.id); ready(T, c.id, { status: "busy" });
+  rss.set(pty.spawned[0].pid, 0.5 * G); rss.set(pty.spawned[1].pid, 0.9 * G); rss.set(pty.spawned[2].pid, 1.5 * G);
+  await sample(); assert.ok(T._T.get(b.id).p); await sample();
+  assert.equal(T._T.get(b.id).p, null, "b: the biggest that may give way (c is bigger but busy)"); assert.ok(T._T.get(a.id).p && T._T.get(c.id).p);
+  assert.match(audits.at(-1).what, /terminals together used more than their limit of 2 GB \(BYX_TERMINALS_MEMORY_MAX\)/);
+});
+
+test("the watchdog is off for a test's own pty unless it brings a process table (fake pids are never matched with real processes)", async (t) => {
+  const { T, dir } = core(t, { maxTerminals: 4 });
+  T.create({ cwd: dir, name: "a" }); T._poll(); assert.deepEqual(T.capacity(), { running: 1, max: 4, tmux: false });
+});

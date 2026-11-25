@@ -55,6 +55,91 @@ export function idleToClose(list: Iterable<Term>, o: { now: number; idleCloseMs:
   return out;
 }
 
+// ---- the memory watchdog (macOS has no cgroups; on Linux it is the fallback where the systemd slice does not hold the terminals)
+//   BYX_TERMINAL_MEMORY_MAX   one terminal (its PTY's group, the processes on its tty and its descendants): a size such as 3G or 512M, a percentage of the machine's memory, or 0 / off.
+//                             3G by default on the server profile, off on the desktop profile.
+//   BYX_TERMINALS_MEMORY_MAX  every terminal together: the variable the Linux slice uses (a percentage or a size), 85% by default. Off where the slice already holds them.
+// The sampler (terminals/index.ts) reads the process table every 15 s and asks memoryVerdict. What it cannot do, plainly:
+//   - it stops a terminal after the fact. Nothing slows it down first (as MemoryHigh does), and a spike between two samples gets through;
+//   - resident memory (RSS) counts shared pages once per process, and misses compressed and swapped memory: macOS compresses and swaps rather than running out, so
+//     RSS can look small while the real footprint is large;
+//   - a process that left the terminal's tree (setsid, then re-parented to init or launchd) is not counted.
+export const MEM_SAMPLE_MS = 15000, MEM_WARN = 0.8, MEM_BREACHES = 2, PRESSURE_CRITICAL = 4;
+export const DEFAULT_TERMINAL_MEMORY_MAX = "3G", DEFAULT_TERMINALS_MEMORY_MAX = "85%";
+
+/** Bytes, 0 for off. perTerminal / total: the two limits. */
+export interface MemLimits { perTerminal: number; total: number }
+
+const UNITS: Record<string, number> = { "": 1, K: 1024, M: 1024 ** 2, G: 1024 ** 3, T: 1024 ** 4 };
+/** A size (digits with K, M, G or T, an optional B), a percentage of totalmem, or 0 / off / infinity, to bytes (0 is off); null for anything else. */
+export function parseSize(v: unknown, totalmem: number): number | null {
+  const s = String(v == null ? "" : v).trim().toUpperCase();
+  if (s === "0" || s === "OFF" || s === "INFINITY") return 0;
+  let m = /^(\d{1,3}(?:\.\d{1,2})?)%$/.exec(s); if (m) { const p = Number(m[1]); return p > 0 && p <= 100 && totalmem > 0 ? Math.floor((totalmem * p) / 100) : null; }
+  m = /^(\d{1,9}(?:\.\d{1,3})?)([KMGT]?)I?B?$/.exec(s); if (m) { const n = Math.floor(Number(m[1]) * UNITS[m[2]!]!); return n > 0 ? n : null; }
+  return null;
+}
+
+/** The limits from the environment. server: the server profile (the per-terminal limit is on by default there). slice: the Linux systemd slice already caps the
+ *  terminals together, so the total is left to it. A value that does not parse falls back to the default. */
+export function readMemLimits(env: Env, o: { server: boolean; totalmem: number; slice?: boolean }): MemLimits {
+  const per = parseSize(env.BYX_TERMINAL_MEMORY_MAX, o.totalmem), all = parseSize(env.BYX_TERMINALS_MEMORY_MAX, o.totalmem);
+  const perTerminal = per != null ? per : o.server ? parseSize(DEFAULT_TERMINAL_MEMORY_MAX, o.totalmem)! : 0;
+  const total = o.slice ? 0 : all != null ? all : parseSize(DEFAULT_TERMINALS_MEMORY_MAX, o.totalmem) || 0;
+  return { perTerminal, total };
+}
+
+/** One running terminal's resident memory now, in bytes. */
+export interface MemSample { t: Term; rss: number }
+/** What carries over from one sample to the next: how many samples in a row each terminal, and all of them together, were over their limit. */
+export interface MemState { over: Map<string, number>; totalOver: number }
+export const memState = (): MemState => ({ over: new Map(), totalOver: 0 });
+export interface MemVerdict {
+  /** at 80 % of the per-terminal limit or more (and not stopped now): a banner and an audit line */
+  warn: string[];
+  /** to stop now. terminal: over its own limit for the second sample in a row (whatever it is doing: a hard limit). total: all together over theirs for the second
+   *  sample in a row, so the biggest one that may give way (keepReason) goes, one per sample. */
+  stop: { id: string; why: "terminal" | "total"; rss: number }[];
+  /** the kernel's pressure is critical: new chats are refused until it is not */
+  refuseNew: boolean;
+  /** critical pressure: the terminals that may give way and nobody has looked at in the last 5 minutes are closed, by the idle rules (not counting how long they were idle) */
+  close: string[];
+  state: MemState;
+}
+
+/** The watchdog's decision for one sample. Pure: the samples, the limits, the kernel's pressure level (null where there is none) and the last state in, the decision out. */
+export function memoryVerdict(samples: MemSample[], limits: MemLimits, pressure: number | null, o: { prev?: MemState; queued?: (id: string) => boolean; now?: number } = {}): MemVerdict {
+  const prev = o.prev || memState(), queued = o.queued || (() => false), now = o.now != null ? o.now : Date.now();
+  const state: MemState = { over: new Map(), totalOver: 0 }, warn: string[] = [], stop: MemVerdict["stop"] = [], gone = new Set<string>();
+  for (const s of samples) {
+    if (!(limits.perTerminal > 0)) break;
+    if (s.rss > limits.perTerminal) {
+      const n = (prev.over.get(s.t.id) || 0) + 1; state.over.set(s.t.id, n);
+      if (n >= MEM_BREACHES) { stop.push({ id: s.t.id, why: "terminal", rss: s.rss }); gone.add(s.t.id); continue; }
+    }
+    if (s.rss >= limits.perTerminal * MEM_WARN) warn.push(s.t.id);
+  }
+  const sum = samples.reduce((a, s) => a + (gone.has(s.t.id) ? 0 : s.rss), 0);
+  if (limits.total > 0 && sum > limits.total) {
+    state.totalOver = prev.totalOver + 1;
+    if (state.totalOver >= MEM_BREACHES) {
+      let big: MemSample | null = null;
+      for (const s of samples) if (!gone.has(s.t.id) && keepReason(s.t, queued) === null && (!big || s.rss > big.rss)) big = s;
+      if (big) { stop.push({ id: big.t.id, why: "total", rss: big.rss }); gone.add(big.t.id); }
+    }
+  }
+  const refuseNew = pressure != null && pressure >= PRESSURE_CRITICAL, close: string[] = [];
+  if (refuseNew) for (const s of samples) if (!gone.has(s.t.id) && keepReason(s.t, queued) === null && !recentlyViewed(s.t, now)) close.push(s.t.id);
+  return { warn: warn.filter((id) => !gone.has(id)), stop, refuseNew, close, state };
+}
+
+const GB = 1024 ** 3, MB = 1024 ** 2;
+/** "2.5 GB", "700 MB": a size for a person to read. */
+export const sizeText = (b: number): string => (b >= GB ? (Math.round((b / GB) * 10) / 10) + " GB" : Math.max(1, Math.round(b / MB)) + " MB");
+/** The refusal while the kernel's memory pressure is critical. */
+export const pressureMessage = (): string =>
+  "this machine is critically short of memory, so no new terminal is started now. Stop a chat you do not need or wait a moment, then try again";
+
 /** The refusal when all slots are taken and none can give way. */
 export const fullMessage = (running: number, max: number): string =>
   "too many running terminals: " + running + " of " + max + " running, and none can be closed now (each is busy, waiting on you, starting or has a message queued). Stop one or wait, then try again";
