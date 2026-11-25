@@ -1,5 +1,5 @@
 // The platform layer: everything Byx does differently per operating system, behind one small interface (types.ts).
-//   win32.ts   Windows            linux.ts   Linux            posix.ts   what every Unix-like shares (macOS uses it as it is for now)
+//   win32.ts   Windows            linux.ts   Linux            darwin.ts   macOS            posix.ts   what every Unix-like shares
 //
 // How the CommonJS code loads it (Node 24, no flags, no build step):
 //   const PLAT = require("./src/platform/index.ts");          // from the repo root; "../src/platform/index.ts" from v2/
@@ -18,15 +18,15 @@ import path from "node:path";
 import type { Env, Platform, PlatformApi, PlatformName } from "./types.ts";
 import win32 from "./win32.ts";
 import linux from "./linux.ts";
-import posix, { makePosix } from "./posix.ts";
+import darwin from "./darwin.ts";
+import posix from "./posix.ts";
 import { resolveDirs } from "./dirs.ts";
 
-export type { Env, Platform, PlatformApi, PlatformName, Dirs, StartTimeReader, ExecFileAsync } from "./types.ts";
+export type { Env, Platform, PlatformApi, PlatformName, Dirs, StartTimeReader, ExecFileAsync, ProcRow } from "./types.ts";
 export { OTHER_USER } from "./types.ts";
 export { resolveDirs, stateHome } from "./dirs.ts";
 
 const ROOT = path.join(import.meta.dirname, "..", "..");
-const darwin = makePosix("darwin");
 
 function withHelpers(p: Platform): PlatformApi {
   const envOf = (env?: Env): Env => env || process.env;
@@ -43,8 +43,10 @@ function withHelpers(p: Platform): PlatformApi {
       const e = envOf(env);
       return resolveDirs({ name: p.name, env: e, home: p.homeDir(e) || os.homedir(), root: o.root || ROOT });      // dirs.ts: the rules, per platform
     },
-    pathKey: (s) => (p.foldsCase ? s.toLowerCase() : s),
-    hostname: () => os.hostname(),
+    // macOS: APFS ignores Unicode normalisation but keeps it (and HFS+ stored NFD), so one folder can arrive in either form: compare the NFC one.
+    pathKey: (s) => { const n = p.name === "darwin" ? s.normalize("NFC") : s; return p.foldsCase ? n.toLowerCase() : n; },
+    // macOS reports "my-mac.local": the authenticator entry and the setup page show "my-mac".
+    hostname: () => { const h = os.hostname(); return p.name === "darwin" ? h.replace(/\.local$/i, "") : h; },
   };
 }
 

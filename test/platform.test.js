@@ -19,9 +19,14 @@ test("the module chosen is this machine's: win32 on Windows, linux on Linux, dar
 
 test("pathKey folds case only where the file system ignores it (Windows, macOS); Linux keeps it", () => {
   assert.equal(PLAT.forPlatform("win32").pathKey("C:/Users/You/Repo"), "c:/users/you/repo");
-  assert.equal(PLAT.forPlatform("darwin").pathKey("/Users/You/Repo"), "/users/you/repo");
+  const mac = PLAT.forPlatform("darwin");
+  assert.equal(mac.pathKey("/Users/You/Repo"), mac.foldsCase ? "/users/you/repo" : "/Users/You/Repo", "macOS: what the home volume says (case-insensitive APFS by default)");
+  if (process.platform !== "darwin") assert.equal(mac.foldsCase, true, "asked for from another OS: macOS's default");
   assert.equal(PLAT.forPlatform("linux").pathKey("/home/You/Repo"), "/home/You/Repo");
   assert.equal(PLAT.pathKey("AbC"), PLAT.foldsCase ? "abc" : "AbC");
+  const nfd = "/Users/you/Café", nfc = "/Users/you/Café";
+  assert.equal(PLAT.forPlatform("darwin").pathKey(nfd), PLAT.forPlatform("darwin").pathKey(nfc), "macOS: NFD and NFC spellings of one folder are one key");
+  assert.notEqual(PLAT.forPlatform("linux").pathKey(nfd), PLAT.forPlatform("linux").pathKey(nfc), "Linux compares the bytes as they are");
 });
 
 test("defaultDirs: the home prefers USERPROFILE on Windows and HOME elsewhere; BYX_PROJECTS and BYX_DATA override; the defaults sit under home and the root", () => {
@@ -39,7 +44,7 @@ test("defaultDirs: the home prefers USERPROFILE on Windows and HOME elsewhere; B
   if (PLAT.name !== "linux" || fs.existsSync(repoData)) assert.equal(PLAT.defaultDirs({ HOME: "h", USERPROFILE: "h" }).data, repoData, "the repo's data folder by default");
 });
 
-test("dirs (Linux): an install with a repo data folder or BYX_DATA keeps it; otherwise data goes to $XDG_STATE_HOME/byx (else ~/.local/state/byx); other systems keep <repo>/data", (t) => {
+test("dirs (Linux, macOS): an install with a repo data folder or BYX_DATA keeps it; otherwise $XDG_STATE_HOME/byx (else ~/.local/state/byx) on Linux and ~/Library/Application Support/byx on macOS; Windows keeps <repo>/data", (t) => {
   const d = tmp(t), root = path.join(d, "repo"), home = path.join(d, "home"); fs.mkdirSync(root); fs.mkdirSync(home);
   const lin = (env) => PLAT.forPlatform("linux").defaultDirs({ HOME: home, ...env }, { root });
   assert.equal(lin({}).data, path.join(home, ".local", "state", "byx"), "no repo data folder, no XDG_STATE_HOME: ~/.local/state/byx");
@@ -47,8 +52,12 @@ test("dirs (Linux): an install with a repo data folder or BYX_DATA keeps it; oth
   assert.equal(lin({ XDG_STATE_HOME: "relative/dir" }).data, path.join(home, ".local", "state", "byx"), "a relative XDG_STATE_HOME is ignored (XDG spec)");
   assert.equal(lin({}).terminals, path.join(home, ".local", "state", "byx", "terminals"), "the terminals folder follows the data folder");
   assert.equal(PLAT.forPlatform("win32").defaultDirs({ USERPROFILE: home }, { root }).data, path.join(root, "data"), "Windows: the repo folder, as before, even when it does not exist yet");
-  assert.equal(PLAT.forPlatform("darwin").defaultDirs({ HOME: home }, { root }).data, path.join(root, "data"));
+  const mac = (env) => PLAT.forPlatform("darwin").defaultDirs({ HOME: home, ...env }, { root });
+  assert.equal(mac({}).data, path.join(home, "Library", "Application Support", "byx"), "macOS: Application Support (the space is on purpose)");
+  assert.equal(mac({}).terminals, path.join(home, "Library", "Application Support", "byx", "terminals"));
+  assert.equal(mac({ XDG_STATE_HOME: path.join(d, "xdg") }).data, path.join(home, "Library", "Application Support", "byx"), "XDG_STATE_HOME is Linux's, not macOS's");
   fs.mkdirSync(path.join(root, "data"));
+  assert.equal(mac({}).data, path.join(root, "data"), "macOS: a repo data folder that exists wins too");
   assert.equal(lin({ XDG_STATE_HOME: path.join(d, "xdg") }).data, path.join(root, "data"), "a repo data folder that exists wins: nothing moves for an existing install");
   assert.equal(lin({ BYX_DATA: path.join(d, "mine") }).data, path.join(d, "mine"), "BYX_DATA wins over everything");
 });
@@ -81,6 +90,15 @@ test("dirs (Linux): the projects root is ~/projects, else ~/src, else ~/Document
   assert.deepEqual(r, { home: "/h", projects: path.join("/h", "src"), data: path.join("/h", ".local", "state", "byx"), terminals: path.join("/h", ".local", "state", "byx", "terminals") }, "the pure form takes its own file-system answers");
 });
 
+test("dirs (macOS): the projects root is the first of ~/Developer, ~/projects, ~/src, ~/code, ~/github, ~/Documents/github (TCC-protected, so last), else home", () => {
+  const order = ["Developer", "projects", "src", "code", "github", path.join("Documents", "github")].map((n) => path.join("/h", n));
+  const mac = (have) => PLAT.resolveDirs({ name: "darwin", env: {}, home: "/h", root: "/r", isDir: (p) => have.includes(p), isFile: () => false });
+  assert.equal(mac([]).projects, "/h", "none of them: the home folder");
+  for (let i = 0; i < order.length; i++) assert.equal(mac(order.slice(i)).projects, order[i], "the earliest that exists: " + order[i]);
+  assert.equal(PLAT.resolveDirs({ name: "darwin", env: { BYX_PROJECTS: "P" }, home: "/h", root: "/r", isDir: () => true }).projects, "P");
+  assert.deepEqual(mac([]), { home: "/h", projects: "/h", data: path.join("/h", "Library", "Application Support", "byx"), terminals: path.join("/h", "Library", "Application Support", "byx", "terminals") });
+});
+
 test("findBinary: PATH first (a file, not a folder of that name), then the extra folders; the names follow the platform", (t) => {
   const d = tmp(t), a = path.join(d, "a"), b = path.join(d, "b"), c = path.join(d, "c"), extra = path.join(d, "extra");
   for (const x of [a, b, c, extra]) fs.mkdirSync(x);
@@ -98,8 +116,9 @@ test("findBinary: PATH first (a file, not a folder of that name), then the extra
   assert.deepEqual(PLAT.forPlatform("linux").binaryNames("codex", { shims: true }), ["codex"]);
 });
 
-test("hostname is the OS's name for this machine", () => {
-  assert.equal(PLAT.hostname(), os.hostname());
+test("hostname is the OS's name for this machine (macOS without its .local)", () => {
+  assert.equal(PLAT.hostname(), process.platform === "darwin" ? os.hostname().replace(/\.local$/i, "") : os.hostname());
+  assert.ok(!/\.local$/i.test(PLAT.forPlatform("darwin").hostname()));
   assert.ok(PLAT.hostname().length > 0);
 });
 
@@ -109,22 +128,39 @@ test("tools: tailscale and ssh by their override, else the platform's default; C
   assert.equal(PLAT.forPlatform("linux").tailscaleBin({}), "tailscale"); assert.equal(PLAT.forPlatform("linux").sshBin({}), "ssh");
   for (const n of ["win32", "linux", "darwin"]) assert.ok(PLAT.forPlatform(n).chromeCandidates().every((c) => path.posix.isAbsolute(c) || path.win32.isAbsolute(c)), n);
   assert.equal(PLAT.forPlatform("win32").chromeProfileBase({ LOCALAPPDATA: "L" }), path.join("L", "byx", "chrome-profiles"));
+  const mac = PLAT.forPlatform("darwin");
+  assert.equal(mac.chromeProfileBase({ HOME: "/Users/you" }), "/Users/you/Library/Caches/byx/chrome-profiles");
+  assert.equal(mac.chromeCandidates()[0], "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+  assert.equal(mac.sshBin({}), "/usr/bin/ssh"); assert.equal(mac.tailscaleBin({ TAILSCALE_BIN: "ts" }), "ts");
+  assert.ok(["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale", "tailscale"].includes(mac.tailscaleBin({})));
 });
 
-test("openUrl runs explorer.exe with the address as one argument on Windows only; elsewhere it opens nothing", async () => {
+test("openUrl runs explorer.exe on Windows and /usr/bin/open on macOS, with the address as one argument; Linux opens nothing", async () => {
   const calls = [], execFile = async (file, args) => { calls.push({ file, args }); throw new Error("explorer exits 1"); };
   assert.equal(await PLAT.forPlatform("win32").openUrl("http://127.0.0.1:1/setup?token=x", { env: { SystemRoot: "C:\\W" }, execFile }), true);
   assert.equal(calls.length, 1); assert.equal(path.win32.basename(calls[0].file), "explorer.exe"); assert.deepEqual(calls[0].args, ["http://127.0.0.1:1/setup?token=x"]);
   assert.equal(await PLAT.forPlatform("linux").openUrl("http://x", { execFile }), false); assert.equal(calls.length, 1);
   assert.equal(PLAT.forPlatform("win32").canOpenUrl, true); assert.equal(PLAT.forPlatform("linux").canOpenUrl, false);
+  calls.length = 0; const ok = async (file, args) => { calls.push({ file, args }); };
+  assert.equal(await PLAT.forPlatform("darwin").openUrl("http://127.0.0.1:1/setup?token=x", { execFile: ok }), true);
+  assert.deepEqual(calls, [{ file: "/usr/bin/open", args: ["http://127.0.0.1:1/setup?token=x"] }]);
+  assert.equal(PLAT.forPlatform("darwin").canOpenUrl, true);
 });
 
-test("killTree never signals a bad pid or Byx itself; procStartTime reads this process on Windows and Linux and says null elsewhere", async () => {
+test("killTree never signals a bad pid or Byx itself; procStartTime reads this process on Windows, Linux and macOS", async () => {
   for (const pid of [0, -1, 1.5, NaN, process.pid]) assert.equal(await PLAT.killTree(pid), false, String(pid));
   for (const pid of [0, -1, 1.5, NaN, process.pid]) assert.equal(await PLAT.killPtyGroup(pid), false, "killPtyGroup " + pid);
   if (process.platform !== "linux") { assert.equal(PLAT.forPlatform("linux").procStartTime.sync(process.pid), null, "no /proc here"); assert.equal(await PLAT.forPlatform("linux").procStartTime.async(process.pid), null); }
-  assert.equal(PLAT.forPlatform("darwin").procStartTime.sync(process.pid), null);
+  // macOS's reader runs /bin/ps: epoch seconds on macOS; elsewhere null where there is no /bin/ps (Windows), else whatever that ps says (digits or null)
+  const macStart = PLAT.forPlatform("darwin").procStartTime.sync(process.pid);
+  if (process.platform === "darwin") assert.match(String(macStart), /^\d{9,11}$/);
+  else if (!fs.existsSync("/bin/ps")) assert.equal(macStart, null);
+  else assert.ok(macStart === null || /^\d+$/.test(macStart), String(macStart));
   if (process.platform === "win32") assert.match(String(await PLAT.procStartTime.async(process.pid)), /^\d{15,20}$/);
   if (process.platform === "linux") assert.match(String(await PLAT.procStartTime.async(process.pid)), /^\d{1,20}$/);
+  if (process.platform === "darwin") assert.match(String(await PLAT.procStartTime.async(process.pid)), /^\d{9,11}$/);
   assert.equal(PLAT.forPlatform("win32").procStartTime.tolerance, 20000000); assert.equal(PLAT.forPlatform("linux").procStartTime.tolerance, 0);
+  assert.equal(PLAT.forPlatform("darwin").procStartTime.tolerance, 1);
+  for (const n of ["win32", "linux"]) assert.equal(PLAT.forPlatform(n).procStartTime.fromFile, undefined, n + ": the file already holds the reader's digits");
+  for (const pid of [0, -1, 1.5, NaN, process.pid]) assert.equal(PLAT.killPtyGroupSync(pid), false, "killPtyGroupSync " + pid);
 });
