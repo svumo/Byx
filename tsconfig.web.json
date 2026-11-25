@@ -1,0 +1,6 @@
+{
+  // Type checking of the page's socket layer (npm run typecheck): web/src/lib/socket.js and bus.js, typed from src/protocol.ts. The rest of web/ is not checked yet.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "lib": ["es2023", "dom"], "types": [], "checkJs": true },
+  "include": ["web/src/lib/socket.js", "web/src/lib/bus.js"]
+}
