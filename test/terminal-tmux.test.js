@@ -19,12 +19,7 @@ const SKIP = !tmuxOk && "needs Linux with tmux 3.2 or newer";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms = 15000, what = "condition") { const end = Date.now() + ms; for (;;) { const v = fn(); if (v) return v; if (Date.now() > end) throw new Error("timed out waiting for " + what); await sleep(50); } }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
-/** pids whose command line has every word (this user's processes, read from /proc) */
-function pidsWith(...words) {
-  const out = [];
-  for (const d of fs.readdirSync("/proc")) { if (!/^\d+$/.test(d)) continue; let c = ""; try { c = fs.readFileSync("/proc/" + d + "/cmdline", "utf8").split("\0").join(" "); } catch { continue; } if (words.every((w) => c.includes(w))) out.push(Number(d)); }
-  return out.filter((p) => p !== process.pid);
-}
+const { pidsWith } = require("./helpers/procs");      // pids whose command line has every word (/proc on Linux, ps on macOS)
 
 function setup(t, extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-tmux-")), sock = "byxtest" + process.pid + "x" + Math.random().toString(36).slice(2, 7), mark = String(80000 + Math.floor(Math.random() * 9000));
