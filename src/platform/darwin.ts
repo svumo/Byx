@@ -27,6 +27,7 @@ const envOf = (env?: Env): Env => env || process.env;
 
 export const PS = "/bin/ps";
 export const OPEN = "/usr/bin/open";
+export const SYSCTL = "/usr/sbin/sysctl";
 const PS_TABLE = ["-axww", "-o", "pid=,ppid=,pgid=,uid=,stat=,tty=,rss=,command="];
 
 type SyncExec = (file: string, args: string[], opts: { encoding: "utf8"; timeout: number; env: Env; maxBuffer?: number }) => string;
@@ -200,6 +201,11 @@ export function makeDarwin(o: DarwinOpts = {}): Platform {
     killPtyGroup,
     killPtyGroupSync,
     processTable: () => table().filter(ours),
+    // The kernel's memory-pressure level: 1 normal, 2 warning, 4 critical (the memory watchdog refuses new chats at 4). null when it cannot be read.
+    memoryPressure() {
+      let out = ""; try { out = execSync(SYSCTL, ["-n", "kern.memorystatus_vm_pressure_level"], { encoding: "utf8", timeout: 2000, env: scrubEnv(process.env) }); } catch { return null; }
+      const s = String(out).trim(); return /^\d{1,2}$/.test(s) ? Number(s) : null;
+    },
     killProfileHolders,
     chromeCandidates: () => {
       const app = (name: string, exe: string): string[] => [P.join("/Applications", name + ".app", "Contents", "MacOS", exe), P.join(homeOf(), "Applications", name + ".app", "Contents", "MacOS", exe)];

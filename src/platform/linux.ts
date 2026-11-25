@@ -5,6 +5,7 @@
 //   killPtyGroup        one of Byx's own terminals: every process in the PTY's session or process group, so background jobs and MCP servers do not outlive it
 //   killPtyGroupSync    the same group's signals sent synchronously, for the exit path (no promise runs after process.exit)
 //   killProfileHolders  the processes whose command line has exactly --user-data-dir=<dir> (an argument compared as a whole, never a pattern)
+//   processTable        every live process of ours with its group, tty and resident memory (the memory watchdog in terminals/index.ts)
 // makeLinux(o) takes a fake /proc root, uid, own pid and kill() so the tests can run anywhere.
 import fs from "node:fs";
 import path from "node:path";
@@ -12,7 +13,7 @@ import { makePosix } from "./posix.ts";
 import { escalate as escalateWith, groupKillSync, signalWith, GRACE_MS } from "./posix-kill.ts";
 import type { Signal } from "./posix-kill.ts";
 import { OTHER_USER } from "./types.ts";
-import type { Platform, StartTimeReader } from "./types.ts";
+import type { Platform, ProcRow, StartTimeReader } from "./types.ts";
 
 export interface LinuxOpts {
   /** the proc file system (default /proc) */
@@ -100,6 +101,21 @@ export function makeLinux(o: LinuxOpts = {}): Platform {
   // The exit path: no promise runs after process.exit, so the group gets its signals here and now (SIGTERM and SIGHUP to -pid).
   function killPtyGroupSync(pid: number): boolean { return refused(pid) ? false : groupKillSync(pid, kill); }
 
+  // Every live process of ours, for the memory watchdog: stat for ppid, pgid, state and tty_nr (field 7, f[4]; 0 is none), status for the uid and VmRSS (KiB, so no page size is assumed),
+  // cmdline for the command. A process that goes away between two reads is left out.
+  function processTable(): ProcRow[] {
+    let names: string[] = []; try { names = fs.readdirSync(root); } catch { return []; }
+    const me = myUid(), out: ProcRow[] = [];
+    for (const n of names) {
+      if (!/^\d+$/.test(n)) continue;
+      const f = stat(n); if (!f || f[0] === "Z") continue;
+      const st = read(n, "status") || "", u = /^Uid:\s+(\d+)/m.exec(st); if (!u || (me !== null && Number(u[1]) !== me)) continue;
+      const rss = /^VmRSS:\s+(\d+)\s*kB/m.exec(st), tty = f[4] && f[4] !== "0" ? f[4] : "";
+      out.push({ pid: Number(n), ppid: Number(f[1]), pgid: Number(f[2]), uid: Number(u[1]), stat: f[0]!, tty, rss: rss ? Number(rss[1]) : 0, command: (read(n, "cmdline") || "").split("\0").filter(Boolean).join(" ") });
+    }
+    return out;
+  }
+
   function killProfileHolders(dir: string): Promise<void> {
     if (dir) {
       const want = "--user-data-dir=" + dir;
@@ -113,6 +129,7 @@ export function makeLinux(o: LinuxOpts = {}): Platform {
     killTree,
     killPtyGroup,
     killPtyGroupSync,
+    processTable,
     killProfileHolders,
     chromeCandidates: () => ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"],
     chromeArgs: () => ["--disable-dev-shm-usage"],

@@ -6,7 +6,7 @@ import { icon } from "../lib/icons.js";
 import { chip, armedButton, button, segmented, statusDot, modal, menuButton } from "../components.js";
 import { createArms } from "../lib/armed.js";
 import { relTime, duration, projectOf, baseName, accountColor, groupSessions } from "../lib/group.js";
-import { buildAgents, groupAgents, fleetCounts, filterAgents, filterCounts, FLEET_STATES, syncFleetFilters, sharedSummary, STATUS_LABEL, stopTarget, liveSet, stopAllMessage, capacityText } from "../lib/fleet.js";
+import { buildAgents, groupAgents, fleetCounts, filterAgents, filterCounts, FLEET_STATES, syncFleetFilters, sharedSummary, STATUS_LABEL, stopTarget, liveSet, stopAllMessage, capacityText, closedWhy } from "../lib/fleet.js";
 import { terminalAction, takeOverTerminal, killOutsideTerminal, killAllLive, killOrphan, checkServer, loadServerDetail } from "../lib/data.js";
 import { serverState } from "../lib/servers.js";
 import { accountKind, toolFull } from "../lib/accounts.js";
@@ -228,7 +228,8 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
             tile("Folder", proj ? proj.name : baseName(a.cwd) || "Home"), tile(a.kind === "claude" ? "Turns" : "Last active", a.kind === "claude" ? String(a.turns || 0) : relTime(a.lastAt) || "")])),
       outsideNote(a),
       a.needsInput ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, "Waiting for you"), h("span", null, a.needsInput.message || "A permission prompt is open in this terminal.")) : null,
-      a.closedNote ? h("div", { class: "fd-note" }, h("b", null, ...byxText("Closed by Byx")), h("span", null, ...byxText("It was idle, so Byx " + (t && t.closedIdle && t.closedIdle.why === "recycled" ? "closed it to make room for a new chat" : "closed it to save memory") + ". The conversation is kept: Resume carries it on."))) : null,
+      a.closedNote ? h("div", { class: "fd-note" }, h("b", null, ...byxText("Closed by Byx")), h("span", null, ...byxText(closedWhy(t) + ". The conversation is kept: Resume carries it on."))) : null,
+      a.memNote ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, "Near its memory limit"), h("span", null, ...byxText(a.memNote))) : null,
       a.error ? h("div", { class: "fd-note fd-note--err" }, h("b", null, "Last error"), h("span", null, String(a.error).slice(0, 300))) : null,
       a.source === "outside" ? null : attachedSection());
   }

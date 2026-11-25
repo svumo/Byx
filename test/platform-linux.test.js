@@ -11,11 +11,11 @@ const ME = 1000, SELF = 999;
 // A fake /proc: one folder per process with stat (fields 3.. after the name), status (Uid:) and cmdline (NUL separated).
 function fakeProc(t, procs) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "byx-proc-")); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const add = ({ pid, comm = "x", state = "S", ppid = 1, pgid = pid, sid = pgid, start = "5000", uid = ME, argv = [comm] }) => {
+  const add = ({ pid, comm = "x", state = "S", ppid = 1, pgid = pid, sid = pgid, start = "5000", uid = ME, argv = [comm], tty = 34816, rss = null }) => {
     const d = path.join(root, String(pid)); fs.mkdirSync(d, { recursive: true });
-    const rest = [state, ppid, pgid, sid, 34816, pgid, 4194560, 1, 0, 0, 0, 2, 1, 0, 0, 20, 0, 1, 0, start, 1000000, 100].join(" ");
+    const rest = [state, ppid, pgid, sid, tty, pgid, 4194560, 1, 0, 0, 0, 2, 1, 0, 0, 20, 0, 1, 0, start, 1000000, 100].join(" ");
     fs.writeFileSync(path.join(d, "stat"), pid + " (" + comm + ") " + rest + "\n");
-    if (uid !== null) fs.writeFileSync(path.join(d, "status"), "Name:\t" + comm + "\nState:\t" + state + "\nUid:\t" + uid + "\t" + uid + "\t" + uid + "\t" + uid + "\nGid:\t" + uid + "\n");
+    if (uid !== null) fs.writeFileSync(path.join(d, "status"), "Name:\t" + comm + "\nState:\t" + state + "\nUid:\t" + uid + "\t" + uid + "\t" + uid + "\t" + uid + "\nGid:\t" + uid + "\n" + (rss != null ? "VmRSS:\t  " + rss + " kB\n" : ""));
     fs.writeFileSync(path.join(d, "cmdline"), argv.join("\0") + "\0");
   };
   [{ pid: SELF, pgid: 900, comm: "node" }, { pid: 900, comm: "bash" }, ...procs].forEach(add);
@@ -71,6 +71,22 @@ test("killPtyGroup: every process in the PTY's session or group, a background jo
   assert.equal(await L.killPtyGroup(8000, { graceMs: 20 }), true);
   assert.deepEqual(sent, [[8001, "SIGTERM"], [8002, "SIGTERM"], [8002, "SIGKILL"]], "8003 is another session; 8004 is not ours");
   assert.equal(await L.killPtyGroup(8000), false, "nothing left: nothing signalled");
+});
+
+test("processTable: our own live processes with ppid, pgid, tty (tty_nr, \"\" for none), VmRSS in KiB and the command; zombies, another user's and unreadable ones are left out", (t) => {
+  const { L } = rig(t, [{ pid: 7000, ppid: 900, rss: 204800, argv: ["claude", "--resume", "x"] }, { pid: 7001, ppid: 7000, pgid: 7001, tty: 0, rss: 51200 }, { pid: 7002, state: "Z" }, { pid: 7003, uid: 0 }, { pid: 7004, uid: null }, { pid: 7005 }]);
+  const rows = L.processTable(), by = new Map(rows.map((r) => [r.pid, r]));
+  assert.deepEqual(by.get(7000), { pid: 7000, ppid: 900, pgid: 7000, uid: ME, stat: "S", tty: "34816", rss: 204800, command: "claude --resume x" });
+  assert.equal(by.get(7001).tty, "", "tty_nr 0: no terminal"); assert.equal(by.get(7001).rss, 51200);
+  assert.equal(by.get(7005).rss, 0, "no VmRSS line (a kernel thread): 0");
+  for (const pid of [7002, 7003, 7004]) assert.ok(!by.has(pid), String(pid));
+  assert.ok(by.has(SELF), "Byx itself is listed (it is never signalled from this table)");
+  assert.deepEqual(makeLinux({ root: path.join(os.tmpdir(), "byx-no-such-proc-" + process.pid) }).processTable(), [], "no /proc: an empty table");
+});
+
+test("Linux, real: processTable lists this process with its memory", { skip: !LINUX }, () => {
+  const me = PLAT.forPlatform("linux").processTable().find((r) => r.pid === process.pid);
+  assert.ok(me && me.rss > 1000 && me.command.includes("node"), JSON.stringify(me));
 });
 
 test("killPtyGroupSync: SIGTERM and SIGHUP to the whole group (-pid) at once, for the exit path; Byx itself and its own group are refused", (t) => {
