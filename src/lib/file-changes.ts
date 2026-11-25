@@ -64,5 +64,3 @@ export function rewatch(dir: string): void {
   try { if (d.w) d.w.close(); } catch { /* closed */ }
   dirs.delete(k);
 }
-/** How many folders are watched now (the load test and the doctor report it). */
-export const watchedDirs = (): number => [...dirs.values()].filter((d) => d.w).length;
