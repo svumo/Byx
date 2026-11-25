@@ -20,7 +20,7 @@ export interface InputDeps {
 export function createInput(d: InputDeps) {
   const { get, core } = d, log = core.log;
   // Type a line into the TUI as keystrokes (not a paste), so a slash command such as /model is recognised as a command.
-  async function typeLine(id: unknown, text: unknown): Promise<void> { const t = get(id); if (!t || !t.p) throw fail("terminal is not running"); t.needsInput = null; t.p.write(cleanInput(text).replace(/\n/g, " ")); await sleep(500); if (t.p) t.p.write("\r"); }
+  async function typeLine(id: unknown, text: unknown): Promise<void> { const t = get(id); if (!t || !t.p) throw fail("terminal is not running"); t.needsInput = null; t.typing = (t.typing || 0) + 1; try { t.p.write(cleanInput(text).replace(/\n/g, " ")); await sleep(500); if (t.p) t.p.write("\r"); } finally { t.typing = Math.max(0, (t.typing || 1) - 1); } }
 
   // Type a prompt into the TUI like a person would: bracketed paste, then Enter once the TUI has taken the paste in.
   // Claude Code absorbs a paste asynchronously (a big one is shown as "[Pasted text #1 +61 lines]" a second or more later, much later on a busy host)
@@ -58,7 +58,8 @@ export function createInput(d: InputDeps) {
   // Type a message into a terminal and press Enter without waiting for the answer (the phone "send" box).
   async function submit(id: unknown, text: unknown): Promise<void> {
     const t = get(id); if (!t || !t.p) throw fail("terminal is not running"); if (!String(text).trim()) throw fail("empty message"); if (String(text).length > 100000) throw fail("message too large");
-    t.needsInput = null; await sendPrompt(t, text);
+    t.needsInput = null; t.typing = (t.typing || 0) + 1;      // (capacity.ts: a terminal being typed into is never closed to make room)
+    try { await sendPrompt(t, text); } finally { t.typing = Math.max(0, (t.typing || 1) - 1); }
   }
   return { typeLine, sendPrompt, waitReady, submit };
 }

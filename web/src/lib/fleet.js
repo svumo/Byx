@@ -16,6 +16,17 @@ export function terminalStatus(t) {
 }
 
 export const STATUS_LABEL = { running: "Running", idle: "Idle", needs: "Needs you", failed: "Failed", stopped: "Stopped" };
+
+/** "2 of 4 running": how many terminals run now, of how many may (the server's BYX_MAX_TERMINALS). Empty when the server does not say. */
+export function capacityText(cap) {
+  if (!cap || !Number.isFinite(cap.running) || !Number.isFinite(cap.max) || cap.max < 1) return "";
+  return cap.running + " of " + cap.max + " running";
+}
+/** The note on a row Byx closed by itself (idle too long, or to make room for a new chat), or "" for any other row. Only while it is stopped. */
+export function closedIdleText(t) {
+  if (!t || !t.closedIdle || t.live) return "";
+  return t.closedIdle.why === "recycled" ? "closed (idle, to make room), resume to continue" : "closed (idle), resume to continue";
+}
 export const STATUS_ORDER = { needs: 0, failed: 1, running: 2, idle: 3, stopped: 4 };
 
 /**
@@ -30,7 +41,7 @@ export function buildAgents({ terminals, outside }) {
       key: "t" + t.id, kind: "claude", source: "terminal", id: t.id, title: t.name || baseName(t.cwd) || "claude", cwd: t.cwd || "",
       status: terminalStatus(t), model: t.model || "default", pid: t.pid || (t.outside && t.outside.pid) || null, account: t.account || "", accountKnown: !!t.account, mode: t.permissionMode || "default",
       started: t.createdAt || 0, lastAt: t.lastActiveAt || t.createdAt || 0, file: null, terminal: t, needsInput: t.needsInput || null, turns: t.turns || 0, error: t.error || null,
-      live: !!t.live || !!t.outside, outsideInfo: t.outside || null,
+      live: !!t.live || !!t.outside, outsideInfo: t.outside || null, closedNote: closedIdleText(t),
     });
   }
   for (const x of outside || []) {

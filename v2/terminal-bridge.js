@@ -139,7 +139,7 @@ function createBridge(o) {
     const ids = new Set(); for (const i of terms.list()) { ids.add(i.id); watcherFor(i.id); }
     for (const id of [...W.keys()]) if (!ids.has(id)) dropWatcher(id);
     if (ids.size) notes.forget(ids);                                    // a removed terminal takes its record with it
-    for (const w of W.values()) { try { update(w); } catch (e) { log("terminal bridge: " + w.id + ": " + e.message); } }
+    for (const w of W.values()) { try { if (w.subs.size && typeof terms.viewed === "function") terms.viewed(w.id); update(w); } catch (e) { log("terminal bridge: " + w.id + ": " + e.message); } }      // (viewed: a chat open in a browser is not closed for being idle)
   }
   function start() { if (timer) return; notes.seed(); tick(); timer = setInterval(tick, pollMs); if (timer.unref) timer.unref(); }
   function stop() { if (timer) clearInterval(timer); timer = null; for (const id of [...W.keys()]) dropWatcher(id); }
@@ -187,6 +187,9 @@ function createBridge(o) {
   // ---- the model and mode chips: v2/term-restarts.js. A model is typed into the idle TUI as /model, a mode restarts the terminal with a new launch flag.
   const hasTranscript = (t) => { try { return !!t.transcript && fs.existsSync(t.transcript); } catch { return false; } };
   const restarts = createRestarts({ terms, bad, sleep, log, allowBypass: bypassOn, hasTranscript, update: (w) => update(w), modelSettleMs, modelDialogMs, restartStopMs, restartReadyMs });
+  // the cap and idle closing (src/terminals/capacity.ts) never close a terminal something here is about to type into
+  if (typeof terms.setQueued === "function") terms.setQueued((id) => lockTail.has(id) || notes.owes(id) || restarts.busy(id));
+  const capacity = () => (typeof terms.capacity === "function" ? terms.capacity() : undefined);      // "N of 4 running"
   async function opModel(m) { const { t, w } = need(m.id, { running: true }); return restarts.model(t, w, m, statusOf(w, t)); }
   async function opMode(m) { const { t, w } = need(m.id); return restarts.mode(t, w, m, statusOf(w, t)); }
 
@@ -195,10 +198,10 @@ function createBridge(o) {
   const { opCreate, continueOnce, carryOnce } = createCreate({ terms, home, projScan, projectOf, attachments, notes, earlierHistory, log, now, bad, git, wtRoot, dirExists, creatable, defaultAccount, accountRows, images, serial, watcherFor, update, need, snapshotOf });
 
   // ---- ws: the v2_term_* messages, one handler per type (v2/term-ws.js, typed against src/protocol.ts). ctx = { reply, login, ws? }; a request's rid is echoed on every direct reply.
-  const { handleWs } = createTermWs({ W, terms, need, snapshot, summaries, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opModel, opMode, bad, BridgeError, CODES, log });
+  const { handleWs } = createTermWs({ W, terms, need, snapshot, summaries, capacity, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opModel, opMode, bad, BridgeError, CODES, log });
 
   // ---- HTTP (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed): src/terminals/bridge/http.ts
-  const { handleApi } = createHttp({ dataDir, summaries, accountRows, modeList, snapshot, BridgeError });
+  const { handleApi } = createHttp({ dataDir, summaries, capacity, accountRows, modeList, snapshot, BridgeError });
 
   return { start, stop, tick, chats, attachmentsChanged, pendingNotes, handleWs, handleApi, snapshot, summaries, _W: W, _told: told, _parseDialog: parseDialog };
 }

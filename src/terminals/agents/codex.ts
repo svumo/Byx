@@ -97,6 +97,7 @@ export function createCodex(d: CodexDeps): Agent {
       return a;
     },
     env: (base) => codexEnv(base),
+    reattach(t, l) { if (!l.dir) return; l.resumeFile = CS.findBySid(l.dir, t.sid); this.finish(t, {}, l); },
     finish(t, env, l) {
       const dir = l.dir!, file = l.resumeFile || null;
       try { fs.mkdirSync(dir, { recursive: true }); } catch { /* codex says so itself */ }      // codex stops with "CODEX_HOME points to ..., but that path does not exist" for a login folder it has not made yet; an empty folder is all this makes

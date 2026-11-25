@@ -4,6 +4,8 @@ import path from "node:path";
 import type { Env } from "../platform/types.ts";
 
 export const UNIT_NAME = "byx.service";
+/** The slice the terminals' tmux server runs in (src/terminals/tmux.ts): outside byx.service, so a restart of the service leaves the terminals running. */
+export const SLICE_NAME = "byx-terminals.slice";
 
 export interface ServicePaths {
   /** ~/.config/systemd/user (or $XDG_CONFIG_HOME/systemd/user) */
@@ -21,6 +23,9 @@ export function configHome(env: Env, home: string): string {
   const x = String(env.XDG_CONFIG_HOME || "");
   return x && path.posix.isAbsolute(x) ? x : path.posix.join(home, ".config");
 }
+
+/** <unitDir>/byx-terminals.slice */
+export const slicePath = (p: ServicePaths): string => path.posix.join(p.unitDir, SLICE_NAME);
 
 export function servicePaths(env: Env, home: string): ServicePaths {
   const c = configHome(env, home), unitDir = path.posix.join(c, "systemd", "user"), configDir = path.posix.join(c, "byx");
@@ -81,6 +86,7 @@ export function unitText(i: UnitInput): string {
     "Environment=" + envAssign("LANG", "C.UTF-8"),
     "Environment=" + envAssign("TERM", "xterm-256color"),      // what the terminals' programs see: colours, and the same answers on every start
     "Environment=" + envAssign("COLORTERM", "truecolor"),
+    "Environment=" + envAssign("BYX_PROFILE", "server"),      // the server profile: terminals run under tmux (when tmux 3.2+ is there), in byx-terminals.slice
     "Restart=always",
     "RestartSec=2",
     "UMask=0077",
@@ -91,6 +97,25 @@ export function unitText(i: UnitInput): string {
     "",
     "[Install]",
     "WantedBy=default.target",
+    "",
+  ].join("\n");
+}
+
+/** The slice of the terminals: the tmux server Byx starts (systemd-run --user --scope --slice=byx-terminals.slice) and every agent in it. Its memory is capped together
+ *  (MemoryHigh slows it down and reclaims first, MemoryMax is the hard stop), so a runaway agent cannot take the whole machine; byx.service itself is not in it. */
+export function sliceText(o: { memoryHigh?: string; memoryMax?: string } = {}): string {
+  const size = (v: string | undefined, d: string) => { const s = String(v || "").trim(); return /^(?:\d{1,3}%|\d{1,6}[KMGT]?|infinity)$/.test(s) ? s : d; };
+  return [
+    "# Byx terminals: written by  node start.js --install-service. The tmux server Byx starts for its terminals runs here, outside byx.service,",
+    "# so  systemctl --user restart byx  leaves them running. BYX_TERMINALS_MEMORY_HIGH / _MAX change the limits (then run --install-service again).",
+    "[Unit]",
+    "Description=Byx terminals (the agents Byx runs, in tmux)",
+    "",
+    "[Slice]",
+    "MemoryAccounting=yes",
+    "MemoryHigh=" + size(o.memoryHigh, "75%"),
+    "MemoryMax=" + size(o.memoryMax, "85%"),
+    "TasksAccounting=yes",
     "",
   ].join("\n");
 }

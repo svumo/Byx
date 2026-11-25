@@ -8,6 +8,7 @@ What you need:
 - **Node.js 24** or newer.
 - At least one of `claude`, `copilot` or `codex`, installed and signed in **as the same user** that will run Byx.
 - **[Tailscale](https://tailscale.com)**, signed in on this machine and on the devices you want to use.
+- **tmux 3.2** or newer (`sudo apt install tmux`). The service runs every terminal in tmux, so a restart of Byx (an update, a crash, `systemctl --user restart byx`) leaves your chats running and Byx picks them up again. Without tmux, terminals stop whenever Byx stops. See [Terminals survive a restart](#terminals-survive-a-restart).
 - The `acl` package (`sudo apt install acl`). With it, Byx gives its data folder an owner-only default ACL, so a file another program creates there is private too. Without it, Byx's own files are still owner-only.
 - Usually nothing else: `npm ci` uses node-pty's prebuilt linux-x64 binary. If there is none for your machine, it compiles one and needs `sudo apt install build-essential python3`.
 
@@ -47,9 +48,10 @@ BYX_ALLOWED=you@example.com node start.js --install-service
 
 `BYX_ALLOWED` is the Tailscale login (or logins, comma separated) that may open Byx. If you ran `npm start` here before, the saved answers from `config.json` are used and you can leave the variable out. `npm run install-service` does the same thing.
 
-This writes two files and runs nothing:
+This writes three files and runs nothing:
 
 - `~/.config/systemd/user/byx.service`: runs `server.js` with this Node, restarts it 2 seconds after it stops (at most 10 times a minute), creates files readable by you only (`UMask=0077`), and stops every process a chat started when the service stops (`KillMode=control-group`). It allows 65536 open files (`LimitNOFILE`) and gives the terminals `TERM=xterm-256color`, `COLORTERM=truecolor` and `LANG=C.UTF-8`. Your home folder stays writable, because the agents work in it.
+- `~/.config/systemd/user/byx-terminals.slice`: the slice the terminals' tmux server runs in, outside `byx.service`, with `MemoryHigh=75%` and `MemoryMax=85%` for all the terminals together. Set `BYX_TERMINALS_MEMORY_HIGH` or `BYX_TERMINALS_MEMORY_MAX` (a percentage, or a size such as `6G`) before you run `--install-service` to change them.
 - `~/.config/byx/env` (owner-only): `BYX_ALLOWED`, `PORT`, `BYX_DATA` and any optional settings (`BYX_DEVICES`, `BYX_PROJECTS`, `BYX_HOSTS`). No secret goes in it.
 
 It prints the next steps. Run them yourself, in this order. Byx never runs `sudo` for you.
@@ -71,6 +73,18 @@ In the journal, look for `byx on 127.0.0.1:8601` and the `SETUP REQUIRED` line.
 - Terminal state: `<data folder>/terminals` (`BYX_TERMINALS_DIR` overrides it).
 - Projects: `~/projects` if it exists, else `~/src`, else `~/Documents/github`, else your home folder (`BYX_PROJECTS` overrides it).
 - The authenticator secret: `~/.byx-totp` (`BYX_TOTP` overrides it).
+
+### Terminals survive a restart
+
+On the service, Byx starts each terminal's agent inside its own tmux session (`byx-t1`, `byx-t2` and so on) on a tmux server of its own: socket `-L byx`, and a config file Byx writes to `<data folder>/terminals/tmux.conf` (no status bar, no prefix key, no key bindings, so every key goes to the agent). Your own `~/.tmux.conf` and your own tmux sessions are never touched. The tmux server is started with `systemd-run --user --scope --slice=byx-terminals.slice`, so it is not part of `byx.service` and `KillMode=control-group` does not reach it.
+
+When Byx starts again it finds those sessions, checks each one against the lock file it wrote for it (`<id>.tmux.lock`: the session, the conversation, the agent's pid and that pid's start time), and attaches to it again. The chat shows the screen as it is, and the agent never noticed. A session that does not match any terminal (for example a chat removed while Byx was down) is listed in Fleet, on the Terminals tab, with a Stop button. Stop and Stop all end the whole session and every process it started.
+
+To look at the sessions yourself: `tmux -L byx ls`. Please do not type into them by hand while Byx is attached.
+
+- `BYX_TMUX=0` turns this off (terminals stop when Byx stops), `BYX_TMUX=1` turns it on outside the service too. Windows always runs terminals directly.
+- Only one Byx may use a data folder's terminals at a time: a second one started on the same data folder (it would share the tmux socket) runs its terminals without tmux and says so in the log.
+- `systemctl --user stop byx` leaves the terminals running too. Stop them first (Fleet, Stop all live) if you want them gone, or run `tmux -L byx kill-server`.
 
 ## 4. Let Byx ask Tailscale who is connecting
 
@@ -116,7 +130,7 @@ Then open `https://<this-machine>.<your-tailnet>.ts.net:8443` on your phone and 
 node start.js --doctor
 ```
 
-On Linux the doctor also checks that `tailscale whois` works as you, that `claude`, `copilot` and `codex` are on the PATH the service uses, that the data folder is yours only, that the acl tools are there, that lingering is on, that the unit is installed and running, the inotify limits above, and that systemd hands the `cpu`, `memory` and `pids` controllers to your user manager (`/sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/cgroup.controllers`). It only reports. It changes nothing.
+On Linux the doctor also checks that `tailscale whois` works as you, that `claude`, `copilot` and `codex` are on the PATH the service uses, that the data folder is yours only, that the acl tools are there, that lingering is on, that the unit is installed and running, that tmux is 3.2 or newer, the inotify limits above, and that systemd hands the `cpu`, `memory` and `pids` controllers to your user manager (`/sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/cgroup.controllers`). It only reports. It changes nothing.
 
 Missing controllers: most systemd distributions delegate only `memory pids` to user managers by default. A drop-in such as `/etc/systemd/system/user@.service.d/delegate.conf` with `[Service]` and `Delegate=cpu cpuset io memory pids`, then `sudo systemctl daemon-reload` and a fresh login, adds the rest. Byx does not need them yet; later versions use them to cap each terminal. Inside an LXC container the host decides what is delegated.
 

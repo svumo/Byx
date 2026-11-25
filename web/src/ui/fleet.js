@@ -5,8 +5,8 @@ import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { chip, armedButton, button, segmented, statusDot, modal, menuButton } from "../components.js";
 import { relTime, duration, projectOf, baseName, accountColor, groupSessions } from "../lib/group.js";
-import { buildAgents, groupAgents, fleetCounts, filterAgents, filterCounts, FLEET_STATES, syncFleetFilters, sharedSummary, STATUS_LABEL, stopTarget, liveSet, stopAllMessage } from "../lib/fleet.js";
-import { terminalAction, takeOverTerminal, killOutsideTerminal, killAllLive, checkServer, loadServerDetail } from "../lib/data.js";
+import { buildAgents, groupAgents, fleetCounts, filterAgents, filterCounts, FLEET_STATES, syncFleetFilters, sharedSummary, STATUS_LABEL, stopTarget, liveSet, stopAllMessage, capacityText } from "../lib/fleet.js";
+import { terminalAction, takeOverTerminal, killOutsideTerminal, killAllLive, killOrphan, checkServer, loadServerDetail } from "../lib/data.js";
 import { serverState } from "../lib/servers.js";
 import { accountKind, toolFull } from "../lib/accounts.js";
 import { openAddServer } from "./addServer.js";
@@ -115,7 +115,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     const c = fleetCounts(agents);
     clear(head);
     put(head, menuBtn(),
-      h("div", { class: "page-title" }, h("b", null, "Fleet"), h("span", null, "This computer · " + c.all + " agent" + (c.all === 1 ? "" : "s") + " · " + c.running + " running" + (c.needs ? " · " + c.needs + " need you" : ""))),
+      h("div", { class: "page-title" }, h("b", null, "Fleet"), h("span", null, "This computer · " + c.all + " agent" + (c.all === 1 ? "" : "s") + " · " + (capacityText(st.terms.capacity) || c.running + " running") + (c.needs ? " · " + c.needs + " need you" : ""))),      // "2 of 4 running": the terminals' processes against the server's cap
       h("span", { class: "grow" }),
       liveSet(agents).total ? button("Stop all live (" + liveSet(agents).total + ")", { variant: "danger", title: "Stop every live agent, with a list to confirm", onClick: openStopAll }) : null,
       h("a", { class: "btn btn--primary pg-new", href: "#/new" }, icon("plus", 15), "New session"));      // hidden while the sidebar (which has its own) is on screen: app.css .pg-new
@@ -223,6 +223,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
             tile("Folder", proj ? proj.name : baseName(a.cwd) || "Home"), tile(a.kind === "claude" ? "Turns" : "Last active", a.kind === "claude" ? String(a.turns || 0) : relTime(a.lastAt) || "")])),
       outsideNote(a),
       a.needsInput ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, "Waiting for you"), h("span", null, a.needsInput.message || "A permission prompt is open in this terminal.")) : null,
+      a.closedNote ? h("div", { class: "fd-note" }, h("b", null, ...byxText("Closed by Byx")), h("span", null, ...byxText("It was idle, so Byx " + (t && t.closedIdle && t.closedIdle.why === "recycled" ? "closed it to make room for a new chat" : "closed it to save memory") + ". The conversation is kept: Resume carries it on."))) : null,
       a.error ? h("div", { class: "fd-note fd-note--err" }, h("b", null, "Last error"), h("span", null, String(a.error).slice(0, 300))) : null,
       a.source === "outside" ? null : attachedSection());
   }
@@ -238,6 +239,11 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     const info = st.terms;
     if (info.available === false) content.append(h("div", { class: "banner banner--err" }, h("b", null, "Terminals are not available on this machine."), h("span", null, info.reason || "Terminal support is not installed.")));
     const list = info.terminals || [];
+    // tmux sessions of Byx's that no terminal owns (a row removed while it ran, or a crash): listed with Stop, which ends the whole session
+    const orphans = info.orphans || [];
+    if (orphans.length) content.append(h("div", { class: "banner" }, h("b", null, orphans.length + " terminal session" + (orphans.length === 1 ? "" : "s") + " with no chat"),
+      h("span", null, ...byxText("Still running in Byx's tmux, but no terminal here owns " + (orphans.length === 1 ? "it" : "them") + ". Stop ends the session and everything it started.")),
+      ...orphans.map((o) => h("span", { class: "srvitem" }, h("span", { class: "mono" }, o.name + (o.pid ? " · PID " + o.pid : "")), armedButton({ label: "Stop", confirmLabel: "Confirm stop", variant: "danger", onConfirm: async () => { const r = await killOrphan(o.name); say(r && r.ok ? "Stopped " + o.name + "." : (r && r.error) || "Could not stop " + o.name + "."); refreshTerms(); } })))));
     if (!list.length) { content.append(h("div", { class: "empty" }, h("b", null, "No terminals"), h("p", null, "Terminals you started (Claude Code, GitHub Copilot or OpenAI Codex) appear here, and stay here after a restart so they can be resumed."))); return; }
     const rows = agentsOf(st).filter((a) => a.source === "terminal");
     content.append(h("div", { class: "table" }, h("div", { class: "trow thead trow--term" }, h("span", { class: "dot" }), h("span", { class: "trow-t" }, "Terminal"), h("span", { class: "trow-c" }, "Account"), h("span", { class: "trow-c" }, "State"), h("span", { class: "trow-c" }, "Mode"), h("span", { class: "trow-c" }, "PID"), h("span", { class: "trow-c" }, "Turns"), h("span", { class: "trow-a" })),
@@ -245,7 +251,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
         const t = a.terminal, p = projectOf(a.cwd, st.projects);
         return h("div", { class: "trow trow--term" + (a.status === "needs" ? " needs" : "") },
           statusDot(a.status, STATUS_LABEL[a.status]),
-          h("span", { class: "trow-t" }, h("b", null, a.title), h("small", null, (p ? p.name : baseName(a.cwd)) + (t.source && t.source !== "ui" ? " · from " + t.source : "") + (a.needsInput ? " · " + (a.needsInput.message || "needs you") : ""))),
+          h("span", { class: "trow-t" }, h("b", null, a.title), h("small", null, (p ? p.name : baseName(a.cwd)) + (t.source && t.source !== "ui" ? " · from " + t.source : "") + (a.needsInput ? " · " + (a.needsInput.message || "needs you") : "") + (a.closedNote ? " · " + a.closedNote : ""))),
           h("span", { class: "trow-c" }, letter(a.account), a.account || "default"), h("span", { class: "trow-c st st--" + a.status }, STATUS_LABEL[a.status]), h("span", { class: "trow-c" }, a.mode), h("span", { class: "trow-c mono" }, a.pid ? String(a.pid) : ""), h("span", { class: "trow-c" }, String(a.turns || 0)),
           h("span", { class: "trow-a" }, t.live ? stopButton(a, { confirmLabel: "Confirm" })
             : [a.outsideInfo ? [h("span", { class: "empty-note", title: "Open in a terminal outside this console" }, ...byxText("Running outside Byx")), stopButton(a, { confirmLabel: "Confirm" }), takeOverButton(a, "ghost")] : button("Resume", { onClick: () => resumeRow(a.id) }), armedButton({ label: "Remove", confirmLabel: "Confirm", variant: "ghost", onConfirm: async () => { await terminalAction("remove", a.id); refreshTerms(); } })]));

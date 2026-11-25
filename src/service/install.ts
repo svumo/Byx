@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Env } from "../platform/types.ts";
-import { envFileText, nextSteps, servicePath, servicePaths, unitText, UNIT_NAME } from "./systemd.ts";
+import { envFileText, nextSteps, servicePath, servicePaths, slicePath, sliceText, unitText, UNIT_NAME } from "./systemd.ts";
 
 export interface ServiceDeps {
   env: Env;
@@ -49,9 +49,11 @@ export async function installService(d: ServiceDeps, i: InstallInput): Promise<n
     fs.mkdirSync(p.configDir, { recursive: true }); d.secure.lockDownDir(p.configDir, d.secureOpts);
     d.secure.writeSecretFile(p.envFile, envText, d.secureOpts);
     fs.mkdirSync(p.unitDir, { recursive: true }); d.secure.writeSecretFile(p.unit, unit, d.secureOpts);
+    fs.writeFileSync(slicePath(p), sliceText({ memoryHigh: d.env.BYX_TERMINALS_MEMORY_HIGH, memoryMax: d.env.BYX_TERMINALS_MEMORY_MAX }));      // (no secret in it: memory limits only)
     const data = i.vars.BYX_DATA; if (data) { fs.mkdirSync(data, { recursive: true }); d.secure.lockDownDir(data, d.secureOpts); }      // owner-only from the start (the server does it again at every start)
   } catch (e) { d.err("Could not write the service files: " + firstLine(e)); return 1; }
   d.out((had ? "Updated " : "Wrote ") + p.unit);
+  d.out("Wrote " + slicePath(p) + " (the terminals' tmux server runs in it, outside the service, with a memory limit)");
   d.out("Wrote " + p.envFile + " (owner-only; the allowed login(s), the port and the data folder" + (i.vars.BYX_DATA ? ": " + i.vars.BYX_DATA : "") + ")");
   d.out("");
   d.out("Next, in this order (Byx never runs sudo for you):");
@@ -70,6 +72,7 @@ export async function uninstallService(d: ServiceDeps): Promise<number> {
   catch (e) { d.err("systemctl --user disable --now " + UNIT_NAME + " did not work (" + firstLine(e) + "); removing the files anyway. If it still runs, stop it with  systemctl --user stop byx."); }
   let code = 0;
   for (const f of there) { try { fs.unlinkSync(f); d.out("Removed " + f); } catch (e) { d.err("Could not remove " + f + ": " + firstLine(e)); code = 1; } }
+  if (fs.existsSync(slicePath(p))) { try { fs.unlinkSync(slicePath(p)); d.out("Removed " + slicePath(p)); } catch (e) { d.err("Could not remove " + slicePath(p) + ": " + firstLine(e)); code = 1; } }
   try { if (!fs.readdirSync(p.configDir).length) fs.rmdirSync(p.configDir); } catch { /* not there, or not empty */ }
   try { await d.execFile("systemctl", ["--user", "daemon-reload"]); } catch { /* systemd forgets the unit at the next reload anyway */ }
   d.out("Your data folder and your authenticator are kept. If nothing else needs it:  sudo loginctl disable-linger $USER");

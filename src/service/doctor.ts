@@ -6,12 +6,14 @@
 //   the unit is installed (and whether it is running)
 //   the acl tools are there (setfacl: secure-file.js gives the data folder an owner-only default ACL with it)
 //   the inotify limits are high enough for many CLIs and watchers (fs.inotify.max_user_instances >= 1024, max_user_watches >= 1048576; docs/linux.md has the sysctl file)
+//   tmux 3.2 or newer is installed (the terminals run in it on the server profile, so a restart of Byx leaves them running)
 //   systemd delegates the cpu, memory and pids controllers to this user's manager (needed later for per-terminal limits)
 import fs from "node:fs";
 import path from "node:path";
 import type { Env } from "../platform/types.ts";
 import { servicePath, servicePaths, UNIT_NAME } from "./systemd.ts";
 import { npmGlobalBin } from "./install.ts";
+import { MIN_VERSION, parseVersion, versionOk } from "../terminals/tmux.ts";
 
 export interface Check { id: string; status: "ok" | "warn" | "fail"; text: string }
 
@@ -116,7 +118,18 @@ async function unit(d: DoctorDeps): Promise<Check> {
     : { id: "unit", status: "warn", text: "The unit is installed but not running (" + state.slice(0, 30) + "). Start it:  systemctl --user enable --now byx   then see why:  journalctl --user -u byx -e" };
 }
 
+async function tmuxCheck(d: DoctorDeps): Promise<Check> {
+  const fix = "  Fix:  sudo apt install tmux";
+  if (String(d.env.BYX_TMUX || "") === "0") return { id: "tmux", status: "ok", text: "tmux: off (BYX_TMUX=0): terminals stop when Byx restarts" };
+  let out = "";
+  try { out = String((await d.execFile(d.env.BYX_TMUX_BIN || "tmux", ["-V"])).stdout); } catch (e) { return { id: "tmux", status: "warn", text: "tmux is not installed (" + firstLine(e) + "), so terminals stop whenever Byx restarts." + fix }; }
+  const v = parseVersion(out);
+  if (!v) return { id: "tmux", status: "warn", text: "tmux did not say its version (" + (out.trim().slice(0, 40) || "no answer") + "), so Byx will not use it." + fix };
+  if (!versionOk(v)) return { id: "tmux", status: "warn", text: "tmux " + v.join(".") + " is older than " + MIN_VERSION.join(".") + ", so Byx will not use it and terminals stop whenever Byx restarts. Install a newer tmux" };
+  return { id: "tmux", status: "ok", text: "tmux " + v.join(".") + " (terminals keep running when Byx restarts)" };
+}
+
 export async function linuxChecks(d: DoctorDeps, ts: TailscaleSeen): Promise<Check[]> {
-  const [w, a, l, u] = await Promise.all([whois(d, ts), agents(d), linger(d), unit(d)]);
-  return [w, ...a, dataDir(d), aclTools(d), l, u, inotify(d), cgroups(d)];
+  const [w, a, l, u, tx] = await Promise.all([whois(d, ts), agents(d), linger(d), unit(d), tmuxCheck(d)]);
+  return [w, ...a, dataDir(d), aclTools(d), l, u, tx, inotify(d), cgroups(d)];
 }

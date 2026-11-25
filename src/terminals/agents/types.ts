@@ -30,6 +30,8 @@ export interface Agent {
   env(base: Record<string, string>): Record<string, string>;
   /** after the environment: the account's folder for the CLI, the CLI's own reading state. May throw. */
   finish(t: Term, env: Record<string, string>, l: Launch): void;
+  /** a running terminal picked up again after a restart (tmux): what finish() sets up, without starting anything. Default: finish() with resume. */
+  reattach?(t: Term, l: Launch): void;
   /** read what the CLI wrote since the last look and feed it to the status machine (core.onEvent) */
   poll(t: Term, core: Core): void;
   /** on every tick while it runs: what the screen says that the events do not (Claude Code's "Not logged in") */
