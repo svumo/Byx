@@ -4,8 +4,9 @@
 //   node start.js --yes           no questions: defaults, the detected Tailscale login, and BYX_* / PORT from the environment (also what happens with no terminal)
 //   node start.js --reconfigure   run the wizard again (the saved answers are the defaults)
 //   node start.js --doctor        print the checks only (npm run doctor); on Linux also the server-profile checks (src/service/doctor.ts)
-//   node start.js --install-service    Linux: write the systemd user unit and ~/.config/byx/env, then print the next steps (src/service/install.ts; npm run install-service)
-//   node start.js --uninstall-service  Linux: stop and remove that unit (the data folder and the authenticator stay)
+//   node start.js --install-service    Linux: write the systemd user unit and ~/.config/byx/env; macOS: the launchd agent ~/Library/LaunchAgents/com.byx.server.plist and its log;
+//                                      then print the next steps (src/service/install.ts; npm run install-service)
+//   node start.js --uninstall-service  Linux and macOS: stop and remove that service (the data folder and the authenticator stay)
 //   node start.js --enrol [--reset]    set up the authenticator from this terminal: a QR drawn here, then the first code (src/enrol.ts; for a machine with no browser)
 // Config is <data folder>/config.json (BYX_DATA, else src/platform/dirs.ts), written owner-only through secure-file.js. It holds no secret: the allowed login(s), an optional device allowlist, the port, the
 // projects folder and the https name. Environment variables ALWAYS win over it (a variable that is set and not empty). The server itself still refuses to start with no allowed login.
@@ -16,6 +17,8 @@ const { forPlatform, resolveDirs } = require("./src/platform/index.ts");
 const { installService, uninstallService } = require("./src/service/install.ts");      // Linux server profile: the systemd user unit (src/service)
 const { linuxChecks } = require("./src/service/doctor.ts");
 const { servicePaths } = require("./src/service/systemd.ts");
+const { agentPaths } = require("./src/service/launchd.ts");      // macOS server profile: the launchd user agent
+const { underService, underLaunchd } = require("./src/service/profile.ts");
 const { enrol } = require("./src/enrol.ts");      // the authenticator from a terminal, for a machine with no browser      // what differs per operating system (src/platform); start.js asks for the one its deps name, so a test can be any OS
 
 const ROOT = __dirname;
@@ -25,7 +28,7 @@ const CLAUDE_HELP = "Install Claude Code from https://docs.claude.com/en/docs/cl
 const SETUP_URL = /(http:\/\/127\.0\.0\.1:(\d{1,5})\/setup\?token=[A-Za-z0-9_-]+)/;
 
 const usage = () => "usage: npm start [-- --yes] [-- --reconfigure]    npm run doctor\n  --yes          no questions (defaults, the detected Tailscale login, BYX_* variables)\n  --reconfigure  run the first-run questions again\n  --doctor       print the checks only"
-  + "\n  --install-service    Linux: install Byx as a systemd user service (prints the steps to start it)\n  --uninstall-service  Linux: stop and remove that service\n  --enrol [--reset]    set up the authenticator from this terminal (no browser needed)";
+  + "\n  --install-service    Linux: install Byx as a systemd user service; macOS: as a launchd user agent (prints the steps to start it)\n  --uninstall-service  Linux and macOS: stop and remove that service\n  --enrol [--reset]    set up the authenticator from this terminal (no browser needed)";
 function parseArgs(argv) {
   const a = { yes: false, reconfigure: false, doctor: false, help: false, install: false, uninstall: false, enrol: false, reset: false, bad: [] };
   for (const x of argv) {
@@ -68,7 +71,9 @@ function makeDeps(over = {}) {
   return d;
 }
 
-const serviceDeps = (d) => ({ env: d.env, home: d.home, root: d.root, nodePath: d.nodePath, uid: d.uid, out: d.out, err: d.err, execFile: d.execFile, secure: d.secure, secureOpts: d.secureOpts });
+const userShell = (env) => { try { const s = os.userInfo().shell; if (s && path.isAbsolute(s)) return s; } catch { /* no passwd entry */ } return env.SHELL && path.isAbsolute(env.SHELL) ? env.SHELL : "/bin/zsh"; };
+const serviceDeps = (d) => ({ env: d.env, home: d.home, root: d.root, nodePath: d.nodePath, uid: d.uid, out: d.out, err: d.err, execFile: d.execFile, secure: d.secure, secureOpts: d.secureOpts,
+  platform: forPlatform(d.platform).name, loginShell: d.loginShell || userShell(d.env) });
 
 function makePrompter() {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -201,7 +206,8 @@ async function run(argv, over = {}) {
   const d = makeDeps(over), args = parseArgs(argv), say = d.out;
   if (args.conflict && !args.bad.length) { d.err(args.conflict + "\n" + usage()); return { code: 2 }; }
   if (args.help || args.bad.length) { (args.bad.length ? d.err : say)((args.bad.length ? "unknown option: " + args.bad[0].slice(0, 40) + "\n" : "") + usage()); return { code: args.bad.length ? 2 : 0 }; }
-  const linuxOnly = (what) => { if (forPlatform(d.platform).name === "linux") return false; d.err(what + " is for Linux (a systemd user service). On this system run Byx with  npm start ."); return true; };
+  // The service commands: Linux (a systemd user service) and macOS (a launchd user agent). Elsewhere (Windows) Byx runs with npm start.
+  const serviceOs = (what) => { if (["linux", "darwin"].includes(forPlatform(d.platform).name)) return false; d.err(what + " is for Linux (a systemd user service) and macOS (a launchd user agent). On this system run Byx with  npm start ."); return true; };
   if (args.enrol) {      // the authenticator, from this terminal (src/enrol.ts): no checks, no config, no server
     d.prompter = d.prompter || (d.isTTY ? makePrompter() : null);
     const code = await enrol({ file: d.env.BYX_TOTP || path.join(d.home, ".byx-totp"), isTTY: d.isTTY && !!d.prompter, ask: (q) => d.prompter.ask(q, ""), out: d.out, err: d.err,
@@ -209,10 +215,10 @@ async function run(argv, over = {}) {
     if (d.prompter) d.prompter.close();
     return { code };
   }
-  if (args.uninstall) { if (linuxOnly("--uninstall-service")) return { code: 2 }; return { code: await uninstallService(serviceDeps(d)) }; }
+  if (args.uninstall) { if (serviceOs("--uninstall-service")) return { code: 2 }; return { code: await uninstallService(serviceDeps(d)) }; }
   const version = (() => { try { return require("./package.json").version; } catch { return ""; } })();
   say("Byx " + version + (args.doctor ? " - checks" : args.install ? " - install the service" : ""));
-  if (args.install && linuxOnly("--install-service")) return { code: 2 };
+  if (args.install && serviceOs("--install-service")) return { code: 2 };
   const checks = await runChecks(d);
   printChecks(d, checks);
   if (checks.some((c) => c.status === "fail")) { d.err("Fix the line marked FAIL and run this again."); return { code: 1, checks }; }
@@ -220,7 +226,8 @@ async function run(argv, over = {}) {
   let cfg;
   try { cfg = readConfig(d); } catch (e) { d.err("  [FAIL] " + e.message); return { code: 1, checks }; }
   if (args.doctor) {
-    const svcEnv = forPlatform(d.platform).name === "linux" ? servicePaths(d.env, d.home).envFile : "";      // the systemd service reads its settings from there, not from config.json
+    // The service reads its settings from there, not from config.json: systemd from its environment file, launchd from the plist's EnvironmentVariables.
+    const osName = forPlatform(d.platform).name, svcEnv = osName === "linux" ? servicePaths(d.env, d.home).envFile : osName === "darwin" ? agentPaths(d.home).plist : "";
     say("  " + (cfg ? "[ok]   Config: " + configFile(d) + " (login(s): " + (cfg.allowed.join(", ") || "none") + "; port " + cfg.port + ")"
       : svcEnv && fs.existsSync(svcEnv) ? "[ok]   No config.json: the service reads its settings from " + svcEnv : "[warn] No config yet: run  npm start  to set it up."));
     if (cfg && !splitList(serverEnv(d.env, cfg, d.dataDir).BYX_ALLOWED).length) { d.err("  [FAIL] The config has no allowed login (and BYX_ALLOWED is not set): Byx will refuse to start. Run  npm start -- --reconfigure."); return { code: 1, checks }; }
@@ -268,9 +275,11 @@ async function run(argv, over = {}) {
     if (/^security:/.test(l)) resolveReady();
   };
   say("Starting Byx...");
-  // Under systemd (INVOCATION_ID is set for every unit) the journal is the log: the server's lines go to stdout and no server.log is kept.
-  const underSystemd = !!d.env.INVOCATION_ID;
-  const sup = d.startSupervisor({ cwd: d.root, env, logFile: underSystemd ? null : path.join(d.dataDir, "server.log"), onLine: underSystemd ? (l) => { d.out(l); onLine(l); } : onLine, warn: d.err });
+  // Under a service (systemd: INVOCATION_ID is set for every unit; Byx's launchd agent: XPC_SERVICE_NAME) the service's log is the log (the journal, or ~/Library/Logs/byx/byx.log):
+  // the server's lines go to stdout and no server.log is kept.
+  const underSvc = underService(d.env), launchd = underLaunchd(d.env);
+  const svcLog = (follow) => (launchd ? (follow ? "tail -f " : "") + agentPaths(d.home).log : "journalctl --user -u byx " + (follow ? "-f" : "-e"));
+  const sup = d.startSupervisor({ cwd: d.root, env, logFile: underSvc ? null : path.join(d.dataDir, "server.log"), onLine: underSvc ? (l) => { d.out(l); onLine(l); } : onLine, warn: d.err });
   const timer = setTimeout(resolveReady, d.readyMs); await ready; clearTimeout(timer);
 
   const ts = checks.find((c) => c.id === "tailscale") || {};
@@ -278,7 +287,7 @@ async function run(argv, over = {}) {
   const address = ts.dns ? "https://" + ts.dns + ":" + HTTPS_PORT + "/" : "";
   say("");
   if (started) say("Byx is running on this computer: http://127.0.0.1:" + port + "  (it is not reachable from anywhere else until you publish it with Tailscale, below)");
-  else say("Byx has not said it started yet. Look at the log, it says why: " + (underSystemd ? "journalctl --user -u byx -e" : path.join(d.dataDir, "server.log")));
+  else say("Byx has not said it started yet. Look at the log, it says why: " + (underSvc ? svcLog(false) : path.join(d.dataDir, "server.log")));
   say("");
   if (setupUrl) {
     say("============================================================================");
@@ -313,7 +322,8 @@ async function run(argv, over = {}) {
   }
   if (d.prompter) d.prompter.close();
   say("");
-  if (underSystemd) say("Running under systemd: the log is in the journal (journalctl --user -u byx -f).");
+  if (launchd) say("Running under launchd: the log is " + agentPaths(d.home).log + " (" + svcLog(true) + ").");
+  else if (underSvc) say("Running under systemd: the log is in the journal (journalctl --user -u byx -f).");
   else say("Leave this window open. Press Ctrl+C to stop Byx. Log: " + path.join(d.dataDir, "server.log"));
   return { code: 0, checks, supervisor: sup, config: cfg, env, setupUrl };
 }

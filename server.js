@@ -37,6 +37,14 @@ const ACC = require("./accounts");                       // the accounts a termi
 const DATA = DIRS.data;
 // SG-6: the data folder (secrets, audit log, push keys, provider keys) is readable by its owner only, and so is everything created in it later (secure-file.js).
 try { fs.mkdirSync(DATA, { recursive: true }); require("./secure-file").lockDownDir(DATA); } catch (e) { console.error("byx: could not restrict the data folder to its owner (" + String(e.code || e.message).slice(0, 100) + "): secrets are still written one file at a time with owner-only permissions"); }
+// Under a service (src/service/profile.ts: systemd's INVOCATION_ID, or Byx's launchd agent's XPC_SERVICE_NAME).
+const SERVICE = require("./src/service/profile.ts");
+const UNDER_SERVICE = SERVICE.underService(process.env);
+// Byx's launchd agent: launchd never rotates ~/Library/Logs/byx/byx.log, so Byx does (copytruncate past 20 MB, at startup and every 30 minutes; src/service/logrotate.ts). Elsewhere: nothing.
+require("./src/service/logrotate.ts").startLogRotation({ env: process.env, home: HOME, secure: require("./secure-file"), log: (s) => console.log(s) });
+// Under a service, the server's own access check: can this node list the projects root? On macOS the privacy rules (TCC) can deny a launchd-run node what Terminal may read,
+// and the doctor (run in Terminal) cannot see that. A folder listing only, written to <data>/startup-checks.json (owner-only); the doctor reads it.
+if (UNDER_SERVICE) { const r = SERVICE.writeStartupChecks({ dataDir: DATA, root: DIRS.projects, secure: require("./secure-file") }); if (!r.check.ok) console.error("byx: the projects folder " + DIRS.projects + " cannot be listed (" + r.check.code + ")" + (r.check.code === "EPERM" ? ": macOS privacy settings deny it to this node; see docs/macos.md" : "")); }
 
 // Earlier chats (earlier-history.js): the read-only history of the old chats (nothing in it runs an agent).
 const EARLIERHIST = createEarlierHistory({ dir: process.env.BYX_SESSIONS_DIR || path.join(HOME, ".byx/sessions"), accountsFile: path.join(DATA, "session-accounts.json"), log: LOG.scoped("history") });
@@ -315,8 +323,8 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log("byx on 127.0.0.1:" + PORT);
   // SG-2: with no second factor the console is closed to everyone. This line (and only this line) says how to open the one door: the host's own browser, loopback, with this one-time token.
   if (GATE.setup.needed()) console.log("SETUP REQUIRED: the second factor is not set up, so Byx is closed. On THIS computer open  " + GATE.setup.url(PORT) + "  (one-time address; it is not saved anywhere; restart Byx for a new one).");
-  // A machine with no browser (a Linux server, a systemd service: INVOCATION_ID): the two other local ways in. Neither is a network path (SG-2).
-  if (GATE.setup.needed() && (process.env.INVOCATION_ID || !PLAT.canOpenUrl)) console.log("No browser on this machine? In a terminal here run  node start.js --enrol  (a QR code in the terminal), or from your own computer run  ssh -L " + PORT + ":127.0.0.1:" + PORT + " <this machine>  and open the address above there.");
+  // A machine with no browser (a Linux server, a systemd service or Byx's launchd agent: src/service/profile.ts): the two other local ways in. Neither is a network path (SG-2).
+  if (GATE.setup.needed() && (UNDER_SERVICE || !PLAT.canOpenUrl)) console.log("No browser on this machine? In a terminal here run  node start.js --enrol  (a QR code in the terminal), or from your own computer run  ssh -L " + PORT + ":127.0.0.1:" + PORT + " <this machine>  and open the address above there.");
   V2.start(); GATE.audit.attach((e) => V2.observeEvent(e));   // events from before this point (a start-up refusal, a passkey line) are handed over now, in order
   console.log("security: logins=" + ALLOWED.join(",") + " devices=" + (DEVICES.join(",") || "ANY") + " second-factor=" + (STEP.broken() || PASSKEYS.broken() ? "BROKEN-LOCKED" : STEP.enabled() ? "on" : STEP.pending() ? "pending" : "off") + " totp=" + STEP.methods().totp + " passkeys=" + PASSKEYS.list().length);
 });
