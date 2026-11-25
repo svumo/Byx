@@ -21,6 +21,45 @@ test("tmuxWanted: never on Windows; BYX_TMUX=0 off; off outside the server profi
   assert.ok(TX.serverProfile({ BYX_PROFILE: "server" })); assert.ok(TX.serverProfile({ INVOCATION_ID: "abc" })); assert.ok(!TX.serverProfile({}));
 });
 
+test("macOS: tmux is looked for in Homebrew (arm64, Intel) and MacPorts after PATH; nowhere extra on Linux", { skip: process.platform === "win32" && "a POSIX executable" }, (t) => {
+  assert.deepEqual(TX.tmuxDirs("darwin"), ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]); assert.deepEqual(TX.tmuxDirs("linux"), []); assert.deepEqual(TX.tmuxDirs("win32"), []);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-tmuxbin-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const brew = path.join(dir, "brew"), other = path.join(dir, "other"); fs.mkdirSync(brew); fs.mkdirSync(other);
+  const fake = (d, ver) => { const f = path.join(d, "tmux"); fs.writeFileSync(f, "#!/bin/sh\necho 'tmux " + ver + "'\n"); fs.chmodSync(f, 0o755); return f; };      // (test only: a stand-in tmux)
+  const inBrew = fake(brew, "3.5a");
+  assert.equal(TX.findTmux({ PATH: "" }, "darwin", [brew]), inBrew, "found in the brew folder with an empty PATH (a launchd PATH)");
+  assert.equal(TX.findTmux({ PATH: "" }, "darwin", []), null);
+  const onPath = fake(other, "3.4"); assert.equal(TX.findTmux({ PATH: other }, "darwin", [brew]), onPath, "PATH comes first");
+  assert.equal(TX.findTmux({ PATH: "", BYX_TMUX_BIN: onPath }, "darwin", [brew]), onPath, "BYX_TMUX_BIN comes first of all");
+  const w = TX.tmuxWanted({ PATH: "", BYX_PROFILE: "server" }, "darwin", [brew]); assert.equal(w.on, true); assert.equal(w.bin, inBrew);
+  const none = TX.tmuxWanted({ PATH: "", BYX_PROFILE: "server" }, "darwin", []); assert.equal(none.on, false); assert.match(none.why, /not installed/);
+  fake(brew, "3.1c"); const old = TX.tmuxWanted({ PATH: "", BYX_TMUX: "1" }, "darwin", [brew]); assert.equal(old.on, false); assert.match(old.why, /3\.1 is older than 3\.2/);
+});
+
+test("socketDir: macOS gets <data>/tmux, made owner-only through secure-file, unless TMUX_TMPDIR is set or the socket path would pass sun_path; other systems keep tmux's own", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-tsock-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const locked = [], lockDown = (d) => locked.push(d);
+  assert.equal(TX.socketDir({ dataDir: dir, socket: "byx", env: {}, platform: "linux", lockDown }).dir, null);
+  assert.equal(TX.socketDir({ dataDir: dir, socket: "byx", env: { TMUX_TMPDIR: "/x" }, platform: "darwin", lockDown }).dir, null, "the person's own TMUX_TMPDIR is kept");
+  const typical = path.join("/Users/someone/Library/Application Support/byx/terminals", "tmux");      // the default data folder fits with room to spare
+  assert.ok(Buffer.byteLength(TX.socketPath(typical, 501, "byx")) < TX.sunPathMax("darwin"));
+  const r = TX.socketDir({ dataDir: dir, socket: "byx", env: {}, platform: "darwin", uid: 501, lockDown });
+  assert.equal(r.dir, path.join(dir, "tmux")); assert.deepEqual(locked, [path.join(dir, "tmux")]); assert.ok(fs.statSync(r.dir).isDirectory());
+  assert.equal(TX.socketPath(r.dir, 501, "byx"), path.join(dir, "tmux", "tmux-501", "byx"));
+  const long = path.join(dir, "x".repeat(90)), far = TX.socketDir({ dataDir: long, socket: "byx", env: {}, platform: "darwin", uid: 501, lockDown });
+  assert.equal(far.dir, null); assert.match(far.why, /^\/tmp: .* is longer than a socket path may be \(103 bytes\)$/); assert.equal(fs.existsSync(long), false, "nothing made for a path tmux cannot use");
+  const bad = TX.socketDir({ dataDir: dir, socket: "byx", env: {}, platform: "darwin", uid: 501, lockDown: () => { throw new Error("EOWNER"); } });
+  assert.equal(bad.dir, null); assert.match(bad.why, /could not be made owner-only \(EOWNER\)/);
+  assert.equal(TX.sunPathMax("darwin"), 104); assert.equal(TX.sunPathMax("linux"), 108);
+});
+
+test("the fallback line: why, what to install on each system, and that terminals then run directly", () => {
+  const { fallbackText } = require("../src/terminals/index.ts");
+  assert.match(fallbackText("tmux is not installed", null, "darwin"), /^terminals: tmux backend off: tmux is not installed \(brew install tmux, or MacPorts: sudo port install tmux\); terminals run directly with node-pty/);
+  assert.match(fallbackText("tmux is not installed", null, "linux"), /\(sudo apt install tmux\)/);
+  assert.doesNotMatch(fallbackText("tmux 3.1 is older than 3.2", "/opt/homebrew/bin/tmux", "darwin"), /brew install/, "found but too old: no install hint");
+});
+
 test("the tmux config: no status bar, no prefix, no bindings, remain-on-exit off, a history limit; nothing that runs a command", () => {
   for (const l of ["set -g status off", "set -g prefix None", "unbind-key -a", "set -g remain-on-exit off", "set -g escape-time 0", "set -g window-size latest"]) assert.ok(TX.CONF.split("\n").includes(l), l);
   assert.match(TX.CONF, /history-limit \d+/);

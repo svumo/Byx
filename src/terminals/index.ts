@@ -75,6 +75,12 @@ export interface TerminalsOpts {
   browserGrant?: BrowserGrant | null;
 }
 
+/** The log line when tmux was asked for (BYX_TMUX=1 or the server profile) and is not used: terminals run directly, and what to install. */
+export function fallbackText(why: string, bin: string | null, platform: string): string {
+  const install = bin ? "" : platform === "darwin" ? " (brew install tmux, or MacPorts: sudo port install tmux)" : platform === "linux" ? " (sudo apt install tmux)" : "";
+  return "terminals: tmux backend off: " + why + install + "; terminals run directly with node-pty and stop when Byx stops or restarts";
+}
+
 export function createTerminals(o: TerminalsOpts) {
   const log: (s: string) => void = o.log || (() => {});
   const dataDir = o.dataDir, stateFile = o.stateFile || path.join(dataDir, "terminals.json");
@@ -106,8 +112,9 @@ export function createTerminals(o: TerminalsOpts) {
     if (w.on && w.bin) {
       instance = instanceLock(path.join(dataDir, "byx.lock"));
       if (!instance) log("terminals: another Byx holds " + path.join(dataDir, "byx.lock") + " (the same data folder and tmux socket): terminals run without tmux here");
-      else { tmux = createTmux({ bin: w.bin, dataDir, socket: e.BYX_TMUX_SOCKET, env: e, log, scope: serverProfile(e) && process.platform === "linux" && !!e.XDG_RUNTIME_DIR }); log("terminals: tmux backend on (" + w.why + ", socket " + tmux.socket + ")"); }
-    } else if (String(e.BYX_TMUX || "") === "1" || o.tmux === true) log("terminals: tmux backend off: " + w.why);
+      // scope (systemd-run, byx-terminals.slice) stays Linux-only: macOS has no systemd, and its tmux server leaves launchd's process group by itself (daemon() calls setsid)
+      else { tmux = createTmux({ bin: w.bin, dataDir, socket: e.BYX_TMUX_SOCKET, env: e, log, scope: serverProfile(e) && process.platform === "linux" && !!e.XDG_RUNTIME_DIR }); log("terminals: tmux backend on (" + w.why + ", socket " + tmux.socket + (tmux.socketDir ? " in " + tmux.socketDir : "") + ")"); }
+    } else if (String(e.BYX_TMUX || "") === "1" || o.tmux === true || (serverProfile(e) && String(e.BYX_TMUX || "") !== "0")) log(fallbackText(w.why, w.bin, process.platform));
   }
   const { T, persist, blank, get } = store;
   // One timer for the per-terminal work (scheduler.ts), shared with the chat bridge (it reads scheduler off this object): a 100 ms tick (pollMs when shorter) does the terminals whose slot it is
