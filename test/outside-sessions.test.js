@@ -106,14 +106,53 @@ test("sameProcess on Linux readings: clock ticks compared exactly (tolerance 0),
   assert.equal(U.o.list({ fresh: true }).length, 0, "a pid that is now another user's process is stale");
 });
 
-test("on this machine a real running process matches its own creation time (Windows) and is trusted elsewhere", () => {
+test("sameProcess on macOS readings: the lstart text Claude Code writes becomes epoch seconds (tolerance 1 s); a reused pid is stale; another user's never matches", () => {
+  const { makeDarwin } = require("../src/platform/darwin.ts");
+  const mac = makeDarwin({ foldsCase: true }).procStartTime, at = Date.UTC(2026, 10, 25, 10, 12, 33) / 1000, file = "Wed Nov 25 10:12:33 2026";
+  assert.strictEqual(sameProcess(file, String(at), mac.tolerance, mac), true);
+  assert.strictEqual(sameProcess(file, String(at + 1), mac.tolerance, mac), true, "one second: the same process");
+  assert.strictEqual(sameProcess(file, String(at + 2), mac.tolerance, mac), false, "a pid reused two seconds later is another process");
+  assert.strictEqual(sameProcess(file, String(at + 7200 + 600), mac.tolerance, mac, (at + 5) * 1000), false, "far off and not a quarter-hour multiple: stale");
+  assert.strictEqual(sameProcess(file, PLAT.OTHER_USER, mac.tolerance, mac), false);
+  assert.strictEqual(sameProcess("not a date", String(at), mac.tolerance, mac), null, "unreadable text: cannot tell");
+  assert.strictEqual(sameProcess(String(at), String(at), mac.tolerance, mac), true, "digits in the file are still compared as they are");
+  assert.strictEqual(sameProcess(file, String(at), 0), null, "without the reader's fromFile, lstart text is not digits: cannot tell (the old behaviour)");
+});
+
+test("sameProcess on macOS: readings a whole number of quarter hours apart are a time-zone mix-up, and startedAt decides (live start no later than the session's)", () => {
+  const { makeDarwin } = require("../src/platform/darwin.ts");
+  const mac = makeDarwin({ foldsCase: true }).procStartTime, at = Date.UTC(2026, 10, 25, 10, 12, 33) / 1000, file = "Wed Nov 25 10:12:33 2026";
+  // the file was written in local time (UTC+1, an older CLI): it reads an hour later than the real start
+  const live = String(at - 3600), startedAt = (at - 3600 + 2) * 1000;      // the session started two seconds after its process
+  assert.strictEqual(sameProcess(file, live, mac.tolerance, mac, startedAt), true, "the live process started before the session: its own");
+  assert.strictEqual(sameProcess(file, String(at - 5 * 3600 - 1800), mac.tolerance, mac, (at - 5 * 3600 - 1800 + 3) * 1000), true, "a half-hour zone (UTC+5:30)");
+  assert.strictEqual(sameProcess(file, String(at + 3600), mac.tolerance, mac, (at - 3600) * 1000), false, "the live process started after the session: the pid was reused");
+  assert.strictEqual(sameProcess(file, live, mac.tolerance, mac, 0), null, "no startedAt: cannot tell (trusted)");
+  assert.strictEqual(sameProcess(file, String(at - 20 * 3600), mac.tolerance, mac, (at + 5) * 1000), false, "more than 14 hours off is no time zone");
+  const T = setup({ startTime: { sync: () => live, async: async () => live, fromFile: mac.fromFile, tolerance: 1, tzStep: 900 }, alive: () => true });
+  T.file("work", 71, 51, { procStart: file, startedAt });
+  T.file("work", 72, 52, { procStart: file, startedAt: (at - 7200) * 1000 });
+  assert.deepEqual(T.o.list({ fresh: true }).map((x) => x.sid), [sid(51)], "the list uses the reader and each file's startedAt");
+});
+
+test("macOS, real: a session file with this machine's lstart text for a live process is listed; a forged one for a reused pid is not", { skip: process.platform !== "darwin" }, () => {
+  const home = tmp(), d = path.join(home, "sessions"); fs.mkdirSync(d);
+  const pid = process.ppid, cp = require("child_process");
+  const lstart = cp.execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }).trim();
+  fs.writeFileSync(path.join(d, pid + ".json"), JSON.stringify({ pid, sessionId: sid(32), cwd: home, procStart: lstart, startedAt: Date.now(), kind: "interactive" }));
+  assert.deepEqual(createOutside({ profiles: [{ account: "work", dir: home }] }).list({ fresh: true }).map((x) => x.sid), [sid(32)], lstart);
+  fs.writeFileSync(path.join(d, pid + ".json"), JSON.stringify({ pid, sessionId: sid(33), cwd: home, procStart: "Mon Jan  5 01:02:03 2026", startedAt: Date.UTC(2026, 0, 5, 1, 2, 4), kind: "interactive" }));
+  assert.equal(createOutside({ profiles: [{ account: "work", dir: home }] }).list({ fresh: true }).length, 0, "an older session's file for a pid now used by a later process: stale");
+});
+
+test("on this machine a real running process matches its own creation time (Windows, Linux, macOS) and is trusted elsewhere", () => {
   const home = tmp(), d = path.join(home, "sessions"); fs.mkdirSync(d);
   const o = createOutside({ profiles: [{ account: "work", dir: home }] });
   // The test process itself is excluded (Byx never lists its own pid), so use its parent, a process that is certainly alive.
   const pid = process.ppid;
   fs.writeFileSync(path.join(d, pid + ".json"), JSON.stringify({ pid, sessionId: sid(30), cwd: home, procStart: "134000000000000001", kind: "interactive" }));
   const found = o.list({ fresh: true });
-  if (process.platform === "win32" || process.platform === "linux") assert.equal(found.length, 0, "a wrong creation time is stale on the real process table");
+  if (["win32", "linux", "darwin"].includes(process.platform)) assert.equal(found.length, 0, "a wrong creation time is stale on the real process table");
   else assert.equal(found.length, 1, "without a way to read the creation time the live pid is trusted");
   if (process.platform === "linux") {      // the real procStart (field 22 of /proc/<pid>/stat, as Claude Code writes it) is the same process
     const st = fs.readFileSync("/proc/" + pid + "/stat", "utf8"), start = st.slice(st.lastIndexOf(")") + 2).split(" ")[19];
