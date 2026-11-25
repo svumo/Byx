@@ -1,0 +1,132 @@
+// GitHub Copilot CLI session lines (<COPILOT_HOME>/session-state/<sid>/events.jsonl) -> the same item stream claude.ts gives for Claude Code (base.ts does the reading),
+// so the chat page renders both CLIs with no Copilot-specific code. Plus usage(): context size, window and session cost.
+// Mapping and edge cases: research ticket #117 (branch research/copilot-items); cost fields: #115 (branch research/copilot-cost).
+// Observed with copilot 1.0.114. Never forwarded: model.*, instruction.*, system.message, session.usage_* bodies (up to ~17 KB a line).
+import { MAX_COMPACT, MAX_RESULT, strBase as base, clampInput, cleanStr as clean, clip, createNormalizer as makeNormalizer, first, str, textBlocks, toolLabel as claudeLabel, ts } from "./base.ts";
+import type { Block, Hooks, J, Normalizer, Store } from "./base.ts";
+
+// A short label for a Copilot tool call. Copilot names its tools in lower case (view, create, edit, powershell, grep, glob, task ...).
+export function toolLabel(r: J): string {
+  const a: J = r.arguments && typeof r.arguments === "object" ? r.arguments : {};
+  if (r.toolTitle) return first(r.toolTitle);
+  switch (str(r.name).toLowerCase()) {
+    case "view": case "create": case "edit": case "str_replace_editor": return base(a.path || a.file_path);
+    case "powershell": case "bash": case "shell": return first(a.command);
+    case "grep": case "glob": return first(a.pattern);
+    case "task": return first(a.description || a.name || a.agent_type);
+    case "web_fetch": { try { return new URL(str(a.url)).hostname; } catch { return first(a.url); } }
+    case "ask_user": return first(a.question);
+    case "sql": return first(a.description || a.query);
+    default: return r.intentionSummary ? first(r.intentionSummary) : claudeLabel(r.name, a);
+  }
+}
+
+function decisionFor(kind: unknown, allowAll: boolean): "once" | "session" | "denied" | null {
+  const k = str(kind).toLowerCase();
+  if (k === "approved") return allowAll ? "session" : "once";
+  if (/^(denied|rejected)/.test(k)) return "denied";
+  return null;
+}
+
+function copilotHooks(s: Store): Hooks {
+  const seen = new Set<string>();
+  let allowAll = false, lastMainHadTools = false, lastUserAt = 0, model: string | null = null;
+  const turns = new Map<string, string>(), reqs = new Map<string, string>(), decisions = new Map<string, string>();
+  let ctx: { tokens: number; window: number; model: string | null } | null = null, nanoBase = 0, nanoSince = 0, premium = 0, priced = true;
+  const touch = s.touch;
+
+  function toolBlock(r: J): Block {
+    const { input, truncated } = clampInput(r.arguments);
+    const b: Block = { type: "tool_use", id: str(r.toolCallId), name: str(r.name), label: toolLabel(r), input, status: "running", result: null };
+    if (truncated) b.truncated = true; return b;
+  }
+
+  function userMessage(j: J, d: J): void {
+    if (d.source || (Array.isArray(d.causalDependencies) && d.causalDependencies.length)) return;      // background-agent notifications, not the person
+    const blocks = textBlocks(str(d.content), clean); if (!blocks.length) return;
+    s.closeRunning("Interrupted"); lastMainHadTools = false; lastUserAt = ts(j);
+    touch({ type: "message", id: str(d.messageId) || "user-" + s.order.length, role: "user", at: ts(j), sidechain: false, blocks });
+  }
+
+  function assistantMessage(j: J, d: J): void {
+    const side = turns.get(str(d.turnId)), blocks: Block[] = [];
+    if (str(d.reasoningText).trim()) blocks.push({ type: "thinking", text: clean(d.reasoningText) });
+    else if (d.reasoningOpaque) blocks.push({ type: "thinking", text: "", redacted: true });
+    if (str(d.content).trim()) blocks.push({ type: "text", text: clean(d.content) });
+    const calls: J[] = Array.isArray(d.toolRequests) ? d.toolRequests : [];
+    const id = str(d.messageId) || "assistant-" + s.order.length;
+    for (const r of calls) { if (!r || !r.toolCallId) continue; blocks.push(toolBlock(r)); s.tools.set(str(r.toolCallId), id); }
+    if (!side) lastMainHadTools = calls.length > 0;
+    if (!blocks.length) return;
+    const item: J = { type: "message", id, role: "assistant", at: ts(j), model: d.model || model || undefined, sidechain: !!side, blocks };
+    if (side) item.parentToolUseId = side;
+    touch(item as never);
+  }
+
+  function toolComplete(d: J): void {
+    const id = str(d.toolCallId), ok = d.success !== false;
+    const text = ok ? str(d.result && d.result.content) : str((d.error && d.error.message) || (d.result && d.result.content) || "failed");
+    const res: J = { text: clip(text, MAX_RESULT), isError: !ok, decision: decisions.get(id) || null };
+    if (text.length > MAX_RESULT) res.truncated = true;
+    s.setBlock(id, (b) => ({ ...b, status: ok ? "done" : "error", result: res }));
+  }
+
+  function usage(j: J, d: J): void {
+    const u = d && d.usage; if (!u) return;
+    const sub = j.agentId || u.initiator === "sub-agent";
+    if (!sub) ctx = { tokens: +u.inputTokens || 0, window: +u.maxPromptTokens || 0, model: str(u.model) || null };
+    nanoSince += +(u.copilotUsage && u.copilotUsage.totalNanoAiu) || 0;
+    if (u.aiCreditsStatus && u.aiCreditsStatus !== "complete") priced = false;
+  }
+  function checkpoint(d: J): void {
+    if (typeof d.totalNanoAiu === "number") { nanoBase = d.totalNanoAiu; nanoSince = 0; }
+    if (typeof d.totalPremiumRequests === "number") premium = d.totalPremiumRequests;
+  }
+
+  return {
+    line(raw) {
+      const j = raw as J | null;
+      if (!j || typeof j.type !== "string") return;
+      if (j.id) { if (seen.has(j.id)) return; seen.add(j.id); }
+      const d: J = j.data && typeof j.data === "object" ? j.data : {};
+      switch (j.type) {
+        case "user.message": return userMessage(j, d);
+        case "assistant.message": return assistantMessage(j, d);
+        case "assistant.turn_start": if (d.parentToolCallId) turns.set(str(d.turnId), str(d.parentToolCallId)); return;
+        case "assistant.turn_end":
+          if (!turns.has(str(d.turnId)) && !d.parentToolCallId && !lastMainHadTools) touch({ type: "turn_end", id: "turn-" + str(d.turnId) + "-" + s.order.length, at: ts(j), durationMs: lastUserAt ? Math.max(0, ts(j) - lastUserAt) : 0 });
+          return;
+        case "tool.execution_start": {
+          const id = str(d.toolCallId); if (!id || s.tools.has(id)) return;
+          const mid = "tool-" + id; s.tools.set(id, mid);
+          touch({ type: "message", id: mid, role: "assistant", at: ts(j), sidechain: !!turns.get(str(d.turnId)), blocks: [toolBlock({ toolCallId: id, name: d.toolName, arguments: d.arguments, toolTitle: d.toolTitle })] }); return;
+        }
+        case "tool.execution_complete": return toolComplete(d);
+        case "permission.requested": if (d.requestId && d.permissionRequest && d.permissionRequest.toolCallId) reqs.set(str(d.requestId), str(d.permissionRequest.toolCallId)); return;
+        case "permission.completed": {
+          const id = str(d.toolCallId) || reqs.get(str(d.requestId)), dec = decisionFor(d.result && d.result.kind, allowAll); if (!id || !dec) return;
+          decisions.set(id, dec); s.setBlock(id, (b) => (b.result ? { ...b, result: { ...(b.result as J), decision: dec } } : b)); return;
+        }
+        case "session.permissions_changed": allowAll = !!d.allowAllPermissions; return;
+        case "session.model_change": if (d.newModel) model = str(d.newModel); return;
+        case "session.compaction_complete":
+          if (d.success && d.outcome === "applied") touch({ type: "compact", id: str(d.compactionAttemptId) || "compact-" + s.order.length, at: ts(j), text: clip(str(d.summaryContent), MAX_COMPACT) });
+          return;
+        case "abort": s.closeRunning("Interrupted"); return;
+        case "session.shutdown": s.closeRunning("Session ended"); checkpoint(d); return;
+        case "session.usage_record": return usage(j, d);
+        case "session.usage_checkpoint": return checkpoint(d);
+        default: return;
+      }
+    },
+    title: () => null,
+    // Context: the newest main-thread model call (input already includes cache). Cost: the newest checkpoint plus the calls since, 1 AI credit = 1e9 nanoAIU = $0.01.
+    usage() {
+      const c = ctx || { tokens: 0, window: 200000, model }, window = c.window || 200000, nano = nanoBase + nanoSince;
+      return { tokens: c.tokens, window, pct: Math.min(100, Math.round((c.tokens / window) * 100)), model: c.model || model || null, aic: nano / 1e9, usd: nano / 1e11, premium, estimated: !priced };
+    },
+  };
+}
+
+/** A reader for one Copilot events.jsonl: push(bytes) -> items that changed, flush, reset, items(), title (always null), errors, usage(). */
+export function createNormalizer(): Normalizer { return makeNormalizer(copilotHooks); }
