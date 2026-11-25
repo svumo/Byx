@@ -28,15 +28,23 @@ const slugOf = (p) => String(p).replace(/[^A-Za-z0-9]/g, "-");      // how Claud
 
 /**
  * A readable name for a hub folder: the project for a project hub, otherwise a plain description.
- * A hub is named after the folder its sessions started in, so a home folder is C--Users-<user name>. `homes` lists the home-folder slugs of the machines that
- * feed the store (this one and every host in hubs.json); that is the only way to tell where a user name with a hyphen ends. Without a match a user name is one word.
+ * A hub is named after the folder its sessions started in, so a home folder is C--Users-<user name> on Windows and -home-<user name> (or -root) on Linux.
+ * `homes` lists the home-folder slugs of the machines that feed the store (this one and every host in hubs.json); that is the only way to tell where a
+ * user name with a hyphen ends. Without a match a user name is one word.
  */
 function hubTitle(id, homes = []) {
+  const posix = id.startsWith("-");                                   // a Linux (or macOS) path: /home/<user>/..., /root, /srv/...
   let m = null;
   for (const h of homes) if (id === h || id.startsWith(h + "-")) { m = [id, id.slice(h.length)]; break; }
-  if (!m) m = /^C--Users-[^-]+(.*)$/.exec(id);
+  if (!m) m = posix ? /^-(?:home-[^-]+|root)(?=-|$)(.*)$/.exec(id) : /^C--Users-[^-]+(.*)$/.exec(id);
   if (!m) {
     if (/^C--Windows-System32$/i.test(id)) return "System32 (sessions started in C:\\Windows\\System32)";
+    if (posix) {
+      if (/^-(?:var-)?tmp(?:-|$)/.test(id)) return "Scratch workspace";          // /tmp and /var/tmp: Claude Code's scratch folders and the like
+      if (id === "-srv") return "Server data folder (sessions started in /srv)";
+      if (id === "-") return "Root folder (sessions started in /)";
+      return one(id.replace(/^-/, "").replace(/-+/g, " "), 70) || id;          // other folders (/srv/<app>, /opt/..., a worktree): the path with spaces
+    }
     const drive = /^C--(.+)$/.exec(id);                               // other folders on C: (worktrees and the like): the path with spaces
     return drive ? one(drive[1].replace(/-+/g, " "), 70) : id;        // named hubs such as named-hub keep their name
   }
@@ -47,6 +55,12 @@ function hubTitle(id, homes = []) {
   if (rest === "-Documents-github") return "GitHub folder (sessions started in Documents/github)";
   if (rest === "-Documents") return "Documents folder";
   if (/-AppData-/.test(rest) || /-scratch-/.test(rest)) return "Scratch workspace";
+  if (posix) {                                                        // the other projects roots Byx looks for on Linux (src/platform/dirs.ts), and ~/github
+    if ((p = /^-(?:projects|src|github)-(.+)$/.exec(rest))) return p[1];
+    if (rest === "-projects") return "Projects folder (sessions started in ~/projects)";
+    if (rest === "-src") return "src folder (sessions started in ~/src)";
+    if (rest === "-github") return "GitHub folder (sessions started in ~/github)";
+  }
   return one(rest.replace(/^-/, "").replace(/-+/g, " "), 70) || id;
 }
 
