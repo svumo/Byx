@@ -1,0 +1,77 @@
+// The permission / question card of a terminal chat (ui/termView.js): one button per numbered line of the dialog on the screen,
+// the question form, the plan and review blocks, deny with a note, and a card that stops spinning when Claude does not react.
+import { h, clear } from "../lib/dom.js";
+import { questionCard, planBlock, reviewBlock, startupBlock, stalledBlock } from "./termForm.js";
+import { relTime } from "../lib/group.js";
+import { pendingTool, inputPreview, needsView, answerMessage, formMessage } from "../lib/termData.js";
+
+const STALL_MS = 20000;                            // an answer the server took but Claude has not reacted to: the card stops spinning and offers the Terminal tab
+
+/** v: the chat view's shared state and actions (viewContext in termView.js). needsHost: the box above the composer. */
+export function createTermNeeds(v, { needsHost }) {
+  const answering = new Map();                       // needs.at -> n pressed
+  const stalls = new Map();                          // needs.at -> why an answer sent from this page did not get through (the server's own reason is nv.stalled)
+  let needsSig = "";
+  function draw(s) {
+    const nv = needsView(s.status === "needs_you" ? s.needs : null, v.who(s));
+    if (nv && nv.kind === "startup" && s.needsLogin) nv.title = "This " + v.who(s) + " account is not signed in";      // the tool's own sign-in screen: it is the startup card, with a clearer title
+    const isForm = !!(nv && nv.kind === "question" && nv.form);       // a form keeps its card while it is being sent: the selection must stay visible
+    const asks = !!nv && (nv.kind === "question" || nv.kind === "plan" || nv.kind === "review" || nv.kind === "startup");     // Claude's own questions: the pending tool is the question itself, not worth a line
+    const sig = nv ? JSON.stringify([s.needs.at, nv.kind, nv.buttons.map((b) => b.n + b.label), isForm ? nv.form.questions.map((q) => q.question + "|" + q.options.map((o) => o.label).join(",")) : 0, nv.plan ? nv.plan.length : 0, nv.review ? nv.review.answers.map((a) => a.answer) : 0, nv.stalled || stalls.get(s.needs.at) || "", isForm ? 0 : answering.get(s.needs.at) || 0, !asks && v.doc().items.length ? (pendingTool(v.doc().items) || {}).id : ""]) : "";
+    if (sig === needsSig) return; needsSig = sig;
+    clear(needsHost); if (!nv) return;
+    const at = s.needs.at, sent = answering.get(at), why = nv.stalled || stalls.get(at) || "", tool = asks ? null : nv.held ? { name: nv.held.tool, label: "" } : pendingTool(v.doc().items), prev = nv.held ? nv.held.preview : tool ? inputPreview(tool) : "";      // held by the hook: the request itself says what is being asked
+    // A sent answer that Claude never reacts to must not spin for ever: after STALL_MS the card unlocks with an error and the Terminal tab; a failed send says why on the card too.
+    const redraw = () => { needsSig = ""; draw(v.summary() || s); };
+    const failed = (why) => { answering.delete(at); stalls.set(at, why); redraw(); };
+    const armStall = () => setTimeout(() => { const cur = v.summary(); if (answering.has(at) && cur && cur.status === "needs_you" && cur.needs && cur.needs.at === at) failed(v.who(cur) + " has not reacted after " + STALL_MS / 1000 + " seconds."); }, STALL_MS);
+    const pickDigit = async (n, note) => { stalls.delete(at); answering.set(at, n); redraw(); const r = await v.call(answerMessage(v.id(), n, note)); if (!r) failed(v.lastErr() || "the answer was not sent"); else armStall(); return !!r; };
+    // Deny with a note: pressing the Deny line ends the prompt (Claude Code returns to its normal input), so the note goes in as the next message. It is queued first
+    // and sent by the queue once Claude is idle, like any follow-up; if the denial itself fails the note is taken back out.
+    const denyNote = (n, sentNow) => {
+      const input = h("input", { type: "text", class: "tneeds-note", placeholder: "Or tell " + v.who(s) + " what to do instead", maxlength: "2000", "aria-label": "Note to send to " + v.who(s) + " with the denial", disabled: !!sentNow });
+      const go = h("button", { type: "button", class: "btn btn--danger", disabled: true }, "Deny and send note");
+      const submit = async () => {
+        const text = input.value.trim(); if (!text || go.disabled) return;
+        if (nv.via === "hook") { go.disabled = true; await pickDigit(n, text); return; }       // the hook hands the reason to Claude with the denial: nothing to queue
+        const q = v.queue.add(v.id(), { text, images: [] }); if (!q.ok) return v.flash("err", q.error);
+        go.disabled = true; v.drawQueue();
+        if (!(await pickDigit(n))) { v.queue.cancel(v.id(), q.item.qid); v.drawQueue(); }
+      };
+      input.addEventListener("input", () => { go.disabled = !input.value.trim() || !!sentNow; });
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
+      go.addEventListener("click", submit);
+      return h("div", { class: "tneeds-note-row" }, input, go);
+    };
+    let body;
+    if (isForm) {
+      const fc = questionCard({ form: nv.form, sent, onTerminal: () => v.setTab("term"), onSubmit: async (answers) => {
+        stalls.delete(at); answering.set(at, "form"); fc.lock("Typing your answer into the terminal…");
+        const r = await v.call(formMessage(v.id(), answers, nv.form.page), "", 45000);       // up to a few seconds a question: each key waits for the screen to follow
+        if (!r) { answering.delete(at); fc.unlock(); stalls.set(at, v.lastErr() || "the answer was not sent"); redraw(); } else armStall();
+      } });
+      if (sent) fc.lock("Sent. Waiting for " + v.who(s) + " to carry on.");
+      body = fc.el;
+    } else if (nv.kind === "startup") body = startupBlock(nv, { onTerminal: () => v.setTab("term") });
+    else if (nv.kind === "plan" && nv.onScreen) body = planBlock(nv, { sent, onPick: pickDigit });
+    else if (nv.kind === "review" && nv.onScreen) body = reviewBlock(nv, { sent, onPick: pickDigit });
+    else if (nv.onScreen) {
+      const row = h("div", { class: "tneeds-b" }, ...nv.buttons.map((b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : "") + (b.danger ? " btn--danger" : ""), title: b.title, disabled: !!sent, onClick: () => pickDigit(b.n) },
+        h("span", { class: "mono nkey" }, String(b.n)), b.label)));
+      body = nv.denyN ? h("div", { class: "tneeds-w" }, row, denyNote(nv.denyN, sent)) : row;
+    }
+    else body = h("div", { class: "tneeds-b" }, h("span", { class: "tneeds-m" }, "The options could not be read from the screen. Answer it in the Terminal tab."), h("button", { class: "btn", type: "button", onClick: () => v.setTab("term") }, "Open Terminal"));
+    if (why) body = h("div", { class: "tneeds-w" }, stalledBlock(why, { onTerminal: isForm ? null : () => v.setTab("term") }), nv.onScreen ? body : null);       // the reason first (the question card has its own Terminal button), then the options if there are any
+    const card = h("div", { class: "tneeds", role: "group", "aria-label": v.who(s) + " needs you" },
+      h("div", { class: "tneeds-h" }, h("span", { class: "dot dot--needs" }), h("b", null, nv.title), h("span", { class: "grow" }), h("span", { class: "tneeds-t" }, at ? relTime(at) === "now" ? "just now" : relTime(at) + " ago" : "")),
+      nv.message && !isForm ? h("div", { class: "tneeds-m" }, nv.message) : null,
+      tool ? h("div", { class: "tneeds-tool" }, h("span", { class: "lbl" }, tool.name), tool.label ? h("span", { class: "tlab" }, tool.label) : null) : null,
+      prev && tool && prev !== tool.label ? h("pre", { class: "tneeds-pre" }, h("code", null, prev)) : null,
+      body,
+      sent && !isForm ? h("div", { class: "tneeds-m" }, "Sent " + sent + ". Waiting for " + v.who(s) + " to carry on.") : null);
+    needsHost.append(card);
+  }
+  // Another chat, or none: the card of the one before must not stay.
+  function reset() { clear(needsHost); needsSig = ""; }
+  return { draw, reset };
+}

@@ -3,6 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path");
 const src = (f) => fs.readFileSync(path.join(__dirname, "..", "web", "src", f), "utf8");
+const { viewSource } = require("./helpers/web-src");
 
 test("sidebar footer: no usage meter, refresh or stale label; still reaches What's new and Settings", () => {
   const s = src("ui/sidebar.js");
@@ -12,7 +13,7 @@ test("sidebar footer: no usage meter, refresh or stale label; still reaches What
 });
 
 test("the chat header shows only the local transcript estimate (context and cost), no account usage meter or refresh button", () => {
-  const t = src("ui/termView.js");
+  const t = viewSource("termView");
   assert.ok(!t.includes("usageRefreshButton") && !t.includes("staleBadge") && t.includes("usageBits"));
 });
 
