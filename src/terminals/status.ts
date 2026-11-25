@@ -4,7 +4,7 @@
 import DIALOG from "../../v2/dialog.js";
 import turnFailure from "../../turn-failure.js";
 import type { Agent } from "./agents/types.ts";
-import type { HookEvent, Msg, Term } from "./types.ts";
+import type { HookEvent, Lazy, Msg, Term } from "./types.ts";
 
 const { failureKind, failureMessage } = turnFailure;
 
@@ -21,7 +21,6 @@ export function createStatus(d: StatusDeps) {
   const { get, notify, info, persist, log } = d;
   const state = (t: Term): void => notify(t, { type: "state", info: info(t) });
   const touch = (t: Term): void => { t.lastActiveAt = Date.now(); persist(); };
-
   function onEvent(t: Term, ev: HookEvent): void {
     t.lastEventAt = Date.now();
     if (ev.session_id && ev.session_id !== t.sid && /^[0-9a-f-]{36}$/i.test(ev.session_id) && d.agentOf(t).adoptsSid) { t.sid = ev.session_id; persist(); }
@@ -58,10 +57,10 @@ export function createStatus(d: StatusDeps) {
   }
 
   // ---- permission prompts held for the chat (terminal-perm.js): the hook's request becomes needsInput (type "permission_hook"); answerPermission() writes the answer back
-  function permPoll(t: Term): void {
+  function permPoll(t: Term, o: Lazy = {}): void {
     if (!t.perm) return;
-    t.perm.touch();
-    const r = t.perm.poll();
+    t.perm.touch(o);
+    const r = t.perm.poll(o);
     if (r && (!t.permReq || t.permReq.rid !== r.rid || !t.needsInput)) {      // (!needsInput: a keystroke in the raw tab cleared it, but nothing is on that screen to answer: the hook is still holding)
       t.permReq = t.permReq && t.permReq.rid === r.rid ? Object.assign(t.permReq, r) : r;      // (same request: keep what the screen watch has learned about it)
       if (!t.needsInput || !t.needsInput.hook) { t.needsInput = { type: "permission_hook", hook: true, message: "Allow " + (r.tool || "this tool") + (r.label ? ": " + r.label : "") + "?", at: r.at }; state(t); }

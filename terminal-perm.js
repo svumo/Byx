@@ -3,17 +3,19 @@
 // { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" | "deny", message?, updatedPermissions? } } }; printing nothing leaves the dialog to Claude Code).
 //
 // How the two sides talk (plain files in <dataDir>/<terminal id>.perm/, nothing on the network):
-//   alive            the server touches it every tick; a hook that finds it stale (the server is gone) answers nothing at once, so the terminal's own dialog shows
+//   alive            the server touches it (every ALIVE_MS / 4 at most 2 s from the timer, src/terminals/status.ts); a hook that finds it stale (the server is gone) answers nothing at once, so the terminal's own dialog shows
 //   <rid>.req.json   written by the hook: what is being asked (tool, a trimmed preview, whether "allow for this session" is on offer, the hook's pid)
 //   <rid>.res.json   written by the server when the person answers: { behavior: "allow" | "deny" | "defer", message?, always? }
 // Fail-closed in the sense that matters: the hook never answers "allow" by itself. No answer, a dead server, a timeout, a question or plan tool: nothing is printed and
 // Claude Code shows its own dialog, which the screen-reading path (v2/screen-needs.js) still handles.
 const fs = require("fs"), path = require("path");
+const { dirChangeCount, rewatch, SLOW_MS } = require("./src/lib/file-changes.ts");
 
 // Claude's own questions and plan approval go through the same permission step. Answering them here would answer FOR the person, so they are never held.
 const NEVER_HOLD = new Set(["AskUserQuestion", "ExitPlanMode"]);
 const ALIVE_MS = Number(process.env.BYX_PERM_ALIVE_MS) || 8000;          // (tests shorten it) the server's heartbeat must be this fresh when the hook starts, and stay under 2x this while it waits
 const PREVIEW_MAX = 4000;
+const TOUCH_MS = Math.max(25, Math.min(2000, ALIVE_MS / 4));               // a lazy touch (the timer's) is skipped when the last one is younger than this: well inside ALIVE_MS
 const RID = /^[0-9a-z]{6,24}$/;
 
 const trim = (s, n) => (typeof s === "string" ? s : String(s == null ? "" : s)).slice(0, n);
@@ -58,13 +60,24 @@ function createPermBroker({ dir, now = Date.now, alive = isAlive, log = () => {}
   const rm = (f) => { try { fs.unlinkSync(f); } catch { /* already gone */ } };
   const names = () => { try { return fs.readdirSync(dir); } catch { return []; } };
   function wipe() { for (const n of names()) if (n !== "alive") rm(path.join(dir, n)); }
-  const touch = () => { try { fs.mkdirSync(dir, { recursive: true }); const t = new Date(now()); try { fs.utimesSync(aliveFile, t, t); } catch { fs.writeFileSync(aliveFile, ""); } } catch (e) { log("perm: cannot touch " + aliveFile + ": " + e.message); } };
+  let touchedAt = 0, seen = null, fullAt = 0, held = true;
+  /** The heartbeat. lazy (the timer): skipped when the last one is under TOUCH_MS old. The folder is made only when the file is not there. */
+  const touch = ({ lazy = false } = {}) => {
+    const t = now(); if (lazy && t - touchedAt < TOUCH_MS) return; touchedAt = t;
+    try { const d = new Date(t); try { fs.utimesSync(aliveFile, d, d); } catch { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(aliveFile, ""); } } catch (e) { log("perm: cannot touch " + aliveFile + ": " + e.message); }
+  };
   /** Fresh start (the terminal is launching): stale requests from a previous run would show as questions nobody is waiting on. */
-  function prepare() { try { fs.mkdirSync(dir, { recursive: true }); } catch { /* touch() reports */ } wipe(); touch(); }
-  /** The oldest request whose hook is still alive, or null. Requests whose hook died (Esc, the turn was cancelled) are cleaned up. */
-  function poll() {
+  function prepare() { try { fs.mkdirSync(dir, { recursive: true }); } catch { /* touch() reports */ } rewatch(dir); seen = null; held = true; wipe(); touch(); }
+  /** The oldest request whose hook is still alive, or null. Requests whose hook died (Esc, the turn was cancelled) are cleaned up.
+   *  lazy (the timer): when the last look found no request at all and the OS reported nothing new in the folder (src/lib/file-changes.ts; the heartbeat does not count),
+   *  the folder is not read again until SLOW_MS has passed. While a request is there every look is a full one (its hook may die, or the answer may be picked up). */
+  function poll({ lazy = false } = {}) {
+    const c = dirChangeCount(dir, ["alive"]), t = now();
+    if (lazy && !held && c !== null && c === seen && t - fullAt < SLOW_MS) return null;
+    seen = c; fullAt = t; held = false;
     let best = null;
     for (const n of names()) {
+      if (/\.req\.json$/.test(n)) held = true;
       const m = /^([0-9a-z]+)\.req\.json$/.exec(n); if (!m || !RID.test(m[1])) continue;
       const f = path.join(dir, n); let r; try { r = JSON.parse(fs.readFileSync(f, "utf8")); } catch { continue; }       // half-written: the next tick sees it whole
       if (!r || r.rid !== m[1]) { rm(f); continue; }

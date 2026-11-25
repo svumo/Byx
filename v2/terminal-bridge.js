@@ -11,6 +11,7 @@ const fs = require("fs"), path = require("path"), { execFile } = require("child_
 const { scrubEnv } = require("../child-env");
 const PLAT = require("../src/platform/index.ts");
 const { createTail } = require("../jsonl-tail");
+const { changeCount, SLOW_MS } = require("../src/lib/file-changes.ts");      // a lazy (timer) update skips the files the OS reported no change to
 const { failureOf } = require("../turn-failure");
 const TR = require("./transcript");
 const ACC = require("../accounts");
@@ -77,9 +78,9 @@ function createBridge(o) {
   const toSubs = (w, msg) => { for (const fn of [...w.subs]) send(w, fn, msg); };
 
   // hook events -> failure, permission mode, model (our own read of the events file: terminals.js keeps no failure kind)
-  function readEvents(w, t) {
+  function readEvents(w, t, lazy = false) {
     if (!w.events || w.events.file !== t.eventsFile) w.events = createTail(t.eventsFile);
-    const { lines, reset } = w.events.read(); if (reset) w.failure = null;
+    const { lines, reset } = w.events.read({ lazy }); if (reset) w.failure = null;
     for (const l of lines) {
       let ev; try { ev = JSON.parse(l); } catch { continue; }
       const k = ev.hook_event_name;
@@ -105,21 +106,24 @@ function createBridge(o) {
 
   // ---- transcript tailing (only for terminals someone has open, or asked for in the last minute)
   const hot = (w) => w.subs.size > 0 || now() < w.hotUntil;
-  function syncTranscript(w, t) {
+  function syncTranscript(w, t, lazy = false) {
     if (!t.transcript) return null;
+    const c = changeCount(t.transcript), at = now();
+    if (lazy && c !== null && c === w.trSeen && w.trFile === t.transcript && w.norm && at - w.trFullAt < SLOW_MS) return { reset: false, changed: [] };
+    w.trSeen = c; w.trFullAt = at;
     const r = readTail(w, t.transcript); if (!r) return null;
     if (w.norm && w.norm.title) w.title = w.norm.title;
     return r;
   }
   // Recompute one terminal; tell whoever needs to know (subscribers, everyone for the compact state, web push).
-  function update(w) {
+  function update(w, lazy = false) {
     const t = terms.get(w.id); if (!t) return dropWatcher(w.id);
-    readEvents(w, t);
+    readEvents(w, t, lazy);
     try { sn.scan(w, t); } catch (e) { log("terminal bridge: " + w.id + ": screen: " + e.message); }
     try { followMode(w, t); } catch (e) { log("terminal bridge: " + w.id + ": mode: " + e.message); }
     let items = [];
     if (hot(w)) {
-      const r = syncTranscript(w, t);
+      const r = syncTranscript(w, t, lazy);
       if (r && w.subs.size) { if (r.reset) { const snap = snapshotOf(w, 300); toSubs(w, { type: "v2_term_snapshot", id: w.id, summary: summaryOf(w, t), ...snap }); } else items = r.changed; }
     } else { if (w.norm) { w.norm = null; w.trFile = null; w.trOff = 0; } scanTitle(w, t.transcript, now()); }
     if (items.length && w.subs.size) toSubs(w, { type: "v2_term_items", id: w.id, upserts: items, stats: statsOf(w) });
@@ -135,13 +139,13 @@ function createBridge(o) {
       bcast({ type: "v2_term_state", id: s.id, status: s.status, needs: s.needs, failure: s.failure, name: s.name, project: s.project });
     if (prev) pushFor(w, prev, s);
   }
-  function tick() {
+  function tick(lazy = false) {
     const ids = new Set(); for (const i of terms.list()) { ids.add(i.id); watcherFor(i.id); }
     for (const id of [...W.keys()]) if (!ids.has(id)) dropWatcher(id);
     if (ids.size) notes.forget(ids);                                    // a removed terminal takes its record with it
-    for (const w of W.values()) { try { if (w.subs.size && typeof terms.viewed === "function") terms.viewed(w.id); update(w); } catch (e) { log("terminal bridge: " + w.id + ": " + e.message); } }      // (viewed: a chat open in a browser is not closed for being idle)
+    for (const w of W.values()) { try { if (w.subs.size && typeof terms.viewed === "function") terms.viewed(w.id); update(w, lazy); } catch (e) { log("terminal bridge: " + w.id + ": " + e.message); } }      // (viewed: a chat open in a browser is not closed for being idle)
   }
-  function start() { if (timer) return; notes.seed(); tick(); timer = setInterval(tick, pollMs); if (timer.unref) timer.unref(); }
+  function start() { if (timer) return; notes.seed(); tick(); timer = setInterval(() => tick(true), pollMs); if (timer.unref) timer.unref(); }
   function stop() { if (timer) clearInterval(timer); timer = null; for (const id of [...W.keys()]) dropWatcher(id); }
 
   // ---- snapshots

@@ -107,7 +107,7 @@ export function createClaude(d: ClaudeDeps): Agent {
       if (l.dir) env.CLAUDE_CONFIG_DIR = l.dir;
       if (t.account) { const ae = d.accountEnv(t.account); if (ae.error) throw d.fail(ae.error, { noRetry: true }); Object.assign(env, ae.env); prepareDir(t.account, l.dir); }
     },
-    poll(t, core) { for (const l of t.events.read().lines) { let ev; try { ev = JSON.parse(l); } catch { continue; } core.onEvent(t, ev); } },
+    poll(t, core, o) { for (const l of t.events.read(o).lines) { let ev; try { ev = JSON.parse(l); } catch { continue; } core.onEvent(t, ev); } },
     // A terminal whose Claude says "Not logged in · Run /login" gets a Log in button.
     watch(t, core) {
       if (t.needsChk === t.lastOutAt) return; t.needsChk = t.lastOutAt;

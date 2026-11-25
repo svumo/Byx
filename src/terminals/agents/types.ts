@@ -1,6 +1,6 @@
 // The adapter every CLI implements (claude.ts, copilot.ts, codex.ts). index.ts never asks which CLI a terminal runs: it asks the terminal's adapter.
 import type { Env } from "../../platform/types.ts";
-import type { AgentKind, Core, Term } from "../types.ts";
+import type { AgentKind, Core, Lazy, Term } from "../types.ts";
 
 /** Tokens a turn (or a whole session) used, and the last reply's text, read from the CLI's own session file. */
 export interface Stats { input: number; output: number; cacheWrite: number; cacheRead: number; tokens: number; text: string }
@@ -33,7 +33,7 @@ export interface Agent {
   /** a running terminal picked up again after a restart (tmux): what finish() sets up, without starting anything. Default: finish() with resume. */
   reattach?(t: Term, l: Launch): void;
   /** read what the CLI wrote since the last look and feed it to the status machine (core.onEvent) */
-  poll(t: Term, core: Core): void;
+  poll(t: Term, core: Core, o?: Lazy): void;
   /** on every tick while it runs: what the screen says that the events do not (Claude Code's "Not logged in") */
   watch?(t: Term, core: Core): void;
   /** Claude Code's one-time folder-trust dialog: one step of getting past it (agents/claude.ts) */

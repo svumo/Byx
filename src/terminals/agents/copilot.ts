@@ -72,9 +72,9 @@ export function createCopilot(d: CopilotDeps): Agent {
       const sess = path.join(l.dir, "session-state", t.sid, "events.jsonl");
       t.transcript = sess; t.cop = { tr: createTranslator(), tail: createTail(sess, l.resume && fs.existsSync(sess) ? { lastBytes: 0 } : {}), loginChk: -1 };
     },
-    poll(t, core) {
+    poll(t, core, o) {
       const c = t.cop; if (!c) return;
-      for (const l of c.tail.read().lines) for (const ev of c.tr.push(l)) { try { fs.appendFileSync(t.eventsFile, JSON.stringify(ev) + "\n"); } catch {} core.onEvent(t, ev); }
+      for (const l of c.tail.read(o).lines) for (const ev of c.tr.push(l)) { try { fs.appendFileSync(t.eventsFile, JSON.stringify(ev) + "\n"); } catch {} core.onEvent(t, ev); }
       if (!t.sessionStarted && t.screen && copilotReady(t.screen.lines())) { t.sessionStarted = true; t.idleSince = Date.now(); if (t.status === "starting") { t.status = "idle"; core.notify(t, { type: "state", info: core.info(t) }); } }
       if (t.screen && t.lastOutAt !== c.loginChk) { c.loginChk = t.lastOutAt; const now = COPILOT_NOT_LOGGED.test(t.screen.lines().join("\n")); if (now !== t.needsLogin) { t.needsLogin = now; core.notify(t, { type: "state", info: core.info(t) }); } }
     },

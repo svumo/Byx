@@ -104,7 +104,7 @@ export function createCodex(d: CodexDeps): Agent {
       env.CODEX_HOME = dir;      // the folder the codex program keeps its own login and session files in; only the first line of a rollout file is read here, and the rollout file is tailed
       t.transcript = file; t.cdx = { tr: createTranslator(), dir, found: !!file, nextLook: 0, loginChk: -1, tail: file ? createTail(file, { lastBytes: 0 }) : null };
     },
-    poll(t, core) {
+    poll(t, core, o) {
       const c = t.cdx; if (!c) return;
       if (!c.found && Date.now() >= c.nextLook) {
         c.nextLook = Date.now() + 1000;
@@ -112,7 +112,7 @@ export function createCodex(d: CodexDeps): Agent {
         const hit = CS.discover(c.dir, { since: t.launchedAt, cwd: t.cwd, claimed } as Parameters<typeof CS.discover>[1]);
         if (hit) { c.found = true; t.transcript = hit.file; t.sid = hit.sid; c.tail = createTail(hit.file); core.persist(); }
       }
-      if (c.tail) for (const l of c.tail.read().lines) for (const ev of c.tr.push(l)) { try { fs.appendFileSync(t.eventsFile, JSON.stringify(ev) + "\n"); } catch {} core.onEvent(t, ev); }
+      if (c.tail) for (const l of c.tail.read(o).lines) for (const ev of c.tr.push(l)) { try { fs.appendFileSync(t.eventsFile, JSON.stringify(ev) + "\n"); } catch {} core.onEvent(t, ev); }
       // ready: the footer is up and the screen has been still for a moment (the sign-in screen can follow the splash)
       if (!t.sessionStarted && t.screen && Date.now() - (t.lastOutAt || 0) >= 1500 && codexReady(t.screen.lines())) { t.sessionStarted = true; t.idleSince = Date.now(); if (t.status === "starting") { t.status = "idle"; core.notify(t, { type: "state", info: core.info(t) }); } }
       if (t.screen && t.lastOutAt !== c.loginChk) { c.loginChk = t.lastOutAt; const now = CODEX_NOT_LOGGED.test(t.screen.lines().join("\n")); if (now !== t.needsLogin) { t.needsLogin = now; if (now && !c.found) { t.sessionStarted = false; if (t.status === "idle") t.status = "starting"; } core.notify(t, { type: "state", info: core.info(t) }); } }

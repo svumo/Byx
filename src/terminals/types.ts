@@ -22,11 +22,13 @@ export interface PtyLib { spawn(file: string, args: string[], opts: { name: stri
 export interface Screen { write(d: string): void; lines(): string[]; resize(cols: number, rows: number): void; dispose(): void }
 
 /** jsonl-tail.js */
-export interface Tail { file?: string; read(): { lines: string[]; reset?: boolean } }
+/** lazy: the timer's read, which may skip a file the OS reported no change to (jsonl-tail.js) */
+export interface Lazy { lazy?: boolean }
+export interface Tail { file?: string; read(o?: Lazy): { lines: string[]; reset?: boolean } }
 
 /** A held permission request (terminal-perm.js), plus what the screen watch has learned about it. */
 export interface PermReq { rid: string; tool?: string; label?: string; at?: number; canAlways?: boolean; seen?: boolean; gone?: number; [k: string]: unknown }
-export interface PermBroker { prepare(): void; touch(): void; poll(): PermReq | null; answer(rid: string, a: { behavior: string; message?: string; always?: boolean }): boolean; releaseAll(): void }
+export interface PermBroker { prepare(): void; touch(o?: Lazy): void; poll(o?: Lazy): PermReq | null; answer(rid: string, a: { behavior: string; message?: string; always?: boolean }): boolean; releaseAll(): void }
 
 export interface NeedsInput { type: string; message?: string; at?: number; hook?: boolean; [k: string]: unknown }
 export type Msg = { type: string; [k: string]: unknown };

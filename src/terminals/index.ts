@@ -33,7 +33,7 @@ import { counts, fullMessage, idleSince, idleToClose, pickRecycle, readLimits } 
 import { createTmux, instanceLock, serverProfile, tmuxWanted } from "./tmux.ts";
 import type { Pane, Tmux } from "./tmux.ts";
 import { fail } from "./text.ts";
-import type { Core, Msg, PtyLib, Screen, Term } from "./types.ts";
+import type { Core, Lazy, Msg, PtyLib, Screen, Term } from "./types.ts";
 
 const { createTail } = jsonlTail;
 
@@ -133,7 +133,7 @@ export function createTerminals(o: TerminalsOpts) {
 
   const status = createStatus({ get, agentOf, notify, info, persist, log });
   const core: Core = { T, dataDir, env: envOf, log, notify, info, persist, onEvent: status.onEvent, modes, allowBypass };
-  const pollEvents = (t: Term) => agentOf(t).poll(t, core);
+  const pollEvents = (t: Term, o?: Lazy) => agentOf(t).poll(t, core, o);
   const input = createInput({ core, get, agentOf, pollEvents, pasteWaitMs, pasteQuietMs, quietMs, idleGoMs, autoTrust: autoTrustDefault });
 
   const runner = createPtyRunner({ pty: o.pty, killPtyGroup: o.killPtyGroup, screen: o.screen, notify, syncPid: status.syncPid, tmux,
@@ -142,11 +142,13 @@ export function createTerminals(o: TerminalsOpts) {
       notify(t, { type: "exit", info: info(t) }); persist(); log("terminal " + t.id + " exited code=" + t.exitCode);
     } });
 
-  function tick() {
+  // lazy: the timer's tick, whose reads skip the files the OS reported no change to (src/lib/file-changes.ts, at least one full read every 2 s); _poll() reads everything
+  function tick(lazy = false) {
+    const o = { lazy };
     for (const t of T.values()) if (t.p) {
       status.syncPid(t);
-      pollEvents(t);
-      status.permPoll(t);
+      pollEvents(t, o);
+      status.permPoll(t, o);
       const a = agentOf(t); if (a.watch) a.watch(t, core);
     }
     if (limits.idleCloseMs > 0 && Date.now() >= idleCheckAt) { idleCheckAt = Date.now() + 15000; for (const t of idleToClose(T.values(), { now: Date.now(), idleCloseMs: limits.idleCloseMs, queued })) closeIdle(t, "idle"); }
@@ -158,7 +160,7 @@ export function createTerminals(o: TerminalsOpts) {
     const what = "Closed terminal " + t.id + " (" + t.name + ") after " + mins + " minute" + (mins === 1 ? "" : "s") + " idle" + (why === "recycled" ? ", to make room for a new chat (" + limits.max + " may run at once)" : "") + ". Resume it to continue";
     log("terminals: " + what); try { audit({ kind: "terminal", what, who: "byx", res: "ok" }); } catch { /* the audit tap must never break a close */ }
   }
-  const ensureTimer = () => { if (!timer) { timer = setInterval(tick, pollMs); if (timer.unref) timer.unref(); } };
+  const ensureTimer = () => { if (!timer) { timer = setInterval(() => tick(true), pollMs); if (timer.unref) timer.unref(); } };
 
   // ---- process
   function launch(t: Term, { resume }: { resume: boolean }) {
@@ -287,5 +289,5 @@ export function createTerminals(o: TerminalsOpts) {
   const { liveOwn, outside, takeOver, closeOutside } = glue;
   const { typeLine, waitReady, submit } = input;
   const { interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted } = status;
-  return { detach, orphans, stopOrphan, capacity, viewed, setQueued: (fn: (id: string) => boolean) => { queued = typeof fn === "function" ? fn : () => false; }, limits, modes, allowBypass, liveOwn, outside, takeOver, closeOutside, available, create, setModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, _poll: tick, _T: T };
+  return { detach, orphans, stopOrphan, capacity, viewed, setQueued: (fn: (id: string) => boolean) => { queued = typeof fn === "function" ? fn : () => false; }, limits, modes, allowBypass, liveOwn, outside, takeOver, closeOutside, available, create, setModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, _poll: () => tick(false), _T: T };
 }
