@@ -37,7 +37,7 @@ if (OUT && /server\.js$/.test(process.argv[1] || "")) {
     const line = { t: Date.now(), rss: mu.rss, heap: mu.heapUsed, ext: mu.external, cpu: Math.round((c.user + c.system) / wall * 1000) / 10,
       lag: { p50: pct(sec, 50), p99: pct(sec, 99), max: sec.count ? ms(sec.max) : 0 }, run: { p50: pct(run, 50), p99: pct(run, 99), max: run.count ? ms(run.max) : 0, n: run.count }, fds: fds() };
     sec.reset();
-    try { fs.appendFileSync(OUT, JSON.stringify(line) + "\n"); } catch { /* the load test is gone */ }
+    fs.appendFile(OUT, JSON.stringify(line) + "\n", () => { /* the load test is gone */ });      // (asynchronous: a slow disk must not show up as the server's own lag)
   }, 1000);
   iv.unref();
   fs.mkdirSync(path.dirname(OUT), { recursive: true });

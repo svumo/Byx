@@ -13,4 +13,15 @@ p.samples.forEach((id, i) => {
   const seen = new Set(); for (let x = id; x != null; x = parent.get(x)) { const k = name(byId.get(x)); if (seen.has(k)) continue; seen.add(k); total.set(k, (total.get(k) || 0) + dt); }
 });
 const top = (m) => [...m].sort((a, b) => b[1] - a[1]).slice(0, N).map(([k, v]) => (v / all * 100).toFixed(1).padStart(5) + "%  " + v.toFixed(0).padStart(7) + " ms  " + k).join("\n");
+// The longest stretches without an idle sample (the event loop blocked): their length and the stack seen most in them.
+const stretches = []; let cur = null;
+p.samples.forEach((id, i) => {
+  const dt = (p.timeDeltas[i] || 0) / 1000, n = byId.get(id), idle = n.callFrame.functionName === "(idle)";
+  if (idle) { if (cur) { stretches.push(cur); cur = null; } return; }
+  if (!cur) cur = { ms: 0, stacks: new Map() };
+  cur.ms += dt; const st = []; for (let x = id; x != null && st.length < 8; x = parent.get(x)) st.push(name(byId.get(x))); const k = st.join(" < "); cur.stacks.set(k, (cur.stacks.get(k) || 0) + dt);
+});
+if (cur) stretches.push(cur);
+const longest = stretches.sort((a, b) => b.ms - a.ms).slice(0, 8).map((s) => s.ms.toFixed(0).padStart(7) + " ms  " + [...s.stacks].sort((a, b) => b[1] - a[1])[0][0]).join("\n");
+process.stdout.write("longest busy stretches:\n" + longest + "\n\n");
 process.stdout.write("profile: " + all.toFixed(0) + " ms\n\nself:\n" + top(self) + "\n\ntotal:\n" + top(total) + "\n");
