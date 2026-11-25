@@ -97,7 +97,8 @@ function createBridge(o) {
   // changes nothing); a hook's permission_mode says the same when there is no emulator. Never while the bridge itself is restarting the terminal for a mode change.
   function followMode(w, t) {
     if (w.cop || !t.p || restarts.busy(t.id)) { w.modeSeen = null; return; }
-    const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null, seen = rows ? modeOfRows(rows) : null;
+    const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null, seen = !rows ? null : rows === w.modeRows ? w.modeOf : modeOfRows(rows);      // the same rows (an unchanged screen): the same footer
+    w.modeRows = rows; w.modeOf = seen;
     let m = null;
     if (seen) { if (seen === w.modeSeen) m = seen; w.modeSeen = seen; } else { w.modeSeen = null; m = w.permMode; }       // no footer on the screen (a dialog is open, or no emulator): the hook's value
     if (!m) return;

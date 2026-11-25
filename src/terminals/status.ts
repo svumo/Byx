@@ -21,6 +21,8 @@ export function createStatus(d: StatusDeps) {
   const { get, notify, info, persist, log } = d;
   const state = (t: Term): void => notify(t, { type: "state", info: info(t) });
   const touch = (t: Term): void => { t.lastActiveAt = Date.now(); persist(); };
+  const shownMemo = new WeakMap<Term, { rows: readonly string[]; shown: boolean }>();      // permPoll: was a dialog on these rows
+
   function onEvent(t: Term, ev: HookEvent): void {
     t.lastEventAt = Date.now();
     if (ev.session_id && ev.session_id !== t.sid && /^[0-9a-f-]{36}$/i.test(ev.session_id) && d.agentOf(t).adoptsSid) { t.sid = ev.session_id; persist(); }
@@ -71,7 +73,7 @@ export function createStatus(d: StatusDeps) {
     // is then gone for a moment, the question was answered elsewhere; hand the hook back (it prints nothing) and drop the card.
     const p = t.permReq;
     if (p && t.screen) {
-      let shown = false; try { shown = !!DIALOG.parseScreen(t.screen.lines()); } catch { /* no rows: unknown */ }
+      let shown = false; try { const rows = t.screen.lines(), m = shownMemo.get(t); shown = m && m.rows === rows ? m.shown : !!DIALOG.parseScreen(rows); shownMemo.set(t, { rows, shown }); } catch { /* no rows: unknown */ }      // an unchanged screen (v2/screen.js) is not parsed again
       if (shown) { p.seen = true; p.gone = 0; }
       else if (p.seen && (p.gone = (p.gone || 0) + 1) >= 4) { t.perm.answer(p.rid, { behavior: "defer" }); t.permReq = null; t.needsInput = null; state(t); }
     }

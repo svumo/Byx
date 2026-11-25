@@ -109,8 +109,11 @@ export function createClaude(d: ClaudeDeps): Agent {
     },
     poll(t, core, o) { for (const l of t.events.read(o).lines) { let ev; try { ev = JSON.parse(l); } catch { continue; } core.onEvent(t, ev); } },
     // A terminal whose Claude says "Not logged in · Run /login" gets a Log in button.
+    // While output streams (a busy turn) it looks at most once a second; once the output stops, at once.
     watch(t, core) {
-      if (t.needsChk === t.lastOutAt) return; t.needsChk = t.lastOutAt;
+      if (t.needsChk === t.lastOutAt) return;
+      const now0 = Date.now(); if (now0 - (t.needsChkAt || 0) < 1000 && now0 - t.lastOutAt < 300) return;
+      t.needsChk = t.lastOutAt; t.needsChkAt = now0;
       const now = /Notloggedin[·.\-•]*Run\/login/i.test(stripAnsi(t.buf.slice(-3000)).replace(/\s+/g, ""));
       if (now !== t.needsLogin) { t.needsLogin = now; core.notify(t, { type: "state", info: core.info(t) }); }
     },
