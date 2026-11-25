@@ -701,7 +701,9 @@ const SID = "S-1-5-21-111-222-333-1001";
 function aclProblems(file) {
   if (process.platform !== "win32") {
     const m = fs.statSync(file).mode & 0o777, bad = m & 0o077 ? ["mode " + m.toString(8)] : [];
-    if (process.platform === "darwin") for (const line of cp.execFileSync("/bin/ls", ["-led", file], { encoding: "utf8" }).split("\n").slice(1)) if (/^\s*\d+:\s/.test(line)) bad.push("acl " + line.trim());
+    // macOS: any ACL entry is a problem, except the owner-only pair secure-file.js puts on a folder (the owner allowed, everyone denied), which only narrows access
+    const me = os.userInfo().username, ours = (l) => new RegExp("^\\s*\\d+:\\s+(user:" + me.replace(/[.]/g, "\\.") + " (inherited )?allow|group:everyone (inherited )?deny) ").test(l);
+    if (process.platform === "darwin") for (const line of cp.execFileSync("/bin/ls", ["-led", file], { encoding: "utf8" }).split("\n").slice(1)) if (/^\s*\d+:\s/.test(line) && !ours(line)) bad.push("acl " + line.trim());
     return bad;
   }
   const out = cp.execFileSync(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "icacls.exe"), [file], { encoding: "utf8" });
@@ -772,14 +774,23 @@ test("SG-6 (POSIX, real): lockDownDir tightens the files already there and leave
 test("SG-6 (macOS, unit): every ACL entry is removed with /bin/chmod -N from a locked file, the folder and what is in it (never a link); a failure still leaves the mode bits; other systems never run it", (t) => {
   const d = tmp(t), sub = path.join(d, "sub"), f = path.join(sub, "b.json"); fs.mkdirSync(sub); fs.writeFileSync(path.join(d, "a.json"), "{}"); fs.writeFileSync(f, "{}");
   const outside = path.join(tmp(t), "outside.txt"); fs.writeFileSync(outside, "x"); let linked = false; try { fs.symlinkSync(outside, path.join(d, "link")); linked = true; } catch { /* no link rights here (Windows) */ }
-  const calls = [], modes = [], mac = { platform: "darwin", getuid: () => 501, statSync: () => ({ uid: 501 }), chmodSync: (p, m) => modes.push([p, m]), execFileSync: (file, args, opts) => { calls.push({ file, args, opts }); } };
+  const calls = [], modes = [], mac = { platform: "darwin", user: "me", getuid: () => 501, statSync: () => ({ uid: 501 }), chmodSync: (p, m) => modes.push([p, m]), execFileSync: (file, args, opts) => { calls.push({ file, args, opts }); } };
   lockDownFile(f, mac);
   assert.deepEqual(modes, [[f, 0o600]], "the mode bits first"); assert.deepEqual(calls.map((c) => [c.file, c.args]), [["/bin/chmod", ["-N", "--", f]]], "then the ACL is removed, by the full path to chmod, with '--' before the path");
   assert.equal(calls[0].opts.stdio, "ignore"); assert.ok(calls[0].opts.env && !calls[0].opts.shell, "a scrubbed environment and no shell");
+  // a folder: the ACL comes off it and what is in it, then the folder gets the inherited owner-allow, everyone-deny pair (in that order: the owner's entry first)
+  const RIGHTS = "read,write,execute,delete,append,readattr,writeattr,readextattr,writeextattr,readsecurity,writesecurity,chown,list,search,add_file,add_subdirectory,delete_child,file_inherit,directory_inherit";
+  const PAIR = [["+a", "user:me allow " + RIGHTS, d], ["+a#", "1", "everyone deny " + RIGHTS, d]];
   calls.length = 0; lockDownDir(d, { ...mac, children: true });
-  assert.equal(calls.length, 1, "one call for the whole folder (paths are batched)"); assert.equal(calls[0].file, "/bin/chmod"); assert.deepEqual(calls[0].args.slice(0, 2), ["-N", "--"]);
+  assert.equal(calls.length, 3, "one chmod -N for the whole folder (paths are batched), then the pair"); assert.equal(calls[0].file, "/bin/chmod"); assert.deepEqual(calls[0].args.slice(0, 2), ["-N", "--"]);
+  assert.deepEqual(calls.slice(1).map((c) => [c.file, c.args]), PAIR.map((a) => ["/bin/chmod", a]), "then the inherited pair, by the full path to chmod");
+  assert.ok(calls.every((c) => c.opts.stdio === "ignore" && c.opts.env && !c.opts.shell));
   assert.deepEqual(calls[0].args.slice(2).map((p) => path.relative(d, p).replace(/\\/g, "/")).sort(), ["", "a.json", "sub", "sub/b.json"], "the folder and everything in it, never the link" + (linked ? "" : " (no link made on this machine)"));
-  calls.length = 0; lockDownDir(d, mac); assert.deepEqual(calls.map((c) => c.args), [["-N", "--", d]], "a test that fakes chmodSync without children sees the folder only");
+  calls.length = 0; lockDownDir(d, mac); assert.deepEqual(calls.map((c) => c.args), [["-N", "--", d], ...PAIR], "a test that fakes chmodSync without children sees the folder only");
+  // a user name chmod could misread gets no pair (the mode bits still keep others out); a pair that fails half way is removed again
+  calls.length = 0; lockDownDir(d, { ...mac, user: "-x y" }); assert.deepEqual(calls.map((c) => c.args), [["-N", "--", d]], "no pair for an odd user name");
+  calls.length = 0; lockDownDir(d, { ...mac, execFileSync: (file, args) => { calls.push({ args }); if (args[0] === "+a#") throw new Error("chmod: Invalid argument"); } });
+  assert.deepEqual(calls.map((c) => c.args), [["-N", "--", d], PAIR[0], PAIR[1], ["-N", "--", d]], "a half-made pair is taken off again");
   // best effort: chmod -N failing never stops the lock or the write, and the mode bits are still set
   const failing = { ...mac, execFileSync: () => { throw new Error("chmod: Operation not supported"); } };
   modes.length = 0; lockDownFile(f, failing); lockDownDir(d, failing); assert.deepEqual(modes.map((x) => x[1]), [0o600, 0o700]);
@@ -789,7 +800,7 @@ test("SG-6 (macOS, unit): every ACL entry is removed with /bin/chmod -N from a l
   assert.deepEqual(seen, [""], "stripped before the secret is written");
   // many paths: batched, and each batch has '--' before its paths
   for (let i = 0; i < 450; i++) fs.writeFileSync(path.join(sub, "n" + i), "");
-  calls.length = 0; lockDownDir(d, { ...mac, children: true }); assert.equal(calls.length, 3, "200 paths per call"); assert.ok(calls.every((c) => c.args[0] === "-N" && c.args[1] === "--"));
+  calls.length = 0; lockDownDir(d, { ...mac, children: true }); const strips = calls.filter((c) => c.args[0] === "-N"); assert.equal(strips.length, 3, "200 paths per call"); assert.ok(strips.every((c) => c.args[1] === "--")); assert.equal(calls.length, 5, "and the pair once");
   // Linux and Windows never run chmod -N
   for (const platform of ["linux", "win32"]) {
     const ran = []; const o = { platform, sid: SID, chmodSync: () => {}, children: true, execFileSync: (file, args) => { ran.push(file); } };
@@ -832,10 +843,13 @@ test("SG-6: with the real tools, every file Byx keeps a secret in ends up readab
   assert.deepEqual(aclProblems(s.data), [], "the data folder"); const audit = path.join(s.data, "audit.jsonl"); assert.ok(fs.existsSync(audit), "the unlock was audited"); assert.deepEqual(aclProblems(audit), [], "audit log");
   const later = path.join(s.data, "made-later.json"); fs.writeFileSync(later, "{}");
   if (process.platform === "darwin") {
-    // macOS has no default ACL that narrows the mode bits of a file another program makes later (an inherited "everyone deny" would lock the owner out too),
-    // so the folder is what keeps it: 700 with no ACL entry, and the new file inherits no ACL entry from it. Byx's own files are 600 through umask 077 (SG-6 above).
-    assert.equal(fs.statSync(s.data).mode & 0o777, 0o700, "the data folder is the owner's only, so nothing made in it later can be reached by anyone else");
-    assert.deepEqual(aclProblems(later).filter((x) => x.startsWith("acl ")), [], "a file created in the data folder after startup inherits no ACL entry");
+    // macOS has no default ACL that narrows the mode bits of a file another program makes later, so the folder passes on an owner-allow, everyone-deny pair
+    // (secure-file.js): the new file keeps its 644 but nobody else gets in. The folder is 700 as well. Byx's own files are 600 through umask 077 (SG-6 above).
+    assert.equal(fs.statSync(s.data).mode & 0o777, 0o700, "the data folder is the owner's only");
+    assert.deepEqual(aclProblems(later).filter((x) => x.startsWith("acl ")), [], "a file created in the data folder after startup inherits no other ACL entry");
+    const le = cp.execFileSync("/bin/ls", ["-led", later], { encoding: "utf8" });
+    assert.match(le, /group:everyone inherited deny read,write/, "it inherits the everyone-deny entry"); assert.match(le, new RegExp("user:" + os.userInfo().username.replace(/[.]/g, "\\.") + " inherited allow read,write"), "and the owner's allow entry before it");
+    assert.equal(fs.readFileSync(later, "utf8"), "{}", "the owner still reads it");
   } else assert.deepEqual(aclProblems(later), [], "a file created in the data folder after startup");
   // 6. the passkey store: the real save() path (a registered credential writes the cookie secret)
   const { SoftAuth } = require("./softauth"), CTX = { rpId: "box.example.ts.net", origins: ["https://box.example.ts.net:8443"] }, WHO = "me@example.com|100.1.1.1";

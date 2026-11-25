@@ -6,7 +6,7 @@
 //   elsewhere: chmod 600 (700 for a folder). A folder also has what is already in it tightened (group and others lose every permission bit; links are never followed),
 //            and on Linux, where the acl tools are installed, a default ACL (owner only) so that a file another program creates in it later is owner-only too: the
 //            counterpart of the inherited ACL on Windows. On macOS every ACL entry is removed (chmod -N) from the file, the folder and what is in it: an allow
-//            entry there bypasses the mode bits. A folder that belongs to another user is refused (code EOWNER), never taken over.
+//            entry there bypasses the mode bits; then the folder gets an inherited owner-allow, everyone-deny pair, macOS's counterpart. A folder that belongs to another user is refused (code EOWNER), never taken over.
 //   ownerOnlyProcess()   server.js, first thing: umask 077, so every file and folder this process creates is its owner's only, and a data folder owned by another
 //                        user ends the process with a clear message (POSIX) instead of being used.
 // It FAILS CLOSED: if the permissions cannot be set, the secret is not written (writeSecretFile deletes what it started and throws). It never logs or throws file CONTENT.
@@ -51,6 +51,21 @@ function stripAcl(paths, o) {
   for (let i = 0; i < paths.length; i += 200) {
     try { run("/bin/chmod", ["-N", "--", ...paths.slice(i, i + 200)], { stdio: "ignore", env: scrubEnv(process.env) }); } catch { /* not ours, gone, or no ACL support: the mode bits still apply */ }
   }
+}
+// macOS: what another program creates in a locked folder later is owner-only too, through an inherited ACL: the owner allowed every right, then everyone denied every
+// right. macOS reads the entries in order and the first entry that names a right decides it, so the owner keeps everything and everyone else is refused whatever
+// the new file's mode bits say (an "everyone deny" alone would shut the owner out as well). The counterpart of the default ACL on Linux. Best effort: on failure the
+// entries are removed again and the folder's 700 still keeps others out. A secret file itself has the inherited pair removed (lockDownFile), so it is a plain 600.
+const MAC_RIGHTS = "read,write,execute,delete,append,readattr,writeattr,readextattr,writeextattr,readsecurity,writesecurity,chown,list,search,add_file,add_subdirectory,delete_child,file_inherit,directory_inherit";
+function inheritOwnerOnly(dir, o) {
+  const run = (o && o.execFileSync) || cp.execFileSync, user = (o && o.user) || require("os").userInfo().username, target = path.resolve(dir);
+  if (!/^[A-Za-z0-9._-]+$/.test(user)) return false;                  // a name chmod could read as something else: leave it to the mode bits
+  const opts = { stdio: "ignore", env: scrubEnv(process.env) };
+  try {
+    run("/bin/chmod", ["+a", "user:" + user + " allow " + MAC_RIGHTS, target], opts);
+    run("/bin/chmod", ["+a#", "1", "everyone deny " + MAC_RIGHTS, target], opts);      // at index 1, after the owner's entry (+a alone would put a deny first)
+    return true;
+  } catch { try { run("/bin/chmod", ["-N", "--", target], opts); } catch { /* the mode bits still apply */ } return false; }
 }
 function lockDownFile(file, o) {
   if (!isWin(o)) { ((o && o.chmodSync) || fs.chmodSync)(file, 0o600); if (isMac(o)) stripAcl([file], o); return; }
@@ -98,7 +113,7 @@ function lockDownDir(dir, o) {
     const kids = isMac(o) ? [] : null;
     if (!(o && o.chmodSync) || (o && o.children)) tightenTree(dir, chmod, kids);      // a test that fakes chmodSync sees the folder call only, unless it asks for the children too
     if (((o && o.platform) || process.platform) === "linux") defaultAcl(dir, o);
-    if (kids) stripAcl([dir, ...kids], o);
+    if (kids) { stripAcl([dir, ...kids], o); inheritOwnerOnly(dir, o); }
     return;
   }
   acl(dir, true, o);

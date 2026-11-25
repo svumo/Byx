@@ -7,12 +7,13 @@
 //   node scripts/parity/shots.js --out local/parity/<os> [--chrome <path to chrome>] [--widths 390,1280] [--screens fleet,chat]
 //
 // It needs the built console (npm run web:build). Chrome runs headless with its own fixed profile folder under the temp folder (a new folder per run makes
-// Windows count a failed logon each time: chrome-profile.js), with font hinting, subpixel positioning and LCD text off, so that what is left between two OSes is
+// Windows count a failed logon each time: chrome-profile.js withProfile), with font hinting and LCD text off (subpixel positioning stays on: see docs/platform-differences.md), so that what is left between two OSes is
 // the rasteriser's anti-aliasing (look.textRaster in test/parity/differences.js). Exit code: 0, or 1 when any text was drawn with a font that is not bundled.
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process"), http = require("http");
 const PLAT = require("../../src/platform/index.ts");
 const { connect } = require("../../v2/cdp");
 const { expect } = require("../../test/parity/differences");
+const { withProfile } = require("../../chrome-profile");
 
 const ROOT = path.join(__dirname, "..", "..");
 const NOW = 1795600000000;      // the fake data's clock and the page's (a fixed moment, so "2 min ago" is the same everywhere)
@@ -54,12 +55,13 @@ async function main() {
   let bad = 0;
   // Two Chrome runs: the phone width with touch (no hover, a coarse pointer), the others with a mouse. Both are pinned with --blink-settings, since a headless
   // Chrome otherwise takes them from the machine (a Linux container has no mouse, so it said "no hover" and the sidebar drew its touch buttons).
-  const profile = path.join(os.tmpdir(), "byx-parity-chrome" + uid);
+  const profileBase = path.join(os.tmpdir(), "byx-parity-chrome" + uid);
   for (const group of [{ touch: true, widths: widths.filter((w) => w < 500) }, { touch: false, widths: widths.filter((w) => w >= 500) }]) {
   if (!group.widths.length) continue;
+  await withProfile("shots", async (profile) => {
   // Chrome: a fixed profile folder (see the header), headless, text rendering made as plain as Chrome allows
   await PLAT.killProfileHolders(profile).catch(() => {});
-  fs.mkdirSync(profile, { recursive: true }); try { fs.unlinkSync(path.join(profile, "DevToolsActivePort")); } catch { /* none */ }
+  try { fs.unlinkSync(path.join(profile, "DevToolsActivePort")); } catch { /* none */ }
   const input = group.touch ? "primaryHoverType=1,availableHoverTypes=1,primaryPointerType=2,availablePointerTypes=2" : "primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4";
   const flags = ["--blink-settings=" + input, "--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking",
     "--disable-component-update", "--password-store=basic", "--use-mock-keychain", "--hide-scrollbars", "--mute-audio", "--force-device-scale-factor=1", "--force-color-profile=srgb", "--font-render-hinting=none",
@@ -130,6 +132,7 @@ async function main() {
   }
   cdp.close(); try { browser.kill(); } catch { /* gone */ }
   await PLAT.killProfileHolders(profile).catch(() => {});
+  }, { base: profileBase });
   }
   fs.writeFileSync(path.join(out, "report.json"), JSON.stringify(report, null, 1) + "\n");
   console.log("chrome " + report.chrome + ", " + Object.keys(report.screens).length + " screenshots in " + out + (bad ? ", " + bad + " with a font that is not bundled" : ", every text run drawn with a bundled font"));

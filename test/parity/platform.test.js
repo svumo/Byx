@@ -59,6 +59,8 @@ test("parity: a secret file ends up owner-only, through the table's mechanism (p
 test("parity: --install-service / --uninstall-service use the table's service manager (platform.service); nothing real is run", async (t) => {
   const { run } = require("../../start");
   const home = tmp(t, "byx-par-svc-"), calls = [], out = [];
+  // an installed service in the temp home (the unit or the plist), so that uninstall reaches the service manager; execFile is a fake, so nothing real runs
+  for (const f of [path.join(home, ".config", "systemd", "user", "byx.service"), path.join(home, "Library", "LaunchAgents", "com.byx.server.plist")]) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, "test\n"); }
   const r = await run(["--uninstall-service"], { platform: process.platform, env: { HOME: home, USERPROFILE: home, PATH: "" }, home, dataDir: path.join(home, "data"), out: (s) => out.push(s), err: (s) => out.push(s),
     execFile: async (file, args) => { calls.push(path.basename(String(file))); return { stdout: "", stderr: "" }; }, uid: 1000 });
   const how = r.code === 2 && /is for Linux \(a systemd user service\) and macOS \(a launchd user agent\)/.test(out.join("\n")) ? "refused"
