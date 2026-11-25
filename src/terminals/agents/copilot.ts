@@ -1,0 +1,83 @@
+// GitHub Copilot CLI (account kind "copilot"). On Windows it is an npm .cmd shim, which node-pty starts fine.
+// Copilot has no hooks: it writes its own session log (<COPILOT_HOME>/session-state/<sid>/events.jsonl), which poll() translates into the hook-style events a Claude
+// terminal gets (copilot-events.js) and appends to <id>.events.jsonl, so the bridge reads permission mode, model and failures from one place for every CLI.
+import fs from "node:fs";
+import path from "node:path";
+import copilotEvents from "../../../copilot-events.js";
+import jsonlTail from "../../../jsonl-tail.js";
+import * as PLAT from "../../platform/index.ts";
+import type { Env } from "../../platform/types.ts";
+import type { Term } from "../types.ts";
+import { CLAUDE_ONLY_MODEL, emptyStats } from "./types.ts";
+import type { Agent, Stats } from "./types.ts";
+
+const { createTranslator } = copilotEvents, { createTail } = jsonlTail;
+
+export function findCopilot(env: Env = process.env): string | null {
+  if (env.BYX_COPILOT_BIN && fs.existsSync(env.BYX_COPILOT_BIN)) return env.BYX_COPILOT_BIN;
+  return PLAT.findBinary("copilot", { env, shims: true });
+}
+// Byx never reads a GitHub token and never passes one on. A host GH_TOKEN / GITHUB_TOKEN would outrank Copilot's own stored login, so it is dropped here:
+// the terminal uses whatever login the copilot program already has in COPILOT_HOME (which this module sets, and never opens).
+export function copilotEnv(base: Env | null | undefined): Record<string, string> {
+  const e: Record<string, string> = {};
+  for (const [k, v] of Object.entries(base || {})) { if (/^(?:GH_TOKEN|GITHUB_TOKEN)$/i.test(k) || /^COPILOT_HOME$/i.test(k)) continue; if (v != null) e[k] = String(v); }
+  return e;
+}
+export const COPILOT_NOT_LOGGED = /Please use \/login to sign in|You must be logged in to send messages/i;
+// Copilot is ready for a first message when its status bar offers "/ commands" and no turn is running (events.jsonl does not exist before the first message).
+export const copilotReady = (rows: string[]): boolean => { const s = rows.join("\n"); return /\/\s*commands/.test(s) && !/ctrl\+c\s*interrupt/i.test(s) && /❯/.test(s); };
+
+// Tokens a Copilot session used from `fromByte` on: one session.usage_record per model call (inputTokens already includes the cache).
+export function copilotStats(file: string, fromByte = 0): Stats {
+  const out = emptyStats();
+  let raw: string; try { const b = fs.readFileSync(file); raw = (fromByte > 0 ? b.subarray(fromByte) : b).toString("utf8"); } catch { return out; }
+  for (const line of raw.split("\n")) {
+    if (!line || line.charCodeAt(0) !== 123) continue;
+    let j; try { j = JSON.parse(line); } catch { continue; }
+    const d = j && j.data;
+    if (j.type === "session.usage_record" && d && d.usage) { const u = d.usage, cr = u.cacheReadTokens || 0, cw = u.cacheWriteTokens || 0; out.input += Math.max(0, (u.inputTokens || 0) - cr - cw); out.output += u.outputTokens || 0; out.cacheRead += cr; out.cacheWrite += cw; }
+    else if (j.type === "assistant.message" && d && typeof d.content === "string" && d.content.trim() && !(Array.isArray(d.toolRequests) && d.toolRequests.length)) out.text = d.content;
+  }
+  out.tokens = out.input + out.output + out.cacheWrite; return out;
+}
+
+export interface CopilotDeps { dataDir: string; modes: () => string[]; fail: (msg: string, extra?: { code?: string; noRetry?: boolean }) => Error }
+
+export function createCopilot(d: CopilotDeps): Agent {
+  return {
+    kind: "copilot",
+    label: "copilot",
+    find: findCopilot,
+    notFound: "copilot executable not found (npm i -g @github/copilot, or set BYX_COPILOT_BIN)",
+    adoptsSid: false,
+    interruptKey: "\x03",      // Copilot: Ctrl+C once stops a running turn (Esc does nothing there)
+    notLoggedMsg: () => "Copilot is not signed in on this machine. Run `copilot login` in a terminal (or /login in a Copilot chat), then try again",
+    // Copilot launch flags. Modes: plan -> --mode plan, bypass -> --allow-all-tools (only with BYX_ALLOW_BYPASS=1), anything else asks each time. The model
+    // is a flag (a change restarts the terminal); no model = Copilot's Auto. term-images is the folder chat pictures are saved in: without --add-dir
+    // Copilot stops on an "Allow path access" prompt when the prompt names one.
+    args(t, l) {
+      const a = ["--no-auto-update"]; if (l.resume) a.push("--resume=" + t.sid); else a.push("--session-id", t.sid);
+      if (t.model && t.model !== "auto" && !CLAUDE_ONLY_MODEL.test(t.model)) a.push("--model", t.model);      // not Claude Code's own aliases ("sonnet"): Copilot says Model "sonnet" is not available
+      const mode = d.modes().includes(t.permissionMode) ? t.permissionMode : "default";
+      if (mode === "plan") a.push("--mode", "plan"); else if (mode === "bypassPermissions") a.push("--allow-all-tools");
+      const imgs = path.join(d.dataDir, "term-images"); try { fs.mkdirSync(imgs, { recursive: true }); } catch {}
+      for (const x of [...(t.addDirs || []), imgs]) a.push("--add-dir", x);
+      return a;
+    },
+    env: (base) => copilotEnv(base),
+    finish(t, env, l) {
+      if (!l.dir) throw d.fail("unknown account: " + t.account, { noRetry: true });
+      env.COPILOT_HOME = l.dir;      // the folder the copilot program keeps its own login and session logs in; only <session>/events.jsonl is ever read here
+      const sess = path.join(l.dir, "session-state", t.sid, "events.jsonl");
+      t.transcript = sess; t.cop = { tr: createTranslator(), tail: createTail(sess, l.resume && fs.existsSync(sess) ? { lastBytes: 0 } : {}), loginChk: -1 };
+    },
+    poll(t, core) {
+      const c = t.cop; if (!c) return;
+      for (const l of c.tail.read().lines) for (const ev of c.tr.push(l)) { try { fs.appendFileSync(t.eventsFile, JSON.stringify(ev) + "\n"); } catch {} core.onEvent(t, ev); }
+      if (!t.sessionStarted && t.screen && copilotReady(t.screen.lines())) { t.sessionStarted = true; t.idleSince = Date.now(); if (t.status === "starting") { t.status = "idle"; core.notify(t, { type: "state", info: core.info(t) }); } }
+      if (t.screen && t.lastOutAt !== c.loginChk) { c.loginChk = t.lastOutAt; const now = COPILOT_NOT_LOGGED.test(t.screen.lines().join("\n")); if (now !== t.needsLogin) { t.needsLogin = now; core.notify(t, { type: "state", info: core.info(t) }); } }
+    },
+    stats: (t, _since, from) => copilotStats(t.transcript || "", from),
+  };
+}

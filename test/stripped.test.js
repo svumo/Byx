@@ -41,4 +41,12 @@ test("terminals.js starts only the interactive claude: no headless flags, no Age
   const t = fs.readFileSync(path.join(root, "terminals.js"), "utf8");
   assert.doesNotMatch(t, /["']-p["']|--print|--output-format|--input-format|@anthropic-ai\/claude-agent-sdk/);
   assert.doesNotMatch(t, /runTurn|startLogin|loginCode|login-code/, "no turn runner and no login driver (the only /login text is the hint shown to the person)");
+  // the core moved to src/terminals/: the same holds for every file there
+  const files = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.ts$/.test(e.name)) files.push(p); } }; walk(path.join(root, "src", "terminals"));
+  assert.ok(files.length >= 10, "the terminal core is there");
+  for (const f of files) {
+    const s = fs.readFileSync(f, "utf8");
+    assert.doesNotMatch(s, /["']-p["']|--print|--output-format|--input-format|@anthropic-ai\/claude-agent-sdk/, f);
+    assert.doesNotMatch(s, /runTurn|startLogin|loginCode|login-code/, f);
+  }
 });

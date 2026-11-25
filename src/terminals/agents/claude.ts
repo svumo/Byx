@@ -1,0 +1,136 @@
+// Claude Code (the official, unmodified `claude` binary, interactive TUI). Output and done detection come from Claude Code's own hooks, not the screen: every terminal is
+// started with a --settings overlay that registers them, terminal-hook.js appends each event as a JSON line to <dataDir>/<id>.events.jsonl, and poll() feeds that file to the
+// status machine. The screen is read for two things only: the "Not logged in" line (watch) and the one-time folder-trust dialog (trust, only with BYX_AUTO_TRUST=1).
+import fs from "node:fs";
+import path from "node:path";
+import ACC from "../../../accounts.js";
+import * as PLAT from "../../platform/index.ts";
+import type { Env } from "../../platform/types.ts";
+import { fwd, nows, sleep, stripAnsi } from "../text.ts";
+import type { Core, Term } from "../types.ts";
+import { emptyStats } from "./types.ts";
+import type { Agent, Launch, Stats } from "./types.ts";
+
+export const HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Notification", "SessionEnd"];
+
+export function findClaude(env: Env = process.env): string | null {
+  if (env.BYX_CLAUDE_BIN && fs.existsSync(env.BYX_CLAUDE_BIN)) return env.BYX_CLAUDE_BIN;
+  const home = PLAT.homeDir(env);
+  return PLAT.findBinary("claude", { env, extraDirs: [path.join(home, ".local", "bin"), path.join(home, ".claude", "local")] });
+}
+
+// Tokens used by Claude between `sinceMs` and now, from the session transcript (one usage block per assistant message id).
+export function transcriptStats(file: string, sinceMs = 0, fromByte = 0): Stats {
+  const out = emptyStats();
+  let raw: string; try { const b = fs.readFileSync(file); raw = (fromByte > 0 ? b.subarray(fromByte) : b).toString("utf8"); } catch { return out; }
+  const byId = new Map<string, Record<string, number>>(); let lastText = "";
+  for (const line of raw.split("\n")) {
+    if (!line || line.charCodeAt(0) !== 123) continue;
+    let j; try { j = JSON.parse(line); } catch { continue; }
+    const m = j && j.message; if (!m || m.role !== "assistant") continue;
+    const ts = Date.parse(j.timestamp || "") || 0; if (sinceMs && ts && ts < sinceMs) continue;
+    if (m.usage) byId.set(m.id || j.uuid || String(byId.size), m.usage);
+    const txt = Array.isArray(m.content) ? m.content.filter((b: { type?: string }) => b && b.type === "text").map((b: { text: string }) => b.text).join("\n") : "";
+    if (txt.trim()) lastText = txt;
+  }
+  for (const u of byId.values()) { out.input += u.input_tokens || 0; out.output += u.output_tokens || 0; out.cacheWrite += u.cache_creation_input_tokens || 0; out.cacheRead += u.cache_read_input_tokens || 0; }
+  out.tokens = out.input + out.output + out.cacheWrite;      // fresh work; cache reads are tracked but not budgeted
+  out.text = lastText; return out;
+}
+
+/** What the live browser adds to one Claude terminal (terminals.js owns that grant: SG-7). allowed: the tools pre-approved with it; args and env: its MCP server. */
+export type BrowserGrant = (t: Term, ext: boolean) => { allowed: string[]; args: string[]; env: Record<string, string> | null };
+
+export interface ClaudeDeps {
+  nodeBin: string;
+  hookScript: string;
+  permScript: string;
+  /** false: never hold a permission prompt for the chat (screen reading only) */
+  permHook: boolean;
+  permDir: (t: Term) => string;
+  modes: () => string[];
+  allowBypass: boolean;
+  /** a provider added in Settings (account kind "api"): its extra environment */
+  accountEnv: (name: string) => { env?: Record<string, string>; error?: string };
+  browser: BrowserGrant | null;
+  log: (s: string) => void;
+  fail: (msg: string, extra?: { code?: string; noRetry?: boolean }) => Error;
+}
+
+export function createClaude(d: ClaudeDeps): Agent {
+  const { log } = d;
+  function settingsJson(t: Term): string {
+    const cmd = '"' + fwd(d.nodeBin) + '" "' + fwd(d.hookScript) + '" "' + fwd(t.eventsFile) + '"';       // forward slashes: hooks run under bash on Windows
+    const hooks: Record<string, unknown> = {}; for (const e of HOOK_EVENTS) hooks[e] = [{ hooks: [{ type: "command", command: cmd, timeout: 10 }] }];
+    if (d.permHook) hooks.PermissionRequest = [{ hooks: [{ type: "command", command: '"' + fwd(d.nodeBin) + '" "' + fwd(d.permScript) + '" "' + fwd(d.permDir(t)) + '"', timeout: 330 }] }];      // holds up to ~5 min for an answer from the chat, then lets Claude Code ask
+    return JSON.stringify({ hooks });
+  }
+  // A provider added in Settings (account kind "api"): a config folder that already counts as set up, so Claude Code starts with no sign-in or welcome screens.
+  function prepareDir(account: string, dir: string | null): void {
+    const r = ACC.get(account);
+    if (!r || r.kind !== "api" || !dir) return;
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const f = path.join(dir, ".claude.json"); if (!fs.existsSync(f)) fs.writeFileSync(f, JSON.stringify({ hasCompletedOnboarding: true, numStartups: 1 }));
+      // with BYX_ALLOW_BYPASS=1 terminals start with --allow-dangerously-skip-permissions, which asks once to confirm unless the folder has already accepted it
+      const s = path.join(dir, "settings.json"); if (d.allowBypass && !fs.existsSync(s)) fs.writeFileSync(s, JSON.stringify({ skipDangerousModePermissionPrompt: true }, null, 2));
+    } catch (e) { log("terminals: could not prepare " + dir + ": " + (e as Error).message); }
+  }
+
+  const trustScreen = (t: Term): string => nows(t.buf.slice(Math.max(t.trustMark || 0, t.buf.length - 6000)));   // only output after the last tap counts
+  const trustSel = (t: Term): "no" | "yes" | "unknown" => { const s = trustScreen(t), no = Math.max(s.lastIndexOf("❯No"), s.lastIndexOf("❯1.No"), s.lastIndexOf("❯2.No")), yes = Math.max(s.lastIndexOf("❯Yes"), s.lastIndexOf("❯1.Yes"), s.lastIndexOf("❯2.Yes")); return no > yes ? "no" : yes >= 0 ? "yes" : "unknown"; };
+
+  return {
+    kind: "claude",
+    label: "claude",
+    find: findClaude,
+    notFound: "claude executable not found (set BYX_CLAUDE_BIN)",
+    adoptsSid: true,
+    interruptKey: "\x1b",
+    notLoggedMsg: (t) => "account " + (t.account || "default") + " is not logged in on this machine. Open this terminal's Terminal tab, type /login, finish the sign-in there, then carry on",
+    args(t, l) {
+      const args = [l.resume ? "--resume" : "--session-id", t.sid, "--settings", settingsJson(t)];
+      if (t.model) args.push("--model", t.model);
+      // always explicit: a profile's own defaultMode would otherwise make "ask me each time" a lie. A terminal saved in bypass mode starts in "default" while bypass is off.
+      args.push("--permission-mode", d.modes().includes(t.permissionMode) ? t.permissionMode : "default");
+      if (d.allowBypass) args.push("--allow-dangerously-skip-permissions");      // BYX_ALLOW_BYPASS=1: makes bypass mode reachable with Shift+Tab (same as launching `claude` yourself with the flag); it does not start in it
+      // SG-7: of the live browser's tools only the READ-ONLY ones are pre-approved (terminals.js, browserGrant); the rest stay a permission prompt in the terminal.
+      const g = d.browser ? d.browser(t, false) : { allowed: [...(t.allowedTools || [])], args: [], env: null };
+      if (g.allowed.length) args.push("--allowedTools", g.allowed.join(","));
+      if (t.disallowedTools && t.disallowedTools.length) args.push("--disallowedTools", t.disallowedTools.join(","));      // deny rules beat allow rules
+      for (const dir of t.addDirs || []) args.push("--add-dir", dir);      // extra folders Claude may read
+      args.push(...g.args); l.browserEnv = g.env;      // the live browser: the byx-browser MCP server (alongside the person's own) and the environment it reads
+      return args;
+    },
+    env: (base) => base,
+    finish(t, env, l) {
+      if (l.dir) env.CLAUDE_CONFIG_DIR = l.dir;
+      if (t.account) { const ae = d.accountEnv(t.account); if (ae.error) throw d.fail(ae.error, { noRetry: true }); Object.assign(env, ae.env); prepareDir(t.account, l.dir); }
+    },
+    poll(t, core) { for (const l of t.events.read().lines) { let ev; try { ev = JSON.parse(l); } catch { continue; } core.onEvent(t, ev); } },
+    // A terminal whose Claude says "Not logged in · Run /login" gets a Log in button.
+    watch(t, core) {
+      if (t.needsChk === t.lastOutAt) return; t.needsChk = t.lastOutAt;
+      const now = /Notloggedin[·.\-•]*Run\/login/i.test(stripAnsi(t.buf.slice(-3000)).replace(/\s+/g, ""));
+      if (now !== t.needsLogin) { t.needsLogin = now; core.notify(t, { type: "state", info: core.info(t) }); }
+    },
+    // The one-time folder-trust dialog (only before the session starts; the folder is one Byx itself listed, never a client path).
+    // Spaces are cursor moves in the TUI, so the screen is compared with all whitespace removed. Newer versions highlight "No, exit"
+    // first, so Enter alone would decline: move to "Yes" first and only press Enter once "Yes" is the highlighted line.
+    async trust(t) {
+      if (t.sessionStarted || t.trustTaps >= 5 || !t.p || Date.now() - t.lastOutAt <= 1000) return false;
+      const scr = trustScreen(t);
+      // Claude Code also asks about each --add-dir folder ("Adding a new directory: <path> … Yes, add it"). Only folders Byx itself passed
+      // (t.addDirs: a workflow step's screenshots) are accepted; any other folder named there is left for a person.
+      const addDir = /addinganewdirectory/i.test(scr);
+      if (addDir) { const squash = (p: string) => String(p).replace(/\s+/g, "").toLowerCase(), low = scr.toLowerCase(); if (!(t.addDirs || []).some((x) => low.includes(squash(x)))) return false; }
+      else if (!/trustthefiles|doyoutrust|trustthisfolder/i.test(scr)) return false;
+      t.trustTaps++;
+      let sel = trustSel(t);
+      if (sel === "no") { log("terminal " + t.id + ": folder-trust dialog has 'No' highlighted, moving to 'Yes' (" + t.cwd + ")"); t.p.write("\x1b[B"); await sleep(700); sel = trustSel(t); }
+      if (sel === "no") { t.lastOutAt = Date.now(); return true; }        // still on "No": never press Enter, look again on the next tick
+      log("terminal " + t.id + ": accepting the " + (addDir ? "add-directory dialog for its own folder" : "folder-trust dialog for " + t.cwd)); t.p!.write("\r"); t.lastOutAt = Date.now(); t.trustMark = t.buf.length; return true;
+    },
+    stats: (t, since, from) => transcriptStats(t.transcript || "", since, from),
+  };
+}

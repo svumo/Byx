@@ -1,0 +1,108 @@
+// The operations a person does on a running chat from the page: send a message (with "Send now", which stops a turn first), attach a picture to a draft, stop a turn,
+// answer a question or a permission prompt, resume and stop. Each returns the ws reply (without rid) or throws a BridgeError.
+import PERM from "../../../terminal-perm.js";
+import FA from "../../../v2/form-answer.js";
+import RAW from "../../../v2/raw-dialog.js";
+
+const { answerForm, FormError } = FA, { pickOption } = RAW;
+type Any = any;      // the bridge's records (terminals, watchers, messages) are plain objects shared with JavaScript
+
+export interface OpsDeps {
+  terms: Any; sn: Any; notes: Any; restarts: Any; formOpts: Any; now: () => number; sleep: (ms: number) => Promise<void>;
+  interruptMs: number; forceWaitMs: number;
+  bad: (msg: string, code?: string) => Error;
+  need: (id: unknown, o?: { running?: boolean }) => { t: Any; w: Any };
+  update: (w: Any) => void;
+  serial: (id: string, fn: () => Promise<unknown>) => Promise<unknown>;
+  images: { checkedImages(images: unknown): Any[]; saveImages(id: string, images: unknown, already?: Any): string[]; withImages(files: string[], text: string): string };
+}
+
+export function createOps(d: OpsDeps) {
+  const { terms, sn, notes, restarts, formOpts, now, sleep, bad, need, update, serial, images } = d;
+  async function opSend(m: Any) {
+    const { t, w } = need(m.id, { running: true });
+    if (restarts.busy(t.id)) throw bad("the terminal is changing its model or mode; try again in a moment", "busy");
+    if (t.needsInput) throw bad("answer the open question first", "busy");
+    const text = typeof m.text === "string" ? m.text : "";
+    if (text.length > 100000) throw bad("message too large");
+    const files = images.saveImages(t.id, m.images);
+    const body = images.withImages(files, text);
+    if (!body) throw bad("empty message");
+    w.quiet = null;                                                      // a message of the person's own: the next finished turn is theirs to hear about
+    const out = notes.forSend(t, text, body);                            // what the chat is owed goes in front (v2/attach-notes.js)
+    let interrupted = false;
+    try {
+      await serial(t.id, async () => {
+        // force ("Send now"): the message must reach Claude now, so a turn in progress is interrupted first. One Escape, only while the terminal is working (a second Escape
+        // opens Claude Code's rewind menu), inside serial() so it cannot land in the middle of another writer's paste. An open prompt was refused above: Escape would answer it with a denial.
+        if (m.force === true && t.status === "busy") {
+          interrupted = true;
+          terms.interrupt(t.id, { person: true, settleMs: d.interruptMs, onSettled: () => update(w) });
+          for (const end = now() + d.forceWaitMs; t.status === "busy" && now() < end;) await sleep(40);       // Esc fires no Stop hook: terminals.js marks the turn finished after settleMs
+          if (t.status === "busy") throw bad("Claude did not stop in time (a long tool may still be running); the message was not sent", "busy");
+        }
+        if (terms.takeInterrupted(t.id)) { terms.write(t.id, "\x15"); await sleep(150); }   // Claude Code puts a prompt that was stopped before it answered back into the input box: clear it (Ctrl+U) or the new message is glued onto the old one
+        await terms.submit(t.id, out.full);
+      });
+    } catch (e) { out.failed(); throw e; }
+    out.sent();
+    setImmediate(() => update(w)); return { op: "send", ...(out.noted ? { noted: true } : {}), ...(interrupted ? { interrupted: true } : {}) };
+  }
+  // A picture pasted into the raw Terminal tab: save it and hand back the paths. The PAGE then types "[image: <path>] " into the terminal (no Enter), so it stays a
+  // draft the person sends themselves. Not a message: nothing is submitted, no change notes are delivered, and it works while a prompt is open (it is the person typing).
+  function opAttachImage(m: Any) {
+    const { t } = need(m.id, { running: true });
+    const checked = images.checkedImages(m.images); if (!checked.length) throw bad("no image");
+    return { op: "attach_image", paths: images.saveImages(t.id, null, checked) };
+  }
+  function opInterrupt(m: Any) {
+    const { t, w } = need(m.id, { running: true });
+    if (restarts.busy(t.id)) throw bad("the terminal is changing its model or mode; try again in a moment", "busy");
+    w.quiet = null;
+    terms.interrupt(t.id, { person: true, settleMs: d.interruptMs, onSettled: () => update(w) });          // Esc fires no Stop hook: terminals.js marks the turn finished, then we look again
+    return { op: "interrupt" };
+  }
+  // The "form" answer: Claude's AskUserQuestion, filled in key by key (v2/form-answer.js). The questions are the server's own (the transcript's, or the one page on the
+  // screen), never the page's: the page only says which options it picked.
+  async function answerFormOp(t: Any, w: Any, m: Any) {
+    const s = w.scr; if (s.busy) throw bad("this form is already being filled in", "busy");
+    const sd = sn.page(t);
+    if (!sd || sd.kind !== "question") throw bad("the question is not on the screen (answer it in the terminal)", "no_prompt");
+    let questions, submit = true;
+    if (m.page === true) { questions = [{ question: sd.question, multiSelect: sd.multi, options: sd.options.filter((o: Any) => !o.other && !o.chat).map((o: Any) => ({ label: o.label })) }]; submit = false; }
+    else { questions = sn.questionsOf(w) || s.form; if (!questions) throw bad("Claude's questions are not known yet; answer in the Terminal tab", "no_prompt"); }
+    const answers = (Array.isArray(m.answers) ? m.answers : []).slice(0, 4).map((a: Any) => ({ picks: Array.isArray(a && a.picks) ? a.picks.map(Number) : [], other: typeof (a && a.other) === "string" ? a.other : "" }));
+    const io = sn.ioFor(t);
+    s.busy = true; s.stall = null;
+    try {
+      const r = await answerForm(io, { questions, answers, submit }, formOpts); sn.answered(w, t); terms.clearNeeds(t.id);
+      if (!submit) sn.arm(w);                // one page of a longer form: the review page after the last page is submitted by itself
+      setImmediate(() => update(w)); return { op: "answer", submitted: r.submitted };
+    } catch (e) {
+      if (e instanceof FormError) { const x = e as Any; if (x.code !== "bad_answer") sn.stalled(w, t, x.message); setImmediate(() => update(w)); throw bad(x.message, x.code === "bad_answer" ? "bad_request" : "no_prompt"); }       // keys were sent and the screen did not follow: the card says so and offers the Terminal tab
+      throw e;
+    } finally { s.busy = false; }       // always: a failed or stalled answer must never leave the form "being filled in"
+  }
+  async function opAnswer(m: Any) {
+    const { t, w } = need(m.id, { running: true });
+    if (restarts.busy(t.id)) throw bad("the terminal is changing its model or mode; try again in a moment", "busy");
+    if (!t.needsInput) throw bad("nothing is waiting for an answer", "no_prompt");
+    const choice = String(m.choice || ""); if (!["allow_once", "allow_task", "deny", "option", "form"].includes(choice)) throw bad("choice must be allow_once, allow_task, deny, option or form");
+    if (choice === "form") return answerFormOp(t, w, m);
+    const held = typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null;
+    if (held) {                                                         // held by the PermissionRequest hook: the answer goes back through the hook, not the keyboard
+      const opts = PERM.optionsOf(held) as Any[], opt = choice === "option" ? opts.find((o) => o.n === (m.n | 0)) : opts.find((o) => o.choice === choice);
+      if (!opt) throw bad(choice === "option" ? "that option is not offered" : "this prompt does not offer " + choice, "not_offered");
+      if (!terms.answerPermission(t.id, { via: opt.via, message: typeof m.note === "string" ? m.note.slice(0, 2000) : undefined })) throw bad("that prompt is no longer waiting", "no_prompt");
+      sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
+    }
+    const dialog = sn.dialogOf(w, t);
+    if (!dialog) throw bad("the question is not on the screen (answer it in the terminal)", "no_prompt");
+    const opt = pickOption(dialog, choice, m.n | 0); if (!opt) throw bad(choice === "option" ? "that option is not on the screen" : "this prompt does not offer " + choice, "not_offered");
+    // Copilot: a digit on an accept row answers at once; on a "No, and tell Copilot..." row it only moves the cursor and Enter opens a feedback box, so a refusal is Esc. Codex: its "No, and tell Codex what to do differently" row is Esc too.
+    terms.write(t.id, w.cop && choice === "deny" ? "\x1b" : String(opt.n)); sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
+  }
+  function opResume(m: Any) { const { t } = need(m.id); try { terms.resume(t.id); } catch (e) { throw bad(String((e && (e as Error).message) || e).slice(0, 300), "failed"); } return { op: "resume" }; }
+  function opStop(m: Any) { const { t } = need(m.id); terms.kill(t.id); return { op: "stop" }; }
+  return { opSend, opAttachImage, opInterrupt, opAnswer, opResume, opStop };
+}
