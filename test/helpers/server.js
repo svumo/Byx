@@ -69,14 +69,14 @@ const request = (port, method, p, headers = {}, body) => new Promise((resolve, r
 });
 
 // Spawns server.js and waits until /ver answers. Registers cleanup with t.after (kills it, removes the home unless keepHome).
-//   opts: prefix, root (a folder holding another copy of server.js to run instead of this repo's), env (overrides, or a function (home, port) returning them; a key set to undefined is removed), setup(home, port) (runs before the spawn, e.g. to write a totp file), token (false: leave the token file to the server), keepHome, tries (readiness polls, 100 ms apart)
-async function startServer(t, { prefix, env = {}, setup, token, keepHome = false, tries = 100, root, factor = true, session = true } = {}) {
+//   opts: prefix, root (a folder holding another copy of server.js to run instead of this repo's), nodeArgs (node's own flags before server.js, e.g. --require of the load test's probe), env (overrides, or a function (home, port) returning them; a key set to undefined is removed), setup(home, port) (runs before the spawn, e.g. to write a totp file), token (false: leave the token file to the server), keepHome, tries (readiness polls, 100 ms apart)
+async function startServer(t, { prefix, env = {}, setup, token, keepHome = false, tries = 100, root, factor = true, session = true, nodeArgs = [] } = {}) {
   const home = tempHome(prefix, { token }), port = await free();
   const full = serverEnv(home, port, typeof env === "function" ? env(home, port) : env);
   const ownTotp = full.BYX_TOTP !== path.join(home, "totp");      // the test brought its own second-factor file: leave the factor alone
   if (factor && !ownTotp) fs.writeFileSync(full.BYX_TOTP, b32encode(SECRET) + "\n");
   if (setup) setup(home, port);
-  const proc = spawn(process.execPath, [root ? path.join(root, "server.js") : SERVER], { env: full, stdio: ["ignore", "pipe", "pipe"] });
+  const proc = spawn(process.execPath, [...nodeArgs, root ? path.join(root, "server.js") : SERVER], { env: full, stdio: ["ignore", "pipe", "pipe"] });
   t.after(() => { try { proc.kill(); } catch {} if (!keepHome) removeHome(home); });
   // Keep the last 4000 characters of what the server printed, so a failed start can say why (and the pipes never fill up).
   let output = "", exited = null;

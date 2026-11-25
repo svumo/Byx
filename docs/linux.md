@@ -136,6 +136,32 @@ Missing controllers: most systemd distributions delegate only `memory pids` to u
 
 The service's PATH is `~/.local/bin`, the npm global bin, the folder Node is in, then the system folders. If `claude` is somewhere else, link it into `~/.local/bin`, or set `BYX_CLAUDE_BIN` in `~/.config/byx/env`.
 
+## Sizing
+
+How much RAM and how many vCPUs a Byx machine needs, from `scripts/load-test.js`. It runs the real server with a fake agent (`test/fixtures/load-agent.js`): an Ink-like screen redrawn 10 times a second with 20 new lines a second, busy 20 s and idle 10 s in turn, hook events and a transcript, and 3 browsers that have every terminal open. Measured on Debian 13 with 2 vCPUs and 4 GB, 30 terminals, tmux on:
+
+| | idle terminal | busy terminal |
+|---|---|---|
+| Byx server (about 105 MB to start with) | 1 MB | 4-5 MB |
+| tmux server, per session | 8 MB | 8 MB |
+| the agent itself | about 165 MB (one real `claude`, idle at its sign-in screen, not logged in) | not measured with a real `claude`: plan for 500 MB |
+
+The fake agent is not `claude`: it uses 50 MB, so its numbers are left out of the agent row. A busy `claude` grows with its conversation and with the MCP servers it starts (each one is a process of its own), so 500 MB is a planning figure (build choice), not a measurement. To see your own, run `ps -o rss,cmd -u $USER` while your usual chats work.
+
+Byx's own CPU is small: 9 % of one core with 30 busy terminals, and its event loop stayed under 3 ms at p99 (the budget is 50 ms). The agents use the CPU, mostly while they stream.
+
+**RAM:** 4 GB headroom + 0.2 GB for Byx + N x (0.5 GB + 15 MB), where N is the number of terminals running at once (`BYX_MAX_TERMINALS`, default 4). With 4 that is about 6.3 GB, with 10 about 9.4 GB, with 30 about 19.7 GB. Add the RSS of the MCP servers each chat starts.
+
+**vCPU:** 2 + 1 for every 4 terminals that are busy at the same time (build choice: an agent streaming a reply uses a good part of a core in bursts). 4 busy at once: 3 vCPUs; 10: 5.
+
+Run it yourself (it starts its own isolated server, nothing of yours is touched):
+
+```
+node scripts/load-test.js --terminals 30 --seconds 120 --tmux on      # --cap 4: with the default cap, --idle: agents that never start a turn
+```
+
+It writes a JSON file and a short summary to `/tmp/byx-load/` (`--out` to change it).
+
 ## Signing in the agents on a headless machine
 
 Sign each CLI in once, in an ssh session, as the user that runs Byx: `claude` (then `/login`), `codex login`, `copilot`. Expect a fresh sign-in per account; tokens copied from another machine often stop working when they rotate.

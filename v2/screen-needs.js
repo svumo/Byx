@@ -73,7 +73,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     s.has = !!rows;
     if (s.stall) { if (t.needsInput) s.stallSeen = true; else if (s.stallSeen) { s.stall = null; s.stallSeen = false; } }      // someone else moved on (a key in the Terminal tab, a hook): the error is over
     if (s.busy || now() < s.hold) return;
-    const d = rows ? DIALOG.parseScreen(rows) : null; s.last = d;
+    const d = !rows ? null : rows === s.rows ? s.last : DIALOG.parseScreen(rows); s.last = d; s.rows = rows;      // the same rows (v2/screen.js: unchanged screen) read the same: no parse
     // A terminal that has not started its session yet can be stopped at a question of Claude Code's own (trust this folder, try the fullscreen display, ...).
     // Two reads in a row confirm it and two misses end it, like the dialogs below. Byx never answers these: the card tells the person to use the Terminal tab.
     const starting = !!rows && t.status === "starting" && !t.sessionStarted;
