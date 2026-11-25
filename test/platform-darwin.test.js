@@ -69,6 +69,25 @@ test("processTable: our own live processes only (another user's and zombies are 
   assert.ok(pids.includes(5002) && !pids.includes(5000) && !pids.includes(5001), String(pids));
 });
 
+test("memoryPressure: sysctl -n kern.memorystatus_vm_pressure_level by absolute path, as a number; null when it fails or prints something else", () => {
+  const calls = [], at = (out) => makeDarwin({ foldsCase: true, execFileSync: (file, args) => { calls.push([file, args]); if (out instanceof Error) throw out; return out; } });
+  assert.equal(at("4\n").memoryPressure(), 4); assert.deepEqual(calls[0], ["/usr/sbin/sysctl", ["-n", "kern.memorystatus_vm_pressure_level"]]);
+  assert.equal(at("1").memoryPressure(), 1);
+  assert.equal(at("unknown oid").memoryPressure(), null); assert.equal(at(new Error("ENOENT")).memoryPressure(), null);
+});
+
+test("macOS, real: memoryPressure reads a level", { skip: !DARWIN }, () => {
+  assert.ok([1, 2, 4].includes(PLAT.forPlatform("darwin").memoryPressure()));
+});
+
+test("ptyMembers (posix-kill.ts): the group, the same tty and the descendants, from one table", () => {
+  const { ptyMembers } = require("../src/platform/posix-kill.ts");
+  const rows = [{ pid: 10, ppid: 1, pgid: 10, tty: "ttys004" }, { pid: 11, ppid: 10, pgid: 10, tty: "ttys004" }, { pid: 12, ppid: 1, pgid: 12, tty: "ttys004" }, { pid: 13, ppid: 11, pgid: 13, tty: "" }, { pid: 14, ppid: 1, pgid: 14, tty: "ttys005" }];
+  assert.deepEqual(ptyMembers(rows, 10).map((r) => r.pid), [10, 11, 12, 13]);
+  assert.deepEqual(ptyMembers(rows, 10, "").map((r) => r.pid), [10, 11, 13], "no tty given: the group and the tree only");
+  assert.deepEqual(ptyMembers(rows, 99).map((r) => r.pid), [], "nothing of it is left");
+});
+
 test("killTree: a group leader takes its group down; otherwise only the process; SIGTERM first, SIGKILL after the grace period", async () => {
   const { D, sent } = rig([{ pid: 5000 }, { pid: 5001, pgid: 5000, ppid: 5000 }, { pid: 5002, pgid: 5000, ppid: 5001 }, { pid: 5003, pgid: 5003 }, { pid: 6000, pgid: 5003, ppid: 5003 }, { pid: 7000 }]);
   assert.equal(await D.killTree(5000), true);
@@ -108,6 +127,16 @@ test("killPtyGroup: the first process has already gone; its group lives on and s
   const { D, sent } = rig([{ pid: 8101, pgid: 8100, ppid: 1, tty: "ttys011" }, { pid: 8102, pgid: 8102, ppid: 1, tty: "ttys011" }, { pid: 8103, pgid: 8103, tty: "ttys012" }]);
   assert.equal(await D.killPtyGroup(8100, { graceMs: 5 }), true);
   assert.deepEqual(sent.map(([p]) => p).sort(), [8101, 8102]);
+});
+
+test("killPtyGroup: the tty is matched from the first table only; a new PTY that gets the same tty during the grace period is never signalled", async () => {
+  const { D, sent, live } = rig([{ pid: 8300, tty: "ttys013" }, { pid: 8302, pgid: 8302, ppid: 1, tty: "ttys013", command: "sleep 999" }], { stubborn: [8302] });
+  const done = D.killPtyGroup(8300, { graceMs: 20 });
+  // the terminal's first process is gone; macOS hands ttys013 to the next PTY (a restarted chat): its processes are ours too
+  live.set(9000, { pid: 9000, ppid: 1, pgid: 9000, uid: ME, stat: "S", tty: "ttys013", rss: 1000, command: "claude (the next chat)", lstart: "Thu Nov  5 09:03:07 2026" });
+  assert.equal(await done, true);
+  assert.ok(sent.some(([p, s]) => p === 8302 && s === "SIGKILL"), "the stubborn job of the stopped terminal still gets SIGKILL");
+  assert.ok(!sent.some(([p]) => p === 9000), "the new terminal on the reused tty is left alone: " + JSON.stringify(sent));
 });
 
 test("killPtyGroupSync: SIGTERM and SIGHUP to -pid at once (the exit path)", () => {

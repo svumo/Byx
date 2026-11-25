@@ -8,6 +8,15 @@ let spec;
 try { spec = JSON.parse(fs.readFileSync(file, "utf8")); } finally { try { fs.unlinkSync(file); } catch { /* already gone */ } }
 if (!spec || typeof spec.file !== "string" || !Array.isArray(spec.args)) { process.stderr.write("byx: bad launch file\n"); process.exit(2); }
 process.chdir(spec.cwd);
+// The server profile: the agent goes into a systemd user scope of its own (byx-terminals.slice) with its own MemoryMax, so the kernel stopping one runaway agent stops only
+// that terminal. systemd-run --scope moves this very process there and then execs the agent, so the pane's pid stays the agent's. It needs the user manager's address,
+// which the tmux server's environment has (not the agent's own); when it is not there, the agent runs in the tmux server's scope as before.
+const SYSTEMD_RUN = ["/usr/bin/systemd-run", "/bin/systemd-run"].find((f) => { try { fs.accessSync(f, fs.constants.X_OK); return true; } catch { return false; } });
+const sc = spec.scope;
+if (sc && SYSTEMD_RUN && process.env.XDG_RUNTIME_DIR && typeof process.execve === "function" && /^byx-agent-[A-Za-z0-9_.-]{1,80}\.scope$/.test(String(sc.unit)) && /^[A-Za-z0-9_.-]{1,80}\.slice$/.test(String(sc.slice)) && /^[0-9A-Za-z%]{1,16}$/.test(String(sc.memoryMax))) {
+  const env = { ...spec.env, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}) };
+  process.execve(SYSTEMD_RUN, [SYSTEMD_RUN, "--user", "--scope", "--quiet", "--collect", "--slice=" + sc.slice, "--unit=" + sc.unit, "--property=MemoryMax=" + sc.memoryMax, "--property=OOMPolicy=stop", "--", spec.file, ...spec.args], env);
+}
 if (typeof process.execve === "function") process.execve(spec.file, [spec.file, ...spec.args], spec.env);
 // (a Node without execve: run it as a child, the same terminal, and end with its code)
 const c = spawn(spec.file, spec.args, { stdio: "inherit", env: spec.env });

@@ -22,8 +22,8 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `BYX_DATA` | Where Byx keeps its own state (config, terminals, settings, push keys, audit log, provider keys). Setting it on an install that already has data starts empty from the new folder; copy the old files first | `data/` next to `server.js`. On Linux, when that folder does not exist: `$XDG_STATE_HOME/byx` (`~/.local/state/byx`) |
-| `BYX_PROJECTS` | Folder whose git repos are offered as projects | `~/Documents/github`. On Linux: `~/projects`, else `~/src`, else `~/Documents/github`, else the home folder |
+| `BYX_DATA` | Where Byx keeps its own state (config, terminals, settings, push keys, audit log, provider keys). Setting it on an install that already has data starts empty from the new folder; copy the old files first | `data/` next to `server.js`. On Linux, when that folder does not exist: `$XDG_STATE_HOME/byx` (`~/.local/state/byx`). On macOS: `~/Library/Application Support/byx` |
+| `BYX_PROJECTS` | Folder whose git repos are offered as projects | `~/Documents/github`. On Linux: `~/projects`, else `~/src`, else `~/Documents/github`, else the home folder. On macOS: `~/Developer`, else `~/projects`, `~/src`, `~/code`, `~/github`, `~/Documents/github` (protected by macOS, see [macos.md](macos.md#1-where-your-repos-should-live)), else the home folder |
 | `BYX_LIBRARY` | Library folder (skills, commands, agents, MCP definitions, plugins), read-only | `~/byx-library` |
 | `BYX_MEMORY` | Memory notes folder (one folder per project, one `.md` per note) | `~/byx-memory` |
 | `BYX_SHARED` | Folder for Settings → Accounts → Share my setup (`instructions.md`, `skills/`, `commands/`, `agents/`) | `~/.byx/shared` |
@@ -42,9 +42,9 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 | `BYX_COPILOT_BIN` | Full path to the GitHub Copilot CLI | found automatically |
 | `BYX_CODEX_BIN` | Full path to the OpenAI Codex CLI | found automatically |
 | `BYX_CHROME` | Full path to Chrome or Edge for the Browser tab | found automatically |
-| `BYX_CHROME_DIR` | Folder for the live browser's profiles (wiped at every start) | `%LOCALAPPDATA%\byx\chrome-profiles` |
+| `BYX_CHROME_DIR` | Folder for the live browser's profiles (wiped at every start) | `%LOCALAPPDATA%\byx\chrome-profiles`; on macOS `~/Library/Caches/byx/chrome-profiles` |
 | `BYX_SSH_DIR` | ssh config folder | `~/.ssh` |
-| `BYX_SSH_BIN` | The `ssh` program | Windows OpenSSH |
+| `BYX_SSH_BIN` | The `ssh` program | Windows OpenSSH; on macOS `/usr/bin/ssh` |
 | `BYX_PUSH_SUBJECT` | The contact address sent with push messages (the VAPID subject) | `mailto:byx@localhost.invalid` |
 
 Two variables that are not `BYX_` ones: `PORT` (listen port, default 8601) and `TAILSCALE_BIN` (full path to `tailscale`).
@@ -55,10 +55,15 @@ Two variables that are not `BYX_` ones: `PORT` (listen port, default 8601) and `
 |---|---|---|
 | `BYX_MAX_TERMINALS` | How many terminals may run at once, idle ones included (1 to 64). When all are taken, a new chat closes the terminal that has been idle longest: its conversation is kept and Resume carries it on. A terminal that is busy, waiting on you, starting or has a message queued is never closed; when every one is like that, the new chat is refused with a message saying so. Fleet and the sidebar show `N of 4 running` | 4 |
 | `BYX_IDLE_CLOSE_MIN` | Close a terminal that has been idle this many minutes, by the same rules. Not one you had open in the last 5 minutes. Each close is a line in the audit log, and the chat says `closed (idle), resume to continue`. `0` turns it off | 30 |
-| `BYX_TMUX` | `1`: run terminals in tmux (Linux and macOS, tmux 3.2 or newer), so they keep running when Byx restarts and Byx attaches to them again. `0`: never. Unset: on for the systemd service (`--install-service`), off otherwise. Windows never uses tmux. See [linux.md](linux.md#terminals-survive-a-restart) | on for the service |
+| `BYX_TMUX` | `1`: run terminals in tmux (Linux and macOS, tmux 3.2 or newer), so they keep running when Byx restarts and Byx attaches to them again. `0`: never. Unset: on for the service (`--install-service`: systemd on Linux, launchd on macOS) when tmux is installed, off otherwise. Windows never uses tmux. See [linux.md](linux.md#terminals-survive-a-restart) and [macos.md](macos.md#terminals-survive-a-restart) | on for the service |
 | `BYX_TMUX_SOCKET` | The name of Byx's own tmux socket (`tmux -L <name>`). Letters, digits, `.`, `_` and `-` | `byx` |
-| `BYX_TMUX_BIN` | Full path to `tmux` if it is not found on its own | found automatically |
-| `BYX_TERMINALS_MEMORY_HIGH`, `BYX_TERMINALS_MEMORY_MAX` | The memory limits of `byx-terminals.slice` (all terminals together), read by `--install-service`: a percentage of the machine's memory or a size such as `6G` | `75%`, `85%` |
+| `BYX_TMUX_BIN` | Full path to `tmux` if it is not found on its own (on macOS Byx also looks in `/opt/homebrew/bin`, `/usr/local/bin` and `/opt/local/bin`) | found automatically |
+| `BYX_TERMINALS_MEMORY_HIGH`, `BYX_TERMINALS_MEMORY_MAX` | Linux: the memory limits of `byx-terminals.slice` (all terminals together), read by `--install-service`: a percentage of the machine's memory or a size such as `6G` | `75%`, `85%` |
+| `BYX_TERMINAL_MEMORY_MAX` | Linux: the memory limit of each terminal on the service (its own systemd scope in `byx-terminals.slice`): a percentage of the machine's memory or a size such as `3G`. An agent that goes over it is stopped by the kernel and only its terminal ends | `40%` |
+| `BYX_WATCHDOG_RSS_MAX` | The memory watchdog's limit for one terminal (its process group, its tty and its descendants), where no cgroup holds the terminals: a size such as `3G`, a percentage, or `off`. At 80% the chat shows a warning; after two samples in a row over it (15 s apart) the terminal is closed, keeps its conversation and says `closed (memory limit), resume to continue`. It acts after the fact and counts resident memory only; see [macos.md](macos.md#memory-limits). Never active inside `byx-terminals.slice` (the Linux service), where the kernel's limits above apply | macOS: `3G` on the service, off otherwise. Linux: off |
+| `BYX_WATCHDOG_TOTAL_RSS_MAX` | The memory watchdog's limit for all terminals together, the same formats: over it on two samples in a row, the largest terminal that may give way is closed | macOS: `85%`. Linux: off |
+
+Not a `BYX_` one: `TMUX_TMPDIR`, the folder tmux keeps its socket in. On macOS Byx sets it to `<data folder>/terminals/tmux` (owner-only) for its own tmux, unless you set it yourself or that path is too long for a socket; elsewhere tmux's own default (`/tmp`) is kept.
 
 ## Internal and test-only
 

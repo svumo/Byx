@@ -11,12 +11,13 @@
 //   BYX_ALLOW_BYPASS=1 start every terminal with --allow-dangerously-skip-permissions and offer the bypassPermissions mode in the mode picker. Off: the flag is not passed and the picker has no bypass.
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import ACC from "../../accounts.js";
 import jsonlTail from "../../jsonl-tail.js";
 import PERM from "../../terminal-perm.js";
 import * as PLAT from "../platform/index.ts";
-import type { Env } from "../platform/types.ts";
+import type { Env, ProcRow } from "../platform/types.ts";
 import { createClaude } from "./agents/claude.ts";
 import type { BrowserGrant } from "./agents/claude.ts";
 import { createCodex } from "./agents/codex.ts";
@@ -29,7 +30,9 @@ import type { OutsideSource } from "./outside.ts";
 import { createPtyRunner } from "./pty-runner.ts";
 import { createSessionStore } from "./session-store.ts";
 import { createStatus } from "./status.ts";
-import { counts, fullMessage, idleSince, idleToClose, pickRecycle, readLimits } from "./capacity.ts";
+import { counts, fullMessage, idleSince, idleToClose, memState, memoryVerdict, MEM_SAMPLE_MS, pickRecycle, pressureMessage, readLimits, readMemLimits, sizeText } from "./capacity.ts";
+import type { MemSample } from "./capacity.ts";
+import { ptyMembers } from "../platform/posix-kill.ts";
 import { createTmux, instanceLock, serverProfile, tmuxWanted } from "./tmux.ts";
 import { createScheduler, slotOf } from "./scheduler.ts";
 import type { Pane, Tmux } from "./tmux.ts";
@@ -75,6 +78,12 @@ export interface TerminalsOpts {
   tmux?: boolean;
   /** the live browser's grant for one terminal (terminals.js) */
   browserGrant?: BrowserGrant | null;
+  /** the memory watchdog (capacity.ts memoryVerdict): the process table and the kernel's pressure level (default the platform's; a test with its own pty gets
+   *  neither unless it passes them, since its fake pids must never be matched with real processes), the machine's memory and how often to sample */
+  processTable?: (() => ProcRow[]) | null;
+  memoryPressure?: (() => number | null) | null;
+  totalmem?: number;
+  memSampleMs?: number;
 }
 
 /** The log line when tmux was asked for (BYX_TMUX=1 or the server profile) and is not used: terminals run directly, and what to install. */
@@ -106,18 +115,37 @@ export function createTerminals(o: TerminalsOpts) {
   const audit = o.audit || (() => {});
   const bins: Record<string, string | null> = { claude: o.claudeBin || null, copilot: o.copilotBin || null, codex: o.codexBin || null };
 
-  const store = createSessionStore({ dataDir, stateFile, log });
+  // Where Claude Code keeps a conversation: <config dir>/projects/<the folder, every character but a letter or a digit as "-">/<sid>.jsonl, when that file is there.
+  // Otherwise a row's session file is only known from its hook events, so a row imported from another machine (no events) or carried over from another OS (events that
+  // name a path that does not exist here) would show no history until it is resumed. Claude Code shortens a folder name over 200 characters with a hash: not guessed.
+  function claudeTranscript(t: Term): string | null {
+    if (agentFor(t.account).kind !== "claude" || !/^[0-9a-f-]{36}$/i.test(String(t.sid || "")) || !t.cwd) return null;
+    const slug = String(t.cwd).replace(/[^A-Za-z0-9]/g, "-"); if (slug.length > 200) return null;
+    const dir = accountDir(t.account || ACC.defaultId()) || path.join(envHome(), ".claude");
+    const f = path.join(dir, "projects", slug, t.sid + ".jsonl");
+    try { return fs.statSync(f).isFile() ? f : null; } catch { return null; }
+  }
+  const store = createSessionStore({ dataDir, stateFile, log, transcriptOf: claudeTranscript });
   // ---- the tmux backend (tmux.ts): Linux and macOS, never with a test's own pty, and only for the one Byx that holds the instance lock of this data folder
-  let tmux: Tmux | null = null, instance: { release(): void } | null = null;
+  let tmux: Tmux | null = null, instance: { release(): void } | null = null, inSlice = false;
   if (!o.pty && o.tmux !== false) {
     const e = envOf(), w = o.tmux === true ? tmuxWanted({ ...e, BYX_TMUX: "1" }) : tmuxWanted(e);
     if (w.on && w.bin) {
       instance = instanceLock(path.join(dataDir, "byx.lock"));
       if (!instance) log("terminals: another Byx holds " + path.join(dataDir, "byx.lock") + " (the same data folder and tmux socket): terminals run without tmux here");
       // scope (systemd-run, byx-terminals.slice) stays Linux-only: macOS has no systemd, and its tmux server leaves launchd's process group by itself (daemon() calls setsid)
-      else { tmux = createTmux({ bin: w.bin, dataDir, socket: e.BYX_TMUX_SOCKET, env: e, log, scope: serverProfile(e) && process.platform === "linux" && !!e.XDG_RUNTIME_DIR }); log("terminals: tmux backend on (" + w.why + ", socket " + tmux.socket + (tmux.socketDir ? " in " + tmux.socketDir : "") + ")"); }
+      else { inSlice = serverProfile(e) && process.platform === "linux" && !!e.XDG_RUNTIME_DIR; tmux = createTmux({ bin: w.bin, dataDir, socket: e.BYX_TMUX_SOCKET, env: e, log, scope: inSlice, agentMemoryMax: e.BYX_TERMINAL_MEMORY_MAX || null }); log("terminals: tmux backend on (" + w.why + ", socket " + tmux.socket + (tmux.socketDir ? " in " + tmux.socketDir : "") + ")"); }
     } else if (String(e.BYX_TMUX || "") === "1" || o.tmux === true || (serverProfile(e) && String(e.BYX_TMUX || "") !== "0")) log(fallbackText(w.why, w.bin, process.platform));
   }
+  // ---- the memory watchdog (capacity.ts): one read of the process table every 15 s where the platform has one (Linux, macOS) and no cgroup holds the terminals.
+  // inSlice: the Linux service, where each agent's scope (BYX_TERMINAL_MEMORY_MAX) and byx-terminals.slice are the limits, so the watchdog stays off and never stops a chat the kernel already does.
+  const memLimits = readMemLimits(envOf(), { server: serverProfile(envOf()), totalmem: o.totalmem || os.totalmem(), slice: inSlice, platform: process.platform });
+  const procTable = o.processTable !== undefined ? o.processTable : o.pty ? null : PLAT.processTable || null;
+  const pressureOf = o.memoryPressure !== undefined ? o.memoryPressure : o.pty ? null : PLAT.memoryPressure || null;
+  const memOn = !!procTable && (memLimits.perTerminal > 0 || memLimits.total > 0 || !!pressureOf), memEvery = o.memSampleMs || MEM_SAMPLE_MS;
+  let memAt = 0, memSt = memState(), memRefuse = false;
+  if (inSlice) log("terminals: memory watchdog off (each agent's systemd scope and byx-terminals.slice hold the memory limits)");
+  if (memOn) log("terminals: memory watchdog on (per terminal " + (memLimits.perTerminal ? sizeText(memLimits.perTerminal) : "off") + ", together " + (memLimits.total ? sizeText(memLimits.total) : "off") + ", every " + Math.round(memEvery / 1000) + " s)");
   const { T, persist, blank, get } = store;
   // One timer for the per-terminal work (scheduler.ts), shared with the chat bridge (it reads scheduler off this object): a 100 ms tick (pollMs when shorter) does the terminals whose slot it is
   const scheduler = createScheduler({ sliceMs: Math.min(100, pollMs), log });
@@ -141,7 +169,7 @@ export function createTerminals(o: TerminalsOpts) {
 
   const info = (t: Term) => { const x = glue.runningOutside(t); return { id: t.id, name: t.name, cwd: t.cwd, status: t.status, needsInput: t.needsInput, model: t.model, permissionMode: t.permissionMode, account: t.account, pid: t.p ? (t.p.pid > 0 ? t.p.pid : t.pid) || null : null, source: t.source,
     createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin,
-    outside: x ? { pid: x.pid, account: x.account, since: x.startedAt } : null, ...(t.closedIdle ? { closedIdle: t.closedIdle } : {}) }; };
+    outside: x ? { pid: x.pid, account: x.account, since: x.startedAt } : null, ...(t.closedIdle ? { closedIdle: t.closedIdle } : {}), ...(t.memWarn && t.p ? { memWarn: t.memWarn } : {}) }; };
   const notify = (t: Term, msg: Msg) => { for (const s of t.subs) { try { s(msg); } catch {} } };
 
   const status = createStatus({ get, agentOf, notify, info, persist, log });
@@ -151,7 +179,7 @@ export function createTerminals(o: TerminalsOpts) {
 
   const runner = createPtyRunner({ pty: o.pty, killPtyGroup: o.killPtyGroup, killPtyGroupSync: o.killPtyGroupSync, screen: o.screen, notify, syncPid: status.syncPid, tmux,
     exited(t, e) {
-      pollEvents(t); if (t.perm) { try { t.perm.releaseAll(); } catch {} } t.permReq = null; t.p = null; t.pid = null; t.exitCode = e && e.exitCode != null ? e.exitCode : null; t.status = t.killed ? "stopped" : "exited"; t.needsInput = null;
+      pollEvents(t); if (t.perm) { try { t.perm.releaseAll(); } catch {} } t.permReq = null; t.p = null; t.pid = null; t.exitCode = e && e.exitCode != null ? e.exitCode : null; t.status = t.killed ? "stopped" : "exited"; t.needsInput = null; t.memWarn = null;
       notify(t, { type: "exit", info: info(t) }); persist(); log("terminal " + t.id + " exited code=" + t.exitCode);
     } });
 
@@ -166,13 +194,48 @@ export function createTerminals(o: TerminalsOpts) {
       const a = agentOf(t); if (a.watch) a.watch(t, core);
     }
     if (slice === 0 && limits.idleCloseMs > 0 && Date.now() >= idleCheckAt) { idleCheckAt = Date.now() + 15000; for (const t of idleToClose(T.values(), { now: Date.now(), idleCloseMs: limits.idleCloseMs, queued })) closeIdle(t, "idle"); }
+    if (slice === 0 && memOn && Date.now() >= memAt) { memAt = Date.now() + memEvery; memWatch(); }
   }
-  // Byx closes a terminal by itself (idle too long, or to make room for a new chat): the process goes, the row stays and says so ("closed (idle), resume to continue"), and the audit log gets a line.
+  const tell = (what: string) => { log("terminals: " + what); try { audit({ kind: "terminal", what, who: "byx", res: "ok" }); } catch { /* the audit tap must never break a close */ } };
+  // Byx closes a terminal by itself (idle too long, to make room for a new chat, or for memory): the process goes, the row stays and says so ("closed (idle), resume to continue"), and the audit log gets a line.
+  function closeBy(t: Term, why: "idle" | "recycled" | "memory", what: string) {
+    t.closedIdle = { at: Date.now(), why }; t.memWarn = null; runner.stop(t); persist(); notify(t, { type: "state", info: info(t) });
+    tell(what);
+  }
   function closeIdle(t: Term, why: "idle" | "recycled") {
     const mins = Math.max(0, Math.round((Date.now() - idleSince(t)) / 60000));
-    t.closedIdle = { at: Date.now(), why }; runner.stop(t); persist(); notify(t, { type: "state", info: info(t) });
-    const what = "Closed terminal " + t.id + " (" + t.name + ") after " + mins + " minute" + (mins === 1 ? "" : "s") + " idle" + (why === "recycled" ? ", to make room for a new chat (" + limits.max + " may run at once)" : "") + ". Resume it to continue";
-    log("terminals: " + what); try { audit({ kind: "terminal", what, who: "byx", res: "ok" }); } catch { /* the audit tap must never break a close */ }
+    closeBy(t, why, "Closed terminal " + t.id + " (" + t.name + ") after " + mins + " minute" + (mins === 1 ? "" : "s") + " idle" + (why === "recycled" ? ", to make room for a new chat (" + limits.max + " may run at once)" : "") + ". Resume it to continue");
+  }
+  // One sample: each running terminal's resident memory is the sum over its PTY's group, its tty and its descendants (ptyMembers, the same members a Stop signals),
+  // then memoryVerdict decides. A warning is a banner (memWarn in info) and one audit line when it starts; a stop goes through runner.stop (killPtyGroup).
+  function memWatch() {
+    let rows: ProcRow[] = [];
+    try { rows = procTable!() || []; } catch (e) { log("terminals: memory watchdog: the process table could not be read: " + (e as Error).message); return; }
+    const samples: MemSample[] = [];
+    for (const t of T.values()) if (counts(t) && t.pid && t.pid > 0) samples.push({ t, rss: ptyMembers(rows, t.pid).reduce((a, r) => a + (r.rss > 0 ? r.rss : 0), 0) * 1024 });
+    let pressure: number | null = null; try { pressure = pressureOf ? pressureOf() : null; } catch { pressure = null; }
+    const v = memoryVerdict(samples, memLimits, pressure, { prev: memSt, queued, now: Date.now() });
+    memSt = v.state;
+    if (v.refuseNew !== memRefuse) { memRefuse = v.refuseNew; tell(memRefuse ? "The machine's memory pressure is critical: new chats are refused until it eases" : "The machine's memory pressure is no longer critical: new chats can start again"); }
+    const warned = new Set(v.warn);
+    for (const s of samples) {
+      const t = s.t, was = t.memWarn || null;
+      if (warned.has(t.id)) {
+        if (!was) tell("Terminal " + t.id + " (" + t.name + ") uses " + sizeText(s.rss) + ", near its memory limit of " + sizeText(memLimits.perTerminal) + " (BYX_WATCHDOG_RSS_MAX): Byx closes it if it goes over");
+        // (the figure is only changed when its text would change, so the chat list is not re-sent on every sample)
+        if (!was || sizeText(was.rss) !== sizeText(s.rss)) { t.memWarn = { rss: s.rss, max: memLimits.perTerminal }; notify(t, { type: "state", info: info(t) }); }
+      } else if (was) { t.memWarn = null; notify(t, { type: "state", info: info(t) }); }
+    }
+    for (const x of v.stop) {
+      const t = T.get(x.id); if (!t || !counts(t)) continue;
+      closeBy(t, "memory", "Closed terminal " + t.id + " (" + t.name + "): " + (x.why === "terminal"
+        ? "it used " + sizeText(x.rss) + ", over its memory limit of " + sizeText(memLimits.perTerminal) + " (BYX_WATCHDOG_RSS_MAX), on two samples in a row"
+        : "the terminals together used more than their limit of " + sizeText(memLimits.total) + " (BYX_WATCHDOG_TOTAL_RSS_MAX) on two samples in a row, and it was the biggest one that could give way (" + sizeText(x.rss) + ")") + ". Resume it to continue");
+    }
+    for (const id of v.close) {
+      const t = T.get(id); if (!t || !counts(t)) continue;
+      closeBy(t, "memory", "Closed terminal " + t.id + " (" + t.name + "): the machine's memory pressure is critical and it was idle (" + sizeText(samples.find((s) => s.t === t)?.rss || 0) + "). Resume it to continue");
+    }
   }
   const ensureTimer = () => { if (!timer) timer = scheduler.add(pollMs, (slice, slices) => tick(true, slice, slices)); };
 
@@ -194,6 +257,7 @@ export function createTerminals(o: TerminalsOpts) {
     if (ox) throw fail("this conversation is open in a Claude Code terminal outside Byx (" + (ox.account || "an account") + ", pid " + ox.pid + "). Close it there first, then resume it here.", { code: "running_outside", noRetry: true, pid: ox.pid });
     if (!fs.existsSync(t.cwd) || !fs.statSync(t.cwd).isDirectory()) throw fail("folder does not exist: " + t.cwd, { noRetry: true });
     // The cap: when every slot is taken, the terminal idle longest gives way (capacity.ts); when none may, the new one is refused.
+    if (memRefuse) throw fail(pressureMessage(), { code: "memory_pressure" });
     const others = [...T.values()].filter((x) => x !== t && counts(x));
     if (others.length >= limits.max) { const v = pickRecycle(others, queued); if (!v) throw fail(fullMessage(others.length, limits.max), { code: "at_capacity" }); closeIdle(v, "recycled"); }
     t.closedIdle = null;
@@ -294,7 +358,7 @@ export function createTerminals(o: TerminalsOpts) {
   /** The chat page has this terminal open (the bridge says so while it does). */
   const viewed = (id: unknown) => { const t = get(id); if (t) t.viewedAt = Date.now(); };
   /** How many run now, of how many may. */
-  const capacity = () => ({ running: [...T.values()].filter(counts).length, max: limits.max, tmux: !!tmux });
+  const capacity = () => ({ running: [...T.values()].filter(counts).length, max: limits.max, tmux: !!tmux, ...(memRefuse ? { memoryLow: true } : {}) });
   const statsOf = (t: Term, since: number, from: number) => agentOf(t).stats(t, since, from);
   // exiting: Byx's exit handler, where no promise runs any more, so runner.detach() also sends each group its signals synchronously (pty-runner.ts)
   function stopAll(exiting: boolean) { if (timer) timer(); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } if (exiting) runner.detach(t); else runner.stop(t); } if (instance) instance.release(); }

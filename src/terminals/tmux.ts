@@ -26,6 +26,11 @@ export const MIN_VERSION = [3, 2] as const;
 const NAME = /^byx-(t\d{1,8})$/;
 const EXEC = path.join(import.meta.dirname, "tmux-exec.js");
 
+/** An agent's own memory limit (its scope's MemoryMax) unless BYX_TERMINAL_MEMORY_MAX says otherwise: one runaway is stopped before the machine runs out. */
+export const AGENT_MEMORY_MAX = "40%";
+/** A MemoryMax value systemd takes: a percentage, a size (K/M/G/T) or "infinity"; anything else is the default. */
+export const memMax = (v: unknown): string => { const s = String(v == null ? "" : v).trim(); return /^(\d{1,2}%|100%|\d{1,9}[KMGT]?|infinity)$/.test(s) ? s : AGENT_MEMORY_MAX; };
+
 export const CONF = [
   "# Byx's own tmux settings: only Byx's server reads them (tmux -L <socket> -f <this file>); your own ~/.tmux.conf is not read. Byx rewrites this file at every start.",
   "set -g status off",
@@ -108,8 +113,10 @@ export interface TmuxOpts {
   socket?: string;
   env: Env;
   log: (s: string) => void;
-  /** start the tmux server in its own systemd user scope (byx-terminals.slice) */
+  /** start the tmux server in its own systemd user scope (byx-terminals.slice), and each agent in a scope of its own there */
   scope?: boolean;
+  /** each agent's scope: its MemoryMax (a percentage of the machine's memory or a size; default AGENT_MEMORY_MAX), so a runaway agent is the only one stopped */
+  agentMemoryMax?: string | null;
   procStart?: (pid: number) => string | null;
   /** process.platform, for the socket folder (socketDir) */
   platform?: string;
@@ -159,7 +166,8 @@ export function createTmux(o: TmuxOpts) {
   function newSession(args: string[]): void {
     const running = tryRun(["list-sessions"]) !== null;
     if (o.scope && !running) {
-      try { cp.execFileSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "--slice=byx-terminals.slice", "--unit=byx-tmux-" + socket + "-" + Date.now().toString(36), "--", o.bin, ...base(), ...args], { encoding: "utf8", timeout: 15000, windowsHide: true, env: clientEnv(), stdio: ["ignore", "pipe", "pipe"] }); return; }
+      // OOMPolicy=continue: when the kernel kills one agent for memory, systemd leaves the scope (the tmux server and every other terminal) running; its default stops it all
+      try { cp.execFileSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "--slice=byx-terminals.slice", "--property=OOMPolicy=continue", "--unit=byx-tmux-" + socket + "-" + Date.now().toString(36), "--", o.bin, ...base(), ...args], { encoding: "utf8", timeout: 15000, windowsHide: true, env: clientEnv(), stdio: ["ignore", "pipe", "pipe"] }); return; }
       catch (e) { log("terminals: systemd-run did not start the tmux server in byx-terminals.slice (" + String((e as { stderr?: string }).stderr || (e as Error).message).trim().split("\n")[0] + "); starting it plainly"); }
     }
     run(args);
@@ -170,7 +178,8 @@ export function createTmux(o: TmuxOpts) {
     const name = "byx-" + id;
     if (alive(name)) { const p = pane(name); if (p) { log("terminals: " + name + " is already running in tmux; attaching to it instead of starting it again"); return p; } }
     const spec = path.join(o.dataDir, id + ".launch." + process.pid + "." + Date.now().toString(36) + ".json");
-    SF.writeSecretFile(spec, JSON.stringify({ file, args, cwd: s.cwd, env: s.env }));
+    const scope = o.scope ? { unit: "byx-agent-" + socket + "-" + id + "-" + Date.now().toString(36) + ".scope", slice: "byx-terminals.slice", memoryMax: memMax(o.agentMemoryMax) } : null;
+    SF.writeSecretFile(spec, JSON.stringify({ file, args, cwd: s.cwd, env: s.env, scope }));
     try { newSession(["new-session", "-d", "-s", name, "-x", String(s.cols), "-y", String(s.rows), "-c", s.cwd, "--", process.execPath, "--no-warnings", EXEC, spec]); }
     catch (e) { try { fs.unlinkSync(spec); } catch { /* the pane took it */ } throw new Error("tmux could not start the session: " + String((e as { stderr?: string }).stderr || (e as Error).message).trim().split("\n")[0]); }
     const p = pane(name); if (!p) { try { fs.unlinkSync(spec); } catch { /* gone */ } throw new Error("the tmux session ended at once (the program could not start)"); }

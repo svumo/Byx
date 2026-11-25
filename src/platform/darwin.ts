@@ -27,6 +27,7 @@ const envOf = (env?: Env): Env => env || process.env;
 
 export const PS = "/bin/ps";
 export const OPEN = "/usr/bin/open";
+export const SYSCTL = "/usr/sbin/sysctl";
 const PS_TABLE = ["-axww", "-o", "pid=,ppid=,pgid=,uid=,stat=,tty=,rss=,command="];
 
 type SyncExec = (file: string, args: string[], opts: { encoding: "utf8"; timeout: number; env: Env; maxBuffer?: number }) => string;
@@ -166,10 +167,13 @@ export function makeDarwin(o: DarwinOpts = {}): Platform {
     if (refused(pid, first)) return Promise.resolve(false);
     const lead = first.find((x) => x.pid === pid) || first.find((x) => x.pgid === pid);
     const tty = lead && ours(lead) ? lead.tty : "";
+    // The tty decides membership once, from this first table: once the terminal's processes are gone macOS hands the same /dev/ttysNNN to the next PTY
+    // (a restarted chat, a Terminal.app window), whose processes must never join the list on a later poll.
+    const onTty = new Set<number>(tty ? first.filter((r) => r.tty === tty).map((r) => r.pid) : []);
     const members = (rows: ProcRow[]): number[] => {
       const inTree = new Set<number>([pid]);
       for (let grew = true; grew;) { grew = false; for (const r of rows) if (!inTree.has(r.pid) && inTree.has(r.ppid)) { inTree.add(r.pid); grew = true; } }
-      return scan(rows, (r) => r.pgid === pid || (!!tty && r.tty === tty) || inTree.has(r.pid));
+      return scan(rows, (r) => r.pgid === pid || (onTty.has(r.pid) && r.tty === tty) || inTree.has(r.pid));
     };
     return escalate(() => members(table()), k.graceMs != null ? k.graceMs : GRACE_MS);
   }
@@ -197,6 +201,11 @@ export function makeDarwin(o: DarwinOpts = {}): Platform {
     killPtyGroup,
     killPtyGroupSync,
     processTable: () => table().filter(ours),
+    // The kernel's memory-pressure level: 1 normal, 2 warning, 4 critical (the memory watchdog refuses new chats at 4). null when it cannot be read.
+    memoryPressure() {
+      let out = ""; try { out = execSync(SYSCTL, ["-n", "kern.memorystatus_vm_pressure_level"], { encoding: "utf8", timeout: 2000, env: scrubEnv(process.env) }); } catch { return null; }
+      const s = String(out).trim(); return /^\d{1,2}$/.test(s) ? Number(s) : null;
+    },
     killProfileHolders,
     chromeCandidates: () => {
       const app = (name: string, exe: string): string[] => [P.join("/Applications", name + ".app", "Contents", "MacOS", exe), P.join(homeOf(), "Applications", name + ".app", "Contents", "MacOS", exe)];

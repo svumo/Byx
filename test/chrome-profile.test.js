@@ -67,7 +67,7 @@ test("guard: every place that starts a browser with --user-data-dir gets the fol
   (function walk(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) { if (!skip.has(e.name)) walk(path.join(d, e.name)); } else if (/\.js$/.test(e.name)) { const f = path.join(d, e.name), src = fs.readFileSync(f, "utf8"); if (/user-data-dir/.test(src) && e.name !== "chrome-profile.js" && !fixedAlready.has(e.name)) hits.push({ f: path.relative(root, f), src }); } } })(root);
   assert.ok(hits.length >= 1, "found the browser launcher (v2/livebrowser.js): " + hits.map((h) => h.f).join(", "));
   for (const h of hits) {
-    assert.match(h.src, /require\("(\.\.\/)?chrome-profile"\)/, h.f + " must use chrome-profile.js");
+    assert.match(h.src, /require\("(\.\.\/)*chrome-profile"\)/, h.f + " must use chrome-profile.js");
     assert.match(h.src, /withProfile\(/, h.f + " must run the browser inside withProfile");
     for (const l of h.src.split("\n").filter((x) => /--user-data-dir=/.test(x))) assert.match(l, /--user-data-dir=" \+ profile\b/, h.f + ": the folder must be the one withProfile hands over, not a path of its own: " + l.trim().slice(0, 120));
     assert.ok(!/mkdtemp[^\n]*(prof|chrome)/i.test(h.src), h.f + " must not make a random profile folder");

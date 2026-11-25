@@ -121,7 +121,7 @@ async function installDarwin(d: ServiceDeps, i: InstallInput): Promise<number> {
   d.out("");
   d.out("The agent runs in your GUI login session (gui/<uid>): Claude Code keeps its login in the login Keychain, which only a logged-in console session has. On a Mac used as a server,");
   d.out("turn on automatic login, or log in and lock the screen. macOS may show \"Background item added\"; keep it allowed in System Settings, General, Login Items.");
-  d.out("Changed a setting later (npm start -- --reconfigure, or BYX_* variables)? Run  node start.js --install-service  again, then  launchctl kickstart -k gui/$(id -u)/" + LABEL + ".");
+  d.out("Changed a setting later (npm start -- --reconfigure, or BYX_* variables)? Run  node start.js --install-service  again, then  launchctl bootout gui/$(id -u)/" + LABEL + "  and  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/" + LABEL + ".plist  (kickstart -k keeps the settings launchd already loaded).");
   d.out("Update Byx: git pull && npm ci && launchctl kickstart -k gui/$(id -u)/" + LABEL + ".   Remove the service: node start.js --uninstall-service.");
   return 0;
 }

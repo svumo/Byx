@@ -30,11 +30,13 @@ export interface TermSummary {
   id: string; name?: string; cwd: string; project: string | null; account: string; model: string; permissionMode?: string; source?: string;
   workflow: unknown; status: TermStatus; needs: TermNeeds | null; failure: TermFailure | null; live: boolean; pid: number | null; turns: number;
   sid: string | null; title: string | null; createdAt?: number; lastActiveAt: number | null; exitCode: number | null; outside: unknown; needsLogin: boolean;
-  /** Byx closed it by itself (idle too long, or to make room under the cap): "closed (idle), resume to continue" */
-  closedIdle?: { at: number; why: "idle" | "recycled" } | null;
+  /** Byx closed it by itself (idle too long, to make room under the cap, or for memory): "closed (idle), resume to continue" */
+  closedIdle?: { at: number; why: "idle" | "recycled" | "memory" } | null;
+  /** The memory watchdog: it uses 80 % of its limit (BYX_WATCHDOG_RSS_MAX) or more, in bytes. Only while it runs. */
+  memWarn?: { rss: number; max: number } | null;
 }
-/** How many terminals run now, of how many may (BYX_MAX_TERMINALS), and whether they run under tmux. */
-export interface TermCapacity { running: number; max: number; tmux?: boolean }
+/** How many terminals run now, of how many may (BYX_MAX_TERMINALS), whether they run under tmux, and whether new chats are refused for critical memory pressure. */
+export interface TermCapacity { running: number; max: number; tmux?: boolean; memoryLow?: boolean }
 /** A transcript item (v2/transcript.js): a message, a tool call, a marker. */
 export interface TranscriptItem { type: string; [k: string]: unknown }
 /** The context window and the spend (terminal-bridge.js statsOf). */

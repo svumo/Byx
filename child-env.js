@@ -10,6 +10,7 @@ const DROP = [
   /^BYX_/i,                                          // every Byx / Byx setting (BYX_TOTP, BYX_ALLOWED, BYX_BROWSER_KEY, BYX_ACCOUNTS, ...)
   /^TAILSCALE_/i, /^TS_AUTH/i,                         // the tailscale binary and any auth key the host keeps in its environment
   /TOTP/i, /PASSKEY/i, /SETUP_TOKEN/i, /CSRF/i,        // anything named like a second-factor secret
+  /^XPC_SERVICE_NAME$/, /^INVOCATION_ID$/,             // the service markers (launchd's job label, systemd's unit id): a Byx started inside a terminal is not the service
 ];
 const isByxName = (name) => DROP.some((re) => re.test(String(name)));
 function scrubEnv(base = process.env) {
