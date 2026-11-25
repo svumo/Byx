@@ -46,10 +46,11 @@ const DENY_EXACT = new Set([
   ".kube", ".azure", ".docker", ".gcloud", "gcloud", ".terraform.d", ".password-store",
   "appdata", "application data", "local settings", "user data", "chrome-profiles", "chrome-profile", ".mozilla", "brave-browser", "bravesoftware",
   "login data", "login data-journal", "cookies", "cookies-journal", "cookies.sqlite", "web data", "local state", "key4.db", "key3.db", "logins.json", "ntuser.dat",
+  "keychains",
   ".byx", "audit.jsonl", "push-vapid.json", "push-subs.json", "custom-providers.json", "session-accounts.json", "passkeys.json", "byx-totp", ".byx-totp", "auth.json",
 ]);
 const DENY_RE = [
-  /^\.env(\..*)?$/, /\.(pem|key|pfx|p12|p8|ppk|keystore|jks|kdbx?|gpg|asc|pgp|tfstate|tfvars)$/, /^id_(rsa|dsa|ecdsa|ed25519)/, /_(rsa|dsa|ecdsa|ed25519)(\.|$)/, /^credentials/, /^\.byx-/, /^\.claude/, /^secrets?(\.|$)/, /\.secrets?$/,
+  /^\.env(\..*)?$/, /\.(pem|key|pfx|p12|p8|ppk|keystore|jks|kdbx?|gpg|asc|pgp|tfstate|tfvars|keychain|keychain-db)$/, /^id_(rsa|dsa|ecdsa|ed25519)/, /_(rsa|dsa|ecdsa|ed25519)(\.|$)/, /^credentials/, /^\.byx-/, /^\.claude/, /^secrets?(\.|$)/, /\.secrets?$/,
   /^tokens?(\.|$)/, /\.token$/, /^\.?(token|api[-_]?key|apikey)s?\.(json|txt|ya?ml|toml)$/, /^client_secret.*\.json$/, /^service[-_]?account.*\.json$/, /^totp(\.|$)/, /^ntuser\./, /^\.tfstate/,
 ];
 // Two-segment names: a folder that is harmless on its own but holds tokens in this place.
@@ -70,12 +71,15 @@ function tooBroad(root) {
   const r = real(root), parsed = path.parse(r), home = real(os.homedir());      // (real: a short 8.3 spelling of the home folder must not make it look like some other folder)
   if (r === parsed.root || path.relative(parsed.root, r).split(path.sep).filter(Boolean).length < 2) return true;
   if (isInside(home, r)) return true;                                       // the home folder itself, or anything above it
-  if (isInside(r, home)) { const first = path.relative(home, r).split(path.sep).filter(Boolean); if (first.length < 2 || first[0][0] === "." || first[0].toLowerCase() === "appdata") return true; }
+  if (isInside(r, home)) { const first = path.relative(home, r).split(path.sep).filter(Boolean); if (first.length < 2 || first[0][0] === "." || WIDE_HIDDEN.has(first[0].toLowerCase())) return true; }
   return false;
 }
 
 // `listOnly`: a folder that is too broad to open files in (a home folder, a drive) may still show its STRUCTURE: names of folders and files, nothing is read.
-const hiddenWide = (segs) => segs.some((x) => x[0] === "." || x.toLowerCase() === "appdata");      // in a wide folder: dot-folders and AppData, by name or through a junction ("Application Data")
+// In a wide folder: dot-folders, AppData (Windows) and Library (macOS: ~/Library holds the Keychains, browser profiles, mail and app data), by name or through a junction
+// ("Application Data"). Library is hidden only there: a project's own "library" folder is ordinary.
+const WIDE_HIDDEN = new Set(["appdata", "library"]);
+const hiddenWide = (segs) => segs.some((x) => x[0] === "." || WIDE_HIDDEN.has(x.toLowerCase()));
 function resolve(root, rel, { listOnly = false, protect = [] } = {}) {
   const segs = cleanRel(rel);
   if (denied(segs)) throw err("denied");
