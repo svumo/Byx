@@ -13,6 +13,9 @@ import type { Msg, Pty, PtyLib, Screen, Term } from "./types.ts";
 import type { Pane, Tmux } from "./tmux.ts";
 
 export const MAX_BUF = 256 * 1024;
+// The ring buffer is cut back to MAX_BUF only once it is this much over: cutting copies the whole 256 KB string, and doing that on every chunk of a busy terminal
+// was the single biggest piece of the server's own time in the load test (scripts/load-test.js). A reload so gets between 256 and 320 KB to catch up from.
+export const BUF_SLACK = 64 * 1024;
 const req = createRequire(import.meta.url);
 
 export interface PtyRunnerOpts {
@@ -58,7 +61,7 @@ export function createPtyRunner(o: PtyRunnerOpts) {
     if (!t.pid) { let n = 0; const retry = () => { if (t.p !== p) return; if (o.syncPid(t) || p.pid > 0 || ++n > 50) return; setTimeout(retry, 50); }; setTimeout(retry, 50); }
     if (t.screen) t.screen.dispose(); t.screen = (o.screen || SCREEN.createScreen)(cols, rows); t.cols = cols; t.rows = rows;      // same size as the PTY; resize() keeps them equal
     if (seed) { t.buf = seed.length > MAX_BUF ? seed.slice(seed.length - MAX_BUF) : seed; t.screen!.write(seed); t.outTotal = (t.outTotal || 0) + seed.length; }
-    p.onData((d) => { if (t.screen) t.screen.write(d); t.lastOutAt = Date.now(); t.outTotal = (t.outTotal || 0) + d.length; t.buf += d; if (t.buf.length > MAX_BUF) t.buf = t.buf.slice(t.buf.length - MAX_BUF); o.notify(t, { type: "out", data: d }); });
+    p.onData((d) => { if (t.screen) t.screen.write(d); t.lastOutAt = Date.now(); t.outTotal = (t.outTotal || 0) + d.length; t.buf += d; if (t.buf.length > MAX_BUF + BUF_SLACK) t.buf = t.buf.slice(t.buf.length - MAX_BUF); o.notify(t, { type: "out", data: d }); });
     p.onExit((e) => {
       if (t.p !== p) return;      // a stale exit from an earlier process of this terminal must not clobber the new one
       if (t.screen) { t.screen.dispose(); t.screen = null; }
