@@ -118,7 +118,7 @@ export function plistText(i: PlistInput): string {
 export function nextStepsDarwin(o: { port: number; httpsPort: number; root: string; loaded: boolean }): string[] {
   const word = (v: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(v) ? v : "'" + v.replace(/'/g, "'\\''") + "'");
   return [
-    ...(o.loaded ? ["launchctl bootout gui/$(id -u)/" + LABEL + "      # only because an older copy is loaded: unload it first"] : []),
+    ...(o.loaded ? ["launchctl bootout gui/$(id -u)/" + LABEL + "      # only when updating an install that is loaded: unload the older copy first"] : []),
     "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/" + LABEL + ".plist",
     "launchctl print gui/$(id -u)/" + LABEL + "        # look for  state = running",
     "tail -f ~/Library/Logs/byx/byx.log                 # the log; look for the SETUP REQUIRED line",

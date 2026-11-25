@@ -96,16 +96,11 @@ async function openFilesLimit(d: Pick<ServiceDeps, "execFile">): Promise<number>
   try { return maxFiles((await d.execFile("/usr/sbin/sysctl", ["-n", "kern.maxfilesperproc"])).stdout); } catch { return maxFiles(null); }
 }
 
-/** Is the agent loaded already (launchctl print exits 0)? Read-only. */
-async function agentLoaded(d: Pick<ServiceDeps, "execFile" | "uid">): Promise<boolean> {
-  if (d.uid === null) return false;
-  try { await d.execFile("/bin/launchctl", ["print", "gui/" + d.uid + "/" + LABEL]); return true; } catch { return false; }
-}
-
+// Install runs no launchctl at all (not even print): the steps say to boot out an older copy first when a plist was already there.
 async function installDarwin(d: ServiceDeps, i: InstallInput): Promise<number> {
   const s = d.secure;
   if (!s.createLockedFile || !s.lockDownFile) { d.err("Could not write the service files: the owner-only file helper is incomplete"); return 1; }
-  const p = agentPaths(d.home), [npmBin, files, loaded] = await Promise.all([npmGlobalBin(d), openFilesLimit(d), agentLoaded(d)]);
+  const p = agentPaths(d.home), [npmBin, files] = await Promise.all([npmGlobalBin(d), openFilesLimit(d)]);
   let text: string;
   try {
     text = plistText({ node: d.nodePath, root: d.root, home: d.home, loginShell: d.loginShell || "/bin/zsh", path: servicePathDarwin({ home: d.home, nodeDir: path.posix.dirname(d.nodePath), npmBin }), log: p.log, maxFiles: files, vars: i.vars });
@@ -122,7 +117,7 @@ async function installDarwin(d: ServiceDeps, i: InstallInput): Promise<number> {
   d.out("Log: " + p.log + " (owner-only; Byx rotates it past 20 MB)");
   d.out("");
   d.out("Next, in this order (Byx never runs launchctl bootstrap or sudo for you):");
-  for (const step of nextStepsDarwin({ port: i.port, httpsPort: i.httpsPort, root: d.root, loaded })) d.out("    " + step);
+  for (const step of nextStepsDarwin({ port: i.port, httpsPort: i.httpsPort, root: d.root, loaded: had })) d.out("    " + step);
   d.out("");
   d.out("The agent runs in your GUI login session (gui/<uid>): Claude Code keeps its login in the login Keychain, which only a logged-in console session has. On a Mac used as a server,");
   d.out("turn on automatic login, or log in and lock the screen. macOS may show \"Background item added\"; keep it allowed in System Settings, General, Login Items.");
