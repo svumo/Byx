@@ -8,7 +8,7 @@
 //   checkClient(m, kind)      a parsed message: a JSON object with a string type, and the fields a known type reads in their right kinds.
 //                             An unknown type is reported as such and handled as it always was (the server passes it on).
 //   refusal(m, check)         what the server answers a known type whose fields are of the wrong kind (null: nothing)
-//   WS_MAX_PAYLOAD, TERM_WS_MAX_PAYLOAD   the frame size caps of the two sockets
+//   WS_MAX_PAYLOAD, TERM_WS_MAX_PAYLOAD   the frame size caps of the two sockets (server.js writes the same numbers out, as the release gate reads them there)
 //
 // Loaded by server.js as require("./src/protocol.ts") (see src/platform/index.ts for how that works), by v2/term-ws.js for its types
 // (JSDoc, @ts-check), and by web/src/lib/socket.js and bus.js for theirs (a type-only import: nothing of this file reaches the page).

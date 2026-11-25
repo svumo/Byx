@@ -259,6 +259,8 @@ const server = http.createServer((req, res) => {
   if (!ROUTES(req, res, gate.url)) { res.statusCode = 404; res.end(); }      // not reached: the last route takes every path
 });
 
+// The messages of both sockets, typed (src/protocol.ts): each one is checked for its type and basic shape before it is handed on. The frame caps stay written out here (the release gate reads them); protocol.ts names the same numbers.
+const PROTOCOL = require("./src/protocol.ts");
 const wss = new WebSocketServer({ noServer: true, maxPayload: 12 << 20 });
 server.on("upgrade", (req, socket, head) => {
   const gate = GATE.checkUpgrade(req);                       // the same gate as HTTP (gate.js): /ws and /term-ws need identity + second factor + same-origin
@@ -277,6 +279,7 @@ tws.on("connection", (ws, req) => {
   ws.on("message", (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (!GATE.wsAllowed(req, m, "term-ws")) return;           // keystrokes need the per-session CSRF token (SG-3); resize and the like do not
+    if (!PROTOCOL.checkClient(m, "term-ws").ok) return;       // not an object, an unknown type, or a field of the wrong kind: dropped, as an unknown type always was
     if (m.type === "in" && typeof m.data === "string") TERMS.write(id, m.data, { person: true });     // the person typing in the raw Terminal tab: the bridge never pastes an attachment note over a half-typed draft
     else if (m.type === "resize") TERMS.resize(id, m.cols, m.rows);
   });
@@ -293,7 +296,9 @@ wss.on("connection", (ws, req) => {
   ws.on("message", async (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (!GATE.wsAllowed(req, m, "ws")) return reply({ type: "v2_denied", ...(m.rid !== undefined ? { rid: m.rid } : {}), ok: false, error: "forbidden: reload the page and try again" });   // SG-3: no valid token, nothing happens
-    delete m.csrf;
+    const chk = PROTOCOL.checkClient(m, "ws");                 // after the token (SG-3): a forged message is refused before its shape is looked at
+    if (!chk.ok && chk.why !== "unknown_type") { const no = PROTOCOL.refusal(m, chk); if (no) reply(no); return; }     // a known type with a field of the wrong kind gets its family's error; not an object: nothing
+    delete m.csrf;     // an unknown type goes on as before (the bridge answers an unknown v2_term_* with its error)
     if (typeof m.type === "string" && m.type.startsWith("v2_") && V2.handleWs(m, { login, reply, ws })) return;
     // Anything else is not for the server.
   });

@@ -15,6 +15,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - On Linux, a new install keeps its data in `$XDG_STATE_HOME/byx` (`~/.local/state/byx`) instead of `data/` in the repo. An install that already has `data/`, or sets `BYX_DATA`, keeps it.
 - The terminals folder follows `BYX_DATA` (it stayed in the repo before). An older install with chats in `data/terminals` keeps using it until the new folder exists.
 - The default projects folder on Linux is `~/projects`, else `~/src`, else `~/Documents/github`, else your home folder.
+- The WebSocket messages are typed in one place (`src/protocol.ts`) and the server checks each one's type and basic shape before it acts on it. A known message with a field of the wrong kind now gets a `bad_request` error (`v2_term_error`, or `v2_web_error` for the Browser tab); a message that is not a JSON object is dropped. Which messages need the CSRF token is unchanged.
 
 ## [1.3.0] - 2026-11-23
 
