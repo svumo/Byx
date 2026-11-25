@@ -108,7 +108,7 @@ test("chat tabs: prune drops a chat behind a tab; follow opens a new chat as a t
 
 test("wiring: the split view's pieces are connected", async () => {
   const fs = require("fs"), rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
-  const tv = rd("web/src/ui/termView.js"), app = rd("web/src/app.js"), mx = rd("web/src/ui/mux.js"), sb = rd("web/src/ui/sidebar.js"), css = rd("web/src/app.css");
+  const tv = require("./helpers/web-src").viewSource("termView"), app = rd("web/src/app.js"), mx = rd("web/src/ui/mux.js"), sb = require("./helpers/web-src").viewSource("sidebar"), css = rd("web/src/app.css");
   assert.ok(app.includes('key = "mux"') && app.includes("views.mux.update(st, st.mux)") && app.includes("muxFollow(") && app.includes("muxPrune("));
   assert.ok(app.includes("onSplit: besideMenu") && app.includes("openBeside,") && sb.includes("openBeside(s.id)"), "the sidebar row and the chat header both open a chat beside");
   assert.ok(mx.includes("createTermView(") && mx.includes("createTabContent(") && mx.includes("dropBefore(") && mx.includes('draggable: "true"'), "each window is a chat with its own tabs and can be dragged");

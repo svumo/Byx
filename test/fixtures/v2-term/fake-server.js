@@ -2,12 +2,15 @@
 // A stand-in for the Byx server, only for looking at the v2 terminal chat in a browser without a real Claude Code terminal
 // (so no account usage is spent). It serves the built console (public/v2) and replays the captured fixtures in this folder over
 // the same /ws messages the terminal bridge speaks (v2/terminal-bridge.README.md). Nothing here is used by the real server.
-//   node test/fixtures/v2-term/fake-server.js [port]      (default 8618; run `npm run web:build` first)
+//   node test/fixtures/v2-term/fake-server.js [port] [--cap]      (default 8618; run `npm run web:build` first)
+//   --cap: the terminal cap is full (4 of 4 running, src/terminals/capacity.ts): two rows Byx closed (idle, and recycled), a tmux session no row owns,
+//   and a new chat is refused with the server's at_capacity message.
 const http = require("http"), fs = require("fs"), path = require("path");
 const { WebSocketServer } = require("ws");
 const T = require("../../../v2/transcript.js");
 const { spendOf } = require("../../../v2/term-spend.js"), { DEFAULTS: PRICES } = require("../../../prices.js");      // the real totals, over the fixture's own messages
 
+const CAP = process.argv.includes("--cap"), { fullMessage } = require("../../../src/terminals/capacity.ts");
 const PORT = +process.argv[2] || 8618, ROOT = path.join(__dirname, "..", "..", "..", "public");
 // The REAL live browser (v2/livebrowser.js) runs here too, so the Web tab can be driven in a browser against a real Chrome. It uses its own profile slot ("livetest").
 const LB = require("../../../v2/livebrowser").createLiveBrowser({ slots: ["livetest"], blockedPorts: [PORT], log() {}, leaseWaitMs: 4000 });
@@ -43,6 +46,12 @@ const T_ = {
   t5: { id: "t5", name: "Old terminal", cwd: "C:\\Users\\you", project: null, account: "spare", model: "", permissionMode: "default", source: "ui", status: "stopped", needs: null, failure: null, live: false, pid: null, turns: 3, sid: "dd", title: null, createdAt: t0(2000), lastActiveAt: t0(1500), exitCode: 0, items: [] },
   t6: { id: "t6", name: "Working", cwd: "C:\\Users\\you\\byx", project: "byx", account: "default", model: "claude-sonnet-5-5", permissionMode: "default", source: "ui", status: "running", needs: null, failure: null, live: true, pid: 4106, turns: 1, sid: "ee", title: "Check the layout", createdAt: t0(5), lastActiveAt: t0(0), items: [user("w1", t0(2), "Check the layout at 1280."), asst("w2", t0(1), [tool("wk1", "Read", "fleet.js", { file_path: "fleet.js" }, "running")])] },
 };
+if (CAP) {
+  Object.assign(T_.t1, { status: "stopped", live: false, pid: null, closedIdle: { why: "recycled", at: t0(4) } });
+  Object.assign(T_.t5, { closedIdle: { why: "idle", at: t0(1500) } });
+}
+const MAX = 4, capacity = () => ({ running: Object.values(T_).filter((t) => t.live).length, max: MAX, tmux: true });
+let orphans = CAP ? [{ name: "byx-t9", pid: 7001, id: "t9" }] : [];
 const GUARD = { t1: { phase: "choose", key: "five_hour@fake", kind: "five_hour", percent: 94, resetsAt: "", at: now, compacted: true, error: null } };
 const accounts = [{ name: "default", loggedIn: true },{ name: "work", loggedIn: true }, { name: "spare", loggedIn: true }];
 const usageAll = [{ id: "default", kind: "claude", name: "default", pct5h: 94, resetAt: now + 3600e3, pct7d: 40, meters: [], suggest: { from: "default", to: "work", fromPct: 94, toPct: 31, reason: "default is at 94% of its 5h limit; work has 69% free" } }, { id: "work", kind: "claude", name: "work", pct5h: 31, resetAt: now + 5 * 3600e3, pct7d: 20, meters: [] }, { id: "spare", kind: "claude", name: "spare", pct5h: 78, resetAt: now + 4 * 3600e3, pct7d: 55, meters: [] }];
@@ -75,7 +84,8 @@ ws.on("connection", (c) => {
     const out = (o) => c.send(JSON.stringify({ ...o, ...(m.rid !== undefined ? { rid: m.rid } : {}) }));
     const t = T_[m.id], err = (error, code) => out({ type: "v2_term_error", id: m.id, op: String(m.type).slice(8), error, code });
     switch (m.type) {
-      case "v2_term_list": return out({ type: "v2_term_list", terminals: Object.values(T_).map(summary), accounts });
+      case "v2_term_list": return out({ type: "v2_term_list", terminals: Object.values(T_).map(summary), accounts, ...(CAP ? { capacity: capacity() } : {}) });
+      case "v2_term_create": { const c = capacity(); if (c.running >= c.max) return err(fullMessage(c.running, c.max), "at_capacity"); return err("the fake server starts no new chats", "bad_request"); }
       case "v2_term_open": if (!t) return err("no such terminal", "no_such_terminal"); if (!subs.has(t.id)) subs.set(t.id, new Set()); subs.get(t.id).add(c);
         return out({ type: "v2_term_snapshot", id: t.id, summary: summary(t), items: t.items.slice(-(m.limit || 300)), truncatedBefore: t.id === "t4" ? 12 : 0, stats: statsOf(t) });
       case "v2_term_close": if (t && subs.has(t.id)) subs.get(t.id).delete(c); return;
@@ -120,11 +130,12 @@ const server = http.createServer(async (req, res) => {
   // Same shapes as the real GET /api/terminals (terminals, accounts, usage); the answer goes to the v2 swap route below with reason guard.
   if (p === "/api/terminals" && req.method === "GET") {
     // t5 is an old stopped terminal whose conversation was reopened in an ordinary terminal; one more session runs outside with no row at all.
-    const rows = Object.values(T_).map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, account: t.account, live: t.live, status: t.status, source: t.source, guard: GUARD[t.id] || null, outside: t.id === "t5" ? { pid: 5150, account: t.account, since: now - 3600e3 } : null }));
+    const rows = Object.values(T_).map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, account: t.account, live: t.live, status: t.status, source: t.source, closedIdle: t.closedIdle || null, guard: GUARD[t.id] || null, outside: t.id === "t5" ? { pid: 5150, account: t.account, since: now - 3600e3 } : null }));
     const outside = [{ sid: "9a0f0c1e-0000-4000-8000-000000000001", pid: 6240, account: "work", cwd: "C:\\Users\\you\\byx", name: "byx-11", startedAt: now - 1800e3, entrypoint: "cli" }];
     const usage = [{ name: "default", percent: 94, ok: false, loggedIn: true }, { name: "work", percent: 31, ok: true, loggedIn: true }, { name: "spare", percent: 78, ok: true, loggedIn: true }];
-    return json(res, 200, { ok: true, available: true, terminals: rows, outside, projects: ["byx"], accounts: ["default", "work", "spare"], accountStatus: [{ name: "default", loggedIn: true, email: "default@example.com", expiresAt: null }, { name: "work", loggedIn: true, email: "work@example.com", expiresAt: null }, { name: "spare", loggedIn: true, email: "spare@example.com", expiresAt: null }, { name: "glm", loggedIn: false, email: "", expiresAt: null }], usage: [...usage, { name: "glm", percent: null, ok: false, loggedIn: false }], stopAt: 93, modes: [] });      // glm: `claude auth status` has no login for an API key
+    return json(res, 200, { ok: true, available: true, terminals: rows, outside, projects: ["byx"], accounts: ["default", "work", "spare"], accountStatus: [{ name: "default", loggedIn: true, email: "default@example.com", expiresAt: null }, { name: "work", loggedIn: true, email: "work@example.com", expiresAt: null }, { name: "spare", loggedIn: true, email: "spare@example.com", expiresAt: null }, { name: "glm", loggedIn: false, email: "", expiresAt: null }], usage: [...usage, { name: "glm", percent: null, ok: false, loggedIn: false }], stopAt: 93, modes: [], ...(CAP ? { orphans, capacity: capacity() } : {}) });      // glm: `claude auth status` has no login for an API key
   }
+  if (p === "/api/terminals/kill-orphan" && req.method === "POST") { let body = ""; for await (const ch of req) body += ch; const name = (JSON.parse(body || "{}") || {}).name; const had = orphans.some((o) => o.name === name); orphans = orphans.filter((o) => o.name !== name); return json(res, had ? 200 : 404, had ? { ok: true } : { ok: false, error: "no such session" }); }
   if (p === "/api/v2/push/status") return json(res, 200, { ok: true, publicKey: "x", subscriptions: 0, prefs: { needsYou: true, failed: true, review: true, anyFinish: false } });
   if (p === "/api/v2/providers") return json(res, 200, { ok: true, at: Date.now(), accounts: {      // the shape of v2/provider-usage.js
     glm: { kind: "glm", ok: true, login: "API key", plan: "GLM Coding Lite", limits: [{ label: "Weekly limit", pct: 19, resetAt: Date.now() + 26 * 3600e3 }, { label: "5-hour limit", pct: 0, resetAt: null }], tools: { used: 2, total: 100, resetAt: Date.now() + 12 * 86400e3 } },
@@ -147,7 +158,10 @@ const server = http.createServer(async (req, res) => {
     t.account = to; if (guardAnswer) GUARD[t.id] = { ...g, phase: "moved", from, to }; const mk = { type: "swap", id: "swap-" + Date.now(), at: Date.now(), from, to }; upsert(t, mk); setStatus(t, t.status);
     step("done"); return json(res, 200, { ok: true, id: t.id, from, to, resumed: t.status !== "stopped", marker: mk });
   }
-  if (p.startsWith("/v2/") || p.startsWith("/vendor/") || p.startsWith("/fonts/")) {
+  if (p === "/api/stepup") return json(res, 200, { ok: true, enabled: false, unlocked: true, csrf: "" });      // no second factor here
+  if (p === "/api/v2/earlier-chats") return json(res, 200, { ok: true, chats: [] });
+  if (p === "/fake/reset" && CAP) { orphans = [{ name: "byx-t9", pid: 7001, id: "t9" }]; return json(res, 200, { ok: true }); }      // a driver checking several widths puts the orphan back
+  if (p.startsWith("/v2/") || p.startsWith("/vendor/") || p.startsWith("/fonts/") || /^\/(icon\.svg|icon-\d+\.png|apple-touch-icon\.png|brand\/[\w.-]+\.svg)$/.test(p)) {
     const file = path.normalize(path.join(ROOT, p === "/v2/" ? "v2/index.html" : p));
     if (file.startsWith(ROOT) && fs.existsSync(file) && fs.statSync(file).isFile()) { res.writeHead(200, { "content-type": MIME[path.extname(file)] || "application/octet-stream", "cache-control": "no-store" }); return fs.createReadStream(file).pipe(res); }
   }

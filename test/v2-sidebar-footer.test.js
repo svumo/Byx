@@ -3,21 +3,22 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path");
 const src = (f) => fs.readFileSync(path.join(__dirname, "..", "web", "src", f), "utf8");
+const { viewSource } = require("./helpers/web-src");
 
 test("sidebar footer: no usage meter, refresh or stale label; still reaches What's new and Settings", () => {
-  const s = src("ui/sidebar.js");
+  const s = viewSource("sidebar");
   for (const gone of ["usageRefreshButton", "staleBadge", "acct-u", "usageRowOf", "usageStatus", "meter("]) assert.ok(!s.includes(gone), gone + " is still in the sidebar");
   assert.match(s, /href: "#\/settings"/); assert.match(s, /href: "#\/changelog"/);
   assert.ok(!src("app.css").includes(".acct-u"), "its CSS went with it");
 });
 
 test("the chat header shows only the local transcript estimate (context and cost), no account usage meter or refresh button", () => {
-  const t = src("ui/termView.js");
+  const t = viewSource("termView");
   assert.ok(!t.includes("usageRefreshButton") && !t.includes("staleBadge") && t.includes("usageBits"));
 });
 
 test("sidebar: the \"N live\" badge is its own link that sets Fleet's state to live, then goes to #/fleet", () => {
-  const s = src("ui/sidebar.js");
+  const s = viewSource("sidebar");
   assert.match(s, /FLEET_STATE_KEY = "byx\.v2\.fleet\.state"/, "the key Fleet reads for its state filter");
   assert.match(s, /h\("a", \{ class: "nbadge nbadge--live", href: "#\/fleet"/, "a real link, not a span or a link inside a link");
   assert.match(s, /localStorage\.setItem\(FLEET_STATE_KEY, "live"\)/);
@@ -28,7 +29,7 @@ test("sidebar: the \"N live\" badge is its own link that sets Fleet's state to l
 });
 
 test("sidebar: Live only toggle in the Projects header, persisted, with a Show all way out", () => {
-  const s = src("ui/sidebar.js");
+  const s = viewSource("sidebar");
   assert.match(s, /LIVE_ONLY_KEY = "byx\.v2\.sidebar\.liveOnly"/);
   assert.match(s, /localStorage\.getItem\(LIVE_ONLY_KEY\) === "1"/); assert.match(s, /localStorage\.setItem\(LIVE_ONLY_KEY/);
   assert.match(s, /"aria-pressed": String\(liveOnly\)/); assert.ok(s.includes('"Live only"'));

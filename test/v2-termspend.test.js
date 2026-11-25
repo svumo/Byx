@@ -51,7 +51,7 @@ test("the Context tab's words: tokens and dollars are short and honest, an estim
 
 test("the panel and the chat view are wired: the stats ride with every items update into the store, the Context tab reads them", () => {
   const rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
-  const tv = rd("web/src/ui/termView.js"), app = rd("web/src/app.js"), pn = rd("web/src/ui/panel.js") + rd("web/src/ui/tabContent.js");
+  const tv = require("./helpers/web-src").viewSource("termView"), app = rd("web/src/app.js"), pn = rd("web/src/ui/panel.js") + rd("web/src/ui/tabContent.js");
   assert.ok(tv.includes("setStats(curId, doc.stats)")); assert.ok(tv.includes("stats: m.stats || doc.stats"));
   assert.ok(app.includes("store.set({ termStats: { id, stats } })") && app.includes("if (k !== lastStats)"), "an update that changed nothing does not redraw the app");
   assert.ok(pn.includes("usageSection(st, session, acct.acc)") && pn.includes("usageView(ts ? ts.stats : null"));

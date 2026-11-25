@@ -36,6 +36,45 @@ test("hubTitle and frontMatter: readable names, tolerant parsing", () => {
   assert.equal(hubTitle("named-hub"), "named-hub");
   assert.equal(hubTitle("C--Windows-System32"), "System32 (sessions started in C:\\Windows\\System32)");
   assert.equal(hubTitle("C--wt-xt-trust-live"), "wt xt trust live");
+});
+
+test("hubTitle on Linux: -home-<user>, /root and /srv hubs get readable names; the Windows names stay as they were", () => {
+  assert.match(hubTitle("-home-you"), /^Home folder/);
+  assert.equal(hubTitle("-home-you-projects-myapp"), "myapp", "~/projects, ~/src, ~/github and ~/Documents/github are projects roots");
+  assert.equal(hubTitle("-home-you-src-my-tool"), "my-tool");
+  assert.equal(hubTitle("-home-you-github-myapp"), "myapp");
+  assert.equal(hubTitle("-home-you-Documents-github-myapp"), "myapp");
+  assert.match(hubTitle("-home-you-projects"), /^Projects folder/); assert.match(hubTitle("-home-you-src"), /^src folder/); assert.match(hubTitle("-home-you-github"), /^GitHub folder/);
+  assert.match(hubTitle("-home-you-Documents-github"), /^GitHub folder/);
+  assert.equal(hubTitle("-home-you-notes-2026"), "notes 2026", "any other folder under home: the path with spaces");
+  // root's home is /root
+  assert.match(hubTitle("-root"), /^Home folder/);
+  assert.equal(hubTitle("-root-projects-myapp"), "myapp");
+  assert.equal(hubTitle("-rootfs-x"), "rootfs x", "a folder that only starts with root is not root's home");
+  // /srv, /tmp and other absolute folders
+  assert.match(hubTitle("-srv"), /^Server data folder/);
+  assert.equal(hubTitle("-srv-byx-app"), "srv byx app");
+  assert.equal(hubTitle("-tmp-claude-1000-scratch"), "Scratch workspace"); assert.equal(hubTitle("-var-tmp-x"), "Scratch workspace");
+  assert.equal(hubTitle("-opt-tools"), "opt tools");
+  // a user name with a hyphen, known from this machine or hubs.json (slugOf("/home/jane-doe") is "-home-jane-doe")
+  const homes = ["-home-jane-doe"];
+  assert.equal(hubTitle("-home-jane-doe-projects-Example-app", homes), "Example-app");
+  assert.match(hubTitle("-home-jane-doe", homes), /^Home folder/);
+  assert.equal(hubTitle("-home-jane-doe-projects-Example-app"), "doe projects Example app", "unknown: the user name is one word, as on Windows");
+  // the Windows rules are untouched by the Linux ones
+  assert.equal(hubTitle("C--Users-you-projects-x"), "projects x", "~/projects is a Linux projects root only");
+  assert.equal(hubTitle("C--Users-you-Documents-github-myapp", ["-home-you"]), "myapp");
+  assert.equal(hubTitle("-home-you-AppData-x"), "Scratch workspace");
+});
+
+test("hubTitle: hubs.json can list a Linux host next to a Windows one", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cmem-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const h of ["-home-jane-doe-projects-site", "C--Users-you-Documents-github-site"]) { fs.mkdirSync(path.join(dir, h)); fs.writeFileSync(path.join(dir, h, "a.md"), note("A", "a")); }
+  fs.writeFileSync(path.join(dir, "hubs.json"), JSON.stringify({ hosts: { linuxbox: "/home/jane-doe", winbox: "C:\\Users\\you" } }));
+  const s = createClaudeMemoryStore({ dir, git: false });
+  assert.equal(s.titleOf("-home-jane-doe-projects-site"), "site");
+  assert.equal(s.titleOf("C--Users-you-Documents-github-site"), "site");
+  assert.equal(s.titleOf("-home-jane-doe"), "Home folder (sessions started in your home folder)");
   assert.deepEqual(frontMatter(note("A name", "A description")), { name: "A name", description: "A description", type: "project" });
   assert.deepEqual(frontMatter("no front matter here"), { name: "", description: "", type: "" });
   assert.deepEqual(frontMatter('---\nname: "Quoted"\ndescription: \'single\'\ntype: user\n---\nx'), { name: "Quoted", description: "single", type: "user" });

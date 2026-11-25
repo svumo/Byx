@@ -78,7 +78,7 @@ test("the earlier chat runtime is gone: no sessions.js, no earlier chat view, no
   const server = fs.readFileSync(path.join(root, "server.js"), "utf8"), v2 = fs.readFileSync(path.join(root, "v2", "index.js"), "utf8");
   assert.doesNotMatch(server, /require\("\.\/sessions"\)|SESS\b|createSessions|attachBridge|chatUsage|case "set_model"|case "abort"/);
   assert.doesNotMatch(v2, /sessions\.on\(|onSettled|beforeSend|\bonCreate\b/);
-  for (const f of ["web/src/app.js", "web/src/ui/earlierChat.js", "web/src/ui/fleet.js", "web/src/ui/termView.js", "web/src/ui/newChat.js"]) {
+  for (const f of ["web/src/app.js", "web/src/ui/earlierChat.js", "web/src/ui/fleet.js", ...require("./helpers/web-src").VIEWS.termView.map((n) => "web/src/ui/" + n), "web/src/ui/newChat.js"]) {
     const src = fs.readFileSync(path.join(root, f), "utf8");
     assert.doesNotMatch(src, /type: "(create|abort|close|set_model|models|usage|open|send)"/, f + " sends no earlier chat message");
   }

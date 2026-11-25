@@ -3,9 +3,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path");
 const read = (p) => fs.readFileSync(path.join(__dirname, "..", "web", "src", p), "utf8");
+const { viewSource } = require("./helpers/web-src");
 
 test("the header's details button is on every width (desktop header and phone header), and is not the desktop-only class", () => {
-  const s = read("ui/termView.js");
+  const s = viewSource("termView");
   assert.ok(/const panelBtn = h\("button", \{ class: "iconbtn"/.test(s), "one button, no only-wide class");
   const uses = s.match(/\bpanelBtn\b/g) || [];
   assert.ok(uses.length >= 3, "defined once, used in the phone header and the desktop header");

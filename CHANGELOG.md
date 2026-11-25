@@ -21,6 +21,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - The WebSocket messages are typed in one place (`src/protocol.ts`) and the server checks each one's type and basic shape before it acts on it. A known message with a field of the wrong kind now gets a `bad_request` error (`v2_term_error`, or `v2_web_error` for the Browser tab); a message that is not a JSON object is dropped. Which messages need the CSRF token is unchanged.
 - The account table is one read-only snapshot (`src/accounts/store.ts`) that a change in Settings replaces whole, after checking it; a bad table is refused and the old one stays. The server no longer keeps copies of the account lists that it patched in place. What is listed, what a chat may start on and `data/accounts.json` are unchanged.
 - The terminal core is split into modules under `src/terminals/` (the records and `terminals.json`, the process, the status machine, one adapter per CLI, the sessions outside Byx, the bridge's parts), and the Claude Code, Copilot and Codex transcript readers share one engine. `terminals.js` and `v2/terminal-bridge.js` keep their API. Nothing a person sees changes.
+- Memory names the hubs of a Linux machine plainly: `-home-<you>` and `/root` are your home folder, a hub under `~/projects`, `~/src`, `~/github` or `~/Documents/github` is the project's name, and `/tmp` is a scratch workspace. The Windows names are unchanged.
+- The sidebar's This computer row shows only `N of 4 running` when the server sends its cap (the second count said the same), so its name fits. On a phone the destinations handle and the Thinking and Conversation compacted lines of a chat are 44px tap targets.
+- The console's chat view and sidebar are split into smaller modules, and its message bus is typed from `src/protocol.ts`. Nothing a person sees changes.
 
 ## [1.3.0] - 2026-11-23
 
