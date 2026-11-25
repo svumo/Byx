@@ -48,7 +48,9 @@ export interface Term {
   promptId: string | null; lastPrompt: string; lastText: string; lastError: string | null; needsLogin: boolean; needsChk: number; needsChkAt?: number;
   perm?: PermBroker | null; permReq?: PermReq | null; interruptedAt?: number; changing?: boolean; lastInputAt?: number;
   // ---- the cap and idle closing (capacity.ts): prompts being typed now, who has it open, and why it was last closed by Byx
-  typing?: number; viewers?: number; viewedAt?: number; closedIdle?: { at: number; why: "idle" | "recycled" } | null;
+  typing?: number; viewers?: number; viewedAt?: number; closedIdle?: { at: number; why: "idle" | "recycled" | "memory" } | null;
+  /** the memory watchdog: it uses 80 % of its limit or more (bytes), while it runs */
+  memWarn?: { rss: number; max: number } | null;
   // ---- files
   eventsFile: string; events: Tail; transcript: string | null;
   // ---- Claude Code's folder-trust dialog (agents/claude.ts)

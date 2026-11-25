@@ -69,6 +69,25 @@ test("processTable: our own live processes only (another user's and zombies are 
   assert.ok(pids.includes(5002) && !pids.includes(5000) && !pids.includes(5001), String(pids));
 });
 
+test("memoryPressure: sysctl -n kern.memorystatus_vm_pressure_level by absolute path, as a number; null when it fails or prints something else", () => {
+  const calls = [], at = (out) => makeDarwin({ foldsCase: true, execFileSync: (file, args) => { calls.push([file, args]); if (out instanceof Error) throw out; return out; } });
+  assert.equal(at("4\n").memoryPressure(), 4); assert.deepEqual(calls[0], ["/usr/sbin/sysctl", ["-n", "kern.memorystatus_vm_pressure_level"]]);
+  assert.equal(at("1").memoryPressure(), 1);
+  assert.equal(at("unknown oid").memoryPressure(), null); assert.equal(at(new Error("ENOENT")).memoryPressure(), null);
+});
+
+test("macOS, real: memoryPressure reads a level", { skip: !DARWIN }, () => {
+  assert.ok([1, 2, 4].includes(PLAT.forPlatform("darwin").memoryPressure()));
+});
+
+test("ptyMembers (posix-kill.ts): the group, the same tty and the descendants, from one table", () => {
+  const { ptyMembers } = require("../src/platform/posix-kill.ts");
+  const rows = [{ pid: 10, ppid: 1, pgid: 10, tty: "ttys004" }, { pid: 11, ppid: 10, pgid: 10, tty: "ttys004" }, { pid: 12, ppid: 1, pgid: 12, tty: "ttys004" }, { pid: 13, ppid: 11, pgid: 13, tty: "" }, { pid: 14, ppid: 1, pgid: 14, tty: "ttys005" }];
+  assert.deepEqual(ptyMembers(rows, 10).map((r) => r.pid), [10, 11, 12, 13]);
+  assert.deepEqual(ptyMembers(rows, 10, "").map((r) => r.pid), [10, 11, 13], "no tty given: the group and the tree only");
+  assert.deepEqual(ptyMembers(rows, 99).map((r) => r.pid), [], "nothing of it is left");
+});
+
 test("killTree: a group leader takes its group down; otherwise only the process; SIGTERM first, SIGKILL after the grace period", async () => {
   const { D, sent } = rig([{ pid: 5000 }, { pid: 5001, pgid: 5000, ppid: 5000 }, { pid: 5002, pgid: 5000, ppid: 5001 }, { pid: 5003, pgid: 5003 }, { pid: 6000, pgid: 5003, ppid: 5003 }, { pid: 7000 }]);
   assert.equal(await D.killTree(5000), true);
