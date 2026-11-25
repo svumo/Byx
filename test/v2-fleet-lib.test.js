@@ -171,9 +171,9 @@ test("sessions running outside Byx: one agent each, counted as live and running,
 
 test("the Fleet page offers Take over and Stop, never a plain Resume, for a session running outside Byx, and says why", () => {
   const fs = require("fs"), src = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "fleet.js"), "utf8");
-  assert.match(src, /outsideNote\(a\)/, "the drawer explains it"); assert.match(src, /a\.outsideInfo \? \[takeOverButton\(a\), stopButton\(a\)\] : button\("Resume"/, "an outside row in the drawer offers Take over and Stop, not a plain Resume");
+  assert.match(src, /outsideNote\(a\)/, "the drawer explains it"); assert.match(src, /a\.outsideInfo \? \[takeOverButton\(a, "primary", "drawer"\), stopButton\(a, \{ at: "drawer" \}\)\] : button\("Resume"/, "an outside row in the drawer offers Take over and Stop, not a plain Resume");
   assert.match(src, /a\.outsideInfo \? \[h\("span", \{ class: "empty-note"/, "the Terminals tab offers Take over, not a plain Resume, either");
-  assert.match(src, /if \(t\) put\(actions/, "Open chat is only for a session with a terminal row"); assert.match(src, /else put\(actions, stopButton\(a\)\)/, "an outside-only session has Stop (and Take over in the note), no Open chat");
+  assert.match(src, /if \(t\) put\(actions/, "Open chat is only for a session with a terminal row"); assert.match(src, /else put\(actions, stopButton\(a, \{ at: "drawer" \}\)\)/, "an outside-only session has Stop (and Take over in the note), no Open chat");
   assert.match(src, /killOutsideTerminal\(tg\.sid\)/, "an outside Stop goes to kill-outside by conversation id"); assert.match(src, /openStopAll/, "the header has Stop all live");
   assert.match(src, /agentsOf\(st\)\.filter\(\(a\) => a\.live\)/, "the This computer chip counts the same live agents the Live filter shows");
   assert.match(src, /r\.ok === false\) say\(/, "a refused resume says why");

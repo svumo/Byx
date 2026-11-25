@@ -18,7 +18,10 @@ const { scrubEnv } = require("../child-env");
 const { createRoutes } = require("../http-kit");
 const { parseFrontmatter, MEMORY } = require("../src/lib/frontmatter.ts");
 
-const HUB = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,239}$/, FILE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.md$/, COMMIT = /^[0-9a-f]{7,40}$/;
+// A hub is a folder name: a Claude Code project slug (C--Users-<user>-... on Windows, -home-<user>-... on Linux, so it may start with "-") or a named hub.
+// No separators, no ":" (a git pathspec's magic prefix), no leading "." (so never "." or ".."), and no ".." anywhere. A leading "-" is safe because the name never
+// reaches git as an option: every git call puts it after "--" (rel() paths) or after "<commit>:" (show), and the file system only sees it joined onto the absolute root.
+const HUB = /^(?!.*\.\.)[A-Za-z0-9_-][A-Za-z0-9._-]{0,239}$/, FILE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.md$/, COMMIT = /^[0-9a-f]{7,40}$/;
 const MAX_NOTE = 64 * 1024, INDEX = "MEMORY.md";
 const sha = (buf) => crypto.createHash("sha256").update(buf).digest("hex").toUpperCase();
 const fail = (status, message, extra) => Object.assign(new Error(message), { status }, extra || {});

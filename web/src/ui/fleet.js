@@ -4,6 +4,7 @@ import { byxText } from "../lib/brand.js";
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { chip, armedButton, button, segmented, statusDot, modal, menuButton } from "../components.js";
+import { createArms } from "../lib/armed.js";
 import { relTime, duration, projectOf, baseName, accountColor, groupSessions } from "../lib/group.js";
 import { buildAgents, groupAgents, fleetCounts, filterAgents, filterCounts, FLEET_STATES, syncFleetFilters, sharedSummary, STATUS_LABEL, stopTarget, liveSet, stopAllMessage, capacityText } from "../lib/fleet.js";
 import { terminalAction, takeOverTerminal, killOutsideTerminal, killAllLive, killOrphan, checkServer, loadServerDetail } from "../lib/data.js";
@@ -63,6 +64,10 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
   const msg = h("div", { class: "fl-msg", role: "status", hidden: true });
   const el = h("section", { class: "page fleet", "aria-label": "Fleet" }, head, tabsEl, msg, h("div", { class: "fl-body" }, content, drawer));
   let last = null, msgTimer = 0;
+  // Every Stop, Remove and Take over here is a two-press button, and this page is rebuilt on every terminals update: their armed state lives in arms, keyed by
+  // where the button is and what it acts on (a terminal id, an outside conversation, an orphan session), so a redraw between the two presses keeps it armed.
+  const arms = createArms();
+  const targetKey = (a) => { const tg = stopTarget(a); return tg ? (tg.kind === "outside" ? "outside:" + tg.sid : "terminal:" + tg.id) : "agent:" + a.key; };
   const say = (text) => { msg.replaceChildren(...byxText(text || "")); msg.hidden = !text; clearTimeout(msgTimer); if (text) msgTimer = setTimeout(() => say(""), 6000); };
   const kindLabel = (a) => (a.outsideInfo ? byxText("Outside Byx") : a.source === "terminal" ? toolFull(accountKind(a.account)) : "Earlier");
   // Stop and Resume belong to terminals Byx runs. A plain resume of a conversation open outside Byx is refused (two processes on one conversation); "Take over" is the explicit way:
@@ -83,7 +88,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     else say((r && r.error) || "Could not stop " + a.title + ".");
     refreshTerms();
   }
-  const stopButton = (a, { label = "Stop", confirmLabel = "Confirm stop", variant } = {}) => (stopTarget(a) ? armedButton({ label, confirmLabel, variant, onConfirm: () => stopAgent(a) }) : null);
+  const stopButton = (a, { label = "Stop", confirmLabel = "Confirm stop", variant, at } = {}) => (stopTarget(a) ? armedButton({ label, confirmLabel, variant, arms, armKey: "stop:" + at + ":" + targetKey(a), onConfirm: () => stopAgent(a) }) : null);
   // Stop all live: one confirm that lists what closes (the terminals Byx runs, and the sessions running outside Byx, which can be left out with the tick).
   function openStopAll() {
     const set = liveSet(agentsOf(last));
@@ -101,10 +106,10 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
       foot: [button("Cancel", { onClick: () => m.close() }), go] });
     sync();
   }
-  const takeOverButton = (a, variant = "primary") => armedButton({ label: "Take over here", confirmLabel: "Close it and take over", variant, onConfirm: () => takeOver(a) });
+  const takeOverButton = (a, variant = "primary", at = "drawer") => armedButton({ label: "Take over here", confirmLabel: "Close it and take over", variant, arms, armKey: "takeover:" + at + ":" + a.key, onConfirm: () => takeOver(a) });
   const outsideNote = (a) => (a.outsideInfo ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, ...byxText("Running outside Byx")),
     h("span", null, "This conversation is open in a Claude Code terminal on this computer" + (a.outsideInfo.pid ? " (pid " + a.outsideInfo.pid + ")" : "") + ". Take over closes that process and carries on the same conversation here, with its whole history. Anything typed there but not sent is lost."),
-    takeOverButton(a)) : null);
+    takeOverButton(a, "primary", "note")) : null);
 
   // The server refuses a resume while the conversation is open outside Byx (or on any other failure): say why instead of doing nothing.
   async function resumeRow(id) { const r = await terminalAction("resume", id); if (r && r.ok === false) say(r.error || "Could not resume this terminal."); refreshTerms(); }
@@ -149,7 +154,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
   function agentCard(a, st) {
     const on = sel === a.key;
     const dotEl = statusDot(a.status, STATUS_LABEL[a.status]);
-    const stop = stopButton(a, { confirmLabel: "Confirm" });
+    const stop = stopButton(a, { confirmLabel: "Confirm", at: "card" });
     const card = h("button", { type: "button", class: "agent" + (on ? " on" : ""), "aria-pressed": String(on), onClick: () => { sel = on ? null : a.key; drawerOpen = !on; render(); } },
       h("span", { class: "agent-top" }, dotEl, h("span", { class: "agent-name" }, a.title), letter(a.account)),
       h("span", { class: "agent-meta" }, h("span", { class: "st st--" + a.status }, STATUS_LABEL[a.status]), h("span", null, a.model || ""), a.pid ? h("span", { class: "mono" }, String(a.pid)) : null,
@@ -210,8 +215,8 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     const actions = h("div", { class: "fd-actions" });
     const t = a.terminal;                               // a Claude Code terminal row (the earlier chats are read-only history in the sidebar), or null for a session running outside Byx
     if (t) put(actions, h("a", { class: "btn btn--primary grow", href: "#/sessions/" + encodeURIComponent(a.id) }, "Open chat"),
-      t.live ? stopButton(a) : a.outsideInfo ? [takeOverButton(a), stopButton(a)] : button("Resume", { variant: "primary", onClick: () => resumeRow(a.id) }));
-    else put(actions, stopButton(a));                   // a session outside Byx with no row: Stop closes it; Take over (in the note below) closes it and carries the conversation on here
+      t.live ? stopButton(a, { at: "drawer" }) : a.outsideInfo ? [takeOverButton(a, "primary", "drawer"), stopButton(a, { at: "drawer" })] : button("Resume", { variant: "primary", onClick: () => resumeRow(a.id) }));
+    else put(actions, stopButton(a, { at: "drawer" }));                   // a session outside Byx with no row: Stop closes it; Take over (in the note below) closes it and carries the conversation on here
     const tile = (k, v) => h("div", { class: "tile" }, h("span", null, k), h("b", null, v));
     put(drawer,
       h("div", { class: "fd-head" }, statusDot(a.status), h("div", { class: "fd-title" }, h("b", null, a.title), h("span", { class: "st st--" + a.status }, STATUS_LABEL[a.status] + (a.pid ? " · PID " + a.pid : "") + (up ? " · up " + up : ""))),
@@ -243,7 +248,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     const orphans = info.orphans || [];
     if (orphans.length) content.append(h("div", { class: "banner" }, h("b", null, orphans.length + " terminal session" + (orphans.length === 1 ? "" : "s") + " with no chat"),
       h("span", null, ...byxText("Still running in Byx's tmux, but no terminal here owns " + (orphans.length === 1 ? "it" : "them") + ". Stop ends the session and everything it started.")),
-      ...orphans.map((o) => h("span", { class: "srvitem" }, h("span", { class: "mono" }, o.name + (o.pid ? " · PID " + o.pid : "")), armedButton({ label: "Stop", confirmLabel: "Confirm stop", variant: "danger", onConfirm: async () => { const r = await killOrphan(o.name); say(r && r.ok ? "Stopped " + o.name + "." : (r && r.error) || "Could not stop " + o.name + "."); refreshTerms(); } })))));
+      ...orphans.map((o) => h("span", { class: "srvitem" }, h("span", { class: "mono" }, o.name + (o.pid ? " · PID " + o.pid : "")), armedButton({ label: "Stop", confirmLabel: "Confirm stop", variant: "danger", arms, armKey: "orphan:" + o.name, onConfirm: async () => { const r = await killOrphan(o.name); say(r && r.ok ? "Stopped " + o.name + "." : (r && r.error) || "Could not stop " + o.name + "."); refreshTerms(); } })))));
     if (!list.length) { content.append(h("div", { class: "empty" }, h("b", null, "No terminals"), h("p", null, "Terminals you started (Claude Code, GitHub Copilot or OpenAI Codex) appear here, and stay here after a restart so they can be resumed."))); return; }
     const rows = agentsOf(st).filter((a) => a.source === "terminal");
     content.append(h("div", { class: "table" }, h("div", { class: "trow thead trow--term" }, h("span", { class: "dot" }), h("span", { class: "trow-t" }, "Terminal"), h("span", { class: "trow-c" }, "Account"), h("span", { class: "trow-c" }, "State"), h("span", { class: "trow-c" }, "Mode"), h("span", { class: "trow-c" }, "PID"), h("span", { class: "trow-c" }, "Turns"), h("span", { class: "trow-a" })),
@@ -253,8 +258,8 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
           statusDot(a.status, STATUS_LABEL[a.status]),
           h("span", { class: "trow-t" }, h("b", null, a.title), h("small", null, (p ? p.name : baseName(a.cwd)) + (t.source && t.source !== "ui" ? " · from " + t.source : "") + (a.needsInput ? " · " + (a.needsInput.message || "needs you") : "") + (a.closedNote ? " · " + a.closedNote : ""))),
           h("span", { class: "trow-c" }, letter(a.account), a.account || "default"), h("span", { class: "trow-c st st--" + a.status }, STATUS_LABEL[a.status]), h("span", { class: "trow-c" }, a.mode), h("span", { class: "trow-c mono" }, a.pid ? String(a.pid) : ""), h("span", { class: "trow-c" }, String(a.turns || 0)),
-          h("span", { class: "trow-a" }, t.live ? stopButton(a, { confirmLabel: "Confirm" })
-            : [a.outsideInfo ? [h("span", { class: "empty-note", title: "Open in a terminal outside this console" }, ...byxText("Running outside Byx")), stopButton(a, { confirmLabel: "Confirm" }), takeOverButton(a, "ghost")] : button("Resume", { onClick: () => resumeRow(a.id) }), armedButton({ label: "Remove", confirmLabel: "Confirm", variant: "ghost", onConfirm: async () => { await terminalAction("remove", a.id); refreshTerms(); } })]));
+          h("span", { class: "trow-a" }, t.live ? stopButton(a, { confirmLabel: "Confirm", at: "row" })
+            : [a.outsideInfo ? [h("span", { class: "empty-note", title: "Open in a terminal outside this console" }, ...byxText("Running outside Byx")), stopButton(a, { confirmLabel: "Confirm", at: "row" }), takeOverButton(a, "ghost", "row")] : button("Resume", { onClick: () => resumeRow(a.id) }), armedButton({ label: "Remove", confirmLabel: "Confirm", variant: "ghost", arms, armKey: "remove:" + a.id, onConfirm: async () => { await terminalAction("remove", a.id); refreshTerms(); } })]));
       })));
   }
 

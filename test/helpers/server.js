@@ -7,6 +7,7 @@ const fs = require("fs"), os = require("os"), path = require("path"), http = req
 const { spawn, spawnSync } = require("child_process");
 const { WebSocket } = require("ws");
 const { hotp, b32encode } = require("../../stepup");
+const { TEST_CHROME_DIR } = require("./chrome-dir");
 
 const SERVER = path.join(__dirname, "..", "..", "server.js");
 const ID = { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.1.1.1" };
@@ -35,6 +36,7 @@ function serverEnv(home, port, extra = {}) {
     ...cleanEnv(home), BYX_DEVICES: "", USERPROFILE: home, APPDATA: home, HOME: home, PORT: String(port), BYX_ALLOWED: "me@example.com", NODE_ENV: "test", BYX_WHOIS_STUB: WHOIS_STUB,
     BYX_TOTP: path.join(home, "totp"), BYX_PASSKEYS: path.join(home, "passkeys.json"), BYX_DATA: path.join(home, "data"), BYX_TERMINALS_DIR: path.join(home, "terminals"),
     BYX_PROJECTS: path.join(home, "none"), BYX_MEMORY: path.join(home, "byx-memory"), BYX_MCP: path.join(home, "mcp.json"), BYX_LIBRARY: path.join(home, "lib"), BYX_SSH_DIR: path.join(home, "ssh"),
+    BYX_CHROME_DIR: TEST_CHROME_DIR,      // HOME is temp, but LOCALAPPDATA is inherited: without this a server's live browser would use the real profiles
   };
   delete env.BYX_HTTPS_ORIGIN; delete env.BYX_HOSTS;
   for (const [k, v] of Object.entries(extra)) { if (v === undefined) delete env[k]; else env[k] = v; }

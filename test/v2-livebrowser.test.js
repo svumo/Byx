@@ -2,6 +2,7 @@
 // It uses its own fixed profile slot ("livetest"): a fresh profile folder per run would make Windows log a failed sign-in each time (see chrome-profile.js).
 const test = require("node:test"), assert = require("node:assert");
 const http = require("http");
+const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");      // never the real ~/.byx/chrome-profiles
 const { createLiveBrowser } = require("../v2/livebrowser");
 const { findBrowser } = require("../v2/livebrowser");
 const HAVE = !!findBrowser();
@@ -29,7 +30,7 @@ test.before(async () => {
     r.end(PAGE(sitePort));
   });
   sitePort = await listen(site); base = "http://127.0.0.1:" + sitePort;
-  opts = { slots: ["livetest"], allowLoopback: true, blockedPorts: [canaryPort], log: () => {}, idleMs: 600000, leaseWaitMs: 700 }; lb = createLiveBrowser(opts);
+  opts = { slots: ["livetest"], chromeDir: TEST_CHROME_DIR, allowLoopback: true, blockedPorts: [canaryPort], log: () => {}, idleMs: 600000, leaseWaitMs: 700 }; lb = createLiveBrowser(opts);
 });
 test.after(async () => { if (lb) lb.stop(); if (site) site.close(); if (canary) canary.close(); await sleep(500); });
 
