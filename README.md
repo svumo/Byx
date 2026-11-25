@@ -84,6 +84,8 @@ npm start
 The first `npm start` walks you through a short setup. The web console is already built, so there is no build step.
 
 > **On a Linux server with no desktop?** Run Byx as a systemd user service instead, and set up the authenticator from the terminal: see [docs/linux.md](docs/linux.md).
+>
+> **On a Mac?** Run Byx as a launchd user agent: see [docs/macos.md](docs/macos.md), which also covers where your repos should live (macOS privacy rules) and why someone must be logged in at the console (the Keychain).
 
 > **One step you cannot skip.** Byx only answers requests that come through Tailscale. Run `tailscale serve --bg --https=8443 http://127.0.0.1:8601` (the setup offers to do it for you, `--yes` does not), then open `https://<this-computer>.<your-tailnet>.ts.net:8443` on any of your devices and unlock it with your authenticator code.
 
@@ -196,7 +198,7 @@ The other pages are current: [docs/accounts.md](docs/accounts.md), [docs/codex.m
 
 I built Byx for myself, so that my own Claude Code chats, on more than one subscription, are never further away than my phone. It felt like a shame to leave it in a drawer, so here it is, in case it is useful to you too. It is MIT licensed, with no company behind it and no paid tier.
 
-It is a spare-time project, so things move when I have time and there are no response-time promises. I may say no to things that do not fit (see [CONTRIBUTING.md](CONTRIBUTING.md)). Windows is the supported platform. There is no CI in this repository, so run the tests yourself. [CHANGELOG.md](CHANGELOG.md) has the current version and what changed.
+It is a spare-time project, so things move when I have time and there are no response-time promises. I may say no to things that do not fit (see [CONTRIBUTING.md](CONTRIBUTING.md)). Windows is the main platform; Linux ([docs/linux.md](docs/linux.md)) and macOS ([docs/macos.md](docs/macos.md)) run it as a service. There is no CI in this repository, so run the tests yourself. [CHANGELOG.md](CHANGELOG.md) has the current version and what changed.
 
 ## Development
 
