@@ -739,6 +739,7 @@ test("SG-6: the ACL helper (unit): Windows runs icacls by SID, no inheritance, o
 
 test("SG-6: a folder that is locked has what is already in it tightened too (POSIX: group and others lose every bit, links are not followed), and another user's folder is refused", (t) => {
   const d = tmp(t), sub = path.join(d, "sub"); fs.mkdirSync(sub); fs.writeFileSync(path.join(d, "a.json"), "{}"); fs.writeFileSync(path.join(sub, "b.json"), "{}");
+  if (process.platform !== "win32") { fs.chmodSync(sub, 0o755); fs.chmodSync(path.join(d, "a.json"), 0o644); fs.chmodSync(path.join(sub, "b.json"), 0o644); }      // widened on purpose: the run's umask may be 077
   const outside = path.join(tmp(t), "outside.txt"); fs.writeFileSync(outside, "x"); let linked = false; try { fs.symlinkSync(outside, path.join(d, "link")); linked = true; } catch { /* no link rights here (Windows) */ }
   const modes = new Map(), fake = { platform: "linux", children: true, chmodSync: (p, m) => modes.set(path.relative(d, p).replace(/\\/g, "/"), m), execFileSync: () => { throw new Error("no setfacl here"); } };
   lockDownDir(d, fake);
