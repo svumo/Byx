@@ -15,7 +15,7 @@
 import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
-import type { Env, Platform, PlatformApi, PlatformName } from "./types.ts";
+import type { Env, Platform, PlatformApi, PlatformName, ProcRow } from "./types.ts";
 import win32 from "./win32.ts";
 import linux from "./linux.ts";
 import darwin from "./darwin.ts";
@@ -62,3 +62,6 @@ export function forPlatform(name: string = process.platform): PlatformApi {
 /** This machine's. */
 export const current: PlatformApi = forPlatform();
 export const { name, foldsCase, canOpenUrl, eol, dirLinkType, procStartTime, killTree, killPtyGroup, killPtyGroupSync, binaryNames, findBinary, openUrl, chromeCandidates, chromeArgs, chromeProfileBase, killProfileHolders, homeDir, defaultDirs, pathKey, hostname, tailscaleBin, sshBin } = current;
+/** Optional members (absent on Windows): the process table and the kernel's memory-pressure level, for the memory watchdog (terminals/index.ts). */
+export const processTable: (() => ProcRow[]) | undefined = current.processTable;
+export const memoryPressure: (() => number | null) | undefined = current.memoryPressure;

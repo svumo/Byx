@@ -24,7 +24,8 @@ export interface StartTimeReader {
   readonly tzStep?: number;
 }
 
-/** One row of the process table (darwin.ts reads it with one `ps` call). tty is "" when the process has no controlling terminal. */
+/** One row of the process table (darwin.ts reads it with one `ps` call, linux.ts from /proc). tty is "" when the process has no controlling terminal
+ *  (Linux: the tty_nr number as text, macOS: the name ps prints); compare it only with another row of the same table. */
 export interface ProcRow {
   pid: number;
   ppid: number;
@@ -59,8 +60,10 @@ export interface Platform {
   /** The exit path's group kill: SIGTERM and SIGHUP to the PTY's process group, synchronously, since no promise runs after process.exit (Linux, macOS; false on Windows).
    *  pty-runner's detach() calls it when there is no tmux. True when a signal was delivered. */
   killPtyGroupSync(pid: number): boolean;
-  /** Every live process of this user, from one read of the process table (macOS for now). Absent where it is not implemented. */
+  /** Every live process of this user, from one read of the process table (Linux from /proc, macOS from one `ps`). Absent where it is not implemented (Windows). */
   processTable?(): ProcRow[];
+  /** The kernel's memory-pressure level, where it has one (macOS: kern.memorystatus_vm_pressure_level, 1 normal, 2 warning, 4 critical), else null. Absent elsewhere. */
+  memoryPressure?(): number | null;
   /** The file names a program called `name` can have here. shims: also the npm .cmd / .bat wrappers (Windows). */
   binaryNames(name: string, o?: { shims?: boolean }): string[];
   /** Where Chrome or Edge usually lives here, most likely first. */

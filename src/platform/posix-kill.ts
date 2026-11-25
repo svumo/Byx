@@ -25,6 +25,17 @@ export async function escalate(list: () => number[], graceMs: number, o: Escalat
   return true;
 }
 
+/** The processes that belong to one of Byx's terminals, from one process table: the PTY's process group (forkpty's setsid makes pid the group id), every process on
+ *  the same controlling terminal (a background job a shell put in a group of its own keeps the tty) and the descendants of pid. tty: the leader's terminal when the
+ *  caller already knows it ("" for none); left out, it is read from the leader's row (pid itself, else any row of its group). Missed: a daemon that called setsid and
+ *  was re-parented to init or launchd. darwin.ts's killPtyGroup and the memory watchdog (terminals/index.ts) share it. */
+export function ptyMembers<R extends { pid: number; ppid: number; pgid: number; tty: string }>(rows: R[], pid: number, tty?: string): R[] {
+  if (tty === undefined) { const lead = rows.find((x) => x.pid === pid) || rows.find((x) => x.pgid === pid); tty = lead ? lead.tty : ""; }
+  const inTree = new Set<number>([pid]);
+  for (let grew = true; grew;) { grew = false; for (const r of rows) if (!inTree.has(r.pid) && inTree.has(r.ppid)) { inTree.add(r.pid); grew = true; } }
+  return rows.filter((r) => r.pgid === pid || (!!tty && r.tty === tty) || inTree.has(r.pid));
+}
+
 /** The synchronous part of a PTY group kill, for the exit path (process.exit runs no promise): SIGTERM and SIGHUP to the whole process group, best effort. */
 export function groupKillSync(pid: number, kill: KillFn): boolean {
   const signal = signalWith(kill);
