@@ -59,4 +59,4 @@ export function forPlatform(name: string = process.platform): PlatformApi {
 
 /** This machine's. */
 export const current: PlatformApi = forPlatform();
-export const { name, foldsCase, canOpenUrl, eol, dirLinkType, procStartTime, killTree, killPtyGroup, binaryNames, findBinary, openUrl, chromeCandidates, chromeArgs, chromeProfileBase, killProfileHolders, homeDir, defaultDirs, pathKey, hostname, tailscaleBin, sshBin } = current;
+export const { name, foldsCase, canOpenUrl, eol, dirLinkType, procStartTime, killTree, killPtyGroup, killPtyGroupSync, binaryNames, findBinary, openUrl, chromeCandidates, chromeArgs, chromeProfileBase, killProfileHolders, homeDir, defaultDirs, pathKey, hostname, tailscaleBin, sshBin } = current;

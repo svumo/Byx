@@ -73,6 +73,17 @@ test("killPtyGroup: every process in the PTY's session or group, a background jo
   assert.equal(await L.killPtyGroup(8000), false, "nothing left: nothing signalled");
 });
 
+test("killPtyGroupSync: SIGTERM and SIGHUP to the whole group (-pid) at once, for the exit path; Byx itself and its own group are refused", (t) => {
+  const sent = [], root = fakeProc(t, [{ pid: 8000 }]);
+  const L = makeLinux({ root, uid: ME, self: SELF, kill: (pid, sig) => { sent.push([pid, sig]); } });
+  assert.equal(L.killPtyGroupSync(8000), true);
+  assert.deepEqual(sent, [[-8000, "SIGTERM"], [-8000, "SIGHUP"]]);
+  sent.length = 0; for (const pid of [0, -1, 1, 1.5, SELF, 900]) assert.equal(L.killPtyGroupSync(pid), false, String(pid));
+  assert.deepEqual(sent, [], "nothing was signalled");
+  const gone = makeLinux({ root, uid: ME, self: SELF, kill: () => { throw Object.assign(new Error("ESRCH"), { code: "ESRCH" }); } });
+  assert.equal(gone.killPtyGroupSync(8000), false, "a group that has gone: false, no throw");
+});
+
 test("killProfileHolders: only a command line with exactly --user-data-dir=<dir> (or the two-word form), not a folder that merely starts the same, nor another user's", async (t) => {
   const dir = "/home/you/.byx/chrome-profiles/live";
   const { L, sent } = rig(t, [
