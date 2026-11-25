@@ -21,6 +21,21 @@ test("the test Chrome folder: baseDir() resolves under the temp folder, never to
   assert.equal(require("./helpers/chrome-dir").TEST_CHROME_DIR, TEST_CHROME_DIR, "a fixed folder, not a new one per run (a new profile folder costs a failed Windows logon)");
 });
 
+test("each test file has its own fixed subfolder (npm test runs files in parallel; one shared folder let two files fight over a profile slot)", () => {
+  const { TEST_CHROME_DIR, TEST_CHROME_ROOT, chromeDirFor } = require("./helpers/chrome-dir");
+  assert.equal(TEST_CHROME_DIR, chromeDirFor(__filename), "this file's folder is keyed by its own name");
+  assert.equal(path.basename(TEST_CHROME_DIR), "test-chrome-dir");
+  assert.equal(path.dirname(TEST_CHROME_DIR), TEST_CHROME_ROOT, "one level under the shared fixed root");
+  assert.ok(inside(TEST_CHROME_ROOT, path.resolve(os.tmpdir())), "the root is under the temp folder");
+  assert.equal(chromeDirFor(path.join("x", "y", "v2-livebrowser.test.js")), chromeDirFor(path.join("other", "v2-livebrowser.test.js")), "the same file name gives the same folder wherever the checkout is");
+  assert.equal(path.dirname(chromeDirFor("../../evil name.test.js")), TEST_CHROME_ROOT, "a name never climbs out of the root");
+  const drivers = fs.readdirSync(__dirname).filter((f) => f.endsWith(".test.js") && /require\(["']\.\/helpers\/chrome-dir["']\)/.test(fs.readFileSync(path.join(__dirname, f), "utf8")));
+  assert.ok(drivers.length >= 3, "the live-browser tests are found (" + drivers.join(", ") + ")");
+  const dirs = drivers.map((f) => chromeDirFor(f));
+  assert.equal(new Set(dirs).size, dirs.length, "no two test files share a folder: " + dirs.join(", "));
+  for (const d of dirs) notReal(d, "a test file's folder");
+});
+
 test("servers started by the test helper get the test Chrome folder too (their HOME is temp, but LOCALAPPDATA would be inherited)", () => {
   const { serverEnv } = require("./helpers/server");
   const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");
