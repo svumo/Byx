@@ -17,7 +17,7 @@ const fold = process.platform === "win32" || process.platform === "darwin" ? (s:
 function open(dir: string, d: Dir): void {
   d.w = null;
   try {
-    // the real path: libuv on Windows aborts the process when the folder is named through an 8.3 short name (C:\Users\ABCDEF~1\...) and an event comes back with the long one
+    // the real path: libuv on Windows aborts the process when the folder is named through an 8.3 short name (a folder name cut to six letters and ~1) and an event comes back with the long one
     const w = fs.watch(fs.realpathSync.native(dir), { persistent: false }, (_ev, name) => {
       if (name == null) { d.all++; return; }
       const n = fold(String(name)); d.files.set(n, (d.files.get(n) || 0) + 1);
