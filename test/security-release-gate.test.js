@@ -830,7 +830,13 @@ test("SG-6: with the real tools, every file Byx keeps a secret in ends up readab
   // 5. the whole server: data folder, audit log, a fresh file made in the data folder later (inherits)
   const s = await startServer(t, { prefix: "byx-sg6-" });
   assert.deepEqual(aclProblems(s.data), [], "the data folder"); const audit = path.join(s.data, "audit.jsonl"); assert.ok(fs.existsSync(audit), "the unlock was audited"); assert.deepEqual(aclProblems(audit), [], "audit log");
-  const later = path.join(s.data, "made-later.json"); fs.writeFileSync(later, "{}"); assert.deepEqual(aclProblems(later), [], "a file created in the data folder after startup");
+  const later = path.join(s.data, "made-later.json"); fs.writeFileSync(later, "{}");
+  if (process.platform === "darwin") {
+    // macOS has no default ACL that narrows the mode bits of a file another program makes later (an inherited "everyone deny" would lock the owner out too),
+    // so the folder is what keeps it: 700 with no ACL entry, and the new file inherits no ACL entry from it. Byx's own files are 600 through umask 077 (SG-6 above).
+    assert.equal(fs.statSync(s.data).mode & 0o777, 0o700, "the data folder is the owner's only, so nothing made in it later can be reached by anyone else");
+    assert.deepEqual(aclProblems(later).filter((x) => x.startsWith("acl ")), [], "a file created in the data folder after startup inherits no ACL entry");
+  } else assert.deepEqual(aclProblems(later), [], "a file created in the data folder after startup");
   // 6. the passkey store: the real save() path (a registered credential writes the cookie secret)
   const { SoftAuth } = require("./softauth"), CTX = { rpId: "box.example.ts.net", origins: ["https://box.example.ts.net:8443"] }, WHO = "me@example.com|100.1.1.1";
   const pkf = path.join(d, "passkeys.json"), pk = require("../passkeys").createPasskeys({ file: pkf });
