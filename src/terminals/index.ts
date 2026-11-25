@@ -31,6 +31,7 @@ import { createSessionStore } from "./session-store.ts";
 import { createStatus } from "./status.ts";
 import { counts, fullMessage, idleSince, idleToClose, pickRecycle, readLimits } from "./capacity.ts";
 import { createTmux, instanceLock, serverProfile, tmuxWanted } from "./tmux.ts";
+import { createScheduler, slotOf } from "./scheduler.ts";
 import type { Pane, Tmux } from "./tmux.ts";
 import { fail } from "./text.ts";
 import type { Core, Lazy, Msg, PtyLib, Screen, Term } from "./types.ts";
@@ -108,7 +109,9 @@ export function createTerminals(o: TerminalsOpts) {
     } else if (String(e.BYX_TMUX || "") === "1" || o.tmux === true) log("terminals: tmux backend off: " + w.why);
   }
   const { T, persist, blank, get } = store;
-  let timer: ReturnType<typeof setInterval> | null = null;
+  // One timer for the per-terminal work (scheduler.ts), shared with the chat bridge (it reads scheduler off this object): a 100 ms tick (pollMs when shorter) does the terminals whose slot it is
+  const scheduler = createScheduler({ sliceMs: Math.min(100, pollMs), log });
+  let timer: (() => void) | null = null;
 
   const permDir = (t: Term) => path.join(dataDir, t.id + ".perm");
   const agents: Record<string, Agent> = {
@@ -143,15 +146,16 @@ export function createTerminals(o: TerminalsOpts) {
     } });
 
   // lazy: the timer's tick, whose reads skip the files the OS reported no change to (src/lib/file-changes.ts, at least one full read every 2 s); _poll() reads everything
-  function tick(lazy = false) {
+  // slice / slices: the scheduler's tick does only the terminals in its slot (and the idle check on slot 0); _poll() does them all
+  function tick(lazy = false, slice = 0, slices = 1) {
     const o = { lazy };
-    for (const t of T.values()) if (t.p) {
+    for (const t of T.values()) if (t.p && (slices <= 1 || slotOf(t.id, slices) === slice)) {
       status.syncPid(t);
       pollEvents(t, o);
       status.permPoll(t, o);
       const a = agentOf(t); if (a.watch) a.watch(t, core);
     }
-    if (limits.idleCloseMs > 0 && Date.now() >= idleCheckAt) { idleCheckAt = Date.now() + 15000; for (const t of idleToClose(T.values(), { now: Date.now(), idleCloseMs: limits.idleCloseMs, queued })) closeIdle(t, "idle"); }
+    if (slice === 0 && limits.idleCloseMs > 0 && Date.now() >= idleCheckAt) { idleCheckAt = Date.now() + 15000; for (const t of idleToClose(T.values(), { now: Date.now(), idleCloseMs: limits.idleCloseMs, queued })) closeIdle(t, "idle"); }
   }
   // Byx closes a terminal by itself (idle too long, or to make room for a new chat): the process goes, the row stays and says so ("closed (idle), resume to continue"), and the audit log gets a line.
   function closeIdle(t: Term, why: "idle" | "recycled") {
@@ -160,7 +164,7 @@ export function createTerminals(o: TerminalsOpts) {
     const what = "Closed terminal " + t.id + " (" + t.name + ") after " + mins + " minute" + (mins === 1 ? "" : "s") + " idle" + (why === "recycled" ? ", to make room for a new chat (" + limits.max + " may run at once)" : "") + ". Resume it to continue";
     log("terminals: " + what); try { audit({ kind: "terminal", what, who: "byx", res: "ok" }); } catch { /* the audit tap must never break a close */ }
   }
-  const ensureTimer = () => { if (!timer) { timer = setInterval(() => tick(true), pollMs); if (timer.unref) timer.unref(); } };
+  const ensureTimer = () => { if (!timer) timer = scheduler.add(pollMs, (slice, slices) => tick(true, slice, slices)); };
 
   // ---- process
   function launch(t: Term, { resume }: { resume: boolean }) {
@@ -282,12 +286,12 @@ export function createTerminals(o: TerminalsOpts) {
   /** How many run now, of how many may. */
   const capacity = () => ({ running: [...T.values()].filter(counts).length, max: limits.max, tmux: !!tmux });
   const statsOf = (t: Term, since: number, from: number) => agentOf(t).stats(t, since, from);
-  function stop() { if (timer) clearInterval(timer); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } runner.stop(t); } if (instance) instance.release(); }
+  function stop() { if (timer) timer(); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } runner.stop(t); } if (instance) instance.release(); }
   // Byx is going away (an exit or a restart): with tmux the terminals keep running and the next Byx re-attaches; without, they stop as before.
-  function detach() { if (!tmux) return stop(); if (timer) clearInterval(timer); timer = null; for (const t of T.values()) if (t.p) runner.detach(t); if (instance) instance.release(); }
+  function detach() { if (!tmux) return stop(); if (timer) timer(); timer = null; for (const t of T.values()) if (t.p) runner.detach(t); if (instance) instance.release(); }
   store.load(); adopt(); if (T.size) ensureTimer();
   const { liveOwn, outside, takeOver, closeOutside } = glue;
   const { typeLine, waitReady, submit } = input;
   const { interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted } = status;
-  return { detach, orphans, stopOrphan, capacity, viewed, setQueued: (fn: (id: string) => boolean) => { queued = typeof fn === "function" ? fn : () => false; }, limits, modes, allowBypass, liveOwn, outside, takeOver, closeOutside, available, create, setModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, _poll: () => tick(false), _T: T };
+  return { detach, orphans, stopOrphan, capacity, viewed, setQueued: (fn: (id: string) => boolean) => { queued = typeof fn === "function" ? fn : () => false; }, limits, modes, allowBypass, liveOwn, outside, takeOver, closeOutside, available, create, setModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, scheduler, _poll: () => tick(false), _T: T };
 }

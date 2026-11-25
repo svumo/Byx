@@ -12,6 +12,7 @@ const { scrubEnv } = require("../child-env");
 const PLAT = require("../src/platform/index.ts");
 const { createTail } = require("../jsonl-tail");
 const { changeCount, SLOW_MS } = require("../src/lib/file-changes.ts");      // a lazy (timer) update skips the files the OS reported no change to
+const { createScheduler, slotOf } = require("../src/terminals/scheduler.ts");      // the per-terminal work spread over the period, on one timer with the terminals'
 const { failureOf } = require("../turn-failure");
 const TR = require("./transcript");
 const ACC = require("../accounts");
@@ -140,14 +141,22 @@ function createBridge(o) {
       bcast({ type: "v2_term_state", id: s.id, status: s.status, needs: s.needs, failure: s.failure, name: s.name, project: s.project });
     if (prev) pushFor(w, prev, s);
   }
-  function tick(lazy = false) {
-    const ids = new Set(); for (const i of terms.list()) { ids.add(i.id); watcherFor(i.id); }
-    for (const id of [...W.keys()]) if (!ids.has(id)) dropWatcher(id);
-    if (ids.size) notes.forget(ids);                                    // a removed terminal takes its record with it
-    for (const w of W.values()) { try { if (w.subs.size && typeof terms.viewed === "function") terms.viewed(w.id); update(w, lazy); } catch (e) { log("terminal bridge: " + w.id + ": " + e.message); } }      // (viewed: a chat open in a browser is not closed for being idle)
+  // slice / slices: the scheduler's tick (src/terminals/scheduler.ts) updates only the watchers in its slot, and syncs the watcher list on slot 0; a direct tick() does everything
+  function tick(lazy = false, slice = 0, slices = 1) {
+    if (slice === 0) {
+      const ids = new Set(); for (const i of terms.list()) { ids.add(i.id); watcherFor(i.id); }
+      for (const id of [...W.keys()]) if (!ids.has(id)) dropWatcher(id);
+      if (ids.size) notes.forget(ids);                                  // a removed terminal takes its record with it
+    }
+    for (const w of W.values()) { if (slices > 1 && slotOf(w.id, slices) !== slice) continue; try { if (w.subs.size && typeof terms.viewed === "function") terms.viewed(w.id); update(w, lazy); } catch (e) { log("terminal bridge: " + w.id + ": " + e.message); } }      // (viewed: a chat open in a browser is not closed for being idle)
   }
-  function start() { if (timer) return; notes.seed(); tick(); timer = setInterval(() => tick(true), pollMs); if (timer.unref) timer.unref(); }
-  function stop() { if (timer) clearInterval(timer); timer = null; for (const id of [...W.keys()]) dropWatcher(id); }
+  // The terminals' own scheduler when there is one fine enough for pollMs (one timer for both), else one of its own (a test's fake terminals, a very short pollMs)
+  function start() {
+    if (timer) return; notes.seed(); tick();
+    const sched = terms.scheduler && terms.scheduler.sliceMs <= pollMs ? terms.scheduler : createScheduler({ sliceMs: Math.min(100, pollMs), log });
+    timer = sched.add(pollMs, (slice, slices) => tick(true, slice, slices));
+  }
+  function stop() { if (timer) timer(); timer = null; for (const id of [...W.keys()]) dropWatcher(id); }
 
   // ---- snapshots
   // What the header and the Context tab show about a chat: the context window, and what the whole session has used and would cost at API prices.
