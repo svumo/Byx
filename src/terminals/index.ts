@@ -58,6 +58,8 @@ export interface TerminalsOpts {
   /** the audit log (V2): a line for each terminal Byx closes by itself */
   audit?: (e: { kind: string; what: string; who?: string; res?: string }) => void;
   pollMs?: number; quietMs?: number; idleGoMs?: number; submitMs?: number; maxLive?: number; pasteWaitMs?: number; pasteQuietMs?: number; takeOverPollMs?: number;
+  /** after Enter on a prompt: how long to look for it to leave Claude Code's input box before Enter is pressed once more (input.ts confirmEnter) */
+  enterCheckMs?: number;
   /** outside-sessions.js: claude processes somebody else started on these accounts */
   outside?: OutsideSource | null;
   autoTrust?: boolean; allowBypass?: boolean;
@@ -94,7 +96,7 @@ export function createTerminals(o: TerminalsOpts) {
   const log: (s: string) => void = o.log || (() => {});
   const dataDir = o.dataDir, stateFile = o.stateFile || path.join(dataDir, "terminals.json");
   const nodeBin = o.nodeBin || process.execPath, hookScript = o.hookScript, permScript = o.permScript, permHook = o.permHook !== false;
-  const pollMs = o.pollMs || 200, quietMs = o.quietMs != null ? o.quietMs : 900, idleGoMs = o.idleGoMs || 5000, pasteWaitMs = o.pasteWaitMs != null ? o.pasteWaitMs : 60000, pasteQuietMs = o.pasteQuietMs != null ? o.pasteQuietMs : 250;
+  const pollMs = o.pollMs || 200, quietMs = o.quietMs != null ? o.quietMs : 900, idleGoMs = o.idleGoMs || 5000, pasteWaitMs = o.pasteWaitMs != null ? o.pasteWaitMs : 60000, pasteQuietMs = o.pasteQuietMs != null ? o.pasteQuietMs : 250, enterCheckMs = o.enterCheckMs != null ? o.enterCheckMs : 3000;
   const OUT = o.outside || null;      // outside-sessions.js: claude processes somebody else started on these accounts (see runningOutside below)
   const envOf = (): Env => o.env || process.env;
   const baseEnv = () => cleanEnv(envOf());
@@ -173,7 +175,7 @@ export function createTerminals(o: TerminalsOpts) {
   const status = createStatus({ get, agentOf, notify, info, persist, log });
   const core: Core = { T, dataDir, env: envOf, log, notify, info, persist, onEvent: status.onEvent, modes, allowBypass };
   const pollEvents = (t: Term, o?: Lazy) => agentOf(t).poll(t, core, o);
-  const input = createInput({ core, get, agentOf, pollEvents, pasteWaitMs, pasteQuietMs, quietMs, idleGoMs, autoTrust: autoTrustDefault });
+  const input = createInput({ core, get, agentOf, pollEvents, pasteWaitMs, pasteQuietMs, quietMs, idleGoMs, autoTrust: autoTrustDefault, enterCheckMs });
 
   const runner = createPtyRunner({ pty: o.pty, killPtyGroup: o.killPtyGroup, killPtyGroupSync: o.killPtyGroupSync, screen: o.screen, notify, syncPid: status.syncPid, tmux,
     exited(t, e) {

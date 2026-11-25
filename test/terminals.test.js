@@ -92,8 +92,11 @@ test("permission prompts surface as needsInput until answered", async () => {
 test("BYX_AUTO_TRUST is off by default: the folder-trust dialog is never answered for the person, and the env var turns it on", async () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd }); const h = S.h(); assert.equal(S.m.get(t.id) && true, true);
   h.dataCb("\x1b[2J Do you trust the files in this folder?\r\n 1. Yes, proceed\r\n");
-  const r1 = S.m.waitReady(S.m.get(t.id), { timeoutMs: 1800 }); await assert.rejects(r1, /did not become ready/);
-  assert.equal(h.written.length, 0, "nothing was typed: the dialog is left for the person (Terminal tab)"); S.m.stop();
+  // the wait is held while the question is up (it no longer times out and drops the message): the person answers it, then it goes on
+  let done = false; const r1 = S.m.waitReady(S.m.get(t.id), { timeoutMs: 800 }).then(() => { done = true; }); r1.catch(() => {});
+  await sleep(1800); assert.equal(done, false, "still waiting for the person");
+  assert.equal(h.written.length, 0, "nothing was typed: the dialog is left for the person (Terminal tab)");
+  h.dataCb("\x1b[2J\x1b[H> "); S.ev(t, { hook_event_name: "SessionStart" }); await r1; S.m.stop();
   const E = setup({ env: { PATH: "x", USERPROFILE: "C:\\x", BYX_AUTO_TRUST: "1" } });      // the env var, not the option
   const t2 = E.m.create({ cwd: E.cwd }), h2 = E.h(); h2.dataCb("\x1b[2J Do you trust the files in this folder?\r\n 1. Yes, proceed\r\n");
   const r2 = E.m.waitReady(E.m.get(t2.id), { timeoutMs: 3000 }); r2.catch(() => {}); await sleep(1800); assert.ok(h2.written.includes("\r"), "BYX_AUTO_TRUST=1 presses Enter");
