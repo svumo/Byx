@@ -19,6 +19,7 @@ import SF from "../../secure-file.js";
 import * as PLAT from "../platform/index.ts";
 import type { Env } from "../platform/types.ts";
 import type { Pty, PtyLib } from "./types.ts";
+import { underService } from "../service/profile.ts";
 
 const { scrubEnv } = childEnv;
 export const MIN_VERSION = [3, 2] as const;
@@ -82,8 +83,8 @@ export function tmuxVersion(bin: string): [number, number] | null {
   try { return parseVersion(cp.execFileSync(bin, ["-V"], { encoding: "utf8", timeout: 5000, windowsHide: true, env: scrubEnv(process.env) })); } catch { return null; }
 }
 
-/** The systemd server profile: the unit Byx installs sets BYX_PROFILE=server (an older unit: systemd's INVOCATION_ID). */
-export const serverProfile = (env: Env): boolean => env.BYX_PROFILE === "server" || !!env.INVOCATION_ID;
+/** The server profile: the systemd unit and the launchd plist Byx installs set BYX_PROFILE=server (an older unit: systemd's INVOCATION_ID; Byx's launchd agent: XPC_SERVICE_NAME). */
+export const serverProfile = (env: Env): boolean => env.BYX_PROFILE === "server" || underService(env);
 /**
  * Whether terminals run under tmux. Windows: never (node-pty directly). Elsewhere BYX_TMUX=1 / 0 decides; unset, it is on for the systemd server profile (the unit sets
  * BYX_PROFILE=server) when tmux 3.2 or newer is found. -> { on, why, bin }

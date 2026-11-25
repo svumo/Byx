@@ -178,6 +178,17 @@ test("--doctor prints the checks only: no config written, nothing started", asyn
 
 test("an unknown option is an error with the usage text", async (t) => {
   const h = harness(t); const r = await h.run(["--wat"]); assert.equal(r.code, 2); assert.match(h.text(), /unknown option: --wat/); assert.match(h.text(), /--reconfigure/); assert.equal(h.sup, null);
+  assert.match(h.text(), /--install-service {4}Linux: [^\n]*systemd[^\n]*macOS: as a launchd user agent/, "the usage names both service systems"); assert.match(h.text(), /--uninstall-service {2}Linux and macOS/);
+});
+
+test("--install-service refuses on Windows only: Linux and macOS take it, and a refusal runs nothing", async (t) => {
+  const win = harness(t, { platform: "win32", env: { BYX_ALLOWED: "a@example.com" } }); assert.equal((await win.run(["--install-service"])).code, 2); assert.match(win.text(), /Linux \(a systemd user service\) and macOS \(a launchd user agent\)/); assert.equal(win.calls.length, 0);
+  for (const platform of ["linux", "darwin"]) {
+    const h = harness(t, { platform, env: { BYX_ALLOWED: "a@example.com" }, deps: { uid: 1000, nodePath: "/opt/node/bin/node", loginShell: "/bin/zsh" } });
+    Object.assign(h.deps.secure, { createLockedFile: (f) => { h.saved.push(["new", f]); fs.writeFileSync(f, ""); return true; }, lockDownFile: (f) => h.saved.push(["lock", f]) });
+    assert.equal((await h.run(["--install-service"])).code, 0, platform + ": " + h.text()); assert.doesNotMatch(h.text(), /is for Linux/, platform + " is not refused");
+    assert.ok(fs.existsSync(platform === "darwin" ? path.join(h.home, "Library", "LaunchAgents", "com.byx.server.plist") : path.join(h.home, ".config", "systemd", "user", "byx.service")), platform + ": its own service file");
+  }
 });
 
 test("setup address: printed prominently with 3 short steps; the browser is opened only after y, only on Windows, only for the exact loopback address", async (t) => {
