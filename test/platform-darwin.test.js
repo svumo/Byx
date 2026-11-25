@@ -110,6 +110,16 @@ test("killPtyGroup: the first process has already gone; its group lives on and s
   assert.deepEqual(sent.map(([p]) => p).sort(), [8101, 8102]);
 });
 
+test("killPtyGroup: the tty is matched from the first table only; a new PTY that gets the same tty during the grace period is never signalled", async () => {
+  const { D, sent, live } = rig([{ pid: 8300, tty: "ttys013" }, { pid: 8302, pgid: 8302, ppid: 1, tty: "ttys013", command: "sleep 999" }], { stubborn: [8302] });
+  const done = D.killPtyGroup(8300, { graceMs: 20 });
+  // the terminal's first process is gone; macOS hands ttys013 to the next PTY (a restarted chat): its processes are ours too
+  live.set(9000, { pid: 9000, ppid: 1, pgid: 9000, uid: ME, stat: "S", tty: "ttys013", rss: 1000, command: "claude (the next chat)", lstart: "Thu Nov  5 09:03:07 2026" });
+  assert.equal(await done, true);
+  assert.ok(sent.some(([p, s]) => p === 8302 && s === "SIGKILL"), "the stubborn job of the stopped terminal still gets SIGKILL");
+  assert.ok(!sent.some(([p]) => p === 9000), "the new terminal on the reused tty is left alone: " + JSON.stringify(sent));
+});
+
 test("killPtyGroupSync: SIGTERM and SIGHUP to -pid at once (the exit path)", () => {
   const { D, sent } = rig([{ pid: 8200 }]);
   assert.equal(D.killPtyGroupSync(8200), true);

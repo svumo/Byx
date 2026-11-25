@@ -3,7 +3,7 @@
 //   node start.js                 first run: a short wizard (checks, one config file); every run: checks, then the server under the supervisor (restarts it if it exits)
 //   node start.js --yes           no questions: defaults, the detected Tailscale login, and BYX_* / PORT from the environment (also what happens with no terminal)
 //   node start.js --reconfigure   run the wizard again (the saved answers are the defaults)
-//   node start.js --doctor        print the checks only (npm run doctor); on Linux also the server-profile checks (src/service/doctor.ts)
+//   node start.js --doctor        print the checks only (npm run doctor); on Linux and macOS also the server-profile checks (src/service/doctor.ts)
 //   node start.js --install-service    Linux: write the systemd user unit and ~/.config/byx/env; macOS: the launchd agent ~/Library/LaunchAgents/com.byx.server.plist and its log;
 //                                      then print the next steps (src/service/install.ts; npm run install-service)
 //   node start.js --uninstall-service  Linux and macOS: stop and remove that service (the data folder and the authenticator stay)
@@ -15,7 +15,7 @@
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process"), readline = require("readline");
 const { forPlatform, resolveDirs } = require("./src/platform/index.ts");
 const { installService, uninstallService } = require("./src/service/install.ts");      // Linux server profile: the systemd user unit (src/service)
-const { linuxChecks } = require("./src/service/doctor.ts");
+const { linuxChecks, darwinChecks } = require("./src/service/doctor.ts");
 const { servicePaths } = require("./src/service/systemd.ts");
 const { agentPaths } = require("./src/service/launchd.ts");      // macOS server profile: the launchd user agent
 const { underService, underLaunchd } = require("./src/service/profile.ts");
@@ -234,6 +234,12 @@ async function run(argv, over = {}) {
     if (forPlatform(d.platform).name === "linux") {      // the server profile: reports only, changes nothing
       say("  Linux server profile:");
       const more = await linuxChecks({ ...serviceDeps(d), dataDir: d.dataDir, user: d.user, findAgent: d.findAgent, readText: d.readText, isFile: d.isFile }, checks.find((c) => c.id === "tailscale") || {});
+      printChecks(d, more); checks.push(...more);
+    } else if (osName === "darwin") {      // the launchd agent: reports only, changes nothing (no sudo, no Keychain, no TCC.db)
+      say("  macOS server profile (launchd agent):");
+      const projects = (d.env.BYX_PROJECTS || "") || (cfg && cfg.projects) || defaultProjects(d);
+      const more = await darwinChecks({ ...serviceDeps(d), dataDir: d.dataDir, user: d.user, findAgent: d.findAgent, readText: d.readText, isFile: d.isFile, stat: d.stat, projects, arch: d.arch },
+        checks.find((c) => c.id === "tailscale") || {});
       printChecks(d, more); checks.push(...more);
     }
     return { code: 0, checks };

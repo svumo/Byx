@@ -138,7 +138,7 @@ test("--doctor on Linux: whois as this user, the agents on the service's PATH, t
   assert.ok(!bad.calls.some((c) => c[0] === "sysctl" || c[0] === "setfacl" || c[0] === "apt"), "the doctor fixes nothing itself");
 
   if (process.platform !== "win32") {      // real file modes: only meaningful where they exist
-    const ok = harness(t); fs.mkdirSync(ok.dataDir, { recursive: true }); require("../secure-file").lockDownDir(ok.dataDir);
+    const ok = harness(t, { uid: REAL_UID }); fs.mkdirSync(ok.dataDir, { recursive: true }); require("../secure-file").lockDownDir(ok.dataDir);
     r = await ok.run(["--doctor"]); assert.equal(by("data").status, "ok", by("data").text);
   }
   const win = harness(t, { platform: "win32" }); r = await win.run(["--doctor"]); assert.equal(by("linger").id, undefined, "Windows: no server-profile checks");
@@ -169,7 +169,7 @@ test("plistText: the exact agent (label, node server.js, the settings in Environ
   assert.equal(u, [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-    "<!-- Byx: written by node start.js with the install-service option. Run that again after changing a setting, then launchctl kickstart -k gui/UID/com.byx.server. The uninstall-service option removes it. -->",
+    "<!-- Byx: written by node start.js with the install-service option. Run that again after changing a setting, then launchctl bootout gui/UID/com.byx.server and launchctl bootstrap gui/UID with this file (launchd reads it only then). The uninstall-service option removes it. -->",
     '<plist version="1.0">',
     "<dict>",
     "  <key>Label</key><string>com.byx.server</string>",
@@ -256,7 +256,8 @@ test("--install-service on macOS writes the log (owner-only before launchd opens
   assert.ok(!h.calls.some((c) => /launchctl|sudo|systemctl/.test(c[0])), "nothing is loaded or started: " + JSON.stringify(h.calls));
   assert.ok(h.calls.some((c) => c.join(" ") === "/usr/sbin/sysctl -n kern.maxfilesperproc"), "the open-files limit is asked of sysctl by its absolute path");
   for (const s of ["launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.byx.server.plist", "launchctl print gui/$(id -u)/com.byx.server", "tail -f ~/Library/Logs/byx/byx.log", "/srv/byx/start.js --enrol", "tailscale serve --bg --https=8443 http://127.0.0.1:8609", "launchctl kickstart -k gui/$(id -u)/com.byx.server", "Login Items", "Keychain"]) assert.ok(h.text().includes(s), "prints: " + s);
-  assert.doesNotMatch(h.text(), /launchctl bootout/, "a first install has nothing to unload"); assert.doesNotMatch(h.text(), /^\s+sudo /m, "no step runs sudo on macOS");
+  assert.match(h.text(), /Changed a setting later[^\n]*--install-service  again, then  launchctl bootout gui\/\$\(id -u\)\/com\.byx\.server  and  launchctl bootstrap /, "a changed setting needs bootout and bootstrap: kickstart -k keeps the loaded plist");
+  assert.doesNotMatch(h.text().split("Changed a setting later")[0], /launchctl bootout/, "a first install has nothing to unload (the steps start with bootstrap)"); assert.doesNotMatch(h.text(), /^\s+sudo /m, "no step runs sudo on macOS");
   assert.equal(fs.existsSync(servicePathsUnit(h.home)), false, "no systemd unit on macOS"); assert.equal(h.sup, null, "the server is not started from here");
   h.saved.length = 0; h.out.length = 0;
   const again = await h.run(["--install-service"]); assert.equal(again.code, 0);
@@ -295,7 +296,7 @@ test("macOS: --doctor says the service reads its settings from the plist; under 
 test("log rotation (unit): only fd 1 that is the agent's own regular log, past the limit; old .1 removed, copy made exclusively and locked through secure-file, then fd 1 truncated", () => {
   const calls = [], st = (o) => ({ isFile: () => true, size: 10, dev: 1, ino: 7, ...o });
   const mk = (out, file, fail) => ({ fstatSync: (fd) => { calls.push(["fstat", fd]); if (out instanceof Error) throw out; return out; }, statSync: () => { if (file instanceof Error) throw file; return file; },
-    rmSync: (p, o) => calls.push(["rm", p, o.force]), copyFileSync: (a, b, m) => { if (fail) throw Object.assign(new Error("x"), { code: fail }); calls.push(["copy", a, b, m]); }, ftruncateSync: (fd, n) => calls.push(["truncate", fd, n]) });
+    rmSync: (p, o) => calls.push(["rm", p, o.force]), copyFileSync: (a, b, m) => { if (fail) throw Object.assign(new Error("x"), { code: fail }); calls.push(["copy", a, b, m]); }, ftruncateSync: (fd, n) => calls.push(["truncate", fd, n]), renameSync: (a, b) => calls.push(["rename", a, b]) });
   const secure = { lockDownFile: (f) => calls.push(["lock", f]) }, log = "/Users/you/Library/Logs/byx/byx.log";
   assert.equal(LR.rotateOnce({ log, secure, fs: mk(st({ isFile: () => false, size: 1e9 }), st()) }), "not-a-file", "a pipe or a terminal: nothing");
   assert.equal(LR.rotateOnce({ log, secure, fs: mk(new Error("EBADF"), st()) }), "not-a-file");
@@ -304,9 +305,9 @@ test("log rotation (unit): only fd 1 that is the agent's own regular log, past t
   assert.equal(LR.rotateOnce({ log, secure, fs: mk(st({ size: LR.ROTATE_BYTES }), st()) }), "small", "20 MB is not past the limit");
   calls.length = 0;
   assert.equal(LR.rotateOnce({ log, secure, fs: mk(st({ size: LR.ROTATE_BYTES + 1 }), st()) }), "rotated");
-  assert.deepEqual(calls, [["fstat", 1], ["rm", log + ".1", true], ["copy", log, log + ".1", fs.constants.COPYFILE_EXCL], ["lock", log + ".1"], ["truncate", 1, 0]]);
+  assert.deepEqual(calls, [["fstat", 1], ["rm", log + ".1.tmp", true], ["copy", log, log + ".1.tmp", fs.constants.COPYFILE_EXCL], ["lock", log + ".1.tmp"], ["rename", log + ".1.tmp", log + ".1"], ["truncate", 1, 0]]);
   calls.length = 0;
-  assert.equal(LR.rotateOnce({ log, secure, fs: mk(st({ size: 1e9 }), st(), "ENOSPC") }), "failed: ENOSPC"); assert.ok(!calls.some((c) => c[0] === "truncate"), "a failed copy never truncates the log");
+  assert.equal(LR.rotateOnce({ log, secure, fs: mk(st({ size: 1e9 }), st(), "ENOSPC") }), "failed: ENOSPC"); assert.ok(!calls.some((c) => c[0] === "truncate" || c[0] === "rename" || (c[0] === "rm" && c[1] === log + ".1")), "a failed copy never truncates the log and keeps the previous .1");
   assert.equal(LR.startLogRotation({ env: {}, home: "/h", secure }), null, "not under Byx's launchd agent: no rotation");
   assert.equal(LR.startLogRotation({ env: { INVOCATION_ID: "x" }, home: "/h", secure }), null, "systemd's journal rotates itself");
   const src = fs.readFileSync(path.join(ROOT, "src/service/logrotate.ts"), "utf8").replace(/\/\/[^\n]*/g, ""); assert.doesNotMatch(src, /chmod/, "SG-6: no chmod outside secure-file.js");
@@ -334,4 +335,114 @@ test("startup check: under a service the projects root is listed (readdir only) 
   r = PR.writeStartupChecks({ dataDir: "/d", root: "/x", secure: { writeSecretFile: () => { throw new Error("disk full"); } }, readdir: () => [] }); assert.equal(r.check.ok, true); assert.match(r.error, /disk full/);
   const server = fs.readFileSync(path.join(ROOT, "server.js"), "utf8");
   assert.match(server, /if \(UNDER_SERVICE\) \{ const r = SERVICE\.writeStartupChecks\(/, "server.js runs it under a service only"); assert.match(server, /startLogRotation\(/);
+});
+
+// ---- macOS doctor (src/service/doctor.ts darwinChecks): every program a fake, every file mode a fake, so it runs on any host
+const DR = require("../src/service/doctor.ts");
+// The data-folder check compares the real folder's owner with the uid the doctor is given: a test that makes a real folder passes this user's own (the fakes use 1000).
+const REAL_UID = typeof process.getuid === "function" ? process.getuid() : 1000;
+function macDoctor(t, o = {}) {
+  const env = { BYX_ALLOWED: "a@example.com", ...(o.env || {}) }, U = o.uid === undefined ? 1000 : o.uid;      // o.uid: the real one, for a test that makes a real data folder
+  const h0 = harness(t, { platform: "darwin", env, uid: U, exec: (file, a) => {
+    const k = [file, ...a].join(" "), f = o.exec && o.exec(k); if (f !== undefined) return f;
+    if (a[0] === "whois") return { stdout: JSON.stringify({ UserProfile: { LoginName: "a@example.com" } }) };
+    if (a[0] === "version") return { stdout: "1.76.1\n  tailscale commit: x\n" };
+    if (k === "/bin/launchctl print-disabled gui/" + U) return { stdout: 'disabled services = {\n\t"com.apple.x" => disabled\n\t"com.byx.server" => enabled\n}\n' };
+    if (k === "/bin/launchctl print gui/" + U + "/com.byx.server") return { stdout: "gui/" + U + "/com.byx.server = {\n\tactive count = 1\n\tstate = running\n\tpid = 4242\n}\n" };
+    if (k === "/bin/launchctl print gui/" + U) return { stdout: "gui/" + U + " = {\n}\n" };
+    if (k === "/bin/launchctl limit maxfiles") return { stdout: "\tmaxfiles    256            unlimited      \n" };
+    if (k === "/usr/sbin/sysctl -n kern.maxfilesperproc") return { stdout: "24576\n" };
+    if (k === "/usr/sbin/sysctl -n sysctl.proc_translated") return { stdout: "0\n" };
+    if (k === "/usr/bin/pmset -g") return { stdout: "System-wide power settings:\nCurrently in use:\n standby              0\n sleep                0\n displaysleep         10\n" };
+    if (file === "/usr/bin/xattr") return Object.assign(new Error("No such xattr: com.apple.quarantine"), { code: 1 });
+    if (file === "/bin/ls") return { stdout: "drwx------  2 me  staff  64 Nov 25 10:00 " + a[1] + "\n" };
+    if (a[0] === "-V") return { stdout: "tmux 3.5a\n" };
+    return null;
+  } });
+  const h = h0, home = h.home, A0 = L.agentPaths(home), root = "/Users/me/byx", arch = o.arch || "arm64";
+  const prebuild = root + "/node_modules/@lydell/node-pty-darwin-" + arch, dir = prebuild + "/prebuilds/darwin-" + arch;
+  const files = { [A0.plist]: o.plist === undefined ? "<plist><key>NumberOfFiles</key><integer>24576</integer></plist>" : o.plist,
+    [path.join(h.dataDir, "startup-checks.json")]: o.startup === undefined ? JSON.stringify({ version: 1, projects: { at: Date.UTC(2026, 10, 25, 9, 30), root: home + "/Developer", ok: true } }) : o.startup };
+  const isFiles = new Set([A0.plist, "/opt/homebrew/bin/tmux", ...(o.isFiles || [])].filter((f) => !(o.notFiles || []).includes(f)));
+  const stats = { [A0.logDir]: { mode: 0o40700, dir: true, file: false }, [A0.log]: { mode: 0o100600, dir: false, file: true }, [prebuild]: { mode: 0o40755, dir: true, file: false },
+    [dir + "/pty.node"]: { mode: 0o100644, dir: false, file: true }, [dir + "/spawn-helper"]: { mode: 0o100755, dir: false, file: true }, ...(o.stats || {}) };
+  Object.assign(h.deps, { root, arch, readText: (p) => (files[p] === null ? null : files[p] ?? null), isFile: (p) => isFiles.has(p), stat: (p) => stats[p] || null,
+    findAgent: (name, e) => (name === "claude" && (":" + String(e.PATH) + ":").includes(":" + home + "/.local/bin:") ? home + "/.local/bin/claude" : null) });      // (not split on ":": a Windows home has a drive colon)
+  h.by = (r, id) => r.checks.find((c) => c.id === id) || {};
+  h.helper = dir + "/spawn-helper"; h.pty = dir + "/pty.node"; h.prebuild = prebuild;
+  return h;
+}
+
+test("--doctor on macOS: the launchd agent's checks all green with fakes; every program by absolute path, never sudo, the Keychain, TCC.db or a launchctl change", async (t) => {
+  const h = macDoctor(t, { env: { BYX_PROJECTS: "" }, uid: REAL_UID }); h.deps.env.BYX_PROJECTS = "/Users/me/Developer";
+  if (process.platform !== "win32") { fs.mkdirSync(h.dataDir, { recursive: true }); require("../secure-file").lockDownDir(h.dataDir); }
+  const r = await h.run(["--doctor"]); assert.equal(r.code, 0, h.text());
+  assert.match(h.text(), /macOS server profile \(launchd agent\):/);
+  const ids = ["whois", "tailscale-path", "agent-claude", "agent-copilot", "agent-codex", "agent-loaded", "gui-session", "tmux", "maxfiles", "log", "tcc", "node-pty", "rosetta", "sleep"].concat(process.platform !== "win32" ? ["data"] : []);
+  for (const id of ids) assert.equal(h.by(r, id).status, "ok", id + ": " + h.by(r, id).text);
+  assert.match(h.by(r, "agent-loaded").text, /running \(pid 4242\)/); assert.match(h.by(r, "tmux").text, /tmux 3\.5/); assert.match(h.by(r, "maxfiles").text, /sets 24576 \(kern\.maxfilesperproc 24576\); launchd's default is 256 \(soft\)/);
+  assert.match(h.by(r, "tcc").text, /not in a folder macOS protects[^]*2026-11-25 09:30 UTC\) the agent could list/); assert.match(h.by(r, "agent-claude").text, /\.local\/bin\/claude \(the service finds it too\)/);
+  if (process.platform !== "win32") assert.match(h.by(r, "data").text, /no ACL allow entries/);
+  assert.equal(r.checks.find((c) => c.id === "linger"), undefined, "no Linux checks on macOS");
+  for (const c of h.calls) {
+    assert.notEqual(c[0], "sudo"); assert.ok(!/(^|\/)security$/.test(c[0]), "never the Keychain tool"); assert.ok(!c.some((x) => /TCC\.db/.test(String(x))), "never TCC.db");
+    if (!["ts-fake", "npm", "claude"].includes(c[0])) assert.ok(c[0].startsWith("/"), "absolute path: " + c.join(" "));
+    if (c[0] === "/bin/launchctl") assert.ok(["print", "print-disabled", "limit"].includes(c[1]), "launchctl only reads: " + c.join(" "));
+    if (c[0] === "/usr/bin/xattr") assert.equal(c[1], "-p", "xattr only reads");
+  }
+  for (const want of ["/usr/bin/xattr -p com.apple.quarantine " + h.helper, "/usr/bin/xattr -p com.apple.quarantine " + h.pty, "/usr/bin/pmset -g", "/usr/sbin/sysctl -n sysctl.proc_translated", "/opt/homebrew/bin/tmux -V"])
+    assert.ok(h.calls.some((c) => c.join(" ") === want), "asked: " + want + "\n" + h.calls.map((c) => c.join(" ")).join("\n"));
+  assert.deepEqual(h.saved, [], "the doctor writes nothing");
+  const app = macDoctor(t, { env: { TAILSCALE_BIN: DR.TAILSCALE_APP } }); const ra = await app.run(["--doctor"]);
+  assert.match(app.by(ra, "tailscale-path").text, /the app's CLI/); assert.ok(!app.calls.some((c) => c[1] === "version"), "the app needs no version check");
+});
+
+test("--doctor on macOS provokes each warning: Login Items off, no GUI session, no tmux, NumberOfFiles too high, log modes, a protected projects folder and EPERM, a quarantined spawn-helper, Rosetta, sleep", async (t) => {
+  const h = macDoctor(t, { env: { BYX_PROJECTS: "" }, notFiles: ["/opt/homebrew/bin/tmux"], plist: "<key>NumberOfFiles</key><integer>65536</integer>",
+    startup: JSON.stringify({ version: 1, projects: { at: 1, root: "/x/Documents/x", ok: false, code: "EPERM" } }),
+    exec: (k) => (k === "/bin/launchctl print-disabled gui/1000" ? { stdout: '\t"com.byx.server" => disabled\n' }
+      : k === "/bin/launchctl print gui/1000" ? Object.assign(new Error("x"), { stderr: "Could not find domain for user gui: 1000" })
+      : k === "/usr/sbin/sysctl -n sysctl.proc_translated" ? { stdout: "1\n" }
+      : k === "/usr/bin/pmset -g" ? { stdout: " sleep                10 (sleep prevented by sharingd)\n" }
+      : /^\/usr\/bin\/xattr -p com\.apple\.quarantine .*spawn-helper$/.test(k) ? { stdout: "0083;6745a1b2;Safari;\n" }
+      : /^ts-fake whois/.test(k) ? Object.assign(new Error("x"), { stderr: "Access denied" })
+      : /^ts-fake version/.test(k) ? { stdout: "1.40.0\n" } : undefined) });
+  h.deps.env.BYX_PROJECTS = h.home + "/Documents/x";
+  const A0 = L.agentPaths(h.home); const st = h.deps.stat; h.deps.stat = (p) => (p === A0.log ? { mode: 0o100644, dir: false, file: true } : p === A0.logDir ? { mode: 0o40755, dir: true, file: false } : p === h.helper ? { mode: 0o100644, dir: false, file: true } : st(p));
+  const r = await h.run(["--doctor"]); assert.equal(r.code, 0, "warnings only: " + h.text());
+  const w = (id, re) => { assert.equal(h.by(r, id).status, "warn", id + ": " + h.by(r, id).text); assert.match(h.by(r, id).text, re); };
+  w("whois", /does not work as me \(Access denied\)[^]*open Tailscale\.app and sign in[^]*tailscale set --operator=me/);
+  w("tailscale-path", /1\.40, older than 1\.52/);
+  w("agent-loaded", /turned off[^]*Login Items/);
+  w("gui-session", /No one is logged in at the console[^]*automatic login/);
+  w("tmux", /not installed on the service's PATH[^]*brew install tmux/);
+  w("maxfiles", /asks for 65536, more than kern\.maxfilesperproc \(24576\)[^]*--install-service/);
+  w("log", /Logs\/byx is 755 \(want 700\)[^]*byx\.log is 644 \(want 600/);
+  w("tcc", /Documents\/x is under [^ ]*Documents, which macOS protects[^]*could not list \/x\/Documents\/x \(EPERM\): macOS privacy settings[^]*Never give node Full Disk Access/);
+  w("node-pty", /spawn-helper is not executable; spawn-helper carries the quarantine flag[^]*xattr -dr com\.apple\.quarantine '\/Users\/me\/byx\/node_modules'[^]*chmod \+x '[^']*spawn-helper'/);
+  w("rosetta", /Rosetta[^]*arm64 Node/);
+  w("sleep", /sleeps after 10 min[^]*prevent automatic sleeping/);
+  assert.ok(!h.calls.some((c) => c[0] === "/bin/chmod" || /chmod|xattr -d|bootstrap|kickstart|enable/.test(c.join(" ")) && c[0] !== "ts-fake"), "the doctor prints fixes and runs none: " + JSON.stringify(h.calls));
+
+  const none = macDoctor(t, { plist: null, startup: null }); none.deps.isFile = (p) => p === "/opt/homebrew/bin/tmux"; none.deps.stat = () => null;      // nothing installed yet
+  const r2 = await none.run(["--doctor"]);
+  assert.match(none.by(r2, "agent-loaded").text, /not installed[^]*--install-service/); assert.equal(none.by(r2, "maxfiles").status, "ok"); assert.match(none.by(r2, "maxfiles").text, /not installed yet/);
+  assert.equal(none.by(r2, "log").status, "ok"); assert.match(none.by(r2, "log").text, /not there yet/);
+  assert.match(none.by(r2, "node-pty").text, /node-pty-darwin-arm64 is not installed[^]*npm ci/);
+  const nl = macDoctor(t, { exec: (k) => (k === "/bin/launchctl print gui/1000/com.byx.server" ? Object.assign(new Error("x"), { stderr: "Could not find service \"com.byx.server\" in domain for user gui: 1000" }) : undefined) });
+  const r3 = await nl.run(["--doctor"]); assert.match(nl.by(r3, "agent-loaded").text, /installed but not loaded \(Could not find service[^]*launchctl bootstrap gui\/\$\(id -u\)/);
+});
+
+test("--doctor on macOS: an ACL allow entry on the data folder is reported (the mode bits alone do not keep others out)", { skip: process.platform === "win32" && "real POSIX modes" }, async (t) => {
+  const h = macDoctor(t, { uid: REAL_UID, exec: (k) => (/^\/bin\/ls -led /.test(k) ? { stdout: "drwx------+ 2 me  staff  64 Nov 25 10:00 /d\n 0: group:everyone allow list,search\n 1: user:other allow read\n" } : undefined) });
+  fs.mkdirSync(h.dataDir, { recursive: true }); require("../secure-file").lockDownDir(h.dataDir);
+  const r = await h.run(["--doctor"]); assert.equal(h.by(r, "data").status, "warn"); assert.match(h.by(r, "data").text, /ACL allow entries \(0: group:everyone allow list,search, and 1 more\)[^]*Restart Byx/);
+});
+
+test("doctor helpers: tailscaleVersion, the TCC-protected folders", () => {
+  assert.deepEqual(DR.tailscaleVersion("1.76.1\n  go version: go1.23"), [1, 76]); assert.deepEqual(DR.tailscaleVersion("1.52"), [1, 52]); assert.equal(DR.tailscaleVersion("tailscale"), null); assert.equal(DR.tailscaleVersion(""), null);
+  assert.deepEqual(DR.tccProtected("/Users/me"), ["/Users/me/Documents", "/Users/me/Desktop", "/Users/me/Downloads", "/Users/me/Library/Mobile Documents", "/Volumes"]);
+  const src = fs.readFileSync(path.join(ROOT, "src/service/doctor.ts"), "utf8").replace(/\/\/[^\n]*/g, "");
+  assert.doesNotMatch(src, /["']security["']|find-generic-password|TCC\.db/, "no Keychain tool and no TCC.db read in the code");
+  assert.doesNotMatch(src, /chmodSync|["']sudo["']/, "no chmod (SG-6: secure-file.js only) and no sudo");
 });
