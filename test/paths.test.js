@@ -1,6 +1,7 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict"), path = require("path");
 const { norm, isInside } = require("../paths");
+const PLAT = require("../src/platform/index.ts");
 
 const base = path.resolve("proj-root");
 const sub = (...a) => path.join(base, ...a);
@@ -28,8 +29,8 @@ test("a file-system root as the parent contains its children", () => {
   assert.equal(isInside(base, root), true);
 });
 
-test("case: ignored on Windows and macOS, kept elsewhere", () => {
-  const upper = base.toUpperCase(), folds = process.platform === "win32" || process.platform === "darwin";
+test("case: ignored where the file system ignores it (Windows, macOS's default APFS: PLAT.foldsCase), kept elsewhere", () => {
+  const upper = base.toUpperCase(), folds = PLAT.foldsCase;
   assert.equal(isInside(upper, base), folds);
   assert.equal(norm(upper) === norm(base), folds);
 });

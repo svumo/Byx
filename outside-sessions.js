@@ -5,8 +5,9 @@
 // This module reads those files and keeps only the ones that are really running:
 //   - the process is alive (a file left by a crash or a kill points at a dead pid);
 //   - the process is the same one that wrote the file. Pids get reused, so `procStart` (the process creation time: on Windows a FILETIME, 100 ns ticks since
-//     1601; on Linux field 22 of /proc/<pid>/stat, clock ticks since boot) is compared with the live process's own. A mismatch, or a pid that now belongs to
-//     another user, means the pid belongs to something else: the file is stale.
+//     1601; on Linux field 22 of /proc/<pid>/stat, clock ticks since boot; on macOS the text of `ps -o lstart=` in UTC, which the reader's fromFile() turns into
+//     epoch seconds) is compared with the live process's own. A mismatch, or a pid that now belongs to another user, means the pid belongs to something else:
+//     the file is stale. On macOS a whole number of quarter hours apart is a time-zone mix-up instead, and the session's startedAt decides (sameProcess).
 //   - it is an interactive session (headless `sdk-cli` runs are not conversations a person could resume);
 //   - it is not one of Byx's own terminals (their pid and session id are excluded through ownPids / ownSids).
 //
@@ -23,17 +24,37 @@ const TOLERANCE_TICKS = 20000000n;      // 2 s of FILETIME ticks: the default fo
 
 function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return !!e && e.code === "EPERM"; } }
 
-// Process creation time as a string of digits (a FILETIME on Windows, clock ticks on Linux), or null when it cannot be read (no reader on this OS, no access, the process
-// is gone): the platform layer reads it (src/platform: win32.ts, linux.ts). It says PLAT.OTHER_USER for a pid that is now another user's process.
+// Process creation time as a string of digits (a FILETIME on Windows, clock ticks on Linux, epoch seconds on macOS), or null when it cannot be read (no reader on this
+// OS, no access, the process is gone): the platform layer reads it (src/platform: win32.ts, linux.ts, darwin.ts). It says PLAT.OTHER_USER for a pid that is now another user's process.
 const clean = (s) => { const v = String(s || "").trim(); return /^\d{1,20}$/.test(v) ? v : null; };
 const defaultStartTime = PLAT.procStartTime;
 
-/** The same process? `procStart` from the session file against the creation time read from the live process, at most `tolerance` apart. null = cannot tell. */
-function sameProcess(procStart, actual, tolerance = TOLERANCE_TICKS) {
-  const a = clean(procStart); if (!a) return null;
+const MAX_TZ_SKEW = 14n * 3600n;      // seconds: no time zone is further than 14 hours from UTC
+
+/**
+ * The same process? `procStart` from the session file against the creation time read from the live process, at most `tolerance` apart. null = cannot tell.
+ * reader     the StartTimeReader: its fromFile() turns what Claude Code wrote into the reader's digits first (macOS: lstart text to epoch seconds); without one the file
+ *            must hold the digits already (Windows, Linux).
+ * startedAt  the session file's startedAt (ms), used when the reader has a tzStep: two readings a whole number of quarter hours apart are a time-zone mix-up (an
+ *            older CLI, another TZ), not proof of another process. Then the pid is the session's own only if the live process started no later than the session did:
+ *            a process that reused the pid started after it. That keeps the dangerous mistake (calling a live outside session stale, so Byx resumes it too) off.
+ */
+function sameProcess(procStart, actual, tolerance = TOLERANCE_TICKS, reader = null, startedAt = 0) {
+  const fromFile = reader && typeof reader.fromFile === "function" ? reader.fromFile(String(procStart == null ? "" : procStart)) : null;
+  const a = fromFile || clean(procStart); if (!a) return null;
   if (actual === PLAT.OTHER_USER) return false;      // another user's process: never the one that wrote a session file in our own config folder
   const b = clean(actual); if (!b) return null;
-  const d = BigInt(a) - BigInt(b); return (d < 0n ? -d : d) <= BigInt(tolerance);
+  const tol = BigInt(tolerance), d = BigInt(a) - BigInt(b), ad = d < 0n ? -d : d;
+  if (ad <= tol) return true;
+  const step = reader && Number.isInteger(reader.tzStep) && reader.tzStep > 0 ? BigInt(reader.tzStep) : 0n;
+  if (step && ad <= MAX_TZ_SKEW + tol) {
+    const r = ad % step;
+    if (r <= tol || step - r <= tol) {
+      const s = Number(startedAt); if (!Number.isFinite(s) || s <= 0) return null;      // no startedAt to decide by: cannot tell (the live pid is trusted)
+      return BigInt(b) <= BigInt(Math.floor(s / 1000)) + tol;
+    }
+  }
+  return false;
 }
 
 /**
@@ -71,12 +92,12 @@ function createOutside(o = {}) {
   function verifyLater(r) {
     const k = key(r); if (pending.has(k) || checked.has(k) || !r.procStart) return;
     pending.add(k);
-    Promise.resolve(startTime.async(r.pid)).then((t) => { const same = sameProcess(r.procStart, t, tolerance); if (same !== null) { checked.set(k, same); if (!same) { cache = null; if (onChange) try { onChange(); } catch {} } } }, () => {}).finally(() => pending.delete(k));
+    Promise.resolve(startTime.async(r.pid)).then((t) => { const same = sameProcess(r.procStart, t, tolerance, startTime, r.startedAt); if (same !== null) { checked.set(k, same); if (!same) { cache = null; if (onChange) try { onChange(); } catch {} } } }, () => {}).finally(() => pending.delete(k));
   }
   function verifyNow(r) {
     const k = key(r); if (checked.has(k)) return checked.get(k);
     if (!r.procStart) return true;
-    const same = sameProcess(r.procStart, startTime.sync(r.pid), tolerance); if (same === null) return true;      // cannot read the creation time: trust that the pid is alive
+    const same = sameProcess(r.procStart, startTime.sync(r.pid), tolerance, startTime, r.startedAt); if (same === null) return true;      // cannot read the creation time: trust that the pid is alive
     checked.set(k, same); return same;
   }
   function scan(fresh) {

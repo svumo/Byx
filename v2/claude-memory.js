@@ -18,7 +18,7 @@ const { scrubEnv } = require("../child-env");
 const { createRoutes } = require("../http-kit");
 const { parseFrontmatter, MEMORY } = require("../src/lib/frontmatter.ts");
 
-// A hub is a folder name: a Claude Code project slug (C--Users-<user>-... on Windows, -home-<user>-... on Linux, so it may start with "-") or a named hub.
+// A hub is a folder name: a Claude Code project slug (C--Users-<user>-... on Windows, -home-<user>-... on Linux, -Users-<user>-... on macOS, so it may start with "-") or a named hub.
 // No separators, no ":" (a git pathspec's magic prefix), no leading "." (so never "." or ".."), and no ".." anywhere. A leading "-" is safe because the name never
 // reaches git as an option: every git call puts it after "--" (rel() paths) or after "<commit>:" (show), and the file system only sees it joined onto the absolute root.
 const HUB = /^(?!.*\.\.)[A-Za-z0-9_-][A-Za-z0-9._-]{0,239}$/, FILE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.md$/, COMMIT = /^[0-9a-f]{7,40}$/;
@@ -31,19 +31,19 @@ const slugOf = (p) => String(p).replace(/[^A-Za-z0-9]/g, "-");      // how Claud
 
 /**
  * A readable name for a hub folder: the project for a project hub, otherwise a plain description.
- * A hub is named after the folder its sessions started in, so a home folder is C--Users-<user name> on Windows and -home-<user name> (or -root) on Linux.
+ * A hub is named after the folder its sessions started in, so a home folder is C--Users-<user name> on Windows, -home-<user name> (or -root) on Linux and -Users-<user name> on macOS.
  * `homes` lists the home-folder slugs of the machines that feed the store (this one and every host in hubs.json); that is the only way to tell where a
  * user name with a hyphen ends. Without a match a user name is one word.
  */
 function hubTitle(id, homes = []) {
-  const posix = id.startsWith("-");                                   // a Linux (or macOS) path: /home/<user>/..., /root, /srv/...
+  const posix = id.startsWith("-");                                   // a Linux or macOS path: /home/<user>/..., /Users/<user>/..., /root, /srv/...
   let m = null;
   for (const h of homes) if (id === h || id.startsWith(h + "-")) { m = [id, id.slice(h.length)]; break; }
-  if (!m) m = posix ? /^-(?:home-[^-]+|root)(?=-|$)(.*)$/.exec(id) : /^C--Users-[^-]+(.*)$/.exec(id);
+  if (!m) m = posix ? /^-(?:home-[^-]+|Users-[^-]+|root)(?=-|$)(.*)$/.exec(id) : /^C--Users-[^-]+(.*)$/.exec(id);
   if (!m) {
     if (/^C--Windows-System32$/i.test(id)) return "System32 (sessions started in C:\\Windows\\System32)";
     if (posix) {
-      if (/^-(?:var-)?tmp(?:-|$)/.test(id)) return "Scratch workspace";          // /tmp and /var/tmp: Claude Code's scratch folders and the like
+      if (/^-(?:private-)?(?:tmp|var-tmp|var-folders)(?:-|$)/.test(id)) return "Scratch workspace";      // /tmp, /var/tmp, macOS's /private/tmp and /var/folders: scratch folders
       if (id === "-srv") return "Server data folder (sessions started in /srv)";
       if (id === "-") return "Root folder (sessions started in /)";
       return one(id.replace(/^-/, "").replace(/-+/g, " "), 70) || id;          // other folders (/srv/<app>, /opt/..., a worktree): the path with spaces
@@ -58,8 +58,10 @@ function hubTitle(id, homes = []) {
   if (rest === "-Documents-github") return "GitHub folder (sessions started in Documents/github)";
   if (rest === "-Documents") return "Documents folder";
   if (/-AppData-/.test(rest) || /-scratch-/.test(rest)) return "Scratch workspace";
-  if (posix) {                                                        // the other projects roots Byx looks for on Linux (src/platform/dirs.ts), and ~/github
-    if ((p = /^-(?:projects|src|github)-(.+)$/.exec(rest))) return p[1];
+  if (posix) {                                                        // the other projects roots Byx looks for on Linux and macOS (src/platform/dirs.ts)
+    if ((p = /^-(?:projects|src|github|Developer|code)-(.+)$/.exec(rest))) return p[1];
+    if (rest === "-Developer") return "Developer folder (sessions started in ~/Developer)";
+    if (rest === "-code") return "code folder (sessions started in ~/code)";
     if (rest === "-projects") return "Projects folder (sessions started in ~/projects)";
     if (rest === "-src") return "src folder (sessions started in ~/src)";
     if (rest === "-github") return "GitHub folder (sessions started in ~/github)";

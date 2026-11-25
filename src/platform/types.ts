@@ -1,4 +1,4 @@
-// The one interface every operating system implements (win32.ts, posix.ts, linux.ts). index.ts picks the one for this machine.
+// The one interface every operating system implements (win32.ts, posix.ts, linux.ts, darwin.ts). index.ts picks the one for this machine.
 // Keep it small: a member belongs here only when the code would otherwise branch on process.platform.
 
 /** A process environment, as process.env or a test's fake. */
@@ -14,8 +14,27 @@ export const OTHER_USER = "other-user";
 export interface StartTimeReader {
   sync(pid: number): string | null;
   async(pid: number): Promise<string | null>;
-  /** How far apart two readings of one process may be, in the reader's own units (Windows: FILETIME ticks; Linux: 0, both sides read the same /proc field). */
+  /** How far apart two readings of one process may be, in the reader's own units (Windows: FILETIME ticks; Linux: 0, both sides read the same /proc field; macOS: 1 s). */
   readonly tolerance: number;
+  /** Turns what Claude Code wrote as `procStart` into the reader's own digits, or null when it cannot (macOS: the `ps -o lstart=` text to epoch seconds).
+   *  Absent where the file already holds the reader's digits (Windows, Linux). */
+  fromFile?(procStart: string): string | null;
+  /** Set where the reader's units are seconds and a time-zone mix-up between the two readings is possible (macOS: 900, a quarter of an hour). Two readings that
+   *  differ by a whole multiple of it are not compared; the session's startedAt decides instead (outside-sessions.js sameProcess). */
+  readonly tzStep?: number;
+}
+
+/** One row of the process table (darwin.ts reads it with one `ps` call). tty is "" when the process has no controlling terminal. */
+export interface ProcRow {
+  pid: number;
+  ppid: number;
+  pgid: number;
+  uid: number;
+  stat: string;
+  tty: string;
+  /** resident memory in KiB */
+  rss: number;
+  command: string;
 }
 
 export type PlatformName = "win32" | "linux" | "darwin" | "posix";
@@ -37,6 +56,11 @@ export interface Platform {
   /** After node-pty's own kill(): stop what is left of one of Byx's terminals (background jobs, MCP servers). Linux: the PTY's session and process group, SIGTERM then SIGKILL;
    *  a no-op where the PTY already takes its whole tree down (Windows' ConPTY). Resolves true when something was signalled. */
   killPtyGroup(pid: number, o?: { graceMs?: number }): Promise<boolean>;
+  /** The exit path's group kill: SIGTERM and SIGHUP to the PTY's process group, synchronously, since no promise runs after process.exit (Linux, macOS; false on Windows).
+   *  pty-runner's detach() calls it when there is no tmux. True when a signal was delivered. */
+  killPtyGroupSync(pid: number): boolean;
+  /** Every live process of this user, from one read of the process table (macOS for now). Absent where it is not implemented. */
+  processTable?(): ProcRow[];
   /** The file names a program called `name` can have here. shims: also the npm .cmd / .bat wrappers (Windows). */
   binaryNames(name: string, o?: { shims?: boolean }): string[];
   /** Where Chrome or Edge usually lives here, most likely first. */
@@ -60,9 +84,9 @@ export interface Platform {
 export interface Dirs {
   /** the user's home folder */
   home: string;
-  /** the projects root: BYX_PROJECTS, else ~/Documents/github (Linux: ~/projects, ~/src, ~/Documents/github, the first that exists, else home). See dirs.ts. */
+  /** the projects root: BYX_PROJECTS, else ~/Documents/github (Linux and macOS: the first of a list that exists, else home). See dirs.ts. */
   projects: string;
-  /** Byx's own data folder: BYX_DATA, else <root>/data when it exists, else (Linux) $XDG_STATE_HOME/byx. See dirs.ts. */
+  /** Byx's own data folder: BYX_DATA, else <root>/data when it exists, else (Linux) $XDG_STATE_HOME/byx, (macOS) ~/Library/Application Support/byx. See dirs.ts. */
   data: string;
   /** the terminals' state (terminals.json and each terminal's files): BYX_TERMINALS_DIR, else <data>/terminals. See dirs.ts. */
   terminals: string;

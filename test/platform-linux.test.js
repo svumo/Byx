@@ -73,6 +73,17 @@ test("killPtyGroup: every process in the PTY's session or group, a background jo
   assert.equal(await L.killPtyGroup(8000), false, "nothing left: nothing signalled");
 });
 
+test("killPtyGroupSync: SIGTERM and SIGHUP to the whole group (-pid) at once, for the exit path; Byx itself and its own group are refused", (t) => {
+  const sent = [], root = fakeProc(t, [{ pid: 8000 }]);
+  const L = makeLinux({ root, uid: ME, self: SELF, kill: (pid, sig) => { sent.push([pid, sig]); } });
+  assert.equal(L.killPtyGroupSync(8000), true);
+  assert.deepEqual(sent, [[-8000, "SIGTERM"], [-8000, "SIGHUP"]]);
+  sent.length = 0; for (const pid of [0, -1, 1, 1.5, SELF, 900]) assert.equal(L.killPtyGroupSync(pid), false, String(pid));
+  assert.deepEqual(sent, [], "nothing was signalled");
+  const gone = makeLinux({ root, uid: ME, self: SELF, kill: () => { throw Object.assign(new Error("ESRCH"), { code: "ESRCH" }); } });
+  assert.equal(gone.killPtyGroupSync(8000), false, "a group that has gone: false, no throw");
+});
+
 test("killProfileHolders: only a command line with exactly --user-data-dir=<dir> (or the two-word form), not a folder that merely starts the same, nor another user's", async (t) => {
   const dir = "/home/you/.byx/chrome-profiles/live";
   const { L, sent } = rig(t, [
@@ -140,4 +151,17 @@ test("Linux, real: a PTY's background jobs outlive node-pty's kill(), and killPt
     assert.equal(await PLAT.killPtyGroup(pid), true);
     assert.ok(await until(() => running(argv).length === 0), "no sleep is left");
   } finally { for (const x of running(argv)) { try { process.kill(x, "SIGKILL"); } catch { /* gone */ } } }
+});
+
+test("Linux, real: killPtyGroupSync (the exit path) ends a PTY's background jobs that stay in its group", { skip: !LINUX, timeout: 30000 }, async () => {
+  let pty; try { pty = require("@lydell/node-pty"); } catch { return; }
+  const argv = uniqueSleep();
+  // no job control: the jobs stay in the PTY's group (what a non-interactive shell or an agent's child does); they ignore SIGHUP, so only the SIGTERM ends them
+  const p = pty.spawn("bash", ["-c", "trap '' HUP; " + argv.join(" ") + " & " + argv.join(" ") + " & wait"], { cols: 80, rows: 24, cwd: os.tmpdir(), env: { PATH: process.env.PATH, HOME: os.tmpdir() } });
+  const pid = p.pid;
+  try {
+    assert.ok(await until(() => running(argv).length === 2), "two sleeps started");
+    assert.equal(PLAT.killPtyGroupSync(pid), true, "signalled at once, no promise");
+    assert.ok(await until(() => running(argv).length === 0), "no sleep is left");
+  } finally { for (const x of running(argv)) { try { process.kill(x, "SIGKILL"); } catch { /* gone */ } } try { p.kill(); } catch {} }
 });

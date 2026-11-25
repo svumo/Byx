@@ -3,15 +3,17 @@
 //   killTree            the process group when the process leads its own (forkpty and setsid make one, and so does a shell for each job), else the one process;
 //                       SIGTERM, then SIGKILL for whatever is left after a grace period
 //   killPtyGroup        one of Byx's own terminals: every process in the PTY's session or process group, so background jobs and MCP servers do not outlive it
+//   killPtyGroupSync    the same group's signals sent synchronously, for the exit path (no promise runs after process.exit)
 //   killProfileHolders  the processes whose command line has exactly --user-data-dir=<dir> (an argument compared as a whole, never a pattern)
 // makeLinux(o) takes a fake /proc root, uid, own pid and kill() so the tests can run anywhere.
 import fs from "node:fs";
 import path from "node:path";
 import { makePosix } from "./posix.ts";
+import { escalate as escalateWith, groupKillSync, signalWith, GRACE_MS } from "./posix-kill.ts";
+import type { Signal } from "./posix-kill.ts";
 import { OTHER_USER } from "./types.ts";
 import type { Platform, StartTimeReader } from "./types.ts";
 
-type Signal = "SIGTERM" | "SIGKILL" | 0;
 export interface LinuxOpts {
   /** the proc file system (default /proc) */
   root?: string;
@@ -25,7 +27,6 @@ export interface LinuxOpts {
   pollMs?: number;
 }
 
-const GRACE_MS = 3000;
 const validPid = (pid: unknown): pid is number => Number.isInteger(pid) && (pid as number) > 1 && (pid as number) <= 4194304;      // pid_max on 64-bit Linux
 
 export function makeLinux(o: LinuxOpts = {}): Platform {
@@ -63,16 +64,9 @@ export function makeLinux(o: LinuxOpts = {}): Platform {
     }
     return out;
   }
-  const signal = (pid: number, sig: Signal): boolean => { try { kill(pid, sig); return true; } catch { return false; } };
-  // SIGTERM to every process listed now, then up to graceMs for them to go, then SIGKILL to whatever is still listed.
-  async function escalate(list: () => number[], graceMs: number): Promise<boolean> {
-    const first = list(); let sent = false;
-    for (const p of first) if (signal(p, "SIGTERM")) sent = true;
-    if (!sent) return false;
-    for (const end = Date.now() + graceMs; Date.now() < end;) { await sleep(pollMs); if (!list().length) return true; }
-    for (const p of list()) signal(p, "SIGKILL");
-    return true;
-  }
+  const signal = signalWith(kill);
+  // SIGTERM to every process listed now, then up to graceMs for them to go, then SIGKILL to whatever is still listed (posix-kill.ts, shared with macOS).
+  const escalate = (list: () => number[], graceMs: number): Promise<boolean> => escalateWith(list, graceMs, { kill, sleep, pollMs });
   // The pids Byx must never signal: itself and its own process group (a group kill there would take Byx and the shell that started it down).
   const refused = (pid: number): boolean => { if (!validPid(pid) || pid === self()) return true; const g = pgidOf(self()); return g !== null && pid === g; };
 
@@ -103,6 +97,9 @@ export function makeLinux(o: LinuxOpts = {}): Platform {
     return escalate(() => scan((_p, f) => Number(f[2]) === pid || Number(f[3]) === pid), k.graceMs != null ? k.graceMs : GRACE_MS);
   }
 
+  // The exit path: no promise runs after process.exit, so the group gets its signals here and now (SIGTERM and SIGHUP to -pid).
+  function killPtyGroupSync(pid: number): boolean { return refused(pid) ? false : groupKillSync(pid, kill); }
+
   function killProfileHolders(dir: string): Promise<void> {
     if (dir) {
       const want = "--user-data-dir=" + dir;
@@ -115,6 +112,7 @@ export function makeLinux(o: LinuxOpts = {}): Platform {
     procStartTime,
     killTree,
     killPtyGroup,
+    killPtyGroupSync,
     killProfileHolders,
     chromeCandidates: () => ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"],
     chromeArgs: () => ["--disable-dev-shm-usage"],

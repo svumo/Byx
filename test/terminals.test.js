@@ -64,6 +64,16 @@ test("stopping a terminal: node-pty's kill(), then the platform's group kill on 
   assert.ok(c);
   const plain = setup(); plain.m.create({ cwd: plain.cwd }); plain.m.stop(); assert.equal(plain.h().killed, true, "(no killPtyGroup given with a fake pty: only the fake's kill)");
 });
+test("Byx exiting without tmux (detach): each terminal is stopped and its group signalled synchronously, since no promise runs after process.exit", () => {
+  const sync = [], S = setup({ killPtyGroup: () => Promise.resolve(true), killPtyGroupSync: (pid) => { sync.push(pid); return true; } });
+  S.m.create({ cwd: S.cwd }); S.m.create({ cwd: S.cwd });
+  const pids = [0, 1].map((i) => S.h(i).p.pid);
+  S.m.detach();
+  assert.deepEqual(sync.sort(), pids.sort(), "signalled before detach() returned");
+  assert.ok([0, 1].every((i) => S.h(i).killed), "node-pty's own kill() too");
+  const quiet = []; const Q = setup({ killPtyGroupSync: (pid) => { quiet.push(pid); } }); Q.m.create({ cwd: Q.cwd }); Q.m.stop();
+  assert.deepEqual(quiet, [], "an ordinary stop() keeps the asynchronous group kill only");
+});
 test("cleanEnv drops NO_COLOR and FORCE_COLOR: they stop Claude Code's folder-trust dialog taking the arrow key", () => {
   assert.deepEqual(cleanEnv({ A: "1", NO_COLOR: "1", no_color: "1", FORCE_COLOR: "0" }), { A: "1" });
 });

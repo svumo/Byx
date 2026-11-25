@@ -42,6 +42,7 @@ const win32: Platform = {
   procStartTime,
   killTree,
   killPtyGroup: () => Promise.resolve(false),      // ConPTY closes the whole tree of a terminal itself
+  killPtyGroupSync: () => false,
   binaryNames: (name, o = {}) => (o.shims ? [name + ".exe", name + ".cmd", name + ".bat"] : [name + ".exe"]),
   chromeCandidates: () => ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe"],
   chromeArgs: () => [],
