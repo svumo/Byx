@@ -49,7 +49,7 @@ test("isJournal: JOURNAL_STREAM must name this very fd (device:inode)", () => {
   try {
     const st = fs.fstatSync(fd);
     assert.equal(LOG.isJournal(fd, { JOURNAL_STREAM: st.dev + ":" + st.ino }), true);
-    assert.equal(LOG.isJournal(fd, { JOURNAL_STREAM: st.dev + ":" + (st.ino + 1) }), false);
+    assert.equal(LOG.isJournal(fd, { JOURNAL_STREAM: st.dev + ":" + String(st.ino) + "1" }), false, "another inode (digits appended: on Windows an inode can be past 2^53, where ino + 1 rounds back to ino)");
     assert.equal(LOG.isJournal(fd, {}), false); assert.equal(LOG.isJournal(fd, { JOURNAL_STREAM: "junk" }), false); assert.equal(LOG.isJournal(99999, { JOURNAL_STREAM: "1:2" }), false);
   } finally { fs.closeSync(fd); }
 });
