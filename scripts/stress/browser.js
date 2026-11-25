@@ -1,20 +1,26 @@
 "use strict";
 // Headless Chromium for the stress harness, over the DevTools protocol (v2/cdp.js). One browser, any number of pages; each page sends the identity headers the
 // whois stub knows (a tailnet login and address, as tailscale serve would) and carries the unlock cookie of scripts/stress/run.js login.
-//   const B = await launch({ bin, port, dir });  const pg = await B.page({ base, cookie, width, height, mobile });  await pg.goto("#/fleet");  await pg.eval("1+1");  await B.close();
+//   const B = await launch({ bin, port, kind, base });  const pg = await B.page({ base, cookie, width, height, mobile });  await pg.goto("#/fleet");  await pg.eval("1+1");  await B.close();
 const fs = require("fs"), cp = require("child_process"), http = require("http");
 const cdp = require("../../v2/cdp.js");
+const CP = require("../../chrome-profile");      // the profile folder is a fixed one per purpose (chrome-profile.js: a new folder per launch costs a failed Windows logon)
 const ID = { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.1.1.1" };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const getJson = (url) => new Promise((res, rej) => http.get(url, (r) => { let s = ""; r.on("data", (d) => (s += d)); r.on("end", () => { try { res(JSON.parse(s)); } catch (e) { rej(e); } }); }).on("error", rej));
 
-async function launch({ bin = "/usr/bin/chromium", port = 9333, dir, args = [] } = {}) {
-  fs.mkdirSync(dir, { recursive: true });
-  const proc = cp.spawn(bin, ["--headless=new", "--remote-debugging-port=" + port, "--remote-debugging-address=127.0.0.1", "--user-data-dir=" + dir, "--no-first-run", "--no-default-browser-check",
-    "--disable-dev-shm-usage", "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-component-update", "--mute-audio", ...args, "about:blank"], { stdio: "ignore" });
-  let ver = null;
-  for (let i = 0; i < 100 && !ver; i++) { await sleep(200); try { ver = await getJson("http://127.0.0.1:" + port + "/json/version"); } catch { /* not yet */ } }
-  if (!ver) { try { proc.kill(); } catch { /* gone */ } throw new Error("chromium did not start"); }
+async function launch({ bin = "/usr/bin/chromium", port = 9333, kind = "stress", base, args = [] } = {}) {
+  // The browser runs inside withProfile (its lock is held until close()), on the folder withProfile hands over.
+  let started, failed, done; const up = new Promise((a, b) => { started = a; failed = b; }), closed = new Promise((a) => (done = a));
+  CP.withProfile(kind, async (profile) => {
+    const proc = cp.spawn(bin, ["--headless=new", "--remote-debugging-port=" + port, "--remote-debugging-address=127.0.0.1", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
+      "--disable-dev-shm-usage", "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-component-update", "--mute-audio", ...args, "about:blank"], { stdio: "ignore" });
+    let v = null;
+    for (let i = 0; i < 100 && !v; i++) { await sleep(200); try { v = await getJson("http://127.0.0.1:" + port + "/json/version"); } catch { /* not yet */ } }
+    if (!v) { try { proc.kill(); } catch { /* gone */ } throw new Error("chromium did not start"); }
+    started({ proc, ver: v }); await closed; try { proc.kill(); } catch { /* gone */ }
+  }, { base }).catch(failed);
+  const { proc, ver } = await up;
   const b = await cdp.connect(ver.webSocketDebuggerUrl, { timeoutMs: 30000 });
   async function page({ base, cookie, width = 1280, height = 900, mobile = false, headers = {} }) {
     const { targetId } = await b.send("Target.createTarget", { url: "about:blank" });
@@ -42,6 +48,6 @@ async function launch({ bin = "/usr/bin/chromium", port = 9333, dir, args = [] }
     };
     return pg;
   }
-  return { proc, b, page, close: async () => { try { b.close(); } catch { /* gone */ } try { proc.kill(); } catch { /* gone */ } await sleep(500); } };
+  return { proc, b, page, close: async () => { try { b.close(); } catch { /* gone */ } try { proc.kill(); } catch { /* gone */ } done(); await sleep(500); } };
 }
 module.exports = { launch, ID, sleep };

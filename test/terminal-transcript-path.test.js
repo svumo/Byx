@@ -38,7 +38,7 @@ test("an old event naming another machine's path does not replace the file that 
   const F = fixture(); t.after(F.cleanup);
   const term = F.m.get("t7");
   const S = createStatus({ get: () => term, agentOf: () => ({ adoptsSid: true }), notify() {}, info: () => ({}), persist() {}, log() {} });
-  const elsewhere = process.platform === "win32" ? "/home/someone/.claude/projects/-home-someone-p/" + SID + ".jsonl" : "C:\\Users\\someone\\.claude\\projects\\C--Users-someone-p\\" + SID + ".jsonl";
+  const elsewhere = process.platform === "win32" ? "/home/someone/.claude/projects/-home-someone-p/" + SID + ".jsonl" : "C:\\Users\\you\\.claude\\projects\\C--Users-you-p\\" + SID + ".jsonl";
   S.onEvent(term, { hook_event_name: "SessionStart", session_id: SID, transcript_path: elsewhere });
   assert.equal(term.transcript, F.file, "the stale path from the old events is ignored");
   const fresh = path.join(path.dirname(F.file), "11111111-2222-4333-8444-555555555555.jsonl");      // not written yet, but in a folder that is here

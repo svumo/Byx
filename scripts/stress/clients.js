@@ -60,7 +60,7 @@ const PROBE = String.raw`(() => {
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
-  const B = await launch({ port: Number(opt.cdp || 9333), dir: path.join(ROOT, "chrome") });
+  const B = await launch({ port: Number(opt.cdp || 9333), kind: "stress-clients", base: path.join(ROOT, "chrome") });
   const P = [];
   for (let i = 0; i < pages; i++) {
     const pg = await B.page({ base, cookie: ses.cookie, width: 1280, height: 900 });

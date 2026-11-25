@@ -24,7 +24,7 @@ const CHECK = String.raw`(() => {
 })()`;
 
 (async () => {
-  const B = await launch({ port: Number(opt.cdp || 9334), dir: path.join(ROOT, "chrome-ui") });
+  const B = await launch({ port: Number(opt.cdp || 9334), kind: "stress-ui", base: path.join(ROOT, "chrome") });
   const res = [];
   try {
     for (const w of widths) {
