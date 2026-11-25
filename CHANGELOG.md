@@ -16,6 +16,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - The terminals folder follows `BYX_DATA` (it stayed in the repo before). An older install with chats in `data/terminals` keeps using it until the new folder exists.
 - The default projects folder on Linux is `~/projects`, else `~/src`, else `~/Documents/github`, else your home folder.
 - The WebSocket messages are typed in one place (`src/protocol.ts`) and the server checks each one's type and basic shape before it acts on it. A known message with a field of the wrong kind now gets a `bad_request` error (`v2_term_error`, or `v2_web_error` for the Browser tab); a message that is not a JSON object is dropped. Which messages need the CSRF token is unchanged.
+- The account table is one read-only snapshot (`src/accounts/store.ts`) that a change in Settings replaces whole, after checking it; a bad table is refused and the old one stays. The server no longer keeps copies of the account lists that it patched in place. What is listed, what a chat may start on and `data/accounts.json` are unchanged.
 
 ## [1.3.0] - 2026-11-23
 
