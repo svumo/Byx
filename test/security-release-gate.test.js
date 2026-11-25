@@ -817,7 +817,8 @@ test("SG-6 (macOS, real): an ACL allow entry on the data folder, a file in it an
   const born = path.join(d, "born.json"); fs.writeFileSync(born, "{}"); assert.ok(aclProblems(born).some((x) => x.startsWith("acl ")), "(a file made in the folder inherits the entry)");
   lockDownDir(d); lockDownFile(lone);
   assert.deepEqual([d, sub, old, born, lone].map(aclProblems), [[], [], [], [], []], "no ACL entry and owner-only mode bits on the folder, what is in it and a single locked file");
-  addAcl(d, "everyone allow read,file_inherit"); const sec = path.join(d, "secret.json"); writeSecretFile(sec, "{}");
+  // (the folder's own pair is not in macOS's canonical order, so a plain +a is refused there: put the entry first, the worst place for it)
+  cp.execFileSync("/bin/chmod", ["+a#", "0", "everyone allow read,file_inherit", d], { stdio: "ignore" }); const sec = path.join(d, "secret.json"); writeSecretFile(sec, "{}");
   assert.deepEqual(aclProblems(sec), [], "a secret written into a folder that passes on an ACL is owner-only anyway");
 });
 
