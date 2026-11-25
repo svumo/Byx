@@ -41,7 +41,7 @@ test("defaultDirs: the home prefers USERPROFILE on Windows and HOME elsewhere; B
   const o = PLAT.defaultDirs({ HOME: "h", USERPROFILE: "h", BYX_PROJECTS: "P", BYX_DATA: "D" });
   assert.deepEqual([o.projects, o.data], ["P", "D"]);
   const repoData = path.join(__dirname, "..", "data");
-  if (PLAT.name !== "linux" || fs.existsSync(repoData)) assert.equal(PLAT.defaultDirs({ HOME: "h", USERPROFILE: "h" }).data, repoData, "the repo's data folder by default");
+  if ((PLAT.name !== "linux" && PLAT.name !== "darwin") || fs.existsSync(repoData)) assert.equal(PLAT.defaultDirs({ HOME: "h", USERPROFILE: "h" }).data, repoData, "the repo's data folder by default");
 });
 
 test("dirs (Linux, macOS): an install with a repo data folder or BYX_DATA keeps it; otherwise $XDG_STATE_HOME/byx (else ~/.local/state/byx) on Linux and ~/Library/Application Support/byx on macOS; Windows keeps <repo>/data", (t) => {

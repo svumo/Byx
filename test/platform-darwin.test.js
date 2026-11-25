@@ -154,7 +154,7 @@ test("tailscaleBin: TAILSCALE_BIN, else the app, else Homebrew (arm64, then Inte
   const c = none.chromeCandidates();
   assert.equal(c[0], "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"); assert.ok(c[1].endsWith("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"));
   assert.ok(c.some((x) => x.includes("Chromium.app")) && c.some((x) => x.includes("Microsoft Edge.app")));
-  assert.ok(c.every((x) => x.startsWith("/")));
+  if (process.platform !== "win32") assert.ok(c.every((x) => x.startsWith("/")));      // the ~/Applications ones join this machine's home folder, a C:\ path on Windows
   assert.deepEqual(none.chromeArgs(), []); assert.equal(none.homeDir({ HOME: "/Users/you" }), "/Users/you");
 });
 
