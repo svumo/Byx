@@ -7,6 +7,10 @@
 // there is attached to instead of started again, and the instance lock (<data>/byx.lock) keeps a second Byx off the same socket.
 // On the systemd server profile the tmux server is started in its own user scope inside byx-terminals.slice, outside byx.service's control group: a restart of the
 // service does not take the terminals with it. Every tmux and systemd-run call is execFile with an argument array and a small scrubbed environment.
+// macOS: tmux comes from Homebrew (/opt/homebrew/bin on Apple Silicon, /usr/local/bin on Intel) or MacPorts (/opt/local/bin), which a launchd PATH may lack, so those
+// folders are searched too; with none of them terminals run directly with node-pty (they stop when Byx restarts). tmux keeps its socket in $TMUX_TMPDIR/tmux-<uid>/,
+// else /tmp, and macOS's periodic cleanup may remove old files from /private/tmp: on macOS the socket folder is <data>/tmux (owner-only), unless TMUX_TMPDIR is set
+// already or that path is longer than a Unix socket path may be (104 bytes on macOS), when tmux's own /tmp is kept.
 import cp from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -46,8 +50,32 @@ export const CONF = [
 export function parseVersion(s: string): [number, number] | null { const m = /tmux\s+(?:next-)?(\d+)\.(\d+)/.exec(String(s || "")); return m ? [Number(m[1]), Number(m[2])] : null; }
 export const versionOk = (v: [number, number] | null): boolean => !!v && (v[0] > MIN_VERSION[0] || (v[0] === MIN_VERSION[0] && v[1] >= MIN_VERSION[1]));
 
-/** tmux on PATH (BYX_TMUX_BIN first), or null. */
-export function findTmux(env: Env): string | null { if (env.BYX_TMUX_BIN && fs.existsSync(env.BYX_TMUX_BIN)) return env.BYX_TMUX_BIN; return PLAT.findBinary("tmux", { env }); }
+/** Where tmux is looked for after PATH: on macOS Homebrew (arm64, then Intel) and MacPorts; nowhere else. */
+export function tmuxDirs(platform: string = process.platform): string[] { return platform === "darwin" ? ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"] : []; }
+/** tmux on PATH (BYX_TMUX_BIN first), then in tmuxDirs(platform), or null. */
+export function findTmux(env: Env, platform: string = process.platform, dirs: string[] = tmuxDirs(platform)): string | null {
+  if (env.BYX_TMUX_BIN && fs.existsSync(env.BYX_TMUX_BIN)) return env.BYX_TMUX_BIN;
+  return PLAT.findBinary("tmux", { env, extraDirs: dirs });
+}
+
+/** The longest socket path the OS takes (sun_path, counting its closing NUL): 104 bytes on macOS and the BSDs, 108 on Linux. */
+export const sunPathMax = (platform: string = process.platform): number => (platform === "linux" ? 108 : 104);
+/** The path tmux gives its socket: <TMUX_TMPDIR or /tmp>/tmux-<uid>/<socket>. */
+export const socketPath = (dir: string, uid: number, socket: string): string => path.join(dir, "tmux-" + uid, socket);
+/**
+ * The TMUX_TMPDIR Byx gives its tmux, or null to leave tmux on its own (TMUX_TMPDIR from the environment, else /tmp). Only macOS gets one: <dataDir>/tmux, made
+ * owner-only through secure-file.js, and only while the socket path in it fits sun_path. -> { dir, why }
+ */
+export function socketDir(o: { dataDir: string; socket: string; env: Env; platform?: string; uid?: number; lockDown?: (dir: string) => void }): { dir: string | null; why: string } {
+  const platform = o.platform || process.platform;
+  if (platform !== "darwin") return { dir: null, why: "tmux's own folder" };
+  if (o.env.TMUX_TMPDIR) return { dir: null, why: "TMUX_TMPDIR=" + o.env.TMUX_TMPDIR };
+  const dir = path.join(o.dataDir, "tmux"), uid = o.uid != null ? o.uid : (process.getuid ? process.getuid() : 0), full = socketPath(dir, uid, o.socket);
+  if (Buffer.byteLength(full) >= sunPathMax(platform)) return { dir: null, why: "/tmp: " + full + " is longer than a socket path may be (" + (sunPathMax(platform) - 1) + " bytes)" };
+  try { fs.mkdirSync(dir, { recursive: true }); (o.lockDown || ((d: string) => SF.lockDownDir(d)))(dir); }
+  catch (e) { return { dir: null, why: "/tmp: " + dir + " could not be made owner-only (" + (e as Error).message + ")" }; }
+  return { dir, why: dir };
+}
 
 /** The tmux version found, or null (no tmux, or it does not answer). */
 export function tmuxVersion(bin: string): [number, number] | null {
@@ -60,12 +88,12 @@ export const serverProfile = (env: Env): boolean => env.BYX_PROFILE === "server"
  * Whether terminals run under tmux. Windows: never (node-pty directly). Elsewhere BYX_TMUX=1 / 0 decides; unset, it is on for the systemd server profile (the unit sets
  * BYX_PROFILE=server) when tmux 3.2 or newer is found. -> { on, why, bin }
  */
-export function tmuxWanted(env: Env, platform: string = process.platform): { on: boolean; why: string; bin: string | null } {
+export function tmuxWanted(env: Env, platform: string = process.platform, dirs: string[] = tmuxDirs(platform)): { on: boolean; why: string; bin: string | null } {
   if (platform === "win32") return { on: false, why: "Windows runs terminals with node-pty directly", bin: null };
   const v = String(env.BYX_TMUX || "").trim();
   if (v === "0") return { on: false, why: "BYX_TMUX=0", bin: null };
   if (v !== "1" && !serverProfile(env)) return { on: false, why: "off outside the server profile (BYX_TMUX=1 turns it on)", bin: null };
-  const bin = findTmux(env); if (!bin) return { on: false, why: "tmux is not installed", bin: null };
+  const bin = findTmux(env, platform, dirs); if (!bin) return { on: false, why: "tmux is not installed", bin: null };
   const ver = tmuxVersion(bin); if (!versionOk(ver)) return { on: false, why: "tmux " + (ver ? ver.join(".") : "?") + " is older than " + MIN_VERSION.join("."), bin };
   return { on: true, why: v === "1" ? "BYX_TMUX=1" : "the server profile", bin };
 }
@@ -82,22 +110,28 @@ export interface TmuxOpts {
   /** start the tmux server in its own systemd user scope (byx-terminals.slice) */
   scope?: boolean;
   procStart?: (pid: number) => string | null;
+  /** process.platform, for the socket folder (socketDir) */
+  platform?: string;
 }
 
 export function createTmux(o: TmuxOpts) {
   const socket = /^[A-Za-z0-9_.-]{1,40}$/.test(String(o.socket || "")) ? String(o.socket) : "byx";
   const conf = path.join(o.dataDir, "tmux.conf"), log = o.log;
+  fs.mkdirSync(o.dataDir, { recursive: true });
+  const sock = socketDir({ dataDir: o.dataDir, socket, env: o.env, platform: o.platform });
+  if (!sock.dir && /^\/tmp: /.test(sock.why)) log("terminals: the tmux socket stays in tmux's own folder, " + sock.why);
   const procStart = o.procStart || ((pid: number) => { const v = PLAT.procStartTime.sync(pid); return v && /^\d+$/.test(v) ? v : null; });
   // The environment tmux itself runs with: enough to find its socket and draw, nothing else (an agent's own environment reaches it through its launch file).
   const clientEnv = (): Record<string, string> => {
     const e: Record<string, string> = {}, src = scrubEnv(o.env) as Env;
     for (const k of ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "TMUX_TMPDIR", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) if (src[k]) e[k] = String(src[k]);
+    if (sock.dir) e.TMUX_TMPDIR = sock.dir;
     e.TERM = "xterm-256color"; return e;
   };
   const base = () => ["-L", socket, "-f", conf];
   const run = (args: string[]): string => cp.execFileSync(o.bin, [...base(), ...args], { encoding: "utf8", timeout: 10000, windowsHide: true, env: clientEnv(), stdio: ["ignore", "pipe", "pipe"] });
   const tryRun = (args: string[]): string | null => { try { return run(args); } catch { return null; } };
-  fs.mkdirSync(o.dataDir, { recursive: true }); fs.writeFileSync(conf, CONF);
+  fs.writeFileSync(conf, CONF);
   const lockFile = (id: string) => path.join(o.dataDir, id + ".tmux.lock");
 
   /** Byx's panes on this socket now (one per session: Byx makes one window and one pane). The fields are split on "|" (tmux prints a tab in a format as "_"); a byx-tN name never holds one. */
@@ -175,7 +209,7 @@ export function createTmux(o: TmuxOpts) {
       detach: () => { detached = true; try { client.kill(); } catch { /* gone */ } },
     };
   }
-  return { socket, conf, list, pane, alive, start, attach, capture, kill, readLock, lockMatches, dropLock, run };
+  return { socket, socketDir: sock.dir, conf, list, pane, alive, start, attach, capture, kill, readLock, lockMatches, dropLock, run };
 }
 export type Tmux = ReturnType<typeof createTmux>;
 

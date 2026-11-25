@@ -1,5 +1,6 @@
 "use strict";
-// The tmux backend for real (Linux, tmux 3.2 or newer; skipped elsewhere). The agent is test/fixtures/tmux-agent.js (BYX_CLAUDE_BIN), which starts one marked sleep child.
+// The tmux backend for real (Linux or macOS, tmux 3.2 or newer; skipped elsewhere). tmux is the one Byx would find (PATH, then Homebrew and MacPorts on macOS), and
+// each test gives tmux its own socket folder (TMUX_TMPDIR, a short folder under /tmp so the socket path stays under sun_path's 104 bytes on macOS). The agent is test/fixtures/tmux-agent.js (BYX_CLAUDE_BIN), which starts one marked sleep child.
 //   - two terminals survive a restart of Byx (the first Byx is killed outright) and are re-attached with the same pids, and no third agent is started
 //   - the cap (BYX_MAX_TERMINALS) recycles the terminal idle longest, and its processes are gone
 //   - Stop leaves no process behind (the agent, its child, the tmux session)
@@ -10,36 +11,35 @@ const os = require("node:os");
 const path = require("node:path");
 const cp = require("node:child_process");
 
+const { pidsWith } = require("./helpers/procs.js");
+
 const ROOT = path.join(__dirname, "..");
+const TMUX = process.platform === "linux" || process.platform === "darwin" ? require("../src/terminals/tmux.ts").findTmux(process.env) : null;
 const tmuxOk = (() => {
-  if (process.platform !== "linux") return false;
-  try { const v = /tmux\s+(\d+)\.(\d+)/.exec(cp.execFileSync("tmux", ["-V"], { encoding: "utf8" })); return !!v && (+v[1] > 3 || (+v[1] === 3 && +v[2] >= 2)); } catch { return false; }
+  if (!TMUX) return false;
+  try { const v = /tmux\s+(\d+)\.(\d+)/.exec(cp.execFileSync(TMUX, ["-V"], { encoding: "utf8" })); return !!v && (+v[1] > 3 || (+v[1] === 3 && +v[2] >= 2)); } catch { return false; }
 })();
-const SKIP = !tmuxOk && "needs Linux with tmux 3.2 or newer";
+const SKIP = !tmuxOk && "needs Linux or macOS with tmux 3.2 or newer";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms = 15000, what = "condition") { const end = Date.now() + ms; for (;;) { const v = fn(); if (v) return v; if (Date.now() > end) throw new Error("timed out waiting for " + what); await sleep(50); } }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
-/** pids whose command line has every word (this user's processes, read from /proc) */
-function pidsWith(...words) {
-  const out = [];
-  for (const d of fs.readdirSync("/proc")) { if (!/^\d+$/.test(d)) continue; let c = ""; try { c = fs.readFileSync("/proc/" + d + "/cmdline", "utf8").split("\0").join(" "); } catch { continue; } if (words.every((w) => c.includes(w))) out.push(Number(d)); }
-  return out.filter((p) => p !== process.pid);
-}
 
 function setup(t, extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-tmux-")), sock = "byxtest" + process.pid + "x" + Math.random().toString(36).slice(2, 7), mark = String(80000 + Math.floor(Math.random() * 9000));
+  const tmpdir = fs.mkdtempSync("/tmp/byxt-");      // tmux's socket folder for this test (TMUX_TMPDIR)
   const bin = path.join(dir, "claude"); fs.copyFileSync(path.join(ROOT, "test", "fixtures", "tmux-agent.js"), bin); fs.chmodSync(bin, 0o755); fs.writeFileSync(path.join(dir, "mark"), mark);      // (test only: an executable stand-in for claude, and the number its sleep child runs with)
-  const env = { ...process.env, BYX_CLAUDE_BIN: bin, BYX_TMUX: "1", BYX_TMUX_SOCKET: sock, BYX_IDLE_CLOSE_MIN: "0", ...extra };
+  const env = { ...process.env, BYX_CLAUDE_BIN: bin, BYX_TMUX: "1", BYX_TMUX_SOCKET: sock, BYX_IDLE_CLOSE_MIN: "0", BYX_TMUX_BIN: TMUX, TMUX_TMPDIR: tmpdir, ...extra };
+  const tmuxEnv = { ...process.env, TMUX_TMPDIR: tmpdir }; delete tmuxEnv.TMUX;
   delete env.INVOCATION_ID; delete env.BYX_PROFILE; delete env.TMUX;
   const made = [];
   const open = (o = {}) => { const { createTerminals } = require("../terminals"); const T = createTerminals({ dataDir: path.join(dir, "terminals"), env, log: () => {}, pollMs: 50, ...o }); made.push(T); return T; };
   t.after(() => {
     for (const T of made) { try { T.stop(); } catch { /* gone */ } }
-    try { cp.execFileSync("tmux", ["-L", sock, "kill-server"], { stdio: "ignore" }); } catch { /* no server */ }
+    try { cp.execFileSync(TMUX, ["-L", sock, "kill-server"], { stdio: "ignore", env: tmuxEnv }); } catch { /* no server */ }
     for (const p of pidsWith("sleep", mark)) { try { process.kill(p, "SIGKILL"); } catch { /* gone */ } }
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(tmpdir, { recursive: true, force: true });
   });
-  return { dir, sock, mark, env, open, agents: () => pidsWith(bin), kids: () => pidsWith("sleep", mark), sessions: () => { try { return cp.execFileSync("tmux", ["-L", sock, "ls", "-F", "#{session_name}"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n").filter(Boolean); } catch { return []; } } };
+  return { dir, sock, mark, env, open, agents: () => pidsWith(bin), kids: () => pidsWith("sleep", mark), sessions: () => { try { return cp.execFileSync(TMUX, ["-L", sock, "ls", "-F", "#{session_name}"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: tmuxEnv }).trim().split("\n").filter(Boolean); } catch { return []; } } };
 }
 const started = (T, id) => until(() => { const t = T._T.get(id); return t && t.p && t.pid && t.sessionStarted && t.status === "idle"; }, 15000, id + " to start");
 
