@@ -26,6 +26,7 @@ const { earlierHandoffText, carryOnText } = require("./earlier-handoff");
 const { createScreenNeeds } = require("./screen-needs");      // what a terminal is waiting for, read off its screen
 const { answerForm, FormError } = require("./form-answer");
 const { modeOfRows } = require("./screen-mode");              // the permission mode Claude Code's footer line shows
+const { createTermWs } = require("./term-ws");                // the v2_term_* ws messages: a handler per type
 
 const ID = /^t\d{1,8}$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -462,46 +463,8 @@ function createBridge(o) {
   async function opModel(m) { const { t, w } = need(m.id, { running: true }); return restarts.model(t, w, m, statusOf(w, t)); }
   async function opMode(m) { const { t, w } = need(m.id); return restarts.mode(t, w, m, statusOf(w, t)); }
 
-  // ---- ws. ctx = { reply, login, ws? }; a request's rid is echoed on every direct reply.
-  const sockets = new WeakSet();
-  function dropReply(reply) { for (const w of W.values()) w.subs.delete(reply); }
-  // Synchronous answer to "is this mine?" (server.js needs it at once); the work itself is async.
-  function handleWs(m, ctx) {
-    if (!m || typeof m.type !== "string" || !m.type.startsWith("v2_term_")) return false;
-    runWs(m, ctx).catch((e) => log("terminal bridge: " + String((e && e.message) || e)));
-    return true;
-  }
-  async function runWs(m, ctx) {
-    const { reply } = ctx, rid = m.rid !== undefined ? { rid: m.rid } : {}, out = (o) => reply({ ...o, ...rid });
-    const op = m.type.slice(8);
-    if (ctx.ws && typeof ctx.ws.on === "function" && !sockets.has(ctx.ws)) { sockets.add(ctx.ws); ctx.ws.on("close", () => dropReply(reply)); }
-    const status = (id) => { const w = W.get(id); if (w) { update(w); const t = terms.get(id); if (t) out({ type: "v2_term_status", id, summary: summaryOf(w, t) }); } };
-    try {
-      switch (op) {
-        case "list": out({ type: "v2_term_list", terminals: summaries(), accounts: accountRows(), modes: modeList() }); break;
-        case "open": {
-          const { w } = need(m.id), snap = snapshot(m.id, m.limit); w.subs.add(reply);
-          out({ type: "v2_term_snapshot", id: m.id, ...snap }); break;
-        }
-        case "close": { const w = W.get(m.id); if (w) { w.subs.delete(reply); w.hotUntil = now() + HOT_MS; } break; }
-        case "send": { const r = await opSend(m); out({ type: "v2_term_ack", id: m.id, ...r }); break; }
-        case "attach_image": { const r = opAttachImage(m); out({ type: "v2_term_ack", id: m.id, ...r }); break; }
-        case "interrupt": { const r = opInterrupt(m); out({ type: "v2_term_ack", id: m.id, ...r }); break; }
-        case "answer": { const r = await opAnswer(m); out({ type: "v2_term_ack", id: m.id, ...r }); break; }
-        case "create": out({ ...(await opCreate(m)) }); break;
-        case "continue": out({ ...(await continueOnce(m)) }); break;
-        case "carry_on": out({ ...(await carryOnce(m)) }); break;
-        case "resume": { const r = opResume(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); break; }
-        case "stop": { const r = opStop(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); break; }
-        case "model": { const r = await opModel(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); break; }
-        case "mode": { const r = await opMode(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); break; }
-        default: throw bad("unknown message " + m.type);
-      }
-    } catch (e) {
-      const code = e instanceof BridgeError && CODES.includes(e.code) ? e.code : "failed";
-      out({ type: "v2_term_error", id: typeof m.id === "string" ? m.id : undefined, op, error: String((e && e.message) || e).slice(0, 300), code });
-    }
-  }
+  // ---- ws: the v2_term_* messages, one handler per type (v2/term-ws.js, typed against src/protocol.ts). ctx = { reply, login, ws? }; a request's rid is echoed on every direct reply.
+  const { handleWs } = createTermWs({ W, terms, need, snapshot, summaries, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opModel, opMode, bad, BridgeError, CODES, log });
 
   // ---- HTTP (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed)
   const api = createRoutes();                                    // the helpers (sendJson, needPost, readJson) arrive with each call, as ctx
