@@ -559,13 +559,15 @@ test("gate: every route, every method, without a login, with the wrong login, wi
   const NOIP = { "tailscale-user-login": "me@example.com" }, FUNNEL = { ...ID, "tailscale-funnel-request": "?1" }, STRANGER = { "tailscale-user-login": "me@example.com", "x-forwarded-for": "203.0.113.7" };
   const bad = [];
   const all = [...OPEN, ...CLOSED.filter((p) => p !== "/ws" && p !== "/term-ws"), "/ws", "/term-ws"];
-  await Promise.all(all.flatMap((p) => METHODS.flatMap((m) => [["none", NONE], ["evil", EVIL], ["forged", FORGED], ["noip", NOIP], ["funnel", FUNNEL], ["stranger", STRANGER]].map(async ([label, h]) => {
+  // at most 32 requests at once: ~3000 in one burst overflowed the listen backlog (macOS somaxconn is 128) and came back as ECONNRESET, not as an answer
+  const pool = async (jobs, n = 32) => { let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < jobs.length) await jobs[i++](); })); };
+  await pool(all.flatMap((p) => METHODS.flatMap((m) => [["none", NONE], ["evil", EVIL], ["forged", FORGED], ["noip", NOIP], ["funnel", FUNNEL], ["stranger", STRANGER]].map(([label, h]) => async () => {
     const r = await hit(m, p, h); if (r.status !== 403) bad.push(label + " " + m + " " + p + " -> " + r.status);
   }))));
   assert.deepEqual(bad, [], "every request that is not a verified allowed person is refused with 403 and nothing more");
   // identity ok, second factor not passed
   const locked = []; const open = new Set(OPEN);
-  await Promise.all(CLOSED.flatMap((p) => METHODS.map(async (m) => {
+  await pool(CLOSED.flatMap((p) => METHODS.map((m) => async () => {
     const r = await hit(m, p, { ...ID, accept: "application/json" }); if (r.status !== 401) locked.push(m + " " + p + " -> " + r.status);
     else if (m !== "HEAD" && m !== "OPTIONS" && !(r.json && r.json.locked === true)) locked.push(m + " " + p + " -> 401 without the locked answer");
   })));
