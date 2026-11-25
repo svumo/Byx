@@ -17,7 +17,8 @@ const LB = require("../../../v2/livebrowser").createLiveBrowser({ slots: ["livet
 process.on("exit", () => { try { LB.stop(); } catch { /* ignore */ } }); for (const sg of ["SIGINT", "SIGTERM"]) process.on(sg, () => { try { LB.stop(); } catch { /* ignore */ } process.exit(0); });
 const norm = T.createNormalizer(); norm.push(fs.readFileSync(path.join(__dirname, "transcript-sample.jsonl"), "utf8"));
 const real = norm.items();
-const now = Date.now(), t0 = (m) => now - m * 60000;
+// BYX_FAKE_NOW (ms): a fixed "now" for the data, so two runs (or two OSes: scripts/parity/shots.js) draw the same "2 min ago" labels
+const now = Number(process.env.BYX_FAKE_NOW) || Date.now(), t0 = (m) => now - m * 60000;
 const tool = (id, name, label, input, status = "done", out = "ok", decision = "once") => ({ type: "tool_use", id, name, label, input, status, result: status === "running" ? null : { text: out, isError: status === "error", decision } });
 const asst = (id, at, blocks) => ({ type: "message", id, role: "assistant", at, model: "claude-sonnet-5-5", sidechain: false, blocks, usage: { input: 2, output: 80, cacheWrite: 900, cacheRead: 41000 } });
 const user = (id, at, text) => ({ type: "message", id, role: "user", at, sidechain: false, blocks: [{ type: "text", text }] });
@@ -137,9 +138,9 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === "/api/terminals/kill-orphan" && req.method === "POST") { let body = ""; for await (const ch of req) body += ch; const name = (JSON.parse(body || "{}") || {}).name; const had = orphans.some((o) => o.name === name); orphans = orphans.filter((o) => o.name !== name); return json(res, had ? 200 : 404, had ? { ok: true } : { ok: false, error: "no such session" }); }
   if (p === "/api/v2/push/status") return json(res, 200, { ok: true, publicKey: "x", subscriptions: 0, prefs: { needsYou: true, failed: true, review: true, anyFinish: false } });
-  if (p === "/api/v2/providers") return json(res, 200, { ok: true, at: Date.now(), accounts: {      // the shape of v2/provider-usage.js
-    glm: { kind: "glm", ok: true, login: "API key", plan: "GLM Coding Lite", limits: [{ label: "Weekly limit", pct: 19, resetAt: Date.now() + 26 * 3600e3 }, { label: "5-hour limit", pct: 0, resetAt: null }], tools: { used: 2, total: 100, resetAt: Date.now() + 12 * 86400e3 } },
-    copilot: { kind: "copilot", ok: true, via: "gh", login: "someone", plan: "business", credits: { unlimited: false, entitlement: 50000, remaining: 22496, usedPct: 55.1, resetAt: Date.now() + 11 * 86400e3 } } } });
+  if (p === "/api/v2/providers") return json(res, 200, { ok: true, at: now, accounts: {      // the shape of v2/provider-usage.js
+    glm: { kind: "glm", ok: true, login: "API key", plan: "GLM Coding Lite", limits: [{ label: "Weekly limit", pct: 19, resetAt: now + 26 * 3600e3 }, { label: "5-hour limit", pct: 0, resetAt: null }], tools: { used: 2, total: 100, resetAt: now + 12 * 86400e3 } },
+    copilot: { kind: "copilot", ok: true, via: "gh", login: "someone", plan: "business", credits: { unlimited: false, entitlement: 50000, remaining: 22496, usedPct: 55.1, resetAt: now + 11 * 86400e3 } } } });
   if (p === "/api/v2/term") return json(res, 200, { ok: true, terminals: Object.values(T_).map(summary), accounts });
   let m = /^\/api\/v2\/term\/(t\d+)\/transcript$/.exec(p);
   if (m && T_[m[1]]) { const t = T_[m[1]]; return json(res, 200, { ok: true, summary: summary(t), items: t.items, truncatedBefore: 0, stats: t.stats || null }); }
@@ -158,6 +159,21 @@ const server = http.createServer(async (req, res) => {
     t.account = to; if (guardAnswer) GUARD[t.id] = { ...g, phase: "moved", from, to }; const mk = { type: "swap", id: "swap-" + Date.now(), at: Date.now(), from, to }; upsert(t, mk); setStatus(t, t.status);
     step("done"); return json(res, 200, { ok: true, id: t.id, from, to, resumed: t.status !== "stopped", marker: mk });
   }
+  // Settings, Security, Library and Memory: the shapes of the real answers (a fresh server), with made-up paths, so those screens draw here too (scripts/parity/shots.js)
+  const HOME_ = "C:\\Users\\you";
+  if (p === "/api/v2/security") return json(res, 200, { ok: true, unlock: { enabled: true, unlocked: true, until: now + 20 * 3600e3, methods: { totp: true, totpPending: false, passkey: true } },
+    audit: [{ at: t0(1), kind: "unlock", what: "Unlocked with a code for 24 hours", who: "me@example.com", res: "ok" }, { at: t0(4), kind: "terminal", what: "closed t5 (idle 30 min)", who: "byx", res: "ok" }, { at: t0(9), kind: "access", what: "Sign-in from an unknown device or login", who: "100.9.9.9", res: "blocked" }, { at: t0(60), kind: "setup", what: "Passkey added: Phone (1 in total)", who: "me@example.com", res: "ok" }],
+    checklist: [{ id: "agents", title: "Terminals are stopped", note: "Done by the panic switch. Terminals can be resumed later." }, { id: "unlock", title: "Every unlocked device is locked again", note: "Done by the panic switch. Everyone has to unlock again." }, { id: "network", title: "Take Byx off the network", note: "On the host: remove the tailscale serve entries (tailscale serve reset) and stop the Byx process." }, { id: "keys", title: "Rotate keys the host could read", note: "GitHub token (gh auth), any API keys in project .env files, and SSH keys in ~/.ssh." }],
+    panicReady: true, about: { startedAt: t0(120) } });
+  if (p === "/api/v2/logins") return json(res, 200, { ok: true, accounts: [{ id: "default", kind: "claude", label: "Claude", color: "#8b7bff", default: true, source: "builtin", folder: HOME_ + "\\.claude", removable: false }, { id: "work", kind: "claude", label: "work", color: "#5db8ff", default: false, source: "added", folder: HOME_ + "\\.claude-work", removable: true }, { id: "copilot", kind: "copilot", label: "GitHub Copilot", color: "#cb6adc", default: false, source: "builtin", folder: HOME_ + "\\.copilot", removable: false }, { id: "codex", kind: "codex", label: "OpenAI Codex", color: "#af6adc", default: false, source: "builtin", folder: HOME_ + "\\.codex", removable: false }],
+    tools: { claude: { found: true }, copilot: { found: true }, codex: { found: false, error: "codex executable not found (npm i -g @openai/codex, or set BYX_CODEX_BIN)" } } });
+  if (p === "/api/v2/shared") return json(res, 200, { ok: true, enabled: false, items: { instructions: true, skills: true, commands: true, agents: true, mcp: true }, dir: HOME_ + "\\.byx\\shared", sources: { instructions: false, skills: 0, commands: 0, agents: 0 }, instructions: "",
+    accounts: [{ id: "default", label: "Claude", kind: "claude", folder: HOME_ + "\\.claude", rows: [] }, { id: "work", label: "work", kind: "claude", folder: HOME_ + "\\.claude-work", rows: [] }], mcp: { file: HOME_ + "\\.byx\\mcp.json", servers: [] } });
+  if (p === "/api/v2/mcp") return json(res, 200, { ok: true, file: HOME_ + "\\.byx\\mcp.json", servers: [] });
+  if (p === "/api/v2/prompts") return json(res, 200, { ok: true, prompts: [] });
+  if (p === "/api/v2/changelog") return json(res, 200, { ok: true, generatedAt: null, entries: [] });
+  if (p === "/api/v2/claude-memory") return json(res, 200, { ok: true, available: false, head: "", hubs: [] });
+  if (p === "/api/library") return json(res, 200, { ok: true, root: HOME_ + "\\lib", exists: false, installed: false, counts: {}, items: [] });
   if (p === "/api/stepup") return json(res, 200, { ok: true, enabled: false, unlocked: true, csrf: "" });      // no second factor here
   if (p === "/api/v2/earlier-chats") return json(res, 200, { ok: true, chats: [] });
   if (p === "/fake/reset" && CAP) { orphans = [{ name: "byx-t9", pid: 7001, id: "t9" }]; return json(res, 200, { ok: true }); }      // a driver checking several widths puts the orphan back
