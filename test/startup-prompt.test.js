@@ -82,6 +82,18 @@ test("once the session has started, the same screen text is not a startup prompt
   assert.equal(r.t.needsInput, null);
 });
 
+test("a question after the session started, while a first message waits to be typed (Code Mode on a fresh config), gets the startup card", () => {
+  const CODE_MODE = [" Try Code Mode?", "", " \u276f 1. Yes, turn it on", "   2. Not now", "", " Enter to confirm \u00b7 Esc to cancel"];
+  const r = rig(CODE_MODE, { sessionStarted: true, status: "idle", waitingReady: 1 });
+  r.tick(); r.tick(); assert.equal(r.t.needsInput.type, "screen_startup");
+  assert.equal(r.sn.needsOf(r.w, r.t).kind, "startup");
+  r.set(BANNER); r.tick(); r.tick(); assert.equal(r.t.needsInput, null, "gone once answered");
+  const q = rig(TRUST, { sessionStarted: true, status: "idle", waitingReady: 1 });
+  q.tick(); q.tick(); q.tick(); assert.equal(q.t.needsInput, null, "the trust dialog's words left on the screen after the start are not a question");
+  const idle = rig(CODE_MODE, { sessionStarted: true, status: "idle" });
+  idle.tick(); idle.tick(); assert.equal(idle.t.needsInput, null, "nothing waits to be typed: not a startup card (the other screen readers own a started chat)");
+});
+
 test("a hook's own flag is left alone", () => {
   const r = rig(TRUST); r.t.needsInput = { type: "permission_prompt", message: "x", at: 1 };
   r.tick(); r.tick(); assert.equal(r.t.needsInput.type, "permission_prompt");

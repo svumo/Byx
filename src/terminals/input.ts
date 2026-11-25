@@ -1,5 +1,7 @@
 // Typing into a terminal like a person would: a prompt as a bracketed paste then Enter once the TUI has taken it, a slash command as keystrokes, and the wait for the
 // program to be at an empty prompt (getting past Claude Code's one-time folder-trust dialog on the way, with BYX_AUTO_TRUST=1).
+import DIALOG from "../../v2/dialog.js";
+import SP from "../../v2/startup-prompt.js";
 import { PASTED, cleanInput, fail, nows, sleep, stripAnsi } from "./text.ts";
 import type { Agent } from "./agents/types.ts";
 import type { Core, Term } from "./types.ts";
@@ -15,7 +17,26 @@ export interface InputDeps {
   quietMs: number;
   idleGoMs: number;
   autoTrust: boolean;
+  /** after Enter: how long to look for the prompt to leave the input box before Enter is pressed once more */
+  enterCheckMs: number;
 }
+
+// Claude Code's input box, read off the emulator: the rows between the last two full-width rules ("────"), starting with its "❯" (or ">") marker.
+// Returns that text with whitespace removed, or null when no such box is on the screen (another CLI, a dialog, no emulator): unknown, never "empty".
+const RULE = /^\s*[╭╰]?[─━]{10,}[╮╯]?\s*$/;
+export function inputBox(rows: readonly string[] | null | undefined): string | null {
+  if (!rows || !rows.length) return null;
+  let b = -1, a = -1;
+  for (let i = rows.length - 1; i >= 0; i--) if (RULE.test(String(rows[i] || ""))) { if (b < 0) b = i; else { a = i; break; } }
+  if (a < 0 || b - a < 2) return null;
+  const inner = rows.slice(a + 1, b).map((r) => String(r || "").replace(/^\s*[│┃]/, "").replace(/[│┃]\s*$/, ""));
+  if (!/^\s*[❯>]/.test(inner[0] || "")) return null;
+  return nows(inner.join("\n").replace(/^\s*[❯>]/, ""));
+}
+const rowsOf = (t: Term): readonly string[] | null => { try { return t.screen ? t.screen.lines() : null; } catch { return null; } };
+
+// does the input box (inputBox) hold the pasted text: Claude Code's "[Pasted text #1 +n lines]" placeholder, or the start or the end of the text itself
+const holds = (box: string | null, head: string, tail: string): boolean => !!box && (PASTED.test(box) || (!!head && box.includes(head)) || (!!tail && box.includes(tail)));
 
 export function createInput(d: InputDeps) {
   const { get, core } = d, log = core.log;
@@ -26,28 +47,69 @@ export function createInput(d: InputDeps) {
   // Claude Code absorbs a paste asynchronously (a big one is shown as "[Pasted text #1 +61 lines]" a second or more later, much later on a busy host)
   // and an Enter that arrives meanwhile is swallowed, so a fixed delay (it used to be 450 ms) loses the prompt. A person presses Enter when they SEE the
   // paste, so do the same: wait until the placeholder (or the start/end of the text) is on screen and the output has gone quiet, then press Enter.
-  // pasteWaitMs caps the wait (then Enter goes anyway; nothing re-presses it). Returns true when the paste was seen.
+  // pasteWaitMs caps the wait (then Enter goes anyway, never re-pressed). A paste that was seen is checked after Enter (confirmEnter). Returns true when the paste was seen.
   async function sendPrompt(t: Term, text: unknown): Promise<boolean> {
     const clean = cleanInput(text), mark = t.outTotal || 0, flat = clean.replace(/\s+/g, ""), head = flat.slice(0, 12), tail = flat.slice(-12);
     t.p!.write("\x1b[200~" + clean + "\x1b[201~");
-    const started = Date.now(), end = started + d.pasteWaitMs; let seen = false;
+    const started = Date.now(), end = started + d.pasteWaitMs, settleMs = Math.max(1000, 4 * d.pasteQuietMs); let seen = false, shownAt = 0;
     while (t.p && Date.now() < end) {
       await sleep(50);
       const fresh = nows(t.buf.slice(-Math.min((t.outTotal || 0) - mark + 400, t.buf.length)));
-      if ((PASTED.test(fresh) || (head && fresh.includes(head)) || (tail && fresh.includes(tail))) && Date.now() - t.lastOutAt >= d.pasteQuietMs && (t.outTotal || 0) > mark) { seen = true; break; }
+      const shown = (t.outTotal || 0) > mark && (PASTED.test(fresh) || (head && fresh.includes(head)) || (tail && fresh.includes(tail)) || holds(inputBox(rowsOf(t)), head, tail));
+      if (shown && !shownAt) shownAt = Date.now();
+      // shown and the output has gone quiet; or, on a busy Claude whose spinner never stops, shown and settled for a moment (it used to wait out the whole cap, then press blind)
+      if (shown && (Date.now() - t.lastOutAt >= d.pasteQuietMs || Date.now() - shownAt >= settleMs)) { seen = true; break; }
     }
     if (t.p) log("terminal " + t.id + (seen ? ": paste on screen after " + (Date.now() - started) + " ms, pressing Enter" : ": paste not seen on screen after " + Math.round(d.pasteWaitMs / 1000) + " s, pressing Enter anyway"));
+    const turn = t.turnStart;
     if (t.p) t.p.write("\r");
+    if (t.p && seen) await confirmEnter(t, head, tail, turn);
     return seen;
   }
-  // Wait until the program is at an empty prompt: SessionStart seen and the screen has gone quiet. Also gets past the one-time trust dialog.
+  // An Enter can be swallowed (Claude Code still taking the paste in, or redrawing a busy turn on a loaded host): the prompt then sits in the input box, unsent.
+  // So look: a UserPromptSubmit, or an input box that no longer holds the text (two reads in a row), means it went. If after enterCheckMs the box still holds the
+  // text and nothing else is on the screen (no question, no needs-you), press Enter once more, once. With no box to read (no emulator, another CLI), nothing is re-pressed.
+  async function confirmEnter(t: Term, head: string, tail: string, turn: number | undefined): Promise<void> {
+    const end = Date.now() + d.enterCheckMs; let gone = 0, still = false;
+    while (t.p && Date.now() < end) {
+      await sleep(100);
+      d.pollEvents(t);
+      if (t.turnStart !== turn) return;                                   // UserPromptSubmit: Claude Code took it
+      const box = inputBox(rowsOf(t));
+      still = box != null && holds(box, head, tail);
+      if (box != null && !still) { if (++gone >= 2) return; } else gone = 0;
+    }
+    if (!t.p || !still || t.needsInput) return;
+    const rows = rowsOf(t); if (rows && DIALOG.parseScreen(rows)) return;      // a question took the screen meanwhile: Enter would answer it
+    log("terminal " + t.id + ": the prompt is still in the input box " + d.enterCheckMs + " ms after Enter (swallowed), pressing Enter once more");
+    t.p.write("\r");
+  }
+  // What the program is waiting on the person for, or null: a needs-you flag the chat already shows, or a question of its own on the screen (Claude Code's first-run
+  // screens on a fresh config: the theme, the notes, the folder trust, the Code Mode question). Byx never answers these; the person does, in the Terminal tab.
+  function heldBy(t: Term): string | null {
+    if (t.needsInput) return String(t.needsInput.message || t.needsInput.type || "a question");
+    const rows = rowsOf(t); if (!rows) return null;
+    const sp = SP.startupPrompt(rows as string[], { quietMs: Date.now() - (t.lastOutAt || Date.now()) });
+    // once the session has started, only a live menu or prompt counts (a cursor on a numbered menu, or an interactive footer on a quiet screen), not words left on the screen
+    return sp && (!t.sessionStarted || sp.id === "menu" || sp.id === "waiting") ? sp.title : null;
+  }
+  // Wait until the program is at an empty prompt: SessionStart seen and the screen has gone quiet. Also gets past the one-time trust dialog (BYX_AUTO_TRUST=1 only).
+  // While it is held at a question (heldBy) the clock stops: the queued message waits for the person to answer it (the chat shows "needs you"), and is typed once the
+  // question is gone, instead of being dropped after timeoutMs. Nothing is pressed on such a screen.
   async function waitReady(t: Term, { timeoutMs = 90000, signal, autoTrust = d.autoTrust }: { timeoutMs?: number; signal?: AbortSignal; autoTrust?: boolean } = {}): Promise<void> {
-    const end = Date.now() + timeoutMs, a = d.agentOf(t);
+    t.waitingReady = (t.waitingReady || 0) + 1;      // (v2/screen-needs.js: a question on the screen while a message waits is shown as the startup card)
+    try { await waitLoop(t, timeoutMs, signal, autoTrust); } finally { t.waitingReady = Math.max(0, (t.waitingReady || 1) - 1); }
+  }
+  async function waitLoop(t: Term, timeoutMs: number, signal: AbortSignal | undefined, autoTrust: boolean): Promise<void> {
+    let end = Date.now() + timeoutMs, wasHeld: string | null = null; const a = d.agentOf(t);
     for (;;) {
       if (signal && signal.aborted) throw signal.reason instanceof Error ? signal.reason : fail("aborted");
       if (!t.p) throw fail(t.status === "stopped" ? "terminal is not running" : a.label + " exited while starting (code " + t.exitCode + ")", { code: "exited" });
       d.pollEvents(t);
       if (t.needsLogin) throw fail(a.notLoggedMsg(t), { code: "not_logged_in", noRetry: true });
+      const held = heldBy(t);
+      if (held !== wasHeld) { log("terminal " + t.id + (held ? ": waiting for the person to answer \"" + held.slice(0, 120) + "\" in the terminal before typing the message" : ": the question is gone, carrying on")); wasHeld = held; }
+      if (held) { end = Date.now() + timeoutMs; if (autoTrust && a.trust) await a.trust(t, core); await sleep(100); continue; }
       // A status line that refreshes forever must not keep us waiting: after a few idle seconds, go ahead anyway.
       if (t.sessionStarted && t.status !== "busy" && (Date.now() - t.lastOutAt >= d.quietMs || Date.now() - (t.idleSince || 0) >= d.idleGoMs)) { if (t.status === "starting") t.status = "idle"; return; }
       if (autoTrust && a.trust) await a.trust(t, core);      // Claude Code's own folder dialog only; a Copilot or Codex one is left for the person (Terminal tab)
