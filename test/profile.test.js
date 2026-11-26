@@ -130,3 +130,27 @@ test("a running engine: the desktop profile never reads the home folder's second
   assert.equal((await stepup(desk)).enabled, false, "the desktop profile looks in its own data folder only");
   assert.ok(fs.existsSync(path.join(desk.home, "app-data")), "and made that folder");
 });
+
+test("Files tab: a chat in the desktop profile's worktrees under a hidden app-data folder opens files; without the exception it is too broad, as before", { skip: process.platform === "win32" && "os.homedir() follows USERPROFILE there" }, (t) => {
+  const { readFile } = require("../v2/files");
+  const d = tmp(t), home = path.join(d, "home"), data = path.join(home, ".local", "share", "byx-desktop"), wt = path.join(data, "worktrees"), chat = path.join(wt, "chat1");
+  fs.mkdirSync(chat, { recursive: true }); fs.writeFileSync(path.join(chat, "a.txt"), "hi"); fs.writeFileSync(path.join(data, "mcp.json"), "{}");
+  const saved = process.env.HOME; process.env.HOME = home; t.after(() => { process.env.HOME = saved; });
+  assert.equal(readFile(chat, "a.txt", [{ dir: data, except: [wt] }]).text, "hi");
+  assert.throws(() => readFile(chat, "a.txt", [{ dir: data, except: [] }]), (e) => e.code === "too_broad" || e.code === "denied");
+  assert.throws(() => readFile(data, "mcp.json", [{ dir: data, except: [wt] }]), (e) => e.code === "too_broad" || e.code === "denied", "the rest of the data folder stays shut");
+});
+
+test("tmux on the desktop profile keeps its socket in <data>/tmux on Linux too; a Server on Linux keeps tmux's own folder", (t) => {
+  const TX = require("../src/terminals/tmux.ts"), d = tmp(t), lockDown = () => {};
+  assert.equal(TX.socketDir({ dataDir: d, socket: "byx", env: {}, platform: "linux", lockDown }).dir, null);
+  assert.equal(TX.socketDir({ dataDir: d, socket: "byx-desktop", env: { BYX_PROFILE: "desktop" }, platform: "linux", uid: 1000, lockDown }).dir, path.join(d, "tmux"));
+  assert.equal(TX.socketDir({ dataDir: d, socket: "byx-desktop", env: { BYX_PROFILE: "desktop", TMUX_TMPDIR: "/x" }, platform: "linux", lockDown }).dir, null, "the person's own TMUX_TMPDIR is kept");
+});
+
+test("start.js refuses the desktop profile (it sets up a Server; Byx Desktop's app starts its engine) and never reaches --enrol", async () => {
+  const { run } = require("../start");
+  const errs = [], r = await run(["--enrol"], { env: { BYX_PROFILE: "desktop", BYX_DATA: path.join(os.tmpdir(), "nope") }, err: (s) => errs.push(s), out: () => {} });
+  assert.equal(r.code, 1); assert.match(errs.join("\n"), /Refusing to start/);
+  await assert.rejects(run([], { env: { BYX_PROFILE: "bogus" }, err: () => {}, out: () => {} }), (e) => e.code === "bad_profile");
+});

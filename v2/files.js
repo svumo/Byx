@@ -71,6 +71,9 @@ const isProtected = (p, protect) => (protect || []).some((q) => {
   return !!q.dir && isInside(p, real(q.dir)) && !(q.except || []).some((e) => e && isInside(p, real(e)));
 });
 
+/** Inside a folder that a { dir, except } entry makes an exception for. */
+const excepted = (p, protect) => !isInside(real(os.homedir()), p) && (protect || []).some((q) => q && typeof q === "object" && (q.except || []).some((e) => e && isInside(p, real(e))));
+
 /** A folder that must never be browsed: not absolute, a drive or filesystem root, the home folder or a parent of it, one level below home, or a dot-folder / AppData in home. */
 function tooBroad(root) {
   if (typeof root !== "string" || !root || !path.isAbsolute(root)) return true;
@@ -90,7 +93,7 @@ function resolve(root, rel, { listOnly = false, protect = [] } = {}) {
   const segs = cleanRel(rel);
   if (denied(segs)) throw err("denied");
   let rootReal; try { rootReal = fs.realpathSync.native(root); } catch { throw err("not_found"); }
-  const broad = tooBroad(rootReal);
+  const broad = tooBroad(rootReal) && !excepted(rootReal, protect);      // a folder a protected one makes an exception for (the desktop profile's worktrees under app data) is a chat's own
   if (broad && !listOnly) throw err("too_broad");
   if (isProtected(rootReal, protect)) throw err("denied");                   // the terminal's folder is inside a protected one
   let rt; try { rt = fs.realpathSync.native(path.join(rootReal, ...segs)); } catch { throw err("not_found"); }

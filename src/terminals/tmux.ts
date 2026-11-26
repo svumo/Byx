@@ -70,12 +70,12 @@ export const sunPathMax = (platform: string = process.platform): number => (plat
 /** The path tmux gives its socket: <TMUX_TMPDIR or /tmp>/tmux-<uid>/<socket>. */
 export const socketPath = (dir: string, uid: number, socket: string): string => path.join(dir, "tmux-" + uid, socket);
 /**
- * The TMUX_TMPDIR Byx gives its tmux, or null to leave tmux on its own (TMUX_TMPDIR from the environment, else /tmp). Only macOS gets one: <dataDir>/tmux, made
- * owner-only through secure-file.js, and only while the socket path in it fits sun_path. -> { dir, why }
+ * The TMUX_TMPDIR Byx gives its tmux, or null to leave tmux on its own (TMUX_TMPDIR from the environment, else /tmp). Only macOS and the desktop profile get one: <dataDir>/tmux,
+ * made owner-only through secure-file.js, and only while the socket path in it fits sun_path (the desktop profile: two Desktops with their own data folders never share a tmux server). -> { dir, why }
  */
 export function socketDir(o: { dataDir: string; socket: string; env: Env; platform?: string; uid?: number; lockDown?: (dir: string) => void }): { dir: string | null; why: string } {
   const platform = o.platform || process.platform;
-  if (platform !== "darwin") return { dir: null, why: "tmux's own folder" };
+  if (platform !== "darwin" && !isDesktop(o.env)) return { dir: null, why: "tmux's own folder" };
   if (o.env.TMUX_TMPDIR) return { dir: null, why: "TMUX_TMPDIR=" + o.env.TMUX_TMPDIR };
   const dir = path.join(o.dataDir, "tmux"), uid = o.uid != null ? o.uid : (process.getuid ? process.getuid() : 0), full = socketPath(dir, uid, o.socket);
   if (Buffer.byteLength(full) >= sunPathMax(platform)) return { dir: null, why: "/tmp: " + full + " is longer than a socket path may be (" + (sunPathMax(platform) - 1) + " bytes)" };

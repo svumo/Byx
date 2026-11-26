@@ -14,6 +14,7 @@
 // Nothing is ever started or changed on the tailnet without a typed y (the default is always No).
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process"), readline = require("readline");
 const { forPlatform, resolveDirs } = require("./src/platform/index.ts");
+const { profileOf } = require("./src/profile.ts");      // unset / server / desktop; anything else throws, and run()'s caller prints it
 const { installService, uninstallService } = require("./src/service/install.ts");      // Linux server profile: the systemd user unit (src/service)
 const { linuxChecks, darwinChecks } = require("./src/service/doctor.ts");
 const { servicePaths } = require("./src/service/systemd.ts");
@@ -203,6 +204,9 @@ async function wizard(d, checks, existing, interactive, say) {
 
 // ---- the run
 async function run(argv, over = {}) {
+  // start.js sets up and runs a Server. Byx Desktop's shell runs server.js itself (src/profile.ts): its engine never goes through the wizard, the service or --enrol,
+  // which would write the Server's ~/.byx-totp.
+  if (profileOf(over.env || process.env) === "desktop") { (over.err || ((s) => console.error(s)))("byx: start.js sets up a Server; BYX_PROFILE=desktop is Byx Desktop's engine, which its app starts. Refusing to start."); return { code: 1 }; }
   const d = makeDeps(over), args = parseArgs(argv), say = d.out;
   if (args.conflict && !args.bad.length) { d.err(args.conflict + "\n" + usage()); return { code: 2 }; }
   if (args.help || args.bad.length) { (args.bad.length ? d.err : say)((args.bad.length ? "unknown option: " + args.bad[0].slice(0, 40) + "\n" : "") + usage()); return { code: args.bad.length ? 2 : 0 }; }
