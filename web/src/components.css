@@ -9,8 +9,9 @@
 .dot--stopped { background: transparent; border: 1.5px solid var(--rest); }
 /* a running chat: its project's colour (--pc) inside a flashing green ring. Only the ring pulses (opacity, on a pseudo element). */
 .dot.dot--ring { position: relative; background: var(--pc, var(--proj)); animation: none; overflow: visible; }
-/* a chat in a project with a colour of its own: idle is filled with it, ended is only its outline (needs you and failed keep their colours) */
+/* a chat in a project with a colour of its own: idle and ready are filled with it, ended is only its outline (needs you and failed keep their colours) */
 .dot.dot--pfill { background: var(--pc); }
+.pc-pick { position: fixed; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .dot.dot--pout { background: transparent; border: 1.5px solid var(--pc); }
 .dot--ring::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid var(--live); animation: pulse 1.4s ease-in-out infinite; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .dot--running, .dot--ring::after { animation: none; } }

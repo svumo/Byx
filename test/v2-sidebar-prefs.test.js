@@ -59,3 +59,26 @@ test("project paths: Windows paths ignore case, Linux and macOS paths keep it", 
   assert.equal(P.colorFor(P.colorMap(lay), [], "/srv/app"), null, "another folder that differs only in case has no colour");
   assert.equal(P.colorFor(P.colorMap(lay), [], "/srv/App/src"), "#ef5b5b");
 });
+
+test("chatProject: a chat's project (by folder, or the one recorded for it) or null; chatDot paints quiet chats in the picked colour only", async () => {
+  const saved = globalThis.document;
+  globalThis.document = { createElement: () => { const a = {}; return { style: { setProperty: (k, v) => { a[k] = v; } }, _a: a, setAttribute(k, v) { a[k] = v; }, set className(v) { a.class = v; }, append() {}, appendChild() {} }; } };
+  try {
+    const PC = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "projColor.js")).href);
+    const projects = [{ name: "app", path: "/srv/projects/app" }, { name: "site", path: "/srv/projects/site" }];
+    PC.setProjectColors({ projectColors: ["/srv/projects/app=#123456"] }, projects);
+    assert.deepEqual(PC.chatProject({ cwd: "/srv/projects/app/src" }), { name: "app", path: "/srv/projects/app", key: "/srv/projects/app" });
+    assert.equal(PC.chatProject({ cwd: "/srv/other" }), null, "outside every project");
+    assert.equal(PC.chatProject({ cwd: "/srv/projects/app", project: "site" }).name, "site", "a chat recorded under another project");
+    const inApp = { cwd: "/srv/projects/app/src" }, inSite = { cwd: "/srv/projects/site" };
+    for (const st of ["idle", "ready", "stopped"]) {
+      const d = PC.chatDot(st, inApp), cls = d._a.class;
+      assert.ok(/dot--(pfill|pout)/.test(cls), st + " is painted in the project colour");
+      assert.equal(d._a["--pc"], "#123456");
+      assert.ok(d._a.title.startsWith("app · "), "hover names the project");
+    }
+    for (const st of ["needs", "failed"]) assert.ok(!/dot--(pfill|pout)/.test(PC.chatDot(st, inApp)._a.class), st + " keeps its status colour");
+    assert.ok(!/dot--(pfill|pout)/.test(PC.chatDot("idle", inSite)._a.class), "no colour picked: the plain dot");
+    assert.ok(PC.chatDot("idle", inSite)._a.title.startsWith("site · "), "still names the project");
+  } finally { if (saved === undefined) delete globalThis.document; else globalThis.document = saved; }
+});

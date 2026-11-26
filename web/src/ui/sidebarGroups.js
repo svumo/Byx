@@ -14,7 +14,7 @@ import { baseName, sessionTitle, relTime, shiftKey, moveBefore } from "../lib/gr
 // "Custom colour…": the browser's own colour picker, opened beside the project's row. The colour is kept when the picker closes on a choice.
 function pickColor(anchor, start, onPick) {
   const r = anchor.getBoundingClientRect();
-  const inp = h("input", { type: "color", value: start, "aria-label": "Custom colour", tabindex: "-1", style: { position: "fixed", left: r.left + "px", top: r.bottom + "px", width: "1px", height: "1px", opacity: "0", border: "0", padding: "0" } });
+  const inp = h("input", { type: "color", value: start, class: "pc-pick", "aria-label": "Custom colour", tabindex: "-1", style: { left: Math.round(r.left + 24) + "px", top: Math.round(r.bottom) + "px" } });
   const done = () => { inp.remove(); };
   inp.addEventListener("change", () => { onPick(inp.value); done(); });
   inp.addEventListener("blur", () => setTimeout(done, 0));
@@ -63,7 +63,7 @@ export function createSidebarGroups(sb) {
       const set = (hex) => sb.setLayout(setProjectColor(sb.layout(), g.path, hex || null));
       menu(ph, [{ title: g.name + ": colour" }, ...PROJECT_COLORS.map((c) => ({ label: c.name, value: c.hex, dot: c.hex, selected: cur === c.hex })),
         ...customColors(sb.layout()).map((c) => ({ label: "Custom", hint: c, value: c, dot: c, selected: cur === c })),
-        { label: "Custom colour…", value: "?", hint: "pick any colour" }, { label: "Default", value: "", hint: "the theme colour", selected: !cur }],
+        { label: "Custom colour…", value: "?", hint: "any colour" }, { label: "Default", value: "", hint: "the theme colour", selected: !cur }],
         (it) => (it.value === "?" ? pickColor(ph, cur || "#46d6c8", set) : set(it.value)));
     });
     if (orderKeys && !sb.q()) {       // mouse: drag a project onto another to put it there
