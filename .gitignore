@@ -16,6 +16,8 @@ SECURITY.local.md
 docs/KICKOFF-*.md
 docs/PROGRESS.md
 docs/design/checks/
+# Local issue tracker for the agent skills (wayfinder maps, tickets): planning notes, never committed
+.scratch/
 
 # Real deployment config lives in data/config.json (written by `npm start`, owner-only). These old launcher names stay ignored in case a host still has them.
 data/
