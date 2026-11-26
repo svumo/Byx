@@ -1,0 +1,14 @@
+{
+  "name": "byx-desktop",
+  "private": true,
+  "description": "Byx Desktop: the Tauri shell that runs the Byx engine on this computer. Build steps in README.md.",
+  "license": "MIT",
+  "scripts": {
+    "assemble": "node scripts/assemble.js",
+    "tauri": "tauri",
+    "build": "node scripts/assemble.js && tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.6"
+  }
+}
