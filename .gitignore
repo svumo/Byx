@@ -44,3 +44,22 @@ deployed.json
 
 # PowerShell module cache that can appear when a shell is started in the repo
 Microsoft/
+
+# Claude Code: agent worktrees and personal settings
+.claude/worktrees/
+.claude/settings.local.json
+
+# Signing keys and certificates: they make a build the official one, and never belong in the repo
+*.key
+*.pem
+*.pfx
+*.p12
+*.p8
+*.mobileprovision
+
+# Release config that names the owner's machines, and desktop build output
+release.local.json
+.env.release
+src-tauri/target/
+desktop/**/target/
+desktop/dist/
