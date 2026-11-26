@@ -10,6 +10,7 @@
 const fs = require("fs"), path = require("path"), { execFile } = require("child_process");
 const { scrubEnv } = require("../child-env");
 const PLAT = require("../src/platform/index.ts");
+const { isDesktop } = require("../src/profile.ts");      // the desktop profile's worktrees sit under its data folder (src/platform/dirs.ts)
 const { createTail } = require("../jsonl-tail");
 const { changeCount, SLOW_MS } = require("../src/lib/file-changes.ts");      // a lazy (timer) update skips the files the OS reported no change to
 const { createScheduler, slotOf } = require("../src/terminals/scheduler.ts");      // the per-terminal work spread over the period, on one timer with the terminals'
@@ -53,7 +54,7 @@ function createBridge(o) {
   const formOpts = o.formOpts || {}, formHoldMs = o.formHoldMs != null ? o.formHoldMs : 1500;      // formOpts: pollMs / timeoutMs / typeMs of v2/form-answer.js (a test makes them tiny)
   const sn = createScreenNeeds({ terms, now, formOpts, formHoldMs, sleep, log, onChange: (w) => setImmediate(() => update(w)) });                  // reads Claude's question forms, plan approval and permission menus off the screen (v2/screen-needs.js)
   const modelSettleMs = o.modelSettleMs != null ? o.modelSettleMs : 1000, modelDialogMs = o.modelDialogMs != null ? o.modelDialogMs : 6000, restartStopMs = o.restartStopMs || 8000, restartReadyMs = o.restartReadyMs || 30000;
-  const git = o.git || gitRun, wtRoot = o.worktreeRoot || process.env.BYX_WT_ROOT || path.join(home || PLAT.homeDir(process.env) || ".", "byx-worktrees");
+  const git = o.git || gitRun, wtRoot = o.worktreeRoot || process.env.BYX_WT_ROOT || (isDesktop(process.env) ? PLAT.defaultDirs(process.env).own.worktrees : path.join(home || PLAT.homeDir(process.env) || ".", "byx-worktrees"));
   const dirExists = o.dirExists || ((p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } });     // a test can say which folders exist
   const projectOf = (cwd) => { for (const p of projScan()) if (inside(cwd, p.path)) return p.name; return null; };
 

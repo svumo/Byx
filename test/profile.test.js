@@ -1,0 +1,132 @@
+"use strict";
+// The profile switch (src/profile.ts) and what it moves (src/platform/dirs.ts DIRS.own, the tmux socket, the Chrome profiles, the Files tab's protected data folder).
+// The regression line: with BYX_PROFILE unset or "server", every path is exactly what it was before the switch existed.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { profileOf, isDesktop, PROFILES } = require("../src/profile.ts");
+const PLAT = require("../src/platform/index.ts");
+const { runOnce, startServer, ID } = require("./helpers/server");
+require("./helpers/chrome-dir");      // a server this file starts must never resolve the real Chrome profiles (test-chrome-dir.test.js)
+
+const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "byx-prof-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
+
+test("profileOf: unset, empty or server is a Server; desktop is the Desktop engine; anything else is refused", () => {
+  assert.deepEqual(PROFILES, ["server", "desktop"]);
+  assert.equal(profileOf({}), "server"); assert.equal(profileOf({ BYX_PROFILE: "" }), "server"); assert.equal(profileOf({ BYX_PROFILE: "server" }), "server");
+  assert.equal(profileOf({ BYX_PROFILE: "desktop" }), "desktop");
+  for (const bad of ["Desktop", "DESKTOP", " desktop", "desktop ", "local", "1", "servers"]) assert.throws(() => profileOf({ BYX_PROFILE: bad }), (e) => e.code === "bad_profile" && /Refusing to start/.test(e.message), bad);
+  assert.ok(isDesktop({ BYX_PROFILE: "desktop" })); assert.ok(!isDesktop({})); assert.ok(!isDesktop({ BYX_PROFILE: "server" })); assert.ok(!isDesktop({ BYX_PROFILE: "Desktop" }), "never throws, and an unknown value is not desktop");
+});
+
+test("dirs, server profile (unset or server): Byx's own things keep their home-folder names on every OS", () => {
+  for (const name of ["linux", "darwin", "win32"]) for (const env of [{}, { BYX_PROFILE: "server" }]) {
+    const r = PLAT.resolveDirs({ name, env, home: "/h", root: "/r", isDir: () => false, isFile: () => false, chromeBase: "/cb" });
+    assert.deepEqual(r.own, {
+      dir: "/h", totp: path.join("/h", ".byx-totp"), passkeys: path.join("/h", ".byx-passkeys.json"), sessions: path.join("/h", ".byx", "sessions"), mcp: path.join("/h", ".byx", "mcp.json"),
+      shared: path.join("/h", ".byx", "shared"), worktrees: path.join("/h", "byx-worktrees"), chromeProfiles: "/cb",
+    }, name + " " + JSON.stringify(env));
+  }
+  assert.equal(PLAT.resolveDirs({ name: "linux", env: {}, home: "/h", root: "/r", isDir: () => false }).own.chromeProfiles, path.join("/h", ".byx", "chrome-profiles"), "no chromeBase given: ~/.byx/chrome-profiles");
+  for (const name of ["linux", "darwin", "win32"]) {
+    const P = PLAT.forPlatform(name), env = { HOME: "/h", USERPROFILE: "/h", LOCALAPPDATA: "/L" };
+    assert.equal(P.defaultDirs(env, { root: "/r" }).own.chromeProfiles, P.chromeProfileBase(env), name + ": the Server's Chrome profiles are the platform's, as before");
+  }
+});
+
+test("dirs, server profile: the data and terminals folders do not change with the switch (BYX_DATA, the repo folder, the legacy terminals folder)", (t) => {
+  const d = tmp(t), root = path.join(d, "repo"), home = path.join(d, "home"), mine = path.join(d, "mine"); fs.mkdirSync(home); fs.mkdirSync(root);
+  const legacy = path.join(root, "data", "terminals"); fs.mkdirSync(legacy, { recursive: true }); fs.writeFileSync(path.join(legacy, "terminals.json"), "[]");
+  for (const name of ["linux", "darwin", "win32"]) {
+    const dirs = (env) => PLAT.forPlatform(name).defaultDirs({ HOME: home, USERPROFILE: home, ...env }, { root });
+    for (const env of [{}, { BYX_DATA: mine }]) {
+      const a = dirs(env), b = dirs({ ...env, BYX_PROFILE: "server" });
+      assert.deepEqual(b, a, name + ": BYX_PROFILE=server is the same as unset");
+    }
+    assert.equal(dirs({ BYX_DATA: mine }).terminals, legacy, name + ": BYX_DATA set, chats only in the old place: still kept");
+    assert.equal(dirs({}).data, path.join(root, "data"));
+  }
+});
+
+test("dirs, desktop profile: needs an absolute BYX_DATA, and everything Byx owns sits under it (library, memory and CLI logins stay out of Dirs)", (t) => {
+  const d = tmp(t), root = path.join(d, "repo"), home = path.join(d, "home"), data = path.join(d, "app data", "Byx"); fs.mkdirSync(home); fs.mkdirSync(path.join(root, "data"), { recursive: true });
+  for (const name of ["linux", "darwin", "win32"]) {
+    const dirs = (env) => PLAT.forPlatform(name).defaultDirs({ HOME: home, USERPROFILE: home, LOCALAPPDATA: path.join(home, "L"), BYX_PROFILE: "desktop", ...env }, { root });
+    assert.throws(() => dirs({}), (e) => e.code === "no_data" && /BYX_DATA/.test(e.message), name + ": no BYX_DATA (never <repo>/data, the install folder)");
+    assert.throws(() => dirs({ BYX_DATA: "" }), (e) => e.code === "no_data");
+    assert.throws(() => dirs({ BYX_DATA: "relative/data" }), (e) => e.code === "no_data", name + ": a relative BYX_DATA would follow the working folder");
+    const r = dirs({ BYX_DATA: data });
+    assert.equal(r.data, data); assert.equal(r.terminals, path.join(data, "terminals")); assert.equal(r.home, home, "the home folder is still the person's (the CLIs' logins live there)");
+    assert.deepEqual(r.own, {
+      dir: data, totp: path.join(data, "totp"), passkeys: path.join(data, "passkeys.json"), sessions: path.join(data, "sessions"), mcp: path.join(data, "mcp.json"),
+      shared: path.join(data, "shared"), worktrees: path.join(data, "worktrees"), chromeProfiles: path.join(data, "chrome-profiles"),
+    }, name);
+    assert.ok(!Object.values(r.own).some((p) => p.startsWith(home + path.sep)), name + ": nothing of Byx's own in the home folder");
+    assert.equal(dirs({ BYX_DATA: data, BYX_TERMINALS_DIR: path.join(d, "t") }).terminals, path.join(d, "t"), "BYX_TERMINALS_DIR still wins");
+  }
+  const legacy = path.join(root, "data", "terminals"); fs.mkdirSync(legacy, { recursive: true }); fs.writeFileSync(path.join(legacy, "terminals.json"), "[]");
+  assert.equal(PLAT.forPlatform("win32").defaultDirs({ USERPROFILE: home, BYX_PROFILE: "desktop", BYX_DATA: data }, { root }).terminals, path.join(data, "terminals"), "no move of an older install's terminals folder");
+  assert.throws(() => PLAT.resolveDirs({ name: "linux", env: { BYX_PROFILE: "bogus" }, home: "/h", root: "/r" }), (e) => e.code === "bad_profile", "an unknown profile resolves no folders");
+});
+
+test("Chrome profiles: a Server keeps the platform's folder; the desktop profile uses <data>/chrome-profiles; BYX_CHROME_DIR wins over both", (t) => {
+  const d = tmp(t), { baseDir } = require("../chrome-profile");
+  const keys = ["BYX_CHROME_DIR", "BYX_PROFILE", "BYX_DATA"], saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  t.after(() => { for (const k of keys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
+  for (const k of keys) delete process.env[k];
+  assert.equal(baseDir(), PLAT.chromeProfileBase(process.env), "server: as before");
+  process.env.BYX_PROFILE = "desktop"; process.env.BYX_DATA = path.join(d, "data");
+  assert.equal(baseDir(), path.join(d, "data", "chrome-profiles"), "desktop: never a Server's profiles on the same machine");
+  process.env.BYX_CHROME_DIR = path.join(d, "over"); assert.equal(baseDir(), path.join(d, "over"));
+});
+
+test("tmux: on by default for the desktop profile (Linux, macOS), never on Windows; its socket is byx-desktop unless BYX_TMUX_SOCKET names one", (t) => {
+  const TX = require("../src/terminals/tmux.ts");
+  assert.doesNotMatch(TX.tmuxWanted({ BYX_PROFILE: "desktop", PATH: "", BYX_TMUX_BIN: "" }, "linux", []).why, /outside the server profile/, "desktop asks for tmux");
+  assert.match(TX.tmuxWanted({ BYX_PROFILE: "desktop", PATH: "", BYX_TMUX_BIN: "" }, "linux", []).why, /not installed/);
+  assert.equal(TX.tmuxWanted({ BYX_PROFILE: "desktop" }, "win32").on, false);
+  assert.equal(TX.tmuxWanted({ BYX_PROFILE: "desktop", BYX_TMUX: "0" }, "linux").on, false, "BYX_TMUX=0 still wins");
+  assert.ok(!TX.serverProfile({ BYX_PROFILE: "desktop" }), "serverProfile keeps its meaning: no systemd scope, no service memory limits");
+  const d = tmp(t), mk = (env, socket) => TX.createTmux({ bin: "/nonexistent/tmux", dataDir: path.join(d, String(Math.random()).slice(2)), socket, env: { TMUX_TMPDIR: d, ...env }, log: () => {}, platform: "linux" }).socket;
+  assert.equal(mk({}), "byx", "a Server: the socket it always had");
+  assert.equal(mk({ BYX_PROFILE: "server" }), "byx");
+  assert.equal(mk({ BYX_PROFILE: "desktop" }), "byx-desktop", "a Desktop never sees a Server's sessions on the same machine");
+  assert.equal(mk({ BYX_PROFILE: "desktop" }, "mine"), "mine", "BYX_TMUX_SOCKET still wins");
+});
+
+test("Files tab: a protected folder can except a folder inside it, compared by real path (the desktop profile's worktrees inside its data folder)", (t) => {
+  const { isProtected } = require("../v2/files");
+  const d = tmp(t), data = path.join(d, "data"), wt = path.join(data, "worktrees"); fs.mkdirSync(path.join(wt, "chat"), { recursive: true });
+  const prot = [{ dir: data, except: [wt] }];
+  assert.ok(!isProtected(path.join(wt, "chat"), prot), "a worktree is browsable");
+  assert.ok(isProtected(path.join(data, "audit.jsonl"), prot), "the rest of the data folder is not");
+  assert.ok(isProtected(data, prot));
+  assert.ok(isProtected(path.join(data, "audit.jsonl"), [{ dir: data, except: [] }]) && isProtected(path.join(wt, "chat"), [{ dir: data, except: [] }]), "no exception: the whole folder, as before");
+  assert.ok(isProtected(path.join(wt, "chat"), [data]), "a plain path entry is unchanged");
+  if (process.platform !== "win32") {
+    fs.symlinkSync(data, path.join(wt, "chat", "back"));
+    assert.ok(isProtected(fs.realpathSync(path.join(wt, "chat", "back")), prot), "a link from a worktree back into the data folder lands outside the exception");
+  }
+});
+
+test("server.js refuses to start with an unknown BYX_PROFILE, and on the desktop profile without an absolute BYX_DATA", () => {
+  const bad = runOnce({ env: { BYX_PROFILE: "Desktop" } });
+  assert.equal(bad.status, 1, "exit 1, got " + bad.status + " / " + bad.signal); assert.match(bad.stderr, /BYX_PROFILE="Desktop" is not a profile/); assert.doesNotMatch(bad.stdout, /listening|security:/i);
+  for (const data of [undefined, "", "rel/data"]) {
+    const r = runOnce({ env: { BYX_PROFILE: "desktop", BYX_DATA: data } });
+    assert.equal(r.status, 1, JSON.stringify(data) + ": exit 1, got " + r.status + " / " + r.signal); assert.match(r.stderr, /desktop profile needs BYX_DATA/); assert.doesNotMatch(r.stdout, /listening|security:/i);
+  }
+});
+
+test("a running engine: the desktop profile never reads the home folder's second factor; a Server with no profile still does (the regression line)", async (t) => {
+  const plant = (home) => fs.writeFileSync(path.join(home, ".byx-totp"), "JBSWY3DPEHPK3PXP\n");
+  const own = (extra) => (home) => ({ BYX_TOTP: undefined, BYX_PASSKEYS: undefined, ...extra(home) });
+  const stepup = async (s) => (await s.req("GET", "/api/stepup", ID)).json;
+  const server = await startServer(t, { prefix: "byx-prof-s-", factor: false, setup: plant, env: own(() => ({})) });
+  assert.equal((await stepup(server)).enabled, true, "a Server reads ~/.byx-totp, as before");
+  const desk = await startServer(t, { prefix: "byx-prof-d-", factor: false, setup: plant, env: own((home) => ({ BYX_PROFILE: "desktop", BYX_DATA: path.join(home, "app-data") })) });
+  assert.equal((await stepup(desk)).enabled, false, "the desktop profile looks in its own data folder only");
+  assert.ok(fs.existsSync(path.join(desk.home, "app-data")), "and made that folder");
+});

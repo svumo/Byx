@@ -9,6 +9,8 @@ const { readBody, statusOf, createRoutes, needPost: needPostKit } = require("../
 const A = require("./attachments");
 const ACC = require("../accounts");
 const { isInside } = require("../paths");
+const { isDesktop } = require("../src/profile.ts");             // the desktop profile keeps its own things under the data folder (src/platform/dirs.ts)
+const PLAT_DIRS = () => require("../src/platform/index.ts").defaultDirs(process.env);
 const { discoverSkills } = require("./skills");
 const { createSettings } = require("./settings");
 const { createPrompts } = require("./prompts");
@@ -21,7 +23,7 @@ const { createClaudeMemory } = require("./claude-memory");      // Memory screen
 const { createServerUsage } = require("./server-usage");                    // Settings > Server usage (src/sysstats): GET /api/v2/server-usage and the v2_server_usage_sub ws message
 const MCPS = require("../mcp");                                 // Library > MCP: the servers listed in one JSON file (read-only)
 
-function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, memoryDir = undefined, mcpFile = undefined, sysStats = null, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below once readJson exists
   const bcast = bcastRaw;
@@ -30,7 +32,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   const prompts = createPrompts({ file: path.join(dataDir, "prompts.json"), log });
   // ---- terminal bridge and web push (lane D2, contract in v2/terminal-bridge.README.md)
   const push = createPush({ dataDir, getPrefs: (login) => settings.notifyPrefs(login), sender: pushSender, log });
-  const bridge = terminals ? createBridge({ terms: terminals, dataDir, projScan, bcast, push, log, home, accounts: termAccounts, createAccounts, defaultAccount, attachments: store, earlierHistory }) : null;
+  const bridge = terminals ? createBridge({ terms: terminals, dataDir, projScan, bcast, push, log, home, worktreeRoot, accounts: termAccounts, createAccounts, defaultAccount, attachments: store, earlierHistory }) : null;
   let skillCache = { at: 0, v: [] };
   const skills = () => { if (Date.now() - skillCache.at > 10000) skillCache = { at: Date.now(), v: discoverSkills({ home, projects: projScan() }) }; return skillCache.v; };
 
@@ -56,8 +58,9 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
 
   // The Files tab browses the folder the SERVER has on record for that terminal (terminals.js t.cwd); the page sends only a relative path.
   // SG-9: whole folders the explorer never opens, however they are reached (a link, a junction, a terminal started in or above them): Byx's own data and terminals folders, the browser
-  // profiles Byx runs, the second-factor and passkey files, and the home folder's ssh / cloud / token stores and AppData.
-  const protectDirs = () => [dataDir, termsDir, process.env.BYX_TERMINALS_DIR, require("../chrome-profile").baseDir(), process.env.BYX_TOTP, process.env.BYX_PASSKEYS, ...(home ? [".byx-totp", ".byx-totp.pending", ".byx-passkeys.json", ".byx-token", ".ssh", ".aws", ".gnupg", ".kube", ".azure", ".docker", ".config", ".byx", ".claude", ".claude.json", "AppData"].map((n) => path.join(home, n)) : [])].filter(Boolean);
+  // profiles Byx runs, the second-factor and passkey files, and the home folder's ssh / cloud / token stores and AppData. The one hole in the data folder is the chats' own worktrees,
+  // which sit there on the desktop profile only (src/platform/dirs.ts); a Server keeps the whole data folder protected, as before.
+  const protectDirs = () => [{ dir: dataDir, except: isDesktop(process.env) ? [worktreeRoot] : [] }, termsDir, process.env.BYX_TERMINALS_DIR, require("../chrome-profile").baseDir(), process.env.BYX_TOTP, process.env.BYX_PASSKEYS, ...(home ? [".byx-totp", ".byx-totp.pending", ".byx-passkeys.json", ".byx-token", ".ssh", ".aws", ".gnupg", ".kube", ".azure", ".docker", ".config", ".byx", ".claude", ".claude.json", "AppData"].map((n) => path.join(home, n)) : [])].filter(Boolean);
   const files = createFiles({ rootOf: (id) => { const t = terminals && terminals.get ? terminals.get(id) : null; return t && typeof t.cwd === "string" ? t.cwd : null; }, protect: protectDirs, log });
 
   security = createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf, panic, log });
@@ -65,7 +68,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   // ---- Claude memory (v2/claude-memory.js): browse and edit the memory store. BYX_MEMORY overrides the folder (default ~/byx-memory, outside the app's own folder).
   const claudeMemory = createClaudeMemory({ dir: memoryDir || process.env.BYX_MEMORY || path.join(home, "byx-memory"), sendJson, needPost, readJson, loginOf, log, audit: (e) => { try { security.record(e); } catch { /* the audit tap must never break an edit */ } } });
   // ---- MCP servers (mcp.js): read-only list from one JSON file. BYX_MCP overrides it (default ~/.byx/mcp.json). Claude Code's own ~/.claude.json is never read.
-  const mcpPath = () => mcpFile || process.env.BYX_MCP || path.join(home, ".byx", "mcp.json");
+  const mcpPath = () => mcpFile || process.env.BYX_MCP || (isDesktop(process.env) ? PLAT_DIRS().own.mcp : path.join(home, ".byx", "mcp.json"));
 
   const api = createRoutes({ send: sendJson, needPost, onError: (res, e) => {
     const msg = String((e && e.message) || e).slice(0, 200), st = statusOf(e);

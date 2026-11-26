@@ -1,7 +1,7 @@
 // The tmux backend (Linux and macOS): each terminal's agent runs in a session of Byx's own tmux server, so a restart of Byx leaves it running and the next Byx re-attaches.
 //   tmux -L <socket> -f <data>/tmux.conf new-session -d -s byx-<id> -- node tmux-exec.js <launch file>       the agent (the pane), started once
 //   tmux -L <socket> attach-session -t byx-<id>                                                             the PTY Byx reads and types into (node-pty), any number of times
-// Its own socket (-L byx; BYX_TMUX_SOCKET for a second copy or a test) and its own minimal config (no user tmux.conf, no status bar, no prefix key, history limit set,
+// Its own socket (-L byx, -L byx-desktop on the desktop profile so a Desktop and a Server on one machine never see each other's sessions; BYX_TMUX_SOCKET for a second copy or a test) and its own minimal config (no user tmux.conf, no status bar, no prefix key, history limit set,
 // remain-on-exit off), so a person's own tmux is never touched and every key goes to the agent.
 // Never started twice: a lock file per terminal (session name, conversation id, pane pid and its start time) is checked before a re-attach, a session that is already
 // there is attached to instead of started again, and the instance lock (<data>/byx.lock) keeps a second Byx off the same socket.
@@ -20,6 +20,7 @@ import * as PLAT from "../platform/index.ts";
 import type { Env } from "../platform/types.ts";
 import type { Pty, PtyLib } from "./types.ts";
 import { underService } from "../service/profile.ts";
+import { isDesktop } from "../profile.ts";
 
 const { scrubEnv } = childEnv;
 export const MIN_VERSION = [3, 2] as const;
@@ -92,16 +93,16 @@ export function tmuxVersion(bin: string): [number, number] | null {
 export const serverProfile = (env: Env): boolean => env.BYX_PROFILE === "server" || underService(env);
 /**
  * Whether terminals run under tmux. Windows: never (node-pty directly). Elsewhere BYX_TMUX=1 / 0 decides; unset, it is on for the systemd server profile (the unit sets
- * BYX_PROFILE=server) when tmux 3.2 or newer is found. -> { on, why, bin }
+ * BYX_PROFILE=server) and the desktop profile (src/profile.ts: chats outlive an engine crash) when tmux 3.2 or newer is found. -> { on, why, bin }
  */
 export function tmuxWanted(env: Env, platform: string = process.platform, dirs: string[] = tmuxDirs(platform)): { on: boolean; why: string; bin: string | null } {
   if (platform === "win32") return { on: false, why: "Windows runs terminals with node-pty directly", bin: null };
   const v = String(env.BYX_TMUX || "").trim();
   if (v === "0") return { on: false, why: "BYX_TMUX=0", bin: null };
-  if (v !== "1" && !serverProfile(env)) return { on: false, why: "off outside the server profile (BYX_TMUX=1 turns it on)", bin: null };
+  if (v !== "1" && !serverProfile(env) && !isDesktop(env)) return { on: false, why: "off outside the server profile (BYX_TMUX=1 turns it on)", bin: null };
   const bin = findTmux(env, platform, dirs); if (!bin) return { on: false, why: "tmux is not installed", bin: null };
   const ver = tmuxVersion(bin); if (!versionOk(ver)) return { on: false, why: "tmux " + (ver ? ver.join(".") : "?") + " is older than " + MIN_VERSION.join("."), bin };
-  return { on: true, why: v === "1" ? "BYX_TMUX=1" : "the server profile", bin };
+  return { on: true, why: v === "1" ? "BYX_TMUX=1" : serverProfile(env) ? "the server profile" : "the desktop profile", bin };
 }
 
 export interface Pane { name: string; id: string | null; pid: number; cols: number; rows: number }
@@ -123,7 +124,7 @@ export interface TmuxOpts {
 }
 
 export function createTmux(o: TmuxOpts) {
-  const socket = /^[A-Za-z0-9_.-]{1,40}$/.test(String(o.socket || "")) ? String(o.socket) : "byx";
+  const socket = /^[A-Za-z0-9_.-]{1,40}$/.test(String(o.socket || "")) ? String(o.socket) : isDesktop(o.env) ? "byx-desktop" : "byx";
   const conf = path.join(o.dataDir, "tmux.conf"), log = o.log;
   fs.mkdirSync(o.dataDir, { recursive: true });
   const sock = socketDir({ dataDir: o.dataDir, socket, env: o.env, platform: o.platform });

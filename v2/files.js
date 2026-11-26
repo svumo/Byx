@@ -61,9 +61,15 @@ function denied(segs) {
   return DENY_PAIRS.some((pair) => low.some((_, i) => pair.every((p, k) => low[i + k] === p)));
 }
 
-// Whole folders that are protected by where they are, whatever they are called inside (Byx's data folder, the browser profiles, the home folder's ssh / cloud stores). `protect` is a list of paths.
+// Whole folders that are protected by where they are, whatever they are called inside (Byx's data folder, the browser profiles, the home folder's ssh / cloud stores). `protect` is a list of
+// paths, or of { dir, except: [paths] }: the folder minus the folders named in except (the desktop profile's worktrees sit inside its data folder). Both sides are compared as real paths,
+// so a link inside an excepted folder that leads back into the protected one is still refused.
 const real = (p) => { const r = path.resolve(String(p)); try { return fs.realpathSync.native(r); } catch { const up = path.dirname(r); return up === r ? r : path.join(real(up), path.basename(r)); } };      // a path that does not exist yet is the real path of its nearest folder plus the rest
-const isProtected = (p, protect) => (protect || []).some((q) => q && isInside(p, real(q)));
+const isProtected = (p, protect) => (protect || []).some((q) => {
+  if (!q) return false;
+  if (typeof q === "string") return isInside(p, real(q));
+  return !!q.dir && isInside(p, real(q.dir)) && !(q.except || []).some((e) => e && isInside(p, real(e)));
+});
 
 /** A folder that must never be browsed: not absolute, a drive or filesystem root, the home folder or a parent of it, one level below home, or a dot-folder / AppData in home. */
 function tooBroad(root) {

@@ -18,6 +18,8 @@ const { readBody, sendJson, replyError, needPost } = require("./http-kit");
 const { createRouter } = require("./src/http/router.ts");      // the route table (src/http/router.ts)
 const { frontVersion } = require("./src/http/version.ts");     // the front-end's version, worked out once at startup
 
+// The profile (src/profile.ts): unset or "server" is a Server as always; "desktop" is Byx Desktop's engine; anything else refuses to start.
+const PROFILE = (() => { try { return require("./src/profile.ts").profileOf(process.env); } catch (e) { console.error("byx: " + e.message); process.exit(1); } })();
 const PORT = +process.env.PORT || 8601;
 // Required, no default: with no allowed login configured the server refuses to start (fail closed).
 const ALLOWED = (process.env.BYX_ALLOWED || "").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
@@ -28,7 +30,10 @@ const DEVICES = (process.env.BYX_DEVICES || "").split(",").map((s) => s.trim()).
 const PUB = path.join(__dirname, "public");
 const PLAT = require("./src/platform/index.ts");      // what differs per operating system (src/platform)
 const LOG = require("./src/lib/log.ts");               // "<time> <level> <scope>: message" on stdout / stderr (src/lib/log.ts)
-const DIRS = PLAT.defaultDirs(process.env, { root: __dirname });      // home (USERPROFILE on Windows, HOME elsewhere), projects root, data folder
+// home (USERPROFILE on Windows, HOME elsewhere), projects root, data folder, and Byx's own things (DIRS.own: the home folder on a Server, the data folder on the desktop profile,
+// which refuses to start without BYX_DATA; src/platform/dirs.ts)
+const DIRS = (() => { try { return PLAT.defaultDirs(process.env, { root: __dirname }); } catch (e) { console.error("byx: " + e.message); process.exit(1); } })();
+const OWN = DIRS.own;
 const HOME = DIRS.home;
 const clients = new Set();
 const bcast = (o) => { const s = JSON.stringify(o); for (const c of clients) if (c.readyState === 1) c.send(s); };
@@ -47,7 +52,7 @@ require("./src/service/logrotate.ts").startLogRotation({ env: process.env, home:
 if (UNDER_SERVICE) { const r = SERVICE.writeStartupChecks({ dataDir: DATA, root: DIRS.projects, secure: require("./secure-file") }); if (!r.check.ok) console.error("byx: the projects folder " + DIRS.projects + " cannot be listed (" + r.check.code + ")" + (r.check.code === "EPERM" ? ": macOS privacy settings deny it to this node; see docs/macos.md" : "")); }
 
 // Earlier chats (earlier-history.js): the read-only history of the old chats (nothing in it runs an agent).
-const EARLIERHIST = createEarlierHistory({ dir: process.env.BYX_SESSIONS_DIR || path.join(HOME, ".byx/sessions"), accountsFile: path.join(DATA, "session-accounts.json"), log: LOG.scoped("history") });
+const EARLIERHIST = createEarlierHistory({ dir: process.env.BYX_SESSIONS_DIR || OWN.sessions, accountsFile: path.join(DATA, "session-accounts.json"), log: LOG.scoped("history") });
 
 // The access gate (gate.js): Tailscale identity, device allowlist, second factor (TOTP and passkeys), CSRF guard, and the /unlock, /2fa and /api/passkey pages.
 // Every decision about who may reach the rest of this file is made there; this file only asks it (gate.checkHttp / gate.checkUpgrade below).
@@ -62,7 +67,7 @@ const later = (name) => { const v = built[name]; if (!v) throw new Error("byx: "
 const audit = (e) => { try { later("v2").record(e); } catch { /* the audit tap must never break a save or the browser */ } };
 const GATE = createGate({
   logins: ALLOWED, devices: DEVICES, whois: (ip) => tailscaleWhois(ip), log,      // `tailscale whois` (TAILSCALE_BIN, else the default install path): every request's identity headers are checked against it (SG-1)
-  totpFile: process.env.BYX_TOTP || path.join(HOME, ".byx-totp"), passkeysFile: process.env.BYX_PASSKEYS || path.join(HOME, ".byx-passkeys.json"),
+  totpFile: process.env.BYX_TOTP || OWN.totp, passkeysFile: process.env.BYX_PASSKEYS || OWN.passkeys,      // ~/.byx-totp, ~/.byx-passkeys.json on a Server; never HOME's on the desktop profile
   stepHours: +process.env.BYX_STEP_HOURS || 24, httpsOrigin: process.env.BYX_HTTPS_ORIGIN || "", pkHosts: (process.env.BYX_HOSTS || "").split(","),
 });
 const STEP = GATE.step, PASSKEYS = GATE.passkeys, writeAllowed = GATE.writeAllowed;
@@ -79,7 +84,8 @@ let libCache = { at: 0, v: null };
 const libScan = () => { if (Date.now() - libCache.at > 10000) libCache = { at: Date.now(), v: LIBRARY.scan() }; return libCache.v; };
 // Git repos under the projects root, offered as projects in the new-chat picker and the Projects tab. BYX_PROJECTS overrides the root (default ~/Documents/github).
 const PROJECTS_ROOT = DIRS.projects;
-const WT_ROOT = process.env.BYX_WT_ROOT || path.join(HOME, "byx-worktrees");      // Byx's own worktrees for chats (v2/terminal-bridge.js): its worktrees are never listed as projects, even inside the projects root
+const WT_ROOT = process.env.BYX_WT_ROOT || OWN.worktrees;      // Byx's own worktrees for chats (v2/terminal-bridge.js): its worktrees are never listed as projects, even inside the projects root
+const MCP_FILE = process.env.BYX_MCP || OWN.mcp;      // the MCP servers list (mcp.js): ~/.byx/mcp.json on a Server, <data>/mcp.json on the desktop profile
 let projCache = { at: 0, v: [] };
 const projScan = () => { if (Date.now() - projCache.at > 5000) projCache = { at: Date.now(), v: scanProjects(PROJECTS_ROOT, { skip: [WT_ROOT] }) }; return projCache.v; };
 // ---- Terminals: real interactive `claude` sessions in pseudo-terminals Byx owns (terminals.js; the v2 console is web/src/ui/termView.js).
@@ -108,7 +114,7 @@ const ACCOUNT_STORE = require("./v2/account-store").createAccountStore({ home: H
   audit, log: LOG.scoped("accounts") });
 // Settings > Accounts > Share my setup (v2/shared-setup.js): one set of instructions, skills and MCP servers for every account; links for named items, launch flags for MCP. Writes data/shared-setup.json.
 const SHARED = require("./v2/shared-setup").createSharedSetup({ file: path.join(DATA, "shared-setup.json"), home: HOME, env: process.env, dataDir: TERMS_DIR, accounts: () => ACCOUNT_STORE.list(),
-  mcpFile: () => process.env.BYX_MCP || path.join(HOME, ".byx", "mcp.json"), audit, log: LOG.scoped("shared-setup") });
+  dir: process.env.BYX_SHARED || OWN.shared, mcpFile: () => MCP_FILE, audit, log: LOG.scoped("shared-setup") });
 built.shared = SHARED;
 const CHAT = createChatStarter({ terms: TERMS, creatable: () => ACC.chatIds(), defaultAccount: () => ACC.defaultId(), log });   // starting a terminal chat from the console's /api/terminals/new
 // Shutdown, in one place: Ctrl+C or a service stop exits, and on exit every terminal is let go of, then V2 (once it is built). With tmux (src/terminals/tmux.ts) the
@@ -195,6 +201,7 @@ const V2 = require("./v2").createV2({
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state
   panic: (o) => panicNow(o),                                                             // Security screen: "Cut off access" (v2/security.js)
   sysStats: SYS,                                                                         // Settings > Server usage (/api/v2/server-usage, v2_server_usage_sub)
+  mcpFile: MCP_FILE, worktreeRoot: WT_ROOT,                                               // Library > MCP and the chats' worktrees: DIRS.own unless BYX_MCP / BYX_WT_ROOT say otherwise
   log: LOG.scoped("v2"),
 });
 built.v2 = V2;

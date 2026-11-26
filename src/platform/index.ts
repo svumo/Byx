@@ -23,9 +23,9 @@ import darwin from "./darwin.ts";
 import posix from "./posix.ts";
 import { resolveDirs } from "./dirs.ts";
 
-export type { Env, Platform, PlatformApi, PlatformName, Dirs, StartTimeReader, ExecFileAsync, ProcRow } from "./types.ts";
+export type { Env, Platform, PlatformApi, PlatformName, Dirs, OwnPaths, StartTimeReader, ExecFileAsync, ProcRow } from "./types.ts";
 export { OTHER_USER } from "./types.ts";
-export { resolveDirs, stateHome } from "./dirs.ts";
+export { resolveDirs, stateHome, ownPaths } from "./dirs.ts";
 
 const ROOT = path.join(import.meta.dirname, "..", "..");
 
@@ -42,7 +42,7 @@ function withHelpers(p: Platform): PlatformApi {
     },
     defaultDirs(env, o = {}) {
       const e = envOf(env);
-      return resolveDirs({ name: p.name, env: e, home: p.homeDir(e) || os.homedir(), root: o.root || ROOT });      // dirs.ts: the rules, per platform
+      return resolveDirs({ name: p.name, env: e, home: p.homeDir(e) || os.homedir(), root: o.root || ROOT, chromeBase: p.chromeProfileBase(e) });      // dirs.ts: the rules, per platform
     },
     // macOS: APFS ignores Unicode normalisation but keeps it (and HFS+ stored NFD), so one folder can arrive in either form: compare the NFC one.
     pathKey: (s) => { const n = p.name === "darwin" ? s.normalize("NFC") : s; return p.foldsCase ? n.toLowerCase() : n; },

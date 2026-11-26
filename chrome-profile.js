@@ -10,11 +10,13 @@
 // the live server is another process). A lock whose owner died is broken after `staleMs` without a heartbeat.
 const fs = require("fs"), path = require("path");
 const PLAT = require("./src/platform/index.ts");      // where the profiles live and how their holders are stopped differ per operating system (src/platform)
+const { isDesktop } = require("./src/profile.ts");
 
 const KIND = /^[a-z][a-z0-9-]{0,29}$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// BYX_CHROME_DIR, else the platform's folder on a Server, else <data>/chrome-profiles on the desktop profile (src/platform/dirs.ts: never a Server's profiles on the same machine).
 function baseDir(over) {
-  return over || process.env.BYX_CHROME_DIR || PLAT.chromeProfileBase(process.env);
+  return over || process.env.BYX_CHROME_DIR || (isDesktop(process.env) ? PLAT.defaultDirs(process.env).own.chromeProfiles : PLAT.chromeProfileBase(process.env));
 }
 function dirFor(kind, base) {
   if (typeof kind !== "string" || !KIND.test(kind)) throw new Error("bad profile name");

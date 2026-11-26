@@ -34,6 +34,7 @@ import { counts, fullMessage, idleSince, idleToClose, memState, memoryVerdict, M
 import type { MemSample } from "./capacity.ts";
 import { ptyMembers } from "../platform/posix-kill.ts";
 import { createTmux, instanceLock, serverProfile, tmuxWanted } from "./tmux.ts";
+import { isDesktop } from "../profile.ts";
 import { createScheduler, slotOf } from "./scheduler.ts";
 import type { Pane, Tmux } from "./tmux.ts";
 import { fail } from "./text.ts";
@@ -135,7 +136,7 @@ export function createTerminals(o: TerminalsOpts) {
       if (!instance) log("terminals: another Byx holds " + path.join(dataDir, "byx.lock") + " (the same data folder and tmux socket): terminals run without tmux here");
       // scope (systemd-run, byx-terminals.slice) stays Linux-only: macOS has no systemd, and its tmux server leaves launchd's process group by itself (daemon() calls setsid)
       else { inSlice = serverProfile(e) && process.platform === "linux" && !!e.XDG_RUNTIME_DIR; tmux = createTmux({ bin: w.bin, dataDir, socket: e.BYX_TMUX_SOCKET, env: e, log, scope: inSlice, agentMemoryMax: e.BYX_TERMINAL_MEMORY_MAX || null }); log("terminals: tmux backend on (" + w.why + ", socket " + tmux.socket + (tmux.socketDir ? " in " + tmux.socketDir : "") + ")"); }
-    } else if (String(e.BYX_TMUX || "") === "1" || o.tmux === true || (serverProfile(e) && String(e.BYX_TMUX || "") !== "0")) log(fallbackText(w.why, w.bin, process.platform));
+    } else if (String(e.BYX_TMUX || "") === "1" || o.tmux === true || ((serverProfile(e) || isDesktop(e)) && String(e.BYX_TMUX || "") !== "0")) log(fallbackText(w.why, w.bin, process.platform));
   }
   // ---- the memory watchdog (capacity.ts): one read of the process table every 15 s where the platform has one (Linux, macOS) and no cgroup holds the terminals.
   // inSlice: the Linux service, where each agent's scope (BYX_TERMINAL_MEMORY_MAX) and byx-terminals.slice are the limits, so the watchdog stays off and never stops a chat the kernel already does.
