@@ -1,6 +1,7 @@
 // Pure rules for the sidebar's extras (unit-tested in node; ui/sidebar.js draws them). Everything is kept in the sidebar layout as lists of short strings,
 // so the server's settings check (v2/settings.js SIDEBAR_KEYS) stays a plain "list of strings":
-//   serverOrder   ["alias", ...]          the order the person dragged the servers into (servers not listed follow, as ssh lists them)
+//   serverOrder   ["alias", ...]          the order the person dragged the servers into (servers not listed follow, as ssh lists them). It also holds where
+//                                         This computer ("@home") and each folder ("@f=<name>") sit among the top-level rows, so they can go anywhere
 //   serverFolders ["name", ...]           the folders in the Servers section, in order
 //   serverIn      ["alias=folder", ...]   which folder a server sits in (an ssh alias has no "=")
 //   projectColors ["<project path>=#rrggbb"] a project's own colour (its folder icon, chips, the dot of its running chats)
@@ -24,20 +25,71 @@ export function orderServers(servers, order) {
   return servers.map((s, i) => ({ s, i })).sort((a, b) => (at.has(a.s.alias) ? at.get(a.s.alias) : 1e6 + a.i) - (at.has(b.s.alias) ? at.get(b.s.alias) : 1e6 + b.i)).map((x) => x.s);
 }
 
-/** The Servers section as a tree: { top: [server], folders: [{ name, servers: [server] }] }. Hidden servers are left out (they have their own Hidden folder). */
-export function serverTree(servers, lay, hidden = new Set()) {
-  const fo = folderOf(lay), list = orderServers(servers.filter((s) => !hidden.has(s.alias)), lay.serverOrder);
-  return { top: list.filter((s) => !fo.has(s.alias)), folders: folderNames(lay).map((name) => ({ name, servers: list.filter((s) => fo.get(s.alias) === name) })) };
+export const HOME = "@home";
+export const folderKey = (name) => "@f=" + name;
+// The top-level rows' sort keys: a row listed in serverOrder sits at its place there; unlisted ones keep the old default
+// (This computer first, then the servers as ssh lists them, then the folders in their own order). Layouts saved before markers existed have none, so they look as before.
+function topKeys(lay, topAliases, names) {
+  const at = new Map((lay.serverOrder || []).map((a, i) => [String(a), i]));
+  const key = (k, dflt) => (at.has(k) ? at.get(k) : dflt);
+  return [
+    { kind: "home", k: HOME, at: key(HOME, -1) },
+    ...topAliases.map((a, i) => ({ kind: "server", k: a, at: key(a, 1e6 + i) })),
+    ...names.map((n, i) => ({ kind: "folder", k: folderKey(n), name: n, at: key(folderKey(n), 2e6 + i) })),
+  ].map((r, i) => ({ ...r, i })).sort((a, b) => a.at - b.at || a.i - b.i);
 }
 
 /**
- * A server dragged and dropped: `alias` goes into `folder` ("" = the top level), before the server `beforeAlias` (null = last in that place).
+ * The Servers section as a tree: { top: [server], folders: [{ name, servers }], rows: [{ kind: "home" } | { kind: "server", s } | { kind: "folder", name, servers }] }.
+ * rows is the screen order of the top level. Hidden servers are left out.
+ */
+export function serverTree(servers, lay, hidden = new Set()) {
+  const fo = folderOf(lay), list = orderServers(servers.filter((s) => !hidden.has(s.alias)), lay.serverOrder), names = folderNames(lay);
+  const top = list.filter((s) => !fo.has(s.alias)), folders = names.map((name) => ({ name, servers: list.filter((s) => fo.get(s.alias) === name) }));
+  const byAlias = new Map(top.map((s) => [s.alias, s])), byName = new Map(folders.map((f) => [f.name, f]));
+  const rows = topKeys(lay, top.map((s) => s.alias), names).map((r) => (r.kind === "server" ? { kind: "server", s: byAlias.get(r.k) } : r.kind === "folder" ? { kind: "folder", ...byName.get(r.name) } : { kind: "home" }));
+  return { top, folders, rows };
+}
+
+// Every alias and marker in screen order, written out in full, so a move changes only what moved: the top-level rows in order, each folder's servers right after its marker.
+// all: every alias (aliases already in serverOrder count too, so it may be left out).
+function fullOrder(lay, all = []) {
+  const fo = folderOf(lay), names = folderNames(lay), known = new Set(all);
+  const ord = orderServers([...all, ...(lay.serverOrder || []).map(String).filter((a) => !a.startsWith("@") && !known.has(a))].map((a) => ({ alias: a })), lay.serverOrder).map((s) => s.alias);
+  const out = [];
+  for (const r of topKeys(lay, ord.filter((a) => !fo.has(a)), names)) {
+    out.push(r.k);
+    if (r.kind === "folder") for (const a of ord) if (fo.get(a) === r.name) out.push(a);
+  }
+  return out;
+}
+
+/**
+ * Move a top-level row (This computer HOME, or a folder folderKey(name)) so it sits before `beforeKey` (an alias, HOME or a folder key; null = last).
+ * A server inside a folder as beforeKey means before that folder. all: every alias in screen order (optional). -> { serverOrder }, or {} when nothing moves.
+ */
+export function moveTop(lay, key, beforeKey = null, all = []) {
+  const order = fullOrder(lay, all);
+  if (!order.includes(key) || key === beforeKey) return {};
+  const fo = folderOf(lay), rest = order.filter((k) => k !== key);
+  let at = beforeKey == null ? -1 : rest.indexOf(beforeKey);
+  if (at >= 0 && fo.has(beforeKey)) at = rest.indexOf(folderKey(fo.get(beforeKey)));
+  rest.splice(at < 0 ? rest.length : at, 0, key);
+  return { serverOrder: rest };
+}
+
+/**
+ * A server dragged and dropped: `alias` goes into `folder` ("" = the top level), before `beforeAlias` (a server, or HOME for just above This computer; null = last in that place).
  * all: every alias in screen order. -> the layout patch { serverOrder, serverIn }.
  */
 export function dropServer(lay, all, alias, folder, beforeAlias = null) {
-  const order = orderServers(all.map((a) => ({ alias: a })), lay.serverOrder).map((s) => s.alias).filter((a) => a !== alias);
+  const fo = folderOf(lay), order = fullOrder(lay, all).filter((a) => a !== alias);
   let at = beforeAlias == null ? -1 : order.indexOf(beforeAlias);
-  if (at < 0) { const fo = folderOf(lay); let last = -1; order.forEach((a, i) => { if ((fo.get(a) || "") === folder) last = i; }); at = last + 1; if (folder === "" && beforeAlias == null && last < 0) at = 0; }
+  if (at < 0) {
+    // last in that place: after the folder's last server (or right after its marker when empty); at the top level, after the last top-level row
+    if (folder) { at = order.indexOf(folderKey(folder)) + 1; order.forEach((a, i) => { if (fo.get(a) === folder) at = i + 1; }); }
+    else at = order.length;
+  }
   order.splice(at, 0, alias);
   const inList = (lay.serverIn || []).filter((s) => { const p = splitEq(String(s)); return p && p[0] !== alias; });
   if (folder) inList.push(alias + "=" + folder);
@@ -54,7 +106,7 @@ export function addFolder(lay, name) {
 }
 /** Remove a folder: its servers go back to the top level. */
 export function removeFolder(lay, name) {
-  return { serverFolders: folderNames(lay).filter((f) => f !== name), serverIn: (lay.serverIn || []).filter((s) => { const p = splitEq(String(s)); return p && p[1] !== name; }) };
+  return { serverFolders: folderNames(lay).filter((f) => f !== name), serverIn: (lay.serverIn || []).filter((s) => { const p = splitEq(String(s)); return p && p[1] !== name; }), serverOrder: (lay.serverOrder || []).filter((k) => k !== folderKey(name)) };
 }
 /** Move folder `name` so it sits before folder `before` (null = last). */
 export function moveFolder(lay, name, before) {

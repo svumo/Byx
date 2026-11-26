@@ -29,6 +29,48 @@ test("servers: folders, order and drops", async () => {
   t = P.serverTree(servers, lay); assert.deepEqual(t.folders.map((f) => f.name), ["Work"]); assert.ok(t.top.some((s) => s.alias === "d"));
 });
 
+test("folders and This computer sit anywhere among the top-level rows; old layouts keep the old order", async () => {
+  const P = await lib();
+  const servers = S("a", "b", "c"), all = ["a", "b", "c"];
+  const kinds = (lay, hidden) => P.serverTree(servers, lay, hidden).rows.map((r) => (r.kind === "home" ? "HOME" : r.kind === "folder" ? "F:" + r.name : r.s.alias));
+  assert.equal(P.HOME, "@home"); assert.equal(P.folderKey("ops"), "@f=ops");
+  // an old layout (no markers): This computer first, the servers as ordered, then the folders
+  let lay = { serverFolders: ["Lab"], serverIn: ["c=Lab"], serverOrder: ["b", "a"] };
+  assert.deepEqual(kinds(lay), ["HOME", "b", "a", "F:Lab"]);
+  assert.deepEqual(kinds({}), ["HOME", "a", "b", "c"]);
+  assert.deepEqual(kinds({ serverFolders: ["X", "Y"] }), ["HOME", "a", "b", "c", "F:X", "F:Y"]);
+  // moveTop: a folder above This computer, above a server, above another folder; and the spec's call without the alias list
+  lay = { ...lay, ...P.moveTop(lay, P.folderKey("Lab"), P.HOME, all) };
+  assert.deepEqual(kinds(lay), ["F:Lab", "HOME", "b", "a"]);
+  assert.deepEqual(P.serverTree(servers, lay).rows[0].servers.map((s) => s.alias), ["c"], "the folder keeps its servers");
+  lay = { ...lay, ...P.moveTop(lay, P.folderKey("Lab"), "a", all) };
+  assert.deepEqual(kinds(lay), ["HOME", "b", "F:Lab", "a"]);
+  lay = { ...lay, ...P.moveTop(lay, P.HOME, "a", all) };
+  assert.deepEqual(kinds(lay), ["b", "F:Lab", "HOME", "a"], "This computer can be moved too");
+  lay = { ...lay, ...P.addFolder(lay, "ops") };
+  lay = { ...lay, ...P.moveTop(lay, P.folderKey("ops"), P.HOME) };
+  assert.deepEqual(kinds(lay), ["b", "F:Lab", "F:ops", "HOME", "a"]);
+  const m = P.moveTop({ serverFolders: ["ops"] }, "@f=ops", "@home");
+  assert.ok(m.serverOrder.indexOf("@f=ops") < m.serverOrder.indexOf("@home"), "'@f=ops' before '@home' without the alias list");
+  assert.deepEqual(P.moveTop(lay, "@f=none", "@home", all), {}, "an unknown row does not move");
+  lay = { ...lay, ...P.moveTop(lay, P.folderKey("ops"), "c", all) };      // c is inside Lab: before that folder
+  assert.deepEqual(kinds(lay), ["b", "F:ops", "F:Lab", "HOME", "a"]);
+  // a server dropped on This computer goes above it; into a folder it goes last in it
+  lay = { ...lay, ...P.dropServer(lay, all, "a", "", P.HOME) };
+  assert.deepEqual(kinds(lay), ["b", "F:ops", "F:Lab", "a", "HOME"]);
+  lay = { ...lay, ...P.dropServer(lay, all, "b", "Lab", null) };
+  assert.deepEqual(kinds(lay), ["F:ops", "F:Lab", "a", "HOME"]);
+  assert.deepEqual(P.serverTree(servers, lay).rows[1].servers.map((s) => s.alias), ["c", "b"]);
+  // markers do not disturb the order of real servers; hidden ones stay out of the rows
+  assert.deepEqual(P.orderServers(servers, ["@home", "c", "@f=ops", "a"]).map((s) => s.alias), ["c", "a", "b"]);
+  assert.deepEqual(kinds(lay, new Set(["a"])), ["F:ops", "F:Lab", "HOME"]);
+  // removing a folder takes its marker with it
+  lay = { ...lay, ...P.removeFolder(lay, "ops") };
+  assert.ok(!lay.serverOrder.includes("@f=ops"));
+  assert.ok(lay.serverOrder.includes("@home"), "other markers stay");
+  assert.deepEqual(kinds(lay), ["F:Lab", "a", "HOME"]);
+});
+
 test("custom project colours: the ones in use that are not in the named list, once each", async () => {
   const P = await lib();
   let lay = P.setProjectColor({}, "/a", "#123ABC");
