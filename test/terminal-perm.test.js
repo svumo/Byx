@@ -7,6 +7,7 @@ const HOOK = path.join(__dirname, "..", "terminal-perm-hook.js");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "perm-t-"));
 
+// waitFor allows 15 s: the hook is a fresh node process, and under a full suite on a loaded runner it took over 3 s to start
 // runs the real hook script; resolves with { code, out, ms } when it exits
 function runHook(dir, input, env = {}) {
   return new Promise((resolve) => {
@@ -16,7 +17,7 @@ function runHook(dir, input, env = {}) {
   });
 }
 const bash = (extra = {}) => ({ session_id: "s", hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "npm test", description: "run" }, permission_suggestions: [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm test" }], behavior: "allow", destination: "session" }, { type: "addRules", rules: [{ toolName: "Bash" }], behavior: "allow", destination: "localSettings" }], ...extra });
-async function waitFor(fn, ms = 3000) { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error("timed out waiting"); await sleep(20); } }
+async function waitFor(fn, ms = 15000) { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error("timed out waiting"); await sleep(20); } }
 
 test("describe: tool, a one-line label, a trimmed preview, and whether 'allow for this session' is on offer (only a session-scoped suggestion counts)", () => {
   const d = P.describe(bash());
