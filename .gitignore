@@ -31,12 +31,29 @@ folders.json
 web/node_modules/
 web/dist/
 
+# Build, profile and merge leftovers: a CPU profile or heap snapshot (scripts/load-test.js --prof) holds this machine's paths
+*.cpuprofile
+*.heapsnapshot
+*.tsbuildinfo
+coverage/
+*.orig
+*.rej
+
+# Personal agent notes and generated knowledge graphs: they describe the owner's own setup
+CLAUDE.local.md
+graphify-out/
+
 # Local pre-push denylist: it contains the very identifiers it hunts for
 scripts/.pii-denylist.txt
 
 # Editor / OS
 .DS_Store
 Thumbs.db
+desktop.ini
+._*
+*.swp
+*~
+.history/
 .vscode/
 .idea/
 
