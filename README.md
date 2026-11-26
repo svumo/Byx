@@ -142,7 +142,7 @@ Anthropic's terms do not mention a tool like this one. The author's reading is t
 - **Take over outside sessions.** A Claude Code session you started in a normal terminal shows up in Fleet. Take it over to carry on the same conversation inside Byx, or stop it.
 - **A tidy sidebar.** Live chats come first, a **Live only** switch hides the rest, older chats fold away, and the sidebar itself can be dragged shut when you want the room.
 - **Pictures.** Paste or attach up to four pictures in a chat.
-- **ssh servers.** Lists the hosts in your `~/.ssh/config` and checks a server only when you ask. No passwords stored, no private keys taken.
+- **ssh servers.** Lists the hosts in your `~/.ssh/config` and checks a server only when you ask. No passwords stored, no private keys taken. An alias whose `RemoteCommand` opens a folder is marked as a folder server, and the connection check ignores `RemoteCommand` so it still works for those aliases.
 - **Library, Memory and MCP.** Browse skills, commands, agents and saved prompts, edit Claude memory notes, see your MCP servers. Attach skills to a chat, a project or everywhere.
 - **Custom providers.** Add a service that speaks Claude's API (DeepSeek, Moonshot, MiniMax, Qwen, OpenRouter or your own endpoint) as an extra account for Claude Code.
 - **Projects and archive.** The git repos in your projects folder appear as projects. Put chats away without deleting them.

@@ -123,3 +123,22 @@ test("a server that changes its failure reason is logged again; a long outage re
   assert.equal(lines.length, 2); await s.check("host-a");
   assert.equal(lines.length, 3); assert.match(lines[2], /still offline after 30 checks/);
 });
+
+test("parseConfig: a RemoteCommand alias is a project, with the folder it opens; the probe turns RemoteCommand off", async () => {
+  const cfg = "Host plain\n  HostName 10.0.0.1\nHost stack\n  HostName 10.0.0.2\n  RequestTTY yes\n  RemoteCommand cd /srv/stacks/photos && exec bash -l\n" +
+    "Host winproj\n  HostName 10.0.0.3\n  RemoteCommand powershell -NoLogo -NoExit -Command Set-Location C:/Users/you/Documents/github/Byx\n" +
+    "Host other\n  HostName 10.0.0.4\n  RemoteCommand tmux attach\nHost off\n  HostName 10.0.0.5\n  RemoteCommand none\n";
+  const h = Object.fromEntries(parseConfig(cfg).map((x) => [x.alias, x]));
+  assert.ok(!("project" in h.plain) && !("project" in h.off));
+  assert.equal(h.stack.project, "/srv/stacks/photos");
+  assert.equal(h.winproj.project, "C:/Users/you/Documents/github/Byx");
+  assert.equal(h.other.project, "");
+  const q = Object.fromEntries(parseConfig("Host q1\n  RemoteCommand powershell -NoExit -Command \"Set-Location C:/work/app\"\nHost q2\n  RemoteCommand pwsh -c \"cd C:/work/app\"\nHost q3\n  RemoteCommand bash -c 'cd /srv/app && exec bash'\nHost q4\n  RemoteCommand bash -c 'tmux attach'\n").map((x) => [x.alias, x]));
+  assert.equal(q.q1.project, "C:/work/app"); assert.equal(q.q2.project, "C:/work/app"); assert.equal(q.q3.project, "/srv/app"); assert.equal(q.q4.project, "");
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "ssh-")); fs.writeFileSync(path.join(d, "config"), cfg);
+  const calls = [], s = createServers({ sshDir: d, spawnFn: fakeSpawn({ stack: { out: "Linux\nNOCLAUDE\n" } }, calls) });
+  await s.check("stack");
+  const a = calls[0].argv; assert.ok(a.includes("RemoteCommand=none") && a.includes("RequestTTY=no")); assert.equal(a[a.length - 2], "stack");
+  assert.equal(s.list().find((x) => x.alias === "stack").project, "/srv/stacks/photos");
+  assert.equal(s.detail("stack").server.project, "/srv/stacks/photos");
+});

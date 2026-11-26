@@ -19,7 +19,7 @@ export function drawServers(sb, st, box) {
     // Only the (i) opens the server's full result: a stray click on the row does nothing. The (i) is a real button (keyboard, and always shown on touch screens).
     const open = (e) => { e.preventDefault(); showServerDetail(s, refreshLists); };
     box.append(h("div", { class: "srv-row" },
-      h("div", { class: "srv srv--static", title: label }, icon("server", 15), h("span", { class: "srv-t" }, s.alias), h("span", { class: "dot", style: { background: ok ? "var(--live)" : tried ? "var(--err)" : "var(--rest)" }, title: label }), h("span", { class: "srv-n" })),
+      h("div", { class: "srv srv--static", title: label }, icon("server", 15), h("span", { class: "srv-t" }, s.alias), "project" in s ? h("span", { class: "srv-tag", title: "ssh " + s.alias + (s.project ? " opens a folder on the server: " + s.project : " runs its own command on connect") }, s.project ? "folder" : "command") : null, h("span", { class: "dot", style: { background: ok ? "var(--live)" : tried ? "var(--err)" : "var(--rest)" }, title: label }), h("span", { class: "srv-n" })),
       h("button", { class: "srv-i", type: "button", "aria-label": "Details for " + s.alias, title: "Details for " + s.alias, onClick: open }, icon("info", 14))));
   }
 }

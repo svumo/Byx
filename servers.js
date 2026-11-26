@@ -10,6 +10,12 @@ const PLAT = require("./src/platform/index.ts");
 const ALIAS = /^[A-Za-z][\w.-]{0,63}$/;
 const MAX_OUT = 64 * 1024;
 
+// The folder a RemoteCommand opens a shell in ("cd /srv/x && exec bash -l", "powershell -NoExit -Command Set-Location D:/x", also inside quotes: -Command "cd D:/x", bash -c 'cd /x && exec bash'), or "" when it does something else.
+function projectFolder(cmd) {
+  const m = /(?:^|[;&|\s"'])(?:cd|Set-Location|sl|pushd)\s+(?:-(?:Literal)?Path\s+)?(["']?)([^"';&|]+?)\1\s*(?:[;&|"']|$)/i.exec(String(cmd || ""));
+  return m ? m[2].trim().slice(0, 200) : "";
+}
+
 function parseConfig(text) {
   const hosts = new Map(); let cur = [];
   for (let raw of String(text || "").split(/\r?\n/)) {
@@ -24,6 +30,7 @@ function parseConfig(text) {
       if (key === "hostname") h.host = val; else if (key === "user") h.user = val; else if (key === "port") h.port = +val || 22;
       else if (key === "identityfile" && !h.key) h.key = path.basename(val.replace(/\\/g, "/")); // file NAME only, never the path or contents
       else if (key === "proxyjump" || key === "proxycommand") h.proxied = true;
+      else if (key === "remotecommand" && !("project" in h) && val.toLowerCase() !== "none") h.project = projectFolder(val);   // a "project" alias: ssh opens a shell in a folder
     }
   }
   return [...hosts.values()];
@@ -110,7 +117,7 @@ function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
   // one ssh invocation; resolves { code, out, err, timedOut }.
   function runSsh(alias, remoteCmd, { timeoutMs = 25000 } = {}) {
     return new Promise((resolve) => {
-      const argv = ["-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=yes", "-o", "ServerAliveInterval=15", alias, remoteCmd];
+      const argv = ["-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=yes", "-o", "ServerAliveInterval=15", "-o", "RemoteCommand=none", "-o", "RequestTTY=no", alias, remoteCmd];   // RemoteCommand=none: a project alias's own command never replaces the probe
       const env = scrubEnv(process.env);      // ssh gets no Byx setting or secret (child-env.js); it keeps PATH, HOME and SSH_AUTH_SOCK
       const child = stub ? spawn(process.execPath, [stub, ...argv], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env }) : spawn(bin, argv, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env });
       let out = "", err = "", done = false, timedOut = false;
@@ -165,8 +172,8 @@ function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
 
   const brief = (st) => { if (!st) return null; const { detail, ...rest } = st; return rest; };   // the 60s list stays small; the full probe output is fetched on demand
   const snapshot = () => list().map((h) => ({ ...h, status: brief(status.get(h.alias)), busy: inflight.has(h.alias) }));
-  const detail = (alias) => { const h = find(alias); if (!h) return { ok: false, error: "unknown server" }; const st = status.get(alias) || null; return { ok: true, server: { alias: h.alias, host: h.host, user: h.user, port: h.port, proxied: h.proxied, key: h.key }, status: st, history: (history.get(alias) || []).slice().reverse(), hint: st && st.state !== "online" ? hintFor(st) : "" }; };
+  const detail = (alias) => { const h = find(alias); if (!h) return { ok: false, error: "unknown server" }; const st = status.get(alias) || null; return { ok: true, server: { alias: h.alias, host: h.host, user: h.user, port: h.port, proxied: h.proxied, key: h.key, ...("project" in h ? { project: h.project } : {}) }, status: st, history: (history.get(alias) || []).slice().reverse(), hint: st && st.state !== "online" ? hintFor(st) : "" }; };
   return { list: snapshot, detail, check, addHost, parseConfig };
 }
 
-module.exports = { createServers, parseConfig, validateNewHost, CMD, classify, hintFor };
+module.exports = { createServers, parseConfig, projectFolder, validateNewHost, CMD, classify, hintFor };

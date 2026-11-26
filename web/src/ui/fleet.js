@@ -35,6 +35,7 @@ export function showServerDetail(s, refreshLists) {
     if (st.error) body.append(h("p", { class: "srvd-err" }, st.error));
     if (d.hint) body.append(h("p", { class: "srvd-hint" }, d.hint));
     put(body, row("Server", (sv.user ? sv.user + "@" : "") + sv.host + (sv.port && sv.port !== 22 ? ":" + sv.port : "") + (sv.proxied ? " (via a jump host)" : "") + (sv.key ? " · key " + sv.key : "")),
+      "project" in sv ? row("Opens in", sv.project ? sv.project : "nothing set: it runs its own command on connect") : null,
       row("Last checked", stamp(st.at)), row("In this state since", stamp(st.since)),
       st.state !== "online" ? row("Failed checks in a row", String(st.fails || 1)) : null, st.state !== "online" ? row("Last time it worked", stamp(st.lastOk)) : null,
       st.state === "online" ? row("System", (st.os || "?") + (st.claude && st.claude.installed ? " · Claude Code " + st.claude.version : " · Claude Code not installed")) : null);
@@ -141,8 +142,8 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     wrap.append(chip({ label: "This computer", dot: st.conn === "open" ? "var(--live)" : "var(--rest)", mono: String(agentsOf(st).filter((a) => a.live).length) + " live", on: liveOn, title: liveOn ? "Showing live agents only. Click to show all" : "Click to show live agents only", onClick: () => setState(liveOn ? "all" : "live") }));
     for (const s of st.servers) {
       const { ok, tried, label, at } = serverState(s);
-      const c = chip({ label: s.alias, dot: ok ? "var(--live)" : tried ? "var(--err)" : "var(--rest)", onClick: () => showServerDetail(s, refreshLists),
-        title: (s.user ? s.user + "@" : "") + s.host + (s.port && s.port !== 22 ? ":" + s.port : "") + " · " + label + (at ? " · checked " + relTime(at) : "") + " · click for the full result" });
+      const c = chip({ label: s.alias, mono: "project" in s ? (s.project ? "folder" : "command") : "", dot: ok ? "var(--live)" : tried ? "var(--err)" : "var(--rest)", onClick: () => showServerDetail(s, refreshLists),
+        title: (s.user ? s.user + "@" : "") + s.host + (s.port && s.port !== 22 ? ":" + s.port : "") + ("project" in s ? (s.project ? " · opens a folder on the server: " + s.project : " · runs its own command on connect") : "") + " · " + label + (at ? " · checked " + relTime(at) : "") + " · click for the full result" });
       const b = h("button", { class: "linkbtn", type: "button", disabled: !!s.busy, onClick: async (e) => { e.currentTarget.disabled = true; e.currentTarget.textContent = "Checking…"; await checkServer(s.alias); refreshLists(); } }, s.busy ? "Checking…" : "Check");
       wrap.append(h("span", { class: "srvitem" }, c, b));
     }
