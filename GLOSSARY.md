@@ -8,6 +8,10 @@ Byx lets one person reach their own coding-agent terminals (the official `claude
 One Byx install, used by exactly one person, which runs that person's sessions on its machine.
 _Avoid_: Tenant, instance, host
 
+**Engine**:
+The Byx program that owns the PTYs and serves the API. It runs on its own as a Server, or inside Byx Desktop.
+_Avoid_: Backend, daemon, sidecar
+
 **Byx Desktop**:
 The installable app for Windows, macOS and Linux. It holds a Byx engine of its own, so it works without any Server and can also link to Servers.
 _Avoid_: Desktop client, thick client, harness
