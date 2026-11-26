@@ -93,7 +93,7 @@ async function startServer(t, { prefix, env = {}, setup, token, keepHome = false
     // the server accepts a code only when its time step is NEWER than the last one it accepted, and only up to one step ahead of the clock: so at most two logins per 30 seconds
     const nowStep = Math.floor(Date.now() / 30000), next = Math.max(nowStep, usedSteps.size ? Math.max(...usedSteps) + 1 : nowStep), off = next - nowStep;
     if (off > 1) throw new Error("test login: both usable codes are spent, wait for the next step");
-    usedSteps.add(next);
+    usedSteps.add(next); s.lastStep = next;     // the step of the code that unlocked this browser (a test of a spent code must use it, not the clock: the clock may have moved on)
     const r = await request(port, "POST", "/unlock", { ...h, "x-forwarded-proto": "https", "content-type": "application/x-www-form-urlencoded" }, "code=" + codeNow(off));
     const cookie = /byx_step=[^;]+/.exec([].concat(r.headers["set-cookie"] || []).join(";")); if (!cookie) throw new Error("test login failed: " + r.status + " " + r.body.slice(0, 200));
     const st = await request(port, "GET", "/api/stepup", { ...h, "x-forwarded-proto": "https", cookie: cookie[0] });

@@ -41,7 +41,7 @@ test("parseMarkdown: paragraphs, inline code and bold, fences (language line dro
   const b = parseMarkdown("Hello **world** and `x`\n\nSecond\n\n```js\nconst a = 1;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n");
   assert.equal(b[0].type, "p"); assert.deepEqual(b[0].inlines.map((i) => i.t), ["text", "b", "text", "code"]);
   assert.equal(b[1].type, "p");
-  assert.deepEqual(b[2], { type: "code", text: "const a = 1;" });
+  assert.deepEqual(b[2], { type: "code", text: "const a = 1;", lang: "js" });
   assert.equal(b[3].type, "table"); assert.equal(b[3].head.length, 2); assert.equal(b[3].rows[0][1][0].v, "2");
 });
 
@@ -57,6 +57,63 @@ test("parseMarkdown never produces markup: html in text stays a plain string for
   const { parseMarkdown } = await lib("markdown.js");
   const b = parseMarkdown("<img src=x onerror=alert(1)> **b**");
   assert.equal(b[0].inlines[0].t, "text"); assert.match(b[0].inlines[0].v, /<img/);
+});
+
+test("parseMarkdown: headings, lists (nested, numbered, tasks), quotes, rules, links (only http(s) and mailto), italic and strike", async () => {
+  const { parseMarkdown, parseInline } = await lib("markdown.js");
+  const b = parseMarkdown("## Plan\nIntro:\n- one\n  - deeper\n- [x] done\n\n3. c\n4. d\n\n> said **it**\n\n---\nend");
+  assert.deepEqual(b.map((x) => x.type), ["h", "p", "ul", "ol", "quote", "hr", "p"]);
+  assert.equal(b[0].level, 2); assert.deepEqual(b[2].items.map((i) => [i.depth, i.task]), [[0, null], [1, null], [0, true]]); assert.equal(b[3].start, 3);
+  assert.equal(b[4].blocks[0].inlines[1].t, "b");
+  assert.deepEqual(parseInline("see [docs](https://x.y/z) or https://a.b/c.").map((x) => x.t), ["text", "a", "text", "a", "text"]);
+  assert.deepEqual(parseInline("[bad](javascript:alert)").map((x) => x.t), ["text"], "a script link is plain text");
+  assert.deepEqual(parseInline("*it* ~~gone~~ snake_case_name 2*3*4").map((x) => x.t), ["i", "text", "s", "text"]);
+});
+
+// A bare-bones element tree: renderMarkdown takes the DOM helper as an argument, so the rendering can be checked here without a browser.
+function fakeH() {
+  return (tag, props, ...kids) => {
+    const el = { tag, props: props || {}, kids: [], listeners: {}, textContent: "", addEventListener(e, f) { this.listeners[e] = f; }, append(...k) { this.kids.push(...k.flat(Infinity).filter((x) => x != null && x !== false)); } };
+    el.append(...kids); return el;
+  };
+}
+const walk = (el, out = []) => { if (el && typeof el === "object") { out.push(el); (el.kids || []).forEach((k) => walk(k, out)); } return out; };
+const textOf = (el) => (typeof el === "string" ? el : (el.kids || []).map(textOf).join(""));
+
+test("renderMarkdown: task list boxes, a quote, and a fenced block with a Copy button that copies exactly the code", async () => {
+  const { renderMarkdown } = await lib("markdown.js"), h = fakeH(), box = h("div");
+  renderMarkdown(h, box, "- [x] done\n- [ ] todo\n\n> quoted\n\n```js\nconst a = 1;\nconst b = 2;\n```\n\nSee [docs](https://example.com) and *this*.");
+  const all = walk(box), cls = (c) => all.filter((e) => String(e.props.class || "").split(" ").includes(c));
+  assert.deepEqual(cls("md-box").map((e) => !!String(e.props.class).includes(" on")), [true, false], "one ticked box, one empty");
+  assert.equal(all.filter((e) => e.tag === "li" && String(e.props.class || "").includes("md-task")).length, 2);
+  assert.equal(all.filter((e) => e.tag === "blockquote").length, 1); assert.equal(textOf(all.find((e) => e.tag === "blockquote")), "quoted");
+  const code = cls("md-code")[0]; assert.ok(code, "a code block"); assert.equal(textOf(cls("md-code-h")[0]).startsWith("js"), true, "the language is named");
+  const copy = all.find((e) => e.tag === "button" && e.props.class === "md-copy"); assert.ok(copy, "a copy button");
+  let copied = null; Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async (t) => { copied = t; } } }, configurable: true });
+  copy.listeners.click(); await new Promise((r) => setTimeout(r, 5));
+  assert.equal(copied, "const a = 1;\nconst b = 2;"); assert.equal(copy.textContent, "Copied");
+  const link = all.find((e) => e.tag === "a"); assert.equal(link.props.href, "https://example.com"); assert.equal(link.props.rel, "noopener noreferrer");
+  assert.ok(all.some((e) => e.tag === "em" && textOf(e) === "this"));
+});
+
+// ---- the live working line (ui/termChat.js createRunTail)
+test("createRunTail: a pulsing dot, the running tool's name or a changing word, and the elapsed time; it stops its timer once it leaves the page", async (t) => {
+  const mkNode = (tag) => ({ tag, nodeType: 1, className: "", style: {}, dataset: {}, kids: [], textContent: "", isConnected: true, offsetWidth: 0, attrs: {},
+    classList: { add() {}, remove() {} }, setAttribute(k, v) { this.attrs[k] = v; }, addEventListener() {}, append(...k) { this.kids.push(...k); } });
+  globalThis.document = { createElement: mkNode, createTextNode: (s) => ({ nodeType: 3, textContent: String(s) }) };
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+  const { createRunTail } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "termChat.js")).href);
+  const tail = createRunTail(), [dot, word, time] = tail.el.kids;
+  assert.match(dot.className, /trun-dot/); assert.equal(tail.el.attrs.role, "status");
+  tail.set({ since: 1_000_000 - 65_000, toolName: "Bash" });
+  assert.equal(word.textContent, "Running a command…"); assert.equal(time.textContent, "1m 05s");
+  t.mock.timers.tick(3000);
+  assert.equal(time.textContent, "1m 08s", "the time keeps counting"); assert.equal(word.textContent, "Running a command…", "while a tool runs, its name stays");
+  tail.set({ since: 1_000_000 - 65_000, toolName: "Poll" });                      // plumbing counts as thinking
+  assert.match(word.textContent, /^(Thinking|Working|Pondering|Tinkering|Mulling it over|Piecing it together|Cooking|Figuring it out)…$/);
+  tail.el.isConnected = false; t.mock.timers.tick(1000); const frozen = time.textContent; t.mock.timers.tick(5000);
+  assert.equal(time.textContent, frozen, "off the page, the timer has stopped");
+  delete globalThis.document;
 });
 
 // ---- grouping
@@ -84,6 +141,7 @@ test("groupSessions: groups by project, newest first, other folders apart, proje
   assert.deepEqual(m.others.map((g) => g.name), ["scratch"]);
   assert.deepEqual(m.empty.map((p) => p.name), ["empty"]);
   assert.equal(statusOf(s[1]), "running"); assert.equal(statusOf(s[0]), "idle"); assert.equal(statusOf(s[3]), "stopped");
+  assert.equal(statusOf({ id: "tx", cstatus: "idle" }), "idle", "not ready unless the seen tracker says so (test/v2-seen.test.js)");
 });
 
 test("foldChats: the newest 3, plus running or waiting chats, anything active in the last 15 minutes, and the open chat; the rest fold", async () => {

@@ -18,7 +18,7 @@ export function projName(pathOrName) {
   return byName ? byName.name : "";
 }
 
-const WORD = { running: "running", needs: "needs you", failed: "failed", stopped: "ended", idle: "idle" };
+const WORD = { running: "running", needs: "needs you", failed: "failed", stopped: "ended", idle: "idle", ready: "ready to view" };
 /**
  * A chat's status dot in its project's colour. Running: the colour inside a flashing green ring. Idle: filled with the colour.
  * Ended (stopped): only an outline in the colour. Needs you and failed keep their amber and red (they ask for the person). No colour picked:

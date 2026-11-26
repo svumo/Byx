@@ -135,3 +135,13 @@ button.chip:hover { color: var(--tx); }
 .lb-btn { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
 .lb-pct { min-width: 52px; text-align: center; font-size: 12.5px; color: var(--tx2); font-variant-numeric: tabular-nums; }
 .pvo { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; }
+
+/* error box and small button used on the Security and Claude memory screens */
+.qc-err { border: 1px solid color-mix(in srgb, var(--err) 50%, transparent); border-radius: var(--r-s); color: var(--err); padding: 9px 12px; font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.qc-btnsm { height: 32px; font-size: 13px; padding: 0 12px; text-decoration: none; }
+@media (max-width: 899px) { .qc-btnsm { min-height: 44px; } }
+
+/* "ready to view": a chat finished while you were not looking (lib/seen.js) */
+.dot--ready { background: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 22%, transparent); }
+.srow-m.ready { color: var(--accl); font-weight: 600; }
+.srow--ready .srow-t { color: var(--tx); font-weight: 600; }

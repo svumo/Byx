@@ -24,34 +24,52 @@
 .tempty b { font-size: 15px; }
 
 /* rows */
-.tools > summary { display: flex; align-items: center; gap: 10px; list-style: none; }
+.tools > summary { display: flex; align-items: center; gap: 9px; list-style: none; min-width: 0; }
 .tools > summary::-webkit-details-marker { display: none; }
-.tools > summary::before { content: ""; width: 6px; height: 6px; flex: none; border-right: 1.5px solid var(--tx3); border-bottom: 1.5px solid var(--tx3); transform: rotate(-45deg); transition: transform .12s; margin-right: 2px; }
-.tools[open] > summary::before { transform: rotate(45deg); }
-.tdot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--live); }
-.tdot--running { animation: pulse 1.6s ease-in-out infinite; }
-.tdot--failed { background: var(--err); }
-.tnames { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx); }
-.tcount { flex: none; color: var(--tx3); font-size: 12px; white-space: nowrap; }
+.tools > summary::after { content: ""; width: 5px; height: 5px; flex: none; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform .12s; opacity: .6; margin-left: 2px; }
+.tools[open] > summary::after { transform: rotate(45deg); }
+.tdot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--tx3); opacity: .7; }
+.tdot--running { background: var(--live); opacity: 1; animation: pulse 1.4s ease-in-out infinite; }
+.tdot--failed { background: var(--err); opacity: 1; }
+.tnames { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tools--running .tnames { color: var(--tx2); }
+.tnow { flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11.5px var(--mono); color: var(--tx3); opacity: .85; }
+.tbad { flex: none; font-size: 11.5px; color: var(--err); }
+.tcount { flex: none; color: var(--tx3); font-size: 11.5px; white-space: nowrap; opacity: .8; }
 .tstep > summary { display: flex; align-items: center; gap: 10px; }
 .tglyph { width: 14px; flex: none; text-align: center; font-family: var(--mono); color: var(--live); }
 .tglyph--error { color: var(--err); }
 .tglyph--running { color: var(--tx3); }
-.tlab { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; color: var(--tx2); }
-.tdec { flex: none; font-size: 11.5px; color: var(--tx3); background: var(--bg3); border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.tlab { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; color: var(--tx3); }
+.tdec { flex: none; font-size: 11px; color: var(--tx3); background: var(--bg3); border-radius: 999px; padding: 0 8px; white-space: nowrap; }
 .tdec--no { color: var(--err); }
 .tpend { padding: 2px 0 8px 24px; font-size: 12px; color: var(--tx3); }
-.tthink { margin: 8px auto; color: var(--tx3); font-size: 12.5px; }
-.tthink > summary { cursor: pointer; }
-.tthink-b { margin-top: 6px; padding: 8px 12px; border-left: 2px solid var(--line2); color: var(--tx2); white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; }
-.tturn { margin: 4px auto; text-align: right; font-size: 11.5px; color: var(--tx3); }
-.tcompact { margin: 12px auto; border: 1px dashed var(--line2); border-radius: var(--r-m); padding: 8px 12px; color: var(--tx2); font-size: 13px; }
+.tthink { margin: 6px auto; color: var(--tx3); font-size: 13px; }
+.tthink > summary { cursor: pointer; display: flex; align-items: baseline; gap: 8px; list-style: none; padding: 4px 10px; border-radius: 10px; min-width: 0; }
+.tthink > summary::-webkit-details-marker { display: none; }
+.tthink > summary:hover { background: var(--bg1); color: var(--tx2); }
+.tthink-l { flex: none; font-style: italic; }
+.tthink-p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .75; }
+.tthink[open] .tthink-p { display: none; }
+.tthink-b { margin: 4px 0 6px 10px; padding: 6px 14px; border-left: 2px solid var(--line2); color: var(--tx2); font-style: italic; line-height: 1.6; white-space: pre-wrap; word-break: break-word; max-height: 300px; overflow: auto; }
+.tturn { margin: -10px auto 10px; text-align: left; font-size: 11px; color: var(--tx3); opacity: .6; font-variant-numeric: tabular-nums; }
+.tcompact { margin: 16px auto; border: 1px dashed var(--line2); border-radius: var(--r-m); padding: 8px 12px; color: var(--tx2); font-size: 13px; }
 .tcompact > summary { cursor: pointer; }
 @media (max-width: 899px) { .tthink > summary, .tcompact > summary, .tio > summary { min-height: 44px; padding-block: 12px; box-sizing: border-box; } .tthink { margin-block: 0; } .tcompact { padding-block: 0; } }   /* touch-size screens: the whole line is the tap target, and the padding takes the place of the margin */
 .timg { margin-top: 6px; font-size: 12px; color: var(--tx3); }
 .tthumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .tthumb img { display: block; max-width: 160px; max-height: 120px; border-radius: var(--r-s); border: 1px solid var(--line2); object-fit: cover; }
-.trun { display: flex; align-items: center; gap: 8px; margin: 12px auto; color: var(--tx3); font-size: 12.5px; }
+/* the live line while a turn runs: pulsing green dot, a word that changes, the time */
+.trun { display: flex; align-items: center; gap: 10px; margin: 14px auto 6px; padding: 0 10px; color: var(--tx2); font-size: 13.5px; }
+.trun-dot { position: relative; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--live); }
+.trun-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--live); animation: trun-ping 1.5s cubic-bezier(0, 0, .2, 1) infinite; }
+@keyframes trun-ping { 0% { transform: scale(1); opacity: .65; } 80%, 100% { transform: scale(2.6); opacity: 0; } }
+.trun-w { font-weight: 500; background: linear-gradient(90deg, var(--tx2) 0%, var(--tx) 45%, var(--tx2) 90%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: trun-shine 2.4s linear infinite; }
+.trun-w.in { animation: trun-shine 2.4s linear infinite, trun-in .35s ease-out; }
+@keyframes trun-shine { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@keyframes trun-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+.trun-t { color: var(--tx3); font-size: 12px; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .trun-dot::after, .trun-w, .trun-w.in { animation: none; } .trun-w { color: var(--tx2); background: none; } }
 
 /* the account-swap divider in the transcript */
 .tswap { display: flex; align-items: center; gap: 12px; margin: 14px auto; }
@@ -76,9 +94,10 @@
 
 /* permission / question card */
 .tneeds-host:empty { display: none; }
-.tneeds { margin-bottom: 10px; border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); border-radius: 14px; background: var(--bg1); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.tneeds { margin-bottom: 10px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: 14px; background: var(--bg1); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; max-height: min(50vh, 440px); overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; }      /* capped: a long card scrolls inside itself and never pushes the transcript off the screen */
+.mwin .tneeds { max-height: 42%; max-height: min(42vh, 360px); }
 .tneeds-h { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.tneeds-h b { font-size: 15px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.tneeds-h b { font-size: 14px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
 .tneeds-t { font-size: 12.5px; color: var(--tx3); white-space: nowrap; }
 .tneeds-m { font-size: 12.5px; color: var(--tx2); line-height: 1.45; }
 .tneeds-err { color: var(--err); font-weight: 600; overflow-wrap: anywhere; }
@@ -186,8 +205,12 @@
 .qf-submit { min-width: 140px; }
 .qf-plan-text { margin: 0; max-height: 40vh; overflow: auto; background: var(--bg0); white-space: pre-wrap; overflow-wrap: anywhere; }
 .qf-plan { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.qf-plan .tneeds-b { flex-direction: column; align-items: stretch; }
-.qf-plan .btn, .qf-review .btn { height: auto; min-height: 44px; padding-top: 8px; padding-bottom: 8px; white-space: normal; text-align: left; line-height: 1.35; justify-content: flex-start; overflow-wrap: anywhere; }       /* the screen's own words can be long */
+.qf-plan .tneeds-b { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.qf-plan .btn { height: 34px; }
+.qf-plan-d > summary { cursor: pointer; font-size: 12.5px; color: var(--tx2); padding: 2px 0; }
+.qf-plan-d[open] > summary { margin-bottom: 6px; }
+.qf-plan-text { max-height: 30vh; }
+.qf-review .btn { height: auto; min-height: 44px; padding-top: 8px; padding-bottom: 8px; white-space: normal; text-align: left; line-height: 1.35; justify-content: flex-start; overflow-wrap: anywhere; }       /* the screen's own words can be long */
 .qf-review { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .qf-ans { display: flex; flex-direction: column; gap: 1px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg0); min-width: 0; overflow-wrap: anywhere; }
 .qf-ans-q { font-size: 12.5px; color: var(--tx3); }
@@ -274,6 +297,13 @@
 .side-e { font-size: 13px; color: var(--err); overflow-wrap: anywhere; }
 .side-f { display: flex; align-items: center; font-size: 12px; color: var(--tx3); font-variant-numeric: tabular-nums; }
 
+@media (max-width: 899px) {
+  .tneeds { max-height: 40vh; padding: 10px 12px; }
+  .qf-plan .btn { height: auto; min-height: 44px; flex: 1 1 auto; }
+  .trun { margin-top: 10px; }
+  .u .bub { max-width: 88%; }
+}
+
 /* ---- the "needs you" card joined to the composer: one framed piece, the card on top (rounded top corners), a hairline, the composer below.
    Tighter than before: a smaller header, slimmer options, the description in the same row's smaller text. The frame is amber while it waits for you. */
 .dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not(:empty), > .tflash:not([hidden]))) .tneeds { margin-bottom: 0; border-width: 1.5px; border-bottom: 0; border-radius: var(--r-l) var(--r-l) 0 0; background: var(--bg2); }
@@ -299,3 +329,13 @@
 .qf-t small { font-size: 12px; line-height: 1.35; }
 .qf-opt--other .qf-text { height: 30px; font-size: 13px; }
 @media (max-width: 899px) { .qf-opt { min-height: 44px; } .qf-opt--other .qf-text { height: 40px; font-size: 16px; } }
+
+/* events Claude Code wrote into the chat itself: an interrupt (muted red) and a slash command with its output (grey). One small centred line, no box. */
+.tevent { display: flex; justify-content: center; margin: 10px auto; }
+.tevent-pill { display: inline-flex; align-items: center; gap: 7px; max-width: 80%; font-size: 12px; color: var(--tx3); }
+.tevent-pill b { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tevent-i { flex: none; font-size: 8px; line-height: 1; }
+.tevent-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11.5px; opacity: .8; }
+.tevent-t { flex: none; font-size: 11px; opacity: .7; font-variant-numeric: tabular-nums; }
+.tevent--stop .tevent-pill { color: color-mix(in srgb, var(--err) 75%, var(--tx3)); }
+.tevent--cmd .tevent-pill b { font-family: var(--mono); }

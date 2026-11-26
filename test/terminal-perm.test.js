@@ -73,11 +73,11 @@ test("hook: 'defer' (answer in the terminal) prints nothing, so Claude Code show
 
 test("hook: never holds Claude's own questions or plan approval (answering them would answer for the person), a missing server, or bad input", async () => {
   const dir = tmp(), b = P.createPermBroker({ dir }); b.prepare();
-  for (const name of ["AskUserQuestion", "ExitPlanMode"]) { const r = await runHook(dir, bash({ tool_name: name })); assert.equal(r.out, "", name); assert.ok(r.ms < 1500, name + " returns at once"); }
+  for (const name of ["AskUserQuestion", "ExitPlanMode"]) { const r = await runHook(dir, bash({ tool_name: name })); assert.equal(r.out, "", name); assert.ok(r.ms < 8000, name + " returns at once (the hook's own wait is minutes; a slow machine can need seconds to start node)"); }
   for (const bad of ["not json", "{}", JSON.stringify({ tool_name: 5 }), ""]) { const r = await runHook(dir, bad); assert.equal(r.out, "", JSON.stringify(bad)); assert.equal(r.code, 0); }
   assert.equal(b.poll(), null, "none of them left a request behind");
   const stale = tmp(); fs.writeFileSync(path.join(stale, "alive"), ""); const old = new Date(Date.now() - 60000); fs.utimesSync(path.join(stale, "alive"), old, old);
-  const r = await runHook(stale, bash()); assert.equal(r.out, ""); assert.ok(r.ms < 1500, "a stale heartbeat means no server: answers nothing at once"); assert.deepEqual(fs.readdirSync(stale), ["alive"]);
+  const r = await runHook(stale, bash()); assert.equal(r.out, ""); assert.ok(r.ms < 8000, "a stale heartbeat means no server: answers nothing at once"); assert.deepEqual(fs.readdirSync(stale), ["alive"]);
   const none = path.join(tmp(), "missing"); const r2 = await runHook(none, bash()); assert.equal(r2.out, "");
 });
 

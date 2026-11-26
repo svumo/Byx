@@ -11,7 +11,7 @@ import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyO
 import { menu } from "./components.js";
 import { createMux } from "./ui/mux.js";
 import { openQuickNew } from "./ui/quickNew.js";
-import { readMux, saveMux, isMulti, allIds as muxAll, endSplit as muxEnd, open as muxOpen, addTab as muxAddTab, activate as muxActivate, close as muxClose, closeTab as muxCloseTab, moveWin as muxMoveWin, openAt as muxOpenAt, moveTab as muxMoveTab, splitTabAt as muxSplitTab, mergeWindow as muxMerge, follow as muxFollow, prune as muxPrune, setTab as muxSetTab } from "./lib/mux.js";
+import { readMux, saveMux, isMulti, allIds as muxAll, endSplit as muxEnd, open as muxOpen, addTab as muxAddTab, activate as muxActivate, close as muxClose, closeTab as muxCloseTab, moveWin as muxMoveWin, openAt as muxOpenAt, moveTab as muxMoveTab, splitTabAt as muxSplitTab, mergeWindow as muxMerge, follow as muxFollow, prune as muxPrune, setTab as muxSetTab, groupsOf as muxGroups } from "./lib/mux.js";
 import { cleanEarlierChats, EARLIER_ROUTE } from "./lib/earlierChats.js";
 import { loadAccent, saveAccent, applyAccent } from "./lib/accent.js";
 import * as Theme from "./lib/theme.js";
@@ -33,6 +33,8 @@ import { terminalPanelData } from "./lib/termPanel.js";
 import { createSecurity } from "./ui/security.js";
 import { createUsage } from "./ui/usage.js";
 import { setMentionSource } from "./ui/mention.js";
+import { composerFiles } from "./ui/composer.js";
+import { seen } from "./lib/seen.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 
@@ -200,6 +202,16 @@ export function start(root) {
   app.append(rzSidebar.el, rzPanel.el);
   // Two panes side by side need room: the panel asks for a minimum width when a tab goes to a right-hand pane (ui/panel.js); a panel already that wide is left alone.
   document.addEventListener("byx:panel-min", (e) => { const want = e.detail && e.detail.width; if (typeof want === "number" && want > readLayout(store.get().sidebar).panelWidth) setLayout({ panelWidth: want }); });
+  // A picture pasted while no text field has focus goes to the chat on screen (the focused split window first), as if it was pasted into its message box.
+  document.addEventListener("paste", (e) => {
+    const t = e.target, editable = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || "")) || !!(t && t.closest && t.closest(".xterm"));
+    const files = [...(e.clipboardData ? e.clipboardData.files : [])].filter((f) => f.type && f.type.startsWith("image/"));
+    if (editable || !files.length) return;
+    const all = [...document.querySelectorAll(".tchat .composer, .chat .composer")].filter((c) => c.offsetParent !== null && composerFiles.has(c));
+    const target = all.find((c) => c.closest(".mwin--focus")) || all[0];
+    if (!target) return;
+    e.preventDefault(); composerFiles.get(target)(files);
+  });
   root.replaceChildren(app);
   // The menu button: on a phone it opens the drawer; on a desktop it brings back a sidebar that was folded away.
   const phone = window.matchMedia ? window.matchMedia("(max-width: 899px)") : { matches: false };
@@ -228,6 +240,9 @@ export function start(root) {
       if (next !== st.mux) { setMux(next); return; }
       key = "mux";
     }
+    // What is on screen counts as viewed: the one chat, or the active tab of every split window. A chat that finishes anywhere else is "ready to view".
+    const onScreen = key === "term" ? [r.id] : key === "mux" ? muxGroups(st.mux).map((g) => g.active).filter(Boolean) : [];
+    seen.observe(st.v2terms, onScreen, document.visibilityState !== "hidden");
     show(key);
     if (key === "mux") views.mux.update(st, st.mux); else views[key].update(st);
     sidebar.draw(viewState());
@@ -245,12 +260,14 @@ export function start(root) {
     if (showPanel || sheetOn) panel.draw(st, tpanel.session, tpanel);
     const tsum = key === "term" || key === "mux" ? st.v2terms.find((t) => t.id === r.id) : null;
     const earlier = key === "earlier" ? (st.earlierChats || []).find((c) => c.id === r.id) : null;
-    document.title = (earlier ? (earlier.name || "Earlier chat") + " (read-only) · " : tsum ? (tsum.title || tsum.name || "Terminal") + " · " : "") + "Byx";
+    const waiting = seen.count() + (st.v2terms || []).filter((t) => t.status === "needs_you").length;
+    document.title = (waiting ? "(" + waiting + ") " : "") + (earlier ? (earlier.name || "Earlier chat") + " (read-only) · " : tsum ? (tsum.title || tsum.name || "Terminal") + " · " : "") + "Byx";
   }
   // project colours: refreshed before any screen draws, only when the layout or the project list really changed
   let pcSig = null; setProjectColors(store.get().sidebar || {}, store.get().projects);
   store.subscribe((st) => { const lay = st.sidebar || {}; if (pcSig && pcSig[0] === lay.projectColors && pcSig[1] === st.projects) return; pcSig = [lay.projectColors, st.projects]; setProjectColors(lay, st.projects); });
   store.subscribe(render);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") render(store.get()); });      // coming back to the tab marks the chat on screen as viewed
   addEventListener("hashchange", () => { app.classList.remove("app--drawer"); store.set({ route: parseRoute(location.hash) }); });
 
   async function refreshAttach() { const d = await loadAttach(); if (d) store.set({ attach: d }); }

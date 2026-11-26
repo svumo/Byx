@@ -213,3 +213,61 @@ test("needsView: a stalled answer (typing it into the terminal did not get throu
   const none = needsView({ kind: "permission", stalled: "x".repeat(900), options: [] }); assert.equal(none.stalled.length, 300); assert.equal(none.onScreen, false, "nothing readable: the card still has the reason, and its Terminal button");
   assert.equal(needsView({ kind: "plan", question: "q", options: [{ n: 1, label: "Yes", choice: "allow_once" }] }).stalled, "", "no error unless the server said so");
 });
+
+test("buildTimeline: an empty thinking block (Claude Code keeps only its signature) is not drawn, so the tool groups around it join into one; real thinking is a row", async () => {
+  const { buildTimeline } = await lib("termData.js");
+  const tu = (id, name) => ({ type: "tool_use", id, name, label: id, input: {}, status: "done", result: { text: "" } });
+  const items = [
+    { type: "message", id: "a1", role: "assistant", at: 1, blocks: [tu("k1", "REPL"), tu("k2", "Poll")] },
+    { type: "message", id: "a2", role: "assistant", at: 2, blocks: [{ type: "thinking", text: "" }] },
+    { type: "message", id: "a3", role: "assistant", at: 3, blocks: [tu("k3", "Bash"), { type: "thinking", text: "Now check the CSS." }] },
+  ];
+  const tl = buildTimeline(items);
+  assert.deepEqual(tl.map((e) => e.kind), ["tools", "thinking"]);
+  assert.equal(tl[0].steps.length, 3, "one summary item for the whole run"); assert.equal(tl[1].text, "Now check the CSS.");
+});
+
+test("sameEntry compares the stream objects by identity: an untouched row is not rebuilt, a replaced tool call is", async () => {
+  const { buildTimeline, sameEntry, upsertItems } = await lib("termData.js");
+  const items = [{ type: "message", id: "a1", role: "assistant", at: 1, blocks: [{ type: "text", text: "hi" }] }, { type: "message", id: "a2", role: "assistant", at: 2, blocks: [{ type: "tool_use", id: "k", name: "Bash", status: "running", input: {} }] }];
+  const a = buildTimeline(items), b = buildTimeline(items);
+  assert.ok(sameEntry(a[0], b[0])); assert.ok(sameEntry(a[1], b[1]));
+  const c = buildTimeline(upsertItems(items, [{ type: "message", id: "a2", role: "assistant", at: 2, blocks: [{ type: "tool_use", id: "k", name: "Bash", status: "done", input: {}, result: { text: "ok" } }] }]));
+  assert.ok(sameEntry(a[0], c[0])); assert.ok(!sameEntry(a[1], c[1]));
+  assert.ok(sameEntry({ kind: "turn", key: "t", ms: 5 }, { kind: "turn", key: "t", ms: 5 })); assert.ok(!sameEntry({ kind: "turn", key: "t", ms: 5 }, { kind: "turn", key: "t", ms: 6 }));
+});
+
+test("toolsActivity says what a group did in words and leaves Poll out; planLabel shortens Claude Code's plan options", async () => {
+  const { toolsActivity, isQuietStep, planLabel } = await lib("termData.js");
+  const s = (name, input = {}, status = "done") => ({ name, input, status });
+  assert.equal(toolsActivity([s("REPL"), s("Poll"), s("Bash")]), "Ran 2 commands");
+  assert.equal(toolsActivity([s("Bash"), s("Bash"), s("Bash"), s("Edit", { file_path: "a.js" }), s("Edit", { file_path: "b.js" })]), "Ran 3 commands, edited 2 files");
+  assert.equal(toolsActivity([s("Bash"), s("Edit", { file_path: "a.js" }), s("Edit", { file_path: "a.js" }), s("Edit", { file_path: "b.js" }), s("Read", { file_path: "c" })]), "Ran a command, edited 2 files, read 1 file");
+  assert.equal(toolsActivity([s("Grep")]), "Searched the code");
+  assert.equal(toolsActivity([s("Poll"), s("Poll")]), "Waited");
+  assert.equal(toolsActivity([s("mcp__x__thing")]), "Used thing");
+  assert.equal(isQuietStep(s("Poll", {}, "running")), false, "a running Poll still shows");
+  assert.equal(planLabel("Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session"), "Yes, and bypass permissions");
+  assert.equal(planLabel("Yes, manually approve edits"), "Yes, approve each edit");
+  assert.equal(planLabel("Yes, and auto-accept edits"), "Yes, auto-accept edits");
+  assert.equal(planLabel("Tell Claude what to change shift+tab to approve with this feedback ctrl+g to edit in Vim · ~/.claude/plans/x.md"), "No, keep planning");
+});
+
+test("userEvent: Claude Code's own user lines (interrupt, slash command, its output, the caveat) are events, not the person's bubbles", async () => {
+  const { userEvent, buildTimeline } = await lib("termData.js");
+  assert.deepEqual(userEvent("[Request interrupted by user]"), { tone: "stop", label: "You interrupted Claude", sub: "interrupted", rest: "" });
+  assert.equal(userEvent("[Request interrupted by user for tool use]").label, "You interrupted a tool call");
+  assert.equal(userEvent("[Request interrupted by user]\n\nand do X instead").rest, "and do X instead");
+  assert.deepEqual(userEvent("<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args>keep the plan</command-args>"), { tone: "cmd", label: "/compact", sub: "keep the plan", rest: "" });
+  assert.deepEqual(userEvent("<local-command-stdout>Compacted</local-command-stdout>"), { tone: "cmd", label: "Compacted", sub: "", rest: "" });
+  assert.equal(userEvent("Caveat: The messages below were generated by the user while running local commands. DO NOT respond").hide, true);
+  assert.equal(userEvent("<local-command-stdout></local-command-stdout>").hide, true);
+  assert.equal(userEvent("fix the [Request interrupted by user] text"), null, "only at the start");
+  const msg = (id, at, text) => ({ type: "message", id, role: "user", at, blocks: [{ type: "text", text }] });
+  const tl = buildTimeline([msg("u1", 5, "[Request interrupted by user]"), msg("u2", 6, "hello")]);
+  assert.deepEqual(tl.map((e) => e.kind), ["event", "user"]);
+  assert.equal(tl[0].label, "You interrupted Claude"); assert.equal(tl[0].tone, "stop"); assert.equal(tl[0].at, 5);
+  const cmd = buildTimeline([msg("c1", 1, "Caveat: The messages below were generated by the user while running local commands. DO NOT respond"), msg("c2", 2, "<command-name>/compact</command-name><command-args>keep the plan</command-args>"), msg("c3", 3, "<local-command-stdout>Done</local-command-stdout>")]);
+  assert.deepEqual(cmd.map((e) => [e.kind, e.label]), [["event", "/compact"], ["event", "Done"]], "the caveat is not drawn");
+  assert.equal(cmd[0].sub, "keep the plan");
+});

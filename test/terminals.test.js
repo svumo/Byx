@@ -198,10 +198,10 @@ test("terminal-hook.js appends the stdin JSON as one line", () => {
 });
 
 test("typeLine types keystrokes then Enter (so /compact is a command, not pasted text); interrupt sends Esc and frees a terminal that never fires Stop", async () => {
-  const S = setup(); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
+  const S = setup({ idleGoMs: 60000 }); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);      // (a slow machine must not reach the idle fallback of its own before the interrupt)
   await S.m.typeLine(t.id, "/compact keep the\nplan"); const w = S.h().written; assert.deepEqual(w.slice(-2), ["/compact keep the plan", "\r"]);
-  S.ev(t, { hook_event_name: "UserPromptSubmit", prompt_id: "p", prompt: "x" }); await sleep(60); assert.equal(S.m.info(t).status, "busy");
-  assert.equal(S.m.interrupt(t.id), true); assert.equal(S.h().written.at(-1), "\x1b"); await sleep(2200); assert.equal(S.m.info(t).status, "idle");
+  S.ev(t, { hook_event_name: "UserPromptSubmit", prompt_id: "p", prompt: "x" }); for (let i = 0; i < 100 && S.m.info(t).status !== "busy"; i++) await sleep(20); assert.equal(S.m.info(t).status, "busy");      // the event is picked up on the next poll: a loaded machine may take a while
+  assert.equal(S.m.interrupt(t.id), true); assert.equal(S.h().written.at(-1), "\x1b"); for (let i = 0; i < 200 && S.m.info(t).status !== "idle"; i++) await sleep(50); assert.equal(S.m.info(t).status, "idle");
   assert.equal(S.m.interrupt("t99"), false); S.m.stop();
 });
 test("disallowedTools: passed to claude as --disallowedTools, validated, and kept across a restart", async () => {
@@ -277,7 +277,7 @@ test("write({ person }) stamps lastInputAt; a bridge write does not", async () =
 });
 test("interrupt({ person }): Esc clears the open prompt, is remembered once (takeInterrupted), and onSettled is called after the idle fallback", async () => {
   const S = setup({ idleGoMs: 60000 }); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);      // (a slow machine must not reach the idle fallback of its own before the interrupt)
-  S.ev(t, { hook_event_name: "UserPromptSubmit", prompt_id: "1" }); await sleep(60); assert.equal(S.m.info(t).status, "busy");
+  S.ev(t, { hook_event_name: "UserPromptSubmit", prompt_id: "1" }); for (let i = 0; i < 100 && S.m.info(t).status !== "busy"; i++) await sleep(20); assert.equal(S.m.info(t).status, "busy");      // the event is picked up on the next poll: a loaded machine may take a while
   t.needsInput = { type: "permission_prompt", message: "m", at: 1 }; let settled = 0;
   assert.equal(S.m.interrupt(t.id, { person: true, settleMs: 40, onSettled: () => settled++ }), true);
   assert.equal(S.h().written.at(-1), "\x1b"); assert.equal(t.needsInput, null); assert.equal(S.m.takeInterrupted(t.id), true); assert.equal(S.m.takeInterrupted(t.id), false, "once per interrupt");

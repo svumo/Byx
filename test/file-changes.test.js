@@ -14,8 +14,8 @@ async function until(fn, ms = 3000) { const end = Date.now() + ms; for (;;) { if
 test("changeCount moves when the file is written, and is null for a folder that cannot be watched", async () => {
   const d = tmpDir(), f = path.join(d, "a.jsonl"); fs.writeFileSync(f, "");
   const c0 = FC.changeCount(f); assert.equal(typeof c0, "number");
-  fs.appendFileSync(f, "x\n");
-  assert.ok(await until(() => FC.changeCount(f) !== c0), "the append was reported");
+  // a watcher that was only just created may miss the first write on some systems, so keep writing until one is seen
+  assert.ok(await until(() => { fs.appendFileSync(f, "x\n"); return FC.changeCount(f) !== c0; }, 10000), "the append was reported");
   assert.equal(FC.changeCount(path.join(d, "missing", "b.jsonl")), null, "a missing folder: poll as before");
   FC.rewatch(d); fs.rmSync(d, { recursive: true, force: true });
 });

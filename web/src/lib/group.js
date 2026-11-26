@@ -1,6 +1,8 @@
 // Pure helpers that turn the server's flat lists (sessions from /ws, projects from /api/projects)
 // into what the sidebar and headers show. No DOM, so they are unit-tested in node.
 
+import { seen } from "./seen.js";
+
 // The account table comes from the server (lib/accounts.js); these are re-exported because every screen already imports them from here.
 export { accountList, accountIds, accountColor, accountOrDefault, accountKind, modelKind, accountLabel, defaultAccountId, isKnownAccount } from "./accounts.js";
 
@@ -21,7 +23,7 @@ export function projectOf(cwd, projects) {
 /** running = green, idle = grey, stopped = hollow grey. (needs-you and failed arrive with the approvals phase.) */
 export function statusOf(s) {
   if (!s) return "stopped";
-  if (s.cstatus) return { running: "running", needs_you: "needs", failed: "failed", stopped: "stopped" }[s.cstatus] || "idle";   // a Claude terminal row (see lib/termData.js)
+  if (s.cstatus) { const st = { running: "running", needs_you: "needs", failed: "failed", stopped: "stopped" }[s.cstatus] || "idle"; return st === "idle" && seen.isReady(s.id) ? "ready" : st; }   // a Claude terminal row (see lib/termData.js); ready: finished while you were not looking (lib/seen.js)
   if (s.alive === false) return "stopped";
   return s.running ? "running" : "idle";
 }
@@ -78,7 +80,7 @@ export const FOLD_MAX = 3, FOLD_RECENT_MS = 15 * 60 * 1000;
  */
 export function foldChats(sessions, { now = Date.now(), max = FOLD_MAX, recentMs = FOLD_RECENT_MS, openId = "", openIds = [] } = {}) {
   const list = sessions || [], open = new Set([openId, ...openIds].filter(Boolean));      // the chat on screen, and every chat open in a split window
-  const keep = (s, i) => i < max || open.has(s.id) || statusOf(s) === "running" || statusOf(s) === "needs" || now - (s.lastAt || s.started || 0) < recentMs;
+  const keep = (s, i) => i < max || open.has(s.id) || statusOf(s) === "running" || statusOf(s) === "needs" || statusOf(s) === "ready" || now - (s.lastAt || s.started || 0) < recentMs;
   const shown = list.filter(keep);
   return { shown, hidden: list.length - shown.length };
 }

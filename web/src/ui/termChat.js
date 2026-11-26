@@ -4,14 +4,14 @@
 // Everything is built with DOM nodes, never innerHTML.
 import { h } from "../lib/dom.js";
 import { renderMarkdown } from "../lib/markdown.js";
-import { toolsSummary, decisionLabel, hhmm, askView } from "../lib/termData.js";
+import { toolsSummary, toolsActivity, isQuietStep, decisionLabel, hhmm, askView, sameEntry } from "../lib/termData.js";
 import { lightboxClick } from "./lightbox.js";
 
 const dur = (ms) => (ms >= 60000 ? Math.floor(ms / 60000) + "m " + String(Math.round((ms % 60000) / 1000)).padStart(2, "0") + "s" : (ms / 1000).toFixed(ms >= 10000 ? 0 : 1) + "s");
 const glyph = (s) => (s.status === "error" ? "x" : s.status === "running" ? "…" : "✓");
 
 function stepEl(s, wasOpen) {
-  const dec = decisionLabel(s.result && s.result.decision);
+  const dec = s.result && s.result.decision !== "once" ? decisionLabel(s.result.decision) : "";      // "allowed once" on every row was noise: only a denial or a session-wide allow is worth a tag
   const d = h("details", { class: "tstep" + (s.status === "error" ? " bad" : ""), dataset: { id: s.id } },
     h("summary", null,
       h("span", { class: "tglyph tglyph--" + (s.status || "running"), "aria-hidden": "true" }, glyph(s)), h("span", { class: "lbl" }, s.name || "tool"), s.label ? h("span", { class: "tlab" }, s.label) : null,
@@ -43,17 +43,31 @@ function build(e, old) {
         other > 0 ? h("div", { class: "timg" }, other + (other > 1 ? " images" : " image") + " attached") : null));
     }
     case "text": { const b = h("div", { class: "bub" }); renderMarkdown(h, b, e.text); return h("div", { class: "row a" }, b); }
-    case "thinking": return h("details", { class: "tthink" }, h("summary", null, e.redacted ? "Thinking (hidden)" : "Thinking"), e.text ? h("div", { class: "tthink-b" }, e.text) : null);
+    case "thinking": {
+      const first = e.text.trim().split("\n")[0].replace(/[*_#`>]/g, "").trim();
+      return h("details", { class: "tthink" }, h("summary", null, h("span", { class: "tthink-l" }, "Thought"), h("span", { class: "tthink-p" }, first.length > 110 ? first.slice(0, 109) + "…" : first)), h("div", { class: "tthink-b" }, e.text));
+    }
     case "tools": {
-      const sm = toolsSummary(e.steps);
+      const sm = toolsSummary(e.steps), shown = e.steps.filter((s) => !isQuietStep(s)), cur = sm.running ? [...e.steps].reverse().find((s) => s.status === "running" && !isQuietStep(s)) : null;
       const openIds = new Set(old ? [...old.querySelectorAll("details.tstep[open]")].map((x) => x.dataset.id) : []);
-      const g = h("details", { class: "tools" + (sm.failed ? " tools--bad" : "") },
-        h("summary", null, h("span", { class: "tdot tdot--" + (sm.running ? "running" : sm.failed ? "failed" : "done") }), h("span", { class: "tnames" }, sm.names), h("span", { class: "tcount" }, sm.n + (sm.n > 1 ? " steps" : " step") + (sm.running ? " · " + sm.running + " running" : "") + (sm.failed ? " · " + sm.failed + " failed" : "") + (e.side ? " · " + e.side + " subagent message" + (e.side > 1 ? "s" : "") + " hidden" : ""))));
-      for (const s of e.steps) g.append(stepEl(s, openIds.has(s.id)));
-      g.open = old ? old.open : sm.running > 0 || sm.failed > 0;
+      const state = sm.running ? "running" : sm.failed ? "failed" : "done";
+      const g = h("details", { class: "tools tools--" + state },
+        h("summary", null,
+          h("span", { class: "tdot tdot--" + state, "aria-hidden": "true" }),
+          h("span", { class: "tnames" }, toolsActivity(e.steps)),
+          cur && cur.label ? h("span", { class: "tnow" }, cur.label) : null,
+          sm.failed ? h("span", { class: "tbad" }, sm.failed + " failed") : null,
+          e.side ? h("span", { class: "tcount", title: e.side + " subagent message" + (e.side > 1 ? "s" : "") + " hidden" }, "+" + e.side + " subagent") : null));
+      const list = h("div", { class: "tsteps" });
+      for (const s of shown) list.append(stepEl(s, openIds.has(s.id)));
+      if (!shown.length) list.append(h("div", { class: "tpend" }, "Only waiting steps (Poll)"));
+      g.append(list);
+      g.open = old ? old.open : false;      // closed by default: a failed group shows it in its title; open one to see each step
       return g;
     }
-    case "turn": return h("div", { class: "tturn" }, h("span", null, "Turn took " + dur(e.ms)));
+    case "event": return h("div", { class: "tevent tevent--" + e.tone, role: "note" },
+      h("span", { class: "tevent-pill" }, h("span", { class: "tevent-i", "aria-hidden": "true" }, e.tone === "stop" ? "■" : "›"), h("b", null, e.label), e.sub && e.tone !== "stop" ? h("span", { class: "tevent-s" }, e.sub) : null, e.at ? h("span", { class: "tevent-t" }, hhmm(e.at)) : null));
+    case "turn": return h("div", { class: "tturn" }, h("span", null, dur(e.ms)));
     case "compact": return h("details", { class: "tcompact" }, h("summary", null, "Conversation compacted" + (e.at ? " · " + hhmm(e.at) : "")), e.text ? h("div", { class: "tthink-b" }, e.text) : null);
     case "note": return h("div", { class: "note" + (e.bad ? " err" : "") }, e.text);
     default: return h("div");
@@ -70,26 +84,54 @@ export function createTermLog() {
     el,
     /** entries: from buildTimeline. tailEl: node kept last (the "Running on ..." line) or null. */
     sync(entries, tailEl) {
-      const stick = pinned; const keep = new Set(); let prev = null;
+      const stick = pinned; const keep = new Set(); let prev = null, dirty = false;
       for (const e of entries) {
         keep.add(e.key);
-        const sig = JSON.stringify(e); let r = rows.get(e.key);
-        if (!r || r.sig !== sig) {
+        let r = rows.get(e.key);
+        if (!r || !sameEntry(r.e, e)) {                    // by identity of the stream objects: no JSON of every tool output on every update
           const n = build(e, r && r.el);
           if (r && r.el.parentNode) r.el.replaceWith(n);
-          r = { sig, el: n }; rows.set(e.key, r);
-        }
+          r = { e, el: n }; rows.set(e.key, r); dirty = true;
+        } else r.e = e;
         const want = prev ? prev.nextSibling : el.firstChild;
-        if (r.el !== want) el.insertBefore(r.el, want);
+        if (r.el !== want) { el.insertBefore(r.el, want); dirty = true; }
         prev = r.el;
       }
-      for (const [k, r] of rows) if (!keep.has(k)) { r.el.remove(); rows.delete(k); }
-      if (tail && tail !== tailEl) tail.remove();
+      for (const [k, r] of rows) if (!keep.has(k)) { r.el.remove(); rows.delete(k); dirty = true; }
+      if (tail && tail !== tailEl) { tail.remove(); dirty = true; }
       tail = tailEl || null;
-      if (tail && el.lastChild !== tail) el.append(tail);
-      if (stick) el.scrollTop = el.scrollHeight;
+      if (tail && el.lastChild !== tail) { el.append(tail); dirty = true; }
+      if (stick && dirty) el.scrollTop = el.scrollHeight;      // only when something changed: setting scrollTop forces a layout of the whole transcript
     },
     reset() { el.textContent = ""; rows.clear(); tail = null; pinned = true; },
     scrollEnd() { el.scrollTop = el.scrollHeight; pinned = true; },
+  };
+}
+
+// The live line at the end of a running transcript: a pulsing green dot, a word that changes every few seconds (or what the running tool is doing),
+// and how long the turn has run. One element, updated in place by its own timer, which stops when the line leaves the page.
+const IDLE_WORDS = ["Thinking", "Working", "Pondering", "Tinkering", "Mulling it over", "Piecing it together", "Cooking", "Figuring it out"];
+const TOOL_WORD = [[/^(Bash|REPL|PowerShell)$/, "Running a command"], [/^Read$/, "Reading"], [/^(Edit|MultiEdit|Write|NotebookEdit)$/, "Editing"], [/^(Grep|Glob|LSP)$/, "Searching the code"],
+  [/^(WebFetch|WebSearch)$/, "Searching the web"], [/^(Agent|Task)$/, "Running an agent"], [/browser/, "Using the browser"]];
+export function createRunTail() {
+  const word = h("span", { class: "trun-w" }), time = h("span", { class: "trun-t" });
+  const el = h("div", { class: "trun", role: "status", "aria-live": "off" }, h("span", { class: "trun-dot", "aria-hidden": "true" }), word, time);
+  let since = 0, tool = "", i = Math.floor(Math.random() * IDLE_WORDS.length), shownAt = 0, timer = 0;
+  const pick = () => { const t = tool && TOOL_WORD.find(([re]) => re.test(tool)); return t ? t[1] : IDLE_WORDS[i % IDLE_WORDS.length]; };
+  function tick() {
+    if (!el.isConnected) { clearInterval(timer); timer = 0; return; }
+    const now = Date.now();
+    if (now - shownAt > 3200) { i++; shownAt = now; const w = pick() + "…"; if (word.textContent !== w) { word.classList.remove("in"); void word.offsetWidth; word.textContent = w; word.classList.add("in"); } }
+    time.textContent = since ? dur(Math.max(0, now - since)).replace(/\.\ds$/, "s") : "";
+  }
+  return {
+    el,
+    /** since: when the turn began (ms); toolName: the running tool, if any (plumbing like Poll counts as thinking). */
+    set({ since: s, toolName }) {
+      since = s || 0; const t = toolName && !/^(Poll|ToolSearch)$/.test(toolName) ? toolName : "";
+      if (t !== tool) { tool = t; shownAt = 0; }
+      if (!timer) timer = setInterval(tick, 1000);
+      tick();
+    },
   };
 }

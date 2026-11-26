@@ -11,6 +11,7 @@ import { projColor, projName, chatDot } from "../lib/projColor.js";
 import { createTabContent } from "./tabContent.js";
 import { terminalPanelData } from "../lib/termPanel.js";
 import { statusInfo } from "../lib/termData.js";
+import { seen } from "../lib/seen.js";
 import { atPath } from "../lib/filesView.js";
 import { WIN_TABS, MUX_MAX, tabOf, groupsOf, layoutOf, resize } from "../lib/mux.js";
 import { dragChat } from "../lib/dragChat.js";
@@ -163,7 +164,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
   function drawStrip(w, st, g) {
     const rows = g.chats.map((cid) => {
       const s = (st.v2terms || []).find((t) => t.id === cid);
-      return { id: cid, title: (s && (s.title || s.name)) || "Claude terminal", sub: s ? (s.project || (s.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "") : "", dot: statusInfo(s && s.status).dot, cwd: s ? s.cwd || "" : "" };
+      return { id: cid, title: (s && (s.title || s.name)) || "Claude terminal", sub: s ? (s.project || (s.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "") : "", dot: s && s.status === "idle" && seen.isReady(cid) ? "ready" : statusInfo(s && s.status).dot, cwd: s ? s.cwd || "" : "" };
     });
     // project groups: two or more neighbouring tabs of one project get a card in its colour in front of them; the card folds the group (the open tab stays)
     for (const r of rows) { r.proj = projName(r.cwd); r.pc = projColor(r.cwd); }

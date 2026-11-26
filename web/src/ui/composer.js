@@ -12,6 +12,9 @@ import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
  * opts: { placeholder, hero, onSend({text, images}), onFlash(kind, text) }
  * Returns { el, chipsEl, focus, setRunning, setBusy, getText, setText, clear, hasContent }.
  */
+/** composer element -> its addFiles(list): a picture pasted on the page (outside any field) is handed to the chat on screen (app.js). */
+export const composerFiles = new WeakMap();
+
 export function createComposer({ placeholder, hero, onSend, onFlash }) {
   let images = [], running = false;
   const ta = h("textarea", { class: "ta", name: "message", rows: hero ? 4 : 1, placeholder, "aria-label": "Message" });
@@ -49,6 +52,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash }) {
   send.addEventListener("click", submit);
   previews.hidden = true;
   attachMention(ta);   // the @ menu (Projects, Skills, Workflows, Servers, Agents)
+  composerFiles.set(el, addFiles);
 
   return {
     el, chipsEl,

@@ -423,7 +423,7 @@ test("SG-5: the panic switch needs the typed words AND a fresh code that is not 
   const WORDS = { confirm: "cut off access" };
   const a = await panic(WORDS); assert.equal(a.status, 403); assert.equal(a.json.code, "fresh_code_required", "the words alone do nothing");
   const b = await panic({ ...WORDS, code: "000000" }); assert.equal(b.status, 403, "a wrong code");
-  const c = await panic({ ...WORDS, code: codeFor(SECRET) }); assert.equal(c.status, 403, "the code that unlocked this browser a moment ago is spent");
+  const c = await panic({ ...WORDS, code: hotp(SECRET, s.lastStep) }); assert.equal(c.status, 403, "the code that unlocked this browser a moment ago is spent");
   const d = await panic({ code: codeFor(SECRET, 1) }); assert.equal(d.status, 400, "a good code without the words");
   const e = await panic({ ...WORDS, code: codeFor(SECRET, 1) }, "bad-token"); assert.equal(e.status, 403, "a good code and the words without the session token");
   assert.equal((await s.req("GET", "/api/projects")).status, 200, "so far nothing happened");
@@ -439,7 +439,7 @@ test("SG-5: a new authenticator QR (reset or create) needs a fresh code, and wro
   const post = (body) => request(s.port, "POST", "/2fa", { ...ID, cookie: s.cookie, ...FORM }, body);
   assert.equal((await post("action=reset")).status, 403, "no code"); assert.equal((await post("action=create")).status, 403);
   assert.equal((await post("action=reset&code=000000")).status, 403, "wrong code");
-  assert.equal((await post("action=reset&code=" + codeFor(SECRET))).status, 403, "the code that unlocked this browser is spent");
+  assert.equal((await post("action=reset&code=" + hotp(SECRET, s.lastStep))).status, 403, "the code that unlocked this browser is spent");
   assert.equal(fs.existsSync(totp + ".pending"), false, "no new secret was made by any of that");
   assert.equal((await request(s.port, "POST", "/2fa", { ...ID, cookie: s.cookie, ...FORM, "sec-fetch-site": "cross-site" }, "action=reset&code=" + codeFor(SECRET, 1))).status, 403);
   const ok = await post("action=reset&code=" + codeFor(SECRET, 1)); assert.equal(ok.status, 200); assert.match(ok.body, /<svg/); assert.equal(fs.existsSync(totp + ".pending"), true);

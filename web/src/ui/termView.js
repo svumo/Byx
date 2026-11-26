@@ -8,7 +8,7 @@ import { h, clear } from "../lib/dom.js";
 import { segmented, menuButton } from "../components.js";
 import { createFollowQueue } from "../lib/termQueue.js";
 import { createComposer } from "./composer.js";
-import { createTermLog } from "./termChat.js";
+import { createTermLog, createRunTail } from "./termChat.js";
 import { createRawTerm } from "./termRaw.js";
 import { createTermHead } from "./termHead.js";
 import { createTermBanners } from "./termBanners.js";
@@ -17,7 +17,7 @@ import { createTermNeeds } from "./termNeeds.js";
 import { createFollowUps } from "./termFollowUps.js";
 import { getJson } from "../lib/socket.js";
 import { accountKind, toolWord } from "../lib/accounts.js";
-import { isTermId, createNoteBox, upsertItems, buildTimeline } from "../lib/termData.js";
+import { isTermId, createNoteBox, upsertItems, buildTimeline, runningSince, pendingTool } from "../lib/termData.js";
 
 /** The chat view's state and actions that its parts (termHead.js and the others) are given. Returned as it is: this only names the shape. */
 export const viewContext = (/** @type {any} */ c) => c;
@@ -53,7 +53,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   const tabs = segmented({ options: [{ value: "chat", label: "Chat" }, { value: "term", label: "Terminal" }], value: "chat", onChange: (v) => setTab(v) });
   const el = h("section", { class: "chat tchat", "aria-label": "Terminal chat" }, head, banners, body, dock);
 
-  const runTail = h("div", { class: "trun" }, h("span", { class: "dot dot--running" }), h("span", null, "Running"));
+  const runTail = createRunTail();
   const summary = () => (getState().v2terms || []).find((t) => t.id === curId) || null;
   // Rebuild a region only when what it shows changed: while Claude streams, items arrive every half second, and rebuilding a button
   // between a press and its release would eat the click.
@@ -137,8 +137,9 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   // ---- transcript
   function drawLog(st, s) {
     const entries = buildTimeline(doc.items);
-    runTail.lastChild.textContent = "Running" + (s.account ? " on " + s.account : "");
-    log.sync(entries, s.status === "running" ? runTail : null);
+    const live = s.status === "running";
+    if (live) runTail.set({ since: runningSince(doc.items), toolName: (pendingTool(doc.items) || {}).name || "" });
+    log.sync(entries, live ? runTail.el : null);
     const none = !entries.length;
     empty.hidden = !none;
     if (none) {
