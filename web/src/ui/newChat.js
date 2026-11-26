@@ -107,8 +107,8 @@ export function createNewChat({ ws, bus, getState, nav, noteFor }) {
   return {
     el, composer,
     update(st) {
-      const key = "new:" + (st.route.project || "");
-      if (key !== routeKey) { routeKey = key; if (st.route.project) { project = st.route.project; ls.set("byx.v2.project", project); } composer.focus(); }
+      const key = "new:" + (st.route.project || "") + ":" + (st.route.fresh || "");
+      if (key !== routeKey) { routeKey = key; if (st.route.project) { project = st.route.project; ls.set("byx.v2.project", project); } else if (st.route.fresh) { project = ""; ls.set("byx.v2.project", ""); } composer.focus(); }      // New session starts in the default folder
       if (st.conn !== "open" && tracker.abort()) ended("Lost the connection before the server answered. Check the sidebar before trying again: the chat may have been started.");
       const sig = [key, project, account, mode, modelId(), accountList().length, st.projects.length].join("|");
       if (sig === lastSig) return;               // nothing this screen shows changed: don't rebuild (keeps open menus anchored)

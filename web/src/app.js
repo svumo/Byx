@@ -88,7 +88,8 @@ export function start(root) {
   });
 
   const nav = (hash) => { location.hash = hash; };
-  const newChat = (projectPath) => nav("#/new" + (projectPath ? "?project=" + encodeURIComponent(projectPath) : ""));
+  // newChat(path): a new chat in that folder. newChat("") (the sidebar's New session): a fresh one in the default folder, never the folder picked last time (that one is easy to miss).
+  const newChat = (projectPath) => nav("#/new" + (projectPath ? "?project=" + encodeURIComponent(projectPath) : "?fresh=" + Date.now().toString(36)));
 
   // ---- the multiplexer: several chats open at once, one window each. State and rules in lib/mux.js (saved per browser); the windows are drawn by ui/mux.js.
   const hashOf = (id) => "#/sessions/" + encodeURIComponent(id);

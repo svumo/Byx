@@ -116,3 +116,10 @@ test("/v2 is behind the second factor: locked pages redirect to /unlock and asse
   const js = await req(port, asset); assert.equal(js.status, 401); assert.match(js.body, /locked/);
   assert.equal((await req(port, "/v2", { "tailscale-user-login": "evil@example.com" })).status, 403, "the identity gate still comes first");
 });
+
+test("parseRoute carries a fresh flag on #/new only when ?fresh= is given", async () => {
+  const { parseRoute } = await import(require("url").pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "group.js")).href);
+  assert.equal(parseRoute("#/new?fresh=123").fresh, "123");
+  assert.equal("fresh" in parseRoute("#/new"), false);
+  assert.equal(parseRoute("#/new?project=%2Fsrv%2Fprojects%2Fapp").project, "/srv/projects/app");
+});

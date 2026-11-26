@@ -153,7 +153,7 @@ export function parseRoute(hash) {
   const raw = String(hash || "").replace(/^#\/?/, ""), [pathPart, query = ""] = raw.split("?");
   const parts = pathPart.split("/").filter(Boolean), q = new URLSearchParams(query);
   const first = parts[0] || "sessions";
-  if (first === "new") return { dest: "sessions", id: null, draft: true, project: q.get("project") || "" };
+  if (first === "new") return { dest: "sessions", id: null, draft: true, project: q.get("project") || "", ...(q.get("fresh") ? { fresh: q.get("fresh") } : {}) };
   const dests = ["sessions", "earlier", "fleet", "library", "memory", "security", "settings", "changelog"];
   const dest = dests.includes(first) ? first : "sessions";
   if (dest === "earlier") { let id = null; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; } catch { /* a bad escape: no chat */ } return { dest, id, draft: false, project: "" }; }   // an earlier chat (read-only)
