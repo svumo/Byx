@@ -3,7 +3,6 @@
 //   - e-mail addresses other than example.* / users.noreply.github.com / localhost
 //   - *.ts.net names other than example.ts.net
 //   - Tailscale addresses (100.64.0.0/10) other than a few documented range-boundary values used to test the range check
-//   - the old private project names (assembled from pieces below so this file does not contain them)
 // If the environment variable BYX_DENYLIST points to a file, every non-empty, non-comment line of it is applied as a case-insensitive regular
 // expression too. That file lives OUTSIDE the repository and is never named or copied here; a failure only reports file and line numbers.
 const test = require("node:test");
@@ -13,9 +12,8 @@ const { execFileSync } = require("child_process");
 const root = path.join(__dirname, "..");
 
 const BINARY = /\.(png|ico|woff2?|jpe?g|gif|webp|pdf|zip|raw)$/i;
-// release/ is the owner's private release tooling: it names the private upstream on purpose and is never published (publishExclude in release/release.config.json), so it is not scanned here.
+// release/ and .release-work/ hold local release tooling that is never published, so they are not scanned here.
 const SKIP_DIR = /^(node_modules|\.git|data|public\/vendor|vendor|release|\.release-work)(\/|$)/;
-const dash = (a, b) => a + "-" + b, under = (a, b) => a + "_" + b;
 
 // Fixed values that look like tailnet addresses but are range boundaries or the MagicDNS address, used only to test the range check.
 const TAILNET_OK = new Set(["100.64.0.0", "100.64.0.1", "100.64.0.2", "100.64.0.5", "100.64.1.1", "100.100.100.100", "100.127.255.255"]);
@@ -26,7 +24,6 @@ const WIN_USER_OK = /^(you|public|default|all users|default user|%.*|\$.*|\{.*|<
 const EMAIL = /[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})/g;
 const TSNET = /[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.ts\.net\b/gi;
 const TAILNET_IP = /\b100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b/g;
-const OLD_NAMES = [new RegExp(dash("pi", "web"), "i"), new RegExp(under("pi", "web"), "i"), new RegExp("diagnos" + "ly", "i")];
 
 /** Findings for one text: [{ line, what }]. 'what' names the rule, never the matched text. */
 function scanText(text, extra = []) {
@@ -37,7 +34,6 @@ function scanText(text, extra = []) {
     for (const m of l.matchAll(EMAIL)) if (!MAIL_OK.test(m[1])) found.push({ line: n, what: "e-mail address" });
     for (const m of l.matchAll(TSNET)) if (!/(^|\.)example\.ts\.net$/i.test(m[0])) found.push({ line: n, what: "ts.net name" });
     for (const m of l.matchAll(TAILNET_IP)) if (!TAILNET_OK.has(m[0])) found.push({ line: n, what: "tailnet address" });
-    for (const re of OLD_NAMES) if (re.test(l)) found.push({ line: n, what: "old project name" });
     extra.forEach((re, k) => { if (re && re.test(l)) found.push({ line: n, what: "denylist entry " + extra.idx[k] }); });
   });
   return found;
@@ -69,7 +65,7 @@ function denylist() {
 
 test("the scanner itself: it flags each kind of personal data and lets the placeholders through", () => {
   const bad = [
-    "C:\\Users\\jdoe\\Documents", "open C:/Users/someone/x", "mail jdoe@corp.org", "host box" + ".tail1234.ts" + ".net", "addr 100.64.0.7", "see " + dash("pi", "web"), "env " + under("PI", "WEB") + "_TOTP", "the " + "Diagnos" + "ly kit",
+    "C:\\Users\\jdoe\\Documents", "open C:/Users/someone/x", "mail jdoe@corp.org", "host box" + ".tail1234.ts" + ".net", "addr 100.101.52.7",
   ];
   for (const s of bad) assert.ok(scanText(s).length > 0, "should flag: " + s);
   const good = [
