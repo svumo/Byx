@@ -117,7 +117,8 @@ test("server end to end: a refused login and an unlock reach the audit log, and 
   const s = await startServer(t, { prefix: "byx-sec-", factor: false, setup(home) { fs.writeFileSync(path.join(home, "totp"), b32encode(SECRET) + "\n"); } });
   const FORM = { "content-type": "application/x-www-form-urlencoded" };
   assert.equal((await request(s.port, "GET", "/api/projects", { "tailscale-user-login": "evil@example.com", "x-forwarded-for": "100.9.9.9" })).status, 403, "an unknown login is refused");
-  const unlock = await s.req("POST", "/unlock", FORM, "code=" + hotp(SECRET, Math.floor(Date.now() / 30000)));
+  const step = Math.floor(Date.now() / 30000);      // once: a 30 s boundary during the test must not change which code counts as the one already used
+  const unlock = await s.req("POST", "/unlock", FORM, "code=" + hotp(SECRET, step));
   assert.equal(unlock.status, 303); const cookie = String(unlock.headers["set-cookie"]).split(";")[0];
   const csrf = (await s.req("GET", "/api/stepup", { cookie })).json.csrf;
   const J = { cookie, "content-type": "application/json", "x-byx": "1", "x-csrf-token": csrf, "sec-fetch-site": "same-origin" };
@@ -128,10 +129,10 @@ test("server end to end: a refused login and an unlock reach the audit log, and 
   assert.ok(what.some((w) => /^Unlocked with a code for \d+ hours \| me@example.com$/.test(w)), "the unlock is in the audit log: " + what.join("; "));
 
   const { ws } = await wsCollect(s.port, { cookie }); const closed = new Promise((res) => ws.on("close", (code) => res(code)));
-  const stale = await s.req("POST", "/api/v2/security/panic", J, JSON.stringify({ confirm: "cut off access", code: hotp(SECRET, Math.floor(Date.now() / 30000)) }));
+  const stale = await s.req("POST", "/api/v2/security/panic", J, JSON.stringify({ confirm: "cut off access", code: hotp(SECRET, step) }));
   assert.equal(stale.status, 403, "the code that unlocked this browser cannot also press the panic switch");
   assert.equal(stale.json.code, "fresh_code_required");
-  const pn = await s.req("POST", "/api/v2/security/panic", J, JSON.stringify({ confirm: "cut off access", code: hotp(SECRET, Math.floor(Date.now() / 30000) + 1) }));
+  const pn = await s.req("POST", "/api/v2/security/panic", J, JSON.stringify({ confirm: "cut off access", code: hotp(SECRET, step + 1) }));
   assert.equal(pn.status, 200, pn.body);
   for (const re of [/Every unlocked device was locked/, /terminal/, /1 open connection closed/]) assert.ok(pn.json.actions.some((a) => re.test(a)), String(re) + " in " + pn.json.actions.join("; "));
   assert.equal(await closed, 1008, "the open socket was closed by the panic switch");

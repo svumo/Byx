@@ -276,12 +276,13 @@ test("write({ person }) stamps lastInputAt; a bridge write does not", async () =
   S.m.stop();
 });
 test("interrupt({ person }): Esc clears the open prompt, is remembered once (takeInterrupted), and onSettled is called after the idle fallback", async () => {
-  const S = setup(); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);
+  const S = setup({ idleGoMs: 60000 }); const t = S.m.create({ cwd: S.cwd }); await ready(S, t);      // (a slow machine must not reach the idle fallback of its own before the interrupt)
   S.ev(t, { hook_event_name: "UserPromptSubmit", prompt_id: "1" }); await sleep(60); assert.equal(S.m.info(t).status, "busy");
   t.needsInput = { type: "permission_prompt", message: "m", at: 1 }; let settled = 0;
   assert.equal(S.m.interrupt(t.id, { person: true, settleMs: 40, onSettled: () => settled++ }), true);
   assert.equal(S.h().written.at(-1), "\x1b"); assert.equal(t.needsInput, null); assert.equal(S.m.takeInterrupted(t.id), true); assert.equal(S.m.takeInterrupted(t.id), false, "once per interrupt");
-  await sleep(120); assert.equal(S.m.info(t).status, "idle", "no Stop hook for Esc: freed after settleMs"); assert.equal(settled, 1);
+  for (let i = 0; i < 100 && S.m.info(t).status !== "idle"; i++) await sleep(50);
+  assert.equal(S.m.info(t).status, "idle", "no Stop hook for Esc: freed after settleMs"); assert.equal(settled, 1);
   S.m.stop();
 });
 test("interrupt without options (the guard, runTurn) does not mark the terminal as interrupted", async () => {

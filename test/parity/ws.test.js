@@ -41,6 +41,7 @@ test("parity: /ws and /term-ws answer the same way on every OS", { timeout: 9000
   const id = made.terminal.id; await P.termWhere(s, id, (x) => x.live && x.status === "idle", 30000, "the agent");
   const tw = await P.termWs(s, id); t.after(() => tw.close());
   await P.until(() => /ready/.test(tw.out), 10000, "the banner");
+  await P.until(() => tw.msgs.some((m) => m.type === "csrf"), 10000, "the csrf message");      // sent right after the attach, but a frame of its own: it can land after the banner
   seen.termWsFirst = tw.msgs.slice(0, 3).map((m) => m.type);
   seen.hello = shape(tw.msgs.find((m) => m.type === "hello"));
   tw.ws.send(JSON.stringify({ type: "in", data: "nope\r" }));      // no token: not typed

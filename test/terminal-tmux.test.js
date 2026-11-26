@@ -30,7 +30,7 @@ function setup(t, extra = {}) {
   const bin = path.join(dir, "claude"); fs.copyFileSync(path.join(ROOT, "test", "fixtures", "tmux-agent.js"), bin); fs.chmodSync(bin, 0o755); fs.writeFileSync(path.join(dir, "mark"), mark);      // (test only: an executable stand-in for claude, and the number its sleep child runs with)
   const env = { ...process.env, BYX_CLAUDE_BIN: bin, BYX_TMUX: "1", BYX_TMUX_SOCKET: sock, BYX_IDLE_CLOSE_MIN: "0", BYX_TMUX_BIN: TMUX, TMUX_TMPDIR: tmpdir, ...extra };
   const tmuxEnv = { ...process.env, TMUX_TMPDIR: tmpdir }; delete tmuxEnv.TMUX;
-  delete env.INVOCATION_ID; delete env.BYX_PROFILE; delete env.TMUX;
+  delete env.INVOCATION_ID; delete env.BYX_PROFILE; delete env.TMUX; if (!("BYX_MAX_TERMINALS" in extra)) delete env.BYX_MAX_TERMINALS;      // the host's own cap must not decide what the test expects
   const made = [];
   const open = (o = {}) => { const { createTerminals } = require("../terminals"); const T = createTerminals({ dataDir: path.join(dir, "terminals"), env, log: () => {}, pollMs: 50, ...o }); made.push(T); return T; };
   t.after(() => {
