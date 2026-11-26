@@ -119,6 +119,19 @@ test("wiring: the split view's pieces are connected", async () => {
   assert.ok(css.includes(".mux--dragging .mwin-body { pointer-events: none; }"), "a picture inside a window cannot swallow the drop");
 });
 
+test("window bar: the empty space moves the window, tabs are outlined in their project colour, no grip", async () => {
+  const fs = require("fs"), rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+  const mx = rd("web/src/ui/mux.js"), css = rd("web/src/app.css");
+  assert.ok(!mx.includes("mwin-grip") && !css.includes(".mwin-grip"), "the window grip is gone");
+  assert.ok(mx.includes("w.gap") && mx.includes('w.ctabs.setAttribute("draggable"') && mx.includes("fromEmpty"), "the empty bar and the empty tab strip start a window move; a press on a tab does not");
+  assert.ok(mx.includes('t.style.setProperty("--tc", r.pc)') && mx.includes("r.pc = projColor(r.cwd)"), "each tab carries its project colour as --tc");
+  assert.match(mx, /const sig = [^\n]*\br\.pc\b/, "the strip signature includes the colour, so a colour change redraws the strip");
+  const rule = (sel) => { const m = css.match(new RegExp("^" + sel.replace(/[.]/g, "\\.") + " \\{[^\\n]*", "m")); assert.ok(m, sel + " exists"); return m[0]; };
+  assert.ok(!/margin:[^;]*-\d/.test(rule(".mwin-tabs")), ".mwin-tabs has no negative margin, so the divider between windows runs unbroken");
+  assert.ok(!rule(".ctab.on").includes("inset"), "the open tab has no inset accent line");
+  assert.ok(rule(".ctab").includes("var(--tc"), "a tab's outline is its project colour");
+});
+
 test("layout: up to three side by side and four as 2x2 at first, then shaped by drops on any side, sized by the dividers", async () => {
   const M = await lib("mux.js");
   assert.deepEqual(M.defaultTree(["a"]), "a"); assert.deepEqual(M.defaultTree(["a", "b", "c"]), { d: "r", k: ["a", "b", "c"], s: [1, 1, 1] });

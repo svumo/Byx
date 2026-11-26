@@ -1,7 +1,7 @@
 // The multiplexer view: several chats open at once, in windows (state and rules: lib/mux.js). Every window is a full chat (its own createTermView)
 // under a slim bar. The bar has a strip of chat tabs (the chats attached to this window: click one to show it, X to close it, + to attach another) and a second row
 // of panel tabs: Chat, then Context, Browser, Terminals, Files and Process as full tabs of that window (the same screens the right-hand panel shows, ui/tabContent.js).
-// The layout is a tree the person shapes by dragging (lib/mux.js layoutOf): drop a tab or a window's grip on any side of a window to put it there (beside it or
+// The layout is a tree the person shapes by dragging (lib/mux.js layoutOf): drop a tab or a window (dragged by the empty space of its tab bar) on any side of a window to put it there (beside it or
 // stacked above or below), and drag the lines between windows to size them. Windows are pooled: closing one keeps its pieces for the next.
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
@@ -21,7 +21,7 @@ import { dragChat } from "../lib/dragChat.js";
  * cb: { onFocus(id), onClose(id), onWinMove(id, toId, side), onTab(id, tab), onExit(), onTabSelect(id), onTabClose(id), onTabAdd(anchor, id),
  *       onTabMove(id, toId, beforeId), onTabSplit(id, nearId, side), onMerge(id, toId), onLayout(tree), onChatDrop(id, toId, side | "" for the tab row) }.   side: "l" | "r" | "t" | "b"
  * Dragging: a chat tab onto a tab strip moves it there (or reorders it); onto a side of a window it splits off into a window of its own on that side.
- * The grip moves the whole window (all its tabs): onto a side of another window to move it there, onto another window's tab strip to merge the two.
+ * The empty space of the tab bar moves the whole window (all its tabs): onto a side of another window to move it there, onto another window's tab strip to merge the two.
  * Windows are keyed by their group key (lib/mux.js groups[].u), not by chat: a window keeps its pieces when it shows another of its chats.
  */
 export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, web, cb }) {
@@ -40,12 +40,13 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     const w = { id: "", u: "", tab: "chat", lastTab: "", strip: "" };
     w.view = createTermView({ ws, bus, getState: () => scoped(w.id), nav, refreshTerms, compact: true, setStats: (id, stats) => { statsById.set(id, stats); } });
     w.tc = createTabContent({ openAttach, useFile: (rel) => { w.view.composer.insertText(atPath(rel)); cb.onTab(w.id, "chat"); }, web, onChange: () => { if (mux && w.tab === "web") drawTab(w); } });
-    w.grip = h("span", { class: "mwin-grip", draggable: "true", role: "button", tabindex: "0", title: "Drag to move this window", "aria-label": "Move this window" }, icon("grip", 16));
+    w.gap = h("span", { class: "grow mwin-gap", draggable: "true", title: "Drag to move this window and all its tabs" });
     w.tabsEl = h("div", { class: "mwin-tabs", role: "tablist" });
     w.close = h("button", { class: "iconbtn mwin-x", type: "button", title: "Close this window", "aria-label": "Close this window", onClick: () => cb.onClose(w.id) }, icon("x", 16));
     w.ctabs = h("div", { class: "mwin-ctabs", role: "tablist", "aria-label": "Chats in this window" });
     w.plus = h("button", { class: "iconbtn ctab-add", type: "button", title: "Add a chat as a tab in this window", "aria-label": "Add a chat as a tab in this window", onClick: (e) => cb.onTabAdd(e.currentTarget, w.id) }, icon("plus", 15));
-    w.bar = h("div", { class: "mwin-bar" }, w.grip, w.ctabs, w.plus, h("span", { class: "grow mwin-gap" }), w.close, w.tabsEl);      // + sits right after the last tab, like a browser
+    w.ctabs.setAttribute("draggable", "true");      // its empty space moves the window too (a tab's own drag stops before it gets here)
+    w.bar = h("div", { class: "mwin-bar" }, w.ctabs, w.plus, w.gap, w.close, w.tabsEl);      // tabs from the left edge, + right after the last one, like a browser
     w.chatHost = h("div", { class: "mwin-chat" }, w.view.el);
     w.tabHost = h("div", { class: "mwin-tab panel-body", hidden: true });
     w.body = h("div", { class: "mwin-body" }, w.chatHost, w.tabHost);
@@ -53,9 +54,15 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     // a window the pointer or keyboard enters is the focused one: the page's route (sidebar highlight, the title) follows it
     w.el.addEventListener("pointerdown", () => cb.onFocus(w.id), true);
     w.el.addEventListener("focusin", () => cb.onFocus(w.id));
-    // dragging: the grip moves the whole window, a chat tab moves one chat (drawStrip makes each tab draggable). See dropAt for where a drop goes.
-    w.grip.addEventListener("dragstart", (e) => startDrag(e, { kind: "win", id: w.id }, w.el));
-    w.grip.addEventListener("dragend", endDrag);
+    // dragging: the empty part of the tab bar moves the whole window, a chat tab moves one chat (drawStrip makes each tab draggable). See dropAt for where a drop goes.
+    // A press that starts on a tab, a group card, + or close never moves the window.
+    let fromEmpty = false;
+    w.ctabs.addEventListener("mousedown", (e) => { fromEmpty = e.target === w.ctabs; });
+    const winDrag = (e) => {
+      if (e.target !== w.gap && !(e.target === w.ctabs && fromEmpty)) { if (e.target === w.ctabs) e.preventDefault(); return; }
+      startDrag(e, { kind: "win", id: w.id }, w.el);
+    };
+    for (const x of [w.gap, w.ctabs]) { x.addEventListener("dragstart", winDrag); x.addEventListener("dragend", endDrag); }
     w.el.addEventListener("dragover", (e) => {
       if (!drag && dragChat()) { drag = { kind: "chat", id: dragChat() }; el.classList.add("mux--dragging", "mux--drag-tab"); }      // a chat row from the sidebar
       const d = dropAt(w, e); if (!d) return;
@@ -185,6 +192,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
       const t = h("div", { class: "ctab" + (on ? " on" : "") + (grouped ? " ctab--grp" : ""), role: "tab", tabindex: "0", draggable: "true", "data-id": r.id, "aria-selected": String(on), title: r.title + (r.sub ? " · " + r.sub : ""), onClick: () => cb.onTabSelect(r.id) },
         chatDot(r.dot, r.cwd), h("span", { class: "ctab-t" }, r.title),
         many ? h("button", { class: "ctab-x", type: "button", title: "Close this tab", "aria-label": "Close " + r.title, onClick: (e) => { e.stopPropagation(); cb.onTabClose(r.id); } }, icon("x", 12)) : null);
+      t.style.setProperty("--tc", r.pc);      // the tab's outline is its project's colour
       if (grouped) withPc(t, run.pc);
       t.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === t) { e.preventDefault(); cb.onTabSelect(r.id); } });
       t.addEventListener("dragstart", (e) => { e.stopPropagation(); startDrag(e, { kind: "tab", id: r.id }, t); t.classList.add("ctab--dragging"); });

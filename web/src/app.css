@@ -541,19 +541,15 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .mux--resizing { user-select: none; }
 .mux--resizing .mwin-body { pointer-events: none; }
 .mwin { position: relative; min-width: 280px; min-height: 220px; display: flex; flex-direction: column; background: var(--bg0); }
-.mwin-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; padding: 0 6px 0 6px; border-bottom: 1px solid var(--line); background: var(--bg2); box-shadow: inset 0 -2px 0 transparent; }
+.mwin-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; column-gap: 4px; padding: 0; border-bottom: 1px solid var(--line); background: var(--bg2); box-shadow: inset 0 -2px 0 transparent; }
 .mwin--focus .mwin-bar, .mwin--focus .mwin-tabs { box-shadow: inset 0 -2px 0 var(--acc); }
-.mwin-grip { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 32px; color: var(--tx3); cursor: grab; border-radius: 6px; touch-action: none; }
-.mwin-grip:hover, .mwin-grip:focus-visible { background: var(--bg3); color: var(--tx); }
-.mwin-grip:active { cursor: grabbing; }
 /* the chats attached to a window: browser-style tabs, + to attach another */
-.mwin-ctabs { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 124px);      /* leaves room for the grip, + and × on the same line */ align-self: stretch; display: flex; align-items: flex-end; gap: 4px; overflow-x: auto; scrollbar-width: none; padding-top: 7px; }
+.mwin-ctabs { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 80px);      /* room for + and the close button on the same row: the tabs scroll instead of pushing them onto a second row */ box-sizing: border-box; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 6px 0 0 6px; cursor: grab; }
 .mwin-ctabs::-webkit-scrollbar { display: none; }
-.ctab { position: relative; flex: 0 1 200px; min-width: 104px; max-width: 230px; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 12px; border: 1px solid transparent; border-bottom: 0; border-radius: 9px 9px 0 0; color: var(--tx3); font: 500 13px var(--font); cursor: pointer; white-space: nowrap; user-select: none; transition: background-color .12s ease, color .12s ease; }
-.ctab:not(.on) + .ctab:not(.on)::before { content: ""; position: absolute; left: -3px; top: 9px; bottom: 9px; width: 1px; background: var(--line2); }      /* a hairline between two quiet tabs */
-.ctab:hover { background: color-mix(in srgb, var(--bg3) 70%, transparent); color: var(--tx); }
+.ctab { position: relative; flex: 0 1 200px; min-width: 104px; max-width: 230px; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 12px; border: 1px solid color-mix(in srgb, var(--tc, var(--line2)) 45%, transparent); border-bottom: 0; border-radius: 10px 10px 0 0; color: var(--tx3); font: 500 13px var(--font); cursor: pointer; white-space: nowrap; user-select: none; transition: background-color .12s ease, color .12s ease; }
+.ctab:hover { background: color-mix(in srgb, var(--bg3) 55%, transparent); color: var(--tx); }
 .ctab:hover::before, .ctab:hover + .ctab::before { opacity: 0; }
-.ctab.on { z-index: 1; background: var(--bg1); border-color: var(--line); color: var(--tx); font-weight: 600; box-shadow: inset 0 2px 0 var(--acc); }      /* the open tab joins the tab row below it */
+.ctab.on { z-index: 1; background: var(--bg1); border-color: var(--tc, var(--line2)); color: var(--tx); font-weight: 600; }      /* the open tab: the row's fill, a full project-colour outline, no accent line */
 .ctab.on + .ctab::before { opacity: 0; }
 .ctab:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 .ctab .dot { flex: none; }
@@ -563,13 +559,14 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .ctab:not(.on) .ctab-x { opacity: 0; }
 .ctab:not(.on):hover .ctab-x, .ctab:not(.on) .ctab-x:focus-visible { opacity: 1; }
 .ctab-add { flex: none; width: 30px; height: 30px; margin-left: 2px; }      /* right after the last tab; when the tabs fill the row they scroll and + stays in view */
-.mwin-gap { flex: 1 1 0; min-width: 0; }
-.mwin-tabs { order: 5; flex: 1 0 100%; min-width: 0; display: flex; align-items: center; gap: 2px; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; margin: 0 -6px; padding: 0 8px; background: var(--bg1); }      /* the same fill as the open chat tab above, so the two read as one piece */      /* the tabs get a row of their own: six words do not fit beside a title in a half-width window */
+.mwin-gap { flex: 1 1 0; min-width: 0; align-self: stretch; cursor: grab; }      /* the empty bar: drag it to move the window */
+.mwin-gap:active, .mwin-ctabs:active { cursor: grabbing; }
+.mwin-tabs { order: 5; flex: 1 0 100%; min-width: 0; display: flex; align-items: center; gap: 2px; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; padding: 0 8px; background: var(--bg1); }      /* the same fill as the open chat tab above, so the two read as one piece */      /* the tabs get a row of their own: six words do not fit beside a title in a half-width window */
 .mwin-tabs .ptab { padding: 9px 10px 7px; color: var(--tx3); transition: color .12s ease, border-color .12s ease; }
 .mwin-tabs .ptab:hover { color: var(--tx); }
 .mwin-tabs .ptab.on { color: var(--tx); font-weight: 600; }
-.mwin-x { flex: none; width: 30px; height: 30px; }
-.mwin-bar > .mwin-grip, .mwin-bar > .ctab-add, .mwin-bar > .mwin-x { align-self: center; }
+.mwin-x { flex: none; width: 30px; height: 30px; margin-right: 6px; }
+.mwin-bar > .ctab-add, .mwin-bar > .mwin-x { align-self: center; }
 .mwin-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .mwin-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .mwin-chat[hidden], .mwin-tab[hidden] { display: none; }
@@ -589,7 +586,6 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .tgrp:hover { background: color-mix(in srgb, var(--pc) 34%, transparent); }
 .tgrp-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tgrp-n { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--pc); color: var(--bg0); font-size: 10.5px; line-height: 16px; text-align: center; }
-.ctab--grp { box-shadow: inset 0 2px 0 var(--pc); }
 .ctab--drop-l { box-shadow: inset 3px 0 0 var(--acc) !important; }
 .ctab--drop-r { box-shadow: inset -3px 0 0 var(--acc) !important; }
 .mwin--over-strip .mwin-bar { background: color-mix(in srgb, var(--acc) 10%, var(--bg2)); }
