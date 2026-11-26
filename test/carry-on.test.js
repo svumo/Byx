@@ -45,6 +45,6 @@ test("chat controls follow the tool: Copilot and Codex have their own models and
 test("the account chip: every account is offered for the new chat, the same one marked; the message carries the request id", async () => {
   const C = await import("../web/src/lib/termControls.js");
   const rows = C.carryOnItems([{ id: "default", label: "Claude", color: "#1", kind: "claude" }, { id: "codex", label: "OpenAI Codex", color: "#2", kind: "codex" }], "codex");
-  assert.equal(rows.filter((r) => r.title).length, 2); assert.deepEqual(rows.filter((r) => r.value).map((r) => [r.value, r.hint]), [["default", "Claude"], ["codex", "same account"]]);
+  assert.equal(rows.filter((r) => r.title).length, 1); assert.equal(rows.filter((r) => r.note).length, 1, "the sentence under the heading is a note, not a second heading"); assert.deepEqual(rows.filter((r) => r.value).map((r) => [r.value, r.hint]), [["default", "Claude"], ["codex", "same account"]]);
   assert.deepEqual(C.carryOnMessage("t3", "work", "r9"), { type: "v2_term_carry_on", id: "t3", account: "work", rid: "r9" });
 });

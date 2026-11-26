@@ -41,7 +41,7 @@ export function changeBlocked(what, status, kind) {
 }
 
 /** The menu rows of the account chip: a new chat on any account. `accounts`: [{ id, label, color, kind }]; `current`: this chat's account id. */
-export const carryOnItems = (accounts, current) => [{ title: "Carry on in a new chat on" }, { title: "The last turns go in as a note. This chat stays as it is." },
+export const carryOnItems = (accounts, current) => [{ title: "Carry on in a new chat on" }, { note: "The last turns go in as a note. This chat stays as it is." },
   ...(accounts || []).map((a) => ({ value: a.id, label: a.label || a.id, dot: a.color, hint: a.id === current ? "same account" : toolWord(a.kind) }))];
 export const carryOnMessage = (id, account, rid) => ({ type: "v2_term_carry_on", id, account: String(account), rid });
 

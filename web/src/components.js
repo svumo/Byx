@@ -75,7 +75,7 @@ let openMenu = null;
 export function closeMenu() { if (openMenu) { openMenu.el.remove(); document.removeEventListener("pointerdown", openMenu.away, true); document.removeEventListener("keydown", openMenu.key, true); openMenu = null; } }
 
 /**
- * Popover menu anchored to an element. items: [{ label, value, hint, dot, selected }] or { title } headings.
+ * Popover menu anchored to an element. items: [{ label, value, hint, dot, selected }], { title } headings or { note } sentences (not focusable).
  * onPick(item) runs after the menu closes.
  */
 export function menu(anchor, items, onPick) {
@@ -83,12 +83,15 @@ export function menu(anchor, items, onPick) {
   const el = h("div", { class: "menu", role: "menu" });
   for (const it of items) {
     if (it.title) { el.append(h("div", { class: "menu-title" }, it.title)); continue; }
+    if (it.note) { el.append(h("div", { class: "menu-note" }, it.note)); continue; }
     el.append(h("button", { type: "button", role: "menuitem", class: it.cls || null, "aria-selected": it.selected ? "true" : null, onClick: () => { closeMenu(); onPick(it); } },
       it.dot ? h("span", { class: "dot", style: { background: it.dot } }) : null, h("span", { class: "menu-l" }, it.label), it.hint ? h("small", null, it.hint) : null));
   }
   document.body.append(el);
-  const r = anchor.getBoundingClientRect(), mh = el.offsetHeight, mw = el.offsetWidth;
-  const above = r.bottom + mh + 8 > innerHeight && r.top > mh + 8;
+  // the menu is as tall as its rows and opens on the side with room for it (or the roomier side); only a very short screen shrinks it, and it then scrolls without a bar
+  const r = anchor.getBoundingClientRect(), full = el.offsetHeight, mw = el.offsetWidth, down = innerHeight - r.bottom - 14, up = r.top - 14;
+  const above = full > down && up > down, mh = Math.min(full, Math.max(120, above ? up : down));
+  el.style.maxHeight = mh + "px";
   el.style.top = Math.max(8, above ? r.top - mh - 6 : r.bottom + 6) + "px";
   el.style.left = Math.max(8, Math.min(r.left, innerWidth - mw - 8)) + "px";
   const away = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) closeMenu(); };
