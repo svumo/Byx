@@ -3,8 +3,9 @@
 //   node prestrip.js [--out <dir>]     build the cache (npm run build:ts); Desktop packaging runs it before it bundles the engine
 //   node prestrip.js --check           exit 1 when the cache is missing or older than a .ts file (prints which)
 //   node prestrip.js --args [--size]   print the node arguments that start the engine on the cache, as JSON (for a launcher such as the Desktop shell)
-// The cache: <dir>/src/x.js for every src/x.ts, and manifest.json { node, files: { "src/x.ts": "<sha256 of the .ts>" } } written last. <dir> is BYX_TS_CACHE, else build/ts here.
-// ts-hook.js (node --require ./ts-hook.js server.js) serves a cached file only while the .ts it stands for still has the hash in the manifest; any other .ts loads the normal
+// The cache: <dir>/src/x.js for every src/x.ts, and manifest.json { node, files: { "src/x.ts": { src, out } }, skipped: { "src/y.ts": src } } written last
+// (sha256 of the .ts and of its stripped copy; skipped: a .ts the stripper refused, so it is not rebuilt for at every start). <dir> is BYX_TS_CACHE, else build/ts here.
+// ts-hook.js (node --require ./ts-hook.js server.js) serves a cached file only while the .ts and the copy both still have their hashes in the manifest; any other .ts loads the normal
 // way (Node strips it), so a stale or broken cache costs memory, never correctness. Strip mode, as Node itself runs .ts: types become spaces, so lines and columns stay put.
 // Nothing here loads the stripper unless build() runs, and ts-hook.js runs that in a child node.
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
@@ -54,40 +55,53 @@ function readManifest(cache) {
   } catch { return null; }
 }
 
-/** The .ts files the cache does not stand for (missing from the manifest, or changed since): an empty list means fresh. */
+/** The .ts files the cache does not stand for (missing from the manifest, or changed since; all of them when another Node built it): an empty list means fresh. */
 function staleFiles(root = ROOT, manifest) {
-  const files = (manifest && manifest.files) || {};
-  return tsSources(root).filter((rel) => { try { return files[rel] !== sha256(fs.readFileSync(path.join(root, rel))); } catch { return true; } });
+  const all = tsSources(root);
+  if (!manifest || manifest.node !== process.version) return all;
+  const files = manifest.files || {}, skipped = manifest.skipped || {};
+  return all.filter((rel) => {
+    let h; try { h = sha256(fs.readFileSync(path.join(root, rel))); } catch { return true; }
+    return !((files[rel] && files[rel].src === h) || skipped[rel] === h);
+  });
 }
 
 /** Strips every src .ts into the cache, the manifest last. A file the stripper refuses is left out (it loads the normal way, and fails there the same as before). */
 function build({ root = ROOT, out = cacheDir(process.env, root) } = {}) {
   const t0 = Date.now(), { stripTypeScriptTypes } = require("module");
-  const files = {}, skipped = [];
+  const files = {}, skipped = {}, why = [];
   fs.mkdirSync(out, { recursive: true, mode: 0o755 });
   for (const rel of tsSources(root)) {
     const src = fs.readFileSync(path.join(root, rel), "utf8");
-    let js; try { js = stripTypeScriptTypes(src, { mode: "strip" }); } catch (e) { skipped.push(rel + ": " + String((e && e.message) || e).split("\n")[0]); continue; }
+    let js; try { js = stripTypeScriptTypes(src, { mode: "strip" }); } catch (e) { skipped[rel] = sha256(src); why.push(rel + ": " + String((e && e.message) || e).split("\n")[0]); continue; }
     writeAtomic(cachedPath(out, rel), js);
-    files[rel] = sha256(src);
+    files[rel] = { src: sha256(src), out: sha256(js) };
   }
-  writeAtomic(path.join(out, MANIFEST), JSON.stringify({ node: process.version, files }, null, 1) + "\n");
-  return { out, files: Object.keys(files).length, skipped, ms: Date.now() - t0 };
+  writeAtomic(path.join(out, MANIFEST), JSON.stringify({ node: process.version, files, skipped }, null, 1) + "\n");
+  return { out, files: Object.keys(files).length, skipped: why, ms: Date.now() - t0 };
 }
 
 // A cache folder another user could write to would let them run code as this one: it must be this user's or root's (a packaged install) and not group- or world-writable,
 // else it is not used (Windows: not checked; it has no such mode bits).
-function safeDir(dir) {
+// The same holds for every folder below it and every file served (lstat: a symlink is refused).
+function safeEntry(p, dir) {
   try {
-    const st = fs.statSync(dir);
-    if (!st.isDirectory()) return false;
+    const st = fs.lstatSync(p);
+    if (dir ? !st.isDirectory() : !st.isFile()) return false;
     if (typeof process.getuid !== "function") return true;
     return (st.uid === process.getuid() || st.uid === 0) && (st.mode & 0o022) === 0;
   } catch { return false; }
 }
+const safeDir = (dir) => safeEntry(dir, true);
+/** A cached file and the folders between it and the cache folder all pass safeEntry. */
+function safeCached(cache, file) {
+  if (!safeEntry(file, false)) return false;
+  for (let d = path.dirname(file); d.length > cache.length && d.startsWith(cache); d = path.dirname(d)) if (!safeEntry(d, true)) return false;
+  return true;
+}
 
-/** The load hook: a .ts under root whose hash matches the manifest gets its stripped copy (format module / commonjs); everything else goes on to Node unchanged.
- *  onStale(rel) is called for a .ts that is in the cache's folder but does not match it. */
+/** The load hook: a .ts under root whose hash and whose copy's hash match the manifest gets its stripped copy (format module / commonjs); everything else goes on to Node
+ *  unchanged. onStale(rel) is called for a .ts in the manifest that does not match it (or whose copy is missing, changed, or not this user's alone). */
 function makeLoad({ root = ROOT, cache, manifest, onStale = () => {} }) {
   const files = (manifest && manifest.files) || {}, rootUrl = require("url").pathToFileURL(root + path.sep).href;
   return function load(url, context, next) {
@@ -95,9 +109,11 @@ function makeLoad({ root = ROOT, cache, manifest, onStale = () => {} }) {
     if (!url.startsWith(rootUrl) || !/\.ts$/.test(url.split(/[?#]/)[0]) || r.source == null) return r;
     const rel = decodeURIComponent(url.slice(rootUrl.length).split(/[?#]/)[0]);
     const want = files[rel];
-    if (!want) return r;
-    if (sha256(typeof r.source === "string" ? r.source : Buffer.from(r.source)) !== want) { onStale(rel); return r; }
-    let source; try { source = fs.readFileSync(cachedPath(cache, rel), "utf8"); } catch { onStale(rel); return r; }
+    if (!want || typeof want !== "object") return r;
+    if (sha256(typeof r.source === "string" ? r.source : Buffer.from(r.source)) !== want.src) { onStale(rel); return r; }
+    const copy = cachedPath(cache, rel);
+    let source; try { if (!safeCached(cache, copy)) throw new Error("unsafe"); source = fs.readFileSync(copy, "utf8"); } catch { onStale(rel); return r; }
+    if (sha256(source) !== want.out) { onStale(rel); return r; }
     const format = r.format === "module-typescript" ? "module" : r.format === "commonjs-typescript" ? "commonjs" : r.format;
     return { ...r, format, source, shortCircuit: true };
   };
@@ -126,7 +142,7 @@ function engineArgs({ prestrip = false, size = false, root = ROOT } = {}) {
 /** A Server's opt-ins: BYX_PRESTRIP=1 (the cache and the hook), BYX_SIZE_FLAGS=1 (the V8 flags). Exactly "1", like the other switches. */
 const optsFromEnv = (env = process.env) => ({ prestrip: env.BYX_PRESTRIP === "1", size: env.BYX_SIZE_FLAGS === "1" });
 
-module.exports = { SIZE_FLAGS, cacheDir, tsSources, cachedPath, readManifest, staleFiles, build, makeLoad, installHook, engineArgs, optsFromEnv, safeDir };
+module.exports = { SIZE_FLAGS, cacheDir, tsSources, cachedPath, readManifest, staleFiles, build, makeLoad, installHook, engineArgs, optsFromEnv, safeDir, safeCached };
 
 if (require.main === module) {
   const argv = process.argv.slice(2), at = argv.indexOf("--out");

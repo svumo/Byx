@@ -10,7 +10,7 @@ const { engineArgs, optsFromEnv } = require("./prestrip");
 
 function supervise(o = {}) {
   const cwd = o.cwd || __dirname, env = o.env || process.env, delay = o.delayMs === undefined ? 2000 : o.delayMs;
-  const nodeArgs = o.nodeArgs || engineArgs(optsFromEnv(env));
+  const nodeArgs = o.nodeArgs || engineArgs({ ...optsFromEnv(env), root: cwd });      // the hook of the tree server.js runs from
   const spawnFn = o.spawn || spawn, warn = o.warn || ((m) => console.error(m));
   const logFile = o.logFile === undefined ? path.join(require("./src/platform/index.ts").defaultDirs(env, { root: __dirname }).data, "server.log") : o.logFile;
   let fd = null, child = null, timer = null, stopped = false;

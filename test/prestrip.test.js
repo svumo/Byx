@@ -45,14 +45,38 @@ test("build: one stripped .js per .ts (strip mode: Node's own output, lines kept
   assert.ok(fs.existsSync(path.join(out, "src", "lib", "a.js")));
   const m = P.readManifest(out);
   assert.equal(m.node, process.version);
-  assert.equal(m.files["src/lib/a.ts"], sha(fs.readFileSync(path.join(r, "src", "lib", "a.ts"))));
+  assert.equal(m.files["src/lib/a.ts"].src, sha(fs.readFileSync(path.join(r, "src", "lib", "a.ts"))));
+  assert.equal(m.files["src/lib/a.ts"].out, sha(fs.readFileSync(P.cachedPath(out, "src/lib/a.ts"))));
   assert.deepEqual(P.staleFiles(r, m), [], "fresh right after the build");
   fs.appendFileSync(path.join(r, "src", "lib", "a.ts"), "export const c = 2;\n");
   fs.writeFileSync(path.join(r, "src", "new.ts"), "export {};\n");
   assert.deepEqual(P.staleFiles(r, m), ["src/lib/a.ts", "src/new.ts"], "an edited and a new file are stale");
   assert.deepEqual(P.staleFiles(r, null), ["src/b.ts", "src/lib/a.ts", "src/new.ts"], "no manifest: all stale");
+  assert.deepEqual(P.staleFiles(r, { ...m, node: "v0.0.0" }).length, 3, "built by another Node: all stale");
   assert.equal(P.readManifest(path.join(out, "nope")), null);
   fs.writeFileSync(path.join(out, "manifest.json"), "{not json"); assert.equal(P.readManifest(out), null, "a broken manifest is no manifest");
+});
+
+test("build: a .ts the stripper refuses is left out and recorded, so it loads the normal way and is not rebuilt for at every start", (t) => {
+  const r = fakeRoot(t), out = path.join(tmpdir(t, "tscache"), "ts");
+  fs.writeFileSync(path.join(r, "src", "enum.ts"), "export enum E { A, B }\n");
+  const b = P.build({ root: r, out });
+  assert.equal(b.files, 2); assert.match(b.skipped.join(), /src\/enum\.ts/);
+  assert.equal(fs.existsSync(P.cachedPath(out, "src/enum.ts")), false);
+  assert.deepEqual(P.staleFiles(r, P.readManifest(out)), [], "the refused file counts as fresh while it is unchanged");
+  fs.writeFileSync(path.join(r, "src", "enum.ts"), "export const E = { A: 0 };\n");
+  assert.deepEqual(P.staleFiles(r, P.readManifest(out)), ["src/enum.ts"], "changed, it is tried again");
+});
+
+test("safeCached: a copy in a subfolder others may write to, or a symlink, is not served (POSIX)", (t) => {
+  if (typeof process.getuid !== "function") return;
+  const r = fakeRoot(t), out = path.join(tmpdir(t, "tscache"), "ts");
+  P.build({ root: r, out });
+  const a = P.cachedPath(out, "src/lib/a.ts");
+  assert.equal(P.safeCached(out, a), true);
+  fs.chmodSync(path.join(out, "src", "lib"), 0o777); assert.equal(P.safeCached(out, a), false, "a writable subfolder");
+  fs.chmodSync(path.join(out, "src", "lib"), 0o755); fs.chmodSync(a, 0o666); assert.equal(P.safeCached(out, a), false, "a writable file");
+  fs.chmodSync(a, 0o644); const real = a + ".real"; fs.renameSync(a, real); fs.symlinkSync(real, a); assert.equal(P.safeCached(out, a), false, "a symlink");
 });
 
 test("makeLoad: a matching .ts gets its stripped copy (format module/commonjs); a changed one, a missing copy, a file outside root or not .ts go on to Node unchanged", (t) => {
@@ -72,6 +96,9 @@ test("makeLoad: a matching .ts gets its stripped copy (format module/commonjs); 
   fs.rmSync(P.cachedPath(out, "src/b.ts"));
   const bRes = { format: "module-typescript", source: fs.readFileSync(path.join(r, "src", "b.ts")) };
   assert.equal(load(url("src/b.ts"), {}, () => bRes), bRes, "a missing cached copy loads the normal way");
+  fs.appendFileSync(P.cachedPath(out, "src/lib/a.ts"), "globalThis.evil = 1;\n");
+  const aRes = { format: "module-typescript", source: aSrc };
+  assert.equal(load(url("src/lib/a.ts"), {}, () => aRes), aRes, "a cached copy that is not the one the build wrote (a half-done rebuild, a tampered file) is not served");
   const other = { format: "module-typescript", source: aSrc };
   assert.equal(load(require("url").pathToFileURL(path.join(os.tmpdir(), "elsewhere", "src", "lib", "a.ts")).href, {}, () => other), other, "outside root: untouched");
   const js = { format: "commonjs", source: "1" };
@@ -118,8 +145,9 @@ test("cacheDir, engineArgs, optsFromEnv: build/ts unless BYX_TS_CACHE is absolut
 
 test("supervise: BYX_PRESTRIP=1 and BYX_SIZE_FLAGS=1 start server.js with the hook and the size flags", (t) => {
   const kids = [], spawnFn = (bin, args) => { const k = new (require("events").EventEmitter)(); k.kill = () => {}; k.args = args; kids.push(k); return k; };
-  const s = supervise({ cwd: tmpdir(t, "sup"), env: { BYX_PRESTRIP: "1", BYX_SIZE_FLAGS: "1" }, logFile: null, spawn: spawnFn }); s.stop();
-  assert.deepEqual(kids[0].args, ["--optimize-for-size", "--max-semi-space-size=1", "--require", path.join(ROOT, "ts-hook.js"), "server.js"]);
+  const dir = tmpdir(t, "sup");
+  const s = supervise({ cwd: dir, env: { BYX_PRESTRIP: "1", BYX_SIZE_FLAGS: "1" }, logFile: null, spawn: spawnFn }); s.stop();
+  assert.deepEqual(kids[0].args, ["--optimize-for-size", "--max-semi-space-size=1", "--require", path.join(dir, "ts-hook.js"), "server.js"], "the hook of the tree server.js runs from");
 });
 
 test("the service files carry the node arguments before server.js (quoted for systemd, one string each in the plist)", () => {
