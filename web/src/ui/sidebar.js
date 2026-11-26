@@ -5,14 +5,16 @@
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { statusDot } from "../components.js";
-import { mark } from "../lib/brand.js";
+import { mark, byxText } from "../lib/brand.js";
 import { sidebarEmptyNote } from "../lib/earlierChats.js";
 import { isMulti, allIds as muxAll } from "../lib/mux.js";
+import { isTermId } from "../lib/termData.js";
 import { visibleChats } from "../lib/archive.js";
 import { groupSessions, foldChats, filterGroups, filterLive, projectItems, applyOrder } from "../lib/group.js";
 import { createSidebarNav } from "./sidebarNav.js";
 import { createSidebarToggles } from "./sidebarToggles.js";
-import { drawServers } from "./sidebarServers.js";
+import { createServers } from "./sidebarServers.js";
+import { createSectionGrips } from "./sidebarGrips.js";
 import { createSidebarGroups } from "./sidebarGroups.js";
 import { createSidebarRows } from "./sidebarRows.js";
 import { drawFoot } from "./sidebarFoot.js";
@@ -34,6 +36,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   sb.archBtn = rows.archBtn;                         // the groups put the same archive box on earlier and archived chats
   const groups = createSidebarGroups(sb);
   sb.groups = groups;
+  const servers = createServers(sb), grips = createSectionGrips(redraw);
   const addInput = h("input", { class: "sb-newproj-in", type: "text", name: "project-name", placeholder: "New project name", autocomplete: "off", maxlength: "64", "aria-label": "New project name" });
   addInput.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { adding = false; addErr = ""; draw(store.get()); }
@@ -53,11 +56,11 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   search.addEventListener("input", () => { q = search.value; draw(store.get()); });
   addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); search.focus(); search.select(); } });
 
+  const hideBtn = h("button", { class: "iconbtn sb-hide", type: "button", "aria-label": "Hide the sidebar", title: "Hide the sidebar (Ctrl+\\)", hidden: true, onClick: () => setLayout({ hidden: true }) }, icon("sidebar", 19));
   const top = h("div", { class: "sb-top" },
     h("div", { class: "sb-toprow" },
-      h("a", { class: "sb-brand", href: "#/new", title: "Byx", "aria-label": "Byx: start a new chat" }, mark(34, { tight: true })),      // the transparent mark, top left: it takes the accent and the theme
-      h("span", { class: "grow" }),
-      h("button", { class: "iconbtn sb-hide", type: "button", "aria-label": "Hide the sidebar", title: "Hide the sidebar (Ctrl+\\)", onClick: () => setLayout({ hidden: true }) }, icon("sidebar", 19))),
+      h("a", { class: "sb-brand", href: "#/new", title: "Byx", "aria-label": "Byx: start a new chat" }, mark(34, { tight: true })),      // mark left, name right; the hide button shows only where the page has no chat header with its own toggle
+      h("span", { class: "grow" }), hideBtn, h("a", { class: "sb-word", href: "#/new", tabindex: "-1", "aria-hidden": "true" }, ...byxText("Byx"))),
     h("button", { class: "btn btn--primary sb-new", type: "button", onClick: () => newChat("") }, icon("plus", 16), "New session"),      // as wide as the search box under it, and plainly the main action
     h("label", { class: "sb-searchwrap" }, icon("search", 15), search, h("kbd", null, "Ctrl K")));
   const { navEl, navGrip, draw: drawNav } = createSidebarNav();
@@ -65,14 +68,16 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   const el = h("aside", { class: "sidebar", "aria-label": "Sidebar" }, top, navEl, navGrip, scroll, foot);
 
   function draw(st) {
+    if (grips.busy()) return;      // a section grip is being dragged: drawn again when it is let go
     const route = st.route;
+    hideBtn.hidden = route.dest === "sessions" && !route.draft && (isTermId(route.id) || isMulti(st.mux));      // a chat or the split view has a header with the sidebar toggle in it
     drawNav(st, route);
 
     // each section is built into its own block, then the blocks go in the saved order (an empty one is left out)
     clear(scroll);
     const blocks = Object.fromEntries(["servers", "projects", "earlier", "archive"].map((id) => [id, h("div", { class: "sb-block sb-block--" + id })]));
     const pj = blocks.projects;
-    drawServers(sb, st, blocks.servers);
+    servers.draw(st, blocks.servers);
 
     // projects
     const arch = layout().archived || [], live = visibleChats(st.sessions, arch);
@@ -124,7 +129,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     if (hidden > 0 && !q && !reorder) pj.append(h("button", { class: "sb-more", type: "button", "aria-expanded": String(showAll), onClick: () => { showAll = !showAll; draw(store.get()); } }, showAll ? "Show fewer projects" : "Show " + hidden + " more projects"));
     if (toggles.closed.has("projects") && !q) while (pj.childNodes.length > 1) pj.lastChild.remove();      // folded: the title stays, the projects and their chats go
     const ord = groups.secOrder(); visibleSecs = ord.filter((id) => blocks[id].childNodes.length);
-    for (const id of visibleSecs) scroll.append(blocks[id]);
+    for (const id of visibleSecs) scroll.append(grips.wrap(id, blocks[id], !!q));
     if (emptyText) scroll.append(h("div", { class: "empty-note" }, emptyText));
     if (noneLive) scroll.append(h("div", { class: "empty-note empty-note--live", role: "status" }, h("span", null, q ? "No live chats match " + q : "No chats are live right now."), h("button", { class: "sb-more sb-showall", type: "button", onClick: () => toggles.setLiveOnly(false) }, "Show all")));
     visibleSecs.forEach((id, i) => { const up = blocks[id].querySelector(".sec-up"), dn = blocks[id].querySelector(".sec-dn"); if (up) up.disabled = i === 0; if (dn) dn.disabled = i === visibleSecs.length - 1; });

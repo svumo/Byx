@@ -1,0 +1,16 @@
+▍ Colour
+────────────────────────────────────────────────────────────────────────────────
+ ☐ Colour 
+
+│ Which colour should the chart use for the second series, given the theme is dark
+│ and the first series is already teal?
+
+❯ 1. teal
+     Matches the first series.
+  2. orange
+     Stands out against the dark theme.
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

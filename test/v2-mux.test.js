@@ -4,11 +4,12 @@ const lib = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src",
 
 test("readMux: only real terminal ids, no duplicates, at most four, a bad focus falls back", async () => {
   const M = await lib("mux.js");
-  assert.deepEqual(M.readMux("not json"), { ids: [], groups: [], focus: "", mode: "auto", tabs: {} });
-  const m = M.readMux(JSON.stringify({ ids: ["t1", "t1", "x9", "t2", "t3", "t4", "t5"], focus: "t9", mode: "cols", tabs: { t1: "files", t2: "nope", t7: "web" } }));
-  assert.deepEqual(m.ids, ["t1", "t2", "t3", "t4"]); assert.equal(m.focus, "t1"); assert.equal(m.mode, "cols"); assert.deepEqual(m.tabs, { t1: "files" });
+  assert.deepEqual(M.readMux("not json"), { ids: [], groups: [], focus: "", tree: null, tabs: {} });
+  const m = M.readMux(JSON.stringify({ ids: ["t1", "t1", "x9", "t2", "t3", "t4", "t5"], focus: "t9", tree: { d: "c", k: ["t1", { d: "r", k: ["t2", "t3", "zz"] }, "t4"], s: [1, 2, 1] }, tabs: { t1: "files", t2: "nope", t7: "web" } }));
+  assert.deepEqual(m.ids, ["t1", "t2", "t3", "t4"]); assert.equal(m.focus, "t1"); assert.deepEqual(m.tabs, { t1: "files" });
+  assert.deepEqual(M.leaves(m.tree), ["t1", "t2", "t3", "t4"], "an unknown window in the saved layout is dropped");
   assert.deepEqual(M.readMux(M.saveMux(m)), m, "what is saved reads back the same");
-  assert.equal(M.readMux(JSON.stringify({ mode: "weird" })).mode, "auto");
+  assert.equal(M.readMux(JSON.stringify({ ids: ["t1", "t2"], tree: "nonsense" })).tree, null);
 });
 
 test("open: the current chat becomes the first window, an open chat only takes focus, a full view replaces the focused window", async () => {
@@ -111,16 +112,66 @@ test("wiring: the split view's pieces are connected", async () => {
   const tv = require("./helpers/web-src").viewSource("termView"), app = rd("web/src/app.js"), mx = rd("web/src/ui/mux.js"), sb = require("./helpers/web-src").viewSource("sidebar"), css = rd("web/src/app.css");
   assert.ok(app.includes('key = "mux"') && app.includes("views.mux.update(st, st.mux)") && app.includes("muxFollow(") && app.includes("muxPrune("));
   assert.ok(app.includes("onSplit: besideMenu") && app.includes("openBeside,") && sb.includes("openBeside(s.id)"), "the sidebar row and the chat header both open a chat beside");
-  assert.ok(mx.includes("createTermView(") && mx.includes("createTabContent(") && mx.includes("dropBefore(") && mx.includes('draggable: "true"'), "each window is a chat with its own tabs and can be dragged");
+  assert.ok(mx.includes("createTermView(") && mx.includes("createTabContent(") && mx.includes("onWinMove(") && mx.includes("onLayout(") && mx.includes('draggable: "true"'), "each window is a chat with its own tabs and can be dragged");
   assert.ok(mx.includes("onTabSelect(") && mx.includes("onTabClose(") && mx.includes("onTabAdd(") && app.includes("muxAddTab(") && app.includes("muxCloseTab(") && app.includes("muxActivate("), "each window has a chat-tab strip wired to the state");
   assert.ok(sb.includes("muxAll(mx)"), "a chat behind a tab counts as open in the split (the sidebar marks it and the fold keeps it)");
   assert.ok(css.includes(".ctab.on") && css.includes(".mwin-ctabs"), "the strip is styled");
   assert.ok(css.includes(".mux--dragging .mwin-body { pointer-events: none; }"), "a picture inside a window cannot swallow the drop");
 });
 
-test("gridFor: up to three side by side, four as 2x2, and the two forced modes", async () => {
+test("layout: up to three side by side and four as 2x2 at first, then shaped by drops on any side, sized by the dividers", async () => {
   const M = await lib("mux.js");
-  assert.deepEqual([1, 2, 3, 4].map((n) => M.gridFor(n)), [{ cols: 1, rows: 1 }, { cols: 2, rows: 1 }, { cols: 3, rows: 1 }, { cols: 2, rows: 2 }]);
-  assert.deepEqual(M.gridFor(4, "cols"), { cols: 4, rows: 1 }); assert.deepEqual(M.gridFor(3, "rows"), { cols: 1, rows: 3 }); assert.deepEqual(M.gridFor(9), { cols: 2, rows: 2 });
+  assert.deepEqual(M.defaultTree(["a"]), "a"); assert.deepEqual(M.defaultTree(["a", "b", "c"]), { d: "r", k: ["a", "b", "c"], s: [1, 1, 1] });
+  assert.deepEqual(M.defaultTree(["a", "b", "c", "d"]), { d: "c", k: [{ d: "r", k: ["a", "b"], s: [1, 1] }, { d: "r", k: ["c", "d"], s: [1, 1] }], s: [1, 1] });
+  let t = M.defaultTree(["a", "b", "c"]);
+  t = M.placeBeside(t, "c", "a", "b"); assert.deepEqual(t, { d: "r", k: [{ d: "c", k: ["a", "c"], s: [1, 1] }, "b"], s: [1, 1] }, "c stacked under a");
+  t = M.placeBeside(t, "b", "c", "r"); assert.deepEqual(t, { d: "c", k: ["a", { d: "r", k: ["c", "b"], s: [1, 1] }], s: [1, 1] }, "b beside c: the single-child row folds away");
+  assert.deepEqual(M.placeBeside({ d: "r", k: ["a", "b"], s: [1, 1] }, "c", "a", "l"), { d: "r", k: ["c", "a", "b"], s: [0.75, 0.75, 1.5] }, "same direction: it shares the target's space");
+  assert.equal(M.placeBeside(t, "a", "a", "l"), t);
+  assert.deepEqual(M.resize(t, [1], [3, 1]).k[1].s, [3, 1]);
+  const m = { ...M.emptyMux(), ids: ["t1", "t2", "t3"], groups: [{ u: "t1", chats: ["t1"], active: "t1" }, { u: "t2", chats: ["t2", "t4"], active: "t2" }, { u: "t3", chats: ["t3"], active: "t3" }], focus: "t1" };
+  let r = M.moveWin(m, "t3", "t1", "t"); assert.deepEqual(r.tree, { d: "r", k: [{ d: "c", k: ["t3", "t1"], s: [1, 1] }, "t2"], s: [1, 1] }); assert.equal(r.focus, "t3");
+  r = M.splitTabAt(r, "t4", "t2", "b"); assert.equal(r.groups.length, 4); assert.deepEqual(M.layoutOf(r), { d: "r", k: [{ d: "c", k: ["t3", "t1"], s: [1, 1] }, { d: "c", k: ["t2", "t4"], s: [1, 1] }], s: [1, 1] });
+  assert.equal(M.moveWin(m, "t1", "t1", "l"), m);
+  assert.deepEqual(M.leaves(M.layoutOf({ ...r, tree: "t1" })).sort(), ["t1", "t2", "t3", "t4"], "a window the saved layout lacks is added");
+  // a chat dragged in from the sidebar
+  let o = M.openAt(m, "t9", "t1", "b"); assert.equal(o.focus, "t9"); assert.ok(JSON.stringify(M.layoutOf(o)).includes('{"d":"c","k":["t1","t9"]'), "t9 stacked under t1");
+  o = M.openAt(m, "t4", "t1", "l"); assert.deepEqual(o.groups.find((g) => g.u === "t2").chats, ["t2"], "an open chat moves out of its window"); assert.deepEqual(M.leaves(M.layoutOf(o))[0], "t4");
+  assert.equal(M.openAt(r, "t9", "t1", "r").groups.length, 4, "all four windows taken: it becomes a tab");
   assert.deepEqual(M.setTab({ ...M.emptyMux(), ids: ["t1"], focus: "t1" }, "t1", "web").tabs, { t1: "web" }); assert.equal(M.tabOf(M.emptyMux(), "t1"), "chat");
+});
+
+test("dragging tabs: reorder in a window, move to another window, split off beside a window, and windows merge; refusals leave the state alone", async () => {
+  const M = await lib("mux.js");
+  const chats = (m) => M.groupsOf(m).map((g) => g.chats.join(","));
+  // two windows: [t1,t2,t3] and [t4]
+  let m = M.open(M.emptyMux(), "t4", "t1"); m = M.addTab(m, "t2", "t1"); m = M.addTab(m, "t3", "t1");
+  assert.deepEqual(chats(m), ["t1,t2,t3", "t4"]);
+  // reorder inside the same window
+  let r = M.moveTab(m, "t3", "t1", "t1"); assert.deepEqual(chats(r), ["t3,t1,t2", "t4"]); assert.equal(r.focus, "t3");
+  assert.equal(M.moveTab(m, "t3", "t1", null), m, "dropped where it already is: no change");
+  // move to the other window, at the end
+  r = M.moveTab(m, "t2", "t4", null); assert.deepEqual(chats(r), ["t1,t3", "t4,t2"]); assert.deepEqual([r.ids, r.focus], [["t3", "t2"], "t2"], "the first window keeps showing t3");
+  // the last tab of a window moved away: the window goes
+  r = M.moveTab(m, "t4", "t1", "t2"); assert.deepEqual(chats(r), ["t1,t4,t2,t3"]); assert.equal(M.isMulti(r), true);
+  // split off beside a window (after it), and before the first one
+  r = M.splitTab(m, "t2", "t4", true); assert.deepEqual(chats(r), ["t1,t3", "t4", "t2"]); assert.equal(r.focus, "t2");
+  r = M.splitTab(m, "t2", "t1", false); assert.deepEqual(chats(r), ["t2", "t1,t3", "t4"]);
+  // a lone tab split beside another window just moves its window; onto itself does nothing
+  r = M.splitTab(m, "t4", "t1", false); assert.deepEqual(chats(r), ["t4", "t1,t2,t3"]);
+  assert.equal(M.splitTab(m, "t4", "t4", true), m);
+  // four windows already: a split is refused
+  let full = M.open(m, "t5"); full = M.open(full, "t6"); assert.equal(M.groupsOf(full).length, 4);
+  assert.equal(M.splitTab(full, "t2", "t4", true), full);
+  // merge a whole window (a stack) into another; its showing chat comes to the front
+  r = M.mergeWindow(m, "t4", "t1"); assert.deepEqual(chats(r), ["t1,t2,t3,t4"]); assert.equal(r.focus, "t4"); assert.deepEqual(r.ids, ["t4"]);
+  assert.equal(M.mergeWindow(m, "t1", "t1"), m, "a window onto itself");
+  // the tab limit holds for moves and merges
+  let big = M.open(M.emptyMux(), "t20", "t10"); for (let i = 11; i < 10 + M.TAB_MAX; i++) big = M.addTab(big, "t" + i, "t10");
+  assert.equal(M.groupsOf(big)[0].chats.length, M.TAB_MAX);
+  assert.equal(M.moveTab(big, "t20", "t10", null), big, "a full window takes no more tabs");
+  assert.equal(M.mergeWindow(big, "t20", "t10"), big);
+  const back = M.readMux(M.saveMux(r));
+  assert.deepEqual(M.readMux(M.saveMux(back)), back, "a dragged state saves and reads back, and saving it again changes nothing");
+  assert.deepEqual(M.groupsOf(back).map((g) => g.chats), M.groupsOf(r).map((g) => g.chats), "the same windows and tabs come back");
 });

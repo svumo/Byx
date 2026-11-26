@@ -17,6 +17,7 @@ const TABBAR = /^\s*(?:←\s+)?[☐☒]\s+\S/;
 const BOX = /^\[([ ✔xX✓])\]\s+(.*)$/;
 
 const clean = (s) => String(s || "").replace(/\s+/g, " ").trim();
+const QUOTE = /^\s*[│┃▌▍▎▏|]\s?/;      // the bar some renderers draw down the left of a quoted question
 
 /** "←  ☒ Colour  ☐ Size  ✔ Submit  →" -> [{ label, done }] (the Submit tab is left out) */
 function tabsOf(line) {
@@ -31,9 +32,11 @@ function questionDialog(L, footer) {
   if (bar < 0) return null;
   let q = bar + 1; while (q < footer && !L[q].trim()) q++;
   if (q >= footer) return null;
-  const question = clean(L[q]);
+  // the question runs until the first option: a long one wraps onto more lines, and each may carry the quote bar
+  let first = q + 1; while (first < footer && !(OPT.exec(L[first]) && +OPT.exec(L[first])[2] === 1)) first++;
+  const question = clean(L.slice(q, first).map((l) => l.replace(QUOTE, "")).filter((l) => l.trim() && !RULE.test(l)).join(" ")).slice(0, 600);
   const options = []; let submitRow = false, cursor = null, cur = null;
-  for (let i = q + 1; i < footer; i++) {
+  for (let i = first; i < footer; i++) {
     const line = L[i]; if (!line.trim() || RULE.test(line)) continue;
     const m = OPT.exec(line);
     if (m && +m[2] === options.length + 1) {

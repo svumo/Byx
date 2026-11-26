@@ -1,0 +1,61 @@
+// The sidebar's extras (web/src/lib/sidebarPrefs.js): server folders and order, project colours.
+const test = require("node:test"), assert = require("node:assert/strict"), path = require("path"), { pathToFileURL } = require("url");
+const lib = () => import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "sidebarPrefs.js")).href);
+const S = (...a) => a.map((alias) => ({ alias }));
+
+test("servers: folders, order and drops", async () => {
+  const P = await lib();
+  let lay = { ...P.addFolder({}, "Lab") };
+  assert.deepEqual(lay.serverFolders, ["Lab"]);
+  assert.match(P.addFolder(lay, "lab").error, /already/); assert.match(P.addFolder(lay, "  ").error, /name/); assert.match(P.addFolder(lay, "a=b").error, /=/);
+  const all = ["a", "b", "c", "d"], servers = S(...all);
+  // drop c into Lab, then d into Lab before c
+  lay = { ...lay, ...P.dropServer(lay, all, "c", "Lab", null) };
+  lay = { ...lay, ...P.dropServer(lay, all, "d", "Lab", "c") };
+  let t = P.serverTree(servers, lay);
+  assert.deepEqual(t.top.map((s) => s.alias), ["a", "b"]); assert.deepEqual(t.folders.map((f) => [f.name, f.servers.map((s) => s.alias)]), [["Lab", ["d", "c"]]]);
+  // b before a at the top; This computer drop = before the first top server
+  lay = { ...lay, ...P.dropServer(lay, all, "b", "", "a") };
+  assert.deepEqual(P.serverTree(servers, lay).top.map((s) => s.alias), ["b", "a"]);
+  // c back out to the top, at the end
+  lay = { ...lay, ...P.dropServer(lay, all, "c", "", null) };
+  t = P.serverTree(servers, lay); assert.deepEqual(t.top.map((s) => s.alias), ["b", "a", "c"]); assert.deepEqual(t.folders[0].servers.map((s) => s.alias), ["d"]);
+  // hidden ones are left out; a new server ssh adds later follows the saved ones
+  assert.deepEqual(P.serverTree([...servers, { alias: "e" }], lay, new Set(["a"])).top.map((s) => s.alias), ["b", "c", "e"]);
+  // folders move and go; their servers return to the top
+  lay = { ...lay, ...P.addFolder(lay, "Work") }; lay = { ...lay, ...P.moveFolder(lay, "Work", "Lab") };
+  assert.deepEqual(lay.serverFolders, ["Work", "Lab"]);
+  lay = { ...lay, ...P.removeFolder(lay, "Lab") };
+  t = P.serverTree(servers, lay); assert.deepEqual(t.folders.map((f) => f.name), ["Work"]); assert.ok(t.top.some((s) => s.alias === "d"));
+});
+
+test("custom project colours: the ones in use that are not in the named list, once each", async () => {
+  const P = await lib();
+  let lay = P.setProjectColor({}, "/a", "#123ABC");
+  lay = { ...lay, ...P.setProjectColor(lay, "/b", "#46d6c8") };
+  lay = { ...lay, ...P.setProjectColor(lay, "/c", "#123abc") };
+  assert.deepEqual(P.customColors(lay), ["#123abc"]);
+  assert.deepEqual(P.customColors({}), []);
+});
+
+test("project colours: by folder (the longest match), by name, cleared with Default", async () => {
+  const P = await lib();
+  let lay = P.setProjectColor({}, "D:\\work\\proj\\", "#EF5B5B");
+  lay = { ...lay, ...P.setProjectColor(lay, "/srv/projects/app", "#5b8def") };
+  const map = P.colorMap(lay), projects = [{ name: "app", path: "/srv/projects/app" }];
+  assert.equal(P.colorFor(map, projects, "d:/work/proj"), "#ef5b5b");
+  assert.equal(P.colorFor(map, projects, "/srv/projects/app/src"), "#5b8def", "a folder inside the project");
+  assert.equal(P.colorFor(map, projects, "/srv/projects/apple"), null, "a name that only starts the same is another folder");
+  assert.equal(P.colorFor(map, projects, "app"), "#5b8def", "by project name");
+  assert.equal(P.setProjectColor(lay, "/srv/projects/app", "nonsense").projectColors.length, 1, "a bad colour clears it");
+  assert.deepEqual(P.setProjectColor({}, "", "#000000"), {});
+});
+
+test("project paths: Windows paths ignore case, Linux and macOS paths keep it", async () => {
+  const P = await lib();
+  assert.equal(P.normPath("D:\\Work\\Proj\\"), "d:/work/proj"); assert.equal(P.normPath("d:/WORK/proj"), "d:/work/proj");
+  assert.equal(P.normPath("/srv/App/"), "/srv/App"); assert.notEqual(P.normPath("/srv/App"), P.normPath("/srv/app"));
+  let lay = P.setProjectColor({}, "/srv/App", "#ef5b5b");
+  assert.equal(P.colorFor(P.colorMap(lay), [], "/srv/app"), null, "another folder that differs only in case has no colour");
+  assert.equal(P.colorFor(P.colorMap(lay), [], "/srv/App/src"), "#ef5b5b");
+});

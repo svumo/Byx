@@ -1,6 +1,7 @@
 // The chips under a terminal chat's composer (ui/termView.js): the model, the permission mode, the account (which opens "carry this chat on
 // in a new chat") and, at full size, the project. Each change goes to the server as one v2_term_* message.
 import { clear, put } from "../lib/dom.js";
+import { projColor, projName } from "../lib/projColor.js";
 import { icon } from "../lib/icons.js";
 import { chip, menu } from "../components.js";
 import { modelItems, modeItems, modelChipLabel, modeLabel, changeBlocked, modelMessage, modeMessage, changeNote, carryOnItems, carryOnMessage } from "../lib/termControls.js";
@@ -21,7 +22,7 @@ export function createTermChips(v, { composer }) {
       chip({ label: [modeLabel(s.permissionMode), " ", icon("chevron", 12)], title: modeWhy || "Change the permission mode (the terminal restarts and the conversation carries on)", onClick: (e) => (modeWhy ? v.flash("err", modeWhy) : openModeMenu(e.currentTarget, s)) }),
       acct ? chip({ label: [acct, " ", icon("chevron", 12)], dot: accountColor(acct), title: "The " + v.who(s) + " account this chat runs on, for good. Open to carry the chat on in a NEW chat on another account", onClick: (e) => openCarryMenu(e.currentTarget, s) })
         : chip({ label: "account unknown", title: "The server did not say which account this terminal runs on", disabled: true }),
-      v.narrow.matches || v.compact ? null : chip({ label: baseName(s.cwd) || "Home", title: s.cwd, disabled: true, dot: "var(--proj)" }));     // on a phone the project is already under the title; a split window has it in its bar
+      v.narrow.matches || v.compact ? null : chip({ label: baseName(s.cwd) || "Home", title: s.cwd, disabled: true, dot: projColor(s.cwd), dotTitle: projName(s.cwd) || null }));     // on a phone the project is already under the title; a split window has it in its bar
   }
 
   // A new chat on an account the person picks (the same one, or another of their own), started with a note of the last turns and the newest compaction summary.

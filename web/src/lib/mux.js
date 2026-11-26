@@ -1,19 +1,17 @@
 // The multiplexer: several chats open at once, in windows. Pure state and layout rules (unit-tested in node); ui/mux.js draws it.
 // A window holds one or more chats as tabs (like browser tabs): one is showing, the others wait behind their tab. A chat is in one window only.
 // State: { ids: [the chat showing in each window, in window order], groups: [{ u: window key, chats: [its chats, tab order], active }] (parallel to ids),
-//          focus: the chat of the window the route points at, mode: "auto" | "cols" | "rows", tabs: { chat id: panel tab } }.
+//          focus: the chat of the window the route points at, tree: the layout (see layoutOf), tabs: { chat id: panel tab } }.
 // Saved per browser (localStorage). Two or more windows (or one window with two or more chats) = the split view; fewer = the normal single chat.
 import { isTermId } from "./termData.js";
 
 export const MUX_MAX = 4;          // windows
 export const TAB_MAX = 8;          // chats in one window
-export const MUX_MODES = ["auto", "cols", "rows"];
-export const MUX_MODE_LABEL = { auto: "Auto grid", cols: "Side by side", rows: "Stacked" };
 /** The tabs of one window: the chat itself, then what the side panel offers (each one a full tab here, not a cramped panel). */
 export const WIN_TABS = [["chat", "Chat"], ["context", "Context"], ["web", "Browser"], ["terminals", "Terminals"], ["files", "Files"], ["process", "Process"]];
 const TAB_IDS = WIN_TABS.map((t) => t[0]);
 
-export const emptyMux = () => ({ ids: [], groups: [], focus: "", mode: "auto", tabs: {} });
+export const emptyMux = () => ({ ids: [], groups: [], focus: "", tree: null, tabs: {} });
 
 const grp = (id, u) => ({ u: u || id, chats: [id], active: id });
 /** The windows of a state. A state that only has ids (an older save, a hand-made one) gets one chat per window. */
@@ -34,7 +32,7 @@ function build(m, groups, over = {}) {
   const tabs = Object.fromEntries(Object.entries(over.tabs || m.tabs || {}).filter(([k]) => open.includes(k)));
   return { ...m, ...over, groups, ids, focus: ids.includes(focus) ? focus : ids[0] || "", tabs };
 }
-export const endSplit = (m) => ({ ...m, ids: [], groups: [], focus: "", tabs: {} });
+export const endSplit = (m) => ({ ...m, ids: [], groups: [], focus: "", tree: null, tabs: {} });
 
 /** The saved text -> a valid state (unknown ids, duplicates and extra windows or tabs are dropped; an older save of just ids still reads). */
 export function readMux(raw) {
@@ -50,9 +48,10 @@ export function readMux(raw) {
   else for (const id of Array.isArray(v.ids) ? v.ids : []) { if (groups.length >= MUX_MAX) break; const x = take([id], id); if (x) groups.push(x); }
   const ids = groups.map((g) => g.active), open = groups.flatMap((g) => g.chats);
   const tabs = {}; if (v.tabs && typeof v.tabs === "object") for (const id of open) if (TAB_IDS.includes(v.tabs[id])) tabs[id] = v.tabs[id];
-  return { ids, groups, focus: ids.includes(v.focus) ? v.focus : ids[0] || "", mode: MUX_MODES.includes(v.mode) ? v.mode : "auto", tabs };
+  const tree = v.tree != null && groups.length ? clean(v.tree, new Set(groups.map((g) => g.u)), new Set()) : null;
+  return { ids, groups, focus: ids.includes(v.focus) ? v.focus : ids[0] || "", tree, tabs };
 }
-export const saveMux = (m) => JSON.stringify({ ids: m.ids, groups: groupsOf(m).map((g) => ({ u: g.u, chats: g.chats, active: g.active })), focus: m.focus, mode: m.mode, tabs: m.tabs });
+export const saveMux = (m) => JSON.stringify({ ids: m.ids, groups: groupsOf(m).map((g) => ({ u: g.u, chats: g.chats, active: g.active })), focus: m.focus, tree: m.tree ? layoutOf(m) : null, tabs: m.tabs });
 
 /** The split view is showing: two or more windows, or one window with two or more chats behind tabs. */
 export function isMulti(m) { if (!m) return false; const gs = groupsOf(m); return gs.length >= 2 || (gs.length === 1 && gs[0].chats.length >= 2); }
@@ -134,18 +133,141 @@ export function move(m, id, beforeId) {
   return rest.map((g) => g.u).join() === gs.map((g) => g.u).join() ? m : build(m, rest);
 }
 
+/**
+ * Drag a chat tab onto a window's tab strip: `id` leaves its window and becomes a tab of the window that holds `toId`, placed before the chat `beforeId`
+ * (null = last), and shows. The same window reorders it. A window left with no tabs goes away. A full target window refuses (the state is returned as it was).
+ */
+export function moveTab(m, id, toId, beforeId = null) {
+  const gs = copyG(groupsOf(m)), from = findGroup(gs, id), to = findGroup(gs, toId);
+  if (from < 0 || to < 0 || id === beforeId) return m;
+  if (from !== to && gs[to].chats.length >= TAB_MAX) return m;
+  const src = gs[from], at = src.chats.indexOf(id);
+  src.chats.splice(at, 1);
+  if (src.active === id && src.chats.length) src.active = src.chats[Math.min(at, src.chats.length - 1)];
+  const dst = gs[to], bi = beforeId == null ? -1 : dst.chats.indexOf(beforeId);
+  dst.chats.splice(bi < 0 ? dst.chats.length : bi, 0, id); dst.active = id;
+  const next = build(m, gs, { focus: id });
+  return saveMux(next) === saveMux(m) ? m : next;
+}
+
+/** Drag a chat tab onto a window's left/right (or top/bottom) half: it leaves its window and opens in a window of its own, before or after the window that holds `nearId`. All windows taken: refused. */
+export function splitTab(m, id, nearId, after) {
+  const gs = copyG(groupsOf(m)), from = findGroup(gs, id), near = findGroup(gs, nearId);
+  if (from < 0 || near < 0) return m;
+  if (gs[from].chats.length < 2) return from === near ? m : move(m, id, dropBefore(gs.map((g) => g.active), gs[near].active, after));      // a lone tab: the window itself moves
+  if (gs.length >= MUX_MAX) return m;
+  const src = gs[from], at = src.chats.indexOf(id);
+  src.chats.splice(at, 1);
+  if (src.active === id) src.active = src.chats[Math.min(at, src.chats.length - 1)];
+  const g = grp(id, freshU(gs, id)), ni = gs.indexOf(gs[near]);
+  gs.splice(after ? ni + 1 : ni, 0, g);
+  return build(m, gs, { focus: id });
+}
+
+/** Drag a window (its grip) onto another window's tab strip: every tab of the one holding `id` joins the one holding `toId`, its showing chat in front. Over the tab limit: refused. */
+export function mergeWindow(m, id, toId) {
+  const gs = copyG(groupsOf(m)), from = findGroup(gs, id), to = findGroup(gs, toId);
+  if (from < 0 || to < 0 || from === to || gs[from].chats.length + gs[to].chats.length > TAB_MAX) return m;
+  gs[to].chats.push(...gs[from].chats); gs[to].active = gs[from].active;
+  return build(m, gs.filter((_, i) => i !== from), { focus: gs[from].active });
+}
+
 /** The page's route now points at `routeId`. An open chat (showing or behind a tab): it comes forward and takes focus. Another chat while split: it opens as a new tab of the focused window. */
 export function follow(m, routeId) {
   if (!isMulti(m) || !isTermId(routeId)) return m;
   return addTab(m, routeId, m.focus);
 }
 
-/** Rows and columns for n windows. auto: up to three side by side, four as two by two. */
-export function gridFor(n, mode = "auto") {
-  n = Math.max(1, Math.min(MUX_MAX, n | 0));
-  if (mode === "rows") return { cols: 1, rows: n };
-  if (mode === "cols" || n <= 3) return { cols: n, rows: 1 };
-  return { cols: 2, rows: 2 };
+// ---- The layout: a tree the person shapes by dragging (no fixed modes). A leaf is a window key (groups[].u); a node is
+// { d: "r" (side by side) | "c" (stacked), k: [children], s: [their sizes, any positive numbers, used as flex weights] }.
+const isNode = (n) => !!n && typeof n === "object" && (n.d === "r" || n.d === "c") && Array.isArray(n.k);
+const sum = (a) => a.reduce((x, y) => x + y, 0);
+/** A tree with only the windows in `want` (each once): empty nodes go, a node with one child becomes that child, a node inside one of its own direction is flattened. null = nothing left. */
+function clean(n, want, seen, depth = 0) {
+  if (typeof n === "string") { if (!want.has(n) || seen.has(n)) return null; seen.add(n); return n; }
+  if (!isNode(n) || depth > 8) return null;
+  const ss = Array.isArray(n.s) && n.s.length === n.k.length ? n.s : null, k = [], s = [];
+  n.k.forEach((c, i) => {
+    const x = clean(c, want, seen, depth + 1); if (x == null) return;
+    const sz = ss && Number.isFinite(ss[i]) && ss[i] > 0 ? ss[i] : 1;
+    if (isNode(x) && x.d === n.d) { const t = sum(x.s); x.k.forEach((cc, j) => { k.push(cc); s.push(sz * x.s[j] / t); }); }
+    else { k.push(x); s.push(sz); }
+  });
+  if (!k.length) return null;
+  if (k.length === 1) return k[0];
+  const t = sum(s); return { d: n.d, k, s: s.map((x) => Math.round((x * k.length / t) * 1000) / 1000) };      // sizes kept around 1 each
+}
+/** The window keys in a tree, in reading order. */
+export const leaves = (n) => (typeof n === "string" ? [n] : isNode(n) ? n.k.flatMap(leaves) : []);
+/** A first layout for n windows: up to three side by side, four as two by two. */
+export function defaultTree(us) {
+  if (us.length === 1) return us[0];
+  if (us.length === 4) return { d: "c", k: [{ d: "r", k: [us[0], us[1]], s: [1, 1] }, { d: "r", k: [us[2], us[3]], s: [1, 1] }], s: [1, 1] };
+  return { d: "r", k: us.slice(), s: us.map(() => 1) };
+}
+/** The layout to draw: the saved tree cleaned against the open windows; a window it does not have yet goes on the right. null = no windows. */
+export function layoutOf(m) {
+  const us = groupsOf(m).map((g) => g.u); if (!us.length) return null;
+  let t = m.tree != null ? clean(m.tree, new Set(us), new Set()) : null;
+  if (t == null) return defaultTree(us);
+  for (const u of us) {
+    if (leaves(t).includes(u)) continue;
+    t = isNode(t) && t.d === "r" ? { ...t, k: [...t.k, u], s: [...t.s, sum(t.s) / t.s.length] } : { d: "r", k: [t, u], s: [1, 1] };
+  }
+  return t;
+}
+/**
+ * Put window `u` on one side ("l", "r", "t", "b") of window `target`: it leaves its old place, and the target's space is shared with it
+ * (a row for l/r, a stack for t/b; next to the target when its parent already runs that way).
+ */
+export function placeBeside(tree, u, target, side) {
+  if (u === target || !leaves(tree).includes(target)) return tree;
+  const rest = clean(tree, new Set(leaves(tree).filter((x) => x !== u)), new Set());
+  if (rest == null) return u;
+  const d = side === "l" || side === "r" ? "r" : "c", before = side === "l" || side === "t";
+  const ins = (n) => {
+    if (n === target) return { d, k: before ? [u, n] : [n, u], s: [1, 1] };
+    if (!isNode(n)) return n;
+    const i = n.k.indexOf(target);
+    if (i >= 0 && n.d === d) { const k = n.k.slice(), s = n.s.slice(), half = s[i] / 2; k.splice(before ? i : i + 1, 0, u); s.splice(i, 1, half, half); return { ...n, k, s }; }
+    return { ...n, k: n.k.map(ins) };
+  };
+  const out = ins(rest);
+  return clean(out, new Set(leaves(out)), new Set());
+}
+/** New sizes for the node at `path` (child indexes from the root), as a divider was dragged. */
+export function resize(tree, path, s) {
+  if (!path.length) return isNode(tree) && s.length === tree.k.length ? { ...tree, s: s.slice() } : tree;
+  if (!isNode(tree)) return tree;
+  const [i, ...more] = path; return { ...tree, k: tree.k.map((c, j) => (j === i ? resize(c, more, s) : c)) };
+}
+const uOf = (m, id) => { const g = groupsOf(m).find((x) => x.chats.includes(id)); return g ? g.u : ""; };
+/** Drag a window (its grip) onto a side of another window. */
+export function moveWin(m, id, toId, side) {
+  const a = uOf(m, id), b = uOf(m, toId);
+  if (!a || !b || a === b) return m;
+  const tree = placeBeside(layoutOf(m), a, b, side);
+  return JSON.stringify(tree) === JSON.stringify(layoutOf(m)) ? m : { ...m, tree, focus: groupsOf(m).find((g) => g.u === a).active };
+}
+/** A chat dragged in from the sidebar onto a side of the window holding `toId`: open already, it moves there like a dragged tab; else it opens in a window of its own there (all windows taken: a tab of that window). */
+export function openAt(m, id, toId, side) {
+  if (!isTermId(id) || !uOf(m, toId)) return m;
+  if (uOf(m, id)) return splitTabAt(m, id, toId, side);
+  const gs = copyG(groupsOf(m));
+  if (gs.length >= MUX_MAX) return addTab(m, id, toId);
+  const g = grp(id, freshU(gs, id)); gs.push(g);
+  const r = build(m, gs, { focus: id });
+  return { ...r, tree: placeBeside(layoutOf(r), g.u, uOf(r, toId), side) };
+}
+/** Drag a chat tab onto a side of a window: it opens in a window of its own there (a lone tab moves its whole window). All windows taken: refused. */
+export function splitTabAt(m, id, nearId, side) {
+  const gs = groupsOf(m), from = gs.find((g) => g.chats.includes(id));
+  if (!from) return m;
+  if (from.chats.length < 2) return moveWin(m, id, nearId, side);
+  const r = splitTab(m, id, nearId, side === "r" || side === "b");
+  if (r === m) return m;
+  const nu = uOf(r, id), tu = uOf(r, nearId);
+  return { ...r, tree: placeBeside(layoutOf(r), nu, tu, side) };
 }
 
 /** Where a dropped window goes: `over` is the window under the pointer, `after` is true in its right half. -> the id to put it before (null = last). */

@@ -1,6 +1,7 @@
 // The header of a terminal chat (ui/termView.js): the title, the project, the status with its running clock, context and cost, Stop,
 // the split and details-panel buttons and the Chat/Terminal switch. Three layouts: a split window (compact), a phone, a desktop.
 import { h, clear, put } from "../lib/dom.js";
+import { projColor } from "../lib/projColor.js";
 import { icon } from "../lib/icons.js";
 import { chip, meter, sidebarToggle } from "../components.js";
 import { baseName, duration } from "../lib/group.js";
@@ -26,7 +27,7 @@ export function createTermHead(v, { head, tabs, onTogglePanel, onSplit, compact 
     const panelBtn = h("button", { class: "iconbtn", type: "button", "aria-label": "Details: files, context, processes", title: "Details and files", onClick: onTogglePanel }, icon("panel", 18));
     const splitBtn = onSplit ? h("button", { class: "iconbtn", type: "button", "aria-label": "Open another chat beside this one", title: "Open another chat beside this one", onClick: (e) => onSplit(e.currentTarget, v.id()) }, icon("layout", 18)) : null;
     const titleEl = (kids) => h("div", { class: "chat-title" }, h("b", null, s.title || s.name || v.who(s) + " terminal"), h("div", { class: "chat-sub" }, ...kids));
-    const projChip = chip({ label: proj || baseName(s.cwd) || "Home", dot: proj ? "var(--proj)" : "var(--tx3)", title: s.cwd });
+    const projChip = chip({ label: proj || baseName(s.cwd) || "Home", dot: proj ? projColor(s.cwd) : "var(--tx3)", dotTitle: proj || null, title: s.cwd });
     if (compact) {
       // A multiplexer window: status, context and cost, Stop and the Chat/Terminal switch. Title, close and the window's tabs are the bar above.
       put(head, pill, ...usageBits, h("span", { class: "grow" }), stopBtn, tabs);

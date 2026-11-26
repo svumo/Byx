@@ -273,3 +273,29 @@
 .side-w { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--tx3); }
 .side-e { font-size: 13px; color: var(--err); overflow-wrap: anywhere; }
 .side-f { display: flex; align-items: center; font-size: 12px; color: var(--tx3); font-variant-numeric: tabular-nums; }
+
+/* ---- the "needs you" card joined to the composer: one framed piece, the card on top (rounded top corners), a hairline, the composer below.
+   Tighter than before: a smaller header, slimmer options, the description in the same row's smaller text. The frame is amber while it waits for you. */
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not(:empty), > .tflash:not([hidden]))) .tneeds { margin-bottom: 0; border-width: 1.5px; border-bottom: 0; border-radius: var(--r-l) var(--r-l) 0 0; background: var(--bg2); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not(:empty), > .tflash:not([hidden]))) .composer { border-top-left-radius: 0; border-top-right-radius: 0; border-color: color-mix(in srgb, var(--warn) 50%, transparent); border-top: 1px solid var(--line); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not(:empty), > .tflash:not([hidden]))):has(.composer:focus-within) .tneeds { border-color: var(--run); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not(:empty), > .tflash:not([hidden]))) .composer:focus-within { border-color: var(--run); border-top-color: var(--line); }
+.tneeds { padding: 10px 12px; gap: 8px; max-height: 46vh; overflow-y: auto; scrollbar-width: none; }
+.tneeds::-webkit-scrollbar { display: none; }
+.tneeds-h { gap: 8px; }
+.tneeds-h b { font-size: 13.5px; }
+.tneeds-t { font-size: 12px; }
+.qf { gap: 10px; }
+.qf-q { gap: 6px; }
+.qf-chip { font-size: 11px; padding: 1px 8px; }
+.qf-text-q { font-size: 13.5px; line-height: 1.4; }
+.qf-opts { gap: 4px; }
+.qf-opt { min-height: 36px; padding: 6px 10px; gap: 9px; border-radius: 8px; align-items: center; }
+.qf-opt:has(small) { align-items: flex-start; }
+.qf-opt:hover { border-color: var(--line2); }
+.qf-opt input[type="checkbox"], .qf-opt input[type="radio"] { width: 16px; height: 16px; margin: 1px 0 0; }
+.qf-t { gap: 0; }
+.qf-t b { font-size: 13px; }
+.qf-t small { font-size: 12px; line-height: 1.35; }
+.qf-opt--other .qf-text { height: 30px; font-size: 13px; }
+@media (max-width: 899px) { .qf-opt { min-height: 44px; } .qf-opt--other .qf-text { height: 40px; font-size: 16px; } }

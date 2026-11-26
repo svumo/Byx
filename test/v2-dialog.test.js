@@ -16,6 +16,14 @@ test("single-select question (fullscreen renderer): header, question, options wi
   assert.equal(d.cursor, 1); assert.equal(d.submitRow, false);
 });
 
+test("a question that wraps onto more lines is read whole, without the quote bar down its left", () => {
+  const d = parseScreen(rows("question-wrapped-quoted.txt"));
+  assert.equal(d.kind, "question"); assert.equal(d.header, "Colour");
+  assert.equal(d.question, "Which colour should the chart use for the second series, given the theme is dark and the first series is already teal?");
+  assert.deepEqual(d.options.map((o) => o.label), ["teal", "orange", "Type something.", "Chat about this"]);
+  assert.equal(d.options[0].description, "Matches the first series.");
+});
+
 test("the cursor row follows the arrows, and typed text shows in the free-text row", () => {
   assert.equal(parseScreen(rows("question-single-cursor2.txt")).cursor, 2);
   const t = parseScreen(rows("question-single-other-typed.txt")); assert.equal(t.cursor, 4); assert.equal(t.options[3].label, "teal"); assert.equal(t.options[3].other, false, "once typed it no longer reads 'Type something'");

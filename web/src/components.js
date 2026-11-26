@@ -8,8 +8,8 @@ import { createArms } from "./lib/armed.js";
 export const statusDot = (status, title) => h("span", { class: "dot dot--" + status, title: title || status, role: "img", "aria-label": status });
 
 /** Neutral chip with an optional small coloured dot. Pass onClick to make it a button. */
-export function chip({ label, dot, title, onClick, disabled, on, mono }) {
-  const kids = [dot ? h("span", { class: "dot", style: { background: dot } }) : null, label, mono ? h("span", { class: "mono" }, mono) : null];
+export function chip({ label, dot, dotTitle, title, onClick, disabled, on, mono }) {
+  const kids = [dot ? h("span", { class: "dot", title: dotTitle || null, style: { background: dot } }) : null, label, mono ? h("span", { class: "mono" }, mono) : null];
   const props = { class: "chip" + (on ? " chip--on" : ""), title };
   if (onClick && !disabled) return h("button", { ...props, type: "button", onClick }, ...kids);
   return h("span", { ...props, "aria-disabled": disabled ? "true" : null }, ...kids);
@@ -83,8 +83,8 @@ export function menu(anchor, items, onPick) {
   const el = h("div", { class: "menu", role: "menu" });
   for (const it of items) {
     if (it.title) { el.append(h("div", { class: "menu-title" }, it.title)); continue; }
-    el.append(h("button", { type: "button", role: "menuitem", "aria-selected": it.selected ? "true" : null, onClick: () => { closeMenu(); onPick(it); } },
-      it.dot ? h("span", { class: "dot", style: { background: it.dot } }) : null, it.label, it.hint ? h("small", null, it.hint) : null));
+    el.append(h("button", { type: "button", role: "menuitem", class: it.cls || null, "aria-selected": it.selected ? "true" : null, onClick: () => { closeMenu(); onPick(it); } },
+      it.dot ? h("span", { class: "dot", style: { background: it.dot } }) : null, h("span", { class: "menu-l" }, it.label), it.hint ? h("small", null, it.hint) : null));
   }
   document.body.append(el);
   const r = anchor.getBoundingClientRect(), mh = el.offsetHeight, mw = el.offsetWidth;

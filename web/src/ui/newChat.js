@@ -3,6 +3,7 @@
 // `v2_term_create` (account, folder, model, mode and the first message in one go) and opens the terminal chat it answers with.
 // Plan mode starts the terminal in plan mode. The model choices and the message shape live in lib/newChatModels.js.
 import { h, clear, put } from "../lib/dom.js";
+import { projColor } from "../lib/projColor.js";
 import { icon } from "../lib/icons.js";
 import { chip, segmented, menu, topbar } from "../components.js";
 import { createComposer } from "./composer.js";
@@ -88,7 +89,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor }) {
     const proj = projectOf(project, st.projects), issue = st.projects.length ? folderIssue(project, st.projects) : "";     // a folder from an older visit that is not a project: said here, not at the first failed Start
     put(ctxRow,
       chip({ label: ["This computer"], title: "Where the chat runs.", disabled: true }),
-      chip({ label: [proj ? proj.name : project ? baseName(project) : "Default folder", " ", icon("chevron", 12)], dot: "var(--proj)", title: project || "Your home folder", onClick: () => pickFolder() }),
+      chip({ label: [proj ? proj.name : project ? baseName(project) : "Default folder", " ", icon("chevron", 12)], dot: projColor(project || (proj && proj.name)), dotTitle: proj ? proj.name : null, title: project || "Your home folder", onClick: () => pickFolder() }),
       project ? h("span", { class: "mono ctx-path" }, project) : null,
       issue ? h("span", { class: "hero-msg err", role: "alert" }, issue) : null,
       chip({ label: ["Worktree off"], title: "Run in a separate git worktree. Not available from this screen yet.", disabled: true }));

@@ -2,6 +2,7 @@
 // which starts a NEW terminal that is given a hand-off note made from the last turns (the server builds it, see terminal-bridge.js opContinue).
 // There is no composer, no chips and no running state: nothing is running this chat any more.
 import { h, clear, put } from "../lib/dom.js";
+import { projColor } from "../lib/projColor.js";
 import { icon } from "../lib/icons.js";
 import { chip, menu, menuButton } from "../components.js";
 import { getJson } from "../lib/socket.js";
@@ -30,7 +31,7 @@ export function createEarlierChatView({ ws, bus, getState, nav, noteFor }) {
     put(head,
       menuButton(),
       h("div", { class: "chat-title" }, h("b", null, row ? earlierTitle(row) : "Earlier chat"), h("div", { class: "chat-sub" },
-        row && row.cwd ? chip({ label: proj ? proj.name : baseName(row.cwd) || "Home", dot: proj ? "var(--proj)" : "var(--tx3)", title: row.cwd }) : null,
+        row && row.cwd ? chip({ label: proj ? proj.name : baseName(row.cwd) || "Home", dot: proj ? projColor(row.cwd) : "var(--tx3)", dotTitle: proj ? proj.name : null, title: row.cwd }) : null,
         row && row.model ? chip({ label: row.model, title: "The model used last", disabled: true }) : null,
         row && row.at ? chip({ label: earlierWhen(row.at), title: "Last written", disabled: true }) : null)),
       h("span", { class: "grow" }),

@@ -2,13 +2,27 @@
 // and the two folders at the bottom: Earlier chats (read-only history) and Archived (with one-tap clean-up of old stopped chats).
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { statusDot } from "../components.js";
+import { statusDot, menu } from "../components.js";
+import { PROJECT_COLORS, setProjectColor, colorMap, normPath, customColors } from "../lib/sidebarPrefs.js";
+import { projColor } from "../lib/projColor.js";
 import { EARLIER_ROUTE, earlierHash, earlierTitle, filterEarlierChats } from "../lib/earlierChats.js";
 import { RULES, termKey, earlierKey, setArchived, archivedChats, visibleEarlier, archivedEarlier, staleTermKeys, staleEarlierKeys, OLD_DAYS } from "../lib/archive.js";
 import { sectionOrder, moveSection, dropSection } from "../lib/layout.js";
 import { baseName, sessionTitle, relTime, shiftKey, moveBefore } from "../lib/group.js";
 
 /** sb: the sidebar's state and actions (createSidebar in sidebar.js). */
+// "Custom colour…": the browser's own colour picker, opened beside the project's row. The colour is kept when the picker closes on a choice.
+function pickColor(anchor, start, onPick) {
+  const r = anchor.getBoundingClientRect();
+  const inp = h("input", { type: "color", value: start, "aria-label": "Custom colour", tabindex: "-1", style: { position: "fixed", left: r.left + "px", top: r.bottom + "px", width: "1px", height: "1px", opacity: "0", border: "0", padding: "0" } });
+  const done = () => { inp.remove(); };
+  inp.addEventListener("change", () => { onPick(inp.value); done(); });
+  inp.addEventListener("blur", () => setTimeout(done, 0));
+  document.body.append(inp);
+  if (typeof inp.showPicker === "function") { try { inp.showPicker(); return; } catch { /* not allowed here: fall back to a click */ } }
+  inp.click();
+}
+
 export function createSidebarGroups(sb) {
   let secDrag = null, dragKey = null;                                               // what is being dragged: a section, a project
   let archOpen = false;                                                             // the "Archived" group at the bottom: folded until opened
@@ -36,13 +50,22 @@ export function createSidebarGroups(sb) {
     const move = (keys) => sb.setLayout({ order: keys });
     const ph = h("div", { class: "ph" + (orderKeys ? " ph--movable" : "") },
       h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { const c = new Set(sb.layout().collapsed); if (c.has(g.key)) c.delete(g.key); else c.add(g.key); sb.setLayout({ collapsed: [...c] }); } },
-        h("span", { class: "dot dot--sq", style: { background: g.project ? "var(--proj)" : "var(--tx3)" } }), h("span", { class: "ph-t" }, g.name)),
+        h("span", { class: "dot dot--sq", title: g.name, style: { background: g.project ? projColor(g.path) : "var(--tx3)" } }), h("span", { class: "ph-t" }, g.name)),
       sb.reorder() && orderKeys
         ? h("span", { class: "ph-move" },
           h("button", { class: "pm pm--up", type: "button", "aria-label": "Move " + g.name + " up", disabled: orderKeys[0] === g.key, onClick: () => move(shiftKey(orderKeys, g.key, -1)) }, icon("chevron", 15)),
           h("button", { class: "pm", type: "button", "aria-label": "Move " + g.name + " down", disabled: orderKeys[orderKeys.length - 1] === g.key, onClick: () => move(shiftKey(orderKeys, g.key, 1)) }, icon("chevron", 15)))
         : [h("span", { class: "pc" }, String(count)),
           g.project ? h("button", { class: "pl", type: "button", "aria-label": "New chat in " + g.name, title: "New chat in " + g.name, onClick: () => sb.newChat(g.path) }, icon("plus", 14)) : null]);
+    // right click (or the context-menu key): pick the project's colour. It is used wherever the project shows (projColor), and fills the dot of its running chats.
+    if (g.project && g.path) ph.addEventListener("contextmenu", (e) => {
+      e.preventDefault(); const cur = colorMap(sb.layout()).get(normPath(g.path)) || "";
+      const set = (hex) => sb.setLayout(setProjectColor(sb.layout(), g.path, hex || null));
+      menu(ph, [{ title: g.name + ": colour" }, ...PROJECT_COLORS.map((c) => ({ label: c.name, value: c.hex, dot: c.hex, selected: cur === c.hex })),
+        ...customColors(sb.layout()).map((c) => ({ label: "Custom", hint: c, value: c, dot: c, selected: cur === c })),
+        { label: "Custom colour…", value: "?", hint: "pick any colour" }, { label: "Default", value: "", hint: "the theme colour", selected: !cur }],
+        (it) => (it.value === "?" ? pickColor(ph, cur || "#46d6c8", set) : set(it.value)));
+    });
     if (orderKeys && !sb.q()) {       // mouse: drag a project onto another to put it there
       ph.draggable = true;
       ph.addEventListener("dragstart", (e) => { dragKey = g.key; ph.classList.add("ph--drag"); try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", g.name); } catch { /* ignore */ } });

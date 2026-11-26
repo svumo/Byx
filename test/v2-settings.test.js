@@ -40,6 +40,18 @@ test("a hand-edited or corrupt file cannot inject invalid values or crash the se
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("sidebar layout: the server order, folders, filing and project colours are accepted, de-duplicated and kept through a reload", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "set-")), file = path.join(dir, "settings.json");
+  try {
+    const s = S.createSettings({ file }), sidebar = { serverOrder: ["b", "a", "b"], serverFolders: ["Lab"], serverIn: ["a=Lab"], projectColors: ["/work/app=#46d6c8"] };
+    assert.equal(s.set("me@example.com", { sidebar }).ok, true);
+    const want = { serverOrder: ["b", "a"], serverFolders: ["Lab"], serverIn: ["a=Lab"], projectColors: ["/work/app=#46d6c8"] };
+    assert.deepEqual(s.get("me@example.com").sidebar, want, "kept, with the repeated alias dropped");
+    assert.deepEqual(S.createSettings({ file }).get("me@example.com").sidebar, want, "and read back from the file");
+    for (const bad of [{ serverOrder: "a" }, { serverFolders: [""] }, { serverIn: [5] }, { projectColors: ["x".repeat(301)] }]) assert.equal(S.validate({ sidebar: bad }).ok, false, JSON.stringify(bad));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("loginKey strips anything odd and is never empty", () => {
   assert.equal(S.loginKey("Me@example.com"), "me@example.com"); assert.equal(S.loginKey("a b/c"), "a_b_c"); assert.equal(S.loginKey(""), "local"); assert.equal(S.loginKey(null), "local");
   assert.equal(S.loginKey("x".repeat(500)).length, 120);

@@ -1,5 +1,6 @@
 // App wiring: one store, one /ws connection, a hash router, and the views for the Sessions destination.
 import { h } from "./lib/dom.js";
+import { setProjectColors } from "./lib/projColor.js";
 import { icon } from "./lib/icons.js";
 import { createStore } from "./lib/store.js";
 import { migrateOldPush, navTarget } from "./lib/push.js";
@@ -9,7 +10,8 @@ import { loadAttach, loadTerminals } from "./lib/data.js";
 import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyOrder, statusOf, sessionTitle, relTime, accountColor } from "./lib/group.js";
 import { menu } from "./components.js";
 import { createMux } from "./ui/mux.js";
-import { readMux, saveMux, isMulti, allIds as muxAll, endSplit as muxEnd, open as muxOpen, addTab as muxAddTab, activate as muxActivate, close as muxClose, closeTab as muxCloseTab, move as muxMove, follow as muxFollow, prune as muxPrune, setTab as muxSetTab } from "./lib/mux.js";
+import { openQuickNew } from "./ui/quickNew.js";
+import { readMux, saveMux, isMulti, allIds as muxAll, endSplit as muxEnd, open as muxOpen, addTab as muxAddTab, activate as muxActivate, close as muxClose, closeTab as muxCloseTab, moveWin as muxMoveWin, openAt as muxOpenAt, moveTab as muxMoveTab, splitTabAt as muxSplitTab, mergeWindow as muxMerge, follow as muxFollow, prune as muxPrune, setTab as muxSetTab } from "./lib/mux.js";
 import { cleanEarlierChats, EARLIER_ROUTE } from "./lib/earlierChats.js";
 import { loadAccent, saveAccent, applyAccent } from "./lib/accent.js";
 import * as Theme from "./lib/theme.js";
@@ -37,7 +39,7 @@ const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { re
 function readSidebar(s) {
   const v = readJson(s), list = (x) => (Array.isArray(x) ? x.filter((k) => typeof k === "string") : []);
   const lay = readLayout(v);          // widths and the folded flag: only kept when they are real values
-  return { collapsed: list(v.collapsed), order: list(v.order), archived: list(v.archived), archivedSkills: list(v.archivedSkills), ...(Array.isArray(v.sectionOrder) ? { sectionOrder: sectionOrder(v.sectionOrder) } : {}),
+  return { collapsed: list(v.collapsed), order: list(v.order), archived: list(v.archived), archivedSkills: list(v.archivedSkills), serverOrder: list(v.serverOrder), serverFolders: list(v.serverFolders), serverIn: list(v.serverIn), projectColors: list(v.projectColors), ...(Array.isArray(v.sectionOrder) ? { sectionOrder: sectionOrder(v.sectionOrder) } : {}),
     ...(typeof v.width === "number" ? { width: lay.width } : {}), ...(typeof v.panelWidth === "number" ? { panelWidth: lay.panelWidth } : {}), ...(v.hidden === true ? { hidden: true } : {}) };
 }
 
@@ -98,21 +100,26 @@ export function start(root) {
     const st = store.get(), taken = isMulti(st.mux) ? muxAll(st.mux) : [curChat()];
     const rank = (s) => { const k = statusOf(s); return k === "needs" ? 0 : k === "running" ? 1 : 2; };
     const rows = termRows(st.v2terms).filter((s) => !taken.includes(s.id)).sort((a, b) => rank(a) - rank(b) || (b.lastAt || b.started || 0) - (a.lastAt || a.started || 0)).slice(0, 14);
-    menu(anchor, [{ title: into ? "Add as a tab in this window" : "Open beside" },
+    // "New chat" at the top turns the list into the quick new-chat window (ui/quickNew.js); the chat it starts opens here like a picked one
+    const near = (st.v2terms || []).find((t) => t.id === (into || curChat())), cwd = near ? near.cwd || "" : "";
+    menu(anchor, [{ label: [icon("plus", 14), "New chat"], value: "", cls: "menu-new" }, { title: into ? "Add as a tab in this window" : "Open beside" },
       ...(rows.length ? rows.map((s) => ({ label: sessionTitle(s), value: s.id, hint: statusOf(s) === "running" ? "running" : statusOf(s) === "needs" ? "needs you" : relTime(s.lastAt || s.started), dot: accountColor(s.account || s.acc || "") })) : [{ title: "No other chats to open" }])],
-      (it) => openBeside(it.value, into));
+      (it) => (it.value ? openBeside(it.value, into) : openQuickNew(anchor, { ws, bus, getState: () => store.get(), project: cwd, onStarted: (id) => openBeside(id, into) })));
   }
   const muxCb = {
     onFocus: (id) => { const m = store.get().mux; if (isMulti(m) && m.focus !== id) go(hashOf(id), { ...m, focus: id }); },
     onClose: (id) => { const r = muxClose(store.get().mux, id); if (r.last) go(hashOf(r.last), r.mux); else setMux(r.mux); },
-    onMove: (id, before) => setMux(muxMove(store.get().mux, id, before)),
+    onWinMove: (id, toId, side) => { const m = muxMoveWin(store.get().mux, id, toId, side); if (m !== store.get().mux) go(hashOf(m.focus), m); },
+    onLayout: (tree) => setMux({ ...store.get().mux, tree }),
+    onChatDrop: (id, toId, side) => { const cur = store.get().mux, m = side ? muxOpenAt(cur, id, toId, side) : muxAddTab(cur, id, toId); if (m !== cur) go(hashOf(id), m); },
+    // dragged tabs and windows: the moved chat takes focus, so the route follows it (an unchanged state is a refused drop: nothing happens)
+    onTabMove: (id, toId, before) => { const m = muxMoveTab(store.get().mux, id, toId, before); if (m !== store.get().mux) go(hashOf(m.focus), m); },
+    onTabSplit: (id, nearId, side) => { const m = muxSplitTab(store.get().mux, id, nearId, side); if (m !== store.get().mux) go(hashOf(m.focus), m); },
+    onMerge: (id, toId) => { const m = muxMerge(store.get().mux, id, toId); if (m !== store.get().mux) go(hashOf(m.focus), m); },
     onTab: (id, tab) => setMux(muxSetTab(store.get().mux, id, tab)),
     onTabSelect: (id) => { const m = muxActivate(store.get().mux, id); if (m !== store.get().mux) go(hashOf(id), m); },
     onTabClose: (id) => { const r = muxCloseTab(store.get().mux, id); if (r.last) go(hashOf(r.last), r.mux); else setMux(r.mux); },
     onTabAdd: (anchor, id) => besideMenu(anchor, id),
-    onMode: (mode) => setMux({ ...store.get().mux, mode }),
-    onAdd: (anchor) => besideMenu(anchor),
-    onNew: (id) => { const s = (store.get().v2terms || []).find((t) => t.id === id); newChat((s && s.cwd) || ""); },      // the new chat takes this window (the route follows the focused one)
     onExit: () => { const m = store.get().mux; go(hashOf(m.focus || m.ids[0]), muxEnd(m)); },
   };
   function flashAny(id, kind, text) { if (!views.mux.flashFor(id, kind, text)) views.term.flashFor(id, kind, text); }
@@ -240,6 +247,9 @@ export function start(root) {
     const earlier = key === "earlier" ? (st.earlierChats || []).find((c) => c.id === r.id) : null;
     document.title = (earlier ? (earlier.name || "Earlier chat") + " (read-only) · " : tsum ? (tsum.title || tsum.name || "Terminal") + " · " : "") + "Byx";
   }
+  // project colours: refreshed before any screen draws, only when the layout or the project list really changed
+  let pcSig = null; setProjectColors(store.get().sidebar || {}, store.get().projects);
+  store.subscribe((st) => { const lay = st.sidebar || {}; if (pcSig && pcSig[0] === lay.projectColors && pcSig[1] === st.projects) return; pcSig = [lay.projectColors, st.projects]; setProjectColors(lay, st.projects); });
   store.subscribe(render);
   addEventListener("hashchange", () => { app.classList.remove("app--drawer"); store.set({ route: parseRoute(location.hash) }); });
 

@@ -1,6 +1,7 @@
 // Fleet: every agent that is running or resting on this machine, grouped by project, with a detail drawer.
 // Real sources only: GET /api/terminals (Claude Code terminals) and GET /api/servers. CPU, memory and browsers are not reported by anything today, so they are not shown.
 import { byxText } from "../lib/brand.js";
+import { projColor } from "../lib/projColor.js";
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { chip, armedButton, button, segmented, statusDot, modal, menuButton } from "../components.js";
@@ -18,11 +19,11 @@ const TABS = [["agents", "Agents"], ["terminals", "Terminals"]];
 const letter = (id) => h("span", { class: "abadge", style: { color: accountColor(id), background: "color-mix(in srgb, " + accountColor(id) + " 20%, transparent)" }, title: id || "account unknown" }, (id || "?")[0]);
 
 // The full story behind a server's dot: what ssh was asked, what it answered, how many checks in a row have failed, and recent changes.
-export function showServerDetail(s, refreshLists) {
+export function showServerDetail(s, refreshLists, moveTo) {      // moveTo(anchor, done): offered as a Move to folder button (the sidebar's, for a touch screen that cannot drag)
   const body = h("div", { class: "srvd" }, h("p", { class: "empty-note" }, "Loading…"));
   const stamp = (t) => (t ? new Date(t).toLocaleString() + " (" + relTime(t) + ")" : "never");
   const row = (k, v) => h("div", { class: "srvd-r" }, h("span", { class: "srvd-k" }, k), h("span", { class: "srvd-v" }, v));
-  const m = modal({ title: s.alias, body, foot: [button("Check now", { variant: "primary", onClick: () => load(true) }), button("Close", { onClick: () => m.close() })] });
+  const m = modal({ title: s.alias, body, foot: [button("Check now", { variant: "primary", onClick: () => load(true) }), moveTo ? button("Move to folder", { onClick: (e) => moveTo(e.currentTarget, () => m.close()) }) : null, button("Close", { onClick: () => m.close() })] });
   async function load(recheck) {
     clear(body); body.append(h("p", { class: "empty-note" }, recheck ? "Checking…" : "Loading…"));
     if (recheck) await checkServer(s.alias);
@@ -200,7 +201,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
     }
     for (const g of groups) {
       content.append(h("section", { class: "fl-group" },
-        h("div", { class: "fl-gh" }, g.account ? letter(g.account) : h("span", { class: "gi", style: { color: g.project ? "var(--proj)" : "var(--tx3)" } }, icon("folder", 16)), h("b", null, g.name), g.path ? h("span", { class: "mono path" }, g.path) : null, h("span", { class: "grow" }),
+        h("div", { class: "fl-gh" }, g.account ? letter(g.account) : h("span", { class: "gi", style: { color: g.project ? projColor(g.path || g.name) : "var(--tx3)" } }, icon("folder", 16)), h("b", null, g.name), g.path ? h("span", { class: "mono path" }, g.path) : null, h("span", { class: "grow" }),
           g.project ? h("span", { class: "shared" }, sharedSummary(st.attach, g.name)) : null),
         h("div", { class: "fl-grid" }, ...g.agents.map((a) => agentCard(a, st)))));
     }

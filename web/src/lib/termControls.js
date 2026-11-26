@@ -6,12 +6,12 @@
 import { modelsFor, modelLabel } from "./newChatModels.js";
 import { toolWord } from "./accounts.js";
 
-export const MODE_LABEL = { default: "Asks first", acceptEdits: "Edits allowed", plan: "Plan only", auto: "Auto", dontAsk: "Never asks", bypassPermissions: "Bypass permissions" };
+export const MODE_LABEL = { default: "Asks first", acceptEdits: "Edits allowed", plan: "Plan only", auto: "Auto", dontAsk: "Never asks", bypassPermissions: "Bypass perms" };
 export const MODE_CHOICES = [
   { value: "plan", label: "Plan only", hint: "reads and plans, changes nothing" },
   { value: "default", label: "Asks first", hint: "asks before editing or running" },
   { value: "acceptEdits", label: "Edits allowed", hint: "edits files without asking" },
-  { value: "bypassPermissions", label: "Bypass permissions", hint: "runs everything without asking" },
+  { value: "bypassPermissions", label: "Bypass perms", hint: "runs everything without asking" },
 ];
 
 export const modeLabel = (mode) => MODE_LABEL[mode] || mode || "Asks first";
