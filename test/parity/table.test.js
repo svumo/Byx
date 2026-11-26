@@ -14,7 +14,7 @@ test("table: every intended difference has a value for each OS and a reason, and
   const keys = new Set();
   for (const d of DIFFERENCES) {
     assert.ok(!keys.has(d.key), "listed once: " + d.key); keys.add(d.key);
-    assert.match(d.key, /^(platform|terminals|look)\.[A-Za-z]+$/);
+    assert.match(d.key, /^(platform|terminals|usage|look)\.[A-Za-z]+$/);
     for (const o of OSES) assert.ok(d[o] !== undefined, d.key + " has a value for " + o);
     assert.ok(d.what && d.why, d.key + " says what and why");
     assert.ok(OSES.some((a) => JSON.stringify(d[a]) !== JSON.stringify(d[OSES[0]])), d.key + " really differs between the OSes (else it does not belong here)");

@@ -57,6 +57,36 @@ const GUARD = { t1: { phase: "choose", key: "five_hour@fake", kind: "five_hour",
 const accounts = [{ name: "default", loggedIn: true },{ name: "work", loggedIn: true }, { name: "spare", loggedIn: true }];
 const usageAll = [{ id: "default", kind: "claude", name: "default", pct5h: 94, resetAt: now + 3600e3, pct7d: 40, meters: [], suggest: { from: "default", to: "work", fromPct: 94, toPct: 31, reason: "default is at 94% of its 5h limit; work has 69% free" } }, { id: "work", kind: "claude", name: "work", pct5h: 31, resetAt: now + 5 * 3600e3, pct7d: 20, meters: [] }, { id: "spare", kind: "claude", name: "spare", pct5h: 78, resetAt: now + 4 * 3600e3, pct7d: 55, meters: [] }];
 
+// Server usage (v2/server-usage.js, the shapes of src/sysstats/types.ts): a fixed 8-core, 16 GiB Linux box, built from the fixed clock so every run draws the same page.
+// GET /api/v2/server-usage answers with the snapshot and an hour of minute points; v2_server_usage_sub on:true is answered with one live push, 5 s later in the data's own time.
+const GiB = 1024 ** 3, MiB = 1024 ** 2, wave = (i, a, b, p = 17) => Math.round((a + (b - a) * (0.5 + 0.5 * Math.sin(i / p * 6.283))) * 10) / 10;
+const USAGE_CAPS = { cores: true, load: true, psi: true, memPressureLevel: false, disks: true, diskIo: true, net: true, allProcs: true, slice: true };
+const PROCS = [["node", "byx", 38.2, 412 * MiB, "R", null], ["claude", "byx", 22.5, 655 * MiB, "S", "t6"], ["claude", "byx", 9.1, 590 * MiB, "S", "t2"], ["chromium", "byx", 7.4, 980 * MiB, "S", "t4"], ["postgres", "postgres", 4.2, 310 * MiB, "S", null],
+  ["node", "byx", 3.8, 240 * MiB, "S", "t6"], ["claude", "byx", 2.1, 540 * MiB, "S", "t1"], ["dockerd", "root", 1.6, 120 * MiB, "S", null], ["systemd-journal", "root", 0.9, 64 * MiB, "S", null], ["tailscaled", "root", 0.8, 58 * MiB, "S", null],
+  ["chromium", "byx", 0.7, 420 * MiB, "S", "t4"], ["bash", "byx", 0.4, 6 * MiB, "S", "t6"], ["sshd", "root", 0.2, 9 * MiB, "S", null], ["containerd", "root", 0.3, 72 * MiB, "S", null], ["redis-server", "redis", 0.3, 22 * MiB, "S", null],
+  ["git", "byx", 0.2, 18 * MiB, "D", "t6"], ["tmux: server", "byx", 0.1, 11 * MiB, "S", null], ["cron", "root", 0, 3 * MiB, "S", null], ["nginx", "www-data", 0.1, 14 * MiB, "S", null], ["kworker/3:1", "root", 0.1, 0, "I", null]];
+function usageSnap(t, k = 0) {
+  const cores = [62, 18, 41, 9, 77, 23, 35, 92].map((p, i) => Math.min(100, Math.round(p + ((k * 7 + i * 3) % 5)) ));
+  const pct = Math.round(cores.reduce((a, b) => a + b, 0) / cores.length * 10) / 10;
+  return {
+    t, host: { name: "byx", kernel: "6.1.0-example", cores: 8, model: "Example CPU", uptimeS: 3 * 86400 + 4 * 3600 + 12 * 60 + k * 5 },
+    cpu: { pct, iowait: 2.4, steal: 0.3, cores }, load: [3.42, 2.91, 2.58],
+    mem: { total: 16 * GiB, avail: 6.1 * GiB, used: 9.9 * GiB, buffers: 180 * MiB, cached: 4.2 * GiB, swapTotal: 2 * GiB, swapUsed: 310 * MiB },
+    psi: { cpu: { some: [12.4, 9.8, 7.1] }, memory: { some: [1.2, 0.8, 0.4], full: [0.3, 0.2, 0.1] }, io: { some: [4.6, 3.1, 2.2], full: [1.9, 1.4, 0.9] } },
+    disks: [{ mount: "/", fs: "ext4", total: 98 * GiB, used: 61 * GiB, avail: 32 * GiB, inodesPct: 18 }, { mount: "/home", fs: "ext4", total: 450 * GiB, used: 402 * GiB, avail: 25 * GiB, inodesPct: 41 }, { mount: "/var/lib/docker", fs: "xfs", total: 200 * GiB, used: 88 * GiB, avail: 112 * GiB, inodesPct: 6 }, { mount: "/boot/efi", fs: "vfat", total: 512 * MiB, used: 6 * MiB, avail: 506 * MiB, inodesPct: null }],
+    diskIo: [{ dev: "nvme0n1", rBps: 2.4 * MiB, wBps: 8.7 * MiB, util: 23 }, { dev: "sda", rBps: 120 * 1024, wBps: 0, util: 1 }],
+    net: { total: { rxBps: 1.8 * MiB, txBps: 420 * 1024 }, ifaces: [{ name: "ens4", rxBps: 1.7 * MiB, txBps: 400 * 1024, errs: 0, drops: 3 }, { name: "tailscale0", rxBps: 96 * 1024, txBps: 20 * 1024, errs: 0, drops: 0 }, { name: "docker0", rxBps: 0, txBps: 0, errs: 0, drops: 0 }] },
+    procs: { count: 412, running: 5, top: PROCS.map(([comm, user, cpu, rss, state, term], i) => ({ pid: 1200 + i * 37, comm, user, cpu, rss: Math.round(rss), state, term })) },
+    self: { cpu: 38.2, rss: 412 * MiB },
+    terminals: [{ id: "t6", name: "Working", account: "default", cpu: 26.6, rss: 812 * MiB, procs: 6, memMax: 4 * GiB }, { id: "t2", name: "Approve a command", account: "spare", cpu: 9.1, rss: 590 * MiB, procs: 2, memMax: 4 * GiB }, { id: "t4", name: "Long chat", account: "work", cpu: 8.1, rss: 1.4 * GiB, procs: 9, memMax: null }],
+    slice: { current: 3.1 * GiB, peak: 5.6 * GiB, high: 10 * GiB, max: 12 * GiB, swap: 120 * MiB, events: { high: 0, max: 0, oom: 1, oom_kill: 1 }, cpu: 44.1, psiMem: 0.6, psiCpu: 8.2 },
+  };
+}
+const usageMinutes = () => Array.from({ length: 60 }, (_, i) => ({ t: now - (60 - i) * 60000, cpu: i === 23 ? null : wave(i, 18, 74), iowait: wave(i, 1, 5), load1: wave(i, 1.2, 4.1), memUsed: Math.round(wave(i, 8.6, 10.4, 40) * GiB), swapUsed: 300 * MiB,
+  psiCpu: wave(i, 3, 15), psiMem: wave(i, 0, 2), psiIo: wave(i, 1, 6), rxBps: Math.round(wave(i, 0.2, 2.6, 9) * MiB), txBps: Math.round(wave(i, 0.1, 0.6, 11) * MiB), rBps: Math.round(wave(i, 0.5, 4, 13) * MiB), wBps: Math.round(wave(i, 2, 12, 7) * MiB),
+  sliceMem: Math.round(wave(i, 2.2, 5.4, 30) * GiB), sliceCpu: wave(i, 10, 60) }));
+const usageReply = () => ({ ok: true, supported: true, caps: USAGE_CAPS, now, snapshot: usageSnap(now, 11), history: { minute: usageMinutes(), live: Array.from({ length: 12 }, (_, k) => ({ ...usageSnap(now - (11 - k) * 5000, k), cpu: { ...usageSnap(0, k).cpu, pct: wave(k, 35, 58, 6) } })) } });
+
 const statsOf = (t) => ({ ...(t.stats || { tokens: 63000, window: 200000, pct: 32, model: t.model, title: t.title, partial: false }), spend: spendOf(t.items, PRICES) });
 const summary = (t) => { const { items, stats, ...s } = t; return s; };
 const clients = new Set(), subs = new Map();
@@ -97,6 +127,7 @@ ws.on("connection", (c) => {
         out({ type: "v2_term_ack", id: t.id, op: "answer", n: o.n }); setStatus(t, "running"); await wait(1500);
         const last = t.items[t.items.length - 1]; if (last && last.blocks) upsert(t, { ...last, blocks: last.blocks.map((b) => (b.type === "tool_use" ? { ...b, status: o.choice === "deny" ? "error" : "done", result: { text: o.choice === "deny" ? "The user denied this tool call." : "built in 105ms", isError: o.choice === "deny", decision: o.choice === "deny" ? "denied" : o.choice === "allow_task" ? "session" : "once" } } : b)) });
         return setStatus(t, "idle"); }
+      case "v2_server_usage_sub": if (m.on === true) setTimeout(() => reply({ type: "v2_server_usage", snapshot: usageSnap(now + 5000, 12) }), 200); return;
       case "v2_term_resume": out({ type: "v2_term_ack", id: t.id, op: "resume" }); return setStatus(t, "idle", { live: true, pid: 4999 });
       default: return;
     }
@@ -137,6 +168,7 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { ok: true, available: true, terminals: rows, outside, projects: ["byx"], accounts: ["default", "work", "spare"], accountStatus: [{ name: "default", loggedIn: true, email: "default@example.com", expiresAt: null }, { name: "work", loggedIn: true, email: "work@example.com", expiresAt: null }, { name: "spare", loggedIn: true, email: "spare@example.com", expiresAt: null }, { name: "glm", loggedIn: false, email: "", expiresAt: null }], usage: [...usage, { name: "glm", percent: null, ok: false, loggedIn: false }], stopAt: 93, modes: [], ...(CAP ? { orphans, capacity: capacity() } : {}) });      // glm: `claude auth status` has no login for an API key
   }
   if (p === "/api/terminals/kill-orphan" && req.method === "POST") { let body = ""; for await (const ch of req) body += ch; const name = (JSON.parse(body || "{}") || {}).name; const had = orphans.some((o) => o.name === name); orphans = orphans.filter((o) => o.name !== name); return json(res, had ? 200 : 404, had ? { ok: true } : { ok: false, error: "no such session" }); }
+  if (p === "/api/v2/server-usage") return json(res, 200, usageReply());
   if (p === "/api/v2/push/status") return json(res, 200, { ok: true, publicKey: "x", subscriptions: 0, prefs: { needsYou: true, failed: true, review: true, anyFinish: false } });
   if (p === "/api/v2/providers") return json(res, 200, { ok: true, at: now, accounts: {      // the shape of v2/provider-usage.js
     glm: { kind: "glm", ok: true, login: "API key", plan: "GLM Coding Lite", limits: [{ label: "Weekly limit", pct: 19, resetAt: now + 26 * 3600e3 }, { label: "5-hour limit", pct: 0, resetAt: null }], tools: { used: 2, total: 100, resetAt: now + 12 * 86400e3 } },

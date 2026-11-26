@@ -58,3 +58,16 @@ test("every test file that drives the live browser or a Chrome profile uses the 
     for (const m of src.matchAll(/createLiveBrowser\(\{([^}]*)\}/g)) assert.match(m[1], /chromeDir: TEST_CHROME_DIR/, f + ": createLiveBrowser is given the test folder");
   }
 });
+
+test("a test server is never the service: the service markers a chat inherits are dropped and tmux gets the temp home as its socket folder", () => {
+  const { serverEnv } = require("./helpers/server");
+  const home = path.join(os.tmpdir(), "byx-guard-home");
+  const saved = {}; const marks = { INVOCATION_ID: "abc", JOURNAL_STREAM: "9:1", SYSTEMD_EXEC_PID: "1", BYX_PROFILE: "server", TMUX: "/tmp/tmux-1000/byx,1,0", BYX_TMUX_SOCKET: "byx" };
+  for (const [k, v] of Object.entries(marks)) { saved[k] = process.env[k]; process.env[k] = v; }
+  try {
+    const env = serverEnv(home, 0);
+    for (const k of Object.keys(marks)) assert.equal(env[k], undefined, k);
+    assert.equal(env.TMUX_TMPDIR, home);
+    assert.equal(serverEnv(home, 0, { BYX_PROFILE: "server" }).BYX_PROFILE, "server", "a test can still ask for the profile on purpose");
+  } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+});

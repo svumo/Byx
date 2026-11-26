@@ -27,6 +27,7 @@ const SCREENS = {
   "chat-needs": ["#/sessions/t2", {}, null],
   "chat-cards": ["#/sessions/t4", {}, null],
   settings: ["#/settings", {}, null],
+  usage: ["#/settings/usage", {}, null],
   security: ["#/security", {}, null],
   "new-chat": ["#/new", {}, null],
   split: ["#/sessions/t4", { "byx.v2.mux": MUX }, null],

@@ -180,6 +180,9 @@ function handleTerminalsApi(req, res, url) {
     } catch (e) { return sendJson(res, 400, { ok: false, error: String(e.message || e).slice(0, 300) }); }
   }, (e) => replyError(res, e));
 }
+// ---- Server usage (Settings > Server usage): the machine's load, from the platform's system reader (src/sysstats). An OS with no reader yet: supported=false, nothing runs.
+// It starts and stops with V2 below; the live 5 s sampling runs only while a page is watching.
+const SYS = require("./src/sysstats/sampler.ts").createSysStats({ reader: typeof PLAT.systemReader === "function" ? PLAT.systemReader() : undefined, terminals: TERMS, log: LOG.scoped("usage") });
 // ---- v2 console server pieces (v2/): attach model, skill discovery, per-person settings, push, files. Additive: nothing above depends on it.
 const V2 = require("./v2").createV2({
   dataDir: DATA, termsDir: TERMS_DIR, home: HOME, projScan, bcast, sendJson, writeAllowed, earlierHistory: EARLIERHIST,
@@ -191,6 +194,7 @@ const V2 = require("./v2").createV2({
   liveBrowser: LIVEBROWSER,                                                              // the Browser tab (v2_web_* ws messages)
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state
   panic: (o) => panicNow(o),                                                             // Security screen: "Cut off access" (v2/security.js)
+  sysStats: SYS,                                                                         // Settings > Server usage (/api/v2/server-usage, v2_server_usage_sub)
   log: LOG.scoped("v2"),
 });
 built.v2 = V2;

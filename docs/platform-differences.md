@@ -38,6 +38,7 @@ To refresh an expected file after an intended change: `BYX_PARITY_WRITE=1 node -
 | `terminals.launcher` | how a script agent is started in the PTY (test harness and BYX_CLAUDE_BIN) | `"cmd"` | `"exec"` | `"exec"` | node-pty on Windows starts a .cmd through cmd.exe and cannot start a .js; POSIX runs an executable file |
 | `terminals.pidAtCreate` | the pid in the reply to a new chat (v2_term_created, POST /api/terminals/new) | `"later"` | `"now"` | `"now"` | node-pty on Windows reports pid 0 until ConPTY has started the process; the real pid follows a few hundred ms later in a v2_term_state |
 | `terminals.watchdog` | the memory watchdog with no BYX_WATCHDOG_* set (outside the systemd slice) | `"off"` | `"off"` | `"on"` | macOS has no cgroups, so Byx watches memory itself; Linux uses the slice; Windows has no process table |
+| `usage.supported` | Settings > Server usage has numbers (the platform has a system reader) | `false` | `true` | `false` | Linux reads /proc, /sys/fs/cgroup and statfs; the macOS and Windows readers come later behind the same SysReader interface (src/sysstats/types.ts) |
 | `look.textRaster` | how glyph edges are rasterised in screenshots | `"DirectWrite"` | `"FreeType"` | `"CoreText"` | each OS's own font rasteriser; the fonts (Inter, JetBrains Mono, Space Grotesk) are bundled, so only anti-aliasing differs |
 
 ## The look

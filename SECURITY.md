@@ -102,6 +102,7 @@ A real Chrome or Edge that Byx owns, which the agents of a chat drive through th
 ## Files tab, custom providers, XSS
 
 - The Files tab is read-only (only GET is served). A deny-list of secret names and places, checked on the path as asked and as the real path it resolves to, hides things like `.ssh`, `.env*`, key files, browser profiles, `AppData`, `.claude*` and Byx's own data (SG-9).
+- Server usage (Settings > Server usage) lists processes by pid, program name, user, state, CPU and memory only, what `ps` shows any local user; it never reads a process's command line or environment. Its subscribe message is read-only and its pushes go only to the browsers that asked.
 - Custom-provider endpoints go through the same address check as the live browser, with a DNS lookup before any request, https only and no redirects. Keys are stored owner-only and are never shown again (SG-10). `BYX_PROVIDER_ALLOW_LOCALHOST=1` allows a proxy on this machine.
 - Untrusted text is only ever added to the page as text. One audited markup parser remains, and a test fails if any file adds another unsafe sink.
 

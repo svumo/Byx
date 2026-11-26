@@ -5,6 +5,7 @@ import "./screens.css";
 import "./security.css";
 import "./memory.css";
 import "./web.css";
+import "./usage.css";
 import { start } from "./app.js";
 import { applyStoredTheme } from "./lib/theme.js";
 import { loadAccounts } from "./lib/accounts.js";

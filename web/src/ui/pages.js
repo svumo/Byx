@@ -59,7 +59,11 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
       h("p", { class: "set-p set-note" }, "Saved on the server for your login, so your phone and desktop match. This browser keeps a copy so the page paints in your colour before the server answers."));
   }
   const notify = createNotifyControl(); let last = 0;   // notifications live under the appearance section; checked at most every 4 s
-  body.append(notify.el, provSec);
+  // Server usage: its own page (ui/usage.js), so the live samples only run while someone looks at it
+  const usageSec = h("div", { class: "set-sec" }, h("h2", { class: "set-h" }, "Server usage"),
+    h("p", { class: "set-p" }, "How loaded this machine is: CPU, memory, disks, network, the busiest programs and what the terminals use."),
+    h("div", null, h("a", { class: "btn", href: "#/settings/usage" }, icon("server", 15), "Open server usage")));
+  body.append(notify.el, provSec, usageSec);
   return { el, update() { draw(); logins.update(); providers.update(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); } } };
 }
 

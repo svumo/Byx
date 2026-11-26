@@ -35,7 +35,7 @@ const LOOPBACK_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/i;      // 
 const SETUP_ASSETS = /^\/(icon\.svg|icon-192\.png|design\/(tokens|pages)\.css|design\/theme\.js|fonts\/(Inter-variable|JetBrainsMono|SpaceGrotesk-variable)\.woff2)$/;
 // WebSocket messages that only READ may go without the CSRF token; every other /ws message and a /term-ws keystroke needs it (SG-3).
 // The message types themselves are in src/protocol.ts; test/ws-protocol.test.js checks that this list is exactly its WS_READ_ONLY_TYPES.
-const WS_READ_ONLY = new Set(["v2_sync", "v2_term_list", "v2_term_open", "v2_term_close", "v2_web_sub"]);
+const WS_READ_ONLY = new Set(["v2_sync", "v2_term_list", "v2_term_open", "v2_term_close", "v2_web_sub", "v2_server_usage_sub"]);
 const isHttps = (req) => String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https";
 // The one loopback rule. tailscale serve also connects from 127.0.0.1, but it always adds identity headers, so any of these headers (even an empty one) means "not the host's own call".
 const isLoopback = (req) => LOOPBACK.has(req.socket && req.socket.remoteAddress) && ["x-forwarded-for", "tailscale-user-login", "tailscale-ip"].every((h) => req.headers[h] === undefined);

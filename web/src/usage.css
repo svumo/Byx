@@ -1,0 +1,84 @@
+/* Settings > Server usage (ui/usage.js). Tokens only: grey until it matters (the meter's amber and red), the accent for the chart lines. Full width;
+   below 899px every table becomes one card per row (the account-card look) and the controls keep 44px tap targets. */
+.us { width: 100%; max-width: 1600px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; padding-bottom: 32px; }
+.us-top { display: flex; align-items: center; gap: 12px; min-width: 0; margin-bottom: -16px; }
+.us-back { display: inline-flex; align-items: center; min-height: 32px; text-decoration: none; font-size: 13.5px; }
+.us-host { margin-top: -12px; color: var(--tx3); font-size: 13px; overflow-wrap: anywhere; }
+.us-note { font-size: 12.5px; color: var(--tx3); }
+.us-num { font-variant-numeric: tabular-nums; }
+.us-warn { color: var(--warn); }
+.us-hot { color: var(--err); }
+
+/* tiles */
+.us-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: -10px; }
+.us-tile { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 12px 14px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg1); }
+.us-tile > span { font-size: 12px; color: var(--tx3); }
+.us-tile > b { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.us-tile > small { font-size: 12px; color: var(--tx3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.us-tile .meter { width: 100%; margin-top: 6px; }
+
+/* sections */
+.us-sec { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.us-sh { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.us-tools { display: flex; }
+.us-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 16px; align-items: start; }
+.us-kv { padding: 10px 14px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg1); }
+.us-kvbar { padding: 2px 0 6px; }
+
+/* charts */
+.us-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.us-chart { min-width: 0; padding: 10px 14px 12px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg1); display: flex; flex-direction: column; gap: 8px; }
+.us-ch { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--tx3); }
+.us-leg { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.us-k { width: 10px; height: 2px; border-radius: 1px; background: var(--acc); display: inline-block; }
+.us-k--2 { background: var(--tx2); margin-left: 6px; }
+.us-stack { position: relative; height: 48px; }
+.us-stack .spark { position: absolute; inset: 0; }
+.spark { display: block; width: 100%; height: 48px; overflow: visible; }
+.spark-l { fill: none; stroke: var(--acc); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.spark--2 .spark-l { stroke: var(--tx2); }
+.spark-b { stroke: var(--line); stroke-width: 1; }
+
+/* per-core grid */
+.us-cores { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 16px; padding: 10px 14px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg1); }
+.us-core { display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; align-items: center; gap: 8px; min-height: 24px; font-size: 12.5px; color: var(--tx3); }
+.us-core .meter { width: 100%; }
+.us-core b { color: var(--tx); font-weight: 500; text-align: right; }
+
+/* tables (a grid per row; the columns come from --cols on the table) */
+.ut { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-m); overflow: hidden; background: var(--bg1); }
+.ut-r { display: grid; grid-template-columns: var(--cols); align-items: center; gap: 12px; min-height: 38px; padding: 4px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.ut-r:last-child { border-bottom: 0; }
+.ut-head { min-height: 32px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; font-weight: 600; color: var(--tx3); background: var(--bg2); }
+.ut-c { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx2); }
+.ut-n { text-align: right; font-variant-numeric: tabular-nums; }
+.ut-t { display: flex; flex-direction: column; min-width: 0; color: var(--tx); }
+.ut-t b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.ut-t small { font-size: 11.5px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; }
+.us-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.us-bar .meter { flex: 1 1 auto; width: auto; min-width: 40px; max-width: 160px; }
+.us-bar .us-num { width: 38px; text-align: right; flex: none; }
+
+@media (max-width: 1099px) {
+  .us-split, .us-charts { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 899px) {
+  .us { gap: 24px; }
+  .us-back { min-height: 44px; }
+  .us-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .us-tile > b { font-size: 17px; }
+  .us-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }      /* five tiles: the last one takes the whole row */
+  .us-cores { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* one card per row: the first cell is the title, the rest are label: value lines */
+  .ut { border: 0; background: none; gap: 8px; overflow: visible; }
+  .ut-head { display: none; }
+  .ut-r { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg1); }
+  .ut-r:last-child { border-bottom: 1px solid var(--line); }
+  .ut-c { display: flex; justify-content: space-between; gap: 8px; text-align: right; font-size: 12.5px; white-space: normal; overflow-wrap: anywhere; }      /* a long value wraps in its card rather than being cut */
+  .ut-c::before { content: attr(data-label); color: var(--tx3); text-align: left; flex: none; }
+  .ut-c > * { min-width: 0; }
+  .ut-c:first-child { grid-column: 1 / -1; justify-content: flex-start; text-align: left; font-size: 13.5px; }
+  .ut-c:first-child::before { content: none; }
+  .us-bar { justify-content: flex-end; }
+  .us-bar .meter { max-width: 90px; }
+}

@@ -6,6 +6,7 @@
 //   killPtyGroupSync    the same group's signals sent synchronously, for the exit path (no promise runs after process.exit)
 //   killProfileHolders  the processes whose command line has exactly --user-data-dir=<dir> (an argument compared as a whole, never a pattern)
 //   processTable        every live process of ours with its group, tty and resident memory (the memory watchdog in terminals/index.ts)
+//   systemReader        the Server usage view's reader (src/sysstats/linux.ts) on the same /proc root, made once
 // makeLinux(o) takes a fake /proc root, uid, own pid and kill() so the tests can run anywhere.
 import fs from "node:fs";
 import path from "node:path";
@@ -13,6 +14,8 @@ import { makePosix } from "./posix.ts";
 import { escalate as escalateWith, groupKillSync, signalWith, GRACE_MS } from "./posix-kill.ts";
 import type { Signal } from "./posix-kill.ts";
 import { OTHER_USER } from "./types.ts";
+import { makeLinuxReader } from "../sysstats/linux.ts";
+import type { SysReader } from "../sysstats/types.ts";
 import type { Platform, ProcRow, StartTimeReader } from "./types.ts";
 
 export interface LinuxOpts {
@@ -124,6 +127,9 @@ export function makeLinux(o: LinuxOpts = {}): Platform {
     return Promise.resolve();
   }
 
+  let reader: SysReader | null = null;
+  const systemReader = (): SysReader => reader || (reader = makeLinuxReader({ proc: root, self: self() }));
+
   return makePosix("linux", {
     procStartTime,
     killTree,
@@ -131,6 +137,7 @@ export function makeLinux(o: LinuxOpts = {}): Platform {
     killPtyGroupSync,
     processTable,
     killProfileHolders,
+    systemReader,
     chromeCandidates: () => ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"],
     chromeArgs: () => ["--disable-dev-shm-usage"],
   });

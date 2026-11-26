@@ -28,6 +28,8 @@ const DIFFERENCES = [
   { key: "terminals.launcher", area: "terminals", what: "how a script agent is started in the PTY (test harness and BYX_CLAUDE_BIN)", win32: "cmd", linux: "exec", darwin: "exec", why: "node-pty on Windows starts a .cmd through cmd.exe and cannot start a .js; POSIX runs an executable file" },
   { key: "terminals.pidAtCreate", area: "terminals", what: "the pid in the reply to a new chat (v2_term_created, POST /api/terminals/new)", win32: "later", linux: "now", darwin: "now", why: "node-pty on Windows reports pid 0 until ConPTY has started the process; the real pid follows a few hundred ms later in a v2_term_state" },
   { key: "terminals.watchdog", area: "terminals", what: "the memory watchdog with no BYX_WATCHDOG_* set (outside the systemd slice)", win32: "off", linux: "off", darwin: "on", why: "macOS has no cgroups, so Byx watches memory itself; Linux uses the slice; Windows has no process table" },
+  // ---- Server usage (src/sysstats)
+  { key: "usage.supported", area: "usage", what: "Settings > Server usage has numbers (the platform has a system reader)", win32: false, linux: true, darwin: false, why: "Linux reads /proc, /sys/fs/cgroup and statfs; the macOS and Windows readers come later behind the same SysReader interface (src/sysstats/types.ts)" },
   // ---- look
   { key: "look.textRaster", area: "look", what: "how glyph edges are rasterised in screenshots", win32: "DirectWrite", linux: "FreeType", darwin: "CoreText", why: "each OS's own font rasteriser; the fonts (Inter, JetBrains Mono, Space Grotesk) are bundled, so only anti-aliasing differs" },
 ];

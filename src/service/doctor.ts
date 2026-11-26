@@ -80,6 +80,13 @@ function inotify(d: DoctorDeps): Check {
     : { id: "inotify", status: "ok", text: "inotify limits are high enough for many terminals" };
 }
 
+// The Server usage view's Pressure section reads /proc/pressure/{cpu,memory,io}. Kernels built without CONFIG_PSI, or booted with psi=0
+// (some distributions switch it off by default), have no such files; the rest of the view works without them.
+function psi(d: DoctorDeps): Check {
+  if (readText(d, "/proc/pressure/cpu") !== null) return { id: "psi", status: "ok", text: "Pressure stall information is on (Server usage shows the Pressure section)" };
+  return { id: "psi", status: "warn", text: "Pressure stall information is off (/proc/pressure/cpu cannot be read), so Server usage has no Pressure section; the rest of it works.  Fix: add psi=1 to the kernel command line and reboot (the kernel needs CONFIG_PSI). In a container the host decides" };
+}
+
 function cgroups(d: DoctorDeps): Check {
   if (d.uid === null) return { id: "cgroup", status: "warn", text: "cgroup delegation: not checked (no user id)" };
   const f = "/sys/fs/cgroup/user.slice/user-" + d.uid + ".slice/user@" + d.uid + ".service/cgroup.controllers", t = readText(d, f);
@@ -160,7 +167,7 @@ async function tmuxCheck(d: DoctorDeps, bin: string | null = d.env.BYX_TMUX_BIN 
 
 export async function linuxChecks(d: DoctorDeps, ts: TailscaleSeen): Promise<Check[]> {
   const [w, a, l, u, tx] = await Promise.all([whois(d, ts), agents(d), linger(d), unit(d), tmuxCheck(d)]);
-  return [w, ...a, dataDir(d), aclTools(d), l, u, tx, inotify(d), cgroups(d)];
+  return [w, ...a, dataDir(d), aclTools(d), l, u, tx, inotify(d), cgroups(d), psi(d)];
 }
 
 // ---- macOS (the launchd agent). Programs by absolute path only.

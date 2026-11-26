@@ -344,6 +344,25 @@
    ]
   }
  },
+ "/api/v2/server-usage": {
+  "status": 200,
+  "type": "application/json",
+  "body": {
+   "caps": "an object where usage.supported, else null",
+   "history": {
+    "live": [
+     "empty array"
+    ],
+    "minute": [
+     "empty array"
+    ]
+   },
+   "now": "number",
+   "ok": "boolean",
+   "snapshot": "null",
+   "supported": "boolean"
+  }
+ },
  "/api/v2/term": {
   "status": 200,
   "type": "application/json",

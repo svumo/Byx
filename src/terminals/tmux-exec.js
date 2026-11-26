@@ -2,6 +2,7 @@
 // with process.execve, so the pane's pid is the agent's own and its environment is exactly the one Byx built (nothing of the tmux server's, no secret on a command line).
 import fs from "node:fs";
 import { spawn } from "node:child_process";
+import { scopeArgv } from "./scope-argv.js";
 
 const file = process.argv[2];
 let spec;
@@ -12,10 +13,12 @@ process.chdir(spec.cwd);
 // that terminal. systemd-run --scope moves this very process there and then execs the agent, so the pane's pid stays the agent's. It needs the user manager's address,
 // which the tmux server's environment has (not the agent's own); when it is not there, the agent runs in the tmux server's scope as before.
 const SYSTEMD_RUN = ["/usr/bin/systemd-run", "/bin/systemd-run"].find((f) => { try { fs.accessSync(f, fs.constants.X_OK); return true; } catch { return false; } });
+// The scope's own service markers are dropped with env -u (src/terminals/scope-argv.js): a chat is not the Byx service.
+const ENV_BIN = ["/usr/bin/env", "/bin/env"].find((f) => { try { fs.accessSync(f, fs.constants.X_OK); return true; } catch { return false; } });
 const sc = spec.scope;
 if (sc && SYSTEMD_RUN && process.env.XDG_RUNTIME_DIR && typeof process.execve === "function" && /^byx-agent-[A-Za-z0-9_.-]{1,80}\.scope$/.test(String(sc.unit)) && /^[A-Za-z0-9_.-]{1,80}\.slice$/.test(String(sc.slice)) && /^[0-9A-Za-z%]{1,16}$/.test(String(sc.memoryMax))) {
   const env = { ...spec.env, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}) };
-  process.execve(SYSTEMD_RUN, [SYSTEMD_RUN, "--user", "--scope", "--quiet", "--collect", "--slice=" + sc.slice, "--unit=" + sc.unit, "--property=MemoryMax=" + sc.memoryMax, "--property=OOMPolicy=stop", "--", spec.file, ...spec.args], env);
+  process.execve(SYSTEMD_RUN, scopeArgv(SYSTEMD_RUN, sc, ENV_BIN, spec.file, spec.args), env);
 }
 if (typeof process.execve === "function") process.execve(spec.file, [spec.file, ...spec.args], spec.env);
 // (a Node without execve: run it as a child, the same terminal, and end with its code)

@@ -16,6 +16,7 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import type { Env, Platform, PlatformApi, PlatformName, ProcRow } from "./types.ts";
+import type { SysReader } from "../sysstats/types.ts";
 import win32 from "./win32.ts";
 import linux from "./linux.ts";
 import darwin from "./darwin.ts";
@@ -65,3 +66,5 @@ export const { name, foldsCase, canOpenUrl, eol, dirLinkType, procStartTime, kil
 /** Optional members (absent on Windows): the process table and the kernel's memory-pressure level, for the memory watchdog (terminals/index.ts). */
 export const processTable: (() => ProcRow[]) | undefined = current.processTable;
 export const memoryPressure: (() => number | null) | undefined = current.memoryPressure;
+/** Optional (Linux only for now): the Server usage view's reader (src/sysstats). */
+export const systemReader: (() => SysReader) | undefined = current.systemReader;

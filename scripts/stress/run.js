@@ -17,6 +17,7 @@
 // --root defaults to two folders above this file's repo (the layout <root>/byx = this checkout).
 const fs = require("fs"), path = require("path"), os = require("os"), cp = require("child_process"), crypto = require("crypto"), http = require("http");
 const SF = require("../../secure-file.js");      // files with secrets (the instance's authenticator seed, token, session) through the one permissions helper
+const { makeLinuxReader } = require("../../src/sysstats/linux.ts");      // the Server usage view's reader: the machine-wide counters below come from it
 const BYX = path.join(__dirname, "..", "..");
 const argv = process.argv.slice(2), cmd = argv[0], pos = [], opt = {};
 for (let i = 1; i < argv.length; i++) { if (argv[i].startsWith("--")) { opt[argv[i].slice(2)] = argv[i + 1]; i++; } else pos.push(argv[i]); }
@@ -130,14 +131,16 @@ function panes() { const s = tryRun("tmux", ["-L", readEnv().BYX_TMUX_SOCKET || 
 
 // ---- sampling
 const rd = (f) => { try { return fs.readFileSync(f, "utf8"); } catch { return ""; } };
-function cpuTimes() { const l = rd("/proc/stat").split("\n")[0].trim().split(/\s+/).slice(1).map(Number); const idle = l[3] + (l[4] || 0); return { idle, all: l.reduce((a, b) => a + b, 0), steal: l[7] || 0 }; }
-function psi(kind) { const o = {}; for (const l of rd("/proc/pressure/" + kind).split("\n")) { const m = /^(some|full) avg10=([\d.]+) avg60=([\d.]+) avg300=([\d.]+) total=(\d+)/.exec(l); if (m) o[m[1]] = { avg10: +m[2], avg60: +m[3], total: +m[5] }; } return o; }
-function meminfo() { const o = {}; for (const l of rd("/proc/meminfo").split("\n")) { const m = /^(\w+):\s+(\d+)/.exec(l); if (m) o[m[1]] = +m[2] * 1024; } return o; }
+const READER = makeLinuxReader();
+// The shipped reader's counters in the shapes the jsonl rows have always had. cg() stays below: the reader gives null for "max" where the rows keep the text.
+function cpuTimes() { const s = READER.read.stat(), c = s ? s.cpu : { user: 0, nice: 0, system: 0, idle: 0, iowait: 0, irq: 0, softirq: 0, steal: 0 }; return { idle: c.idle + c.iowait, all: Object.values(c).reduce((a, b) => a + b, 0), steal: c.steal }; }
+function psi(kind) { const p = READER.read.psi(), k = p && p[kind], o = {}; for (const w of ["some", "full"]) if (k && k[w]) o[w] = { avg10: k[w].avg10, avg60: k[w].avg60, total: k[w].total }; return o; }
+function meminfo() { const m = READER.read.meminfo(); return { MemTotal: m.total, MemAvailable: m.avail, SwapTotal: m.swapTotal, SwapFree: m.swapFree }; }
 function procs() { const out = []; for (const d of fs.readdirSync("/proc")) { if (!/^\d+$/.test(d)) continue; const c = rd("/proc/" + d + "/cmdline"); if (!c) continue; out.push({ pid: +d, cmd: c.split("\0").join(" ") }); } return out; }
 function pss(pid) { const m = /^Pss:\s+(\d+) kB/m.exec(rd("/proc/" + pid + "/smaps_rollup")); return m ? +m[1] * 1024 : 0; }
 function rss(pid) { const m = /^VmRSS:\s+(\d+) kB/m.exec(rd("/proc/" + pid + "/status")); return m ? +m[1] * 1024 : 0; }
 function cpuTicks(pid) { const f = rd("/proc/" + pid + "/stat").split(") ").pop().split(" "); return f.length > 13 ? (+f[11] + +f[12]) : null; }      // utime + stime, clock ticks
-function cgOf(pid) { const l = rd("/proc/" + pid + "/cgroup").trim().split("\n").find((x) => x.startsWith("0::")); return l ? "/sys/fs/cgroup" + l.slice(3) : null; }
+function cgOf(pid) { const p = READER.read.cgroupOf(pid); return p ? "/sys/fs/cgroup" + p : null; }
 function cg(dir) { if (!dir) return null; const n = (f) => { const v = rd(path.join(dir, f)).trim(); return v === "" ? null : v === "max" ? "max" : +v; }; const ev = {}; for (const l of rd(path.join(dir, "memory.events")).split("\n")) { const [k, v] = l.split(" "); if (k) ev[k] = +v; } const cpu = /usage_usec (\d+)/.exec(rd(path.join(dir, "cpu.stat"))); return { dir: dir.replace(/^\/sys\/fs\/cgroup/, ""), current: n("memory.current"), peak: n("memory.peak"), high: n("memory.high"), max: n("memory.max"), swap: n("memory.swap.current"), events: ev, cpuUsec: cpu ? +cpu[1] : null, pressure: psiDir(dir) }; }
 function psiDir(dir) { const m = /some avg10=([\d.]+)/.exec(rd(path.join(dir, "memory.pressure"))), c = /some avg10=([\d.]+)/.exec(rd(path.join(dir, "cpu.pressure"))); return { mem10: m ? +m[1] : null, cpu10: c ? +c[1] : null }; }
 const q = (xs, p) => { const s = xs.filter((x) => x != null).sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))] : null; };
@@ -155,7 +158,7 @@ function snapshot(prev) {
   const scopeDir = tmuxSrv[0] ? cgOf(tmuxSrv[0].pid) : null;
   const s = {
     t: now, cpu: prev ? Math.round((1 - (c.idle - prev.c.idle) / (c.all - prev.c.all)) * 1000) / 10 : null, steal: prev ? Math.round(((c.steal - prev.c.steal) / (c.all - prev.c.all)) * 1000) / 10 : null,
-    load: rd("/proc/loadavg").split(" ").slice(0, 3).map(Number), memAvail: mi.MemAvailable, memTotal: mi.MemTotal, swapUsed: (mi.SwapTotal || 0) - (mi.SwapFree || 0),
+    load: READER.read.loadavg() || [0, 0, 0], memAvail: mi.MemAvailable, memTotal: mi.MemTotal, swapUsed: (mi.SwapTotal || 0) - (mi.SwapFree || 0),
     psi: { cpu: psi("cpu"), memory: psi("memory"), io: psi("io") },
     server: { pid: mainPid, rss: mainPid ? rss(mainPid) : null, pss: mainPid ? pss(mainPid) : null, unit: { mem: +u.MemoryCurrent || null, restarts: +u.NRestarts || 0, state: u.ActiveState }, probe: pr && now - pr.t < 15000 ? pr : null },
     tmux: { pids: tmuxSrv.map((p) => p.pid), rss: tmuxSrv.reduce((a, p) => a + rss(p.pid), 0) },

@@ -98,6 +98,15 @@ test("the doctor's tmux check: 3.2 or newer is ok; older, missing or BYX_TMUX=0 
   assert.match((await run(no, { BYX_TMUX: "0" })).text, /off \(BYX_TMUX=0\)/);
 });
 
+test("the doctor's psi check: ok when /proc/pressure/cpu reads, a warning with the fix when it does not", async () => {
+  const D = require("../src/service/doctor.ts");
+  const run = async (readText) => (await D.linuxChecks({ env: {}, home: "/h", root: "/r", nodePath: "/n/node", dataDir: "/nonexistent-byx", user: "me", uid: 1000, findAgent: () => null, readText, isFile: () => false, execFile: async () => { throw new Error("x"); } }, {})).find((c) => c.id === "psi");
+  const on = await run((p) => (p === "/proc/pressure/cpu" ? "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n" : null));
+  assert.equal(on.status, "ok"); assert.match(on.text, /Server usage/);
+  const off = await run(() => null);
+  assert.equal(off.status, "warn"); assert.match(off.text, /psi=1/); assert.match(off.text, /CONFIG_PSI/); assert.match(off.text, /Pressure section/);
+});
+
 test("each agent's memory limit: a percentage, a size or infinity; anything else is the default (40%)", () => {
   assert.equal(TX.AGENT_MEMORY_MAX, "40%");
   for (const ok of ["40%", "100%", "3G", "512M", "2048", "infinity"]) assert.equal(TX.memMax(ok), ok, ok);
@@ -108,6 +117,17 @@ test("one agent killed for memory stops only its own terminal: agents get a scop
   const tmuxSrc = fs.readFileSync(path.join(__dirname, "..", "src", "terminals", "tmux.ts"), "utf8"), exec = fs.readFileSync(path.join(__dirname, "..", "src", "terminals", "tmux-exec.js"), "utf8");
   assert.match(tmuxSrc, /"--slice=byx-terminals\.slice", "--property=OOMPolicy=continue"/, "the tmux server's scope keeps running when the kernel kills one process in it");
   assert.match(tmuxSrc, /unit: "byx-agent-" \+ socket \+ "-" \+ id/, "the launch file names the agent's own scope");
-  assert.match(exec, /"--scope"[^\n]*"--slice=" \+ sc\.slice[^\n]*"--property=MemoryMax=" \+ sc\.memoryMax[^\n]*"--property=OOMPolicy=stop", "--", spec\.file/, "the pane execs systemd-run --scope, which execs the agent (same pid)");
+  assert.match(exec, /process\.execve\(SYSTEMD_RUN, scopeArgv\(SYSTEMD_RUN, sc, ENV_BIN, spec\.file, spec\.args\), env\)/, "the pane execs systemd-run --scope with the built argv");
   assert.doesNotMatch(exec, /shell:\s*true|\bexec\(/, "no shell");
+});
+
+test("the scope's argv: systemd-run --scope, then env -u for the service markers, then the agent (same pid); a program path with = skips env", async () => {
+  const { scopeArgv, unmarkArgv } = await import("../src/terminals/scope-argv.js");
+  const sc = { unit: "byx-agent-x-1.scope", slice: "byx-terminals.slice", memoryMax: "40%" };
+  assert.deepEqual(scopeArgv("/usr/bin/systemd-run", sc, "/usr/bin/env", "/opt/agent/cli", ["--a", "b"]), [
+    "/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect", "--slice=byx-terminals.slice", "--unit=byx-agent-x-1.scope", "--property=MemoryMax=40%", "--property=OOMPolicy=stop", "--",
+    "/usr/bin/env", "-u", "INVOCATION_ID", "-u", "JOURNAL_STREAM", "-u", "SYSTEMD_EXEC_PID", "/opt/agent/cli", "--a", "b"]);
+  const odd = scopeArgv("/usr/bin/systemd-run", sc, "/usr/bin/env", "/opt/a=b/cli", []);
+  assert.deepEqual(odd.slice(odd.indexOf("--") + 1), ["/opt/a=b/cli"], "env would read the path as NAME=VALUE, so it is left out");
+  assert.deepEqual(unmarkArgv(undefined, "/opt/agent/cli"), [], "no env program: nothing is prepended");
 });

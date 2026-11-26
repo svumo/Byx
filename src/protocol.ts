@@ -56,6 +56,7 @@ export type WebInputEvent =
   | { t: "mouse"; type: "move" | "down" | "up" | "wheel"; x: number; y: number; button?: string; clicks?: number; dx?: number; dy?: number }
   | { t: "key"; key: string; code?: string; mods?: { Alt?: boolean; Control?: boolean; Meta?: boolean; Shift?: boolean }; vk?: number; text?: string; down?: boolean }
   | { t: "text"; text: string };
+import type { Snapshot, MinutePoint } from "./sysstats/types.ts";
 /** An attachment note's chip (v2/attach-notes.js). */
 export interface AttachNote { chat: string; file: null; at: number; text?: string; changes?: unknown[]; pending?: boolean; delivered?: boolean; cancelled?: boolean; [k: string]: unknown }
 
@@ -84,7 +85,8 @@ export type WsClientMessage =
   | ({ type: "v2_web_pause"; id: string; paused: boolean } & Req)
   | ({ type: "v2_web_view"; id: string; width: number; dpr?: number } & Req)
   | ({ type: "v2_web_nav"; id: string; action?: "reload" | "back" | "forward"; url?: string } & Req)
-  | ({ type: "v2_web_input"; id: string; ev: WebInputEvent } & Req);
+  | ({ type: "v2_web_input"; id: string; ev: WebInputEvent } & Req)
+  | ({ type: "v2_server_usage_sub"; on: boolean } & Req);
 export type WsClientType = WsClientMessage["type"];
 export type ClientMessageOf<K extends WsClientType> = Extract<WsClientMessage, { type: K }>;
 export type TermWsType = Extract<WsClientType, `v2_term_${string}`>;
@@ -113,7 +115,9 @@ export type WsServerMessage =
   | ({ type: "v2_web_state"; id: string; open: boolean; starting?: boolean; reason?: string; error?: string; url?: string; title?: string; loading?: boolean; paused?: boolean; busy?: boolean; w?: number; h?: number; log?: WebLogEntry[] } & Answer)
   | { type: "v2_web_frame"; id: string; data: string; w: number; h: number }
   | { type: "v2_web_log"; id: string; entry: WebLogEntry }
-  | ({ type: "v2_web_error"; id: string; error: string } & Answer);
+  | ({ type: "v2_web_error"; id: string; error: string } & Answer)
+  /** Server usage (v2/server-usage.js), only to a socket that sent v2_server_usage_sub on: a live snapshot every 5 s, and a minute point once a minute. */
+  | { type: "v2_server_usage"; snapshot?: Snapshot; minute?: MinutePoint };
 export type WsServerType = WsServerMessage["type"];
 export type ServerMessageOf<K extends WsServerType> = Extract<WsServerMessage, { type: K }>;
 
@@ -158,6 +162,7 @@ const WS_CLIENT = {
   v2_web_view: { readOnly: false, fields: { ...ID, width: "number", dpr: "number" } },
   v2_web_nav: { readOnly: false, fields: { ...ID, action: "string", url: "string" } },
   v2_web_input: { readOnly: false, fields: { ...ID, ev: "object" } },
+  v2_server_usage_sub: { readOnly: true, fields: { on: "boolean" } },
 } as const satisfies Record<WsClientType, Spec>;
 const TERM_WS_CLIENT = {
   in: { readOnly: false, fields: { data: "string" } },

@@ -130,11 +130,19 @@ Then open `https://<this-machine>.<your-tailnet>.ts.net:8443` on your phone and 
 node start.js --doctor
 ```
 
-On Linux the doctor also checks that `tailscale whois` works as you, that `claude`, `copilot` and `codex` are on the PATH the service uses, that the data folder is yours only, that the acl tools are there, that lingering is on, that the unit is installed and running, that tmux is 3.2 or newer, the inotify limits above, and that systemd hands the `cpu`, `memory` and `pids` controllers to your user manager (`/sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/cgroup.controllers`). It only reports. It changes nothing.
+On Linux the doctor also checks that `tailscale whois` works as you, that `claude`, `copilot` and `codex` are on the PATH the service uses, that the data folder is yours only, that the acl tools are there, that lingering is on, that the unit is installed and running, that tmux is 3.2 or newer, the inotify limits above, that systemd hands the `cpu`, `memory` and `pids` controllers to your user manager (`/sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/cgroup.controllers`), and that pressure stall information is on (`/proc/pressure/cpu`, for the [Server usage](#server-usage) view). It only reports. It changes nothing.
 
 Missing controllers: most systemd distributions delegate only `memory pids` to user managers by default. A drop-in such as `/etc/systemd/system/user@.service.d/delegate.conf` with `[Service]` and `Delegate=cpu cpuset io memory pids`, then `sudo systemctl daemon-reload` and a fresh login, adds the rest. Byx does not need them yet; later versions use them to cap each terminal. Inside an LXC container the host decides what is delegated.
 
 The service's PATH is `~/.local/bin`, the npm global bin, the folder Node is in, then the system folders. If `claude` is somewhere else, link it into `~/.local/bin`, or set `BYX_CLAUDE_BIN` in `~/.config/byx/env`.
+
+## Server usage
+
+Settings > Server usage shows how loaded the machine is: CPU (all cores and each one, iowait, steal), load, memory and swap, pressure, disks and disk IO, network, the top processes of every user (program name and user, never the command line), what each of Byx's terminals uses, and `byx-terminals.slice` (memory against its limits, OOM kills, CPU, pressure). It reads /proc, /sys/fs/cgroup and the mounted file systems; it starts no program.
+
+The cost is small. A cheap read (about ten small files) runs once a minute, always, and fills a one-hour history kept in memory only (a restart starts it empty). The full sample, with the process list, the disks and the terminals, runs every 5 s, and only while someone has the page open; it stops 10 s after the last one leaves.
+
+The Pressure section needs pressure stall information (`/proc/pressure/`). Most kernels have it; where it is off, boot with `psi=1` on the kernel command line (the kernel needs `CONFIG_PSI`). `--doctor` says which. The rest of the page works without it.
 
 ## Sizing
 

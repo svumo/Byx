@@ -18,9 +18,10 @@ const { createFiles } = require("./files");
 const { createChangelog } = require("./changelog");           // What's new page data (scripts/gen-changelog.js writes it)
 const { createSecurity } = require("./security");              // Security screen: audit log, lock now, panic switch
 const { createClaudeMemory } = require("./claude-memory");      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder), see v2/claude-memory.js
+const { createServerUsage } = require("./server-usage");                    // Settings > Server usage (src/sysstats): GET /api/v2/server-usage and the v2_server_usage_sub ws message
 const MCPS = require("../mcp");                                 // Library > MCP: the servers listed in one JSON file (read-only)
 
-function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, memoryDir = undefined, mcpFile = undefined, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, memoryDir = undefined, mcpFile = undefined, sysStats = null, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below once readJson exists
   const bcast = bcastRaw;
@@ -71,6 +72,9 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     sendJson(res, st !== 500 ? st : /^bad |must be/.test(msg) ? 400 : 500, { ok: false, error: msg });
   } });
   api.get("/api/v2/skills", (req, res) => sendJson(res, 200, { ok: true, skills: skills() }));
+  // Server usage: the machine's load (src/sysstats/sampler.ts). With no sampler (or an OS without a reader) the page says it is not supported here.
+  const usage = createServerUsage({ stats: sysStats, sendJson });
+  usage.routes(api);
   // The account table (accounts.js) for the web client: id, kind, label, colour and which one is the default. No folders.
   api.get("/api/v2/accounts", (req, res) => sendJson(res, 200, { ok: true, accounts: ACC.publicList() }));
   api.get("/api/v2/attachments", (req, res, url) => {
@@ -174,6 +178,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   function handleWs(m, { reply, login, ws }) {
     if (bridge && bridge.handleWs(m, { reply, login, ws })) return true;      // D2: v2_term_*
     if (liveBrowser && liveBrowser.handleWs(m, { reply, login, ws })) return true;      // the Browser tab: v2_web_*
+    if (usage.handleWs(m, { reply, login, ws })) return true;      // Server usage: v2_server_usage_sub
     if (m.type !== "v2_sync") return false;
     reply({ type: "v2_settings", settings: settings.get(login) });
     const waiting = [];
@@ -182,7 +187,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     return true;
   }
 
-  return { record: (e) => security.record(e), handleApi, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); }, stop: () => { if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); }, push, bridge, _store: store };
+  return { record: (e) => security.record(e), handleApi, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); }, push, bridge, _store: store };
 }
 
 module.exports = { createV2 };

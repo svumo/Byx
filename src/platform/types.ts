@@ -1,6 +1,8 @@
 // The one interface every operating system implements (win32.ts, posix.ts, linux.ts, darwin.ts). index.ts picks the one for this machine.
 // Keep it small: a member belongs here only when the code would otherwise branch on process.platform.
 
+import type { SysReader } from "../sysstats/types.ts";
+
 /** A process environment, as process.env or a test's fake. */
 export type Env = Record<string, string | undefined>;
 
@@ -64,6 +66,8 @@ export interface Platform {
   processTable?(): ProcRow[];
   /** The kernel's memory-pressure level, where it has one (macOS: kern.memorystatus_vm_pressure_level, 1 normal, 2 warning, 4 critical), else null. Absent elsewhere. */
   memoryPressure?(): number | null;
+  /** The Server usage view's reader of CPU, memory, disks, network and processes (src/sysstats). Absent where there is none yet (macOS, Windows). */
+  systemReader?(): SysReader;
   /** The file names a program called `name` can have here. shims: also the npm .cmd / .bat wrappers (Windows). */
   binaryNames(name: string, o?: { shims?: boolean }): string[];
   /** Where Chrome or Edge usually lives here, most likely first. */

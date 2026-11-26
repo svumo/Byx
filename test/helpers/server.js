@@ -39,6 +39,10 @@ function serverEnv(home, port, extra = {}) {
     BYX_CHROME_DIR: TEST_CHROME_DIR,      // HOME is temp, but LOCALAPPDATA is inherited: without this a server's live browser would use the real profiles
   };
   delete env.BYX_HTTPS_ORIGIN; delete env.BYX_HOSTS;
+  // Run from a chat Byx started, the inherited service markers would make every test server the service (server profile, tmux on the live "byx" socket in /tmp/tmux-<uid>),
+  // so it would list, adopt or stop the real chats. Drop them, and give tmux the temp home as its socket folder.
+  for (const k of ["INVOCATION_ID", "JOURNAL_STREAM", "SYSTEMD_EXEC_PID", "BYX_PROFILE", "TMUX", "XPC_SERVICE_NAME", "BYX_TMUX_SOCKET"]) delete env[k];
+  env.TMUX_TMPDIR = home;
   for (const [k, v] of Object.entries(extra)) { if (v === undefined) delete env[k]; else env[k] = v; }
   return env;
 }

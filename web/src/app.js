@@ -29,6 +29,7 @@ import { createTermView } from "./ui/termView.js";
 import { isTermId, reduceTerms, termRows, viewAccount } from "./lib/termData.js";
 import { terminalPanelData } from "./lib/termPanel.js";
 import { createSecurity } from "./ui/security.js";
+import { createUsage } from "./ui/usage.js";
 import { setMentionSource } from "./ui/mention.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
@@ -139,6 +140,7 @@ export function start(root) {
     library: createLibrary({ getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true) }),
     memory: createClaudeMemory(),
     security: createSecurity({ getState: () => store.get() }),
+    usage: createUsage({ ws, bus, nav }),      // Settings > Server usage (#/settings/usage): subscribes to the live samples while it is on screen, and hide() ends that
     changelog: createChangelog(),
     soon: createPlaceholder(),
     settings: createSettings({ getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }) }),
@@ -203,7 +205,7 @@ export function start(root) {
 
   function render(st) {
     const r = st.route;
-    let key = r.dest === "sessions" ? (r.draft ? "fresh" : "term") : r.dest === EARLIER_ROUTE ? "earlier" : r.dest === "settings" ? "settings" : r.dest === "changelog" ? "changelog" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "memory" ? "memory" : r.dest === "security" ? "security" : "soon";
+    let key = r.dest === "sessions" ? (r.draft ? "fresh" : "term") : r.dest === EARLIER_ROUTE ? "earlier" : r.dest === "settings" ? (r.sub === "usage" ? "usage" : "settings") : r.dest === "changelog" ? "changelog" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "memory" ? "memory" : r.dest === "security" ? "security" : "soon";
     // Sessions with no terminal chosen (or an id that is not a terminal, such as an old bookmark): open the one you had last, else the first live one, else the new-chat screen.
     if (key === "term" && !isTermId(r.id) && st.termsLoaded) {
       const last = ls.get("byx.v2.last", ""), pick = st.v2terms.find((t) => t.id === last) || st.v2terms.find((t) => t.status !== "stopped") || st.v2terms[0];
