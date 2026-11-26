@@ -193,7 +193,7 @@ export function createTerminals(o: TerminalsOpts) {
       status.permPoll(t, o);
       const a = agentOf(t); if (a.watch) a.watch(t, core);
     }
-    if (slice === 0 && limits.idleCloseMs > 0 && Date.now() >= idleCheckAt) { idleCheckAt = Date.now() + 15000; for (const t of idleToClose(T.values(), { now: Date.now(), idleCloseMs: limits.idleCloseMs, queued })) closeIdle(t, "idle"); }
+    if (slice === 0 && limits.idleCloseMs > 0 && Date.now() >= idleCheckAt) { idleCheckAt = Date.now() + 15000; noteBackground(); for (const t of idleToClose(T.values(), { now: Date.now(), idleCloseMs: limits.idleCloseMs, queued })) closeIdle(t, "idle"); }
     if (slice === 0 && memOn && Date.now() >= memAt) { memAt = Date.now() + memEvery; memWatch(); }
   }
   const tell = (what: string) => { log("terminals: " + what); try { audit({ kind: "terminal", what, who: "byx", res: "ok" }); } catch { /* the audit tap must never break a close */ } };
@@ -201,6 +201,30 @@ export function createTerminals(o: TerminalsOpts) {
   function closeBy(t: Term, why: "idle" | "recycled" | "memory", what: string) {
     t.closedIdle = { at: Date.now(), why }; t.memWarn = null; runner.stop(t); persist(); notify(t, { type: "state", info: info(t) });
     tell(what);
+  }
+  // Background agents of an idle Claude terminal: the newest write under <transcript without .jsonl>/subagents (subagent and workflow transcripts). A bounded walk
+  // (3 levels; folders first, then only the .jsonl files, at most 1000 of them and folders together), for idle terminals with a transcript, when idle closing, a recycle
+  // or the memory watchdog asks (every 15 s at most); a folder that is not there means none. The meta files next to each transcript are not looked at.
+  function noteBackground() {
+    for (const t of T.values()) {
+      if (!counts(t) || t.status !== "idle" || !t.transcript || !/\.jsonl$/.test(t.transcript)) continue;
+      const newest = newestWrite(t.transcript.slice(0, -6) + path.sep + "subagents", 3, { left: 1000 });
+      if (newest > (t.bgActiveAt || 0)) t.bgActiveAt = newest;
+    }
+  }
+  function newestWrite(dir: string, depth: number, budget: { left: number }): number {
+    let best = 0, ents: fs.Dirent[] = [];
+    try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return 0; }
+    // readdir order is not creation order: folders (workflows/) go first so a long flat list of agents cannot use the budget up before them
+    ents.sort((x, y) => Number(y.isDirectory()) - Number(x.isDirectory()));
+    for (const e of ents) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { if (depth > 1 && --budget.left >= 0) best = Math.max(best, newestWrite(p, depth - 1, budget)); continue; }
+      if (!e.name.endsWith(".jsonl")) continue;
+      if (--budget.left < 0) break;
+      try { best = Math.max(best, fs.statSync(p).mtimeMs); } catch { /* gone meanwhile */ }
+    }
+    return best;
   }
   function closeIdle(t: Term, why: "idle" | "recycled") {
     const mins = Math.max(0, Math.round((Date.now() - idleSince(t)) / 60000));
@@ -211,6 +235,7 @@ export function createTerminals(o: TerminalsOpts) {
   function memWatch() {
     let rows: ProcRow[] = [];
     try { rows = procTable!() || []; } catch (e) { log("terminals: memory watchdog: the process table could not be read: " + (e as Error).message); return; }
+    noteBackground(); // keepReason (the total-memory stop and the critical-pressure close) holds back a terminal whose background agents just wrote, so bgActiveAt must be current here too
     const samples: MemSample[] = [];
     for (const t of T.values()) if (counts(t) && t.pid && t.pid > 0) samples.push({ t, rss: ptyMembers(rows, t.pid).reduce((a, r) => a + (r.rss > 0 ? r.rss : 0), 0) * 1024 });
     let pressure: number | null = null; try { pressure = pressureOf ? pressureOf() : null; } catch { pressure = null; }
@@ -259,7 +284,7 @@ export function createTerminals(o: TerminalsOpts) {
     // The cap: when every slot is taken, the terminal idle longest gives way (capacity.ts); when none may, the new one is refused.
     if (memRefuse) throw fail(pressureMessage(), { code: "memory_pressure" });
     const others = [...T.values()].filter((x) => x !== t && counts(x));
-    if (others.length >= limits.max) { const v = pickRecycle(others, queued); if (!v) throw fail(fullMessage(others.length, limits.max), { code: "at_capacity" }); closeIdle(v, "recycled"); }
+    if (others.length >= limits.max) { noteBackground(); const v = pickRecycle(others, queued); if (!v) throw fail(fullMessage(others.length, limits.max), { code: "at_capacity" }); closeIdle(v, "recycled"); }
     t.closedIdle = null;
     try { fs.writeFileSync(t.eventsFile, ""); } catch {}
     if (permHook) { t.perm = PERM.createPermBroker({ dir: permDir(t), log } as Parameters<typeof PERM.createPermBroker>[0]) as unknown as Term["perm"]; t.perm!.prepare(); } t.permReq = null;

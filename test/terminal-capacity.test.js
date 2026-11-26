@@ -19,6 +19,17 @@ test("readLimits: 4 terminals and 30 minutes by default; the variables and the o
   assert.deepEqual(CAP.readLimits({ BYX_MAX_TERMINALS: "2" }, { max: 3, idleCloseMin: 1 }), { max: 3, idleCloseMs: 60000 }, "an option wins");
 });
 
+test("background agents: a fresh write under the session's subagents folder keeps an idle terminal, and the idle clock starts from the newest write", () => {
+  const q = never, now = 10 * 60000;
+  assert.equal(CAP.keepReason(term("a", { bgActiveAt: now - 60000 }), q, now), "background agents running");
+  assert.equal(CAP.keepReason(term("a", { bgActiveAt: now - CAP.BG_FRESH_MS - 1 }), q, now), null, "an old write no longer holds it");
+  assert.equal(CAP.idleSince(term("a", { idleSince: 1000, bgActiveAt: 5000 })), 5000);
+  const idle = 30 * 60000;
+  assert.deepEqual(CAP.idleToClose([term("a", { idleSince: 0, bgActiveAt: idle - 60000 })], { now: idle + 1000, idleCloseMs: idle, queued: q }).map((t) => t.id), [], "idle 30 min by its turn, but its agents wrote a minute ago");
+  assert.deepEqual(CAP.idleToClose([term("a", { idleSince: 0, bgActiveAt: 1000 })], { now: idle + 2000, idleCloseMs: idle, queued: q }).map((t) => t.id), ["a"], "agents done 30 min ago");
+  assert.equal(CAP.pickRecycle([term("a", { bgActiveAt: Date.now() }), term("b")], q).id, "b", "a terminal with working agents is not recycled");
+});
+
 test("keepReason: busy, starting, waiting on you and queued input are never closed; a plain idle one may be", () => {
   const q = new Set(["tq"]), queued = (id) => q.has(id);
   assert.equal(CAP.keepReason(term("a"), queued), null);
@@ -107,6 +118,19 @@ test("idle closing: a terminal idle past BYX_IDLE_CLOSE_MIN closes on the tick, 
   assert.equal(tt.viewers, 1); assert.deepEqual(CAP.idleToClose([tt], { now: Date.now(), idleCloseMs: 60000, queued: never }), [], "open in a Terminal tab");
   detach(); assert.equal(tt.viewers, 0); assert.ok(CAP.recentlyViewed(tt, Date.now()), "and for 5 minutes after it closes");
   detach(); assert.equal(tt.viewers, 0, "a second detach does not count twice");
+});
+
+test("idle closing: a terminal whose background agents are still writing under <session>/subagents is not closed on the tick", async (t) => {
+  const { T, audits, dir } = core(t, { idleCloseMin: 1, maxTerminals: 4, pollMs: 20 });
+  const a = T.create({ cwd: dir, name: "a" }), b = T.create({ cwd: dir, name: "b" });
+  const long = Date.now() - 2 * 60000, tr = path.join(dir, "sess-a.jsonl"), sub = path.join(dir, "sess-a", "subagents", "workflows", "wf_1");
+  fs.writeFileSync(tr, ""); fs.mkdirSync(sub, { recursive: true }); fs.writeFileSync(path.join(sub, "agent-1.jsonl"), "{}\n");
+  ready(T, a.id, { idleSince: long, transcript: tr }); ready(T, b.id, { idleSince: long, transcript: path.join(dir, "sess-b.jsonl") });
+  for (let i = 0; i < 50 && T._T.get(b.id).p; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(T._T.get(b.id).p, null, "b (no background agents) closed");
+  assert.ok(T._T.get(a.id).p, "a runs on: its workflow agent wrote a moment ago");
+  assert.ok(T._T.get(a.id).bgActiveAt > long, "bgActiveAt read from the subagents folder");
+  assert.equal(audits.length, 1);
 });
 
 test("the page: capacityText says 'N of M running'; closedIdleText labels only a stopped row Byx closed", async () => {
@@ -244,6 +268,28 @@ test("the watchdog: all terminals together over BYX_WATCHDOG_TOTAL_RSS_MAX close
   await sample(); assert.ok(T._T.get(b.id).p); await sample();
   assert.equal(T._T.get(b.id).p, null, "b: the biggest that may give way (c is bigger but busy)"); assert.ok(T._T.get(a.id).p && T._T.get(c.id).p);
   assert.match(audits.at(-1).what, /terminals together used more than their limit of 2 GB \(BYX_WATCHDOG_TOTAL_RSS_MAX\)/);
+});
+
+test("the watchdog: a chat whose background agents wrote a moment ago is kept by critical pressure even with idle closing off; one without them closes", async (t) => {
+  const { T, dir, level, sample } = memCore(t, { env: { BYX_WATCHDOG_RSS_MAX: "off", BYX_WATCHDOG_TOTAL_RSS_MAX: "off" } });
+  const a = T.create({ cwd: dir, name: "a" }), b = T.create({ cwd: dir, name: "b" });
+  const tr = path.join(dir, "sess-a.jsonl"), sub = path.join(dir, "sess-a", "subagents");
+  fs.writeFileSync(tr, ""); fs.mkdirSync(sub, { recursive: true }); fs.writeFileSync(path.join(sub, "agent-1.jsonl"), "{}\n");
+  ready(T, a.id, { transcript: tr }); ready(T, b.id, { transcript: path.join(dir, "sess-b.jsonl") });
+  level.now = () => 4; await sample();
+  assert.ok(T._T.get(a.id).bgActiveAt > 0, "the sampler read the subagents folder");
+  assert.ok(T._T.get(a.id).p, "a: its agents wrote a moment ago"); assert.equal(T._T.get(b.id).p, null, "b: idle, nothing in the background");
+});
+
+test("background agents: the walk finds the live write behind hundreds of older agent files, and in workflows/", async (t) => {
+  const { T, dir, sample } = memCore(t, { env: { BYX_WATCHDOG_RSS_MAX: "off", BYX_WATCHDOG_TOTAL_RSS_MAX: "off" } });
+  const a = T.create({ cwd: dir, name: "a" });
+  const tr = path.join(dir, "sess-a.jsonl"), sub = path.join(dir, "sess-a", "subagents"), wf = path.join(sub, "workflows", "wf_1"), old = new Date(Date.now() - 3600000);
+  fs.writeFileSync(tr, ""); fs.mkdirSync(wf, { recursive: true });
+  for (let i = 0; i < 600; i++) for (const ext of [".jsonl", ".meta.json"]) { const f = path.join(sub, "agent-" + i + ext); fs.writeFileSync(f, "{}\n"); fs.utimesSync(f, old, old); }
+  fs.writeFileSync(path.join(wf, "agent-live.jsonl"), "{}\n");
+  ready(T, a.id, { transcript: tr }); await sample();
+  assert.ok(Date.now() - T._T.get(a.id).bgActiveAt < 60000, "the fresh file in workflows/ was found, past 1200 older entries");
 });
 
 test("the page: a row closed for memory says so; memWarnText only for a running terminal with a warning", async () => {

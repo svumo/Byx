@@ -3,10 +3,13 @@
 //                       idle longest: its process is closed, its row stays and it can be resumed (--resume). Never one that is busy, waiting on the person (a permission
 //                       prompt or a question), starting, or that has text queued to type. If none can give way, the new chat is refused.
 //   BYX_IDLE_CLOSE_MIN  (default 30, 0 = off) a terminal idle that long is closed by the same rules, unless someone had it open in a browser in the last 5 minutes.
+// A turn that ended while background agents still work (Claude Code subagents or a workflow, which write their transcripts under <session>/subagents/) is not idle:
+// bgActiveAt is the newest write there (index.ts reads it), and the idle clock starts from it. While a write is under BG_FRESH_MS old the terminal never gives way:
+// not for idle closing, not when recycled for a new chat, and not for the memory watchdog's total-memory stop or critical-pressure close (the sampler refreshes bgActiveAt too).
 import type { Env } from "../platform/types.ts";
 import type { Term } from "./types.ts";
 
-export const DEFAULT_MAX = 4, DEFAULT_IDLE_CLOSE_MIN = 30, VIEWED_MS = 5 * 60000, MAX_MAX = 64;
+export const DEFAULT_MAX = 4, DEFAULT_IDLE_CLOSE_MIN = 30, VIEWED_MS = 5 * 60000, MAX_MAX = 64, BG_FRESH_MS = 3 * 60000;
 
 export interface Limits { max: number; idleCloseMs: number }
 
@@ -24,18 +27,19 @@ export function readLimits(env: Env, o: { max?: number | null; idleCloseMin?: nu
 export const counts = (t: Term): boolean => !!t.p && !t.killed;
 
 /** Why this running terminal may not be closed to free its slot, or null when it may. queued: the bridge has text waiting to be typed into it. */
-export function keepReason(t: Term, queued: (id: string) => boolean): string | null {
+export function keepReason(t: Term, queued: (id: string) => boolean, now: number = Date.now()): string | null {
   if (!counts(t)) return "not running";
   if (t.status === "busy") return "busy";
   if (t.status === "starting" || !t.sessionStarted) return "starting";
   if (t.needsInput || t.permReq) return "waiting on you";
   if (t.changing || (t.typing || 0) > 0 || queued(t.id)) return "has a message queued";
   if (t.status !== "idle") return t.status;
+  if (t.bgActiveAt && now - t.bgActiveAt < BG_FRESH_MS) return "background agents running";
   return null;
 }
 
 /** Since when it has been idle (ms). */
-export const idleSince = (t: Term): number => t.idleSince || t.lastActiveAt || t.launchedAt || 0;
+export const idleSince = (t: Term): number => Math.max(t.idleSince || t.lastActiveAt || t.launchedAt || 0, t.bgActiveAt || 0);
 
 /** Someone has it open now, or had it open (or typed into it) in the last 5 minutes. */
 export const recentlyViewed = (t: Term, now: number): boolean => (t.viewers || 0) > 0 || now - Math.max(t.viewedAt || 0, t.lastInputAt || 0) < VIEWED_MS;
@@ -51,7 +55,7 @@ export function pickRecycle(list: Iterable<Term>, queued: (id: string) => boolea
 export function idleToClose(list: Iterable<Term>, o: { now: number; idleCloseMs: number; queued: (id: string) => boolean }): Term[] {
   if (!(o.idleCloseMs > 0)) return [];
   const out: Term[] = [];
-  for (const t of list) if (keepReason(t, o.queued) === null && o.now - idleSince(t) >= o.idleCloseMs && !recentlyViewed(t, o.now)) out.push(t);
+  for (const t of list) if (keepReason(t, o.queued, o.now) === null && o.now - idleSince(t) >= o.idleCloseMs && !recentlyViewed(t, o.now)) out.push(t);
   return out;
 }
 
