@@ -19,6 +19,7 @@ const { linuxChecks, darwinChecks } = require("./src/service/doctor.ts");
 const { servicePaths } = require("./src/service/systemd.ts");
 const { agentPaths } = require("./src/service/launchd.ts");      // macOS server profile: the launchd user agent
 const { underService, underLaunchd } = require("./src/service/profile.ts");
+const { engineArgs, optsFromEnv } = require("./prestrip");      // BYX_PRESTRIP / BYX_SIZE_FLAGS: the service starts server.js on the pre-stripped TypeScript, with the V8 size flags
 const { enrol } = require("./src/enrol.ts");      // the authenticator from a terminal, for a machine with no browser      // what differs per operating system (src/platform); start.js asks for the one its deps name, so a test can be any OS
 
 const ROOT = __dirname;
@@ -73,7 +74,7 @@ function makeDeps(over = {}) {
 
 const userShell = (env) => { try { const s = os.userInfo().shell; if (s && path.isAbsolute(s)) return s; } catch { /* no passwd entry */ } return env.SHELL && path.isAbsolute(env.SHELL) ? env.SHELL : "/bin/zsh"; };
 const serviceDeps = (d) => ({ env: d.env, home: d.home, root: d.root, nodePath: d.nodePath, uid: d.uid, out: d.out, err: d.err, execFile: d.execFile, secure: d.secure, secureOpts: d.secureOpts,
-  platform: forPlatform(d.platform).name, loginShell: d.loginShell || userShell(d.env) });
+  platform: forPlatform(d.platform).name, loginShell: d.loginShell || userShell(d.env), nodeArgs: engineArgs({ ...optsFromEnv(d.env), root: d.root }) });
 
 function makePrompter() {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -246,7 +247,7 @@ async function run(argv, over = {}) {
   }
   if (args.install) {      // the environment file gets what the server would get from npm start: the config's values, the environment's when set, and the data folder
     const env = serverEnv(d.env, cfg || { allowed: [], devices: [], port: DEFAULT_PORT, projects: "", hosts: [] }, d.dataDir), port = +env.PORT || DEFAULT_PORT;
-    const vars = { BYX_ALLOWED: splitList(env.BYX_ALLOWED).map((s) => s.toLowerCase()).join(","), PORT: String(port), BYX_DATA: d.dataDir, BYX_DEVICES: env.BYX_DEVICES, BYX_PROJECTS: env.BYX_PROJECTS, BYX_HOSTS: env.BYX_HOSTS };
+    const vars = { BYX_ALLOWED: splitList(env.BYX_ALLOWED).map((s) => s.toLowerCase()).join(","), PORT: String(port), BYX_DATA: d.dataDir, BYX_DEVICES: env.BYX_DEVICES, BYX_PROJECTS: env.BYX_PROJECTS, BYX_HOSTS: env.BYX_HOSTS, BYX_TS_CACHE: env.BYX_TS_CACHE };
     return { code: await installService(serviceDeps(d), { vars, port, httpsPort: HTTPS_PORT }), checks };
   }
 

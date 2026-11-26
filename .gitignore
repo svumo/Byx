@@ -29,6 +29,9 @@ folders.json
 web/node_modules/
 web/dist/
 
+# The pre-stripped TypeScript (node prestrip.js, npm run build:ts): built from src/, never committed
+/build/
+
 # Local pre-push denylist: it contains the very identifiers it hunts for
 scripts/.pii-denylist.txt
 
