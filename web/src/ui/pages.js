@@ -12,8 +12,8 @@ import { createProviders } from "./providers.js";
 import { createLogins } from "./logins.js";
 
 const COMING = {
-  fleet: ["Fleet", "server", "Agents by project, terminals and servers."],
-  security: ["Security", "shield", "The audit log and panic switch."],
+  fleet: ["Fleet", "server", "Agents by project, terminals and SSH hosts."],
+  security: ["Security", "shield", "The audit log, and on a Server the panic switch."],
 };
 
 
@@ -36,7 +36,7 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const head = h("div", null, topbar("Settings"));
   const el = h("section", { class: "page" }, head, body);
   // Appearance, then notifications. Each part is its own element so redrawing one never disturbs another.
-  const about = h("div", { class: "set-sec set-brand" }, lockup(48), h("p", { class: "set-p" }, "A private console for your own machines: your Claude Code terminals and servers in one place."));
+  const about = h("div", { class: "set-sec set-brand" }, lockup(48), h("p", { class: "set-p" }, "A private console for your own machines: your Claude Code terminals and SSH hosts in one place."));
   const appear = h("div", { class: "set-sec" });
   const logins = createLogins({ ws, bus, nav, onChanged: onAccountsChanged });      // the logins of Claude Code, Copilot and Codex (Settings): v2/account-store.js
   const loginSec = h("div", { class: "set-sec" }, logins.el);

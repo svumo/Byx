@@ -1,11 +1,12 @@
 // Settings > Notifications: turn web push on or off for this browser, send a test, choose what notifies. Uses lib/push.js
 // (service worker /v2/sw.js at scope /, + the server's VAPID key) and the /api/v2/push/* routes; the page stays honest about what it
 // cannot do (no HTTPS, permission blocked, push library missing on the server).
+// Byx Desktop's engine has no Web Push (/api/v2/push/* is a 404 there): the app shows its own notifications, so only the choices of what notifies are offered (saved in Settings).
 import { h } from "../lib/dom.js";
 import { switchEl } from "../components.js";
 import { postJson } from "../lib/socket.js";
 import { pushSupported, enablePush, disablePush, currentRegistration } from "../lib/push.js";
-import { pushView, pushError, NOTIFY_PREFS } from "../lib/pushView.js";
+import { pushView, pushError, NOTIFY_PREFS, NOTIFY_DEFAULTS } from "../lib/pushView.js";
 
 async function facts() {
   const supported = pushSupported(), secure = typeof window !== "undefined" ? window.isSecureContext !== false : true;
@@ -16,6 +17,11 @@ async function facts() {
   try {
     const r = await fetch("/api/v2/push/status", { credentials: "same-origin", cache: "no-store" });
     if (r.status === 503) server = "unavailable";
+    else if (r.status === 404) {      // Byx Desktop: the engine tells the app, which shows native notifications; the choices live in this login's settings
+      server = "local";
+      const s = await fetch("/api/v2/settings", { credentials: "same-origin", cache: "no-store" }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+      prefs = { ...NOTIFY_DEFAULTS, ...((s && s.ok && s.settings && s.settings.notify) || {}) };
+    }
     else if (r.ok) { const j = await r.json(); if (j && j.ok) { server = "ok"; prefs = j.prefs || null; devices = j.subscriptions || 0; } }
   } catch { /* leave unknown */ }
   return { supported, secure, permission, subscribed, server, prefs, devices };
@@ -48,9 +54,9 @@ export function createNotifyControl() {
   function draw() {
     el.replaceChildren(h("h2", { class: "set-h" }, "Notifications"));
     if (!f) { el.append(h("p", { class: "set-p" }, "Checking this browser…")); return; }
-    const v = pushView(f), on = v.state === "on";
+    const v = pushView(f), on = v.state === "on" || v.state === "local";
     const box = h("div", { class: "ntf" },
-      h("div", { class: "ntf-row" }, h("span", null, h("b", null, on ? "On for this browser" : v.state === "off" ? "Off" : "Not available"), h("small", null, v.text)),
+      h("div", { class: "ntf-row" }, h("span", null, h("b", null, v.state === "local" ? "Shown by the app" : on ? "On for this browser" : v.state === "off" ? "Off" : "Not available"), h("small", null, v.text)),
         v.canEnable ? h("button", { class: "btn btn--primary", type: "button", disabled: busy, onClick: enable }, busy ? "Working…" : "Turn on") : null,
         v.canDisable ? h("button", { class: "btn", type: "button", disabled: busy, onClick: disable }, "Turn off") : null));
     if (on && f.prefs) {
@@ -58,7 +64,7 @@ export function createNotifyControl() {
     }
     if (v.canTest) box.append(h("div", { class: "ntf-btns" }, h("button", { class: "btn", type: "button", disabled: busy, onClick: test }, "Send a test notification")));
     if (msg) box.append(h("div", { class: "ntf-msg" + (bad ? " err" : ""), role: "status" }, msg));
-    el.append(box, h("p", { class: "set-p set-note" }, "Notifications never contain what Claude wrote: only that something needs you, and where. Each browser and phone is turned on separately."));
+    el.append(box, h("p", { class: "set-p set-note" }, f.server === "local" ? "Notifications never contain what Claude wrote: only that something needs you, and where." : "Notifications never contain what Claude wrote: only that something needs you, and where. Each browser and phone is turned on separately."));
   }
   async function refresh(keepMsg) { if (!keepMsg) { msg = ""; bad = false; } f = await facts(); draw(); }
   draw();

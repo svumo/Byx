@@ -1,6 +1,8 @@
 // Pure: what the notification control shows, from facts the page can measure (browser support, permission, whether this
 // browser is subscribed, whether the server can send). No DOM, unit-tested in node.
 
+/** The server's defaults (v2/settings.js NOTIFY_DEFAULTS): what notifies before the person changes anything. */
+export const NOTIFY_DEFAULTS = Object.freeze({ needsYou: true, failed: true, review: true, anyFinish: false });
 export const NOTIFY_PREFS = [
   { key: "needsYou", label: "Something needs you", hint: "A permission or question is waiting" },
   { key: "failed", label: "A run fails", hint: "Usage limit, sign-in or billing problems, errors" },
@@ -9,10 +11,11 @@ export const NOTIFY_PREFS = [
 ];
 
 /**
- * facts: { supported, secure, permission: "default"|"granted"|"denied", subscribed, server: "ok"|"unavailable"|"unknown" }
+ * facts: { supported, secure, permission: "default"|"granted"|"denied", subscribed, server: "ok"|"unavailable"|"unknown"|"local" }  (local: the desktop app, no Web Push)
  * -> { state, text, canEnable, canDisable, canTest }
  */
 export function pushView(f) {
+  if (f.server === "local") return { state: "local", canEnable: false, canDisable: false, canTest: false, text: "The desktop app shows these as notifications on this computer. Choose what notifies below." };      // no Web Push here (the engine tells the app)
   if (!f.supported) {
     return { state: "unsupported", canEnable: false, canDisable: false, canTest: false,
       text: f.secure === false ? "Notifications need the HTTPS tailnet address of this server. Open the console from that address instead of an http:// one." : "This browser cannot show push notifications." };

@@ -70,7 +70,7 @@ You need:
 - **Windows** (tested on Windows 11) and **Node.js 24** or newer.
 - At least one of **`claude`** (Claude Code), **`copilot`** (GitHub Copilot CLI) or **`codex`** (OpenAI Codex CLI, 0.171 or newer), installed and signed in. Byx offers whichever it finds.
 - **[Tailscale](https://tailscale.com)**, signed in on this PC and on the devices you want to use. Turn on HTTPS certificates for your tailnet in the Tailscale admin console if you want passkeys and push notifications.
-- Optional: Chrome or Edge (for the live browser), `git` (projects and worktrees), `ssh` (the servers list).
+- Optional: Chrome or Edge (for the live browser), `git` (projects and worktrees), `ssh` (the SSH hosts list).
 
 Then:
 
@@ -142,7 +142,7 @@ Anthropic's terms do not mention a tool like this one. The author's reading is t
 - **Take over outside sessions.** A Claude Code session you started in a normal terminal shows up in Fleet. Take it over to carry on the same conversation inside Byx, or stop it.
 - **A tidy sidebar.** Live chats come first, a **Live only** switch hides the rest, older chats fold away, and the sidebar itself can be dragged shut when you want the room.
 - **Pictures.** Paste or attach up to four pictures in a chat.
-- **ssh servers.** Lists the hosts in your `~/.ssh/config` and checks a server only when you ask. No passwords stored, no private keys taken. An alias whose `RemoteCommand` opens a folder is marked as a folder server, and the connection check ignores `RemoteCommand` so it still works for those aliases.
+- **SSH hosts.** Lists the hosts in your `~/.ssh/config` and checks a host only when you ask. No passwords stored, no private keys taken. An alias whose `RemoteCommand` opens a folder is marked as a folder host, and the connection check ignores `RemoteCommand` so it still works for those aliases.
 - **Library, Memory and MCP.** Browse skills, commands, agents and saved prompts, edit Claude memory notes, see your MCP servers. Attach skills to a chat, a project or everywhere.
 - **Custom providers.** Add a service that speaks Claude's API (DeepSeek, Moonshot, MiniMax, Qwen, OpenRouter or your own endpoint) as an extra account for Claude Code.
 - **Projects and archive.** The git repos in your projects folder appear as projects. Put chats away without deleting them.

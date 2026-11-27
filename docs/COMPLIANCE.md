@@ -9,7 +9,7 @@ Byx is unofficial. It is not affiliated with, endorsed by or sponsored by Anthro
 - It starts the official, unmodified `claude` command line tool that **you** installed and signed in to, inside a pseudo-terminal on your own computer (Windows, Linux or macOS).
 - It shows that terminal in a browser, so you can use your own session from your own devices, over your own private network (Tailscale).
 - It lists Claude Code sessions that are already running on the machine (started outside Byx) and lets you attach to them.
-- It shows files read-only, lists ssh servers you configured, and sends push notifications to your own devices.
+- It shows files read-only, lists the SSH hosts you configured, and sends push notifications to your own devices.
 - It has a live browser tab: a Chrome or Edge on your machine that the agent in **your** terminal can drive (through a small MCP server that Byx adds to that terminal) while you watch, and that you can take over. It runs signed out and cannot reach your private networks.
 - It lists your skills, prompts, memory notes and MCP servers, and attaches them to a chat. It reads them from folders on your machine and never sends them anywhere itself.
 - It can list more than one Claude login of **your own** (separate config folders). You pick one when you start a chat, and the chat stays on it.

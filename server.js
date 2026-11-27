@@ -45,7 +45,7 @@ const DIRS = (() => { try { return PLAT.defaultDirs(process.env, { root: __dirna
 const OWN = DIRS.own;
 const HOME = DIRS.home;
 const clients = new Set();
-const bcast = (o) => { const s = JSON.stringify(o); for (const c of clients) if (c.readyState === 1) c.send(s); };
+const bcast = (o) => { const s = JSON.stringify(o); let n = 0; for (const c of clients) if (c.readyState === 1) { c.send(s); n++; } return n; };      // -> how many sockets it reached
 const ACC = require("./accounts");                       // the accounts a terminal can be started on (accounts.js): BYX_ACCOUNTS, data/accounts.json, or one default account on ~/.claude
 // Where Byx keeps its own state (terminals.json, settings.json, push subscriptions, the audit log). BYX_DATA overrides it, for tests and for a second copy.
 const DATA = DIRS.data;
@@ -223,7 +223,10 @@ const V2 = require("./v2").createV2({
   accountStore: ACCOUNT_STORE,                                                           // Settings: the logins of Claude Code, Copilot and Codex (/api/v2/logins)
   liveBrowser: LIVEBROWSER,                                                              // the Browser tab (v2_web_* ws messages)
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state
-  panic: (o) => panicNow(o),                                                             // Security screen: "Cut off access" (v2/security.js)
+  panic: PROFILE === "desktop" ? null : (o) => panicNow(o),                              // Security screen: "Cut off access" (v2/security.js); the desktop profile shows the audit log only
+  // Notifications: a Server sends Web Push (v2/push.js); the desktop profile has none and tells the connected window instead, which shows a native notification.
+  // No window connected (closed to the tray, or reconnecting): it throws, so push.js does not count it as told and a repeat is not held back as a duplicate.
+  pushSender: PROFILE === "desktop" ? (_sub, payload) => { if (!bcast({ type: "v2_notify", ...JSON.parse(payload) })) throw Object.assign(new Error("no window connected"), { code: "no_window" }); } : null,
   sysStats: SYS,                                                                         // Settings > Server usage (/api/v2/server-usage, v2_server_usage_sub)
   mcpFile: MCP_FILE, worktreeRoot: WT_ROOT,                                               // Library > MCP and the chats' worktrees: DIRS.own unless BYX_MCP / BYX_WT_ROOT say otherwise
   log: LOG.scoped("v2"),

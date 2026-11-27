@@ -1,4 +1,4 @@
-// Add an SSH server from the console. The server appends one Host block to ~/.ssh/config (servers.js addHost); every field is checked there against a strict
+// Add an SSH host from the console. The server appends one Host block to ~/.ssh/config (servers.js addHost); every field is checked there against a strict
 // whitelist, and these checks only give the answer sooner. No password or key text is ever typed or uploaded here (SG-6b): a key is the NAME of a file already in ~/.ssh.
 import { byxText } from "../lib/brand.js";
 import { h } from "../lib/dom.js";
@@ -23,8 +23,8 @@ export function openAddServer({ refreshLists } = {}) {
   });
   const body = h("form", { class: "as-form", onSubmit: (e) => { e.preventDefault(); save(); } }, err, ...rows, note);      // the error comes first so it is never below the fold
   let busy = false;
-  const addBtn = button("Add server", { variant: "primary", onClick: () => save() });
-  const m = modal({ title: "Add a server", body, foot: [addBtn, button("Cancel", { onClick: () => m.close() })] });
+  const addBtn = button("Add SSH host", { variant: "primary", onClick: () => save() });
+  const m = modal({ title: "Add an SSH host", body, foot: [addBtn, button("Cancel", { onClick: () => m.close() })] });
   setTimeout(() => inputs.alias.focus(), 30);
   async function save() {
     if (busy) return;
@@ -32,7 +32,7 @@ export function openAddServer({ refreshLists } = {}) {
     if (!v.alias || !v.host) { show("Fill in the name and the address."); return; }
     busy = true; addBtn.disabled = true; addBtn.textContent = "Adding"; show("");
     const r = await addServer(v);
-    if (!r || !r.ok) { busy = false; addBtn.disabled = false; addBtn.textContent = "Add server"; show((r && r.error) || "Could not add the server."); return; }
+    if (!r || !r.ok) { busy = false; addBtn.disabled = false; addBtn.textContent = "Add SSH host"; show((r && r.error) || "Could not add the SSH host."); return; }
     addBtn.textContent = "Checking the connection";
     await checkServer(r.server.alias); if (refreshLists) refreshLists();      // the first check can take a few seconds; the detail sheet then says why it is red, if it is
     m.close(); showServerDetail(r.server, refreshLists);
