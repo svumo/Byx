@@ -30,6 +30,7 @@ test("an unknown BYX_PROFILE: one byx: line on stderr and exit 1 from profileOrE
   let spawned = 0; codes.length = 0;
   assert.throws(() => supervise({ env: { BYX_PROFILE: "Desktop" }, logFile: null, warn: () => {}, exit, spawn: () => { spawned++; throw new Error("no"); } }), (e) => e.exitStub);
   assert.deepEqual(codes, [1]); assert.equal(spawned, 0, "no server.js started (and restarted every 2 seconds) on a bad profile, even with a log file given");
+  assert.throws(() => profileOrExit({ BYX_PROFILE: "x" }, { err: () => {}, exit: () => {} }), (e) => e.code === "bad_profile", "an exit that returns still lets nothing through");
   const root = path.join(__dirname, ".."), home = tmp(t);
   const env = { ...process.env, HOME: home, USERPROFILE: home, BYX_PROFILE: "bogus", BYX_ACCOUNTS_FILE: "" };
   for (const [name, args] of [["supervise.js", ["supervise.js"]], ["accounts.js", ["-e", "require('./accounts').configure()"]]]) {

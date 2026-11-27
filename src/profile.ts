@@ -25,7 +25,8 @@ export function profileOrExit(env: Env, o: { err?: (s: string) => void; exit?: (
   catch (e) {
     if ((e as { code?: string } | null)?.code !== "bad_profile") throw e;
     (o.err || ((s: string) => console.error(s)))("byx: " + (e as Error).message);
-    return (o.exit || ((c: number) => process.exit(c)))(1);
+    (o.exit || ((c: number) => process.exit(c)))(1);
+    throw e;      // an injected exit that returns must still never let a bad profile through
   }
 }
 
