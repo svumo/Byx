@@ -123,15 +123,16 @@ const fakeDom = () => {
     classList: { add() {}, remove() {}, toggle() {} }, setAttribute(k, v) { this.attrs[k] = v; }, addEventListener() {}, append(...k) { this.kids.push(...k); } });
   globalThis.document = { hidden: false, createElement: (tag) => { const n = mkNode(tag); if (tag === "template") Object.defineProperty(n, "innerHTML", { set() { n.content.firstChild = mkNode("svg"); } }); return n; }, createTextNode: (s) => ({ nodeType: 3, textContent: String(s) }) };
 };
-const countTimers = () => {
+const countTimers = (t) => {
   const c = { set: 0, cleared: 0 }, set = globalThis.setInterval, clr = globalThis.clearInterval;
   globalThis.setInterval = (...a) => { c.set++; return set(...a); }; globalThis.clearInterval = (id) => { c.cleared++; return clr(id); };
+  t.after(() => { globalThis.setInterval = set; globalThis.clearInterval = clr; delete globalThis.document; });      // also when an assertion fails
   return c;
 };
 const find = (n, pred) => { if (!n || !n.kids) return null; for (const k of n.kids) { if (pred(k)) return k; const f = find(k, pred); if (f) return f; } return null; };
 
 test("createTermHead: the running clock has a timer only while a turn runs, and an unchanged status is not written again", async (t) => {
-  fakeDom(); t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 }); const c = countTimers();
+  fakeDom(); t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 }); const c = countTimers(t);
   const { createTermHead } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "termHead.js")).href);
   let sum = { id: "t1", status: "idle", cwd: "/tmp" };
   const v = { doc: () => ({ stats: null, items: [] }), changed: () => true, narrow: { matches: false }, summary: () => sum, who: () => "Claude", id: () => "t1", queue: { size: () => 0 } };
@@ -152,15 +153,14 @@ test("createTermHead: the running clock has a timer only while a turn runs, and 
   let writes = 0; const txt = find(head, (k) => /^pill /.test(k.className)).kids[1]; let val = txt.textContent;
   Object.defineProperty(txt, "textContent", { get: () => val, set: (x) => { writes++; val = x; } });
   t.mock.timers.tick(10_000); assert.equal(writes, 0, "nothing ticks afterwards");
-  delete globalThis.document;
 });
 
-test("createFollowUps: the 1 s pump runs only while the open chat has queued messages", async (t) => {
-  fakeDom(); t.mock.timers.enable({ apis: ["setInterval"] }); const c = countTimers();
+test("createFollowUps: the 1 s pump runs only while the open chat has queued messages that can go (not paused, not held by a failed one)", async (t) => {
+  fakeDom(); t.mock.timers.enable({ apis: ["setInterval"] }); const c = countTimers(t);
   const { createFollowUps } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "termFollowUps.js")).href);
-  let n = 0, statuses = 0;
+  let n = 0, statuses = 0, paused = false, failed = false;
   const v = { id: () => "t1", summary: () => ({ status: "running" }), changed: () => false,
-    queue: { size: () => n, list: () => [], isPaused: () => false, noteStatus: () => { statuses++; }, next: () => null } };
+    queue: { size: () => n, list: () => (failed ? [{ qid: "q1", error: "no" }] : []), isPaused: () => paused, noteStatus: () => { statuses++; }, next: () => null } };
   const fu = createFollowUps(v, { queueHost: document.createElement("div") });
   fu.draw(); t.mock.timers.tick(5000);
   assert.equal(c.set, 0, "an empty queue starts no timer"); assert.equal(statuses, 0);
@@ -168,7 +168,10 @@ test("createFollowUps: the 1 s pump runs only while the open chat has queued mes
   t.mock.timers.tick(3000); assert.equal(statuses, 3, "it pumps every second");
   n = 0; t.mock.timers.tick(1000); assert.equal(c.cleared, 1, "an empty queue stops it"); t.mock.timers.tick(5000); assert.equal(statuses, 3);
   n = 2; fu.draw(); assert.equal(c.set, 2, "and the next queued message starts it again");
-  delete globalThis.document;
+  paused = true; t.mock.timers.tick(1000); assert.equal(c.cleared, 2, "Stop pauses the queue: the timer stops"); fu.draw(); assert.equal(c.set, 2, "and a redraw does not start it");
+  paused = false; fu.draw(); assert.equal(c.set, 3, "resume starts it");
+  failed = true; t.mock.timers.tick(1000); assert.equal(c.cleared, 3, "a failed message holds the queue: the timer stops"); fu.draw(); assert.equal(c.set, 3);
+  failed = false; fu.draw(); assert.equal(c.set, 4, "Retry starts it");
 });
 
 // ---- grouping

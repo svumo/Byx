@@ -274,7 +274,7 @@ export function start(root) {
   addEventListener("hashchange", () => { app.classList.remove("app--drawer"); store.set({ route: parseRoute(location.hash) }); });
 
   async function refreshAttach() { const d = await loadAttach(); if (d && JSON.stringify(d) !== JSON.stringify(store.get().attach)) store.set({ attach: d }); }
-  async function refreshTerms() { const t = await loadTerminals(); if (t && JSON.stringify(t) !== JSON.stringify(store.get().terms)) store.set({ terms: t }); }   // unchanged answers do not redraw the whole app
+  async function refreshTerms() { const t = await loadTerminals(); if (t && JSON.stringify(t) !== JSON.stringify(store.get().terms)) { store.set({ terms: t }); return true; } return false; }   // unchanged answers do not redraw the whole app
   async function loadLists() {
     const [p, s, e] = await Promise.all([getJson("/api/projects"), getJson("/api/servers"), getJson("/api/v2/earlier-chats")]);
     const earlierChats = e && e.ok ? cleanEarlierChats(e.chats) : store.get().earlierChats;
@@ -296,7 +296,7 @@ export function start(root) {
   setInterval(poll(loadLists), 60000);
   setInterval(poll(refreshAttach), 30000);
   setInterval(poll(termList), 20000);
-  setInterval(poll(() => { if (store.get().route.dest === "fleet") refreshTerms(); }), 10000);
+  setInterval(poll(() => { if (store.get().route.dest === "fleet") refreshTerms().then((drawn) => { if (!drawn) render(store.get()); }); }), 10000);     // Fleet's "up" times and "last active" keep moving while it is open
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && missed) { missed = false; loadLists(); refreshAttach(); termList(); if (store.get().route.dest === "fleet") refreshTerms(); } });
   getJson("/api/v2/settings").then((j) => { const s = j && j.settings, a = s && s.accent; if (a && a.toLowerCase() !== accent.toLowerCase()) setAccent(a, false); if (s && s.theme && Theme.normalize(s.theme) !== theme) setTheme(s.theme, false); if (s && s.sidebar) setSidebar({ ...store.get().sidebar, ...s.sidebar }, false); });
   render(store.get());
