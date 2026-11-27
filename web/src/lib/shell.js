@@ -18,7 +18,7 @@ export const hasShell = () => transportMode() === "desktop" && !!ipc();
 /** @param {string} cmd @param {Record<string, unknown>} [args] @returns {Promise<any>} */
 function call(cmd, args) {
   const t = hasShell() ? ipc() : null;
-  return t ? t.invoke(cmd, args || {}) : Promise.reject(new Error("only in Byx Desktop"));
+  return t ? t.invoke(cmd, args || {}) : Promise.reject(new Error("not in the desktop app"));
 }
 
 /** @returns {Promise<boolean>} */

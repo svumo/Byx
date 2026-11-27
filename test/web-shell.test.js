@@ -18,7 +18,7 @@ test("shell.js: the three commands go to Tauri's IPC by name, only in Byx Deskto
 
   T.configure(null);
   assert.equal(S.hasShell(), false, "browser mode: no shell, even with an IPC object on the page");
-  await assert.rejects(S.setStartAtLogin(true), /only in Byx Desktop/);
+  await assert.rejects(S.setStartAtLogin(true), /not in the desktop app/);
   assert.deepEqual(calls, []);
 
   T.configure(CFG);

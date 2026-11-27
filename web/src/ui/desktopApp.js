@@ -2,6 +2,7 @@
 // Closing the window keeps Byx and its chats running in the tray; Quit stops them, and the shell asks first when chats are running.
 import { h } from "../lib/dom.js";
 import { switchEl } from "../components.js";
+import { byxText } from "../lib/brand.js";
 import { startAtLogin, setStartAtLogin, quitApp } from "../lib/shell.js";
 
 export function createDesktopApp() {
@@ -18,9 +19,9 @@ export function createDesktopApp() {
   }
   function draw() {
     const box = h("div", { class: "ntf" },
-      h("div", { class: "ntf-row" }, h("span", null, "Start at login, in the tray", h("small", null, "Byx starts when you sign in to this computer, without opening the window.")),
+      h("div", { class: "ntf-row" }, h("span", null, "Start at login, in the tray", h("small", null, byxText("Byx starts when you sign in to this computer, without opening the window."))),
         on === null ? h("small", null, "Checking…") : switchEl({ checked: on, label: "Start at login, in the tray", onChange: (x) => set(x) })),
-      h("div", { class: "ntf-row" }, h("span", null, "Quit Byx", h("small", null, "Stops Byx and every chat it runs. Closing the window keeps them running in the tray.")),
+      h("div", { class: "ntf-row" }, h("span", null, byxText("Quit Byx"), h("small", null, byxText("Stops Byx and every chat it runs. Closing the window keeps them running in the tray."))),
         h("button", { class: "btn", type: "button", onClick: () => { quitApp().catch(() => {}); } }, "Quit")));
     if (msg) box.append(h("div", { class: "ntf-msg err", role: "status" }, msg));
     el.replaceChildren(h("h2", { class: "set-h" }, "This app"), box);
