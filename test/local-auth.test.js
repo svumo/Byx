@@ -126,6 +126,27 @@ test("CORS: a preflight from the app origin passes without the secret and names 
   assert.equal(r.gate.checkHttp(r.req({ url: "/api/stepup" })).cors, ORIGIN);
 });
 
+test("the log names the first allowed preflight, request and socket of the webview and of the shell, once each, with their Origin (and whether Private Network Access was asked)", () => {
+  const lines = [], local = createLocalAuth({ secret: SECRET, port: () => PORT, origins: [ORIGIN] });
+  const gate = createGate({ local, log: (s) => lines.push(s) });
+  const req = (method, url, headers) => ({ method, url, headers: { ...headers }, socket: { remoteAddress: "127.0.0.1" } });
+  const WEB = { ...GOOD, "sec-fetch-mode": "cors", "user-agent": "Mozilla/5.0" };
+  lines.length = 0;
+  for (let i = 0; i < 3; i++) {
+    gate.checkHttp(req("OPTIONS", "/api/stepup", { host: HOST, origin: ORIGIN, "access-control-request-method": "GET", "access-control-request-private-network": "true", "sec-fetch-mode": "cors" }));
+    gate.checkHttp(req("GET", "/api/stepup", WEB));
+    gate.checkHttp(req("POST", "/api/local/ws-ticket", GOOD));      // the shell's own connection: no browser headers
+    gate.checkUpgrade(req("GET", "/ws?ticket=" + local.issueTicket().ticket, { host: HOST, origin: ORIGIN }));
+  }
+  gate.checkHttp(req("GET", "/api/stepup", { ...WEB, origin: "https://evil.example" }));      // refused: never logged as allowed
+  assert.deepEqual(lines, [
+    "access: first webview preflight from origin " + ORIGIN + " (it asks Private Network Access)",
+    "access: first webview request from origin " + ORIGIN,
+    "access: first shell request from origin " + ORIGIN,
+    "access: first shell socket from origin " + ORIGIN,
+  ]);
+});
+
 test("/api/browser-agent/ keeps its own door: loopback POST without the secret goes to the live browser; not loopback, a proxy header or a GET is refused", () => {
   const r = rig(), u = "/api/browser-agent/navigate";
   assert.equal(r.gate.checkHttp(r.req({ url: u, method: "POST", headers: { host: HOST } })).route, "browser-agent", "no secret, no Origin: the live browser checks its per-chat key");

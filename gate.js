@@ -315,6 +315,16 @@ function createLocalGate(o) {
   const blocked = (req, why) => audit.emit({ type: "blocked", who: who(req), why });
   const deny = (req, why, audited = true) => { if (audited) blocked(req, why); return { type: "deny", status: 403 }; };
   const parse = (req) => { try { return new URL(req.url, "http://x"); } catch { return null; } };
+  // The first allowed request of each kind, once per launch, in the log: the Origin the app's webview really sends, whether it asks the Private Network Access
+  // question, and whether a caller is the webview (a browser engine sends Sec-Fetch-Mode) or the shell's own connection. A few lines at most; only allowed
+  // origins reach it (refuse checked them), and an Origin is not a credential.
+  const seen = new Set();
+  const browserish = (req) => req.headers["sec-fetch-mode"] !== undefined || req.headers["user-agent"] !== undefined;
+  const firstOf = (kind, req, extra = "") => {
+    const what = (browserish(req) ? "webview " : "shell ") + kind, key = what + " " + req.headers.origin;
+    if (seen.has(key) || seen.size >= 16) return;
+    seen.add(key); log("access: first " + what + " from origin " + req.headers.origin + extra);
+  };
 
   function checkHttp(req) {
     if (String(req.url || "").startsWith("/api/browser-agent/")) {      // the live browser's MCP server on this machine: loopback only, its per-chat key is checked by v2/livebrowser.js. Never the launch secret (a PTY must never hold it).
@@ -325,9 +335,12 @@ function createLocalGate(o) {
     // It gets the loopback, Host and Origin checks without the secret, and the answer only says which headers may follow: nothing is served or changed by an OPTIONS.
     if (req.method === "OPTIONS" && req.headers["access-control-request-method"] !== undefined) {
       const why = local.refuse(req, { secret: false }); if (why) return deny(req, why);
-      return { type: "preflight", status: 204, cors: req.headers.origin, privateNetwork: String(req.headers["access-control-request-private-network"] || "").toLowerCase() === "true" };
+      const privateNetwork = String(req.headers["access-control-request-private-network"] || "").toLowerCase() === "true";
+      firstOf("preflight", req, privateNetwork ? " (it asks Private Network Access)" : " (no Private Network Access question)");
+      return { type: "preflight", status: 204, cors: req.headers.origin, privateNetwork };
     }
     const why = local.refuse(req); if (why) return deny(req, why);
+    firstOf("request", req);
     const cors = req.headers.origin;      // an allowed app origin (refuse checked it): the answer names it so the webview may read it
     const url = parse(req); if (!url) return { type: "deny", status: 400 };
     const p = url.pathname;
@@ -345,6 +358,7 @@ function createLocalGate(o) {
     if (!ticketOk) return deny(req, "ticket");
     const p = url.pathname;
     if (p !== "/ws" && p !== "/term-ws") return deny(req, "path");
+    firstOf("socket", req);
     return { type: "allow", route: p === "/ws" ? "ws" : "term-ws", via: "local", url };
   }
   // Every refusal is the same bare 403: no body, no JSON, nothing that names Byx (the security headers every answer carries are set before the gate).

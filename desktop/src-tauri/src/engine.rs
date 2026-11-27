@@ -99,10 +99,6 @@ impl Engine {
         Ok(Engine { layout, state: Mutex::new(State::default()), changed: Condvar::new(), log: Arc::new(Mutex::new(log)) })
     }
 
-    pub fn root(&self) -> &Path {
-        &self.layout.root
-    }
-
     /// The running engine's port and secret, when it is up.
     pub fn connection(&self) -> Option<Conn> {
         self.state.lock().unwrap().conn.clone()

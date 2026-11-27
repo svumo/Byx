@@ -58,6 +58,7 @@ function main() {
   // Pre-strip: the engine's own build step, run on the copy (its prestrip.js, so the manifest names the copy's files) by this node, which is the node
   // that is bundled (the cache is tied to its version). The engine starts with ts-hook.js, which serves the stripped copies (build/ts).
   const P = require(path.join(out, "prestrip.js"));
+  process.removeAllListeners("warning");      // stripTypeScriptTypes says it is experimental on every run (prestrip.js's own command line does the same)
   const built = P.build({ root: out, out: P.cacheDir({}, out) });
   if (built.skipped.length) console.log("left out of the pre-strip (they load the normal way): " + built.skipped.join("; "));
   if (P.staleFiles(out, P.readManifest(built.out)).length) throw new Error("the pre-stripped cache does not cover every .ts file");
