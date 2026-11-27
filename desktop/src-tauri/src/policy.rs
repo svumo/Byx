@@ -1,5 +1,5 @@
 //! The shell's pure rules: the restart budget, reading the engine's ready line, the engine's node flags, the navigation lock, which log lines are kept,
-//! the console's hand-off script, and the shell's own engine connection (the WS ticket request and answer, the v2_notify message).
+//! the console's hand-off script, the shell's own engine connection (the WS ticket request and answer, the v2_notify message), and a chat's browser open.
 //! Kept apart from the window and the engine so `cargo test` checks them on any machine.
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -148,6 +148,38 @@ pub fn notice(text: &str) -> Option<Notice> {
     Some(Notice { kind, title, body })
 }
 
+/// What one start of the shell's program is for. On Windows the engine's chats get BROWSER set to this program (engine.rs), so a CLI that opens a page
+/// (a sign-in) starts it with the address as its only argument. That second copy hands the address to the running shell (the single-instance hand-off)
+/// and exits; the shell opens it (main.rs), outside the engine's job object, so the browser does not end with the engine.
+#[derive(Debug, PartialEq)]
+pub enum Start<'a> {
+    /// The app itself (no argument, --tray, a second launch's own arguments, ...).
+    App,
+    /// Open this address in the default browser.
+    OpenUrl(&'a str),
+    /// One argument that is not an option or an http(s) address (a file, file: or mailto: that a tool opens through BROWSER): this copy opens it
+    /// with its default program and exits, as the tool's own fallback did before BROWSER was set (inside the job, as then).
+    OpenHere(&'a str),
+    /// One argument that names an http(s) address but is not a plain one: refused (exit code 1), never the app.
+    BadUrl,
+}
+
+/// Longest address the browser open takes (a sign-in address with its state and challenge is well under 4 KB).
+pub const URL_MAX: usize = 16 * 1024;
+
+/// Reads the shell's arguments (without the program name). An address is opened only when it is the one argument (one pair of quotes around it is
+/// dropped), http: or https: with a host, at most URL_MAX long, with no space, quote or control character: the shell hands it to ShellExecute as the
+/// file to open, never to a command line, and only an http(s) address goes there (not a file, a program or another protocol).
+pub fn start_kind(args: &[String]) -> Start<'_> {
+    let [a] = args else { return Start::App };
+    let a = a.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(a);
+    let lower = a.get(..8).unwrap_or(a).to_ascii_lowercase();
+    let rest = if lower.starts_with("https://") { &a[8..] } else if lower.starts_with("http://") { &a[7..] } else if a.is_empty() || a.starts_with('-') { return Start::App } else { return Start::OpenHere(a) };
+    let plain = a.len() <= URL_MAX && a.chars().all(|c| !c.is_whitespace() && !c.is_control() && c != '"');
+    let host = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+    if plain && !host.is_empty() && !host.starts_with('@') { Start::OpenUrl(a) } else { Start::BadUrl }
+}
+
 /// How long the shell's own connection waits before it tries again after `fails` failures in a row: 0.5 s, doubling, at most 30 s.
 pub fn backoff(fails: u32) -> Duration {
     Duration::from_millis(500u64.saturating_mul(1u64 << fails.min(6)).min(30_000))
@@ -268,6 +300,31 @@ mod tests {
         assert_eq!(backoff(3), Duration::from_secs(4));
         assert_eq!(backoff(6), Duration::from_secs(30));
         assert_eq!(backoff(99), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn start_kind_opens_plain_addresses_only() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let url = "https://claude.ai/oauth/authorize?code=true&client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback&state=a~b";
+        assert_eq!(start_kind(&a(&[url])), Start::OpenUrl(url));
+        assert_eq!(start_kind(&a(&["http://localhost:1455/auth"])), Start::OpenUrl("http://localhost:1455/auth"));
+        assert_eq!(start_kind(&a(&["HTTPS://Example.com"])), Start::OpenUrl("HTTPS://Example.com"));
+        assert_eq!(start_kind(&a(&["\"https://a.b/x\""])), Start::OpenUrl("https://a.b/x"), "one pair of quotes around it is dropped");
+        assert_eq!(start_kind(&a(&["https://b\u{fc}cher.example/\u{e9}"])), Start::OpenUrl("https://b\u{fc}cher.example/\u{e9}"));
+        // no argument, an option or several: the app starts as before
+        let apps: [&[&str]; 5] = [&[], &["--tray"], &["https://a.b", "--tray"], &["--x=https://a.b"], &[""]];
+        for v in apps {
+            assert_eq!(start_kind(&a(v)), Start::App, "{v:?}");
+        }
+        // one argument that is not an http(s) address: opened by this copy, as without BROWSER
+        for v in ["file:///C:/x/index.html", "C:\\x\\report.html", "mailto:a@b.c", "\"C:\\x y\\r.html\""] {
+            assert_eq!(start_kind(&a(&[v])), Start::OpenHere(v.trim_matches('"')), "{v:?}");
+        }
+        // an address that is not plain: refused, and never the app
+        let long = format!("https://a.b/{}", "x".repeat(URL_MAX));
+        for bad in ["https://", "http:///x", "https://\\\\host\\share", "https://a.b/x y", "https://a.b/\"&calc", "https://a.b/\tx", "https://@a.b", "https://a.b/\r\nx", "\"https://a.b/\"x\"", long.as_str()] {
+            assert_eq!(start_kind(&a(&[bad])), Start::BadUrl, "{bad:?}");
+        }
     }
 
     #[test]

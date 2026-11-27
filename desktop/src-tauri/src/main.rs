@@ -1,5 +1,6 @@
 // Byx Desktop's shell (spec section 4): the tray, the window with the bundled Web console, the supervised engine (engine.rs) and the shell's own
-// engine connection for native notifications (notify.rs).
+// engine connection for native notifications (notify.rs). On Windows it is also the chats' BROWSER: a copy started with one address hands it to the
+// running shell, which opens it outside the engine's job object (policy::start_kind, on_second_launch).
 // Closing the window destroys the webview (the app stays in the tray, the engine and chats keep running); Quit stops the engine.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod engine;
@@ -89,6 +90,49 @@ fn on_notice(app: &AppHandle, n: policy::Notice) {
     }
 }
 
+/// Opens an address or a file with its default program (ShellExecuteEx, "open"; the target is given as the file to open, never a command line), and
+/// says whether it worked. Waits for the open to be handed over (SEE_MASK_NOASYNC: the calling thread may end right after) and shows no error box.
+#[cfg(windows)]
+fn shell_open(target: &str) -> bool {
+    use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (verb, file) = (wide("open"), wide(target));
+    unsafe {
+        // COM as ShellExecute asks; a thread that already has it keeps its own
+        let com = CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as _);
+        let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+        info.lpVerb = verb.as_ptr();
+        info.lpFile = file.as_ptr();
+        info.nShow = SW_SHOWNORMAL;
+        let ok = ShellExecuteExW(&mut info) != 0;
+        if com >= 0 { CoUninitialize(); }
+        ok
+    }
+}
+
+/// A second launch (the single-instance hand-off): a chat's browser open (one address, policy::start_kind) is opened by this shell, which is not in
+/// the engine's job object, so the browser outlives the engine and the chats (a sign-in page must not close when Byx does). Anything else shows the window.
+fn on_second_launch(app: &AppHandle, args: &[String]) {
+    #[cfg(windows)]
+    if let policy::Start::OpenUrl(url) = policy::start_kind(args.get(1..).unwrap_or(&[])) {
+        let (app, url) = (app.clone(), url.to_string());
+        // off the event loop: the open waits until it has been handed over
+        std::thread::spawn(move || {
+            let ok = shell_open(&url);
+            if let Some(e) = app.try_state::<Arc<engine::Engine>>() {
+                e.note_line(if ok { "a chat opened a page in the browser" } else { "a chat asked to open a page, but it could not be opened (no default browser?)" });
+            }
+        });
+        return;
+    }
+    let _ = args;
+    open_window(app);
+}
+
 /// TODO(spec 4.4): ask first when chats are running ("Quit stops them"). Needs the engine's chat count over the shell's own connection
 /// (notify.rs); until then Quit never asks.
 fn confirm_quit(_app: &AppHandle) -> bool {
@@ -127,11 +171,24 @@ fn on_engine_event(app: &AppHandle, ev: engine::Event, tray_only: bool) {
 }
 
 fn main() {
+    // A chat's CLI opening a page (BROWSER, set for the engine's chats on Windows) starts this program with the address: a malformed one is refused here,
+    // a good one goes on to the single-instance hand-off below, which gives it to the running shell and exits. Another single target (a file) is
+    // opened here, in the job, as the tool's own fallback did before.
+    #[cfg(windows)]
+    let open_url = {
+        let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        match policy::start_kind(&args) {
+            policy::Start::BadUrl => std::process::exit(1),
+            policy::Start::OpenHere(t) => std::process::exit(if shell_open(t) { 0 } else { 1 }),
+            policy::Start::OpenUrl(url) => Some(url.to_string()),
+            policy::Start::App => None,
+        }
+    };
     // --tray: start without the window (what "start at login" will use)
-    let tray_only = std::env::args().any(|a| a == "--tray");
+    let tray_only = std::env::args_os().any(|a| a == "--tray");
     tauri::Builder::default()
-        // a second launch shows the running copy's window instead of starting a second engine on the same data folder
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_window(app)))
+        // a second launch shows the running copy's window instead of starting a second engine on the same data folder (or opens a chat's page)
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| on_second_launch(app, &args)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
@@ -155,6 +212,9 @@ fn main() {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev { open_window(tray.app_handle()); }
                 })
                 .build(app)?;
+            // started with an address and no running copy to hand it to (the hand-off above did not exit): open it and stop, never a second Byx
+            #[cfg(windows)]
+            if let Some(u) = open_url.as_deref() { std::process::exit(if shell_open(u) { 0 } else { 1 }); }
             let h = app.handle().clone();
             eng.start(move |ev| on_engine_event(&h, ev, tray_only));
             let h = app.handle().clone();
