@@ -18,6 +18,8 @@
   },
   "bundle": {
     "active": true,
+    "category": "DeveloperTool",
+    "longDescription": "Byx Desktop runs the Byx engine on this computer: Local sessions with the official coding CLIs (claude, codex, copilot) in terminals, no Server needed.",
     "targets": [
       "nsis"
     ],
@@ -38,7 +40,15 @@
       }
     },
     "linux": {
+      "deb": {
+        "depends": [
+          "tmux"
+        ]
+      },
       "rpm": {
+        "depends": [
+          "tmux"
+        ],
         "compression": {
           "type": "xz",
           "level": 9
