@@ -113,6 +113,23 @@ test("http: the second-factor pages are 404; /api/stepup says desktop with no st
   assert.equal(r.gate.setup.needed(), false); assert.deepEqual(r.gate.passkeys.list(), []);
 });
 
+test("CORS: a preflight from the app origin passes without the secret and names only the app origin; a preflight from anywhere else is the bare 403; allowed answers carry the origin", () => {
+  const r = rig(), PRE = { host: HOST, origin: ORIGIN, "access-control-request-method": "POST", "access-control-request-headers": "x-byx-launch,content-type" };
+  const d = r.gate.checkHttp(r.req({ method: "OPTIONS", url: "/api/local/ws-ticket", headers: PRE }));
+  assert.deepEqual(d, { type: "preflight", status: 204, cors: ORIGIN });
+  const s = r.res(); r.gate.reply(s, d);
+  assert.equal(s.statusCode, 204); assert.equal(s.body, undefined);
+  assert.deepEqual(s.headers, { "access-control-allow-origin": ORIGIN, vary: "Origin", "access-control-allow-methods": "GET, POST", "access-control-allow-headers": "X-Byx-Launch, X-Byx, X-Csrf-Token, Content-Type", "access-control-max-age": "600" });
+  for (const [why, h] of [["origin", { ...PRE, origin: "https://evil.example" }], ["origin", { ...PRE, origin: undefined }], ["host", { ...PRE, host: "localhost:" + PORT }], ["proxy", { ...PRE, "x-forwarded-for": "1.1.1.1" }]]) {
+    const before = r.events.length;
+    assert.deepEqual(r.gate.checkHttp(r.req({ method: "OPTIONS", headers: Object.fromEntries(Object.entries(h).filter(([, v]) => v !== undefined)) })), { type: "deny", status: 403 }, why);
+    assert.equal(r.events[before].why, why);
+  }
+  assert.equal(r.gate.checkHttp(r.req({ method: "OPTIONS", headers: { host: HOST, origin: ORIGIN } })).type, "deny", "an OPTIONS that is not a preflight needs the secret like anything else");
+  assert.equal(r.gate.checkHttp(r.req()).cors, ORIGIN, "an allowed request names the origin it may be read by");
+  assert.equal(r.gate.checkHttp(r.req({ url: "/api/stepup" })).cors, ORIGIN);
+});
+
 test("/api/browser-agent/ keeps its own door: loopback POST without the secret goes to the live browser; not loopback, a proxy header or a GET is refused", () => {
   const r = rig(), u = "/api/browser-agent/navigate";
   assert.equal(r.gate.checkHttp(r.req({ url: u, method: "POST", headers: { host: HOST } })).route, "browser-agent", "no secret, no Origin: the live browser checks its per-chat key");
@@ -191,6 +208,12 @@ test("desktop server: starts without BYX_ALLOWED, never prints the secret, and s
     if (first === null) first = shape; else assert.equal(shape, first, why + " " + p + ": the same headers as every other refusal");
   }
   for (const p of ["/setup", "/unlock", "/2fa", "/api/passkey/auth-options"]) assert.equal((await request(s.port, "POST", p, H)).status, 404, p);
+  // CORS over the wire: the preflight answers without the secret, the real answer names the app origin, a refusal names nothing
+  const pre = await request(s.port, "OPTIONS", "/api/local/ws-ticket", { origin: ORIGIN, "access-control-request-method": "POST", "access-control-request-headers": "x-byx-launch" });
+  assert.equal(pre.status, 204); assert.equal(pre.headers["access-control-allow-origin"], ORIGIN); assert.match(pre.headers["access-control-allow-headers"], /X-Byx-Launch/);
+  assert.equal(ok.headers["access-control-allow-origin"], ORIGIN);
+  const badPre = await request(s.port, "OPTIONS", "/api/stepup", { origin: "https://evil.example", "access-control-request-method": "GET" });
+  assert.equal(badPre.status, 403); assert.equal(badPre.headers["access-control-allow-origin"], undefined);
   const w = await request(s.port, "GET", "/api/terminals", H); assert.equal(w.status, 200, "an app route with the secret");
   const noCsrf = await request(s.port, "POST", "/api/servers/check", { ...H, "x-byx": "1", "content-type": "application/json" }, "{}");
   assert.equal(noCsrf.status, 403, "a write still needs the CSRF token");
@@ -226,4 +249,7 @@ test("Server unchanged when the profile is unset: BYX_ALLOWED still required, th
   const st = await s.req("GET", "/api/stepup"); assert.equal(st.status, 200); assert.equal(st.json.enabled, true); assert.equal(st.json.profile, undefined, "a Server's stepup answer has no profile field");
   assert.equal((await s.req("POST", "/api/local/ws-ticket", { "x-byx": "1", "content-type": "application/json" }, "{}")).status, 404, "no ticket route on a Server, even unlocked");
   assert.match(s.output(), /security: logins=me@example.com/);
+  const pre = await request(s.port, "OPTIONS", "/api/stepup", { ...ID, origin: ORIGIN, "access-control-request-method": "GET" });
+  assert.equal(pre.headers["access-control-allow-origin"], undefined, "a Server sends no CORS header");
+  assert.equal(st.headers["access-control-allow-origin"], undefined);
 });

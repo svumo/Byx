@@ -9,6 +9,7 @@
 //   Cross-Origin-Opener-Policy / Resource-Policy same-origin
 //   Permissions-Policy                           no camera, microphone, location, payment or USB for the console
 //   Strict-Transport-Security                    only when the request came in over https (tailscale serve sets X-Forwarded-Proto)
+//   applyCors (desktop profile only)             Access-Control-Allow-Origin for the Tauri app origin the gate allowed; a Server sends none
 const API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 // The console. Scripts and styles are this origin only (no inline script, no eval); inline STYLE is allowed because the console sets style attributes. connect-src names this host's websockets
 // explicitly (older Safari does not count ws:// as 'self').
@@ -25,4 +26,13 @@ function applySecurityHeaders(req, res) {
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
   if (String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https") res.setHeader("Strict-Transport-Security", "max-age=31536000");
 }
-module.exports = { applySecurityHeaders, appCsp, API_CSP };
+// CORS, for Byx Desktop's engine only (gate.js createLocalGate): its bundled UI runs on the Tauri app origin, which is cross-origin to http://127.0.0.1:<port>.
+// The gate has already checked that `origin` is one of the app's own origins (local-auth.js); a Server never calls this, so it sends no CORS header at all.
+// No credentials (no cookies on the desktop profile): the secret travels in X-Byx-Launch, which is why it has to be listed in Allow-Headers.
+const CORS_HEADERS = "X-Byx-Launch, X-Byx, X-Csrf-Token, Content-Type";
+function applyCors(res, origin, { preflight = false } = {}) {
+  res.setHeader("Access-Control-Allow-Origin", origin);
+  res.setHeader("Vary", "Origin");
+  if (preflight) { res.setHeader("Access-Control-Allow-Methods", "GET, POST"); res.setHeader("Access-Control-Allow-Headers", CORS_HEADERS); res.setHeader("Access-Control-Max-Age", "600"); }
+}
+module.exports = { applySecurityHeaders, appCsp, API_CSP, applyCors, CORS_HEADERS };

@@ -19,10 +19,11 @@
 // Byx Desktop's engine (BYX_PROFILE=desktop) gets the same interface from a second identity source, injected as createGate({ local }) (local-auth.js):
 //   /api/browser-agent/: the same loopback-only rule as above
 //   everything else: loopback + exact Host + the app's Origin + the per-launch secret (HTTP) or a one-time ticket (WebSocket) -> the route. Any refusal is the same bare 403.
-//   There is no second factor (a null step-up), and /setup, /unlock, /2fa and /api/passkey/* answer 404. stepup.js and passkeys.js are not even loaded.
+//   There is no second factor (a null step-up), and /setup, /unlock, /2fa and /api/passkey/* answer 404. The gate does not load stepup.js or passkeys.js for it.
 const crypto = require("crypto");
 const { makeAuth } = require("./auth");
 const { readBody, sendJson, replyError } = require("./http-kit");
+const { applyCors } = require("./security-headers");
 const { hostname } = require("./src/platform/index.ts");
 const { LOOPBACK } = require("./src/lib/net.ts");      // the one list of loopback socket addresses (auth.js reads the same one)
 // The name the setup and Security pages show and the authenticator entry is labelled with: os.hostname() (on Windows that is COMPUTERNAME).
@@ -320,13 +321,20 @@ function createLocalGate(o) {
       if (req.method !== "POST" || !isLoopback(req)) return deny(req, "token", req.method === "POST");
       return { type: "allow", route: "browser-agent", via: "key", url: parse(req) };
     }
+    // The UI is cross-origin to the engine, so the webview asks first (a CORS preflight), and a browser never puts a custom header such as X-Byx-Launch on that question.
+    // It gets the loopback, Host and Origin checks without the secret, and the answer only says which headers may follow: nothing is served or changed by an OPTIONS.
+    if (req.method === "OPTIONS" && req.headers["access-control-request-method"] !== undefined) {
+      const why = local.refuse(req, { secret: false }); if (why) return deny(req, why);
+      return { type: "preflight", status: 204, cors: req.headers.origin };
+    }
     const why = local.refuse(req); if (why) return deny(req, why);
+    const cors = req.headers.origin;      // an allowed app origin (refuse checked it): the answer names it so the webview may read it
     const url = parse(req); if (!url) return { type: "deny", status: 400 };
     const p = url.pathname;
     if (LOCAL_GONE.test(p)) return { type: "missing", status: 404 };
-    if (p === "/api/stepup") return { type: "allow", route: "stepup", via: "local", url };
-    if (p === "/api/local/ws-ticket") return { type: "allow", route: "ws-ticket", via: "local", url };
-    return { type: "allow", route: "app", via: "local", url };
+    if (p === "/api/stepup") return { type: "allow", route: "stepup", via: "local", url, cors };
+    if (p === "/api/local/ws-ticket") return { type: "allow", route: "ws-ticket", via: "local", url, cors };
+    return { type: "allow", route: "app", via: "local", url, cors };
   }
   // A WebSocket upgrade: the same loopback, Host and Origin checks, and a live one-time ticket in the URL instead of the secret header.
   // The ticket is spent first, so a ticket shown to an upgrade that is refused for another reason is gone too.
@@ -341,6 +349,7 @@ function createLocalGate(o) {
   }
   // Every refusal is the same bare 403: no body, no JSON, nothing that names Byx (the security headers every answer carries are set before the gate).
   function reply(res, d) {
+    if (d.type === "preflight") { applyCors(res, d.cors, { preflight: true }); res.statusCode = d.status; return res.end(); }
     if (d.type === "deny" || d.type === "missing") { res.statusCode = d.status; return res.end(d.status === 400 ? "bad request" : undefined); }
     throw new Error("gate.reply: nothing to say for a decision of type " + d.type);
   }

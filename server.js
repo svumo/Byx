@@ -7,7 +7,7 @@ require("./secure-file").ownerOnlyProcess();      // SG-6, before anything else:
 const http = require("http"), fs = require("fs"), path = require("path");
 const { WebSocketServer } = require("ws");
 const { tailscaleWhois } = require("./auth");
-const { applySecurityHeaders, appCsp } = require("./security-headers");
+const { applySecurityHeaders, appCsp, applyCors } = require("./security-headers");
 const { createGate } = require("./gate");
 const { createEarlierHistory } = require("./earlier-history");
 const { createLibrary } = require("./library");
@@ -292,6 +292,7 @@ const server = http.createServer((req, res) => {
   applySecurityHeaders(req, res);                            // CSP, nosniff, frame, referrer, no-store on every answer, including refusals
   const gate = GATE.checkHttp(req);                          // identity, device, https redirect, second factor: all in gate.js
   if (gate.type !== "allow") return GATE.reply(res, gate);
+  if (gate.cors) applyCors(res, gate.cors);                  // desktop profile only: the app origin the gate allowed (a Server's decisions never carry one)
   if (GATE.serve(req, res, gate)) return;                    // /unlock, /api/stepup, /2fa, /api/passkey/*
   if (gate.route === "browser-agent") return LIVEBROWSER.handleAgent(req, res, gate.url, { sendJson });
   if (!ROUTES(req, res, gate.url)) { res.statusCode = 404; res.end(); }      // not reached: the last route takes every path
