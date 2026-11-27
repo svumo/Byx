@@ -268,6 +268,14 @@ impl Engine {
             .env("BYX_DATA", l.root.join("data"))
             .env("BYX_LAUNCH_SECRET", secret)
             .env("PORT", "0");
+        // macOS: an app started from Finder, the Dock or `open` gets launchd's bare PATH and no locale (policy::mac_path, policy::mac_needs_lang)
+        #[cfg(target_os = "macos")]
+        {
+            let var = |k: &str| std::env::var(k).ok();
+            let home = var("HOME").unwrap_or_default();
+            cmd.env("PATH", policy::mac_path(&home, &var("PATH").unwrap_or_default()));
+            if policy::mac_needs_lang(var("LANG").as_deref(), var("LC_ALL").as_deref(), var("LC_CTYPE").as_deref()) { cmd.env("LANG", "en_US.UTF-8"); }
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

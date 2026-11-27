@@ -88,6 +88,29 @@ pub fn keep_in_log(line: &str) -> bool {
     !line.trim_start().starts_with("SETUP REQUIRED")
 }
 
+/// Where a macOS app started from Finder, the Dock or `open` looks for programs besides the PATH launchd gives it (only /usr/bin:/bin:/usr/sbin:/sbin):
+/// the CLIs' own folders (~/.local/bin), Homebrew (arm64, then Intel) and MacPorts, as the Server's launchd agent has them (src/service/launchd.ts
+/// servicePathDarwin). The engine finds claude, codex, copilot and tmux on this PATH, and the chats inherit it.
+pub const MAC_EXTRA_PATH: [&str; 5] = ["~/.local/bin", "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/opt/local/bin"];
+
+/// The engine's PATH on macOS: the inherited one as it is (started from a terminal it is the person's own, and it wins), then each of MAC_EXTRA_PATH
+/// and the system folders it lacks. Empty entries are dropped (an empty entry means the current folder).
+pub fn mac_path(home: &str, inherited: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let extra = MAC_EXTRA_PATH.iter().map(|d| match d.strip_prefix("~/") { Some(rest) => format!("{}/{rest}", home.trim_end_matches('/')), None => d.to_string() });
+    let system = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].iter().map(|d| d.to_string());
+    for d in inherited.split(':').map(str::to_string).chain(extra).chain(system) {
+        if !d.is_empty() && !out.contains(&d) { out.push(d); }
+    }
+    out.join(":")
+}
+
+/// A macOS app's launchd environment has no locale, so the chats' terminals would not be UTF-8: the engine gets LANG=en_US.UTF-8 (as the Server's
+/// launchd agent does) unless the person's environment names a locale already.
+pub fn mac_needs_lang(lang: Option<&str>, lc_all: Option<&str>, lc_ctype: Option<&str>) -> bool {
+    [lang, lc_all, lc_ctype].iter().all(|v| v.map_or(true, |s| s.trim().is_empty()))
+}
+
 /// Lowercase hex, for the per-launch secret.
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -289,6 +312,29 @@ mod tests {
     fn setup_address_never_reaches_the_log() {
         assert!(!keep_in_log("SETUP REQUIRED: the second factor is not set up ..."));
         assert!(keep_in_log("byx on 127.0.0.1:51234"));
+    }
+
+    #[test]
+    fn mac_path_keeps_the_inherited_one_first_and_adds_what_launchd_lacks() {
+        assert_eq!(
+            mac_path("/Users/you", "/usr/bin:/bin:/usr/sbin:/sbin"),
+            "/usr/bin:/bin:/usr/sbin:/sbin:/Users/you/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/opt/local/bin"
+        );
+        // from a terminal: the person's own order wins, nothing is repeated, empty entries (the current folder) go
+        assert_eq!(
+            mac_path("/Users/you/", "/Users/you/.nvm/bin::/usr/local/bin:/usr/bin"),
+            "/Users/you/.nvm/bin:/usr/local/bin:/usr/bin:/Users/you/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/opt/local/bin:/bin:/usr/sbin:/sbin"
+        );
+        assert!(mac_path("/h", "").starts_with("/h/.local/bin:"));
+    }
+
+    #[test]
+    fn mac_lang_only_when_no_locale_is_set() {
+        assert!(mac_needs_lang(None, None, None));
+        assert!(mac_needs_lang(Some(""), None, Some(" ")));
+        assert!(!mac_needs_lang(Some("de_DE.UTF-8"), None, None));
+        assert!(!mac_needs_lang(None, Some("C"), None));
+        assert!(!mac_needs_lang(None, None, Some("UTF-8")));
     }
 
     #[test]

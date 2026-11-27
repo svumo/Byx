@@ -175,6 +175,9 @@ fn main() {
             RunEvent::Exit => {
                 if let Some(e) = app.try_state::<Arc<engine::Engine>>() { e.stop(QUIT_GRACE); }
             }
+            // macOS: a click on the Dock icon (or opening the app again) with no window open builds one, as the tray icon does
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { has_visible_windows: false, .. } => open_window(app),
             _ => {}
         });
 }

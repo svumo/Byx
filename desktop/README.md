@@ -4,7 +4,7 @@ The Tauri v2 shell of Byx Desktop: a tray app whose window shows the bundled Web
 computer with the official Node binary bundled next to it. Design: process architecture and lifecycle (the shell spawns and supervises the
 engine, closing the window goes to the tray, Quit stops the engine).
 
-Status: an internal Windows build, unsigned. The shell starts the engine on its desktop profile (`BYX_PROFILE=desktop`) and hands the window's
+Status: internal Windows and macOS (Intel) builds, unsigned (Windows) and ad-hoc signed (macOS). The shell starts the engine on its desktop profile (`BYX_PROFILE=desktop`) and hands the window's
 console the engine's address and per-launch secret; the shell keeps a connection of its own for native notifications.
 
 ## What is here
@@ -33,6 +33,23 @@ The installer lands in `src-tauri/target/release/bundle/nsis/` (or under `$CARGO
 every crate and takes several minutes. `cargo test` in `src-tauri/` runs the shell's unit tests; `npm test` at the repo root checks
 `tauri.conf.json` and the capability (`test/desktop-config.test.js`).
 
+## Build (macOS)
+
+Needs: the Command Line Tools (`xcode-select --install`), Rust (rustup, stable), Node 24 from the official tarball (its `bin/node` is the one
+bundled; it keeps the official build's signature). Nothing outside the home folder: rustup and the unpacked tarball (for example `~/opt/node`)
+put on PATH for the build. Then, from a git checkout:
+
+```
+cd desktop
+npm ci
+npm run build          # tauri.macos.conf.json: an ad-hoc signed .app (no Developer ID yet, no hardened runtime)
+ditto -c -k --keepParent "src-tauri/target/release/bundle/macos/Byx Desktop.app" "Byx Desktop.zip"
+```
+
+`assemble.js` ad-hoc signs node-pty's `pty.node` and `spawn-helper` before the bundle seals them. The app needs macOS 13.5 or newer (the
+bundled Node 24's own minimum). An unsigned or ad-hoc signed app downloaded from elsewhere is quarantined: open it with right-click, Open (or
+`xattr -dr com.apple.quarantine` on it). A copy built on the Mac is not quarantined.
+
 ## How it runs
 
 - Data: `%LOCALAPPDATA%\Byx Desktop` (macOS `~/Library/Application Support/Byx Desktop`, Linux `~/.local/share/byx-desktop`), never a Server's
@@ -54,5 +71,9 @@ every crate and takes several minutes. `cargo test` in `src-tauri/` runs the she
   says so and it stays down.
 - Quit closes the engine's stdin, waits up to 3 s for it to stop, then kills it. On Windows the engine runs in a job object, so its PTYs end with
   it, and the engine ends if the shell dies.
+- macOS: an app started from Finder, the Dock or `open` gets launchd's bare PATH and no locale, so the engine's PATH adds `~/.local/bin`,
+  Homebrew and MacPorts after the inherited one, and LANG is `en_US.UTF-8` when no locale is set. Chats run in tmux (socket `byx-desktop`)
+  when tmux 3.2 or newer is found; without it they run directly under the engine and end when it stops (Quit, or a crash). Clicking the Dock
+  icon with no window open builds one, as the tray icon does.
 
 Not done yet: the "chats are running" question on Quit, the "start at login" setting (off by default), the Tauri isolation pattern, signing.
