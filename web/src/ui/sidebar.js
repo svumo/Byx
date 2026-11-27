@@ -19,6 +19,9 @@ import { createSidebarGroups } from "./sidebarGroups.js";
 import { createSidebarRows } from "./sidebarRows.js";
 import { drawFoot } from "./sidebarFoot.js";
 
+// The logo starts a new chat in the default folder, as New session does (#/new?fresh=...: the remembered folder is reset).
+const freshNew = (e) => { e.preventDefault(); location.hash = "#/new?fresh=" + Date.now().toString(36); };
+
 export { NAV_H_KEY, FLEET_STATE_KEY } from "./sidebarNav.js";      // the destinations list's height; Fleet's own state filter (ui/fleet.js reads it)
 export { CLOSED_KEY, LIVE_ONLY_KEY } from "./sidebarToggles.js";   // which sections are folded; Live only. All four are kept in this browser
 
@@ -59,8 +62,8 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   const hideBtn = h("button", { class: "iconbtn sb-hide", type: "button", "aria-label": "Hide the sidebar", title: "Hide the sidebar (Ctrl+\\)", hidden: true, onClick: () => setLayout({ hidden: true }) }, icon("sidebar", 19));
   const top = h("div", { class: "sb-top" },
     h("div", { class: "sb-toprow" },
-      h("a", { class: "sb-brand", href: "#/new", title: "Byx", "aria-label": "Byx: start a new chat" }, mark(34, { tight: true })),      // mark left, name right; the hide button shows only where the page has no chat header with its own toggle
-      h("span", { class: "grow" }), hideBtn, h("a", { class: "sb-word", href: "#/new", tabindex: "-1", "aria-hidden": "true" }, ...byxText("Byx"))),
+      h("a", { class: "sb-brand", href: "#/new", title: "Byx", "aria-label": "Byx: start a new chat", onClick: freshNew }, mark(34, { tight: true })),      // mark left, name right; the hide button shows only where the page has no chat header with its own toggle
+      h("span", { class: "grow" }), hideBtn, h("a", { class: "sb-word", href: "#/new", tabindex: "-1", "aria-hidden": "true", onClick: freshNew }, ...byxText("Byx"))),
     h("button", { class: "btn btn--primary sb-new", type: "button", onClick: () => newChat("") }, icon("plus", 16), "New session"),      // as wide as the search box under it, and plainly the main action
     h("label", { class: "sb-searchwrap" }, icon("search", 15), search, h("kbd", null, "Ctrl K")));
   const { navEl, navGrip, draw: drawNav } = createSidebarNav();
