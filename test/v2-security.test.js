@@ -92,11 +92,12 @@ test("refusal limiter: callers that name themselves cannot flood it; past 20 cal
   let clock = 0; const tm = fakeTimers(), out = [];
   const L = createRefusalLimiter({ now: () => clock, setTimer: tm.setTimer, onSummary: (s) => out.push(s) });
   const written = []; for (let i = 0; i < 5000; i++) { const w = L.admit("caller" + i + "@example.com", "identity"); if (w !== null) written.push(w); }
-  assert.equal(written.length, 21); assert.equal(written[20], "several callers"); assert.equal(L.open(), 21, "memory stays small too");
+  assert.equal(written.length, 21); assert.equal(written[20], "several callers: caller20@example.com"); assert.equal(L.open(), 21, "memory stays small too");
   assert.equal(L.admit("caller0@example.com", "identity"), null, "a caller with its own window is still counted there");
   assert.equal(L.admit("caller0@example.com", "csrf"), "caller0@example.com", "another reason has its own windows");
-  clock = 60000; tm.fire(); assert.deepEqual(out, [{ who: "caller0@example.com", why: "identity", n: 1, since: 0 }, { who: "several callers", why: "identity", n: 4979, since: 0 }]);
+  clock = 60000; tm.fire(); assert.deepEqual(out, [{ who: "caller0@example.com", why: "identity", n: 1, since: 0 }, { who: "several callers: caller20@example.com, caller21@example.com, caller22@example.com", why: "identity", n: 4979, since: 0 }]);
   assert.equal(L.open(), 0);
+  assert.equal(L.admit("several callers", "identity"), "several callers", "a caller that claims the shared window's name gets a window of its own, not the shared one");
   const bad = createRefusalLimiter({ now: () => clock, setTimer: (fn) => { bad.fn = fn; }, onSummary: () => { throw new Error("sink broke"); } });
   bad.admit("a", "x"); bad.admit("a", "x"); clock += 60000; assert.doesNotThrow(() => bad.fn(), "a broken sink never breaks a request");
 });
@@ -116,6 +117,26 @@ test("the desktop local door: a process hammering it gets the same bare 403 ever
   clock += 60000; tm.fire();
   const lines = fs.readFileSync(r.file, "utf8").trim().split("\n").map((x) => JSON.parse(x));
   assert.equal(lines.length, 2); assert.match(lines[1].what, /\(refused 999 more times since 12:00:00 UTC\)$/); assert.ok(!JSON.stringify(lines).includes("wrong"), "never the secret it sent");
+});
+
+test("refusal limiter: the timer follows the earliest window that holds something back; stop writes every count at once", (t) => {
+  let clock = 0; const armed = [], cleared = [], out = [];
+  const L = createRefusalLimiter({ now: () => clock, setTimer: (fn, ms) => { armed.push({ fn, ms }); return armed.length; }, clearTimer: (h) => cleared.push(h), onSummary: (s) => out.push(s.who) });
+  L.admit("a", "x"); clock = 10000; L.admit("b", "x"); L.admit("b", "x");
+  assert.deepEqual(armed.map((x) => x.ms), [60000], "b's minute ends at 70 s"); clock = 20000; L.admit("a", "x");
+  assert.deepEqual(cleared, [1]); assert.deepEqual(armed.map((x) => x.ms), [60000, 40000], "a's ends sooner (60 s), so the timer moves to it");
+  clock = 60000; armed[1].fn(); assert.deepEqual(out, ["a"]); assert.equal(armed.at(-1).ms, 10000, "then waits for b");
+  const r = rig(t, { setTimer: () => 1 }); r.S.observeEvent({ type: "blocked", who: "127.0.0.1", why: "secret" }); r.S.observeEvent({ type: "blocked", who: "127.0.0.1", why: "secret" });
+  r.S.stop(); assert.equal(r.S.list().length, 2); assert.match(r.S.list()[1].what, /refused 1 more time/);
+  r.S.observeEvent({ type: "blocked", who: "127.0.0.1", why: "constructor" }); assert.equal(r.S.list()[2].what, "Sign-in from an unknown device or login", "a reason that is only a name on Object is not a reason");
+});
+
+test("the audit file is cut back while the process runs, the oldest refusals going first, and never left cut by a failed write", (t) => {
+  const k = rig(t); k.S.record({ kind: "unlock", what: "Unlocked with a code", who: "me@example.com", res: "ok" });
+  for (let i = 0; i < 2200; i++) k.S.record({ kind: "access", what: "refused " + i, who: "127.0.0.1", res: "blocked" });
+  const kept = fs.readFileSync(k.file, "utf8").trim().split("\n").map((x) => JSON.parse(x));
+  assert.equal(kept[0].what, "Unlocked with a code", "a flood of refusals cannot push an unlock out"); assert.ok(kept.length <= 2100); assert.equal(kept.at(-1).what, "refused 2199");
+  assert.ok(!fs.existsSync(k.file + ".tmp"), "the file beside it is gone once renamed");
 });
 
 test("the audit file is cut back while the process runs, not only at the next start", (t) => {

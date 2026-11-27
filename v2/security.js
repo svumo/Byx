@@ -15,6 +15,14 @@ const { isHttps } = require("../gate");
 
 const KEEP = 2000, ONE = (s, n = 140) => String(s == null ? "" : s).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 const RES = ["ok", "blocked", "rejected", "rolled back", "failed", "info"];
+// Back to KEEP entries, the oldest refused requests going first: a caller hammering the door (which needs no sign-in) cannot push an unlock, a setup change or a panic out of the log.
+// Only when the refusals alone cannot make room do the oldest other entries go too.
+const isRefusal = (e) => e.kind === "access" && e.res === "blocked";
+function cutBack(list) {
+  let over = list.length - KEEP; if (over <= 0) return list;
+  const out = list.filter((e) => !(over > 0 && isRefusal(e) && over-- > 0));
+  return out.length > KEEP ? out.slice(-KEEP) : out;
+}
 // SG-5: the audit log never holds a secret. Nothing here is ever given a code, a token or a seed on purpose; this is the net under that: whatever text arrives (an error message, a name
 // a caller chose) has anything shaped like a secret cut out before it is kept: base32 seeds, long token-like runs, cookie / csrf / token / code values, otpauth links, 6-8 digit codes.
 const SECRETISH = [/otpauth:\/\/\S+/gi, /\b(byx_step|csrf|x-csrf-token|token|secret|code|key|authorization)\s*[=:]\s*\S+/gi, /\b[A-Z2-7]{16,}\b/g, /\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{32,}\b/g, /\b\d{6,8}\b/g];
@@ -34,29 +42,39 @@ const CHECKLIST = [
 // The rate limit on refusal lines (both gates feed it through observeEvent). For each caller and reason, the first refusal is written and opens a window (60 s);
 // the ones after it in that window are only counted, and when the window is over one line says how many there were ("refused 1,234 more times since 12:00:00 UTC").
 // Who a refused caller is can be text it chose (a Server names an unverified caller by the login it claimed), so at most MAX_CALLERS callers get their own window per reason
-// at a time; refusals from any more share one window, named "several callers". So whatever arrives, a minute writes at most (MAX_CALLERS + 1) x 2 lines per reason.
-//   createRefusalLimiter({ windowMs, maxCallers, now, setTimer, onSummary }) -> { admit(who, why) -> the who to write, or null (counted), flush(), open() }
+// at a time; refusals from any more share one window, written as "several callers" with the first few names it saw. So whatever arrives, a minute writes at most
+// (MAX_CALLERS + 1) x 2 lines per reason.
+//   createRefusalLimiter({ windowMs, maxCallers, now, setTimer, clearTimer, onSummary }) -> { admit(who, why) -> the who to write, or null (counted), flush(all), open() }
+//   flush(true) ends every window now, whatever its age (V2 stop: the counts are written before the process goes).
 const unrefTimer = (fn, ms) => { const t = setTimeout(fn, ms); if (t && typeof t.unref === "function") t.unref(); return t; };
-function createRefusalLimiter({ windowMs = 60000, maxCallers = 20, now = Date.now, setTimer = unrefTimer, onSummary = () => {} } = {}) {
-  const windows = new Map();      // who + "|" + why -> { who, why, since, n }: n is how many were held back
-  let timer = null;
-  function flush() {
+const SEVERAL = "several callers", SEVERAL_KEY = "\u0000several";      // the key no caller can have (ONE cuts control characters out of every name)
+function createRefusalLimiter({ windowMs = 60000, maxCallers = 20, now = Date.now, setTimer = unrefTimer, clearTimer = clearTimeout, onSummary = () => {} } = {}) {
+  const windows = new Map();      // key + "|" + why -> { who, why, since, n, names? }: n is how many were held back; names: the first few callers a shared window saw
+  let timer = null, due = Infinity;
+  function flush(all = false) {
     const t = now();
-    for (const [k, w] of windows) if (t - w.since >= windowMs) { windows.delete(k); if (w.n > 0) { try { onSummary({ who: w.who, why: w.why, n: w.n, since: w.since }); } catch { /* the audit tap must never break a request */ } } }
+    for (const [k, w] of windows) if (all || t - w.since >= windowMs) { windows.delete(k); if (w.n > 0) { try { onSummary({ who: w.names ? SEVERAL + ": " + w.names.join(", ") : w.who, why: w.why, n: w.n, since: w.since }); } catch { /* the audit tap must never break a request */ } } }
     arm();
   }
   // One timer at a time, for the earliest window that has held something back, so its count is written when its minute is over even if nothing else arrives.
   function arm() {
-    if (timer) return;
     let next = Infinity; for (const w of windows.values()) if (w.n > 0) next = Math.min(next, w.since + windowMs);
+    if (next >= due && timer) return;
+    if (timer) { clearTimer(timer); timer = null; due = Infinity; }
     if (next === Infinity) return;
-    timer = setTimer(() => { timer = null; flush(); }, Math.max(0, next - now()));
+    due = next; timer = setTimer(() => { timer = null; due = Infinity; flush(); }, Math.max(0, next - now()));
   }
   function admit(who, why) {
     flush();
-    const callers = () => { let c = 0; for (const w of windows.values()) if (w.why === why && w.who !== SEVERAL) c++; return c; };
+    let callers = 0; for (const w of windows.values()) if (w.why === why && !w.names) callers++;
     let k = who + "|" + why;
-    if (!windows.has(k) && callers() >= maxCallers) { who = SEVERAL; k = SEVERAL + "|" + why; }
+    if (!windows.has(k) && callers >= maxCallers) {
+      k = SEVERAL_KEY + "|" + why;
+      const s = windows.get(k);
+      if (s) { if (s.names.length < 3 && !s.names.includes(who)) s.names.push(who); s.n++; arm(); return null; }
+      windows.set(k, { who: SEVERAL, why, since: now(), n: 0, names: [who] });
+      return SEVERAL + ": " + who;
+    }
     const w = windows.get(k);
     if (w) { w.n++; arm(); return null; }
     windows.set(k, { who, why, since: now(), n: 0 });
@@ -64,26 +82,27 @@ function createRefusalLimiter({ windowMs = 60000, maxCallers = 20, now = Date.no
   }
   return { admit, flush, open: () => windows.size };
 }
-const SEVERAL = "several callers";
 
-function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf = () => "", panic = null, auditOnly = false, log = () => {}, now = Date.now, bcast = () => {}, uptime = () => process.uptime(), setTimer = unrefTimer }) {
+function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf = () => "", panic = null, auditOnly = false, log = () => {}, now = Date.now, bcast = () => {}, uptime = () => process.uptime(), setTimer = unrefTimer, clearTimer = clearTimeout }) {
   const file = path.join(dataDir, "audit.jsonl");
   // When THIS process started (the Security screen says "restarted 3 min ago").
   const aboutInfo = () => ({ startedAt: Math.round(now() - uptime() * 1000) });
   let entries = null;
+  // The whole file again, as the list now is: written beside it and renamed over it, so a crash or a full disk part way leaves the old file, never a cut one.
+  const rewrite = () => { const tmp = file + ".tmp"; try { fs.rmSync(tmp, { force: true }); createLockedFile(tmp); } catch { /* best effort, as for the log itself */ } fs.writeFileSync(tmp, entries.map((x) => JSON.stringify(x)).join("\n") + "\n"); fs.renameSync(tmp, file); };
   const load = () => {
     if (entries) return entries;
     entries = [];
     try { for (const line of fs.readFileSync(file, "utf8").split("\n")) { if (!line) continue; try { const e = JSON.parse(line); if (e && typeof e.at === "number" && e.what) entries.push(e); } catch { /* skip a torn line */ } } } catch { /* none yet */ }
-    if (entries.length > KEEP) { entries = entries.slice(-KEEP); try { fs.writeFileSync(file, entries.map((e) => JSON.stringify(e)).join("\n") + "\n"); } catch { /* keep going */ } }
+    if (entries.length > KEEP) { entries = cutBack(entries); try { rewrite(); } catch { /* keep going */ } }
     return entries;
   };
   function record({ kind = "event", what, who = "", res = "ok" }) {
     const e = { at: now(), kind: ONE(kind, 20), what: ONE(redact(what)), who: ONE(redact(who), 80), res: RES.includes(res) ? res : "info" };
     if (!e.what) return null;
-    // The file is cut back with the list (every 100 entries past KEEP), not only at the next start, so a long-running process never grows it without end.
-    load().push(e); const cut = entries.length > KEEP + 100; if (cut) entries = entries.slice(-KEEP);
-    try { try { createLockedFile(file); } catch (er) { log("audit: could not restrict the log file (" + path.basename(file) + "): " + er.message); } fs.mkdirSync(path.dirname(file), { recursive: true }); if (cut) fs.writeFileSync(file, entries.map((x) => JSON.stringify(x)).join("\n") + "\n"); else fs.appendFileSync(file, JSON.stringify(e) + "\n"); } catch (er) { log("audit: could not write: " + er.message); }
+    // The file is cut back with the list (every 100 entries past KEEP), not only at the next start, so a long-running process never grows it without end (cutBack, rewrite).
+    load().push(e); const cut = entries.length > KEEP + 100; if (cut) entries = cutBack(entries);
+    try { try { createLockedFile(file); } catch (er) { log("audit: could not restrict the log file (" + path.basename(file) + "): " + er.message); } fs.mkdirSync(path.dirname(file), { recursive: true }); if (cut) rewrite(); else fs.appendFileSync(file, JSON.stringify(e) + "\n"); } catch (er) { log("audit: could not write: " + er.message); }
     return e;
   }
   // The typed events the access gate emits (gate.js, stepup.js, passkeys.js): { type, ident?, ... }. Nothing parses log text any more.
@@ -92,7 +111,7 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
   // Enrolling an authenticator ("totp_enrolled": the first code from a pending secret) is deliberately NOT an unlock.
   const loginOfIdent = (id) => String(id || "").split("|")[0];
   const BLOCKED_WHAT = { identity: "Sign-in from an unknown device or login", token: "Local API call refused: not from this machine", stepup: "Request refused: second factor not passed", csrf: "Request refused: it failed the same-origin / request-header guard", origin: "Connection refused: not from one of our pages (wrong or missing Origin)", path: "Connection refused: not a socket path Byx serves", setup: "Setup page refused: not this computer, or a wrong setup address", fresh: "A new authenticator QR was refused: no fresh code" };
-  const limiter = createRefusalLimiter({ now, setTimer, onSummary: ({ who, why, n, since }) => record({ kind: "access", what: BLOCKED_WHAT[why] + " (refused " + n.toLocaleString("en-US") + " more " + (n === 1 ? "time" : "times") + " since " + new Date(since).toISOString().slice(11, 19) + " UTC)", who, res: "blocked" }) });
+  const limiter = createRefusalLimiter({ now, setTimer, clearTimer, onSummary: ({ who, why, n, since }) => record({ kind: "access", what: BLOCKED_WHAT[why] + " (refused " + n.toLocaleString("en-US") + " more " + (n === 1 ? "time" : "times") + " since " + new Date(since).toISOString().slice(11, 19) + " UTC)", who, res: "blocked" }) });
   function observeEvent(e) {
     if (!e || typeof e !== "object") return null;
     switch (e.type) {
@@ -105,7 +124,7 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
       case "passkey_registered": return record({ kind: "setup", what: "Passkey added: " + ONE(e.name, 40) + " (" + (+e.count || 0) + " in total)", who: loginOfIdent(e.ident), res: "ok" });
       case "passkey_removed": return record({ kind: "setup", what: "Passkey removed (" + (+e.count || 0) + " left)", who: loginOfIdent(e.ident), res: "ok" });
       case "blocked": {
-        const why = BLOCKED_WHAT[e.why] ? e.why : "identity", who = limiter.admit(ONE(e.who, 80) || "unknown", why);
+        const why = Object.hasOwn(BLOCKED_WHAT, e.why) ? e.why : "identity", who = limiter.admit(ONE(e.who, 80) || "unknown", why);
         return who === null ? null : record({ kind: "access", what: BLOCKED_WHAT[why], who, res: "blocked" });
       }
       default: return null;
@@ -151,7 +170,7 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
     return sendJson(res, 404, { ok: false, error: "not found" });
   }
   const matches = (p) => p === "/api/v2/security" || p.startsWith("/api/v2/security/");
-  return { matches, handleApi, record, observeEvent, list: () => load().slice(), CHECKLIST };
+  return { matches, handleApi, record, observeEvent, stop: () => limiter.flush(true), list: () => load().slice(), CHECKLIST };
 }
 
 module.exports = { createSecurity, createRefusalLimiter, CHECKLIST };
