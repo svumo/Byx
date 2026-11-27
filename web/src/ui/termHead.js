@@ -9,10 +9,11 @@ import { statusInfo, runningSince } from "../lib/termData.js";
 
 /** v: the chat view's shared state and actions (viewContext in termView.js). */
 export function createTermHead(v, { head, tabs, onTogglePanel, onSplit, compact }) {
-  let since = null, runText = null;
+  let since = null, runText = null, timer = 0;
   function draw(s) {
     const acct = s.account || "", stats = v.doc().stats;
     since = s.status === "running" ? runningSince(v.doc().items) || since || Date.now() : null;
+    if (since && !timer) timer = setInterval(tick, 1000);     // the clock ticks only while a turn runs: an idle window has no timer waking it every second
     if (!v.changed("head", [v.narrow.matches, s.status, s.title, s.name, s.project, s.cwd, s.model, acct, stats && [stats.pct, stats.tokens, stats.partial, stats.usd]])) return;
     clear(head); runText = null;
     const info = statusInfo(s.status);
@@ -44,7 +45,12 @@ export function createTermHead(v, { head, tabs, onTogglePanel, onSplit, compact 
     }
     tick();
   }
-  function tick() { if (!runText) return; const s = v.summary(); runText.textContent = s && s.status === "running" ? (since ? (v.narrow.matches ? "" : "Running · ") + duration(Date.now() - since) : "Running") : statusInfo(s && s.status).label; }
-  setInterval(tick, 1000);
+  function tick() {
+    const s = v.summary(), running = !!s && s.status === "running";
+    if (timer && (!running || !since)) { clearInterval(timer); timer = 0; }
+    if (!runText || (timer && document.hidden)) return;       // a hidden page is not drawn: the next tick after it shows again catches up
+    const t = running ? (since ? (v.narrow.matches ? "" : "Running · ") + duration(Date.now() - since) : "Running") : statusInfo(s && s.status).label;
+    if (runText.textContent !== t) runText.textContent = t;    // the same text again would still restyle and repaint the header
+  }
   return { draw, reset() { since = null; } };
 }

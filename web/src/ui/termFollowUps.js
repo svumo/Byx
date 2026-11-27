@@ -32,8 +32,11 @@ export function createFollowUps(v, { queueHost }) {
     if (!v.queue.begin(id, it.qid)) return;
     drawQueue(); deliver(id, it, s.status === "running");
   }
-  setInterval(() => { if (v.id() && v.queue.size(v.id())) { pump(); drawQueue(); } }, 1000);
+  // The 1 s pump runs only while the open chat has queued messages: drawQueue starts it and it stops itself once the queue is empty (an idle window has no timer waking it).
+  let timer = 0;
+  const arm = () => { if (!timer && v.id() && v.queue.size(v.id())) timer = setInterval(() => { if (!v.id() || !v.queue.size(v.id())) { clearInterval(timer); timer = 0; return; } pump(); drawQueue(); }, 1000); };
   function drawQueue() {
+    arm();
     const items = v.id() ? v.queue.list(v.id()) : [], s = v.summary(), paused = v.id() ? v.queue.isPaused(v.id()) : false, err = (items.find((i) => i.error) || {}).error || "";
     const hint = queueHint({ status: s && s.status, paused, error: err });
     const canNow = !!s && (s.status === "running" || s.status === "idle" || s.status === "failed") && !items.some((i) => i.sending);     // Send now: not over an open question or a stopped terminal

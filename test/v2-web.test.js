@@ -116,6 +116,61 @@ test("createRunTail: a pulsing dot, the running tool's name or a changing word, 
   delete globalThis.document;
 });
 
+// ---- idle timers (B14: a window left open must not wake every second for nothing)
+const fakeDom = () => {
+  const mkNode = (tag) => ({ tag, nodeType: 1, className: "", style: {}, dataset: {}, kids: [], _t: "", isConnected: true, attrs: {}, content: {},
+    get textContent() { return this._t; }, set textContent(s) { this._t = s; if (s === "") this.kids = []; },      // clear() empties the node
+    classList: { add() {}, remove() {}, toggle() {} }, setAttribute(k, v) { this.attrs[k] = v; }, addEventListener() {}, append(...k) { this.kids.push(...k); } });
+  globalThis.document = { hidden: false, createElement: (tag) => { const n = mkNode(tag); if (tag === "template") Object.defineProperty(n, "innerHTML", { set() { n.content.firstChild = mkNode("svg"); } }); return n; }, createTextNode: (s) => ({ nodeType: 3, textContent: String(s) }) };
+};
+const countTimers = () => {
+  const c = { set: 0, cleared: 0 }, set = globalThis.setInterval, clr = globalThis.clearInterval;
+  globalThis.setInterval = (...a) => { c.set++; return set(...a); }; globalThis.clearInterval = (id) => { c.cleared++; return clr(id); };
+  return c;
+};
+const find = (n, pred) => { if (!n || !n.kids) return null; for (const k of n.kids) { if (pred(k)) return k; const f = find(k, pred); if (f) return f; } return null; };
+
+test("createTermHead: the running clock has a timer only while a turn runs, and an unchanged status is not written again", async (t) => {
+  fakeDom(); t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 }); const c = countTimers();
+  const { createTermHead } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "termHead.js")).href);
+  let sum = { id: "t1", status: "idle", cwd: "/tmp" };
+  const v = { doc: () => ({ stats: null, items: [] }), changed: () => true, narrow: { matches: false }, summary: () => sum, who: () => "Claude", id: () => "t1", queue: { size: () => 0 } };
+  const head = document.createElement("div"), hd = createTermHead(v, { head, tabs: null, onTogglePanel() {}, compact: false });
+  hd.draw(sum);
+  assert.equal(c.set, 0, "an idle chat starts no timer");
+  sum = { ...sum, status: "running" }; hd.draw(sum);
+  assert.equal(c.set, 1, "a running turn starts the clock");
+  const pill = find(head, (k) => /^pill /.test(k.className)), text = pill.kids[1];
+  assert.equal(text.textContent, "Running · 0m 00s");
+  t.mock.timers.tick(5000); assert.equal(text.textContent, "Running · 0m 05s", "it counts");
+  hd.draw(sum); assert.equal(c.set, 1, "drawing again does not start a second timer");
+  const text2 = find(head, (k) => /^pill /.test(k.className)).kids[1];
+  document.hidden = true; t.mock.timers.tick(3000); assert.equal(text2.textContent, "Running · 0m 05s", "a hidden page is not written to"); document.hidden = false;
+  t.mock.timers.tick(1000); assert.equal(text2.textContent, "Running · 0m 09s", "and catches up when it shows again");
+  sum = { ...sum, status: "idle" }; t.mock.timers.tick(1000);
+  assert.equal(c.cleared, 1, "the turn is over: the timer stops");
+  let writes = 0; const txt = find(head, (k) => /^pill /.test(k.className)).kids[1]; let val = txt.textContent;
+  Object.defineProperty(txt, "textContent", { get: () => val, set: (x) => { writes++; val = x; } });
+  t.mock.timers.tick(10_000); assert.equal(writes, 0, "nothing ticks afterwards");
+  delete globalThis.document;
+});
+
+test("createFollowUps: the 1 s pump runs only while the open chat has queued messages", async (t) => {
+  fakeDom(); t.mock.timers.enable({ apis: ["setInterval"] }); const c = countTimers();
+  const { createFollowUps } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "termFollowUps.js")).href);
+  let n = 0, statuses = 0;
+  const v = { id: () => "t1", summary: () => ({ status: "running" }), changed: () => false,
+    queue: { size: () => n, list: () => [], isPaused: () => false, noteStatus: () => { statuses++; }, next: () => null } };
+  const fu = createFollowUps(v, { queueHost: document.createElement("div") });
+  fu.draw(); t.mock.timers.tick(5000);
+  assert.equal(c.set, 0, "an empty queue starts no timer"); assert.equal(statuses, 0);
+  n = 1; fu.draw(); fu.draw(); assert.equal(c.set, 1, "a queued message starts one");
+  t.mock.timers.tick(3000); assert.equal(statuses, 3, "it pumps every second");
+  n = 0; t.mock.timers.tick(1000); assert.equal(c.cleared, 1, "an empty queue stops it"); t.mock.timers.tick(5000); assert.equal(statuses, 3);
+  n = 2; fu.draw(); assert.equal(c.set, 2, "and the next queued message starts it again");
+  delete globalThis.document;
+});
+
 // ---- grouping
 const projects = [{ name: "byx", path: "C:\\Users\\you\\projects\\byx", branch: "main" }, { name: "example", path: "C:\\Users\\you\\projects\\example" }, { name: "empty", path: "C:\\Users\\you\\projects\\empty" }];
 
