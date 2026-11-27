@@ -102,7 +102,9 @@ fn confirm_quit(app: &AppHandle) -> bool {
         Ok(n) => Some(n),
         Err(err) => { if let Some(e) = &eng { e.note_line(&format!("quit: no chat count from the engine ({err})")); } None }
     });
-    let Some(q) = policy::quit_question(running, conn.is_some(), cfg!(windows)) else { return true };
+    // engine_up: a process runs, ready or not (during a restart there is no connection yet, but tmux chats may have outlived the crash)
+    let up = conn.is_some() || eng.as_ref().is_some_and(|e| e.is_running());
+    let Some(q) = policy::quit_question(running, up, cfg!(windows)) else { return true };
     app.dialog()
         .message(q)
         .title("Quit Byx")
@@ -130,7 +132,8 @@ struct LoginItem(CheckMenuItem<tauri::Wry>);
 fn set_login_start(app: &AppHandle, on: bool) -> Result<bool, String> {
     let a = app.autolaunch();
     let done = if on { a.enable() } else { a.disable() };
-    let now = a.is_enabled().unwrap_or(false);
+    // what the OS has now; a failed read after a change it took counts as the change
+    let now = a.is_enabled().unwrap_or(on == done.is_ok());
     if let Some(item) = app.try_state::<LoginItem>() { let _ = item.0.set_checked(now); }
     if let Some(e) = app.try_state::<Arc<engine::Engine>>() { e.note_line(&format!("start at login {}", if now { "on" } else { "off" })); }
     done.map(|_| now).map_err(|e| format!("could not change start at login: {e}"))

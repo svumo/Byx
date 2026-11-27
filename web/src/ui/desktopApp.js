@@ -12,7 +12,8 @@ export function createDesktopApp() {
   let msg = "", busy = false;
 
   async function set(/** @type {boolean} */ v) {
-    if (busy) return; busy = true; msg = "";
+    if (busy) { draw(); return; }      // a second flip while the first is on its way: the switch goes back to what is known
+    busy = true; msg = "";
     try { on = await setStartAtLogin(v); if (on !== v) msg = "This computer did not take the change."; }
     catch (e) { msg = String((e && /** @type {any} */ (e).message) || e || "The app did not answer.").slice(0, 200); }
     busy = false; draw();
@@ -26,9 +27,13 @@ export function createDesktopApp() {
     if (msg) box.append(h("div", { class: "ntf-msg err", role: "status" }, msg));
     el.replaceChildren(h("h2", { class: "set-h" }, "This app"), box);
   }
+  // Settings asks again now and then (the tray item may have changed it); the section is drawn again only when something changed, so focus stays put.
   async function refresh() {
-    try { on = await startAtLogin(); } catch { on = false; msg = "Could not read the start at login setting."; }
-    draw();
+    if (busy) return;
+    let v = on, m = msg;
+    try { v = await startAtLogin(); m = ""; } catch { if (on === null) { v = false; m = "Could not read the start at login setting."; } }
+    if (busy || (v === on && m === msg)) return;
+    on = v; msg = m; draw();
   }
   draw();
   return { el, refresh };

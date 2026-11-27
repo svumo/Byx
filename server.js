@@ -147,17 +147,19 @@ const CHAT = createChatStarter({ terms: TERMS, creatable: () => ACC.chatIds(), d
 process.on("exit", () => { try { TERMS.detach(); } catch {} try { if (built.v2) built.v2.stop(); } catch {} });
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(0));
 // The desktop profile: the shell's Quit closes stdin (Windows has no SIGTERM to send), and so does the shell dying. Either way the engine stops the same way as above.
-// Quit stops the chats too (spec 4.4: the shell asked "N chats are running. Quit stops them."): with tmux (macOS, Linux) the exit handler's detach would leave them
-// running, so they are stopped first, and the tmux sessions no terminal owns with them (whether Quit may leave them running instead is M7's call). A short wait lets the
-// group kills each stop queues run before the exit; the shell kills the engine only after its own grace (3 s).
-const runningChats = () => TERMS.list().filter((t) => t.live).length;
+// Quit (the shell writes the line "quit" first) stops the chats too (spec 4.4: the shell asked "N chats are running. Quit stops them."): with tmux (macOS, Linux) the
+// exit handler's detach would leave them running, so they are stopped first, and the tmux sessions no terminal owns with them (whether Quit may leave them running
+// instead is M7's call). The shell dying asked nobody, so then tmux chats live on as before. A short wait lets the group kills each stop queues run before the exit;
+// the shell kills the engine only after its own grace (3 s). runningChats counts what stopChats would stop.
+const orphanCount = () => { try { return TERMS.orphans().length; } catch { return 0; } };
+const runningChats = () => TERMS.list().filter((t) => t.live).length + orphanCount();
 function stopChats() {
   let n = 0;
   for (const t of TERMS.list()) { if (!t.live) continue; try { TERMS.kill(t.id); n++; } catch (e) { log("quit: could not stop " + t.id + ": " + String((e && e.message) || e).slice(0, 200)); } }
   try { for (const o of TERMS.orphans()) if (TERMS.stopOrphan(o.name)) n++; } catch { /* no tmux */ }
   return n;
 }
-if (DESKTOP) STARTUP.stopOnStdinEnd(process.stdin, (why) => { log("stdin " + why + ": the app quit, stopping"); const n = stopChats(); if (n) log("quit: stopped " + n + " chat" + (n === 1 ? "" : "s")); setTimeout(() => process.exit(0), n ? 250 : 0); });
+if (DESKTOP) STARTUP.stopOnStdinEnd(process.stdin, (why, quit) => { log("stdin " + why + (quit ? ": the app quit, stopping" : " without a quit: the app went, stopping")); const n = quit ? stopChats() : 0; if (n) log("quit: stopped " + n + " chat" + (n === 1 ? "" : "s")); setTimeout(() => process.exit(0), n ? 250 : 0); });
 function handleTerminalsApi(req, res, url) {
   const p = url.pathname;
   if (p === "/api/terminals" && req.method === "GET") {
