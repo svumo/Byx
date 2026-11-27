@@ -9,7 +9,7 @@ const { pathToFileURL } = require("url");
 const P = require("../v2/push");
 const { createSecurity } = require("../v2/security");
 const { createV2 } = require("../v2");
-const { startServer } = require("./helpers/server");
+const { startServer, startDesktop, request } = require("./helpers/server");
 
 const ROOT = path.join(__dirname, "..");
 const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
@@ -89,13 +89,22 @@ test("security, audit only: GET is the audit log and when this process started, 
   assert.ok(S.matches("/api/v2/security/panic"), "still claimed here, so nothing further down answers it");
 });
 
-test("a running engine: the desktop profile's Security answer is the audit log only and push is gone; a Server with no profile is unchanged", async (t) => {
-  const desk = await startServer(t, { prefix: "byx-feat-d-", env: (home) => ({ BYX_PROFILE: "desktop", BYX_DATA: path.join(home, "app-data") }) });
-  let r = await desk.req("GET", "/api/v2/security"); assert.equal(r.status, 200); assert.equal(r.json.profile, "desktop"); assert.equal("checklist" in r.json, false); assert.equal("unlock" in r.json, false);
-  assert.equal((await desk.req("POST", "/api/v2/security/panic", {}, JSON.stringify({ confirm: "cut off access" }))).status, 404);
-  assert.equal((await desk.req("POST", "/api/v2/security/lock", {}, "{}")).status, 404);
-  assert.equal((await desk.req("GET", "/api/v2/push/key")).status, 404);
-  assert.equal((await desk.req("GET", "/api/servers")).status, 200, "the SSH hosts list keeps its route on the desktop profile");
+test("a running engine: the desktop profile's Security answer is the audit log only and push is gone, and it never loads stepup.js or passkeys.js; a Server with no profile is unchanged", async (t) => {
+  const d = tmp(t), probe = path.join(d, "probe.js"), out = path.join(d, "loaded.json");
+  // Runs inside the engine: on its way out, records which of the second-factor modules were ever loaded.
+  fs.writeFileSync(probe, "process.on('exit', () => require('fs').writeFileSync(" + JSON.stringify(out) + ", JSON.stringify(Object.keys(require.cache).map((f) => require('path').basename(f)).filter((f) => /^(stepup|passkeys)\\.js$/.test(f)))));\n");
+  // As the shell runs it (PORT=0, the BYX_READY port, the local gate: test/local-auth.test.js), so every request carries the app Origin and the launch secret.
+  const desk = await startDesktop(t, { prefix: "byx-feat-d-", nodeArgs: ["--require", probe], env: { BYX_UI_ORIGIN: "tauri://localhost" } });
+  const app = { origin: "tauri://localhost", "x-byx-launch": desk.secret };
+  const csrf = (await request(desk.port, "GET", "/api/stepup", app)).json.csrf;
+  const dreq = (method, p, body) => request(desk.port, method, p, { ...app, ...(method === "GET" ? {} : { "x-byx": "1", "content-type": "application/json", "x-csrf-token": csrf }) }, body);
+  let r = await dreq("GET", "/api/v2/security"); assert.equal(r.status, 200); assert.equal(r.json.profile, "desktop"); assert.equal("checklist" in r.json, false); assert.equal("unlock" in r.json, false);
+  assert.equal((await dreq("POST", "/api/v2/security/panic", JSON.stringify({ confirm: "cut off access" }))).status, 404);
+  assert.equal((await dreq("POST", "/api/v2/security/lock", "{}")).status, 404);
+  assert.equal((await dreq("GET", "/api/v2/push/key")).status, 404);
+  assert.equal((await dreq("GET", "/api/servers")).status, 200, "the SSH hosts list keeps its route on the desktop profile");
+  desk.proc.stdin.end(); await desk.exited;
+  assert.deepEqual(JSON.parse(fs.readFileSync(out, "utf8")), [], "the desktop engine never loaded the second factor");
   const srv = await startServer(t, { prefix: "byx-feat-s-" });
   r = await srv.req("GET", "/api/v2/security"); assert.equal(r.status, 200); assert.equal(r.json.profile, undefined); assert.ok(r.json.checklist.length > 0); assert.equal(r.json.panicReady, true);
   assert.equal((await srv.req("GET", "/api/v2/push/key")).status, 200);

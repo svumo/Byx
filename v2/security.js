@@ -8,7 +8,8 @@
 // auditOnly (the desktop profile, src/profile.ts): GET answers { profile: "desktop", audit, about } and nothing else; lock and panic are 404 (no second factor to lock, and Quit stops everything).
 const fs = require("fs"), path = require("path");
 const { createRoutes } = require("../http-kit");
-const { clearCookie } = require("../stepup");
+// stepup.js is loaded only where a cookie is cleared (lock, panic), which the desktop profile never serves (404 below): its engine never loads the second factor (spec 5 step 4).
+const clearCookie = (secure) => require("../stepup").clearCookie(secure);
 const { createLockedFile } = require("../secure-file");
 const { isHttps } = require("../gate");
 

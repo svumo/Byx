@@ -1,7 +1,7 @@
 // The tmux backend (Linux and macOS): each terminal's agent runs in a session of Byx's own tmux server, so a restart of Byx leaves it running and the next Byx re-attaches.
 //   tmux -L <socket> -f <data>/tmux.conf new-session -d -s byx-<id> -- node tmux-exec.js <launch file>       the agent (the pane), started once
 //   tmux -L <socket> attach-session -t byx-<id>                                                             the PTY Byx reads and types into (node-pty), any number of times
-// Its own socket (-L byx, -L byx-desktop on the desktop profile so a Desktop and a Server on one machine never see each other's sessions; BYX_TMUX_SOCKET for a second copy or a test) and its own minimal config (no user tmux.conf, no status bar, no prefix key, history limit set,
+// Its own socket (-L byx, -L byx-desktop on the desktop profile, byx-desktop-<hash of its data folder> when that socket is outside <data>/tmux, so a Desktop and a Server on one machine never see each other's sessions; BYX_TMUX_SOCKET for a second copy or a test) and its own minimal config (no user tmux.conf, no status bar, no prefix key, history limit set,
 // remain-on-exit off), so a person's own tmux is never touched and every key goes to the agent.
 // Never started twice: a lock file per terminal (session name, conversation id, pane pid and its start time) is checked before a re-attach, a session that is already
 // there is attached to instead of started again, and the instance lock (<data>/byx.lock) keeps a second Byx off the same socket.
@@ -12,6 +12,7 @@
 // else /tmp, and macOS's periodic cleanup may remove old files from /private/tmp: on macOS the socket folder is <data>/tmux (owner-only), unless TMUX_TMPDIR is set
 // already or that path is longer than a Unix socket path may be (104 bytes on macOS), when tmux's own /tmp is kept.
 import cp from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import childEnv from "../../child-env.js";
@@ -73,6 +74,14 @@ export const socketPath = (dir: string, uid: number, socket: string): string => 
  * The TMUX_TMPDIR Byx gives its tmux, or null to leave tmux on its own (TMUX_TMPDIR from the environment, else /tmp). Only macOS and the desktop profile get one: <dataDir>/tmux,
  * made owner-only through secure-file.js, and only while the socket path in it fits sun_path (the desktop profile: two Desktops with their own data folders never share a tmux server). -> { dir, why }
  */
+/**
+ * The desktop profile's socket name when its socket cannot live in <dataDir>/tmux (socketDir gave no folder: the path is too long, TMUX_TMPDIR is set, or the folder could not
+ * be made owner-only), so it sits in a folder other Byx copies share: "byx-desktop-" plus 12 hex characters of the data folder's real path, so two Desktops never share a tmux server.
+ */
+export function desktopSocket(dataDir: string): string {
+  let real = path.resolve(dataDir); try { real = fs.realpathSync(real); } catch { /* not made yet: the resolved path */ }
+  return "byx-desktop-" + crypto.createHash("sha256").update(real).digest("hex").slice(0, 12);
+}
 export function socketDir(o: { dataDir: string; socket: string; env: Env; platform?: string; uid?: number; lockDown?: (dir: string) => void }): { dir: string | null; why: string } {
   const platform = o.platform || process.platform;
   if (platform !== "darwin" && !isDesktop(o.env)) return { dir: null, why: "tmux's own folder" };
@@ -124,10 +133,13 @@ export interface TmuxOpts {
 }
 
 export function createTmux(o: TmuxOpts) {
-  const socket = /^[A-Za-z0-9_.-]{1,40}$/.test(String(o.socket || "")) ? String(o.socket) : isDesktop(o.env) ? "byx-desktop" : "byx";
+  const named = /^[A-Za-z0-9_.-]{1,40}$/.test(String(o.socket || ""));
+  let socket = named ? String(o.socket) : isDesktop(o.env) ? "byx-desktop" : "byx";
   const conf = path.join(o.dataDir, "tmux.conf"), log = o.log;
   fs.mkdirSync(o.dataDir, { recursive: true });
   const sock = socketDir({ dataDir: o.dataDir, socket, env: o.env, platform: o.platform });
+  // The desktop profile outside its own socket folder: a name of its own data folder, so another Desktop in the same shared folder is never the same tmux server.
+  if (!named && isDesktop(o.env) && !sock.dir) socket = desktopSocket(o.dataDir);
   if (!sock.dir && /^\/tmp: /.test(sock.why)) log("terminals: the tmux socket stays in tmux's own folder, " + sock.why);
   const procStart = o.procStart || ((pid: number) => { const v = PLAT.procStartTime.sync(pid); return v && /^\d+$/.test(v) ? v : null; });
   // The environment tmux itself runs with: enough to find its socket and draw, nothing else (an agent's own environment reaches it through its launch file).

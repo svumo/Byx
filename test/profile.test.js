@@ -89,11 +89,19 @@ test("tmux: on by default for the desktop profile (Linux, macOS), never on Windo
   assert.equal(TX.tmuxWanted({ BYX_PROFILE: "desktop" }, "win32").on, false);
   assert.equal(TX.tmuxWanted({ BYX_PROFILE: "desktop", BYX_TMUX: "0" }, "linux").on, false, "BYX_TMUX=0 still wins");
   assert.ok(!TX.serverProfile({ BYX_PROFILE: "desktop" }), "serverProfile keeps its meaning: no systemd scope, no service memory limits");
-  const d = tmp(t), mk = (env, socket) => TX.createTmux({ bin: "/nonexistent/tmux", dataDir: path.join(d, String(Math.random()).slice(2)), socket, env: { TMUX_TMPDIR: d, ...env }, log: () => {}, platform: "linux" }).socket;
+  const d = tmp(t), mk = (env, socket, dataDir = path.join(d, String(Math.random()).slice(2))) => TX.createTmux({ bin: "/nonexistent/tmux", dataDir, socket, env, log: () => {}, platform: "linux" }).socket;
   assert.equal(mk({}), "byx", "a Server: the socket it always had");
   assert.equal(mk({ BYX_PROFILE: "server" }), "byx");
   assert.equal(mk({ BYX_PROFILE: "desktop" }), "byx-desktop", "a Desktop never sees a Server's sessions on the same machine");
   assert.equal(mk({ BYX_PROFILE: "desktop" }, "mine"), "mine", "BYX_TMUX_SOCKET still wins");
+  // Outside <data>/tmux (a data path too long for a socket, or the person's TMUX_TMPDIR) the folder is shared, so the name carries the data folder: two Desktops never meet there.
+  const long = (n) => path.join(d, n + "-" + "x".repeat(90)), a = mk({ BYX_PROFILE: "desktop" }, undefined, long("a")), b = mk({ BYX_PROFILE: "desktop" }, undefined, long("b"));
+  assert.match(a, /^byx-desktop-[0-9a-f]{12}$/); assert.notEqual(a, b, "two data folders, two sockets");
+  assert.equal(mk({ BYX_PROFILE: "desktop" }, undefined, long("a")), a, "the same data folder finds its own socket again after a restart");
+  const ta = mk({ BYX_PROFILE: "desktop", TMUX_TMPDIR: d }, undefined, path.join(d, "ta")), tb = mk({ BYX_PROFILE: "desktop", TMUX_TMPDIR: d }, undefined, path.join(d, "tb"));
+  assert.match(ta, /^byx-desktop-[0-9a-f]{12}$/); assert.notEqual(ta, tb, "the same with a shared TMUX_TMPDIR");
+  assert.equal(mk({ TMUX_TMPDIR: d }, undefined, long("a")), "byx", "a Server keeps its socket name");
+  assert.equal(mk({ BYX_PROFILE: "desktop", TMUX_TMPDIR: d }, "mine"), "mine", "and BYX_TMUX_SOCKET still wins there");
 });
 
 test("Files tab: a protected folder can except a folder inside it, compared by real path (the desktop profile's worktrees inside its data folder)", (t) => {
