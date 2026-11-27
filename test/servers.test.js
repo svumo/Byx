@@ -168,11 +168,14 @@ test("check: the local ssh -V runs once, at the first check (never on a list), a
   await s.check("host-a"); await s.check("web1");
   assert.equal(versions.length, 1, "asked once, then kept");
   for (const c of calls) { assert.ok(!c.argv.includes("RemoteCommand=none"), "7.4 would stop at RemoteCommand"); assert.ok(c.argv.includes("RequestTTY=no")); assert.ok(c.argv.includes("BatchMode=yes") && c.argv.includes("StrictHostKeyChecking=yes"), "the safety options stay"); }
-  const lines = [], calls2 = [];
-  const s2 = createServers({ sshDir: d, log: (l) => lines.push(l), spawnFn: fakeSpawn({ "-V": "", "host-a": { out: "Linux\nNOCLAUDE\n" } }, calls2) });
+  const lines = [], calls2 = [], versions2 = [];
+  const s2 = createServers({ sshDir: d, log: (l) => lines.push(l), spawnFn: fakeSpawn({ "-V": "", "host-a": { out: "Linux\nNOCLAUDE\n" } }, calls2, versions2) });
   await s2.check("host-a");
   assert.ok(calls2[0].argv.includes("RemoteCommand=none") && calls2[0].argv.includes("RequestTTY=no"), "no answer from ssh -V: both, as before");
-  assert.match(lines.join("\n"), /could not read the ssh version/);
+  await s2.check("host-a"); assert.equal(versions2.length, 2, "a version it could not read is asked again at the next check");
+  assert.equal(lines.filter((l) => /could not read the ssh version/.test(l)).length, 1, "and said once");
+  const stubbed = [], s4 = createServers({ sshDir: d, stub: "stub.js", spawnFn: (bin, argv) => { stubbed.push(argv); return fakeSpawn({ "host-a": { out: "Linux\nNOCLAUDE\n" } })(bin, argv); } });
+  await s4.check("host-a"); assert.equal(stubbed.length, 1, "the test stub is not asked for a version"); assert.ok(stubbed[0].includes("RemoteCommand=none"));
   const s3 = createServers({ sshDir: d, spawnFn: (bin, argv) => { if (argv[0] === "-V") throw new Error("spawn failed"); return fakeSpawn({ "host-a": { out: "Linux\nNOCLAUDE\n" } })(bin, argv); } });
   assert.equal((await s3.check("host-a")).status.state, "online", "an ssh -V that cannot start does not break the check");
 });

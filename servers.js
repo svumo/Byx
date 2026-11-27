@@ -126,24 +126,36 @@ function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
   }
   const find = (alias) => (ALIAS.test(String(alias || "")) ? list().find((h) => h.alias === alias) : null);
 
-  // one ssh -V, the first time a check runs (never on a list or at start: it is local, but SG-8 keeps ssh to the press), then kept: what probeOptions() gives for it.
-  let optsOnce = null;
-  const sshOptions = () => optsOnce || (optsOnce = new Promise((resolve) => {
-    let text = "", done = false, child;
-    const fin = () => { if (done) return; done = true; clearTimeout(timer); const o = probeOptions(text); if (!opensshVersion(text)) log("servers: could not read the ssh version (" + (text.trim().split(/\r?\n/)[0] || "no answer").slice(0, 120) + "), so the check passes RemoteCommand=none and RequestTTY=no"); resolve(o); };
-    const timer = setTimeout(() => { try { child && child.kill(); } catch {} fin(); }, 5000);
+  // one ssh -V, the first time a check runs (never on a list or at start: it is local, but SG-8 keeps ssh to the press): what probeOptions() gives for it. A version it read
+  // is kept; one it could not read (no answer in 5 s, ssh missing, not OpenSSH) is asked again at the next check. The test stub (BYX_SSH_STUB) is not asked.
+  let optsOnce = null, toldVersion = false;
+  const askVersion = () => new Promise((resolve) => {      // -> what ssh -V printed ("" when it did not start or answer)
+    let text = "", done = false, child = null;
+    const fin = () => { if (done) return; done = true; clearTimeout(timer); resolve(text); };
+    const timer = setTimeout(() => { try { if (child) child.kill(); } catch {} fin(); }, 5000);
     try {
-      const env = scrubEnv(process.env);
-      child = stub ? spawn(process.execPath, [stub, "-V"], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env }) : spawn(bin, ["-V"], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env });
+      child = spawn(bin, ["-V"], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: scrubEnv(process.env) });
       const add = (d) => { text = (text + d.toString("utf8")).slice(-4096); };
       child.stdout.on("data", add); child.stderr.on("data", add);      // ssh -V writes to stderr
       child.on("error", fin); child.on("close", fin);
     } catch { fin(); }
-  }));
+  });
+  function sshOptions() {
+    if (stub) return Promise.resolve(probeOptions(""));
+    if (optsOnce) return optsOnce;
+    const p = optsOnce = askVersion().then((text) => {
+      if (!opensshVersion(text)) {
+        if (optsOnce === p) optsOnce = null;
+        if (!toldVersion) { toldVersion = true; log("servers: could not read the ssh version (" + (text.trim().split(/\r?\n/)[0] || "no answer").slice(0, 120) + "), so the check passes RemoteCommand=none and RequestTTY=no"); }
+      }
+      return probeOptions(text);
+    });
+    return p;
+  }
 
   // one ssh invocation; resolves { code, out, err, timedOut }.
   async function runSsh(alias, remoteCmd, { timeoutMs = 25000 } = {}) {
-    const keep = await sshOptions();      // RemoteCommand=none: a project alias's own command never replaces the probe (when this ssh has it)
+    const t0 = Date.now(), keep = await sshOptions();      // RemoteCommand=none: a project alias's own command never replaces the probe (when this ssh has it)
     return new Promise((resolve) => {
       const argv = ["-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=yes", "-o", "ServerAliveInterval=15", ...keep, alias, remoteCmd];
       const env = scrubEnv(process.env);      // ssh gets no Byx setting or secret (child-env.js); it keeps PATH, HOME and SSH_AUTH_SOCK
@@ -151,8 +163,8 @@ function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
       let out = "", err = "", done = false, timedOut = false;
       const add = (which, d) => { const t = d.toString("utf8"); if (which === "o") out = (out + t).slice(-MAX_OUT); else err = (err + t).slice(-MAX_OUT); };
       child.stdout.on("data", (d) => add("o", d)); child.stderr.on("data", (d) => add("e", d));
-      const timer = setTimeout(() => { timedOut = true; try { child.kill(); } catch {} }, timeoutMs);
-      const t0 = Date.now(), fin = (code) => { if (done) return; done = true; clearTimeout(timer); resolve({ code, out, err, timedOut, argv, ms: Date.now() - t0 }); };
+      const timer = setTimeout(() => { timedOut = true; try { child.kill(); } catch {} }, Math.max(1000, timeoutMs - (Date.now() - t0)));      // ssh -V counts toward the 25 s
+      const fin = (code) => { if (done) return; done = true; clearTimeout(timer); resolve({ code, out, err, timedOut, argv, ms: Date.now() - t0 }); };
       child.on("error", (e) => { err += String(e.message); fin(-1); });
       child.on("close", (code) => fin(code));
     });
