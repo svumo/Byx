@@ -248,3 +248,27 @@ test("the shell's Sync tokens: asked over the shell's socket, kept in memory, re
   connected = false; await assert.rejects(tk.tokenFor(ORIGIN, true), (e) => e.kind === "wait" && e.code === "no_shell", "no shell socket");
   assert.equal(tk.onMessage({ type: "v2_notify" }), false);
 });
+
+test("the engine's Sync review fixes: a chunk's escaped body stays under the Server's limit; the Server holding more than the file is a new generation; Delete counts a record only tried", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-syncsrc-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, SID_A + ".jsonl");
+  const quoted = (i) => JSON.stringify({ type: "user", uuid: "q" + i, sessionId: SID_A, message: { role: "user", content: Array.from({ length: 12 }, () => ({ type: "text", text: ('say "' + i + '" ').repeat(3000) })) } }) + "\n";      // ~400 KiB of quotes (each string under the 64 KiB cut), twice that escaped
+  fs.writeFileSync(file, Array.from({ length: 6 }, (_, i) => quoted(i)).join(""));
+  const r = rig(t, { sources: () => [{ cli: "claude", sid: SID_A, file, name: "Big", lastActiveAt: Date.now() + 1000 }] });
+  const stored = () => { try { return fs.readFileSync(path.join(r.dir, "server", "devAAAAAAAA", "claude-" + SID_A, "main.jsonl"), "utf8"); } catch { return ""; } };
+  const out = r.make(); out.set(ORIGIN, { on: true, images: false });
+  assert.equal((await settle(out)).state, "synced", "no 413 for a body of escaped quotes");
+  assert.equal(stored().split("\n").filter(Boolean).length, 6);
+  assert.ok(r.calls.filter((c) => c.startsWith("POST")).length >= 2, "split into chunks by their escaped size");
+  // the file is now shorter than what the Server holds, with the same first bytes: the next generation, not a loop
+  out.stop();
+  const cur = path.join(r.dir, "desk"); fs.rmSync(cur, { recursive: true, force: true });
+  fs.writeFileSync(file, quoted(9));
+  const out2 = r.make(); out2.set(ORIGIN, { on: true, images: false });
+  assert.equal((await settle(out2)).state, "synced");
+  assert.deepEqual(r.store.state("devAAAAAAAA").records[0].parts.map((p) => [p.part, p.gen]), [["main", 1]]);
+  // a record tried (its answer lost) counts for Delete: the Server is asked to delete it
+  assert.equal(out2.forget("claude", SID_A).deleting, 1);
+  await until("the tombstone", () => r.calls.some((c) => c.startsWith("DELETE")));
+  out2.stop();
+});

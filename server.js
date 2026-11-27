@@ -232,7 +232,7 @@ const syncKind = (account) => (account && ACC.isCodex(account) ? "codex" : accou
 const syncSources = () => TERMS.list().map((i) => {
   const t = TERMS.get(i.id), pr = i.cwd ? projScan().find((p) => i.cwd === p.path || i.cwd.startsWith(p.path + path.sep)) : null;
   return { cli: syncKind(i.account), sid: i.sid, file: t && t.transcript, name: i.name, cwd: i.cwd, project: pr ? pr.name : "", model: i.model, account: i.account, source: i.source,
-    createdAt: i.createdAt, lastActiveAt: i.lastActiveAt || 0, turns: i.turns, ended: !i.live && i.status === "stopped", live: !!i.live };
+    createdAt: i.createdAt, lastActiveAt: i.lastActiveAt || 0, turns: i.turns, ended: !i.live && (i.status === "stopped" || i.status === "exited"), live: !!i.live };
 });
 const SYNC_OUT = DESKTOP ? require("./sync-desktop").createSyncOut({ dir: path.join(DATA, "sync-out"), sources: syncSources, tokens: SHELL_TOKENS, log: LOG.scoped("sync"),
   deviceName: require("os").hostname(), engineVersion: require("./package.json").version, onStatus: (servers) => bcast({ type: "v2_sync_out", servers }) }) : null;

@@ -47,7 +47,7 @@ const DAY = 24 * 60 * 60 * 1000, BACKFILL_MS = 30 * DAY;
 const DEBOUNCE_MS = 3000, RETRY_MS = Object.freeze([30000, 120000, 600000]);
 const HEAD_BYTES = 4096;                       // the generation check: a hash of the file's first bytes
 const READ_BYTES = 1024 * 1024;                // read from the source this much at a time
-const CHUNK_BYTES = 1536 * 1024, CHUNK_LINES = 5000;      // one chunk: under the Server's 2 MiB body and 50000 lines
+const CHUNK_BYTES = 2 * 1024 * 1024 - 32 * 1024, CHUNK_LINES = 5000;      // one chunk's JSON body (the lines as escaped JSON strings): under the Server's 2 MiB and 50000 lines
 const MAX_LINE_READ = 16 * 1024 * 1024;        // a single source line longer than this goes as a stub without being read whole
 const MAX_WATCHES = 32, MAX_SUBAGENTS = 20;
 const HTTP_MS = 30000;
@@ -134,7 +134,8 @@ function createSyncOut({ dir, sources, tokens, fetch: fetchImpl = globalThis.fet
     if (!c) { const j = readJson(cursorFile(o), {}); c = { records: j.records && typeof j.records === "object" ? j.records : {}, deletes: Array.isArray(j.deletes) ? j.deletes.filter((d) => d && CLIS.includes(d.cli) && SID_RE.test(String(d.sid))) : [], lastAt: int(j.lastAt) ? j.lastAt : 0 }; cursors.set(o, c); }
     return c;
   }
-  const saveCursor = (o) => { const c = cursorOf(o); root(); writeJson(cursorFile(o), { v: 1, origin: o, records: c.records, deletes: c.deletes, lastAt: c.lastAt }); };
+  // a Server unlinked while a pass ran (drop): nothing of it is written again
+  const saveCursor = (o) => { if (!Object.hasOwn(prefs, o)) return; const c = cursorOf(o); root(); writeJson(cursorFile(o), { v: 1, origin: o, records: c.records, deletes: c.deletes, lastAt: c.lastAt }); };
 
   function status() {
     return Object.entries(prefs).map(([origin, p]) => {
@@ -145,7 +146,7 @@ function createSyncOut({ dir, sources, tokens, fetch: fetchImpl = globalThis.fet
   }
   let told = "";
   const tell = () => { const s = status(), k = JSON.stringify(s); if (k === told) return; told = k; try { onStatus(s); } catch { /* telling the console must never stop Sync */ } };
-  const setState = (o, state, reason = "") => { const r = runOf(o); r.state = state; r.reason = reason; tell(); };
+  const setState = (o, state, reason = "") => { if (!Object.hasOwn(prefs, o)) return; const r = runOf(o); r.state = state; r.reason = reason; tell(); };
 
   // ---- one request with the Sync token (a fresh one once after token_expired); a 429 waits Retry-After; the refusals that pause
   async function call(o, method, p, { json, body, type } = {}) {
@@ -196,13 +197,19 @@ function createSyncOut({ dir, sources, tokens, fetch: fetchImpl = globalThis.fet
   // The next chunk of whole lines from the source offset "from", cleaned: { to, lines, images: Map(sha -> { buf, type }) }, { skip } (only blank lines), or null (nothing whole yet).
   function nextChunk(fd, size, from, withImages) {
     const lines = [], images = new Map();
-    const image = withImages ? (buf, type) => { const t = String(type).toLowerCase(); if (!IMAGE_TYPES.includes(t)) return null; const h = sha256(buf); images.set(h, { buf, type: t }); return h; } : undefined;
+    let mine = new Map();      // the pictures of the line being read: kept only if that line goes in this chunk
+    const image = withImages ? (buf, type) => { const t = String(type).toLowerCase(); if (!IMAGE_TYPES.includes(t)) return null; const h = sha256(buf); mine.set(h, { buf, type: t }); return h; } : undefined;
     let cur = from, bytes = 0, buf = Buffer.alloc(0), bufAt = from;      // buf holds the source bytes from bufAt
     while (cur < size && lines.length < CHUNK_LINES && bytes < CHUNK_BYTES) {
       const nl = buf.indexOf(10, cur - bufAt);
       if (nl >= 0) {
         const raw = buf.toString("utf8", cur - bufAt, nl);
-        if (raw.trim()) { const r = cleanLine(raw, { image }); lines.push(r.line); bytes += Buffer.byteLength(r.line) + 1; }
+        if (raw.trim()) {
+          mine = new Map();
+          const r = cleanLine(raw, { image }), size = Buffer.byteLength(JSON.stringify(r.line)) + 1;      // as it goes in the body: quotes and backslashes escaped
+          if (lines.length && bytes + size > CHUNK_BYTES) break;      // the next chunk starts with it
+          lines.push(r.line); bytes += size; for (const [k, v] of mine) images.set(k, v);
+        }
         cur = bufAt + nl + 1;
         continue;
       }
@@ -233,12 +240,12 @@ function createSyncOut({ dir, sources, tokens, fetch: fetchImpl = globalThis.fet
       if (have.status === 200 && have.json.have === true) { r.images.add(h); continue; }
       const put = await call(o, "PUT", "/api/v2/sync/images/" + h, { body: im.buf, type: im.type });
       if (put.status === 200) r.images.add(h);
-      else log("sync: " + serverName(o) + " did not take a picture (" + (put.code || put.status) + ")");
+      else throw new Stop("error", put.code || "refused", serverName(o) + " did not take a picture (" + (put.code || put.status) + "): Sync tries again later.");
     }
   }
 
   // One part of one record: every whole line past its cursor (a last line still being written waits for its end).
-  async function syncPart(o, p, rec, part, file) {
+  async function syncPart(o, r0, rec, part, file) {
     let fd;
     try { fd = fs.openSync(file, "r"); } catch { return; }
     try {
@@ -249,22 +256,26 @@ function createSyncOut({ dir, sources, tokens, fetch: fetchImpl = globalThis.fet
       if (c.headLen < Math.min(HEAD_BYTES, size)) { c.headLen = Math.min(HEAD_BYTES, size); c.headHash = fileHash(fd, c.headLen); }
       let loops = 0;
       while (c.srcOffset < size) {
+        const p = prefs[o];      // read again before each chunk: Sync or Include images switched off meanwhile counts at once
+        if (!p || !p.on || stopped || runs.get(o) !== r0) return;
         const ch = nextChunk(fd, size, c.srcOffset, p.images);
         if (!ch) break;
         if (ch.skip !== undefined) { c.srcOffset = ch.skip; continue; }      // only blank lines: nothing to send for them
         const body = { gen: c.gen, from: c.srcOffset, to: ch.to, sha256: sha256(ch.lines.join("\n")), lines: ch.lines };
         const r = await call(o, "POST", "/api/v2/sync/records/" + rec.cli + "/" + rec.sid + "/parts/" + part, { json: body });
-        if (r.status === 200) c.srcOffset = ch.to;      // a retry the Server already had is a 200 too (duplicate)
-        else if (r.status === 409 && (r.code === "offset" || r.code === "stale_gen")) {      // move to where the Server stands, then send from there
+        if (r.status === 200) {      // a retry the Server already had is a 200 too (duplicate)
+          if (p.images && ch.images.size) await sendImages(o, ch.images);      // before the cursor moves: a failure sends this chunk (a duplicate) and its pictures again
+          c.srcOffset = ch.to;
+        } else if (r.status === 409 && (r.code === "offset" || r.code === "stale_gen")) {      // move to where the Server stands, then send from there
           const g = int(r.json.gen) ? r.json.gen : c.gen, at = int(r.json.committed) ? r.json.committed : 0;
           if (++loops > 3) throw new Stop("error", "loop", serverName(o) + " and this app disagree about a record: Sync tries again later.");
-          c.gen = g; c.srcOffset = at <= size ? at : 0;
+          if (at <= size) { c.gen = g; c.srcOffset = at; }
+          else { c.gen = g + 1; c.srcOffset = 0; c.headLen = 0; c.headHash = ""; }      // the Server has more than this file now holds: a rewritten file, the next generation
           continue;
         } else if (r.status === 410) { rec.stop = "tombstoned"; return; }      // deleted on the Server: it does not come back
         else if (r.status === 413 && r.code === "record_full") { rec.stop = "record_full"; return; }
         else throw new Stop("error", r.code || "refused", serverName(o) + " refused a part of a record (" + (r.code || r.status) + "): Sync tries again later.");
         loops = 0;
-        if (p.images && ch.images.size) await sendImages(o, ch.images);
         saveCursor(o);
       }
     } finally { try { fs.closeSync(fd); } catch { /* closed */ } }
@@ -298,6 +309,12 @@ function createSyncOut({ dir, sources, tokens, fetch: fetchImpl = globalThis.fet
     if (r.status !== 200 || !Array.isArray(r.json.records)) throw new Stop("error", r.code || "state", serverName(o) + " did not say what it has (" + (r.code || r.status) + "): Sync tries again later.");
     const c = cursorOf(o), there = new Map(r.json.records.map((x) => [x.cli + "-" + x.sid, x]));
     for (const t of Array.isArray(r.json.tombstoned) ? r.json.tombstoned : []) { const k = t.cli + "-" + t.sid; if (c.records[k] && !c.records[k].stop) c.records[k].stop = "tombstoned"; }
+    for (const [k, x] of there) {      // a record this cursor does not know (the cursor was lost): start from where the Server stands, not from 0
+      if (c.records[k] || !CLIS.includes(x.cli) || !SID_RE.test(String(x.sid || ""))) continue;
+      const parts = {};
+      for (const sp of Array.isArray(x.parts) ? x.parts : []) if (PART_RE.test(String(sp.part || "")) && int(sp.gen) && int(sp.committed)) parts[sp.part] = { gen: sp.gen, srcOffset: sp.committed, headHash: "", headLen: 0 };
+      c.records[k] = { cli: x.cli, sid: x.sid, metaRev: int(x.metaRev) ? x.metaRev : 0, metaSig: "", parts, tried: true };
+    }
     for (const [k, rec] of Object.entries(c.records)) {
       if (rec.stop) continue;
       const x = there.get(k);
@@ -346,12 +363,13 @@ function createSyncOut({ dir, sources, tokens, fetch: fetchImpl = globalThis.fet
       let left = todo.length;
       r.waiting = left;
       for (const src of todo) {
-        if (!prefs[o] || !prefs[o].on || stopped) return;      // switched off meanwhile: nothing more goes
+        if (!prefs[o] || !prefs[o].on || stopped || runs.get(o) !== r) return;      // switched off or unlinked meanwhile: nothing more goes
         const k = src.cli + "-" + src.sid;
         const rec = c.records[k] || (c.records[k] = { cli: src.cli, sid: src.sid, metaRev: 0, metaSig: "", parts: {} });
         if (rec.stop) { r.waiting = --left; continue; }
+        rec.tried = true;
         await syncMeta(o, rec, src);
-        if (!rec.stop) for (const pt of partsOf(src)) { await syncPart(o, p, rec, pt.part, pt.file); if (rec.stop) break; }
+        if (!rec.stop) for (const pt of partsOf(src)) { await syncPart(o, r, rec, pt.part, pt.file); if (rec.stop) break; }
         saveCursor(o);
         r.waiting = --left;      // the records this pass has not reached yet (what a failure leaves waiting)
       }
@@ -408,7 +426,7 @@ function createSyncOut({ dir, sources, tokens, fetch: fetchImpl = globalThis.fet
       const k = cli + "-" + sid; let n = 0;
       for (const o of Object.keys(prefs)) {
         const c = cursorOf(o), rec = c.records[k] || (c.records[k] = { cli, sid, metaRev: 0, metaSig: "", parts: {} });      // never sent yet: it never will be
-        const sent = !!rec.metaSig || Object.keys(rec.parts || {}).length > 0;
+        const sent = !!c.records[k].tried || !!rec.metaSig || Object.keys(rec.parts || {}).length > 0;      // tried: an answer lost on the way may still have left a copy there
         rec.stop = "deleted"; rec.parts = {};
         if (sent && !c.deletes.some((d) => d.cli === cli && d.sid === sid)) { c.deletes.push({ cli, sid }); n++; }
         saveCursor(o);
