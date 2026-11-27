@@ -88,6 +88,21 @@ test("rotating log: when engine.log cannot be moved aside, the older files are k
   assert.match(fs.readFileSync(file + ".1", "utf8"), /^a+$/); assert.equal(fs.readFileSync(file + ".2", "utf8"), "old1", "shifted only once the move worked");
 });
 
+test("rotating log: a .rotating file left when .1 could not be replaced is shifted in at the next rotation, never overwritten", (t) => {
+  const d = tmp(t), file = path.join(d, "engine.log");
+  const realRename = fs.renameSync; let held = true;
+  fs.renameSync = (a, b) => { if (held && b === file + ".1") throw Object.assign(new Error("EBUSY"), { code: "EBUSY" }); return realRename(a, b); };
+  t.after(() => { fs.renameSync = realRename; });
+  const log = createRotatingLog({ file, maxBytes: 100, keep: 3 });
+  for (let i = 0; i < 3; i++) log.write("a".repeat(40));      // the third write rotates: engine.log goes aside, but .1 is held
+  assert.match(fs.readFileSync(file + ".rotating", "utf8"), /^a{80}$/, "left aside");
+  for (let i = 0; i < 2; i++) log.write("b".repeat(40));      // the next rotation, still held: the aside file is kept, engine.log keeps growing
+  assert.match(fs.readFileSync(file + ".rotating", "utf8"), /^a{80}$/, "not overwritten");
+  held = false; for (let i = 0; i < 3; i++) log.write("c".repeat(40)); log.close();
+  assert.match(fs.readFileSync(file + ".2", "utf8"), /^a{80}$/, "the stranded history moved up into the numbered files");
+  assert.match(fs.readFileSync(file + ".1", "utf8"), /^a{40}b{80}/); assert.ok(!fs.existsSync(file + ".rotating"));
+});
+
 test("captureStream: the stream's writes go to the log; echo also passes them on; the stream's own write is returned", (t) => {
   const d = tmp(t), log = createRotatingLog({ file: path.join(d, "a.log") }), seen = [];
   const s = { write: (c) => { seen.push(String(c)); return true; } }, s2 = { write: (c) => { seen.push("2:" + c); return true; } };
@@ -97,6 +112,11 @@ test("captureStream: the stream's writes go to the log; echo also passes them on
   assert.equal(fs.readFileSync(path.join(d, "a.log"), "utf8"), "one\ntwo\n"); assert.deepEqual(seen, ["2:two\n", "ready\n"]);
   fs.writeFileSync(path.join(d, "not-a-dir"), ""); const broken = createRotatingLog({ file: path.join(d, "not-a-dir", "x.log") }), s3 = { write: (c) => { seen.push("3:" + c); return true; } };
   captureStream(s3, broken); s3.write("refused\n"); assert.equal(seen.at(-1), "3:refused\n", "a line the log cannot take still reaches the stream");
+  // stdout's capture in server.js: a refused line goes to stderr, so stdout never carries anything ahead of the ready line
+  const out = { write: (c) => { seen.push("out:" + c); return true; } }, err = { write: (c) => { seen.push("err:" + c); return true; } };
+  const outOwn = captureStream(out, broken, { fallback: captureStream(err, broken) });
+  out.write("info\n"); outOwn("BYX_READY 1\n");
+  assert.deepEqual(seen.slice(-2), ["err:info\n", "out:BYX_READY 1\n"]);
 });
 
 test("server.js on the desktop profile refuses without a launch secret, with a short one, with a tailnet setting or a bad PORT, and never prints the secret", () => {
