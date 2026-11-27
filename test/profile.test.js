@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { profileOf, isDesktop, PROFILES } = require("../src/profile.ts");
 const PLAT = require("../src/platform/index.ts");
-const { runOnce, startServer, ID } = require("./helpers/server");
+const { runOnce, startServer, request, ID } = require("./helpers/server");
 require("./helpers/chrome-dir");      // a server this file starts must never resolve the real Chrome profiles (test-chrome-dir.test.js)
 
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "byx-prof-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
@@ -126,8 +126,10 @@ test("a running engine: the desktop profile never reads the home folder's second
   const stepup = async (s) => (await s.req("GET", "/api/stepup", ID)).json;
   const server = await startServer(t, { prefix: "byx-prof-s-", factor: false, setup: plant, env: own(() => ({})) });
   assert.equal((await stepup(server)).enabled, true, "a Server reads ~/.byx-totp, as before");
-  const desk = await startServer(t, { prefix: "byx-prof-d-", factor: false, setup: plant, env: own((home) => ({ BYX_PROFILE: "desktop", BYX_DATA: path.join(home, "app-data") })) });
-  assert.equal((await stepup(desk)).enabled, false, "the desktop profile looks in its own data folder only");
+  const LAUNCH = "launch-" + "k".repeat(40);
+  const desk = await startServer(t, { prefix: "byx-prof-d-", factor: false, session: false, setup: plant, env: own((home) => ({ BYX_PROFILE: "desktop", BYX_DATA: path.join(home, "app-data"), BYX_LAUNCH_SECRET: LAUNCH, BYX_UI_ORIGIN: "tauri://localhost", BYX_ALLOWED: undefined })) });
+  const deskStep = (await request(desk.port, "GET", "/api/stepup", { origin: "tauri://localhost", "x-byx-launch": LAUNCH })).json;      // the desktop gate (test/local-auth.test.js)
+  assert.equal(deskStep.enabled, false, "the desktop profile looks in its own data folder only"); assert.equal(deskStep.profile, "desktop");
   assert.ok(fs.existsSync(path.join(desk.home, "app-data")), "and made that folder");
 });
 

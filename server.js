@@ -20,10 +20,13 @@ const { frontVersion } = require("./src/http/version.ts");     // the front-end'
 
 // The profile (src/profile.ts): unset or "server" is a Server as always; "desktop" is Byx Desktop's engine; anything else refuses to start.
 const PROFILE = (() => { try { return require("./src/profile.ts").profileOf(process.env); } catch (e) { console.error("byx: " + e.message); process.exit(1); } })();
+const DESKTOP = PROFILE === "desktop";
+// The desktop profile's per-launch secret, read first thing and deleted from the environment (src/launch-secret.ts), so nothing built below can see or pass it on. Never logged.
+const LAUNCH_SECRET = DESKTOP ? require("./src/launch-secret.ts").readLaunchSecret(process.env) : "";
 const PORT = +process.env.PORT || 8601;
-// Required, no default: with no allowed login configured the server refuses to start (fail closed).
+// Required, no default: with no allowed login configured the server refuses to start (fail closed). The desktop profile has no Tailscale login: it needs the launch secret instead (below).
 const ALLOWED = (process.env.BYX_ALLOWED || "").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
-if (!ALLOWED.length) { console.error("byx: BYX_ALLOWED is not set. Set it to the Tailscale login(s) allowed in, comma separated (e.g. you@example.com). Refusing to start."); process.exit(1); }
+if (!DESKTOP && !ALLOWED.length) { console.error("byx: BYX_ALLOWED is not set. Set it to the Tailscale login(s) allowed in, comma separated (e.g. you@example.com). Refusing to start."); process.exit(1); }
 // Optional device allowlist (tailnet machine names, comma separated). Empty = any device signed in as an allowed login.
 // Connections are logged as "access <login> via <device>" so you can see the names to put here.
 const DEVICES = (process.env.BYX_DEVICES || "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -65,7 +68,16 @@ const built = {};
 const later = (name) => { const v = built[name]; if (!v) throw new Error("byx: " + name + " is used before it is built (server.js construction order)"); return v; };
 // The audit tap the stores and the live browser are given: it writes to V2's audit log. An event from before V2 exists is dropped, as it always was (none is sent that early).
 const audit = (e) => { try { later("v2").record(e); } catch { /* the audit tap must never break a save or the browser */ } };
+// The desktop profile: the launch secret (read above) and the app's origins (local-auth.js). A missing or short secret refuses to start.
+// The port in the exact-Host check is the one the server really listens on, asked at request time.
+const LOCAL = DESKTOP ? (() => {
+  try {
+    const { createLocalAuth, uiOrigins } = require("./local-auth");
+    return createLocalAuth({ secret: LAUNCH_SECRET, origins: uiOrigins(process.env), port: () => { const a = server.address(); return a && typeof a === "object" ? a.port : 0; } });
+  } catch (e) { console.error("byx: " + e.message); process.exit(1); }
+})() : null;
 const GATE = createGate({
+  local: LOCAL,      // desktop: loopback + Host + Origin + launch secret instead of everything below (gate.js createLocalGate)
   logins: ALLOWED, devices: DEVICES, whois: (ip) => tailscaleWhois(ip), log,      // `tailscale whois` (TAILSCALE_BIN, else the default install path): every request's identity headers are checked against it (SG-1)
   totpFile: process.env.BYX_TOTP || OWN.totp, passkeysFile: process.env.BYX_PASSKEYS || OWN.passkeys,      // ~/.byx-totp, ~/.byx-passkeys.json on a Server; never HOME's on the desktop profile
   stepHours: +process.env.BYX_STEP_HOURS || 24, httpsOrigin: process.env.BYX_HTTPS_ORIGIN || "", pkHosts: (process.env.BYX_HOSTS || "").split(","),
@@ -339,7 +351,8 @@ server.listen(PORT, "127.0.0.1", () => {
   // A machine with no browser (a Linux server, a systemd service or Byx's launchd agent: src/service/profile.ts): the two other local ways in. Neither is a network path (SG-2).
   if (GATE.setup.needed() && (UNDER_SERVICE || !PLAT.canOpenUrl)) console.log("No browser on this machine? In a terminal here run  node start.js --enrol  (a QR code in the terminal), or from your own computer run  ssh -L " + PORT + ":127.0.0.1:" + PORT + " <this machine>  and open the address above there.");
   V2.start(); GATE.audit.attach((e) => V2.observeEvent(e));   // events from before this point (a start-up refusal, a passkey line) are handed over now, in order
-  console.log("security: logins=" + ALLOWED.join(",") + " devices=" + (DEVICES.join(",") || "ANY") + " second-factor=" + (STEP.broken() || PASSKEYS.broken() ? "BROKEN-LOCKED" : STEP.enabled() ? "on" : STEP.pending() ? "pending" : "off") + " totp=" + STEP.methods().totp + " passkeys=" + PASSKEYS.list().length);
+  if (DESKTOP) console.log("security: desktop profile, loopback + launch secret, origins " + LOCAL.origins.join(" "));
+  else console.log("security: logins=" + ALLOWED.join(",") + " devices=" + (DEVICES.join(",") || "ANY") + " second-factor=" + (STEP.broken() || PASSKEYS.broken() ? "BROKEN-LOCKED" : STEP.enabled() ? "on" : STEP.pending() ? "pending" : "off") + " totp=" + STEP.methods().totp + " passkeys=" + PASSKEYS.list().length);
 });
 // The panic switch (Security screen). In this process only: lock every unlocked device, stop every terminal, close every open connection.
 // It does NOT touch the network or the tailscale serve entries: that is on the host (SECURITY.md), and the screen's checklist says so.
