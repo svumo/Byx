@@ -40,7 +40,9 @@ async function once(label, nodeArgs, env) {
       const on = (b) => { log += b; if (/byx on 127\.0\.0\.1:/.test(log)) { clearTimeout(t); resolve(); } };
       child.stdout.on("data", on); child.stderr.on("data", on);
       child.on("exit", (c) => { clearTimeout(t); reject(new Error(label + ": the server exited (" + c + "):\n" + log.slice(-800))); });
+      child.on("error", (e) => { clearTimeout(t); reject(e); });
     });
+    if (nodeArgs.includes("--require") && /byx: .*pre-stripped TypeScript/.test(log)) throw new Error(label + ": the hook fell back to Node's stripper, so this would not measure the cache:\n" + log.slice(-800));
     await new Promise((r) => setTimeout(r, WAIT_S * 1000));
     return memory(child.pid);
   } finally {

@@ -15,10 +15,10 @@ const ROOT = __dirname;
 const SIZE_FLAGS = Object.freeze(["--optimize-for-size", "--max-semi-space-size=1"]);
 const MANIFEST = "manifest.json";
 
-/** The cache folder: BYX_TS_CACHE when it is an absolute path, else <root>/build/ts. */
+/** The cache folder: BYX_TS_CACHE when it is an absolute path (normalised, so the folder checks below see the same path the copies have), else <root>/build/ts. */
 function cacheDir(env = process.env, root = ROOT) {
   const v = String(env.BYX_TS_CACHE || "");
-  return v && path.isAbsolute(v) ? v : path.join(root, "build", "ts");
+  return v && path.isAbsolute(v) ? path.resolve(v) : path.join(root, "build", "ts");
 }
 
 /** Every .ts under <root>/src (not .d.ts), as forward-slash paths relative to root, sorted. */
@@ -41,15 +41,16 @@ const cachedPath = (cache, rel) => path.join(cache, ...rel.replace(/\.ts$/, ".js
 
 // A file written whole or not at all (a temporary name, then a rename), so a server starting while another one builds never reads half a file.
 function writeAtomic(file, data) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o755 });
   const tmp = file + "." + process.pid + "." + crypto.randomBytes(4).toString("hex") + ".tmp";
   fs.writeFileSync(tmp, data, { mode: 0o644 });
   try { fs.renameSync(tmp, file); } catch (e) { try { fs.unlinkSync(tmp); } catch { /* gone */ } throw e; }
 }
 
-/** The manifest of a cache, or null when there is none or it is not one. */
+/** The manifest of a cache, or null when there is none, it is not one, or it fails safeEntry (a symlink, another user's, writable by others). */
 function readManifest(cache) {
   try {
+    if (!safeEntry(path.join(cache, MANIFEST), false)) return null;
     const m = JSON.parse(fs.readFileSync(path.join(cache, MANIFEST), "utf8"));
     return m && typeof m === "object" && m.files && typeof m.files === "object" ? m : null;
   } catch { return null; }
@@ -66,18 +67,28 @@ function staleFiles(root = ROOT, manifest) {
   });
 }
 
+/** The cached copies the manifest names that are missing or not what the build wrote: a reason to rebuild even when every .ts is unchanged. (A copy in a folder that fails
+ *  safeCached is not one: a rebuild would not change who may write there. makeLoad leaves it out and says so.) */
+function brokenCopies(cache, manifest) {
+  const files = (manifest && manifest.files) || {};
+  return Object.keys(files).filter((rel) => { try { return sha256(fs.readFileSync(cachedPath(cache, rel))) !== files[rel].out; } catch { return true; } });
+}
+
 /** Strips every src .ts into the cache, the manifest last. A file the stripper refuses is left out (it loads the normal way, and fails there the same as before). */
 function build({ root = ROOT, out = cacheDir(process.env, root) } = {}) {
   const t0 = Date.now(), { stripTypeScriptTypes } = require("module");
   const files = {}, skipped = {}, why = [];
-  fs.mkdirSync(out, { recursive: true, mode: 0o755 });
-  for (const rel of tsSources(root)) {
-    const src = fs.readFileSync(path.join(root, rel), "utf8");
-    let js; try { js = stripTypeScriptTypes(src, { mode: "strip" }); } catch (e) { skipped[rel] = sha256(src); why.push(rel + ": " + String((e && e.message) || e).split("\n")[0]); continue; }
-    writeAtomic(cachedPath(out, rel), js);
-    files[rel] = { src: sha256(src), out: sha256(js) };
-  }
-  writeAtomic(path.join(out, MANIFEST), JSON.stringify({ node: process.version, files, skipped }, null, 1) + "\n");
+  const umask = process.umask(0o022); process.umask(umask | 0o022);      // never group- or world-writable (a umask of 002 would make the folders 775, and safeCached would refuse every copy)
+  try {
+    fs.mkdirSync(out, { recursive: true, mode: 0o755 });
+    for (const rel of tsSources(root)) {
+      const src = fs.readFileSync(path.join(root, rel), "utf8");
+      let js; try { js = stripTypeScriptTypes(src, { mode: "strip" }); } catch (e) { skipped[rel] = sha256(src); why.push(rel + ": " + String((e && e.message) || e).split("\n")[0]); continue; }
+      writeAtomic(cachedPath(out, rel), js);
+      files[rel] = { src: sha256(src), out: sha256(js) };
+    }
+    writeAtomic(path.join(out, MANIFEST), JSON.stringify({ node: process.version, files, skipped }, null, 1) + "\n");
+  } finally { process.umask(umask); }
   return { out, files: Object.keys(files).length, skipped: why, ms: Date.now() - t0 };
 }
 
@@ -112,7 +123,8 @@ function makeLoad({ root = ROOT, cache, manifest, onStale = () => {} }) {
     if (!want || typeof want !== "object") return r;
     if (sha256(typeof r.source === "string" ? r.source : Buffer.from(r.source)) !== want.src) { onStale(rel); return r; }
     const copy = cachedPath(cache, rel);
-    let source; try { if (!safeCached(cache, copy)) throw new Error("unsafe"); source = fs.readFileSync(copy, "utf8"); } catch { onStale(rel); return r; }
+    if (!safeCached(cache, copy)) { onStale(rel, "unsafe"); return r; }
+    let source; try { source = fs.readFileSync(copy, "utf8"); } catch { onStale(rel); return r; }
     if (sha256(source) !== want.out) { onStale(rel); return r; }
     const format = r.format === "module-typescript" ? "module" : r.format === "commonjs-typescript" ? "commonjs" : r.format;
     return { ...r, format, source, shortCircuit: true };
@@ -123,14 +135,16 @@ function makeLoad({ root = ROOT, cache, manifest, onStale = () => {} }) {
 function installHook({ root = ROOT, env = process.env, spawnSync = require("child_process").spawnSync, register = require("module").registerHooks, warn = (m) => process.stderr.write(m + "\n") } = {}) {
   const cache = cacheDir(env, root);
   let manifest = readManifest(cache), rebuilt = false;
-  if (!manifest || staleFiles(root, manifest).length) {
+  if (!manifest || staleFiles(root, manifest).length || brokenCopies(cache, manifest).length) {
     const r = spawnSync(process.execPath, [path.join(root, "prestrip.js"), "--out", cache], { cwd: root, env, stdio: ["ignore", "ignore", "pipe"], timeout: 60000, windowsHide: true });
     rebuilt = true; manifest = readManifest(cache);
     if (r.status !== 0) warn("byx: could not rebuild the pre-stripped TypeScript in " + cache + " (" + String((r.error && r.error.code) || (r.stderr && r.stderr.toString().trim().split("\n").pop()) || "exit " + r.status).slice(0, 160) + "); the files it does not match load the normal way");
   }
   if (manifest && !safeDir(cache)) { warn("byx: not using the pre-stripped TypeScript in " + cache + ": the folder is not this user's alone"); manifest = null; }
   let told = false;
-  const onStale = (rel) => { if (!told) { told = true; warn("byx: the pre-stripped TypeScript does not match " + rel + ", so Node strips it (node prestrip.js rebuilds the cache)"); } };
+  const onStale = (rel, why) => { if (told) return; told = true;
+    warn(why === "unsafe" ? "byx: not using the pre-stripped copy of " + rel + ": it, or a folder above it in " + cache + ", is not this user's alone, so Node strips it (delete " + cache + " and it is rebuilt)"
+      : "byx: the pre-stripped TypeScript does not match " + rel + ", so Node strips it (node prestrip.js rebuilds the cache)"); };
   if (manifest) register({ load: makeLoad({ root, cache, manifest, onStale }) });
   return { cache, rebuilt, active: !!manifest };
 }
@@ -143,7 +157,7 @@ function engineArgs({ prestrip = false, size = false, root = ROOT } = {}) {
  *  BYX_SIZE_FLAGS=1. Exactly "0" / "1", like the other switches (BYX_TMUX). */
 const optsFromEnv = (env = process.env) => ({ prestrip: String(env.BYX_PRESTRIP || "") !== "0", size: env.BYX_SIZE_FLAGS === "1" });
 
-module.exports = { SIZE_FLAGS, cacheDir, tsSources, cachedPath, readManifest, staleFiles, build, makeLoad, installHook, engineArgs, optsFromEnv, safeDir, safeCached };
+module.exports = { SIZE_FLAGS, cacheDir, tsSources, cachedPath, readManifest, staleFiles, brokenCopies, build, makeLoad, installHook, engineArgs, optsFromEnv, safeDir, safeCached };
 
 if (require.main === module) {
   const argv = process.argv.slice(2), at = argv.indexOf("--out");

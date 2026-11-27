@@ -71,7 +71,7 @@ Node runs the engine's TypeScript files (`src/**/*.ts`) by stripping their types
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `BYX_PRESTRIP` | The server starts as `node --require ts-hook.js server.js`: the .ts files load from the pre-stripped cache. Set to exactly `0` to start it the plain way (`node server.js`). `npm start` reads it, and so does `--install-service` (run that again after changing it). At every start the hook checks the cache against the .ts files and rebuilds it (`node prestrip.js`, in a separate process) when one changed; a file the cache still does not match loads the normal way, so the server always runs the code on disk | on |
+| `BYX_PRESTRIP` | The server starts as `node --require ts-hook.js server.js`: the .ts files load from the pre-stripped cache. Set to exactly `0` to start it the plain way (`node server.js`). `npm start` reads it, and so does `--install-service` (run that again after changing it). At every start the hook checks the cache against the .ts files and rebuilds it (`node prestrip.js`, in a separate process) when one changed or a cached copy is missing or was changed; a file the cache still does not match loads the normal way, so the server always runs the code on disk | on |
 | `BYX_SIZE_FLAGS` | Set to exactly `1` to start the server with the V8 flags `--optimize-for-size --max-semi-space-size=1` (about 4 MB less, slightly slower garbage collection under load). Read by `npm start` and `--install-service` | off |
 | `BYX_TS_CACHE` | The cache folder (an absolute path). It holds code that runs as you, so keep it as protected as the Byx folder itself: on Linux and macOS a folder that is not yours (or root's) or that others may write to is not used | `build/ts` next to `server.js` |
 
