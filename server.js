@@ -19,7 +19,7 @@ const { createRouter } = require("./src/http/router.ts");      // the route tabl
 const { frontVersion } = require("./src/http/version.ts");     // the front-end's version, worked out once at startup
 
 // The profile (src/profile.ts): unset or "server" is a Server as always; "desktop" is Byx Desktop's engine; anything else refuses to start.
-const PROFILE = (() => { try { return require("./src/profile.ts").profileOf(process.env); } catch (e) { console.error("byx: " + e.message); process.exit(1); } })();
+const PROFILE = require("./src/profile.ts").profileOrExit(process.env);
 // The desktop profile's startup contract with its shell (src/desktop/startup.ts): the per-launch secret is read and deleted from the environment first, before anything
 // could hand it on (kept in that module's memory for the local gate below, never logged); the Server's tailnet settings refuse the start; PORT=0 (or none) is a free port,
 // reported by the one "BYX_READY <port>" line on stdout once listening.

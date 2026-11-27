@@ -18,5 +18,16 @@ export function profileOf(env: Env): Profile {
   throw Object.assign(new Error("BYX_PROFILE=" + JSON.stringify(String(v).slice(0, 40)) + " is not a profile (use \"server\", \"desktop\" or leave it unset). Refusing to start."), { code: "bad_profile" });
 }
 
+/** For a process's own start (server.js, supervise.js, accounts.js's data file): the profile, or, for an unknown BYX_PROFILE, one "byx: ..." line on stderr and exit 1,
+ *  never a stack trace. Anything other than a bad profile is thrown on. err and exit are for tests. */
+export function profileOrExit(env: Env, o: { err?: (s: string) => void; exit?: (code: number) => never } = {}): Profile {
+  try { return profileOf(env); }
+  catch (e) {
+    if ((e as { code?: string } | null)?.code !== "bad_profile") throw e;
+    (o.err || ((s: string) => console.error(s)))("byx: " + (e as Error).message);
+    return (o.exit || ((c: number) => process.exit(c)))(1);
+  }
+}
+
 /** The Desktop engine's profile. Never throws: an unknown value is not desktop (profileOf refuses it at startup). */
 export const isDesktop = (env: Env): boolean => env.BYX_PROFILE === "desktop";

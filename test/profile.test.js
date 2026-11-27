@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { profileOf, isDesktop, PROFILES } = require("../src/profile.ts");
+const { profileOf, profileOrExit, isDesktop, PROFILES } = require("../src/profile.ts");
 const PLAT = require("../src/platform/index.ts");
 const { runOnce, startServer, startDesktop, request, ID, LAUNCH_SECRET } = require("./helpers/server");
 require("./helpers/chrome-dir");      // a server this file starts must never resolve the real Chrome profiles (test-chrome-dir.test.js)
@@ -19,6 +19,25 @@ test("profileOf: unset, empty or server is a Server; desktop is the Desktop engi
   assert.equal(profileOf({ BYX_PROFILE: "desktop" }), "desktop");
   for (const bad of ["Desktop", "DESKTOP", " desktop", "desktop ", "local", "1", "servers"]) assert.throws(() => profileOf({ BYX_PROFILE: bad }), (e) => e.code === "bad_profile" && /Refusing to start/.test(e.message), bad);
   assert.ok(isDesktop({ BYX_PROFILE: "desktop" })); assert.ok(!isDesktop({})); assert.ok(!isDesktop({ BYX_PROFILE: "server" })); assert.ok(!isDesktop({ BYX_PROFILE: "Desktop" }), "never throws, and an unknown value is not desktop");
+});
+
+test("an unknown BYX_PROFILE: one byx: line on stderr and exit 1 from profileOrExit, supervise.js and accounts.js, never a stack trace", (t) => {
+  const said = [], codes = [], exit = (c) => { codes.push(c); throw Object.assign(new Error("exit"), { exitStub: true }); };
+  assert.equal(profileOrExit({ BYX_PROFILE: "desktop" }, { err: (s) => said.push(s), exit }), "desktop"); assert.equal(profileOrExit({}, { exit }), "server");
+  assert.throws(() => profileOrExit({ BYX_PROFILE: "bogus" }, { err: (s) => said.push(s), exit }), (e) => e.exitStub);
+  assert.deepEqual(codes, [1]); assert.equal(said.length, 1); assert.match(said[0], /^byx: BYX_PROFILE="bogus" is not a profile .*Refusing to start\.$/);
+  const { supervise } = require("../supervise");
+  let spawned = 0; codes.length = 0;
+  assert.throws(() => supervise({ env: { BYX_PROFILE: "Desktop" }, logFile: null, warn: () => {}, exit, spawn: () => { spawned++; throw new Error("no"); } }), (e) => e.exitStub);
+  assert.deepEqual(codes, [1]); assert.equal(spawned, 0, "no server.js started (and restarted every 2 seconds) on a bad profile, even with a log file given");
+  const root = path.join(__dirname, ".."), home = tmp(t);
+  const env = { ...process.env, HOME: home, USERPROFILE: home, BYX_PROFILE: "bogus", BYX_ACCOUNTS_FILE: "" };
+  for (const [name, args] of [["supervise.js", ["supervise.js"]], ["accounts.js", ["-e", "require('./accounts').configure()"]]]) {
+    const r = require("node:child_process").spawnSync(process.execPath, args, { cwd: root, env, encoding: "utf8", timeout: 20000 });
+    assert.equal(r.status, 1, name + ": exit 1 (" + r.stderr + ")");
+    assert.equal(r.stderr.trim().split("\n").length, 1, name + ": one line: " + r.stderr);
+    assert.match(r.stderr, /^byx: BYX_PROFILE="bogus" is not a profile/, name); assert.doesNotMatch(r.stderr, /\n\s+at |profile\.ts:/, name + ": no stack trace");
+  }
 });
 
 test("dirs, server profile (unset or server): Byx's own things keep their home-folder names on every OS", () => {
