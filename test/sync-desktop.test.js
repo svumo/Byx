@@ -280,7 +280,7 @@ test("a 409 offset whose committed offset is at or past the chunk's end still se
   const file = path.join(dir, SID_A + ".jsonl");
   fs.writeFileSync(file, userLine("p1", SID_A, withPicture("a screenshot")) + botLine("p2", SID_A, "seen"));
   let swapped = 0;
-  // the Server stores the chunk, but its answer is a 409 offset at the chunk's end (as a resend whose hash differs from the stored range gets)
+  // the Server stores the chunk, but its answer is a 409 offset at the chunk's end (what a Server that checks a resent range's hash answers when the bytes differ)
   const answer = (method, p, body) => { if (method !== "POST" || !p.includes("/parts/") || swapped) return null; swapped++; const b = JSON.parse(String(body)); return { status: 409, json: { code: "offset", error: "x", gen: b.gen, committed: b.to } }; };
   const r = rig(t, { sources: () => [{ cli: "claude", sid: SID_A, file, name: "Pics", lastActiveAt: Date.now() + 1000 }], answer });
   const out = r.make(); out.set(ORIGIN, { on: true, images: true });
@@ -289,5 +289,26 @@ test("a 409 offset whose committed offset is at or past the chunk's end still se
   assert.equal(r.calls.filter((c) => c.startsWith("POST")).length, 1, "the cursor moved to the committed offset: the chunk is not sent again");
   assert.deepEqual(r.calls.filter((c) => c.includes("/images/")), ["GET /api/v2/sync/images/" + PICTURE_SHA, "PUT /api/v2/sync/images/" + PICTURE_SHA], "the chunk's picture went anyway");
   assert.ok(fs.existsSync(path.join(r.dir, "server", "devAAAAAAAA", "images", PICTURE_SHA + ".png")), "the picture is on the Server");
+  out.stop();
+});
+
+test("a 409 offset partway through a resent chunk (the first answer was lost) sends the pictures of the lines the Server already holds", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-syncsrc-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, SID_A + ".jsonl");
+  fs.writeFileSync(file, userLine("o1", SID_A, withPicture("a screenshot")) + botLine("o2", SID_A, "seen"));
+  let lost = 0;
+  // the first chunk is stored, but its answer never comes back (an error: the cursor stays where it was)
+  const answer = (method, p) => { if (method !== "POST" || !p.includes("/parts/") || lost) return null; lost++; return { status: 503, json: { code: "storage", error: "x" } }; };
+  const r = rig(t, { sources: () => [{ cli: "claude", sid: SID_A, file, name: "Pics", lastActiveAt: Date.now() + 1000 }], answer });
+  const stored = () => { try { return fs.readFileSync(path.join(r.dir, "server", "devAAAAAAAA", "claude-" + SID_A, "main.jsonl"), "utf8"); } catch { return ""; } };
+  const out = r.make(); out.set(ORIGIN, { on: true, images: true });
+  assert.equal((await settle(out)).state, "error");
+  assert.equal(r.calls.filter((c) => c.includes("/images/")).length, 0, "no picture yet");
+  fs.appendFileSync(file, userLine("o3", SID_A, "one more"));      // the next chunk now runs past what the Server holds: an overlap
+  r.timers.filter((x) => x.ms === 30000).pop().fn();
+  await until("the new line", () => stored().includes("one more"));
+  assert.equal((await settle(out)).state, "synced");
+  assert.ok(fs.existsSync(path.join(r.dir, "server", "devAAAAAAAA", "images", PICTURE_SHA + ".png")), "the held line's picture is on the Server");
+  assert.equal((stored().match(/a screenshot/g) || []).length, 1, "nothing twice");
   out.stop();
 });

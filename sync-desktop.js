@@ -244,6 +244,18 @@ function createSyncOut({ dir, sources, tokens, fetch: fetchImpl = globalThis.fet
     }
   }
 
+  // The pictures of the source lines in [from, at) (whole lines only): this chunk's when it covers that range, else read again chunk by chunk.
+  async function sendHeldImages(o, fd, from, at, ch) {
+    if (at === ch.to) { if (ch.images.size) await sendImages(o, ch.images); return; }
+    for (let cur = from; cur < at;) {
+      const x = nextChunk(fd, at, cur, true);
+      if (!x) return;
+      if (x.skip !== undefined) { cur = x.skip; continue; }
+      if (x.images.size) await sendImages(o, x.images);
+      cur = x.to;
+    }
+  }
+
   // One part of one record: every whole line past its cursor (a last line still being written waits for its end).
   async function syncPart(o, r0, rec, part, file) {
     let fd;
@@ -269,8 +281,8 @@ function createSyncOut({ dir, sources, tokens, fetch: fetchImpl = globalThis.fet
         } else if (r.status === 409 && (r.code === "offset" || r.code === "stale_gen")) {      // move to where the Server stands, then send from there
           const g = int(r.json.gen) ? r.json.gen : c.gen, at = int(r.json.committed) ? r.json.committed : 0;
           if (++loops > 3) throw new Stop("error", "loop", serverName(o) + " and this app disagree about a record: Sync tries again later.");
-          // the Server already holds this whole chunk (its answer was lost, or it answered a resend so): its pictures go as on a 200, before the cursor moves past them
-          if (r.code === "offset" && g === c.gen && at >= ch.to && at <= size && p.images && ch.images.size) await sendImages(o, ch.images);
+          // the Server already holds the lines up to "at" (an answer was lost, or a resend did not match): their pictures go as on a 200, before the cursor moves past them
+          if (r.code === "offset" && g === c.gen && at > c.srcOffset && at <= size && p.images) await sendHeldImages(o, fd, c.srcOffset, at, ch);
           if (at <= size) { c.gen = g; c.srcOffset = at; }
           else { c.gen = g + 1; c.srcOffset = 0; c.headLen = 0; c.headHash = ""; }      // the Server has more than this file now holds: a rewritten file, the next generation
           continue;
