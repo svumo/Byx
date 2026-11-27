@@ -174,6 +174,6 @@ test("start at login (spec 4.4): the official autostart plugin starting Byx with
   const main = rust("main.rs");
   assert.match(fs.readFileSync(path.join(tauri, "Cargo.toml"), "utf8"), /^tauri-plugin-autostart = "2"$/m);
   assert.match(main, /tauri_plugin_autostart::init\(MacosLauncher::LaunchAgent, Some\(vec!\["--tray"\]\)\)/);
-  assert.match(main, /let tray_only = std::env::args\(\)\.any\(\|a\| a == "--tray"\)/, "--tray starts without the window");
+  assert.match(main, /let tray_only = std::env::args(_os)?\(\)\.any\(\|a\| a == "--tray"\)/, "--tray starts without the window");
   assert.equal(main.match(/\.enable\(\)/g).length, 1, "enabled in one place only: set_login_start, which the tray item and the Settings switch call");
 });
