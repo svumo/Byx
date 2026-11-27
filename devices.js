@@ -13,6 +13,8 @@
 //     approve(requestId, by) / deny(requestId, by)   the console's answer (the fresh code was checked by the caller)
 //     revoke(deviceId, by)                       immediate: the record goes, every token of it stops working, onRevoke listeners (given the device as list() shows it) close its sockets
 //     challenge(deviceId, who) / prove({ deviceId, challenge, signature, purpose }, who)   the challenge-response
+//   Rate limits, per caller (tailnet login and machine): 5 pairing requests in ten minutes (and 10 per login), 2 waiting at once, 10 challenges a minute, 10 bad proofs in
+//   ten minutes. A refusal is { ok: false, code: "rate_limited", error, retryMs } (HTTP 429 with Retry-After); real use (a token every ~15 minutes, one pairing) never meets them.
 //     issue(deviceId) / verifyToken(token, who)  15-minute access tokens (HMAC with a key that lives only in memory: a restart ends every token, the Desktop just asks again)
 //     confirmed(deviceId)                        a fresh authenticator code was given (approval or the 30-day re-confirm)
 //     tailnetNames()                             the tailnet machine names pairing added to BYX_DEVICES (auth.js extraDevices)
@@ -34,6 +36,8 @@ const RECONFIRM_MS = 30 * 24 * 3600 * 1000;
 const CHALLENGE_MS = 60 * 1000, MAX_CHALLENGES = 64;
 const TICKET_MS = 30 * 1000, MAX_TICKETS = 64;
 const START_WINDOW_MS = 10 * 60 * 1000, MAX_STARTS = 10;           // pairing requests per login in ten minutes
+const MAX_CALLER_STARTS = 5, MAX_CALLER_PENDING = 2;               // per caller (login and tailnet machine): pairing requests in those ten minutes, and waiting at once (its oldest goes)
+const CHALLENGE_WINDOW_MS = 60 * 1000, MAX_CALLER_CHALLENGES = 10;  // challenges per caller in a minute (real use is one every ~15 minutes, at the token refresh)
 const FAIL_WINDOW_MS = 10 * 60 * 1000, MAX_FAILS = 10;             // bad proofs per tailnet machine in ten minutes, then refused for the rest of the window
 const SEEN_WRITE_MS = 5 * 60 * 1000;                               // "last seen" is written to the file at most this often (it is kept in memory between)
 const OS_NAMES = Object.freeze({ windows: "Windows", macos: "macOS", linux: "Linux" });
@@ -55,6 +59,19 @@ function publicKeyOf(s) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(t)) return null;
   const raw = Buffer.from(t, "base64url"); if (raw.length !== 32) return null;
   try { return { text: b64u(raw), key: crypto.createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: b64u(raw) }, format: "jwk" }) }; } catch { return null; }
+}
+// A sliding-window count per key. hit(key) -> 0 when let through (and counted), else the ms until one more would be. At most `keys` keys are kept (the least recently let through goes first).
+function windowLimit(max, windowMs, now, keys = 200) {
+  const seen = new Map();
+  return {
+    hit(k) {
+      const t = now(), mine = (seen.get(k) || []).filter((x) => t - x < windowMs);
+      if (mine.length >= max) { seen.set(k, mine); return Math.max(1, mine[mine.length - max] + windowMs - t); }
+      mine.push(t); seen.delete(k); seen.set(k, mine);
+      while (seen.size > keys) seen.delete(seen.keys().next().value);
+      return 0;
+    },
+  };
 }
 const proofText = (purpose, deviceId, challenge) => "byx-device-proof v1\n" + purpose + "\n" + deviceId + "\n" + challenge;      // the same as src/protocol.ts deviceProof (a test checks they agree)
 
@@ -89,7 +106,10 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
       if (r.state !== "pending" && t - r.answeredAt > ANSWERED_MS) requests.delete(id);
     }
   }
-  const refuse = (code, error, ev) => { if (ev) emit({ action: "refused", why: code, ...ev, res: "blocked" }); return { ok: false, code, error }; };
+  // retryMs (a rate limit only): the HTTP answer turns it into Retry-After (createDeviceApi below)
+  const refuse = (code, error, ev, retryMs) => { if (ev) emit({ action: "refused", why: code, ...ev, res: "blocked" }); return retryMs > 0 ? { ok: false, code, error, retryMs } : { ok: false, code, error }; };
+  const callerKey = (who) => (who ? who.login + "|" + who.device : "?");
+  const callerStarts = windowLimit(MAX_CALLER_STARTS, START_WINDOW_MS, now);
   function start(body, who) {
     sweep();
     const b = body && typeof body === "object" ? body : {};
@@ -100,13 +120,16 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
     if (!Object.hasOwn(OS_NAMES, os)) return refuse("bad_request", "os must be windows, macos or linux", null);
     const pk = publicKeyOf(b.publicKey); if (!pk) return refuse("bad_request", "publicKey must be a 32-byte Ed25519 public key (base64url)", null);
     const t = now(), mine = (starts.get(who.login) || []).filter((x) => t - x < START_WINDOW_MS);
-    if (mine.length >= MAX_STARTS) { starts.set(who.login, mine); return refuse("rate_limited", "too many pairing requests: try again in a few minutes", ev); }
+    if (mine.length >= MAX_STARTS) { starts.set(who.login, mine); return refuse("rate_limited", "too many pairing requests: try again in a few minutes", ev, mine[mine.length - MAX_STARTS] + START_WINDOW_MS - t); }
+    const wait = callerStarts.hit(callerKey(who)); if (wait) return refuse("rate_limited", "too many pairing requests from this machine: try again in a few minutes", ev, wait);
     mine.push(t); starts.set(who.login, mine); if (starts.size > 100) starts.clear();
     if (broken) return refuse("broken", "the device list file on the Server is unreadable", ev);
     if (devices.length >= maxDevices) return refuse("device_limit", "this Server already has " + maxDevices + " paired devices: revoke one on its Security page first", ev);
     if (devices.some((d) => d.publicKey === pk.text)) return refuse("already_paired", "this device is already paired with this Server", ev);
     const open = [...requests.values()].filter((r) => r.state === "pending");
     for (const r of open) if (r.publicKey === pk.text) { r.state = "expired"; r.answeredAt = t; }       // the same key asking again replaces its own request
+    const own = open.filter((r) => r.state === "pending" && r.login === who.login && r.tailnetDevice === who.device);
+    while (own.length >= MAX_CALLER_PENDING) { const o = own.shift(); o.state = "expired"; o.answeredAt = t; }      // one machine cannot fill the waiting list: its own oldest goes, never another's
     while ([...requests.values()].filter((r) => r.state === "pending").length >= MAX_PENDING) { const oldest = [...requests.values()].find((r) => r.state === "pending"); oldest.state = "expired"; oldest.answeredAt = t; }
     const r = { id: b64u(crypto.randomBytes(16)), code: shortCode(), name, os, publicKey: pk.text, login: who.login, tailnetDevice: who.device, createdAt: t, expiresAt: t + PENDING_MS, state: "pending" };
     requests.set(r.id, r);
@@ -161,11 +184,14 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
   const challenges = new Map();                                      // challenge -> { deviceId, tailnetDevice, login, expiresAt }
   const fails = new Map();                                           // login|machine -> [times]
   const failKey = (who) => (who ? who.login + "|" + who.device : "?");
-  const failing = (who) => { const t = now(), f = (fails.get(failKey(who)) || []).filter((x) => t - x < FAIL_WINDOW_MS); fails.set(failKey(who), f); return f.length >= MAX_FAILS; };
+  // -> 0, or the ms until this machine may try again
+  const failing = (who) => { const t = now(), f = (fails.get(failKey(who)) || []).filter((x) => t - x < FAIL_WINDOW_MS); fails.set(failKey(who), f); return f.length >= MAX_FAILS ? Math.max(1, f[f.length - MAX_FAILS] + FAIL_WINDOW_MS - t) : 0; };
   const noteFail = (who) => { const k = failKey(who), f = fails.get(k) || []; f.push(now()); fails.set(k, f); if (fails.size > 200) fails.clear(); };
   // A device asks for a challenge. Its id is not a secret (the proof is the key), so an unknown id gets the same answer shape as a known one, and the proof fails later.
+  const callerChallenges = windowLimit(MAX_CALLER_CHALLENGES, CHALLENGE_WINDOW_MS, now);
   function challenge(deviceId, who) {
-    if (failing(who)) return refuse("rate_limited", "too many failed proofs: try again later", { who: whoText(who) });
+    const failWait = failing(who); if (failWait) return refuse("rate_limited", "too many failed proofs: try again later", { who: whoText(who) }, failWait);
+    const wait = callerChallenges.hit(callerKey(who)); if (wait) return refuse("rate_limited", "too many challenges asked from this machine: try again in a minute", { who: whoText(who) }, wait);
     const t = now(); for (const [c, v] of challenges) if (v.expiresAt <= t) challenges.delete(c);
     while (challenges.size >= MAX_CHALLENGES) challenges.delete(challenges.keys().next().value);
     const c = b64u(crypto.randomBytes(32));
@@ -175,7 +201,7 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
   // Checks a signed challenge. The challenge is spent whatever the answer. -> { ok, device } | refusal. purpose: "token" or "reconfirm" (signed as part of the text).
   function prove({ deviceId, challenge: c, signature, purpose = "token" } = {}, who) {
     const ev = { who: whoText(who) };
-    if (failing(who)) return refuse("rate_limited", "too many failed proofs: try again later", ev);
+    const failWait = failing(who); if (failWait) return refuse("rate_limited", "too many failed proofs: try again later", ev, failWait);
     const ch = typeof c === "string" ? challenges.get(c) : null; if (ch) challenges.delete(c);
     const d = byId(deviceId);
     if (!d) { noteFail(who); return refuse("device_removed", "this Server does not know this device (it was removed, or never paired)", { ...ev, name: "" }); }
@@ -256,7 +282,13 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
 const STATUS_OF = { bad_request: 400, rate_limited: 429, device_limit: 409, already_paired: 409, broken: 503, device_removed: 401, bad_proof: 401, wrong_machine: 403, reconfirm_required: 403, not_found: 404, fresh_code_required: 403, save_failed: 500 };
 function createDeviceApi({ pairing, gate, readBody, sendJson, replyError, routes }) {
   const R = routes;
-  const answer = (res, r) => sendJson(res, r.ok ? 200 : STATUS_OF[r.code] || 400, r);
+  // A rate-limited refusal carries retryMs: sent as Retry-After (whole seconds), which the app may read across origins (Expose-Headers), and kept out of the body
+  const answer = (res, r) => {
+    if (r.ok || !(r.retryMs > 0)) return sendJson(res, r.ok ? 200 : STATUS_OF[r.code] || 400, r);
+    const { retryMs, ...out } = r;
+    res.setHeader("Retry-After", String(Math.max(1, Math.ceil(retryMs / 1000)))); res.setHeader("Access-Control-Expose-Headers", "Retry-After");
+    return sendJson(res, STATUS_OF[r.code] || 400, out);
+  };
   const loginWho = (req) => gate.authorized.loginIdentity(req);
   const fullWho = (req) => gate.authorized.identity(req);
   const body = (req) => readBody(req, { limit: 4096 });

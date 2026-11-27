@@ -189,3 +189,42 @@ test("the 30-day re-confirm: the token endpoint refuses after 30 days until a fr
   for (let i = 0; i < 20; i++) sec.observeEvent({ type: "device", action: "refused", why: "token_expired", who: "me@example.com" });
   assert.equal(sec.list().length, 1);
 });
+
+// ---- in process: the per-caller rate limits answer 429 with Retry-After (readable by the app), and the audit log gets one line a minute however hard it is hammered
+test("rate limits over HTTP: the challenge and pair/start answer 429 with Retry-After; the audit log is not flooded", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-rate-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const KEY = Buffer.from("ratelimit-secret-0123456"), clock = { now: Date.UTC(2026, 10, 27, 12, 0, 0) }, events = [];
+  fs.writeFileSync(path.join(dir, "totp"), b32encode(KEY) + "\n");
+  const whois = { "100.3.3.3": { login: "me@example.com", device: "laptop" } };
+  const paired = createPairing({ file: path.join(dir, "devices.json"), now: () => clock.now, onEvent: (e) => events.push(e) });
+  const gate = createGate({ logins: ["me@example.com"], devices: [], paired, whois: (ip) => whois[ip], totpFile: path.join(dir, "totp"), passkeysFile: path.join(dir, "pk.json"), now: () => clock.now });
+  const api = createDeviceApi({ pairing: paired, gate, readBody, sendJson, replyError, routes: R });
+  const call = async (p, body) => {
+    const req = Object.assign(Readable.from([Buffer.from(body)]), { method: "POST", url: p, socket: { remoteAddress: "127.0.0.1" }, headers: { host: "box.example.ts.net", ...DESK, ...J, origin: APP } });
+    const res = { statusCode: 200, headers: {}, body: "", setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(b) { this.body += b || ""; this.done(); } };
+    const done = new Promise((ok) => { res.done = ok; });
+    const d = gate.checkHttp(req); assert.equal(d.route, "device", JSON.stringify(d));
+    if (d.cors) res.setHeader("Access-Control-Allow-Origin", d.cors);
+    await api.handle(req, res, d.url);
+    await done; return { status: res.statusCode, json: JSON.parse(res.body), headers: res.headers };
+  };
+  const ch = () => call(R.challenge, JSON.stringify({ deviceId: "somedevice1" }));
+  for (let i = 0; i < 10; i++) { const a = await ch(); assert.equal(a.status, 200); assert.equal(a.headers["retry-after"], undefined); }
+  const no = await ch();
+  assert.equal(no.status, 429); assert.equal(no.json.code, "rate_limited"); assert.equal(no.headers["retry-after"], "60");
+  assert.equal(no.headers["access-control-expose-headers"], "Retry-After", "the app may read it across origins");
+  assert.equal(no.json.retryMs, undefined, "Retry-After is the header, not the body");
+  clock.now += 20500; assert.equal((await ch()).headers["retry-after"], "40", "whole seconds, rounded up");
+  const start = () => call(R.pairStart, JSON.stringify({ name: "Laptop", os: "linux", publicKey: newDevice().publicKey }));
+  for (let i = 0; i < 5; i++) assert.equal((await start()).status, 200);
+  const st = await start(); assert.equal(st.status, 429); assert.equal(st.headers["retry-after"], "600");
+  assert.equal(paired.pending().length, 2, "two waiting from this machine at most");
+  // thirty refusals in a minute: one audit line
+  for (let i = 0; i < 30; i++) await ch();
+  const { createSecurity } = require("../v2/security");
+  const secDir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-rate-sec-")); t.after(() => fs.rmSync(secDir, { recursive: true, force: true }));
+  const sec = createSecurity({ dataDir: secDir, stepUp: null, sendJson, needPost: () => true, readJson: () => ({}) });
+  for (const e of events.filter((x) => x.action === "refused")) sec.observeEvent(e);
+  assert.ok(events.filter((x) => x.action === "refused").length >= 32);
+  assert.equal(sec.list().filter((x) => /too many tries/.test(x.what)).length, 1, "one line per caller and reason a minute");
+});
