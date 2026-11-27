@@ -10,6 +10,8 @@ import { getJson } from "../lib/socket.js";
 import { lockup, byxText } from "../lib/brand.js";
 import { createProviders } from "./providers.js";
 import { createLogins } from "./logins.js";
+import { createDesktopApp } from "./desktopApp.js";
+import { hasShell } from "../lib/shell.js";
 
 const COMING = {
   fleet: ["Fleet", "server", "Agents by project, terminals and SSH hosts."],
@@ -63,8 +65,9 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const usageSec = h("div", { class: "set-sec" }, h("h2", { class: "set-h" }, "Server usage"),
     h("p", { class: "set-p" }, "How loaded this machine is: CPU, memory, disks, network, the busiest programs and what the terminals use."),
     h("div", null, h("a", { class: "btn", href: "#/settings/usage" }, icon("server", 15), "Open server usage")));
-  body.append(notify.el, provSec, usageSec);
-  return { el, update() { draw(); logins.update(); providers.update(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); } } };
+  const app = hasShell() ? createDesktopApp() : null;      // Byx Desktop only: start at login and Quit (ui/desktopApp.js)
+  body.append(notify.el, ...(app ? [app.el] : []), provSec, usageSec);
+  return { el, update() { draw(); logins.update(); providers.update(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); if (app) app.refresh(); } } };
 }
 
 export function createChangelog() {

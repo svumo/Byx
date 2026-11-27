@@ -9,7 +9,8 @@
 //   refuseTailnet(env)          the Server's tailnet settings mean nothing on the desktop profile: one that is set refuses the start (code "tailnet_setting"), so a mix-up is loud
 //   listenPort(env, profile)    a Server: PORT, else 8601 (PORT=0 is 8601 too, as always). Desktop: PORT, else 0, and 0 is a free port the OS picks (code "bad_port" for anything else)
 //   readyLine(port)             "BYX_READY <port>": the one line the engine prints on stdout, once it is listening; the shell waits for it before it opens the window
-//   stopOnStdinEnd(stdin, stop) the shell's Quit closes the engine's stdin: end of input (or a broken pipe) calls stop() once. Windows has no SIGTERM to send.
+//   stopOnStdinEnd(stdin, stop) the shell's Quit closes the engine's stdin: end of input (or a broken pipe) calls stop(why, quit) once. Windows has no SIGTERM to send.
+//                               quit: the shell wrote the line "quit" first (its Quit, which asked the person); false when the pipe just went (the shell died)
 import type { Env } from "../platform/types.ts";
 import type { Profile } from "../profile.ts";
 
@@ -54,11 +55,12 @@ export function listenPort(env: Env, profile: Profile): number {
 export const readyLine = (port: number): string => "BYX_READY " + port;
 
 interface StdinLike { on(ev: string, fn: (...a: unknown[]) => void): unknown; resume(): unknown }
-/** Calls stop() once when stdin ends, closes or fails. Reads and drops whatever the shell writes (nothing is expected). */
-export function stopOnStdinEnd(stdin: StdinLike, stop: (why: string) => void): void {
-  let done = false;
-  const once = (why: string) => () => { if (done) return; done = true; stop(why); };
-  stdin.on("data", () => {});
+export const QUIT_LINE = "quit";
+/** Calls stop(why, quit) once when stdin ends, closes or fails; quit is whether a line "quit" came first. Anything else the shell writes is dropped (only the start is kept). */
+export function stopOnStdinEnd(stdin: StdinLike, stop: (why: string, quit: boolean) => void): void {
+  let done = false, head = "";
+  const once = (why: string) => () => { if (done) return; done = true; stop(why, head.split(/\r?\n/).slice(0, -1).includes(QUIT_LINE)); };
+  stdin.on("data", (d) => { if (head.length < 64) head += String(d).slice(0, 64); });
   stdin.on("end", once("end of input"));
   stdin.on("close", once("closed"));
   stdin.on("error", once("error"));

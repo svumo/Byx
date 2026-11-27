@@ -14,6 +14,7 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-notification = "2"
+tauri-plugin-autostart = "2"
 # the shell's own engine connection (notify.rs): a plain ws:// client on loopback, no TLS
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 shared_child = "1"

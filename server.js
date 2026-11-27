@@ -147,7 +147,19 @@ const CHAT = createChatStarter({ terms: TERMS, creatable: () => ACC.chatIds(), d
 process.on("exit", () => { try { TERMS.detach(); } catch {} try { if (built.v2) built.v2.stop(); } catch {} });
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(0));
 // The desktop profile: the shell's Quit closes stdin (Windows has no SIGTERM to send), and so does the shell dying. Either way the engine stops the same way as above.
-if (DESKTOP) STARTUP.stopOnStdinEnd(process.stdin, (why) => { log("stdin " + why + ": the app quit, stopping"); process.exit(0); });
+// Quit (the shell writes the line "quit" first) stops the chats too (spec 4.4: the shell asked "N chats are running. Quit stops them."): with tmux (macOS, Linux) the
+// exit handler's detach would leave them running, so they are stopped first, and the tmux sessions no terminal owns with them (whether Quit may leave them running
+// instead is M7's call). The shell dying asked nobody, so then tmux chats live on as before. A short wait lets the group kills each stop queues run before the exit;
+// the shell kills the engine only after its own grace (3 s). runningChats counts what stopChats would stop.
+const orphanCount = () => { try { return TERMS.orphans().length; } catch { return 0; } };
+const runningChats = () => TERMS.list().filter((t) => t.live).length + orphanCount();
+function stopChats() {
+  let n = 0;
+  for (const t of TERMS.list()) { if (!t.live) continue; try { TERMS.kill(t.id); n++; } catch (e) { log("quit: could not stop " + t.id + ": " + String((e && e.message) || e).slice(0, 200)); } }
+  try { for (const o of TERMS.orphans()) if (TERMS.stopOrphan(o.name)) n++; } catch { /* no tmux */ }
+  return n;
+}
+if (DESKTOP) STARTUP.stopOnStdinEnd(process.stdin, (why, quit) => { log("stdin " + why + (quit ? ": the app quit, stopping" : " without a quit: the app went, stopping")); const n = quit ? stopChats() : 0; if (n) log("quit: stopped " + n + " chat" + (n === 1 ? "" : "s")); setTimeout(() => process.exit(0), n ? 250 : 0); });
 function handleTerminalsApi(req, res, url) {
   const p = url.pathname;
   if (p === "/api/terminals" && req.method === "GET") {
@@ -259,6 +271,8 @@ const ROUTES = createRouter([
   { path: "/api/library", methods: ["GET"], wrongMethod: "empty", handler: (req, res) => { const out = libScan(); sendList(res, out.ok === false ? 404 : 200, out); } },
   { path: "/api/library/item", methods: ["GET"], wrongMethod: "empty", handler: (req, res, url) => { const out = LIBRARY.read(url.searchParams.get("type"), url.searchParams.get("id")); sendList(res, out.ok === false ? 404 : 200, out); } },
   { prefix: "/api/terminals", handler: handleTerminalsApi },                                        // GET /api/terminals, the rest POST (handleTerminalsApi above)
+  // Byx Desktop's shell asks this before Quit (desktop/src-tauri/src/main.rs): how many chats would stop. Desktop only; on a Server the path falls through to a 404.
+  ...(DESKTOP ? [{ path: "/api/local/running", methods: ["GET"], handler: (req, res) => sendJson(res, 200, { ok: true, running: runningChats() }) }] : []),
   { path: "/api/servers", methods: ["GET"], wrongMethod: "next", handler: (req, res) => sendJson(res, 200, { ok: true, servers: SERVERS.list() }) },
   { path: "/api/servers/detail", methods: ["GET"], handler: (req, res, url) => {      // the full result of the last check (ssh output, exit code, command) plus recent state changes
     const r = SERVERS.detail(String(url.searchParams.get("alias") || ""));

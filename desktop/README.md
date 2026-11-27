@@ -13,10 +13,10 @@ console the engine's address and per-launch secret; the shell keeps a connection
 |---|---|
 | `package.json` | the pinned Tauri CLI and the build scripts |
 | `scripts/assemble.js` | makes `engine-dist/` (the engine's runtime files, production dependencies, no `.pdb`, the pre-stripped `.ts` cache from `prestrip.js`, `desktop-engine.json` with the node flags) and `node/` (the node running the script) |
-| `src-tauri/src/main.rs` | window (with the console's engine hand-off), tray, Quit, single instance, native notifications |
+| `src-tauri/src/main.rs` | window (with the console's engine hand-off), tray, Quit and its question, start at login, the window's commands, single instance, native notifications |
 | `src-tauri/src/engine.rs` | spawning and supervising the engine |
-| `src-tauri/src/notify.rs` | the shell's own engine connection: WS ticket, `/ws`, `v2_notify` to native notifications, reconnecting after a restart |
-| `src-tauri/src/policy.rs` | pure rules with unit tests: restart budget, ready line, node flags, navigation lock, the hand-off script, the ticket request and answer, `v2_notify` |
+| `src-tauri/src/notify.rs` | the shell's own engine connection: WS ticket, `/ws`, `v2_notify` to native notifications, reconnecting after a restart; the running-chat count for Quit |
+| `src-tauri/src/policy.rs` | pure rules with unit tests: restart budget, ready line, node flags, navigation lock, the hand-off script, the ticket request and answer, `v2_notify`, the running-chat count and Quit's question |
 
 ## Build (Windows)
 
@@ -52,7 +52,13 @@ every crate and takes several minutes. `cargo test` in `src-tauri/` runs the she
   reconnects after an engine restart.
 - If the engine stops on its own it is restarted, at most 3 times a minute (and at most 3 failed starts in a row); after that a dialog
   says so and it stays down.
-- Quit closes the engine's stdin, waits up to 3 s for it to stop, then kills it. On Windows the engine runs in a job object, so its PTYs end with
-  it, and the engine ends if the shell dies.
+- Quit (the tray's "Quit Byx", or Settings > This app in the window) first asks the engine how many chats run (`GET /api/local/running`, desktop
+  only) and, when any do, asks "N chats are running. Quit stops them." (Quit / Cancel; on macOS and Linux "them too", since tmux would otherwise
+  keep them). Then it closes the engine's stdin, waits up to 3 s for it to stop, then kills it. On end of stdin the engine stops its chats (tmux
+  sessions included) before it exits. On Windows the engine runs in a job object, so its PTYs end with it, and the engine ends if the shell dies.
+- Start at login, in the tray: off by default; the tray's check item and Settings > This app turn it on or off (the official autostart plugin:
+  the HKCU Run key on Windows, a LaunchAgent on macOS, an XDG autostart entry on Linux, each starting Byx with `--tray`).
+- The window may call three of the shell's commands and nothing else (`build.rs` lists them, `capabilities/default.json` grants them):
+  `start_at_login`, `set_start_at_login`, `quit_app` (`web/src/lib/shell.js`). No plugin permission is granted.
 
-Not done yet: the "chats are running" question on Quit, the "start at login" setting (off by default), the Tauri isolation pattern, signing.
+Not done yet: the Tauri isolation pattern, signing; whether Quit may leave tmux chats running on macOS/Linux (M7).
