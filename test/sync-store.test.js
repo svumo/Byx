@@ -34,13 +34,66 @@ test("append: from 0, then from where it ended; a retry is a 200 duplicate that 
   assert.ok(s.append(DEV, "claude", SID, "sub-agent_1", chunk(0, 0, [line(5)]), INFO).ok, "a subagent part");
 });
 
-test("append: a resent range with a different hash keeps the stored copy and is logged once", (t) => {
+test("append: a resent range that matches what is stored is a 200 duplicate, even when it spans several stored chunks", (t) => {
+  const { s, part } = rig(t);
+  const a = chunk(0, 0, [line(1), line(2)]), b = chunk(0, a.to, [line(3)]), c = chunk(0, b.to, [line(4), line(5)]);
+  for (const x of [a, b, c]) assert.ok(s.append(DEV, "claude", SID, "main", x, INFO).ok);
+  const before = fs.readFileSync(part(), "utf8");
+  assert.deepEqual(s.append(DEV, "claude", SID, "main", chunk(0, a.to, [line(3), line(4), line(5)], c.to), INFO), { ok: true, committed: c.to, gen: 0, duplicate: true }, "b and c as one chunk");
+  assert.deepEqual(s.append(DEV, "claude", SID, "main", chunk(0, 0, [line(1), line(2), line(3)], b.to), INFO), { ok: true, committed: c.to, gen: 0, duplicate: true }, "a and b, below committed");
+  assert.equal(fs.readFileSync(part(), "utf8"), before, "nothing written");
+});
+
+test("append: a resent range with other bytes is 409 offset with the committed offset, keeps the stored copy and is logged once", (t) => {
   const { s, logs, part } = rig(t);
-  const a = chunk(0, 0, [line(1)]); s.append(DEV, "claude", SID, "main", a, INFO);
+  const a = chunk(0, 0, [line(1)]), b = chunk(0, a.to, [line(2)]); s.append(DEV, "claude", SID, "main", a, INFO); s.append(DEV, "claude", SID, "main", b, INFO);
   const changed = chunk(0, 0, [line(1, { extra: 1 })], a.to);
-  assert.equal(s.append(DEV, "claude", SID, "main", changed, INFO).duplicate, true); s.append(DEV, "claude", SID, "main", changed, INFO);
-  assert.equal(logs.filter((l) => /differs from the stored one/.test(l)).length, 1);
-  assert.equal(fs.readFileSync(part(), "utf8"), line(1) + "\n");
+  const r = s.append(DEV, "claude", SID, "main", changed, INFO);
+  assert.equal(r.status, 409); assert.equal(r.code, "offset"); assert.equal(r.committed, b.to); assert.equal(r.gen, 0);
+  s.append(DEV, "claude", SID, "main", changed, INFO);
+  assert.equal(logs.filter((l) => /does not match the stored one/.test(l)).length, 1, "logged once");
+  assert.equal(s.append(DEV, "claude", SID, "main", chunk(0, 0, [line(1), line(2, { extra: 1 })], b.to), INFO).code, "offset", "the second stored chunk differs");
+  assert.equal(s.append(DEV, "claude", SID, "main", chunk(0, 0, [line(1), line(2), line(9)], b.to), INFO).code, "offset", "more lines than the stored range holds");
+  assert.equal(fs.readFileSync(part(), "utf8"), line(1) + "\n" + line(2) + "\n", "the stored copy is kept");});
+
+test("append: a resent range that does not start on a stored chunk, or starts before the kept index, is 409 offset", (t) => {
+  const { s } = rig(t);
+  const a = chunk(0, 0, [line(1), line(2)]); s.append(DEV, "claude", SID, "main", a, INFO);
+  const mid = s.append(DEV, "claude", SID, "main", chunk(0, 5, [line(2)], a.to), INFO); assert.equal(mid.code, "offset"); assert.equal(mid.committed, a.to);
+  const inside = s.append(DEV, "claude", SID, "main", chunk(0, 0, [line(1)], 10), INFO); assert.equal(inside.code, "offset", "ends inside a stored chunk");
+});
+
+test("append: a partial overlap appends only the lines past committed; the size limit counts only those", (t) => {
+  const { s, part, mk } = rig(t);
+  const a = chunk(0, 0, [line(1), line(2)]), b = chunk(0, a.to, [line(3)]);
+  s.append(DEV, "claude", SID, "main", a, INFO); s.append(DEV, "claude", SID, "main", b, INFO);
+  const over = chunk(0, a.to, [line(3), line(4), line(5)], b.to + 40);
+  assert.deepEqual(s.append(DEV, "claude", SID, "main", over, INFO), { ok: true, committed: b.to + 40, gen: 0 });
+  assert.equal(fs.readFileSync(part(), "utf8"), [1, 2, 3, 4, 5].map((i) => line(i)).join("\n") + "\n", "line 3 once");
+  assert.equal(s.quota(DEV).used, fs.statSync(part()).size);
+  assert.deepEqual(s.append(DEV, "claude", SID, "main", over, INFO).duplicate, true, "the same chunk again is now a duplicate");
+  assert.deepEqual(s.append(DEV, "claude", SID, "main", chunk(0, b.to, [line(4), line(5)], b.to + 40), INFO).duplicate, true, "the stored tail is a chunk of its own");
+  // only blank source lines past committed: committed moves, nothing is written
+  const len = fs.statSync(part()).size;
+  assert.equal(s.append(DEV, "claude", SID, "main", chunk(0, b.to, [line(4), line(5)], b.to + 43), INFO).committed, b.to + 43);
+  assert.equal(fs.statSync(part()).size, len);
+  assert.ok(s.append(DEV, "claude", SID, "main", chunk(0, b.to + 43, [line(6)]), INFO).ok, "and carries on from there");
+  // the record limit: a tail that does not fit is refused even though the whole chunk is mostly a duplicate
+  const tight = mk({ limits: { recordBytes: fs.statSync(part()).size + 10 } });
+  const c = JSON.parse(fs.readFileSync(path.join(path.dirname(part()), "cursor.json"), "utf8")).parts.main;
+  const full = tight.append(DEV, "claude", SID, "main", chunk(0, b.to + 43, [line(6), line(7)], c.committed + 50), INFO);
+  assert.equal(full.code, "record_full"); assert.equal(full.committed, c.committed);
+});
+
+test("append: only the newest INDEX_CHUNKS chunks are kept for the check; a resend from before them is 409 offset", (t) => {
+  const { s, part } = rig(t);
+  const { INDEX_CHUNKS } = require("../sync-store");
+  let at = 0; const starts = [];
+  for (let i = 0; i < INDEX_CHUNKS + 2; i++) { const x = chunk(0, at, [line(i)]); starts.push(at); assert.ok(s.append(DEV, "claude", SID, "main", x, INFO).ok); at = x.to; }
+  const c = JSON.parse(fs.readFileSync(path.join(path.dirname(part()), "cursor.json"), "utf8")).parts.main;
+  assert.equal(c.chunks.length, INDEX_CHUNKS);
+  assert.equal(s.append(DEV, "claude", SID, "main", chunk(0, 0, [line(0)], starts[1]), INFO).code, "offset", "too old to check");
+  assert.equal(s.append(DEV, "claude", SID, "main", chunk(0, starts[INDEX_CHUNKS + 1], [line(INDEX_CHUNKS + 1)], at), INFO).duplicate, true, "the newest still checks");
 });
 
 test("generations: an older gen is 409 stale_gen; a new gen starts from 0 only, the old text stays until the new one has caught up, then goes", (t) => {
