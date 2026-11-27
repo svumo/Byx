@@ -63,6 +63,26 @@ test("append: a resent range that does not start on a stored chunk, or starts be
   const inside = s.append(DEV, "claude", SID, "main", chunk(0, 0, [line(1)], 10), INFO); assert.equal(inside.code, "offset", "ends inside a stored chunk");
 });
 
+test("append: a cursor from before the chunk index still takes a retry of its last chunk as a duplicate", (t) => {
+  const { s, part, mk } = rig(t);
+  const a = chunk(0, 0, [line(1)]), b = chunk(0, a.to, [line(2), line(3)]); s.append(DEV, "claude", SID, "main", a, INFO); s.append(DEV, "claude", SID, "main", b, INFO);
+  const cf = path.join(path.dirname(part()), "cursor.json"), c = JSON.parse(fs.readFileSync(cf, "utf8"));
+  delete c.parts.main.chunks; c.parts.main.last = { from: b.from, to: b.to, sha256: b.sha256 }; fs.writeFileSync(cf, JSON.stringify(c));
+  const s2 = mk();
+  assert.equal(s2.append(DEV, "claude", SID, "main", b, INFO).duplicate, true);
+  assert.equal(s2.append(DEV, "claude", SID, "main", chunk(0, b.from, [line(2), line(9)], b.to), INFO).code, "offset", "other bytes");
+  assert.equal(s2.append(DEV, "claude", SID, "main", a, INFO).code, "offset", "older than what it remembers");
+  assert.ok(s2.append(DEV, "claude", SID, "main", chunk(0, b.to, [line(4)]), INFO).ok, "and appends carry on, starting the index");
+});
+
+test("append: a partial overlap whose tail is only blank source lines writes nothing, so a full quota does not stop it", (t) => {
+  const { s, part, mk } = rig(t);
+  const a = chunk(0, 0, [line(1)]); s.append(DEV, "claude", SID, "main", a, INFO);
+  const full = mk({ limits: { deviceBytes: fs.statSync(part()).size } });
+  assert.equal(full.append(DEV, "claude", SID, "main", chunk(0, a.to, [line(2)]), INFO).code, "quota", "a real append is refused");
+  assert.deepEqual(full.append(DEV, "claude", SID, "main", chunk(0, 0, [line(1)], a.to + 3), INFO), { ok: true, committed: a.to + 3, gen: 0 });
+});
+
 test("append: a partial overlap appends only the lines past committed; the size limit counts only those", (t) => {
   const { s, part, mk } = rig(t);
   const a = chunk(0, 0, [line(1), line(2)]), b = chunk(0, a.to, [line(3)]);

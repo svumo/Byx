@@ -48,7 +48,7 @@ const MAGIC = { png: (b) => b.length > 8 && b[0] === 0x89 && b.toString("latin1"
 const META_TEXT = Object.freeze({ name: 120, title: 200, cwd: 1000, project: 200, model: 120, account: 60, source: 40, deviceName: 80, engineVersion: 40 });
 const META_NUM = Object.freeze(["createdAt", "lastActiveAt", "turns", "redactRules"]);
 const RATE_BURST = 20, RATE_PER_S = 5;
-const INDEX_CHUNKS = 256;                      // stored chunks remembered per part ({ from, to, n, sha256 }) for checking a resent range; an older start is a 409
+const INDEX_CHUNKS = 64;                       // stored chunks remembered per part ({ from, to, n, sha256 }) for checking a resent range; an older start is a 409
 
 const int = (v, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(v) && v >= 0 && v <= max;
 const one = (s, n) => String(s == null ? "" : s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim().slice(0, n);
@@ -195,18 +195,21 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
 
   // ---- one chunk
   const drift = new Set();      // "<device>/<record>/<part>" whose resent chunk differed: logged once each, the set emptied past DRIFT_MAX like rateOk's buckets
-  // Does the chunk's part below the committed offset match what is stored? -> { n } (how many of its lines are already stored), or null. The stored chunks are
-  // contiguous (each starts where the one before ended), so walking them from the chunk's start covers [from, min(to, committed)) exactly or not at all.
+  // Does the chunk's part below the committed offset match what is stored? -> { n } (how many of its lines are already stored), or { why } ("unknown": the start is
+  // not a stored chunk's, or older than the index; "mismatch": other bytes). The stored chunks are contiguous (each starts where the one before ended), so walking
+  // them from the chunk's start covers [from, min(to, committed)) exactly or not at all. A cursor from before the index has only its last chunk, matched whole.
   function storedPrefix(p, ch) {
-    const idx = Array.isArray(p.chunks) ? p.chunks : [], upTo = Math.min(ch.to, p.committed);
+    const idx = Array.isArray(p.chunks) ? p.chunks : p.last && p.last.from === ch.from && p.last.to === ch.to ? [{ ...p.last, n: ch.lines.length }] : [], upTo = Math.min(ch.to, p.committed);
     let i = idx.findIndex((e) => e && e.from === ch.from), n = 0, at = ch.from;
-    if (i < 0) return null;
+    if (i < 0) return { why: "unknown" };
     for (; i < idx.length && idx[i].to <= upTo; i++) {
       const e = idx[i];
-      if (e.from !== at || !int(e.n) || n + e.n > ch.lines.length || sha256(ch.lines.slice(n, n + e.n).join("\n")) !== e.sha256) return null;
+      if (e.from !== at || !int(e.n)) return { why: "unknown" };
+      if (n + e.n > ch.lines.length || sha256(ch.lines.slice(n, n + e.n).join("\n")) !== e.sha256) return { why: "mismatch" };
       n += e.n; at = e.to;
     }
-    if (at !== upTo || (ch.to <= p.committed && n !== ch.lines.length)) return null;
+    if (at !== upTo) return { why: "unknown" };
+    if (ch.to <= p.committed && n !== ch.lines.length) return { why: "mismatch" };
     return { n };
   }
   function append(d, cli, sid, part, c, info) {
@@ -227,8 +230,9 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
     else if (ch.gen === p.gen) {
       if (ch.from < p.committed) {
         const same = storedPrefix(p, ch);
-        if (!same) {
-          if (!drift.has(d + "/" + key + "/" + part)) { if (drift.size >= DRIFT_MAX) drift.clear(); drift.add(d + "/" + key + "/" + part); log("sync: a resent range of " + key + "/" + part + " does not match the stored one (other bytes, or chunked differently); the stored copy is kept"); }
+        if (same.why) {
+          const once = d + "/" + key + "/" + part + "/" + same.why;
+          if (!drift.has(once)) { if (drift.size >= DRIFT_MAX) drift.clear(); drift.add(once); log("sync: a resent range of " + key + "/" + part + (same.why === "mismatch" ? " does not match the stored one (a newer ruleset on the Desktop?)" : " cannot be checked (it does not start on a stored chunk the Server still remembers)") + "; the stored copy is kept"); }
           return no(409, "offset", "that range does not match what this part has stored: send from where it ends", { gen: p.gen, committed: p.committed });
         }
         if (ch.to <= p.committed) return { ok: true, committed: p.committed, gen: p.gen, duplicate: true };
@@ -246,8 +250,8 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
     const newGen = !!p && ch.gen > p.gen;
     const dropOld = newGen && cur.old[part] ? cur.old[part].storedBytes || 0 : 0;
     if (!p && !newGen && Object.keys(cur.parts).length >= L.maxParts) return no(413, "record_full", "this record has too many parts", { committed: 0 });
-    if (recordBytes(cur) - dropOld + n > L.recordBytes) { emit({ action: "stopped", why: "record_full", device: info && info.name, deviceId: d, res: "blocked" }); return no(413, "record_full", "this record is over " + Math.round(L.recordBytes / MB) + " MB on this Server: its Sync stopped (what is here is kept)", { gen: p ? p.gen : ch.gen, committed: p && !newGen ? p.committed : 0 }); }
-    const full = roomFor(d, n - dropOld, info); if (full) return { ...full, gen: p ? p.gen : ch.gen, committed: p && !newGen ? p.committed : 0 };
+    if (n && recordBytes(cur) - dropOld + n > L.recordBytes) { emit({ action: "stopped", why: "record_full", device: info && info.name, deviceId: d, res: "blocked" }); return no(413, "record_full", "this record is over " + Math.round(L.recordBytes / MB) + " MB on this Server: its Sync stopped (what is here is kept)", { gen: p ? p.gen : ch.gen, committed: p && !newGen ? p.committed : 0 }); }
+    const full = n ? roomFor(d, n - dropOld, info) : null; if (full) return { ...full, gen: p ? p.gen : ch.gen, committed: p && !newGen ? p.committed : 0 };
     try { root(); } catch (e) { log("sync: the Sync folder could not be made owner-only: " + e.message); return no(503, "storage", "this Server cannot store records safely right now"); }
     const fresh = ensureRecord(d, key, info); if (fresh) return fresh;
     const file = path.join(recDir(d, key), part + ".jsonl"), oldFile = path.join(recDir(d, key), part + ".old.jsonl");
