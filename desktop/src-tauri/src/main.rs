@@ -49,9 +49,11 @@ fn build_window(app: &AppHandle, focused: bool) -> Option<tauri::WebviewWindow> 
         app.dialog().message("Byx's engine is not running yet. The window opens once it is.").title("Byx").kind(MessageDialogKind::Info).show(|_| {});
         return None;
     };
+    let (w, h) = first_size(app);
     WebviewWindowBuilder::new(app, "main", WebviewUrl::App("v2/index.html".into()))
         .title("Byx")
-        .inner_size(1200.0, 800.0)
+        .inner_size(w, h)
+        .center()
         .focused(focused)
         .initialization_script(&policy::init_script(c.port, &c.secret))
         .on_navigation(|url| policy::is_app_url(url.scheme(), url.host_str()))
@@ -59,6 +61,19 @@ fn build_window(app: &AppHandle, focused: bool) -> Option<tauri::WebviewWindow> 
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()
         .ok()
+}
+
+/// The window's first size: 1200x800, made smaller to fit the primary screen's work area (taskbar and title bar left out), so the whole console,
+/// Settings gear included, is on screen on a 1280x800 or a scaled laptop screen. Never below 640x480.
+fn first_size(app: &AppHandle) -> (f64, f64) {
+    let (mut w, mut h) = (1200.0_f64, 800.0_f64);
+    if let Ok(Some(m)) = app.primary_monitor() {
+        let area = m.work_area().size.to_logical::<f64>(m.scale_factor());
+        // room for the title bar and the frame: the inner size leaves them out
+        w = w.min(area.width - 32.0).max(640.0);
+        h = h.min(area.height - 64.0).max(480.0);
+    }
+    (w, h)
 }
 
 /// After an engine restart the open window's hand-off (port and secret) is stale, and an initialization script is fixed when its webview is built:

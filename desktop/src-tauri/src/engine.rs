@@ -10,8 +10,9 @@ use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
-/// Longest wait for the ready line before the start counts as failed.
-const READY_TIMEOUT: Duration = Duration::from_secs(20);
+/// Longest wait for the ready line before the start counts as failed. Generous on purpose: the first start after a login or an update can rebuild
+/// the TypeScript cache and wait on a cold disk (about a minute seen on a busy Windows VM), and a start killed too early only starts again slower.
+const READY_TIMEOUT: Duration = Duration::from_secs(120);
 /// The engine's console output file is rotated (one old copy kept) past this size.
 const LOG_MAX: u64 = 5 * 1024 * 1024;
 
@@ -242,7 +243,7 @@ impl Engine {
                     was_ready = true;
                     None
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => { let _ = child.kill(); Some("no ready line within 20 s".to_string()) }
+                Err(mpsc::RecvTimeoutError::Timeout) => { let _ = child.kill(); Some(format!("no ready line within {} s", READY_TIMEOUT.as_secs())) }
                 Err(mpsc::RecvTimeoutError::Disconnected) => None,
             }
         };
