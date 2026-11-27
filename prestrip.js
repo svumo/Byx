@@ -139,8 +139,9 @@ function installHook({ root = ROOT, env = process.env, spawnSync = require("chil
 function engineArgs({ prestrip = false, size = false, root = ROOT } = {}) {
   return [...(size ? SIZE_FLAGS : []), ...(prestrip ? ["--require", path.join(root, "ts-hook.js")] : [])];
 }
-/** A Server's opt-ins: BYX_PRESTRIP=1 (the cache and the hook), BYX_SIZE_FLAGS=1 (the V8 flags). Exactly "1", like the other switches. */
-const optsFromEnv = (env = process.env) => ({ prestrip: env.BYX_PRESTRIP === "1", size: env.BYX_SIZE_FLAGS === "1" });
+/** A Server's switches: the cache and the hook are on unless BYX_PRESTRIP=0 (a stale or unusable cache falls back to normal loading, file by file); the V8 flags only with
+ *  BYX_SIZE_FLAGS=1. Exactly "0" / "1", like the other switches (BYX_TMUX). */
+const optsFromEnv = (env = process.env) => ({ prestrip: String(env.BYX_PRESTRIP || "") !== "0", size: env.BYX_SIZE_FLAGS === "1" });
 
 module.exports = { SIZE_FLAGS, cacheDir, tsSources, cachedPath, readManifest, staleFiles, build, makeLoad, installHook, engineArgs, optsFromEnv, safeDir, safeCached };
 

@@ -1,7 +1,7 @@
 "use strict";
 // Starts server.js and starts it again 2 seconds after it exits. `npm start` (start.js) runs this; `node supervise.js` still works on its own.
 //   supervise({ cwd, env, logFile, onLine, delayMs })  ->  { stop(), pid() }
-// BYX_PRESTRIP=1 / BYX_SIZE_FLAGS=1 start it on the pre-stripped TypeScript and with the V8 size flags (prestrip.js); o.nodeArgs overrides both.
+// It starts on the pre-stripped TypeScript unless BYX_PRESTRIP=0, and with the V8 size flags when BYX_SIZE_FLAGS=1 (prestrip.js); o.nodeArgs overrides both.
 // The server's output goes to <data folder>/server.log (owner-only, because the first-run line holds a one-time setup address) and, line by line, to onLine.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path");
