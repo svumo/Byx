@@ -3,6 +3,8 @@
 //   GET  /api/v2/security        who is unlocked until when, the audit log, the panic checklist
 //   POST /api/v2/security/lock   lock THIS browser now (clears its step-up cookie)
 //   POST /api/v2/security/panic  { confirm: "cut off access" }: lock every device, stop every terminal, close every connection (see server.js panicNow)
+//   POST /api/v2/security/devices/approve  { id, code }: pair the Byx Desktop that asked (devices.js), with a FRESH authenticator code; /deny { id }; /revoke { id }: at once
+//   (a Server only, and never through a device's access token: gate.js DEVICE_NEVER. GET above lists the paired devices and the waiting requests.)
 // The audit log is an append-only JSON-lines file (data/audit.jsonl) of things that matter: unlock/lock, refused access, setup changes, panic.
 // Entries are { at, kind, what, who, res }. Text from outside is cut to one short line and never rendered as markup by the UI.
 // auditOnly (the desktop profile, src/profile.ts): GET answers { profile: "desktop", audit, about } and nothing else; lock and panic are 404 (no second factor to lock, and Quit stops everything).
@@ -31,7 +33,7 @@ const CHECKLIST = [
   { id: "back", title: "Bring it back", note: "Start Byx again, then add the tailscale serve entries again (see SECURITY.md)." },
 ];
 
-function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf = () => "", panic = null, auditOnly = false, log = () => {}, now = Date.now, bcast = () => {}, uptime = () => process.uptime() }) {
+function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf = () => "", panic = null, pairing = null, auditOnly = false, log = () => {}, now = Date.now, bcast = () => {}, uptime = () => process.uptime() }) {
   const file = path.join(dataDir, "audit.jsonl");
   // When THIS process started (the Security screen says "restarted 3 min ago").
   const aboutInfo = () => ({ startedAt: Math.round(now() - uptime() * 1000) });
@@ -66,6 +68,7 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
       case "pending_secret": return record({ kind: "setup", what: e.action === "cancel" ? "A pending authenticator was cancelled" : "A new authenticator QR was made, not active until its first code is entered", who: loginOfIdent(e.ident), res: "info" });
       case "passkey_registered": return record({ kind: "setup", what: "Passkey added: " + ONE(e.name, 40) + " (" + (+e.count || 0) + " in total)", who: loginOfIdent(e.ident), res: "ok" });
       case "passkey_removed": return record({ kind: "setup", what: "Passkey removed (" + (+e.count || 0) + " left)", who: loginOfIdent(e.ident), res: "ok" });
+      case "device": return deviceEvent(e);
       case "blocked": {
         const k = ONE(e.who, 80) + "|" + (e.why || "identity"), t = now(); if (lastBlocked.has(k) && t - lastBlocked.get(k) < 60000) return null;
         lastBlocked.set(k, t); if (lastBlocked.size > 200) lastBlocked.clear();
@@ -74,6 +77,29 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
       default: return null;
     }
   }
+  // Paired devices (devices.js). A refusal (a bad proof, a revoked device's token, a wrong machine) is written at most once a minute per caller and reason, like "blocked".
+  const lastDevice = new Map();
+  const DEVICE_REFUSED = { bad_proof: "Device sign-in refused: the key's proof did not match", device_removed: "Device refused: it was removed from this Server (or never paired)", wrong_machine: "Device refused: it is paired from another tailnet machine", token_expired: "Device refused: its access token is not valid or has expired", reconfirm_required: "Device refused: its 30 days are up, it must give a fresh code", reconfirm_code: "Device re-confirm refused: no fresh code", console_only: "Device refused: that needs this Server's own console", device_limit: "Pairing refused: the device limit is reached", already_paired: "Pairing refused: that device is already paired", rate_limited: "Device refused: too many tries", locked: "Device refused: the second factor is not set up or is unusable, so the Server is closed", plain_http: "Device refused: it came over plain http", bad_request: "Pairing refused: this machine has no tailnet name", broken: "Pairing refused: the device list file is unreadable" };
+  const OS_NAME = { windows: "Windows", macos: "macOS", linux: "Linux" };
+  const named = (e) => "'" + ONE(e.name, 40) + "'" + (OS_NAME[e.os] ? " (" + OS_NAME[e.os] + ")" : "");
+  function deviceEvent(e) {
+    const who = ONE(e.who, 80) || "unknown";
+    switch (e.action) {
+      case "requested": return record({ kind: "device", what: "Pairing asked by " + named(e), who, res: "info" });
+      case "approved": return record({ kind: "device", what: "Device paired: " + named(e) + (e.autoAdded ? "; its tailnet name " + ONE(e.tailnetDevice, 40) + " was added to the device list" : ""), who, res: "ok" });
+      case "denied": return record({ kind: "device", what: "Pairing turned down: " + named(e), who, res: "ok" });
+      case "expired": return record({ kind: "device", what: "Pairing request ran out (10 minutes): " + named(e), who, res: "info" });
+      case "revoked": return record({ kind: "device", what: "Device removed: " + named(e) + "; its access ended at once", who, res: "ok" });
+      case "reconfirmed": return record({ kind: "device", what: "Device re-confirmed with a fresh code: " + named(e), who, res: "ok" });
+      case "refused": {
+        const k = who + "|" + String(e.why || ""), t = now(); if (lastDevice.has(k) && t - lastDevice.get(k) < 60000) return null;
+        lastDevice.set(k, t); if (lastDevice.size > 200) lastDevice.clear();
+        return record({ kind: "device", what: (DEVICE_REFUSED[e.why] || "Device request refused") + (e.name ? ": " + named(e) : ""), who, res: "blocked" });
+      }
+      default: return null;
+    }
+  }
+  const devicesInfo = () => (pairing ? { list: pairing.list(), pending: pairing.pending(), max: pairing.max } : null);
   function unlockInfo(req) {
     const enabled = !!(stepUp && stepUp.enabled()), unlocked = enabled ? !!stepUp.valid(req) : false;
     const exp = enabled && unlocked && stepUp.expiryOf ? stepUp.expiryOf(req) : 0;
@@ -84,7 +110,32 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
   api.get("/api/v2/security", (req, res) => {
     const all = load();
     if (auditOnly) return sendJson(res, 200, { ok: true, profile: "desktop", audit: all.slice(-60).reverse(), about: aboutInfo() });
-    return sendJson(res, 200, { ok: true, unlock: unlockInfo(req), audit: all.slice(-60).reverse(), checklist: CHECKLIST, panicReady: typeof panic === "function", about: aboutInfo() });
+    return sendJson(res, 200, { ok: true, unlock: unlockInfo(req), audit: all.slice(-60).reverse(), checklist: CHECKLIST, panicReady: typeof panic === "function", about: aboutInfo(), devices: devicesInfo() });
+  });
+  // Approving a device needs a FRESH code (stepUp.confirm: the active authenticator, not a replay, the same lockout), as the panic switch does: a stolen unlocked browser cannot pair a device of its own.
+  api.post("/api/v2/security/devices/approve", async (req, res) => {
+    if (!pairing) return sendJson(res, 404, { ok: false, error: "not found" });
+    const b = await readJson(req, 2048);
+    // the request first, so a code is not spent on one that ran out a moment ago
+    if (!pairing.isPending(String(b.id || ""))) return sendJson(res, 404, { ok: false, code: "not_found", error: "that request is no longer waiting (it may have expired): ask the device to start again" });
+    const fresh = stepUp && stepUp.confirm ? stepUp.confirm(req, b.code) : { ok: false, reason: "no_totp" };
+    if (!fresh.ok) {
+      record({ kind: "device", what: "Pairing approval refused: " + ({ bad: "wrong code", replay: "that code was already used", locked: "too many wrong codes", no_totp: "no authenticator code available", broken: "the secret file is unusable" }[fresh.reason] || "no fresh code"), who: loginOf(req) || "you", res: "blocked" });
+      return sendJson(res, fresh.reason === "locked" ? 429 : 403, { ok: false, error: fresh.reason === "replay" ? "That code was already used. Wait for the next one." : fresh.reason === "locked" ? "Too many wrong codes. Try again in a few minutes." : "Enter a fresh code from your authenticator app.", code: "fresh_code_required" });
+    }
+    const r = pairing.approve(String(b.id || ""), loginOf(req) || "you");
+    return sendJson(res, r.ok ? 200 : r.code === "not_found" ? 404 : r.code === "device_limit" || r.code === "already_paired" ? 409 : 500, r);
+  });
+  api.post("/api/v2/security/devices/deny", async (req, res) => {
+    if (!pairing) return sendJson(res, 404, { ok: false, error: "not found" });
+    const b = await readJson(req, 2048), r = pairing.deny(String(b.id || ""), loginOf(req) || "you");
+    return sendJson(res, r.ok ? 200 : 404, r);
+  });
+  // Revoke is immediate and needs no code: it only takes access away (its tokens stop at once and server.js closes the device's sockets).
+  api.post("/api/v2/security/devices/revoke", async (req, res) => {
+    if (!pairing) return sendJson(res, 404, { ok: false, error: "not found" });
+    const b = await readJson(req, 2048), r = pairing.revoke(String(b.id || ""), loginOf(req) || "you");
+    return sendJson(res, r.ok ? 200 : r.code === "not_found" ? 404 : 500, r);
   });
   api.post("/api/v2/security/lock", (req, res) => {
     record({ kind: "unlock", what: "Locked this browser", who: loginOf(req) || "you", res: "ok" });

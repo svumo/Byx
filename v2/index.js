@@ -16,14 +16,14 @@ const { createSettings } = require("./settings");
 const { createPrompts } = require("./prompts");
 const { createPush } = require("./push");
 const { createBridge } = require("./terminal-bridge");
-const { createFiles } = require("./files");
+const { createFiles, protectedDirs } = require("./files");
 const { createChangelog } = require("./changelog");           // What's new page data (scripts/gen-changelog.js writes it)
 const { createSecurity } = require("./security");              // Security screen: audit log, lock now, panic switch
 const { createClaudeMemory } = require("./claude-memory");      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder), see v2/claude-memory.js
 const { createServerUsage } = require("./server-usage");                    // Settings > Server usage (src/sysstats): GET /api/v2/server-usage and the v2_server_usage_sub ws message
 const MCPS = require("../mcp");                                 // Library > MCP: the servers listed in one JSON file (read-only)
 
-function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below once readJson exists
   const bcast = bcastRaw;
@@ -58,14 +58,12 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   const needPost = (req, res) => needPostKit(req, res, writeAllowed, sendJson);              // POST only, and writeAllowed (http-kit.js); handed to every module below
 
   // The Files tab browses the folder the SERVER has on record for that terminal (terminals.js t.cwd); the page sends only a relative path.
-  // SG-9: whole folders the explorer never opens, however they are reached (a link, a junction, a terminal started in or above them): Byx's own data and terminals folders, the browser
-  // profiles Byx runs, the second-factor and passkey files, and the home folder's ssh / cloud / token stores and AppData. The one hole in the data folder is the chats' own worktrees,
-  // which sit there on the desktop profile only (src/platform/dirs.ts); a Server keeps the whole data folder protected, as before.
-  const wtHole = () => isDesktop(process.env) && !!worktreeRoot && !!dataDir && path.resolve(worktreeRoot) !== path.resolve(dataDir) && isInside(worktreeRoot, dataDir);      // strictly inside: a BYX_WT_ROOT at or above the data folder opens nothing
-  const protectDirs = () => [{ dir: dataDir, except: wtHole() ? [worktreeRoot] : [] }, termsDir, process.env.BYX_TERMINALS_DIR, require("../chrome-profile").baseDir(), process.env.BYX_TOTP, process.env.BYX_PASSKEYS, ...(home ? [".byx-totp", ".byx-totp.pending", ".byx-passkeys.json", ".byx-token", ".ssh", ".aws", ".gnupg", ".kube", ".azure", ".docker", ".config", ".byx", ".claude", ".claude.json", "AppData"].map((n) => path.join(home, n)) : [])].filter(Boolean);
+  // SG-9: whole folders the explorer never opens, however they are reached (a link, a junction, a terminal started in or above them): see protectedDirs in v2/files.js. The one hole is
+  // the chats' own worktrees, which sit in the data folder on the desktop profile only (src/platform/dirs.ts); a Server keeps the whole data folder protected, as before.
+  const protectDirs = () => protectedDirs({ desktop: isDesktop(process.env), dataDir, worktreeRoot, termsDir, chromeBase: require("../chrome-profile").baseDir(), env: process.env, home });
   const files = createFiles({ rootOf: (id) => { const t = terminals && terminals.get ? terminals.get(id) : null; return t && typeof t.cwd === "string" ? t.cwd : null; }, protect: protectDirs, log });
 
-  security = createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf, panic, auditOnly: isDesktop(process.env), log });      // desktop: the audit log only (no lock, no panic: Quit stops everything)
+  security = createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf, panic, pairing, auditOnly: isDesktop(process.env), log });      // desktop: the audit log only (no lock, no panic: Quit stops everything)
 
   // ---- Claude memory (v2/claude-memory.js): browse and edit the memory store. BYX_MEMORY overrides the folder (default ~/byx-memory, outside the app's own folder).
   const claudeMemory = createClaudeMemory({ dir: memoryDir || process.env.BYX_MEMORY || path.join(home, "byx-memory"), sendJson, needPost, readJson, loginOf, log, audit: (e) => { try { security.record(e); } catch { /* the audit tap must never break an edit */ } } });

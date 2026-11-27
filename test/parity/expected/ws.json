@@ -1,9 +1,20 @@
 {
  "onOpen": [
+  "hello",
   "ver",
   "csrf"
  ],
  "onOpenShapes": {
+  "hello": {
+   "features": [
+    "array of",
+    "string"
+   ],
+   "level": "number",
+   "minLevel": "number",
+   "type": "string",
+   "version": "string"
+  },
   "ver": {
    "type": "string",
    "v": "string"

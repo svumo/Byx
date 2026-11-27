@@ -533,10 +533,12 @@ const CLOSED = ["/", "/ver", "/2fa", "/api/projects", "/api/projects/new", "/api
   "/api/v2/push/key", "/api/v2/push/status", "/api/v2/push/subscribe", "/api/v2/push/test", "/api/v2/push/unsubscribe", "/api/v2/security", "/api/v2/security/lock", "/api/v2/security/panic", "/api/v2/settings", "/api/v2/skills", "/api/v2/server-usage", "/api/v2/term", "/api/v2/term/t1/transcript", "/api/v2/term-images/a.png", "/api/v2/files/x", "/api/v2/nothing-here",
   "/v2/index.html", "/v2/assets/x.js", "/vendor/xterm/xterm.js", "/data/x", "/nonexistent", "/server.js", "/package.json", "/..%2fserver.js", "/hook/x", "/bridge", "/ws", "/term-ws", "/api/local/ws-ticket"];
 const OTHER = ["/setup", "/api/browser-agent/"];      // /setup: this computer only (SG-2 tests); /api/browser-agent/: loopback and a per-chat key (tested below)
+// A paired Byx Desktop's routes (gate.js checkDevice, devices.js): the allowed login still on every one, but no second factor (the device key is its proof; test/devices-http.test.js).
+const DEVICE = ["/api/hello", ...Object.values(require("../src/protocol.ts").DEVICE_ROUTES)];
 const METHODS = ["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"];
 
 test("gate: every route the source mentions is in the route list this test walks (a new route cannot be added without being listed here)", () => {
-  const known = [...OPEN, ...CLOSED, ...OTHER];
+  const known = [...OPEN, ...CLOSED, ...OTHER, ...DEVICE];
   const found = new Set();
   for (const f of ["server.js", "gate.js", ...fs.readdirSync(path.join(ROOT, "v2")).filter((n) => SOURCE.test(n)).map((n) => "v2/" + n), ...srcTs()]) {
     for (const m of read(f).matchAll(/["'`](\/(?:api|ws|term-ws|setup|unlock|2fa|ver|v2|passkey|hook|bridge)[A-Za-z0-9_./:\-]*)/g)) found.add(m[1]);
@@ -558,7 +560,7 @@ test("gate: every route, every method, without a login, with the wrong login, wi
   const NONE = {}, EVIL = { "tailscale-user-login": "evil@example.com", "x-forwarded-for": "100.9.9.9" }, FORGED = { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.9.9.9" };
   const NOIP = { "tailscale-user-login": "me@example.com" }, FUNNEL = { ...ID, "tailscale-funnel-request": "?1" }, STRANGER = { "tailscale-user-login": "me@example.com", "x-forwarded-for": "203.0.113.7" };
   const bad = [];
-  const all = [...OPEN, ...CLOSED.filter((p) => p !== "/ws" && p !== "/term-ws"), "/ws", "/term-ws"];
+  const all = [...OPEN, ...CLOSED.filter((p) => p !== "/ws" && p !== "/term-ws"), "/ws", "/term-ws", ...DEVICE];
   // at most 32 requests at once: ~3000 in one burst overflowed the listen backlog (macOS somaxconn is 128) and came back as ECONNRESET, not as an answer
   const pool = async (jobs, n = 32) => { let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < jobs.length) await jobs[i++](); })); };
   await pool(all.flatMap((p) => METHODS.flatMap((m) => [["none", NONE], ["evil", EVIL], ["forged", FORGED], ["noip", NOIP], ["funnel", FUNNEL], ["stranger", STRANGER]].map(([label, h]) => async () => {
@@ -572,6 +574,10 @@ test("gate: every route, every method, without a login, with the wrong login, wi
     else if (m !== "HEAD" && m !== "OPTIONS" && !(r.json && r.json.locked === true)) locked.push(m + " " + p + " -> 401 without the locked answer");
   })));
   assert.deepEqual(locked, [], "a verified person who has not passed the second factor gets 401 locked on everything that is not a pre-unlock page");
+  // a made-up access token opens nothing: every closed route answers the device refusal (fetch a new token), never the route
+  const forged = [];
+  await pool(CLOSED.filter((p) => p !== "/ws" && p !== "/term-ws").map((p) => async () => { const r = await hit("GET", p, { ...ID, authorization: "Bearer byxd1.AAAAAAAA.99999999999999.AAAA." + "A".repeat(43) }); if (r.status !== 401 || !(r.json && r.json.code === "token_expired")) forged.push(p + " -> " + r.status); }));
+  assert.deepEqual(forged, [], "a forged device token is refused everywhere");
   const page = await hit("GET", "/", { ...ID, accept: "text/html" }); assert.equal(page.status, 303); assert.equal(page.headers.location, "/unlock");
   // unknown paths do not reveal what exists: the same answer for a real and a made-up path
   assert.equal((await hit("GET", "/api/v2/security", ID)).status, (await hit("GET", "/api/v2/zzz", ID)).status);
@@ -860,7 +866,7 @@ test("SG-6: with the real tools, every file Byx keeps a secret in ends up readab
 });
 
 test("SG-6: no secret is written any other way: the writers use secure-file.js and nothing else sets '0o600' or calls icacls/chmod", () => {
-  for (const [f, what] of [["stepup.js", "authenticator seed"], ["passkeys.js", "passkey store and cookie secret"], ["totp-setup.js", "authenticator seed (cli)"], ["src/enrol.ts", "authenticator seed (terminal enrolment)"], ["v2/push.js", "VAPID keys and subscriptions"], ["v2/custom-providers.js", "provider keys"]]) {
+  for (const [f, what] of [["stepup.js", "authenticator seed"], ["passkeys.js", "passkey store and cookie secret"], ["totp-setup.js", "authenticator seed (cli)"], ["src/enrol.ts", "authenticator seed (terminal enrolment)"], ["v2/push.js", "VAPID keys and subscriptions"], ["v2/custom-providers.js", "provider keys"], ["devices.js", "paired devices' public keys"]]) {
     const code = read(f).replace(/\/\/[^\n]*/g, "");
     assert.match(code, /writeSecretFile\(/, f + " (" + what + ") writes through writeSecretFile");
     assert.ok(!(f === "stepup.js" ? /writeFileSync\(\s*(pendingFile|file)\b/ : /fs\.writeFileSync\(/).test(code), f + " has no direct writeFileSync of its own");      // (stepup.js also saves a non-secret revocation time)
@@ -1104,7 +1110,9 @@ test("SG-9: the explorer only reads: no write, rename, delete or create call in 
   const files = FILES.createFiles({ rootOf: () => "x", log: () => {} });
   for (const method of ["POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"]) { let got = null; await files.handleApi({ method }, { setHeader() {}, end() {} }, new URL("http://x/api/v2/term/t1/file?path=a"), { sendJson: (r, s, o) => { got = [s, o.code]; } }); assert.deepEqual(got, [405, "method_not_allowed"], method); }
   assert.match(read("v2/index.js"), /protect: protectDirs/, "the server hands the explorer its protected folders (data folder, browser profiles, home stores)");
-  const idx = read("v2/index.js"); for (const must of ["dataDir", "baseDir()", "BYX_TOTP", ".ssh", ".aws", ".gnupg", "AppData"]) assert.ok(idx.includes(must), "protected: " + must);
+  const idx = read("v2/index.js"); for (const must of ["protectedDirs({", "dataDir", "baseDir()", "env: process.env", "home })"]) assert.ok(idx.includes(must), "protected: " + must);      // the list itself is protectedDirs in v2/files.js
+  const prot = FILES.protectedDirs({ dataDir: "/d", termsDir: "/t", chromeBase: "/cb", env: { BYX_TOTP: "/totp", BYX_PASSKEYS: "/pk" }, home: "/h" });      // the list itself (v2/files.js)
+  for (const must of ["/d", "/t", "/cb", "/totp", "/pk", ...[".ssh", ".aws", ".gnupg", ".kube", ".azure", ".docker", ".config", ".byx", ".claude", "AppData", ".byx-totp", ".byx-totp.pending", ".byx-passkeys.json", ".byx-token", ".claude.json"].map((n) => path.join("/h", n))]) assert.ok(prot.includes(must), "protected: " + must);
 });
 
 // ===================================================================================================== SG-10

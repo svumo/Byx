@@ -37,11 +37,14 @@
 .sc-check li { line-height: 1.45; }
 .sc-check b { display: block; font-weight: 600; }
 .sc-check span { color: var(--tx2); overflow-wrap: anywhere; }
+.sc-dev { display: flex; align-items: center; gap: 12px; min-height: 46px; border-top: 1px solid var(--line); padding-top: 10px; }
+.sc-dev .sc-who { white-space: normal; }      /* the whole line, so "needs a fresh code" is never cut off */
+.sc-dev-ask b { font-weight: 600; overflow-wrap: anywhere; }
 @media (max-width: 860px) {
   .sc-page { padding: 16px; }
   .sc-grid { flex-direction: column; }
   .sc-col, .sc-col--main { width: 100%; flex: none; }
   .sc-row { min-height: 52px; }
-  .sc-btns .btn, .sc-confirm, .sc-link { min-height: 44px; }
+  .sc-btns .btn, .sc-dev .btn, .sc-confirm, .sc-link { min-height: 44px; }
   .sc-link { display: inline-flex; align-items: center; }
 }

@@ -62,17 +62,31 @@ function denied(segs) {
 }
 
 // Whole folders that are protected by where they are, whatever they are called inside (Byx's data folder, the browser profiles, the home folder's ssh / cloud stores). `protect` is a list of
-// paths, or of { dir, except: [paths] }: the folder minus the folders named in except (the desktop profile's worktrees sit inside its data folder). Both sides are compared as real paths,
-// so a link inside an excepted folder that leads back into the protected one is still refused.
+// paths, or of { dir, except: [paths] }: the folder minus what is inside the folders named in except, never the excepted folder itself (the desktop profile's chats each have a worktree
+// inside <data>/worktrees; the worktrees root is still the data folder's). Both sides are compared as real paths, so a link inside an excepted folder that leads back into the protected one
+// is still refused.
 const real = (p) => { const r = path.resolve(String(p)); try { return fs.realpathSync.native(r); } catch { const up = path.dirname(r); return up === r ? r : path.join(real(up), path.basename(r)); } };      // a path that does not exist yet is the real path of its nearest folder plus the rest
+const below = (p, dir) => isInside(p, dir, { allowEqual: false });
 const isProtected = (p, protect) => (protect || []).some((q) => {
   if (!q) return false;
   if (typeof q === "string") return isInside(p, real(q));
-  return !!q.dir && isInside(p, real(q.dir)) && !(q.except || []).some((e) => e && isInside(p, real(e)));
+  return !!q.dir && isInside(p, real(q.dir)) && !(q.except || []).some((e) => e && below(p, real(e)));
 });
 
-/** Inside a folder that a { dir, except } entry makes an exception for. */
-const excepted = (p, protect) => !isInside(real(os.homedir()), p) && (protect || []).some((q) => q && typeof q === "object" && (q.except || []).some((e) => e && isInside(p, real(e))));
+/** Below a folder that a { dir, except } entry makes an exception for (the folder itself is not). */
+const excepted = (p, protect) => !isInside(real(os.homedir()), p) && (protect || []).some((q) => q && typeof q === "object" && (q.except || []).some((e) => e && below(p, real(e))));
+
+// The protect list v2/index.js hands createFiles (SG-9): Byx's data and terminals folders, the browser profiles, the second-factor and passkey files, and the home folder's ssh / cloud /
+// token stores and AppData. The one hole is the chats' own worktrees on the desktop profile, and only when they are exactly <data>/worktrees and their real path is strictly inside the
+// real data folder's worktrees (a BYX_WT_ROOT elsewhere, or a worktrees folder that is a link, opens nothing). The hole is cut in every entry that holds the data folder, so the app-data parents
+// (~/AppData on Windows, ~/.config or ~/.local on Linux) do not shut it again; ~/Library is not listed, and tooBroad lets the hole through by `excepted`.
+function protectedDirs({ desktop = false, dataDir = "", worktreeRoot = "", termsDir = "", chromeBase = "", env = {}, home = "" } = {}) {
+  const wt = dataDir ? path.join(dataDir, "worktrees") : "", dataReal = dataDir ? real(dataDir) : "", same = (a, b) => isInside(a, b) && isInside(b, a);
+  const hole = !!(desktop && wt && worktreeRoot && same(worktreeRoot, wt) && same(real(wt), path.join(dataReal, "worktrees")));      // a worktrees link to another folder (in the data folder or out of it) is no hole
+  const homes = home ? [".byx-totp", ".byx-totp.pending", ".byx-passkeys.json", ".byx-token", ".ssh", ".aws", ".gnupg", ".kube", ".azure", ".docker", ".config", ".byx", ".claude", ".claude.json", "AppData"].map((n) => path.join(home, n)) : [];
+  const list = [dataDir, termsDir, env.BYX_TERMINALS_DIR, chromeBase, env.BYX_TOTP, env.BYX_PASSKEYS, ...homes].filter(Boolean);
+  return list.map((q) => (hole && isInside(dataReal, real(q)) ? { dir: q, except: [wt] } : q));
+}
 
 /** A folder that must never be browsed: not absolute, a drive or filesystem root, the home folder or a parent of it, one level below home, or a dot-folder / AppData in home. */
 function tooBroad(root) {
@@ -180,4 +194,4 @@ function createFiles({ rootOf, protect = [], log = () => {} }) {
   return { matches, handleApi };
 }
 
-module.exports = { createFiles, cleanRel, denied, isProtected, tooBroad, browse, readFile, readImage, MAX_TEXT, MAX_IMAGE, MAX_ENTRIES };
+module.exports = { createFiles, cleanRel, denied, isProtected, protectedDirs, tooBroad, browse, readFile, readImage, MAX_TEXT, MAX_IMAGE, MAX_ENTRIES };

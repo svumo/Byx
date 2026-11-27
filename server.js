@@ -17,9 +17,10 @@ const { createServers } = require("./servers");
 const { readBody, sendJson, replyError, needPost } = require("./http-kit");
 const { createRouter } = require("./src/http/router.ts");      // the route table (src/http/router.ts)
 const { frontVersion } = require("./src/http/version.ts");     // the front-end's version, worked out once at startup
+const { hello: PROTOCOL_HELLO, clientTooOld, DEVICE_ROUTES } = require("./src/protocol.ts");      // the protocol level hello and the device routes
 
 // The profile (src/profile.ts): unset or "server" is a Server as always; "desktop" is Byx Desktop's engine; anything else refuses to start.
-const PROFILE = (() => { try { return require("./src/profile.ts").profileOf(process.env); } catch (e) { console.error("byx: " + e.message); process.exit(1); } })();
+const PROFILE = require("./src/profile.ts").profileOrExit(process.env);
 // The desktop profile's startup contract with its shell (src/desktop/startup.ts): the per-launch secret is read and deleted from the environment first, before anything
 // could hand it on (kept in that module's memory for the local gate below, never logged); the Server's tailnet settings refuse the start; PORT=0 (or none) is a free port,
 // reported by the one "BYX_READY <port>" line on stdout once listening.
@@ -88,8 +89,12 @@ const LOCAL = DESKTOP ? (() => {
     return require("./local-auth").createLocalAuth({ secret: STARTUP.launchSecret(), origins: UI_ORIGINS, port: () => { const a = server.address(); return a && typeof a === "object" ? a.port : 0; } });
   } catch (e) { console.error("byx: " + e.message); process.exit(1); }
 })() : null;
+// Paired devices (devices.js, spec 7): the Byx Desktops that may use this Server, in <data>/devices.json (owner-only). A Server only: the desktop profile pairs with nobody.
+// Pairing adds a device's tailnet name to BYX_DEVICES when that list is in use; its events go to the audit log through the gate's buffer.
+const PAIRED = DESKTOP ? null : require("./devices").createPairing({ file: path.join(DATA, "devices.json"), deviceList: DEVICES, onEvent: (e) => GATE.audit.emit(e), log: LOG.scoped("devices") });
 const GATE = createGate({
   local: LOCAL,      // desktop: loopback + Host + Origin + launch secret instead of everything below (gate.js createLocalGate)
+  paired: PAIRED,      // a Server: a paired device's routes, access tokens and socket tickets (gate.js checkDevice)
   logins: ALLOWED, devices: DEVICES, whois: (ip) => tailscaleWhois(ip), log,      // `tailscale whois` (TAILSCALE_BIN, else the default install path): every request's identity headers are checked against it (SG-1)
   totpFile: process.env.BYX_TOTP || OWN.totp, passkeysFile: process.env.BYX_PASSKEYS || OWN.passkeys,      // ~/.byx-totp, ~/.byx-passkeys.json on a Server; never HOME's on the desktop profile
   stepHours: +process.env.BYX_STEP_HOURS || 24, httpsOrigin: process.env.BYX_HTTPS_ORIGIN || "", pkHosts: (process.env.BYX_HOSTS || "").split(","),
@@ -227,6 +232,7 @@ const V2 = require("./v2").createV2({
   liveBrowser: LIVEBROWSER,                                                              // the Browser tab (v2_web_* ws messages)
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state
   panic: PROFILE === "desktop" ? null : (o) => panicNow(o),                              // Security screen: "Cut off access" (v2/security.js); the desktop profile shows the audit log only
+  pairing: PAIRED,                                                                       // Security screen: paired devices, approve (a fresh code) and revoke; null on the desktop profile
   // Notifications: a Server sends Web Push (v2/push.js); the desktop profile has none and tells the connected window instead, which shows a native notification.
   // No window connected (closed to the tray, or reconnecting): it throws, so push.js does not count it as told and a repeat is not held back as a duplicate.
   // only the shell shows it: with no shell socket open (it is reconnecting) it was not delivered, so push.js does not hold back its repeat
@@ -245,8 +251,11 @@ built.v2 = V2;
 // Body limits are set where each body is read; a wrong method is answered as the entry says (a JSON 405, an empty 405, or the next entry).
 const VERSION = frontVersion(PUB);      // the front-end's version, once at startup (src/http/version.ts); a deploy restarts the server and so changes it
 const sendList = (res, status, o) => { res.statusCode = status; res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("X-Content-Type-Options", "nosniff"); return res.end(JSON.stringify(o)); };
+// The protocol hello (src/protocol.ts): this engine's protocol level, the oldest client level it serves, the Byx version and its features. The same on /ws (its first message).
+const HELLO = PROTOCOL_HELLO({ version: require("./package.json").version, features: PAIRED ? ["pairing"] : [] });
 const ROUTES = createRouter([
   { path: "/ver", handler: (req, res) => { res.setHeader("Cache-Control", "no-store"); res.end(VERSION); } },
+  { path: "/api/hello", handler: (req, res) => sendJson(res, 200, { ok: true, ...HELLO }) },     // a Server: the allowed login only (a Desktop asks before it is paired; gate.js); desktop: the local gate
   { prefix: "/api/v2/", handler: (req, res, url) => V2.handleApi(req, res, url) },                 // after the identity and step-up gates above
   { path: "/api/projects", methods: ["GET"], wrongMethod: "empty", handler: (req, res) => sendList(res, 200, { ok: true, root: PROJECTS_ROOT, projects: projScan() }) },
   { path: "/api/projects/new", write: true, handler: (req, res) => {      // "+" on Projects in the sidebar: a new folder under the projects root, git-initialised
@@ -307,12 +316,14 @@ function serveStatic(req, res, url) {
   }
   fs.createReadStream(f).pipe(res);
 }
+const DEVICE_API = PAIRED ? require("./devices").createDeviceApi({ pairing: PAIRED, gate: GATE, readBody, sendJson, replyError, routes: DEVICE_ROUTES }) : null;
 const server = http.createServer((req, res) => {
   applySecurityHeaders(req, res);                            // CSP, nosniff, frame, referrer, no-store on every answer, including refusals
   const gate = GATE.checkHttp(req);                          // identity, device, https redirect, second factor: all in gate.js
   if (gate.type !== "allow") return GATE.reply(res, gate);
-  if (gate.cors) applyCors(res, gate.cors);                  // desktop profile only: the app origin the gate allowed (a Server's decisions never carry one)
+  if (gate.cors) applyCors(res, gate.cors);                  // the app origin the gate allowed: the desktop profile's UI, or on a Server a paired device's request (never the console's)
   if (GATE.serve(req, res, gate)) return;                    // /unlock, /api/stepup, /2fa, /api/passkey/*
+  if (gate.route === "device" && DEVICE_API) return DEVICE_API.handle(req, res, gate.url);      // a Server: /api/devices/* (pairing, the challenge, tokens, socket tickets; devices.js)
   if (gate.route === "browser-agent") return LIVEBROWSER.handleAgent(req, res, gate.url, { sendJson });
   if (!ROUTES(req, res, gate.url)) { res.statusCode = 404; res.end(); }      // not reached: the last route takes every path
 });
@@ -329,7 +340,25 @@ server.on("upgrade", (req, socket, head) => {
 });
 // One terminal per socket: output stream out, keystrokes and resize in. Same gates as /ws (identity, second factor, same-origin).
 const tws = new WebSocketServer({ noServer: true, maxPayload: 128 << 10 });
+// The sockets a paired device opened (with a ticket, gate.js): Revoke on the Security page closes them at once (4401), the same moment its tokens stop working.
+const DEVICE_SOCKETS = new Map();      // device id -> Set of sockets
+const SOCKET_MACHINE = new WeakMap();  // socket -> the tailnet machine it was opened from (whois): Revoke of an auto-added device closes that machine's browser sockets too
+const holdDeviceSocket = (ws, req) => {
+  const who = GATE.authorized.identity(req); if (who) SOCKET_MACHINE.set(ws, who.device);
+  const id = GATE.deviceOf(req); if (!id) return;
+  if (!DEVICE_SOCKETS.has(id)) DEVICE_SOCKETS.set(id, new Set());
+  DEVICE_SOCKETS.get(id).add(ws);
+  ws.on("close", () => { const s = DEVICE_SOCKETS.get(id); if (s) { s.delete(ws); if (!s.size) DEVICE_SOCKETS.delete(id); } });
+};
+if (PAIRED) PAIRED.onRevoke((d) => {
+  const shut = (w) => { try { w.close(4401, "This Server removed this device"); } catch {} try { w.terminate(); } catch {} };
+  for (const w of DEVICE_SOCKETS.get(d.id) || []) shut(w);
+  DEVICE_SOCKETS.delete(d.id);
+  // its machine was in BYX_DEVICES only because of this pairing: a browser there is not allowed any more either, so its open sockets go too
+  if (d.autoAdded) for (const w of [...clients, ...tws.clients]) if (SOCKET_MACHINE.get(w) === d.tailnetDevice) shut(w);
+});
 tws.on("connection", (ws, req) => {
+  holdDeviceSocket(ws, req);
   const id = String(new URL(req.url, "http://x").searchParams.get("id") || "");
   const send = (o) => { if (ws.readyState !== 1) return; if (ws.bufferedAmount > 8 << 20) return ws.terminate(); ws.send(wire(o)); };
   const off = /^t\d{1,8}$/.test(id) ? TERMS.attach(id, send) : null;
@@ -349,12 +378,15 @@ wss.on("connection", (ws, req) => {
   const login = String((req && req.headers["tailscale-user-login"]) || "").toLowerCase();
   clients.add(ws);
   if (DESKTOP && GATE.fromShell(req)) { shellClients.add(ws); ws.on("close", () => shellClients.delete(ws)); }
+  holdDeviceSocket(ws, req);
+  ws.send(JSON.stringify({ type: "hello", ...HELLO }));      // the protocol level first (src/protocol.ts): a client too old for it is told and closed when it says its own level
   ws.send(JSON.stringify({ type: "ver", v: VERSION }));      // the page reloads when this differs from the one it first saw (a deploy, which restarts the server)
   ws.send(JSON.stringify({ type: "csrf", token: GATE.csrfToken(req) }));      // the page puts this in every message that changes anything (SG-3)
   ws.on("close", () => clients.delete(ws));
   const reply = (o) => ws.readyState === 1 && ws.send(wire(o));
   ws.on("message", async (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m && m.type === "hello") { if (clientTooOld(m.level)) { reply({ type: "hello", ok: false, error: "this client's protocol level is too old for this Server: update it", ...HELLO }); ws.close(4426, "client too old"); } return; }
     if (!GATE.wsAllowed(req, m, "ws")) return reply({ type: "v2_denied", ...(m.rid !== undefined ? { rid: m.rid } : {}), ok: false, error: "forbidden: reload the page and try again" });   // SG-3: no valid token, nothing happens
     const chk = PROTOCOL.checkClient(m, "ws");                 // after the token (SG-3): a forged message is refused before its shape is looked at
     if (!chk.ok && chk.why !== "unknown_type") { const no = PROTOCOL.refusal(m, chk); if (no) reply(no); return; }     // a known type with a field of the wrong kind gets its family's error; not an object: nothing
@@ -384,6 +416,7 @@ function panicNow() {
   const done = [];
   try { STEP.revokeAll(); done.push("Every unlocked device was locked"); } catch (e) { done.push("Could not lock devices: " + e.message); }
   try { const live = TERMS.list().filter((t) => t.live).length; TERMS.stop(); done.push(live + " terminal" + (live === 1 ? "" : "s") + " stopped (they can be resumed later)"); } catch (e) { done.push("Could not stop terminals: " + e.message); }
+  try { if (PAIRED) { const r = PAIRED.panic(); done.push("Every device access token was cut off; " + r.devices + " paired device" + (r.devices === 1 ? "" : "s") + " must give a fresh code again" + (r.saved ? "" : " (NOT saved: after a restart they would not; revoke them on the Security page)")); } } catch (e) { done.push("Could not cut off the paired devices: " + e.message); }
   try { V2.stop(); } catch {}
   let c = 0; for (const w of [...clients, ...tws.clients]) { try { w.close(1008, "access cut off"); c++; } catch {} }   // the browser's socket and every terminal socket
   done.push(c + " open connection" + (c === 1 ? "" : "s") + " closed");
