@@ -212,6 +212,9 @@ pub struct Entry {
     /// The short code both sides show while the request waits (not a secret: the approval needs the Server's own authenticator).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// This device's name as the Server shows it (what a request asked again sends)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
     pub since: u64,
 }
 
@@ -233,6 +236,7 @@ pub fn read_index(text: &str) -> Vec<Entry> {
     for e in v.get("servers").and_then(|s| s.as_array()).into_iter().flatten() {
         if let Ok(mut e) = serde_json::from_value::<Entry>(e.clone()) {
             e.name = e.name.chars().filter(|c| !c.is_control()).take(60).collect();
+            e.device = e.device.map(|d| device_name(&d, None));
             if e.valid() && !out.iter().any(|x| x.origin == e.origin) && out.len() < MAX_SERVERS { out.push(e); }
         }
     }
@@ -354,8 +358,8 @@ mod tests {
 
     #[test]
     fn the_list_file_keeps_good_entries_only() {
-        let good = Entry { origin: "https://byx.example.ts.net".into(), name: "byx".into(), state: LinkState::Linked, device_id: Some("dev12345".into()), request_id: None, code: None, since: 1 };
-        let pending = Entry { origin: "https://pi.example.ts.net".into(), name: "pi".into(), state: LinkState::Pending, device_id: None, request_id: Some("req12345".into()), code: Some("4F7-K2Q".into()), since: 2 };
+        let good = Entry { origin: "https://byx.example.ts.net".into(), name: "byx".into(), state: LinkState::Linked, device_id: Some("dev12345".into()), request_id: None, code: None, device: None, since: 1 };
+        let pending = Entry { origin: "https://pi.example.ts.net".into(), name: "pi".into(), state: LinkState::Pending, device_id: None, request_id: Some("req12345".into()), code: Some("4F7-K2Q".into()), device: None, since: 2 };
         let text = write_index(&[good.clone(), pending.clone()]);
         assert!(!text.contains("token") && !text.contains("secret"));
         assert_eq!(read_index(&text), vec![good.clone(), pending.clone()]);

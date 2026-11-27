@@ -47,6 +47,12 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// What a pairing request got: a request waiting for approval, or (the same key asking again) the device the Server already paired.
+enum PairAsk {
+    Pending { request_id: String, code: String, expires_at: Value },
+    Paired(String),
+}
+
 struct Inner {
     entries: Vec<Entry>,
     tokens: TokenCache,
@@ -152,6 +158,27 @@ impl Linked {
         json!({ "servers": list, "deviceName": device::device_name("", self.computer.clone()), "os": device::os_key() })
     }
 
+    /// POST /api/devices/pair/start with this key. A key the Server already paired from this machine (its approval was missed) is told its device id.
+    fn ask_pairing(&self, origin: &str, key: &DeviceKey, name: &str) -> Result<PairAsk, Refusal> {
+        let body = json!({ "name": name, "os": device::os_key(), "publicKey": key.public_key() });
+        let (status, text) = self.http.call("POST", &format!("{origin}/api/devices/pair/start"), Some(&body.to_string())).map_err(|e| Refusal::new("unreachable", e))?;
+        match device::answer(status, &text) {
+            Ok(v) => {
+                let request_id = v.get("requestId").and_then(|x| x.as_str()).filter(|s| device::is_id(s, 8, 64)).map(String::from);
+                let code = v.get("code").and_then(|x| x.as_str()).filter(|c| c.len() <= 16 && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')).map(String::from);
+                match (request_id, code) {
+                    (Some(request_id), Some(code)) => Ok(PairAsk::Pending { request_id, code, expires_at: v.get("expiresAt").cloned().unwrap_or(Value::Null) }),
+                    _ => Err(Refusal::new("bad_answer", "The Server's answer had no pairing code.")),
+                }
+            }
+            Err(r) if r.code == "already_paired" => {
+                let id = serde_json::from_str::<Value>(&text).ok().and_then(|v| v.get("deviceId").and_then(|d| d.as_str()).map(String::from)).filter(|s| device::is_id(s, 8, 64));
+                id.map(PairAsk::Paired).ok_or(r)
+            }
+            Err(r) => Err(r),
+        }
+    }
+
     pub fn link_start(&self, address: &str, name: &str) -> Result<Value, Refusal> {
         let origin = self.origin_of(address)?;
         let op = self.op(&origin);
@@ -171,9 +198,8 @@ impl Linked {
         let key = match key { Some(k) => k, None => DeviceKey::generate().map_err(|e| Refusal::new("keychain", e))? };
         self.keys.set(&origin, &key.secret()).map_err(|e| Refusal::new("keychain", format!("The OS keychain did not keep the device key: {e}")))?;
         let name = device::device_name(name, self.computer.clone());
-        let r = self.post(&origin, "/api/devices/pair/start", json!({ "name": name, "os": device::os_key(), "publicKey": key.public_key() }));
-        let v = match r {
-            Ok(v) => v,
+        let asked = match self.ask_pairing(&origin, &key, &name) {
+            Ok(a) => a,
             Err(e) => {
                 // a waiting request that could not be asked again is dropped; a revoked entry stays (it still says why)
                 if old.as_ref().map(|e| e.state) == Some(LinkState::Pending) { self.remove_entry(&origin); }
@@ -181,15 +207,18 @@ impl Linked {
                 return Err(e);
             }
         };
-        let request_id = v.get("requestId").and_then(|x| x.as_str()).filter(|s| device::is_id(s, 8, 64)).map(String::from);
-        let code = v.get("code").and_then(|x| x.as_str()).filter(|c| c.len() <= 16 && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')).map(String::from);
-        let (Some(request_id), Some(code)) = (request_id, code) else {
-            let _ = self.keys.delete(&origin);
-            return Err(Refusal::new("bad_answer", "The Server's answer had no pairing code."));
-        };
-        self.set_entry(Entry { origin: origin.clone(), name: device::server_name(&origin), state: LinkState::Pending, device_id: None, request_id: Some(request_id), code: Some(code.clone()), since: (self.now)() });
         self.lock().tokens.forget(&origin);
-        Ok(json!({ "origin": origin, "code": code, "name": name, "expiresAt": v.get("expiresAt").cloned().unwrap_or(Value::Null) }))
+        let base = Entry { origin: origin.clone(), name: device::server_name(&origin), state: LinkState::Pending, device_id: None, request_id: None, code: None, device: Some(name.clone()), since: (self.now)() };
+        match asked {
+            PairAsk::Pending { request_id, code, expires_at } => {
+                self.set_entry(Entry { request_id: Some(request_id), code: Some(code.clone()), ..base });
+                Ok(json!({ "origin": origin, "code": code, "name": name, "expiresAt": expires_at }))
+            }
+            PairAsk::Paired(id) => {
+                self.set_entry(Entry { state: LinkState::Linked, device_id: Some(id), ..base });
+                Ok(json!({ "origin": origin, "code": Value::Null, "name": name, "linked": true }))
+            }
+        }
     }
 
     pub fn link_status(&self, origin: &str) -> Result<Value, Refusal> {
@@ -205,7 +234,22 @@ impl Linked {
         };
         let v = match self.get(&origin, &format!("/api/devices/pair/status?id={rid}")) {
             Ok(v) => v,
-            Err(r) if r.code == "not_found" => return gone("expired"),
+            Err(r) if r.code == "not_found" => {
+                // the Server no longer has the request (it was answered more than 10 minutes ago, or the Server restarted): ask again with the same key. A device
+                // it already paired is told its id; otherwise a new request (and code) waits. Nothing is deleted on a not_found alone: the approval may have happened.
+                let Some(key) = self.key(&origin)? else { return gone("expired") };
+                let name = e.device.clone().unwrap_or_else(|| device::device_name("", self.computer.clone()));
+                return match self.ask_pairing(&origin, &key, &name)? {
+                    PairAsk::Paired(id) => {
+                        self.set_entry(Entry { state: LinkState::Linked, device_id: Some(id), request_id: None, code: None, since: (self.now)(), ..e });
+                        Ok(json!({ "state": "linked" }))
+                    }
+                    PairAsk::Pending { request_id, code, .. } => {
+                        self.set_entry(Entry { request_id: Some(request_id), code: Some(code.clone()), ..e });
+                        Ok(json!({ "state": "pending", "code": code }))
+                    }
+                };
+            }
             Err(r) => return Err(r),
         };
         match v.get("state").and_then(|s| s.as_str()) {
@@ -501,11 +545,15 @@ mod tests {
             match (method, path.split('?').next().unwrap()) {
                 ("POST", "/api/devices/pair/start") => {
                     assert_eq!(b["os"], device::os_key());
+                    if w.paired && w.public_key.as_deref() == b["publicKey"].as_str() {
+                        return Ok((409, json!({ "ok": false, "code": "already_paired", "error": "already paired", "deviceId": "dev1234567" }).to_string()));
+                    }
                     w.public_key = Some(b["publicKey"].as_str().unwrap().to_string());
                     w.state = "pending".into();
                     ok(json!({ "ok": true, "requestId": "req1234567", "code": "4F7-K2Q", "expiresAt": 9 }))
                 }
                 ("GET", "/api/devices/pair/status") => {
+                    if w.state == "forgotten" { return no(404, "not_found"); }
                     assert!(path.ends_with("?id=req1234567"));
                     if w.state == "approved" { ok(json!({ "ok": true, "state": "approved", "deviceId": "dev1234567" })) } else { ok(json!({ "ok": true, "state": w.state })) }
                 }
@@ -581,6 +629,30 @@ mod tests {
             assert_eq!(k.get(O).unwrap(), None);
             assert_eq!(l.links()["servers"].as_array().unwrap().len(), 0);
         }
+    }
+
+    #[test]
+    fn an_approval_the_desktop_missed_is_found_again() {
+        // approved while the app was closed, and the Server has since dropped the answered request (or restarted): the same key asks again and is told its id
+        let (l, s, k) = setup();
+        l.link_start(O, "Laptop").unwrap();
+        let key = k.get(O).unwrap();
+        { let mut w = s.0.lock().unwrap(); w.paired = true; w.state = "forgotten".into(); }
+        assert_eq!(l.link_status(O).unwrap()["state"], "linked");
+        assert_eq!(k.get(O).unwrap(), key, "the same key, never deleted on a not_found");
+        assert!(l.access_token(O, false).is_ok());
+        // a request that really ran out: a new one waits, with its code
+        let (l, s, k) = setup();
+        l.link_start(O, "").unwrap();
+        s.0.lock().unwrap().state = "forgotten".into();
+        let st = { let r = l.link_status(O); s.0.lock().unwrap().state = "pending".into(); r.unwrap() };
+        assert_eq!(st["state"], "pending");
+        assert_eq!(st["code"], "4F7-K2Q");
+        assert!(k.get(O).unwrap().is_some());
+        // Link again on a waiting entry whose approval was missed: linked at once
+        { let mut w = s.0.lock().unwrap(); w.paired = true; }
+        assert_eq!(l.link_start(O, "").unwrap()["linked"], true);
+        assert_eq!(l.links()["servers"][0]["state"], "linked");
     }
 
     #[test]

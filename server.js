@@ -355,7 +355,8 @@ if (PAIRED) PAIRED.onRevoke((d) => {
   for (const w of DEVICE_SOCKETS.get(d.id) || []) shut(w);
   DEVICE_SOCKETS.delete(d.id);
   // its machine was in BYX_DEVICES only because of this pairing: a browser there is not allowed any more either, so its open sockets go too
-  if (d.autoAdded) for (const w of [...clients, ...tws.clients]) if (SOCKET_MACHINE.get(w) === d.tailnetDevice) shut(w);
+  // (unless another device paired from that machine still keeps it in)
+  if (d.autoAdded && !PAIRED.tailnetNames().includes(d.tailnetDevice)) for (const w of [...clients, ...tws.clients]) if (SOCKET_MACHINE.get(w) === d.tailnetDevice) shut(w);
 });
 tws.on("connection", (ws, req) => {
   holdDeviceSocket(ws, req);

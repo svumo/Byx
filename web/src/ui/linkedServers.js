@@ -14,7 +14,15 @@ export function createLinkedServers({ shell, provider }) {
   let deviceName = "", address = "", name = "", nameTouched = false, err = "", busy = "";
   /** @type {import("../lib/linkedServers.js").LinkStep | null} */ let step = null;
   const codes = new Map();      // origin -> the re-confirm code typed so far (a redraw must not wipe it)
-  const flow = createLinkFlow({ shell, onUpdate: (s) => { step = s.step === "cancelled" ? null : s; if (s.step !== "checking" && s.step !== "code") provider.refresh(); draw(); } });
+  let polled = "";
+  const flow = createLinkFlow({ shell, onUpdate: (s) => {
+    step = s.step === "cancelled" ? null : s;
+    const busyFlow = s.step === "checking" || s.step === "code";
+    if (polled && !busyFlow) { provider.polling(polled, false); polled = ""; }
+    if (busyFlow && s.origin && !polled) { polled = s.origin; provider.polling(polled, true); }
+    if (!busyFlow) provider.refresh();
+    draw();
+  } });
   provider.watch(() => draw());
 
   const act = async (/** @type {string} */ key, /** @type {() => Promise<unknown>} */ fn) => {
@@ -27,7 +35,8 @@ export function createLinkedServers({ shell, provider }) {
   function row(/** @type {any} */ m) {
     const kids = [h("div", { class: "ls-head" }, h("b", null, m.name), h("span", { class: "ls-addr mono" }, m.origin)), h("p", { class: "set-p ls-state" + (m.status === "revoked" || m.state === "revoked" ? " ls-bad" : "") }, linkText(m))];
     const btns = [];
-    if (m.state === "pending") btns.push(h("button", { class: "btn btn--ghost", type: "button", disabled: !!busy, onClick: () => act("x" + m.origin, () => provider.unlink(m.origin)) }, "Cancel"));
+    // the request the Link flow below is waiting on: its Cancel is the flow's (so the flow stops cleanly)
+    if (m.state === "pending") btns.push(h("button", { class: "btn btn--ghost", type: "button", disabled: !!busy, onClick: () => (m.origin === polled ? flow.cancel() : act("x" + m.origin, () => provider.unlink(m.origin))) }, "Cancel"));
     else if (m.status === "revoked" || m.state === "revoked") {
       btns.push(h("button", { class: "btn btn--primary", type: "button", disabled: !!busy || !!step, onClick: () => linkAgain(m.origin) }, "Link again"));
       btns.push(h("button", { class: "btn btn--ghost", type: "button", disabled: !!busy, onClick: () => act("x" + m.origin, () => provider.unlink(m.origin)) }, "Remove"));
