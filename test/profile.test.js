@@ -164,3 +164,42 @@ test("start.js refuses the desktop profile (it sets up a Server; Byx Desktop's a
   assert.equal(r.code, 1); assert.match(errs.join("\n"), /Refusing to start/);
   await assert.rejects(run([], { env: { BYX_PROFILE: "bogus" }, err: () => {}, out: () => {} }), (e) => e.code === "bad_profile");
 });
+
+test("Files tab, desktop: a chat's worktree under <data>/worktrees opens on every OS's app-data layout, though ~/AppData and ~/.config are protected; the rest stays shut", { skip: process.platform === "win32" && "os.homedir() follows USERPROFILE there" }, (t) => {
+  const F = require("../v2/files"), d = tmp(t), home = path.join(d, "home");
+  const saved = process.env.HOME; process.env.HOME = home; t.after(() => { process.env.HOME = saved; });
+  const layouts = { win32: ["AppData", "Local", "Byx"], darwin: ["Library", "Application Support", "Byx"], linux: [".local", "share", "byx-desktop"], "linux .config": [".config", "byx-desktop"] };
+  const isDenied = (e) => e.code === "too_broad" || e.code === "denied";
+  for (const [os_, parts] of Object.entries(layouts)) {
+    const data = path.join(home, ...parts), wt = path.join(data, "worktrees"), chat = path.join(wt, "chat1"), side = path.join(path.dirname(data), "other");
+    fs.mkdirSync(chat, { recursive: true }); fs.mkdirSync(side, { recursive: true });
+    fs.writeFileSync(path.join(chat, "a.txt"), "hi"); fs.writeFileSync(path.join(data, "mcp.json"), "{}"); fs.writeFileSync(path.join(side, "s.txt"), "secret");
+    fs.symlinkSync(path.join(data, "mcp.json"), path.join(chat, "back.json"));
+    const prot = F.protectedDirs({ desktop: true, dataDir: data, worktreeRoot: wt, termsDir: path.join(data, "terminals"), chromeBase: path.join(data, "chrome-profiles"), env: {}, home });
+    assert.equal(F.readFile(chat, "a.txt", prot).text, "hi", os_ + ": the chat's own file");
+    assert.deepEqual(F.browse(chat, "", prot).entries.map((e) => e.name).sort(), ["a.txt"], os_ + ": the link back into the data folder is not listed");
+    assert.throws(() => F.readFile(chat, "back.json", prot), isDenied, os_ + ": nor read");
+    assert.throws(() => F.readFile(data, "mcp.json", prot), isDenied, os_ + ": the rest of the data folder stays shut");
+    assert.throws(() => F.readFile(side, "s.txt", prot), isDenied, os_ + ": and so does the rest of the app-data parent");
+    const server = F.protectedDirs({ desktop: false, dataDir: data, worktreeRoot: wt, env: {}, home });
+    assert.throws(() => F.readFile(chat, "a.txt", server), isDenied, os_ + ": a Server keeps the whole data folder shut");
+    const elsewhere = path.join(data, "wt2"); fs.mkdirSync(path.join(elsewhere, "c"), { recursive: true }); fs.writeFileSync(path.join(elsewhere, "c", "b.txt"), "x");
+    assert.throws(() => F.readFile(path.join(elsewhere, "c"), "b.txt", F.protectedDirs({ desktop: true, dataDir: data, worktreeRoot: elsewhere, env: {}, home })), isDenied, os_ + ": the hole is exactly <data>/worktrees");
+    assert.throws(() => F.readFile(chat, "a.txt", F.protectedDirs({ desktop: true, dataDir: data, worktreeRoot: data, env: {}, home })), isDenied, os_ + ": a worktree root at the data folder opens nothing");
+  }
+});
+
+test("Files tab, desktop: a <data>/worktrees that is a link out of the data folder opens no hole (real paths decide)", { skip: process.platform === "win32" && "os.homedir() follows USERPROFILE there" }, (t) => {
+  const F = require("../v2/files"), d = tmp(t), home = path.join(d, "home"), data = path.join(home, ".config", "byx-desktop"), gh = path.join(home, ".config", "gh");
+  const saved = process.env.HOME; process.env.HOME = home; t.after(() => { process.env.HOME = saved; });
+  fs.mkdirSync(path.join(gh, "chat1"), { recursive: true }); fs.writeFileSync(path.join(gh, "chat1", "hosts.yml"), "token"); fs.mkdirSync(data, { recursive: true });
+  fs.symlinkSync(gh, path.join(data, "worktrees"));
+  const prot = F.protectedDirs({ desktop: true, dataDir: data, worktreeRoot: path.join(data, "worktrees"), env: {}, home });
+  assert.ok(prot.every((q) => typeof q === "string"), "no exception is made");
+  assert.throws(() => F.readFile(path.join(data, "worktrees", "chat1"), "hosts.yml", prot), (e) => e.code === "too_broad" || e.code === "denied");
+  const data2 = path.join(home, ".local", "share", "byx-desktop"), shared = path.join(data2, "shared", "x");      // nor a link to another folder inside the data folder
+  fs.mkdirSync(shared, { recursive: true }); fs.writeFileSync(path.join(shared, "s.json"), "{}"); fs.symlinkSync(path.join(data2, "shared"), path.join(data2, "worktrees"));
+  const prot2 = F.protectedDirs({ desktop: true, dataDir: data2, worktreeRoot: path.join(data2, "worktrees"), env: {}, home });
+  assert.ok(prot2.every((q) => typeof q === "string"), "no exception for a link inside the data folder either");
+  assert.throws(() => F.readFile(path.join(data2, "worktrees", "x"), "s.json", prot2), (e) => e.code === "too_broad" || e.code === "denied");
+});

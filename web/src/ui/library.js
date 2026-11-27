@@ -25,7 +25,9 @@ export function createLibrary({ getState, setState, openAttach, refreshAttach, s
   const tabSet = TABS, tabKey = "byx.v2.lib.tab";
   const savedTab = ls.get(tabKey, tabSet[0][0]);
   let tab = tabSet.some(([id]) => id === savedTab) ? savedTab : tabSet[0][0], sel = {}, chipSel = { skill: "all", prompt: "all", mcp: "all" }, q = "", sub = "where";
-  const L = { skill: null, library: null, prompts: [], mcp: [] };      // null = not loaded yet
+  const L = { skill: null, library: null, prompts: [], mcp: [], mcpFile: "" };      // null = not loaded yet; mcpFile: the file the server reads (the desktop profile's is under its data folder, not ~/.byx)
+  // The MCP list's file as the server names it, set apart (a path is not prose: a "Byx" folder in it is not the brand name); no default is guessed until the server has said (a Server's and the desktop profile's differ).
+  const mcpWhere = (lead, tail) => (L.mcpFile ? [...byxText(lead), h("span", { class: "mono" }, L.mcpFile), ...byxText(tail)] : byxText(lead + "the file named by BYX_MCP" + tail));
   let edit = null, editEl = null;                                                          // the open new/edit prompt form: { id|null, title, body }; editEl is built once so a background redraw never eats what is being typed
   const text = new Map();                                                                  // "type\0id" -> loaded text result
   let loadedAt = 0, loading = false, last = null;
@@ -45,7 +47,7 @@ export function createLibrary({ getState, setState, openAttach, refreshAttach, s
     loading = true;
     const [sk, mcp, lib, pr] = await Promise.all([loadSkills(), loadMcp(), loadLibrary(), loadPrompts()]);
     if (pr) L.prompts = pr;
-    L.skill = sk || []; L.mcp = mcp || []; L.library = lib || { items: [], counts: {}, exists: false };
+    L.skill = sk || []; L.mcp = (mcp && mcp.servers) || []; L.mcpFile = (mcp && mcp.file) || ""; L.library = lib || { items: [], counts: {}, exists: false };
     loadedAt = Date.now(); loading = false; render();
   }
 
@@ -124,7 +126,7 @@ export function createLibrary({ getState, setState, openAttach, refreshAttach, s
     const box = rows; clear(box);
     if (L.skill === null) { box.append(h("div", { class: "empty-note" }, "Loading…")); return; }
     const list = visible(st);
-    if (!list.length) box.append(h("div", { class: "empty-note" }, ...byxText(q ? "Nothing matches " + q : tab === "skill" ? "No skills found on this machine." : tab === "mcp" ? "No MCP servers are listed. The list is read from the file named by BYX_MCP (default ~/.byx/mcp.json)." : "The prompt library is empty or not installed.")));
+    if (!list.length) box.append(h("div", { class: "empty-note" }, ...(!q && tab === "mcp" ? mcpWhere("No MCP servers are listed. The list is read from ", ".") : byxText(q ? "Nothing matches " + q : tab === "skill" ? "No skills found on this machine." : "The prompt library is empty or not installed."))));
     if (tab === "skill" && list.length) box.append(h("p", { class: "lib-rule" }, RULES.skills));
     const buckets = tab === "skill" ? groupSkills(list) : [{ label: "", items: list }], restoring = tab === "skill" && chipSel.skill === "archived";
     for (const bucket of buckets) {
@@ -244,7 +246,7 @@ export function createLibrary({ getState, setState, openAttach, refreshAttach, s
         h("div", { class: "ld-tree" }, h("div", { class: "ld-th" }, h("b", null, "Can start"), h("span", null, "The definition has a command or address and every variable it needs is set")),
           h("div", { class: "live-i" }, h("span", { class: "live-m" }, h("b", null, "Ready"), h("small", null, "This list is read-only here")), ok(s.valid !== false && !(s.missingEnv || []).length)),
           h("div", { class: "ld-th", style: { marginTop: "14px" } }, h("b", null, "Environment"), h("span", null, "Secrets stay as ${NAME} references; values are never shown")), ...env),
-        h("div", { class: "ld-side" }, h("div", { class: "legend" }, h("b", null, "Where this list comes from"), h("p", null, ...byxText("One JSON file with an mcpServers map, the same shape Claude Code's .mcp.json uses. Set BYX_MCP to use another file (default ~/.byx/mcp.json). Nothing here edits it."))))));
+        h("div", { class: "ld-side" }, h("div", { class: "legend" }, h("b", null, "Where this list comes from"), h("p", null, ...mcpWhere("One JSON file with an mcpServers map, the same shape Claude Code's .mcp.json uses, read from ", ". Set BYX_MCP to use another file. Nothing here edits it."))))));
   }
 
   function drawWhere(body, st, cur) {
