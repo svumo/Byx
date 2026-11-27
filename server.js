@@ -199,7 +199,9 @@ const V2 = require("./v2").createV2({
   accountStore: ACCOUNT_STORE,                                                           // Settings: the logins of Claude Code, Copilot and Codex (/api/v2/logins)
   liveBrowser: LIVEBROWSER,                                                              // the Browser tab (v2_web_* ws messages)
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state
-  panic: (o) => panicNow(o),                                                             // Security screen: "Cut off access" (v2/security.js)
+  panic: PROFILE === "desktop" ? null : (o) => panicNow(o),                              // Security screen: "Cut off access" (v2/security.js); the desktop profile shows the audit log only
+  // Notifications: a Server sends Web Push (v2/push.js); the desktop profile has none and tells the connected window instead, which shows a native notification.
+  pushSender: PROFILE === "desktop" ? (_sub, payload) => bcast({ type: "v2_notify", ...JSON.parse(payload) }) : null,
   sysStats: SYS,                                                                         // Settings > Server usage (/api/v2/server-usage, v2_server_usage_sub)
   mcpFile: MCP_FILE, worktreeRoot: WT_ROOT,                                               // Library > MCP and the chats' worktrees: DIRS.own unless BYX_MCP / BYX_WT_ROOT say otherwise
   log: LOG.scoped("v2"),

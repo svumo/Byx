@@ -5,6 +5,7 @@
 //   POST /api/v2/security/panic  { confirm: "cut off access" }: lock every device, stop every terminal, close every connection (see server.js panicNow)
 // The audit log is an append-only JSON-lines file (data/audit.jsonl) of things that matter: unlock/lock, refused access, setup changes, panic.
 // Entries are { at, kind, what, who, res }. Text from outside is cut to one short line and never rendered as markup by the UI.
+// auditOnly (the desktop profile, src/profile.ts): GET answers { profile: "desktop", audit, about } and nothing else; lock and panic are 404 (no second factor to lock, and Quit stops everything).
 const fs = require("fs"), path = require("path");
 const { createRoutes } = require("../http-kit");
 const { clearCookie } = require("../stepup");
@@ -29,7 +30,7 @@ const CHECKLIST = [
   { id: "back", title: "Bring it back", note: "Start Byx again, then add the tailscale serve entries again (see SECURITY.md)." },
 ];
 
-function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf = () => "", panic = null, log = () => {}, now = Date.now, bcast = () => {}, uptime = () => process.uptime() }) {
+function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf = () => "", panic = null, auditOnly = false, log = () => {}, now = Date.now, bcast = () => {}, uptime = () => process.uptime() }) {
   const file = path.join(dataDir, "audit.jsonl");
   // When THIS process started (the Security screen says "restarted 3 min ago").
   const aboutInfo = () => ({ startedAt: Math.round(now() - uptime() * 1000) });
@@ -81,6 +82,7 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
   const api = createRoutes({ send: sendJson, needPost, onError: (res, e) => { const msg = ONE(e && e.message, 160); sendJson(res, /^bad json|too large/.test(msg) ? 400 : 500, { ok: false, error: msg }); } });
   api.get("/api/v2/security", (req, res) => {
     const all = load();
+    if (auditOnly) return sendJson(res, 200, { ok: true, profile: "desktop", audit: all.slice(-60).reverse(), about: aboutInfo() });
     return sendJson(res, 200, { ok: true, unlock: unlockInfo(req), audit: all.slice(-60).reverse(), checklist: CHECKLIST, panicReady: typeof panic === "function", about: aboutInfo() });
   });
   api.post("/api/v2/security/lock", (req, res) => {
@@ -106,6 +108,7 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
     return sendJson(res, 200, { ok: true, actions: actions || [], checklist: CHECKLIST });
   });
   async function handleApi(req, res, url) {
+    if (auditOnly && url.pathname !== "/api/v2/security") return sendJson(res, 404, { ok: false, error: "not found" });
     if (await api.handle(req, res, url)) return;
     return sendJson(res, 404, { ok: false, error: "not found" });
   }

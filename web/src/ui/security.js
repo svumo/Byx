@@ -1,5 +1,6 @@
 // Security: the audit log, the unlock state and the panic switch.
 // Real sources only: GET /api/v2/security (unlock, audit, checklist), POST /api/v2/security/lock and /panic.
+// Byx Desktop's engine answers { profile: "desktop", audit, about } only: the page then shows the audit log alone (no unlock, no panic switch, no authenticator link).
 // Text from the server (logins) goes in as text nodes only.
 import { byxText } from "../lib/brand.js";
 import { menuButton } from "../components.js";
@@ -11,14 +12,15 @@ import { clock, unlockText, aboutText, confirmOk, CONFIRM_WORDS, RES_COLOR, RES_
 export function createSecurity({ getState }) {
   let data = null, err = "", loading = false, timer = 0, asking = false, showList = false, done = null, busy = false, typed = "", typedCode = "";
   const body = h("div", { class: "sc-body" });
-  const pill = h("span", { class: "sc-pill" });
+  const pill = h("span", { class: "sc-pill" }), sub = h("span", null, "Who is unlocked, and what has happened");
   const lockBtn = h("button", { class: "btn qc-btnsm", type: "button", onClick: () => lockNow() }, "Lock now");
   const head = h("header", { class: "page-head" },
     menuButton(),
-    h("div", { class: "page-title" }, h("b", null, "Security"), h("span", null, "Who is unlocked, and what has happened")),
+    h("div", { class: "page-title" }, h("b", null, "Security"), sub),
     h("span", { class: "grow" }), pill, lockBtn);
   const el = h("section", { class: "page security", "aria-label": "Security" }, head, h("div", { class: "page-body sc-page" }, body));
 
+  const auditOnly = () => !!(data && data.profile === "desktop");
   async function load() {
     if (loading) return; loading = true;
     const s = await getJson("/api/v2/security");
@@ -42,6 +44,8 @@ export function createSecurity({ getState }) {
   }
 
   function drawPill() {
+    if (auditOnly()) { pill.hidden = true; lockBtn.hidden = true; sub.textContent = "What has happened"; return; }
+    pill.hidden = false; sub.textContent = "Who is unlocked, and what has happened";
     const u = data && data.unlock, ok = !!(u && u.enabled && u.unlocked);
     pill.className = "sc-pill" + (ok ? " sc-pill--ok" : "");
     clear(pill); put(pill, icon("lock", 14), unlockText(u));
@@ -83,7 +87,7 @@ export function createSecurity({ getState }) {
     const left = h("div", { class: "sc-col sc-col--main" },
       h("div", { class: "sc-sec" }, h("span", { class: "sec-title" }, "Audit log")),
       h("div", { class: "sc-list" }, ...(data.audit.length ? data.audit.map(row) : [empty("Nothing logged yet.")])));
-    const right = h("div", { class: "sc-col" },
+    const right = auditOnly() ? null : h("div", { class: "sc-col" },
       drawPanic(),
       h("a", { class: "sc-link", href: "/2fa", target: "_blank", rel: "noopener" }, "Set up or change your authenticator and passkeys"));
     put(body, err ? h("div", { class: "qc-err", role: "alert" }, err) : null, data.about ? h("div", { class: "sc-about mono", "aria-label": "What is running" }, aboutText(data.about)) : null, h("div", { class: "sc-grid" }, left, right));

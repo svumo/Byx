@@ -117,7 +117,9 @@ export type WsServerMessage =
   | { type: "v2_web_log"; id: string; entry: WebLogEntry }
   | ({ type: "v2_web_error"; id: string; error: string } & Answer)
   /** Server usage (v2/server-usage.js), only to a socket that sent v2_server_usage_sub on: a live snapshot every 5 s, and a minute point once a minute. */
-  | { type: "v2_server_usage"; snapshot?: Snapshot; minute?: MinutePoint };
+  | { type: "v2_server_usage"; snapshot?: Snapshot; minute?: MinutePoint }
+  /** Desktop profile only (v2/push.js local mode): a notification for the window to show natively, sent to every connected socket. Never transcript text. */
+  | { type: "v2_notify"; kind: "needs_you" | "failed" | "review" | "finished"; title: string; body: string; url: string; tag: string };
 export type WsServerType = WsServerMessage["type"];
 export type ServerMessageOf<K extends WsServerType> = Extract<WsServerMessage, { type: K }>;
 

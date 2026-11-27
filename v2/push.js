@@ -30,7 +30,10 @@ function validSubscription(s) {
 }
 
 // sender(subscription, payloadString, options) -> Promise; throws an error with .statusCode when the push service refuses. Default: web-push.
-function createPush({ dataDir, getPrefs = () => ({ ...NOTIFY_DEFAULTS }), sender = null, allowEndpoint = okEndpoint, now = Date.now, log = () => {}, subject = process.env.BYX_PUSH_SUBJECT || "mailto:byx@localhost.invalid" }) {
+// local: the desktop profile (src/profile.ts). No Web Push at all: no VAPID keys, no subscriptions, no push service is ever called. notify() checks this computer's own
+// prefs (the "local" login) and hands the payload once to sender(null, payload, options), which tells the connected window (a v2_notify message, see v2/index.js).
+function createPush({ dataDir, getPrefs = () => ({ ...NOTIFY_DEFAULTS }), sender = null, local = false, allowEndpoint = okEndpoint, now = Date.now, log = () => {}, subject = process.env.BYX_PUSH_SUBJECT || "mailto:byx@localhost.invalid" }) {
+  if (local && typeof sender !== "function") throw new Error("push: the local mode needs a sender");
   const vapidFile = path.join(dataDir, "push-vapid.json"), subsFile = path.join(dataDir, "push-subs.json");
   let vapid = null, subs = null, lib, libErr = null;
   const recent = new Map();                                      // tag -> time last sent
@@ -63,6 +66,7 @@ function createPush({ dataDir, getPrefs = () => ({ ...NOTIFY_DEFAULTS }), sender
   }
 
   function subscribe(login, subscription) {
+    if (local) return { ok: false, error: "no web push on this computer" };
     const s = validSubscription(subscription); if (!s) return { ok: false, error: "bad subscription" };
     if (!allowEndpoint(s.endpoint)) return { ok: false, error: "that push service is not accepted" };
     const all = allSubs(), k = loginKey(login), list = (all[k] || []).filter((x) => x.endpoint !== s.endpoint);
@@ -83,6 +87,12 @@ function createPush({ dataDir, getPrefs = () => ({ ...NOTIFY_DEFAULTS }), sender
     if (recent.has(key) && t - recent.get(key) < DEDUPE_MS) return { sent: 0, failed: 0, skipped: "duplicate" };
     for (const [k, at] of recent) if (t - at >= DEDUPE_MS) recent.delete(k);
     const wants = (l) => { try { return !!{ ...NOTIFY_DEFAULTS, ...getPrefs(l) }[pref]; } catch { return !!NOTIFY_DEFAULTS[pref]; } };
+    if (local) {
+      if (!wants("")) return { sent: 0, failed: 0, skipped: "turned off" };
+      recent.set(key, t);
+      try { await sender(null, JSON.stringify({ title: String(title).slice(0, 100), body: String(body).slice(0, 200), url, tag: key, kind }), { local: true }); return { sent: 1, failed: 0 }; }
+      catch (e) { log("push: local notify failed: " + String((e && e.message) || e).slice(0, 80)); return { sent: 0, failed: 1 }; }
+    }
     const logins = Object.keys(allSubs()).filter(wants);
     if (!logins.length) return { sent: 0, failed: 0, skipped: "nobody subscribed" };
     recent.set(key, t);
@@ -120,11 +130,12 @@ function createPush({ dataDir, getPrefs = () => ({ ...NOTIFY_DEFAULTS }), sender
   api.post("/api/v2/push/unsubscribe", async (req, res, url, _m, { readJson, loginOf, sendJson }) => { const m = await readJson(req, 8192); return sendJson(res, 200, unsubscribe(loginOf(req), m.endpoint)); });
   api.post("/api/v2/push/test", async (req, res, url, _m, { readJson, loginOf, sendJson }) => { await readJson(req, 8192); const r = await test(loginOf(req)); return sendJson(res, 200, { ok: true, ...r }); });
   async function handleApi(req, res, url, ctx) {
-    if (await api.handle(req, res, url, ctx)) return;
+    if (!local && await api.handle(req, res, url, ctx)) return;      // the local mode has no Web Push routes: every /api/v2/push/* path is a 404
+
     return ctx.sendJson(res, 404, { ok: false, error: "not found" });
   }
 
-  return { notify, subscribe, unsubscribe, test, handleApi, count, publicKey: () => keys().publicKey, available, _recent: recent, get libError() { return libErr; } };
+  return { notify, subscribe, unsubscribe, test, handleApi, count, local, publicKey: () => keys().publicKey, available, _recent: recent, get libError() { return libErr; } };
 }
 
 module.exports = { createPush, generateKeys, validSubscription, okEndpoint, KIND_PREF };

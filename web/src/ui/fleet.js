@@ -32,10 +32,10 @@ export function showServerDetail(s, refreshLists, moveTo) {      // moveTo(ancho
     if (!d || !d.ok) { body.append(h("p", { class: "srvd-bad" }, "Could not load the details" + (d && d.error ? ": " + d.error : "") + ".")); return; }
     const st = d.status, v = serverState({ status: st }), sv = d.server;
     body.append(h("p", { class: "srvd-head" }, statusDot(v.ok ? "running" : v.tried ? "failed" : "idle", v.label), " ", h("b", null, v.ok ? "Reachable" : v.tried ? (st.state === "error" ? "Connected, but the check failed" : "Not reachable") : "Not checked yet")));
-    if (!st) { body.append(h("p", { class: "empty-note" }, "This server has not been checked yet. Press Check now (a server is only contacted when you ask).")); return; }
+    if (!st) { body.append(h("p", { class: "empty-note" }, "This SSH host has not been checked yet. Press Check now (a host is only contacted when you ask).")); return; }
     if (st.error) body.append(h("p", { class: "srvd-err" }, st.error));
     if (d.hint) body.append(h("p", { class: "srvd-hint" }, d.hint));
-    put(body, row("Server", (sv.user ? sv.user + "@" : "") + sv.host + (sv.port && sv.port !== 22 ? ":" + sv.port : "") + (sv.proxied ? " (via a jump host)" : "") + (sv.key ? " · key " + sv.key : "")),
+    put(body, row("Host", (sv.user ? sv.user + "@" : "") + sv.host + (sv.port && sv.port !== 22 ? ":" + sv.port : "") + (sv.proxied ? " (via a jump host)" : "") + (sv.key ? " · key " + sv.key : "")),
       "project" in sv ? row("Opens in", sv.project ? sv.project : "nothing set: it runs its own command on connect") : null,
       row("Last checked", stamp(st.at)), row("In this state since", stamp(st.since)),
       st.state !== "online" ? row("Failed checks in a row", String(st.fails || 1)) : null, st.state !== "online" ? row("Last time it worked", stamp(st.lastOk)) : null,
@@ -138,17 +138,17 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
 
   // ---- servers strip
   function serversStrip(st) {
-    const wrap = h("div", { class: "srvstrip" }, h("span", { class: "sec-title" }, "Servers"));
+    const wrap = h("div", { class: "srvstrip" }, h("span", { class: "sec-title" }, "SSH hosts"));
     const liveOn = stateFilter === "live";
     wrap.append(chip({ label: "This computer", dot: st.conn === "open" ? "var(--live)" : "var(--rest)", mono: String(agentsOf(st).filter((a) => a.live).length) + " live", on: liveOn, title: liveOn ? "Showing live agents only. Click to show all" : "Click to show live agents only", onClick: () => setState(liveOn ? "all" : "live") }));
     for (const s of st.servers) {
       const { ok, tried, label, at } = serverState(s);
       const c = chip({ label: s.alias, mono: "project" in s ? (s.project ? "folder" : "command") : "", dot: ok ? "var(--live)" : tried ? "var(--err)" : "var(--rest)", onClick: () => showServerDetail(s, refreshLists),
-        title: (s.user ? s.user + "@" : "") + s.host + (s.port && s.port !== 22 ? ":" + s.port : "") + ("project" in s ? (s.project ? " · opens a folder on the server: " + s.project : " · runs its own command on connect") : "") + " · " + label + (at ? " · checked " + relTime(at) : "") + " · click for the full result" });
+        title: (s.user ? s.user + "@" : "") + s.host + (s.port && s.port !== 22 ? ":" + s.port : "") + ("project" in s ? (s.project ? " · opens a folder on the host: " + s.project : " · runs its own command on connect") : "") + " · " + label + (at ? " · checked " + relTime(at) : "") + " · click for the full result" });
       const b = h("button", { class: "linkbtn", type: "button", disabled: !!s.busy, onClick: async (e) => { e.currentTarget.disabled = true; e.currentTarget.textContent = "Checking…"; await checkServer(s.alias); refreshLists(); } }, s.busy ? "Checking…" : "Check");
       wrap.append(h("span", { class: "srvitem" }, c, b));
     }
-    if (!st.servers.length) wrap.append(h("span", { class: "empty-note" }, "No ssh servers in ~/.ssh/config."), button("Add a server", { onClick: () => openAddServer({ refreshLists }) }));
+    if (!st.servers.length) wrap.append(h("span", { class: "empty-note" }, "No SSH hosts in ~/.ssh/config."), button("Add an SSH host", { onClick: () => openAddServer({ refreshLists }) }));
     return wrap;
   }
 

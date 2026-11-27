@@ -1,5 +1,5 @@
-// The sidebar's Servers section (ui/sidebar.js): "This computer" with "N of 4 running" (the terminal cap, BYX_MAX_TERMINALS) and the
-// connection dot, then the ssh servers, in the order the person dragged them and in their folders (lib/sidebarPrefs.js). This computer, loose servers and
+// The sidebar's SSH hosts section (ui/sidebar.js; called "Servers" before Byx Desktop, and still "servers" in its keys and prefs): "This computer" with "N of 4 running" (the terminal cap, BYX_MAX_TERMINALS) and the
+// connection dot, then the ssh hosts, in the order the person dragged them and in their folders (lib/sidebarPrefs.js). This computer, loose servers and
 // folders are all top-level rows and can sit in any order. + Add offers a server or a folder.
 // Only a server's (i) opens its result; nothing here contacts a server on its own.
 import { h } from "../lib/dom.js";
@@ -13,7 +13,7 @@ import { openAddServer } from "./addServer.js";
 
 const FOLDERS_CLOSED_KEY = "byx.v2.sidebar.foldersClosed";      // which server folders are folded, kept in this browser
 
-/** The Servers section's own state across redraws: what is being dragged, the New folder box, the folded folders. sb: the sidebar (sidebar.js). */
+/** The SSH hosts section's own state across redraws: what is being dragged, the New folder box, the folded folders. sb: the sidebar (sidebar.js). */
 export function createServers(sb) {
   let srvDrag = null, folderDrag = null, homeDrag = false, adding = false, err = "";
   let foldersClosed = new Set(); try { const v = JSON.parse(localStorage.getItem(FOLDERS_CLOSED_KEY) || "[]"); if (Array.isArray(v)) foldersClosed = new Set(v.map(String)); } catch { /* all open */ }
@@ -23,13 +23,13 @@ export function createServers(sb) {
     else if (e.key === "Enter") { e.preventDefault(); const r = addFolder(sb.layout(), input.value); if (r.error) { err = r.error; sb.redraw(); return; } adding = false; err = ""; input.value = ""; sb.setLayout(r); }
   });
 
-  /** box: the Servers block. */
+  /** box: the SSH hosts block. */
   function draw(st, box) {
     const { secToggle, closed } = sb.toggles, { dragSection, secMove } = sb.groups, refreshLists = sb.refreshLists, q = sb.q();
     const alive = st.sessions.filter(isLive).length;
-    const addMenu = (e) => menu(e.currentTarget, [{ label: "Add server", value: "server", hint: "an ssh host" }, { label: "New folder", value: "folder", hint: "drag servers into it" }],
+    const addMenu = (e) => menu(e.currentTarget, [{ label: "Add SSH host", value: "server", hint: "a Host in ~/.ssh/config" }, { label: "New folder", value: "folder", hint: "drag SSH hosts into it" }],
       (it) => { if (it.value === "server") openAddServer({ refreshLists }); else { adding = true; err = ""; closed.delete("servers"); sb.redraw(); input.focus(); } });
-    box.append(dragSection(h("div", { class: "sb-sec" }, secToggle("servers", "Servers"), sb.reorder() ? secMove("servers", "Servers") : h("button", { class: "sb-add", type: "button", title: "Add a server or a folder", "aria-label": "Add a server or a folder", "aria-haspopup": "menu", onClick: addMenu }, "+ Add")), "servers"));
+    box.append(dragSection(h("div", { class: "sb-sec" }, secToggle("servers", "SSH hosts"), sb.reorder() ? secMove("servers", "SSH hosts") : h("button", { class: "sb-add", type: "button", title: "Add an SSH host or a folder", "aria-label": "Add an SSH host or a folder", "aria-haspopup": "menu", onClick: addMenu }, "+ Add")), "servers"));
     if (!(q || !closed.has("servers"))) return;
     const tree = serverTree(st.servers, sb.layout()), all = st.servers.map((s) => s.alias);
     const clearOver = () => sb.scroll.querySelectorAll(".ph--over").forEach((x) => x.classList.remove("ph--over"));
@@ -71,7 +71,7 @@ export function createServers(sb) {
       const hasFolders = () => folderNames(sb.layout()).length > 0;
       const open = (e) => { e.preventDefault(); showServerDetail(s, refreshLists, hasFolders() ? moveTo : null); };
       const r = h("div", { class: "srv-row" + (folder ? " srv-row--in" : "") },
-        h("div", { class: "srv srv--static", title: label }, icon("server", 15), h("span", { class: "srv-t" }, s.alias), "project" in s ? h("span", { class: "srv-tag", title: "ssh " + s.alias + (s.project ? " opens a folder on the server: " + s.project : " runs its own command on connect") }, s.project ? "folder" : "command") : null, h("span", { class: "dot", style: { background: ok ? "var(--live)" : tried ? "var(--err)" : "var(--rest)" }, title: label }), h("span", { class: "srv-n" })),
+        h("div", { class: "srv srv--static", title: label }, icon("server", 15), h("span", { class: "srv-t" }, s.alias), "project" in s ? h("span", { class: "srv-tag", title: "ssh " + s.alias + (s.project ? " opens a folder on the host: " + s.project : " runs its own command on connect") }, s.project ? "folder" : "command") : null, h("span", { class: "dot", style: { background: ok ? "var(--live)" : tried ? "var(--err)" : "var(--rest)" }, title: label }), h("span", { class: "srv-n" })),
         h("button", { class: "srv-i", type: "button", "aria-label": "Details for " + s.alias, title: "Details for " + s.alias, onClick: open }, icon("info", 14)));
       if (q) return r;
       r.addEventListener("contextmenu", (e) => { if (hasFolders()) { e.preventDefault(); moveTo(r); } });
@@ -89,14 +89,14 @@ export function createServers(sb) {
       const head = h("div", { class: "srv-folder" },
         h("button", { class: "srv-hid", type: "button", "aria-expanded": String(fOpen), title: (fOpen ? "Fold away " : "Show ") + f.name, onClick: () => { if (foldersClosed.has(f.name)) foldersClosed.delete(f.name); else foldersClosed.add(f.name); try { localStorage.setItem(FOLDERS_CLOSED_KEY, JSON.stringify([...foldersClosed])); } catch { /* ignore */ } sb.redraw(); } },
           icon("chevron", 13), icon("folder", 14), h("span", { class: "srv-hid-t" }, f.name), h("span", { class: "pc" }, String(f.servers.length))),
-        h("button", { class: "srv-fx", type: "button", title: "Remove the folder " + f.name + " (its servers move back to the top)", "aria-label": "Remove the folder " + f.name, onClick: () => sb.setLayout(removeFolder(sb.layout(), f.name)) }, icon("x", 12)));
+        h("button", { class: "srv-fx", type: "button", title: "Remove the folder " + f.name + " (its SSH hosts move back to the top)", "aria-label": "Remove the folder " + f.name, onClick: () => sb.setLayout(removeFolder(sb.layout(), f.name)) }, icon("x", 12)));
       if (!q) {
         head.draggable = true;
         head.addEventListener("dragstart", (e) => { folderDrag = f.name; head.classList.add("ph--drag"); try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", f.name); } catch { /* ignore */ } });
         head.addEventListener("dragend", () => { folderDrag = null; head.classList.remove("ph--drag"); clearOver(); });
       }
       box.append(target(head, { folder: f.name, isFolder: true }));
-      if (fOpen) { for (const s of f.servers) box.append(row(s, f.name)); if (!f.servers.length && !q) box.append(h("div", { class: "srv-empty" }, "Drag servers here")); }
+      if (fOpen) { for (const s of f.servers) box.append(row(s, f.name)); if (!f.servers.length && !q) box.append(h("div", { class: "srv-empty" }, "Drag SSH hosts here")); }
     }
   }
   return { draw };

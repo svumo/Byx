@@ -1,13 +1,13 @@
 // The @ mention menu: finding the "@word" at the caret, building the lists from real data, filtering and ranking. Pure and
 // DOM-free (unit-tested in node). Sources, all real: /api/projects (Projects), /api/v2/skills (Skills),
-// /api/servers (Servers), the Claude terminals (Agents), /api/v2/prompts (Prompts).
+// /api/servers (SSH hosts), the Claude terminals (Agents), /api/v2/prompts (Prompts).
 import { buildAgents, STATUS_LABEL } from "./fleet.js";
 import { projectOf } from "./group.js";
 import { serverState } from "./servers.js";
 
-export const KINDS = [["all", "All"], ["project", "Projects"], ["skill", "Skills"], ["server", "Servers"], ["agent", "Agents"], ["prompt", "Prompts"]];
-export const GROUP_TITLE = { project: "Projects", skill: "Skills", server: "Servers", agent: "Agents", prompt: "Prompts" };
-export const EMPTY_TEXT = { project: "No projects found", skill: "No skills found", server: "No ssh servers in ~/.ssh/config", agent: "No agents running", prompt: "No saved prompts yet. Add one in Library > Prompts" };
+export const KINDS = [["all", "All"], ["project", "Projects"], ["skill", "Skills"], ["server", "SSH hosts"], ["agent", "Agents"], ["prompt", "Prompts"]];
+export const GROUP_TITLE = { project: "Projects", skill: "Skills", server: "SSH hosts", agent: "Agents", prompt: "Prompts" };
+export const EMPTY_TEXT = { project: "No projects found", skill: "No skills found", server: "No SSH hosts in ~/.ssh/config", agent: "No agents running", prompt: "No saved prompts yet. Add one in Library > Prompts" };
 
 /** The "@query" the caret is in: the @ must start the text or follow whitespace, and the query stays on one line. -> { start, query } | null */
 export function mentionAt(text, caret) {

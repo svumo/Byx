@@ -31,7 +31,8 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   const settings = createSettings({ file: path.join(dataDir, "settings.json"), log });
   const prompts = createPrompts({ file: path.join(dataDir, "prompts.json"), log });
   // ---- terminal bridge and web push (lane D2, contract in v2/terminal-bridge.README.md)
-  const push = createPush({ dataDir, getPrefs: (login) => settings.notifyPrefs(login), sender: pushSender, log });
+  // The desktop profile has no Web Push: a notification goes through pushSender (server.js: a v2_notify message to the connected window, which shows it natively).
+  const push = createPush({ dataDir, getPrefs: (login) => settings.notifyPrefs(login), sender: pushSender, local: isDesktop(process.env), log });
   const bridge = terminals ? createBridge({ terms: terminals, dataDir, projScan, bcast, push, log, home, worktreeRoot, accounts: termAccounts, createAccounts, defaultAccount, attachments: store, earlierHistory }) : null;
   let skillCache = { at: 0, v: [] };
   const skills = () => { if (Date.now() - skillCache.at > 10000) skillCache = { at: Date.now(), v: discoverSkills({ home, projects: projScan() }) }; return skillCache.v; };
@@ -64,7 +65,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   const protectDirs = () => [{ dir: dataDir, except: wtHole() ? [worktreeRoot] : [] }, termsDir, process.env.BYX_TERMINALS_DIR, require("../chrome-profile").baseDir(), process.env.BYX_TOTP, process.env.BYX_PASSKEYS, ...(home ? [".byx-totp", ".byx-totp.pending", ".byx-passkeys.json", ".byx-token", ".ssh", ".aws", ".gnupg", ".kube", ".azure", ".docker", ".config", ".byx", ".claude", ".claude.json", "AppData"].map((n) => path.join(home, n)) : [])].filter(Boolean);
   const files = createFiles({ rootOf: (id) => { const t = terminals && terminals.get ? terminals.get(id) : null; return t && typeof t.cwd === "string" ? t.cwd : null; }, protect: protectDirs, log });
 
-  security = createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf, panic, log });
+  security = createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf, panic, auditOnly: isDesktop(process.env), log });      // desktop: the audit log only (no lock, no panic: Quit stops everything)
 
   // ---- Claude memory (v2/claude-memory.js): browse and edit the memory store. BYX_MEMORY overrides the folder (default ~/byx-memory, outside the app's own folder).
   const claudeMemory = createClaudeMemory({ dir: memoryDir || process.env.BYX_MEMORY || path.join(home, "byx-memory"), sendJson, needPost, readJson, loginOf, log, audit: (e) => { try { security.record(e); } catch { /* the audit tap must never break an edit */ } } });
