@@ -15,6 +15,7 @@ import { createTermBanners } from "./termBanners.js";
 import { createTermChips } from "./termChips.js";
 import { createTermNeeds } from "./termNeeds.js";
 import { createFollowUps } from "./termFollowUps.js";
+import { checkSlash, toolOfKind } from "../lib/slashData.js";
 import { getJson } from "../lib/socket.js";
 import { accountKind, toolWord } from "../lib/accounts.js";
 import { isTermId, createNoteBox, upsertItems, buildTimeline, runningSince, pendingTool } from "../lib/termData.js";
@@ -40,7 +41,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     if (!r || r.type !== "v2_term_ack" || !Array.isArray(r.paths)) throw new Error(errText(r));
     return r.paths;
   } });
-  const composer = createComposer({ placeholder: "Message Claude", onFlash: (k, t) => flash(k, t), onSend: (x) => send(x) });
+  const composer = createComposer({ placeholder: "Message Claude", onFlash: (k, t) => flash(k, t), onSend: (x) => send(x), slashTool: () => { const s = summary(); return s ? toolOfKind(accountKind(s.account || "")) : ""; } });
   const head = h("header", { class: "chat-head" }), banners = h("div", { class: "tbanners" });
   const more = h("div", { class: "tmore", hidden: true });
   const empty = h("div", { class: "term-note tempty", hidden: true });
@@ -49,7 +50,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   const body = h("div", { class: "chat-body tbody" }, chatPane, rawPane);
   const flashEl = h("div", { class: "tflash", role: "status", hidden: true });
   const needsHost = h("div", { class: "tneeds-host" }), queueHost = h("div", { class: "tqueue-host" }), notesHost = h("div", { class: "tnotes-host", "aria-label": "Attachment changes" });
-  const dock = h("div", { class: "dock" }, h("div", { class: "dock-in" }, needsHost, notesHost, queueHost, flashEl, composer.el));
+  const dock = h("div", { class: "dock" }, h("div", { class: "dock-in" }, needsHost, notesHost, flashEl, queueHost, composer.el));
   const tabs = segmented({ options: [{ value: "chat", label: "Chat" }, { value: "term", label: "Terminal" }], value: "chat", onChange: (v) => setTab(v) });
   const el = h("section", { class: "chat tchat", "aria-label": "Terminal chat" }, head, banners, body, dock);
 
@@ -100,6 +101,9 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
 
   async function send({ text, images }) {
     const s = summary(); if (!s) return;
+    // a /command the chat cannot run well: hidden ones (sign-in, exit, ...), ones that open a full-screen menu, ones that need an argument, or one with pictures (lib/slashData.js)
+    const sc = checkSlash(toolOfKind(accountKind(s.account || "")), text, { images: (images || []).length });
+    if (!sc.ok) return flash("err", sc.why);
     if (s.status === "needs_you") return flash("err", who(s) + " is waiting for your answer above. Answer it first.");
     if (s.status === "stopped") return flash("err", "This terminal is stopped. Resume it first.");
     const id = curId, paused = queue.isPaused(id);

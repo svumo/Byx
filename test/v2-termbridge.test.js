@@ -788,3 +788,19 @@ test("move to project: the project is kept in the chat's attachment record (what
   const n = rig(); n.sync(); await n.ask({ type: "v2_term_project", id: "t1", project: "other", rid: 1 }, "v2_term_ack");
   assert.equal(n.bridge._told.get("t1").project, "other", "a chat with no record gets one that only remembers its project"); assert.equal(n.bridge._told.get("t1").fresh, true);
 });
+
+test("a page cannot type a sign-out, exit or bare /resume into a terminal, nor send pictures with a /command; other commands go through", async () => {
+  const r = rig(); r.sync();
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
+  for (const text of ["/logout", "/exit", "/resume", "/LOGIN", "/quit now"]) { const m = await r.ask({ type: "v2_term_send", id: "t1", text, rid: 1 }, "v2_term_error"); assert.equal(m[0].code, "bad_request", text); assert.match(m[0].error, /not sent from the chat/, text); }
+  const withImg = await r.ask({ type: "v2_term_send", id: "t1", text: "/compact", images: [{ mimeType: "image/png", data: png }], rid: 3 }, "v2_term_error");
+  assert.equal(withImg[0].code, "bad_request"); assert.match(withImg[0].error, /cannot carry pictures/);
+  assert.deepEqual(r.calls.submit, []);
+  const ok = await r.ask({ type: "v2_term_send", id: "t1", text: "/compact", rid: 2 }, "v2_term_ack"); assert.ok(ok.some((x) => x.type === "v2_term_ack"));
+  const arg = await r.ask({ type: "v2_term_send", id: "t1", text: "/resume abc", rid: 4 }, "v2_term_ack"); assert.ok(arg.some((x) => x.type === "v2_term_ack"), "/resume with an argument is allowed");
+  assert.deepEqual(r.calls.submit.map((c) => c[1]), ["/compact", "/resume abc"]);
+  // a message that merely starts with a path is not a command: pictures may go with it, and a path ending in a blocked name is not blocked
+  const pathImg = await r.ask({ type: "v2_term_send", id: "t1", text: "/home/me/app.log why does this fail?", images: [{ mimeType: "image/png", data: png }], rid: 5 }, "v2_term_ack");
+  assert.ok(pathImg.some((x) => x.type === "v2_term_ack"), "a path with a picture is a normal message");
+  const pathExit = await r.ask({ type: "v2_term_send", id: "t1", text: "/usr/exit/notes.txt", rid: 6 }, "v2_term_ack"); assert.ok(pathExit.some((x) => x.type === "v2_term_ack"));
+});
