@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { profileOf, isDesktop, PROFILES } = require("../src/profile.ts");
 const PLAT = require("../src/platform/index.ts");
-const { runOnce, startServer, startDesktop, waitFor, ID, LAUNCH_SECRET } = require("./helpers/server");
+const { runOnce, startServer, startDesktop, request, ID, LAUNCH_SECRET } = require("./helpers/server");
 require("./helpers/chrome-dir");      // a server this file starts must never resolve the real Chrome profiles (test-chrome-dir.test.js)
 
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "byx-prof-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
@@ -126,11 +126,10 @@ test("a running engine: the desktop profile never reads the home folder's second
   const stepup = async (s) => (await s.req("GET", "/api/stepup", ID)).json;
   const server = await startServer(t, { prefix: "byx-prof-s-", factor: false, setup: plant, env: own(() => ({})) });
   assert.equal((await stepup(server)).enabled, true, "a Server reads ~/.byx-totp, as before");
-  // The desktop engine has no Tailscale logins (src/desktop/startup.ts), so the tailnet gate lets nobody in until the local gate exists: its startup line in engine.log says what it read.
-  const desk = await startDesktop(t, { prefix: "byx-prof-d-", setup: plant });
-  const line = await waitFor(() => /security: [^\n]*/.exec(desk.engineLog()));
-  assert.ok(line, "the security line is in engine.log:\n" + desk.engineLog());
-  assert.match(line[0], /second-factor=off totp=false/, "the desktop profile looks in its own data folder only");
+  // The desktop engine as the shell runs it (PORT=0, the BYX_READY port, no tailnet settings): its local gate (test/local-auth.test.js) answers /api/stepup to the app.
+  const desk = await startDesktop(t, { prefix: "byx-prof-d-", setup: plant, env: { BYX_UI_ORIGIN: "tauri://localhost" } });
+  const deskStep = (await request(desk.port, "GET", "/api/stepup", { origin: "tauri://localhost", "x-byx-launch": desk.secret })).json;
+  assert.equal(deskStep.enabled, false, "the desktop profile looks in its own data folder only"); assert.equal(deskStep.profile, "desktop");
   assert.ok(fs.existsSync(path.join(desk.home, "app-data")), "and made that folder");
 });
 

@@ -15,13 +15,15 @@
 //   everything else: tailnet identity (login + device) -> https redirect -> second factor -> the route
 // The one exception is /api/browser-agent/ (the live browser's MCP server on this machine): loopback only, and v2/livebrowser.js checks its own per-chat key.
 // There is no other local door: nothing on this machine can start a chat or fire a webhook without a signed-in, unlocked browser.
+//
+// Byx Desktop's engine (BYX_PROFILE=desktop) gets the same interface from a second identity source, injected as createGate({ local }) (local-auth.js):
+//   /api/browser-agent/: the same loopback-only rule as above
+//   everything else: loopback + exact Host + the app's Origin + the per-launch secret (HTTP) or a one-time ticket (WebSocket) -> the route. Any refusal is the same bare 403.
+//   There is no second factor (a null step-up), and /setup, /unlock, /2fa and /api/passkey/* answer 404. The gate does not load stepup.js or passkeys.js for it.
 const crypto = require("crypto");
 const { makeAuth } = require("./auth");
-const { createStepUp } = require("./stepup");
-const { createPasskeys } = require("./passkeys");
-const { renderUnlock } = require("./unlock-page");
-const { renderTwofa, renderSetup } = require("./twofa-page");
 const { readBody, sendJson, replyError } = require("./http-kit");
+const { applyCors } = require("./security-headers");
 const { hostname } = require("./src/platform/index.ts");
 const { LOOPBACK } = require("./src/lib/net.ts");      // the one list of loopback socket addresses (auth.js reads the same one)
 // The name the setup and Security pages show and the authenticator entry is labelled with: os.hostname() (on Windows that is COMPUTERNAME).
@@ -52,6 +54,12 @@ function createAuditBuffer(cap = 500) {
 }
 
 function createGate(o) {
+  if (o.local) return createLocalGate(o);
+  // Loaded only for a Server: the desktop profile has no second factor and none of these pages.
+  const { createStepUp } = require("./stepup");
+  const { createPasskeys } = require("./passkeys");
+  const { renderUnlock } = require("./unlock-page");
+  const { renderTwofa, renderSetup } = require("./twofa-page");
   const { logins, devices = [], whois, totpFile, passkeysFile, stepHours = 24, httpsOrigin = "", pkHosts = [], log = () => {}, now = Date.now } = o;
   const HTTPS_ORIGIN = /^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(httpsOrigin || "") ? httpsOrigin : "";   // e.g. https://my-server.example.ts.net:8443
   const PK_HOSTS = pkHosts.map((s) => String(s).trim().toLowerCase()).filter(Boolean);
@@ -287,6 +295,100 @@ function createGate(o) {
   }
 
   return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, wsAllowed, csrfToken, formSameOrigin, isHttps, isLoopback, authorized, step, passkeys, audit, setup };
+}
+
+// ---- Byx Desktop's engine. The same interface as createGate's, over local-auth.js instead of Tailscale identity and a second factor.
+// What the desktop UI is allowed to know about its engine before anything else: GET /api/stepup answers { enabled: false, unlocked: true, csrf, profile: "desktop", features }.
+const LOCAL_GONE = /^\/(setup|unlock|2fa)$|^\/api\/passkey\//;     // the second-factor pages a Server has: not here at all
+// The step-up the rest of server.js and the Security screen ask: there is none. Nothing is ever "unlocked by a code", and there is no code to confirm (so the panic switch is refused).
+const NULL_STEP = Object.freeze({
+  enabled: () => false, broken: () => false, pending: () => false, hasPending: () => false, valid: () => false, expiryOf: () => 0,
+  methods: () => ({ totp: false, totpPending: false, passkey: false }), revokeAll: () => 0, refresh: () => {}, csrfToken: () => null, csrfOk: () => false,
+});
+const NULL_PASSKEYS = Object.freeze({ enabled: () => false, broken: () => false, list: () => [] });
+const NULL_SETUP = Object.freeze({ needed: () => false, token: () => null, url: () => "" });
+
+function createLocalGate(o) {
+  const { local, features = [], log = () => {} } = o;
+  const audit = createAuditBuffer();
+  const who = (req) => (req.socket && req.socket.remoteAddress) || "unknown";
+  const blocked = (req, why) => audit.emit({ type: "blocked", who: who(req), why });
+  const deny = (req, why, audited = true) => { if (audited) blocked(req, why); return { type: "deny", status: 403 }; };
+  const parse = (req) => { try { return new URL(req.url, "http://x"); } catch { return null; } };
+
+  function checkHttp(req) {
+    if (String(req.url || "").startsWith("/api/browser-agent/")) {      // the live browser's MCP server on this machine: loopback only, its per-chat key is checked by v2/livebrowser.js. Never the launch secret (a PTY must never hold it).
+      if (req.method !== "POST" || !isLoopback(req)) return deny(req, "token", req.method === "POST");
+      return { type: "allow", route: "browser-agent", via: "key", url: parse(req) };
+    }
+    // The UI is cross-origin to the engine, so the webview asks first (a CORS preflight), and a browser never puts a custom header such as X-Byx-Launch on that question.
+    // It gets the loopback, Host and Origin checks without the secret, and the answer only says which headers may follow: nothing is served or changed by an OPTIONS.
+    if (req.method === "OPTIONS" && req.headers["access-control-request-method"] !== undefined) {
+      const why = local.refuse(req, { secret: false }); if (why) return deny(req, why);
+      return { type: "preflight", status: 204, cors: req.headers.origin };
+    }
+    const why = local.refuse(req); if (why) return deny(req, why);
+    const cors = req.headers.origin;      // an allowed app origin (refuse checked it): the answer names it so the webview may read it
+    const url = parse(req); if (!url) return { type: "deny", status: 400 };
+    const p = url.pathname;
+    if (LOCAL_GONE.test(p)) return { type: "missing", status: 404 };
+    if (p === "/api/stepup") return { type: "allow", route: "stepup", via: "local", url, cors };
+    if (p === "/api/local/ws-ticket") return { type: "allow", route: "ws-ticket", via: "local", url, cors };
+    return { type: "allow", route: "app", via: "local", url, cors };
+  }
+  // A WebSocket upgrade: the same loopback, Host and Origin checks, and a live one-time ticket in the URL instead of the secret header.
+  // The ticket is spent first, so a ticket shown to an upgrade that is refused for another reason is gone too.
+  function checkUpgrade(req) {
+    const url = parse(req); if (!url) return deny(req, "path", false);
+    const ticketOk = local.redeemTicket(url.searchParams.get("ticket"));
+    const why = local.refuse(req, { secret: false }); if (why) return deny(req, why);
+    if (!ticketOk) return deny(req, "ticket");
+    const p = url.pathname;
+    if (p !== "/ws" && p !== "/term-ws") return deny(req, "path");
+    return { type: "allow", route: p === "/ws" ? "ws" : "term-ws", via: "local", url };
+  }
+  // Every refusal is the same bare 403: no body, no JSON, nothing that names Byx (the security headers every answer carries are set before the gate).
+  function reply(res, d) {
+    if (d.type === "preflight") { applyCors(res, d.cors, { preflight: true }); res.statusCode = d.status; return res.end(); }
+    if (d.type === "deny" || d.type === "missing") { res.statusCode = d.status; return res.end(d.status === 400 ? "bad request" : undefined); }
+    throw new Error("gate.reply: nothing to say for a decision of type " + d.type);
+  }
+  function refuseSocket(socket) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); socket.destroy(); }
+
+  // The CSRF guard for state-changing endpoints. The request already passed the Origin allow-list and the secret (checkHttp), and the UI is cross-origin to the engine by design,
+  // so the same-origin and Sec-Fetch-Site rules of a Server do not apply. X-Byx, the content type and the per-launch CSRF token still do.
+  function writeAllowed(req, typeRe = /^application\/json/i, opts = {}) {
+    const h = req.headers;
+    if (!(h["x-byx"] === "1" && typeRe.test(String(h["content-type"] || "")))) return false;
+    if (opts.preSession) return true;
+    if (local.csrfOk(String(h["x-csrf-token"] || ""))) return true;
+    blocked(req, "csrf"); return false;
+  }
+  // The form pages it guards (unlock, 2fa, setup) do not exist here, so nothing is a form post of ours.
+  const formSameOrigin = () => false;
+  function wsNeedsCsrf(kind, m) {
+    if (!m || typeof m.type !== "string") return false;
+    if (kind === "term-ws") return m.type === "in";
+    return m.type.startsWith("v2_") && !WS_READ_ONLY.has(m.type);
+  }
+  function wsAllowed(req, m, kind) {
+    if (!wsNeedsCsrf(kind, m)) return true;
+    if (local.csrfOk(typeof m.csrf === "string" ? m.csrf : "")) return true;
+    blocked(req, "csrf"); return false;
+  }
+  function serve(req, res, d) {
+    if (d.route === "stepup") { sendJson(res, 200, { ok: true, enabled: false, unlocked: true, setup: false, pending: false, methods: NULL_STEP.methods(), csrf: local.csrfToken(), profile: "desktop", features: [...features] }); return true; }
+    if (d.route === "ws-ticket") {
+      if (req.method !== "POST") { sendJson(res, 405, { ok: false, error: "POST only" }); return true; }
+      sendJson(res, 200, { ok: true, ...local.issueTicket() }); return true;
+    }
+    return false;
+  }
+  log("access: desktop profile (loopback, launch secret, origins " + local.origins.join(" ") + ")");
+  // authorized: what a Server's identity check answers; here the same question is the local checks (used by nothing on the desktop path, kept so the shape matches).
+  const authorized = (req) => !local.refuse(req);
+  authorized.identity = () => null;
+  return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, wsAllowed, csrfToken: () => local.csrfToken(), formSameOrigin, isHttps, isLoopback, authorized, step: NULL_STEP, passkeys: NULL_PASSKEYS, audit, setup: NULL_SETUP, profile: "desktop" };
 }
 
 module.exports = { createGate, createAuditBuffer, isHttps, isLoopback, OPEN_BEFORE_UNLOCK, PAGE_CSP };
