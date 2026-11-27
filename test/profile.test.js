@@ -187,4 +187,9 @@ test("Files tab, desktop: a <data>/worktrees that is a link out of the data fold
   const prot = F.protectedDirs({ desktop: true, dataDir: data, worktreeRoot: path.join(data, "worktrees"), env: {}, home });
   assert.ok(prot.every((q) => typeof q === "string"), "no exception is made");
   assert.throws(() => F.readFile(path.join(data, "worktrees", "chat1"), "hosts.yml", prot), (e) => e.code === "too_broad" || e.code === "denied");
+  const data2 = path.join(home, ".local", "share", "byx-desktop"), shared = path.join(data2, "shared", "x");      // nor a link to another folder inside the data folder
+  fs.mkdirSync(shared, { recursive: true }); fs.writeFileSync(path.join(shared, "s.json"), "{}"); fs.symlinkSync(path.join(data2, "shared"), path.join(data2, "worktrees"));
+  const prot2 = F.protectedDirs({ desktop: true, dataDir: data2, worktreeRoot: path.join(data2, "worktrees"), env: {}, home });
+  assert.ok(prot2.every((q) => typeof q === "string"), "no exception for a link inside the data folder either");
+  assert.throws(() => F.readFile(path.join(data2, "worktrees", "x"), "s.json", prot2), (e) => e.code === "too_broad" || e.code === "denied");
 });

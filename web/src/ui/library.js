@@ -26,8 +26,8 @@ export function createLibrary({ getState, setState, openAttach, refreshAttach, s
   const savedTab = ls.get(tabKey, tabSet[0][0]);
   let tab = tabSet.some(([id]) => id === savedTab) ? savedTab : tabSet[0][0], sel = {}, chipSel = { skill: "all", prompt: "all", mcp: "all" }, q = "", sub = "where";
   const L = { skill: null, library: null, prompts: [], mcp: [], mcpFile: "" };      // null = not loaded yet; mcpFile: the file the server reads (the desktop profile's is under its data folder, not ~/.byx)
-  // The MCP list's file as the server names it, set apart (a path is not prose: a "Byx" folder in it is not the brand name); the old wording until the server has said.
-  const mcpWhere = (lead, tail) => (L.mcpFile ? [...byxText(lead), h("span", { class: "mono" }, L.mcpFile), ...byxText(tail)] : byxText(lead + "the file named by BYX_MCP (default ~/.byx/mcp.json)" + tail));
+  // The MCP list's file as the server names it, set apart (a path is not prose: a "Byx" folder in it is not the brand name); no default is guessed until the server has said (a Server's and the desktop profile's differ).
+  const mcpWhere = (lead, tail) => (L.mcpFile ? [...byxText(lead), h("span", { class: "mono" }, L.mcpFile), ...byxText(tail)] : byxText(lead + "the file named by BYX_MCP" + tail));
   let edit = null, editEl = null;                                                          // the open new/edit prompt form: { id|null, title, body }; editEl is built once so a background redraw never eats what is being typed
   const text = new Map();                                                                  // "type\0id" -> loaded text result
   let loadedAt = 0, loading = false, last = null;
