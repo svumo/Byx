@@ -12,6 +12,7 @@ function supervise(o = {}) {
   const cwd = o.cwd || __dirname, env = o.env || process.env, delay = o.delayMs === undefined ? 2000 : o.delayMs;
   const nodeArgs = o.nodeArgs || engineArgs({ ...optsFromEnv(env), root: cwd });      // the hook of the tree server.js runs from
   const spawnFn = o.spawn || spawn, warn = o.warn || ((m) => console.error(m));
+  require("./src/profile.ts").profileOrExit(env, { err: warn, exit: o.exit });      // an unknown BYX_PROFILE: one line and exit 1, not a stack trace or a server.js restarted every 2 seconds
   const logFile = o.logFile === undefined ? path.join(require("./src/platform/index.ts").defaultDirs(env, { root: __dirname }).data, "server.log") : o.logFile;
   let fd = null, child = null, timer = null, stopped = false;
   if (logFile) {
