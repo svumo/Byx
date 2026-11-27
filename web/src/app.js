@@ -36,7 +36,7 @@ import { setMentionSource } from "./ui/mention.js";
 import { composerFiles } from "./ui/composer.js";
 import { seen } from "./lib/seen.js";
 import { transportMode } from "./lib/transport.js";
-import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteIds, isRemoteId, findRemote } from "./lib/machines.js";
+import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteIds, isRemoteId, parseRemoteId, findRemote, needsCount } from "./lib/machines.js";
 import { createMockProvider } from "./lib/machinesMock.js";
 import { createRemoteChat } from "./ui/remoteChat.js";
 import { createMachineToasts } from "./ui/machineToasts.js";
@@ -137,7 +137,9 @@ export function start(root) {
   // made-up one (lib/machinesMock.js), behind the dev flag; without it the Servers section shows This computer alone.
   let machines = null;
   const machineActions = { list: () => store.get().machines, retry: (id) => { if (machines) machines.retry(id); }, setSync: (id, on) => { if (machines) machines.setSync(id, on); } };
-  const toasts = createMachineToasts({ open: (id) => nav(hashOf(id)), beside: (id) => openBeside(id) });
+  // Open beside from a toast: beside the chat on screen, else beside the last chat you had open (else it just opens)
+  const besideLast = (id) => { const last = ls.get("byx.v2.last", ""), cur = curChat() || (isTermId(last) && store.get().v2terms.some((t) => t.id === last) ? last : ""); if (!cur) nav(hashOf(id)); else go(hashOf(id), muxOpen(store.get().mux, id, cur)); };
+  const toasts = createMachineToasts({ open: (id) => nav(hashOf(id)), beside: besideLast });
   function applySwitching() {
     const on = switchingOn({ mode: transportMode(), setting: ls.get(SWITCH_KEY, "") });
     if (on === !!machines) return;
@@ -264,7 +266,9 @@ export function start(root) {
     const routeChanged = lastRouteId !== r.id; lastRouteId = r.id;
     if ((key === "term" || key === "remote") && isMulti(st.mux) && !phone.matches) {
       let next = routeChanged ? muxFollow(st.mux, r.id) : st.mux;
-      if (st.termsLoaded) { const p = muxPrune(next, [...st.v2terms.map((t) => t.id), ...(st.switching ? remoteIds(st.machines) : [])]); if (p.mux !== next) { next = p.mux; if (p.last) { go(hashOf(p.last), next); return; } } }
+      // a Linked Server chat is closed when its Server lists it no more; one from a Server not listed yet (its first list still on the way) waits
+      const pending = st.switching ? muxAll(next).filter((id) => { const p = parseRemoteId(id); return !!p && !st.machines.some((m) => m.id === p.machine); }) : [];
+      if (st.termsLoaded) { const p = muxPrune(next, [...st.v2terms.map((t) => t.id), ...(st.switching ? remoteIds(st.machines) : []), ...pending]); if (p.mux !== next) { next = p.mux; if (p.last) { go(hashOf(p.last), next); return; } } }
       if (next !== st.mux) { setMux(next); return; }
       key = "mux";
     }
@@ -290,7 +294,7 @@ export function start(root) {
     const tsum = key === "term" || key === "mux" ? st.v2terms.find((t) => t.id === r.id) : null;
     const rsum = key === "remote" || key === "mux" ? findRemote(st.machines, r.id) : null;
     const earlier = key === "earlier" ? (st.earlierChats || []).find((c) => c.id === r.id) : null;
-    const waiting = seen.count() + (st.v2terms || []).filter((t) => t.status === "needs_you").length;
+    const waiting = seen.count() + (st.v2terms || []).filter((t) => t.status === "needs_you").length + (st.switching ? st.machines.reduce((n, m) => n + needsCount(m), 0) : 0);
     document.title = (waiting ? "(" + waiting + ") " : "") + (earlier ? (earlier.name || "Earlier chat") + " (read-only) · " : tsum ? (tsum.title || tsum.name || "Terminal") + " · " : rsum ? rsum.chat.name + " · " + rsum.machine.name + " · " : "") + "Byx";
   }
   // project colours: refreshed before any screen draws, only when the layout or the project list really changed

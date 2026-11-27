@@ -38,7 +38,7 @@ export function createMockProvider({ now = () => Date.now(), setTimer = (fn, ms)
   /** @type {unknown[]} */ const timers = [];
   const send = () => { if (push) push(JSON.parse(JSON.stringify(ms))); };
   const at = (/** @type {string} */ id) => ms.find((m) => m.id === id);
-  const later = (/** @type {() => void} */ fn, /** @type {number} */ wait) => { const t = setTimer(() => { timers.splice(timers.indexOf(t), 1); fn(); }, wait); timers.push(t); };
+  const later = (/** @type {() => void} */ fn, /** @type {number} */ wait) => { const t = setTimer(() => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); fn(); }, wait); timers.push(t); };
   const back = (/** @type {any} */ m) => { m.status = "connected"; m.lastSeen = now(); if (m.sync.on) { m.sync.records += m.sync.waiting; m.sync.waiting = 0; m.sync.lastAt = now(); } };
   const sim = {
     /** Studio's running chat stops to ask something. */

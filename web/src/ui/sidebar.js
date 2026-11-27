@@ -9,6 +9,7 @@ import { mark, byxText } from "../lib/brand.js";
 import { sidebarEmptyNote } from "../lib/earlierChats.js";
 import { isMulti, allIds as muxAll } from "../lib/mux.js";
 import { isTermId } from "../lib/termData.js";
+import { isRemoteId } from "../lib/machines.js";
 import { visibleChats } from "../lib/archive.js";
 import { groupSessions, foldChats, filterGroups, filterLive, projectItems, applyOrder } from "../lib/group.js";
 import { createSidebarNav } from "./sidebarNav.js";
@@ -70,7 +71,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   function draw(st) {
     if (grips.busy()) return;      // a section grip is being dragged: drawn again when it is let go
     const route = st.route;
-    hideBtn.hidden = route.dest === "sessions" && !route.draft && (isTermId(route.id) || isMulti(st.mux));      // a chat or the split view has a header with the sidebar toggle in it
+    hideBtn.hidden = route.dest === "sessions" && !route.draft && (isTermId(route.id) || (!!st.switching && isRemoteId(route.id)) || isMulti(st.mux));      // a chat or the split view has a header with the sidebar toggle in it
     drawNav(st, route);
 
     // each section is built into its own block, then the blocks go in the saved order (an empty one is left out)

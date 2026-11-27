@@ -30,7 +30,7 @@ export function createRemoteChat({ getState, compact = false, onSplit = null, re
     const st = getState(), r = findRemote(st.machines || [], id);
     const k = r ? [id, r.machine.status, r.machine.name, r.machine.lastSeen, r.chat.name, r.chat.status, r.chat.cwd, r.chat.project].join("|") : id + "|gone";
     if (k === sig && forId === id) return;
-    sig = k; forId = id; clear(head); clear(banner); clear(body); clear(dock);
+    sig = k; forId = id; clear(head); clear(banner); clear(body); clear(dock); el.classList.remove("rchat--off");
     if (!r) { put(head, compact ? null : sidebarToggle(), h("div", { class: "chat-title" }, h("b", null, "Chat on a Linked Server"))); body.append(h("div", { class: "empty-note rchat-note" }, "This chat is no longer listed by its Server.")); return; }
     const { machine: m, chat: c } = r, ok = reachable(m), loc = { name: m.name, status: m.status, reach: ok };
     el.classList.toggle("rchat--off", !ok);

@@ -139,14 +139,15 @@ export const remoteIds = (list) => (list || []).flatMap((m) => m.chats.map((c) =
 
 /**
  * Remote chats as the sidebar's session rows (the shape lib/termData.js termRows makes), with `loc` saying where they run.
- * A chat whose project has the same name as one of this computer's projects goes under it; any other goes under its own folder.
+ * A chat whose project has the same name as one of this computer's projects goes under it; any other goes under its own folder on its own machine: the
+ * row's cwd is "<machine id>:<folder>", which never matches a path on this computer (lib/group.js groups by it), so a remote chat never lands in a local folder.
  * While its machine is not connected a chat reads as stopped (a last copy). projects: this computer's projects ({ name }).
  * @param {Machine[]} list @param {{ name: string }[]} [projects]
  */
 export function remoteRows(list, projects = []) {
   const names = new Set((projects || []).map((p) => p.name));
   return (list || []).flatMap((m) => m.chats.map((c) => ({
-    id: c.id, name: c.name, cwd: c.cwd, running: reachable(m) && c.status === "running", alive: reachable(m) && c.status !== "stopped",
+    id: c.id, name: c.name, cwd: m.id + ":" + (c.cwd || "home"), running: reachable(m) && c.status === "running", alive: reachable(m) && c.status !== "stopped",
     cstatus: reachable(m) ? c.status : "stopped", lastAt: c.lastAt || c.started, started: c.started, acc: c.account, kind: "claude", pid: null,
     project: c.project && names.has(c.project) ? c.project : null, loc: { id: m.id, name: m.name, status: m.status, reach: reachable(m) },
   })));

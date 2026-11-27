@@ -70,6 +70,10 @@ test("sidebar rows: remote chats with their location; a last copy reads as stopp
   assert.deepEqual(rows.map((r) => [r.id, r.cstatus, r.alive, r.project, r.loc.name, r.loc.reach]),
     [["a~t1", "running", true, "byx", "A", true], ["a~t2", "idle", true, null, "A", true], ["b~t1", "stopped", false, null, "B", false]]);
   assert.equal(rows[1].lastAt, 3, "no lastAt: when it started");
+  assert.equal(rows[0].cwd, "a:~/src/byx", "grouped by a folder key no local path can match");
+  const G = await load("group.js"), local = [{ name: "mine", path: "~/src/other" }];
+  const g = G.groupSessions(M.remoteRows(M.normalizeMachines([{ id: "a", name: "A", status: "connected", chats: [{ id: "t1", cwd: "~/src/other", project: "notlocal" }] }]), local), local);
+  assert.deepEqual([g.groups.length, g.others.map((o) => o.name)], [0, ["other"]], "same folder as a local project, other project name: not filed under the local project");
   assert.deepEqual(M.remoteIds(list), ["a~t1", "a~t2", "b~t1"]);
   assert.equal(M.findRemote(list, "a~t2").machine.id, "a"); assert.equal(M.findRemote(list, "a~t9"), null); assert.equal(M.findRemote(list, "t1"), null);
 });
