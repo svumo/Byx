@@ -1,8 +1,10 @@
 // Byx Desktop's shell (spec section 4): the tray, the window with the bundled Web console, the supervised engine (engine.rs) and the shell's own
-// engine connection for native notifications (notify.rs).
+// engine connection for native notifications (notify.rs), and the Linked Servers: device keys in the OS keychain and access tokens (linked.rs).
 // Closing the window destroys the webview (the app stays in the tray, the engine and chats keep running); Quit stops the engine.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod device;
 mod engine;
+mod linked;
 mod notify;
 mod policy;
 
@@ -134,8 +136,19 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_window(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .invoke_handler(tauri::generate_handler![
+            linked::server_links,
+            linked::server_link_start,
+            linked::server_link_status,
+            linked::server_access_token,
+            linked::server_reconfirm,
+            linked::server_unlink
+        ])
         .setup(move |app| {
-            let eng = Arc::new(engine::Engine::new(engine::Layout::new(app.handle())?)?);
+            let layout = engine::Layout::new(app.handle())?;
+            // the Linked Servers' list sits beside the engine's data folder, not in it: the engine never reads it
+            app.manage(Arc::new(linked::Linked::open(layout.root().to_path_buf())));
+            let eng = Arc::new(engine::Engine::new(layout)?);
             app.manage(Arc::clone(&eng));
             let open = MenuItem::with_id(app, "open", "Open Byx", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Byx", true, None::<&str>)?;

@@ -21,7 +21,7 @@ test("the window loads the bundled Web console, never a dev server or a remote p
   assert.notEqual(conf.app.withGlobalTauri, true);
 });
 
-test("a CSP is set: own origin only, the engine on loopback, nothing remote", () => {
+test("a CSP is set: own origin only, the engine on loopback, Linked Servers on *.ts.net only (spec 6), nothing else remote", () => {
   const csp = conf.app.security.csp;
   assert.equal(typeof csp, "string");
   const dir = Object.fromEntries(csp.split(";").map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
@@ -30,17 +30,25 @@ test("a CSP is set: own origin only, the engine on loopback, nothing remote", ()
   assert.deepEqual(dir["object-src"], ["'none'"]);
   assert.deepEqual(dir["frame-ancestors"], ["'none'"]);
   for (const [k, v] of Object.entries(dir)) for (const src of v) {
-    if (/^(https?|wss?):/.test(src)) assert.match(src, /^(https?|wss?):\/\/(127\.0\.0\.1|ipc\.localhost)(:\*)?$/, k + " allows " + src);
+    if (/^(https?|wss?):/.test(src)) assert.match(src, k === "connect-src" ? /^((https?|wss?):\/\/(127\.0\.0\.1|ipc\.localhost)(:\*)?|(https|wss):\/\/\*\.ts\.net:\*)$/ : /^(https?|wss?):\/\/(127\.0\.0\.1|ipc\.localhost)(:\*)?$/, k + " allows " + src);
     assert.notEqual(src, "*", k + " allows everything");
   }
   assert.equal(conf.app.security.dangerousDisableAssetCspModification, undefined);
-  assert.equal(JSON.stringify(conf).match(/https?:\/\/(?!127\.0\.0\.1|ipc\.localhost|schema\.tauri\.app)[^"\s]*/), null, "no remote URL anywhere in the config");
+  for (const s of ["https://*.ts.net:*", "wss://*.ts.net:*"]) assert.ok(dir["connect-src"].includes(s), "connect-src " + s + " (lib/transport.js serverRequest, serverSocket)");
+  assert.ok(!dir["connect-src"].some((s) => /^(https?|wss?):\/\/\*(:|$)/.test(s)), "no wildcard host but *.ts.net");
+  assert.equal(JSON.stringify(conf).match(/https?:\/\/(?!127\.0\.0\.1|ipc\.localhost|schema\.tauri\.app|\*\.ts\.net:\*)[^"\s]*/), null, "no remote URL anywhere in the config");
 });
 
-test("the main window's capability grants no Tauri API", () => {
+test("the main window's capability grants no Tauri API, only the Linked Server commands, which are all the window can call", () => {
   assert.deepEqual(conf.app.security.capabilities, ["default"]);
   assert.deepEqual(cap.windows, ["main"]);
-  assert.deepEqual(cap.permissions, []);
+  // build.rs declares the app's commands (AppManifest): a command not listed there and allowed here cannot be called; no core:, plugin or shell permission at all
+  const build = fs.readFileSync(path.join(tauri, "build.rs"), "utf8"), m = /const COMMANDS: &\[&str\] = &\[([^\]]*)\]/.exec(build);
+  assert.ok(m, "build.rs COMMANDS"); const commands = JSON.parse("[" + m[1] + "]");
+  assert.deepEqual(commands, ["server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink"]);
+  assert.deepEqual(cap.permissions, commands.map((c) => "allow-" + c.replace(/_/g, "-")));
+  const main = rust("main.rs"), handler = /generate_handler!\[([^\]]*)\]/.exec(main);
+  assert.ok(handler, "main.rs invoke_handler"); assert.deepEqual(handler[1].split(",").map((s) => s.trim()).filter(Boolean), commands.map((c) => "linked::" + c));
   assert.equal(cap.remote, undefined, "no remote origin may call into the shell");
 });
 

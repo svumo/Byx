@@ -1,7 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window gets no Tauri API at all until a ticket needs one (spec 4.2: an allow-list of commands only).",
-  "windows": ["main"],
-  "permissions": []
+  "description": "The main window gets no Tauri API, only Byx's own Linked Server commands (spec 6: an allow-list of commands; linked.rs).",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-server-links",
+    "allow-server-link-start",
+    "allow-server-link-status",
+    "allow-server-access-token",
+    "allow-server-reconfirm",
+    "allow-server-unlink"
+  ]
 }

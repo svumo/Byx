@@ -35,7 +35,8 @@ test("pair, use, revoke: a Desktop end to end against a Server with BYX_DEVICES 
   // before pairing: this machine is not in BYX_DEVICES, so only the hello and the two pairing routes answer it
   assert.equal((await desk("GET", "/api/hello")).status, 200);
   assert.equal((await desk("GET", "/api/servers")).status, 403);
-  assert.equal((await desk("POST", R.challenge, J, "{}")).status, 403, "the challenge needs a listed machine");
+  // the challenge needs a listed machine: an unlisted one is only told that the device it names is not paired here (Byx Desktop then offers Link again), never given a challenge
+  const unlisted = await desk("POST", R.challenge, J, "{}"); assert.equal(unlisted.status, 401); assert.equal(unlisted.json.code, "device_removed"); assert.equal(unlisted.json.challenge, undefined);
   // CORS: the app's preflight is answered (no credentials), another origin's is not
   const pre = await desk("OPTIONS", R.pairStart, { origin: APP, "access-control-request-method": "POST", "access-control-request-headers": "content-type,x-byx" });
   assert.equal(pre.status, 204); assert.equal(pre.headers["access-control-allow-origin"], APP); assert.match(pre.headers["access-control-allow-headers"], /Authorization/);
@@ -64,6 +65,8 @@ test("pair, use, revoke: a Desktop end to end against a Server with BYX_DEVICES 
   assert.equal((await desk("POST", "/api/v2/security/devices/approve", J, JSON.stringify({ id: st.json.requestId, code: await freshCode(s) }))).status, 403, "never from the Desktop's machine");
   const ok = await approve(await freshCode(s)); assert.equal(ok.status, 200, ok.body); assert.equal(ok.json.device.autoAdded, true);
   const stat = await desk("GET", R.pairStatus + "?id=" + st.json.requestId); assert.equal(stat.json.state, "approved"); const deviceId = stat.json.deviceId;
+  const other = await request(s.port, "POST", R.challenge, { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.4.4.4", ...J }, JSON.stringify({ deviceId }));
+  assert.equal(other.status, 403, "another unlisted machine naming a paired device: refused, nothing said"); assert.equal(other.json, null);
   if (process.platform !== "win32") assert.equal(fs.statSync(path.join(s.data, "devices.json")).mode & 0o077, 0, "devices.json is owner-only");
 
   // the Desktop's machine is listed now (auto-added); a browser there still needs the second factor, the device its token
@@ -117,8 +120,11 @@ test("pair, use, revoke: a Desktop end to end against a Server with BYX_DEVICES 
   const rv = await s.req("POST", "/api/v2/security/devices/revoke", J, JSON.stringify({ id: deviceId })); assert.equal(rv.status, 200, rv.body);
   assert.equal(await closed, 4401, "the open socket is closed");
   assert.equal(await browserClosed, 4401, "and the browser socket from the machine pairing had added");
-  const after = await desk("GET", "/api/servers", { ...auth, origin: APP }); assert.equal(after.status, 403, "the very next request is refused");
-  assert.equal(after.headers["access-control-allow-origin"], undefined);
+  // the very next request is refused, and says why (its machine left BYX_DEVICES with it, but the token is one this Server made): Byx Desktop shows "This Server removed this device"
+  const after = await desk("GET", "/api/servers", { ...auth, origin: APP }); assert.equal(after.status, 401, "the very next request is refused"); assert.equal(after.json.code, "device_removed");
+  assert.equal(after.headers["access-control-allow-origin"], APP, "the app can read why");
+  const gone = await desk("POST", R.challenge, J, JSON.stringify({ deviceId })); assert.equal(gone.json.code, "device_removed", "the shell's own challenge is told too"); assert.equal(gone.json.challenge, undefined);
+  assert.equal((await desk("GET", "/api/servers", { authorization: "Bearer " + tk.json.token.replace(/.$/, (c) => (c === "A" ? "B" : "A")) })).status, 403, "a token this Server did not make: refused, nothing said");
   assert.equal((await desk("GET", "/api/servers")).status, 403, "the auto-added tailnet name is gone");
   const st2 = await desk("POST", R.pairStart, J, JSON.stringify({ name: "Laptop", os: "windows", publicKey: dev.publicKey })); assert.equal(st2.status, 200, "Link again works (a new approval)");
   const audit = (await s.req("GET", "/api/v2/security")).json.audit.map((e) => e.what);

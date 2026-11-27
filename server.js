@@ -323,7 +323,7 @@ const server = http.createServer((req, res) => {
   if (gate.type !== "allow") return GATE.reply(res, gate);
   if (gate.cors) applyCors(res, gate.cors);                  // the app origin the gate allowed: the desktop profile's UI, or on a Server a paired device's request (never the console's)
   if (GATE.serve(req, res, gate)) return;                    // /unlock, /api/stepup, /2fa, /api/passkey/*
-  if (gate.route === "device" && DEVICE_API) return DEVICE_API.handle(req, res, gate.url);      // a Server: /api/devices/* (pairing, the challenge, tokens, socket tickets; devices.js)
+  if (gate.route === "device" && DEVICE_API) return DEVICE_API.handle(req, res, gate.url, gate);      // a Server: /api/devices/* (pairing, the challenge, tokens, socket tickets; devices.js)
   if (gate.route === "browser-agent") return LIVEBROWSER.handleAgent(req, res, gate.url, { sendJson });
   if (!ROUTES(req, res, gate.url)) { res.statusCode = 404; res.end(); }      // not reached: the last route takes every path
 });

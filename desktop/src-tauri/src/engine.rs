@@ -38,6 +38,11 @@ impl Layout {
         Ok(Layout { node, engine: res.join("engine"), root: dunce::simplified(&root).to_path_buf() })
     }
 
+    /// Byx Desktop's own app-data folder (the engine's BYX_DATA is its "data" folder).
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn log_file(&self) -> PathBuf {
         self.root.join("data").join("logs").join("engine-console.log")
     }
