@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { profileOf, isDesktop, PROFILES } = require("../src/profile.ts");
+const { profileOf, profileOrExit, isDesktop, PROFILES } = require("../src/profile.ts");
 const PLAT = require("../src/platform/index.ts");
 const { runOnce, startServer, startDesktop, request, ID, LAUNCH_SECRET } = require("./helpers/server");
 require("./helpers/chrome-dir");      // a server this file starts must never resolve the real Chrome profiles (test-chrome-dir.test.js)
@@ -19,6 +19,26 @@ test("profileOf: unset, empty or server is a Server; desktop is the Desktop engi
   assert.equal(profileOf({ BYX_PROFILE: "desktop" }), "desktop");
   for (const bad of ["Desktop", "DESKTOP", " desktop", "desktop ", "local", "1", "servers"]) assert.throws(() => profileOf({ BYX_PROFILE: bad }), (e) => e.code === "bad_profile" && /Refusing to start/.test(e.message), bad);
   assert.ok(isDesktop({ BYX_PROFILE: "desktop" })); assert.ok(!isDesktop({})); assert.ok(!isDesktop({ BYX_PROFILE: "server" })); assert.ok(!isDesktop({ BYX_PROFILE: "Desktop" }), "never throws, and an unknown value is not desktop");
+});
+
+test("an unknown BYX_PROFILE: one byx: line on stderr and exit 1 from profileOrExit, supervise.js and accounts.js, never a stack trace", (t) => {
+  const said = [], codes = [], exit = (c) => { codes.push(c); throw Object.assign(new Error("exit"), { exitStub: true }); };
+  assert.equal(profileOrExit({ BYX_PROFILE: "desktop" }, { err: (s) => said.push(s), exit }), "desktop"); assert.equal(profileOrExit({}, { exit }), "server");
+  assert.throws(() => profileOrExit({ BYX_PROFILE: "bogus" }, { err: (s) => said.push(s), exit }), (e) => e.exitStub);
+  assert.deepEqual(codes, [1]); assert.equal(said.length, 1); assert.match(said[0], /^byx: BYX_PROFILE="bogus" is not a profile .*Refusing to start\.$/);
+  const { supervise } = require("../supervise");
+  let spawned = 0; codes.length = 0;
+  assert.throws(() => supervise({ env: { BYX_PROFILE: "Desktop" }, logFile: null, warn: () => {}, exit, spawn: () => { spawned++; throw new Error("no"); } }), (e) => e.exitStub);
+  assert.deepEqual(codes, [1]); assert.equal(spawned, 0, "no server.js started (and restarted every 2 seconds) on a bad profile, even with a log file given");
+  assert.throws(() => profileOrExit({ BYX_PROFILE: "x" }, { err: () => {}, exit: () => {} }), (e) => e.code === "bad_profile", "an exit that returns still lets nothing through");
+  const root = path.join(__dirname, ".."), home = tmp(t);
+  const env = { ...process.env, HOME: home, USERPROFILE: home, BYX_PROFILE: "bogus", BYX_ACCOUNTS_FILE: "" };
+  for (const [name, args] of [["supervise.js", ["supervise.js"]], ["accounts.js", ["-e", "require('./accounts').configure()"]]]) {
+    const r = require("node:child_process").spawnSync(process.execPath, args, { cwd: root, env, encoding: "utf8", timeout: 20000 });
+    assert.equal(r.status, 1, name + ": exit 1 (" + r.stderr + ")");
+    assert.equal(r.stderr.trim().split("\n").length, 1, name + ": one line: " + r.stderr);
+    assert.match(r.stderr, /^byx: BYX_PROFILE="bogus" is not a profile/, name); assert.doesNotMatch(r.stderr, /\n\s+at |profile\.ts:/, name + ": no stack trace");
+  }
 });
 
 test("dirs, server profile (unset or server): Byx's own things keep their home-folder names on every OS", () => {
@@ -104,6 +124,39 @@ test("tmux: on by default for the desktop profile (Linux, macOS), never on Windo
   assert.equal(mk({ BYX_PROFILE: "desktop", TMUX_TMPDIR: d }, "mine"), "mine", "and BYX_TMUX_SOCKET still wins there");
 });
 
+test("tmux, desktop: a launch that picks the other socket place goes back to the one holding its live sessions, so chats tmux kept are found again", { skip: process.platform !== "linux" && "Linux paths (sun_path 108, a short tmp folder)" }, (t) => {
+  const TX = require("../src/terminals/tmux.ts"), d = tmp(t), data = path.join(d, "data"), uid = 3000000000 + Math.floor(Math.random() * 1e6);
+  fs.mkdirSync(data, { recursive: true });
+  const hash = TX.desktopSocket(data);
+  assert.deepEqual(TX.desktopPlaces(data), [{ socket: "byx-desktop", dir: path.join(data, "tmux") }, { socket: hash, dir: null }], "two places, each with a fixed name for this data folder");
+  // A stand-in tmux: list-sessions answers with a Byx session only on the socket named in it.
+  const fake = (live) => { const f = path.join(d, "tmux-" + live); fs.writeFileSync(f, '#!/bin/sh\nfor a in "$@"; do [ "$a" = "' + live + '" ] && { echo byx-t1; exit 0; }; done\nexit 1\n', { mode: 0o755 }); return f; };
+  const sockFile = (dir, name) => { const f = TX.socketPath(dir, uid, name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, ""); };
+  const mk = (bin, env) => { const lines = [], tx = TX.createTmux({ bin, dataDir: data, env: { BYX_PROFILE: "desktop", ...env }, log: (l) => lines.push(l), platform: "linux", uid }); return { socket: tx.socket, dir: tx.socketDir, lines }; };
+  // The last launch had TMUX_TMPDIR unset (byx-desktop in <data>/tmux); this one has it set, so it would pick the shared folder's name.
+  sockFile(path.join(data, "tmux"), "byx-desktop");
+  const back = mk(fake("byx-desktop"), { TMUX_TMPDIR: path.join(d, "shared") });
+  assert.deepEqual([back.socket, back.dir], ["byx-desktop", path.join(data, "tmux")]); assert.match(back.lines.join("\n"), /chats tmux kept are on socket byx-desktop/);
+  // The other way: the last launch used the shared folder (tmux's own /tmp here), this one gets <data>/tmux.
+  const tmpOwn = path.join("/tmp", "tmux-" + uid); t.after(() => fs.rmSync(tmpOwn, { recursive: true, force: true }));
+  fs.rmSync(path.join(data, "tmux"), { recursive: true, force: true }); sockFile("/tmp", hash);
+  const fwd = mk(fake(hash), {});
+  assert.deepEqual([fwd.socket, fwd.dir], [hash, null], "the shared folder's socket, under the name derived from the data folder");
+  // No live sessions in the other place (or live ones here): the usual choice.
+  assert.deepEqual([mk(fake("nobody"), {}).socket, mk(fake("nobody"), {}).dir], ["byx-desktop", path.join(data, "tmux")]);
+  sockFile(path.join(data, "tmux"), "byx-desktop");
+  fs.writeFileSync(path.join(d, "both"), '#!/bin/sh\necho byx-t1\n', { mode: 0o755 });
+  const both = mk(path.join(d, "both"), {});
+  assert.equal(both.socket, "byx-desktop", "live in both: this launch's own place wins"); assert.match(both.lines.join("\n"), /only the first are re-attached/);
+  // The last launch had its own TMUX_TMPDIR; this one has none: the recorded place (<data>/tmux-socket.json) is found, not just /tmp.
+  const mine = path.join(d, "x"); mk(fake("nobody"), { TMUX_TMPDIR: mine });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, "tmux-socket.json"), "utf8")), { socket: hash, dir: mine });
+  fs.rmSync(tmpOwn, { recursive: true, force: true }); fs.rmSync(path.join(data, "tmux"), { recursive: true, force: true }); sockFile(mine, hash);
+  const rec = mk(fake(hash), {});
+  assert.deepEqual([rec.socket, rec.dir], [hash, mine], "the folder the earlier launch used");
+  assert.equal(TX.createTmux({ bin: fake(hash), dataDir: data, socket: "mine", env: { BYX_PROFILE: "desktop" }, log: () => {}, platform: "linux", uid }).socket, "mine", "BYX_TMUX_SOCKET still wins");
+});
+
 test("Files tab: a protected folder can except a folder inside it, compared by real path (the desktop profile's worktrees inside its data folder)", (t) => {
   const { isProtected } = require("../v2/files");
   const d = tmp(t), data = path.join(d, "data"), wt = path.join(data, "worktrees"); fs.mkdirSync(path.join(wt, "chat"), { recursive: true });
@@ -111,6 +164,7 @@ test("Files tab: a protected folder can except a folder inside it, compared by r
   assert.ok(!isProtected(path.join(wt, "chat"), prot), "a worktree is browsable");
   assert.ok(isProtected(path.join(data, "audit.jsonl"), prot), "the rest of the data folder is not");
   assert.ok(isProtected(data, prot));
+  assert.ok(isProtected(wt, prot), "the worktrees root itself is not: only the folders inside it are");
   assert.ok(isProtected(path.join(data, "audit.jsonl"), [{ dir: data, except: [] }]) && isProtected(path.join(wt, "chat"), [{ dir: data, except: [] }]), "no exception: the whole folder, as before");
   assert.ok(isProtected(path.join(wt, "chat"), [data]), "a plain path entry is unchanged");
   if (process.platform !== "win32") {
@@ -163,4 +217,47 @@ test("start.js refuses the desktop profile (it sets up a Server; Byx Desktop's a
   const errs = [], r = await run(["--enrol"], { env: { BYX_PROFILE: "desktop", BYX_DATA: path.join(os.tmpdir(), "nope") }, err: (s) => errs.push(s), out: () => {} });
   assert.equal(r.code, 1); assert.match(errs.join("\n"), /Refusing to start/);
   await assert.rejects(run([], { env: { BYX_PROFILE: "bogus" }, err: () => {}, out: () => {} }), (e) => e.code === "bad_profile");
+});
+
+test("Files tab, desktop: a chat's worktree under <data>/worktrees opens on every OS's app-data layout, though ~/AppData and ~/.config are protected; the rest stays shut", { skip: process.platform === "win32" && "os.homedir() follows USERPROFILE there" }, (t) => {
+  const F = require("../v2/files"), d = tmp(t), home = path.join(d, "home");
+  const saved = process.env.HOME; process.env.HOME = home; t.after(() => { process.env.HOME = saved; });
+  const layouts = { win32: ["AppData", "Local", "Byx"], darwin: ["Library", "Application Support", "Byx"], linux: [".local", "share", "byx-desktop"], "linux .config": [".config", "byx-desktop"] };
+  const isDenied = (e) => e.code === "too_broad" || e.code === "denied";
+  for (const [os_, parts] of Object.entries(layouts)) {
+    const data = path.join(home, ...parts), wt = path.join(data, "worktrees"), chat = path.join(wt, "chat1"), side = path.join(path.dirname(data), "other");
+    fs.mkdirSync(chat, { recursive: true }); fs.mkdirSync(side, { recursive: true });
+    fs.writeFileSync(path.join(chat, "a.txt"), "hi"); fs.writeFileSync(path.join(data, "mcp.json"), "{}"); fs.writeFileSync(path.join(side, "s.txt"), "secret");
+    fs.symlinkSync(path.join(data, "mcp.json"), path.join(chat, "back.json"));
+    const prot = F.protectedDirs({ desktop: true, dataDir: data, worktreeRoot: wt, termsDir: path.join(data, "terminals"), chromeBase: path.join(data, "chrome-profiles"), env: {}, home });
+    assert.equal(F.readFile(chat, "a.txt", prot).text, "hi", os_ + ": the chat's own file");
+    assert.deepEqual(F.browse(chat, "", prot).entries.map((e) => e.name).sort(), ["a.txt"], os_ + ": the link back into the data folder is not listed");
+    assert.throws(() => F.readFile(chat, "back.json", prot), isDenied, os_ + ": nor read");
+    assert.throws(() => F.readFile(data, "mcp.json", prot), isDenied, os_ + ": the rest of the data folder stays shut");
+    assert.throws(() => F.readFile(side, "s.txt", prot), isDenied, os_ + ": and so does the rest of the app-data parent");
+    fs.writeFileSync(path.join(wt, "root.txt"), "r");
+    assert.throws(() => F.browse(wt, "", prot), isDenied, os_ + ": the worktrees root itself is not listed (only a chat's folder inside it opens)");
+    assert.throws(() => F.readFile(wt, "root.txt", prot), isDenied, os_ + ": nor are its files read");
+    assert.throws(() => F.readFile(wt, "chat1/a.txt", prot), isDenied, os_ + ": nor a chat's file through the root");
+    const server = F.protectedDirs({ desktop: false, dataDir: data, worktreeRoot: wt, env: {}, home });
+    assert.throws(() => F.readFile(chat, "a.txt", server), isDenied, os_ + ": a Server keeps the whole data folder shut");
+    const elsewhere = path.join(data, "wt2"); fs.mkdirSync(path.join(elsewhere, "c"), { recursive: true }); fs.writeFileSync(path.join(elsewhere, "c", "b.txt"), "x");
+    assert.throws(() => F.readFile(path.join(elsewhere, "c"), "b.txt", F.protectedDirs({ desktop: true, dataDir: data, worktreeRoot: elsewhere, env: {}, home })), isDenied, os_ + ": the hole is exactly <data>/worktrees");
+    assert.throws(() => F.readFile(chat, "a.txt", F.protectedDirs({ desktop: true, dataDir: data, worktreeRoot: data, env: {}, home })), isDenied, os_ + ": a worktree root at the data folder opens nothing");
+  }
+});
+
+test("Files tab, desktop: a <data>/worktrees that is a link out of the data folder opens no hole (real paths decide)", { skip: process.platform === "win32" && "os.homedir() follows USERPROFILE there" }, (t) => {
+  const F = require("../v2/files"), d = tmp(t), home = path.join(d, "home"), data = path.join(home, ".config", "byx-desktop"), gh = path.join(home, ".config", "gh");
+  const saved = process.env.HOME; process.env.HOME = home; t.after(() => { process.env.HOME = saved; });
+  fs.mkdirSync(path.join(gh, "chat1"), { recursive: true }); fs.writeFileSync(path.join(gh, "chat1", "hosts.yml"), "token"); fs.mkdirSync(data, { recursive: true });
+  fs.symlinkSync(gh, path.join(data, "worktrees"));
+  const prot = F.protectedDirs({ desktop: true, dataDir: data, worktreeRoot: path.join(data, "worktrees"), env: {}, home });
+  assert.ok(prot.every((q) => typeof q === "string"), "no exception is made");
+  assert.throws(() => F.readFile(path.join(data, "worktrees", "chat1"), "hosts.yml", prot), (e) => e.code === "too_broad" || e.code === "denied");
+  const data2 = path.join(home, ".local", "share", "byx-desktop"), shared = path.join(data2, "shared", "x");      // nor a link to another folder inside the data folder
+  fs.mkdirSync(shared, { recursive: true }); fs.writeFileSync(path.join(shared, "s.json"), "{}"); fs.symlinkSync(path.join(data2, "shared"), path.join(data2, "worktrees"));
+  const prot2 = F.protectedDirs({ desktop: true, dataDir: data2, worktreeRoot: path.join(data2, "worktrees"), env: {}, home });
+  assert.ok(prot2.every((q) => typeof q === "string"), "no exception for a link inside the data folder either");
+  assert.throws(() => F.readFile(path.join(data2, "worktrees", "x"), "s.json", prot2), (e) => e.code === "too_broad" || e.code === "denied");
 });
