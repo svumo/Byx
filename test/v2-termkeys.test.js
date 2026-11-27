@@ -20,6 +20,7 @@ test("keySeq: Meta+Enter, an IME composing, other keys and no event are left alo
   const { keySeq } = await lib();
   assert.equal(keySeq(key({ metaKey: true, shiftKey: true })), null);
   assert.equal(keySeq(key({ shiftKey: true, isComposing: true })), null, "Enter that ends an IME composition is not a newline");
+  assert.equal(keySeq(key({ shiftKey: true, keyCode: 229 })), null, "Safari commits an IME composition with keyCode 229 and isComposing false");
   assert.equal(keySeq(key({ key: "a", shiftKey: true })), null);
   assert.equal(keySeq(key({ key: "Tab", shiftKey: true })), null);
   assert.equal(keySeq(null), null);
