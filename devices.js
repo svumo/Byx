@@ -252,6 +252,7 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
 
 // ---- The device API over HTTP (server.js hands it every request gate.js let in as route "device"). Tailscale identity was checked by the gate; this checks the rest.
 //   createDeviceApi({ pairing, gate, readBody, sendJson, replyError }) -> { handle(req, res, url, decision) }
+// decision.removedOnly (gate.js checkDevice): the caller's machine is not allowed (the allowed login, though); only "this device was removed" is answered, to the challenge and token routes.
 // Each answer is { ok: true, ... } or { ok: false, code, error } with code one of src/protocol.ts DeviceRefusal (and "not_found", "fresh_code_required").
 const STATUS_OF = { bad_request: 400, rate_limited: 429, device_limit: 409, already_paired: 409, broken: 503, device_removed: 401, bad_proof: 401, wrong_machine: 403, reconfirm_required: 403, not_found: 404, fresh_code_required: 403, save_failed: 500 };
 function createDeviceApi({ pairing, gate, readBody, sendJson, replyError, routes }) {
@@ -260,7 +261,7 @@ function createDeviceApi({ pairing, gate, readBody, sendJson, replyError, routes
   const loginWho = (req) => gate.authorized.loginIdentity(req);
   const fullWho = (req) => gate.authorized.identity(req);
   const body = (req) => readBody(req, { limit: 4096 });
-  async function handle(req, res, url) {
+  async function handle(req, res, url, decision = {}) {
     const p = url.pathname;
     if (p === R.pairStatus) {
       if (req.method !== "GET") return sendJson(res, 405, { ok: false, error: "GET only" });
@@ -271,6 +272,16 @@ function createDeviceApi({ pairing, gate, readBody, sendJson, replyError, routes
     if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "POST only" });
     if (!gate.devicePostOk(req)) return sendJson(res, 403, { ok: false, code: "bad_request", error: "forbidden: send X-Byx: 1 and JSON" });
     let b; try { b = await body(req); } catch (e) { return replyError(res, e); }
+    if (decision.removedOnly) {
+      // a device this Server no longer has, from a machine that is no longer allowed (pairing had added it): told so, so its Desktop can say it; anything else is refused as the gate would
+      const lw = loginWho(req);
+      if ((p === R.challenge || p === R.token) && !pairing.has(String(b.deviceId || ""))) {
+        gate.audit.emit({ type: "device", action: "refused", why: "device_removed", who: lw ? lw.login + " via " + lw.device : "unknown", res: "blocked" });
+        return answer(res, { ok: false, code: "device_removed", error: "This Server removed this device" });
+      }
+      gate.audit.emit({ type: "blocked", who: lw ? lw.login + " via " + lw.device : "unknown", why: "identity" });
+      res.statusCode = 403; return res.end("forbidden");
+    }
     if (p === R.pairStart) return answer(res, pairing.start(b, loginWho(req)));
     if (p === R.challenge) return answer(res, pairing.challenge(String(b.deviceId || ""), fullWho(req)));
     if (p === R.wsTicket) {

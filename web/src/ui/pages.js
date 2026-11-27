@@ -10,6 +10,9 @@ import { getJson } from "../lib/socket.js";
 import { lockup, byxText } from "../lib/brand.js";
 import { createProviders } from "./providers.js";
 import { createLogins } from "./logins.js";
+import { transportMode } from "../lib/transport.js";
+import { desktopLinks } from "../lib/linkedServers.js";
+import { createLinkedServers } from "./linkedServers.js";
 
 const COMING = {
   fleet: ["Fleet", "server", "Agents by project, terminals and SSH hosts."],
@@ -40,7 +43,9 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const appear = h("div", { class: "set-sec" });
   const logins = createLogins({ ws, bus, nav, onChanged: onAccountsChanged });      // the logins of Claude Code, Copilot and Codex (Settings): v2/account-store.js
   const loginSec = h("div", { class: "set-sec" }, logins.el);
-  body.append(about, loginSec, appear);
+  // Byx Desktop only: Link a Server and the Linked Servers (ui/linkedServers.js); a Server's own console has none
+  const links = transportMode() === "desktop" ? desktopLinks() : null, linked = links ? createLinkedServers(links) : null;
+  body.append(about, ...(linked ? [linked.el] : []), loginSec, appear);
   const providers = createProviders({});      // other providers (Settings): v2/custom-providers.js
   const provSec = h("div", { class: "set-sec" }, providers.el);
   function draw() {
@@ -64,7 +69,7 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
     h("p", { class: "set-p" }, "How loaded this machine is: CPU, memory, disks, network, the busiest programs and what the terminals use."),
     h("div", null, h("a", { class: "btn", href: "#/settings/usage" }, icon("server", 15), "Open server usage")));
   body.append(notify.el, provSec, usageSec);
-  return { el, update() { draw(); logins.update(); providers.update(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); } } };
+  return { el, update() { draw(); logins.update(); providers.update(); if (linked) linked.update(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); } } };
 }
 
 export function createChangelog() {

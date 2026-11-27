@@ -1,0 +1,145 @@
+"use strict";
+// Byx Desktop's side of device pairing end to end (spec 7, M4): the real server.js as a Server (the Tailscale identity from the whois stub, as test/devices-http.test.js),
+// the console's own code (web/src/lib/linkedServers.js and the Linked Server half of lib/transport.js) as the webview runs it, and the shell played by
+// test/helpers/desktop-shell.js (the same six commands as desktop/src-tauri/src/linked.rs, whose flow is a Rust unit test) behind a stand-in for Tauri's invoke.
+// The webview's fetch and WebSocket go to the test Server as if to https://byx.example.ts.net, from the Desktop's tailnet machine, with the app's Origin.
+// Covers: Link a Server (hello, code shown on both sides, approval with a fresh code), the access token and the WS ticket, Revoke (the socket closes, the next request
+// is refused, the shell deletes the key, "This Server removed this device", Link again), and the 30-day re-confirm with a fresh code from the Server's authenticator.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs"), path = require("path"), http = require("http");
+const { pathToFileURL } = require("url");
+const { WebSocket: NodeWs } = require("ws");
+const { hotp } = require("../stepup");
+const { startServer, request, SECRET, sleep, waitFor } = require("./helpers/server");
+const { createFakeShell, invokeOf } = require("./helpers/desktop-shell");
+const { newDevice } = require("./helpers/device-client");
+
+const LIB = path.join(__dirname, "..", "web", "src", "lib");
+const load = (f) => import(pathToFileURL(path.join(LIB, f)).href);
+const ORIGIN = "https://byx.example.ts.net", APP = "http://tauri.localhost";
+const DESK = { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.3.3.3" };      // the Desktop's machine: d-100-3-3-3 (helpers/whois-stub.js)
+const J = { "content-type": "application/json", "x-byx": "1" };
+
+async function freshCode(s) {
+  const step = (s.lastStep || 0) + 1;
+  while (step > Math.floor(Date.now() / 30000) + 1) await sleep(500);
+  s.lastStep = step; return hotp(SECRET, step);
+}
+
+// The webview's network, pointed at the test Server: what reached it is kept in `seen`.
+function webview(port, seen) {
+  global.fetch = (url, init = {}) => new Promise((resolve, reject) => {
+    const u = new URL(url);
+    if (u.origin !== ORIGIN) return reject(new TypeError("the webview asked " + u.origin));
+    assert.equal(init.credentials, "omit", "never a cookie");
+    const headers = { ...(init.headers || {}), ...DESK, origin: APP, host: "127.0.0.1:" + port };
+    seen.push({ path: u.pathname, headers: { ...(init.headers || {}) } });
+    const r = http.request({ host: "127.0.0.1", port, method: init.method || "GET", path: u.pathname + u.search, headers }, (res) => {
+      const chunks = []; res.on("data", (c) => chunks.push(c));
+      res.on("end", () => resolve(new Response(res.statusCode === 204 ? null : Buffer.concat(chunks), { status: res.statusCode, headers: Object.entries(res.headers).filter(([, v]) => typeof v === "string") })));
+    });
+    r.on("error", reject); if (init.body) r.write(init.body); r.end();
+  });
+  global.WebSocket = class extends NodeWs {
+    constructor(url) { const u = new URL(url); assert.equal(u.protocol, "wss:"); assert.equal(u.host, "byx.example.ts.net"); super("ws://127.0.0.1:" + port + u.pathname + u.search, { headers: { ...DESK, origin: APP, host: "127.0.0.1:" + port } }); }
+  };
+}
+// The shell's own requests (no Origin: it is not a page), from the same tailnet machine.
+const shellSend = (port) => async (method, origin, p, body) => {
+  assert.equal(origin, ORIGIN);
+  const r = await request(port, method, p, { ...DESK, ...(body !== undefined ? J : {}) }, body === undefined ? undefined : JSON.stringify(body));
+  return { status: r.status, json: r.json };
+};
+
+test("Desktop: Link a Server, use it with tokens and a socket ticket, then Revoke and Link again", { timeout: 120000 }, async (t) => {
+  const s = await startServer(t, { prefix: "byx-dpair-", env: { BYX_DEVICES: "d-100-1-1-1" } });
+  const L = await load("linkedServers.js"), seen = [];
+  webview(s.port, seen);
+  const fake = createFakeShell({ send: shellSend(s.port), computer: "LAPTOP" }), invoked = [];
+  const shell = L.shellOf({ __TAURI_INTERNALS__: { invoke: invokeOf(fake, invoked) } });
+
+  // Link a Server: the hello passes, the shell asks to pair, both sides show one code
+  const steps = [];
+  const flow = L.createLinkFlow({ shell, pollMs: 100, onUpdate: (st) => steps.push(st) });
+  const linking = flow.start("BYX.example.ts.net/", "Laptop");
+  const code = await waitFor(() => (steps.find((x) => x.step === "code") || {}).code, 10000);
+  assert.match(code, /^[2-9A-Z]{3}-[2-9A-Z]{3}$/, JSON.stringify(steps));
+  const sec = await s.req("GET", "/api/v2/security");
+  const pend = sec.json.devices.pending; assert.equal(pend.length, 1);
+  assert.deepEqual([pend[0].name, pend[0].osName, pend[0].code, pend[0].tailnetDevice], ["Laptop", "Linux", code, "d-100-3-3-3"], "the Server shows the same code");
+  assert.equal((await linking.constructor === Promise), true);
+  const ok = await s.req("POST", "/api/v2/security/devices/approve", J, JSON.stringify({ id: pend[0].id, code: await freshCode(s) }));
+  assert.equal(ok.status, 200, ok.body);
+  assert.equal((await linking).step, "linked");
+  assert.deepEqual(steps.map((x) => x.step), ["checking", "code", "linked"]);
+  assert.equal(fake.entries.get(ORIGIN).state, "linked"); assert.ok(fake.keys.get(ORIGIN), "the key is the shell's");
+
+  // the machines provider: one connected machine at the Server's level
+  const pushes = [], pr = L.createLinkedProvider({ shell });
+  pr.start((l) => pushes.push(l)); await pr.refresh();
+  assert.deepEqual(pushes.at(-1).map((m) => [m.id, m.status, m.level, m.baseUrl]), [["byx", "connected", 1, ORIGIN]]);
+
+  // the Server's API with the token; a socket with a ticket
+  const told = [], c = L.createServerClient({ shell, origin: ORIGIN, onRefusal: (x) => told.push(x) });
+  const g = await c.json("/api/servers"); assert.equal(g.status, 200, JSON.stringify(g.json));
+  const used = seen.filter((x) => x.path === "/api/servers");
+  assert.ok(used.length && used.every((x) => /^Bearer byxd1\./.test(x.headers.authorization) && !("x-byx-launch" in x.headers) && !("cookie" in x.headers)), "the token as Bearer, nothing else of this computer's");
+  const ws = await c.socket("/ws"), got = [];
+  ws.on("message", (d) => got.push(JSON.parse(String(d))));
+  await new Promise((ok2, no) => { ws.on("open", ok2); ws.on("error", no); });
+  await waitFor(() => got.some((m) => m.type === "csrf"));
+  assert.equal(got[0].type, "hello"); assert.equal(got[0].level, 1);
+  const closed = new Promise((ok2) => ws.on("close", (cd) => ok2(cd)));
+  // the token expired (here: the Server restarted its key would do the same): one fresh token, the request goes through
+  fake.tokens.set(ORIGIN, { token: "byxd1.AAAAAAAA.1.n." + "x".repeat(43), expiresAt: Date.now() + 600000, reconfirmBy: 0 });
+  assert.equal((await c.json("/api/servers")).status, 200, "a refused token is replaced once");
+
+  // Revoke on the Server's console: the socket closes at once, the next request is refused, the shell deletes the key, the console says so
+  const id = (await s.req("GET", "/api/v2/security")).json.devices.list[0].id;
+  assert.equal((await s.req("POST", "/api/v2/security/devices/revoke", J, JSON.stringify({ id }))).status, 200);
+  assert.equal(await closed, 4401, "the open socket is closed");
+  await assert.rejects(c.request("/api/servers"), (e) => e.code === "device_removed");
+  assert.deepEqual(told, ["device_removed"]);
+  assert.equal(fake.keys.get(ORIGIN), undefined, "the key is deleted"); assert.equal(fake.tokens.get(ORIGIN), undefined);
+  await pr.refresh();
+  const gone = pr.machines()[0]; assert.equal(gone.status, "revoked"); assert.deepEqual(gone.chats, []);
+  assert.equal(L.linkText(gone), "This Server removed this device");
+  // Link again: a new key and a new request the Server shows
+  const steps2 = [], again = L.createLinkFlow({ shell, pollMs: 100, onUpdate: (st) => steps2.push(st) });
+  const p2 = again.start(ORIGIN, "Laptop");
+  await waitFor(() => steps2.some((x) => x.step === "code"), 10000);
+  assert.equal((await s.req("GET", "/api/v2/security")).json.devices.pending.length, 1);
+  await again.cancel(); assert.equal((await p2).step, "cancelled");
+  assert.equal(fake.entries.get(ORIGIN), undefined, "cancel forgets the waiting request here");
+  // every shell command the console used is one of the six
+  assert.ok(invoked.every(([cmd]) => /^server_(links|link_start|link_status|access_token|reconfirm|unlink)$/.test(cmd)));
+  pr.stop();
+});
+
+test("Desktop: the 30-day re-confirm with a fresh code from the Server's authenticator", { timeout: 120000 }, async (t) => {
+  const dev = newDevice(), deviceId = "devReconfirm01", old = Date.now() - 31 * 24 * 3600 * 1000;
+  const s = await startServer(t, { prefix: "byx-dreconf-", setup(home) {
+    fs.mkdirSync(path.join(home, "data"), { recursive: true });
+    fs.writeFileSync(path.join(home, "data", "devices.json"), JSON.stringify({ v: 1, devices: [{ id: deviceId, name: "Laptop", os: "linux", publicKey: dev.publicKey, login: "me@example.com", tailnetDevice: "d-100-3-3-3", autoAdded: false, pairedAt: old, confirmedAt: old, lastSeen: null }] }));
+  } });
+  const L = await load("linkedServers.js"), seen = [];
+  webview(s.port, seen);
+  const fake = createFakeShell({ send: shellSend(s.port) });
+  fake.keys.set(ORIGIN, dev); fake.entries.set(ORIGIN, { origin: ORIGIN, name: "byx", state: "linked", deviceId, requestId: null, code: null, since: old });
+  const shell = L.shellOf({ __TAURI_INTERNALS__: { invoke: invokeOf(fake) } });
+  const pr = L.createLinkedProvider({ shell });
+  pr.start(() => {}); await pr.refresh();
+  const m = pr.machines()[0];
+  assert.equal(m.reconfirm, true, "30 days have passed"); assert.equal(m.status, "offline");
+  assert.match(L.linkText(m), /fresh code from byx's authenticator/);
+  await assert.rejects(pr.reconfirm(ORIGIN, "000000"), (e) => e.code === "fresh_code_required", "a wrong code");
+  assert.equal(fake.keys.get(ORIGIN), dev, "a wrong code keeps the link");
+  await pr.reconfirm(ORIGIN, await freshCode(s));
+  assert.equal(pr.machines()[0].status, "connected"); assert.equal(pr.machines()[0].reconfirm, false);
+  const c = L.createServerClient({ shell, origin: ORIGIN });
+  assert.equal((await c.json("/api/servers")).status, 200);
+  const list = (await s.req("GET", "/api/v2/security")).json.devices.list;
+  assert.ok(list[0].confirmedAt > old, "the Server started the 30 days again");
+  pr.stop();
+});

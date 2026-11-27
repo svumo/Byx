@@ -1,0 +1,168 @@
+"use strict";
+// web/src/lib/linkedServers.js (the console's side of Linked Servers, spec 7) and the Linked Server half of web/src/lib/transport.js, without a browser or a Server:
+// the address rule (the same as the shell's device.rs server_origin), the hello check against the protocol levels, the shell's commands through Tauri's invoke,
+// Link a Server (code, waiting, approved / denied / cancelled), one Server's API (the token as a Bearer header, a fresh one after a 401, the revoked and re-confirm
+// refusals) and the machines provider. The full flow against a real Server is test/desktop-pairing.test.js.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs"), path = require("path");
+const { pathToFileURL } = require("url");
+const P = require("../src/protocol.ts");
+const { createFakeShell, invokeOf, serverOrigin } = require("./helpers/desktop-shell");
+
+const LIB = path.join(__dirname, "..", "web", "src", "lib");
+const load = (f) => import(pathToFileURL(path.join(LIB, f)).href);
+const O = "https://byx.tail1234.ts.net";
+const TOKEN = "byxd1.dev12345678.1.n." + "m".repeat(43);
+const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+// the addresses device.rs's test checks (server_addresses_are_ts_net_https_origins), so the console and the shell agree
+const GOOD = [["byx.tail1234.ts.net", O], ["  https://BYX.Tail1234.ts.net/ ", O], ["https://byx.tail1234.ts.net:443", O], ["byx.tail1234.ts.net:8443", O + ":8443"]];
+const BAD = ["", "ts.net", "tail1234.ts.net", "http://byx.tail1234.ts.net", "wss://byx.tail1234.ts.net", "https://byx.tail1234.ts.net/api", "https://byx.tail1234.ts.net?x=1",
+  "https://me@byx.tail1234.ts.net", "byx.tail1234.ts.net.evil.example", "byx.example.com", "byx..ts.net", "-a.b.ts.net", "byx.tail1234.ts.net:0", "byx.tail1234.ts.net:99999",
+  "byx.tail1234.ts.net:+1", "byx.tail1234.ts.net:", "b_x.tail1234.ts.net", "100.64.0.1", "[::1]"];
+
+test("addresses: *.ts.net https origins only, the same rule as the shell's (device.rs) and its test vectors", async () => {
+  const L = await load("linkedServers.js");
+  for (const [a, o] of GOOD) { assert.equal(L.normalizeAddress(a), o, a); assert.equal(serverOrigin(a), o, "the test shell: " + a); }
+  for (const a of BAD) { assert.equal(L.normalizeAddress(a), null, a); assert.equal(serverOrigin(a), null, "the test shell: " + a); }
+  const rs = fs.readFileSync(path.join(__dirname, "..", "desktop", "src-tauri", "src", "device.rs"), "utf8");
+  for (const a of BAD) if (a) assert.ok(rs.includes(JSON.stringify(a)), "device.rs tests " + a + " too");
+  assert.equal(L.serverName(O + ":8443"), "byx");
+  const taken = new Set();
+  assert.deepEqual([L.machineId(O, taken), L.machineId("https://byx.other.ts.net", taken), L.machineId("https://local.a.ts.net", taken)], ["byx", "byx-2", "local-server"]);
+});
+
+test("the hello: this console's level is the protocol's, and a Server too old or too new is named before anything is sent", async () => {
+  const L = await load("linkedServers.js");
+  assert.equal(L.CLIENT_LEVEL, P.PROTOCOL_LEVEL, "web/src/lib/linkedServers.js CLIENT_LEVEL is src/protocol.ts PROTOCOL_LEVEL");
+  assert.equal(L.helloProblem(P.hello({ version: "1.3.0", features: ["pairing"] })), "");
+  assert.match(L.helloProblem(null), /did not answer like a Byx Server/);
+  assert.match(L.helloProblem({ ok: true }), /did not answer like a Byx Server/);
+  assert.match(L.helloProblem({ level: 9, minLevel: L.CLIENT_LEVEL + 1, features: ["pairing"] }), /newer Byx Desktop/);
+  assert.match(L.helloProblem({ level: 1, minLevel: 1, features: [] }), /too old to link/, "a desktop engine's hello, or a Server without pairing");
+});
+
+test("transport: a Linked Server request carries the token as Bearer, never the launch secret or a cookie; bad origins and tokens are refused; the socket has the ticket", async () => {
+  const T = await load("transport.js");
+  const calls = [];
+  global.fetch = async (url, init) => { calls.push({ url, init }); return json(200, { ok: true }); };
+  class WS { constructor(u) { this.url = u; } }
+  global.WebSocket = WS;
+  await T.serverRequest(O, "/api/servers", TOKEN, { headers: { "X-Byx-Launch": "secret", Cookie: "a=b", Authorization: "Basic x", "x-byx": "1" } });
+  assert.deepEqual(calls[0], { url: O + "/api/servers", init: { headers: { "x-byx": "1", authorization: "Bearer " + TOKEN }, credentials: "omit", redirect: "error" } });
+  await T.serverHello(O);
+  assert.deepEqual(calls[1], { url: O + "/api/hello", init: { cache: "no-store", credentials: "omit", redirect: "error", headers: {} } }, "the hello has no token");
+  for (const o of ["http://byx.tail1234.ts.net", "https://evil.example", "https://byx.tail1234.ts.net/", "https://ts.net", "https://byx.tail1234.ts.net:70000"]) await assert.rejects(T.serverRequest(o, "/api/x", TOKEN), /not a Linked Server address/, o);
+  await assert.rejects(T.serverRequest(O, "//evil.example/x", TOKEN), /must start with one \//);
+  await assert.rejects(T.serverRequest(O, "/api/x", "Bearer x\r\nX: y"), /not an access token/);
+  assert.equal(calls.length, 2, "nothing refused was sent");
+  assert.equal(T.serverSocket(O + ":8443", "/term-ws?id=t1", "tick_et-123").url, "wss://byx.tail1234.ts.net:8443/term-ws?id=t1&ticket=tick_et-123");
+  assert.throws(() => T.serverSocket(O, "/ws", "a b"), /not a socket ticket/);
+});
+
+test("shellOf: the six commands through Tauri's invoke; a refusal comes back as a LinkError with its code; none outside Byx Desktop", async () => {
+  const L = await load("linkedServers.js");
+  assert.equal(L.shellOf({}), null);
+  const log = [], inner = { links: async () => ({ servers: [], deviceName: "PC" }), linkStart: async () => { throw Object.assign(new Error("x"), { refusal: { code: "device_limit", error: "this Server already has 10 paired devices" } }); },
+    linkStatus: async () => ({ state: "pending" }), accessToken: async () => ({ token: TOKEN }), reconfirm: async () => ({}), unlink: async () => ({ ok: true }) };
+  const sh = L.shellOf({ __TAURI_INTERNALS__: { invoke: invokeOf(inner, log) } });
+  assert.deepEqual(await sh.links(), { servers: [], deviceName: "PC" });
+  const e = await sh.linkStart(O, "Laptop").catch((x) => x);
+  assert.ok(e instanceof L.LinkError); assert.equal(e.code, "device_limit"); assert.match(e.message, /10 paired devices/);
+  await sh.accessToken(O); await sh.accessToken(O, true); await sh.reconfirm(O, 123456); await sh.unlink(O); await sh.linkStatus(O);
+  assert.deepEqual(log, [["server_links", {}], ["server_link_start", { address: O, name: "Laptop" }], ["server_access_token", { origin: O, fresh: false }], ["server_access_token", { origin: O, fresh: true }],
+    ["server_reconfirm", { origin: O, code: "123456" }], ["server_unlink", { origin: O }], ["server_link_status", { origin: O }]]);
+  const plain = L.shellOf({ __TAURI_INTERNALS__: { invoke: async () => { throw "command not allowed"; } } });
+  const pe = await plain.links().catch((x) => x); assert.equal(pe.code, "failed"); assert.equal(pe.message, "command not allowed");
+  const rs = fs.readFileSync(path.join(__dirname, "..", "desktop", "src-tauri", "src", "linked.rs"), "utf8");
+  for (const c of ["server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink"]) assert.match(rs, new RegExp("pub async fn " + c + "\\("), c + " is a command in linked.rs");
+});
+
+// A Server that answers what a test sets, and a shell whose answers are counted.
+function world() {
+  const w = { hello: P.hello({ version: "1.3.0", features: ["pairing"] }), state: "pending", api: [], tokens: 0, refuse: null, refuseShell: null };
+  const shell = {
+    links: async () => ({ servers: w.servers || [], deviceName: "LAPTOP" }),
+    linkStart: async (o, n) => ({ origin: o, code: "4F7-K2Q", name: n || "LAPTOP" }),
+    linkStatus: async () => ({ state: w.state }),
+    accessToken: async (o, fresh) => { if (w.refuseShell) throw { code: w.refuseShell, error: w.refuseShell }; w.tokens++; return { token: "byxd1.t" + w.tokens + (fresh ? "f" : ""), expiresAt: 1, reconfirmBy: 2 }; },
+    reconfirm: async () => { w.refuseShell = null; return { token: "byxd1.re" }; },
+    unlink: async () => { w.unlinked = (w.unlinked || 0) + 1; return { ok: true }; },
+  };
+  global.fetch = async (url, init = {}) => {
+    const u = new URL(url), auth = (init.headers || {}).authorization || "";
+    if (u.pathname === "/api/hello") return json(200, w.hello);
+    w.api.push(u.pathname + " " + auth);
+    if (w.refuse) { const code = typeof w.refuse === "function" ? w.refuse(auth) : w.refuse; if (code) return json(code === "reconfirm_required" ? 403 : 401, { ok: false, device: true, code }); }
+    if (u.pathname === "/api/devices/ws-ticket") return json(200, { ok: true, ticket: "ticket-0001" });
+    return json(200, { ok: true, auth });
+  };
+  return { w, shell };
+}
+
+test("Link a Server: the hello, the code, waiting, then linked; denied and too-old Servers stop with words; cancel forgets the waiting request", async () => {
+  const L = await load("linkedServers.js");
+  const { w, shell } = world();
+  const steps = []; let polls = 0;
+  const flow = L.createLinkFlow({ shell, sleep: async () => { if (++polls === 3) w.state = "linked"; }, onUpdate: (s) => steps.push(s) });
+  const end = await flow.start("BYX.tail1234.ts.net", "");
+  assert.deepEqual(steps.map((s) => s.step), ["checking", "code", "linked"]);
+  assert.equal(steps[1].code, "4F7-K2Q"); assert.equal(steps[1].name, "LAPTOP"); assert.equal(end.step, "linked"); assert.equal(polls, 3);
+  steps.length = 0; w.state = "denied";
+  assert.equal((await flow.start(O, "Laptop")).step, "denied");
+  steps.length = 0;
+  assert.equal((await flow.start("byx.example.com", "")).step, "error"); assert.match(steps[0].error, /tailnet address/);
+  w.hello = { level: 1, minLevel: 1, features: [] };
+  assert.match((await flow.start(O, "")).error, /too old to link/);
+  w.hello = P.hello({ version: "1", features: ["pairing"] }); w.state = "pending";
+  const f2 = L.createLinkFlow({ shell, sleep: () => new Promise((r) => setTimeout(r, 5)), onUpdate: () => {} });
+  const p = f2.start(O, ""); await new Promise((r) => setTimeout(r, 20)); await f2.cancel();
+  assert.equal((await p).step, "cancelled"); assert.equal(w.unlinked, 1, "the waiting request is forgotten in the shell");
+  global.fetch = async () => { throw new TypeError("failed to fetch"); };
+  assert.match((await L.createLinkFlow({ shell, onUpdate: () => {} }).start(O, "")).error, /Could not reach .*Tailscale/);
+});
+
+test("a Linked Server's API: the token as Bearer; token_expired gets one fresh token; device_removed and reconfirm_required are told; the socket uses a ticket", async () => {
+  const L = await load("linkedServers.js");
+  const { w, shell } = world(); const told = [];
+  global.WebSocket = class { constructor(u) { this.url = u; } };
+  const c = L.createServerClient({ shell, origin: O, onRefusal: (code) => told.push(code) });
+  assert.equal((await c.json("/api/servers")).json.auth, "Bearer byxd1.t1");
+  w.refuse = (auth) => (auth.endsWith("f") ? null : "token_expired");
+  assert.equal((await c.json("/api/servers")).json.auth, "Bearer byxd1.t3f", "asked once more with fresh: true");
+  w.refuse = "device_removed"; w.refuseShell = null;
+  const r = await c.request("/api/servers"); assert.equal(r.status, 401);
+  w.refuseShell = "device_removed";
+  await assert.rejects(c.request("/api/servers"), (e) => e.code === "device_removed");
+  assert.deepEqual(told, ["device_removed", "device_removed"]);
+  w.refuse = "reconfirm_required"; w.refuseShell = null; told.length = 0;
+  assert.equal((await c.request("/api/servers")).status, 403); assert.deepEqual(told, ["reconfirm_required"]);
+  w.refuse = null;
+  const ws = await c.socket("/ws"); assert.equal(ws.url, "wss://byx.tail1234.ts.net/ws?ticket=ticket-0001");
+  assert.throws(() => L.createServerClient({ shell, origin: "https://evil.example" }), /not a Linked Server/);
+});
+
+test("the machines provider: linked Servers as machines (connected, offline, revoked, re-confirm due), the waiting ones apart, no timer", async () => {
+  const L = await load("linkedServers.js");
+  const { w, shell } = world();
+  w.servers = [{ origin: O, name: "byx", state: "linked", since: 1, code: null }, { origin: "https://pi.tail1234.ts.net", name: "pi", state: "pending", since: 2, code: "AAA-BBB" },
+    { origin: "https://old.tail1234.ts.net", name: "old", state: "revoked", since: 3, code: null }, { origin: "https://evil.example", name: "x", state: "linked" }];
+  const pushes = [];
+  const pr = L.createLinkedProvider({ shell, now: () => 42 });
+  pr.start((l) => pushes.push(l)); await pr.refresh();
+  const last = pushes.at(-1);
+  assert.deepEqual(last.map((m) => [m.id, m.status, m.level, m.version, m.lastSeen, m.baseUrl]), [["byx", "connected", 1, "1.3.0", 42, O], ["old", "revoked", 0, "", 0, "https://old.tail1234.ts.net"]]);
+  assert.deepEqual(last[0].chats, []); assert.equal(pr.entries().length, 3, "the waiting one is in entries, not in the machines");
+  assert.equal(L.linkText({ ...pr.entries()[1] }), "Waiting for approval on pi · code AAA-BBB");
+  assert.equal(L.linkText(last[1]), "This Server removed this device");
+  w.refuseShell = "reconfirm_required"; pr.retry("byx"); await new Promise((r) => setTimeout(r, 10));
+  const m = pr.machines()[0]; assert.equal(m.status, "offline"); assert.equal(m.reconfirm, true); assert.match(L.linkText(m), /30 days have passed: enter a fresh code from byx/);
+  await pr.reconfirm(O, "123456"); assert.equal(pr.machines()[0].status, "connected");
+  w.refuseShell = "device_removed"; await pr.refresh(O); assert.equal(pr.machines()[0].status, "revoked");
+  global.fetch = async () => { throw new TypeError("offline"); }; w.refuseShell = null; w.servers[0].state = "linked";
+  await pr.refresh(O); assert.equal(pr.machines()[0].status, "offline", "no hello: offline, not revoked");
+  const src = fs.readFileSync(path.join(LIB, "linkedServers.js"), "utf8");
+  assert.ok(!/setInterval|setTimeout\(\s*refresh|localStorage|sessionStorage|indexedDB|document\.cookie/.test(src), "no polling timer, nothing stored in the page");
+  pr.stop();
+});

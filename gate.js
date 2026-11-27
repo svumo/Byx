@@ -151,12 +151,23 @@ function createGate(o) {
     // The app's CORS preflight: a browser puts no header of its own on it, so it gets the identity check, and the answer only says which headers may follow.
     if (req.method === "OPTIONS" && h["access-control-request-method"] !== undefined && app) {
       if (!who()) return deny(req, "identity");
-      return { type: "preflight", status: 204, cors };
+      // a Chromium webview (WebView2) may ask whether the app's page may reach a tailnet address (Private Network Access): the app origin, already checked, is told yes
+      const privateNetwork = String(h["access-control-request-private-network"] || "").toLowerCase() === "true";
+      return { type: "preflight", status: 204, cors, privateNetwork };
     }
     const tok = bearerOf(req);
     if (!ours && tok === null) return null;
     if (origin !== undefined && !app && !sameHost(req)) return deny(req, "origin");      // a device route asked by a page somewhere else
-    const id = who(); if (!id) return deny(req, "identity");
+    const id = who();
+    if (!id) {
+      // A device this Server removed, asking from the machine pairing had added to BYX_DEVICES (its name left with it): told "device_removed", not just refused, so the
+      // Desktop can say "This Server removed this device" and offer Link again. Only for the allowed login (whois), and only about a device that is gone: a token this
+      // Server made for it (its MAC checked), or the device id its shell's challenge or token request names (devices.js answers that; nothing else gets through).
+      const lid = loginOnly ? null : authorized.loginIdentity(req);
+      if (lid && tok !== null && paired.verifyToken(tok, lid).code === "device_removed") return deviceRefused(req, "device_removed", cors);
+      if (lid && tok === null && req.method === "POST" && (p === "/api/devices/challenge" || p === "/api/devices/token")) return { type: "allow", route: "device", via: "device", url, cors, removedOnly: true };
+      return deny(req, "identity");
+    }
     if (p !== "/api/hello") {
       // what closes the console to browsers closes it to devices too: no second factor yet, or one that is unusable (SG-2); and plain http when the Server has an https address
       if (setup.needed() || step.broken() || passkeys.broken()) return deviceRefused(req, "locked", cors);
@@ -225,7 +236,7 @@ function createGate(o) {
 
   function reply(res, d) {
     if (d.type === "deny") { res.statusCode = d.status; return res.end(d.status === 400 ? "bad request" : "forbidden"); }
-    if (d.type === "preflight") { applyCors(res, d.cors, { preflight: true, headers: DEVICE_CORS_HEADERS }); res.statusCode = d.status; return res.end(); }
+    if (d.type === "preflight") { applyCors(res, d.cors, { preflight: true, headers: DEVICE_CORS_HEADERS, privateNetwork: !!d.privateNetwork }); res.statusCode = d.status; return res.end(); }
     if (d.type === "device_refused") { if (d.cors) applyCors(res, d.cors); return sendJson(res, d.status, { ok: false, device: true, code: d.code, error: DEVICE_WORDS[d.code] || "refused" }); }
     if (d.type === "redirect" || d.type === "unlock") { res.statusCode = d.status; res.setHeader("Location", d.location); res.setHeader("Cache-Control", "no-store"); return res.end(); }
     if (d.type === "locked") return sendJson(res, d.status, { ok: false, locked: true, ...(d.setup ? { setup: true } : {}), error: d.setup ? "Byx has no second factor yet: finish the first-run setup on the computer that runs it" : "locked: open Byx and enter your code" });
