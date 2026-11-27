@@ -1,0 +1,91 @@
+// Byx Desktop's first run, the web side (web/src/lib/firstRun.js, ui/firstRun.js, ui/newChat.js): the CLI cards, the folder a first chat needs, the links that leave the app.
+// The gate: none of it shows on a Server's console (transport.js in browser mode), only in Byx Desktop's bundled one. The screens were not driven in a real browser here.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs"), path = require("path");
+const { pathToFileURL } = require("url");
+
+const WEB = path.join(__dirname, "..", "web", "src");
+const load = (f) => import(pathToFileURL(path.join(WEB, f)).href);
+const src = (f) => fs.readFileSync(path.join(WEB, f), "utf8");
+const memStore = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) }; };
+
+test("the gate: first run is on for Byx Desktop's console only; a Server's console (browser mode) never shows it", async () => {
+  const F = await load("lib/firstRun.js"), T = await load("lib/transport.js");
+  assert.equal(T.transportMode(), "browser", "no hand-off from a shell: browser mode, as a Server serves it");
+  assert.equal(F.firstRunOn(T.transportMode()), false);
+  assert.equal(F.firstRunOn("browser"), false);
+  assert.equal(F.firstRunOn(undefined), false);
+  assert.equal(F.firstRunOn("desktop"), true);
+  const nc = src("ui/newChat.js");
+  assert.match(nc, /const desktop = firstRunOn\(transportMode\(\)\);/);
+  assert.match(nc, /const firstRun = desktop \? createFirstRun\(/, "the cards are built only on Desktop");
+  assert.match(nc, /folderNeeded\(transportMode\(\), store\(\)\)/);
+  assert.match(src("main.js"), /if \(transportMode\(\) === "desktop"\) linksOutside\(document, window\);/);
+  assert.ok(!/firstRun|clis/.test(src("ui/pages.js")), "nothing in Settings asks for the CLI check (a Server has no such route)");
+});
+
+test("folderNeeded: a Server keeps its default folder; Desktop's first chat needs a folder picked on purpose, then the last one is kept", async () => {
+  const F = await load("lib/firstRun.js");
+  const s = memStore();
+  assert.equal(F.folderNeeded("browser", s), false);
+  assert.equal(F.folderNeeded("browser", null), false);
+  assert.equal(F.folderNeeded("desktop", s), true);
+  F.noteFolderPicked(s);
+  assert.equal(F.folderNeeded("desktop", s), false);
+  assert.equal(F.folderNeeded("desktop", null), true, "no storage: asked again");
+  assert.equal(F.folderNeeded("desktop", { getItem() { throw new Error("denied"); } }), true);
+  assert.match(src("ui/newChat.js"), /else if \(st\.route\.fresh && !desktop\)/, "New session on Desktop keeps the last folder (spec 9)");
+});
+
+test("cliCards: found with the version, or not found with the official install command and link; unknown kinds, repeats and odd versions dropped", async () => {
+  const F = await load("lib/firstRun.js");
+  const ans = { ok: true, clis: [{ kind: "claude", found: true, version: "2.1.3" }, { kind: "codex", found: false, version: null }, { kind: "copilot", found: true, version: "<b>1</b>" }, { kind: "evil", found: true }, { kind: "claude", found: false }, null] };
+  const win = F.cliCards(ans, "win");
+  assert.deepEqual(win.map((c) => [c.kind, c.found, c.version]), [["claude", true, "2.1.3"], ["codex", false, ""], ["copilot", true, ""]]);
+  assert.equal(win[0].line, "Found, version 2.1.3"); assert.equal(win[0].command, "");
+  assert.equal(win[2].line, "Found (version not known)");
+  assert.equal(win[1].line, "Not found on this computer");
+  assert.equal(win[1].command, "npm install -g @openai/codex");
+  assert.equal(win[1].link, "https://github.com/openai/codex");
+  const cl = F.cliCards({ ok: true, clis: [{ kind: "claude", found: false }] }, "win")[0], cu = F.cliCards({ ok: true, clis: [{ kind: "claude", found: false }] }, "unix")[0];
+  assert.match(cl.command, /^irm https:\/\/claude\.ai\/install\.ps1 \| iex$/); assert.match(cu.command, /^curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash$/);
+  assert.deepEqual(F.cliCards(null), []); assert.deepEqual(F.cliCards({ ok: false, clis: [{ kind: "claude", found: true }] }), []);
+  assert.equal(F.anyFound(win), true); assert.equal(F.anyFound(F.cliCards({ ok: true, clis: [{ kind: "codex", found: false }] })), false);
+  for (const c of F.CLIS) assert.equal(F.safeExternal(c.link), c.link, c.kind + "'s link is one the shell opens");
+  assert.match(F.SIGN_IN_NOTE, /belongs to the CLI/); assert.match(F.SIGN_IN_NOTE, /never sees, stores or sends/);
+});
+
+test("the first-run screen installs nothing and never handles a login: no write call, no credential words, text only", () => {
+  const ui = src("ui/firstRun.js");
+  assert.ok(!/postJson|ws\.send|v2_term_create|innerHTML/.test(ui), "it only reads /api/v2/clis");
+  assert.match(ui, /getJson\(URL_ \+ \(fresh \? "\?fresh=1" : ""\)\)/);
+  assert.ok(!/password|token|api key|apikey|credential|localStorage/i.test(ui), "no credential handling, nothing kept in the page's storage");
+});
+
+test("safeExternal: https to a web site only", async () => {
+  const F = await load("lib/firstRun.js");
+  assert.equal(F.safeExternal("https://github.com/github/copilot-cli"), "https://github.com/github/copilot-cli");
+  for (const bad of ["", null, "http://example.com/", "javascript:alert(1)", "file:///C:/x", "tauri://localhost/", "https://user:pw@example.com/", "https://127.0.0.1/", "https://[::1]/",
+    "https://localhost/", "https://tauri.localhost/", "https://intranet/", "https://example.com/a b", "https://x.example/" + "a".repeat(2100), "ms-settings:privacy"]) {
+    assert.equal(F.safeExternal(bad), "", String(bad));
+  }
+});
+
+test("openExternal and linksOutside: only Desktop's shell command, only a safe link; other sites never load in the window", async () => {
+  const F = await load("lib/firstRun.js");
+  const calls = [], win = { __TAURI_INTERNALS__: { invoke: (cmd, args) => { calls.push([cmd, args]); return Promise.resolve(); } }, location: { href: "http://tauri.localhost/v2/index.html#/new", origin: "http://tauri.localhost" } };
+  assert.equal(F.openExternal("https://claude.com/claude-code", win), true);
+  assert.deepEqual(calls, [["open_external", { url: "https://claude.com/claude-code" }]]);
+  assert.equal(F.openExternal("http://claude.com/", win), false);
+  assert.equal(F.openExternal("https://claude.com/", {}), false, "no shell (a Server's page): nothing is sent");
+  assert.equal(calls.length, 1);
+  const handlers = {}, doc = { addEventListener: (k, fn) => { handlers[k] = fn; }, removeEventListener: (k) => { delete handlers[k]; } };
+  const off = F.linksOutside(doc, win);
+  const click = (href) => { let prevented = false; const a = { getAttribute: () => href }; handlers.click({ target: { closest: () => a }, defaultPrevented: false, preventDefault: () => { prevented = true; } }); return prevented; };
+  assert.equal(click("#/settings"), false, "the console's own routes work as before");
+  assert.equal(click("https://github.com/openai/codex"), true); assert.deepEqual(calls[1], ["open_external", { url: "https://github.com/openai/codex" }]);
+  assert.equal(click("http://example.com/"), true, "not https: stopped, and not opened"); assert.equal(calls.length, 2);
+  assert.equal(typeof handlers.auxclick, "function", "middle clicks too");
+  off(); assert.equal(handlers.click, undefined);
+});

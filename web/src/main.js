@@ -9,7 +9,8 @@ import "./usage.css";
 import { start } from "./app.js";
 import { applyStoredTheme } from "./lib/theme.js";
 import { loadAccounts } from "./lib/accounts.js";
-import { configure, readDesktopConfig } from "./lib/transport.js";
+import { configure, readDesktopConfig, transportMode } from "./lib/transport.js";
+import { linksOutside } from "./lib/firstRun.js";
 
 // The account table (colours, the default account, the new-chat menu) comes from the server. loadAccounts never rejects and falls back to
 // the last saved list or a built-in one, so the app starts either way.
@@ -18,4 +19,5 @@ applyStoredTheme();   // before anything renders: the page paints in the chosen 
 // A malformed hand-off stops here with a sentence, instead of a console that cannot reach its engine.
 try { configure(readDesktopConfig(window)); }
 catch (e) { const app = document.getElementById("app"); if (app) app.textContent = String((e && e.message) || e); throw e; }
+if (transportMode() === "desktop") linksOutside(document, window);      // links to other sites open in the system browser, never in the app's window
 loadAccounts().catch(() => {}).then(() => start(document.getElementById("app")));

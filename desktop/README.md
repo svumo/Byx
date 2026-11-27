@@ -16,7 +16,8 @@ console the engine's address and per-launch secret; the shell keeps a connection
 | `src-tauri/src/main.rs` | window (with the console's engine hand-off), tray, Quit, single instance, native notifications |
 | `src-tauri/src/engine.rs` | spawning and supervising the engine |
 | `src-tauri/src/notify.rs` | the shell's own engine connection: WS ticket, `/ws`, `v2_notify` to native notifications, reconnecting after a restart |
-| `src-tauri/src/policy.rs` | pure rules with unit tests: restart budget, ready line, node flags, navigation lock, the hand-off script, the ticket request and answer, `v2_notify` |
+| `src-tauri/src/policy.rs` | pure rules with unit tests: restart budget, ready line, node flags, navigation lock, the external-link check, the command allow-list, the hand-off script, the ticket request and answer, `v2_notify` |
+| `isolation/` | the isolation app (Tauri's isolation pattern): every IPC message of the window passes its hook first, which lets only `open_external` with an https link through |
 
 ## Build (Windows)
 
@@ -55,4 +56,12 @@ every crate and takes several minutes. `cargo test` in `src-tauri/` runs the she
 - Quit closes the engine's stdin, waits up to 3 s for it to stop, then kills it. On Windows the engine runs in a job object, so its PTYs end with
   it, and the engine ends if the shell dies.
 
-Not done yet: the "chats are running" question on Quit, the "start at login" setting (off by default), the Tauri isolation pattern, signing.
+- Hardening: the window shows only the bundled console (`on_navigation` refuses every other page, `on_new_window` refuses every new window); links to other
+  sites go through the one command the window may call, `open_external`, which opens an https link to a web site in the system browser after
+  `policy::external_url`'s check (the console checks first, `web/src/lib/firstRun.js`). The command allow-list is `policy::COMMANDS`, `build.rs`
+  (`AppManifest::commands`), `generate_handler!` and `capabilities/default.json`, kept equal by `test/desktop-config.test.js`. The isolation pattern is
+  on; `freezePrototype` is off because the bundled xterm.js throws at load with a frozen `Object.prototype` (the test says when it can go on).
+- First run (desktop only): New chat shows which of claude, codex and copilot are installed (`GET /api/v2/clis`, `src/desktop/clis.ts`), with the
+  official install command and link for a missing one and "Check again"; nothing is installed. The first chat needs a folder picked on purpose.
+
+Not done yet: the "chats are running" question on Quit, the "start at login" setting (off by default), signing.

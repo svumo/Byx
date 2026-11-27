@@ -1,6 +1,8 @@
 // Byx Desktop's shell (spec section 4): the tray, the window with the bundled Web console, the supervised engine (engine.rs) and the shell's own
 // engine connection for native notifications (notify.rs).
 // Closing the window destroys the webview (the app stays in the tray, the engine and chats keep running); Quit stops the engine.
+// Hardening (spec 6): the window shows only the bundled console (navigation lock, no new windows), every IPC message passes the isolation app (desktop/isolation),
+// and the one command it may call is open_external (policy::COMMANDS), which opens a checked https link in the system browser.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod engine;
 mod notify;
@@ -10,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_notification::NotificationExt;
@@ -48,6 +51,8 @@ fn build_window(app: &AppHandle, focused: bool) -> Option<tauri::WebviewWindow> 
         .focused(focused)
         .initialization_script(&policy::init_script(c.port, &c.secret))
         .on_navigation(|url| policy::is_app_url(url.scheme(), url.host_str()))
+        // no second window, ever (window.open, target=_blank): the console sends external links to open_external instead (web/src/lib/firstRun.js)
+        .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()
         .ok()
 }
@@ -87,6 +92,33 @@ fn on_notice(app: &AppHandle, n: policy::Notice) {
     if let Some(e) = eng {
         e.note_line(&match shown { Ok(()) => format!("notification ({}) shown", n.kind), Err(err) => format!("notification ({}) could not be shown: {err}", n.kind) });
     }
+}
+
+/// Opens a link in the system browser, after policy::external_url's check (https to a web site only). The window's one command (policy::COMMANDS).
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    let Some(u) = policy::external_url(&url) else { return Err("Byx opens only https links to a web site in your browser.".into()) };
+    std::thread::spawn(move || open_in_browser(&u));
+    Ok(())
+}
+
+/// The OS's own way to open a link in the default browser; the URL is one argument (never a shell line).
+#[cfg(windows)]
+fn open_in_browser(url: &str) {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (op, file) = (wide("open"), wide(url));
+    // SAFETY: both strings are NUL-terminated UTF-16 that outlive the call; the other pointers may be null.
+    unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+}
+#[cfg(target_os = "macos")]
+fn open_in_browser(url: &str) {
+    let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn();
+}
+#[cfg(all(unix, not(target_os = "macos")))]
+fn open_in_browser(url: &str) {
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
 /// TODO(spec 4.4): ask first when chats are running ("Quit stops them"). Needs the engine's chat count over the shell's own connection
@@ -134,6 +166,8 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_window(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        // the allow-list: exactly policy::COMMANDS (build.rs and capabilities/default.json grant the same set)
+        .invoke_handler(tauri::generate_handler![open_external])
         .setup(move |app| {
             let eng = Arc::new(engine::Engine::new(engine::Layout::new(app.handle())?)?);
             app.manage(Arc::clone(&eng));

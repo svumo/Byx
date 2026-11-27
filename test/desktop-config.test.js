@@ -22,6 +22,7 @@ test("the window loads the bundled Web console, never a dev server or a remote p
 });
 
 test("a CSP is set: own origin only, the engine on loopback, nothing remote", () => {
+  // no frame-src: frames fall back to default-src, where Tauri adds the isolation frame's origin at run time (a frame-src would block that frame)
   const csp = conf.app.security.csp;
   assert.equal(typeof csp, "string");
   const dir = Object.fromEntries(csp.split(";").map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
@@ -37,11 +38,77 @@ test("a CSP is set: own origin only, the engine on loopback, nothing remote", ()
   assert.equal(JSON.stringify(conf).match(/https?:\/\/(?!127\.0\.0\.1|ipc\.localhost|schema\.tauri\.app)[^"\s]*/), null, "no remote URL anywhere in the config");
 });
 
-test("the main window's capability grants no Tauri API", () => {
+test("the main window's capability grants the one allow-listed command and no Tauri or plugin API", () => {
   assert.deepEqual(conf.app.security.capabilities, ["default"]);
   assert.deepEqual(cap.windows, ["main"]);
-  assert.deepEqual(cap.permissions, []);
+  assert.deepEqual(cap.permissions, ["allow-open-external"]);
+  for (const p of cap.permissions) assert.ok(!/^(core|shell|fs|updater|http|dialog|notification|opener|process|os|clipboard)/.test(p), p);
   assert.equal(cap.remote, undefined, "no remote origin may call into the shell");
+});
+
+// The command allow-list (spec 6): the same names in policy.rs COMMANDS, build.rs's AppManifest, main.rs's generate_handler!, the capability and the isolation hook.
+test("the command allow-list is one list everywhere: policy.rs, build.rs, main.rs, the capability and the isolation hook", () => {
+  const listOf = (src, re, what) => { const m = re.exec(src); assert.ok(m, what); return m[1].split(",").map((s) => s.trim().replace(/^"|"$/g, "")).filter(Boolean).sort(); };
+  const policy = listOf(rust("policy.rs"), /pub const COMMANDS: \[&str; \d+\] = \[([^\]]*)\]/, "policy.rs COMMANDS");
+  assert.deepEqual(policy, ["open_external"]);
+  assert.deepEqual(listOf(fs.readFileSync(path.join(tauri, "build.rs"), "utf8"), /\.commands\(&\[([^\]]*)\]\)/, "build.rs commands"), policy);
+  assert.deepEqual(listOf(rust("main.rs"), /generate_handler!\[([^\]]*)\]/, "main.rs generate_handler!"), policy);
+  assert.deepEqual(cap.permissions.map((p) => p.replace(/^allow-/, "").replace(/-/g, "_")).sort(), policy);
+  assert.equal((rust("main.rs").match(/#\[tauri::command\]/g) || []).length, policy.length, "no command outside the list");
+});
+
+test("Tauri hardening: isolation pattern, no global API, no asset protocol, no devtools or remote features", () => {
+  const sec = conf.app.security;
+  assert.deepEqual(sec.pattern, { use: "isolation", options: { dir: "../isolation" } });
+  assert.equal(conf.app.withGlobalTauri, false);
+  assert.equal(sec.assetProtocol, undefined, "the asset protocol stays off");
+  assert.equal(sec.dangerousRemoteDomainIpcAccess, undefined);
+  const cargo = fs.readFileSync(path.join(tauri, "Cargo.toml"), "utf8");
+  const feats = /^tauri = \{[^}]*features = \[([^\]]*)\]/m.exec(cargo);
+  assert.ok(feats, "tauri features in Cargo.toml");
+  assert.deepEqual(feats[1].split(",").map((s) => s.trim().replace(/"/g, "")).sort(), ["isolation", "tray-icon"], "isolation on; no devtools, protocol-asset or unstable feature");
+  assert.ok(!/tauri-plugin-(shell|fs|http|updater|opener)/.test(cargo), "no plugin that gives the window a shell, files, http or an opener");
+  const iso = path.resolve(tauri, sec.pattern.options.dir);
+  assert.match(fs.readFileSync(path.join(iso, "index.html"), "utf8"), /<script src="index\.js"><\/script>/);
+  assert.match(fs.readFileSync(path.join(iso, "index.js"), "utf8"), /window\.__TAURI_ISOLATION_HOOK__ = /);
+});
+
+test("the navigation lock: the window stays on the bundled console and never opens a second window", () => {
+  const main = rust("main.rs");
+  assert.match(main, /\.on_navigation\(\|url\| policy::is_app_url\(url\.scheme\(\), url\.host_str\(\)\)\)/);
+  assert.match(main, /\.on_new_window\(\|_, _\| NewWindowResponse::Deny\)/);
+  assert.match(main, /fn open_external\(url: String\) -> Result<\(\), String> \{\s*let Some\(u\) = policy::external_url\(&url\)/, "open_external checks before it opens");
+});
+
+// Spec 6 asks for freezePrototype, but the bundled xterm.js (strict mode) assigns toString on a plain object while its modules load, which throws once
+// Object.prototype is frozen: the terminal would not start. It stays off while that is so; this test says when it can be turned on.
+test("freezePrototype stays off while the bundled xterm.js cannot run with a frozen Object.prototype", () => {
+  const xterm = fs.readFileSync(path.join(__dirname, "..", "public", "vendor", "xterm", "xterm.js"), "utf8");
+  const breaks = xterm.includes('"use strict"') && /[^\w.]e\.toString=function/.test(xterm);
+  if (breaks) assert.notEqual(conf.app.security.freezePrototype, true, "xterm.js would throw at load (Cannot assign to read only property 'toString')");
+  else assert.equal(conf.app.security.freezePrototype, true, "xterm.js no longer assigns toString: turn freezePrototype on (spec 6)");
+  const vm = require("vm");
+  assert.throws(() => vm.runInNewContext('"use strict"; Object.freeze(Object.prototype); var u; (function (e) { e.toString = function () {}; })(u || (u = {}));'), /read only property 'toString'/, "the pattern xterm.js uses fails under a frozen prototype");
+});
+
+// The isolation hook, run as the frame runs it: only open_external with an https link passes, anything else is renamed so the shell refuses it.
+test("the isolation hook passes open_external with an https link only", () => {
+  const vm = require("vm");
+  const win = {};
+  vm.runInNewContext(fs.readFileSync(path.join(desktop, "isolation", "index.js"), "utf8"), { window: win, URL });
+  const hook = win.__TAURI_ISOLATION_HOOK__;
+  assert.equal(typeof hook, "function");
+  const msg = (cmd, payload) => ({ cmd, callback: 1, error: 2, payload, options: undefined });
+  const ok = msg("open_external", { url: "https://github.com/openai/codex" });
+  assert.equal(hook(ok), ok, "passed on unchanged");
+  for (const bad of [msg("open_external", { url: "http://example.com/" }), msg("open_external", { url: "file:///etc/passwd" }), msg("open_external", { url: "https://u:p@example.com/" }),
+    msg("open_external", { url: "https://example.com/", extra: 1 }), msg("open_external", { url: ["https://example.com/"] }), msg("open_external", null), msg("open_external", { url: "https://localhost/" }), msg("open_external", { url: "https://127.0.0.1/" }), msg("open_external", { url: "https://tauri.localhost/" }),
+    msg("plugin:notification|notify", { options: {} }), msg("plugin:shell|open", { path: "https://example.com/" }), msg("toString", {}), msg("__proto__", {}), null]) {
+    const out = hook(bad);
+    assert.equal(out.cmd, "refused_by_isolation", JSON.stringify(bad));
+    assert.deepEqual(out.payload, {});
+    if (bad) assert.deepEqual([out.callback, out.error], [1, 2], "the caller still gets its answer (an error)");
+  }
 });
 
 test("the Tauri CLI is pinned and the bundle carries the engine and node", () => {
