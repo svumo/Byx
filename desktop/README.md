@@ -4,7 +4,7 @@ The Tauri v2 shell of Byx Desktop: a tray app whose window shows the bundled Web
 computer with the official Node binary bundled next to it. Design: process architecture and lifecycle (the shell spawns and supervises the
 engine, closing the window goes to the tray, Quit stops the engine).
 
-Status: an internal Windows build, unsigned. The shell starts the engine on its desktop profile (`BYX_PROFILE=desktop`) and hands the window's
+Status: an internal Windows build, unsigned; Linux `.deb` and `.rpm` build and run (milestone M7). The shell starts the engine on its desktop profile (`BYX_PROFILE=desktop`) and hands the window's
 console the engine's address and per-launch secret; the shell keeps a connection of its own for native notifications.
 
 ## What is here
@@ -35,6 +35,23 @@ The installer lands in `src-tauri/target/release/bundle/nsis/` (or under `$CARGO
 every crate and takes several minutes. `cargo test` in `src-tauri/` runs the shell's unit tests; `npm test` at the repo root checks
 `tauri.conf.json` and the capability (`test/desktop-config.test.js`).
 
+## Build (Linux)
+
+Releases are built by `scripts/release/release.js build linux` on an Ubuntu 22.04 host or container (RELEASING.md, "One-time setup"). By hand,
+on Ubuntu 22.04 with Node 24 and Rust:
+
+```
+sudo apt install build-essential pkg-config file libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
+cd desktop
+npm ci
+node scripts/assemble.js
+npx tauri build --bundles deb,rpm
+```
+
+The packages land in `src-tauri/target/release/bundle/deb/` and `.../rpm/`. The `.deb` is gzip; the release build repacks it with xz
+(`dpkg-deb -Zxz`) to get under 40 MB. Installed, the shell is `/usr/bin/byx-desktop` and node and the engine are under
+`/usr/lib/Byx Desktop/`.
+
 ## How it runs
 
 - Data: `%LOCALAPPDATA%\Byx Desktop` (macOS `~/Library/Application Support/Byx Desktop`, Linux `~/.local/share/byx-desktop`), never a Server's
@@ -55,7 +72,8 @@ every crate and takes several minutes. `cargo test` in `src-tauri/` runs the she
 - If the engine stops on its own it is restarted, at most 3 times a minute (and at most 3 failed starts in a row); after that a dialog
   says so and it stays down.
 - Quit closes the engine's stdin, waits up to 3 s for it to stop, then kills it. On Windows the engine runs in a job object, so its PTYs end with
-  it, and the engine ends if the shell dies.
+  it, and the engine ends if the shell dies. On Linux the engine ends if the shell dies too (its stdin closes), but chats run in tmux (socket
+  `byx-desktop` under `<data>/terminals/tmux`): they outlive an engine crash, a Quit and an update, and the next engine re-attaches them.
 
 - Updates: only when asked ("Check for updates" in the tray). The feed and the public key are in `tauri.conf.json` (`plugins.updater`); the key there
   now is a **TEST key** that must be replaced before any public release. Releases: `RELEASING.md` and `scripts/release/`.

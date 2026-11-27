@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 /// Byx Desktop's data folder name under the OS app-data folder on Windows and macOS (Linux: byx-desktop). Not "Byx": a Server's %LOCALAPPDATA%\byx is
 /// the same folder there, since Windows names are case-blind.
+#[cfg_attr(all(unix, not(target_os = "macos")), allow(dead_code))]
 pub const DATA_DIR_NAME: &str = "Byx Desktop";
 
 /// The V8 size flags (prestrip.js SIZE_FLAGS), used when engine/desktop-engine.json does not list its own.

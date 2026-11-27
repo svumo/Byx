@@ -128,3 +128,22 @@ test("the committed update pubkey is the TEST key, marked as such: the release s
   assert.ok(u._TEST_KEY_WARNING.includes(L.TEST_KEY_ID));
   assert.match(Buffer.from(u.pubkey, "base64").toString(), /^untrusted comment: minisign public key: [0-9A-F]{16}\nRW/);
 });
+
+test("Linux packages: tmux is a dependency (chats outlive the engine), and the Depends list stays this one (dpkg -i and rpm -U fetch nothing new)", () => {
+  assert.deepEqual(conf.bundle.linux.deb.depends, ["tmux"]);
+  assert.deepEqual(conf.bundle.linux.rpm.depends, ["tmux"]);
+  assert.equal(conf.bundle.linux.deb.compression, undefined, "the .deb is repacked with xz by the release build (scripts/release/lib.js), not by the bundler");
+  const L = require("../scripts/release/lib");
+  assert.deepEqual(L.artefacts("linux", "1.4.0").flatMap((a) => a.keys), ["linux-x86_64-deb", "linux-x86_64-rpm"], "the keys the updater looks up for a .deb and an .rpm install");
+});
+
+test("Linux updates install through pkexec only: the shell's own install, never the plugin's zenity or sudo fallback", () => {
+  const u = rust("update.rs");
+  assert.match(u, /Command::new\("pkexec"\)\.arg\(how\.tool\)\.arg\(how\.arg\)\.arg\(&file\)/);
+  assert.match(u, /#\[cfg\(not\(target_os = "linux"\)\)\]\s*let done = update\.install\(&bytes\)/, "the plugin installs everywhere but Linux");
+  assert.doesNotMatch(u.replace(/^\s*\/\/.*$/gm, ""), /Command::new\("(sudo|zenity|kdialog)"\)/);
+  const p = rust("policy.rs");
+  assert.match(p, /tool: "\/usr\/bin\/dpkg", arg: "-i", ext: "deb"/);
+  assert.match(p, /tool: "\/usr\/bin\/rpm", arg: "-U", ext: "rpm"/);
+  assert.ok(u.indexOf("linux_plan(&bytes)") < u.indexOf("e.stop(QUIT_GRACE)"), "the package is checked before the engine (and the chats) are stopped");
+});
