@@ -16,7 +16,7 @@ const { createSettings } = require("./settings");
 const { createPrompts } = require("./prompts");
 const { createPush } = require("./push");
 const { createBridge } = require("./terminal-bridge");
-const { createFiles } = require("./files");
+const { createFiles, protectedDirs } = require("./files");
 const { createChangelog } = require("./changelog");           // What's new page data (scripts/gen-changelog.js writes it)
 const { createSecurity } = require("./security");              // Security screen: audit log, lock now, panic switch
 const { createClaudeMemory } = require("./claude-memory");      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder), see v2/claude-memory.js
@@ -57,11 +57,9 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   const needPost = (req, res) => needPostKit(req, res, writeAllowed, sendJson);              // POST only, and writeAllowed (http-kit.js); handed to every module below
 
   // The Files tab browses the folder the SERVER has on record for that terminal (terminals.js t.cwd); the page sends only a relative path.
-  // SG-9: whole folders the explorer never opens, however they are reached (a link, a junction, a terminal started in or above them): Byx's own data and terminals folders, the browser
-  // profiles Byx runs, the second-factor and passkey files, and the home folder's ssh / cloud / token stores and AppData. The one hole in the data folder is the chats' own worktrees,
-  // which sit there on the desktop profile only (src/platform/dirs.ts); a Server keeps the whole data folder protected, as before.
-  const wtHole = () => isDesktop(process.env) && !!worktreeRoot && !!dataDir && path.resolve(worktreeRoot) !== path.resolve(dataDir) && isInside(worktreeRoot, dataDir);      // strictly inside: a BYX_WT_ROOT at or above the data folder opens nothing
-  const protectDirs = () => [{ dir: dataDir, except: wtHole() ? [worktreeRoot] : [] }, termsDir, process.env.BYX_TERMINALS_DIR, require("../chrome-profile").baseDir(), process.env.BYX_TOTP, process.env.BYX_PASSKEYS, ...(home ? [".byx-totp", ".byx-totp.pending", ".byx-passkeys.json", ".byx-token", ".ssh", ".aws", ".gnupg", ".kube", ".azure", ".docker", ".config", ".byx", ".claude", ".claude.json", "AppData"].map((n) => path.join(home, n)) : [])].filter(Boolean);
+  // SG-9: whole folders the explorer never opens, however they are reached (a link, a junction, a terminal started in or above them): see protectedDirs in v2/files.js. The one hole is
+  // the chats' own worktrees, which sit in the data folder on the desktop profile only (src/platform/dirs.ts); a Server keeps the whole data folder protected, as before.
+  const protectDirs = () => protectedDirs({ desktop: isDesktop(process.env), dataDir, worktreeRoot, termsDir, chromeBase: require("../chrome-profile").baseDir(), env: process.env, home });
   const files = createFiles({ rootOf: (id) => { const t = terminals && terminals.get ? terminals.get(id) : null; return t && typeof t.cwd === "string" ? t.cwd : null; }, protect: protectDirs, log });
 
   security = createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf, panic, log });

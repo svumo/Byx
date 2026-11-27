@@ -1103,7 +1103,8 @@ test("SG-9: the explorer only reads: no write, rename, delete or create call in 
   const files = FILES.createFiles({ rootOf: () => "x", log: () => {} });
   for (const method of ["POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"]) { let got = null; await files.handleApi({ method }, { setHeader() {}, end() {} }, new URL("http://x/api/v2/term/t1/file?path=a"), { sendJson: (r, s, o) => { got = [s, o.code]; } }); assert.deepEqual(got, [405, "method_not_allowed"], method); }
   assert.match(read("v2/index.js"), /protect: protectDirs/, "the server hands the explorer its protected folders (data folder, browser profiles, home stores)");
-  const idx = read("v2/index.js"); for (const must of ["dataDir", "baseDir()", "BYX_TOTP", ".ssh", ".aws", ".gnupg", "AppData"]) assert.ok(idx.includes(must), "protected: " + must);
+  const idx = read("v2/index.js"); for (const must of ["protectedDirs({", "dataDir", "baseDir()"]) assert.ok(idx.includes(must), "protected: " + must);      // the list itself is protectedDirs in v2/files.js
+  for (const must of ["dataDir", "chromeBase", "BYX_TOTP", "BYX_PASSKEYS", ".ssh", ".aws", ".gnupg", "AppData", ".config"]) assert.ok(code.includes(must), "protected (v2/files.js protectedDirs): " + must);
 });
 
 // ===================================================================================================== SG-10

@@ -74,6 +74,18 @@ const isProtected = (p, protect) => (protect || []).some((q) => {
 /** Inside a folder that a { dir, except } entry makes an exception for. */
 const excepted = (p, protect) => !isInside(real(os.homedir()), p) && (protect || []).some((q) => q && typeof q === "object" && (q.except || []).some((e) => e && isInside(p, real(e))));
 
+// The protect list v2/index.js hands createFiles (SG-9): Byx's data and terminals folders, the browser profiles, the second-factor and passkey files, and the home folder's ssh / cloud /
+// token stores and AppData. The one hole is the chats' own worktrees on the desktop profile, and only when they are exactly <data>/worktrees and their real path is strictly inside the
+// real data folder (a BYX_WT_ROOT elsewhere, or a worktrees folder that is a link out, opens nothing). The hole is cut in every entry that holds the data folder, so the app-data parents
+// (~/AppData on Windows, ~/.config or ~/.local on Linux) do not shut it again; ~/Library is not listed, and tooBroad lets the hole through by `excepted`.
+function protectedDirs({ desktop = false, dataDir = "", worktreeRoot = "", termsDir = "", chromeBase = "", env = {}, home = "" } = {}) {
+  const wt = dataDir ? path.join(dataDir, "worktrees") : "";
+  const hole = !!(desktop && wt && worktreeRoot && isInside(worktreeRoot, wt) && isInside(wt, worktreeRoot) && isInside(real(wt), real(dataDir), { allowEqual: false }));
+  const homes = home ? [".byx-totp", ".byx-totp.pending", ".byx-passkeys.json", ".byx-token", ".ssh", ".aws", ".gnupg", ".kube", ".azure", ".docker", ".config", ".byx", ".claude", ".claude.json", "AppData"].map((n) => path.join(home, n)) : [];
+  const list = [dataDir, termsDir, env.BYX_TERMINALS_DIR, chromeBase, env.BYX_TOTP, env.BYX_PASSKEYS, ...homes].filter(Boolean);
+  return list.map((q) => (hole && isInside(real(dataDir), real(q)) ? { dir: q, except: [wt] } : q));
+}
+
 /** A folder that must never be browsed: not absolute, a drive or filesystem root, the home folder or a parent of it, one level below home, or a dot-folder / AppData in home. */
 function tooBroad(root) {
   if (typeof root !== "string" || !root || !path.isAbsolute(root)) return true;
@@ -180,4 +192,4 @@ function createFiles({ rootOf, protect = [], log = () => {} }) {
   return { matches, handleApi };
 }
 
-module.exports = { createFiles, cleanRel, denied, isProtected, tooBroad, browse, readFile, readImage, MAX_TEXT, MAX_IMAGE, MAX_ENTRIES };
+module.exports = { createFiles, cleanRel, denied, isProtected, protectedDirs, tooBroad, browse, readFile, readImage, MAX_TEXT, MAX_IMAGE, MAX_ENTRIES };
