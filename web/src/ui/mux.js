@@ -27,7 +27,7 @@ import { createRemoteChat, locTag } from "./remoteChat.js";
  * Windows are keyed by their group key (lib/mux.js groups[].u), not by chat: a window keeps its pieces when it shows another of its chats.
  * A chat on a Linked Server (Server switching, lib/machines.js) shows in its window as ui/remoteChat.js (its Chat tab only); retry(machine id) is its Retry now.
  */
-export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, web, cb, retry = () => {} }) {
+export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, web, cb, retry = () => {}, pairAgain = null }) {
   const statsById = new Map();                  // each window's chat has its own context/cost numbers (the single chat's store.termStats holds one chat's)
   const scoped = (id) => {
     const st = getState(), s = statsById.get(id);
@@ -50,7 +50,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     w.plus = h("button", { class: "iconbtn ctab-add", type: "button", title: "Add a chat as a tab in this window", "aria-label": "Add a chat as a tab in this window", onClick: (e) => cb.onTabAdd(e.currentTarget, w.id) }, icon("plus", 15));
     w.ctabs.setAttribute("draggable", "true");      // its empty space moves the window too (a tab's own drag stops before it gets here)
     w.bar = h("div", { class: "mwin-bar" }, w.ctabs, w.plus, w.gap, w.close, w.tabsEl);      // tabs from the left edge, + right after the last one, like a browser
-    w.remote = createRemoteChat({ getState: () => scoped(w.id), compact: true, retry });
+    w.remote = createRemoteChat({ getState: () => scoped(w.id), compact: true, retry, pairAgain });
     w.remote.el.hidden = true;
     w.chatHost = h("div", { class: "mwin-chat" }, w.view.el, w.remote.el);
     w.tabHost = h("div", { class: "mwin-tab panel-body", hidden: true });

@@ -3,35 +3,38 @@
 // tested without a browser (test/v2-machines.test.js).
 //
 // Behind a setting, off by default, and on the desktop profile only (switchingOn): a Server's Web console never shows any of it.
-// Where the machines come from is a provider (createMachines({ provider })). Pairing and the Linked Server connection (M4) are not built yet, so the only
-// provider today is the made-up one in lib/machinesMock.js, which a developer turns on with the dev flag (MOCK_KEY = "1" in this browser's storage).
-// Without it the list is empty: the Servers section shows This computer only.
+// Where the machines come from is a provider (createMachines({ provider })): the Linked Servers this app is paired with (lib/linkedServers.js
+// createLinkedProvider), or, for a developer, the made-up ones in lib/machinesMock.js (the dev flag: MOCK_KEY = "1" in this browser's storage).
+// With no Server linked the list is empty: the Servers section shows This computer only.
 //
-// The data model is the one M4 fills in: a machine has an id, a name, the base URL of its engine (https only), a connection status and the protocol
-// level of its hello (level, minLevel: src/protocol.ts). Chats from a Linked Server get an id of their own, "<machine id>~<terminal id>" (remoteId), which
+// A machine has an id, a name, the base URL of its engine (https only), a connection status, the protocol level of its hello (level, minLevel,
+// features: src/protocol.ts) and what that level means here (problem: nothing works from here; note: it works, and what differs). Chats from a Linked Server get an id of their own, "<machine id>~<terminal id>" (remoteId), which
 // never looks like a local terminal id (lib/termData.js isTermId), so nothing that talks to this computer's engine can be handed one by mistake.
 
 /** @typedef {"connected" | "reconnecting" | "offline" | "revoked"} MachineStatus */
 /** images: the per-Server "Include images" option (spec section 8: on unless switched off; images can't be checked for secrets). */
-/** @typedef {{ on: boolean, images: boolean, waiting: number, records: number, lastAt: number }} SyncState */
+/** ready: false while Sync itself is not built (M6): the choice is kept, nothing is copied yet. */
+/** @typedef {{ on: boolean, images: boolean, ready: boolean, waiting: number, records: number, lastAt: number }} SyncState */
 /**
  * A chat on a Linked Server, as the console keeps it (the last copy while the machine is not connected).
  * @typedef {{ id: string, term: string, machine: string, name: string, cwd: string, project: string, status: string, lastAt: number, started: number, account: string }} RemoteChat
  */
 /**
- * @typedef {{ id: string, name: string, baseUrl: string, status: MachineStatus, level: number, minLevel: number, version: string, lastSeen: number,
- *   sync: SyncState, sshHosts: string[], chats: RemoteChat[] }} Machine
+ * @typedef {{ id: string, name: string, baseUrl: string, status: MachineStatus, level: number, minLevel: number, version: string, features: string[], problem: string, note: string,
+ *   lastSeen: number, sync: SyncState, sshHosts: string[], projects: string[], chats: RemoteChat[] }} Machine
  */
 /**
  * Where the machines come from. start(push) hands over the whole list now and whenever it changes; stop() ends that. retry, setSync and setImages are asks,
- * answered by a push. (Starting a chat on a Server has no ask yet: it needs the Linked Server connection, M4. See startRefusal.)
- * @typedef {{ start(push: (list: unknown[]) => void): void, stop(): void, retry?(id: string): void, setSync?(id: string, on: boolean): void, setImages?(id: string, on: boolean): void }} MachineProvider
+ * answered by a push. startChat starts a chat on that Server (the made-up provider has none: see startRefusal) and answers with the Server's terminal id.
+ * @typedef {{ text?: string, name?: string, project?: string, plan?: boolean, images?: unknown[] }} StartAsk
+ * @typedef {{ start(push: (list: unknown[]) => void): void, stop(): void, retry?(id: string): void, setSync?(id: string, on: boolean): void, setImages?(id: string, on: boolean): void,
+ *   startChat?(id: string, o: StartAsk): Promise<{ ok: true, term: string } | { ok: false, error: string }> }} MachineProvider
  */
 
 export const LOCAL_ID = "local";                          // This computer: never a Linked Server's id
 export const SETTING_KEY = "byx.v2.serverSwitching";      // "1": the setting is on (Settings, desktop only), kept in this browser
 export const MOCK_KEY = "byx.dev.mockServers";            // "1": the made-up Linked Servers (lib/machinesMock.js), for building the UI before M4
-export const MAX_MACHINES = 20, MAX_CHATS = 200, MAX_SSH = 50;
+export const MAX_MACHINES = 20, MAX_CHATS = 200, MAX_SSH = 50, MAX_PROJECTS = 200;
 
 const STATUSES = ["connected", "reconnecting", "offline", "revoked"];
 const CHAT_STATUSES = ["running", "needs_you", "idle", "failed", "stopped"];
@@ -83,11 +86,12 @@ export function normalizeMachine(m) {
   const s = m.sync && typeof m.sync === "object" ? m.sync : {}, seen = new Set();
   /** @type {RemoteChat[]} */ const chats = [];
   for (const c of Array.isArray(m.chats) ? m.chats : []) { const x = normalizeChat(m.id, c); if (x && !seen.has(x.id) && chats.length < MAX_CHATS) { seen.add(x.id); chats.push(x); } }
-  const ssh = Array.isArray(m.sshHosts) ? [...new Set(m.sshHosts.filter((/** @type {unknown} */ a) => typeof a === "string" && a && a.length <= 80))].slice(0, MAX_SSH) : [];
+  const names = (/** @type {unknown} */ v, /** @type {number} */ max, /** @type {number} */ len) => (Array.isArray(v) ? [...new Set(v.filter((/** @type {unknown} */ a) => typeof a === "string" && a && a.length <= len))].slice(0, max) : []);
+  const ssh = names(m.sshHosts, MAX_SSH, 80);
   return {
     id: m.id, name, baseUrl: typeof m.baseUrl === "string" && BASE_RE.test(m.baseUrl) ? m.baseUrl : "", status: STATUSES.includes(m.status) ? m.status : "offline",
-    level: num(m.level), minLevel: num(m.minLevel), version: str(m.version, 40), lastSeen: num(m.lastSeen),
-    sync: { on: s.on === true, images: s.images !== false, waiting: num(s.waiting), records: num(s.records), lastAt: num(s.lastAt) }, sshHosts: ssh, chats,
+    level: num(m.level), minLevel: num(m.minLevel), version: str(m.version, 40), features: names(m.features, 20, 40), problem: str(m.problem, 400), note: str(m.note, 400), lastSeen: num(m.lastSeen),
+    sync: { on: s.on === true, images: s.images !== false, ready: s.ready !== false, waiting: num(s.waiting), records: num(s.records), lastAt: num(s.lastAt) }, sshHosts: ssh, projects: names(m.projects, MAX_PROJECTS, 80), chats,
   };
 }
 
@@ -118,6 +122,7 @@ export function statusText(m, now = Date.now()) {
   if (m.status === "connected") return "Connected";
   if (m.status === "reconnecting") return "Reconnecting…";
   if (m.status === "revoked") return "No longer paired";
+  if (m.problem) return "Version mismatch";      // the details and the chat banner say which side to update (m.problem)
   return "Offline · last seen " + ago(m.lastSeen, now);
 }
 /** The status dot's class (components.css): green, pulsing amber, hollow, red. @param {Machine} m */
@@ -125,6 +130,7 @@ export const statusDotClass = (m) => (m.status === "connected" ? "dot--live" : m
 /** The sync state in words: Off, Paused while offline with N records waiting, or Up to date. @param {Machine} m @param {number} [now] */
 export function syncText(m, now = Date.now()) {
   if (!m.sync.on) return "Sync off";
+  if (!m.sync.ready) return "Sync on · copying starts with a later update";
   if (!reachable(m)) return "Sync paused while " + (m.status === "revoked" ? "not paired" : "offline") + (m.sync.waiting ? " · " + m.sync.waiting + " record" + (m.sync.waiting === 1 ? "" : "s") + " waiting" : "");
   return "Sync up to date" + (m.sync.lastAt ? " · " + ago(m.sync.lastAt, now) : "");
 }
@@ -179,15 +185,19 @@ export function whereOptions(list) {
 }
 
 /**
- * Why a chat can't start on a Linked Server (the New session "where" chip, or one of the Server's ssh hosts in the sidebar). Starting one there needs the
- * Linked Server connection (M4), which is not built: until it is, every start is refused here and nothing is sent anywhere. ssh: the ssh host, if any.
- * @param {Machine | null | undefined} m @param {string} [ssh]
+ * Why a chat can't start on a Linked Server (the New session "where" chip, or one of the Server's ssh hosts in the sidebar), or "" when it can.
+ * ssh: the ssh host, if any. A Server's engine has no way to run a chat over ssh on one of its hosts (no such call exists on a Server today), so that is
+ * always refused, with what does work instead. canStart: false for a provider that can't start chats (the made-up one).
+ * @param {Machine | null | undefined} m @param {string} [ssh] @param {boolean} [canStart]
  */
-export function startRefusal(m, ssh = "") {
+export function startRefusal(m, ssh = "", canStart = true) {
   if (!m) return "That Server is no longer linked. Pick where the chat runs.";
   if (ssh && !m.sshHosts.includes(ssh)) return ssh + " is no longer an SSH host of " + m.name + ".";
-  if (!reachable(m)) return m.name + " is not connected, so a chat can't start there.";
-  return "Starting a chat " + (ssh ? "on " + ssh + " through " : "on ") + m.name + " is not available until this Server is linked.";
+  if (m.problem) return m.problem;
+  if (!reachable(m)) return m.name + " is " + (m.status === "revoked" ? "no longer paired with this computer" : "not connected") + ", so a chat can't start there.";
+  if (ssh) return m.name + " can't start a chat on its SSH host " + ssh + ": its Byx has no way to run a chat over ssh yet. Start one on " + m.name + " itself with New session (where: " + m.name + ").";
+  if (!canStart) return "Starting a chat on " + m.name + " is not available with the made-up Servers.";
+  return "";
 }
 
 /** Switching Sync on asks first (a dialog that says what is copied); switching it off never does. @param {Machine} m @param {boolean} on */
@@ -203,6 +213,7 @@ export function syncConfirm(m) {
     lines: [
       "This computer's session records (the conversations of the chats you run here) are copied to " + m.name + ", from now on and automatically.",
       "One way: " + m.name + " can read the copies, never run them, change them or send anything back. Nothing on " + m.name + " is copied here.",
+      ...(m.sync.ready ? [] : ["This version keeps your choice; copying starts once Sync arrives in a later update."]),
       m.sync.images ? "Images in those chats are included, because Include images is on. Images can't be checked for secrets: a screenshot can show one."
         : "Images are not included: Include images is off.",
       "Text that looks like a key, token or password is replaced before it leaves this computer. Passwords written as plain words and unusual formats can slip through.",
@@ -235,7 +246,15 @@ export function createMachines({ provider, onChange }) {
     setSync(id, v) { if (on && provider && provider.setSync && machineOf(list, id)) provider.setSync(id, !!v); },
     /** @param {string} id @param {boolean} v */
     setImages(id, v) { if (on && provider && provider.setImages && machineOf(list, id)) provider.setImages(id, !!v); },
-    /** A new chat on a Linked Server (on one of its ssh hosts with ssh): refused until M4 (startRefusal); never reaches the provider. @param {string} id @param {{ ssh?: string }} [o] */
-    startChat(id, { ssh = "" } = {}) { return { ok: false, error: startRefusal(on ? machineOf(list, id) : null, ssh) }; },
+    /**
+     * A new chat on a Linked Server (on one of its ssh hosts with ssh). What startRefusal refuses never reaches the provider. ok: the chat's remote id.
+     * @param {string} id @param {StartAsk & { ssh?: string }} [o] @returns {Promise<{ ok: true, id: string } | { ok: false, error: string }>}
+     */
+    async startChat(id, o = {}) {
+      const { ssh = "", ...ask } = o, no = startRefusal(on ? machineOf(list, id) : null, ssh, !!(provider && provider.startChat));
+      if (no || !provider || !provider.startChat) return { ok: false, error: no || "That Server can't start chats." };
+      const r = await provider.startChat(id, ask);
+      return r.ok ? { ok: true, id: remoteId(id, r.term) } : { ok: false, error: r.error };
+    },
   };
 }

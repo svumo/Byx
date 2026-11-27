@@ -37,7 +37,7 @@ test("a provider's list is cleaned: bad machines and chats dropped, unknown stat
   assert.deepEqual(list.map((m) => m.id), ["studio", "old"]);
   const [s, o] = list;
   assert.equal(s.name, "Studio"); assert.equal(s.level, 2); assert.equal(s.minLevel, 1); assert.deepEqual(s.sshHosts, ["gpu"]);
-  assert.deepEqual(s.sync, { on: true, images: true, waiting: 2, records: 0, lastAt: 0 });
+  assert.deepEqual(s.sync, { on: true, images: true, ready: true, waiting: 2, records: 0, lastAt: 0 });
   assert.deepEqual(s.chats.map((c) => [c.id, c.term, c.machine, c.status, c.lastAt]), [["studio~t1", "t1", "studio", "needs_you", 0], ["studio~t2", "t2", "studio", "idle", 0]]);
   assert.equal(o.baseUrl, "", "only an https base URL is kept");
   assert.equal(o.status, "offline", "an unknown status reads as offline (read only)");
@@ -205,30 +205,42 @@ test("Sync on asks in the UI: the switch stays off until the dialog's button, an
   assert.ok(src.includes('"Include images"') && src.includes("actions.setImages(m.id, v)"), "the Include images option is in the Server's details");
 });
 
-test("a Server's ssh hosts are clickable: a new chat on that host through that Server, refused until the Server is linked, nothing sent", async () => {
+test("a Server's ssh hosts are clickable: refused with what works instead (a Server can't run a chat over ssh), nothing sent; New chat reaches only a provider that can start", async () => {
   const M = await load("machines.js"), { createMockProvider } = await load("machinesMock.js");
-  const [studio, build] = M.normalizeMachines([
-    { id: "studio", name: "Studio", status: "connected", sshHosts: ["gpu-box"] }, { id: "build", name: "Build box", status: "offline", sshHosts: ["ci-runner"] }]);
-  assert.equal(M.startRefusal(studio, "gpu-box"), "Starting a chat on gpu-box through Studio is not available until this Server is linked.");
-  assert.equal(M.startRefusal(studio), "Starting a chat on Studio is not available until this Server is linked.", "the where chip's start says the same");
+  const [studio, build, old] = M.normalizeMachines([
+    { id: "studio", name: "Studio", status: "connected", sshHosts: ["gpu-box"] }, { id: "build", name: "Build box", status: "offline", sshHosts: ["ci-runner"] },
+    { id: "old", name: "Old", status: "offline", problem: "Old runs a Byx too old to serve a linked device (protocol level 0). Update it; its own Web console still works." }]);
+  assert.equal(M.startRefusal(studio, "gpu-box"), "Studio can't start a chat on its SSH host gpu-box: its Byx has no way to run a chat over ssh yet. Start one on Studio itself with New session (where: Studio).");
+  assert.equal(M.startRefusal(studio), "", "a connected Server can start a chat");
+  assert.equal(M.startRefusal(studio, "", false), "Starting a chat on Studio is not available with the made-up Servers.");
   assert.equal(M.startRefusal(build, "ci-runner"), "Build box is not connected, so a chat can't start there.");
+  assert.equal(M.startRefusal({ ...studio, status: "revoked" }), "Studio is no longer paired with this computer, so a chat can't start there.");
+  assert.match(M.startRefusal(old), /too old to serve a linked device/, "a protocol mismatch says which side to update");
+  assert.equal(M.statusText(old), "Version mismatch");
   assert.equal(M.startRefusal(studio, "other"), "other is no longer an SSH host of Studio.");
   assert.equal(M.startRefusal(null, "gpu-box"), "That Server is no longer linked. Pick where the chat runs.");
-  // the store: every start is refused and none reaches the provider (no network call; M4 adds the real one)
+  // the store with the made-up provider: every start is refused and none reaches the provider (it has no startChat)
   const p = createMockProvider({ setTimer: () => { throw new Error("no timer"); }, clearTimer: () => {} }), asked = [];
   const spy = new Proxy(p, { get: (t, k) => { if (typeof t[k] === "function" && !["start", "stop"].includes(String(k))) asked.push(String(k)); return t[k]; } });
   const s = M.createMachines({ provider: spy, onChange: () => {} });
-  assert.deepEqual(s.startChat("studio", { ssh: "gpu-box" }), { ok: false, error: "That Server is no longer linked. Pick where the chat runs." }, "not started: no Server");
+  assert.deepEqual(await s.startChat("studio", { ssh: "gpu-box" }), { ok: false, error: "That Server is no longer linked. Pick where the chat runs." }, "not started: no Server");
   s.start();
-  assert.deepEqual(s.startChat("studio", { ssh: "gpu-box" }), { ok: false, error: "Starting a chat on gpu-box through Studio is not available until this Server is linked." });
-  assert.deepEqual(s.startChat("build", { ssh: "ci-runner" }).error, "Build box is not connected, so a chat can't start there.");
+  assert.match((await s.startChat("studio", { ssh: "gpu-box" })).error, /no way to run a chat over ssh/);
+  assert.equal((await s.startChat("studio")).error, "Starting a chat on Studio is not available with the made-up Servers.");
+  assert.deepEqual((await s.startChat("build", { ssh: "ci-runner" })).error, "Build box is not connected, so a chat can't start there.");
   assert.deepEqual(asked, [], "the provider is never asked to start anything");
   assert.deepEqual(M.machineOf(s.list(), "studio").sshHosts, ["gpu-box"]);
+  // a provider that starts: only what startRefusal lets through reaches it, without the ssh host, and the answer is the chat's remote id
+  const calls = [], real = { start(push) { push([{ id: "studio", name: "Studio", status: "connected", sshHosts: ["gpu-box"] }]); }, stop() {}, async startChat(id, o) { calls.push([id, o]); return { ok: true, term: "t7" }; } };
+  const s2 = M.createMachines({ provider: real, onChange: () => {} }); s2.start();
+  assert.match((await s2.startChat("studio", { ssh: "gpu-box" })).error, /over ssh/);
+  assert.deepEqual(await s2.startChat("studio", { text: "hi", project: "app" }), { ok: true, id: "studio~t7" });
+  assert.deepEqual(calls, [["studio", { text: "hi", project: "app" }]]);
   const ui = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "sidebarMachines.js"), "utf8"), app = fs.readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8");
   assert.ok(ui.includes('h("button", { class: "srv srv-ssh", type: "button", title: "New chat on " + a + ", through " + m.name') && ui.includes("onClick: () => actions.startChat(m.id, a)"), "each ssh host row is a button");
   assert.ok(app.includes("machines.startChat(id, { ssh })") && app.includes("toasts.notice("), "a refusal shows in the toast corner");
   const nc = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "newChat.js"), "utf8");
-  assert.ok(nc.includes("startRefusal(m)"), "New session's where chip uses the same refusal");
+  assert.ok(nc.includes("startRefusal(m, \"\", !!remoteStart)"), "New session's where chip uses the same refusal");
 });
 
 test("the mock provider: Include images is kept per Server", async () => {

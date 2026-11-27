@@ -38,6 +38,7 @@ import { seen } from "./lib/seen.js";
 import { transportMode } from "./lib/transport.js";
 import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteIds, isRemoteId, parseRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
 import { createMockProvider } from "./lib/machinesMock.js";
+import { desktopLinks, syncPrefsIn } from "./lib/linkedServers.js";
 import { createRemoteChat } from "./ui/remoteChat.js";
 import { createMachineToasts } from "./ui/machineToasts.js";
 
@@ -67,6 +68,7 @@ export function start(root) {
     switching: false, machines: [],      // Server switching (Byx Desktop, behind a setting): the Linked Servers and their chats (lib/machines.js); off = none of it shows
   });
   const bus = createBus();
+  desktopLinks(globalThis, syncPrefsIn(ls));      // Byx Desktop: the Linked Servers (Settings and Server switching share them), the per-Server Sync choice kept in this window's storage
   let ver = null;
 
   const ws = createSocket({
@@ -133,13 +135,16 @@ export function start(root) {
   };
   function flashAny(id, kind, text) { if (!views.mux.flashFor(id, kind, text)) views.term.flashFor(id, kind, text); }
 
-  // ---- Server switching (Byx Desktop only, behind the Settings switch; lib/machines.js). Until pairing exists (M4) the only source of Linked Servers is the
-  // made-up one (lib/machinesMock.js), behind the dev flag; without it the Servers section shows This computer alone.
+  // ---- Server switching (Byx Desktop only, behind the Settings switch; lib/machines.js). The Linked Servers come from the shell's links (lib/linkedServers.js
+  // createLinkedProvider, the same one Settings shows); a developer's dev flag swaps in the made-up ones (lib/machinesMock.js) instead.
   let machines = null;
   const machineActions = { list: () => store.get().machines, retry: (id) => { if (machines) machines.retry(id); }, setSync: (id, on) => { if (machines) machines.setSync(id, on); },
     setImages: (id, on) => { if (machines) machines.setImages(id, on); },
-    // an ssh host under a Linked Server: a new chat on it through that Server. Refused until M4 (lib/machines.js startRefusal), said in the toast corner
-    startChat: (id, ssh) => { if (!machines) return; const r = machines.startChat(id, { ssh }), m = machineOf(store.get().machines, id); if (!r.ok) toasts.notice({ key: "start:" + id + ":" + ssh, from: m ? m.name : "Server", title: "Can't start a chat on " + ssh, text: r.error }); } };
+    // an ssh host under a Linked Server: a new chat on it through that Server (lib/machines.js startRefusal says why not), a refusal said in the toast corner
+    startChat: (id, ssh) => { if (!machines) return; const m = machineOf(store.get().machines, id); machines.startChat(id, { ssh }).then((r) => { if (r.ok) nav(hashOf(r.id)); else toasts.notice({ key: "start:" + id + ":" + ssh, from: m ? m.name : "Server", title: "Can't start a chat on " + ssh, text: r.error }); }); },
+    link: () => nav("#/settings") };      // Link a Server lives in Settings (ui/linkedServers.js)
+  // New session's "where" chip on a Linked Server (ui/newChat.js): the chat starts there
+  const remoteStart = (id, ask) => (machines ? machines.startChat(id, ask) : Promise.resolve({ ok: false, error: "Server switching is off." }));
   // Open beside from a toast: beside the chat on screen, else beside the last chat you had open (else it just opens)
   const besideLast = (id) => { const last = ls.get("byx.v2.last", ""), cur = curChat() || (isTermId(last) && store.get().v2terms.some((t) => t.id === last) ? last : ""); if (!cur) nav(hashOf(id)); else go(hashOf(id), muxOpen(store.get().mux, id, cur)); };
   const toasts = createMachineToasts({ open: (id) => nav(hashOf(id)), beside: besideLast });
@@ -147,8 +152,8 @@ export function start(root) {
     const on = switchingOn({ mode: transportMode(), setting: ls.get(SWITCH_KEY, "") });
     if (on === !!machines) return;
     if (machines) { machines.stop(); machines = null; toasts.clear(); try { delete globalThis.__byxMockServers; } catch { /* ignore */ } store.set({ switching: false, machines: [] }); return; }
-    const provider = mockOn({ on, flag: ls.get(MOCK_KEY, "") }) ? createMockProvider() : null;
-    if (provider) globalThis.__byxMockServers = provider.sim;      // dev only: try the states by hand (needs(), drop(), back(), offline(), revoke())
+    const links = desktopLinks(), provider = mockOn({ on, flag: ls.get(MOCK_KEY, "") }) ? createMockProvider() : links ? links.provider : null;
+    if (provider && "sim" in provider) globalThis.__byxMockServers = provider.sim;      // dev only: try the states by hand (needs(), drop(), back(), offline(), revoke())
     machines = createMachines({ provider, onChange: (list, arrivals) => { store.set({ machines: list }); if (arrivals.length) toasts.add(arrivals, onScreenIds()); } });
     store.set({ switching: true }); machines.start();
   }
@@ -172,9 +177,9 @@ export function start(root) {
   let lastStats = "";
   const views = {
     earlier: createEarlierChatView({ ws, bus, getState: () => store.get(), nav, noteFor(id, kind, text) { flashAny(id, kind, text); } }),
-    fresh: createNewChat({ ws, bus, getState: () => store.get(), nav }),
+    fresh: createNewChat({ ws, bus, getState: () => store.get(), nav, remoteStart }),
     term: createTermView({ ws, bus, getState: () => store.get(), nav, refreshTerms, onTogglePanel, onSplit: besideMenu, setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
-    mux: createMux({ ws, bus, getState: () => store.get(), nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry }),      // the Context tab reads these; an update that changed nothing does not redraw the app
+    mux: createMux({ ws, bus, getState: () => store.get(), nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists() }),
     library: createLibrary({ getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true) }),
     memory: createClaudeMemory(),
@@ -182,7 +187,7 @@ export function start(root) {
     usage: createUsage({ ws, bus, nav }),      // Settings > Server usage (#/settings/usage): subscribes to the live samples while it is on screen, and hide() ends that
     changelog: createChangelog(),
     soon: createPlaceholder(),
-    remote: createRemoteChat({ getState: () => store.get(), onSplit: besideMenu, retry: machineActions.retry }),      // a chat on a Linked Server (Server switching)
+    remote: createRemoteChat({ getState: () => store.get(), onSplit: besideMenu, retry: machineActions.retry, pairAgain: machineActions.link }),      // a chat on a Linked Server (Server switching)
     settings: createSettings({ getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }),
       switching: switchingAvailable(transportMode()) ? { get: () => ls.get(SWITCH_KEY, "") === "1", set: (v) => { ls.set(SWITCH_KEY, v ? "1" : "0"); applySwitching(); } } : null }),
   };

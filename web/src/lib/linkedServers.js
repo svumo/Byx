@@ -1,5 +1,5 @@
 // Linked Servers, the console's side (spec 7, "Device pairing"; M4): "Link a Server", the calls to a Linked Server's API, and the machines provider for
-// the Server switching UI (lib/machines.js createMachines({ provider }), which today only has lib/machinesMock.js).
+// the Server switching UI (lib/machines.js createMachines({ provider }); lib/machinesMock.js stays behind the dev flag).
 //
 // Who holds what: Byx Desktop's shell (desktop/src-tauri/src/linked.rs) makes the device key pair, keeps it in the OS keychain, signs the Server's challenges
 // and keeps the 15-minute access tokens in memory. The console only ever gets such a token (spec 6), asks for it through the shell's commands each time it
@@ -11,7 +11,9 @@
 //   shellOf(win)                  the shell's commands (Tauri's invoke), or null outside Byx Desktop
 //   createLinkFlow(o)             Link a Server: check the hello, start pairing, show the short code, wait for the approval on the Server
 //   createServerClient(o)         one Linked Server's API: request(path) with a token (a fresh one after a 401), socket(path) with a ticket
-//   createLinkedProvider(o)       the Linked Servers as lib/machines.js machines: connected, offline, revoked; plus the waiting ones and the 30-day re-confirm
+//   createLinkedProvider(o)       the Linked Servers as lib/machines.js machines: connected, reconnecting, offline, revoked; their chats, SSH hosts and projects
+//                                 over each one's socket; New chat there; the per-Server Sync choice; plus the waiting ones and the 30-day re-confirm
+//   levelWords(hello, name)       what a Server's protocol level means here: a problem (nothing works) or a note (what differs)
 //
 // Refusals from a Server (src/protocol.ts DeviceRefusal): "token_expired" asks the shell for a fresh token once; "device_removed" (revoked on the Server)
 // is believed by the shell only from its own signed request, which then deletes the key: the console shows "This Server removed this device" and
@@ -195,13 +197,13 @@ export function createServerClient({ shell, origin, onRefusal = () => {} }) {
   };
 }
 
-// ---- one shared provider for the whole console (Settings' Linked Servers section now; lib/machines.js createMachines({ provider }) once the switching UI is in)
+// ---- one shared provider for the whole console (Settings' Linked Servers section and the Server switching UI, app.js)
 
 /** @type {{ shell: Shell, provider: ReturnType<typeof createLinkedProvider> } | null | undefined} */
 let shared;
-/** The shell and the provider, made once; null outside Byx Desktop's window. @param {any} [win] */
-export function desktopLinks(win = globalThis) {
-  if (shared === undefined) { const shell = shellOf(win); shared = shell ? { shell, provider: createLinkedProvider({ shell }) } : null; }
+/** The shell and the provider, made once (the first caller's prefs: app.js, before any view); null outside Byx Desktop's window. @param {any} [win] @param {ReturnType<typeof memorySyncPrefs>} [prefs] */
+export function desktopLinks(win = globalThis, prefs = undefined) {
+  if (shared === undefined) { const shell = shellOf(win); shared = shell ? { shell, provider: createLinkedProvider({ shell, prefs: prefs || memorySyncPrefs() }) } : null; }
   return shared;
 }
 
@@ -218,36 +220,203 @@ export function linkText(m) {
 }
 
 /**
- * The Linked Servers as lib/machines.js machines (its MachineProvider: start(push), stop(), retry(id)). A machine is checked when the provider starts,
- * on retry(id) and on refresh(): its hello (reachable, its level and version) and an access token (still paired, not due for the re-confirm). No timer runs.
- * Chats are empty until the Server switching UI reads them over the machine's socket (M5); a revoked machine keeps none.
- * Beyond the machine fields: origin, state ("linked" | "revoked") and reconfirm (true: the 30-day re-confirm is due).
- * @param {{ shell: Shell, hello?: (origin: string) => Promise<Response>, now?: () => number }} o
+ * What a linked Server's protocol level means for this app (spec 11, "Protocol levels": additive levels, about 6 months of support), from its hello.
+ * problem: nothing of that Server can be used from here (a sentence that says why and what to update); note: it works, and what differs. Both "" when the levels match.
+ * @param {any} h @param {string} name
  */
-export function createLinkedProvider({ shell, hello = serverHello, now = () => Date.now() }) {
+export function levelWords(h, name) {
+  if (!h || typeof h !== "object" || !Number.isInteger(h.level)) return { problem: name + " did not answer like a Byx Server.", note: "" };
+  const min = Number.isInteger(h.minLevel) ? h.minLevel : 0;
+  if (min > CLIENT_LEVEL) return { problem: name + " runs a newer Byx (protocol level " + h.level + ") that no longer serves this app's level " + CLIENT_LEVEL + ". Update this app to use it from here; your Local sessions are not affected.", note: "" };
+  if (h.level < MIN_SERVER_LEVEL || !Array.isArray(h.features) || !h.features.includes("pairing")) return { problem: name + " runs a Byx too old to serve a linked device (protocol level " + h.level + "). Update it; its own Web console still works.", note: "" };
+  if (h.level > CLIENT_LEVEL) return { problem: "", note: name + " runs a newer Byx (protocol level " + h.level + ", this app speaks " + CLIENT_LEVEL + "). Its chats, status and New chat work from here; what its newer level adds shows only in its own Web console until this app is updated." };
+  if (h.level < CLIENT_LEVEL) return { problem: "", note: name + " runs an older Byx (protocol level " + h.level + ", this app speaks " + CLIENT_LEVEL + "). Its chats, status and New chat work from here; what the newer level adds is not there until it is updated." };
+  return { problem: "", note: "" };
+}
+
+export const RECONNECT_MS = [1000, 4000, 15000];      // a dropped socket is tried again after these waits, then the Server shows as offline until Retry (no timer at idle)
+export const CONNECT_MS = 10000;                      // how long one try of a Server's socket may take to bring its chat list
+export const START_MS = 20000;                        // how long a New chat on a Server waits for its answer (the same as lib/newChatModels.js createStartTracker)
+export const SYNC_KEY = "byx.v2.linkedSync";          // the per-Server Sync choice ({ [origin]: { on, images } }), kept by app.js in the window's storage until Sync itself (M6) keeps it
+
+/**
+ * The per-Server Sync choice over a key-value store the caller owns (app.js: the window's storage; nothing here touches storage itself).
+ * @param {{ get(k: string, d: string): string, set(k: string, v: string): void }} kv
+ */
+export function syncPrefsIn(kv) {
+  const read = () => { try { const j = JSON.parse(kv.get(SYNC_KEY, "{}") || "{}"); return j && typeof j === "object" && !Array.isArray(j) ? j : {}; } catch { return {}; } };
+  return {
+    get(/** @type {string} */ origin) { const v = Object.hasOwn(read(), origin) ? read()[origin] : null; return { on: !!(v && v.on === true), images: !(v && v.images === false) }; },
+    set(/** @type {string} */ origin, /** @type {{ on: boolean, images: boolean }} */ v) { const all = read(); all[origin] = { on: !!v.on, images: v.images !== false }; kv.set(SYNC_KEY, JSON.stringify(all)); },
+  };
+}
+/** A memory-only stand-in for storedSyncPrefs (tests, or a window without storage). */
+export function memorySyncPrefs() {
+  /** @type {Map<string, { on: boolean, images: boolean }>} */ const m = new Map();
+  return { get: (/** @type {string} */ o) => ({ on: false, images: true, ...(m.get(o) || {}) }), set: (/** @type {string} */ o, /** @type {{ on: boolean, images: boolean }} */ v) => { m.set(o, { on: !!v.on, images: v.images !== false }); } };
+}
+
+/** One chat of a Server's v2_term_list (src/protocol.ts TermSummary) as lib/machines.js reads it. @param {any} t */
+export function chatOf(t) {
+  if (!t || typeof t !== "object" || typeof t.id !== "string") return null;
+  const title = typeof t.title === "string" && t.title ? t.title : "";      // the CLI's own title wins over the name, as in the Server's own list
+  return { id: t.id, title, name: title || t.name, cwd: t.cwd, project: typeof t.project === "string" ? t.project : "",
+    status: t.status === "starting" ? "running" : t.status, lastAt: t.lastActiveAt || 0, started: t.createdAt || 0, account: t.account };
+}
+
+/**
+ * The Linked Servers as lib/machines.js machines (its MachineProvider). A machine is checked when the provider starts, on retry(id) and on refresh(): its hello
+ * (reachable, its level, version and features) and an access token (still paired, not due for the re-confirm). Settings uses only that.
+ * Once started (the Server switching UI, createMachines), each connected Server also gets one /ws socket (a one-time ticket): its chats (v2_term_list, kept up to
+ * date by its v2_term_state / v2_term_status broadcasts, the same events its own Web console reads, so a chat that starts to need you there is a toast here),
+ * its SSH hosts (GET /api/servers) and its projects (GET /api/projects), and New chat (v2_term_create with that socket's CSRF token). A dropped socket is
+ * "reconnecting" for the RECONNECT_MS tries, then "offline" with the last copies until Retry. A revoked device keeps nothing from that Server.
+ * Beyond the machine fields: origin, state ("linked" | "revoked"), reconfirm (true: the 30-day re-confirm is due), projects, problem and note (levelWords).
+ * @param {{ shell: Shell, hello?: (origin: string) => Promise<Response>, now?: () => number, prefs?: ReturnType<typeof memorySyncPrefs>,
+ *   setTimer?: (fn: () => void, ms: number) => any, clearTimer?: (t: any) => void }} o
+ */
+export function createLinkedProvider({ shell, hello = serverHello, now = () => Date.now(), prefs = memorySyncPrefs(), setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (t) => clearTimeout(t) }) {
   /** @type {((list: unknown[]) => void) | null} */ let push = null;
   /** @type {LinkEntry[]} */ let entries = [];
-  /** @type {Map<string, { status: string, level: number, minLevel: number, version: string, lastSeen: number, reconfirm: boolean }>} */ const seen = new Map();
+  /** @typedef {{ status: string, level: number, minLevel: number, version: string, features: string[], lastSeen: number, reconfirm: boolean, problem: string, note: string }} Seen */
+  /** @type {Map<string, Seen>} */ const seen = new Map();
+  /**
+   * The socket to each connected Server and what it told: chats by terminal id, ssh hosts, projects. Kept while the Server is offline (the last copies).
+   * @typedef {{ sock: WebSocket | null, open: boolean, connecting: Promise<void> | null, csrf: string, chats: Map<string, any>, ssh: string[], projects: string[],
+   *   tries: number, gaveUp: boolean, timer: any, rid: number, waits: Map<string, { done: (m: any) => void }> }} Live
+   */
+  /** @type {Map<string, Live>} */ const lives = new Map();
   /** @type {Set<(entries: LinkEntry[]) => void>} */ const watchers = new Set();
   /** @type {Set<string>} */ const pollers = new Set();      // origins a running Link a Server flow is polling (refresh leaves those to it)
   let gen = 0;
+  const liveOf = (/** @type {string} */ origin) => {
+    let l = lives.get(origin);
+    if (!l) { l = { sock: null, open: false, connecting: null, csrf: "", chats: new Map(), ssh: [], projects: [], tries: 0, gaveUp: false, timer: null, rid: 0, waits: new Map() }; lives.set(origin, l); }
+    return l;
+  };
   const machines = () => {
     const taken = new Set();
     return entries.filter((e) => e.state !== "pending").map((e) => {
-      const s = seen.get(e.origin) || { status: e.state === "revoked" ? "revoked" : "reconnecting", level: 0, minLevel: 0, version: "", lastSeen: 0, reconfirm: false };
-      const status = e.state === "revoked" ? "revoked" : s.status;
+      const s = seen.get(e.origin) || { status: e.state === "revoked" ? "revoked" : "reconnecting", level: 0, minLevel: 0, version: "", features: [], lastSeen: 0, reconfirm: false, problem: "", note: "" };
+      const l = e.state === "revoked" ? null : lives.get(e.origin) || null;
+      // the token says connected; with the switching UI on, "connected" also needs the socket that carries its chats
+      let status = e.state === "revoked" ? "revoked" : s.status;
+      if (status === "connected" && push) status = l && l.open ? "connected" : l && l.gaveUp ? "offline" : "reconnecting";
+      const p = prefs.get(e.origin);
       return { id: machineId(e.origin, taken), name: e.name || serverName(e.origin), baseUrl: e.origin, origin: e.origin, state: e.state, status, level: s.level, minLevel: s.minLevel, version: s.version,
-        lastSeen: s.lastSeen, reconfirm: status !== "revoked" && s.reconfirm, sync: { on: false, images: true, waiting: 0, records: 0, lastAt: 0 }, sshHosts: [], chats: [] };
+        features: s.features, lastSeen: s.lastSeen, reconfirm: status !== "revoked" && s.reconfirm, problem: status === "revoked" ? "" : s.problem, note: s.note,
+        sync: { on: p.on, images: p.images, ready: false, waiting: 0, records: 0, lastAt: 0 },      // ready: false until Sync itself is built (M6): the choice is kept, nothing is copied yet
+        sshHosts: l ? l.ssh : [], projects: l ? l.projects : [], chats: l ? [...l.chats.values()] : [] };
     });
   };
   const send = () => { if (push) push(machines()); for (const w of watchers) w(entries); };
+
+  // ---- the socket to one Server
+  /** @param {Live} l */
+  const failWaits = (l, /** @type {string} */ error) => { for (const w of [...l.waits.values()]) w.done({ type: "v2_term_error", error, code: "failed" }); l.waits.clear(); };
+  /** @param {string} origin @param {Live} l @param {WebSocket | null} sock */
+  function closeLive(origin, l, sock) {
+    if (sock && l.sock !== sock) return;
+    l.sock = null; l.open = false; l.csrf = "";
+    failWaits(l, "Lost the connection to that Server before it answered. Check its chats before trying again: the chat may have been started.");
+    if (sock) { try { sock.close(); } catch { /* already closed */ } }
+  }
+  /** @param {string} origin */
+  function forget(origin) {
+    const l = lives.get(origin);
+    if (!l) return;
+    if (l.timer) clearTimer(l.timer);
+    closeLive(origin, l, l.sock); lives.delete(origin);
+  }
+  /** Try the socket again after the next wait, or give up (offline) once the waits are used up. @param {string} origin */
+  function later(origin) {
+    const l = lives.get(origin);
+    if (!l || !push || l.timer) return;
+    if (l.tries >= RECONNECT_MS.length) { l.gaveUp = true; send(); return; }
+    l.timer = setTimer(() => { l.timer = null; if (!push || lives.get(origin) !== l || l.open) return; l.tries++; refresh(origin).then(() => { if (!l.open) later(origin); }); }, RECONNECT_MS[l.tries] || 15000);
+  }
+  /** @param {string} origin @param {Live} l @param {any} m */
+  function onMessage(origin, l, m) {
+    if (!m || typeof m !== "object") return;
+    const s = seen.get(origin);
+    if (s) s.lastSeen = now();
+    if (m.rid !== undefined && l.waits.has(String(m.rid)) && (m.type === "v2_term_created" || m.type === "v2_term_error" || m.type === "v2_denied")) {
+      const w = l.waits.get(String(m.rid)); l.waits.delete(String(m.rid)); if (w) w.done(m);
+    }
+    if (m.type === "hello" && m.ok === false) {      // this app's level is too old for that Server's socket
+      if (s) { s.status = "offline"; s.problem = serverName(origin) + " no longer serves this app's protocol level " + CLIENT_LEVEL + ". Update this app to use it from here; your Local sessions are not affected."; }
+      l.gaveUp = true; return;
+    }
+    if (m.type === "csrf") { l.csrf = typeof m.token === "string" ? m.token : ""; return; }
+    if (m.type === "v2_term_list" && Array.isArray(m.terminals)) {
+      l.chats = new Map(); for (const t of m.terminals) { const c = chatOf(t); if (c) l.chats.set(c.id, c); }
+      if (!l.open) { l.open = true; l.tries = 0; l.gaveUp = false; }
+      send(); return;
+    }
+    if (m.type === "v2_term_status" || m.type === "v2_term_created") {      // one chat's whole summary: a status answer, or a chat started (by this app or anywhere else)
+      const c = chatOf(m.type === "v2_term_created" ? m.terminal : m.summary); if (c) { l.chats.set(c.id, c); send(); } return;
+    }
+    if (m.type === "v2_term_state" && typeof m.id === "string") {
+      const c = l.chats.get(m.id);
+      if (!c) { if (l.sock && l.open) l.sock.send(JSON.stringify({ type: "v2_term_list" })); return; }      // a chat this list does not have yet: ask for the list
+      l.chats.set(m.id, { ...c, status: m.status === "starting" ? "running" : m.status, name: c.title || (typeof m.name === "string" && m.name ? m.name : c.name), project: typeof m.project === "string" ? m.project : "", lastAt: now() });
+      send();
+    }
+  }
+  /** Open the socket to a connected Server (one at a time per Server); resolves once its chat list came, or the try failed. @param {LinkEntry} e */
+  function connect(e) {
+    const l = liveOf(e.origin);
+    if (l.open || l.connecting) return l.connecting || Promise.resolve();
+    const c = client(e.origin);
+    l.connecting = (async () => {
+      /** @type {WebSocket | null} */ let sock = null;
+      try { sock = await c.socket("/ws"); } catch { return; }
+      if (!push || lives.get(e.origin) !== l) { try { sock.close(); } catch { /* not open yet */ } return; }
+      l.sock = sock;
+      const ws = sock;
+      await new Promise((/** @type {(v?: unknown) => void} */ ok) => {
+        let settled = false;
+        const fin = () => { if (!settled) { settled = true; ok(); } };
+        const t = setTimer(fin, CONNECT_MS);
+        ws.addEventListener("open", () => { ws.send(JSON.stringify({ type: "hello", level: CLIENT_LEVEL })); ws.send(JSON.stringify({ type: "v2_term_list" })); });
+        ws.addEventListener("message", (/** @type {MessageEvent} */ ev) => {
+          let m = null; try { m = JSON.parse(String(ev.data)); } catch { return; }
+          if (lives.get(e.origin) !== l || l.sock !== ws) return;
+          onMessage(e.origin, l, m);
+          if (l.open || l.gaveUp) { clearTimer(t); fin(); }
+        });
+        ws.addEventListener("close", (/** @type {CloseEvent} */ ev) => {
+          clearTimer(t); fin();
+          if (lives.get(e.origin) !== l || l.sock !== ws) return;
+          const was = l.open; closeLive(e.origin, l, null);
+          if (ev && ev.code === 4401) { refresh(e.origin); return; }      // the Server dropped this device (Revoke): the token check says so, and the shell forgets the key
+          send();
+          if (was || !l.gaveUp) later(e.origin);
+        });
+      });
+      // what the socket does not carry: the Server's SSH hosts and its projects (names only), read once per connection
+      if (l.open) {
+        const [sv, pj] = await Promise.all([c.json("/api/servers").catch(() => null), c.json("/api/projects").catch(() => null)]);
+        if (lives.get(e.origin) === l) {
+          const aliases = (/** @type {any} */ j, /** @type {string} */ k, /** @type {string} */ f) => (j && j.status === 200 && j.json && Array.isArray(j.json[k]) ? j.json[k].map((x) => x && x[f]).filter((x) => typeof x === "string" && x) : []);
+          l.ssh = aliases(sv, "servers", "alias"); l.projects = aliases(pj, "projects", "name"); send();
+        }
+      }
+    })().finally(() => { l.connecting = null; });
+    return l.connecting;
+  }
+
   /** @param {LinkEntry} e */
   async function check(e) {
-    const prev = seen.get(e.origin), s = { status: "offline", level: prev ? prev.level : 0, minLevel: prev ? prev.minLevel : 0, version: prev ? prev.version : "", lastSeen: prev ? prev.lastSeen : 0, reconfirm: false };
+    const prev = seen.get(e.origin), name = e.name || serverName(e.origin);
+    /** @type {Seen} */ const s = { status: "offline", level: prev ? prev.level : 0, minLevel: prev ? prev.minLevel : 0, version: prev ? prev.version : "", features: prev ? prev.features : [], lastSeen: prev ? prev.lastSeen : 0, reconfirm: false, problem: "", note: prev ? prev.note : "" };
     try {
       const r = await hello(e.origin), h = r.ok ? await r.json() : null;
-      if (!h || helloProblem(h)) { seen.set(e.origin, s); return; }
-      s.level = h.level; s.minLevel = h.minLevel || 0; s.version = typeof h.version === "string" ? h.version.slice(0, 40) : "";
+      if (!h) { seen.set(e.origin, s); return; }      // no answer like a Server's (a proxy's error page, a restart): offline, try again later
+      const w = levelWords(h, name);
+      s.level = Number.isInteger(h.level) ? h.level : 0; s.minLevel = Number.isInteger(h.minLevel) ? h.minLevel : 0; s.version = typeof h.version === "string" ? h.version.slice(0, 40) : "";
+      s.features = Array.isArray(h.features) ? h.features.filter((/** @type {unknown} */ f) => typeof f === "string").slice(0, 20) : []; s.note = w.note;
+      if (w.problem) { s.problem = w.problem; seen.set(e.origin, s); return; }      // a protocol level this app can't use: say so, and leave its token alone
     } catch { seen.set(e.origin, s); return; }
     try { await shell.accessToken(e.origin, false); s.status = "connected"; s.lastSeen = now(); }
     catch (err) {
@@ -256,8 +425,10 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       else if (le.code === "reconfirm_required") { s.status = "offline"; s.reconfirm = true; s.lastSeen = now(); }
     }
     seen.set(e.origin, s);
+    if (s.status === "revoked") forget(e.origin);      // "deletes everything cached from that Server" (spec 7)
+    else if (s.status === "connected" && push) await connect(e);
   }
-  /** Read the shell's list again and check every linked machine (or the one at `origin`). */
+  /** Read the shell's list again and check every linked machine (or the one at \`origin\`). */
   async function refresh(origin = "") {
     const mine = ++gen;
     let list;
@@ -272,17 +443,51 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       if (mine !== gen) return;
       entries = (Array.isArray(list && list.servers) ? list.servers : []).filter((e) => e && isServerOrigin(e.origin));
     }
-    for (const e of entries) if (e.state === "linked" && (!origin || e.origin === origin) && seen.has(e.origin)) seen.set(e.origin, { ...seen.get(e.origin), status: "reconnecting" });
+    for (const o of [...lives.keys()]) if (!entries.some((e) => e.origin === o && e.state === "linked")) forget(o);      // unlinked or revoked here: nothing of it is kept
+    for (const e of entries) if (e.state === "linked" && (!origin || e.origin === origin) && seen.has(e.origin) && !(lives.get(e.origin) || {}).open) seen.set(e.origin, { ...(/** @type {Seen} */ (seen.get(e.origin))), status: "reconnecting" });
     send();
     await Promise.all(entries.filter((e) => e.state === "linked" && (!origin || e.origin === origin)).map(check));
     send();      // always: a later refresh that finished first must not leave these results unsent
   }
+  /** @param {string} origin */
+  function client(origin) { return createServerClient({ shell, origin, onRefusal: () => { refresh(origin); } }); }
+  const byId = (/** @type {string} */ id) => machines().find((x) => x.id === id) || null;
   return {
     /** @param {(list: unknown[]) => void} p */
     start(p) { push = p; refresh(); },
-    stop() { push = null; },
+    stop() { push = null; for (const o of [...lives.keys()]) forget(o); },
     /** @param {string} id */
-    retry(id) { const m = machines().find((x) => x.id === id); if (m) refresh(m.origin); },
+    retry(id) { const m = byId(id); if (!m) return; const l = lives.get(m.origin); if (l) { l.tries = 0; l.gaveUp = false; if (l.timer) { clearTimer(l.timer); l.timer = null; } } refresh(m.origin); },
+    /** The Sync choice for one Server, kept (Sync itself, M6, reads it). @param {string} id @param {boolean} on */
+    setSync(id, on) { const m = byId(id); if (!m) return; prefs.set(m.origin, { ...prefs.get(m.origin), on: !!on }); send(); },
+    /** @param {string} id @param {boolean} on */
+    setImages(id, on) { const m = byId(id); if (!m) return; prefs.set(m.origin, { ...prefs.get(m.origin), images: !!on }); send(); },
+    /**
+     * A new chat on a connected Server, in its home folder or one of its projects (by name: a path is never sent). The Server checks everything again.
+     * @param {string} id @param {{ text?: string, name?: string, project?: string, plan?: boolean, images?: unknown[] }} o
+     * @returns {Promise<{ ok: true, term: string } | { ok: false, error: string }>}
+     */
+    async startChat(id, o = {}) {
+      const m = byId(id), l = m ? lives.get(m.origin) : null;
+      if (!m || !l || !l.open || !l.sock || m.status !== "connected") return { ok: false, error: (m ? m.name : "That Server") + " is not connected, so a chat can't start there." };
+      const project = typeof o.project === "string" && o.project && o.project !== "~" ? o.project : "~";
+      if (project !== "~" && !l.projects.includes(project)) return { ok: false, error: project + " is not a project on " + m.name + " (any more). Pick another folder." };
+      const rid = "lsc" + ++l.rid + "-" + now().toString(36);
+      /** @type {Record<string, unknown>} */ const msg = { type: "v2_term_create", rid, csrf: l.csrf, project, permissionMode: o.plan ? "plan" : "default", name: String(o.name || "New chat").slice(0, 40) };
+      if (o.text) msg.text = String(o.text);
+      if (Array.isArray(o.images) && o.images.length) msg.images = o.images;
+      const sock = l.sock;
+      const answer = await new Promise((/** @type {(m: any) => void} */ done) => {
+        const t = setTimer(() => { l.waits.delete(rid); done({ type: "v2_term_error", error: m.name + " did not answer. Check its chats before trying again: the chat may have been started.", code: "failed" }); }, START_MS);
+        l.waits.set(rid, { done: (x) => { clearTimer(t); done(x); } });
+        try { sock.send(JSON.stringify(msg)); } catch { l.waits.delete(rid); clearTimer(t); done({ type: "v2_term_error", error: "Not connected to " + m.name + ". Try again in a moment.", code: "failed" }); }
+      });
+      if (answer.type === "v2_term_created" && answer.terminal && typeof answer.terminal.id === "string") {
+        const c = chatOf(answer.terminal); if (c && lives.get(m.origin) === l) { l.chats.set(c.id, c); send(); }
+        return { ok: true, term: answer.terminal.id };
+      }
+      return { ok: false, error: (m.name + ": ") + (typeof answer.error === "string" && answer.error ? answer.error : "the chat could not start") };
+    },
     refresh,
     /** Every entry of the shell's list (the waiting ones too), whenever it changes. @param {(entries: LinkEntry[]) => void} fn */
     watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
@@ -293,8 +498,8 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     /** The 30-day re-confirm: a fresh code from that Server's authenticator, sent by the shell with a signed proof. @param {string} origin @param {string} code */
     async reconfirm(origin, code) { await shell.reconfirm(origin, code); await refresh(origin); },
     /** Forget a Server here (key, token, entry). @param {string} origin */
-    async unlink(origin) { await shell.unlink(origin); seen.delete(origin); await refresh(); },
+    async unlink(origin) { await shell.unlink(origin); seen.delete(origin); forget(origin); await refresh(); },
     /** A client for one Linked Server's API. @param {string} origin */
-    client(origin) { return createServerClient({ shell, origin, onRefusal: () => { refresh(origin); } }); },
+    client,
   };
 }

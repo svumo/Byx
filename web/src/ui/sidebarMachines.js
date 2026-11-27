@@ -1,20 +1,20 @@
 // The Linked Servers in the sidebar's Servers section (Server switching, layout A; ui/sidebarServers.js draws This computer and its ssh hosts first).
 // Each Server row: its status dot, the "needs you" count (amber) or its live chats, the sync state, and the (i) with its details and the Sync switch.
-// Its ssh hosts (the ones that Server's engine reaches) sit under it; clicking one starts a new chat on that host through that Server (refused until the
-// Linked Server connection exists, M4: lib/machines.js startRefusal). Nothing here contacts a Server: the rows draw what lib/machines.js holds.
+// Its ssh hosts (the ones that Server's engine reaches) sit under it; clicking one asks for a new chat on that host through that Server (lib/machines.js
+// startRefusal says why that can't happen yet). Nothing here contacts a Server: the rows draw what lib/machines.js holds.
 import { h, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { modal, button, switchEl } from "../components.js";
 import { reachable, needsCount, liveCount, statusText, statusDotClass, syncText, machineOf, syncNeedsConfirm, syncConfirm } from "../lib/machines.js";
 
 export const LINKED_TITLE = "Servers";      // the section's title with Server switching on (ui/sidebarServers.js): This computer and the Linked Servers
-export const LINK_NOTE = { note: "Link a Server: pairing from the Server's Web console is not built yet." };      // under + Add
+export const LINK_ITEM = { label: "Link a Server", value: "link", hint: "in Settings" };      // under + Add
 
-/** box: the Servers block. list: the Linked Servers (lib/machines.js). actions: { list(), retry(id), setSync(id, on), setImages(id, on), startChat(id, ssh) } (app.js). */
+/** box: the Servers block. list: the Linked Servers (lib/machines.js). actions: { list(), retry(id), setSync(id, on), setImages(id, on), startChat(id, ssh), link() } (app.js). */
 export function drawLinked(box, list, actions) {
   for (const m of list) {
     const ok = reachable(m), n = needsCount(m), live = liveCount(m);
-    const meta = !ok ? h("span", { class: "srv-cap" }, m.status === "reconnecting" ? "retrying" : m.status === "revoked" ? "revoked" : "offline")
+    const meta = !ok ? h("span", { class: "srv-cap", title: m.problem || statusText(m) }, m.status === "reconnecting" ? "retrying" : m.status === "revoked" ? "revoked" : m.problem ? "update" : "offline")
       : n ? h("span", { class: "srv-needs", title: n + (n === 1 ? " chat needs" : " chats need") + " you" }, String(n))
       : h("span", { class: "srv-n" + (live ? " srv-n--live" : ""), title: live + " live" }, String(live));
     const sync = h("span", { class: "srv-sync" + (m.sync.on ? " on" : ""), title: syncText(m) }, icon("refresh", 12));
@@ -49,6 +49,7 @@ export function showMachineDetail(id, actions) {
   const imgSw = switchEl({ checked: m.sync.images, label: "Include images in what syncs to " + m.name, onChange: (v) => { actions.setImages(m.id, v); fresh(); } });
   put(body, h("p", { class: "srvd-head" }, h("span", { class: "dot " + statusDotClass(m) }), h("b", null, statusText(m))),
     row("Address", m.baseUrl || "not known yet"), row("Version", m.version || "unknown"), row("Protocol level", m.level ? String(m.level) + (m.minLevel ? " (accepts " + m.minLevel + " and up)" : "") : "unknown"),
+    m.problem ? h("p", { class: "srvd-p ls-bad" }, m.problem) : m.note ? h("p", { class: "srvd-hint" }, m.note) : null,
     row("Live chats", ok ? String(liveCount(m)) : "unknown while not connected"), row("SSH hosts", m.sshHosts.length ? m.sshHosts.join(", ") : "none"),
     h("h3", { class: "srvd-h" }, "Sync"),
     h("div", { class: "msync" }, h("span", { class: "grow" }, "Copy this computer's session records to " + m.name),
