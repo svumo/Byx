@@ -31,7 +31,42 @@ const CHECKLIST = [
   { id: "back", title: "Bring it back", note: "Start Byx again, then add the tailscale serve entries again (see SECURITY.md)." },
 ];
 
-function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf = () => "", panic = null, auditOnly = false, log = () => {}, now = Date.now, bcast = () => {}, uptime = () => process.uptime() }) {
+// The rate limit on refusal lines (both gates feed it through observeEvent). For each caller and reason, the first refusal is written and opens a window (60 s);
+// the ones after it in that window are only counted, and when the window is over one line says how many there were ("refused 1,234 more times since 12:00:00 UTC").
+// Who a refused caller is can be text it chose (a Server names an unverified caller by the login it claimed), so at most MAX_CALLERS callers get their own window per reason
+// at a time; refusals from any more share one window, named "several callers". So whatever arrives, a minute writes at most (MAX_CALLERS + 1) x 2 lines per reason.
+//   createRefusalLimiter({ windowMs, maxCallers, now, setTimer, onSummary }) -> { admit(who, why) -> the who to write, or null (counted), flush(), open() }
+const unrefTimer = (fn, ms) => { const t = setTimeout(fn, ms); if (t && typeof t.unref === "function") t.unref(); return t; };
+function createRefusalLimiter({ windowMs = 60000, maxCallers = 20, now = Date.now, setTimer = unrefTimer, onSummary = () => {} } = {}) {
+  const windows = new Map();      // who + "|" + why -> { who, why, since, n }: n is how many were held back
+  let timer = null;
+  function flush() {
+    const t = now();
+    for (const [k, w] of windows) if (t - w.since >= windowMs) { windows.delete(k); if (w.n > 0) { try { onSummary({ who: w.who, why: w.why, n: w.n, since: w.since }); } catch { /* the audit tap must never break a request */ } } }
+    arm();
+  }
+  // One timer at a time, for the earliest window that has held something back, so its count is written when its minute is over even if nothing else arrives.
+  function arm() {
+    if (timer) return;
+    let next = Infinity; for (const w of windows.values()) if (w.n > 0) next = Math.min(next, w.since + windowMs);
+    if (next === Infinity) return;
+    timer = setTimer(() => { timer = null; flush(); }, Math.max(0, next - now()));
+  }
+  function admit(who, why) {
+    flush();
+    const callers = () => { let c = 0; for (const w of windows.values()) if (w.why === why && w.who !== SEVERAL) c++; return c; };
+    let k = who + "|" + why;
+    if (!windows.has(k) && callers() >= maxCallers) { who = SEVERAL; k = SEVERAL + "|" + why; }
+    const w = windows.get(k);
+    if (w) { w.n++; arm(); return null; }
+    windows.set(k, { who, why, since: now(), n: 0 });
+    return who;
+  }
+  return { admit, flush, open: () => windows.size };
+}
+const SEVERAL = "several callers";
+
+function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf = () => "", panic = null, auditOnly = false, log = () => {}, now = Date.now, bcast = () => {}, uptime = () => process.uptime(), setTimer = unrefTimer }) {
   const file = path.join(dataDir, "audit.jsonl");
   // When THIS process started (the Security screen says "restarted 3 min ago").
   const aboutInfo = () => ({ startedAt: Math.round(now() - uptime() * 1000) });
@@ -46,15 +81,18 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
   function record({ kind = "event", what, who = "", res = "ok" }) {
     const e = { at: now(), kind: ONE(kind, 20), what: ONE(redact(what)), who: ONE(redact(who), 80), res: RES.includes(res) ? res : "info" };
     if (!e.what) return null;
-    load().push(e); if (entries.length > KEEP + 100) entries = entries.slice(-KEEP);
-    try { try { createLockedFile(file); } catch (er) { log("audit: could not restrict the log file (" + path.basename(file) + "): " + er.message); } fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, JSON.stringify(e) + "\n"); } catch (er) { log("audit: could not write: " + er.message); }
+    // The file is cut back with the list (every 100 entries past KEEP), not only at the next start, so a long-running process never grows it without end.
+    load().push(e); const cut = entries.length > KEEP + 100; if (cut) entries = entries.slice(-KEEP);
+    try { try { createLockedFile(file); } catch (er) { log("audit: could not restrict the log file (" + path.basename(file) + "): " + er.message); } fs.mkdirSync(path.dirname(file), { recursive: true }); if (cut) fs.writeFileSync(file, entries.map((x) => JSON.stringify(x)).join("\n") + "\n"); else fs.appendFileSync(file, JSON.stringify(e) + "\n"); } catch (er) { log("audit: could not write: " + er.message); }
     return e;
   }
   // The typed events the access gate emits (gate.js, stepup.js, passkeys.js): { type, ident?, ... }. Nothing parses log text any more.
-  // A refusal for the same caller and reason is written at most once a minute, so a script hammering the door cannot flood the log.
+  // A refusal for the same caller and reason is written at most once a minute, so a script hammering the door (a Server's gate or the desktop local door) cannot flood the log;
+  // the refusals held back are counted and written as one line when the minute is over (refusalLimiter below).
   // Enrolling an authenticator ("totp_enrolled": the first code from a pending secret) is deliberately NOT an unlock.
-  const lastBlocked = new Map(), loginOfIdent = (id) => String(id || "").split("|")[0];
+  const loginOfIdent = (id) => String(id || "").split("|")[0];
   const BLOCKED_WHAT = { identity: "Sign-in from an unknown device or login", token: "Local API call refused: not from this machine", stepup: "Request refused: second factor not passed", csrf: "Request refused: it failed the same-origin / request-header guard", origin: "Connection refused: not from one of our pages (wrong or missing Origin)", path: "Connection refused: not a socket path Byx serves", setup: "Setup page refused: not this computer, or a wrong setup address", fresh: "A new authenticator QR was refused: no fresh code" };
+  const limiter = createRefusalLimiter({ now, setTimer, onSummary: ({ who, why, n, since }) => record({ kind: "access", what: BLOCKED_WHAT[why] + " (refused " + n.toLocaleString("en-US") + " more " + (n === 1 ? "time" : "times") + " since " + new Date(since).toISOString().slice(11, 19) + " UTC)", who, res: "blocked" }) });
   function observeEvent(e) {
     if (!e || typeof e !== "object") return null;
     switch (e.type) {
@@ -67,9 +105,8 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
       case "passkey_registered": return record({ kind: "setup", what: "Passkey added: " + ONE(e.name, 40) + " (" + (+e.count || 0) + " in total)", who: loginOfIdent(e.ident), res: "ok" });
       case "passkey_removed": return record({ kind: "setup", what: "Passkey removed (" + (+e.count || 0) + " left)", who: loginOfIdent(e.ident), res: "ok" });
       case "blocked": {
-        const k = ONE(e.who, 80) + "|" + (e.why || "identity"), t = now(); if (lastBlocked.has(k) && t - lastBlocked.get(k) < 60000) return null;
-        lastBlocked.set(k, t); if (lastBlocked.size > 200) lastBlocked.clear();
-        return record({ kind: "access", what: BLOCKED_WHAT[e.why] || BLOCKED_WHAT.identity, who: ONE(e.who, 80) || "unknown", res: "blocked" });
+        const why = BLOCKED_WHAT[e.why] ? e.why : "identity", who = limiter.admit(ONE(e.who, 80) || "unknown", why);
+        return who === null ? null : record({ kind: "access", what: BLOCKED_WHAT[why], who, res: "blocked" });
       }
       default: return null;
     }
@@ -117,4 +154,4 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
   return { matches, handleApi, record, observeEvent, list: () => load().slice(), CHECKLIST };
 }
 
-module.exports = { createSecurity, CHECKLIST };
+module.exports = { createSecurity, createRefusalLimiter, CHECKLIST };

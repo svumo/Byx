@@ -3,7 +3,9 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { EventEmitter } = require("events");
-const { createSecurity, CHECKLIST } = require("../v2/security");
+const { createSecurity, createRefusalLimiter, CHECKLIST } = require("../v2/security");
+const { createLocalAuth, SECRET_HEADER } = require("../local-auth");
+const { createGate } = require("../gate");
 const { createStepUp, b32encode, hotp } = require("../stepup");
 const { startServer, request, wsCollect } = require("./helpers/server");
 
@@ -14,7 +16,7 @@ function rig(t, o = {}) {
   const stepUp = o.stepUp === undefined ? { enabled: () => true, valid: () => true, expiryOf: () => clock + 4 * 3600e3, methods: () => ({ totp: true, passkey: true }), confirm: (req, code) => (code === "246810" ? { ok: true } : { ok: false, reason: "bad" }) } : o.stepUp;
   const S = createSecurity({ dataDir: dir, stepUp, sendJson: (res, code, b) => { res.code = code; res.body = b; return res; }, needPost: (req, res) => { if (req.method !== "POST") { res.code = 405; res.body = { ok: false }; return false; } if (req.headers["x-byx"] !== "1") { res.code = 403; res.body = { ok: false }; return false; } return true; },
     readJson: (req) => new Promise((resolve, reject) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { try { resolve(JSON.parse(b || "{}")); } catch { reject(new Error("bad json")); } }); }),
-    loginOf: () => "me@example.com", panic: o.panic === undefined ? async () => { calls.push("panic"); return ["Every unlocked device was locked", "2 chat processes stopped"]; } : o.panic, log: () => {}, now: () => clock, aboutFile: path.join(dir, "deployed.json"), uptime: () => (o.uptime == null ? 90 : o.uptime) });
+    loginOf: () => "me@example.com", panic: o.panic === undefined ? async () => { calls.push("panic"); return ["Every unlocked device was locked", "2 chat processes stopped"]; } : o.panic, log: () => {}, now: () => clock, aboutFile: path.join(dir, "deployed.json"), uptime: () => (o.uptime == null ? 90 : o.uptime), setTimer: o.setTimer });
   const call = (method, p, body, headers = { "x-byx": "1" }) => new Promise((resolve) => { const req = new EventEmitter(); req.method = method; req.headers = headers; req.destroy = () => {}; const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; } }; Promise.resolve(S.handleApi(req, res, new URL(p, "http://x"))).then(() => resolve(res)); process.nextTick(() => { if (body !== undefined) req.emit("data", JSON.stringify(body)); req.emit("end"); }); });
   return { dir, S, call, calls, tick: (ms) => { clock += ms; }, file: path.join(dir, "audit.jsonl") };
 }
@@ -57,13 +59,70 @@ test("observeEvent: typed step-up and gate events; the same blocked caller is wr
   r.S.observeEvent({ type: "blocked", who: "evil@example.com", why: "stepup" });
   // log text and malformed input are ignored: the regex seam is gone
   r.S.observeEvent({ type: "nothing" }); r.S.observeEvent(null); r.S.observeEvent("step-up: unlocked me@example.com|100.1.1.1 (passkey iPhone)"); r.S.observeEvent({ what: "step-up: unlocked x" });
-  const l = r.S.list(); assert.deepEqual(l.map((e) => e.res), ["ok", "ok", "blocked", "blocked", "blocked", "blocked", "blocked"]);
+  const l = r.S.list(); assert.deepEqual(l.map((e) => e.res), ["ok", "ok", "blocked", "blocked", "blocked", "blocked", "blocked", "blocked"]);
   assert.match(l[0].what, /^Unlocked with passkey iPhone for \d+ hours$/); assert.equal(l[0].who, "me@example.com"); assert.match(l[1].what, /with a code/); assert.equal(l[4].what, "Sign-in from an unknown device or login"); assert.equal(l[4].who, "evil@example.com");
-  assert.match(l[6].what, /second factor/, "the same caller refused for another reason is its own line");
+  assert.equal(l[5].what, "Sign-in from an unknown device or login (refused 1 more time since 12:00:00 UTC)", "the one held back is counted when its minute is over"); assert.equal(l[6].what, l[4].what);
+  assert.match(l[7].what, /second factor/, "the same caller refused for another reason is its own line");
   const w = rig(t); for (const why of ["csrf", "origin", "path", "token", "stepup", "identity"]) w.S.observeEvent({ type: "blocked", who: "me@example.com", why });
   assert.equal(new Set(w.S.list().map((e) => e.what)).size, 6, "each reason has its own text");
   assert.match(w.S.list()[0].what, /same-origin/); assert.match(w.S.list()[1].what, /Origin/); assert.match(w.S.list()[2].what, /socket path/);
   assert.equal(typeof r.S.observeLog, "undefined");
+});
+
+// A fake timer: what the limiter asked to run, run by the test when it moves the clock.
+const fakeTimers = () => { const q = []; return { q, setTimer: (fn, ms) => { q.push({ fn, ms }); return q.length; }, fire: () => { const due = q.splice(0); for (const x of due) x.fn(); return due.length; } }; };
+
+test("refusal limiter: one line per caller and reason a minute, the rest counted and written when the minute is over (even with nothing after it)", (t) => {
+  const r = rig(t), tm = fakeTimers(), S = createSecurity({ dataDir: r.dir, stepUp: null, sendJson() {}, needPost() {}, readJson() {}, now: () => clock, setTimer: tm.setTimer });
+  let clock = Date.UTC(2026, 10, 15, 12, 0, 30);
+  for (let i = 0; i < 1235; i++) S.observeEvent({ type: "blocked", who: "127.0.0.1", why: "origin" });
+  assert.equal(S.list().length, 1, "1,235 refusals, one line"); assert.equal(tm.q.length, 1, "one timer, not one per refusal"); assert.equal(tm.q[0].ms, 60000);
+  clock += 30000; assert.equal(tm.fire(), 1); assert.equal(S.list().length, 1, "a timer that fires early writes nothing yet"); assert.equal(tm.q.length, 1, "and waits again for the rest of the minute");
+  assert.equal(tm.q[0].ms, 30000); clock += 30000; tm.fire();
+  const l = S.list(); assert.equal(l.length, 2); assert.equal(l[1].what, "Connection refused: not from one of our pages (wrong or missing Origin) (refused 1,234 more times since 12:00:30 UTC)");
+  assert.equal(l[1].who, "127.0.0.1"); assert.equal(l[1].res, "blocked"); assert.equal(l[1].kind, "access"); assert.equal(tm.q.length, 0, "nothing held back, no timer");
+  S.observeEvent({ type: "blocked", who: "127.0.0.1", why: "origin" }); assert.equal(S.list().length, 3, "the next minute starts with a line of its own");
+  assert.equal(tm.q.length, 0, "a window with nothing held back needs no timer"); clock += 61000; S.observeEvent({ type: "blocked", who: "127.0.0.1", why: "origin" });
+  assert.equal(S.list().length, 4, "and ends without a count line when nothing was held back");
+  S.observeEvent({ type: "blocked", who: "127.0.0.1", why: "no such reason" }); S.observeEvent({ type: "blocked", who: "127.0.0.1", why: "identity" });
+  assert.equal(S.list().length, 5, "an unknown reason counts as identity (one window, not one per made-up reason)");
+});
+
+test("refusal limiter: callers that name themselves cannot flood it; past 20 callers per reason they share one window", () => {
+  let clock = 0; const tm = fakeTimers(), out = [];
+  const L = createRefusalLimiter({ now: () => clock, setTimer: tm.setTimer, onSummary: (s) => out.push(s) });
+  const written = []; for (let i = 0; i < 5000; i++) { const w = L.admit("caller" + i + "@example.com", "identity"); if (w !== null) written.push(w); }
+  assert.equal(written.length, 21); assert.equal(written[20], "several callers"); assert.equal(L.open(), 21, "memory stays small too");
+  assert.equal(L.admit("caller0@example.com", "identity"), null, "a caller with its own window is still counted there");
+  assert.equal(L.admit("caller0@example.com", "csrf"), "caller0@example.com", "another reason has its own windows");
+  clock = 60000; tm.fire(); assert.deepEqual(out, [{ who: "caller0@example.com", why: "identity", n: 1, since: 0 }, { who: "several callers", why: "identity", n: 4979, since: 0 }]);
+  assert.equal(L.open(), 0);
+  const bad = createRefusalLimiter({ now: () => clock, setTimer: (fn) => { bad.fn = fn; }, onSummary: () => { throw new Error("sink broke"); } });
+  bad.admit("a", "x"); bad.admit("a", "x"); clock += 60000; assert.doesNotThrow(() => bad.fn(), "a broken sink never breaks a request");
+});
+
+test("the desktop local door: a process hammering it gets the same bare 403 every time, and the audit log one line plus a count", (t) => {
+  const r = rig(t), tm = fakeTimers(); let clock = Date.UTC(2026, 10, 15, 12, 0, 0);
+  const S = createSecurity({ dataDir: r.dir, stepUp: null, sendJson() {}, needPost() {}, readJson() {}, auditOnly: true, now: () => clock, setTimer: tm.setTimer });
+  const local = createLocalAuth({ secret: "s".repeat(40), port: () => 47123, origins: ["tauri://localhost"], now: () => clock });
+  const gate = createGate({ local }); gate.audit.attach((e) => S.observeEvent(e));
+  const req = { method: "GET", url: "/", headers: { host: "127.0.0.1:47123", origin: "tauri://localhost", [SECRET_HEADER]: "wrong".repeat(8) }, socket: { remoteAddress: "127.0.0.1" } };
+  for (let i = 0; i < 1000; i++) {
+    const d = gate.checkHttp(req); assert.deepEqual(d, { type: "deny", status: 403 });
+    const res = { statusCode: 200, headers: {}, setHeader(k, v) { this.headers[k] = v; }, end(b) { this.body = b; } }; gate.reply(res, d);
+    if (i === 999) { assert.equal(res.statusCode, 403); assert.equal(res.body, undefined); assert.deepEqual(res.headers, {}); }
+  }
+  assert.equal(fs.readFileSync(r.file, "utf8").trim().split("\n").length, 1);
+  clock += 60000; tm.fire();
+  const lines = fs.readFileSync(r.file, "utf8").trim().split("\n").map((x) => JSON.parse(x));
+  assert.equal(lines.length, 2); assert.match(lines[1].what, /\(refused 999 more times since 12:00:00 UTC\)$/); assert.ok(!JSON.stringify(lines).includes("wrong"), "never the secret it sent");
+});
+
+test("the audit file is cut back while the process runs, not only at the next start", (t) => {
+  const r = rig(t); for (let i = 0; i < 2101; i++) r.S.record({ what: "n" + i });
+  const lines = fs.readFileSync(r.file, "utf8").trim().split("\n");
+  assert.equal(lines.length, 2000); assert.equal(JSON.parse(lines[1999]).what, "n2100"); assert.equal(JSON.parse(lines[0]).what, "n101");
+  r.S.record({ what: "next" }); assert.equal(fs.readFileSync(r.file, "utf8").trim().split("\n").length, 2001, "and appended to after that");
 });
 
 test("observeEvent: enrolling an authenticator, pending secrets, passkey add and remove, revoke-all are audited, and the first code of a new secret is NOT an unlock", (t) => {
