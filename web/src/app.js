@@ -40,7 +40,7 @@ import { seen } from "./lib/seen.js";
 import { transportMode } from "./lib/transport.js";
 import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteIds, isRemoteId, parseRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
 import { createMockProvider } from "./lib/machinesMock.js";
-import { desktopLinks, syncPrefsIn } from "./lib/linkedServers.js";
+import { desktopLinks, engineSyncPrefs, OLD_SYNC_KEY } from "./lib/linkedServers.js";
 import { createRemoteChat } from "./ui/remoteChat.js";
 import { createMachineToasts } from "./ui/machineToasts.js";
 
@@ -70,11 +70,14 @@ export function start(root) {
     switching: false, machines: [],      // Server switching (Byx Desktop, behind a setting): the Linked Servers and their chats (lib/machines.js); off = none of it shows
   });
   const bus = createBus();
-  desktopLinks(globalThis, syncPrefsIn(ls));      // Byx Desktop: the Linked Servers (Settings and Server switching share them), the per-Server Sync choice kept in this window's storage
+  // Byx Desktop: the Linked Servers (Settings and Server switching share them); the per-Server Sync choice and state are the engine's (sync-desktop.js, v2/sync-out.js)
+  const syncPrefs = transportMode() === "desktop" ? engineSyncPrefs({ get: () => getJson("/api/v2/sync-out"), post: (b) => postJson("/api/v2/sync-out", b) }) : null;
+  desktopLinks(globalThis, syncPrefs || undefined);
+  try { localStorage.removeItem(OLD_SYNC_KEY); } catch { /* no storage */ }      // the window's old copy of the choice (it never sent anything): the engine keeps it now
   let ver = null;
 
   const ws = createSocket({
-    onState: (conn) => { store.set({ conn }); if (conn === "open") ws.send({ type: "v2_term_list" }); },
+    onState: (conn) => { store.set({ conn }); if (conn === "open") { ws.send({ type: "v2_term_list" }); if (syncPrefs) syncPrefs.load(); } },
     onMessage(m) {
       if (typeof m.type === "string" && m.type.startsWith("v2_term_")) {
         const prev = store.get().v2terms, next = reduceTerms(prev, m);
@@ -82,6 +85,7 @@ export function start(root) {
         if (m.type === "v2_term_state" && !prev.some((t) => t.id === m.id)) ws.send({ type: "v2_term_list" });   // a terminal we have not heard of: fetch the full list
         bus.emit(m.type, m); return;
       }
+      if (m.type === "v2_sync_out") { if (syncPrefs) syncPrefs.apply(m.servers); return; }      // the engine's Sync state for each Linked Server
       if (m.type === "ver") { if (ver === null) ver = m.v; else if (m.v !== ver) { if (!views.fresh.composer.hasContent() && !views.term.composer.hasContent() && !views.mux.hasContent()) location.reload(); } return; }
       if (m.type === "v2_settings") {
         const a = m.settings && m.settings.accent;
@@ -140,8 +144,8 @@ export function start(root) {
   // ---- Server switching (Byx Desktop only, behind the Settings switch; lib/machines.js). The Linked Servers come from the shell's links (lib/linkedServers.js
   // createLinkedProvider, the same one Settings shows); a developer's dev flag swaps in the made-up ones (lib/machinesMock.js) instead.
   let machines = null;
-  const machineActions = { list: () => store.get().machines, retry: (id) => { if (machines) machines.retry(id); }, setSync: (id, on) => { if (machines) machines.setSync(id, on); },
-    setImages: (id, on) => { if (machines) machines.setImages(id, on); },
+  const machineActions = { list: () => store.get().machines, retry: (id) => { if (machines) machines.retry(id); }, setSync: (id, on, o) => { if (machines) machines.setSync(id, on, o); },
+    setImages: (id, on) => { if (machines) machines.setImages(id, on); }, resumeSync: (id) => { if (machines) machines.resumeSync(id); },
     // an ssh host under a Linked Server: a new chat on it through that Server (lib/machines.js startRefusal says why not), a refusal said in the toast corner
     startChat: (id, ssh) => { if (!machines) return; const m = machineOf(store.get().machines, id); machines.startChat(id, { ssh }).then((r) => { if (r.ok) nav(hashOf(r.id)); else toasts.notice({ key: "start:" + id + ":" + ssh, from: m ? m.name : "Server", title: "Can't start a chat on " + ssh, text: r.error }); }); },
     link: () => nav("#/settings") };      // Link a Server lives in Settings (ui/linkedServers.js)

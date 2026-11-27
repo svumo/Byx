@@ -115,8 +115,8 @@ pub fn is_id(s: &str, min: usize, max: usize) -> bool {
 }
 
 /// An access token as the Server makes them (byxd1.<id>.<expiry>.<nonce>.<mac>): only characters that are safe in a header.
-fn token_ok(s: &str) -> bool {
-    s.starts_with("byxd1.") && s.len() <= 256 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+fn token_ok(s: &str, prefix: &str) -> bool {
+    s.starts_with(prefix) && s.len() <= 256 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
 }
 
 /// A 15-minute access token. expires_at is on this computer's clock: never later than TOKEN_MS from when it arrived, whatever the Server's clock says.
@@ -130,8 +130,17 @@ pub struct Token {
 impl Token {
     /// The token in a token or re-confirm answer ({ token, expiresAt, reconfirmBy }), received at `now`.
     pub fn from_answer(v: &serde_json::Value, now: u64) -> Option<Token> {
+        Token::from_answer_as(v, now, "byxd1.")
+    }
+
+    /// A Sync token answer (scope "sync": "byxs1." tokens, devices.js), the same way.
+    pub fn from_sync_answer(v: &serde_json::Value, now: u64) -> Option<Token> {
+        Token::from_answer_as(v, now, "byxs1.")
+    }
+
+    fn from_answer_as(v: &serde_json::Value, now: u64, prefix: &str) -> Option<Token> {
         let token = v.get("token")?.as_str()?;
-        if !token_ok(token) { return None; }
+        if !token_ok(token, prefix) { return None; }
         let exp = v.get("expiresAt").and_then(|x| x.as_u64()).unwrap_or(0);
         let expires_at = if exp > now { exp.min(now + TOKEN_MS) } else { now + TOKEN_MS };
         Some(Token { token: token.to_string(), expires_at, reconfirm_by: v.get("reconfirmBy").and_then(|x| x.as_u64()).unwrap_or(0) })

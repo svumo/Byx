@@ -1,7 +1,10 @@
 //! The shell's own connection to its engine (spec 5 step 6): one /ws socket of the shell's, so a chat that needs the person raises a native OS notification
 //! whether the window is open or Byx sits in the tray (closing the window destroys its webview, and the console with it). The engine's v2_notify messages
-//! are the only ones it reads. An engine restart brings a new port and secret: it connects again to whichever engine is current.
+//! are the only ones it shows. It also answers the engine's desktop_sync_token_need (sync-desktop.js): a Sync token for one Linked Server from linked.rs, so
+//! the engine's Sync gets its 15-minute tokens without ever holding the device key, and without the webview. An engine restart brings a new port and secret:
+//! it connects again to whichever engine is current.
 use crate::engine::{Conn, Engine};
+use crate::linked::Linked;
 use crate::policy::{self, Notice};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -16,8 +19,8 @@ const IO_TIMEOUT: Duration = Duration::from_secs(5);
 /// A socket that closes sooner than this counts as a failure, so an engine that keeps closing it is retried with a growing backoff, not every 0.5 s.
 const SHORT_LIVED: Duration = Duration::from_secs(10);
 
-/// Starts the connection thread. `on_notice` runs on that thread for every v2_notify; it decides whether to show it.
-pub fn start(engine: Arc<Engine>, on_notice: impl Fn(Notice) + Send + 'static) {
+/// Starts the connection thread. `on_notice` runs on that thread for every v2_notify; it decides whether to show it. `linked` answers the engine's Sync token asks.
+pub fn start(engine: Arc<Engine>, linked: Arc<Linked>, on_notice: impl Fn(Notice) + Send + 'static) {
     std::thread::Builder::new()
         .name("engine-notify".into())
         .spawn(move || {
@@ -25,7 +28,7 @@ pub fn start(engine: Arc<Engine>, on_notice: impl Fn(Notice) + Send + 'static) {
             // None: Quit
             while let Some(c) = engine.wait_connection(0) {
                 let t0 = Instant::now();
-                match session(&c, &on_notice) {
+                match session(&c, &on_notice, &linked) {
                     Ok(()) if t0.elapsed() >= SHORT_LIVED => fails = 0,
                     Ok(()) => fails = fails.saturating_add(1),
                     Err(e) => {
@@ -41,7 +44,7 @@ pub fn start(engine: Arc<Engine>, on_notice: impl Fn(Notice) + Send + 'static) {
 }
 
 /// One connection, from the ticket to the socket closing (Ok: it was open and the engine closed it, as on a restart or Quit).
-fn session(c: &Conn, on_notice: &impl Fn(Notice)) -> Result<(), String> {
+fn session(c: &Conn, on_notice: &impl Fn(Notice), linked: &Linked) -> Result<(), String> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, c.port));
     let origin = policy::app_origin();
     let open = || -> Result<TcpStream, String> {
@@ -65,7 +68,15 @@ fn session(c: &Conn, on_notice: &impl Fn(Notice)) -> Result<(), String> {
     loop {
         match ws.read() {
             Ok(m @ Message::Text(_)) => {
-                if let Some(n) = m.to_text().ok().and_then(policy::notice) { on_notice(n); }
+                let text = m.to_text().unwrap_or("");
+                if let Some(n) = policy::notice(text) { on_notice(n); }
+                else if let Some(need) = policy::sync_need(text) {
+                    // asked here, on this thread: a notification that comes meanwhile waits for it (two Server requests at most, each with linked.rs's timeout)
+                    let r = linked.sync_token(&need.origin, need.fresh)
+                        .map(|t| (t["token"].as_str().unwrap_or("").to_string(), t["expiresAt"].as_u64().unwrap_or(0)))
+                        .map_err(|e| (e.code, e.error));
+                    ws.send(Message::text(policy::sync_reply(&need, r))).map_err(|e| format!("sync token answer: {e}"))?;
+                }
             }
             Ok(Message::Close(_)) => return Ok(()),
             Ok(_) => {}

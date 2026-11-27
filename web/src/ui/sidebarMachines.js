@@ -5,19 +5,19 @@
 import { h, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { modal, button, switchEl } from "../components.js";
-import { reachable, needsCount, liveCount, statusText, statusDotClass, syncText, machineOf, syncNeedsConfirm, syncConfirm } from "../lib/machines.js";
+import { reachable, needsCount, liveCount, statusText, statusDotClass, syncText, syncMark, machineOf, syncNeedsConfirm, syncConfirm } from "../lib/machines.js";
 
 export const LINKED_TITLE = "Servers";      // the section's title with Server switching on (ui/sidebarServers.js): This computer and the Linked Servers
 export const LINK_ITEM = { label: "Link a Server", value: "link", hint: "in Settings" };      // under + Add
 
-/** box: the Servers block. list: the Linked Servers (lib/machines.js). actions: { list(), retry(id), setSync(id, on), setImages(id, on), startChat(id, ssh), link() } (app.js). */
+/** box: the Servers block. list: the Linked Servers (lib/machines.js). actions: { list(), retry(id), setSync(id, on, { backfill }), setImages(id, on), resumeSync(id), startChat(id, ssh), link() } (app.js). */
 export function drawLinked(box, list, actions) {
   for (const m of list) {
     const ok = reachable(m), n = needsCount(m), live = liveCount(m);
     const meta = !ok ? h("span", { class: "srv-cap", title: m.problem || statusText(m) }, m.status === "reconnecting" ? "retrying" : m.status === "revoked" ? "revoked" : m.problem ? "update" : "offline")
       : n ? h("span", { class: "srv-needs", title: n + (n === 1 ? " chat needs" : " chats need") + " you" }, String(n))
       : h("span", { class: "srv-n" + (live ? " srv-n--live" : ""), title: live + " live" }, String(live));
-    const sync = h("span", { class: "srv-sync" + (m.sync.on ? " on" : ""), title: syncText(m) }, icon("refresh", 12));
+    const sync = h("span", { class: "srv-sync srv-sync--" + syncMark(m) + (m.sync.on ? " on" : ""), title: syncText(m), "aria-label": syncText(m) }, icon("refresh", 12));      // the mark: synced, pending, paused or error (screens.css)
     box.append(h("div", { class: "srv-row srv-mrow" + (ok ? "" : " srv-mrow--off") },
       h("div", { class: "srv srv--static", title: m.name + " · " + statusText(m) + " · " + syncText(m) }, icon("server", 15), h("span", { class: "srv-t" }, m.name), sync, meta, h("span", { class: "dot " + statusDotClass(m), title: statusText(m) }), h("span", { class: "srv-n" })),      // the empty srv-n keeps the dot clear of the (i), as on the SSH host rows
       h("button", { class: "srv-i", type: "button", "aria-label": "Details for " + m.name, title: "Details, Sync and connection", onClick: (e) => { e.preventDefault(); showMachineDetail(m.id, actions); } }, icon("info", 14))));
@@ -37,14 +37,15 @@ export function showMachineDetail(id, actions) {
   const ok = reachable(m);
   const syncLine = h("p", { class: "srvd-hint" }, syncText(m));
   const body = h("div", { class: "srvd" });
-  const fresh = () => { const x = machineOf(actions.list(), m.id); syncLine.textContent = x ? syncText(x) : ""; return x; };
+  const resume = button("Try Sync again", { onClick: () => { actions.resumeSync(m.id); fresh(); } });
+  const fresh = () => { const x = machineOf(actions.list(), m.id); syncLine.textContent = x ? syncText(x) : ""; resume.hidden = !x || !x.sync.on || !["paused", "error"].includes(x.sync.state); return x; };
   const setSw = (sw, v) => sw.setAttribute("aria-checked", String(!!v));
   const syncSw = switchEl({ checked: m.sync.on, label: "Sync session records to " + m.name, onChange: (v) => {
     const x = machineOf(actions.list(), m.id);
     if (!x) return;
     if (!syncNeedsConfirm(x, v)) { actions.setSync(m.id, v); fresh(); return; }
     setSw(syncSw, false);      // stays off until the dialog is answered
-    confirmSync(x, () => { actions.setSync(m.id, true); const y = fresh(); setSw(syncSw, !!y && y.sync.on); });
+    confirmSync(x, (o) => { actions.setSync(m.id, true, o); const y = fresh(); setSw(syncSw, !!y && y.sync.on); });
   } });
   const imgSw = switchEl({ checked: m.sync.images, label: "Include images in what syncs to " + m.name, onChange: (v) => { actions.setImages(m.id, v); fresh(); } });
   put(body, h("p", { class: "srvd-head" }, h("span", { class: "dot " + statusDotClass(m) }), h("b", null, statusText(m))),
@@ -56,14 +57,18 @@ export function showMachineDetail(id, actions) {
       syncSw),
     h("div", { class: "msync" }, h("span", { class: "grow" }, "Include images"), imgSw),
     h("p", { class: "srvd-hint" }, "One way: " + m.name + " can read the copies, never run them. Off until you switch it on, then automatic. Switching it off leaves the copies already there. Images can't be checked for secrets."),
-    syncLine);
+    syncLine, h("div", { class: "msync" }, resume));
+  fresh();
   const dlg = modal({ title: m.name, body, foot: [ok || m.status === "revoked" ? null : button("Reconnect", { variant: "primary", onClick: () => { actions.retry(m.id); dlg.close(); } }), button("Close", { onClick: () => dlg.close() })] });
 }
 
-/** The dialog before Sync goes on: what is copied to the Server, one way, and whether images go too (lib/machines.js syncConfirm). yes() runs only on its button. */
+/** The dialog before Sync goes on: what is copied to the Server, one way, whether images go too (lib/machines.js syncConfirm), and the 30-day backfill
+ *  (off unless ticked here). yes({ backfill }) runs only on its button. */
 export function confirmSync(m, yes) {
   const c = syncConfirm(m);
-  const dlg = modal({ title: c.title, body: h("div", { class: "srvd" }, ...c.lines.map((t) => h("p", { class: "srvd-p" }, t))),
-    foot: [button("Cancel", { onClick: () => dlg.close() }), button(c.ok, { variant: "primary", onClick: () => { dlg.close(); yes(); } })] });
+  let backfill = false;
+  const back = switchEl({ checked: false, label: "Also send the last 30 days", onChange: (v) => { backfill = !!v; } });
+  const dlg = modal({ title: c.title, body: h("div", { class: "srvd" }, ...c.lines.map((t) => h("p", { class: "srvd-p" }, t)), h("div", { class: "msync" }, h("span", { class: "grow" }, "Also send the last 30 days"), back)),
+    foot: [button("Cancel", { onClick: () => dlg.close() }), button(c.ok, { variant: "primary", onClick: () => { dlg.close(); yes({ backfill }); } })] });
   return dlg;
 }

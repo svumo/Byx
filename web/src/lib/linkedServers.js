@@ -20,7 +20,7 @@
 // Link again; "reconfirm_required" (30 days) asks for a fresh code from that Server's authenticator, which the shell sends with a signed proof.
 import { serverRequest, serverHello, serverSocket, isServerOrigin } from "./transport.js";
 
-export const CLIENT_LEVEL = 1;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
+export const CLIENT_LEVEL = 2;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
 export const MIN_SERVER_LEVEL = 1;      // the oldest Server level it can link to: the one that brought pairing
 export const POLL_MS = 2000;            // how often "waiting for approval" asks the Server
 export const WAIT_MS = 11 * 60 * 1000;  // and for how long: the Server's request lasts 10 minutes (devices.js PENDING_MS), so a Server unreachable past that has let it expire
@@ -201,7 +201,7 @@ export function createServerClient({ shell, origin, onRefusal = () => {} }) {
 
 /** @type {{ shell: Shell, provider: ReturnType<typeof createLinkedProvider> } | null | undefined} */
 let shared;
-/** The shell and the provider, made once (the first caller's prefs: app.js, before any view); null outside Byx Desktop's window. @param {any} [win] @param {ReturnType<typeof memorySyncPrefs>} [prefs] */
+/** The shell and the provider, made once (the first caller's prefs: app.js, before any view); null outside Byx Desktop's window. @param {any} [win] @param {SyncPrefs} [prefs] */
 export function desktopLinks(win = globalThis, prefs = undefined) {
   if (shared === undefined) { const shell = shellOf(win); shared = shell ? { shell, provider: createLinkedProvider({ shell, prefs: prefs || memorySyncPrefs() }) } : null; }
   return shared;
@@ -237,25 +237,53 @@ export function levelWords(h, name) {
 export const RECONNECT_MS = [1000, 4000, 15000];      // a dropped socket is tried again after these waits, then the Server shows as offline until Retry (no timer at idle)
 export const CONNECT_MS = 10000;                      // how long one try of a Server's socket may take to bring its chat list
 export const START_MS = 20000;                        // how long a New chat on a Server waits for its answer (the same as lib/newChatModels.js createStartTracker)
-export const SYNC_KEY = "byx.v2.linkedSync";          // the per-Server Sync choice ({ [origin]: { on, images } }), kept by app.js in the window's storage until Sync itself (M6) keeps it
+export const OLD_SYNC_KEY = "byx.v2.linkedSync";      // where the window kept the Sync choice before the engine did (B30): app.js removes it (that copy never sent anything)
 
 /**
- * The per-Server Sync choice over a key-value store the caller owns (app.js: the window's storage; nothing here touches storage itself).
- * @param {{ get(k: string, d: string): string, set(k: string, v: string): void }} kv
+ * One Server's Sync as the console sees it: the choice (on, images, backfill) and the engine's state (sync-desktop.js status; ready: false where nothing copies).
+ * @typedef {{ on: boolean, images: boolean, backfill?: boolean, ready?: boolean, state?: string, reason?: string, waiting?: number, records?: number, lastAt?: number }} SyncPref
+ * @typedef {{ get(origin: string): SyncPref, set(origin: string, v: SyncPref): void, drop(origin: string): void, resume?(origin: string): void, watch?(fn: () => void): () => void }} SyncPrefs
  */
-export function syncPrefsIn(kv) {
-  const read = () => { try { const j = JSON.parse(kv.get(SYNC_KEY, "{}") || "{}"); return j && typeof j === "object" && !Array.isArray(j) ? j : {}; } catch { return {}; } };
+
+/**
+ * The per-Server Sync choice, kept by the desktop engine (owner-only, sync-desktop.js; spec 8): the engine copies, so it keeps where it copies to. The console asks
+ * (POST /api/v2/sync-out) and draws the engine's answer and its state pushes (v2_sync_out, handed to apply). get() answers from the last copy, at once.
+ * @param {{ get: () => Promise<any>, post: (body: Record<string, unknown>) => Promise<any> }} api  app.js: getJson / postJson on the local engine
+ * @returns {SyncPrefs & { load(): Promise<void>, apply(list: unknown): void }}
+ */
+export function engineSyncPrefs(api) {
+  /** @type {Map<string, SyncPref>} */ let all = new Map();
+  /** @type {Set<() => void>} */ const watchers = new Set();
+  const tell = () => { for (const fn of watchers) { try { fn(); } catch { /* a view's redraw must not stop the others */ } } };
+  const str = (/** @type {unknown} */ v, /** @type {number} */ n) => (typeof v === "string" ? v.slice(0, n) : "");
+  const num = (/** @type {unknown} */ v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+  function apply(/** @type {unknown} */ list) {
+    if (!Array.isArray(list)) return;
+    const next = new Map();
+    for (const s of list) if (s && typeof s === "object" && isServerOrigin(s.origin)) next.set(s.origin, { on: s.on === true, images: s.images !== false, backfill: s.backfill === true, ready: true, state: str(s.state, 20), reason: str(s.reason, 400), waiting: num(s.waiting), records: num(s.records), lastAt: num(s.lastAt) });
+    all = next; tell();
+  }
+  const ask = async (/** @type {Record<string, unknown>} */ body) => { try { const r = await api.post(body); if (r && r.ok) apply(r.servers); } catch { /* the next push or load says how it stands */ } };
   return {
-    get(/** @type {string} */ origin) { const v = Object.hasOwn(read(), origin) ? read()[origin] : null; return { on: !!(v && v.on === true), images: !(v && v.images === false) }; },
-    set(/** @type {string} */ origin, /** @type {{ on: boolean, images: boolean }} */ v) { const all = read(); all[origin] = { on: !!v.on, images: v.images !== false }; kv.set(SYNC_KEY, JSON.stringify(all)); },
-    /** Unlinked or revoked: a new link starts with Sync off (and asks again). */
-    drop(/** @type {string} */ origin) { const all = read(); if (Object.hasOwn(all, origin)) { delete all[origin]; kv.set(SYNC_KEY, JSON.stringify(all)); } },
+    get: (origin) => all.get(origin) || { on: false, images: true, backfill: false, ready: true, state: "off", reason: "", waiting: 0, records: 0, lastAt: 0 },
+    set(origin, v) {
+      const was = all.get(origin);
+      all.set(origin, { ...(was || { ready: true, state: "pending", reason: "", waiting: 0, records: 0, lastAt: 0 }), on: !!v.on, images: v.images !== false, backfill: !!v.backfill, ...(v.on && !(was && was.on) ? { state: "pending", reason: "" } : {}) });      // drawn at once; the engine's answer replaces it
+      tell();
+      ask({ op: "set", origin, on: !!v.on, images: v.images !== false, ...(v.on && !(was && was.on) ? { backfill: !!v.backfill } : {}) });
+    },
+    /** Unlinked or revoked: the engine forgets the choice and the cursor; a new link starts with Sync off (and asks again). */
+    drop(origin) { if (!all.has(origin)) return; all.delete(origin); tell(); ask({ op: "drop", origin }); },
+    resume(origin) { ask({ op: "resume", origin }); },
+    watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
+    async load() { try { const r = await api.get(); if (r && r.ok) apply(r.servers); } catch { /* not there yet: the push brings it */ } },
+    apply,
   };
 }
-/** A memory-only stand-in for storedSyncPrefs (tests, or a window without storage). */
+/** A memory-only stand-in for engineSyncPrefs (tests, or a window with no engine to keep it): the choice is kept, nothing is copied (ready: false). @returns {SyncPrefs} */
 export function memorySyncPrefs() {
-  /** @type {Map<string, { on: boolean, images: boolean }>} */ const m = new Map();
-  return { get: (/** @type {string} */ o) => ({ on: false, images: true, ...(m.get(o) || {}) }), set: (/** @type {string} */ o, /** @type {{ on: boolean, images: boolean }} */ v) => { m.set(o, { on: !!v.on, images: v.images !== false }); },
+  /** @type {Map<string, { on: boolean, images: boolean, backfill: boolean }>} */ const m = new Map();
+  return { get: (/** @type {string} */ o) => ({ on: false, images: true, backfill: false, ready: false, ...(m.get(o) || {}) }), set: (/** @type {string} */ o, /** @type {SyncPref} */ v) => { m.set(o, { on: !!v.on, images: v.images !== false, backfill: !!v.backfill }); },
     drop: (/** @type {string} */ o) => { m.delete(o); } };
 }
 
@@ -275,7 +303,7 @@ export function chatOf(t) {
  * its SSH hosts (GET /api/servers) and its projects (GET /api/projects), and New chat (v2_term_create with that socket's CSRF token). A dropped socket is
  * "reconnecting" for the RECONNECT_MS tries, then "offline" with the last copies until Retry. A revoked device keeps nothing from that Server.
  * Beyond the machine fields: origin, state ("linked" | "revoked"), reconfirm (true: the 30-day re-confirm is due), projects, problem and note (levelWords).
- * @param {{ shell: Shell, hello?: (origin: string) => Promise<Response>, now?: () => number, prefs?: ReturnType<typeof memorySyncPrefs>,
+ * @param {{ shell: Shell, hello?: (origin: string) => Promise<Response>, now?: () => number, prefs?: SyncPrefs,
  *   setTimer?: (fn: () => void, ms: number) => any, clearTimer?: (t: any) => void }} o
  */
 export function createLinkedProvider({ shell, hello = serverHello, now = () => Date.now(), prefs = memorySyncPrefs(), setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (t) => clearTimeout(t) }) {
@@ -310,11 +338,12 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       const p = prefs.get(e.origin);
       return { id: idOf(e.origin), name: e.name || serverName(e.origin), baseUrl: e.origin, origin: e.origin, state: e.state, status, level: s.level, minLevel: s.minLevel, version: s.version,
         features: s.features, lastSeen: s.lastSeen, reconfirm: status !== "revoked" && s.reconfirm, problem: status === "revoked" ? "" : s.problem, note: s.note,
-        sync: { on: p.on, images: p.images, ready: false, waiting: 0, records: 0, lastAt: 0 },      // ready: false until Sync itself is built (M6): the choice is kept, nothing is copied yet
+        sync: { on: p.on, images: p.images, backfill: !!p.backfill, ready: p.ready !== false, state: p.state || (p.on ? "pending" : "off"), reason: p.reason || "", waiting: p.waiting || 0, records: p.records || 0, lastAt: p.lastAt || 0 },      // the engine's Sync (sync-desktop.js) through prefs
         sshHosts: l ? l.ssh : [], projects: l ? l.projects : [], chats: l ? [...l.chats.values()] : [] };
     });
   };
   const send = () => { if (push) push(machines()); for (const w of watchers) w(entries); };
+  if (prefs.watch) prefs.watch(() => { if (push) push(machines()); });      // the engine's Sync state changed (v2_sync_out): the rows draw it
 
   // ---- the socket to one Server
   /** @param {Live} l */
@@ -475,8 +504,10 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     stop() { push = null; for (const o of [...lives.keys()]) forget(o); },
     /** @param {string} id */
     retry(id) { const m = byId(id); if (!m) return; const l = lives.get(m.origin); if (l) { l.tries = 0; l.gaveUp = false; l.problem = ""; if (l.timer) { clearTimer(l.timer); l.timer = null; } } refresh(m.origin); },
-    /** The Sync choice for one Server, kept (Sync itself, M6, reads it). @param {string} id @param {boolean} on */
-    setSync(id, on) { const m = byId(id); if (!m) return; prefs.set(m.origin, { ...prefs.get(m.origin), on: !!on }); send(); },
+    /** The Sync choice for one Server, kept by the engine, which copies (sync-desktop.js). backfill: also the last 30 days (asked as Sync goes on). @param {string} id @param {boolean} on @param {{ backfill?: boolean }} [o] */
+    setSync(id, on, o = {}) { const m = byId(id); if (!m) return; prefs.set(m.origin, { ...prefs.get(m.origin), on: !!on, backfill: !!o.backfill }); send(); },
+    /** Try Sync again after a pause or a failure (quota, revoked, offline). @param {string} id */
+    resumeSync(id) { const m = byId(id); if (m && prefs.resume) prefs.resume(m.origin); },
     /** @param {string} id @param {boolean} on */
     setImages(id, on) { const m = byId(id); if (!m) return; prefs.set(m.origin, { ...prefs.get(m.origin), images: !!on }); send(); },
     /**

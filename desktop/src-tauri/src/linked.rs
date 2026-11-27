@@ -8,6 +8,10 @@
 //!   server_reconfirm(origin, code)         the 30-day re-confirm: a fresh code from the Server's authenticator, signed for (POST /api/devices/reconfirm)
 //!   server_unlink(origin)                  forget a Server here (key, token, entry); the Server's own list is changed on its Security page
 //!
+//! Not a command: sync_token(origin, fresh), a 15-minute Sync token (scope "sync": it only appends to this device's own records on that Server, sync-store.js)
+//! for the engine's Sync (sync-desktop.js). The engine asks for it over the shell's own engine connection (notify.rs), never the webview; it is kept in
+//! memory apart from the app's token. The engine holds that token for its 15 minutes and never the key.
+//!
 //! Choice (spec 6: "the webview only ever gets 15-minute access tokens, kept in memory"): the console calls the Server's API itself with the token in
 //! an Authorization header (web/src/lib/transport.js serverRequest), so no proxy runs in the shell. The device key never leaves this process and the
 //! OS keychain; the engine never sees either.
@@ -56,6 +60,8 @@ enum PairAsk {
 struct Inner {
     entries: Vec<Entry>,
     tokens: TokenCache,
+    /// the engine's Sync tokens (scope "sync"), apart from the app's
+    sync_tokens: TokenCache,
 }
 
 pub struct Linked {
@@ -73,7 +79,7 @@ pub struct Linked {
 impl Linked {
     pub fn new(http: Box<dyn Http>, keys: Box<dyn Keys>, index: Option<PathBuf>, now: fn() -> u64, computer: Option<String>) -> Linked {
         let entries = index.as_ref().and_then(|p| fs::read_to_string(p).ok()).map(|t| device::read_index(&t)).unwrap_or_default();
-        Linked { http, keys, index, inner: Mutex::new(Inner { entries, tokens: TokenCache::default() }), ops: Mutex::new(HashMap::new()), now, computer }
+        Linked { http, keys, index, inner: Mutex::new(Inner { entries, tokens: TokenCache::default(), sync_tokens: TokenCache::default() }), ops: Mutex::new(HashMap::new()), now, computer }
     }
 
     /// The real one: HTTPS with ureq (rustls, the webpki roots: a *.ts.net name has a public certificate), the OS keychain, the list in `root`.
@@ -115,6 +121,7 @@ impl Linked {
         let mut g = self.lock();
         g.entries.retain(|e| e.origin != origin);
         g.tokens.forget(origin);
+        g.sync_tokens.forget(origin);
         self.save(&g);
     }
 
@@ -142,6 +149,7 @@ impl Linked {
         let _ = self.keys.delete(origin);
         let mut g = self.lock();
         g.tokens.forget(origin);
+        g.sync_tokens.forget(origin);
         if let Some(e) = g.entries.iter_mut().find(|e| e.origin == origin) {
             e.state = LinkState::Revoked;
             e.device_id = None;
@@ -314,6 +322,32 @@ impl Linked {
         let p = self.proof(&origin, &id, Purpose::Token);
         let r = p.and_then(|p| self.post(&origin, "/api/devices/token", p));
         self.take_token(&origin, r)
+    }
+
+    /// A Sync token for the engine (scope "sync"), the same way as access_token: from memory, or by signing a new challenge. Not for the webview.
+    pub fn sync_token(&self, origin: &str, fresh: bool) -> Result<Value, Refusal> {
+        let (origin, id) = self.linked(origin)?;
+        if !fresh {
+            if let Some(t) = self.lock().sync_tokens.get(&origin, (self.now)()) { return Ok(t.to_json()); }
+        }
+        let op = self.op(&origin);
+        let _one = op.lock().unwrap_or_else(|p| p.into_inner());
+        if !fresh {
+            if let Some(t) = self.lock().sync_tokens.get(&origin, (self.now)()) { return Ok(t.to_json()); }
+        }
+        self.lock().sync_tokens.forget(&origin);
+        let r = self.proof(&origin, &id, Purpose::Token).and_then(|mut p| { p["scope"] = json!("sync"); self.post(&origin, "/api/devices/token", p) });
+        match r {
+            Ok(v) => {
+                let t = Token::from_sync_answer(&v, (self.now)()).ok_or_else(|| Refusal::new("bad_answer", "The Server sent no Sync token."))?;
+                self.lock().sync_tokens.put(&origin, t.clone());
+                Ok(t.to_json())
+            }
+            Err(e) => {
+                if e.code == "device_removed" { self.revoked_here(&origin); }
+                Err(e)
+            }
+        }
     }
 
     pub fn reconfirm(&self, origin: &str, code: &str) -> Result<Value, Refusal> {
@@ -570,7 +604,8 @@ mod tests {
                     if re && b["code"] != "123456" { return no(403, "fresh_code_required"); }
                     if re { w.reconfirm_due = false; } else if w.reconfirm_due { return no(403, "reconfirm_required"); }
                     w.n += 1;
-                    ok(json!({ "ok": true, "token": format!("byxd1.dev1234567.{}.n.mac", w.n), "expiresAt": clock() + device::TOKEN_MS, "reconfirmBy": 7 }))
+                    let kind = if b["scope"] == "sync" { "byxs1" } else { "byxd1" };
+                    ok(json!({ "ok": true, "token": format!("{kind}.dev1234567.{}.n.mac", w.n), "expiresAt": clock() + device::TOKEN_MS, "reconfirmBy": 7 }))
                 }
                 _ => no(404, "not_found"),
             }
@@ -676,6 +711,26 @@ mod tests {
         CLOCK.fetch_add(device::TOKEN_MS, Ordering::SeqCst);
         let later = l.access_token(O, false).unwrap();
         assert_ne!(later["token"], fresh["token"], "after 15 minutes: a new one");
+    }
+
+    #[test]
+    fn the_sync_token_is_its_own_scope_and_kept_apart() {
+        let (l, s, _) = linked();
+        let app = l.access_token(O, false).unwrap();
+        let sync = l.sync_token(O, false).unwrap();
+        assert!(sync["token"].as_str().unwrap().starts_with("byxs1."), "a Sync token");
+        assert_ne!(sync["token"], app["token"]);
+        let calls = s.0.lock().unwrap().calls.len();
+        assert_eq!(l.sync_token(O, false).unwrap(), sync, "from memory");
+        assert_eq!(l.access_token(O, false).unwrap(), app, "the app's token is not replaced by it");
+        assert_eq!(s.0.lock().unwrap().calls.len(), calls);
+        assert_ne!(l.sync_token(O, true).unwrap()["token"], sync["token"], "fresh: a new one");
+        // a Server that answers an app token where a Sync token was asked: refused, not handed to the engine
+        s.0.lock().unwrap().paired = false;
+        assert_eq!(l.sync_token(O, true).unwrap_err().code, "device_removed");
+        assert_eq!(l.links()["servers"][0]["state"], "revoked", "believed from the Server's answer, as for the app's token");
+        assert_eq!(l.sync_token(O, false).unwrap_err().code, "device_removed", "and nothing is left in memory");
+        assert_eq!(l.sync_token("https://other.example.ts.net", false).unwrap_err().code, "not_linked");
     }
 
     #[test]

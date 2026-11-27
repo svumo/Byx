@@ -626,6 +626,9 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .srv-needs { flex: none; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: var(--warn); color: var(--on-warn); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
 .srv-sync { flex: none; display: inline-flex; color: var(--tx3); opacity: .45; }
 .srv-sync.on { color: var(--live); opacity: 1; }
+.srv-sync--pending.on { color: var(--tx2); }      /* Sync marks (lib/machines.js syncMark): copying or waiting, paused (with the reason in the title), a problem */
+.srv-sync--paused.on { color: var(--warn); }
+.srv-sync--error.on { color: var(--err); }
 .srv-mrow--off .srv-t { color: var(--tx3); }
 .srv-ssh { height: 26px; font-size: 12.5px; }
 button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }      /* an ssh host under a Linked Server: a new chat there */
