@@ -83,5 +83,5 @@ test("the server side is wired in: the agent's door on the gate (loopback, POST)
   assert.match(t, /const liveBrowser = !ext && !!o\.browserMcp;/, "added to every Claude terminal when the server offers it (Copilot and Codex terminals do not get it)");
   assert.match(t, /BROWSER_READ_ONLY = \["snapshot", "screenshot", "scroll", "wait_for"\]/, "only its read-only tools are pre-approved"); assert.match(t, /"--mcp-config", f\);/, "added next to the person's own MCP servers, not instead of them (no strict flag on this one)");
   assert.match(s, /liveBrowser: LIVEBROWSER/); assert.match(i, /liveBrowser\.handleWs/); assert.match(i, /liveBrowser\.stop\(\)/);
-  assert.match(s, /blockedPorts: \[PORT\]/, "byx's own port is off limits to the browser");
+  assert.match(s, /const BLOCKED_PORTS = \[PORT\];/); assert.match(s, /blockedPorts: BLOCKED_PORTS/, "byx's own port is off limits to the browser (the real one is added once listening)");
 });

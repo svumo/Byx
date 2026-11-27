@@ -998,7 +998,8 @@ test("SG-7: every paused request (first load, every redirect hop, every sub-reso
 test("SG-7: loopback is off unless the host opts in, the browser's debugging port is always blocked, and only read-only browser tools are pre-approved", () => {
   const lb = read("v2/livebrowser.js"); assert.match(lb, /BYX_BROWSER_ALLOW_LOCALHOST === "1"/, "opt-in, exactly 1"); assert.match(lb, /blockedPorts: \[\.\.\.\(o\.blockedPorts \|\| \[\]\), \.\.\.\(s && s\.port \? \[s\.port\] : \[\]\)\]/, "the session's own remote-debugging port is added to the blocked ports");
   assert.match(lb, /--remote-debugging-address=127\.0\.0\.1/); assert.ok(!/--remote-debugging-address=0\.0\.0\.0/.test(lb));
-  assert.match(read("server.js"), /blockedPorts: \[PORT\]/);
+  assert.match(read("server.js"), /const BLOCKED_PORTS = \[PORT\];/); assert.match(read("server.js"), /blockedPorts: BLOCKED_PORTS/);
+  assert.match(read("server.js"), /boundPort = server\.address\(\)\.port; if \(!BLOCKED_PORTS\.includes\(boundPort\)\) BLOCKED_PORTS\.push\(boundPort\);/, "the port really listened on is blocked too (PORT=0 on the desktop profile)");
   const tm = read("terminals.js");
   assert.match(tm, /const BROWSER_READ_ONLY = \["snapshot", "screenshot", "scroll", "wait_for"\]\.map\(\(n\) => "mcp__byx-browser__" \+ n\)/, "exactly these four are pre-approved: they only look at the page");
   assert.ok(!/["']mcp__byx-browser["']/.test(tm.replace(/\/\/[^\n]*/g, "")), "the whole server is not pre-approved");
