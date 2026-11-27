@@ -151,30 +151,32 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
   // A part file shorter than its cursor says (a crash, disk trouble): the cursor and its chunk index are cut back to the whole lines still there, at a stored chunk's
   // end (the source offset of a line inside a chunk is not known), and the file to the same line. The Desktop's next append then gets 409 offset with that committed
   // offset and sends again from there. Lines from before the chunk index cannot be placed: the part goes back to 0. -> true when repaired, false when not needed;
-  // null when the file could not be cut (the part is then left as it was).
+  // null when the file could not be checked or read, or the cursor not saved (the part is then left as it was; only a file that is gone counts as lost).
   const shortLogged = new Set();
   function repairShort(d, key, cur, part) {
     const p = cur.parts[part], stored = p ? p.storedBytes || 0 : 0;
-    if (!p) return false;
-    const file = path.join(recDir(d, key), part + ".jsonl"), have = Math.max(0, sizeOf(file));
+    if (!p || !stored) return false;
+    const file = path.join(recDir(d, key), part + ".jsonl"), once = d + "/" + key + "/" + part + "/" + stored;
+    const fail = (what, e) => { if (!shortLogged.has(once + "/fail")) { shortLogged.add(once + "/fail"); log("sync: " + key + "/" + part + " " + what + ": " + e.message); } return null; };
+    let have;
+    try { have = fs.statSync(file).size; } catch (e) { if (e.code !== "ENOENT") return fail("could not be checked against its cursor", e); have = 0; }      // only a file that is gone counts as lost
     if (have >= stored) return false;
     let buf = Buffer.alloc(0);
-    try { if (have) buf = fs.readFileSync(file); } catch { buf = Buffer.alloc(0); }
+    try { if (have) buf = fs.readFileSync(file); } catch (e) { if (e.code !== "ENOENT") return fail("is shorter than its cursor says and could not be read", e); }
     let whole = 0; for (let i = buf.indexOf(10); i >= 0; i = buf.indexOf(10, i + 1)) whole++;
-    const idx = Array.isArray(p.chunks) ? p.chunks : [], before = (p.lines || 0) - idx.reduce((a, e) => a + (int(e && e.n) ? e.n : 0), 0);
+    const idx = Array.isArray(p.chunks) && p.chunks.every((e) => e && typeof e === "object" && int(e.n) && int(e.from) && int(e.to)) ? p.chunks : [];      // a damaged index places nothing
+    const before = (p.lines || 0) - idx.reduce((a, e) => a + e.n, 0);
     let lines = 0, at = 0, keep = 0;
-    if (idx.length && before >= 0 && whole >= before && int(idx[0].from) && (before > 0 || idx[0].from === 0)) {      // the index's first start stands after the lines before it
+    if (idx.length && before >= 0 && whole >= before && (before > 0 || idx[0].from === 0)) {      // the index's first start stands after the lines before it
       lines = before; at = idx[0].from;
-      for (const e of idx) { if (!int(e.n) || e.from !== at || lines + e.n > whole) break; lines += e.n; at = e.to; keep++; }
+      for (const e of idx) { if (e.from !== at || lines + e.n > whole) break; lines += e.n; at = e.to; keep++; }
     }
     let bytes = 0; for (let n = 0; n < lines; n++) bytes = buf.indexOf(10, bytes) + 1;
-    const once = d + "/" + key + "/" + part;
-    try { if (sizeOf(file) >= 0) fs.truncateSync(file, bytes); }
-    catch (e) { if (!shortLogged.has(once + "/cut")) { shortLogged.add(once + "/cut"); log("sync: " + key + "/" + part + " is shorter than its cursor says and could not be cut back: " + e.message); } return null; }
-    const u = use(d);      // counted (from the cursors on disk) before this one changes
-    cur.parts[part] = { gen: p.gen, committed: at, storedBytes: bytes, lines, chunks: idx.slice(0, keep) };
-    saveCursor(d, key, cur); version++;
-    u.text -= stored - bytes;
+    // the cursor first, then the file: a cut that fails leaves a file longer than its cursor, which the next append cuts back (below in append)
+    const u = use(d), next = { ...cur.parts, [part]: { gen: p.gen, committed: at, storedBytes: bytes, lines, chunks: idx.slice(0, keep) } };
+    try { saveCursor(d, key, { parts: next, old: cur.old }); } catch (e) { return fail("is shorter than its cursor says and its cursor could not be saved", e); }
+    cur.parts = next; version++; u.text -= stored - bytes;      // u was counted (from the cursors on disk) before this one changed
+    try { if (have) fs.truncateSync(file, bytes); } catch (e) { fail("could not be cut back to its cursor yet", e); }
     if (!shortLogged.has(once)) { shortLogged.add(once); log("sync: " + key + "/" + part + " was shorter than its cursor said (" + have + " of " + stored + " bytes): cut back to " + lines + " whole lines, committed " + at + "; the Desktop sends the rest again"); }
     return true;
   }
@@ -415,6 +417,7 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
     return listed.out;
   }
   // One record's text for the readers: the main part's newest maxBytes (from a line start), and its meta. The old generation stands in while the new one is shorter.
+  // A part file shorter than its cursor is repaired first (repairShort), as on the Desktop's state call.
   function record(d, cli, sid, { maxBytes = 8 * MB } = {}) {
     const bad = idsBad(d, cli, sid); if (bad) return no(400, "bad_request", bad);
     const key = keyOf(cli, sid), r = recDir(d, key);

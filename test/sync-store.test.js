@@ -192,6 +192,11 @@ test("crash repair: found on a read too (state, the console's record); lines fro
   const again = s3.append(DEV, "claude", SID, "main", b, INFO); assert.equal(again.code, "offset"); assert.equal(again.committed, 0);
   assert.ok(s3.append(DEV, "claude", SID, "main", a, INFO).ok); assert.ok(s3.append(DEV, "claude", SID, "main", b, INFO).ok);
   assert.equal(fs.readFileSync(part(), "utf8"), line(1) + "\n" + line(2) + "\n");
+  // a damaged chunk index places nothing (and throws nothing): from 0
+  const c2 = JSON.parse(fs.readFileSync(cf, "utf8")); c2.parts.main.chunks = [null, ...c2.parts.main.chunks]; fs.writeFileSync(cf, JSON.stringify(c2)); fs.writeFileSync(part(), line(1) + "\n");
+  assert.deepEqual(mk().state(DEV).records[0].parts, [{ part: "main", gen: 0, committed: 0 }]);
+  assert.equal(fs.readFileSync(part(), "utf8"), "");
+  assert.ok(s3.append(DEV, "claude", SID, "main", a, INFO).ok); assert.ok(s3.append(DEV, "claude", SID, "main", b, INFO).ok);
   // the file gone altogether: the same, from 0
   fs.rmSync(part());
   const s4 = mk(); assert.equal(s4.append(DEV, "claude", SID, "main", chunk(0, b.to, [line(3)]), INFO).committed, 0);
