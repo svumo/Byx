@@ -16,7 +16,8 @@ console the engine's address and per-launch secret; the shell keeps a connection
 | `src-tauri/src/main.rs` | window (with the console's engine hand-off), tray, Quit and its question, start at login, the window's commands, single instance, native notifications |
 | `src-tauri/src/engine.rs` | spawning and supervising the engine |
 | `src-tauri/src/notify.rs` | the shell's own engine connection: WS ticket, `/ws`, `v2_notify` to native notifications, reconnecting after a restart; the running-chat count for Quit |
-| `src-tauri/src/policy.rs` | pure rules with unit tests: restart budget, ready line, node flags, navigation lock, the hand-off script, the ticket request and answer, `v2_notify`, the running-chat count and Quit's question |
+| `src-tauri/src/policy.rs` | pure rules with unit tests: restart budget, ready line, node flags, navigation lock, the external-link check, the command allow-list, the hand-off script, the ticket request and answer, `v2_notify`, the running-chat count and Quit's question |
+| `isolation/` | the isolation app (Tauri's isolation pattern): every IPC message of the window passes its hook first, which lets only the allow-listed commands with their exact arguments through |
 
 ## Build (Windows)
 
@@ -61,4 +62,12 @@ every crate and takes several minutes. `cargo test` in `src-tauri/` runs the she
 - The window may call three of the shell's commands and nothing else (`build.rs` lists them, `capabilities/default.json` grants them):
   `start_at_login`, `set_start_at_login`, `quit_app` (`web/src/lib/shell.js`). No plugin permission is granted.
 
-Not done yet: the Tauri isolation pattern, signing; whether Quit may leave tmux chats running on macOS/Linux (M7).
+- Hardening: the window shows only the bundled console (`on_navigation` refuses every other page, `on_new_window` refuses every new window); links to other
+  sites go through `open_external` (one of the few commands the window may call), which opens an https link to a web site in the system browser after
+  `policy::external_url`'s check (the console checks first, `web/src/lib/firstRun.js`). The command allow-list is `policy::COMMANDS`, `build.rs`
+  (`AppManifest::commands`), `generate_handler!` and `capabilities/default.json`, kept equal by `test/desktop-config.test.js`. The isolation pattern is
+  on; `freezePrototype` is off because the bundled xterm.js throws at load with a frozen `Object.prototype` (the test says when it can go on).
+- First run (desktop only): New chat shows which of claude, codex and copilot are installed (`GET /api/v2/clis`, `src/desktop/clis.ts`), with the
+  official install command and link for a missing one and "Check again"; nothing is installed. The first chat needs a folder picked on purpose.
+
+Not done yet: signing; whether Quit may leave tmux chats running on macOS/Linux (M7).

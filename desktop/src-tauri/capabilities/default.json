@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window gets no Tauri API, only Byx's own commands for the console's Settings (spec 4.2, 6: an allow-list of commands): start at login (read and set) and Quit. No plugin permission, so the autostart plugin's own commands stay closed.",
+  "description": "The main window gets no Tauri API, only Byx's own commands (spec 4.2, 6: one allow-list, policy::COMMANDS): open_external (an https link in the system browser, checked again in Rust) and, for the console's Settings, start at login (read and set) and Quit. No plugin permission, so the autostart plugin's own commands stay closed; no remote origin.",
   "windows": [
     "main"
   ],
   "permissions": [
+    "allow-open-external",
     "allow-start-at-login",
     "allow-set-start-at-login",
     "allow-quit-app"

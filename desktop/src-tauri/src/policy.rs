@@ -1,5 +1,6 @@
-//! The shell's pure rules: the restart budget, reading the engine's ready line, the engine's node flags, the navigation lock, which log lines are kept,
-//! the console's hand-off script, the shell's own engine connection (the WS ticket request and answer, the v2_notify message), and what Quit asks.
+//! The shell's pure rules: the restart budget, reading the engine's ready line, the engine's node flags, the navigation lock, the links that may open in the
+//! system browser, the commands the window may call, which log lines are kept, the console's hand-off script, the shell's own engine connection (the WS
+//! ticket request and answer, the v2_notify message), and what Quit asks.
 //! Kept apart from the window and the engine so `cargo test` checks them on any machine.
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -81,6 +82,27 @@ pub fn ready_port(line: &str) -> Option<u16> {
 /// The navigation lock: the window may only show the bundled console (Tauri's own origin), never a remote or engine page.
 pub fn is_app_url(scheme: &str, host: Option<&str>) -> bool {
     matches!((scheme, host), ("tauri", Some("localhost")) | ("http", Some("tauri.localhost")) | ("https", Some("tauri.localhost")))
+}
+
+/// The commands the window may call (spec 6: one allow-list). build.rs generates a permission for each (AppManifest::commands), the main capability grants
+/// exactly these, and the isolation app (desktop/isolation) passes no other command name on. main.rs registers the same set.
+pub const COMMANDS: [&str; 4] = ["open_external", "start_at_login", "set_start_at_login", "quit_app"];
+
+/// The longest link the shell opens in the system browser.
+pub const EXTERNAL_MAX: usize = 2048;
+
+/// The address an external link may open in the system browser (open_external, spec 6), normalised; None for anything else: https only, a real host
+/// name with a dot in it (no IP address, no localhost or *.localhost, no user or password in it), no space or control character, at most EXTERNAL_MAX long.
+/// The console checks the same before it asks (web/src/lib/firstRun.js safeExternal).
+pub fn external_url(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.len() > EXTERNAL_MAX || raw.chars().any(|c| c.is_whitespace() || c.is_control()) { return None; }
+    let u = tauri::Url::parse(raw).ok()?;
+    if u.scheme() != "https" || !u.username().is_empty() || u.password().is_some() { return None; }
+    let host = u.host_str()?.to_ascii_lowercase();
+    if host.starts_with('[') || host.chars().all(|c| c.is_ascii_digit() || c == '.') { return None; }      // an IP address (the parser has already normalised 0x7f.1 and the like)
+    if !host.contains('.') || host == "localhost" || host.ends_with(".localhost") || host.ends_with('.') { return None; }
+    let out = u.to_string();
+    (out.len() <= EXTERNAL_MAX).then_some(out)
 }
 
 /// Engine output kept out of the log file: a Server-mode gate prints its one-time setup address (a secret) on this line.
@@ -342,6 +364,32 @@ mod tests {
         assert!(!is_app_url("http", Some("127.0.0.1")));
         assert!(!is_app_url("https", Some("example.com")));
         assert!(!is_app_url("file", None));
+    }
+
+    #[test]
+    fn navigation_refuses_every_other_scheme_and_host() {
+        for (s, h) in [("https", Some("tauri.localhost.example.com")), ("http", Some("localhost")), ("tauri", Some("example.com")), ("ws", Some("127.0.0.1")), ("javascript", None), ("data", None), ("about", None), ("blob", None)] {
+            assert!(!is_app_url(s, h), "{s} {h:?}");
+        }
+    }
+
+    #[test]
+    fn external_links_https_to_a_web_site_only() {
+        assert_eq!(external_url("https://claude.com/claude-code"), Some("https://claude.com/claude-code".into()));
+        assert_eq!(external_url("https://github.com/openai/codex"), Some("https://github.com/openai/codex".into()));
+        assert_eq!(external_url("https://GitHub.com/a?b=c#d"), Some("https://github.com/a?b=c#d".into()), "the host is lower-cased");
+        let long = format!("https://example.com/{}", "a".repeat(EXTERNAL_MAX));
+        for bad in ["", "http://example.com/", "file:///C:/Windows/System32/calc.exe", "javascript:alert(1)", "tauri://localhost/x", "ms-settings:privacy",
+            "https://user:pw@example.com/", "https://user@example.com/", "https://127.0.0.1/", "https://[::1]/", "https://10.0.0.1:8601/", "https://0x7f.1/", "https://2130706433/", "https://localhost/",
+            "https://tauri.localhost/v2/", "https://intranet/", "https://example.com/a b", "https://example.com/\n", " https://example.com/", "https://example.com./",
+            "https://", "not a url", long.as_str()] {
+            assert_eq!(external_url(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_allow_list() {
+        assert_eq!(COMMANDS, ["open_external", "start_at_login", "set_start_at_login", "quit_app"]);
     }
 
     #[test]
