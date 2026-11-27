@@ -35,6 +35,11 @@ import { createUsage } from "./ui/usage.js";
 import { setMentionSource } from "./ui/mention.js";
 import { composerFiles } from "./ui/composer.js";
 import { seen } from "./lib/seen.js";
+import { transportMode } from "./lib/transport.js";
+import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteIds, isRemoteId, parseRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
+import { createMockProvider } from "./lib/machinesMock.js";
+import { createRemoteChat } from "./ui/remoteChat.js";
+import { createMachineToasts } from "./ui/machineToasts.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 
@@ -59,6 +64,7 @@ export function start(root) {
     mux: readMux(ls.get("byx.v2.mux", "")),             // the split view: which chats are open side by side (lib/mux.js), kept per browser
     sidebar: readSidebar(ls.get("byx.v2.sidebar", "")),   // folded projects and their order: saved on the server per login, cached here so the first paint is right
     account: accountOrDefault(ls.get("byx.v2.account", "")), conn: "connecting", panel: ls.get("byx.v2.panel", "1") === "1",
+    switching: false, machines: [],      // Server switching (Byx Desktop, behind a setting): the Linked Servers and their chats (lib/machines.js); off = none of it shows
   });
   const bus = createBus();
   let ver = null;
@@ -96,17 +102,17 @@ export function start(root) {
   const setMux = (next, extra) => { if (next === store.get().mux && !extra) return; ls.set("byx.v2.mux", saveMux(next)); store.set({ mux: next, ...(extra || {}) }); };
   // Moves the page to a chat and changes the windows in one step (the route is set with them, so nothing draws a half-changed state while the hash event is on its way).
   const go = (hash, next) => { location.hash = hash; setMux(next, { route: parseRoute(hash) }); };
-  const curChat = () => { const r = store.get().route; return r.dest === "sessions" && isTermId(r.id) ? r.id : ""; };
+  const curChat = () => { const r = store.get().route; return r.dest === "sessions" && (isTermId(r.id) || (store.get().switching && isRemoteId(r.id))) ? r.id : ""; };
   // into: the chat of a window that takes the new chat as another of its tabs; without it the chat opens in a window of its own (a full view makes it a tab of the focused window).
   function openBeside(id, into) { const st = store.get(); go(hashOf(id), into ? muxAddTab(st.mux, id, into) : muxOpen(st.mux, id, curChat())); }
   function besideMenu(anchor, into) {
     const st = store.get(), taken = isMulti(st.mux) ? muxAll(st.mux) : [curChat()];
     const rank = (s) => { const k = statusOf(s); return k === "needs" ? 0 : k === "running" ? 1 : 2; };
-    const rows = termRows(st.v2terms).filter((s) => !taken.includes(s.id)).sort((a, b) => rank(a) - rank(b) || (b.lastAt || b.started || 0) - (a.lastAt || a.started || 0)).slice(0, 14);
+    const rows = chatRows(st).filter((s) => !taken.includes(s.id)).sort((a, b) => rank(a) - rank(b) || (b.lastAt || b.started || 0) - (a.lastAt || a.started || 0)).slice(0, 14);
     // "New chat" at the top turns the list into the quick new-chat window (ui/quickNew.js); the chat it starts opens here like a picked one
     const near = (st.v2terms || []).find((t) => t.id === (into || curChat())), cwd = near ? near.cwd || "" : "";
     menu(anchor, [{ label: [icon("plus", 14), "New chat"], value: "", cls: "menu-new" }, { title: into ? "Add as a tab in this window" : "Open beside" },
-      ...(rows.length ? rows.map((s) => ({ label: sessionTitle(s), value: s.id, hint: statusOf(s) === "running" ? "running" : statusOf(s) === "needs" ? "needs you" : relTime(s.lastAt || s.started), dot: accountColor(s.account || s.acc || "") })) : [{ title: "No other chats to open" }])],
+      ...(rows.length ? rows.map((s) => ({ label: sessionTitle(s), value: s.id, hint: (s.loc ? s.loc.name + " · " : "") + (statusOf(s) === "running" ? "running" : statusOf(s) === "needs" ? "needs you" : relTime(s.lastAt || s.started)), dot: accountColor(s.account || s.acc || "") })) : [{ title: "No other chats to open" }])],
       (it) => (it.value ? openBeside(it.value, into) : openQuickNew(anchor, { ws, bus, getState: () => store.get(), project: cwd, onStarted: (id) => openBeside(id, into) })));
   }
   const muxCb = {
@@ -127,12 +133,35 @@ export function start(root) {
   };
   function flashAny(id, kind, text) { if (!views.mux.flashFor(id, kind, text)) views.term.flashFor(id, kind, text); }
 
+  // ---- Server switching (Byx Desktop only, behind the Settings switch; lib/machines.js). Until pairing exists (M4) the only source of Linked Servers is the
+  // made-up one (lib/machinesMock.js), behind the dev flag; without it the Servers section shows This computer alone.
+  let machines = null;
+  const machineActions = { list: () => store.get().machines, retry: (id) => { if (machines) machines.retry(id); }, setSync: (id, on) => { if (machines) machines.setSync(id, on); },
+    setImages: (id, on) => { if (machines) machines.setImages(id, on); },
+    // an ssh host under a Linked Server: a new chat on it through that Server. Refused until M4 (lib/machines.js startRefusal), said in the toast corner
+    startChat: (id, ssh) => { if (!machines) return; const r = machines.startChat(id, { ssh }), m = machineOf(store.get().machines, id); if (!r.ok) toasts.notice({ key: "start:" + id + ":" + ssh, from: m ? m.name : "Server", title: "Can't start a chat on " + ssh, text: r.error }); } };
+  // Open beside from a toast: beside the chat on screen, else beside the last chat you had open (else it just opens)
+  const besideLast = (id) => { const last = ls.get("byx.v2.last", ""), cur = curChat() || (isTermId(last) && store.get().v2terms.some((t) => t.id === last) ? last : ""); if (!cur) nav(hashOf(id)); else go(hashOf(id), muxOpen(store.get().mux, id, cur)); };
+  const toasts = createMachineToasts({ open: (id) => nav(hashOf(id)), beside: besideLast });
+  function applySwitching() {
+    const on = switchingOn({ mode: transportMode(), setting: ls.get(SWITCH_KEY, "") });
+    if (on === !!machines) return;
+    if (machines) { machines.stop(); machines = null; toasts.clear(); try { delete globalThis.__byxMockServers; } catch { /* ignore */ } store.set({ switching: false, machines: [] }); return; }
+    const provider = mockOn({ on, flag: ls.get(MOCK_KEY, "") }) ? createMockProvider() : null;
+    if (provider) globalThis.__byxMockServers = provider.sim;      // dev only: try the states by hand (needs(), drop(), back(), offline(), revoke())
+    machines = createMachines({ provider, onChange: (list, arrivals) => { store.set({ machines: list }); if (arrivals.length) toasts.add(arrivals, onScreenIds()); } });
+    store.set({ switching: true }); machines.start();
+  }
+  // The chat rows every list shows: this computer's terminals, then (switching on) the Linked Servers' chats with their location (lib/machines.js remoteRows).
+  function chatRows(st) { return st.switching ? [...termRows(st.v2terms), ...remoteRows(st.machines)] : termRows(st.v2terms); }
+  function onScreenIds() { const st = store.get(); return isMulti(st.mux) ? muxGroups(st.mux).map((g) => g.active) : st.route.dest === "sessions" && st.route.id ? [st.route.id] : []; }
+
   // The sidebar footer shows the account you are acting as: the open terminal chat's own, else the one new chats start on.
   const viewState = () => {
     const st = store.get();
-    return { ...st, sessions: termRows(st.v2terms), account: viewAccount({ routeId: st.route.id, terms: st.v2terms, own: null, fallback: accountOrDefault(ls.get("byx.v2.account", "")) }) };
+    return { ...st, sessions: chatRows(st), account: viewAccount({ routeId: st.route.id, terms: st.v2terms, own: null, fallback: accountOrDefault(ls.get("byx.v2.account", "")) }) };
   };
-  const sidebar = createSidebar({ store: { get: viewState }, nav, newChat, openBeside, refreshLists: () => loadLists(), setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), createProject });
+  const sidebar = createSidebar({ store: { get: viewState }, nav, newChat, openBeside, machines: machineActions, refreshLists: () => loadLists(), setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), createProject });
   const openAttach = (session, tab) => openAttachPicker({ ws, getState: () => store.get(), session, tab, onApplied: refreshAttach });
   const panel = createPanel({ openAttach, useFile: (rel) => views.term.composer.insertText(atPath(rel)), web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) } });
   const togglePanel = () => { const v = !store.get().panel; ls.set("byx.v2.panel", v ? "1" : "0"); store.set({ panel: v }); };
@@ -145,7 +174,7 @@ export function start(root) {
     earlier: createEarlierChatView({ ws, bus, getState: () => store.get(), nav, noteFor(id, kind, text) { flashAny(id, kind, text); } }),
     fresh: createNewChat({ ws, bus, getState: () => store.get(), nav }),
     term: createTermView({ ws, bus, getState: () => store.get(), nav, refreshTerms, onTogglePanel, onSplit: besideMenu, setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
-    mux: createMux({ ws, bus, getState: () => store.get(), nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb }),      // the Context tab reads these; an update that changed nothing does not redraw the app
+    mux: createMux({ ws, bus, getState: () => store.get(), nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists() }),
     library: createLibrary({ getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true) }),
     memory: createClaudeMemory(),
@@ -153,7 +182,9 @@ export function start(root) {
     usage: createUsage({ ws, bus, nav }),      // Settings > Server usage (#/settings/usage): subscribes to the live samples while it is on screen, and hide() ends that
     changelog: createChangelog(),
     soon: createPlaceholder(),
-    settings: createSettings({ getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }) }),
+    remote: createRemoteChat({ getState: () => store.get(), onSplit: besideMenu, retry: machineActions.retry }),      // a chat on a Linked Server (Server switching)
+    settings: createSettings({ getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }),
+      switching: switchingAvailable(transportMode()) ? { get: () => ls.get(SWITCH_KEY, "") === "1", set: (v) => { ls.set(SWITCH_KEY, v ? "1" : "0"); applySwitching(); } } : null }),
   };
   // The accent lives on the server per login (so phone and desktop match); localStorage stays as the first-paint fallback.
   function setSidebar(next, save) {
@@ -167,7 +198,7 @@ export function start(root) {
   async function createProject(name) {
     const r = await postJson("/api/projects/new", { name });
     if (r && r.ok && r.project) {
-      const keys = applyOrder(projectItems(groupSessions(termRows(store.get().v2terms), [...store.get().projects, r.project])), store.get().sidebar.order).map((i) => i.key);
+      const keys = applyOrder(projectItems(groupSessions(chatRows(store.get()), [...store.get().projects, r.project])), store.get().sidebar.order).map((i) => i.key);      // the rows the sidebar groups (a project only Servers have keeps its place)
       const key = norm(r.project.path);
       setSidebar({ ...store.get().sidebar, order: [key, ...keys.filter((k) => k !== key)] }, true);
       store.set({ projects: [...store.get().projects.filter((p) => p.path !== r.project.path), r.project] });
@@ -194,7 +225,7 @@ export function start(root) {
   const sheetScrim = h("div", { class: "pn-scrim", onClick: () => setSheet(false) });
   const sheetClose = h("button", { class: "iconbtn panel-x", type: "button", "aria-label": "Close details", title: "Close", onClick: () => setSheet(false) }, icon("x", 18));
   panel.el.prepend(sheetClose);
-  const app = h("div", { class: "app" }, sidebar.el, scrim, main, sheetScrim, panel.el);
+  const app = h("div", { class: "app" }, sidebar.el, scrim, main, sheetScrim, panel.el, toasts.el);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && sheet) setSheet(false); });
   if (narrowPanel.addEventListener) narrowPanel.addEventListener("change", () => { if (sheet && !narrowPanel.matches) setSheet(false); });
   const setLayout = (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true);
@@ -227,6 +258,7 @@ export function start(root) {
     const r = st.route;
     let key = r.dest === "sessions" ? (r.draft ? "fresh" : "term") : r.dest === EARLIER_ROUTE ? "earlier" : r.dest === "settings" ? (r.sub === "usage" ? "usage" : "settings") : r.dest === "changelog" ? "changelog" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "memory" ? "memory" : r.dest === "security" ? "security" : "soon";
     // Sessions with no terminal chosen (or an id that is not a terminal, such as an old bookmark): open the one you had last, else the first live one, else the new-chat screen.
+    if (key === "term" && st.switching && isRemoteId(r.id)) key = "remote";      // a chat on a Linked Server
     if (key === "term" && !isTermId(r.id) && st.termsLoaded) {
       const last = ls.get("byx.v2.last", ""), pick = st.v2terms.find((t) => t.id === last) || st.v2terms.find((t) => t.status !== "stopped") || st.v2terms[0];
       location.replace(pick ? "#/sessions/" + encodeURIComponent(pick.id) : "#/new"); return;
@@ -235,15 +267,18 @@ export function start(root) {
     // Split view: two or more chats open side by side (not on a phone, which shows the one chat the route names). Opening another chat from the sidebar or a link
     // puts it in the focused window; a chat that no longer exists closes its window. The windows change first, then this draws again.
     const routeChanged = lastRouteId !== r.id; lastRouteId = r.id;
-    if (key === "term" && isMulti(st.mux) && !phone.matches) {
+    if ((key === "term" || key === "remote") && isMulti(st.mux) && !phone.matches) {
       let next = routeChanged ? muxFollow(st.mux, r.id) : st.mux;
-      if (st.termsLoaded) { const p = muxPrune(next, st.v2terms.map((t) => t.id)); if (p.mux !== next) { next = p.mux; if (p.last) { go(hashOf(p.last), next); return; } } }
+      // a Linked Server chat is closed when its Server lists it no more; one from a Server not listed yet (its first list still on the way) waits
+      const pending = st.switching ? muxAll(next).filter((id) => { const p = parseRemoteId(id); return !!p && !st.machines.some((m) => m.id === p.machine); }) : [];
+      if (st.termsLoaded) { const p = muxPrune(next, [...st.v2terms.map((t) => t.id), ...(st.switching ? remoteIds(st.machines) : []), ...pending]); if (p.mux !== next) { next = p.mux; if (p.last) { go(hashOf(p.last), next); return; } } }
       if (next !== st.mux) { setMux(next); return; }
       key = "mux";
     }
     // What is on screen counts as viewed: the one chat, or the active tab of every split window. A chat that finishes anywhere else is "ready to view".
-    const onScreen = key === "term" ? [r.id] : key === "mux" ? muxGroups(st.mux).map((g) => g.active).filter(Boolean) : [];
+    const onScreen = key === "term" || key === "remote" ? [r.id] : key === "mux" ? muxGroups(st.mux).map((g) => g.active).filter(Boolean) : [];
     seen.observe(st.v2terms, onScreen, document.visibilityState !== "hidden");
+    if (st.switching) toasts.prune((id) => { const x = findRemote(st.machines, id); return !!x && x.chat.status === "needs_you" && x.machine.status === "connected" && !onScreen.includes(id); });
     show(key);
     if (key === "mux") views.mux.update(st, st.mux); else views[key].update(st);
     sidebar.draw(viewState());
@@ -260,9 +295,10 @@ export function start(root) {
     app.classList.toggle("app--sb-off", lay.hidden); rzSidebar.set(lay.width); rzPanel.set(lay.panelWidth);
     if (showPanel || sheetOn) panel.draw(st, tpanel.session, tpanel);
     const tsum = key === "term" || key === "mux" ? st.v2terms.find((t) => t.id === r.id) : null;
+    const rsum = key === "remote" || key === "mux" ? findRemote(st.machines, r.id) : null;
     const earlier = key === "earlier" ? (st.earlierChats || []).find((c) => c.id === r.id) : null;
-    const waiting = seen.count() + (st.v2terms || []).filter((t) => t.status === "needs_you").length;
-    document.title = (waiting ? "(" + waiting + ") " : "") + (earlier ? (earlier.name || "Earlier chat") + " (read-only) · " : tsum ? (tsum.title || tsum.name || "Terminal") + " · " : "") + "Byx";
+    const waiting = seen.count() + (st.v2terms || []).filter((t) => t.status === "needs_you").length + (st.switching ? st.machines.reduce((n, m) => n + needsCount(m), 0) : 0);
+    document.title = (waiting ? "(" + waiting + ") " : "") + (earlier ? (earlier.name || "Earlier chat") + " (read-only) · " : tsum ? (tsum.title || tsum.name || "Terminal") + " · " : rsum ? rsum.chat.name + " · " + rsum.machine.name + " · " : "") + "Byx";
   }
   // project colours: refreshed before any screen draws, only when the layout or the project list really changed
   let pcSig = null; setProjectColors(store.get().sidebar || {}, store.get().projects);
@@ -290,6 +326,7 @@ export function start(root) {
   setInterval(() => { if (document.visibilityState !== "hidden") ws.send({ type: "v2_term_list" }); }, 20000);
   setInterval(() => { if (document.visibilityState !== "hidden" && store.get().route.dest === "fleet") refreshTerms(); }, 10000);
   getJson("/api/v2/settings").then((j) => { const s = j && j.settings, a = s && s.accent; if (a && a.toLowerCase() !== accent.toLowerCase()) setAccent(a, false); if (s && s.theme && Theme.normalize(s.theme) !== theme) setTheme(s.theme, false); if (s && s.sidebar) setSidebar({ ...store.get().sidebar, ...s.sidebar }, false); });
+  applySwitching();
   render(store.get());
   return { store, ws };
 }

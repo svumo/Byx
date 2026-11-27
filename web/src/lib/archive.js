@@ -34,11 +34,12 @@ export const archivedEarlier = (list, archived) => (list || []).filter((c) => ha
 
 /**
  * Keys of the chats that are safe to sweep away in one go: stopped (not alive, not running) and untouched for `days` days.
- * Terminal rows use lastAt, earlier chats use at. A row with no time is skipped (we cannot say it is old).
+ * Terminal rows use lastAt, earlier chats use at. A row with no time is skipped (we cannot say it is old). A Linked Server's chat (loc) is never swept: it is not
+ * this computer's to archive, and its Server being offline only makes it read as stopped.
  */
 export function staleTermKeys(rows, archived, { now = Date.now(), days = OLD_DAYS } = {}) {
   const cut = now - days * DAY;
-  return (rows || []).filter((r) => r.alive === false && !r.running && (r.lastAt || r.started) && (r.lastAt || r.started) < cut && !has(archived, termKey(r.id))).map((r) => termKey(r.id));
+  return (rows || []).filter((r) => !r.loc && r.alive === false && !r.running && (r.lastAt || r.started) && (r.lastAt || r.started) < cut && !has(archived, termKey(r.id))).map((r) => termKey(r.id));
 }
 export function staleEarlierKeys(list, archived, { now = Date.now(), days = OLD_DAYS } = {}) {
   const cut = now - days * DAY;

@@ -9,6 +9,7 @@ import { mark, byxText } from "../lib/brand.js";
 import { sidebarEmptyNote } from "../lib/earlierChats.js";
 import { isMulti, allIds as muxAll } from "../lib/mux.js";
 import { isTermId } from "../lib/termData.js";
+import { isRemoteId } from "../lib/machines.js";
 import { visibleChats } from "../lib/archive.js";
 import { groupSessions, foldChats, filterGroups, filterLive, projectItems, applyOrder } from "../lib/group.js";
 import { createSidebarNav } from "./sidebarNav.js";
@@ -22,7 +23,7 @@ import { drawFoot } from "./sidebarFoot.js";
 export { NAV_H_KEY, FLEET_STATE_KEY } from "./sidebarNav.js";      // the destinations list's height; Fleet's own state filter (ui/fleet.js reads it)
 export { CLOSED_KEY, LIVE_ONLY_KEY } from "./sidebarToggles.js";   // which sections are folded; Live only. All four are kept in this browser
 
-export function createSidebar({ store, nav, newChat, refreshLists, setLayout, createProject, openBeside = () => {} }) {
+export function createSidebar({ store, nav, newChat, refreshLists, setLayout, createProject, openBeside = () => {}, machines = null }) {
   let q = "";
   let showAll = false; const unfolded = new Set();      // project keys whose older chats are shown
   let reorder = false, adding = false, addErr = "", addBusy = false, visibleSecs = [];
@@ -31,7 +32,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   const toggles = createSidebarToggles({ q: () => q, redraw });
   const scroll = h("div", { class: "sb-scroll" });
   // What the parts are given: the state they read (q, reorder, the sections on screen) and the actions they call.
-  const sb = { store, layout, setLayout, newChat, refreshLists, openBeside, redraw, scroll, toggles, q: () => q, reorder: () => reorder, visibleSecs: () => visibleSecs, archBtn: null, groups: null };
+  const sb = { store, layout, setLayout, newChat, refreshLists, openBeside, machines, redraw, scroll, toggles, q: () => q, reorder: () => reorder, visibleSecs: () => visibleSecs, archBtn: null, groups: null };
   const rows = createSidebarRows(sb);
   sb.archBtn = rows.archBtn;                         // the groups put the same archive box on earlier and archived chats
   const groups = createSidebarGroups(sb);
@@ -70,7 +71,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   function draw(st) {
     if (grips.busy()) return;      // a section grip is being dragged: drawn again when it is let go
     const route = st.route;
-    hideBtn.hidden = route.dest === "sessions" && !route.draft && (isTermId(route.id) || isMulti(st.mux));      // a chat or the split view has a header with the sidebar toggle in it
+    hideBtn.hidden = route.dest === "sessions" && !route.draft && (isTermId(route.id) || (!!st.switching && isRemoteId(route.id)) || isMulti(st.mux));      // a chat or the split view has a header with the sidebar toggle in it
     drawNav(st, route);
 
     // each section is built into its own block, then the blocks go in the saved order (an empty one is left out)
