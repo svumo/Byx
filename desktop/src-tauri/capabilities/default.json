@@ -1,7 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window gets no Tauri API at all until a ticket needs one (spec 4.2: an allow-list of commands only).",
-  "windows": ["main"],
-  "permissions": []
+  "description": "The main window gets no Tauri API, only Byx's own commands for the console's Settings (spec 4.2, 6: an allow-list of commands): start at login (read and set) and Quit. No plugin permission, so the autostart plugin's own commands stay closed.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-start-at-login",
+    "allow-set-start-at-login",
+    "allow-quit-app"
+  ]
 }

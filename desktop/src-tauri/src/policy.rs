@@ -1,5 +1,5 @@
 //! The shell's pure rules: the restart budget, reading the engine's ready line, the engine's node flags, the navigation lock, which log lines are kept,
-//! the console's hand-off script, and the shell's own engine connection (the WS ticket request and answer, the v2_notify message).
+//! the console's hand-off script, the shell's own engine connection (the WS ticket request and answer, the v2_notify message), and what Quit asks.
 //! Kept apart from the window and the engine so `cargo test` checks them on any machine.
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -148,6 +148,36 @@ pub fn notice(text: &str) -> Option<Notice> {
     Some(Notice { kind, title, body })
 }
 
+/// The question before Quit (spec 4.4): how many chats are running, from GET /api/local/running (server.js, desktop only).
+pub fn running_request(port: u16, secret: &str, origin: &str) -> String {
+    format!("GET /api/local/running HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nX-Byx-Launch: {secret}\r\nConnection: close\r\n\r\n")
+}
+
+/// The count in the engine's answer ({"ok":true,"running":N} with status 200), when there is one.
+pub fn running_from_response(raw: &[u8]) -> Option<u32> {
+    let text = std::str::from_utf8(raw).ok()?;
+    let (head, body) = text.split_once("\r\n\r\n")?;
+    let mut status = head.lines().next()?.split_whitespace();
+    if !status.next()?.starts_with("HTTP/1.") || status.next()? != "200" { return None; }
+    let (a, b) = (body.find('{')?, body.rfind('}')?);
+    let v: serde_json::Value = serde_json::from_str(body.get(a..=b)?).ok()?;
+    u32::try_from(v.get("running")?.as_u64()?).ok()
+}
+
+/// What Quit asks first, or None to quit at once. `running`: the engine's count (None: it did not answer); `engine_up`: an engine is running at all (when none is,
+/// no chat can be). Quit stops the engine and every chat with it on every OS; on macOS and Linux the chats run in tmux and would outlive a closed window, so the
+/// question says they stop too (whether Quit may leave them running instead is decided in M7).
+pub fn quit_question(running: Option<u32>, engine_up: bool, windows: bool) -> Option<String> {
+    let also = if windows { "" } else { " too" };
+    match running {
+        Some(0) => None,
+        None if !engine_up => None,
+        Some(1) => Some(format!("1 chat is running. Quit stops it{also}.")),
+        Some(n) => Some(format!("{n} chats are running. Quit stops them{also}.")),
+        None => Some(format!("Byx could not tell whether chats are running. Quit stops any that are{}.", if windows { "" } else { ", tmux ones too" })),
+    }
+}
+
 /// How long the shell's own connection waits before it tries again after `fails` failures in a row: 0.5 s, doubling, at most 30 s.
 pub fn backoff(fails: u32) -> Duration {
     Duration::from_millis(500u64.saturating_mul(1u64 << fails.min(6)).min(30_000))
@@ -259,6 +289,35 @@ mod tests {
         let long = format!(r#"{{"type":"v2_notify","title":"{}","body":"{}"}}"#, "x".repeat(500), "y".repeat(500));
         let n = notice(&long).unwrap();
         assert_eq!((n.title.chars().count(), n.body.chars().count()), (120, 240));
+    }
+
+    #[test]
+    fn running_request_carries_host_origin_and_secret() {
+        let r = running_request(51234, "s3cret", "http://tauri.localhost");
+        assert!(r.starts_with("GET /api/local/running HTTP/1.1\r\n"));
+        assert!(r.contains("\r\nHost: 127.0.0.1:51234\r\n"));
+        assert!(r.contains("\r\nOrigin: http://tauri.localhost\r\n"));
+        assert!(r.contains("\r\nX-Byx-Launch: s3cret\r\n"));
+        assert!(r.ends_with("\r\n\r\n"));
+    }
+
+    #[test]
+    fn reads_the_running_count_only_from_a_200() {
+        assert_eq!(running_from_response(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true,\"running\":3}"), Some(3));
+        assert_eq!(running_from_response(b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"running\":0}"), Some(0));
+        for bad in [&b"HTTP/1.1 403 Forbidden\r\n\r\n"[..], b"HTTP/1.1 404 Not Found\r\n\r\n{\"running\":2}", b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":true}", b"HTTP/1.1 200 OK\r\n\r\n{\"running\":-1}", b"HTTP/1.1 200 OK\r\n\r\n{\"running\":\"2\"}", b"garbage", b""] {
+            assert_eq!(running_from_response(bad), None, "{:?}", String::from_utf8_lossy(bad));
+        }
+    }
+
+    #[test]
+    fn quit_asks_only_when_chats_may_be_running() {
+        assert_eq!(quit_question(Some(0), true, true), None);
+        assert_eq!(quit_question(None, false, true), None, "no engine: no chat runs");
+        assert_eq!(quit_question(Some(1), true, true).as_deref(), Some("1 chat is running. Quit stops it."));
+        assert_eq!(quit_question(Some(3), true, true).as_deref(), Some("3 chats are running. Quit stops them."));
+        assert_eq!(quit_question(Some(3), true, false).as_deref(), Some("3 chats are running. Quit stops them too."), "macOS/Linux: tmux would keep them, Quit does not");
+        assert!(quit_question(None, true, true).unwrap().starts_with("Byx could not tell"), "an engine that does not answer: ask anyway");
     }
 
     #[test]

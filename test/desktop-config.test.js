@@ -37,10 +37,14 @@ test("a CSP is set: own origin only, the engine on loopback, nothing remote", ()
   assert.equal(JSON.stringify(conf).match(/https?:\/\/(?!127\.0\.0\.1|ipc\.localhost|schema\.tauri\.app)[^"\s]*/), null, "no remote URL anywhere in the config");
 });
 
-test("the main window's capability grants no Tauri API", () => {
+test("the main window's capability grants no Tauri API, only Byx's own commands, each one named in build.rs's allow-list", () => {
   assert.deepEqual(conf.app.security.capabilities, ["default"]);
   assert.deepEqual(cap.windows, ["main"]);
-  assert.deepEqual(cap.permissions, []);
+  assert.deepEqual(cap.permissions, ["allow-start-at-login", "allow-set-start-at-login", "allow-quit-app"], "no plugin permission (autostart:*, dialog:*, ...) and nothing else");
+  const listed = /AppManifest::new\(\)\.commands\(&\[([^\]]*)\]\)/.exec(fs.readFileSync(path.join(tauri, "build.rs"), "utf8"));
+  assert.ok(listed, "build.rs names the window's commands (AppManifest::commands), so an unlisted one cannot be called");
+  assert.deepEqual(listed[1].split(",").map((s) => s.trim().replace(/"/g, "")).map((c) => "allow-" + c.replace(/_/g, "-")), cap.permissions);
+  assert.match(rust("main.rs"), /generate_handler!\[start_at_login, set_start_at_login, quit_app\]/);
   assert.equal(cap.remote, undefined, "no remote origin may call into the shell");
 });
 
@@ -99,4 +103,12 @@ test("the shell's own connection sends this platform's app origin, one the engin
   assert.ok(platformOrigins("linux").includes(m[2]) && platformOrigins("darwin").includes(m[2]), m[2]);
   assert.match(rust("notify.rs"), /POST|ticket_request/);
   assert.match(src, /POST \/api\/local\/ws-ticket HTTP\/1\.1/);
+});
+
+test("start at login (spec 4.4): the official autostart plugin starting Byx with --tray, off until the person turns it on", () => {
+  const main = rust("main.rs");
+  assert.match(fs.readFileSync(path.join(tauri, "Cargo.toml"), "utf8"), /^tauri-plugin-autostart = "2"$/m);
+  assert.match(main, /tauri_plugin_autostart::init\(MacosLauncher::LaunchAgent, Some\(vec!\["--tray"\]\)\)/);
+  assert.match(main, /let tray_only = std::env::args\(\)\.any\(\|a\| a == "--tray"\)/, "--tray starts without the window");
+  assert.equal(main.match(/\.enable\(\)/g).length, 1, "enabled in one place only: set_login_start, which the tray item and the Settings switch call");
 });

@@ -6,12 +6,14 @@ mod engine;
 mod notify;
 mod policy;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_notification::NotificationExt;
 
 /// How long Quit waits for the engine to stop on stdin EOF before it is killed.
@@ -89,19 +91,69 @@ fn on_notice(app: &AppHandle, n: policy::Notice) {
     }
 }
 
-/// TODO(spec 4.4): ask first when chats are running ("Quit stops them"). Needs the engine's chat count over the shell's own connection
-/// (notify.rs); until then Quit never asks.
-fn confirm_quit(_app: &AppHandle) -> bool {
-    true
+/// Set while Quit asks or stops, so a second Quit (the tray and the window) does not ask twice.
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// Spec 4.4: Quit asks first when chats are running ("N chats are running. Quit stops them.", Quit / Cancel). Runs on Quit's own thread: the dialog blocks.
+fn confirm_quit(app: &AppHandle) -> bool {
+    let eng = app.try_state::<Arc<engine::Engine>>();
+    let conn = eng.as_ref().and_then(|e| e.connection());
+    let running = conn.as_ref().and_then(|c| match notify::running_chats(c) {
+        Ok(n) => Some(n),
+        Err(err) => { if let Some(e) = &eng { e.note_line(&format!("quit: no chat count from the engine ({err})")); } None }
+    });
+    let Some(q) = policy::quit_question(running, conn.is_some(), cfg!(windows)) else { return true };
+    app.dialog()
+        .message(q)
+        .title("Quit Byx")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom("Quit".into(), "Cancel".into()))
+        .blocking_show()
 }
 
+/// Quit from the tray menu or the window (the quit command): ask, then stop the engine (and its chats, server.js) and exit.
 fn quit(app: &AppHandle) {
-    if !confirm_quit(app) { return; }
+    if QUITTING.swap(true, Ordering::SeqCst) { return; }
     let app = app.clone();
     std::thread::spawn(move || {
+        if !confirm_quit(&app) { QUITTING.store(false, Ordering::SeqCst); return; }
         if let Some(e) = app.try_state::<Arc<engine::Engine>>() { e.stop(QUIT_GRACE); }
         app.exit(0);
     });
+}
+
+/// The tray's "Start at login, in the tray" item, kept in step when the console's Settings changes the same setting.
+struct LoginItem(CheckMenuItem<tauri::Wry>);
+
+/// Turns start at login on or off (the autostart plugin: the HKCU Run key on Windows, a LaunchAgent on macOS, an XDG autostart entry on Linux; each
+/// starts Byx with --tray). Answers what the OS now has, and shows it in the tray.
+fn set_login_start(app: &AppHandle, on: bool) -> Result<bool, String> {
+    let a = app.autolaunch();
+    let done = if on { a.enable() } else { a.disable() };
+    let now = a.is_enabled().unwrap_or(false);
+    if let Some(item) = app.try_state::<LoginItem>() { let _ = item.0.set_checked(now); }
+    if let Some(e) = app.try_state::<Arc<engine::Engine>>() { e.note_line(&format!("start at login {}", if now { "on" } else { "off" })); }
+    done.map(|_| now).map_err(|e| format!("could not change start at login: {e}"))
+}
+
+// The window's commands (an allow-list: build.rs names them, capabilities/default.json grants them; spec 6). The console's Settings calls them (web/src/lib/shell.js).
+
+/// Whether Byx starts at login (in the tray).
+#[tauri::command]
+fn start_at_login(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+/// Turns start at login on or off; answers the setting the OS now has.
+#[tauri::command]
+fn set_start_at_login(app: AppHandle, on: bool) -> Result<bool, String> {
+    set_login_start(&app, on)
+}
+
+/// Quit, as the tray's: it asks first when chats are running.
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    quit(&app);
 }
 
 fn on_engine_event(app: &AppHandle, ev: engine::Event, tray_only: bool) {
@@ -127,20 +179,24 @@ fn on_engine_event(app: &AppHandle, ev: engine::Event, tray_only: bool) {
 }
 
 fn main() {
-    // --tray: start without the window (what "start at login" will use)
+    // --tray: start without the window (what start at login uses)
     let tray_only = std::env::args().any(|a| a == "--tray");
     tauri::Builder::default()
         // a second launch shows the running copy's window instead of starting a second engine on the same data folder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_window(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        // start at login, off by default: an OS login item that starts Byx with --tray (set from the tray or Settings, never on its own)
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--tray"])))
+        .invoke_handler(tauri::generate_handler![start_at_login, set_start_at_login, quit_app])
         .setup(move |app| {
             let eng = Arc::new(engine::Engine::new(engine::Layout::new(app.handle())?)?);
             app.manage(Arc::clone(&eng));
             let open = MenuItem::with_id(app, "open", "Open Byx", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Byx", true, None::<&str>)?;
-            // TODO(spec 4.4): a "Start at login" tray setting, off by default (tauri-plugin-autostart launching with --tray).
-            let menu = Menu::with_items(app, &[&open, &quit_item])?;
+            let login = CheckMenuItem::with_id(app, "login", "Start at login, in the tray", true, app.autolaunch().is_enabled().unwrap_or(false), None::<&str>)?;
+            app.manage(LoginItem(login.clone()));
+            let menu = Menu::with_items(app, &[&open, &login, &quit_item])?;
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().cloned().ok_or("byx desktop: no app icon")?)
                 .tooltip("Byx: starting")
@@ -149,6 +205,11 @@ fn main() {
                 .on_menu_event(|app, ev| match ev.id().as_ref() {
                     "open" => open_window(app),
                     "quit" => quit(app),
+                    // the opposite of what the OS has (the click's own flip of the check mark is put right by set_login_start)
+                    "login" => {
+                        let want = !app.autolaunch().is_enabled().unwrap_or(false);
+                        if let Err(e) = set_login_start(app, want) { app.dialog().message(e).title("Byx").kind(MessageDialogKind::Error).show(|_| {}); }
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, ev| {

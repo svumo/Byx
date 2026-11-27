@@ -1,6 +1,7 @@
 //! The shell's own connection to its engine (spec 5 step 6): one /ws socket of the shell's, so a chat that needs the person raises a native OS notification
 //! whether the window is open or Byx sits in the tray (closing the window destroys its webview, and the console with it). The engine's v2_notify messages
-//! are the only ones it reads. An engine restart brings a new port and secret: it connects again to whichever engine is current.
+//! are the only ones it reads. An engine restart brings a new port and secret: it connects again to whichever engine is current. It also asks the count of
+//! running chats that Quit's question needs (running_chats).
 use crate::engine::{Conn, Engine};
 use crate::policy::{self, Notice};
 use std::io::{Read, Write};
@@ -40,23 +41,36 @@ pub fn start(engine: Arc<Engine>, on_notice: impl Fn(Notice) + Send + 'static) {
         .expect("byx desktop: could not start the notification connection");
 }
 
+/// A loopback connection to the engine, with the I/O timeouts set.
+fn open(c: &Conn) -> Result<TcpStream, String> {
+    let s = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, c.port)), IO_TIMEOUT).map_err(|e| format!("connect: {e}"))?;
+    s.set_read_timeout(Some(IO_TIMEOUT)).and_then(|_| s.set_write_timeout(Some(IO_TIMEOUT))).map_err(|e| e.to_string())?;
+    Ok(s)
+}
+
+/// One request on its own connection (Connection: close): the whole answer, at most 64 KiB.
+fn http_once(c: &Conn, request: &str) -> Result<Vec<u8>, String> {
+    let mut s = open(c)?;
+    s.write_all(request.as_bytes()).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    s.take(64 * 1024).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    Ok(buf)
+}
+
+/// How many chats the engine runs (GET /api/local/running), for the question before Quit.
+pub fn running_chats(c: &Conn) -> Result<u32, String> {
+    let buf = http_once(c, &policy::running_request(c.port, &c.secret, policy::app_origin()))?;
+    policy::running_from_response(&buf).ok_or_else(|| "the engine gave no count".to_string())
+}
+
 /// One connection, from the ticket to the socket closing (Ok: it was open and the engine closed it, as on a restart or Quit).
 fn session(c: &Conn, on_notice: &impl Fn(Notice)) -> Result<(), String> {
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, c.port));
     let origin = policy::app_origin();
-    let open = || -> Result<TcpStream, String> {
-        let s = TcpStream::connect_timeout(&addr, IO_TIMEOUT).map_err(|e| format!("connect: {e}"))?;
-        s.set_read_timeout(Some(IO_TIMEOUT)).and_then(|_| s.set_write_timeout(Some(IO_TIMEOUT))).map_err(|e| e.to_string())?;
-        Ok(s)
-    };
     let ticket = {
-        let mut s = open()?;
-        s.write_all(policy::ticket_request(c.port, &c.secret, origin).as_bytes()).map_err(|e| format!("ticket: {e}"))?;
-        let mut buf = Vec::new();
-        s.take(64 * 1024).read_to_end(&mut buf).map_err(|e| format!("ticket: {e}"))?;
+        let buf = http_once(c, &policy::ticket_request(c.port, &c.secret, origin)).map_err(|e| format!("ticket: {e}"))?;
         policy::ticket_from_response(&buf).ok_or("the engine gave no ticket")?
     };
-    let stream = open()?;
+    let stream = open(c)?;
     let mut req = format!("ws://127.0.0.1:{}/ws?ticket={ticket}", c.port).into_client_request().map_err(|e| e.to_string())?;
     req.headers_mut().insert("Origin", HeaderValue::from_static(origin));
     let (mut ws, _) = tungstenite::client::client(req, stream).map_err(|e| format!("handshake: {e}"))?;
