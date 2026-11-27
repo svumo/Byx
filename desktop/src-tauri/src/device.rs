@@ -20,7 +20,7 @@ pub const TOKEN_MARGIN_MS: u64 = 60 * 1000;
 /// At most this many Linked Servers (web/src/lib/machines.js MAX_MACHINES).
 pub const MAX_SERVERS: usize = 20;
 
-/// A Server's address, as the person typed it ("byx.tail1234.ts.net", "https://byx.tail1234.ts.net/", with or without a port) -> its origin, lowercase,
+/// A Server's address, as the person typed it ("byx.example.ts.net", "https://byx.example.ts.net/", with or without a port) -> its origin, lowercase,
 /// https, no path. Only *.ts.net names with at least one label before the tailnet's: the webview's CSP allows https://*.ts.net and nothing else.
 pub fn server_origin(input: &str) -> Option<String> {
     let s = input.trim();
@@ -50,7 +50,7 @@ pub fn server_origin(input: &str) -> Option<String> {
     })
 }
 
-/// The Server's short name: the first label of its address (byx.tail1234.ts.net -> "byx").
+/// The Server's short name: the first label of its address (byx.example.ts.net -> "byx").
 pub fn server_name(origin: &str) -> String {
     origin.trim_start_matches("https://").split(['.', ':']).next().unwrap_or("").to_string()
 }
@@ -269,16 +269,16 @@ mod tests {
 
     #[test]
     fn server_addresses_are_ts_net_https_origins() {
-        assert_eq!(server_origin("byx.tail1234.ts.net").as_deref(), Some("https://byx.tail1234.ts.net"));
-        assert_eq!(server_origin("  https://BYX.Tail1234.ts.net/ ").as_deref(), Some("https://byx.tail1234.ts.net"));
-        assert_eq!(server_origin("https://byx.tail1234.ts.net:443").as_deref(), Some("https://byx.tail1234.ts.net"));
-        assert_eq!(server_origin("byx.tail1234.ts.net:8443").as_deref(), Some("https://byx.tail1234.ts.net:8443"));
-        for bad in ["", "ts.net", "tail1234.ts.net", "http://byx.tail1234.ts.net", "wss://byx.tail1234.ts.net", "https://byx.tail1234.ts.net/api", "https://byx.tail1234.ts.net?x=1",
-            "https://me@byx.tail1234.ts.net", "byx.tail1234.ts.net.evil.example", "byx.example.com", "byx..ts.net", "-a.b.ts.net", "byx.tail1234.ts.net:0", "byx.tail1234.ts.net:99999",
-            "byx.tail1234.ts.net:+1", "byx.tail1234.ts.net:", "b_x.tail1234.ts.net", "100.64.0.1", "[::1]"] {
+        assert_eq!(server_origin("byx.example.ts.net").as_deref(), Some("https://byx.example.ts.net"));
+        assert_eq!(server_origin("  https://BYX.Example.ts.net/ ").as_deref(), Some("https://byx.example.ts.net"));
+        assert_eq!(server_origin("https://byx.example.ts.net:443").as_deref(), Some("https://byx.example.ts.net"));
+        assert_eq!(server_origin("byx.example.ts.net:8443").as_deref(), Some("https://byx.example.ts.net:8443"));
+        for bad in ["", "ts.net", "example.ts.net", "http://byx.example.ts.net", "wss://byx.example.ts.net", "https://byx.example.ts.net/api", "https://byx.example.ts.net?x=1",
+            "https://me@byx.example.ts.net", "byx.example.ts.net.evil.example", "byx.example.com", "byx..example.ts.net", "-a.example.ts.net", "byx.example.ts.net:0", "byx.example.ts.net:99999",
+            "byx.example.ts.net:+1", "byx.example.ts.net:", "b_x.example.ts.net", "100.64.0.1", "[::1]"] {
             assert_eq!(server_origin(bad), None, "{bad}");
         }
-        assert_eq!(server_name("https://byx.tail1234.ts.net:8443"), "byx");
+        assert_eq!(server_name("https://byx.example.ts.net:8443"), "byx");
     }
 
     #[test]
@@ -320,13 +320,13 @@ mod tests {
         let mut c = TokenCache::default();
         let t0 = 1_000_000u64;
         let t = Token::from_answer(&serde_json::json!({ "ok": true, "token": "byxd1.dev12345.1.n.mac", "expiresAt": t0 + TOKEN_MS, "reconfirmBy": 9 }), t0).unwrap();
-        c.put("https://a.b.ts.net", t.clone());
-        assert_eq!(c.get("https://a.b.ts.net", t0), Some(t.clone()));
-        assert_eq!(c.get("https://a.b.ts.net", t0 + TOKEN_MS - TOKEN_MARGIN_MS - 1), Some(t.clone()));
-        assert_eq!(c.get("https://a.b.ts.net", t0 + TOKEN_MS - TOKEN_MARGIN_MS), None, "a minute left: ask again");
-        assert_eq!(c.get("https://other.b.ts.net", t0), None, "per Server");
-        c.forget("https://a.b.ts.net");
-        assert_eq!(c.get("https://a.b.ts.net", t0), None);
+        c.put("https://a.example.ts.net", t.clone());
+        assert_eq!(c.get("https://a.example.ts.net", t0), Some(t.clone()));
+        assert_eq!(c.get("https://a.example.ts.net", t0 + TOKEN_MS - TOKEN_MARGIN_MS - 1), Some(t.clone()));
+        assert_eq!(c.get("https://a.example.ts.net", t0 + TOKEN_MS - TOKEN_MARGIN_MS), None, "a minute left: ask again");
+        assert_eq!(c.get("https://other.example.ts.net", t0), None, "per Server");
+        c.forget("https://a.example.ts.net");
+        assert_eq!(c.get("https://a.example.ts.net", t0), None);
     }
 
     #[test]
@@ -354,24 +354,24 @@ mod tests {
 
     #[test]
     fn the_list_file_keeps_good_entries_only() {
-        let good = Entry { origin: "https://byx.tail1.ts.net".into(), name: "byx".into(), state: LinkState::Linked, device_id: Some("dev12345".into()), request_id: None, code: None, since: 1 };
-        let pending = Entry { origin: "https://pi.tail1.ts.net".into(), name: "pi".into(), state: LinkState::Pending, device_id: None, request_id: Some("req12345".into()), code: Some("4F7-K2Q".into()), since: 2 };
+        let good = Entry { origin: "https://byx.example.ts.net".into(), name: "byx".into(), state: LinkState::Linked, device_id: Some("dev12345".into()), request_id: None, code: None, since: 1 };
+        let pending = Entry { origin: "https://pi.example.ts.net".into(), name: "pi".into(), state: LinkState::Pending, device_id: None, request_id: Some("req12345".into()), code: Some("4F7-K2Q".into()), since: 2 };
         let text = write_index(&[good.clone(), pending.clone()]);
         assert!(!text.contains("token") && !text.contains("secret"));
         assert_eq!(read_index(&text), vec![good.clone(), pending.clone()]);
         let raw = serde_json::json!({ "v": 1, "servers": [
-            { "origin": "https://byx.tail1.ts.net", "name": "dup", "state": "linked", "deviceId": "dev12345", "since": 1 },
+            { "origin": "https://byx.example.ts.net", "name": "dup", "state": "linked", "deviceId": "dev12345", "since": 1 },
             { "origin": "https://evil.example.com", "name": "x", "state": "linked", "deviceId": "dev12345", "since": 1 },
-            { "origin": "https://a.tail1.ts.net", "name": "x", "state": "linked", "since": 1 },
-            { "origin": "https://b.tail1.ts.net", "name": "x", "state": "pending", "since": 1 },
-            { "origin": "https://c.tail1.ts.net", "name": "x", "state": "linked", "deviceId": "../../x", "since": 1 },
-            { "origin": "https://d.tail1.ts.net", "name": "x", "state": "nope", "since": 1 },
-            { "origin": "https://e.tail1.ts.net", "name": "x\u{0}y", "state": "revoked", "since": 1 }
+            { "origin": "https://a.example.ts.net", "name": "x", "state": "linked", "since": 1 },
+            { "origin": "https://b.example.ts.net", "name": "x", "state": "pending", "since": 1 },
+            { "origin": "https://c.example.ts.net", "name": "x", "state": "linked", "deviceId": "../../x", "since": 1 },
+            { "origin": "https://d.example.ts.net", "name": "x", "state": "nope", "since": 1 },
+            { "origin": "https://e.example.ts.net", "name": "x\u{0}y", "state": "revoked", "since": 1 }
         ] });
         let got = read_index(&format!("{{\"v\":1,\"servers\":[{}]}}", serde_json::to_string(&good).unwrap()));
         assert_eq!(got, vec![good.clone()]);
         let got = read_index(&raw.to_string());
-        assert_eq!(got.iter().map(|e| (e.origin.as_str(), e.name.as_str())).collect::<Vec<_>>(), vec![("https://byx.tail1.ts.net", "dup"), ("https://e.tail1.ts.net", "xy")]);
+        assert_eq!(got.iter().map(|e| (e.origin.as_str(), e.name.as_str())).collect::<Vec<_>>(), vec![("https://byx.example.ts.net", "dup"), ("https://e.example.ts.net", "xy")]);
         assert_eq!(read_index("garbage"), vec![]);
     }
 

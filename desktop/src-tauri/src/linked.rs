@@ -113,7 +113,7 @@ impl Linked {
     }
 
     fn origin_of(&self, origin: &str) -> Result<String, Refusal> {
-        device::server_origin(origin).ok_or_else(|| Refusal::new("bad_address", "Use the Server's tailnet address, like byx.your-tailnet.ts.net"))
+        device::server_origin(origin).ok_or_else(|| Refusal::new("bad_address", "Use the Server's tailnet address, like <name>.<tailnet>.ts.net"))
     }
 
     fn post(&self, origin: &str, path: &str, body: Value) -> Result<Value, Refusal> {
@@ -465,7 +465,7 @@ mod tests {
     static CLOCK: AtomicU64 = AtomicU64::new(1_000_000);
     fn clock() -> u64 { CLOCK.load(Ordering::SeqCst) }
 
-    const O: &str = "https://byx.tail1.ts.net";
+    const O: &str = "https://byx.example.ts.net";
 
     /// A Server in memory: the device API of devices.js, cut down to what the shell's flow meets.
     #[derive(Default)]
@@ -545,7 +545,7 @@ mod tests {
 
     fn linked() -> (Linked, FakeServer, MemKeys) {
         let (l, s, k) = setup();
-        l.link_start("byx.tail1.ts.net", "").unwrap();
+        l.link_start("byx.example.ts.net", "").unwrap();
         { let mut w = s.0.lock().unwrap(); w.state = "approved".into(); w.paired = true; }
         assert_eq!(l.link_status(O).unwrap()["state"], "linked");
         (l, s, k)
@@ -554,7 +554,7 @@ mod tests {
     #[test]
     fn link_shows_the_code_then_waits_for_approval() {
         let (l, s, k) = setup();
-        let st = l.link_start("https://BYX.tail1.ts.net/", "").unwrap();
+        let st = l.link_start("https://BYX.example.ts.net/", "").unwrap();
         assert_eq!(st["code"], "4F7-K2Q");
         assert_eq!(st["origin"], O);
         assert_eq!(st["name"], "LAPTOP", "this computer's name when none is typed");
@@ -680,7 +680,7 @@ mod tests {
     #[ignore]
     fn the_os_keychain_keeps_and_deletes_a_key() {
         let k = KeychainKeys { fallback: std::env::temp_dir().join("byx-keychain-test") };
-        let o = "https://byx-keychain-test.example-tailnet.ts.net";
+        let o = "https://byx-keychain-test.example.ts.net";
         let key = DeviceKey::generate().unwrap();
         k.set(o, &key.secret()).unwrap();
         assert_eq!(k.get(o).unwrap().as_deref(), Some(key.secret().as_str()));
