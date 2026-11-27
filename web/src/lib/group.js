@@ -56,7 +56,7 @@ export function groupSessions(sessions, projects) {
   const byKey = new Map(), other = new Map();
   for (const s of sessions || []) {
     const p = sessionProject(s, projects);
-    const bucket = p ? byKey : other, key = p ? norm(p.path) || "project:" + p.name.toLowerCase() : norm(s.cwd) || "~";      // a project with no folder here (one only a Linked Server has) goes by its name
+    const bucket = p ? byKey : other, key = p ? norm(p.path) || "project:" + p.name : norm(s.cwd) || "~";      // a project with no folder here (one only a Linked Server has) goes by its name
     if (!bucket.has(key)) bucket.set(key, { key, name: p ? p.name : baseName(s.cwd) || "Home", path: p ? p.path : s.cwd || "", project: !!p, branch: p ? p.branch : "", sessions: [] });
     bucket.get(key).sessions.push(s);
   }
@@ -70,8 +70,8 @@ export function groupSessions(sessions, projects) {
   return { groups, others, empty };
 }
 
-/** A group's "+ New chat" starts a chat on this computer, so it is offered on a project that is here: not on one only Linked Servers' chats name (no folder here). */
-export const startsHere = (g) => !!g && !!g.project && (!!g.path || !(g.sessions || []).every((s) => s.loc));
+/** A group's "+ New chat" starts a chat in the project's folder on this computer, so it is offered only on a project with a folder here (not on one only Linked Servers' chats name). */
+export const startsHere = (g) => !!g && !!g.project && !!g.path;
 
 /** How many chats a project shows before the rest fold away, and how recent a chat must be to stay out of the fold. */
 export const FOLD_MAX = 3, FOLD_RECENT_MS = 15 * 60 * 1000;

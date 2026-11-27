@@ -4,13 +4,13 @@
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 
-const MAX = 3;
+const MAX = 3, MAX_NOTES = 2;      // "needs you" cards and notices are counted apart, so a notice never pushes a waiting chat's card away
 
 /** open(id): show the chat. beside(id): open it beside the one on screen. */
 export function createMachineToasts({ open, beside }) {
   const el = h("div", { class: "mtoasts", role: "region", "aria-label": "Notifications from Servers", "aria-live": "polite" });
   /** @type {{ id: string, node: HTMLElement, note?: boolean }[]} */ let shown = [];
-  const keepMax = () => { while (shown.length > MAX) { const old = /** @type {{ node: HTMLElement }} */ (shown.pop()); old.node.remove(); } };
+  const keepMax = (note) => { const mine = shown.filter((t) => !!t.note === note); for (const old of mine.slice(note ? MAX_NOTES : MAX)) drop(old.id); };
   const drop = (id) => { const t = shown.find((x) => x.id === id); if (t) { t.node.remove(); shown = shown.filter((x) => x !== t); } };
   return {
     el,
@@ -26,7 +26,7 @@ export function createMachineToasts({ open, beside }) {
             h("button", { class: "btn btn--sm btn--primary", type: "button", onClick: () => { drop(c.id); open(c.id); } }, "Open"),
             h("button", { class: "btn btn--sm", type: "button", onClick: () => { drop(c.id); beside(c.id); } }, "Open beside")));
         el.prepend(node); shown.unshift({ id: c.id, node });
-        keepMax();
+        keepMax(false);
       }
     },
     /** A card that only tells something: from (the Server's name), title, text. The same key again replaces the card. */
@@ -37,7 +37,7 @@ export function createMachineToasts({ open, beside }) {
         h("div", { class: "mtoast-r1" }, icon("server", 13), h("span", { class: "grow" }, from), h("button", { class: "iconbtn mtoast-x", type: "button", "aria-label": "Dismiss", title: "Dismiss", onClick: () => drop(id) }, icon("x", 13))),
         h("b", { class: "mtoast-t" }, title), h("p", { class: "mtoast-p" }, text));
       el.prepend(node); shown.unshift({ id, node, note: true });
-      keepMax();
+      keepMax(true);
     },
     /** A chat that is on screen, gone, or no longer waiting loses its card. keep(id) -> still worth a card. Notices stay until dismissed. */
     prune(keep) { for (const t of [...shown]) if (!t.note && !keep(t.id)) drop(t.id); },

@@ -15,7 +15,7 @@ import { seen } from "../lib/seen.js";
 import { atPath } from "../lib/filesView.js";
 import { WIN_TABS, MUX_MAX, tabOf, groupsOf, layoutOf, resize } from "../lib/mux.js";
 import { dragChat } from "../lib/dragChat.js";
-import { isRemoteId, findRemote } from "../lib/machines.js";
+import { isRemoteId, findRemote, REMOTE_DIR } from "../lib/machines.js";
 import { createRemoteChat, locTag } from "./remoteChat.js";
 
 /**
@@ -176,12 +176,15 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
   function drawStrip(w, st, g) {
     const rows = g.chats.map((cid) => {
       const rm = isRemoteId(cid) ? findRemote(st.machines || [], cid) : null;
-      if (rm) { const ok = rm.machine.status === "connected"; return { id: cid, title: rm.chat.name, sub: rm.machine.name, dot: ok ? statusInfo(rm.chat.status).dot : "stopped", cwd: rm.chat.cwd, loc: { name: rm.machine.name, status: rm.machine.status, reach: ok } }; }
+      if (rm) { const ok = rm.machine.status === "connected"; return { id: cid, title: rm.chat.name, sub: rm.machine.name, dot: ok ? statusInfo(rm.chat.status).dot : "stopped", cwd: REMOTE_DIR + rm.chat.cwd, rproj: rm.chat.project, loc: { name: rm.machine.name, status: rm.machine.status, reach: ok } }; }
       const s = (st.v2terms || []).find((t) => t.id === cid);
       return { id: cid, title: (s && (s.title || s.name)) || "Claude terminal", sub: s ? (s.project || (s.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "") : "", dot: s && s.status === "idle" && seen.isReady(cid) ? "ready" : statusInfo(s && s.status).dot, cwd: s ? s.cwd || "" : "" };
     });
     // project groups: two or more neighbouring tabs of one project get a card in its colour in front of them; the card folds the group (the open tab stays)
-    for (const r of rows) { r.proj = projName(r.cwd); r.pc = projColor(r.cwd); }
+    for (const r of rows) {
+      r.proj = projName(r.cwd); r.pc = projColor(r.cwd);
+      if (r.loc) { r.proj = r.rproj ? projName(r.rproj) || r.rproj : ""; if (r.rproj) r.pc = projColor(r.rproj); }      // a Linked Server chat goes by the project its Server recorded, as in the sidebar (lib/machines.js remoteRows)
+    }
     const runs = []; for (const r of rows) { const last = runs[runs.length - 1]; if (last && r.proj && last.proj === r.proj) last.rows.push(r); else runs.push({ proj: r.proj, pc: r.pc, rows: [r] }); }
     const folded = foldedGroups();
     const sig = g.active + "\n" + [...folded].filter((k) => k.startsWith(w.u + "|")).join(",") + "\n" + rows.map((r) => [r.id, r.title, r.sub, r.dot, r.pc, r.proj, r.loc ? r.loc.status : ""].join("|")).join("\n");

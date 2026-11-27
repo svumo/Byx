@@ -170,7 +170,7 @@ test("chats are grouped by project, not by machine: one project's chats sit toge
   assert.ok(!others.some(([, ids]) => ids.includes("t6") && ids.length > 1), "but never with a folder of this computer");
   assert.equal(G.startsHere(app), true, "+ New chat on a project that is here");
   assert.equal(G.startsHere(home), false, "no + New chat on a project only Servers have: it would start a local chat in some other folder");
-  assert.equal(G.startsHere({ project: true, path: "", sessions: [{ id: "t1" }] }), true, "a chat of this computer with a project not listed keeps its +");
+  assert.equal(G.startsHere({ project: true, path: "", sessions: [{ id: "t1" }] }), false, "no folder here at all: no + (it would start in the default folder)");
   const two = G.groupSessions([...M.remoteRows(M.normalizeMachines([{ id: "a", name: "A", status: "connected", chats: [{ id: "t1", project: "one" }, { id: "t2", project: "two" }] }]))], []);
   assert.deepEqual(two.groups.map((x) => x.name).sort(), ["one", "two"], "two projects only Servers have stay two groups");
 });
@@ -238,4 +238,20 @@ test("the mock provider: Include images is kept per Server", async () => {
   assert.deepEqual(list.map((m) => [m.id, m.sync.images, m.sshHosts]), [["studio", true, ["gpu-box"]], ["build", false, ["ci-runner"]], ["pi", true, []]]);
   s.setImages("studio", false); assert.equal(M.machineOf(list, "studio").sync.images, false);
   s.stop();
+});
+
+test("review fixes: a Server's chat is never swept by Archive old chats; a chat with no folder files under Home; project keys keep their case", async () => {
+  const M = await load("machines.js"), A = await load("archive.js"), G = await load("group.js");
+  const rows = M.remoteRows(M.normalizeMachines([{ id: "b", name: "B", status: "offline", chats: [{ id: "t4", lastAt: 1000 }] }]));
+  assert.equal(rows[0].alive, false);
+  assert.deepEqual(A.staleTermKeys([...rows, { id: "t9", alive: false, lastAt: 1000 }], [], { now: NOW }), ["t:t9"], "only this computer's own old chat");
+  assert.equal(G.groupSessions(rows, []).others[0].name, "Home");
+  const g = G.groupSessions(M.remoteRows(M.normalizeMachines([{ id: "a", name: "A", status: "connected", chats: [{ id: "t1", project: "App" }, { id: "t2", project: "app" }] }])), []);
+  assert.equal(g.groups.length, 2, "matched like a local project name: exactly");
+});
+
+test("toasts: notices are capped apart, so a refused start never pushes a waiting chat's card away", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "machineToasts.js"), "utf8");
+  assert.ok(src.includes("const MAX = 3, MAX_NOTES = 2;") && src.includes("shown.filter((t) => !!t.note === note)"), "each kind has its own cap");
+  assert.ok(src.includes("if (!t.note && !keep(t.id))"), "prune leaves notices to the person");
 });

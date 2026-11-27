@@ -198,7 +198,7 @@ export function start(root) {
   async function createProject(name) {
     const r = await postJson("/api/projects/new", { name });
     if (r && r.ok && r.project) {
-      const keys = applyOrder(projectItems(groupSessions(termRows(store.get().v2terms), [...store.get().projects, r.project])), store.get().sidebar.order).map((i) => i.key);
+      const keys = applyOrder(projectItems(groupSessions(chatRows(store.get()), [...store.get().projects, r.project])), store.get().sidebar.order).map((i) => i.key);      // the rows the sidebar groups (a project only Servers have keeps its place)
       const key = norm(r.project.path);
       setSidebar({ ...store.get().sidebar, order: [key, ...keys.filter((k) => k !== key)] }, true);
       store.set({ projects: [...store.get().projects.filter((p) => p.path !== r.project.path), r.project] });

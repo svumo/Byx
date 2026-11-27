@@ -152,7 +152,7 @@ export const REMOTE_DIR = "~remote/";
  */
 export function remoteRows(list) {
   return (list || []).flatMap((m) => m.chats.map((c) => ({
-    id: c.id, name: c.name, cwd: REMOTE_DIR + (c.cwd || "~"), running: reachable(m) && c.status === "running", alive: reachable(m) && c.status !== "stopped",
+    id: c.id, name: c.name, cwd: REMOTE_DIR + (c.cwd || "Home"), running: reachable(m) && c.status === "running", alive: reachable(m) && c.status !== "stopped",
     cstatus: reachable(m) ? c.status : "stopped", lastAt: c.lastAt || c.started, started: c.started, acc: c.account, kind: "claude", pid: null,
     project: c.project || null, loc: { id: m.id, name: m.name, status: m.status, reach: reachable(m) },
   })));
