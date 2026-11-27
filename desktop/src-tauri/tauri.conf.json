@@ -42,12 +42,12 @@
     "linux": {
       "deb": {
         "depends": [
-          "tmux"
+          "tmux (>= 3.2)"
         ]
       },
       "rpm": {
         "depends": [
-          "tmux"
+          "tmux >= 3.2"
         ],
         "compression": {
           "type": "xz",

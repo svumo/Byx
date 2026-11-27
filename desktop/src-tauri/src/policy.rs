@@ -187,12 +187,13 @@ pub fn linux_install(bundle: Option<&str>, bytes: &[u8]) -> Result<LinuxInstall,
     }
 }
 
-/// What pkexec's exit status means for an update install (126: the password prompt was dismissed, 127: not allowed, or no polkit agent is running).
+/// What pkexec's exit status means for an update install (126: the password prompt was dismissed, 127: not allowed, or no polkit agent is running;
+/// anything else is the package tool's own failure, after which dpkg may have unpacked the new files without configuring them).
 pub fn pkexec_failure(code: Option<i32>) -> String {
     match code {
         Some(126) => "the administrator password prompt was cancelled".into(),
         Some(127) => "polkit did not allow it (no password prompt could be shown, or this account may not install software)".into(),
-        Some(c) => format!("the package tool failed (exit {c})"),
+        Some(c) => format!("the package tool failed (exit {c}); if it left the package half installed, finish it in a terminal (sudo apt-get -f install, or install the new package by hand)"),
         None => "the package tool was stopped".into(),
     }
 }

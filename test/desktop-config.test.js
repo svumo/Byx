@@ -130,8 +130,10 @@ test("the committed update pubkey is the TEST key, marked as such: the release s
 });
 
 test("Linux packages: tmux is a dependency (chats outlive the engine), and the Depends list stays this one (dpkg -i and rpm -U fetch nothing new)", () => {
-  assert.deepEqual(conf.bundle.linux.deb.depends, ["tmux"]);
-  assert.deepEqual(conf.bundle.linux.rpm.depends, ["tmux"]);
+  const min = /MIN_VERSION\s*=\s*\[(\d+),\s*(\d+)\]/.exec(fs.readFileSync(path.join(__dirname, "..", "src", "terminals", "tmux.ts"), "utf8"));
+  assert.ok(min, "src/terminals/tmux.ts MIN_VERSION");
+  assert.deepEqual(conf.bundle.linux.deb.depends, ["tmux (>= " + min[1] + "." + min[2] + ")"], "the oldest tmux the engine uses (older: node-pty, and chats end with the engine)");
+  assert.deepEqual(conf.bundle.linux.rpm.depends, ["tmux >= " + min[1] + "." + min[2]]);
   assert.equal(conf.bundle.linux.deb.compression, undefined, "the .deb is repacked with xz by the release build (scripts/release/lib.js), not by the bundler");
   const L = require("../scripts/release/lib");
   assert.deepEqual(L.artefacts("linux", "1.4.0").flatMap((a) => a.keys), ["linux-x86_64-deb", "linux-x86_64-rpm"], "the keys the updater looks up for a .deb and an .rpm install");
@@ -139,7 +141,7 @@ test("Linux packages: tmux is a dependency (chats outlive the engine), and the D
 
 test("Linux updates install through pkexec only: the shell's own install, never the plugin's zenity or sudo fallback", () => {
   const u = rust("update.rs");
-  assert.match(u, /Command::new\("pkexec"\)\.arg\(how\.tool\)\.arg\(how\.arg\)\.arg\(&file\)/);
+  assert.match(u, /Command::new\("\/usr\/bin\/pkexec"\)\.arg\(how\.tool\)\.arg\(how\.arg\)\.arg\(&file\)/);
   assert.match(u, /#\[cfg\(not\(target_os = "linux"\)\)\]\s*let done = update\.install\(&bytes\)/, "the plugin installs everywhere but Linux");
   assert.doesNotMatch(u.replace(/^\s*\/\/.*$/gm, ""), /Command::new\("(sudo|zenity|kdialog)"\)/);
   const p = rust("policy.rs");

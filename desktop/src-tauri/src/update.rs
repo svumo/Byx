@@ -82,7 +82,10 @@ async fn install(app: AppHandle, update: tauri_plugin_updater::Update) {
             return;
         }
     };
-    if let Some(e) = app.try_state::<Arc<engine::Engine>>() { e.stop(QUIT_GRACE); }
+    // stop() waits up to QUIT_GRACE for the engine: off the async runtime's threads
+    if let Some(e) = app.try_state::<Arc<engine::Engine>>().map(|e| Arc::clone(&e)) {
+        let _ = tauri::async_runtime::spawn_blocking(move || e.stop(QUIT_GRACE)).await;
+    }
     // install() checks the signature again; on Windows it starts the installer (passive) and this process exits. Linux: download() checked it, and
     // pkexec installs exactly those bytes
     #[cfg(target_os = "linux")]
@@ -94,8 +97,10 @@ async fn install(app: AppHandle, update: tauri_plugin_updater::Update) {
         Err(e) => {
             note(&app, &format!("update {} failed to install: {e}", update.version));
             let h = app.clone();
+            // Linux: a failed dpkg -i can leave the new version unpacked but not configured, so "as it was" is not certain there
+            let then = if cfg!(target_os = "linux") { "Byx starts again" } else { "Byx starts again as it was" };
             app.dialog()
-                .message(format!("The update to {} could not be installed, so Byx starts again as it was.\n\n{e}", update.version))
+                .message(format!("The update to {} could not be installed, so {then}.\n\n{e}", update.version))
                 .title("Byx update")
                 .kind(MessageDialogKind::Error)
                 .show(move |_| h.restart());
@@ -126,7 +131,7 @@ fn install_package(how: &policy::LinuxInstall, bytes: &[u8]) -> Result<(), Strin
     std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| format!("could not make {} ({e})", dir.display()))?;
     let file = dir.join(format!("byx-desktop-update.{}", how.ext));
     let run = std::fs::write(&file, bytes).map_err(|e| format!("could not save the package ({e})")).and_then(|_| {
-        match std::process::Command::new("pkexec").arg(how.tool).arg(how.arg).arg(&file).status() {
+        match std::process::Command::new("/usr/bin/pkexec").arg(how.tool).arg(how.arg).arg(&file).status() {
             Ok(s) if s.success() => Ok(()),
             Ok(s) => Err(policy::pkexec_failure(s.code())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("pkexec (polkit) is not installed, so the package cannot be installed from Byx".into()),

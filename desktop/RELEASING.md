@@ -80,9 +80,9 @@ The `.deb` and `.rpm` update themselves in-app (spec 11), with the same feed, si
   window manager may not), the update is refused with the reason and Byx starts again as it was.
 - The engine is stopped before the install, but chats run in tmux (socket `byx-desktop`, a `Depends` of both packages), so they keep running
   and the new engine re-attaches them. Checked on Ubuntu 22.04: a chat survived `kill -9` of the engine (the shell restarted it in about 0.35 s and
-  it re-attached the same pane) and a Quit and new start.
+  it re-attached the same pane) and a Quit and new start. That a Quit leaves them running too is today's behaviour, not a decision.
 - `Depends` (deb) / `Requires` (rpm): what Tauri adds (`libwebkit2gtk-4.1-0`, `libgtk-3-0`, `libayatana-appindicator3-1`, as sonames in the
-  rpm) plus `tmux` (`bundle.linux.deb.depends`, `bundle.linux.rpm.depends`). Never add one in an update: `dpkg -i` and `rpm -U` do not
+  rpm) plus `tmux` 3.2 or newer, the oldest the engine uses (`bundle.linux.deb.depends`, `bundle.linux.rpm.depends`). Never add one in an update: `dpkg -i` and `rpm -U` do not
   fetch it, and the install fails.
 - The glibc floor: the shell built on Ubuntu 22.04 needs glibc 2.34 symbols, the bundled official Node 2.28, and webkit2gtk-4.1 comes with Ubuntu
   22.04 and Debian 12 or later, and current Fedora (43 tested). Those are the oldest systems the packages are for.

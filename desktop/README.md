@@ -73,7 +73,8 @@ The packages land in `src-tauri/target/release/bundle/deb/` and `.../rpm/`. The 
   says so and it stays down.
 - Quit closes the engine's stdin, waits up to 3 s for it to stop, then kills it. On Windows the engine runs in a job object, so its PTYs end with
   it, and the engine ends if the shell dies. On Linux the engine ends if the shell dies too (its stdin closes), but chats run in tmux (socket
-  `byx-desktop` under `<data>/terminals/tmux`): they outlive an engine crash, a Quit and an update, and the next engine re-attaches them.
+  `byx-desktop` under `<data>/terminals/tmux`): they outlive an engine crash and an update, and the next engine re-attaches them. Today they outlive a Quit too (the engine detaches them on
+  stdin EOF); whether Quit should stop them instead is not decided yet.
 
 - Updates: only when asked ("Check for updates" in the tray). The feed and the public key are in `tauri.conf.json` (`plugins.updater`); the key there
   now is a **TEST key** that must be replaced before any public release. Releases: `RELEASING.md` and `scripts/release/`.
