@@ -1,15 +1,16 @@
 // The Linked Servers in the sidebar's Servers section (Server switching, layout A; ui/sidebarServers.js draws This computer and its ssh hosts first).
 // Each Server row: its status dot, the "needs you" count (amber) or its live chats, the sync state, and the (i) with its details and the Sync switch.
-// Its ssh hosts (the ones that Server's engine reaches) sit under it. Nothing here contacts a Server: the rows draw what lib/machines.js holds.
+// Its ssh hosts (the ones that Server's engine reaches) sit under it; clicking one starts a new chat on that host through that Server (refused until the
+// Linked Server connection exists, M4: lib/machines.js startRefusal). Nothing here contacts a Server: the rows draw what lib/machines.js holds.
 import { h, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { modal, button, switchEl } from "../components.js";
-import { reachable, needsCount, liveCount, statusText, statusDotClass, syncText, machineOf } from "../lib/machines.js";
+import { reachable, needsCount, liveCount, statusText, statusDotClass, syncText, machineOf, syncNeedsConfirm, syncConfirm } from "../lib/machines.js";
 
 export const LINKED_TITLE = "Servers";      // the section's title with Server switching on (ui/sidebarServers.js): This computer and the Linked Servers
 export const LINK_NOTE = { note: "Link a Server: pairing from the Server's Web console is not built yet." };      // under + Add
 
-/** box: the Servers block. list: the Linked Servers (lib/machines.js). actions: { list(), retry(id), setSync(id, on) } (app.js). */
+/** box: the Servers block. list: the Linked Servers (lib/machines.js). actions: { list(), retry(id), setSync(id, on), setImages(id, on), startChat(id, ssh) } (app.js). */
 export function drawLinked(box, list, actions) {
   for (const m of list) {
     const ok = reachable(m), n = needsCount(m), live = liveCount(m);
@@ -20,11 +21,15 @@ export function drawLinked(box, list, actions) {
     box.append(h("div", { class: "srv-row srv-mrow" + (ok ? "" : " srv-mrow--off") },
       h("div", { class: "srv srv--static", title: m.name + " · " + statusText(m) + " · " + syncText(m) }, icon("server", 15), h("span", { class: "srv-t" }, m.name), sync, meta, h("span", { class: "dot " + statusDotClass(m), title: statusText(m) }), h("span", { class: "srv-n" })),      // the empty srv-n keeps the dot clear of the (i), as on the SSH host rows
       h("button", { class: "srv-i", type: "button", "aria-label": "Details for " + m.name, title: "Details, Sync and connection", onClick: (e) => { e.preventDefault(); showMachineDetail(m.id, actions); } }, icon("info", 14))));
-    for (const a of m.sshHosts) box.append(h("div", { class: "srv-row srv-row--in" }, h("div", { class: "srv srv--static srv-ssh", title: "SSH host reached from " + m.name }, icon("flow", 13), h("span", { class: "srv-t" }, a), h("span", { class: "dot " + (ok ? "dot--live" : "dot--stopped") }), h("span", { class: "srv-n" }))));
+    for (const a of m.sshHosts) box.append(h("div", { class: "srv-row srv-row--in" }, h("button", { class: "srv srv-ssh", type: "button", title: "New chat on " + a + ", through " + m.name, "aria-label": "New chat on " + a + " through " + m.name, onClick: () => actions.startChat(m.id, a) },
+      icon("flow", 13), h("span", { class: "srv-t" }, a), h("span", { class: "dot " + (ok ? "dot--live" : "dot--stopped") }), h("span", { class: "srv-n" }))));
   }
 }
 
-/** The (i) of a Linked Server: its connection, version and protocol level, and the Sync switch (off by default). actions.list() reads the machine afresh. */
+/**
+ * The (i) of a Linked Server: its connection, version and protocol level, the Sync switch (off by default) and Include images. actions.list() reads the
+ * machine afresh. Switching Sync on asks first (confirmSync); switching it off does not.
+ */
 export function showMachineDetail(id, actions) {
   const m = machineOf(actions.list(), id);
   if (!m) return;
@@ -32,13 +37,32 @@ export function showMachineDetail(id, actions) {
   const ok = reachable(m);
   const syncLine = h("p", { class: "srvd-hint" }, syncText(m));
   const body = h("div", { class: "srvd" });
+  const fresh = () => { const x = machineOf(actions.list(), m.id); syncLine.textContent = x ? syncText(x) : ""; return x; };
+  const setSw = (sw, v) => sw.setAttribute("aria-checked", String(!!v));
+  const syncSw = switchEl({ checked: m.sync.on, label: "Sync session records to " + m.name, onChange: (v) => {
+    const x = machineOf(actions.list(), m.id);
+    if (!x) return;
+    if (!syncNeedsConfirm(x, v)) { actions.setSync(m.id, v); fresh(); return; }
+    setSw(syncSw, false);      // stays off until the dialog is answered
+    confirmSync(x, () => { actions.setSync(m.id, true); const y = fresh(); setSw(syncSw, !!y && y.sync.on); });
+  } });
+  const imgSw = switchEl({ checked: m.sync.images, label: "Include images in what syncs to " + m.name, onChange: (v) => { actions.setImages(m.id, v); fresh(); } });
   put(body, h("p", { class: "srvd-head" }, h("span", { class: "dot " + statusDotClass(m) }), h("b", null, statusText(m))),
     row("Address", m.baseUrl || "not known yet"), row("Version", m.version || "unknown"), row("Protocol level", m.level ? String(m.level) + (m.minLevel ? " (accepts " + m.minLevel + " and up)" : "") : "unknown"),
     row("Live chats", ok ? String(liveCount(m)) : "unknown while not connected"), row("SSH hosts", m.sshHosts.length ? m.sshHosts.join(", ") : "none"),
     h("h3", { class: "srvd-h" }, "Sync"),
     h("div", { class: "msync" }, h("span", { class: "grow" }, "Copy this computer's session records to " + m.name),
-      switchEl({ checked: m.sync.on, label: "Sync session records to " + m.name, onChange: (v) => { actions.setSync(m.id, v); const x = machineOf(actions.list(), m.id); syncLine.textContent = x ? syncText(x) : ""; } })),
-    h("p", { class: "srvd-hint" }, "One way: " + m.name + " can read the copies, never run them. Off until you switch it on, then automatic. Switching it off leaves the copies already there."),
+      syncSw),
+    h("div", { class: "msync" }, h("span", { class: "grow" }, "Include images"), imgSw),
+    h("p", { class: "srvd-hint" }, "One way: " + m.name + " can read the copies, never run them. Off until you switch it on, then automatic. Switching it off leaves the copies already there. Images can't be checked for secrets."),
     syncLine);
   const dlg = modal({ title: m.name, body, foot: [ok || m.status === "revoked" ? null : button("Reconnect", { variant: "primary", onClick: () => { actions.retry(m.id); dlg.close(); } }), button("Close", { onClick: () => dlg.close() })] });
+}
+
+/** The dialog before Sync goes on: what is copied to the Server, one way, and whether images go too (lib/machines.js syncConfirm). yes() runs only on its button. */
+export function confirmSync(m, yes) {
+  const c = syncConfirm(m);
+  const dlg = modal({ title: c.title, body: h("div", { class: "srvd" }, ...c.lines.map((t) => h("p", { class: "srvd-p" }, t))),
+    foot: [button("Cancel", { onClick: () => dlg.close() }), button(c.ok, { variant: "primary", onClick: () => { dlg.close(); yes(); } })] });
+  return dlg;
 }

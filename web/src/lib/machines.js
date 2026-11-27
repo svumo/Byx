@@ -12,7 +12,8 @@
 // never looks like a local terminal id (lib/termData.js isTermId), so nothing that talks to this computer's engine can be handed one by mistake.
 
 /** @typedef {"connected" | "reconnecting" | "offline" | "revoked"} MachineStatus */
-/** @typedef {{ on: boolean, waiting: number, records: number, lastAt: number }} SyncState */
+/** images: the per-Server "Include images" option (spec section 8: on unless switched off; images can't be checked for secrets). */
+/** @typedef {{ on: boolean, images: boolean, waiting: number, records: number, lastAt: number }} SyncState */
 /**
  * A chat on a Linked Server, as the console keeps it (the last copy while the machine is not connected).
  * @typedef {{ id: string, term: string, machine: string, name: string, cwd: string, project: string, status: string, lastAt: number, started: number, account: string }} RemoteChat
@@ -22,8 +23,9 @@
  *   sync: SyncState, sshHosts: string[], chats: RemoteChat[] }} Machine
  */
 /**
- * Where the machines come from. start(push) hands over the whole list now and whenever it changes; stop() ends that. retry and setSync are asks, answered by a push.
- * @typedef {{ start(push: (list: unknown[]) => void): void, stop(): void, retry?(id: string): void, setSync?(id: string, on: boolean): void }} MachineProvider
+ * Where the machines come from. start(push) hands over the whole list now and whenever it changes; stop() ends that. retry, setSync and setImages are asks,
+ * answered by a push. (Starting a chat on a Server has no ask yet: it needs the Linked Server connection, M4. See startRefusal.)
+ * @typedef {{ start(push: (list: unknown[]) => void): void, stop(): void, retry?(id: string): void, setSync?(id: string, on: boolean): void, setImages?(id: string, on: boolean): void }} MachineProvider
  */
 
 export const LOCAL_ID = "local";                          // This computer: never a Linked Server's id
@@ -85,7 +87,7 @@ export function normalizeMachine(m) {
   return {
     id: m.id, name, baseUrl: typeof m.baseUrl === "string" && BASE_RE.test(m.baseUrl) ? m.baseUrl : "", status: STATUSES.includes(m.status) ? m.status : "offline",
     level: num(m.level), minLevel: num(m.minLevel), version: str(m.version, 40), lastSeen: num(m.lastSeen),
-    sync: { on: s.on === true, waiting: num(s.waiting), records: num(s.records), lastAt: num(s.lastAt) }, sshHosts: ssh, chats,
+    sync: { on: s.on === true, images: s.images !== false, waiting: num(s.waiting), records: num(s.records), lastAt: num(s.lastAt) }, sshHosts: ssh, chats,
   };
 }
 
@@ -137,19 +139,22 @@ export function findRemote(list, id) {
 /** Every remote chat id the console knows (the split view keeps these open like local terminals). @param {Machine[]} list */
 export const remoteIds = (list) => (list || []).flatMap((m) => m.chats.map((c) => c.id));
 
+/** The folder key of a Linked Server chat that has no project: never a path on this computer (lib/group.js projectOf can't file it under a local project). */
+export const REMOTE_DIR = "~remote/";
+
 /**
  * Remote chats as the sidebar's session rows (the shape lib/termData.js termRows makes), with `loc` saying where they run.
- * A chat whose project has the same name as one of this computer's projects goes under it; any other goes under its own folder on its own machine: the
- * row's cwd is "<machine id>:<folder>", which never matches a path on this computer (lib/group.js groups by it), so a remote chat never lands in a local folder.
- * While its machine is not connected a chat reads as stopped (a last copy). projects: this computer's projects ({ name }).
- * @param {Machine[]} list @param {{ name: string }[]} [projects]
+ * Grouped by project, not by machine: a chat keeps the project its Server recorded, so chats of one project sit together whichever machine they run on
+ * (with this computer's own chats when a project here has that name; lib/group.js groupSessions), and each row's location tag says which machine.
+ * A chat with no project goes by its folder, the same folder on any Server together, but never with a folder of this computer: the row's cwd is
+ * "~remote/<folder>" (REMOTE_DIR), which never matches a path here. While its machine is not connected a chat reads as stopped (a last copy).
+ * @param {Machine[]} list
  */
-export function remoteRows(list, projects = []) {
-  const names = new Set((projects || []).map((p) => p.name));
+export function remoteRows(list) {
   return (list || []).flatMap((m) => m.chats.map((c) => ({
-    id: c.id, name: c.name, cwd: m.id + ":" + (c.cwd || "home"), running: reachable(m) && c.status === "running", alive: reachable(m) && c.status !== "stopped",
+    id: c.id, name: c.name, cwd: REMOTE_DIR + (c.cwd || "~"), running: reachable(m) && c.status === "running", alive: reachable(m) && c.status !== "stopped",
     cstatus: reachable(m) ? c.status : "stopped", lastAt: c.lastAt || c.started, started: c.started, acc: c.account, kind: "claude", pid: null,
-    project: c.project && names.has(c.project) ? c.project : null, loc: { id: m.id, name: m.name, status: m.status, reach: reachable(m) },
+    project: c.project || null, loc: { id: m.id, name: m.name, status: m.status, reach: reachable(m) },
   })));
 }
 
@@ -173,6 +178,40 @@ export function whereOptions(list) {
     ...(list || []).map((m) => ({ id: m.id, name: m.name, ok: reachable(m), hint: reachable(m) ? liveCount(m) + " live" : statusText(m).split(" ·")[0] || "" }))];
 }
 
+/**
+ * Why a chat can't start on a Linked Server (the New session "where" chip, or one of the Server's ssh hosts in the sidebar). Starting one there needs the
+ * Linked Server connection (M4), which is not built: until it is, every start is refused here and nothing is sent anywhere. ssh: the ssh host, if any.
+ * @param {Machine | null | undefined} m @param {string} [ssh]
+ */
+export function startRefusal(m, ssh = "") {
+  if (!m) return "That Server is no longer linked. Pick where the chat runs.";
+  if (ssh && !m.sshHosts.includes(ssh)) return ssh + " is no longer an SSH host of " + m.name + ".";
+  if (!reachable(m)) return m.name + " is not connected, so a chat can't start there.";
+  return "Starting a chat " + (ssh ? "on " + ssh + " through " : "on ") + m.name + " is not available until this Server is linked.";
+}
+
+/** Switching Sync on asks first (a dialog that says what is copied); switching it off never does. @param {Machine} m @param {boolean} on */
+export const syncNeedsConfirm = (m, on) => !!on && !m.sync.on;
+
+/**
+ * The words of the Sync switch-on dialog: what gets copied to the Server, one way, and whether images go too (only with "Include images" on).
+ * @param {Machine} m @returns {{ title: string, lines: string[], ok: string }}
+ */
+export function syncConfirm(m) {
+  return {
+    title: "Sync to " + m.name + "?",
+    lines: [
+      "This computer's session records (the conversations of the chats you run here) are copied to " + m.name + ", from now on and automatically.",
+      "One way: " + m.name + " can read the copies, never run them, change them or send anything back. Nothing on " + m.name + " is copied here.",
+      m.sync.images ? "Images in those chats are included, because Include images is on. Images can't be checked for secrets: a screenshot can show one."
+        : "Images are not included: Include images is off.",
+      "Text that looks like a key, token or password is replaced before it leaves this computer. Passwords written as plain words and unusual formats can slip through.",
+      "Switching Sync off later stops new copies and leaves the ones already on " + m.name + ".",
+    ],
+    ok: "Start syncing",
+  };
+}
+
 // ---- the store
 
 /**
@@ -194,5 +233,9 @@ export function createMachines({ provider, onChange }) {
     retry(id) { if (on && provider && provider.retry && machineOf(list, id)) provider.retry(id); },
     /** @param {string} id @param {boolean} v */
     setSync(id, v) { if (on && provider && provider.setSync && machineOf(list, id)) provider.setSync(id, !!v); },
+    /** @param {string} id @param {boolean} v */
+    setImages(id, v) { if (on && provider && provider.setImages && machineOf(list, id)) provider.setImages(id, !!v); },
+    /** A new chat on a Linked Server (on one of its ssh hosts with ssh): refused until M4 (startRefusal); never reaches the provider. @param {string} id @param {{ ssh?: string }} [o] */
+    startChat(id, { ssh = "" } = {}) { return { ok: false, error: startRefusal(on ? machineOf(list, id) : null, ssh) }; },
   };
 }

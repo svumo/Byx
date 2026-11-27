@@ -11,7 +11,7 @@ import { openFolderPicker } from "./folderPicker.js";
 import { lockup, byxText } from "../lib/brand.js";
 import { accountList, accountColor, accountOrDefault, baseName, projectOf } from "../lib/group.js";
 import { modelKind } from "../lib/accounts.js";
-import { LOCAL_ID, whereOptions, machineOf, reachable } from "../lib/machines.js";
+import { LOCAL_ID, whereOptions, machineOf, reachable, startRefusal } from "../lib/machines.js";
 import { modelsFor, modelStorageKey, termModel, modelLabel as labelOf, newChatMessage, folderIssue, createStartTracker } from "../lib/newChatModels.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
@@ -53,7 +53,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor }) {
     if (issue) { flash("err", issue); return; }
     if (where !== LOCAL_ID) {      // a chat on a Linked Server: the connection that would start it there is not built yet (M4), so nothing is sent
       const m = st.switching ? machineOf(st.machines, where) : null;
-      flash("err", !m ? "That Server is no longer linked. Pick where the chat runs." : !reachable(m) ? m.name + " is not connected, so a chat can't start there." : "Starting a chat on " + m.name + " is not available yet. Pick This computer to start it here.");
+      flash("err", startRefusal(m) + (m && reachable(m) ? " Pick This computer to start it here." : ""));      // the same words as a start on one of its ssh hosts (ui/sidebarMachines.js)
       return;
     }
     let name = text.replace(/\s+/g, " ").trim();

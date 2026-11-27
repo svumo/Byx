@@ -1,6 +1,7 @@
 // Made-up Linked Servers for building the Server switching UI before pairing and the Linked Server connection exist (M4). Turned on only by the dev flag
-// (lib/machines.js MOCK_KEY) with the setting on, in Byx Desktop. The same three machines as the prototype: Studio (connected, sync on), Build box (offline,
-// sync on, 3 records waiting) and Pi lab (connected, sync off). Nothing here touches the network; no timers run unless an event below is called.
+// (lib/machines.js MOCK_KEY) with the setting on, in Byx Desktop. The same three machines as the prototype: Studio (connected, sync on, ssh host gpu-box),
+// Build box (offline, sync on without images, 3 records waiting, ssh host ci-runner) and Pi lab (connected, sync off). Chats of one project (app, homelab)
+// run on several of them. Nothing here touches the network; no timers run unless an event below is called.
 //
 // Events for trying the states by hand: the provider's sim object, also on window.__byxMockServers while the mock is on (needs(), drop(), back(), offline(), revoke()).
 
@@ -10,20 +11,20 @@ const MIN = 60 * 1000, HOUR = 60 * MIN;
 function initial(now) {
   return [
     { id: "studio", name: "Studio", baseUrl: "https://studio.example.ts.net", status: "connected", level: 1, minLevel: 1, version: "1.4.0", lastSeen: now,
-      sync: { on: true, waiting: 0, records: 14, lastAt: now - 2 * MIN }, sshHosts: ["gpu-box"],
+      sync: { on: true, images: true, waiting: 0, records: 14, lastAt: now - 2 * MIN }, sshHosts: ["gpu-box"],
       chats: [
         { id: "t1", name: "Fix the flaky upload test", cwd: "~/src/app", project: "app", status: "running", lastAt: now, started: now - HOUR, account: "main" },
         { id: "t2", name: "Migrate the backup script", cwd: "~/src/homelab", project: "homelab", status: "needs_you", lastAt: now - 6 * MIN, started: now - 2 * HOUR, account: "main" },
         { id: "t3", name: "Nightly link checker", cwd: "~/src/website", project: "website", status: "idle", lastAt: now - 3 * HOUR, started: now - 5 * HOUR, account: "spare" },
       ] },
     { id: "build", name: "Build box", baseUrl: "https://build.example.ts.net", status: "offline", level: 1, minLevel: 1, version: "1.3.2", lastSeen: now - 2 * HOUR,
-      sync: { on: true, waiting: 3, records: 9, lastAt: now - 2 * HOUR }, sshHosts: [],
+      sync: { on: true, images: false, waiting: 3, records: 9, lastAt: now - 2 * HOUR }, sshHosts: ["ci-runner"],
       chats: [
         { id: "t1", name: "Release build 1.4", cwd: "~/src/app", project: "app", status: "running", lastAt: now - 2 * HOUR, started: now - 3 * HOUR, account: "main" },
         { id: "t4", name: "Bench the installer size", cwd: "~/src/app", project: "app", status: "idle", lastAt: now - 24 * HOUR, started: now - 26 * HOUR, account: "main" },
       ] },
     { id: "pi", name: "Pi lab", baseUrl: "https://pi.example.ts.net", status: "connected", level: 1, minLevel: 1, version: "1.4.0", lastSeen: now,
-      sync: { on: false, waiting: 0, records: 0, lastAt: 0 }, sshHosts: [],
+      sync: { on: false, images: true, waiting: 0, records: 0, lastAt: 0 }, sshHosts: [],
       chats: [{ id: "t1", name: "Sensor logger tweaks", cwd: "~/src/homelab", project: "homelab", status: "idle", lastAt: now - 48 * HOUR, started: now - 50 * HOUR, account: "spare" }] },
   ];
 }
@@ -62,5 +63,6 @@ export function createMockProvider({ now = () => Date.now(), setTimer = (fn, ms)
       later(() => { const x = at(id); if (x && x.status === "reconnecting") { back(x); send(); } }, 1600);
     },
     setSync(id, on) { const m = at(id); if (!m) return; m.sync.on = on; if (on && m.status === "connected") m.sync.lastAt = now(); send(); },
+    setImages(id, on) { const m = at(id); if (!m) return; m.sync.images = on; send(); },
   };
 }

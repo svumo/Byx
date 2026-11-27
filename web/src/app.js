@@ -36,7 +36,7 @@ import { setMentionSource } from "./ui/mention.js";
 import { composerFiles } from "./ui/composer.js";
 import { seen } from "./lib/seen.js";
 import { transportMode } from "./lib/transport.js";
-import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteIds, isRemoteId, parseRemoteId, findRemote, needsCount } from "./lib/machines.js";
+import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteIds, isRemoteId, parseRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
 import { createMockProvider } from "./lib/machinesMock.js";
 import { createRemoteChat } from "./ui/remoteChat.js";
 import { createMachineToasts } from "./ui/machineToasts.js";
@@ -136,7 +136,10 @@ export function start(root) {
   // ---- Server switching (Byx Desktop only, behind the Settings switch; lib/machines.js). Until pairing exists (M4) the only source of Linked Servers is the
   // made-up one (lib/machinesMock.js), behind the dev flag; without it the Servers section shows This computer alone.
   let machines = null;
-  const machineActions = { list: () => store.get().machines, retry: (id) => { if (machines) machines.retry(id); }, setSync: (id, on) => { if (machines) machines.setSync(id, on); } };
+  const machineActions = { list: () => store.get().machines, retry: (id) => { if (machines) machines.retry(id); }, setSync: (id, on) => { if (machines) machines.setSync(id, on); },
+    setImages: (id, on) => { if (machines) machines.setImages(id, on); },
+    // an ssh host under a Linked Server: a new chat on it through that Server. Refused until M4 (lib/machines.js startRefusal), said in the toast corner
+    startChat: (id, ssh) => { if (!machines) return; const r = machines.startChat(id, { ssh }), m = machineOf(store.get().machines, id); if (!r.ok) toasts.notice({ key: "start:" + id + ":" + ssh, from: m ? m.name : "Server", title: "Can't start a chat on " + ssh, text: r.error }); } };
   // Open beside from a toast: beside the chat on screen, else beside the last chat you had open (else it just opens)
   const besideLast = (id) => { const last = ls.get("byx.v2.last", ""), cur = curChat() || (isTermId(last) && store.get().v2terms.some((t) => t.id === last) ? last : ""); if (!cur) nav(hashOf(id)); else go(hashOf(id), muxOpen(store.get().mux, id, cur)); };
   const toasts = createMachineToasts({ open: (id) => nav(hashOf(id)), beside: besideLast });
@@ -150,7 +153,7 @@ export function start(root) {
     store.set({ switching: true }); machines.start();
   }
   // The chat rows every list shows: this computer's terminals, then (switching on) the Linked Servers' chats with their location (lib/machines.js remoteRows).
-  function chatRows(st) { return st.switching ? [...termRows(st.v2terms), ...remoteRows(st.machines, st.projects)] : termRows(st.v2terms); }
+  function chatRows(st) { return st.switching ? [...termRows(st.v2terms), ...remoteRows(st.machines)] : termRows(st.v2terms); }
   function onScreenIds() { const st = store.get(); return isMulti(st.mux) ? muxGroups(st.mux).map((g) => g.active) : st.route.dest === "sessions" && st.route.id ? [st.route.id] : []; }
 
   // The sidebar footer shows the account you are acting as: the open terminal chat's own, else the one new chats start on.

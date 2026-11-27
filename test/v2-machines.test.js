@@ -1,6 +1,6 @@
 // Server switching (web/src/lib/machines.js, lib/machinesMock.js): the gate (desktop profile, setting off by default, mock only behind the dev flag),
 // the Linked Server data model, remote chat ids, the rows, toasts and "where" choices it feeds, and the split view holding chats from any machine.
-const test = require("node:test"), assert = require("node:assert/strict"), path = require("path"), { pathToFileURL } = require("url");
+const test = require("node:test"), assert = require("node:assert/strict"), fs = require("fs"), path = require("path"), { pathToFileURL } = require("url");
 const load = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", f)).href);
 const NOW = 1_800_000_000_000;
 
@@ -37,7 +37,7 @@ test("a provider's list is cleaned: bad machines and chats dropped, unknown stat
   assert.deepEqual(list.map((m) => m.id), ["studio", "old"]);
   const [s, o] = list;
   assert.equal(s.name, "Studio"); assert.equal(s.level, 2); assert.equal(s.minLevel, 1); assert.deepEqual(s.sshHosts, ["gpu"]);
-  assert.deepEqual(s.sync, { on: true, waiting: 2, records: 0, lastAt: 0 });
+  assert.deepEqual(s.sync, { on: true, images: true, waiting: 2, records: 0, lastAt: 0 });
   assert.deepEqual(s.chats.map((c) => [c.id, c.term, c.machine, c.status, c.lastAt]), [["studio~t1", "t1", "studio", "needs_you", 0], ["studio~t2", "t2", "studio", "idle", 0]]);
   assert.equal(o.baseUrl, "", "only an https base URL is kept");
   assert.equal(o.status, "offline", "an unknown status reads as offline (read only)");
@@ -60,20 +60,22 @@ test("reading a machine: counts, connection and sync in words, the dot", async (
   assert.equal(M.reachable({ ...on, status: "reconnecting" }), false);
 });
 
-test("sidebar rows: remote chats with their location; a last copy reads as stopped; projects join by name", async () => {
+test("sidebar rows: remote chats with their location; a last copy reads as stopped; each keeps its project", async () => {
   const M = await load("machines.js");
   const list = M.normalizeMachines([
     { id: "a", name: "A", status: "connected", chats: [{ id: "t1", name: "One", cwd: "~/src/byx", project: "byx", status: "running", lastAt: 5 }, { id: "t2", project: "elsewhere", status: "idle", started: 3 }] },
     { id: "b", name: "B", status: "offline", chats: [{ id: "t1", status: "running" }] },
   ]);
-  const rows = M.remoteRows(list, [{ name: "byx" }]);
+  const rows = M.remoteRows(list);
   assert.deepEqual(rows.map((r) => [r.id, r.cstatus, r.alive, r.project, r.loc.name, r.loc.reach]),
-    [["a~t1", "running", true, "byx", "A", true], ["a~t2", "idle", true, null, "A", true], ["b~t1", "stopped", false, null, "B", false]]);
+    [["a~t1", "running", true, "byx", "A", true], ["a~t2", "idle", true, "elsewhere", "A", true], ["b~t1", "stopped", false, null, "B", false]]);
   assert.equal(rows[1].lastAt, 3, "no lastAt: when it started");
-  assert.equal(rows[0].cwd, "a:~/src/byx", "grouped by a folder key no local path can match");
+  assert.equal(rows[0].cwd, M.REMOTE_DIR + "~/src/byx", "a folder key no local path can match");
   const G = await load("group.js"), local = [{ name: "mine", path: "~/src/other" }];
   const g = G.groupSessions(M.remoteRows(M.normalizeMachines([{ id: "a", name: "A", status: "connected", chats: [{ id: "t1", cwd: "~/src/other", project: "notlocal" }] }]), local), local);
-  assert.deepEqual([g.groups.length, g.others.map((o) => o.name)], [0, ["other"]], "same folder as a local project, other project name: not filed under the local project");
+  assert.deepEqual([g.groups.map((x) => x.name), g.others.length], [["notlocal"], 0], "same folder as a local project, other project name: under its own project, not the local one");
+  const g2 = G.groupSessions(M.remoteRows(M.normalizeMachines([{ id: "a", name: "A", status: "connected", chats: [{ id: "t1", cwd: "~/src/other" }] }])), local);
+  assert.deepEqual([g2.groups.length, g2.others.map((o) => o.name)], [0, ["other"]], "same folder as a local project, no project: not filed under the local project");
   assert.deepEqual(M.remoteIds(list), ["a~t1", "a~t2", "b~t1"]);
   assert.equal(M.findRemote(list, "a~t2").machine.id, "a"); assert.equal(M.findRemote(list, "a~t9"), null); assert.equal(M.findRemote(list, "t1"), null);
 });
@@ -143,4 +145,97 @@ test("the split view holds chats from any machine: a remote id opens, tabs, save
   assert.deepEqual(X.allIds(X.readMux(X.saveMux(m))), X.allIds(m), "kept across a reload");
   assert.equal(X.open(X.emptyMux(), "nope~x", "t1").ids.length, 0, "not a chat id: refused");
   const p = X.prune(m, ["t1"]); assert.ok(!X.allIds(p.mux).some((id) => id.includes("~")), "switching off (or a Server that went away) closes its chats"); assert.equal(p.last, "t1", "back to the one local chat");
+});
+
+test("chats are grouped by project, not by machine: one project's chats sit together with each one's location tag", async () => {
+  const M = await load("machines.js"), G = await load("group.js");
+  const list = M.normalizeMachines([
+    { id: "studio", name: "Studio", status: "connected", chats: [{ id: "t1", cwd: "~/src/app", project: "app", status: "running", lastAt: 9 }, { id: "t2", cwd: "~/src/homelab", project: "homelab", lastAt: 5 }, { id: "t3", cwd: "~/scratch", lastAt: 4 }] },
+    { id: "build", name: "Build box", status: "offline", chats: [{ id: "t1", cwd: "/srv/app", project: "app", lastAt: 8 }] },
+    { id: "pi", name: "Pi lab", status: "connected", chats: [{ id: "t1", cwd: "~/src/homelab", project: "homelab", lastAt: 3 }, { id: "t2", cwd: "~/scratch", lastAt: 2 }] },
+  ]);
+  const local = [{ name: "app", path: "/home/me/src/app" }, { name: "byx", path: "/home/me/src/byx" }];
+  const mine = [{ id: "t5", name: "Mine", cwd: "/home/me/src/app", alive: true, lastAt: 7 }, { id: "t6", cwd: "/home/me/scratch", alive: true, lastAt: 1 }];
+  const g = G.groupSessions([...mine, ...M.remoteRows(list)], local);
+  const byName = (gs) => Object.fromEntries(gs.map((x) => [x.name, x.sessions.map((s) => s.id)]));
+  assert.deepEqual(byName(g.groups), { app: ["studio~t1", "t5", "build~t1"], homelab: ["studio~t2", "pi~t1"] },
+    "app: this computer's chat and the chats on Studio and Build box together; homelab (no folder here) from Studio and Pi lab together");
+  const app = g.groups.find((x) => x.name === "app"), home = g.groups.find((x) => x.name === "homelab");
+  assert.deepEqual(app.sessions.map((s) => (s.loc ? s.loc.name : "here")), ["Studio", "here", "Build box"], "each row still says where it runs (the offline one last: not live)");
+  assert.equal(app.key, G.norm("/home/me/src/app"), "a Server's chat of a project here files under that project");
+  assert.notEqual(home.key, "", "a project only Servers have gets a key of its own");
+  assert.deepEqual(g.empty.map((p) => p.name), ["byx"]);
+  const others = g.others.map((x) => [x.name, x.sessions.map((s) => s.id)]);
+  assert.deepEqual(others.find(([, ids]) => ids.includes("studio~t3")), ["scratch", ["studio~t3", "pi~t2"]], "a folder with no project: the same folder on any Server together");
+  assert.ok(!others.some(([, ids]) => ids.includes("t6") && ids.length > 1), "but never with a folder of this computer");
+  assert.equal(G.startsHere(app), true, "+ New chat on a project that is here");
+  assert.equal(G.startsHere(home), false, "no + New chat on a project only Servers have: it would start a local chat in some other folder");
+  assert.equal(G.startsHere({ project: true, path: "", sessions: [{ id: "t1" }] }), true, "a chat of this computer with a project not listed keeps its +");
+  const two = G.groupSessions([...M.remoteRows(M.normalizeMachines([{ id: "a", name: "A", status: "connected", chats: [{ id: "t1", project: "one" }, { id: "t2", project: "two" }] }]))], []);
+  assert.deepEqual(two.groups.map((x) => x.name).sort(), ["one", "two"], "two projects only Servers have stay two groups");
+});
+
+test("Sync: switching it on asks first and says what is copied, one way, and whether images go; switching it off never asks", async () => {
+  const M = await load("machines.js");
+  const [off, on, noImg] = M.normalizeMachines([
+    { id: "a", name: "Studio", status: "connected", sync: { on: false } },
+    { id: "b", name: "Build box", status: "connected", sync: { on: true } },
+    { id: "c", name: "Pi lab", status: "connected", sync: { on: false, images: false } },
+  ]);
+  assert.equal(off.sync.images, true, "Include images is on unless the Server's state says off (spec section 8)");
+  assert.equal(noImg.sync.images, false);
+  assert.equal(M.syncNeedsConfirm(off, true), true, "on: asks");
+  assert.equal(M.syncNeedsConfirm(on, false), false, "off: no question");
+  assert.equal(M.syncNeedsConfirm(on, true), false, "already on: nothing to ask");
+  const c = M.syncConfirm(off), all = c.lines.join(" ");
+  assert.equal(c.title, "Sync to Studio?"); assert.equal(c.ok, "Start syncing");
+  assert.match(all, /session records/); assert.match(all, /One way: Studio can read the copies, never run them/);
+  assert.match(all, /Images in those chats are included, because Include images is on/); assert.match(all, /can't be checked for secrets/);
+  assert.match(all, /can slip through/, "the known misses of the secret filter are said before it goes on");
+  assert.match(M.syncConfirm(noImg).lines.join(" "), /Images are not included: Include images is off/);
+  assert.doesNotMatch(M.syncConfirm(noImg).lines.join(" "), /are included/);
+});
+
+test("Sync on asks in the UI: the switch stays off until the dialog's button, and off goes straight through", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "sidebarMachines.js"), "utf8");
+  assert.ok(src.includes("if (!syncNeedsConfirm(x, v)) { actions.setSync(m.id, v);"), "off (or already on): set at once");
+  assert.ok(src.includes("setSw(syncSw, false);      // stays off until the dialog is answered"), "on: the switch flips back while the dialog asks");
+  assert.ok(/confirmSync\(x, \(\) => \{ actions\.setSync\(m\.id, true\)/.test(src), "only the dialog's yes switches it on");
+  assert.ok(src.includes('button("Cancel", { onClick: () => dlg.close() }), button(c.ok, { variant: "primary", onClick: () => { dlg.close(); yes(); } })'), "Cancel (or Esc, or a click outside) leaves it off");
+  assert.ok(src.includes('"Include images"') && src.includes("actions.setImages(m.id, v)"), "the Include images option is in the Server's details");
+});
+
+test("a Server's ssh hosts are clickable: a new chat on that host through that Server, refused until the Server is linked, nothing sent", async () => {
+  const M = await load("machines.js"), { createMockProvider } = await load("machinesMock.js");
+  const [studio, build] = M.normalizeMachines([
+    { id: "studio", name: "Studio", status: "connected", sshHosts: ["gpu-box"] }, { id: "build", name: "Build box", status: "offline", sshHosts: ["ci-runner"] }]);
+  assert.equal(M.startRefusal(studio, "gpu-box"), "Starting a chat on gpu-box through Studio is not available until this Server is linked.");
+  assert.equal(M.startRefusal(studio), "Starting a chat on Studio is not available until this Server is linked.", "the where chip's start says the same");
+  assert.equal(M.startRefusal(build, "ci-runner"), "Build box is not connected, so a chat can't start there.");
+  assert.equal(M.startRefusal(studio, "other"), "other is no longer an SSH host of Studio.");
+  assert.equal(M.startRefusal(null, "gpu-box"), "That Server is no longer linked. Pick where the chat runs.");
+  // the store: every start is refused and none reaches the provider (no network call; M4 adds the real one)
+  const p = createMockProvider({ setTimer: () => { throw new Error("no timer"); }, clearTimer: () => {} }), asked = [];
+  const spy = new Proxy(p, { get: (t, k) => { if (typeof t[k] === "function" && !["start", "stop"].includes(String(k))) asked.push(String(k)); return t[k]; } });
+  const s = M.createMachines({ provider: spy, onChange: () => {} });
+  assert.deepEqual(s.startChat("studio", { ssh: "gpu-box" }), { ok: false, error: "That Server is no longer linked. Pick where the chat runs." }, "not started: no Server");
+  s.start();
+  assert.deepEqual(s.startChat("studio", { ssh: "gpu-box" }), { ok: false, error: "Starting a chat on gpu-box through Studio is not available until this Server is linked." });
+  assert.deepEqual(s.startChat("build", { ssh: "ci-runner" }).error, "Build box is not connected, so a chat can't start there.");
+  assert.deepEqual(asked, [], "the provider is never asked to start anything");
+  assert.deepEqual(M.machineOf(s.list(), "studio").sshHosts, ["gpu-box"]);
+  const ui = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "sidebarMachines.js"), "utf8"), app = fs.readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8");
+  assert.ok(ui.includes('h("button", { class: "srv srv-ssh", type: "button", title: "New chat on " + a + ", through " + m.name') && ui.includes("onClick: () => actions.startChat(m.id, a)"), "each ssh host row is a button");
+  assert.ok(app.includes("machines.startChat(id, { ssh })") && app.includes("toasts.notice("), "a refusal shows in the toast corner");
+  const nc = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "newChat.js"), "utf8");
+  assert.ok(nc.includes("startRefusal(m)"), "New session's where chip uses the same refusal");
+});
+
+test("the mock provider: Include images is kept per Server", async () => {
+  const M = await load("machines.js"), { createMockProvider } = await load("machinesMock.js");
+  let list = []; const s = M.createMachines({ provider: createMockProvider(), onChange: (l) => { list = l; } });
+  s.start();
+  assert.deepEqual(list.map((m) => [m.id, m.sync.images, m.sshHosts]), [["studio", true, ["gpu-box"]], ["build", false, ["ci-runner"]], ["pi", true, []]]);
+  s.setImages("studio", false); assert.equal(M.machineOf(list, "studio").sync.images, false);
+  s.stop();
 });

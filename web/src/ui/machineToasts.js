@@ -1,5 +1,5 @@
 // "Needs you" from a Linked Server (Server switching): a small card at the bottom right with Open and Open beside, at most three at once, newest on top.
-// A chat that is already on screen gets none. (When Byx Desktop is in the tray the shell's native notification is the way; how a Server's "needs you"
+// A chat that is already on screen gets none. The same corner also says why something asked of a Server didn't happen (notice: a refused start), until dismissed. (When Byx Desktop is in the tray the shell's native notification is the way; how a Server's "needs you"
 // reaches the shell is not built yet.)
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
@@ -9,7 +9,8 @@ const MAX = 3;
 /** open(id): show the chat. beside(id): open it beside the one on screen. */
 export function createMachineToasts({ open, beside }) {
   const el = h("div", { class: "mtoasts", role: "region", "aria-label": "Notifications from Servers", "aria-live": "polite" });
-  /** @type {{ id: string, node: HTMLElement }[]} */ let shown = [];
+  /** @type {{ id: string, node: HTMLElement, note?: boolean }[]} */ let shown = [];
+  const keepMax = () => { while (shown.length > MAX) { const old = /** @type {{ node: HTMLElement }} */ (shown.pop()); old.node.remove(); } };
   const drop = (id) => { const t = shown.find((x) => x.id === id); if (t) { t.node.remove(); shown = shown.filter((x) => x !== t); } };
   return {
     el,
@@ -25,11 +26,21 @@ export function createMachineToasts({ open, beside }) {
             h("button", { class: "btn btn--sm btn--primary", type: "button", onClick: () => { drop(c.id); open(c.id); } }, "Open"),
             h("button", { class: "btn btn--sm", type: "button", onClick: () => { drop(c.id); beside(c.id); } }, "Open beside")));
         el.prepend(node); shown.unshift({ id: c.id, node });
-        while (shown.length > MAX) { const old = /** @type {{ node: HTMLElement }} */ (shown.pop()); old.node.remove(); }
+        keepMax();
       }
     },
-    /** A chat that is on screen, gone, or no longer waiting loses its card. keep(id) -> still worth a card. */
-    prune(keep) { for (const t of [...shown]) if (!keep(t.id)) drop(t.id); },
+    /** A card that only tells something: from (the Server's name), title, text. The same key again replaces the card. */
+    notice({ key, from, title, text }) {
+      const id = "note:" + key;
+      drop(id);
+      const node = h("div", { class: "mtoast mtoast--note", role: "status" },
+        h("div", { class: "mtoast-r1" }, icon("server", 13), h("span", { class: "grow" }, from), h("button", { class: "iconbtn mtoast-x", type: "button", "aria-label": "Dismiss", title: "Dismiss", onClick: () => drop(id) }, icon("x", 13))),
+        h("b", { class: "mtoast-t" }, title), h("p", { class: "mtoast-p" }, text));
+      el.prepend(node); shown.unshift({ id, node, note: true });
+      keepMax();
+    },
+    /** A chat that is on screen, gone, or no longer waiting loses its card. keep(id) -> still worth a card. Notices stay until dismissed. */
+    prune(keep) { for (const t of [...shown]) if (!t.note && !keep(t.id)) drop(t.id); },
     clear() { for (const t of [...shown]) drop(t.id); },
   };
 }
