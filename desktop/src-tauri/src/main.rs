@@ -1,6 +1,6 @@
-// Byx Desktop's shell (spec section 4): the tray, the window with the bundled Web console, the supervised engine (engine.rs) and the shell's own
-// engine connection for native notifications (notify.rs). On Windows it is also the chats' BROWSER: a copy started with one address hands it to the
-// running shell, which opens it outside the engine's job object (policy::start_kind, on_second_launch).
+// Byx Desktop's shell (spec section 4): the tray, the window with the bundled Web console, the supervised engine (engine.rs), the shell's own
+// engine connection for native notifications (notify.rs) and updates when the person asks for them (update.rs). On Windows it is also the chats'
+// BROWSER: a copy started with one address hands it to the running shell, which opens it outside the engine's job object (policy::start_kind, on_second_launch).
 // Closing the window destroys the webview (the app stays in the tray, the engine and chats keep running); Quit stops the engine.
 // Hardening (spec 6): the window shows only the bundled console (navigation lock, no new windows), every IPC message passes the isolation app (desktop/isolation),
 // and it may call only the commands in policy::COMMANDS: open_external (a checked https link in the system browser) and Settings' start at login and Quit.
@@ -8,6 +8,7 @@
 mod engine;
 mod notify;
 mod policy;
+mod update;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -280,16 +281,20 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         // start at login, off by default: an OS login item that starts Byx with --tray (set from the tray or Settings, never on its own)
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--tray"])))
+        // endpoint and public key from tauri.conf.json (plugins.updater); used from Rust only (update.rs), the window has no updater permission
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // the allow-list: exactly policy::COMMANDS (build.rs and capabilities/default.json grant the same set)
         .invoke_handler(tauri::generate_handler![open_external, start_at_login, set_start_at_login, quit_app])
         .setup(move |app| {
             let eng = Arc::new(engine::Engine::new(engine::Layout::new(app.handle())?)?);
             app.manage(Arc::clone(&eng));
             let open = MenuItem::with_id(app, "open", "Open Byx", true, None::<&str>)?;
+            let version = MenuItem::with_id(app, "version", format!("Byx Desktop {}", app.package_info().version), false, None::<&str>)?;
+            let check = MenuItem::with_id(app, "update", "Check for updates", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Byx", true, None::<&str>)?;
             let login = CheckMenuItem::with_id(app, "login", "Start at login, in the tray", true, app.autolaunch().is_enabled().unwrap_or(false), None::<&str>)?;
             app.manage(LoginItem(login.clone()));
-            let menu = Menu::with_items(app, &[&open, &login, &quit_item])?;
+            let menu = Menu::with_items(app, &[&open, &version, &check, &login, &quit_item])?;
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().cloned().ok_or("byx desktop: no app icon")?)
                 .tooltip("Byx: starting")
@@ -297,6 +302,7 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, ev| match ev.id().as_ref() {
                     "open" => open_window(app),
+                    "update" => update::check_now(app),
                     "quit" => quit(app),
                     // the opposite of what the OS has (the click's own flip of the check mark is put right by set_login_start)
                     "login" => {

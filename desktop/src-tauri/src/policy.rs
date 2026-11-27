@@ -1,6 +1,6 @@
 //! The shell's pure rules: the restart budget, reading the engine's ready line, the engine's node flags, the navigation lock, the links that may open in the
 //! system browser, the commands the window may call, which log lines are kept, the console's hand-off script, the shell's own engine connection (the WS
-//! ticket request and answer, the v2_notify message), what Quit asks, and a chat's browser open.
+//! ticket request and answer, the v2_notify message), what Quit asks, a chat's browser open, and the no-downgrade rule for updates.
 //! Kept apart from the window and the engine so `cargo test` checks them on any machine.
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -232,6 +232,18 @@ pub fn start_kind(args: &[String]) -> Start<'_> {
     if plain && !host.is_empty() && !host.starts_with('@') { Start::OpenUrl(a) } else { Start::BadUrl }
 }
 
+/// The no-downgrade rule (spec 6, update channel): an offered update is taken only when its version is strictly newer than the installed one. The same
+/// version again (an old latest.json served again: a replay) and any older one are refused, and so is a version that is not semver. Build metadata
+/// (`+...`) does not make a version newer. The updater's own comparison says the same and is not overridden (`allowDowngrades` stays off); this is the
+/// shell's own check, before anything is downloaded. scripts/release/lib.js isNewer is the same rule for the release scripts.
+pub fn offer_is_newer(installed: &str, offered: &str) -> bool {
+    let parse = |v: &str| semver::Version::parse(v.trim().strip_prefix('v').unwrap_or(v.trim())).ok();
+    match (parse(installed), parse(offered)) {
+        (Some(i), Some(o)) => (o.major, o.minor, o.patch, &o.pre) > (i.major, i.minor, i.patch, &i.pre),
+        _ => false,
+    }
+}
+
 /// How long the shell's own connection waits before it tries again after `fails` failures in a row: 0.5 s, doubling, at most 30 s.
 pub fn backoff(fails: u32) -> Duration {
     Duration::from_millis(500u64.saturating_mul(1u64 << fails.min(6)).min(30_000))
@@ -453,6 +465,30 @@ mod tests {
     fn setup_address_never_reaches_the_log() {
         assert!(!keep_in_log("SETUP REQUIRED: the second factor is not set up ..."));
         assert!(keep_in_log("byx on 127.0.0.1:51234"));
+    }
+
+    #[test]
+    fn only_a_newer_version_is_an_update() {
+        assert!(offer_is_newer("1.3.0", "1.3.1"));
+        assert!(offer_is_newer("1.3.0", "1.4.0"));
+        assert!(offer_is_newer("1.3.9", "2.0.0"));
+        assert!(offer_is_newer("1.3.1-smoke.1", "1.3.1"), "a smoke build updates to its release");
+        assert!(offer_is_newer("v1.3.0", "1.3.1"));
+    }
+
+    #[test]
+    fn refuses_a_downgrade_or_the_same_version_again() {
+        for (installed, offered) in [("1.3.1", "1.3.0"), ("1.3.1", "0.9.9"), ("2.0.0", "1.99.99"), ("1.3.1", "1.3.1"), ("1.3.1", "v1.3.1"),
+                                     ("1.3.1", "1.3.1-rc.1"), ("1.3.1", "1.3.1+rebuild"), ("1.3.1", "1.3.1+zzz")] {
+            assert!(!offer_is_newer(installed, offered), "{installed} -> {offered}");
+        }
+    }
+
+    #[test]
+    fn refuses_what_is_not_a_version() {
+        for (installed, offered) in [("1.3.0", ""), ("1.3.0", "1.4"), ("1.3.0", "latest"), ("1.3.0", "99999999999999999999.0.0"), ("", "1.3.1"), ("junk", "9.9.9")] {
+            assert!(!offer_is_newer(installed, offered), "{installed:?} -> {offered:?}");
+        }
     }
 
     #[test]

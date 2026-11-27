@@ -35,7 +35,9 @@ test("a CSP is set: own origin only, the engine on loopback, nothing remote", ()
     assert.notEqual(src, "*", k + " allows everything");
   }
   assert.equal(conf.app.security.dangerousDisableAssetCspModification, undefined);
-  assert.equal(JSON.stringify(conf).match(/https?:\/\/(?!127\.0\.0\.1|ipc\.localhost|schema\.tauri\.app)[^"\s]*/), null, "no remote URL anywhere in the config");
+  const { endpoints, ...rest } = conf.plugins.updater;
+  assert.equal(JSON.stringify({ ...conf, plugins: { ...conf.plugins, updater: rest } }).match(/https?:\/\/(?!127\.0\.0\.1|ipc\.localhost|schema\.tauri\.app)[^"\s]*/), null, "no remote URL anywhere in the config but the update feed");
+  assert.equal(endpoints.length, 1);
 });
 
 test("the main window's capability grants no Tauri or plugin API, only Byx's own allow-listed commands", () => {
@@ -67,7 +69,7 @@ test("Tauri hardening: isolation pattern, no global API, no asset protocol, no d
   const feats = /^tauri = \{[^}]*features = \[([^\]]*)\]/m.exec(cargo);
   assert.ok(feats, "tauri features in Cargo.toml");
   assert.deepEqual(feats[1].split(",").map((s) => s.trim().replace(/"/g, "")).sort(), ["isolation", "tray-icon"], "isolation on; no devtools, protocol-asset or unstable feature");
-  assert.ok(!/tauri-plugin-(shell|fs|http|updater|opener)/.test(cargo), "no plugin that gives the window a shell, files, http or an opener");
+  assert.ok(!/tauri-plugin-(shell|fs|http|opener)/.test(cargo), "no plugin that gives the window a shell, files, http or an opener (the updater runs from Rust only, no permission)");
   const iso = path.resolve(tauri, sec.pattern.options.dir);
   assert.match(fs.readFileSync(path.join(iso, "index.html"), "utf8"), /<script src="index\.js"><\/script>/);
   assert.match(fs.readFileSync(path.join(iso, "index.js"), "utf8"), /window\.__TAURI_ISOLATION_HOOK__ = /);
@@ -176,4 +178,30 @@ test("start at login (spec 4.4): the official autostart plugin starting Byx with
   assert.match(main, /tauri_plugin_autostart::init\(MacosLauncher::LaunchAgent, Some\(vec!\["--tray"\]\)\)/);
   assert.match(main, /let tray_only = std::env::args(_os)?\(\)\.any\(\|a\| a == "--tray"\)/, "--tray starts without the window");
   assert.equal(main.match(/\.enable\(\)/g).length, 1, "enabled in one place only: set_login_start, which the tray item and the Settings switch call");
+});
+
+test("updates: the fixed desktop-updates feed over https, signature and signed version required, no downgrades, no updater API for the window", () => {
+  const u = conf.plugins.updater;
+  const L = require("../scripts/release/lib");
+  assert.deepEqual(u.endpoints, ["https://github.com/svumo/Byx/releases/download/desktop-updates/latest.json"]);
+  assert.deepEqual(u.endpoints, [L.updatesUrl("svumo/Byx")], "the release scripts publish where the app looks");
+  assert.equal(u.requireSignedVersion, true, "a signature must name the version latest.json announces (no old artefact under a new number)");
+  for (const k of ["allowDowngrades", "dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts", "dangerousAcceptInvalidHostnames"]) assert.equal(u[k], undefined, k);
+  assert.equal(u.windows.installMode, "passive");
+  assert.ok(!JSON.stringify(cap).includes("updater"), "the window gets no updater:* permission (spec 4: checks run from Rust only)");
+  assert.equal(conf.bundle.createUpdaterArtifacts, false, "build hosts never hold the update key: artefacts are signed by scripts/release/release.js sign");
+  assert.deepEqual(conf.bundle.linux.rpm.compression, { type: "xz", level: 9 });
+  assert.match(rust("main.rs"), /tauri_plugin_updater::Builder::new\(\)\.build\(\)/);
+  assert.match(rust("update.rs"), /policy::offer_is_newer\(&installed, &update\.version\)/, "the shell's own no-downgrade check runs before the download");
+  assert.doesNotMatch(rust("update.rs"), /version_comparator|default_version_comparator/, "the updater's own comparison is not overridden");
+});
+
+test("the committed update pubkey is the TEST key, marked as such: the release scripts refuse it unless --test-key", () => {
+  const L = require("../scripts/release/lib");
+  const u = conf.plugins.updater;
+  assert.equal(L.keyId(u.pubkey), L.TEST_KEY_ID);
+  assert.ok(L.usesTestKey(conf));
+  assert.match(u._TEST_KEY_WARNING, /TEST-ONLY KEY.*MUST be replaced by the owner's real update key.*before any public release/);
+  assert.ok(u._TEST_KEY_WARNING.includes(L.TEST_KEY_ID));
+  assert.match(Buffer.from(u.pubkey, "base64").toString(), /^untrusted comment: minisign public key: [0-9A-F]{16}\nRW/);
 });
