@@ -1,4 +1,4 @@
-// Per-profile features (Byx Desktop spec, section 5 step 6): the desktop profile has no Web Push (a notification goes to the connected window as a v2_notify message through the
+// Per-profile features (Byx Desktop spec, section 5 step 6): the desktop profile has no Web Push (a notification goes to the app's shell as a v2_notify message through the
 // pushSender seam), its Security screen is the audit log only, and on both profiles the ssh host list is called "SSH hosts" while its API and stored keys stay as they were.
 // The regression line: with no profile, push, security and the ssh host routes answer exactly as before.
 const test = require("node:test");
@@ -69,10 +69,11 @@ test("createV2 with no profile (the regression line): Web Push as before, throug
   const g = await r.call("GET", "/api/v2/security"); assert.equal(g.code, 200); assert.equal(g.body.profile, undefined); assert.ok(Array.isArray(g.body.checklist)); assert.equal(g.body.panicReady, true);
 });
 
-test("server.js wires the desktop profile's pushSender to a v2_notify broadcast and takes the panic switch away; a Server keeps Web Push and panic", () => {
+test("server.js wires the desktop profile's pushSender to a v2_notify for the shell's own sockets only and takes the panic switch away; a Server keeps Web Push and panic", () => {
   const src = read("server.js");
-  assert.match(src, /pushSender: PROFILE === "desktop" \? \(_sub, payload\) => \{ if \(!bcast\(\{ type: "v2_notify", \.\.\.JSON\.parse\(payload\) \}\)\) throw Object\.assign\(new Error\("no window connected"\), \{ code: "no_window" \}\); \} : null/);
-  assert.match(src, /const bcast = \(o\) => \{[^\n]*return n; \}/, "bcast says how many sockets it reached");
+  assert.match(src, /pushSender: PROFILE === "desktop" \? \(_sub, payload\) => \{ if \(!bcastTo\(shellClients, \{ type: "v2_notify", \.\.\.JSON\.parse\(payload\) \}\)\) throw Object\.assign\(new Error\([^)]*\), \{ code: "no_window" \}\); \} : null/);
+  assert.match(src, /const bcastTo = \(set, o\) => \{[^\n]*return n; \}/, "bcastTo says how many sockets it reached");
+  assert.match(src, /if \(DESKTOP && GATE\.fromShell\(req\)\) \{ shellClients\.add\(ws\); ws\.on\("close", \(\) => shellClients\.delete\(ws\)\); \}/, "a /ws from the shell (no browser headers) is one of the shell's");
   assert.match(src, /panic: PROFILE === "desktop" \? null : \(o\) => panicNow\(o\)/);
   const P2 = read("src/protocol.ts"); assert.match(P2, /type: "v2_notify"; kind: "needs_you" \| "failed" \| "review" \| "finished"; title: string; body: string; url: string; tag: string/);
 });

@@ -31,7 +31,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   const settings = createSettings({ file: path.join(dataDir, "settings.json"), log });
   const prompts = createPrompts({ file: path.join(dataDir, "prompts.json"), log });
   // ---- terminal bridge and web push (lane D2, contract in v2/terminal-bridge.README.md)
-  // The desktop profile has no Web Push: a notification goes through pushSender (server.js: a v2_notify message to the connected window, which shows it natively).
+  // The desktop profile has no Web Push: a notification goes through pushSender (server.js: a v2_notify message to the app's shell, which shows it natively).
   const push = createPush({ dataDir, getPrefs: (login) => settings.notifyPrefs(login), sender: pushSender, local: isDesktop(process.env), log });
   const bridge = terminals ? createBridge({ terms: terminals, dataDir, projScan, bcast, push, log, home, worktreeRoot, accounts: termAccounts, createAccounts, defaultAccount, attachments: store, earlierHistory }) : null;
   let skillCache = { at: 0, v: [] };

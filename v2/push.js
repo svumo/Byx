@@ -31,7 +31,7 @@ function validSubscription(s) {
 
 // sender(subscription, payloadString, options) -> Promise; throws an error with .statusCode when the push service refuses. Default: web-push.
 // local: the desktop profile (src/profile.ts). No Web Push at all: no VAPID keys, no subscriptions, no push service is ever called. notify() checks this computer's own
-// prefs (the "local" login) and hands the payload once to sender(null, payload, options), which tells the connected window (a v2_notify message, see v2/index.js).
+// prefs (the "local" login) and hands the payload once to sender(null, payload, options), which tells the app's shell (a v2_notify message, see v2/index.js).
 function createPush({ dataDir, getPrefs = () => ({ ...NOTIFY_DEFAULTS }), sender = null, local = false, allowEndpoint = okEndpoint, now = Date.now, log = () => {}, subject = process.env.BYX_PUSH_SUBJECT || "mailto:byx@localhost.invalid" }) {
   if (local && typeof sender !== "function") throw new Error("push: the local mode needs a sender");
   const vapidFile = path.join(dataDir, "push-vapid.json"), subsFile = path.join(dataDir, "push-subs.json");

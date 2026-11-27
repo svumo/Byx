@@ -45,7 +45,10 @@ const DIRS = (() => { try { return PLAT.defaultDirs(process.env, { root: __dirna
 const OWN = DIRS.own;
 const HOME = DIRS.home;
 const clients = new Set();
-const bcast = (o) => { const s = JSON.stringify(o); let n = 0; for (const c of clients) if (c.readyState === 1) { c.send(s); n++; } return n; };      // -> how many sockets it reached
+// The desktop profile: the shell's own sockets (desktop/src-tauri/src/notify.rs, gate fromShell), the ones that turn a v2_notify into a native notification. The webview ignores v2_notify.
+const shellClients = new Set();
+const bcastTo = (set, o) => { const s = JSON.stringify(o); let n = 0; for (const c of set) if (c.readyState === 1) { c.send(s); n++; } return n; };      // -> how many sockets it reached
+const bcast = (o) => bcastTo(clients, o);
 const ACC = require("./accounts");                       // the accounts a terminal can be started on (accounts.js): BYX_ACCOUNTS, data/accounts.json, or one default account on ~/.claude
 // Where Byx keeps its own state (terminals.json, settings.json, push subscriptions, the audit log). BYX_DATA overrides it, for tests and for a second copy.
 const DATA = DIRS.data;
@@ -226,7 +229,8 @@ const V2 = require("./v2").createV2({
   panic: PROFILE === "desktop" ? null : (o) => panicNow(o),                              // Security screen: "Cut off access" (v2/security.js); the desktop profile shows the audit log only
   // Notifications: a Server sends Web Push (v2/push.js); the desktop profile has none and tells the connected window instead, which shows a native notification.
   // No window connected (closed to the tray, or reconnecting): it throws, so push.js does not count it as told and a repeat is not held back as a duplicate.
-  pushSender: PROFILE === "desktop" ? (_sub, payload) => { if (!bcast({ type: "v2_notify", ...JSON.parse(payload) })) throw Object.assign(new Error("no window connected"), { code: "no_window" }); } : null,
+  // only the shell shows it: with no shell socket open (it is reconnecting) it was not delivered, so push.js does not hold back its repeat
+  pushSender: PROFILE === "desktop" ? (_sub, payload) => { if (!bcastTo(shellClients, { type: "v2_notify", ...JSON.parse(payload) })) throw Object.assign(new Error("the app's notification connection is not open"), { code: "no_window" }); } : null,
   sysStats: SYS,                                                                         // Settings > Server usage (/api/v2/server-usage, v2_server_usage_sub)
   mcpFile: MCP_FILE, worktreeRoot: WT_ROOT,                                               // Library > MCP and the chats' worktrees: DIRS.own unless BYX_MCP / BYX_WT_ROOT say otherwise
   log: LOG.scoped("v2"),
@@ -344,6 +348,7 @@ tws.on("connection", (ws, req) => {
 wss.on("connection", (ws, req) => {
   const login = String((req && req.headers["tailscale-user-login"]) || "").toLowerCase();
   clients.add(ws);
+  if (DESKTOP && GATE.fromShell(req)) { shellClients.add(ws); ws.on("close", () => shellClients.delete(ws)); }
   ws.send(JSON.stringify({ type: "ver", v: VERSION }));      // the page reloads when this differs from the one it first saw (a deploy, which restarts the server)
   ws.send(JSON.stringify({ type: "csrf", token: GATE.csrfToken(req) }));      // the page puts this in every message that changes anything (SG-3)
   ws.on("close", () => clients.delete(ws));

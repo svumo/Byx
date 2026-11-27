@@ -31,33 +31,46 @@ fn show_window(app: &AppHandle) {
         let _ = w.set_focus();
         return;
     }
+    build_window(app, true);
+}
+
+/// Builds the window on the running engine (`focused`: it takes the focus). None when no engine is up.
+fn build_window(app: &AppHandle, focused: bool) -> Option<tauri::WebviewWindow> {
     // The console reaches its engine through the hand-off in the initialization script (policy::init_script, web/src/lib/transport.js), so a window
     // only opens while an engine is up; the next Ready opens it otherwise (first start) or the dialog of a give-up has said why.
     let Some(c) = app.try_state::<Arc<engine::Engine>>().and_then(|e| e.connection()) else {
         app.dialog().message("Byx's engine is not running yet. The window opens once it is.").title("Byx").kind(MessageDialogKind::Info).show(|_| {});
-        return;
+        return None;
     };
-    let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("v2/index.html".into()))
+    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("v2/index.html".into()))
         .title("Byx")
         .inner_size(1200.0, 800.0)
+        .focused(focused)
         .initialization_script(&policy::init_script(c.port, &c.secret))
         .on_navigation(|url| policy::is_app_url(url.scheme(), url.host_str()))
-        .build();
+        .build()
+        .ok()
 }
 
 /// After an engine restart the open window's hand-off (port and secret) is stale, and an initialization script is fixed when its webview is built:
-/// the window is built again on the new engine. Nothing happens when no window is open.
+/// the window is built again on the new engine, in the state it was in (a minimized or background window stays so; a draft not yet sent is lost,
+/// as it would be with the old engine gone). Nothing happens when no window is open.
 fn renew_window(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let Some(w) = app.get_webview_window("main") else { return };
+        let (focused, minimized) = (w.is_focused().unwrap_or(false), w.is_minimized().unwrap_or(false));
+        let (pos, size) = (w.outer_position().ok(), w.inner_size().ok());
         let _ = w.destroy();
-        // destroy() returns before the window is gone: wait for it (briefly) so show_window builds a new one instead of focusing the old
+        // destroy() returns before the window is gone: wait for it (briefly) so a new one can take the "main" label
         for _ in 0..40 {
             if app.get_webview_window("main").is_none() { break; }
             std::thread::sleep(Duration::from_millis(50));
         }
-        show_window(&app);
+        let Some(n) = build_window(&app, focused) else { return };
+        if let Some(s) = size { let _ = n.set_size(s); }
+        if let Some(p) = pos { let _ = n.set_position(p); }
+        if minimized { let _ = n.minimize(); }
     });
 }
 

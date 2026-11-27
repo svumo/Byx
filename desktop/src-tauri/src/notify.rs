@@ -6,13 +6,15 @@ use crate::policy::{self, Notice};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::http::HeaderValue;
 use tungstenite::Message;
 
 /// Connect, ticket and handshake timeouts (all on loopback).
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// A socket that closes sooner than this counts as a failure, so an engine that keeps closing it is retried with a growing backoff, not every 0.5 s.
+const SHORT_LIVED: Duration = Duration::from_secs(10);
 
 /// Starts the connection thread. `on_notice` runs on that thread for every v2_notify; it decides whether to show it.
 pub fn start(engine: Arc<Engine>, on_notice: impl Fn(Notice) + Send + 'static) {
@@ -22,8 +24,10 @@ pub fn start(engine: Arc<Engine>, on_notice: impl Fn(Notice) + Send + 'static) {
             let mut fails = 0u32;
             // None: Quit
             while let Some(c) = engine.wait_connection(0) {
+                let t0 = Instant::now();
                 match session(&c, &on_notice) {
-                    Ok(()) => fails = 0,
+                    Ok(()) if t0.elapsed() >= SHORT_LIVED => fails = 0,
+                    Ok(()) => fails = fails.saturating_add(1),
                     Err(e) => {
                         // one line per run of failures, so an engine that refuses keeps the log readable
                         if fails == 0 { engine.note_line(&format!("notifications: no connection to the engine ({e}); trying again")); }

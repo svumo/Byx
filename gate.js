@@ -320,6 +320,9 @@ function createLocalGate(o) {
   // origins reach it (refuse checked them), and an Origin is not a credential.
   const seen = new Set();
   const browserish = (req) => req.headers["sec-fetch-mode"] !== undefined || req.headers["user-agent"] !== undefined;
+  // The shell's own connection (desktop/src-tauri/src/notify.rs, the one that shows native notifications) next to the webview's: told apart by the browser headers only
+  // a browser engine sends. Not a credential (both passed the same checks); it only decides which sockets count as having shown a v2_notify (server.js pushSender).
+  const fromShell = (req) => !browserish(req);
   const firstOf = (kind, req, extra = "") => {
     const what = (browserish(req) ? "webview " : "shell ") + kind, key = what + " " + req.headers.origin;
     if (seen.has(key) || seen.size >= 16) return;
@@ -402,7 +405,7 @@ function createLocalGate(o) {
   // authorized: what a Server's identity check answers; here the same question is the local checks (used by nothing on the desktop path, kept so the shape matches).
   const authorized = (req) => !local.refuse(req);
   authorized.identity = () => null;
-  return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, wsAllowed, csrfToken: () => local.csrfToken(), formSameOrigin, isHttps, isLoopback, authorized, step: NULL_STEP, passkeys: NULL_PASSKEYS, audit, setup: NULL_SETUP, profile: "desktop" };
+  return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, wsAllowed, csrfToken: () => local.csrfToken(), formSameOrigin, isHttps, isLoopback, authorized, step: NULL_STEP, passkeys: NULL_PASSKEYS, audit, setup: NULL_SETUP, profile: "desktop", fromShell };
 }
 
 module.exports = { createGate, createAuditBuffer, isHttps, isLoopback, OPEN_BEFORE_UNLOCK, PAGE_CSP };

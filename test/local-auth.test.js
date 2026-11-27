@@ -139,6 +139,9 @@ test("the log names the first allowed preflight, request and socket of the webvi
     gate.checkUpgrade(req("GET", "/ws?ticket=" + local.issueTicket().ticket, { host: HOST, origin: ORIGIN }));
   }
   gate.checkHttp(req("GET", "/api/stepup", { ...WEB, origin: "https://evil.example" }));      // refused: never logged as allowed
+  assert.equal(gate.fromShell(req("GET", "/ws", { host: HOST, origin: ORIGIN })), true, "no browser headers: the shell's own socket (it shows the notifications)");
+  assert.equal(gate.fromShell(req("GET", "/ws", { host: HOST, origin: ORIGIN, "user-agent": "Mozilla/5.0" })), false, "the webview's socket");
+  assert.equal(gate.fromShell(req("GET", "/ws", { host: HOST, origin: ORIGIN, "sec-fetch-mode": "websocket" })), false);
   assert.deepEqual(lines, [
     "access: first webview preflight from origin " + ORIGIN + " (it asks Private Network Access)",
     "access: first webview request from origin " + ORIGIN,
