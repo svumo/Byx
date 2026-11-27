@@ -36,7 +36,8 @@
     ],
     "resources": {
       "../engine-dist/": "engine/",
-      "../node/": "node/"
+      "../node/": "node/",
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
     },
     "windows": {
       "nsis": {

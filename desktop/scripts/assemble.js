@@ -3,6 +3,8 @@
 //                          no .pdb files, the pre-stripped TypeScript cache in build/ts (prestrip.js, served by ts-hook.js; spec 13.1), and
 //                          desktop-engine.json, the node flags the shell starts it with (the V8 size flags and the hook)
 //   desktop/node/          the official node binary that runs it: the one running this script, which must be Node 24
+//   desktop/THIRD_PARTY_NOTICES.md   every bundled npm package and Rust crate with its licence (scripts/release/notices.js; needs cargo, as the build
+//                          does). Node.js's LICENSE is read next to this node, or from BYX_NODE_LICENSE (the Windows MSI does not install one)
 // Usage: node scripts/assemble.js            (from desktop/)
 "use strict";
 const fs = require("fs"), path = require("path"), { spawnSync } = require("child_process");
@@ -70,6 +72,12 @@ function main() {
   fs.mkdirSync(nodeDir, { recursive: true });
   fs.copyFileSync(process.execPath, path.join(nodeDir, process.platform === "win32" ? "node.exe" : "node"));
   console.log("node " + process.version + ": " + mb(nodeDir) + ", engine-dist: " + mb(out));
+
+  // The notices the installer bundles (tauri.conf.json bundle.resources), from the crates cargo has downloaded for this Cargo.lock
+  const meta = spawnSync("cargo", ["metadata", "--format-version", "1", "--locked"], { cwd: path.join(desktop, "src-tauri"), encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  if (meta.status !== 0) throw new Error("cargo metadata failed (the notices need it): " + (meta.error ? meta.error.message : String(meta.stderr).split("\n").slice(-3).join(" ")));
+  const N = require(path.join(repo, "scripts", "release", "notices.js"));
+  console.log(N.generate({ meta: JSON.parse(meta.stdout), npmRoot: out, nodeLicenseFile: process.env.BYX_NODE_LICENSE || undefined, out: path.join(desktop, "THIRD_PARTY_NOTICES.md") }));
 }
 
 module.exports = { keep, engineConfig };

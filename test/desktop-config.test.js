@@ -117,7 +117,7 @@ test("the isolation hook passes the allow-listed commands with their exact argum
 
 test("the Tauri CLI is pinned and the bundle carries the engine and node", () => {
   assert.match(pkg.devDependencies["@tauri-apps/cli"], /^\d+\.\d+\.\d+$/);
-  assert.deepEqual(conf.bundle.resources, { "../engine-dist/": "engine/", "../node/": "node/" });
+  assert.deepEqual(conf.bundle.resources, { "../engine-dist/": "engine/", "../node/": "node/", "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md" });
   assert.equal(conf.version, "../../package.json", "one shared Byx version (spec 11)");
   for (const i of conf.bundle.icon) assert.ok(fs.existsSync(path.join(tauri, i)), i);
 });
