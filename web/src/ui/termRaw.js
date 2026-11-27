@@ -3,6 +3,7 @@
 // xterm.js is loaded the first time the tab is opened, from /vendor/xterm (served by the same gated static handler).
 import { h } from "../lib/dom.js";
 import { getCsrf, setCsrf } from "../lib/socket.js";
+import { openSocket } from "../lib/transport.js";
 import { createSwipe, wheelSeq } from "../lib/termTouch.js";
 import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
 
@@ -58,7 +59,12 @@ export function createRawTerm({ attach } = {}) {
   }
   function connect(id, g) {
     if (g !== gen || !term) return;
-    sock = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/term-ws?id=" + encodeURIComponent(id));
+    // lib/transport.js: at once on a Server; after a one-time ticket in Byx Desktop, so a socket that arrives after the tab moved on is closed unused.
+    openSocket("/term-ws?id=" + encodeURIComponent(id), (s) => { if (g !== gen || !term) { try { s.close(); } catch { /* ignore */ } return; } wire(s, id, g); },
+      () => { if (g === gen && term) retry = setTimeout(() => connect(id, g), 2000); });
+  }
+  function wire(s, id, g) {
+    sock = s;
     sock.onopen = () => { msg.hidden = true; send({ type: "resize", cols: term.cols, rows: term.rows }); };
     sock.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch { return; }

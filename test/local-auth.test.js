@@ -104,7 +104,7 @@ test("http: the second-factor pages are 404; /api/stepup says desktop with no st
 test("CORS: a preflight from the app origin passes without the secret and names only the app origin; a preflight from anywhere else is the bare 403; allowed answers carry the origin", () => {
   const r = rig(), PRE = { host: HOST, origin: ORIGIN, "access-control-request-method": "POST", "access-control-request-headers": "x-byx-launch,content-type" };
   const d = r.gate.checkHttp(r.req({ method: "OPTIONS", url: "/api/local/ws-ticket", headers: PRE }));
-  assert.deepEqual(d, { type: "preflight", status: 204, cors: ORIGIN });
+  assert.deepEqual(d, { type: "preflight", status: 204, cors: ORIGIN, privateNetwork: false });
   const s = r.res(); r.gate.reply(s, d);
   assert.equal(s.statusCode, 204); assert.equal(s.body, undefined);
   assert.deepEqual(s.headers, { "access-control-allow-origin": ORIGIN, vary: "Origin", "access-control-allow-methods": "GET, POST", "access-control-allow-headers": "X-Byx-Launch, X-Byx, X-Csrf-Token, Content-Type", "access-control-max-age": "600" });
@@ -113,6 +113,14 @@ test("CORS: a preflight from the app origin passes without the secret and names 
     assert.deepEqual(r.gate.checkHttp(r.req({ method: "OPTIONS", headers: Object.fromEntries(Object.entries(h).filter(([, v]) => v !== undefined)) })), { type: "deny", status: 403 }, why);
     assert.equal(r.events[before].why, why);
   }
+  assert.equal(s.headers["access-control-allow-private-network"], undefined, "no Private Network Access answer unless it was asked");
+  assert.equal(s.headers["access-control-allow-credentials"], undefined, "no credentials: no cookie on the desktop profile");
+  // A Chromium webview asks whether the app's page may reach 127.0.0.1 (Private Network Access): the app origin is told yes; anyone else still gets the bare 403 and no CORS header
+  const pna = r.gate.checkHttp(r.req({ method: "OPTIONS", url: "/api/stepup", headers: { ...PRE, "access-control-request-private-network": "true" } }));
+  assert.equal(pna.privateNetwork, true); const ps = r.res(); r.gate.reply(ps, pna);
+  assert.equal(ps.statusCode, 204); assert.equal(ps.headers["access-control-allow-private-network"], "true"); assert.equal(ps.headers["access-control-allow-origin"], ORIGIN);
+  const pnaBad = r.gate.checkHttp(r.req({ method: "OPTIONS", headers: { ...PRE, origin: "https://evil.example", "access-control-request-private-network": "true" } }));
+  assert.deepEqual(pnaBad, { type: "deny", status: 403 }); const pb = r.res(); r.gate.reply(pb, pnaBad); assert.deepEqual(pb.headers, {}, "a refused preflight carries no CORS header at all");
   assert.equal(r.gate.checkHttp(r.req({ method: "OPTIONS", headers: { host: HOST, origin: ORIGIN } })).type, "deny", "an OPTIONS that is not a preflight needs the secret like anything else");
   assert.equal(r.gate.checkHttp(r.req()).cors, ORIGIN, "an allowed request names the origin it may be read by");
   assert.equal(r.gate.checkHttp(r.req({ url: "/api/stepup" })).cors, ORIGIN);

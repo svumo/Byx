@@ -9,8 +9,13 @@ import "./usage.css";
 import { start } from "./app.js";
 import { applyStoredTheme } from "./lib/theme.js";
 import { loadAccounts } from "./lib/accounts.js";
+import { configure, readDesktopConfig } from "./lib/transport.js";
 
 // The account table (colours, the default account, the new-chat menu) comes from the server. loadAccounts never rejects and falls back to
 // the last saved list or a built-in one, so the app starts either way.
 applyStoredTheme();   // before anything renders: the page paints in the chosen theme, not dark first
+// Byx Desktop's shell hands over the engine's address and launch secret before this runs (lib/transport.js); a Server's page has none and keeps its own origin.
+// A malformed hand-off stops here with a sentence, instead of a console that cannot reach its engine.
+try { configure(readDesktopConfig(window)); }
+catch (e) { const app = document.getElementById("app"); if (app) app.textContent = String((e && e.message) || e); throw e; }
 loadAccounts().catch(() => {}).then(() => start(document.getElementById("app")));

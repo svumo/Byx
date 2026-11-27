@@ -8,10 +8,11 @@ import { icon } from "../lib/icons.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import { lightboxClick } from "./lightbox.js";
 import { FILE_MIME, joinPath, listUrl, fileUrl, fmtSize, previewKind, atPath, errorText } from "../lib/filesView.js";
+import { request, mediaSrc } from "../lib/transport.js";
 
 // A GET that keeps the server's error body (lib/socket.js getJson turns every failure into null, which would lose the reason).
 async function fetchJson(url) {
-  try { const r = await fetch(url, { credentials: "same-origin", cache: "no-store" }); let j = null; try { j = await r.json(); } catch { /* not JSON */ } return j || { ok: false, error: "The server sent something unexpected." }; }
+  try { const r = await request(url, { cache: "no-store" }); let j = null; try { j = await r.json(); } catch { /* not JSON */ } return j || { ok: false, error: "The server sent something unexpected." }; }
   catch { return null; }
 }
 
@@ -91,7 +92,10 @@ export function createFiles({ useFile } = {}) {
     else if (!file) out.push(h("div", { class: "empty-note" }, "Loading..."));
     else {
       const k = previewKind(file);
-      if (k === "image") { const src = fileUrl(id, sel.rel, true); out.push(h("button", { type: "button", class: "pvo fprev-img", "aria-label": "View " + sel.name + " full size", onClick: lightboxClick(src, sel.name) }, h("img", { src, alt: sel.name }))); }
+      if (k === "image") {      // the picture: its path on a Server, a data: URL fetched with the auth header in Byx Desktop (lib/transport.js); fetched each time, the file can change
+        const img = h("img", { alt: sel.name }); mediaSrc(fileUrl(id, sel.rel, true), (u) => { img.src = u; }, { keep: false });
+        out.push(h("button", { type: "button", class: "pvo fprev-img", "aria-label": "View " + sel.name + " full size", onClick: (e) => { const u = img.getAttribute("src"); if (u) lightboxClick(u, sel.name)(e); } }, img));
+      }
       else if (k === "binary") out.push(h("div", { class: "empty-note" }, "A binary file (" + fmtSize(file.size) + "). It cannot be shown as text."));
       else if (k === "markdown") { const box = h("div", { class: "fprev-md" }); renderMarkdown(h, box, file.text || ""); out.push(box); }
       else if (k === "text") out.push(h("pre", { class: "fprev-t mono" }, file.text || ""));

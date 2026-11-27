@@ -3,6 +3,8 @@
 // Loaded once at boot, before the first screen is drawn, so every screen reads the same list.
 // If the server cannot be reached the last good copy (localStorage) or a built-in list is used, so the app always starts.
 
+import { request } from "./transport.js";      // the engine's address and auth (lib/transport.js): the page's own origin on a Server, the engine's base URL in Byx Desktop
+
 export const FALLBACK_COLOR = "#8a8e9c";
 
 /** A colour for an id: FNV-1a hash -> hue, fixed saturation and lightness, as #rrggbb. The same function as colorFor() in accounts.js at the server root (a test checks they agree). */
@@ -79,7 +81,7 @@ async function askServer({ fetchFn, timeoutMs }) {
  * the server's answer (3 s limit, one retry), else the last good list saved in localStorage, else the built-in list.
  * Resolves with the list and where it came from: "server", "saved" or "builtin". The options are for tests.
  */
-export async function loadAccounts({ fetchFn = (...a) => fetch(...a), storage, timeoutMs = 3000, retries = 1, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export async function loadAccounts({ fetchFn = (...a) => request(...a), storage, timeoutMs = 3000, retries = 1, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const store = storage === undefined ? defaultStore() : storage;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {

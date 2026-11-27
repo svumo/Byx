@@ -28,11 +28,15 @@ function applySecurityHeaders(req, res) {
 }
 // CORS, for Byx Desktop's engine only (gate.js createLocalGate): its bundled UI runs on the Tauri app origin, which is cross-origin to http://127.0.0.1:<port>.
 // The gate has already checked that `origin` is one of the app's own origins (local-auth.js); a Server never calls this, so it sends no CORS header at all.
-// No credentials (no cookies on the desktop profile): the secret travels in X-Byx-Launch, which is why it has to be listed in Allow-Headers.
+// No credentials (no cookies on the desktop profile, so no Allow-Credentials): the secret travels in X-Byx-Launch, which is why it has to be listed in Allow-Headers.
+// Allow-Headers is every header the console's transport sends (web/src/lib/transport.js and its callers); no Expose-Headers, the console reads no response header.
+// privateNetwork: the webview's page is not on 127.0.0.1, so a Chromium webview (WebView2) may ask first whether a page may reach the local network (Private Network Access,
+// "Access-Control-Request-Private-Network: true"); the app origin, already checked, is told yes. Nobody else ever gets a CORS header.
 const CORS_HEADERS = "X-Byx-Launch, X-Byx, X-Csrf-Token, Content-Type";
-function applyCors(res, origin, { preflight = false } = {}) {
+function applyCors(res, origin, { preflight = false, privateNetwork = false } = {}) {
   res.setHeader("Access-Control-Allow-Origin", origin);
   res.setHeader("Vary", "Origin");
   if (preflight) { res.setHeader("Access-Control-Allow-Methods", "GET, POST"); res.setHeader("Access-Control-Allow-Headers", CORS_HEADERS); res.setHeader("Access-Control-Max-Age", "600"); }
+  if (preflight && privateNetwork) res.setHeader("Access-Control-Allow-Private-Network", "true");
 }
 module.exports = { applySecurityHeaders, appCsp, API_CSP, applyCors, CORS_HEADERS };

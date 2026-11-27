@@ -5,6 +5,7 @@
 import { h } from "../lib/dom.js";
 import { switchEl } from "../components.js";
 import { postJson } from "../lib/socket.js";
+import { request } from "../lib/transport.js";
 import { pushSupported, enablePush, disablePush, currentRegistration } from "../lib/push.js";
 import { pushView, pushError, NOTIFY_PREFS, NOTIFY_DEFAULTS } from "../lib/pushView.js";
 
@@ -15,11 +16,11 @@ async function facts() {
   if (supported) { try { const reg = await currentRegistration(); subscribed = !!(reg && (await reg.pushManager.getSubscription())); } catch { /* ignore */ } }
   let server = "unknown", prefs = null, devices = 0;
   try {
-    const r = await fetch("/api/v2/push/status", { credentials: "same-origin", cache: "no-store" });
+    const r = await request("/api/v2/push/status", { cache: "no-store" });
     if (r.status === 503) server = "unavailable";
     else if (r.status === 404) {      // Byx Desktop: the engine tells the app, which shows native notifications; the choices live in this login's settings
       server = "local";
-      const s = await fetch("/api/v2/settings", { credentials: "same-origin", cache: "no-store" }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+      const s = await request("/api/v2/settings", { cache: "no-store" }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
       prefs = { ...NOTIFY_DEFAULTS, ...((s && s.ok && s.settings && s.settings.notify) || {}) };
     }
     else if (r.ok) { const j = await r.json(); if (j && j.ok) { server = "ok"; prefs = j.prefs || null; devices = j.subscriptions || 0; } }
