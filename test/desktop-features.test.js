@@ -42,8 +42,13 @@ test("push, local mode: no VAPID keys or subscriptions, one hand-off per notific
   assert.equal((await push.notify({ kind: "nonsense", title: "x" })).skipped, "bad notification");
   assert.deepEqual(push.subscribe("", sub), { ok: false, error: "no web push on this computer" });
   assert.deepEqual(fs.readdirSync(dir), [], "no push-vapid.json, no push-subs.json");
-  const bad = P.createPush({ dataDir: dir, local: true, sender: async () => { throw new Error("socket gone"); }, log: () => {} });
-  assert.deepEqual(await bad.notify({ kind: "failed", title: "x", tag: "q" }), { sent: 0, failed: 1 }, "a failed hand-off is counted, never thrown at the bridge");
+  let windows = 0; const lines = [];
+  const tray = P.createPush({ dataDir: dir, local: true, sender: async () => { if (!windows) throw Object.assign(new Error("no window connected"), { code: "no_window" }); }, log: (l) => lines.push(l) });
+  assert.deepEqual(await tray.notify({ kind: "failed", title: "x", tag: "q" }), { sent: 0, failed: 1 }, "no window: counted as failed, never thrown at the bridge");
+  windows = 1; assert.deepEqual(await tray.notify({ kind: "failed", title: "x", tag: "q" }), { sent: 1, failed: 0 }, "an undelivered one does not hold back its repeat");
+  assert.deepEqual(lines, [], "no window is not worth a log line");
+  const bad = P.createPush({ dataDir: dir, local: true, sender: async () => { throw new Error("socket gone"); }, log: (l) => lines.push(l) });
+  assert.deepEqual(await bad.notify({ kind: "failed", title: "x", tag: "q" }), { sent: 0, failed: 1 }); assert.match(lines[0], /local notify failed: socket gone/);
 });
 
 test("createV2 on the desktop profile: every /api/v2/push/* path is a 404, and a terminal's notification goes through pushSender once", async (t) => {
@@ -66,7 +71,8 @@ test("createV2 with no profile (the regression line): Web Push as before, throug
 
 test("server.js wires the desktop profile's pushSender to a v2_notify broadcast and takes the panic switch away; a Server keeps Web Push and panic", () => {
   const src = read("server.js");
-  assert.match(src, /pushSender: PROFILE === "desktop" \? \(_sub, payload\) => bcast\(\{ type: "v2_notify", \.\.\.JSON\.parse\(payload\) \}\) : null/);
+  assert.match(src, /pushSender: PROFILE === "desktop" \? \(_sub, payload\) => \{ if \(!bcast\(\{ type: "v2_notify", \.\.\.JSON\.parse\(payload\) \}\)\) throw Object\.assign\(new Error\("no window connected"\), \{ code: "no_window" \}\); \} : null/);
+  assert.match(src, /const bcast = \(o\) => \{[^\n]*return n; \}/, "bcast says how many sockets it reached");
   assert.match(src, /panic: PROFILE === "desktop" \? null : \(o\) => panicNow\(o\)/);
   const P2 = read("src/protocol.ts"); assert.match(P2, /type: "v2_notify"; kind: "needs_you" \| "failed" \| "review" \| "finished"; title: string; body: string; url: string; tag: string/);
 });

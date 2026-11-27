@@ -13,7 +13,7 @@ import { createLogins } from "./logins.js";
 
 const COMING = {
   fleet: ["Fleet", "server", "Agents by project, terminals and SSH hosts."],
-  security: ["Security", "shield", "The audit log and panic switch."],
+  security: ["Security", "shield", "The audit log, and on a Server the panic switch."],
 };
 
 

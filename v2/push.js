@@ -89,9 +89,8 @@ function createPush({ dataDir, getPrefs = () => ({ ...NOTIFY_DEFAULTS }), sender
     const wants = (l) => { try { return !!{ ...NOTIFY_DEFAULTS, ...getPrefs(l) }[pref]; } catch { return !!NOTIFY_DEFAULTS[pref]; } };
     if (local) {
       if (!wants("")) return { sent: 0, failed: 0, skipped: "turned off" };
-      recent.set(key, t);
-      try { await sender(null, JSON.stringify({ title: String(title).slice(0, 100), body: String(body).slice(0, 200), url, tag: key, kind }), { local: true }); return { sent: 1, failed: 0 }; }
-      catch (e) { log("push: local notify failed: " + String((e && e.message) || e).slice(0, 80)); return { sent: 0, failed: 1 }; }
+      try { await sender(null, JSON.stringify({ title: String(title).slice(0, 100), body: String(body).slice(0, 200), url, tag: key, kind }), { local: true }); recent.set(key, t); return { sent: 1, failed: 0 }; }      // only a delivered one holds back its repeats
+      catch (e) { if (!e || e.code !== "no_window") log("push: local notify failed: " + String((e && e.message) || e).slice(0, 80)); return { sent: 0, failed: 1 }; }
     }
     const logins = Object.keys(allSubs()).filter(wants);
     if (!logins.length) return { sent: 0, failed: 0, skipped: "nobody subscribed" };
