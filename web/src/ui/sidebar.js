@@ -22,7 +22,7 @@ import { drawFoot } from "./sidebarFoot.js";
 export { NAV_H_KEY, FLEET_STATE_KEY } from "./sidebarNav.js";      // the destinations list's height; Fleet's own state filter (ui/fleet.js reads it)
 export { CLOSED_KEY, LIVE_ONLY_KEY } from "./sidebarToggles.js";   // which sections are folded; Live only. All four are kept in this browser
 
-export function createSidebar({ store, nav, newChat, refreshLists, setLayout, createProject, openBeside = () => {} }) {
+export function createSidebar({ store, nav, newChat, refreshLists, setLayout, createProject, openBeside = () => {}, machines = null }) {
   let q = "";
   let showAll = false; const unfolded = new Set();      // project keys whose older chats are shown
   let reorder = false, adding = false, addErr = "", addBusy = false, visibleSecs = [];
@@ -31,7 +31,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   const toggles = createSidebarToggles({ q: () => q, redraw });
   const scroll = h("div", { class: "sb-scroll" });
   // What the parts are given: the state they read (q, reorder, the sections on screen) and the actions they call.
-  const sb = { store, layout, setLayout, newChat, refreshLists, openBeside, redraw, scroll, toggles, q: () => q, reorder: () => reorder, visibleSecs: () => visibleSecs, archBtn: null, groups: null };
+  const sb = { store, layout, setLayout, newChat, refreshLists, openBeside, machines, redraw, scroll, toggles, q: () => q, reorder: () => reorder, visibleSecs: () => visibleSecs, archBtn: null, groups: null };
   const rows = createSidebarRows(sb);
   sb.archBtn = rows.archBtn;                         // the groups put the same archive box on earlier and archived chats
   const groups = createSidebarGroups(sb);

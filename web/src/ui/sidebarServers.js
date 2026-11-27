@@ -10,6 +10,7 @@ import { isLive } from "../lib/group.js";
 import { serverTree, dropServer, addFolder, removeFolder, moveTop, HOME, folderKey, folderNames, folderOf } from "../lib/sidebarPrefs.js";
 import { showServerDetail } from "./fleet.js";
 import { openAddServer } from "./addServer.js";
+import { drawLinked } from "./sidebarMachines.js";
 
 const FOLDERS_CLOSED_KEY = "byx.v2.sidebar.foldersClosed";      // which server folders are folded, kept in this browser
 
@@ -26,10 +27,12 @@ export function createServers(sb) {
   /** box: the SSH hosts block. */
   function draw(st, box) {
     const { secToggle, closed } = sb.toggles, { dragSection, secMove } = sb.groups, refreshLists = sb.refreshLists, q = sb.q();
-    const alive = st.sessions.filter(isLive).length;
-    const addMenu = (e) => menu(e.currentTarget, [{ label: "Add SSH host", value: "server", hint: "a Host in ~/.ssh/config" }, { label: "New folder", value: "folder", hint: "drag SSH hosts into it" }],
+    const alive = st.sessions.filter((s) => isLive(s) && !s.loc).length;      // this computer's own chats (a Linked Server's carry loc)
+    // Server switching on (Byx Desktop, lib/machines.js): the section is "Servers", This computer and its SSH hosts first, then each Linked Server with its own SSH hosts
+    const linked = !!st.switching, title = linked ? "Servers" : "SSH hosts";
+    const addMenu = (e) => menu(e.currentTarget, [{ label: "Add SSH host", value: "server", hint: "a Host in ~/.ssh/config" }, { label: "New folder", value: "folder", hint: "drag SSH hosts into it" }, ...(linked ? [{ note: "Link a Server: pairing from the Server's Web console is not built yet." }] : [])],
       (it) => { if (it.value === "server") openAddServer({ refreshLists }); else { adding = true; err = ""; closed.delete("servers"); sb.redraw(); input.focus(); } });
-    box.append(dragSection(h("div", { class: "sb-sec" }, secToggle("servers", "SSH hosts"), sb.reorder() ? secMove("servers", "SSH hosts") : h("button", { class: "sb-add", type: "button", title: "Add an SSH host or a folder", "aria-label": "Add an SSH host or a folder", "aria-haspopup": "menu", onClick: addMenu }, "+ Add")), "servers"));
+    box.append(dragSection(h("div", { class: "sb-sec" }, secToggle("servers", title), sb.reorder() ? secMove("servers", title) : h("button", { class: "sb-add", type: "button", title: "Add an SSH host or a folder", "aria-label": "Add an SSH host or a folder", "aria-haspopup": "menu", onClick: addMenu }, "+ Add")), "servers"));
     if (!(q || !closed.has("servers"))) return;
     const tree = serverTree(st.servers, sb.layout()), all = st.servers.map((s) => s.alias);
     const clearOver = () => sb.scroll.querySelectorAll(".ph--over").forEach((x) => x.classList.remove("ph--over"));
@@ -98,6 +101,7 @@ export function createServers(sb) {
       box.append(target(head, { folder: f.name, isFolder: true }));
       if (fOpen) { for (const s of f.servers) box.append(row(s, f.name)); if (!f.servers.length && !q) box.append(h("div", { class: "srv-empty" }, "Drag SSH hosts here")); }
     }
+    if (linked) drawLinked(box, st.machines || [], sb.machines);
   }
   return { draw };
 }
