@@ -92,8 +92,10 @@ export function createFiles({ useFile } = {}) {
     else if (!file) out.push(h("div", { class: "empty-note" }, "Loading..."));
     else {
       const k = previewKind(file);
-      if (k === "image") {      // the picture: its path on a Server, a data: URL fetched with the auth header in Byx Desktop (lib/transport.js); fetched each time, the file can change
-        const img = h("img", { alt: sel.name }); mediaSrc(fileUrl(id, sel.rel, true), (u) => { img.src = u; }, { keep: false });
+      if (k === "image") {      // the picture: its path on a Server, a data: URL fetched with the auth header in Byx Desktop (lib/transport.js); fetched once per preview (the file can change), kept on sel across redraws
+        const s = sel, img = h("img", { alt: s.name });
+        if (s.src) img.src = s.src;
+        else if (!s.loading) { s.loading = true; let now = true; mediaSrc(fileUrl(id, s.rel, true), (u) => { s.src = u; if (now) img.src = u; else if (sel === s) draw(); }, { keep: false }); now = false; }
         out.push(h("button", { type: "button", class: "pvo fprev-img", "aria-label": "View " + sel.name + " full size", onClick: (e) => { const u = img.getAttribute("src"); if (u) lightboxClick(u, sel.name)(e); } }, img));
       }
       else if (k === "binary") out.push(h("div", { class: "empty-note" }, "A binary file (" + fmtSize(file.size) + "). It cannot be shown as text."));

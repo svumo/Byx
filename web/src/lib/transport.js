@@ -75,8 +75,9 @@ function checkPath(path) {
  */
 export function request(path, init = {}) {
   if (!live) return fetch(path, { credentials: "same-origin", ...init });
-  checkPath(path);
-  return fetch(live.base + path, { ...init, credentials: "omit", headers: { .../** @type {Record<string, string>} */ (init.headers || {}), ...live.headers } });
+  try { checkPath(path); } catch (e) { return Promise.reject(e); }      // rejects, as a bad fetch does in the browser, so a caller's .catch() sees it
+  const h = init.headers, extra = h instanceof Headers || Array.isArray(h) ? Object.fromEntries(new Headers(h)) : /** @type {Record<string, string>} */ (h || {});
+  return fetch(live.base + path, { ...init, credentials: "omit", headers: { ...extra, ...live.headers } });
 }
 
 /** A one-time WebSocket ticket from the engine (desktop only). @returns {Promise<string>} */

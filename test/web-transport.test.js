@@ -77,7 +77,8 @@ test("desktop mode: the engine's base URL, X-Byx-Launch on every request, no coo
   assert.equal(f.calls[1].url, "http://127.0.0.1:43117/api/v2/settings"); assert.equal(f.calls[1].init.credentials, "omit");
   assert.deepEqual(f.calls[1].init.headers, { "content-type": "application/json", "x-byx": "1", "x-csrf-token": "c9", "x-byx-launch": SECRET });
   await T.request("/api/x", { headers: { "x-byx-launch": "a caller cannot replace it" } }); assert.equal(f.calls[2].init.headers["x-byx-launch"], SECRET);
-  for (const p of ["//evil.example/x", "http://evil.example/x", "api/x", ""]) assert.throws(() => T.request(p), TypeError, p);
+  for (const p of ["//evil.example/x", "http://evil.example/x", "api/x", ""]) await assert.rejects(T.request(p), TypeError, p);
+  await T.request("/api/y", { method: "POST", headers: new Headers({ "x-byx": "1" }) }); assert.deepEqual(f.calls.at(-1).init.headers, { "x-byx": "1", "x-byx-launch": SECRET }, "a Headers object is kept too");
   // every header the console sends cross-origin is one the engine's preflight allows (security-headers.js)
   const allowed = CORS_HEADERS.toLowerCase().split(/,\s*/);
   for (const c of f.calls) for (const k of Object.keys(c.init.headers || {})) assert.ok(allowed.includes(k.toLowerCase()), k + " is not in Access-Control-Allow-Headers");
