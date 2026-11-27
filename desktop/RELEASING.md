@@ -125,6 +125,36 @@ The app trusts exactly one public key, the one it was built with. To move to a n
   and every release asset against `SHA256SUMS`, make a new key, and ship a rotation release (as above, signed with the leaked key one last time if
   no attacker release is out, otherwise as for a lost key). Say so in the release notes and SECURITY.md.
 
+## Third-party notices
+
+`desktop/scripts/assemble.js` writes `desktop/THIRD_PARTY_NOTICES.md` at every build (`scripts/release/notices.js`: every npm package in
+`package-lock.json` and every crate in `Cargo.lock`, with its licence, copyright lines and licence texts, plus Node.js's own LICENSE), and the installer
+bundles it next to the app. It needs `cargo metadata` (the build host has cargo) and is not committed. Node.js's LICENSE is read next to the node that
+runs the build; the Windows MSI install has none, so point `BYX_NODE_LICENSE` at the LICENSE of the same Node version (from the official zip or tarball)
+on a Windows build host, or the notices carry only a link for Node.js.
+
+## Smoke-test log
+
+### 2026-11-27, Windows 11 25H2 test VM, TEST key, no GitHub (B26)
+
+Both builds came from `feat/desktop-m2` with the B26 notices change (the app code as in 78f8bad) and the TEST update key, built on the Windows build host with a test-only
+config passed to `tauri build --config` (never committed): `plugins.updater.endpoints = ["http://127.0.0.1:8765/latest.json"]` and
+`dangerousInsecureTransportProtocol: true`, and for N+1 `version: "1.3.1"`. N = 1.3.0 (25.94 MiB installer), N+1 = 1.3.1 (25.94 MiB). Each installer
+was signed with `tauri signer sign --app-version <its version>`. A small Node static server on the test VM itself (127.0.0.1:8765) served
+`latest.json` and the installers; each check replaced `latest.json` and then used the tray's "Check for updates" in the signed-in desktop session.
+
+| Feed offered (installed: 1.3.0) | Result | Pass |
+|---|---|---|
+| 1.3.0 (the same version) | "Byx Desktop 1.3.0 is up to date." Nothing downloaded | yes |
+| 1.2.9 (older, N-1) | "Byx Desktop 1.3.0 is up to date." Nothing downloaded | yes |
+| 1.3.1 with one byte of the signature changed | offered; after "Install and restart" the download is refused: "The signature was created with a different key than the one provided". The engine was not stopped; still 1.3.0 | yes |
+| 1.3.2 announcing the 1.3.1 artefact (signed for 1.3.1) | offered; refused on download: "The update was signed for version 1.3.1 but the update endpoint announced version 1.3.2 ..." (requireSignedVersion). Still 1.3.0 | yes |
+| 1.3.1 (good) | offered, "Install and restart": downloaded, the engine stopped, the NSIS installer ran passive, Byx started again in the tray (the `--tray` it was started with is kept), engine ready in 1.6 s; the tray shows "Byx Desktop 1.3.1", Windows lists 1.3.1, `THIRD_PARTY_NOTICES.md` is in the install folder | yes |
+| 1.3.1 again, now installed | "Byx Desktop 1.3.1 is up to date." | yes |
+
+Not covered here: per-machine install (still `currentUser`), the real `desktop-updates` feed on GitHub, Windows code signing, a skew test against a
+Linked Server.
+
 ## What the tooling does not do yet
 
 - Windows code signing (route deferred: spec 16), and the per-machine NSIS install (`installMode` is still `currentUser`).
