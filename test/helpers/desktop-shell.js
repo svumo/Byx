@@ -23,7 +23,7 @@ function createFakeShell({ send, computer = "LAPTOP", now = Date.now } = {}) {
   const entries = new Map(), keys = new Map(), tokens = new Map(), calls = [];
   const post = async (o, p, b) => { calls.push("POST " + p); return answer(await send("POST", o, p, b)); };
   const get = async (o, p) => { calls.push("GET " + p.split("?")[0]); return answer(await send("GET", o, p)); };
-  const originOf = (a) => { const o = serverOrigin(a); if (!o) throw refusal("bad_address", "Use the Server's tailnet address, like byx.your-tailnet.ts.net"); return o; };
+  const originOf = (a) => { const o = serverOrigin(a); if (!o) throw refusal("bad_address", "Use the Server's tailnet address, like <name>.<tailnet>.ts.net"); return o; };
   const revokedHere = (o) => { keys.delete(o); tokens.delete(o); const e = entries.get(o); if (e) Object.assign(e, { state: "revoked", deviceId: null, requestId: null, code: null, since: now() }); };
   const linked = (a) => { const o = originOf(a), e = entries.get(o); if (e && e.state === "linked") return [o, e.deviceId]; if (e && e.state === "revoked") throw refusal("device_removed", "This Server removed this device"); throw refusal("not_linked", "That Server is not linked."); };
   async function proof(o, id, purpose) {

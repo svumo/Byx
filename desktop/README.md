@@ -16,6 +16,8 @@ console the engine's address and per-launch secret; the shell keeps a connection
 | `src-tauri/src/main.rs` | window (with the console's engine hand-off), tray, Quit, single instance, native notifications |
 | `src-tauri/src/engine.rs` | spawning and supervising the engine |
 | `src-tauri/src/notify.rs` | the shell's own engine connection: WS ticket, `/ws`, `v2_notify` to native notifications, reconnecting after a restart |
+| `src-tauri/src/linked.rs` | Linked Servers: the six window commands, the device keys in the OS keychain, the challenge-response and the 15-minute tokens in memory, the list in `<app data>/linked-servers.json` |
+| `src-tauri/src/device.rs` | pure rules with unit tests: the `*.ts.net` address, the Ed25519 key and its proof, the token cache, the Server's answers, the list file |
 | `src-tauri/src/policy.rs` | pure rules with unit tests: restart budget, ready line, node flags, navigation lock, the hand-off script, the ticket request and answer, `v2_notify` |
 
 ## Build (Windows)
@@ -54,5 +56,10 @@ every crate and takes several minutes. `cargo test` in `src-tauri/` runs the she
   says so and it stays down.
 - Quit closes the engine's stdin, waits up to 3 s for it to stop, then kills it. On Windows the engine runs in a job object, so its PTYs end with
   it, and the engine ends if the shell dies.
+
+- Linked Servers (Settings > Linked Servers): the console checks the Server's `GET /api/hello`, the shell makes a key pair (OS keychain,
+  service `io.github.svumo.byx.device`, one item per Server) and asks to pair; the code shown is approved on the Server's Security page.
+  The window may call only the six `server_*` commands (`build.rs`, `capabilities/default.json`); it gets 15-minute tokens, never the key.
+  Linux builds need `libdbus-1-dev` (Secret Service).
 
 Not done yet: the "chats are running" question on Quit, the "start at login" setting (off by default), the Tauri isolation pattern, signing.

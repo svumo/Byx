@@ -5,6 +5,7 @@
 //   "This Server removed this device" with Link again. Unlink forgets it here only (the Server's own list is changed on its Security page).
 // Everything from a Server (names, codes, words) goes in as text nodes. No token or key ever reaches this page's storage.
 import { h } from "../lib/dom.js";
+import { byxText } from "../lib/brand.js";
 import { createLinkFlow, linkText } from "../lib/linkedServers.js";
 
 /** @param {{ shell: import("../lib/linkedServers.js").Shell, provider: ReturnType<typeof import("../lib/linkedServers.js").createLinkedProvider> }} o */
@@ -57,7 +58,7 @@ export function createLinkedServers({ shell, provider }) {
 
   function drawForm() {
     if (step && (step.step === "checking" || step.step === "code")) return null;
-    const a = h("input", { class: "field mono", type: "text", name: "ls-address", autocomplete: "off", autocapitalize: "off", spellcheck: "false", placeholder: "byx.your-tailnet.ts.net", "aria-label": "The Server's tailnet address" });
+    const a = h("input", { class: "field mono", type: "text", name: "ls-address", autocomplete: "off", autocapitalize: "off", spellcheck: "false", placeholder: "<name>.<tailnet>.ts.net", "aria-label": "The Server's tailnet address" });
     a.value = address; a.addEventListener("input", () => { address = a.value; });
     const n = h("input", { class: "field", type: "text", name: "ls-name", autocomplete: "off", spellcheck: "false", maxlength: "40", placeholder: deviceName || "This computer", "aria-label": "This device's name on the Server" });
     n.value = nameTouched ? name : ""; n.addEventListener("input", () => { name = n.value; nameTouched = true; });
@@ -72,7 +73,7 @@ export function createLinkedServers({ shell, provider }) {
     const rows = provider.entries().map((e) => byOrigin.get(e.origin) || { ...e, name: e.name, origin: e.origin });
     el.replaceChildren(
       h("h2", { class: "set-h" }, "Linked Servers"),
-      h("p", { class: "set-p" }, "Link this computer to a Byx Server on your tailnet. The Server keeps only this device's public key; its private key stays in this computer's keychain."),
+      h("p", { class: "set-p" }, ...byxText("Link this computer to a Byx Server on your tailnet. The Server keeps only this device's public key; its private key stays in this computer's keychain.")),
       rows.length ? h("div", { class: "ls-list" }, ...rows.map(row)) : null,
       err ? h("p", { class: "set-p ls-bad", role: "alert" }, err) : null,
       drawFlow(), drawForm());

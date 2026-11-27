@@ -21,10 +21,11 @@ import { serverRequest, serverHello, serverSocket, isServerOrigin } from "./tran
 export const CLIENT_LEVEL = 1;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
 export const MIN_SERVER_LEVEL = 1;      // the oldest Server level it can link to: the one that brought pairing
 export const POLL_MS = 2000;            // how often "waiting for approval" asks the Server
+export const WAIT_MS = 11 * 60 * 1000;  // and for how long: the Server's request lasts 10 minutes (devices.js PENDING_MS), so a Server unreachable past that has let it expire
 
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
-/** The Server's address as typed ("byx.tail1234.ts.net", "https://BYX.tail1234.ts.net/", a port) -> its https origin, or null. @param {unknown} text */
+/** The Server's address as typed ("byx.example.ts.net", "https://BYX.example.ts.net/", a port) -> its https origin, or null. @param {unknown} text */
 export function normalizeAddress(text) {
   let s = typeof text === "string" ? text.trim() : "";
   if (s.startsWith("https://")) s = s.slice(8); else if (s.includes("://")) return null;
@@ -43,9 +44,9 @@ export const serverName = (origin) => String(origin || "").replace(/^https:\/\//
 
 /** What stops linking to a Server whose hello is this (null: it did not answer like a Byx Server). "" = nothing. @param {any} h */
 export function helloProblem(h) {
-  if (!h || typeof h !== "object" || !Number.isInteger(h.level)) return "That address did not answer like a Byx Server.";
-  if (Number.isInteger(h.minLevel) && h.minLevel > CLIENT_LEVEL) return "That Server needs a newer Byx Desktop. Update this app first.";
-  if (h.level < MIN_SERVER_LEVEL || !Array.isArray(h.features) || !h.features.includes("pairing")) return "That Server's Byx is too old to link a device. Update it first.";
+  if (!h || typeof h !== "object" || !Number.isInteger(h.level)) return "That address did not answer like a Server.";
+  if (Number.isInteger(h.minLevel) && h.minLevel > CLIENT_LEVEL) return "That Server needs a newer version of this app. Update this app first.";
+  if (h.level < MIN_SERVER_LEVEL || !Array.isArray(h.features) || !h.features.includes("pairing")) return "That Server is too old to link a device. Update it first.";
   return "";
 }
 
@@ -68,7 +69,7 @@ export class LinkError extends Error {
 }
 const asLinkError = (/** @type {any} */ e) => (e instanceof LinkError ? e : e && typeof e === "object" && typeof e.code === "string"
   ? new LinkError(e.code, typeof e.error === "string" && e.error ? e.error : "The request was refused (" + e.code + ").")
-  : new LinkError("failed", typeof e === "string" && e ? e : "Byx Desktop could not do that."));
+  : new LinkError("failed", typeof e === "string" && e ? e : "This app could not do that."));
 
 /**
  * @typedef {{ origin: string, name: string, state: "pending" | "linked" | "revoked", since: number, code: string | null }} LinkEntry
@@ -97,9 +98,9 @@ export function shellOf(win = globalThis) {
 
 /**
  * @typedef {{ step: "checking" | "code" | "linked" | "denied" | "expired" | "error" | "cancelled", origin?: string, code?: string, name?: string, error?: string }} LinkStep
- * @param {{ shell: Shell, hello?: (origin: string) => Promise<Response>, sleep?: (ms: number) => Promise<void>, pollMs?: number, onUpdate: (s: LinkStep) => void }} o
+ * @param {{ shell: Shell, hello?: (origin: string) => Promise<Response>, sleep?: (ms: number) => Promise<void>, pollMs?: number, now?: () => number, onUpdate: (s: LinkStep) => void }} o
  */
-export function createLinkFlow({ shell, hello = serverHello, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pollMs = POLL_MS, onUpdate }) {
+export function createLinkFlow({ shell, hello = serverHello, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pollMs = POLL_MS, now = () => Date.now(), onUpdate }) {
   let run = 0;
   /** @type {string} */ let waiting = "";
   return {
@@ -108,7 +109,7 @@ export function createLinkFlow({ shell, hello = serverHello, sleep = (ms) => new
       const mine = ++run, live = () => mine === run;
       const say = (/** @type {LinkStep} */ s) => { if (live()) onUpdate(s); return s; };
       const origin = normalizeAddress(address);
-      if (!origin) return say({ step: "error", error: "Use the Server's tailnet address, like byx.your-tailnet.ts.net." });
+      if (!origin) return say({ step: "error", error: "Use the Server's tailnet address, like <name>.<tailnet>.ts.net." });
       say({ step: "checking", origin });
       let h = null;
       try { const r = await hello(origin); h = r.ok ? await r.json() : null; }
@@ -121,7 +122,9 @@ export function createLinkFlow({ shell, hello = serverHello, sleep = (ms) => new
       if (!live()) return { step: "cancelled" };
       waiting = origin;
       say({ step: "code", origin, code: st.code, name: st.name });
+      const until = now() + WAIT_MS;
       for (;;) {
+        if (now() > until) { waiting = ""; try { await shell.unlink(origin); } catch { /* gone already */ } return say({ step: "expired", origin }); }
         await sleep(pollMs);
         if (!live()) return { step: "cancelled" };
         let s;
