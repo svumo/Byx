@@ -1,7 +1,7 @@
 // Keys the raw terminal sends itself instead of leaving them to xterm.js. DOM-free so node can test it.
 // xterm.js sends a plain CR for Shift+Enter and Ctrl+Enter, the same as Enter, so in Claude Code (and the other CLIs) they submitted instead of starting a new line.
 // They now send ESC CR, which is what xterm.js already sends for Alt+Enter and what Claude Code reads as a newline (checked in Claude Code 2.1 on Windows ConPTY, inbox and DLL).
-// In Claude Code's choice lists (permission, folder trust) ESC CR does nothing: it neither confirms nor cancels, so a choice still needs a plain Enter.
+// In Claude Code's choice lists (seen on its first-run theme and API key lists) ESC CR does nothing: it neither confirms nor cancels, so a choice still needs a plain Enter.
 
 export const NEWLINE_SEQ = "\x1b\r";
 
