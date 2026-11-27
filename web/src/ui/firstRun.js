@@ -7,7 +7,8 @@ import { button } from "../components.js";
 import { getJson } from "../lib/socket.js";
 import { accountList } from "../lib/accounts.js";
 import { toolName } from "../lib/loginsData.js";
-import { cliCards, anyFound, osOf, openExternal, SIGN_IN_NOTE } from "../lib/firstRun.js";
+import { byxText } from "../lib/brand.js";
+import { cliCards, anyFound, osOf, openExternal } from "../lib/firstRun.js";
 
 const URL_ = "/api/v2/clis";
 
@@ -60,7 +61,8 @@ export function createFirstRun({ nav = (hash) => { location.hash = hash; } } = {
       !cards && !failed ? h("p", { class: "set-p" }, "Looking for claude, codex and copilot…") : null,
       cards && !anyFound(list) ? h("p", { class: "set-p" }, "None of the three CLIs is installed yet. A chat runs one of them, so install at least one, then press Check again.") : null,
       list.length ? h("div", { class: "fr-cards" }, ...list.map(card)) : null,
-      h("p", { class: "set-p fr-note" }, SIGN_IN_NOTE),
+      // whose sign-in it is, said once: the CLI's own, in its own terminal (spec 9: nothing about signing in inside the chat)
+      h("p", { class: "set-p fr-note" }, ...byxText("Each CLI signs in its own way, in its own terminal, the first time you use it. That sign-in belongs to the CLI: Byx never sees, stores or sends it.")),
       accounts(),
       h("div", { class: "prov-btns" }, button("Check again", { onClick: () => load(true), disabled: busy }), note ? h("span", { class: "prov-note", role: "status" }, note) : null));
   }

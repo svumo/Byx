@@ -53,7 +53,7 @@ test("cliCards: found with the version, or not found with the official install c
   assert.deepEqual(F.cliCards(null), []); assert.deepEqual(F.cliCards({ ok: false, clis: [{ kind: "claude", found: true }] }), []);
   assert.equal(F.anyFound(win), true); assert.equal(F.anyFound(F.cliCards({ ok: true, clis: [{ kind: "codex", found: false }] })), false);
   for (const c of F.CLIS) assert.equal(F.safeExternal(c.link), c.link, c.kind + "'s link is one the shell opens");
-  assert.match(F.SIGN_IN_NOTE, /belongs to the CLI/); assert.match(F.SIGN_IN_NOTE, /never sees, stores or sends/);
+  assert.match(src("ui/firstRun.js"), /That sign-in belongs to the CLI: Byx never sees, stores or sends it\./, "whose sign-in it is, said on the cards");
 });
 
 test("the first-run screen installs nothing and never handles a login: no write call, no credential words, text only", () => {

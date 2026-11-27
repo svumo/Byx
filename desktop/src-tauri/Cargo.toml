@@ -7,7 +7,7 @@ edition = "2021"
 publish = false
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2", features = ["isolation"] }
 
 [dependencies]
 # isolation: every IPC message passes desktop/isolation first (spec 6)

@@ -19,9 +19,6 @@ export const CLIS = [
 ];
 export const cliOf = (kind) => CLIS.find((c) => c.kind === kind) || null;
 
-/** Shown once, under the cards: whose sign-in it is. */
-export const SIGN_IN_NOTE = "Each CLI signs in its own way, in its own terminal, the first time you use it. That sign-in belongs to the CLI: Byx never sees, stores or sends it.";
-
 export const firstRunOn = (mode) => mode === "desktop";
 
 /** "win" or "unix", from the browser's own idea of the platform. */
