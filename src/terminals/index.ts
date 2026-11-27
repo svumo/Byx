@@ -182,6 +182,7 @@ export function createTerminals(o: TerminalsOpts) {
       pollEvents(t); if (t.perm) { try { t.perm.releaseAll(); } catch {} } t.permReq = null; t.p = null; t.pid = null; t.exitCode = e && e.exitCode != null ? e.exitCode : null; t.status = t.killed ? "stopped" : "exited"; t.needsInput = null; t.memWarn = null;
       notify(t, { type: "exit", info: info(t) }); persist(); log("terminal " + t.id + " exited code=" + t.exitCode);
     } });
+  if (runner.conpty) log("terminals: ConPTY " + (runner.conpty === "dll" ? "node-pty's conpty.dll" : "built into Windows") + " (" + os.release() + ", BYX_CONPTY=" + (envOf().BYX_CONPTY || "auto") + ")");
 
   // lazy: the timer's tick, whose reads skip the files the OS reported no change to (src/lib/file-changes.ts, at least one full read every 2 s); _poll() reads everything
   // slice / slices: the scheduler's tick does only the terminals in its slot (and the idle check on slot 0); _poll() does them all
