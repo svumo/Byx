@@ -45,13 +45,43 @@ What it does **not** protect against:
 
 ### Where the layers are decided: `gate.js`
 
-Layers 2 to 5 are decided in one in-process module, `gate.js`. `server.js` only asks it: `checkHttp` for requests, `checkUpgrade` for WebSocket upgrades. The order: Tailscale identity and device, then the https redirect, then the second factor (an unlocked cookie), then the route. `/unlock`, `/api/stepup` and the passkey sign-in steps are open before the second factor. The setup page (`/2fa`) and passkey register and remove are not. The one other door is the live browser's agent route (`/api/browser-agent/`): loopback only, with a per-chat key. There is no local token door, so nothing on this machine can start a chat without a signed-in, unlocked browser.
+Layers 2 to 5 are decided in one in-process module, `gate.js`. `server.js` only asks it: `checkHttp` for requests, `checkUpgrade` for WebSocket upgrades. The order: Tailscale identity and device, then the https redirect, then the second factor (an unlocked cookie), then the route. `/unlock`, `/api/stepup` and the passkey sign-in steps are open before the second factor. The setup page (`/2fa`) and passkey register and remove are not. The one other door is the live browser's agent route (`/api/browser-agent/`): loopback only, with a per-chat key. On a Server there is no local token door, so nothing on this machine can start a chat without a signed-in, unlocked browser. The one exception is Byx Desktop's engine, which is a different install with a door of its own (see [Byx Desktop's engine: the local door](#byx-desktops-engine-the-local-door)); a Server never has it.
 
 - **WebSocket upgrades** ask the same questions in the same order and additionally need a same-origin `Origin` header. A missing, empty or `null` Origin is refused.
 - The CSRF guard treats an `Origin` header that is present but empty as a refusal, and an Origin can only match a non-empty Host.
 - **Passkey registration** is refused while the caller is locked out after failed attempts, like sign-in is.
 - A test lists every route in the source and sends every method to each without the right headers, and the same for every WebSocket upgrade (`test/security-release-gate.test.js`, "Gate").
 - Every response carries security headers (CSP without inline script or eval, `X-Frame-Options: DENY`, `nosniff`, `Cache-Control: no-store`, and others). Request bodies and WebSocket payloads have size limits.
+
+## Byx Desktop's engine: the local door
+
+Byx Desktop (not released yet) runs the same engine inside an app on your own computer, started with `BYX_PROFILE=desktop` (see [docs/SETTINGS.md](docs/SETTINGS.md#byx-desktops-engine)). It is a separate install from any Server, with its own data folder and its own tmux socket. It has no Tailscale door and no second factor, so it has a different gate, in the same `gate.js` (`createGate({ local })`, with the checks in `local-auth.js`). A Server never loads `local-auth.js`.
+
+**Who is trusted.** The person signed in to the computer as the same OS user, as for any desktop app or terminal. There is no Desktop login and no unlock. As on a Server, malware running as the same user or as an administrator is out of scope: it could read the engine's start-up environment (`/proc/<pid>/environ` on Linux, the process block on Windows) and the data folder.
+
+**What every request must show.** The engine listens on 127.0.0.1 only, on a port the operating system picks at every launch. A request gets in only when all of these hold:
+
+- it came over loopback and carries no `Tailscale-*`, `X-Forwarded-*`, `Forwarded` or `X-Real-IP` header (nothing proxies to this engine, so such a header means something is wrong);
+- `Host` is exactly `127.0.0.1:<port>`, which stops DNS rebinding (`localhost` is refused too: one spelling only);
+- `Origin` is the app's own origin (`http(s)://tauri.localhost` on Windows, `tauri://localhost` on macOS and Linux). A missing, `null` or other Origin is refused. The Origin is not a credential: it stops a web page in your browser before the secret is even looked at;
+- the per-launch secret in the `X-Byx-Launch` header, compared in constant time. The app makes a new random one at every launch and passes it in `BYX_LAUNCH_SECRET`; the engine deletes it from its environment on reading, never logs it, never writes it to disk, and never puts it in a URL or a cookie. Children get no `BYX_*` settings, so a terminal never holds it.
+
+**The same bare 403.** Every refusal, whichever check failed, is the same empty 403 with the same headers: no Byx page, no JSON, no reason. A page on this computer probing ports cannot tell that Byx is there. The reason goes to the audit log, never the secret.
+
+**WebSockets use a ticket.** A browser cannot put a header on a WebSocket, so the app first asks `POST /api/local/ws-ticket` (with the secret) for a one-time ticket, and opens the socket with `?ticket=`. A ticket is 128 random bits, works once, lasts 30 seconds, and is spent by the first upgrade that shows it, even one refused for another reason. The upgrade also gets the loopback, Host and Origin checks.
+
+**No step-up.** There is no second factor to ask for: `/setup`, `/unlock`, `/2fa` and `/api/passkey/*` answer 404, and the engine never loads the second-factor code. `GET /api/stepup` answers `enabled: false, unlocked: true, profile: "desktop"` with a per-launch CSRF token, which every write still has to carry (with `X-Byx` and a JSON body), as on a Server.
+
+**Cross-origin on purpose.** The app's bundled console runs on its own origin, so the engine answers CORS for that origin only (a preflight passes the loopback, Host and Origin checks without the secret, and serves nothing). A Server sends no CORS headers at all.
+
+**What else is different.**
+
+- The live browser's agent door (`/api/browser-agent/`) is the same as on a Server: loopback only, its own per-chat key, and never the launch secret.
+- No Web Push: notifications go to the app as a message, and the app shows them. `/api/v2/push/*` answers 404.
+- The Security page is the audit log only: there is no Lock now (nothing to lock) and no Cut off access (Quit stops everything).
+- The engine refuses to start without the secret or its own data folder, or with any of the Server's tailnet settings (`BYX_ALLOWED`, `BYX_DEVICES`, `BYX_HTTPS_ORIGIN`, `BYX_HOSTS`, `BYX_STEP_HOURS`).
+
+Tests: `test/local-auth.test.js` (every refusal, the ticket, CORS, the 404 pages), `test/desktop-startup.test.js` (the secret, the port, stdin, the log) and `test/profiles-matrix.test.js`, which starts a Server and a desktop engine side by side and checks the same requests get each profile's own answers, so desktop behaviour can never leak into a Server.
 
 ## Cookies
 
