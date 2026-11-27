@@ -60,16 +60,18 @@ function publicKeyOf(s) {
   const raw = Buffer.from(t, "base64url"); if (raw.length !== 32) return null;
   try { return { text: b64u(raw), key: crypto.createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: b64u(raw) }, format: "jwk" }) }; } catch { return null; }
 }
-// A sliding-window count per key. hit(key) -> 0 when let through (and counted), else the ms until one more would be. At most `keys` keys are kept (the least recently let through goes first).
+// A sliding-window count per key. hit(key) -> 0 when let through (and counted), else the ms until one more would be. At most `keys` keys are kept (the least recently seen goes first).
 function windowLimit(max, windowMs, now, keys = 200) {
   const seen = new Map();
   return {
     hit(k) {
       const t = now(), mine = (seen.get(k) || []).filter((x) => t - x < windowMs);
-      if (mine.length >= max) { seen.set(k, mine); return Math.max(1, mine[mine.length - max] + windowMs - t); }
-      mine.push(t); seen.delete(k); seen.set(k, mine);
+      const full = mine.length >= max;
+      if (!full) mine.push(t);
+      seen.delete(k); seen.set(k, mine);                                 // the newest last, a held-back key too: it is never the first to be forgotten
+      if (seen.size > keys) for (const [x, v] of seen) if (!v.some((y) => t - y < windowMs)) seen.delete(x);      // keys with nothing left in the window go first
       while (seen.size > keys) seen.delete(seen.keys().next().value);
-      return 0;
+      return full ? Math.max(1, mine[mine.length - max] + windowMs - t) : 0;
     },
   };
 }
@@ -119,13 +121,13 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
     if (!name) return refuse("bad_request", "a device name is needed", null);
     if (!Object.hasOwn(OS_NAMES, os)) return refuse("bad_request", "os must be windows, macos or linux", null);
     const pk = publicKeyOf(b.publicKey); if (!pk) return refuse("bad_request", "publicKey must be a 32-byte Ed25519 public key (base64url)", null);
+    if (broken) return refuse("broken", "the device list file on the Server is unreadable", ev);      // these three refusals cost nothing and use no slot of the limits below
+    if (devices.length >= maxDevices) return refuse("device_limit", "this Server already has " + maxDevices + " paired devices: revoke one on its Security page first", ev);
+    if (devices.some((d) => d.publicKey === pk.text)) return refuse("already_paired", "this device is already paired with this Server", ev);
     const t = now(), mine = (starts.get(who.login) || []).filter((x) => t - x < START_WINDOW_MS);
     if (mine.length >= MAX_STARTS) { starts.set(who.login, mine); return refuse("rate_limited", "too many pairing requests: try again in a few minutes", ev, mine[mine.length - MAX_STARTS] + START_WINDOW_MS - t); }
     const wait = callerStarts.hit(callerKey(who)); if (wait) return refuse("rate_limited", "too many pairing requests from this machine: try again in a few minutes", ev, wait);
     mine.push(t); starts.set(who.login, mine); if (starts.size > 100) starts.clear();
-    if (broken) return refuse("broken", "the device list file on the Server is unreadable", ev);
-    if (devices.length >= maxDevices) return refuse("device_limit", "this Server already has " + maxDevices + " paired devices: revoke one on its Security page first", ev);
-    if (devices.some((d) => d.publicKey === pk.text)) return refuse("already_paired", "this device is already paired with this Server", ev);
     const open = [...requests.values()].filter((r) => r.state === "pending");
     for (const r of open) if (r.publicKey === pk.text) { r.state = "expired"; r.answeredAt = t; }       // the same key asking again replaces its own request
     const own = open.filter((r) => r.state === "pending" && r.login === who.login && r.tailnetDevice === who.device);
@@ -191,7 +193,7 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
   const callerChallenges = windowLimit(MAX_CALLER_CHALLENGES, CHALLENGE_WINDOW_MS, now);
   function challenge(deviceId, who) {
     const failWait = failing(who); if (failWait) return refuse("rate_limited", "too many failed proofs: try again later", { who: whoText(who) }, failWait);
-    const wait = callerChallenges.hit(callerKey(who)); if (wait) return refuse("rate_limited", "too many challenges asked from this machine: try again in a minute", { who: whoText(who) }, wait);
+    const wait = callerChallenges.hit(callerKey(who)); if (wait) return refuse("rate_limited", "too many challenges asked from this machine: try again in a minute", { who: whoText(who), why: "challenge_limit" }, wait);      // its own audit reason, so it never hides the failed proofs' line
     const t = now(); for (const [c, v] of challenges) if (v.expiresAt <= t) challenges.delete(c);
     while (challenges.size >= MAX_CHALLENGES) challenges.delete(challenges.keys().next().value);
     const c = b64u(crypto.randomBytes(32));
@@ -333,4 +335,4 @@ function createDeviceApi({ pairing, gate, readBody, sendJson, replyError, routes
   return { handle };
 }
 
-module.exports = { createDeviceApi, createPairing, publicKeyOf, proofText, shortCode, OS_NAMES, MAX_DEVICES, PENDING_MS, TOKEN_MS, RECONFIRM_MS, CHALLENGE_MS, TICKET_MS };
+module.exports = { createDeviceApi, createPairing, windowLimit, publicKeyOf, proofText, shortCode, OS_NAMES, MAX_DEVICES, PENDING_MS, TOKEN_MS, RECONFIRM_MS, CHALLENGE_MS, TICKET_MS };

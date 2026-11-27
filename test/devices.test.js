@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createPairing, proofText, shortCode, publicKeyOf, PENDING_MS, TOKEN_MS, RECONFIRM_MS, CHALLENGE_MS, TICKET_MS } = require("../devices");
+const { createPairing, windowLimit, proofText, shortCode, publicKeyOf, PENDING_MS, TOKEN_MS, RECONFIRM_MS, CHALLENGE_MS, TICKET_MS } = require("../devices");
 const P = require("../src/protocol.ts");
 const { newDevice } = require("./helpers/device-client");
 
@@ -88,13 +88,17 @@ test("pairing requests: per caller (login and machine) 5 in ten minutes and 2 wa
   const over = ask(at("m5")); assert.equal(over.code, "rate_limited", "ten per login"); assert.ok(over.retryMs > 0 && over.retryMs <= 10 * 60 * 1000);
   r.clock.now += 10 * 60 * 1000 + 1;
   assert.equal(ask(ME, "G").ok, true); assert.equal(ask(at("m5")).ok, true);
+  // a request refused anyway (already paired) uses no slot of the machine's five
+  const q = rig(t), { dev } = pair(q);
+  for (let i = 0; i < 8; i++) assert.equal(q.p.start({ name: "Again", os: "linux", publicKey: dev.publicKey }, ME).code, "already_paired");
+  for (let i = 0; i < 4; i++) assert.equal(q.p.start({ name: "N" + i, os: "linux", publicKey: newDevice().publicKey }, ME).ok, true, "new " + i);
 });
 
 test("challenges: ten a minute per machine, then rate_limited with retryMs; another machine is not affected; a refresh every 15 minutes never meets it", (t) => {
   const r = rig(t), { dev, deviceId } = pair(r), OTHER = { login: "me@example.com", device: "desk" };
   for (let i = 0; i < 10; i++) assert.equal(r.p.challenge(deviceId, ME).ok, true, "challenge " + i);
   const no = r.p.challenge(deviceId, ME); assert.equal(no.code, "rate_limited"); assert.equal(no.retryMs, CHALLENGE_MS); assert.equal(no.challenge, undefined);
-  assert.ok(r.events.some((e) => e.action === "refused" && e.why === "rate_limited"), "audited");
+  assert.ok(r.events.some((e) => e.action === "refused" && e.why === "challenge_limit"), "audited under its own reason");
   assert.equal(r.p.challenge("nosuchdevice", OTHER).ok, true, "another machine has its own count");
   r.clock.now += 30 * 1000; assert.equal(r.p.challenge(deviceId, ME).retryMs, 30 * 1000, "the refused ones do not count");
   r.clock.now += 30 * 1000; assert.equal(tokenFor(r, dev, deviceId).ok, true, "a minute later");
@@ -102,7 +106,16 @@ test("challenges: ten a minute per machine, then rate_limited with retryMs; anot
   const real = rig(t), p = pair(real);
   for (let i = 0; i < 96; i++) { real.clock.now += 15 * 60 * 1000; assert.equal(real.p.challenge(p.deviceId, ME).ok, true); assert.equal(tokenFor(real, p.dev, p.deviceId).ok, true, "refresh " + i); }
   assert.equal(tokenFor(real, p.dev, p.deviceId, ME, "reconfirm").ok, true);
-  assert.equal(real.events.some((e) => e.why === "rate_limited"), false);
+  assert.equal(real.events.some((e) => e.why === "rate_limited" || e.why === "challenge_limit"), false);
+});
+
+test("the window limit: with too many keys, those with nothing left in the window are forgotten before a held-back one", () => {
+  let t = T0; const w = windowLimit(1, 60000, () => t, 3);
+  assert.equal(w.hit("a"), 0); t += 1000; assert.equal(w.hit("b"), 0); assert.equal(w.hit("c"), 0);
+  t += 49000; assert.equal(w.hit("x"), 0); assert.equal(w.hit("x"), 60000, "x is held back");
+  t += 11000; assert.equal(w.hit("d"), 0, "a has left its window");
+  assert.equal(w.hit("x"), 49000, "x is still held back: a went, not x");
+  t += 49000; assert.equal(w.hit("x"), 0, "and let through once its minute is over");
 });
 
 test("challenge-response: a good signature gets a 15-minute token; a bad, replayed, expired, wrong-purpose or wrong-machine proof does not", (t) => {

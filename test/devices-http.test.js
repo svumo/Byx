@@ -226,5 +226,5 @@ test("rate limits over HTTP: the challenge and pair/start answer 429 with Retry-
   const sec = createSecurity({ dataDir: secDir, stepUp: null, sendJson, needPost: () => true, readJson: () => ({}) });
   for (const e of events.filter((x) => x.action === "refused")) sec.observeEvent(e);
   assert.ok(events.filter((x) => x.action === "refused").length >= 32);
-  assert.equal(sec.list().filter((x) => /too many tries/.test(x.what)).length, 1, "one line per caller and reason a minute");
+  assert.equal(sec.list().filter((x) => /too many challenges/.test(x.what)).length, 1, "one line per caller and reason a minute");
 });
