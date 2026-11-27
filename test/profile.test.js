@@ -124,7 +124,7 @@ test("tmux: on by default for the desktop profile (Linux, macOS), never on Windo
   assert.equal(mk({ BYX_PROFILE: "desktop", TMUX_TMPDIR: d }, "mine"), "mine", "and BYX_TMUX_SOCKET still wins there");
 });
 
-test("tmux, desktop: a launch that picks the other socket place goes back to the one holding its live sessions, so chats tmux kept are found again", { skip: process.platform === "win32" && "no tmux on Windows" }, (t) => {
+test("tmux, desktop: a launch that picks the other socket place goes back to the one holding its live sessions, so chats tmux kept are found again", { skip: process.platform !== "linux" && "Linux paths (sun_path 108, a short tmp folder)" }, (t) => {
   const TX = require("../src/terminals/tmux.ts"), d = tmp(t), data = path.join(d, "data"), uid = 3000000000 + Math.floor(Math.random() * 1e6);
   fs.mkdirSync(data, { recursive: true });
   const hash = TX.desktopSocket(data);
@@ -146,7 +146,14 @@ test("tmux, desktop: a launch that picks the other socket place goes back to the
   assert.deepEqual([mk(fake("nobody"), {}).socket, mk(fake("nobody"), {}).dir], ["byx-desktop", path.join(data, "tmux")]);
   sockFile(path.join(data, "tmux"), "byx-desktop");
   fs.writeFileSync(path.join(d, "both"), '#!/bin/sh\necho byx-t1\n', { mode: 0o755 });
-  assert.equal(mk(path.join(d, "both"), {}).socket, "byx-desktop", "live in both: this launch's own place wins");
+  const both = mk(path.join(d, "both"), {});
+  assert.equal(both.socket, "byx-desktop", "live in both: this launch's own place wins"); assert.match(both.lines.join("\n"), /only the first are re-attached/);
+  // The last launch had its own TMUX_TMPDIR; this one has none: the recorded place (<data>/tmux-socket.json) is found, not just /tmp.
+  const mine = path.join(d, "x"); mk(fake("nobody"), { TMUX_TMPDIR: mine });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, "tmux-socket.json"), "utf8")), { socket: hash, dir: mine });
+  fs.rmSync(tmpOwn, { recursive: true, force: true }); fs.rmSync(path.join(data, "tmux"), { recursive: true, force: true }); sockFile(mine, hash);
+  const rec = mk(fake(hash), {});
+  assert.deepEqual([rec.socket, rec.dir], [hash, mine], "the folder the earlier launch used");
   assert.equal(TX.createTmux({ bin: fake(hash), dataDir: data, socket: "mine", env: { BYX_PROFILE: "desktop" }, log: () => {}, platform: "linux", uid }).socket, "mine", "BYX_TMUX_SOCKET still wins");
 });
 
