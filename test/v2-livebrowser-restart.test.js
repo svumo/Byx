@@ -59,4 +59,15 @@ test("rewrite skips a chat whose file was removed, and the MCP server says so pl
   const r = await M.post("navigate", { url: "https://a.com" }, { BYX_BROWSER_FILE: b, BYX_BROWSER_TERM: "t2" }); assert.equal(r.ok, false); assert.match(r.error, /key file could not be read/);
   assert.equal(r.error.includes(dir), false, "no path in the message");
   assert.deepEqual(M.target({ BYX_BROWSER_URL: "http://127.0.0.1:2", BYX_BROWSER_KEY: "k" }), { url: "http://127.0.0.1:2", key: "k" }, "a chat started by an older Byx still uses its environment");
+  const bad = path.join(dir, "bad.json"); fs.writeFileSync(bad, JSON.stringify({ url: "127.0.0.1:8601", key: "k" }));
+  const r3 = await M.post("close", {}, { BYX_BROWSER_FILE: bad, BYX_BROWSER_TERM: "t1" }); assert.match(r3.error, /no valid address/, "a broken address is not reported as starting");
+});
+
+test("a key file that cannot be made owner-only is never written: the key goes in the environment as before", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lb-restart-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const lines = [], lb = createLiveBrowser({ slots: ["restarttest"], chromeDir: TEST_CHROME_DIR, log: (l) => lines.push(l) }); t.after(() => lb.stop());
+  const blocker = path.join(dir, "not-a-folder"); fs.writeFileSync(blocker, "");      // the key file's folder is a file: the write fails
+  const g = lb.mcpFor("t3", { url: "http://127.0.0.1:9", script: "x", file: path.join(blocker, "t3.browser.key.json") });
+  assert.deepEqual(g.env, { BYX_BROWSER_URL: "http://127.0.0.1:9", BYX_BROWSER_KEY: lb.keyFor("t3"), BYX_BROWSER_TERM: "t3" });
+  assert.equal(lb.rewrite(), 0); assert.equal(lines.some((l) => l.includes(lb.keyFor("t3"))), false, "the key is never logged"); assert.ok(lines.length >= 1);
 });

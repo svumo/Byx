@@ -59,7 +59,7 @@ function content(tool, r) {
 function post(tool, args, env = process.env) {
   return new Promise((resolve) => {
     const at = target(env); if (at.error) return resolve({ ok: false, error: at.error });
-    let u; try { u = new URL(at.url + "/api/browser-agent/" + encodeURIComponent(tool)); } catch { return resolve({ ok: false, error: env.BYX_BROWSER_FILE ? "Byx is still starting: try again in a moment" : "BYX_BROWSER_URL is not set: this terminal was not started by Byx with the browser enabled" }); }
+    let u; try { u = new URL(at.url + "/api/browser-agent/" + encodeURIComponent(tool)); } catch { return resolve({ ok: false, error: !env.BYX_BROWSER_FILE ? "BYX_BROWSER_URL is not set: this terminal was not started by Byx with the browser enabled" : at.url ? "the live browser's key file has no valid address: restart this chat" : "Byx is still starting: try again in a moment" }); }
     const body = JSON.stringify(args || {});
     const req = http.request(u, { method: "POST", timeout: 60000, headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body), authorization: "Bearer " + at.key, "x-byx-terminal": env.BYX_BROWSER_TERM || "" } }, (res) => {
       let b = ""; res.on("data", (c) => { b += c; }); res.on("end", () => { try { resolve(JSON.parse(b)); } catch { resolve({ ok: false, error: "byx answered with something unexpected (" + res.statusCode + ")" }); } });

@@ -412,8 +412,12 @@ function createLiveBrowser(o = {}) {
    *  into that owner-only file and the environment names only the file; `url` may be a function, read at every write. Without `file` the key is in the environment. */
   function mcpFor(id, { url, script, node = process.execPath, file = "" }) {
     const config = { mcpServers: { "byx-browser": { command: node, args: [String(script).replace(/\\/g, "/")] } } };
-    if (!file) return { config, env: { BYX_BROWSER_URL: urlOf(url), BYX_BROWSER_KEY: keyFor(id), BYX_BROWSER_TERM: id } };
-    const f = { file: String(file), url }; writeKey(id, f); FILES.set(id, f);
+    const inEnv = () => ({ config, env: { BYX_BROWSER_URL: urlOf(url), BYX_BROWSER_KEY: keyFor(id), BYX_BROWSER_TERM: id } });
+    if (!file) return inEnv();
+    const f = { file: String(file), url };
+    // The file could not be made owner-only (secure-file fails closed): the key goes in the environment as before, so the chat keeps its browser but will not follow a restart.
+    try { writeKey(id, f); } catch (e) { log("livebrowser: " + id + ": " + e.message + "; its key is in its environment instead"); FILES.delete(id); return inEnv(); }
+    FILES.set(id, f);
     return { config, env: { BYX_BROWSER_FILE: f.file, BYX_BROWSER_TERM: id } };
   }
   /** Every key file handed out by this process, written again with the current address (server.js, once listening). Returns how many were written. Never logs a key. */

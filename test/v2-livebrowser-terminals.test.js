@@ -24,9 +24,18 @@ test("a normal terminal gets the byx-browser MCP file next to the person's own s
   assert.deepEqual(JSON.parse(fs.readFileSync(kf, "utf8")), { url: "http://127.0.0.1:8601", key: lb.keyFor(t.id) });
   assert.equal(a[a.indexOf("--allowedTools") + 1], "mcp__byx-browser__snapshot,mcp__byx-browser__screenshot,mcp__byx-browser__scroll,mcp__byx-browser__wait_for", "only the read-only browser tools are pre-approved (SG-7)");
   assert.notEqual(JSON.parse(fs.readFileSync(kf, "utf8")).key, lb.keyFor("t99"), "each terminal has its own key");
-  m.remove(t.id); assert.equal(fs.existsSync(kf), false, "a removed chat's key file goes with it");
   const hint = a[a.indexOf("--append-system-prompt") + 1]; assert.match(hint, /mcp__byx-browser__navigate/); assert.match(hint, /Web tab/); assert.match(hint, /do not use a Chrome extension/);
   assert.equal(hint.includes('"'), false, "one plain argument: no quotes to mangle on the command line"); assert.equal(hint.includes("\n"), false);
+  m.remove(t.id); assert.equal(fs.existsSync(kf), false, "a removed chat's key file goes with it");
+  fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(cwd, { recursive: true, force: true });
+});
+
+test("a chat that exits loses its key file; starting it again writes a new one", () => {
+  const dir = tmp(), cwd = tmp(), pty = fakePty(), m = rig(dir, pty);
+  let exit = null; const spawn = pty.spawn; pty.spawn = (f, a, o) => { const p = spawn(f, a, o); p.onExit = (cb) => { exit = cb; }; return p; };
+  const t = m.create({ cwd, name: "x", permissionMode: "default" }), kf = path.join(dir, t.id + ".browser.key.json");
+  assert.ok(fs.existsSync(kf)); exit({ exitCode: 0 }); assert.equal(fs.existsSync(kf), false, "gone with the process");
+  m.resume(t.id); assert.equal(JSON.parse(fs.readFileSync(kf, "utf8")).key, lb.keyFor(t.id), "written again at the next start");
   fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(cwd, { recursive: true, force: true });
 });
 
