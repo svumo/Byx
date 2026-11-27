@@ -7,6 +7,8 @@ const SEP = "~";
 /** One record's route id: "<device id>~<cli>~<sid>" (the three ids never hold a "~"). */
 export const syncedId = (r) => (r ? [r.deviceId, r.cli, r.sid].join(SEP) : "");
 export const syncedHash = (r) => "#/" + SYNCED_ROUTE + "/" + encodeURIComponent(syncedId(r));
+/** A synced picture's URL (GET /api/v2/synced/image: console-only, by the device and the picture's SHA-256), or "" when either id is not well-formed. */
+export const syncedImageSrc = (deviceId, sha) => (/^[A-Za-z0-9_-]{8,64}$/.test(String(deviceId || "")) && /^[0-9a-f]{64}$/.test(String(sha || "")) ? "/api/v2/synced/image?device=" + encodeURIComponent(deviceId) + "&sha=" + sha : "");
 /** A route id back into its parts, or null when it is not one. */
 export function parseSyncedId(id) {
   const p = String(id || "").split(SEP);

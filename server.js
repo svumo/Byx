@@ -89,10 +89,10 @@ const LOCAL = DESKTOP ? (() => {
 // Paired devices (devices.js, spec 7): the Byx Desktops that may use this Server, in <data>/devices.json (owner-only). A Server only: the desktop profile pairs with nobody.
 // Pairing adds a device's tailnet name to BYX_DEVICES when that list is in use; its events go to the audit log through the gate's buffer.
 const PAIRED = DESKTOP ? null : require("./devices").createPairing({ file: path.join(DATA, "devices.json"), deviceList: DEVICES, onEvent: (e) => GATE.audit.emit(e), log: LOG.scoped("devices") });
-// Sync (sync-store.js, spec 8): the Session records paired Byx Desktops send, append-only, in <data>/synced/<device id>/ (owner-only; read-only here). A Server only.
+// Sync (sync-store.js, spec 8): the Session records paired Byx Desktops send, append-only, in <data>/sync/<device id>/ (owner-only; read-only here). A Server only.
 // BYX_SYNC=0 (or off) refuses every Sync request (403 sync_disabled); BYX_SYNC_*_MB set the limits (docs/SETTINGS.md).
 const SYNC_ON = !/^(0|off|false|no)$/i.test(String(process.env.BYX_SYNC || "").trim());
-const SYNC = PAIRED ? require("./sync-store").createSyncStore({ dir: path.join(DATA, "synced"), limits: require("./sync-store").limitsFrom(process.env), onEvent: (e) => GATE.audit.emit(e), log: LOG.scoped("sync") }) : null;
+const SYNC = PAIRED ? require("./sync-store").createSyncStore({ dir: path.join(DATA, "sync"), limits: require("./sync-store").limitsFrom(process.env), onEvent: (e) => GATE.audit.emit(e), log: LOG.scoped("sync") }) : null;
 const GATE = createGate({
   local: LOCAL,      // desktop: loopback + Host + Origin + launch secret instead of everything below (gate.js createLocalGate)
   paired: PAIRED,      // a Server: a paired device's routes, access tokens and socket tickets (gate.js checkDevice)

@@ -35,7 +35,11 @@ function claudeHooks(s: Store): Hooks {
       for (const b of c as J[]) {
         if (!b || typeof b !== "object") continue;
         if (b.type === "text") blocks.push(...textBlocks(b.text, clean));
-        else if (b.type === "image") blocks.push({ type: "image", mediaType: (b.source && b.source.media_type) || "image/*" });
+        else if (b.type === "image") {
+          const src = b.source || {}, blk: Block = { type: "image", mediaType: src.media_type || "image/*" };
+          if (src.type === "byx-image" && typeof src.sha256 === "string" && /^[0-9a-f]{64}$/.test(src.sha256)) blk.sha256 = src.sha256;      // a picture a Byx Desktop synced (sync-redact.js): stored on the Server by its hash
+          blocks.push(blk);
+        }
         else if (b.type === "tool_result") {
           const res: J = { text: clip(resultText(b.content), MAX_RESULT), isError: !!b.is_error, decision: decisionOf(j.permissionDecision) };
           if (resultText(b.content).length > MAX_RESULT) res.truncated = true;

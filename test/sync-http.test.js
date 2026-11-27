@@ -72,8 +72,8 @@ test("Sync end to end: a Sync token appends to its own device's records and open
   assert.equal((await put(chunk(0, 0, ["not json"]))).status, 200, "a range already committed is a duplicate whatever it holds");
   const secret = "ghp_" + "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7aB3dE6gH9";
   const b = chunk(0, a.to, [userLine("u2", "here is my token " + secret)]); const r2 = await put(b); assert.equal(r2.status, 200, r2.body); assert.equal(r2.json.redacted, 1);
-  const stored = fs.readFileSync(path.join(s.data, "synced", deviceId, "claude-" + SID, "main.jsonl"), "utf8"); assert.ok(!stored.includes(secret), "never stored"); assert.match(stored, /\[redacted: github\]/);
-  if (process.platform !== "win32") assert.equal(fs.statSync(path.join(s.data, "synced")).mode & 0o077, 0, "owner-only");
+  const stored = fs.readFileSync(path.join(s.data, "sync", deviceId, "claude-" + SID, "main.jsonl"), "utf8"); assert.ok(!stored.includes(secret), "never stored"); assert.match(stored, /\[redacted: github\]/);
+  if (process.platform !== "win32") assert.equal(fs.statSync(path.join(s.data, "sync")).mode & 0o077, 0, "owner-only");
   assert.deepEqual((await sync$("GET", P.SYNC_ROUTES.state)).json.records[0].parts, [{ part: "main", gen: 0, committed: b.to }]);
 
   // ---- a picture, once
@@ -93,6 +93,10 @@ test("Sync end to end: a Sync token appends to its own device's records and open
   const one = await s.req("GET", "/api/v2/synced/record?device=" + deviceId + "&cli=claude&sid=" + SID); assert.equal(one.status, 200, one.body);
   assert.deepEqual(one.json.chat.messages.map((m) => [m.role, m.content[0].text]), [["user", "why does the parser drop the last token?"], ["assistant", "Because the loop stops one short. Fixed."], ["user", "here is my token [redacted: github]"]]);
   assert.equal(one.json.chat.deviceName, "Laptop"); assert.equal(one.json.chat.paired, true);
+  const pic = await s.req("GET", "/api/v2/synced/image?device=" + deviceId + "&sha=" + h); assert.equal(pic.status, 200);
+  assert.equal(pic.headers["content-type"], "image/png"); assert.equal(pic.headers["x-content-type-options"], "nosniff"); assert.equal(pic.headers["content-security-policy"], "sandbox");
+  for (const q of ["device=" + deviceId + "&sha=" + "0".repeat(64), "device=" + deviceId + "&sha=../../x", "device=nope&sha=" + h]) assert.equal((await s.req("GET", "/api/v2/synced/image?" + q)).status, 404, q);
+  assert.equal((await desk("GET", "/api/v2/synced/image?device=" + deviceId + "&sha=" + h, S)).json.code, "console_only", "a device never reads the pictures back");
   assert.equal((await s.req("GET", "/api/v2/synced/record?device=" + deviceId + "&cli=claude&sid=../../x")).status, 400);
   assert.equal((await s.req("POST", "/api/v2/synced/continue", J, "null")).status, 400, "a body that is not an object is a 400, not a 500");
 
@@ -112,7 +116,7 @@ test("Sync end to end: a Sync token appends to its own device's records and open
   const after = await sync$("GET", P.SYNC_ROUTES.state); assert.equal(after.status, 401); assert.equal(after.json.code, "device_removed");
   const kept = (await s.req("GET", "/api/v2/synced")).json; assert.deepEqual(kept.devices.map((d) => [d.name, d.paired, d.records]), [["Laptop", false, 1]], "kept, marked as no longer paired");
   const dd = await s.req("POST", "/api/v2/synced/delete-device", J, JSON.stringify({ deviceId })); assert.equal(dd.status, 200, dd.body); assert.equal(dd.json.records, 1);
-  assert.ok(!fs.existsSync(path.join(s.data, "synced", deviceId)), "a revoked device's folder goes whole");
+  assert.ok(!fs.existsSync(path.join(s.data, "sync", deviceId)), "a revoked device's folder goes whole");
   assert.deepEqual((await s.req("GET", "/api/v2/synced")).json.devices, []);
 
   // ---- the audit log: a start, the stop, the catch, the deletes; no secret, never one line per chunk
@@ -131,7 +135,7 @@ function call(api, d, { method = "GET", url = "/api/v2/sync/state", headers = {}
 }
 test("the Sync API's edges: no device, Sync switched off, another version, an encoded body, the rate cap, the body caps, wrong methods", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-syncapi-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const store = createSyncStore({ dir: path.join(dir, "synced"), diskFree: () => null });
+  const store = createSyncStore({ dir: path.join(dir, "sync"), diskFree: () => null });
   let on = true, clock = 1000;
   const api = createSyncApi({ store, readBody, sendJson, writeOk: (req, re) => req.headers["x-byx"] === "1" && re.test(String(req.headers["content-type"] || "")), enabled: () => on, now: () => clock });
   const D = "devAAAAAAAA";
@@ -151,4 +155,25 @@ test("the Sync API's edges: no device, Sync switched off, another version, an en
   assert.equal(n, RATE_BURST); assert.equal(last.status, 429); assert.equal(last.json.code, "rate_limited"); assert.equal(last.headers["retry-after"], "1");
   clock += 1000; assert.equal((await call(api, D)).status, 200, "it refills");
   assert.equal((await call(api, "devBBBBBBBB")).status, 200, "one device's burst does not slow another");
+});
+
+test("the console's synced view shows a synced picture by its hash (the Claude reader keeps it), only as the type it was stored as, never anything else", async (t) => {
+  const { createSynced } = require("../v2/synced");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-syncimg-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = createSyncStore({ dir: path.join(dir, "sync"), diskFree: () => null }), D = "devAAAAAAAA", INFO = { name: "Laptop" };
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40, 7)]), h = sha256(png);
+  assert.equal(store.putImage(D, h, "image/png", png, INFO).ok, true);
+  const img = (src) => JSON.stringify({ type: "user", uuid: "u" + Math.random(), timestamp: "2026-11-27T10:00:00Z", message: { role: "user", content: [{ type: "image", source: src }, { type: "text", text: "look" }] } });
+  const lines = [img({ type: "byx-image", sha256: h, media_type: "image/png", bytes: png.length }), img({ type: "omitted", media_type: "image/png", bytes: 9 }), img({ type: "byx-image", sha256: "../../etc", media_type: "image/png" }), img({ type: "byx-image", sha256: "b".repeat(64), media_type: "image/png" })];
+  assert.equal(store.append(D, "claude", SID, "main", chunk(0, 0, lines), INFO).ok, true);
+  const v = createSynced({ store, sendJson, needPost: () => true, readJson: async () => ({}) });
+  const r = v.readChat(D, "claude", SID); assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.chat.messages.map((m) => m.content), [[{ type: "image", sha256: h }, { type: "text", text: "look" }], [{ type: "text", text: "[image not synced]" }, { type: "text", text: "look" }], [{ type: "text", text: "[image not synced]" }, { type: "text", text: "look" }], [{ type: "text", text: "[image not synced]" }, { type: "text", text: "look" }]], "a hash that is not one, or a picture not stored here, is a note, never a link");
+  const get = async (q) => { const res = { statusCode: 200, headers: {}, body: Buffer.alloc(0), setHeader(k, val) { this.headers[k.toLowerCase()] = val; }, end(b) { if (b) this.body = Buffer.isBuffer(b) ? b : Buffer.from(b); } }; await v.handleApi({ method: "GET", headers: {} }, res, new URL("/api/v2/synced/image?" + q, "http://x")); return res; };
+  const ok = await get("device=" + D + "&sha=" + h); assert.equal(ok.statusCode, 200); assert.ok(ok.body.equals(png)); assert.equal(ok.headers["content-type"], "image/png"); assert.equal(ok.headers["x-content-type-options"], "nosniff"); assert.equal(ok.headers["content-security-policy"], "sandbox");
+  // a file in the store that is not what its name says (only a hand-made one could be) is refused, not served under the stored type
+  const svg = Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"), hs = sha256(svg);
+  fs.writeFileSync(path.join(dir, "sync", D, "images", hs + ".png"), svg);
+  const bad = await get("device=" + D + "&sha=" + hs); assert.equal(bad.statusCode, 415); assert.notEqual(bad.headers["content-type"], "image/svg+xml");
+  assert.equal((await get("device=" + D + "&sha=" + "a".repeat(64))).statusCode, 404);
 });

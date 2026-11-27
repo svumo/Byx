@@ -9,12 +9,12 @@ import { getJson, postJson } from "../lib/socket.js";
 import { createChatLog } from "./chat.js";
 import { accountList, accountColor, relTime } from "../lib/group.js";
 import { earlierWhen } from "../lib/earlierChats.js";
-import { parseSyncedId, syncedTitle, cliName } from "../lib/syncedChats.js";
+import { parseSyncedId, syncedTitle, cliName, syncedImageSrc } from "../lib/syncedChats.js";
 
 export function createSyncedChatView({ getState, nav, refreshSynced = () => {}, noteFor = () => {} }) {
   let curId = null, chat = null, account = "", err = "", busy = false;
   const arms = createArms();
-  const log = createChatLog();
+  const log = createChatLog({ imageSrc: (b) => { const p = parseSyncedId(curId); return p ? syncedImageSrc(p.deviceId, b.sha256) : ""; } });
   const head = h("header", { class: "chat-head" });
   const banner = h("div", { class: "earlier-banner", role: "note" });
   const errEl = h("div", { class: "earlier-err", role: "alert", hidden: true });

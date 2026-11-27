@@ -36,3 +36,10 @@ test("the words: titles, sizes, the CLI and a device's health", async () => {
   assert.match(deviceHealth({ paired: false }), /removed/); assert.match(deviceHealth({ paired: true, used: 10, limit: 10 }), /Paused/); assert.match(deviceHealth({ paired: true, warn: true, used: 9, limit: 10 }), /80%/); assert.equal(deviceHealth({ paired: true, used: 1, limit: 10 }), "Syncing");
   assert.deepEqual(recordsOf([{ deviceId: "a" }, { deviceId: "b" }, { deviceId: "a", x: 1 }], "a"), [{ deviceId: "a" }, { deviceId: "a", x: 1 }]);
 });
+
+test("a synced picture's URL: only well-formed ids make one", async () => {
+  const { syncedImageSrc } = await lib("syncedChats.js");
+  const sha = "a".repeat(64);
+  assert.equal(syncedImageSrc("devAAAAAAAA", sha), "/api/v2/synced/image?device=devAAAAAAAA&sha=" + sha);
+  for (const [d, s] of [["devAAAAAAAA", "../x"], ["devAAAAAAAA", "A".repeat(64)], ["dev", sha], ["dev/../AAAAAA", sha], ["", ""]]) assert.equal(syncedImageSrc(d, s), "", d + " " + s);
+});

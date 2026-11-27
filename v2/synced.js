@@ -3,15 +3,20 @@
 // and a read-only chat. Nothing here runs, resumes or opens a record: a record's folder is the Desktop's, never used as a cwd here, and its text is drawn as text.
 //   GET  /api/v2/synced                                   the devices (name, paired or not, last sync, records, space used of the limit) and every record's meta
 //   GET  /api/v2/synced/record?device=&cli=&sid=&limit=   one record as the earlier-chat message list (the same transcript readers as live chats, src/terminals/transcript/)
+//   GET  /api/v2/synced/image?device=&sha=                 a picture of that device, by its SHA-256 (PNG, JPEG, GIF or WebP only, the type checked again by its bytes; never SVG):
+//                                                          nosniff and a sandbox CSP, so even a picture a browser misreads cannot run anything
 //   POST /api/v2/synced/delete         { deviceId, cli, sid }   the files go and a tombstone stops the record coming back (the Desktop is told 410 on its next append)
 //   POST /api/v2/synced/delete-device  { deviceId }             every record and picture of a device (tombstoned while it is still paired; a revoked device's folder goes whole)
 //   POST /api/v2/synced/continue       { deviceId, cli, sid, account? }   "Continue here in a new chat": a NEW chat on this Server that starts with a short note of the last turns
 //                                                                          (the terminal bridge: src/terminals/bridge/create.ts opContinueSynced). Pressed by the person; never by itself.
 // Behind the identity and step-up gates like every v2 route, and console-only: a device's access token never reaches these (gate.js DEVICE_NEVER). Deletes are audited.
+const fs = require("fs");
 const { createRoutes } = require("../http-kit");
+const { sniff } = require("../images");
 const CLAUDE = require("./transcript"), CODEX = require("./codex-transcript"), COPILOT = require("./copilot-transcript");
 
 const READERS = { claude: CLAUDE, codex: CODEX, copilot: COPILOT };
+const SHA_RE = /^[0-9a-f]{64}$/, SHOWN_TYPES = Object.freeze(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const MAX_MESSAGES = 400, MAX_TEXT = 20000, MAX_TOOL_OUT = 4000, MAX_ARGS = 1500;
 const clip = (s, n) => { s = String(s == null ? "" : s); return s.length > n ? s.slice(0, n) + "\n[cut: " + (s.length - n) + " more characters]" : s; };
 function argsOf(a) {
@@ -21,13 +26,14 @@ function argsOf(a) {
 }
 
 // The readers' items (src/terminals/transcript/base.ts) -> the earlier-chat message list the console's read-only log draws (web/src/ui/chat.js createChatLog). Main thread only.
-function messagesOf(items) {
+// has(sha) -> whether that picture is stored here: a picture that is not (never sent, "include images" off on the Desktop) is a note, never a broken link.
+function messagesOf(items, { has = () => false } = {}) {
   const out = [];
   for (const it of items || []) {
     if (!it || it.type !== "message" || it.sidechain) continue;
     const blocks = Array.isArray(it.blocks) ? it.blocks : [];
     if (it.role === "user") {
-      const content = blocks.map((b) => (b.type === "text" ? { type: "text", text: clip(b.text, MAX_TEXT) } : b.type === "image" ? { type: "text", text: "[image]" } : null)).filter(Boolean);
+      const content = blocks.map((b) => (b.type === "text" ? { type: "text", text: clip(b.text, MAX_TEXT) } : b.type === "image" ? (typeof b.sha256 === "string" && SHA_RE.test(b.sha256) && has(b.sha256) ? { type: "image", sha256: b.sha256 } : { type: "text", text: "[image not synced]" }) : null)).filter(Boolean);      // a synced picture by its hash (GET /api/v2/synced/image)
       if (content.length) out.push({ role: "user", content, at: it.at || 0 });
     } else if (it.role === "assistant") {
       const content = [], results = [];
@@ -55,7 +61,7 @@ function createSynced({ store, pairing = null, sendJson, needPost, readJson, log
     if (!r.ok) return { ok: false, code: r.code, error: r.error, status: r.status };
     const R = READERS[cli]; if (!R) return { ok: false, code: "bad_request", error: "unknown cli" };
     const n = R.createNormalizer(); n.push(r.text); n.flush();
-    const all = messagesOf(n.items()), keep = Math.max(1, Math.min(MAX_MESSAGES, messages | 0 || MAX_MESSAGES)), m = r.meta || {};
+    const all = messagesOf(n.items(), { has: (sha) => !!store.image(String(deviceId), sha) }), keep = Math.max(1, Math.min(MAX_MESSAGES, messages | 0 || MAX_MESSAGES)), m = r.meta || {};
     return { ok: true, chat: { deviceId, deviceName: nameOf(deviceId, r.device && r.device.name), paired: paired(deviceId), cli, sid, name: oneLine(m.name || n.title, 120), title: oneLine(m.title || n.title, 200), cwd: oneLine(m.cwd, 1000), model: oneLine(m.model, 120), lastActiveAt: m.lastActiveAt || 0, ended: m.ended === true, messages: all.slice(-keep), truncated: r.cut || all.length > keep } };
   }
   const bodyIds = (b) => ({ deviceId: String((b && b.deviceId) || ""), cli: String((b && b.cli) || ""), sid: String((b && b.sid) || "") });
@@ -70,6 +76,16 @@ function createSynced({ store, pairing = null, sendJson, needPost, readJson, log
   api.get("/api/v2/synced/record", (req, res, url) => {
     const q = url.searchParams, r = readChat(q.get("device"), q.get("cli"), q.get("sid"), { messages: +q.get("limit") || MAX_MESSAGES });
     return sendJson(res, status(r), strip(r));
+  });
+  api.get("/api/v2/synced/image", (req, res, url) => {
+    const q = url.searchParams, img = store.image(String(q.get("device") || ""), String(q.get("sha") || ""));
+    res.setHeader("Cache-Control", "no-store");
+    if (!img) return sendJson(res, 404, { ok: false, error: "no such picture" });
+    let buf; try { buf = fs.readFileSync(img.file); } catch { return sendJson(res, 404, { ok: false, error: "no such picture" }); }
+    const type = sniff(buf);
+    if (!type || type !== img.type || !SHOWN_TYPES.includes(type)) { log("synced: a stored picture is not the type it was stored as; not shown"); return sendJson(res, 415, { ok: false, error: "not a picture this console shows" }); }
+    res.statusCode = 200; res.setHeader("Content-Type", type); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Content-Security-Policy", "sandbox"); res.setHeader("Cache-Control", "private, max-age=3600");
+    return res.end(buf);
   });
   api.post("/api/v2/synced/delete", async (req, res) => {
     const { deviceId, cli, sid } = bodyIds(await readJson(req, 2048));

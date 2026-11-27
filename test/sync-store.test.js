@@ -14,8 +14,8 @@ const chunk = (gen, from, lines, to) => ({ gen, from, to: to === undefined ? fro
 function rig(t, o = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-sync-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const events = [], logs = [];
-  const mk = (more = {}) => createSyncStore({ dir: path.join(dir, "synced"), onEvent: (e) => events.push(e), log: (s) => logs.push(s), diskFree: () => null, ...o, ...more });
-  return { dir: path.join(dir, "synced"), s: mk(), mk, events, logs, part: (d = DEV, cli = "claude", sid = SID, p = "main") => path.join(dir, "synced", d, cli + "-" + sid, p + ".jsonl") };
+  const mk = (more = {}) => createSyncStore({ dir: path.join(dir, "sync"), onEvent: (e) => events.push(e), log: (s) => logs.push(s), diskFree: () => null, ...o, ...more });
+  return { dir: path.join(dir, "sync"), s: mk(), mk, events, logs, part: (d = DEV, cli = "claude", sid = SID, p = "main") => path.join(dir, "sync", d, cli + "-" + sid, p + ".jsonl") };
 }
 
 test("append: from 0, then from where it ended; a retry is a 200 duplicate that writes nothing; a gap and an overlap are 409 offset with the committed offset", (t) => {
@@ -193,5 +193,5 @@ test("the space used is counted again from the disk after a restart; the folder 
   const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(50, 1)]); s.putImage(DEV, sha256(png), "image/png", png, INFO);
   const used = s.quota(DEV).used; assert.ok(used > png.length);
   assert.equal(mk().quota(DEV).used, used);
-  if (process.platform !== "win32") assert.equal(fs.statSync(dir).mode & 0o077, 0, "<data>/synced is owner-only");
+  if (process.platform !== "win32") assert.equal(fs.statSync(dir).mode & 0o077, 0, "<data>/sync is owner-only");
 });

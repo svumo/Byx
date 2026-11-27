@@ -434,6 +434,10 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .earlier-err { flex: none; padding: 8px 20px; color: var(--err); font-size: 13px; }
 .earlier-err--wait { color: var(--tx2); }
 @media (max-width: 899px) { .earlier-banner { padding: 10px 12px; } .earlier-actions { width: 100%; } .earlier-actions .btn { flex: 1 1 auto; } .earlier-err { padding: 8px 12px; } }
+/* a synced record's pictures (ui/chat.js imageSrc): thumbnails like a live chat's, and a tiny picture still gets a whole tap target */
+.chat--earlier .u .bub .tthumb { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
+.chat--earlier .u .bub .tthumb img { max-width: 160px; max-height: 120px; margin: 0; object-fit: cover; }
+@media (max-width: 899px) { .chat--earlier .md-copy { min-width: 44px; min-height: 44px; } }      /* touch-size screens, like components.css */
 .set-theme { margin-bottom: 4px; }
 
 /* Files tab (ui/files.js) */
