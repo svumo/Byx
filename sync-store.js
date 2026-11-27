@@ -25,7 +25,8 @@
 //                                      Anything else (other bytes, a start that is not a stored chunk's, or older than the index) is 409 offset { committed }, logged once
 //   same gen, a gap                    409 offset { committed }: the Desktop moves its cursor there and sends again
 //   a higher gen (a rewritten file)    only from 0; the old gen's part is kept beside it until the new one has caught up, then dropped
-// cursor.json records storedBytes, so a half-written append (a crash between the write and the cursor) is cut off before the next one.
+// cursor.json records storedBytes, so a half-written append (a crash between the write and the cursor) is cut off before the next one; a part file shorter than
+// storedBytes (lost bytes) is found on the next append or read, and the cursor goes back to the last whole stored chunk still there (repairShort), logged once.
 // Layout (the Server picks every path; the client only names ids that match strict patterns), inside the owner-only data folder (and so on the Files-tab deny-list, SG-9):
 //   <dir>/<deviceId>/device.json, tombstones.json, images/<sha256>.<ext>, <cli>-<sid>/{meta.json, <part>.jsonl, <part>.old.jsonl, cursor.json}
 // Every line that arrives is checked again with the secret rules (sync-redact.js recheckLine) and stored redacted: a backstop against an older Desktop.
@@ -147,6 +148,37 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
   const cursorOf = (d, key) => { const c = readJsonFile(path.join(recDir(d, key), "cursor.json"), {}); return { parts: c.parts && typeof c.parts === "object" ? c.parts : {}, old: c.old && typeof c.old === "object" ? c.old : {} }; };
   const saveCursor = (d, key, c) => writeJsonFile(path.join(recDir(d, key), "cursor.json"), { v: 1, parts: c.parts, old: c.old });
   const recordCount = (d) => use(d).records;
+  // A part file shorter than its cursor says (a crash, disk trouble): the cursor and its chunk index are cut back to the whole lines still there, at a stored chunk's
+  // end (the source offset of a line inside a chunk is not known), and the file to the same line. The Desktop's next append then gets 409 offset with that committed
+  // offset and sends again from there. Lines from before the chunk index cannot be placed: the part goes back to 0. -> true when repaired, false when not needed;
+  // null when the file could not be cut (the part is then left as it was).
+  const shortLogged = new Set();
+  function repairShort(d, key, cur, part) {
+    const p = cur.parts[part], stored = p ? p.storedBytes || 0 : 0;
+    if (!p) return false;
+    const file = path.join(recDir(d, key), part + ".jsonl"), have = Math.max(0, sizeOf(file));
+    if (have >= stored) return false;
+    let buf = Buffer.alloc(0);
+    try { if (have) buf = fs.readFileSync(file); } catch { buf = Buffer.alloc(0); }
+    let whole = 0; for (let i = buf.indexOf(10); i >= 0; i = buf.indexOf(10, i + 1)) whole++;
+    const idx = Array.isArray(p.chunks) ? p.chunks : [], before = (p.lines || 0) - idx.reduce((a, e) => a + (int(e && e.n) ? e.n : 0), 0);
+    let lines = 0, at = 0, keep = 0;
+    if (idx.length && before >= 0 && whole >= before && int(idx[0].from) && (before > 0 || idx[0].from === 0)) {      // the index's first start stands after the lines before it
+      lines = before; at = idx[0].from;
+      for (const e of idx) { if (!int(e.n) || e.from !== at || lines + e.n > whole) break; lines += e.n; at = e.to; keep++; }
+    }
+    let bytes = 0; for (let n = 0; n < lines; n++) bytes = buf.indexOf(10, bytes) + 1;
+    const once = d + "/" + key + "/" + part;
+    try { if (sizeOf(file) >= 0) fs.truncateSync(file, bytes); }
+    catch (e) { if (!shortLogged.has(once + "/cut")) { shortLogged.add(once + "/cut"); log("sync: " + key + "/" + part + " is shorter than its cursor says and could not be cut back: " + e.message); } return null; }
+    const u = use(d);      // counted (from the cursors on disk) before this one changes
+    cur.parts[part] = { gen: p.gen, committed: at, storedBytes: bytes, lines, chunks: idx.slice(0, keep) };
+    saveCursor(d, key, cur); version++;
+    u.text -= stored - bytes;
+    if (!shortLogged.has(once)) { shortLogged.add(once); log("sync: " + key + "/" + part + " was shorter than its cursor said (" + have + " of " + stored + " bytes): cut back to " + lines + " whole lines, committed " + at + "; the Desktop sends the rest again"); }
+    return true;
+  }
+  const repairRecord = (d, key, cur) => { for (const part of Object.keys(cur.parts)) repairShort(d, key, cur, part); return cur; };
   function ensureRecord(d, key, info) {
     const r = recDir(d, key);
     if (fs.existsSync(r)) return null;
@@ -163,7 +195,7 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
     let names = []; try { names = fs.readdirSync(devDir(d), { withFileTypes: true }); } catch { /* nothing yet */ }
     for (const n of names) {
       const m = /^(claude|codex|copilot)-(.+)$/.exec(n.name); if (!n.isDirectory() || !m || !SID_RE.test(m[2])) continue;
-      const c = cursorOf(d, n.name), meta = readJsonFile(path.join(recDir(d, n.name), "meta.json"), {});
+      const c = repairRecord(d, n.name, cursorOf(d, n.name)), meta = readJsonFile(path.join(recDir(d, n.name), "meta.json"), {});
       records.push({ cli: m[1], sid: m[2], metaRev: int(meta.metaRev) ? meta.metaRev : null, parts: Object.entries(c.parts).map(([part, p]) => ({ part, gen: p.gen, committed: p.committed })) });
     }
     const t = tombs(d);
@@ -220,7 +252,9 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
     if (!SHA_RE.test(String(ch.sha256 || "")) || sha256(ch.lines.join("\n")) !== ch.sha256) return no(400, "bad_hash", "sha256 does not match the lines");
     const key = keyOf(cli, sid), t = tombs(d);
     if (t.keys[key]) return no(410, "tombstoned", "this record was deleted on this Server; Sync again lifts that");
-    const cur = cursorOf(d, key), p = cur.parts[part];
+    const cur = cursorOf(d, key);
+    if (repairShort(d, key, cur, part) === null) return no(503, "storage", "this Server could not repair a record file");
+    const p = cur.parts[part];
     let take = ch.lines, at = ch.from, hash = ch.sha256;      // what is stored: the whole chunk, or only its lines past committed
     if (!p) {
       const min = Math.max(int(t.reopened[key]) ? t.reopened[key] : 0, cur.old[part] ? (cur.old[part].gen || 0) + 1 : 0);      // after a crash mid-rotation the kept generation is in old
@@ -265,7 +299,6 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
     // a half-written append from before (a crash between the write and cursor.json) is cut back to what the cursor says
     const stored = base ? base.storedBytes || 0 : 0, have = sizeOf(file);
     if (have > stored) { try { fs.truncateSync(file, stored); } catch (e) { log("sync: could not cut back " + key + "/" + part + ": " + e.message); return no(503, "storage", "this Server could not repair a record file"); } }
-    else if (have >= 0 && have < stored) { log("sync: " + key + "/" + part + " is shorter than its cursor says; carrying on from what is there"); }
     const fd = fs.openSync(file, "a");
     try { if (n) { fs.writeSync(fd, data); fs.fsyncSync(fd); } } finally { fs.closeSync(fd); }
     const grown = Math.max(0, have < 0 ? 0 : Math.min(have, stored)) + n;
@@ -386,7 +419,7 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
     const bad = idsBad(d, cli, sid); if (bad) return no(400, "bad_request", bad);
     const key = keyOf(cli, sid), r = recDir(d, key);
     if (!fs.existsSync(r)) return no(404, "not_found", "no such synced record");
-    const meta = readJsonFile(path.join(r, "meta.json"), {}), cur = cursorOf(d, key);
+    const meta = readJsonFile(path.join(r, "meta.json"), {}), cur = repairRecord(d, key, cursorOf(d, key));
     const file = cur.old.main && fs.existsSync(path.join(r, "main.old.jsonl")) ? path.join(r, "main.old.jsonl") : path.join(r, "main.jsonl");
     let text = "", cut = false;
     try {

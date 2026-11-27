@@ -155,6 +155,50 @@ test("crash repair: bytes past what cursor.json recorded (a write that died befo
   assert.equal(fs.readFileSync(part(), "utf8"), line(1) + "\n" + line(2) + "\n");
 });
 
+test("crash repair: a part file shorter than its cursor (lost bytes) cuts the cursor and its index back to the whole chunks still there; the next append is 409 offset there, logged once", (t) => {
+  const { s, part, mk, logs } = rig(t);
+  const a = chunk(0, 0, [line(1), line(2)]), b = chunk(0, a.to, [line(3)]), c = chunk(0, b.to, [line(4), line(5)]);
+  for (const x of [a, b, c]) assert.ok(s.append(DEV, "claude", SID, "main", x, INFO).ok);
+  const used = s.quota(DEV).used;
+  const full = fs.readFileSync(part(), "utf8"), keep = [1, 2, 3, 4].map((i) => line(i)).join("\n") + "\n" + line(5).slice(0, 7);      // chunk c is half there
+  fs.writeFileSync(part(), keep);
+  const s2 = mk();
+  const r = s2.append(DEV, "claude", SID, "main", chunk(0, c.to, [line(6)]), INFO);      // the Desktop carries on from where it was
+  assert.equal(r.status, 409); assert.equal(r.code, "offset"); assert.equal(r.committed, b.to, "back to the end of the last whole stored chunk");
+  assert.equal(fs.readFileSync(part(), "utf8"), [1, 2, 3].map((i) => line(i)).join("\n") + "\n", "only whole chunks are kept");
+  assert.deepEqual(s2.state(DEV).records[0].parts, [{ part: "main", gen: 0, committed: b.to }]);
+  assert.equal(s2.quota(DEV).used, Buffer.byteLength(fs.readFileSync(part(), "utf8")));
+  assert.ok(used > s2.quota(DEV).used);
+  assert.equal(logs.filter((l) => /shorter than its cursor/.test(l)).length, 1, "logged once");
+  // the Desktop sends again from there: a resend of the kept range is still a duplicate, the rest goes in once
+  assert.equal(s2.append(DEV, "claude", SID, "main", b, INFO).duplicate, true, "the index still holds the kept chunks");
+  assert.ok(s2.append(DEV, "claude", SID, "main", c, INFO).ok);
+  assert.equal(fs.readFileSync(part(), "utf8"), full);
+  assert.equal(logs.filter((l) => /shorter than its cursor/.test(l)).length, 1);
+});
+
+test("crash repair: found on a read too (state, the console's record); lines from before the index, or a lost file, start the part again from 0", (t) => {
+  const { s, part, mk, logs } = rig(t);
+  const a = chunk(0, 0, [line(1)]), b = chunk(0, a.to, [line(2)]);
+  for (const x of [a, b]) assert.ok(s.append(DEV, "claude", SID, "main", x, INFO).ok);
+  fs.writeFileSync(part(), line(1) + "\n" + line(2).slice(0, 4));
+  assert.deepEqual(mk().state(DEV).records[0].parts, [{ part: "main", gen: 0, committed: a.to }], "the Desktop's state call sees the corrected offset");
+  // a cursor from before the index (no chunks kept) cannot place its lines: from 0
+  const cf = path.join(path.dirname(part()), "cursor.json"), cur = JSON.parse(fs.readFileSync(cf, "utf8"));
+  delete cur.parts.main.chunks; fs.writeFileSync(cf, JSON.stringify(cur)); fs.writeFileSync(part(), "");
+  const s3 = mk(), rec = s3.record(DEV, "claude", SID);
+  assert.ok(rec.ok); assert.equal(rec.text, "");
+  assert.deepEqual(s3.state(DEV).records[0].parts, [{ part: "main", gen: 0, committed: 0 }]);
+  const again = s3.append(DEV, "claude", SID, "main", b, INFO); assert.equal(again.code, "offset"); assert.equal(again.committed, 0);
+  assert.ok(s3.append(DEV, "claude", SID, "main", a, INFO).ok); assert.ok(s3.append(DEV, "claude", SID, "main", b, INFO).ok);
+  assert.equal(fs.readFileSync(part(), "utf8"), line(1) + "\n" + line(2) + "\n");
+  // the file gone altogether: the same, from 0
+  fs.rmSync(part());
+  const s4 = mk(); assert.equal(s4.append(DEV, "claude", SID, "main", chunk(0, b.to, [line(3)]), INFO).committed, 0);
+  assert.equal(s4.quota(DEV).used, 0);
+  assert.ok(logs.filter((l) => /shorter than its cursor/.test(l)).length >= 1);
+});
+
 test("refused before anything is written: bad ids (no paths, one spelling), a bad hash, lines that are not one JSON object, an oversize line; never a path from the client", (t) => {
   const { s, dir } = rig(t);
   const ok = chunk(0, 0, [line(1)]);
