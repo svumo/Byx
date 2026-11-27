@@ -133,7 +133,9 @@ test("Linux packages: tmux is a dependency (chats outlive the engine), and the D
   const min = /MIN_VERSION\s*=\s*\[(\d+),\s*(\d+)\]/.exec(fs.readFileSync(path.join(__dirname, "..", "src", "terminals", "tmux.ts"), "utf8"));
   assert.ok(min, "src/terminals/tmux.ts MIN_VERSION");
   assert.deepEqual(conf.bundle.linux.deb.depends, ["tmux (>= " + min[1] + "." + min[2] + ")"], "the oldest tmux the engine uses (older: node-pty, and chats end with the engine)");
-  assert.deepEqual(conf.bundle.linux.rpm.depends, ["tmux >= " + min[1] + "." + min[2]]);
+  // the rpm bundler writes a Requires string as one package name ("tmux >= 3.2" would need a package of that name), so the rpm cannot say the
+  // version; every rpm distribution with webkit2gtk-4.1 ships tmux 3.2 or newer
+  assert.deepEqual(conf.bundle.linux.rpm.depends, ["tmux"]);
   assert.equal(conf.bundle.linux.deb.compression, undefined, "the .deb is repacked with xz by the release build (scripts/release/lib.js), not by the bundler");
   const L = require("../scripts/release/lib");
   assert.deepEqual(L.artefacts("linux", "1.4.0").flatMap((a) => a.keys), ["linux-x86_64-deb", "linux-x86_64-rpm"], "the keys the updater looks up for a .deb and an .rpm install");

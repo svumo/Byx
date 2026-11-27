@@ -47,7 +47,7 @@
       },
       "rpm": {
         "depends": [
-          "tmux >= 3.2"
+          "tmux"
         ],
         "compression": {
           "type": "xz",
