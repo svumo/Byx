@@ -75,6 +75,7 @@ export type WsClientMessage =
   | ({ type: "v2_term_continue"; earlierId: string | number; account?: string } & Req)
   | ({ type: "v2_term_interrupt"; id: string } & Req)
   | ({ type: "v2_term_mode"; id: string; mode: string } & Req)
+  | ({ type: "v2_term_project"; id: string; project: string } & Req)
   | ({ type: "v2_term_model"; id: string; model: string } & Req)
   | ({ type: "v2_term_resume"; id: string } & Req)
   | ({ type: "v2_term_stop"; id: string } & Req)
@@ -151,6 +152,7 @@ const WS_CLIENT = {
   v2_term_continue: { readOnly: false, fields: { earlierId: "scalar", account: "string" } },
   v2_term_interrupt: { readOnly: false, fields: ID },
   v2_term_mode: { readOnly: false, fields: { ...ID, mode: "string" } },
+  v2_term_project: { readOnly: false, fields: { ...ID, project: "string" } },
   v2_term_model: { readOnly: false, fields: { ...ID, model: "string" } },
   v2_term_resume: { readOnly: false, fields: ID },
   v2_term_stop: { readOnly: false, fields: ID },

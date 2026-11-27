@@ -206,13 +206,24 @@ function createBridge(o) {
   const capacity = () => (typeof terms.capacity === "function" ? terms.capacity() : undefined);      // "N of 4 running"
   async function opModel(m) { const { t, w } = need(m.id, { running: true }); return restarts.model(t, w, m, statusOf(w, t)); }
   async function opMode(m) { const { t, w } = need(m.id); return restarts.mode(t, w, m, statusOf(w, t)); }
+  // Put a chat in another project (the sidebar's right-click). The project is kept in the chat's attachment record (v2/term-attach.js), as when it was made, so the
+  // lists, the panel and the project's attachments all follow it; what was already told stays, and the next turn hears about the new project's attachments.
+  function opProject(m) {
+    const { t } = need(m.id), name = typeof m.project === "string" ? m.project.trim() : "";
+    const p = name ? projScan().find((x) => x.name === name) : null;
+    if (name && !p) throw bad("unknown project");
+    const project = p ? p.name : projectOf(terms.info(t).cwd);      // "" puts it back in the project its folder is in
+    const cur = told.get(t.id);
+    told.set(t.id, cur ? { ...cur, project } : { project, keys: [], fresh: true });
+    return { ok: true, project };
+  }
 
   // ---- the operations on a running chat (src/terminals/bridge/ops.ts) and starting one (create.ts). Each returns the ws reply (without rid) or throws a BridgeError.
   const { opSend, opAttachImage, opInterrupt, opAnswer, opResume, opStop } = createOps({ terms, sn, notes, restarts, formOpts, now, sleep, interruptMs, forceWaitMs, bad, need, update, serial, images });
   const { opCreate, continueOnce, carryOnce } = createCreate({ terms, home, projScan, projectOf, attachments, notes, earlierHistory, log, now, bad, git, wtRoot, dirExists, creatable, defaultAccount, accountRows, images, serial, watcherFor, update, need, snapshotOf });
 
   // ---- ws: the v2_term_* messages, one handler per type (v2/term-ws.js, typed against src/protocol.ts). ctx = { reply, login, ws? }; a request's rid is echoed on every direct reply.
-  const { handleWs } = createTermWs({ W, terms, need, snapshot, summaries, capacity, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opModel, opMode, bad, BridgeError, CODES, log });
+  const { handleWs } = createTermWs({ W, terms, need, snapshot, summaries, capacity, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opModel, opMode, opProject, bad, BridgeError, CODES, log });
 
   // ---- HTTP (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed): src/terminals/bridge/http.ts
   const { handleApi } = createHttp({ dataDir, summaries, capacity, accountRows, modeList, snapshot, BridgeError });
