@@ -74,7 +74,7 @@ test("safeExternal: https to a web site only", async () => {
 
 test("openExternal and linksOutside: only Desktop's shell command, only a safe link; other sites never load in the window", async () => {
   const F = await load("lib/firstRun.js");
-  const calls = [], win = { __TAURI_INTERNALS__: { invoke: (cmd, args) => { calls.push([cmd, args]); return Promise.resolve(); } }, location: { href: "http://tauri.localhost/v2/index.html#/new", origin: "http://tauri.localhost" } };
+  const calls = [], copied = [], win = { navigator: { clipboard: { writeText: async (s) => { copied.push(s); } } }, __TAURI_INTERNALS__: { invoke: (cmd, args) => { calls.push([cmd, args]); return Promise.resolve(); } }, location: { href: "http://tauri.localhost/v2/index.html#/new", origin: "http://tauri.localhost" } };
   assert.equal(F.openExternal("https://claude.com/claude-code", win), true);
   assert.deepEqual(calls, [["open_external", { url: "https://claude.com/claude-code" }]]);
   assert.equal(F.openExternal("http://claude.com/", win), false);
@@ -82,10 +82,12 @@ test("openExternal and linksOutside: only Desktop's shell command, only a safe l
   assert.equal(calls.length, 1);
   const handlers = {}, doc = { addEventListener: (k, fn) => { handlers[k] = fn; }, removeEventListener: (k) => { delete handlers[k]; } };
   const off = F.linksOutside(doc, win);
-  const click = (href) => { let prevented = false; const a = { getAttribute: () => href }; handlers.click({ target: { closest: () => a }, defaultPrevented: false, preventDefault: () => { prevented = true; } }); return prevented; };
+  let a = null;
+  const click = (href) => { let prevented = false; a = { getAttribute: () => href }; handlers.click({ target: { closest: () => a }, defaultPrevented: false, preventDefault: () => { prevented = true; } }); return prevented; };
   assert.equal(click("#/settings"), false, "the console's own routes work as before");
   assert.equal(click("https://github.com/openai/codex"), true); assert.deepEqual(calls[1], ["open_external", { url: "https://github.com/openai/codex" }]);
   assert.equal(click("http://example.com/"), true, "not https: stopped, and not opened"); assert.equal(calls.length, 2);
+  assert.deepEqual(copied, ["http://example.com/"], "copied instead"); assert.match(a.title, /Only https links/);
   assert.equal(typeof handlers.auxclick, "function", "middle clicks too");
   off(); assert.equal(handlers.click, undefined);
 });

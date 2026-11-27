@@ -65,7 +65,8 @@ export function safeExternal(url) {
   return u.href;
 }
 
-/** Desktop: clicks (and middle clicks) on a link off the app's own origin never navigate the window; an https one goes to openExternal. Returns the remover. */
+/** Desktop: clicks (and middle clicks) on a link off the app's own origin never navigate the window; an https one goes to openExternal. Any other link (http, mailto)
+ *  is not opened: it is copied to the clipboard instead and its tooltip says so. Returns the remover. */
 export function linksOutside(doc = globalThis.document, win = globalThis) {
   const on = (e) => {
     const a = e.target && typeof e.target.closest === "function" ? e.target.closest("a[href]") : null;
@@ -73,7 +74,9 @@ export function linksOutside(doc = globalThis.document, win = globalThis) {
     let u; try { u = new URL(a.getAttribute("href"), win.location.href); } catch { return; }
     if (u.origin === win.location.origin) return;      // the console's own #/ routes
     e.preventDefault();
-    openExternal(u.href, win);
+    if (openExternal(u.href, win)) return;
+    a.title = "Only https links open in your browser. This one was copied: " + u.href.slice(0, 200);
+    try { Promise.resolve(win.navigator.clipboard.writeText(u.href)).catch(() => {}); } catch { /* no clipboard: the tooltip still says why */ }
   };
   doc.addEventListener("click", on, true); doc.addEventListener("auxclick", on, true);
   return () => { doc.removeEventListener("click", on, true); doc.removeEventListener("auxclick", on, true); };
