@@ -241,6 +241,9 @@ test("Server unchanged when the profile is unset: BYX_ALLOWED still required, th
   assert.equal((await s.req("POST", "/api/local/ws-ticket", { "x-byx": "1", "content-type": "application/json" }, "{}")).status, 404, "no ticket route on a Server, even unlocked");
   assert.match(s.output(), /security: logins=me@example.com/);
   const pre = await request(s.port, "OPTIONS", "/api/stepup", { ...ID, origin: ORIGIN, "access-control-request-method": "GET" });
-  assert.equal(pre.headers["access-control-allow-origin"], undefined, "a Server sends no CORS header");
+  // A Server answers the app's preflight now (a paired Byx Desktop's token goes in Authorization, gate.js checkDevice), but never lets the launch secret header through,
+  // and a request without a device token gets no CORS header at all
+  assert.equal(pre.status, 204); assert.doesNotMatch(String(pre.headers["access-control-allow-headers"]), /X-Byx-Launch/i, "the launch secret is not a Server header");
+  assert.equal((await request(s.port, "GET", "/api/terminals", { ...ID, origin: ORIGIN, cookie: "" })).headers["access-control-allow-origin"], undefined, "no token: no CORS header");
   assert.equal(st.headers["access-control-allow-origin"], undefined);
 });
