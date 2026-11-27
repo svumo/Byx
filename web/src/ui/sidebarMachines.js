@@ -6,6 +6,9 @@ import { icon } from "../lib/icons.js";
 import { modal, button, switchEl } from "../components.js";
 import { reachable, needsCount, liveCount, statusText, statusDotClass, syncText, machineOf } from "../lib/machines.js";
 
+export const LINKED_TITLE = "Servers";      // the section's title with Server switching on (ui/sidebarServers.js): This computer and the Linked Servers
+export const LINK_NOTE = { note: "Link a Server: pairing from the Server's Web console is not built yet." };      // under + Add
+
 /** box: the Servers block. list: the Linked Servers (lib/machines.js). actions: { list(), retry(id), setSync(id, on) } (app.js). */
 export function drawLinked(box, list, actions) {
   for (const m of list) {
@@ -30,7 +33,7 @@ export function showMachineDetail(id, actions) {
   const syncLine = h("p", { class: "srvd-hint" }, syncText(m));
   const body = h("div", { class: "srvd" });
   put(body, h("p", { class: "srvd-head" }, h("span", { class: "dot " + statusDotClass(m) }), h("b", null, statusText(m))),
-    row("Address", m.baseUrl || "not known yet"), row("Byx version", m.version || "unknown"), row("Protocol level", m.level ? String(m.level) + (m.minLevel ? " (accepts " + m.minLevel + " and up)" : "") : "unknown"),
+    row("Address", m.baseUrl || "not known yet"), row("Version", m.version || "unknown"), row("Protocol level", m.level ? String(m.level) + (m.minLevel ? " (accepts " + m.minLevel + " and up)" : "") : "unknown"),
     row("Live chats", ok ? String(liveCount(m)) : "unknown while not connected"), row("SSH hosts", m.sshHosts.length ? m.sshHosts.join(", ") : "none"),
     h("h3", { class: "srvd-h" }, "Sync"),
     h("div", { class: "msync" }, h("span", { class: "grow" }, "Copy this computer's session records to " + m.name),

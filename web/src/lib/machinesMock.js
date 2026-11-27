@@ -12,15 +12,15 @@ function initial(now) {
     { id: "studio", name: "Studio", baseUrl: "https://studio.example.ts.net", status: "connected", level: 1, minLevel: 1, version: "1.4.0", lastSeen: now,
       sync: { on: true, waiting: 0, records: 14, lastAt: now - 2 * MIN }, sshHosts: ["gpu-box"],
       chats: [
-        { id: "t1", name: "Fix the flaky upload test", cwd: "~/src/byx", project: "byx", status: "running", lastAt: now, started: now - HOUR, account: "main" },
+        { id: "t1", name: "Fix the flaky upload test", cwd: "~/src/app", project: "app", status: "running", lastAt: now, started: now - HOUR, account: "main" },
         { id: "t2", name: "Migrate the backup script", cwd: "~/src/homelab", project: "homelab", status: "needs_you", lastAt: now - 6 * MIN, started: now - 2 * HOUR, account: "main" },
         { id: "t3", name: "Nightly link checker", cwd: "~/src/website", project: "website", status: "idle", lastAt: now - 3 * HOUR, started: now - 5 * HOUR, account: "spare" },
       ] },
     { id: "build", name: "Build box", baseUrl: "https://build.example.ts.net", status: "offline", level: 1, minLevel: 1, version: "1.3.2", lastSeen: now - 2 * HOUR,
       sync: { on: true, waiting: 3, records: 9, lastAt: now - 2 * HOUR }, sshHosts: [],
       chats: [
-        { id: "t1", name: "Release build 1.4", cwd: "~/src/byx", project: "byx", status: "running", lastAt: now - 2 * HOUR, started: now - 3 * HOUR, account: "main" },
-        { id: "t4", name: "Bench the installer size", cwd: "~/src/byx", project: "byx", status: "idle", lastAt: now - 24 * HOUR, started: now - 26 * HOUR, account: "main" },
+        { id: "t1", name: "Release build 1.4", cwd: "~/src/app", project: "app", status: "running", lastAt: now - 2 * HOUR, started: now - 3 * HOUR, account: "main" },
+        { id: "t4", name: "Bench the installer size", cwd: "~/src/app", project: "app", status: "idle", lastAt: now - 24 * HOUR, started: now - 26 * HOUR, account: "main" },
       ] },
     { id: "pi", name: "Pi lab", baseUrl: "https://pi.example.ts.net", status: "connected", level: 1, minLevel: 1, version: "1.4.0", lastSeen: now,
       sync: { on: false, waiting: 0, records: 0, lastAt: 0 }, sshHosts: [],
