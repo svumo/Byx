@@ -84,6 +84,18 @@ function hintFor(st) {
   return "";
 }
 
+// What the local ssh -V says (OpenSSH_9.6p1, OpenSSH_for_Windows_8.1p1, ...) -> [major, minor], or null when it is not an OpenSSH version string.
+function opensshVersion(text) {
+  const m = /OpenSSH\S*?_(\d+)\.(\d+)/i.exec(String(text || ""));
+  return m ? [+m[1], +m[2]] : null;
+}
+// The -o options that keep a project alias's own settings out of the probe, for this ssh: RemoteCommand=none needs OpenSSH 7.6 and RequestTTY=no 5.9 (an older one stops at an
+// option it does not know, so the Check would fail). A version it cannot read gets both, as before.
+function probeOptions(text) {
+  const v = opensshVersion(text), atLeast = (a, b) => !v || v[0] > a || (v[0] === a && v[1] >= b);
+  return [...(atLeast(7, 6) ? ["-o", "RemoteCommand=none"] : []), ...(atLeast(5, 9) ? ["-o", "RequestTTY=no"] : [])];
+}
+
 function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
   const spawn = spawnFn || realSpawn, bin = sshBin || "ssh";
   const status = new Map(), inflight = new Map();
@@ -114,10 +126,26 @@ function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
   }
   const find = (alias) => (ALIAS.test(String(alias || "")) ? list().find((h) => h.alias === alias) : null);
 
+  // one ssh -V, the first time a check runs (never on a list or at start: it is local, but SG-8 keeps ssh to the press), then kept: what probeOptions() gives for it.
+  let optsOnce = null;
+  const sshOptions = () => optsOnce || (optsOnce = new Promise((resolve) => {
+    let text = "", done = false, child;
+    const fin = () => { if (done) return; done = true; clearTimeout(timer); const o = probeOptions(text); if (!opensshVersion(text)) log("servers: could not read the ssh version (" + (text.trim().split(/\r?\n/)[0] || "no answer").slice(0, 120) + "), so the check passes RemoteCommand=none and RequestTTY=no"); resolve(o); };
+    const timer = setTimeout(() => { try { child && child.kill(); } catch {} fin(); }, 5000);
+    try {
+      const env = scrubEnv(process.env);
+      child = stub ? spawn(process.execPath, [stub, "-V"], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env }) : spawn(bin, ["-V"], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env });
+      const add = (d) => { text = (text + d.toString("utf8")).slice(-4096); };
+      child.stdout.on("data", add); child.stderr.on("data", add);      // ssh -V writes to stderr
+      child.on("error", fin); child.on("close", fin);
+    } catch { fin(); }
+  }));
+
   // one ssh invocation; resolves { code, out, err, timedOut }.
-  function runSsh(alias, remoteCmd, { timeoutMs = 25000 } = {}) {
+  async function runSsh(alias, remoteCmd, { timeoutMs = 25000 } = {}) {
+    const keep = await sshOptions();      // RemoteCommand=none: a project alias's own command never replaces the probe (when this ssh has it)
     return new Promise((resolve) => {
-      const argv = ["-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=yes", "-o", "ServerAliveInterval=15", "-o", "RemoteCommand=none", "-o", "RequestTTY=no", alias, remoteCmd];   // RemoteCommand=none: a project alias's own command never replaces the probe
+      const argv = ["-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=yes", "-o", "ServerAliveInterval=15", ...keep, alias, remoteCmd];
       const env = scrubEnv(process.env);      // ssh gets no Byx setting or secret (child-env.js); it keeps PATH, HOME and SSH_AUTH_SOCK
       const child = stub ? spawn(process.execPath, [stub, ...argv], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env }) : spawn(bin, argv, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env });
       let out = "", err = "", done = false, timedOut = false;
@@ -176,4 +204,4 @@ function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
   return { list: snapshot, detail, check, addHost, parseConfig };
 }
 
-module.exports = { createServers, parseConfig, projectFolder, validateNewHost, CMD, classify, hintFor };
+module.exports = { createServers, parseConfig, projectFolder, validateNewHost, CMD, classify, hintFor, opensshVersion, probeOptions };

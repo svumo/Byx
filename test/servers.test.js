@@ -1,6 +1,6 @@
 const test = require("node:test"), assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path"), { EventEmitter } = require("events");
-const { createServers, parseConfig, CMD, classify } = require("../servers");
+const { createServers, parseConfig, CMD, classify, opensshVersion, probeOptions } = require("../servers");
 
 const CONFIG = `
 # comment
@@ -27,11 +27,13 @@ host Lower
 `;
 function mkdir() { const d = fs.mkdtempSync(path.join(os.tmpdir(), "ssh-")); fs.writeFileSync(path.join(d, "config"), CONFIG); return d; }
 
-// fake ssh: `script` maps a substring of the remote command to { out, err, code } (or a function). Records every argv.
-function fakeSpawn(script, calls = []) {
+// fake ssh: `script` maps a substring of the remote command to { out, err, code } (or a function). Records every argv but the ssh -V, which script["-V"] answers
+// (an OpenSSH 9.6 by default; `versions` counts them).
+function fakeSpawn(script, calls = [], versions = []) {
   return (bin, argv) => {
-    calls.push({ bin, argv });
     const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => { c.killed = true; c.emit("close", null); };
+    if (argv.length === 1 && argv[0] === "-V") { versions.push(bin); const v = script["-V"] === undefined ? "OpenSSH_9.6p1 Ubuntu-3ubuntu13, OpenSSL 3.0.13 30 Jan 2024\n" : script["-V"]; setImmediate(() => { if (v) c.stderr.emit("data", Buffer.from(v)); c.emit("close", v ? 0 : 255); }); return c; }
+    calls.push({ bin, argv });
     const cmd = argv[argv.length - 1], alias = argv[argv.length - 2];
     const key = Object.keys(script).find((k) => cmd.includes(k) || k === alias + "|" + (cmd.startsWith("powershell") ? "win" : "posix") || k === alias);
     const r = typeof script[key] === "function" ? script[key](cmd) : script[key] || { code: 255, err: "ssh: connect to host x port 22: Connection refused" };
@@ -141,4 +143,36 @@ test("parseConfig: a RemoteCommand alias is a project, with the folder it opens;
   const a = calls[0].argv; assert.ok(a.includes("RemoteCommand=none") && a.includes("RequestTTY=no")); assert.equal(a[a.length - 2], "stack");
   assert.equal(s.list().find((x) => x.alias === "stack").project, "/srv/stacks/photos");
   assert.equal(s.detail("stack").server.project, "/srv/stacks/photos");
+});
+
+test("opensshVersion / probeOptions: RemoteCommand=none only from OpenSSH 7.6, RequestTTY=no from 5.9; a version it cannot read keeps both", () => {
+  assert.deepEqual(opensshVersion("OpenSSH_9.6p1 Ubuntu-3ubuntu13, OpenSSL 3.0.13 30 Jan 2024"), [9, 6]);
+  assert.deepEqual(opensshVersion("OpenSSH_for_Windows_8.1p1, LibreSSL 3.0.2"), [8, 1]);
+  assert.deepEqual(opensshVersion("OpenSSH_7.4p1, OpenSSL 1.0.2k-fips  26 Jan 2017"), [7, 4]);
+  assert.equal(opensshVersion("plink: Release 0.81"), null); assert.equal(opensshVersion(""), null);
+  const both = ["-o", "RemoteCommand=none", "-o", "RequestTTY=no"];
+  assert.deepEqual(probeOptions("OpenSSH_9.6p1"), both);
+  assert.deepEqual(probeOptions("OpenSSH_7.6p1, OpenSSL 1.0.2n"), both, "7.6 is the first with RemoteCommand");
+  assert.deepEqual(probeOptions("OpenSSH_7.4p1, OpenSSL 1.0.2k-fips"), ["-o", "RequestTTY=no"], "7.4 (RHEL/CentOS 7) has no RemoteCommand");
+  assert.deepEqual(probeOptions("OpenSSH_6.6.1p1 Ubuntu-2ubuntu2"), ["-o", "RequestTTY=no"]);
+  assert.deepEqual(probeOptions("OpenSSH_5.3p1, OpenSSL 1.0.1e-fips"), [], "older than 5.9: neither");
+  assert.deepEqual(probeOptions("OpenSSH_10.0p2"), both, "a two-digit major");
+  assert.deepEqual(probeOptions("something else"), both, "unreadable: as before");
+});
+
+test("check: the local ssh -V runs once, at the first check (never on a list), and an OpenSSH older than 7.6 gets no RemoteCommand=none", async () => {
+  const calls = [], versions = [], d = mkdir();
+  const s = createServers({ sshDir: d, spawnFn: fakeSpawn({ "-V": "OpenSSH_7.4p1, OpenSSL 1.0.2k-fips  26 Jan 2017\n", "host-a": { out: "Linux\nNOCLAUDE\n" } }, calls, versions) });
+  s.list(); s.detail("host-a"); assert.equal(versions.length, 0, "listing never runs ssh, not even ssh -V");
+  const r = await s.check("host-a"); assert.equal(r.status.state, "online");
+  await s.check("host-a"); await s.check("web1");
+  assert.equal(versions.length, 1, "asked once, then kept");
+  for (const c of calls) { assert.ok(!c.argv.includes("RemoteCommand=none"), "7.4 would stop at RemoteCommand"); assert.ok(c.argv.includes("RequestTTY=no")); assert.ok(c.argv.includes("BatchMode=yes") && c.argv.includes("StrictHostKeyChecking=yes"), "the safety options stay"); }
+  const lines = [], calls2 = [];
+  const s2 = createServers({ sshDir: d, log: (l) => lines.push(l), spawnFn: fakeSpawn({ "-V": "", "host-a": { out: "Linux\nNOCLAUDE\n" } }, calls2) });
+  await s2.check("host-a");
+  assert.ok(calls2[0].argv.includes("RemoteCommand=none") && calls2[0].argv.includes("RequestTTY=no"), "no answer from ssh -V: both, as before");
+  assert.match(lines.join("\n"), /could not read the ssh version/);
+  const s3 = createServers({ sshDir: d, spawnFn: (bin, argv) => { if (argv[0] === "-V") throw new Error("spawn failed"); return fakeSpawn({ "host-a": { out: "Linux\nNOCLAUDE\n" } })(bin, argv); } });
+  assert.equal((await s3.check("host-a")).status.state, "online", "an ssh -V that cannot start does not break the check");
 });

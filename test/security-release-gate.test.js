@@ -892,15 +892,17 @@ test("SG-8: ssh servers are contacted only when somebody asks: nothing on a time
   const { EventEmitter } = require("events");
   const dir = tmp(t); fs.writeFileSync(path.join(dir, "config"), "Host a\n  HostName example.com\nHost b\n  HostName example.org\n");
   const calls = [];
-  const spawnFn = (bin, argv) => { calls.push(argv); const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; setTimeout(() => { c.stdout.emit("data", Buffer.from("Linux\nNOCLAUDE\n")); c.emit("close", 0); }, 30); return c; };
+  const versions = [];      // the local ssh -V (which -o options this ssh takes): once, at the first press, never on a list
+  const spawnFn = (bin, argv) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; if (argv[0] === "-V") { versions.push(argv); setImmediate(() => { c.stderr.emit("data", Buffer.from("OpenSSH_9.6p1\n")); c.emit("close", 0); }); return c; } calls.push(argv); setTimeout(() => { c.stdout.emit("data", Buffer.from("Linux\nNOCLAUDE\n")); c.emit("close", 0); }, 30); return c; };
   const { createServers } = require("../servers");
   const timers = []; const realSet = global.setInterval; global.setInterval = (...a) => { timers.push(a); return realSet(...a); };
   let s; try { s = createServers({ sshDir: dir, spawnFn }); } finally { global.setInterval = realSet; }
   assert.equal(timers.length, 0, "creating the module starts no timer");
-  s.list(); s.detail("a"); await sleep(120); assert.equal(calls.length, 0, "listing and reading details never run ssh");
+  s.list(); s.detail("a"); await sleep(120); assert.equal(calls.length + versions.length, 0, "listing and reading details never run ssh");
   const [r1, r2] = await Promise.all([s.check("a"), s.check("a")]); assert.equal(calls.length, 1, "two presses at once: one ssh"); assert.equal(r1.ok, true); assert.equal(r2.ok, true);
   assert.equal(s.list().find((x) => x.alias === "b").status, null, "a server nobody checked has no status and was never contacted");
   await s.check("a"); assert.equal(calls.length, 2, "each press is one ssh"); await sleep(150); assert.equal(calls.length, 2, "and nothing happens in between");
+  assert.equal(versions.length, 1, "ssh -V ran once, for the first press");
   // the real server: no timer for servers, and the console never calls check on its own
   const srv = read("server.js").replace(/\/\/[^\n]*/g, ""); assert.ok(!/startPolling|pollOnce|BYX_SERVERS_POLL/.test(srv), "server.js does not poll");
   assert.ok(!/setInterval/.test(read("servers.js")), "servers.js has no timer");
