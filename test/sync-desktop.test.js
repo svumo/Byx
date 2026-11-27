@@ -175,7 +175,7 @@ const { createSyncStore, createSyncApi } = require("../sync-store");
 const { readBody, sendJson } = require("../http-kit");
 const { createSyncOut, createShellTokens } = require("../sync-desktop");
 
-function rig(t, { sources, offline = () => false } = {}) {
+function rig(t, { sources, offline = () => false, answer } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-syncout-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = createSyncStore({ dir: path.join(dir, "server"), diskFree: () => null });
   const api = createSyncApi({ store, readBody, sendJson, writeOk: (req, re) => req.headers["x-byx"] === "1" && re.test(String(req.headers["content-type"] || "")) });
@@ -188,6 +188,8 @@ function rig(t, { sources, offline = () => false } = {}) {
     const res = { statusCode: 200, headers: {}, body: "", setHeader(k, v) { this.headers[k.toLowerCase()] = String(v); }, end(b) { this.body += b || ""; this.done(); } };
     const done = new Promise((ok) => { res.done = ok; });
     await api.handle(req, res, u, "devAAAAAAAA"); await done;
+    const swap = answer && answer(init.method, u.pathname, init.body, res);      // a test's own answer in place of the Server's (the request still reached the store)
+    if (swap) return new Response(JSON.stringify(swap.json), { status: swap.status, headers: { "content-type": "application/json" } });
     return new Response(res.body, { status: res.statusCode, headers: res.headers });
   };
   const make = () => createSyncOut({ dir: path.join(dir, "desk"), sources, tokens: { tokenFor: async () => "byxs1.test-token-0123456789", forget() {} }, fetch,
@@ -271,4 +273,21 @@ test("the engine's Sync review fixes: a chunk's escaped body stays under the Ser
   assert.equal(out2.forget("claude", SID_A).deleting, 1);
   await until("the tombstone", () => r.calls.some((c) => c.startsWith("DELETE")));
   out2.stop();
+});
+
+test("a 409 offset whose committed offset is at or past the chunk's end still sends that chunk's pictures before the cursor moves", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-syncsrc-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, SID_A + ".jsonl");
+  fs.writeFileSync(file, userLine("p1", SID_A, withPicture("a screenshot")) + botLine("p2", SID_A, "seen"));
+  let swapped = 0;
+  // the Server stores the chunk, but its answer is a 409 offset at the chunk's end (as a resend whose hash differs from the stored range gets)
+  const answer = (method, p, body) => { if (method !== "POST" || !p.includes("/parts/") || swapped) return null; swapped++; const b = JSON.parse(String(body)); return { status: 409, json: { code: "offset", error: "x", gen: b.gen, committed: b.to } }; };
+  const r = rig(t, { sources: () => [{ cli: "claude", sid: SID_A, file, name: "Pics", lastActiveAt: Date.now() + 1000 }], answer });
+  const out = r.make(); out.set(ORIGIN, { on: true, images: true });
+  assert.equal((await settle(out)).state, "synced");
+  assert.equal(swapped, 1, "the 409 was given");
+  assert.equal(r.calls.filter((c) => c.startsWith("POST")).length, 1, "the cursor moved to the committed offset: the chunk is not sent again");
+  assert.deepEqual(r.calls.filter((c) => c.includes("/images/")), ["GET /api/v2/sync/images/" + PICTURE_SHA, "PUT /api/v2/sync/images/" + PICTURE_SHA], "the chunk's picture went anyway");
+  assert.ok(fs.existsSync(path.join(r.dir, "server", "devAAAAAAAA", "images", PICTURE_SHA + ".png")), "the picture is on the Server");
+  out.stop();
 });

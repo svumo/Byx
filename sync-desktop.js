@@ -269,6 +269,8 @@ function createSyncOut({ dir, sources, tokens, fetch: fetchImpl = globalThis.fet
         } else if (r.status === 409 && (r.code === "offset" || r.code === "stale_gen")) {      // move to where the Server stands, then send from there
           const g = int(r.json.gen) ? r.json.gen : c.gen, at = int(r.json.committed) ? r.json.committed : 0;
           if (++loops > 3) throw new Stop("error", "loop", serverName(o) + " and this app disagree about a record: Sync tries again later.");
+          // the Server already holds this whole chunk (its answer was lost, or it answered a resend so): its pictures go as on a 200, before the cursor moves past them
+          if (r.code === "offset" && g === c.gen && at >= ch.to && at <= size && p.images && ch.images.size) await sendImages(o, ch.images);
           if (at <= size) { c.gen = g; c.srcOffset = at; }
           else { c.gen = g + 1; c.srcOffset = 0; c.headLen = 0; c.headHash = ""; }      // the Server has more than this file now holds: a rewritten file, the next generation
           continue;
