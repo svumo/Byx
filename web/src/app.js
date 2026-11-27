@@ -68,7 +68,9 @@ export function start(root) {
     onMessage(m) {
       if (typeof m.type === "string" && m.type.startsWith("v2_term_")) {
         const prev = store.get().v2terms, next = reduceTerms(prev, m);
-        if (next !== prev || m.type === "v2_term_list") store.set({ v2terms: next, ...(m.type === "v2_term_list" ? { termsLoaded: true, termAccounts: m.accounts || [], termModes: m.modes || [], termMax: (m.capacity && m.capacity.max) || 0 } : {}) });
+        const list = m.type === "v2_term_list" ? { termsLoaded: true, termAccounts: m.accounts || [], termModes: m.modes || [], termMax: (m.capacity && m.capacity.max) || 0 } : null;
+        const st = store.get(), same = !!list && st.termsLoaded && JSON.stringify([prev, st.termAccounts, st.termModes, st.termMax]) === JSON.stringify([next, list.termAccounts, list.termModes, list.termMax]);
+        if ((next !== prev || list) && !same) store.set({ v2terms: next, ...list });     // the 20 s list poll answering what we already have does not redraw the whole app
         if (m.type === "v2_term_state" && !prev.some((t) => t.id === m.id)) ws.send({ type: "v2_term_list" });   // a terminal we have not heard of: fetch the full list
         bus.emit(m.type, m); return;
       }
@@ -271,14 +273,14 @@ export function start(root) {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") render(store.get()); });      // coming back to the tab marks the chat on screen as viewed
   addEventListener("hashchange", () => { app.classList.remove("app--drawer"); store.set({ route: parseRoute(location.hash) }); });
 
-  async function refreshAttach() { const d = await loadAttach(); if (d) store.set({ attach: d }); }
+  async function refreshAttach() { const d = await loadAttach(); if (d && JSON.stringify(d) !== JSON.stringify(store.get().attach)) store.set({ attach: d }); }
   async function refreshTerms() { const t = await loadTerminals(); if (t && JSON.stringify(t) !== JSON.stringify(store.get().terms)) store.set({ terms: t }); }   // unchanged answers do not redraw the whole app
   async function loadLists() {
     const [p, s, e] = await Promise.all([getJson("/api/projects"), getJson("/api/servers"), getJson("/api/v2/earlier-chats")]);
     const earlierChats = e && e.ok ? cleanEarlierChats(e.chats) : store.get().earlierChats;
     store.set({ projects: (p && p.projects) || store.get().projects, servers: (s && s.servers) || store.get().servers, ...(JSON.stringify(earlierChats) !== JSON.stringify(store.get().earlierChats) ? { earlierChats } : {}) });
   }
-  loadLists(); setInterval(loadLists, 60000);
+  loadLists();
   // Web push: the worker (scope /) asks an open window to go to the notification's screen when it cannot navigate it itself; a device that
   // had notifications on at the old /v2/ scope is moved to the new one.
   if ("serviceWorker" in navigator) {
@@ -286,9 +288,16 @@ export function start(root) {
     migrateOldPush();
   }
   refreshAttach(); refreshTerms();
-  setInterval(refreshAttach, 30000);
-  setInterval(() => { if (document.visibilityState !== "hidden") ws.send({ type: "v2_term_list" }); }, 20000);
-  setInterval(() => { if (document.visibilityState !== "hidden" && store.get().route.dest === "fleet") refreshTerms(); }, 10000);
+  // The polls. An idle window should not wake up for nothing: each one skips while the page is hidden and they all run once when it shows again,
+  // and an answer that changed nothing does not redraw. loadLists still redraws every time, so the sidebar's "5m" times stay current to the minute.
+  let missed = false;
+  const poll = (/** @type {() => unknown} */ fn) => () => { if (document.visibilityState === "hidden") missed = true; else fn(); };
+  const termList = () => ws.send({ type: "v2_term_list" });
+  setInterval(poll(loadLists), 60000);
+  setInterval(poll(refreshAttach), 30000);
+  setInterval(poll(termList), 20000);
+  setInterval(poll(() => { if (store.get().route.dest === "fleet") refreshTerms(); }), 10000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && missed) { missed = false; loadLists(); refreshAttach(); termList(); if (store.get().route.dest === "fleet") refreshTerms(); } });
   getJson("/api/v2/settings").then((j) => { const s = j && j.settings, a = s && s.accent; if (a && a.toLowerCase() !== accent.toLowerCase()) setAccent(a, false); if (s && s.theme && Theme.normalize(s.theme) !== theme) setTheme(s.theme, false); if (s && s.sidebar) setSidebar({ ...store.get().sidebar, ...s.sidebar }, false); });
   render(store.get());
   return { store, ws };
