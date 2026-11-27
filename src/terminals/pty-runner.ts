@@ -39,6 +39,7 @@ export interface PtyRunnerOpts {
   tmux?: Tmux | null;
   /** Windows: which ConPTY to start terminals with (src/platform conptyMode); null elsewhere. Default: the platform's, none with a test's own pty */
   conpty?: ConptyMode | null;
+  log?: (s: string) => void;
 }
 
 export function createPtyRunner(o: PtyRunnerOpts) {
@@ -53,12 +54,17 @@ export function createPtyRunner(o: PtyRunnerOpts) {
   const tmux = o.tmux || null;
   const conpty = o.conpty !== undefined ? o.conpty : (o.pty ? null : PLAT.conptyMode());
   function start(t: Term, file: string, args: string[], { cwd, env, label }: { cwd: string; env: Record<string, string>; label: string }): Pty {
-    let p: Pty;
+    let p: Pty, dll = !tmux && conpty === "dll";
     try {
       if (tmux) { const pane = tmux.start(t.id, t.sid, file, args, { cwd, env, cols: 120, rows: 36 }); p = tmux.attach(ptyLib!, pane, { cols: 120, rows: 36 }); }
-      else p = ptyLib!.spawn(file, args, { name: "xterm-256color", cols: 120, rows: 36, cwd, env, ...(conpty ? { useConptyDll: conpty === "dll" } : {}) });
+      else {
+        const spawn = (dll: boolean | null) => ptyLib!.spawn(file, args, { name: "xterm-256color", cols: 120, rows: 36, cwd, env, ...(dll === null ? {} : { useConptyDll: dll }) });
+        // the DLL starts OpenConsole.exe from node-pty's folder; where that is blocked (a policy, an antivirus) the inbox ConPTY still runs the terminal
+        try { p = spawn(conpty ? conpty === "dll" : null); }
+        catch (e) { if (conpty !== "dll") throw e; o.log?.("terminal " + t.id + ": conpty.dll could not start it (" + (e as Error).message + "), using the ConPTY built into Windows"); p = spawn(false); dll = false; }
+      }
     } catch (e) { t.status = "stopped"; throw fail("could not start " + label + ": " + (e as Error).message); }
-    return wire(t, p, 120, 36, "", !tmux && conpty === "dll");
+    return wire(t, p, 120, 36, "", dll);
   }
   /** A tmux session that outlived the Byx that started it: its screen (scrollback and colours, from capture-pane) seeds the buffer and the emulator, then a client attaches. */
   function reattach(t: Term, pane: Pane): Pty {
@@ -76,7 +82,7 @@ export function createPtyRunner(o: PtyRunnerOpts) {
     const da = answerDa ? createDaAnswer({ write: (d) => p.write(d), emit: out }) : null;
     p.onData(da ? da.feed : out);
     p.onExit((e) => {
-      if (da) da.close();
+      if (da) da.close(t.p !== p);
       if (t.p !== p) return;      // a stale exit from an earlier process of this terminal must not clobber the new one
       if (t.screen) { t.screen.dispose(); t.screen = null; }
       o.exited(t, e);

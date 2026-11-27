@@ -4,7 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const PLAT = require("../src/platform/index.ts");
 const { conptyFor, INBOX_CONPTY_BUILD } = require("../src/platform/win32.ts");
-const { createDaAnswer, DA1_REPLY, LIMIT } = require("../src/terminals/conpty.ts");
+const { createDaAnswer, DA1_REPLY, LIMIT, WINDOW_MS } = require("../src/terminals/conpty.ts");
 const { createPtyRunner } = require("../src/terminals/pty-runner.ts");
 
 test("auto: the inbox ConPTY from build 26100 (Windows 11 24H2) on, the DLL before it and when the build cannot be read", () => {
@@ -69,6 +69,14 @@ test("a query split across two chunks is still answered and cut; the part held b
   assert.equal(h.text(), "ab\x1b", "and is let go after the hold");
   assert.deepEqual(h.writes, []);
   const c = harness(); c.da.feed("x\x1b["); c.da.close(); assert.equal(c.text(), "x\x1b[", "closing lets the held part go");
+  const d = harness(); d.da.feed("x\x1b["); d.da.close(true); assert.equal(d.text(), "x", "or drops it, for a process the terminal no longer runs");
+});
+
+test("only the first seconds count: a query after the window (the agent's own) is left to the browser, with any held part in front of it", () => {
+  assert.equal(WINDOW_MS, 2000);
+  let at = 0; const h = harness({ now: () => at, windowMs: 100 });
+  h.da.feed("ok\x1b"); at = 150; h.da.feed("[c");
+  assert.deepEqual(h.writes, []); assert.equal(h.text(), "ok\x1b[c"); assert.equal(h.da.armed, false);
 });
 
 test("only the start-up is watched: no answer past the first LIMIT characters", () => {
@@ -80,18 +88,20 @@ test("only the start-up is watched: no answer past the first LIMIT characters", 
   assert.deepEqual(g.writes, [DA1_REPLY], "a query that starts inside the window is answered");
 });
 
-function runner(conpty) {
-  const spawned = [], ptys = [];
+function runner(conpty, o = {}) {
+  const spawned = [], ptys = [], logs = [];
   const pty = { spawn(file, args, opts) {
+    spawned.push(opts);
+    if (o.dllFails && opts.useConptyDll) throw new Error("OpenConsole.exe blocked");
     const p = { pid: 4242, writes: [], data: null, exit: null, onData(cb) { p.data = cb; }, onExit(cb) { p.exit = cb; }, write(d) { p.writes.push(d); }, resize() {}, kill() {} };
-    spawned.push(opts); ptys.push(p); return p;
+    ptys.push(p); return p;
   } };
   const msgs = [];
   const screen = () => { const s = { text: "", write(d) { s.text += d; }, lines: () => [], resize() {}, dispose() {} }; return s; };
-  const r = createPtyRunner({ pty, screen, notify: (t, m) => msgs.push(m), syncPid: () => true, exited: () => {}, ...(conpty !== undefined ? { conpty } : {}) });
+  const r = createPtyRunner({ pty, screen, notify: (t, m) => msgs.push(m), syncPid: () => true, exited: () => {}, log: (s) => logs.push(s), ...(conpty !== undefined ? { conpty } : {}) });
   const t = { id: "t1", buf: "", subs: new Set() };
   r.start(t, "claude", [], { cwd: "/", env: {}, label: "Claude Code" });
-  return { r, t, spawned, p: ptys[0], msgs };
+  return { r, t, spawned, p: ptys[0], msgs, logs };
 }
 
 test("pty-runner: the DLL mode spawns with useConptyDll and the engine answers its query; nothing of it reaches the buffer, the screen or a browser", () => {
@@ -115,4 +125,21 @@ test("pty-runner: the inbox ConPTY spawns without the DLL and answers nothing; o
     assert.ok(!("useConptyDll" in n.spawned[0]));
     n.p.data("\x1b[c"); assert.deepEqual(n.p.writes, []); assert.equal(n.t.buf, "\x1b[c");
   }
+});
+
+test("pty-runner: when the DLL cannot start the program, the inbox ConPTY runs it (logged) and nothing is answered", () => {
+  const x = runner("dll", { dllFails: true });
+  assert.deepEqual(x.spawned.map((s) => s.useConptyDll), [true, false]);
+  assert.match(x.logs[0], /conpty\.dll could not start it \(OpenConsole\.exe blocked\), using the ConPTY built into Windows/);
+  x.p.data("\x1b[c"); assert.deepEqual(x.p.writes, []); assert.equal(x.t.buf, "\x1b[c");
+});
+
+test("pty-runner: an exit of the terminal's earlier DLL process drops what it held instead of putting it into the new one's stream", () => {
+  const x = runner("dll");
+  x.p.data("\x1b[c"); x.p.data("a\x1b");      // answered, so nothing is held any more: the filter has let go
+  assert.equal(x.t.buf, "a\x1b");
+  const y = runner("dll"); y.p.data("a\x1b");
+  y.t.p = { pid: 1 };      // the terminal was restarted: another process by now
+  y.p.exit({ exitCode: 0 });
+  assert.equal(y.t.buf, "a");
 });
