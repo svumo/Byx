@@ -74,6 +74,19 @@ test("rotating log: appends, rotates past maxBytes, keeps at most keep files (en
   assert.equal(fs.readFileSync(path.join(d, "big.log"), "utf8").length, 50, "a line longer than the limit is still written");
 });
 
+test("rotating log: when engine.log cannot be moved aside, the older files are kept and it waits another maxBytes before trying again", (t) => {
+  const d = tmp(t), file = path.join(d, "engine.log");
+  for (const n of [1, 2]) fs.writeFileSync(file + "." + n, "old" + n);
+  const realRename = fs.renameSync; let held = true, tries = 0;
+  fs.renameSync = (a, b) => { if (held && a === file) { tries++; throw Object.assign(new Error("EBUSY"), { code: "EBUSY" }); } return realRename(a, b); };
+  t.after(() => { fs.renameSync = realRename; });
+  const log = createRotatingLog({ file, maxBytes: 100, keep: 3 });
+  for (let i = 0; i < 4; i++) log.write("a".repeat(40));      // the third write is past 100: one try, then the size counts from 0 again
+  assert.equal(tries, 1); assert.equal(fs.readFileSync(file + ".1", "utf8"), "old1"); assert.equal(fs.readFileSync(file + ".2", "utf8"), "old2");
+  held = false; for (let i = 0; i < 2; i++) log.write("b".repeat(40)); log.close();
+  assert.match(fs.readFileSync(file + ".1", "utf8"), /^a+$/); assert.equal(fs.readFileSync(file + ".2", "utf8"), "old1", "shifted only once the move worked");
+});
+
 test("captureStream: the stream's writes go to the log; echo also passes them on; the stream's own write is returned", (t) => {
   const d = tmp(t), log = createRotatingLog({ file: path.join(d, "a.log") }), seen = [];
   const s = { write: (c) => { seen.push(String(c)); return true; } }, s2 = { write: (c) => { seen.push("2:" + c); return true; } };
@@ -81,6 +94,8 @@ test("captureStream: the stream's writes go to the log; echo also passes them on
   s.write("one\n"); s2.write("two\n"); own("ready\n");
   log.close();
   assert.equal(fs.readFileSync(path.join(d, "a.log"), "utf8"), "one\ntwo\n"); assert.deepEqual(seen, ["2:two\n", "ready\n"]);
+  fs.writeFileSync(path.join(d, "not-a-dir"), ""); const broken = createRotatingLog({ file: path.join(d, "not-a-dir", "x.log") }), s3 = { write: (c) => { seen.push("3:" + c); return true; } };
+  captureStream(s3, broken); s3.write("refused\n"); assert.equal(seen.at(-1), "3:refused\n", "a line the log cannot take still reaches the stream");
 });
 
 test("server.js on the desktop profile refuses without a launch secret, with a short one, with a tailnet setting or a bad PORT, and never prints the secret", () => {

@@ -46,11 +46,12 @@ const bcast = (o) => { const s = JSON.stringify(o); for (const c of clients) if 
 const ACC = require("./accounts");                       // the accounts a terminal can be started on (accounts.js): BYX_ACCOUNTS, data/accounts.json, or one default account on ~/.claude
 // Where Byx keeps its own state (terminals.json, settings.json, push subscriptions, the audit log). BYX_DATA overrides it, for tests and for a second copy.
 const DATA = DIRS.data;
+// The desktop profile logs to <data>/logs/engine.log, rotated by size (5 x 5 MB, src/lib/rotating-log.ts). stdout carries nothing but the ready line (the shell reads it),
+// so everything printed there goes to the file only, and so does stderr once this is in place (a refusal before it still reaches stderr, for the shell to show). STDOUT is the real stdout, kept for the ready line.
+// Before the data folder is locked down, so a warning from that is in the file too (the file is made owner-only on its own, secure-file.js).
+const STDOUT = DESKTOP ? (() => { const RL = require("./src/lib/rotating-log.ts"), ENGINE_LOG = RL.createRotatingLog({ file: path.join(DATA, "logs", "engine.log"), createLocked: (f) => require("./secure-file").createLockedFile(f) }); RL.captureStream(process.stderr, ENGINE_LOG); return RL.captureStream(process.stdout, ENGINE_LOG); })() : null;
 // SG-6: the data folder (secrets, audit log, push keys, provider keys) is readable by its owner only, and so is everything created in it later (secure-file.js).
 try { fs.mkdirSync(DATA, { recursive: true }); require("./secure-file").lockDownDir(DATA); } catch (e) { console.error("byx: could not restrict the data folder to its owner (" + String(e.code || e.message).slice(0, 100) + "): secrets are still written one file at a time with owner-only permissions"); }
-// The desktop profile logs to <data>/logs/engine.log, rotated by size (5 x 5 MB, src/lib/rotating-log.ts). stdout carries nothing but the ready line (the shell reads it),
-// so everything else printed there goes to the file only; stderr goes to the file and still to stderr. STDOUT is the real stdout, kept for the ready line.
-const STDOUT = DESKTOP ? (() => { const RL = require("./src/lib/rotating-log.ts"), ENGINE_LOG = RL.createRotatingLog({ file: path.join(DATA, "logs", "engine.log"), createLocked: (f) => require("./secure-file").createLockedFile(f) }); RL.captureStream(process.stderr, ENGINE_LOG, { echo: true }); return RL.captureStream(process.stdout, ENGINE_LOG); })() : null;
 // Under a service (src/service/profile.ts: systemd's INVOCATION_ID, or Byx's launchd agent's XPC_SERVICE_NAME).
 const SERVICE = require("./src/service/profile.ts");
 const UNDER_SERVICE = SERVICE.underService(process.env);

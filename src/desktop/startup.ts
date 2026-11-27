@@ -2,6 +2,8 @@
 // except listenPort, which gives a Server exactly the port it always had.
 //   takeLaunchSecret(env)       reads BYX_LAUNCH_SECRET once and deletes it from env straight away (also when it is refused), so nothing started later can inherit it.
 //                               child-env.js drops every BYX_* name from children as a second net. Throws (code "no_secret") when it is missing or shorter than 32 bytes.
+//                               What deleting cannot do: the environment block the OS gave the process at launch (/proc/<pid>/environ on Linux, the PEB on Windows)
+//                               still holds it, readable by the same OS user, which is the boundary on the desktop profile anyway (spec 5).
 //   launchSecret()              the secret, kept in this module's memory for the local gate. Never logged, never written anywhere.
 //   refuseTailnet(env)          the Server's tailnet settings mean nothing on the desktop profile: one that is set refuses the start (code "tailnet_setting"), so a mix-up is loud
 //   listenPort(env, profile)    a Server: PORT, else 8601 (PORT=0 is 8601 too, as always). Desktop: PORT, else 0, and 0 is a free port the OS picks (code "bad_port" for anything else)
