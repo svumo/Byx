@@ -1,5 +1,5 @@
 // Starting a chat from the page: a new terminal (optionally in a fresh git worktree, with its first message and attachments), "Continue in Claude Code" on an
-// earlier chat, and "Carry on in a new chat" from a chat of this console. A create that fails part-way leaves nothing behind.
+// earlier chat, "Continue here in a new chat" on a record a Byx Desktop synced (v2/synced.js), and "Carry on in a new chat" from a chat of this console. A create that fails part-way leaves nothing behind.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,7 +9,7 @@ import A from "../../../v2/attachments.js";
 import handoff from "../../../v2/earlier-handoff.js";
 
 const { norm, isInside: inside } = paths;        // the one "is this path inside that folder" rule
-const { earlierHandoffText, carryOnText } = handoff;
+const { earlierHandoffText, carryOnText, syncedHandoffText } = handoff;
 export const HANDOFF_TURNS = 8, HANDOFF_READ = 120;                    // an earlier chat's hand-off carries its last 8 turns (read from its last 120 messages, tool steps included)
 const slug = (s: unknown) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 16);
 type Any = any;      // the bridge's records (terminals, watchers, messages) are plain objects shared with JavaScript
@@ -25,7 +25,7 @@ export function allowedFolder({ cwd, home = "", projScan = () => [] }: { cwd: un
 
 export interface CreateDeps {
   terms: Any; home: string; projScan: () => { path: string; name: string }[]; projectOf: (cwd: string) => string | null;
-  attachments: Any; notes: Any; earlierHistory: Any; log: (s: string) => void; now: () => number;
+  attachments: Any; notes: Any; earlierHistory: Any; synced?: Any; log: (s: string) => void; now: () => number;
   bad: (msg: string, code?: string) => Error;
   git: (args: string[], cwd: string) => Promise<string>; wtRoot: string; dirExists: (p: string) => boolean;
   creatable: () => string[]; defaultAccount: () => string; accountRows: () => { name: string; loggedIn?: boolean }[];
@@ -36,7 +36,7 @@ export interface CreateDeps {
 }
 
 export function createCreate(d: CreateDeps) {
-  const { terms, home, projScan, projectOf, attachments, notes, earlierHistory, log, now, bad, git, wtRoot, dirExists, images, serial } = d;
+  const { terms, home, projScan, projectOf, attachments, notes, earlierHistory, synced, log, now, bad, git, wtRoot, dirExists, images, serial } = d;
   function cwdFor(m: Any): string {
     if (m.project != null && m.project !== "") { if (m.project === "~") return home; const p = projScan().find((x) => x.name === m.project); if (!p) throw bad("unknown project"); return p.path; }
     if (typeof m.cwd === "string" && m.cwd) {                         // never an arbitrary path: the home folder or inside a project Byx itself lists
@@ -100,6 +100,21 @@ export function createCreate(d: CreateDeps) {
     const out = await opCreate({ cwd, account, name: String(chat.name || "Earlier chat").slice(0, 60), text, permissionMode: "default" });
     return { ...out, handoff: { from: chat.id, turns: HANDOFF_TURNS, folderFellBack: fellBack, cwd: chat.cwd || "" } };
   }
+  // "Continue here in a new chat" on a synced record (v2/synced.js readChat): a NEW chat on this Server that starts with a note of the record's last turns. The record ran on
+  // another device, and its folder is whatever that device wrote: never used here (a device must not pick where a Server terminal starts). Always the home folder; the note
+  // names the device's folder as text only. Pressed by the person, never by itself.
+  async function opContinueSynced(m: Any) {
+    if (!synced) throw bad("synced records are not available on this server");
+    const r = synced.read(String(m.deviceId || ""), String(m.cli || ""), String(m.sid || ""), { messages: HANDOFF_READ });
+    if (!r.ok) throw bad(r.error || "no such synced record", r.code === "bad_request" ? "bad_request" : "failed");
+    const chat = r.chat;
+    const cwd = home, fellBack = true;
+    if (!cwd) throw bad("there is no folder to start the terminal in", "failed");
+    const account = m.account ? String(m.account) : d.defaultAccount() || "";
+    const text = syncedHandoffText(chat, { n: HANDOFF_TURNS, fellBack });
+    const out = await opCreate({ cwd, account, name: String(chat.name || chat.title || "Synced chat").slice(0, 60), text, permissionMode: "default" });
+    return { ...out, handoff: { from: chat.deviceId + "/" + chat.cli + "/" + chat.sid, turns: HANDOFF_TURNS, folderFellBack: fellBack, cwd: chat.cwd || "" } };
+  }
   // "Carry on in a new chat" from a chat of this console (any tool): a NEW terminal, on the account asked for (default: the same one), that starts with a note made from the
   // old chat's last turns and its newest compaction summary. Only when a person presses it; nothing watches a limit or moves work by itself. The old chat is not touched.
   const toolOf = (account: string) => (ACC.isCodex(account) ? "OpenAI Codex" : ACC.isCopilot(account) ? "GitHub Copilot" : "Claude");
@@ -126,5 +141,6 @@ export function createCreate(d: CreateDeps) {
   }
   function carryOnce(m: Any) { if (m.rid == null || m.rid === "") return opCarryOn(m); return once("chat:" + String(m.id) + "|" + String(m.rid).slice(0, 80), () => opCarryOn(m)); }
   function continueOnce(m: Any) { if (m.rid == null || m.rid === "") return opContinue(m); return once(String(m.earlierId) + "|" + String(m.rid).slice(0, 80), () => opContinue(m)); }
-  return { cwdFor, opCreate, opContinue, opCarryOn, carryOnce, continueOnce };
+  function syncedOnce(m: Any) { const k = "synced:" + String(m.deviceId) + "/" + String(m.cli) + "/" + String(m.sid); if (m.rid == null || m.rid === "") return opContinueSynced(m); return once(k + "|" + String(m.rid).slice(0, 80), () => opContinueSynced(m)); }
+  return { cwdFor, opCreate, opContinue, opCarryOn, carryOnce, continueOnce, opContinueSynced, syncedOnce };
 }

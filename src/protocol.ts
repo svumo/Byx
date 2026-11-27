@@ -12,6 +12,7 @@
 //   PROTOCOL_LEVEL, MIN_CLIENT_LEVEL      the protocol level this engine speaks, and the oldest client level it still serves (spec 11, "Protocol levels")
 //   hello(o) / clientTooOld(level)        the hello both doors answer (GET /api/hello, and the first message on /ws), and whether a client's level is below the minimum
 //   DEVICE_ROUTES                         the Server's device API (devices.js): a Byx Desktop pairs, proves its key and fetches 15-minute access tokens through these
+//   SYNC_ROUTES, SYNC_VERSION             the Server's Sync API (sync-store.js): a Byx Desktop appends its Session records with a Sync token (scope "sync")
 //
 // Protocol levels: one integer, raised whenever anything in this file changes what goes over the wire (a type, a field, a device route). Changes are additive only and both
 // sides ignore what they do not know, so a client at an older level keeps working down to MIN_CLIENT_LEVEL (about 6 months / 3 releases back). test/protocol-level.test.js
@@ -22,10 +23,10 @@
 
 export const WS_MAX_PAYLOAD = 12 << 20;            // /ws: pictures go over it (v2_term_send, v2_term_create, v2_term_attach_image)
 export const TERM_WS_MAX_PAYLOAD = 128 << 10;      // /term-ws: keystrokes and resizes only
-export const PROTOCOL_LEVEL = 1;                  // 1: the first level (hello, device pairing)
+export const PROTOCOL_LEVEL = 2;                  // 1: the first level (hello, device pairing); 2: Sync (Sync tokens, the sync routes)
 export const MIN_CLIENT_LEVEL = 1;                // the oldest client level this engine serves
 
-/** What GET /api/hello and the first /ws message carry. features: what this engine offers beyond the level ("pairing": the device routes below, Servers only). */
+/** What GET /api/hello and the first /ws message carry. features: what this engine offers beyond the level ("pairing": the device routes below, Servers only; "sync": the sync routes, unless BYX_SYNC=0). */
 export interface HelloInfo { level: number; minLevel: number; version: string; features: string[] }
 export const hello = (o: { version: string; features?: readonly string[] }): HelloInfo => ({ level: PROTOCOL_LEVEL, minLevel: MIN_CLIENT_LEVEL, version: String(o.version || ""), features: [...(o.features || [])] });
 /** A client that says its level and is below MIN_CLIENT_LEVEL. One that says nothing (or something that is not a whole number) is not refused here: the console sends no level. */
@@ -37,7 +38,7 @@ export const DEVICE_ROUTES = Object.freeze({
   pairStart: "/api/devices/pair/start",      // POST { name, os, publicKey } -> { requestId, code, expiresAt }
   pairStatus: "/api/devices/pair/status",    // GET ?id=<requestId> -> { state, deviceId? }
   challenge: "/api/devices/challenge",       // POST { deviceId } -> { challenge, expiresAt }
-  token: "/api/devices/token",               // POST { deviceId, challenge, signature } -> { token, expiresAt, reconfirmBy }
+  token: "/api/devices/token",               // POST { deviceId, challenge, signature, scope? } -> { token, expiresAt, reconfirmBy, scope? }; scope sync: a Sync token (the sync routes only)
   reconfirm: "/api/devices/reconfirm",       // POST { deviceId, challenge, signature, code } -> the same as token, and the 30 days start again
   wsTicket: "/api/devices/ws-ticket",        // POST, with the access token -> { ticket, expiresInMs }: one /ws or /term-ws upgrade, ?ticket=
 } as const);
@@ -47,7 +48,22 @@ export type PairState = "pending" | "approved" | "denied" | "expired";
 /** What a device signs (Ed25519) to prove it holds its key: the purpose, its id and the Server's one-time challenge, one per line. */
 export const deviceProof = (purpose: "token" | "reconfirm", deviceId: string, challenge: string): string => "byx-device-proof v1\n" + purpose + "\n" + deviceId + "\n" + challenge;
 /** A device request refused: "token_expired" (fetch a new token), "device_removed" (revoked: drop everything from this Server), "reconfirm_required" (30 days: a fresh code). */
-export type DeviceRefusal = "token_expired" | "device_removed" | "reconfirm_required" | "bad_proof" | "wrong_machine" | "device_limit" | "rate_limited" | "bad_request";
+export type DeviceRefusal = "token_expired" | "device_removed" | "reconfirm_required" | "bad_proof" | "wrong_machine" | "device_limit" | "rate_limited" | "bad_request" | "wrong_scope";
+
+// ---------------------------------------------------------------------------------------------------- Sync (a Server only; sync-store.js, spec 8)
+/** Every request carries Byx-Sync: SYNC_VERSION (another one gets 426 with the versions served) and a Sync token; the device is the token's, never the URL's. */
+export const SYNC_VERSION = 1;
+export const SYNC_ROUTES = Object.freeze({
+  state: "/api/v2/sync/state",               // GET -> { records: [{ cli, sid, metaRev, parts: [{ part, gen, committed }] }], tombstoned: [{ cli, sid, gen }], quota }
+  records: "/api/v2/sync/records/",          // + {cli}/{sid}/meta (PUT SyncMeta), {cli}/{sid}/parts/{part} (POST SyncChunk -> { committed, gen, duplicate? }), {cli}/{sid} (DELETE, ?tombstone=clear: Sync again)
+  images: "/api/v2/sync/images/",            // + {sha256}: GET -> { have }, PUT the bytes of the picture (image/png | jpeg | gif | webp, at most 8 MiB) -> { stored | duplicate }
+} as const);
+export type SyncCli = "claude" | "codex" | "copilot";
+/** One chunk of a part: source byte offsets (before cleaning) and the cleaned lines; sha256 is over the lines joined by "\n". */
+export interface SyncChunk { gen: number; from: number; to: number; sha256: string; lines: string[] }
+export interface SyncMeta { metaRev: number; recordSchema?: 1; name?: string; title?: string; cwd?: string; project?: string; model?: string; account?: string; source?: string; createdAt?: number; lastActiveAt?: number; turns?: number; ended?: boolean; deviceName?: string; engineVersion?: string; redactRules?: number }
+/** A Sync request refused: 409 offset / stale_gen carry { gen, committed } (move the cursor there); 410 tombstoned (deleted on the Server: stop); 413 record_full; 507 quota, quota_total, disk_low (pause and say why). */
+export type SyncRefusal = "offset" | "stale_gen" | "stale_meta" | "tombstoned" | "quota" | "quota_total" | "disk_low" | "record_full" | "too_many_records" | "body_too_large" | "line_too_large" | "bad_line" | "bad_hash" | "bad_image" | "bad_request" | "rate_limited" | "sync_disabled" | "unsupported_version" | "storage" | "not_found";
 
 /** The request id the page puts on a message; every direct answer echoes it. */
 export type Rid = string | number;

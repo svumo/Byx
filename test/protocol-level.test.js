@@ -41,11 +41,11 @@ test("the snapshot ignores comments and spacing but sees a changed field", () =>
   assert.notEqual(strip("{ type: \"hello\"; level: number }"), strip("{ type: \"hello\"; level: string }"));
 });
 
-test("GET /api/hello and the first /ws message on a Server: the level, the minimum, the version and pairing; a too-old client is told and closed", async (t) => {
+test("GET /api/hello and the first /ws message on a Server: the level, the minimum, the version, pairing and sync; a too-old client is told and closed", async (t) => {
   const s = await startServer(t, { prefix: "byx-hello-" });
   const r = await s.req("GET", "/api/hello", {}); assert.equal(r.status, 200);
   const version = require("../package.json").version;
-  assert.deepEqual(r.json, { ok: true, level: P.PROTOCOL_LEVEL, minLevel: P.MIN_CLIENT_LEVEL, version, features: ["pairing"] });
+  assert.deepEqual(r.json, { ok: true, level: P.PROTOCOL_LEVEL, minLevel: P.MIN_CLIENT_LEVEL, version, features: ["pairing", "sync"] });
   // no second factor needed (a Desktop asks before it is paired), but the allowed login is
   assert.equal((await request(s.port, "GET", "/api/hello", { ...ID, cookie: "" })).status, 200);
   assert.equal((await request(s.port, "GET", "/api/hello", { "tailscale-user-login": "evil@example.com", "x-forwarded-for": "100.9.9.9" })).status, 403);
@@ -54,7 +54,7 @@ test("GET /api/hello and the first /ws message on a Server: the level, the minim
   ws.on("message", (d) => got.push(JSON.parse(String(d))));
   await new Promise((ok, no) => { ws.on("open", ok); ws.on("error", no); });
   await new Promise((ok) => setTimeout(ok, 300));
-  assert.deepEqual(got[0], { type: "hello", level: P.PROTOCOL_LEVEL, minLevel: P.MIN_CLIENT_LEVEL, version, features: ["pairing"] }, "the first message");
+  assert.deepEqual(got[0], { type: "hello", level: P.PROTOCOL_LEVEL, minLevel: P.MIN_CLIENT_LEVEL, version, features: ["pairing", "sync"] }, "the first message");
   ws.send(JSON.stringify({ type: "hello", level: P.PROTOCOL_LEVEL }));      // a current client: nothing happens
   await new Promise((ok) => setTimeout(ok, 200)); assert.equal(ws.readyState, 1);
   const closed = new Promise((ok) => ws.on("close", (code) => ok(code)));

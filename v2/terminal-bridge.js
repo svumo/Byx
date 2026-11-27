@@ -45,7 +45,7 @@ const { screenText, classify, parseDialog, pickOption } = require("./raw-dialog"
 const gitRun = (args, cwd) => new Promise((resolve, reject) => execFile("git", args, { cwd, timeout: 30000, windowsHide: true, encoding: "utf8", env: scrubEnv(process.env) }, (err, stdout, stderr) => (err ? reject(Object.assign(err, { stderr })) : resolve(String(stdout || "")))));
 
 function createBridge(o) {
-  const { terms, dataDir, projScan = () => [], bcast = () => {}, push = null, log = () => {}, home = "", defaultAccount = () => "", attachments = null, earlierHistory = null } = o;     // attachments: the v2 attach store (a new chat's ticks and what applies to it go in front of its first message)
+  const { terms, dataDir, projScan = () => [], bcast = () => {}, push = null, log = () => {}, home = "", defaultAccount = () => "", attachments = null, earlierHistory = null, synced = null } = o;     // synced: { read(deviceId, cli, sid, o) } for "Continue here in a new chat" on a synced record (v2/synced.js); attachments: the v2 attach store (a new chat's ticks and what applies to it go in front of its first message)
   const PRICES = loadPrices(path.join(dataDir, "prices.json"));      // price overrides (prices.js): only a local estimate from the transcript
   // o.accounts / o.createAccounts: a list, or a function read each time (server.js passes accounts.js's, so a change in Settings is seen at once)
   const listOf = (v, dflt) => (typeof v === "function" ? v : v ? () => v : dflt);
@@ -210,7 +210,7 @@ function createBridge(o) {
 
   // ---- the operations on a running chat (src/terminals/bridge/ops.ts) and starting one (create.ts). Each returns the ws reply (without rid) or throws a BridgeError.
   const { opSend, opAttachImage, opInterrupt, opAnswer, opResume, opStop } = createOps({ terms, sn, notes, restarts, formOpts, now, sleep, interruptMs, forceWaitMs, bad, need, update, serial, images });
-  const { opCreate, continueOnce, carryOnce } = createCreate({ terms, home, projScan, projectOf, attachments, notes, earlierHistory, log, now, bad, git, wtRoot, dirExists, creatable, defaultAccount, accountRows, images, serial, watcherFor, update, need, snapshotOf });
+  const { opCreate, continueOnce, carryOnce, syncedOnce } = createCreate({ terms, home, projScan, projectOf, attachments, notes, earlierHistory, synced, log, now, bad, git, wtRoot, dirExists, creatable, defaultAccount, accountRows, images, serial, watcherFor, update, need, snapshotOf });
 
   // ---- ws: the v2_term_* messages, one handler per type (v2/term-ws.js, typed against src/protocol.ts). ctx = { reply, login, ws? }; a request's rid is echoed on every direct reply.
   const { handleWs } = createTermWs({ W, terms, need, snapshot, summaries, capacity, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opModel, opMode, bad, BridgeError, CODES, log });
@@ -218,7 +218,7 @@ function createBridge(o) {
   // ---- HTTP (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed): src/terminals/bridge/http.ts
   const { handleApi } = createHttp({ dataDir, summaries, capacity, accountRows, modeList, snapshot, BridgeError });
 
-  return { start, stop, tick, chats, attachmentsChanged, pendingNotes, handleWs, handleApi, snapshot, summaries, _W: W, _told: told, _parseDialog: parseDialog };
+  return { start, stop, tick, chats, attachmentsChanged, pendingNotes, handleWs, handleApi, snapshot, summaries, continueSynced: syncedOnce, _W: W, _told: told, _parseDialog: parseDialog };
 }
 
 module.exports = { createBridge, allowedFolder, parseDialog, pickOption, screenText, failureOf, classify };

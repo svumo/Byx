@@ -35,10 +35,10 @@ function applySecurityHeaders(req, res) {
 // privateNetwork: the webview's page is not on 127.0.0.1, so a Chromium webview (WebView2) may ask first whether a page may reach the local network (Private Network Access,
 // "Access-Control-Request-Private-Network: true"); the app origin, already checked, is told yes. Nobody else ever gets a CORS header.
 const CORS_HEADERS = "X-Byx-Launch, X-Byx, X-Csrf-Token, Content-Type";
-function applyCors(res, origin, { preflight = false, privateNetwork = false, headers = CORS_HEADERS } = {}) {
+function applyCors(res, origin, { preflight = false, privateNetwork = false, headers = CORS_HEADERS, methods = "GET, POST" } = {}) {
   res.setHeader("Access-Control-Allow-Origin", origin);
   res.setHeader("Vary", "Origin");
-  if (preflight) { res.setHeader("Access-Control-Allow-Methods", "GET, POST"); res.setHeader("Access-Control-Allow-Headers", headers); res.setHeader("Access-Control-Max-Age", "600"); }
+  if (preflight) { res.setHeader("Access-Control-Allow-Methods", methods); res.setHeader("Access-Control-Allow-Headers", headers); res.setHeader("Access-Control-Max-Age", "600"); }
   if (preflight && privateNetwork) res.setHeader("Access-Control-Allow-Private-Network", "true");
 }
 module.exports = { applySecurityHeaders, appCsp, API_CSP, applyCors, CORS_HEADERS };
