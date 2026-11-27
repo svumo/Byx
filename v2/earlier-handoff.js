@@ -32,7 +32,7 @@ function syncedHandoffText(chat, { n = 8, fellBack = false } = {}) {
   const turns = (chat.messages || []).filter((m) => (m.role === "user" || m.role === "assistant") && textOf(m)).map((m) => ({ who: m.role === "user" ? "You asked" : "The assistant replied", text: textOf(m) }));
   const header = "[Byx synced chat] You are continuing a chat that ran on another device" + (chat.deviceName ? " (" + String(chat.deviceName).slice(0, 60) + ")" : "") + (chat.name ? ", \"" + String(chat.name).slice(0, 80) + "\"" : "") +
     ". It was synced to this Server, where it is read-only; this new chat has none of its memory except what is written here. This is where it stood." +
-    (chat.cwd ? "\nOn that device it ran in " + String(chat.cwd).slice(0, 200) + (fellBack ? ", which is not a folder Byx knows here, so this chat runs in the home folder. Find the right folder first if the work is on this machine." : ".") : "");
+    (chat.cwd ? "\nOn that device it ran in " + String(chat.cwd).slice(0, 200) + (fellBack ? "; a synced chat never picks a folder on this Server, so this chat runs in the home folder. Find the right folder first if the work is on this machine." : ".") : "");
   return composeHandoff(header, { recent: turns.slice(-Math.max(1, n)), closing: "Carry on from there (the files on that device are not here: check what this machine has first)." });
 }
 

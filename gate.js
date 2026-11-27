@@ -58,7 +58,8 @@ const SYNC_PATH = /^\/api\/v2\/sync(\/|$)/;
 const DEVICE_NEVER = /^\/(setup|unlock|2fa)$|^\/api\/passkey\/|^\/api\/v2\/security(\/|$)|^\/api\/v2\/synced(\/|$)/;
 const DEVICE_STATUS = { token_expired: 401, device_removed: 401, reconfirm_required: 403, wrong_machine: 403, console_only: 403, locked: 401, plain_http: 403, wrong_scope: 403 };
 const DEVICE_WORDS = { token_expired: "the access token is not valid or has expired: fetch a new one", device_removed: "This Server removed this device", reconfirm_required: "30 days have passed: give a fresh code from this Server's authenticator", wrong_machine: "this device was paired from another tailnet machine", console_only: "this needs the Server's own console", locked: "this Server is locked: its second factor is not set up or is unusable", plain_http: "use this Server's https address", wrong_scope: "this access token cannot do that (Sync needs a Sync token, and a Sync token does nothing else)" };
-const DEVICE_CORS_HEADERS = "Authorization, X-Byx, X-Csrf-Token, Content-Type";
+const DEVICE_CORS_HEADERS = "Authorization, X-Byx, X-Csrf-Token, Content-Type, Byx-Sync";      // Byx-Sync, PUT and DELETE: the Sync routes (meta, pictures, Delete synced copy)
+const DEVICE_CORS_METHODS = "GET, POST, PUT, DELETE";
 // The token of an Authorization: Bearer header: null when there is none, "" when it is malformed (then refused like a bad token).
 const bearerOf = (req) => { const a = req.headers.authorization; if (a === undefined) return null; const m = /^Bearer ([\x21-\x7e]{1,400})$/.exec(String(a)); return m ? m[1] : ""; };
 const isHttps = (req) => String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https";
@@ -232,7 +233,7 @@ function createGate(o) {
 
   function reply(res, d) {
     if (d.type === "deny") { res.statusCode = d.status; return res.end(d.status === 400 ? "bad request" : "forbidden"); }
-    if (d.type === "preflight") { applyCors(res, d.cors, { preflight: true, headers: DEVICE_CORS_HEADERS }); res.statusCode = d.status; return res.end(); }
+    if (d.type === "preflight") { applyCors(res, d.cors, { preflight: true, headers: DEVICE_CORS_HEADERS, methods: DEVICE_CORS_METHODS }); res.statusCode = d.status; return res.end(); }
     if (d.type === "device_refused") { if (d.cors) applyCors(res, d.cors); return sendJson(res, d.status, { ok: false, device: true, code: d.code, error: DEVICE_WORDS[d.code] || "refused" }); }
     if (d.type === "redirect" || d.type === "unlock") { res.statusCode = d.status; res.setHeader("Location", d.location); res.setHeader("Cache-Control", "no-store"); return res.end(); }
     if (d.type === "locked") return sendJson(res, d.status, { ok: false, locked: true, ...(d.setup ? { setup: true } : {}), error: d.setup ? "Byx has no second factor yet: finish the first-run setup on the computer that runs it" : "locked: open Byx and enter your code" });

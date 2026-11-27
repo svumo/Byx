@@ -48,14 +48,15 @@ function createSynced({ store, pairing = null, sendJson, needPost, readJson, log
   const paired = (id) => !!(pairing && pairing.has && pairing.has(id));
   const pairedName = (id) => { const d = pairing && pairing.get ? pairing.get(id) : null; return (d && d.name) || ""; };
   const nameOf = (id, fallback) => pairedName(id) || fallback || "Unknown device";
+  const oneLine = (v, n) => String(v || "").replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim().slice(0, n);      // device-written text that goes into a header line
   // One record as a chat: { ok, chat: { deviceId, deviceName, paired, cli, sid, name, title, cwd, model, lastActiveAt, messages, truncated } } | { ok: false, code, error }
   function readChat(deviceId, cli, sid, { messages = MAX_MESSAGES } = {}) {
     const r = store.record(String(deviceId || ""), String(cli || ""), String(sid || ""));
-    if (!r.ok) return { ok: false, code: r.code, error: r.error };
+    if (!r.ok) return { ok: false, code: r.code, error: r.error, status: r.status };
     const R = READERS[cli]; if (!R) return { ok: false, code: "bad_request", error: "unknown cli" };
     const n = R.createNormalizer(); n.push(r.text); n.flush();
     const all = messagesOf(n.items()), keep = Math.max(1, Math.min(MAX_MESSAGES, messages | 0 || MAX_MESSAGES)), m = r.meta || {};
-    return { ok: true, chat: { deviceId, deviceName: nameOf(deviceId, r.device && r.device.name), paired: paired(deviceId), cli, sid, name: String(m.name || n.title || "").slice(0, 120), title: String(m.title || n.title || "").slice(0, 200), cwd: String(m.cwd || "").slice(0, 1000), model: String(m.model || "").slice(0, 120), lastActiveAt: m.lastActiveAt || 0, ended: m.ended === true, messages: all.slice(-keep), truncated: r.cut || all.length > keep } };
+    return { ok: true, chat: { deviceId, deviceName: nameOf(deviceId, r.device && r.device.name), paired: paired(deviceId), cli, sid, name: oneLine(m.name || n.title, 120), title: oneLine(m.title || n.title, 200), cwd: oneLine(m.cwd, 1000), model: oneLine(m.model, 120), lastActiveAt: m.lastActiveAt || 0, ended: m.ended === true, messages: all.slice(-keep), truncated: r.cut || all.length > keep } };
   }
   const bodyIds = (b) => ({ deviceId: String((b && b.deviceId) || ""), cli: String((b && b.cli) || ""), sid: String((b && b.sid) || "") });
   const status = (r) => (r.ok ? 200 : r.status || (r.code === "not_found" ? 404 : r.code === "bad_request" ? 400 : 500));
@@ -68,7 +69,7 @@ function createSynced({ store, pairing = null, sendJson, needPost, readJson, log
   });
   api.get("/api/v2/synced/record", (req, res, url) => {
     const q = url.searchParams, r = readChat(q.get("device"), q.get("cli"), q.get("sid"), { messages: +q.get("limit") || MAX_MESSAGES });
-    return sendJson(res, r.ok ? 200 : r.code === "not_found" ? 404 : 400, r);
+    return sendJson(res, status(r), strip(r));
   });
   api.post("/api/v2/synced/delete", async (req, res) => {
     const { deviceId, cli, sid } = bodyIds(await readJson(req, 2048));
@@ -81,7 +82,7 @@ function createSynced({ store, pairing = null, sendJson, needPost, readJson, log
     return sendJson(res, status(r), strip(r));
   });
   api.post("/api/v2/synced/continue", async (req, res) => {
-    const b = await readJson(req, 2048), br = bridge();
+    const j = await readJson(req, 2048), b = j && typeof j === "object" ? j : {}, br = bridge();
     if (!br || typeof br.continueSynced !== "function") return sendJson(res, 501, { ok: false, error: "chats cannot be started on this server" });
     try { const out = await br.continueSynced({ ...bodyIds(b), account: typeof b.account === "string" ? b.account : "", rid: typeof b.rid === "string" ? b.rid.slice(0, 80) : "" }); return sendJson(res, 200, { ok: true, ...out }); }
     catch (e) { return sendJson(res, e && e.code === "bad_request" ? 400 : 409, { ok: false, error: String((e && e.message) || e).slice(0, 300), code: (e && e.code) || "failed" }); }

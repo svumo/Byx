@@ -32,9 +32,9 @@ function applySecurityHeaders(req, res) {
 // (gate.js checkDevice: its preflight, its device routes and its token requests, with Authorization in Allow-Headers); the console never gets a CORS header.
 // No credentials (no cookies on the desktop profile): the secret travels in X-Byx-Launch, which is why it has to be listed in Allow-Headers.
 const CORS_HEADERS = "X-Byx-Launch, X-Byx, X-Csrf-Token, Content-Type";
-function applyCors(res, origin, { preflight = false, headers = CORS_HEADERS } = {}) {
+function applyCors(res, origin, { preflight = false, headers = CORS_HEADERS, methods = "GET, POST" } = {}) {
   res.setHeader("Access-Control-Allow-Origin", origin);
   res.setHeader("Vary", "Origin");
-  if (preflight) { res.setHeader("Access-Control-Allow-Methods", "GET, POST"); res.setHeader("Access-Control-Allow-Headers", headers); res.setHeader("Access-Control-Max-Age", "600"); }
+  if (preflight) { res.setHeader("Access-Control-Allow-Methods", methods); res.setHeader("Access-Control-Allow-Headers", headers); res.setHeader("Access-Control-Max-Age", "600"); }
 }
 module.exports = { applySecurityHeaders, appCsp, API_CSP, applyCors, CORS_HEADERS };

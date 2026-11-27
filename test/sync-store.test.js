@@ -57,6 +57,22 @@ test("generations: an older gen is 409 stale_gen; a new gen starts from 0 only, 
   assert.equal(s.quota(DEV).used, fs.statSync(part()).size, "the space used follows");
 });
 
+test("crash repair at a new generation: a crash after the files moved keeps the old generation's text (the cursor was saved first)", (t) => {
+  const { s, part, mk } = rig(t);
+  const oldFile = part().replace(/main\.jsonl$/, "main.old.jsonl");
+  s.append(DEV, "claude", SID, "main", chunk(1, 0, [line(1), line(2), line(3)]), INFO);
+  s.append(DEV, "claude", SID, "main", chunk(2, 0, [line(4), line(6)]), INFO);            // gen 1 kept beside the new gen 2
+  // a gen-3 chunk whose write died right after the files moved: gen 2 is now main.old.jsonl and the cursor says the part has not started
+  fs.unlinkSync(oldFile); fs.renameSync(part(), oldFile);
+  const cdir = path.dirname(part()), cf = path.join(cdir, "cursor.json"), c = JSON.parse(fs.readFileSync(cf, "utf8"));
+  c.old.main = { gen: 2, committed: c.parts.main.committed, storedBytes: c.parts.main.storedBytes }; delete c.parts.main; fs.writeFileSync(cf, JSON.stringify(c));
+  const s2 = mk();
+  assert.equal(s2.append(DEV, "claude", SID, "main", chunk(2, 0, [line(4)]), INFO).code, "stale_gen", "the kept generation still counts as the newest");
+  assert.ok(s2.append(DEV, "claude", SID, "main", chunk(3, 0, [line(5)]), INFO).ok, "the retry");
+  assert.ok(fs.existsSync(oldFile)); assert.match(fs.readFileSync(oldFile, "utf8"), /hello 4/, "gen 2's text is still there");
+  assert.equal(s2.quota(DEV).used, fs.statSync(part()).size + fs.statSync(oldFile).size);
+});
+
 test("crash repair: bytes past what cursor.json recorded (a write that died before its cursor) are cut off before the next append", (t) => {
   const { s, part, mk } = rig(t);
   const a = chunk(0, 0, [line(1)]); s.append(DEV, "claude", SID, "main", a, INFO);
@@ -90,10 +106,13 @@ test("the secret rules again on arrival: a line an older Desktop did not clean i
 });
 
 test("meta.json: a higher metaRev wins, an equal one changes nothing, a lower one is 409 stale_meta; only known fields, clipped and redacted", (t) => {
-  const { s, dir } = rig(t);
+  const { s, dir, events } = rig(t);
   assert.equal(s.putMeta(DEV, "claude", SID, { name: "x" }, INFO).code, "bad_request", "metaRev is needed");
   assert.equal(s.putMeta(DEV, "claude", SID, { metaRev: 1, recordSchema: 2 }, INFO).code, "bad_request");
   assert.deepEqual(s.putMeta(DEV, "claude", SID, { metaRev: 2, name: "Fix it", cwd: "C:\\src\\app", turns: 3, ended: false, pid: 99, env: { A: 1 }, title: "x".repeat(500), model: "export API_KEY=" + "aB3dE6gH9jK2" }, INFO), { ok: true, metaRev: 2 });
+  assert.equal(events.filter((e) => e.action === "redacted").pop().count, 1);
+  const key = "sk-ant-" + "api03-" + "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7aB3dE6gH9jK2";
+  s.putMeta(DEV, "claude", SID2, { metaRev: 1, name: "a " + key, title: "b " + key }, INFO); assert.equal(events.filter((e) => e.action === "redacted").pop().count, 2, "a rule that hits in two fields counts twice");
   const m = JSON.parse(fs.readFileSync(path.join(dir, DEV, "claude-" + SID, "meta.json"), "utf8"));
   assert.equal(m.name, "Fix it"); assert.equal(m.turns, 3); assert.equal(m.pid, undefined); assert.equal(m.env, undefined); assert.equal(m.title.length, 200); assert.equal(m.model, "export API_KEY=[redacted: env-line]");
   assert.deepEqual(s.putMeta(DEV, "claude", SID, { metaRev: 2, name: "other" }, INFO), { ok: true, metaRev: 2, unchanged: true });

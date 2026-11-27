@@ -94,6 +94,7 @@ test("Sync end to end: a Sync token appends to its own device's records and open
   assert.deepEqual(one.json.chat.messages.map((m) => [m.role, m.content[0].text]), [["user", "why does the parser drop the last token?"], ["assistant", "Because the loop stops one short. Fixed."], ["user", "here is my token [redacted: github]"]]);
   assert.equal(one.json.chat.deviceName, "Laptop"); assert.equal(one.json.chat.paired, true);
   assert.equal((await s.req("GET", "/api/v2/synced/record?device=" + deviceId + "&cli=claude&sid=../../x")).status, 400);
+  assert.equal((await s.req("POST", "/api/v2/synced/continue", J, "null")).status, 400, "a body that is not an object is a 400, not a 500");
 
   // ---- a delete on the Server: the record goes, the Desktop is told 410 on its next append; Sync again lifts it at the next generation
   const del = await s.req("POST", "/api/v2/synced/delete", J, JSON.stringify({ deviceId, cli: "claude", sid: SID })); assert.equal(del.status, 200, del.body); assert.equal(del.json.deleted, true);

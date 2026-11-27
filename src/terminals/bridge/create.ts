@@ -101,14 +101,14 @@ export function createCreate(d: CreateDeps) {
     return { ...out, handoff: { from: chat.id, turns: HANDOFF_TURNS, folderFellBack: fellBack, cwd: chat.cwd || "" } };
   }
   // "Continue here in a new chat" on a synced record (v2/synced.js readChat): a NEW chat on this Server that starts with a note of the record's last turns. The record ran on
-  // another device, so its folder is that device's: used only when cwdFor accepts it here (rare), else the home folder, and the note says so. Pressed by the person, never by itself.
+  // another device, and its folder is whatever that device wrote: never used here (a device must not pick where a Server terminal starts). Always the home folder; the note
+  // names the device's folder as text only. Pressed by the person, never by itself.
   async function opContinueSynced(m: Any) {
     if (!synced) throw bad("synced records are not available on this server");
     const r = synced.read(String(m.deviceId || ""), String(m.cli || ""), String(m.sid || ""), { messages: HANDOFF_READ });
     if (!r.ok) throw bad(r.error || "no such synced record", r.code === "bad_request" ? "bad_request" : "failed");
     const chat = r.chat;
-    let cwd = "", fellBack = false;
-    try { cwd = cwdFor({ cwd: chat.cwd }); if (!dirExists(cwd)) throw new Error("gone"); } catch { cwd = home; fellBack = true; }
+    const cwd = home, fellBack = true;
     if (!cwd) throw bad("there is no folder to start the terminal in", "failed");
     const account = m.account ? String(m.account) : d.defaultAccount() || "";
     const text = syncedHandoffText(chat, { n: HANDOFF_TURNS, fellBack });

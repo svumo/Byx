@@ -153,7 +153,7 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
     if (cur && int(cur.metaRev)) { if (b.metaRev === cur.metaRev) return { ok: true, metaRev: cur.metaRev, unchanged: true }; if (b.metaRev < cur.metaRev) return no(409, "stale_meta", "a newer meta is already stored", { metaRev: cur.metaRev }); }
     const meta = { recordSchema: 1, cli, sid, metaRev: b.metaRev, receivedAt: now() };
     let hits = {};
-    for (const [k, n] of Object.entries(META_TEXT)) if (typeof b[k] === "string") { const r = recheckLine(JSON.stringify({ v: one(b[k], n) })); if (r.ok) { meta[k] = JSON.parse(r.line).v; hits = { ...hits, ...r.hits }; } }
+    for (const [k, n] of Object.entries(META_TEXT)) if (typeof b[k] === "string") { const r = recheckLine(JSON.stringify({ v: one(b[k], n) })); if (r.ok) { meta[k] = JSON.parse(r.line).v; for (const [h, v] of Object.entries(r.hits)) hits[h] = (hits[h] || 0) + v; } }
     for (const k of META_NUM) if (int(b[k])) meta[k] = b[k];
     if (typeof b.ended === "boolean") meta.ended = b.ended;
     try { root(); } catch (e) { log("sync: the Sync folder could not be made owner-only: " + e.message); return no(503, "storage", "this Server cannot store records safely right now"); }
@@ -175,7 +175,7 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
     if (t.keys[key]) return no(410, "tombstoned", "this record was deleted on this Server; Sync again lifts that");
     const cur = cursorOf(d, key), p = cur.parts[part];
     if (!p) {
-      const min = int(t.reopened[key]) ? t.reopened[key] : 0;
+      const min = Math.max(int(t.reopened[key]) ? t.reopened[key] : 0, cur.old[part] ? (cur.old[part].gen || 0) + 1 : 0);      // after a crash mid-rotation the kept generation is in old
       if (ch.gen < min) return no(409, "stale_gen", "start again from 0 at gen " + min, { gen: min, committed: 0 });
       if (ch.from !== 0) return no(409, "offset", "nothing is stored for this part yet: start from 0", { gen: ch.gen, committed: 0 });
     } else if (ch.gen < p.gen) return no(409, "stale_gen", "the Server has a newer generation of this part", { gen: p.gen, committed: p.committed });
@@ -204,8 +204,10 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
     const file = path.join(recDir(d, key), part + ".jsonl"), oldFile = path.join(recDir(d, key), part + ".old.jsonl");
     let base = p && !newGen ? p : null;
     if (newGen) {      // a rewritten source file: the old generation's text stays readable beside the new one until the new one has caught up
+      // The cursor is saved as soon as the files have moved (the part is then "not started" and the old generation is p), so a crash here never unlinks the text it kept.
       if (cur.old[part]) { try { fs.unlinkSync(oldFile); } catch { /* gone */ } use(d).text -= dropOld; }
       try { fs.renameSync(file, oldFile); cur.old[part] = { gen: p.gen, committed: p.committed, storedBytes: p.storedBytes || 0 }; } catch { delete cur.old[part]; use(d).text -= p.storedBytes || 0; }
+      delete cur.parts[part]; saveCursor(d, key, cur);
     }
     // a half-written append from before (a crash between the write and cursor.json) is cut back to what the cursor says
     const stored = base ? base.storedBytes || 0 : 0, have = sizeOf(file);
@@ -270,7 +272,7 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
       return { ok: true, cleared: true, gen: t.reopened[key] };
     }
     const gen = Math.max(0, ...Object.values(cur.parts).map((p) => p.gen || 0), ...Object.values(cur.old).map((p) => p.gen || 0));
-    if (existed) { try { fs.rmSync(r, { recursive: true, force: true }); } catch (e) { log("sync: could not delete " + key + ": " + e.message); return no(500, "storage", "could not delete that record"); } const u = use(d); u.text -= recordBytes(cur); u.records = Math.max(0, u.records - 1); }
+    if (existed) { use(d); try { fs.rmSync(r, { recursive: true, force: true }); } catch (e) { log("sync: could not delete " + key + ": " + e.message); return no(500, "storage", "could not delete that record"); } const u = use(d); u.text -= recordBytes(cur); u.records = Math.max(0, u.records - 1); }
     if (!existed && !fs.existsSync(devDir(d))) return { ok: true, deleted: false };
     t.keys[key] = { gen, at: now(), by: one(by, 80) }; delete t.reopened[key];
     try { root(); saveTombs(d, t); } catch (e) { log("sync: could not write the tombstone for " + key + ": " + e.message); return no(500, "storage", "deleted, but the tombstone could not be written"); }
