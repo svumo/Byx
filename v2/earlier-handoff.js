@@ -25,6 +25,17 @@ function earlierHandoffText(chat, { n = 8, fellBack = false } = {}) {
   return composeHandoff(header, { recent });
 }
 
+// The note a NEW chat starts with when the person presses "Continue here in a new chat" on a record a Byx Desktop synced to this Server (v2/synced.js readChat).
+// `chat` = { name, cwd, deviceName, messages } (the earlier-chat message shape); the record ran on another device, so its folder is that device's (`fellBack`: not usable here).
+function syncedHandoffText(chat, { n = 8, fellBack = false } = {}) {
+  const textOf = (m) => (typeof m.content === "string" ? m.content : (Array.isArray(m.content) ? m.content : []).map((b) => (b && b.type === "text" && b.text) || "").join(" ")).replace(/\s+/g, " ").trim();
+  const turns = (chat.messages || []).filter((m) => (m.role === "user" || m.role === "assistant") && textOf(m)).map((m) => ({ who: m.role === "user" ? "You asked" : "The assistant replied", text: textOf(m) }));
+  const header = "[Byx synced chat] You are continuing a chat that ran on another device" + (chat.deviceName ? " (" + String(chat.deviceName).slice(0, 60) + ")" : "") + (chat.name ? ", \"" + String(chat.name).slice(0, 80) + "\"" : "") +
+    ". It was synced to this Server, where it is read-only; this new chat has none of its memory except what is written here. This is where it stood." +
+    (chat.cwd ? "\nOn that device it ran in " + String(chat.cwd).slice(0, 200) + (fellBack ? ", which is not a folder Byx knows here, so this chat runs in the home folder. Find the right folder first if the work is on this machine." : ".") : "");
+  return composeHandoff(header, { recent: turns.slice(-Math.max(1, n)), closing: "Carry on from there (the files on that device are not here: check what this machine has first)." });
+}
+
 // The note a NEW chat starts with when a person carries a chat on (any of the three tools) to a new chat, on the same or another of their own accounts.
 // `items` = the old chat's transcript items (v2/transcript.js shape, the same for Claude, Copilot and Codex); the newest compaction summary in them is carried too.
 // `from` / `to` = { tool, account }: the tool's name and the account id. The old chat is not touched and stays where it is.
@@ -43,4 +54,4 @@ function carryOnText({ name = "", cwd = "", fellBack = false, from = {}, to = {}
   return composeHandoff(header, { recent: turns.slice(-Math.max(1, n)), summary });
 }
 
-module.exports = { earlierHandoffText, composeHandoff, carryOnText };
+module.exports = { earlierHandoffText, composeHandoff, carryOnText, syncedHandoffText };

@@ -94,6 +94,16 @@ button.trow:hover, .trow.on { background: var(--bg2); }
 .trow-a { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .trow--term .trow-a { flex-wrap: wrap; }   /* an outside row holds a note, Stop and Take over: wrap rather than spill into the next column */
 .trow.needs { box-shadow: inset 3px 0 0 var(--warn); }
+/* Fleet: Synced from devices (read-only records from paired Byx Desktops) */
+.fl-synced { margin-top: 8px; }
+.fl-sdev { margin-bottom: 16px; }
+.fl-sdev-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 44px; margin-bottom: 8px; min-width: 0; }
+.fl-sdev-h b { font-weight: 600; }
+.fl-sdev-st { font-size: 12px; color: var(--tx3); }
+.fl-sdev-st.warn { color: var(--warn); }
+.fl-sdev-n { font-size: 12px; color: var(--tx3); white-space: nowrap; }
+.fl-sdev--gone .fl-sdev-h b { color: var(--tx2); }
+.trow--synced { grid-template-columns: 12px minmax(0, 2.6fr) minmax(0, 1fr) 80px 168px; }
 .fd-head { display: flex; align-items: flex-start; gap: 10px; }
 .fd-head .dot { margin-top: 6px; }
 .fd-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -262,7 +272,7 @@ button.trow:hover, .trow.on { background: var(--bg2); }
   .tabs { padding: 0 10px; }
   .fl-content { padding: 12px 10px 24px; }
   .fl-grid, .acc-grid { grid-template-columns: minmax(0, 1fr); }
-  .trow, .trow--term { grid-template-columns: 12px minmax(0, 1fr) auto; }
+  .trow, .trow--term, .trow--synced { grid-template-columns: 12px minmax(0, 1fr) auto; }
   .trow .trow-c:not(.st) { display: none; }
   .trow--term .trow-a { grid-column: 1 / -1; justify-content: flex-start; }
   .tab, .linkbtn, .fchip, .pk-tab, .agent, .trow, .trow2, .pk-row { min-height: 44px; }

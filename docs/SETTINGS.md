@@ -15,6 +15,11 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 | `BYX_STEP_HOURS` | How many hours an unlock stays valid | 24 |
 | `BYX_ALLOW_BYPASS` | Set to exactly `1` to let terminals start with `--allow-dangerously-skip-permissions` and offer the bypass mode. Off by default | off |
 | `BYX_AUTO_TRUST` | Set to exactly `1` to press Enter on Claude Code's "do you trust this folder" dialog for a folder Byx listed. Off by default | off |
+| `BYX_SYNC` | Set to `0` or `off` to refuse records paired Byx Desktops sync to this Server (`403 sync_disabled`); records already here stay readable in Fleet | on |
+| `BYX_SYNC_RECORD_MB` | Most space one synced record may use (`413 record_full` past it) | 50 |
+| `BYX_SYNC_DEVICE_MB` | Most Sync space one paired device may use, pictures included (`507 quota`) | 2048 |
+| `BYX_SYNC_TOTAL_MB` | Most Sync space all devices together may use (`507 quota_total`) | 10240 |
+| `BYX_SYNC_DISK_FLOOR_MB` | Sync pauses (`507 disk_low`) when the disk has less free than this, or less than 5% | 2048 |
 | `BYX_BROWSER_ALLOW_LOCALHOST` | Set to exactly `1` to let the live browser open this computer's loopback addresses (other private ranges stay blocked) | off |
 | `BYX_PROVIDER_ALLOW_LOCALHOST` | Set to exactly `1` to let a custom provider point at a proxy on this computer (loopback, http) | off |
 
