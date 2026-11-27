@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { profileOf, isDesktop, PROFILES } = require("../src/profile.ts");
 const PLAT = require("../src/platform/index.ts");
-const { runOnce, startServer, ID } = require("./helpers/server");
+const { runOnce, startServer, startDesktop, waitFor, ID, LAUNCH_SECRET } = require("./helpers/server");
 require("./helpers/chrome-dir");      // a server this file starts must never resolve the real Chrome profiles (test-chrome-dir.test.js)
 
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "byx-prof-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
@@ -115,7 +115,7 @@ test("server.js refuses to start with an unknown BYX_PROFILE, and on the desktop
   const bad = runOnce({ env: { BYX_PROFILE: "Desktop" } });
   assert.equal(bad.status, 1, "exit 1, got " + bad.status + " / " + bad.signal); assert.match(bad.stderr, /BYX_PROFILE="Desktop" is not a profile/); assert.doesNotMatch(bad.stdout, /listening|security:/i);
   for (const data of [undefined, "", "rel/data"]) {
-    const r = runOnce({ env: { BYX_PROFILE: "desktop", BYX_DATA: data } });
+    const r = runOnce({ env: { BYX_PROFILE: "desktop", BYX_DATA: data, BYX_LAUNCH_SECRET: LAUNCH_SECRET, BYX_ALLOWED: undefined, BYX_DEVICES: undefined } });
     assert.equal(r.status, 1, JSON.stringify(data) + ": exit 1, got " + r.status + " / " + r.signal); assert.match(r.stderr, /desktop profile needs BYX_DATA/); assert.doesNotMatch(r.stdout, /listening|security:/i);
   }
 });
@@ -126,8 +126,11 @@ test("a running engine: the desktop profile never reads the home folder's second
   const stepup = async (s) => (await s.req("GET", "/api/stepup", ID)).json;
   const server = await startServer(t, { prefix: "byx-prof-s-", factor: false, setup: plant, env: own(() => ({})) });
   assert.equal((await stepup(server)).enabled, true, "a Server reads ~/.byx-totp, as before");
-  const desk = await startServer(t, { prefix: "byx-prof-d-", factor: false, setup: plant, env: own((home) => ({ BYX_PROFILE: "desktop", BYX_DATA: path.join(home, "app-data") })) });
-  assert.equal((await stepup(desk)).enabled, false, "the desktop profile looks in its own data folder only");
+  // The desktop engine has no Tailscale logins (src/desktop/startup.ts), so the tailnet gate lets nobody in until the local gate exists: its startup line in engine.log says what it read.
+  const desk = await startDesktop(t, { prefix: "byx-prof-d-", setup: plant });
+  const line = await waitFor(() => /security: [^\n]*/.exec(desk.engineLog()));
+  assert.ok(line, "the security line is in engine.log:\n" + desk.engineLog());
+  assert.match(line[0], /second-factor=off totp=false/, "the desktop profile looks in its own data folder only");
   assert.ok(fs.existsSync(path.join(desk.home, "app-data")), "and made that folder");
 });
 

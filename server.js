@@ -20,10 +20,16 @@ const { frontVersion } = require("./src/http/version.ts");     // the front-end'
 
 // The profile (src/profile.ts): unset or "server" is a Server as always; "desktop" is Byx Desktop's engine; anything else refuses to start.
 const PROFILE = (() => { try { return require("./src/profile.ts").profileOf(process.env); } catch (e) { console.error("byx: " + e.message); process.exit(1); } })();
-const PORT = +process.env.PORT || 8601;
-// Required, no default: with no allowed login configured the server refuses to start (fail closed).
+// The desktop profile's startup contract with its shell (src/desktop/startup.ts): the per-launch secret is read and deleted from the environment first, before anything
+// could hand it on; the Server's tailnet settings refuse the start; PORT=0 (or none) is a free port, reported by the one "BYX_READY <port>" line on stdout once listening.
+const DESKTOP = PROFILE === "desktop";
+const STARTUP = require("./src/desktop/startup.ts");
+if (DESKTOP) { try { STARTUP.takeLaunchSecret(process.env); STARTUP.refuseTailnet(process.env); } catch (e) { console.error("byx: " + e.message); process.exit(1); } }
+const PORT = (() => { try { return STARTUP.listenPort(process.env, PROFILE); } catch (e) { console.error("byx: " + e.message); process.exit(1); } })();      // a Server: +PORT || 8601, as always
+let boundPort = PORT;      // the port really listened on (PORT=0 on the desktop profile is the OS's pick), set once listening
+// Required on a Server, no default: with no allowed login configured the server refuses to start (fail closed). The desktop profile has no Tailscale logins (refused above), so nobody passes this gate there.
 const ALLOWED = (process.env.BYX_ALLOWED || "").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
-if (!ALLOWED.length) { console.error("byx: BYX_ALLOWED is not set. Set it to the Tailscale login(s) allowed in, comma separated (e.g. you@example.com). Refusing to start."); process.exit(1); }
+if (!ALLOWED.length && !DESKTOP) { console.error("byx: BYX_ALLOWED is not set. Set it to the Tailscale login(s) allowed in, comma separated (e.g. you@example.com). Refusing to start."); process.exit(1); }
 // Optional device allowlist (tailnet machine names, comma separated). Empty = any device signed in as an allowed login.
 // Connections are logged as "access <login> via <device>" so you can see the names to put here.
 const DEVICES = (process.env.BYX_DEVICES || "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -42,6 +48,9 @@ const ACC = require("./accounts");                       // the accounts a termi
 const DATA = DIRS.data;
 // SG-6: the data folder (secrets, audit log, push keys, provider keys) is readable by its owner only, and so is everything created in it later (secure-file.js).
 try { fs.mkdirSync(DATA, { recursive: true }); require("./secure-file").lockDownDir(DATA); } catch (e) { console.error("byx: could not restrict the data folder to its owner (" + String(e.code || e.message).slice(0, 100) + "): secrets are still written one file at a time with owner-only permissions"); }
+// The desktop profile logs to <data>/logs/engine.log, rotated by size (5 x 5 MB, src/lib/rotating-log.ts). stdout carries nothing but the ready line (the shell reads it),
+// so everything else printed there goes to the file only; stderr goes to the file and still to stderr. STDOUT is the real stdout, kept for the ready line.
+const STDOUT = DESKTOP ? (() => { const RL = require("./src/lib/rotating-log.ts"), ENGINE_LOG = RL.createRotatingLog({ file: path.join(DATA, "logs", "engine.log"), createLocked: (f) => require("./secure-file").createLockedFile(f) }); RL.captureStream(process.stderr, ENGINE_LOG, { echo: true }); return RL.captureStream(process.stdout, ENGINE_LOG); })() : null;
 // Under a service (src/service/profile.ts: systemd's INVOCATION_ID, or Byx's launchd agent's XPC_SERVICE_NAME).
 const SERVICE = require("./src/service/profile.ts");
 const UNDER_SERVICE = SERVICE.underService(process.env);
@@ -101,11 +110,12 @@ const TERMS_DIR = DIRS.terminals;      // BYX_TERMINALS_DIR, else <data folder>/
 // Claude Code sessions somebody runs outside Byx on these accounts (outside-sessions.js): shown in Fleet as running, and a resume of the same conversation is refused while they run.
 const OUTSIDE = require("./outside-sessions").createOutside({ profiles: () => ACC.claudeIds().map((a) => ({ account: a, dir: ACC.configDir(a, HOME) })).filter((p) => p.dir), ownPids: () => later("terms").liveOwn().pids, ownSids: () => later("terms").liveOwn().sids, log: LOG.scoped("outside") });
 // The live browser (v2/livebrowser.js): a Chrome the terminals' agents drive through the byx-browser MCP server and the Browser tab shows. Its pages may never reach Byx itself.
+const BLOCKED_PORTS = [PORT];      // Byx's own port: the real one is added once listening (the desktop profile's PORT=0 is not a port)
 const LIVEBROWSER = require("./v2/livebrowser").createLiveBrowser({
-  blockedPorts: [PORT], blockedHosts: [process.env.BYX_HTTPS_ORIGIN ? (() => { try { return new URL(process.env.BYX_HTTPS_ORIGIN).hostname.toLowerCase(); } catch { return ""; } })() : ""].filter(Boolean),
+  blockedPorts: BLOCKED_PORTS, blockedHosts: [process.env.BYX_HTTPS_ORIGIN ? (() => { try { return new URL(process.env.BYX_HTTPS_ORIGIN).hostname.toLowerCase(); } catch { return ""; } })() : ""].filter(Boolean),
   audit, log: LOG.scoped("browser"),
 });
-const TERMS = createTerminals({ browserMcp: (id) => LIVEBROWSER.mcpFor(id, { url: "http://127.0.0.1:" + PORT, script: path.join(__dirname, "scripts", "browser-mcp.js") }), dataDir: TERMS_DIR, env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
+const TERMS = createTerminals({ browserMcp: (id) => LIVEBROWSER.mcpFor(id, { url: "http://127.0.0.1:" + boundPort, script: path.join(__dirname, "scripts", "browser-mcp.js") }), dataDir: TERMS_DIR, env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
   sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; return r && r.kind === "api" ? [] : later("shared").mcpFlags(c.kind, c.id); } });
 built.terms = TERMS;
 // Settings > Accounts (v2/account-store.js): add, rename and remove the logins of Claude Code, Copilot and Codex. Writes data/accounts.json, then rebuilds the table.
@@ -121,6 +131,8 @@ const CHAT = createChatStarter({ terms: TERMS, creatable: () => ACC.chatIds(), d
 // terminals keep running and the next start re-attaches; without it, letting go is stopping. The panic switch and Stop all still stop them.
 process.on("exit", () => { try { TERMS.detach(); } catch {} try { if (built.v2) built.v2.stop(); } catch {} });
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(0));
+// The desktop profile: the shell's Quit closes stdin (Windows has no SIGTERM to send), and so does the shell dying. Either way the engine stops the same way as above.
+if (DESKTOP) STARTUP.stopOnStdinEnd(process.stdin, (why) => { log("stdin " + why + ": the app quit, stopping"); process.exit(0); });
 function handleTerminalsApi(req, res, url) {
   const p = url.pathname;
   if (p === "/api/terminals" && req.method === "GET") {
@@ -333,13 +345,15 @@ wss.on("connection", (ws, req) => {
 
 server.requestTimeout = 120000; server.headersTimeout = 20000;      // a slow or stalled upload is dropped; bodies are size-limited in http-kit.js
 server.listen(PORT, "127.0.0.1", () => {
-  console.log("byx on 127.0.0.1:" + PORT);
+  boundPort = server.address().port; if (!BLOCKED_PORTS.includes(boundPort)) BLOCKED_PORTS.push(boundPort);
+  console.log("byx on 127.0.0.1:" + boundPort);
   // SG-2: with no second factor the console is closed to everyone. This line (and only this line) says how to open the one door: the host's own browser, loopback, with this one-time token.
-  if (GATE.setup.needed()) console.log("SETUP REQUIRED: the second factor is not set up, so Byx is closed. On THIS computer open  " + GATE.setup.url(PORT) + "  (one-time address; it is not saved anywhere; restart Byx for a new one).");
+  if (GATE.setup.needed() && !DESKTOP) console.log("SETUP REQUIRED: the second factor is not set up, so Byx is closed. On THIS computer open  " + GATE.setup.url(boundPort) + "  (one-time address; it is not saved anywhere; restart Byx for a new one).");
   // A machine with no browser (a Linux server, a systemd service or Byx's launchd agent: src/service/profile.ts): the two other local ways in. Neither is a network path (SG-2).
-  if (GATE.setup.needed() && (UNDER_SERVICE || !PLAT.canOpenUrl)) console.log("No browser on this machine? In a terminal here run  node start.js --enrol  (a QR code in the terminal), or from your own computer run  ssh -L " + PORT + ":127.0.0.1:" + PORT + " <this machine>  and open the address above there.");
+  if (GATE.setup.needed() && !DESKTOP && (UNDER_SERVICE || !PLAT.canOpenUrl)) console.log("No browser on this machine? In a terminal here run  node start.js --enrol  (a QR code in the terminal), or from your own computer run  ssh -L " + boundPort + ":127.0.0.1:" + boundPort + " <this machine>  and open the address above there.");
   V2.start(); GATE.audit.attach((e) => V2.observeEvent(e));   // events from before this point (a start-up refusal, a passkey line) are handed over now, in order
   console.log("security: logins=" + ALLOWED.join(",") + " devices=" + (DEVICES.join(",") || "ANY") + " second-factor=" + (STEP.broken() || PASSKEYS.broken() ? "BROKEN-LOCKED" : STEP.enabled() ? "on" : STEP.pending() ? "pending" : "off") + " totp=" + STEP.methods().totp + " passkeys=" + PASSKEYS.list().length);
+  if (STDOUT) STDOUT(STARTUP.readyLine(boundPort) + "\n");      // the desktop profile: the shell's one line, last, once everything above is up
 });
 // The panic switch (Security screen). In this process only: lock every unlocked device, stop every terminal, close every open connection.
 // It does NOT touch the network or the tailscale serve entries: that is on the host (SECURITY.md), and the screen's checklist says so.
