@@ -34,7 +34,9 @@ test("a CSP is set: own origin only, the engine on loopback, nothing remote", ()
     assert.notEqual(src, "*", k + " allows everything");
   }
   assert.equal(conf.app.security.dangerousDisableAssetCspModification, undefined);
-  assert.equal(JSON.stringify(conf).match(/https?:\/\/(?!127\.0\.0\.1|ipc\.localhost|schema\.tauri\.app)[^"\s]*/), null, "no remote URL anywhere in the config");
+  const { endpoints, ...rest } = conf.plugins.updater;
+  assert.equal(JSON.stringify({ ...conf, plugins: { ...conf.plugins, updater: rest } }).match(/https?:\/\/(?!127\.0\.0\.1|ipc\.localhost|schema\.tauri\.app)[^"\s]*/), null, "no remote URL anywhere in the config but the update feed");
+  assert.equal(endpoints.length, 1);
 });
 
 test("the main window's capability grants no Tauri API", () => {
@@ -99,4 +101,30 @@ test("the shell's own connection sends this platform's app origin, one the engin
   assert.ok(platformOrigins("linux").includes(m[2]) && platformOrigins("darwin").includes(m[2]), m[2]);
   assert.match(rust("notify.rs"), /POST|ticket_request/);
   assert.match(src, /POST \/api\/local\/ws-ticket HTTP\/1\.1/);
+});
+
+test("updates: the fixed desktop-updates feed over https, signature and signed version required, no downgrades, no updater API for the window", () => {
+  const u = conf.plugins.updater;
+  const L = require("../scripts/release/lib");
+  assert.deepEqual(u.endpoints, ["https://github.com/svumo/Byx/releases/download/desktop-updates/latest.json"]);
+  assert.deepEqual(u.endpoints, [L.updatesUrl("svumo/Byx")], "the release scripts publish where the app looks");
+  assert.equal(u.requireSignedVersion, true, "a signature must name the version latest.json announces (no old artefact under a new number)");
+  for (const k of ["allowDowngrades", "dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts", "dangerousAcceptInvalidHostnames"]) assert.equal(u[k], undefined, k);
+  assert.equal(u.windows.installMode, "passive");
+  assert.ok(!JSON.stringify(cap).includes("updater"), "the window gets no updater:* permission (spec 4: checks run from Rust only)");
+  assert.equal(conf.bundle.createUpdaterArtifacts, false, "build hosts never hold the update key: artefacts are signed by scripts/release/release.js sign");
+  assert.deepEqual(conf.bundle.linux.rpm.compression, { type: "xz", level: 9 });
+  assert.match(rust("main.rs"), /tauri_plugin_updater::Builder::new\(\)\.build\(\)/);
+  assert.match(rust("update.rs"), /policy::offer_is_newer\(&installed, &update\.version\)/, "the shell's own no-downgrade check runs before the download");
+  assert.doesNotMatch(rust("update.rs"), /version_comparator|default_version_comparator/, "the updater's own comparison is not overridden");
+});
+
+test("the committed update pubkey is the TEST key, marked as such: the release scripts refuse it unless --test-key", () => {
+  const L = require("../scripts/release/lib");
+  const u = conf.plugins.updater;
+  assert.equal(L.keyId(u.pubkey), L.TEST_KEY_ID);
+  assert.ok(L.usesTestKey(conf));
+  assert.match(u._TEST_KEY_WARNING, /TEST-ONLY KEY.*MUST be replaced by the owner's real update key.*before any public release/);
+  assert.ok(u._TEST_KEY_WARNING.includes(L.TEST_KEY_ID));
+  assert.match(Buffer.from(u.pubkey, "base64").toString(), /^untrusted comment: minisign public key: [0-9A-F]{16}\nRW/);
 });

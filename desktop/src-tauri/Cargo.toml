@@ -14,6 +14,10 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-notification = "2"
+# updates (update.rs): Ed25519-signed artefacts from the desktop-updates release; 2.14 checks the version a signature was made for (requireSignedVersion)
+tauri-plugin-updater = "2.14"
+# the no-downgrade rule (policy::offer_is_newer); the same crate the updater compares versions with
+semver = "1"
 # the shell's own engine connection (notify.rs): a plain ws:// client on loopback, no TLS
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 shared_child = "1"

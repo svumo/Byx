@@ -36,6 +36,28 @@
       "nsis": {
         "installMode": "currentUser"
       }
+    },
+    "linux": {
+      "rpm": {
+        "compression": {
+          "type": "xz",
+          "level": 9
+        }
+      }
+    },
+    "createUpdaterArtifacts": false
+  },
+  "plugins": {
+    "updater": {
+      "_TEST_KEY_WARNING": "THIS pubkey IS A TEST-ONLY KEY (minisign key id 5DC3A2059B6E7E21). Its private half sits on one development machine and is not protected. It MUST be replaced by the owner's real update key (made offline: desktop/RELEASING.md, 'Update key') before any public release; scripts/release refuses to publish with it unless --test-key is given.",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVEQzNBMjA1OUI2RTdFMjEKUldRaGZtNmJCYUxEWGJyWVNkM3pUQWlKTVZvdGxVdmlvMGt5VFJnbzRBWWptL3c4Nkw4alZzV08K",
+      "endpoints": [
+        "https://github.com/svumo/Byx/releases/download/desktop-updates/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

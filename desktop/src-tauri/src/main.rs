@@ -1,10 +1,11 @@
-// Byx Desktop's shell (spec section 4): the tray, the window with the bundled Web console, the supervised engine (engine.rs) and the shell's own
-// engine connection for native notifications (notify.rs).
+// Byx Desktop's shell (spec section 4): the tray, the window with the bundled Web console, the supervised engine (engine.rs), the shell's own
+// engine connection for native notifications (notify.rs) and updates when the person asks for them (update.rs).
 // Closing the window destroys the webview (the app stays in the tray, the engine and chats keep running); Quit stops the engine.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod engine;
 mod notify;
 mod policy;
+mod update;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -134,13 +135,17 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_window(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        // endpoint and public key from tauri.conf.json (plugins.updater); used from Rust only (update.rs), the window has no updater permission
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let eng = Arc::new(engine::Engine::new(engine::Layout::new(app.handle())?)?);
             app.manage(Arc::clone(&eng));
             let open = MenuItem::with_id(app, "open", "Open Byx", true, None::<&str>)?;
+            let version = MenuItem::with_id(app, "version", format!("Byx Desktop {}", app.package_info().version), false, None::<&str>)?;
+            let check = MenuItem::with_id(app, "update", "Check for updates", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Byx", true, None::<&str>)?;
             // TODO(spec 4.4): a "Start at login" tray setting, off by default (tauri-plugin-autostart launching with --tray).
-            let menu = Menu::with_items(app, &[&open, &quit_item])?;
+            let menu = Menu::with_items(app, &[&open, &version, &check, &quit_item])?;
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().cloned().ok_or("byx desktop: no app icon")?)
                 .tooltip("Byx: starting")
@@ -148,6 +153,7 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, ev| match ev.id().as_ref() {
                     "open" => open_window(app),
+                    "update" => update::check_now(app),
                     "quit" => quit(app),
                     _ => {}
                 })
