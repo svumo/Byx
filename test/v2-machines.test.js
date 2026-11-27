@@ -209,8 +209,8 @@ test("a Server's ssh hosts are clickable: refused with what works instead (a Ser
   const M = await load("machines.js"), { createMockProvider } = await load("machinesMock.js");
   const [studio, build, old] = M.normalizeMachines([
     { id: "studio", name: "Studio", status: "connected", sshHosts: ["gpu-box"] }, { id: "build", name: "Build box", status: "offline", sshHosts: ["ci-runner"] },
-    { id: "old", name: "Old", status: "offline", problem: "Old runs a Byx too old to serve a linked device (protocol level 0). Update it; its own Web console still works." }]);
-  assert.equal(M.startRefusal(studio, "gpu-box"), "Studio can't start a chat on its SSH host gpu-box: its Byx has no way to run a chat over ssh yet. Start one on Studio itself with New session (where: Studio).");
+    { id: "old", name: "Old", status: "offline", problem: "Old runs a version too old to serve a linked device (protocol level 0). Update it; its own Web console still works." }]);
+  assert.equal(M.startRefusal(studio, "gpu-box"), "Studio can't start a chat on its SSH host gpu-box: its engine has no way to run a chat over ssh yet. Start one on Studio itself with New session (where: Studio).");
   assert.equal(M.startRefusal(studio), "", "a connected Server can start a chat");
   assert.equal(M.startRefusal(studio, "", false), "Starting a chat on Studio is not available with the made-up Servers.");
   assert.equal(M.startRefusal(build, "ci-runner"), "Build box is not connected, so a chat can't start there.");

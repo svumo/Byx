@@ -195,7 +195,7 @@ export function startRefusal(m, ssh = "", canStart = true) {
   if (ssh && !m.sshHosts.includes(ssh)) return ssh + " is no longer an SSH host of " + m.name + ".";
   if (m.problem) return m.problem;
   if (!reachable(m)) return m.name + " is " + (m.status === "revoked" ? "no longer paired with this computer" : "not connected") + ", so a chat can't start there.";
-  if (ssh) return m.name + " can't start a chat on its SSH host " + ssh + ": its Byx has no way to run a chat over ssh yet. Start one on " + m.name + " itself with New session (where: " + m.name + ").";
+  if (ssh) return m.name + " can't start a chat on its SSH host " + ssh + ": its engine has no way to run a chat over ssh yet. Start one on " + m.name + " itself with New session (where: " + m.name + ").";
   if (!canStart) return "Starting a chat on " + m.name + " is not available with the made-up Servers.";
   return "";
 }
