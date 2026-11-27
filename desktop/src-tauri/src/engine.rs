@@ -273,7 +273,8 @@ impl Engine {
         {
             let var = |k: &str| std::env::var(k).ok();
             let home = var("HOME").unwrap_or_default();
-            cmd.env("PATH", policy::mac_path(&home, &var("PATH").unwrap_or_default()));
+            let node_dir = l.node.parent().map(|d| d.display().to_string()).unwrap_or_default();
+            cmd.env("PATH", policy::mac_path(&home, &var("PATH").unwrap_or_default(), &node_dir));
             if policy::mac_needs_lang(var("LANG").as_deref(), var("LC_ALL").as_deref(), var("LC_CTYPE").as_deref()) { cmd.env("LANG", "en_US.UTF-8"); }
         }
         #[cfg(windows)]

@@ -71,9 +71,10 @@ bundled Node 24's own minimum). An unsigned or ad-hoc signed app downloaded from
   says so and it stays down.
 - Quit closes the engine's stdin, waits up to 3 s for it to stop, then kills it. On Windows the engine runs in a job object, so its PTYs end with
   it, and the engine ends if the shell dies.
-- macOS: an app started from Finder, the Dock or `open` gets launchd's bare PATH and no locale, so the engine's PATH adds `~/.local/bin`,
-  Homebrew and MacPorts after the inherited one, and LANG is `en_US.UTF-8` when no locale is set. Chats run in tmux (socket `byx-desktop`)
-  when tmux 3.2 or newer is found; without it they run directly under the engine and end when it stops (Quit, or a crash). Clicking the Dock
-  icon with no window open builds one, as the tray icon does.
+- macOS: an app started from Finder, the Dock or `open` gets launchd's bare PATH and no locale. The engine's PATH keeps the person's
+  own entries first, then `~/.local/bin`, Homebrew and MacPorts ahead of the system folders, then the bundled node's folder (for
+  `#!/usr/bin/env node` CLIs); LANG is `en_US.UTF-8` when no locale is set. Chats run in tmux (socket `byx-desktop`) when tmux 3.2 or
+  newer is found, and then outlive Quit as they outlive a crash; without tmux they run directly under the engine and end when it stops.
+  Cmd+Q, Dock Quit and a quit Apple Event stop the engine as the tray's Quit does. Clicking the Dock icon with no window open builds one.
 
 Not done yet: the "chats are running" question on Quit, the "start at login" setting (off by default), the Tauri isolation pattern, signing.

@@ -90,16 +90,20 @@ pub fn keep_in_log(line: &str) -> bool {
 
 /// Where a macOS app started from Finder, the Dock or `open` looks for programs besides the PATH launchd gives it (only /usr/bin:/bin:/usr/sbin:/sbin):
 /// the CLIs' own folders (~/.local/bin), Homebrew (arm64, then Intel) and MacPorts, as the Server's launchd agent has them (src/service/launchd.ts
-/// servicePathDarwin). The engine finds claude, codex, copilot and tmux on this PATH, and the chats inherit it.
+/// servicePathDarwin). The engine finds claude, codex, copilot and tmux on this PATH, and the chats inherit it. An npm global folder elsewhere (nvm,
+/// a custom prefix) is only there when the app was started from a terminal that has it.
 pub const MAC_EXTRA_PATH: [&str; 5] = ["~/.local/bin", "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/opt/local/bin"];
 
-/// The engine's PATH on macOS: the inherited one as it is (started from a terminal it is the person's own, and it wins), then each of MAC_EXTRA_PATH
-/// and the system folders it lacks. Empty entries are dropped (an empty entry means the current folder).
-pub fn mac_path(home: &str, inherited: &str) -> String {
+/// The engine's PATH on macOS: the inherited entries other than the system folders, in their order (started from a terminal they are the person's own,
+/// and they win); then each of MAC_EXTRA_PATH they lack, ahead of the system folders (so Homebrew's tools come before /usr/bin's, as on the Server's
+/// launchd agent); then the bundled node's folder `node_dir`, last, so CLIs started with `#!/usr/bin/env node` run when no other node is found.
+/// Empty entries are dropped (an empty entry means the current folder).
+pub fn mac_path(home: &str, inherited: &str, node_dir: &str) -> String {
+    const SYSTEM: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
     let mut out: Vec<String> = Vec::new();
     let extra = MAC_EXTRA_PATH.iter().map(|d| match d.strip_prefix("~/") { Some(rest) => format!("{}/{rest}", home.trim_end_matches('/')), None => d.to_string() });
-    let system = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].iter().map(|d| d.to_string());
-    for d in inherited.split(':').map(str::to_string).chain(extra).chain(system) {
+    let own = inherited.split(':').filter(|d| !SYSTEM.contains(d)).map(str::to_string);
+    for d in own.chain(extra).chain(SYSTEM.iter().map(|d| d.to_string())).chain([node_dir.to_string()]) {
         if !d.is_empty() && !out.contains(&d) { out.push(d); }
     }
     out.join(":")
@@ -315,17 +319,20 @@ mod tests {
     }
 
     #[test]
-    fn mac_path_keeps_the_inherited_one_first_and_adds_what_launchd_lacks() {
+    fn mac_path_keeps_the_persons_entries_first_and_adds_what_launchd_lacks() {
+        let node = "/Applications/Byx Desktop.app/Contents/Resources/node";
+        // launchd's bare PATH (Finder, the Dock, open): Homebrew ahead of the system folders, the bundled node last
         assert_eq!(
-            mac_path("/Users/you", "/usr/bin:/bin:/usr/sbin:/sbin"),
-            "/usr/bin:/bin:/usr/sbin:/sbin:/Users/you/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/opt/local/bin"
+            mac_path("/Users/you", "/usr/bin:/bin:/usr/sbin:/sbin", node),
+            format!("/Users/you/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/opt/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:{node}")
         );
         // from a terminal: the person's own order wins, nothing is repeated, empty entries (the current folder) go
         assert_eq!(
-            mac_path("/Users/you/", "/Users/you/.nvm/bin::/usr/local/bin:/usr/bin"),
-            "/Users/you/.nvm/bin:/usr/local/bin:/usr/bin:/Users/you/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/opt/local/bin:/bin:/usr/sbin:/sbin"
+            mac_path("/Users/you/", "/Users/you/.nvm/bin::/usr/local/bin:/usr/bin", node),
+            format!("/Users/you/.nvm/bin:/usr/local/bin:/Users/you/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/opt/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:{node}")
         );
-        assert!(mac_path("/h", "").starts_with("/h/.local/bin:"));
+        assert!(mac_path("/h", "", "").starts_with("/h/.local/bin:"));
+        assert!(mac_path("/h", "", "").ends_with(":/sbin"));
     }
 
     #[test]
