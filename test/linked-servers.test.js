@@ -215,7 +215,7 @@ test("protocol levels and a dropped socket: a Server too new or too old says wha
 
 test("review fixes: machine ids never move to another Server; Sync is off again after a revoke or unlink; a socket try that fails waits for the next one", async () => {
   const L = await load("linkedServers.js"), M = await load("machines.js");
-  const { w, shell } = world(), A = "https://byx.tail-a.ts.net", B = "https://byx.tail-b.ts.net";
+  const { w, shell } = world(), A = "https://byx.example.ts.net", B = "https://byx.other.example.ts.net";
   w.servers = [{ origin: A, name: "byx", state: "linked", since: 1, code: null }, { origin: B, name: "byx", state: "linked", since: 2, code: null }];
   let ticket = 503;
   global.fetch = async (url) => (String(url).endsWith("/api/hello") ? json(200, { level: 1, minLevel: 1, version: "1.3.0", features: ["pairing"] }) : String(url).endsWith("/ws-ticket") ? json(ticket, ticket === 200 ? { ok: true, ticket: "ticket-0003" } : { ok: false }) : json(200, { ok: true }));
