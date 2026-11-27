@@ -1,7 +1,9 @@
-// Byx Desktop's shell (spec section 4): the tray, the window with the bundled Web console, and the supervised engine (engine.rs).
+// Byx Desktop's shell (spec section 4): the tray, the window with the bundled Web console, the supervised engine (engine.rs) and the shell's own
+// engine connection for native notifications (notify.rs).
 // Closing the window destroys the webview (the app stays in the tray, the engine and chats keep running); Quit stops the engine.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod engine;
+mod notify;
 mod policy;
 
 use std::sync::Arc;
@@ -10,6 +12,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use tauri_plugin_notification::NotificationExt;
 
 /// How long Quit waits for the engine to stop on stdin EOF before it is killed.
 const QUIT_GRACE: Duration = Duration::from_secs(3);
@@ -28,15 +31,53 @@ fn show_window(app: &AppHandle) {
         let _ = w.set_focus();
         return;
     }
+    // The console reaches its engine through the hand-off in the initialization script (policy::init_script, web/src/lib/transport.js), so a window
+    // only opens while an engine is up; the next Ready opens it otherwise (first start) or the dialog of a give-up has said why.
+    let Some(c) = app.try_state::<Arc<engine::Engine>>().and_then(|e| e.connection()) else {
+        app.dialog().message("Byx's engine is not running yet. The window opens once it is.").title("Byx").kind(MessageDialogKind::Info).show(|_| {});
+        return;
+    };
     let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("v2/index.html".into()))
         .title("Byx")
         .inner_size(1200.0, 800.0)
+        .initialization_script(&policy::init_script(c.port, &c.secret))
         .on_navigation(|url| policy::is_app_url(url.scheme(), url.host_str()))
         .build();
 }
 
-/// TODO(spec 4.4): ask first when chats are running ("Quit stops them"). Needs the engine's chat count, which needs the launch secret
-/// on a request (B6/B7); until then Quit never asks.
+/// After an engine restart the open window's hand-off (port and secret) is stale, and an initialization script is fixed when its webview is built:
+/// the window is built again on the new engine. Nothing happens when no window is open.
+fn renew_window(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(w) = app.get_webview_window("main") else { return };
+        let _ = w.destroy();
+        // destroy() returns before the window is gone: wait for it (briefly) so show_window builds a new one instead of focusing the old
+        for _ in 0..40 {
+            if app.get_webview_window("main").is_none() { break; }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        show_window(&app);
+    });
+}
+
+/// A v2_notify from the engine (notify.rs): a native notification, unless the window is open and focused, where the console already shows the chat's
+/// state (the person is looking at it; one notice, not two).
+fn on_notice(app: &AppHandle, n: policy::Notice) {
+    let focused = app.get_webview_window("main").and_then(|w| w.is_focused().ok()).unwrap_or(false);
+    let eng = app.try_state::<Arc<engine::Engine>>();
+    if focused {
+        if let Some(e) = eng { e.note_line(&format!("notification ({}) not shown: the window has the focus", n.kind)); }
+        return;
+    }
+    let shown = app.notification().builder().title(&n.title).body(&n.body).show();
+    if let Some(e) = eng {
+        e.note_line(&match shown { Ok(()) => format!("notification ({}) shown", n.kind), Err(err) => format!("notification ({}) could not be shown: {err}", n.kind) });
+    }
+}
+
+/// TODO(spec 4.4): ask first when chats are running ("Quit stops them"). Needs the engine's chat count over the shell's own connection
+/// (notify.rs); until then Quit never asks.
 fn confirm_quit(_app: &AppHandle) -> bool {
     true
 }
@@ -57,7 +98,7 @@ fn on_engine_event(app: &AppHandle, ev: engine::Event, tray_only: bool) {
     match ev {
         engine::Event::Ready { first } => {
             tip("Byx");
-            if first && !tray_only { open_window(app); }
+            if first && !tray_only { open_window(app); } else if !first { renew_window(app); }
         }
         engine::Event::Restarted => tip("Byx: the engine stopped and was restarted"),
         engine::Event::GaveUp { why } => {
@@ -79,6 +120,7 @@ fn main() {
         // a second launch shows the running copy's window instead of starting a second engine on the same data folder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_window(app)))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
             let eng = Arc::new(engine::Engine::new(engine::Layout::new(app.handle())?)?);
             app.manage(Arc::clone(&eng));
@@ -102,6 +144,8 @@ fn main() {
                 .build(app)?;
             let h = app.handle().clone();
             eng.start(move |ev| on_engine_event(&h, ev, tray_only));
+            let h = app.handle().clone();
+            notify::start(Arc::clone(&eng), move |n| on_notice(&h, n));
             Ok(())
         })
         // closing destroys the webview (hiding would keep its memory); the app stays in the tray

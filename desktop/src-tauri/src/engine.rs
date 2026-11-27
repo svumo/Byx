@@ -6,7 +6,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
@@ -27,11 +27,12 @@ impl Layout {
         // plain C:\... paths: node cannot resolve modules (--require) under a \\?\ verbatim path, which is what Windows hands back here
         let res = dunce::simplified(&app.path().resource_dir()?).to_path_buf();
         let node = res.join("node").join(if cfg!(windows) { "node.exe" } else { "node" });
-        // spec 4.3: %LOCALAPPDATA%\Byx, ~/Library/Application Support/Byx, ~/.local/share/byx-desktop; never a Server install's data folder
+        // %LOCALAPPDATA%\Byx Desktop, ~/Library/Application Support/Byx Desktop, ~/.local/share/byx-desktop (spec 4.3, renamed so it never meets a
+        // Server's %LOCALAPPDATA%\byx: Windows names are case-blind); never a Server install's data folder
         #[cfg(windows)]
-        let root = app.path().local_data_dir()?.join("Byx");
+        let root = app.path().local_data_dir()?.join(policy::DATA_DIR_NAME);
         #[cfg(target_os = "macos")]
-        let root = app.path().data_dir()?.join("Byx");
+        let root = app.path().data_dir()?.join(policy::DATA_DIR_NAME);
         #[cfg(all(unix, not(target_os = "macos")))]
         let root = app.path().data_dir()?.join("byx-desktop");
         Ok(Layout { node, engine: res.join("engine"), root: dunce::simplified(&root).to_path_buf() })
@@ -42,20 +43,23 @@ impl Layout {
     }
 }
 
-/// How this engine build says it is ready, written by scripts/assemble.js into engine/desktop-engine.json. An engine with the B5 startup
-/// contract takes PORT=0 and prints the ready line; an older one gets a fixed fallback port and only prints "byx on 127.0.0.1:<port>".
-struct ReadyMode {
-    ready_line: bool,
-    fallback_port: u16,
+/// The node flags before server.js, written by scripts/assemble.js into engine/desktop-engine.json: the V8 size flags (prestrip.js SIZE_FLAGS) and the
+/// pre-strip hook (ts-hook.js, which serves the .ts files from the stripped cache assemble.js built). A missing or unreadable file: policy::node_args' defaults.
+fn node_args(engine: &Path) -> Vec<String> {
+    let v: serde_json::Value = fs::read_to_string(engine.join("desktop-engine.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    policy::node_args(&v, |f| engine.join(f).is_file()).into_iter().map(|a| match a {
+        policy::NodeArg::Flag(s) => s,
+        policy::NodeArg::Hook(f) => engine.join(f).display().to_string(),
+    }).collect()
 }
 
-fn ready_mode(engine: &Path) -> ReadyMode {
-    // no file (a partial assemble): assume the older engine, whose fixed port and "byx on" line work for both kinds
-    let v: serde_json::Value = fs::read_to_string(engine.join("desktop-engine.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    ReadyMode {
-        ready_line: v.get("readyLine").and_then(|b| b.as_bool()).unwrap_or(false),
-        fallback_port: v.get("fallbackPort").and_then(|p| p.as_u64()).and_then(|p| u16::try_from(p).ok()).filter(|p| *p != 0).unwrap_or(47123),
-    }
+/// Where the running engine listens and the secret it was started with: what the window's console and the shell's own connection need.
+#[derive(Clone)]
+pub struct Conn {
+    pub port: u16,
+    pub secret: String,
+    /// Counts engine runs that got ready: a new value is a new engine (new port, new secret).
+    pub run: u64,
 }
 
 /// What the supervisor tells the shell.
@@ -73,8 +77,9 @@ struct State {
     child: Option<Arc<SharedChild>>,
     stdin: Option<ChildStdin>,
     quitting: bool,
-    /// The running engine stops on stdin EOF (it has the startup contract that prints the ready line, B5); an older one is killed at once.
-    stops_on_eof: bool,
+    /// Set while the engine is up and has said it is ready.
+    conn: Option<Conn>,
+    runs: u64,
     #[cfg(windows)]
     job: Option<job::Job>,
 }
@@ -82,6 +87,8 @@ struct State {
 pub struct Engine {
     layout: Layout,
     state: Mutex<State>,
+    /// Signalled when the connection changes (an engine got ready or stopped) and on Quit.
+    changed: Condvar,
     log: Arc<Mutex<LogFile>>,
 }
 
@@ -89,7 +96,31 @@ impl Engine {
     pub fn new(layout: Layout) -> std::io::Result<Engine> {
         fs::create_dir_all(layout.root.join("data").join("logs"))?;
         let log = LogFile::open(layout.log_file())?;
-        Ok(Engine { layout, state: Mutex::new(State::default()), log: Arc::new(Mutex::new(log)) })
+        Ok(Engine { layout, state: Mutex::new(State::default()), changed: Condvar::new(), log: Arc::new(Mutex::new(log)) })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.layout.root
+    }
+
+    /// The running engine's port and secret, when it is up.
+    pub fn connection(&self) -> Option<Conn> {
+        self.state.lock().unwrap().conn.clone()
+    }
+
+    /// Waits until an engine run newer than `after` is ready (Some), or Quit (None). `after` 0 takes any.
+    pub fn wait_connection(&self, after: u64) -> Option<Conn> {
+        let mut s = self.state.lock().unwrap();
+        loop {
+            if s.quitting { return None; }
+            if let Some(c) = s.conn.as_ref().filter(|c| c.run > after) { return Some(c.clone()); }
+            s = self.changed.wait(s).unwrap();
+        }
+    }
+
+    /// Writes one line from the shell into the engine console log.
+    pub fn note_line(&self, s: &str) {
+        self.note(s);
     }
 
     pub fn log_path(&self) -> PathBuf {
@@ -127,7 +158,9 @@ impl Engine {
         let (child, stdin, grace) = {
             let mut s = self.state.lock().unwrap();
             s.quitting = true;
-            (s.child.clone(), s.stdin.take(), if s.stops_on_eof { grace } else { Duration::ZERO })
+            s.conn = None;
+            self.changed.notify_all();
+            (s.child.clone(), s.stdin.take(), grace)
         };
         drop(stdin);
         if let Some(c) = child {
@@ -135,7 +168,7 @@ impl Engine {
             while Instant::now() < deadline && matches!(c.try_wait(), Ok(None)) { std::thread::sleep(Duration::from_millis(50)); }
             if matches!(c.try_wait(), Ok(None)) {
                 let _ = c.kill();
-                self.note(if grace.is_zero() { "engine killed (it predates the stdin EOF stop)" } else { "engine did not stop on stdin EOF in time: killed" });
+                self.note("engine did not stop on stdin EOF in time: killed");
             }
             let _ = c.wait();
         }
@@ -156,10 +189,10 @@ impl Engine {
         let fail = |why: String| (why, false);
         if self.quitting() { return fail("quitting".into()); }
         let t0 = Instant::now();
-        let mode = ready_mode(&self.layout.engine);
         let mut secret = [0u8; 32];
         if let Err(e) = getrandom::getrandom(&mut secret) { return fail(format!("no randomness for the launch secret ({e})")); }
-        let mut cmd = self.command(&mode, &policy::hex(&secret));
+        let secret = policy::hex(&secret);
+        let mut cmd = self.command(&secret);
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => return fail(format!("could not start {} ({e})", self.layout.node.display())),
@@ -184,13 +217,11 @@ impl Engine {
             }
             s.child = Some(Arc::clone(&child));
             s.stdin = stdin;
-            s.stops_on_eof = mode.ready_line;
             #[cfg(windows)]
             { s.job = job; }
         }
         let (tx, rx) = mpsc::channel::<u16>();
-        let legacy = (!mode.ready_line).then_some(mode.fallback_port);
-        let pumped = stdout.map(|o| self.pump(o, Some((tx, legacy)))).transpose().and_then(|_| stderr.map(|e| self.pump(e, None)).transpose());
+        let pumped = stdout.map(|o| self.pump(o, Some(tx))).transpose().and_then(|_| stderr.map(|e| self.pump(e, None)).transpose());
         let mut was_ready = false;
         let ended = if let Err(e) = pumped {
             let _ = child.kill();      // an undrained pipe would block the engine sooner or later
@@ -199,6 +230,12 @@ impl Engine {
             match rx.recv_timeout(READY_TIMEOUT) {
                 Ok(port) => {
                     self.note(&format!("engine ready on 127.0.0.1:{port} after {} ms", t0.elapsed().as_millis()));
+                    {
+                        let mut s = self.state.lock().unwrap();
+                        s.runs += 1;
+                        s.conn = Some(Conn { port, secret: secret.clone(), run: s.runs });
+                        self.changed.notify_all();
+                    }
                     on_event(Event::Ready { first });
                     was_ready = true;
                     None
@@ -211,40 +248,30 @@ impl Engine {
         let mut s = self.state.lock().unwrap();
         s.child = None;
         s.stdin = None;
+        s.conn = None;
+        self.changed.notify_all();
         #[cfg(windows)]
         { s.job = None; }
         (ended.unwrap_or_else(|| match status { Ok(st) => format!("exited ({st})"), Err(e) => format!("lost ({e})") }), was_ready)
     }
 
-    /// The engine command: full path to the bundled node, a clean environment and the startup contract (spec 4.2, 4.4).
-    fn command(&self, mode: &ReadyMode, secret: &str) -> Command {
+    /// The engine command: full path to the bundled node, a clean environment and the startup contract (spec 4.2, 4.4): the desktop profile, its own
+    /// data folder, the per-launch secret and PORT=0. HOME and USERPROFILE are the person's own: the CLIs' logins, the library and memory live there
+    /// (the desktop profile keeps Byx's own state in BYX_DATA and never reads a Server's 2FA files from HOME).
+    fn command(&self, secret: &str) -> Command {
         let l = &self.layout;
         let mut cmd = Command::new(&l.node);
-        cmd.current_dir(&l.engine).args(["--optimize-for-size", "--max-semi-space-size=1"]);
-        // .ts pre-stripped at build time (spec 13.1); the hook serves the stripped copies from engine/tscache
-        let hook = l.engine.join("tshook.js");
-        if hook.is_file() { cmd.arg("--require").arg(hook); }
+        cmd.current_dir(&l.engine).args(node_args(&l.engine));
         cmd.arg("server.js").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         // No inherited node flags or Byx settings: a Server's BYX_* on the same account must not reach Desktop's engine.
         for (k, _) in std::env::vars_os() {
             let u = k.to_string_lossy().to_ascii_uppercase();
             if u == "PORT" || u.starts_with("BYX_") || (u.starts_with("NODE_") && u != "NODE_EXTRA_CA_CERTS") { cmd.env_remove(&k); }
         }
-        let data = l.root.join("data");
-        cmd.env("BYX_LAUNCH_SECRET", secret)
-            .env("PORT", if mode.ready_line { "0".to_string() } else { mode.fallback_port.to_string() })
-            .env("BYX_DATA", &data)
-            .env("BYX_TERMINALS_DIR", data.join("terminals"))
-            .env("BYX_WT_ROOT", data.join("worktrees"))
-            .env("BYX_CHROME_DIR", data.join("chrome-profiles"));
-        // ---- TEMPORARY, until the engine's desktop profile lands (B2, B5, B6); B10 removes this block and sets BYX_PROFILE=desktop instead.
-        // Today's engine refuses to start without BYX_ALLOWED (and then serves 403 behind its Tailscale/2FA gate), and reads its accounts,
-        // 2FA and passkey files from HOME. A placeholder login gets it running, and a private HOME inside Desktop's data keeps the real
-        // person's accounts and 2FA files out of reach (the CLIs' own logins are hidden from it too, for now).
-        let home = l.root.join("temp-home");
-        let _ = fs::create_dir_all(&home);
-        cmd.env("BYX_ALLOWED", "desktop-temp@localhost.invalid").env("HOME", &home).env("USERPROFILE", &home);
-        // ---- end TEMPORARY
+        cmd.env("BYX_PROFILE", "desktop")
+            .env("BYX_DATA", l.root.join("data"))
+            .env("BYX_LAUNCH_SECRET", secret)
+            .env("PORT", "0");
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -255,7 +282,7 @@ impl Engine {
     }
 
     /// Copies one output stream of the engine into the log file, line by line; on stdout it also looks for the ready line.
-    fn pump(&self, stream: impl Read + Send + 'static, ready: Option<(mpsc::Sender<u16>, Option<u16>)>) -> std::io::Result<()> {
+    fn pump(&self, stream: impl Read + Send + 'static, ready: Option<mpsc::Sender<u16>>) -> std::io::Result<()> {
         let log = Arc::clone(&self.log);
         std::thread::Builder::new().name("engine-output".into()).spawn(move || {
             let mut ready = ready;
@@ -266,9 +293,8 @@ impl Engine {
                 match r.read_until(b'\n', &mut buf) { Ok(0) | Err(_) => return, Ok(_) => {} }
                 let line = String::from_utf8_lossy(&buf);
                 let line = line.trim_end();
-                if let Some((tx, legacy)) = &ready {
-                    let port = policy::ready_port(line).or_else(|| legacy.filter(|p| policy::legacy_ready(line, *p)));
-                    if let Some(p) = port { let _ = tx.send(p); ready = None; }
+                if let Some(tx) = &ready {
+                    if let Some(p) = policy::ready_port(line) { let _ = tx.send(p); ready = None; }
                 }
                 if policy::keep_in_log(line) { log.lock().unwrap().line(line); }
             }
