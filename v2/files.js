@@ -62,17 +62,19 @@ function denied(segs) {
 }
 
 // Whole folders that are protected by where they are, whatever they are called inside (Byx's data folder, the browser profiles, the home folder's ssh / cloud stores). `protect` is a list of
-// paths, or of { dir, except: [paths] }: the folder minus the folders named in except (the desktop profile's worktrees sit inside its data folder). Both sides are compared as real paths,
-// so a link inside an excepted folder that leads back into the protected one is still refused.
+// paths, or of { dir, except: [paths] }: the folder minus what is inside the folders named in except, never the excepted folder itself (the desktop profile's chats each have a worktree
+// inside <data>/worktrees; the worktrees root is still the data folder's). Both sides are compared as real paths, so a link inside an excepted folder that leads back into the protected one
+// is still refused.
 const real = (p) => { const r = path.resolve(String(p)); try { return fs.realpathSync.native(r); } catch { const up = path.dirname(r); return up === r ? r : path.join(real(up), path.basename(r)); } };      // a path that does not exist yet is the real path of its nearest folder plus the rest
+const below = (p, dir) => isInside(p, dir, { allowEqual: false });
 const isProtected = (p, protect) => (protect || []).some((q) => {
   if (!q) return false;
   if (typeof q === "string") return isInside(p, real(q));
-  return !!q.dir && isInside(p, real(q.dir)) && !(q.except || []).some((e) => e && isInside(p, real(e)));
+  return !!q.dir && isInside(p, real(q.dir)) && !(q.except || []).some((e) => e && below(p, real(e)));
 });
 
-/** Inside a folder that a { dir, except } entry makes an exception for. */
-const excepted = (p, protect) => !isInside(real(os.homedir()), p) && (protect || []).some((q) => q && typeof q === "object" && (q.except || []).some((e) => e && isInside(p, real(e))));
+/** Below a folder that a { dir, except } entry makes an exception for (the folder itself is not). */
+const excepted = (p, protect) => !isInside(real(os.homedir()), p) && (protect || []).some((q) => q && typeof q === "object" && (q.except || []).some((e) => e && below(p, real(e))));
 
 // The protect list v2/index.js hands createFiles (SG-9): Byx's data and terminals folders, the browser profiles, the second-factor and passkey files, and the home folder's ssh / cloud /
 // token stores and AppData. The one hole is the chats' own worktrees on the desktop profile, and only when they are exactly <data>/worktrees and their real path is strictly inside the

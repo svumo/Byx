@@ -16,5 +16,10 @@ export function aboutText(a, now = Date.now()) {
   if (!a || !a.startedAt) return "";
   return "Started " + ago(a.startedAt, now);
 }
+/** The page head: the unlock pill and "Lock now" are shown unless the engine is Byx Desktop's (audit only); "Lock now" whenever a second factor is on and this browser is unlocked. */
+export function headState(data, busy = false) {
+  const auditOnly = !!(data && data.profile === "desktop"), u = data && data.unlock, unlocked = !auditOnly && !!(u && u.enabled && u.unlocked);
+  return { auditOnly, pill: !auditOnly, unlocked, lock: unlocked, lockDisabled: !!busy };
+}
 export const RES_COLOR = { ok: "var(--live)", blocked: "var(--err)", failed: "var(--err)", rejected: "var(--err)", "rolled back": "var(--warn)", info: "var(--tx3)" };
 export const RES_TEXT = { ok: "ok", blocked: "blocked", failed: "failed", rejected: "rejected", "rolled back": "rolled back", info: "" };

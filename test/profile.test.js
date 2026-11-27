@@ -124,6 +124,32 @@ test("tmux: on by default for the desktop profile (Linux, macOS), never on Windo
   assert.equal(mk({ BYX_PROFILE: "desktop", TMUX_TMPDIR: d }, "mine"), "mine", "and BYX_TMUX_SOCKET still wins there");
 });
 
+test("tmux, desktop: a launch that picks the other socket place goes back to the one holding its live sessions, so chats tmux kept are found again", { skip: process.platform === "win32" && "no tmux on Windows" }, (t) => {
+  const TX = require("../src/terminals/tmux.ts"), d = tmp(t), data = path.join(d, "data"), uid = 3000000000 + Math.floor(Math.random() * 1e6);
+  fs.mkdirSync(data, { recursive: true });
+  const hash = TX.desktopSocket(data);
+  assert.deepEqual(TX.desktopPlaces(data), [{ socket: "byx-desktop", dir: path.join(data, "tmux") }, { socket: hash, dir: null }], "two places, each with a fixed name for this data folder");
+  // A stand-in tmux: list-sessions answers with a Byx session only on the socket named in it.
+  const fake = (live) => { const f = path.join(d, "tmux-" + live); fs.writeFileSync(f, '#!/bin/sh\nfor a in "$@"; do [ "$a" = "' + live + '" ] && { echo byx-t1; exit 0; }; done\nexit 1\n', { mode: 0o755 }); return f; };
+  const sockFile = (dir, name) => { const f = TX.socketPath(dir, uid, name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, ""); };
+  const mk = (bin, env) => { const lines = [], tx = TX.createTmux({ bin, dataDir: data, env: { BYX_PROFILE: "desktop", ...env }, log: (l) => lines.push(l), platform: "linux", uid }); return { socket: tx.socket, dir: tx.socketDir, lines }; };
+  // The last launch had TMUX_TMPDIR unset (byx-desktop in <data>/tmux); this one has it set, so it would pick the shared folder's name.
+  sockFile(path.join(data, "tmux"), "byx-desktop");
+  const back = mk(fake("byx-desktop"), { TMUX_TMPDIR: path.join(d, "shared") });
+  assert.deepEqual([back.socket, back.dir], ["byx-desktop", path.join(data, "tmux")]); assert.match(back.lines.join("\n"), /chats tmux kept are on socket byx-desktop/);
+  // The other way: the last launch used the shared folder (tmux's own /tmp here), this one gets <data>/tmux.
+  const tmpOwn = path.join("/tmp", "tmux-" + uid); t.after(() => fs.rmSync(tmpOwn, { recursive: true, force: true }));
+  fs.rmSync(path.join(data, "tmux"), { recursive: true, force: true }); sockFile("/tmp", hash);
+  const fwd = mk(fake(hash), {});
+  assert.deepEqual([fwd.socket, fwd.dir], [hash, null], "the shared folder's socket, under the name derived from the data folder");
+  // No live sessions in the other place (or live ones here): the usual choice.
+  assert.deepEqual([mk(fake("nobody"), {}).socket, mk(fake("nobody"), {}).dir], ["byx-desktop", path.join(data, "tmux")]);
+  sockFile(path.join(data, "tmux"), "byx-desktop");
+  fs.writeFileSync(path.join(d, "both"), '#!/bin/sh\necho byx-t1\n', { mode: 0o755 });
+  assert.equal(mk(path.join(d, "both"), {}).socket, "byx-desktop", "live in both: this launch's own place wins");
+  assert.equal(TX.createTmux({ bin: fake(hash), dataDir: data, socket: "mine", env: { BYX_PROFILE: "desktop" }, log: () => {}, platform: "linux", uid }).socket, "mine", "BYX_TMUX_SOCKET still wins");
+});
+
 test("Files tab: a protected folder can except a folder inside it, compared by real path (the desktop profile's worktrees inside its data folder)", (t) => {
   const { isProtected } = require("../v2/files");
   const d = tmp(t), data = path.join(d, "data"), wt = path.join(data, "worktrees"); fs.mkdirSync(path.join(wt, "chat"), { recursive: true });
@@ -131,6 +157,7 @@ test("Files tab: a protected folder can except a folder inside it, compared by r
   assert.ok(!isProtected(path.join(wt, "chat"), prot), "a worktree is browsable");
   assert.ok(isProtected(path.join(data, "audit.jsonl"), prot), "the rest of the data folder is not");
   assert.ok(isProtected(data, prot));
+  assert.ok(isProtected(wt, prot), "the worktrees root itself is not: only the folders inside it are");
   assert.ok(isProtected(path.join(data, "audit.jsonl"), [{ dir: data, except: [] }]) && isProtected(path.join(wt, "chat"), [{ dir: data, except: [] }]), "no exception: the whole folder, as before");
   assert.ok(isProtected(path.join(wt, "chat"), [data]), "a plain path entry is unchanged");
   if (process.platform !== "win32") {
@@ -201,6 +228,10 @@ test("Files tab, desktop: a chat's worktree under <data>/worktrees opens on ever
     assert.throws(() => F.readFile(chat, "back.json", prot), isDenied, os_ + ": nor read");
     assert.throws(() => F.readFile(data, "mcp.json", prot), isDenied, os_ + ": the rest of the data folder stays shut");
     assert.throws(() => F.readFile(side, "s.txt", prot), isDenied, os_ + ": and so does the rest of the app-data parent");
+    fs.writeFileSync(path.join(wt, "root.txt"), "r");
+    assert.throws(() => F.browse(wt, "", prot), isDenied, os_ + ": the worktrees root itself is not listed (only a chat's folder inside it opens)");
+    assert.throws(() => F.readFile(wt, "root.txt", prot), isDenied, os_ + ": nor are its files read");
+    assert.throws(() => F.readFile(wt, "chat1/a.txt", prot), isDenied, os_ + ": nor a chat's file through the root");
     const server = F.protectedDirs({ desktop: false, dataDir: data, worktreeRoot: wt, env: {}, home });
     assert.throws(() => F.readFile(chat, "a.txt", server), isDenied, os_ + ": a Server keeps the whole data folder shut");
     const elsewhere = path.join(data, "wt2"); fs.mkdirSync(path.join(elsewhere, "c"), { recursive: true }); fs.writeFileSync(path.join(elsewhere, "c", "b.txt"), "x");

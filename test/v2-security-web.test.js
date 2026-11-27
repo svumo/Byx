@@ -23,6 +23,16 @@ test("unlockText: states and the day when it is not today", async () => {
   assert.equal(clock(new Date(2026, 10, 15, 3, 5).getTime()), "03:05");
 });
 
+test("headState: Lock now shows whenever a second factor is on and this browser is unlocked, also after a state that hid it; never on Byx Desktop", async () => {
+  const { headState } = await lib(), on = { unlock: { enabled: true, unlocked: true } };
+  const seq = [null, { unlock: { enabled: false } }, { unlock: { enabled: true, unlocked: false } }, { profile: "desktop", unlock: { enabled: true, unlocked: true } }, on];
+  assert.deepEqual(seq.map((d) => headState(d).lock), [false, false, false, false, true], "hidden while loading, without a factor, locked and on desktop; shown again once unlocked");
+  assert.equal(headState(on, true).lock, true); assert.equal(headState(on, true).lockDisabled, true, "busy disables it, it does not hide it");
+  assert.deepEqual([headState({ profile: "desktop" }).pill, headState(on).pill, headState(null).pill], [false, true, true]);
+  const ui = fs.readFileSync(path.join(root, "ui", "security.js"), "utf8");
+  assert.match(ui, /lockBtn\.hidden = !st\.lock/); assert.equal((ui.match(/lockBtn\.hidden\s*=/g) || []).length, 1, "one place sets it, from headState, on every draw");
+});
+
 test("the confirm words are exact (case and spaces aside)", async () => {
   const { confirmOk, CONFIRM_WORDS } = await lib();
   assert.equal(CONFIRM_WORDS, "cut off access"); assert.equal(confirmOk(" Cut Off Access "), true);
