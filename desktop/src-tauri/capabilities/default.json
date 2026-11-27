@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window gets no Tauri API at all until a ticket needs one (spec 4.2: an allow-list of commands only).",
+  "windows": ["main"],
+  "permissions": []
+}
