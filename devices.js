@@ -104,7 +104,10 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
     mine.push(t); starts.set(who.login, mine); if (starts.size > 100) starts.clear();
     if (broken) return refuse("broken", "the device list file on the Server is unreadable", ev);
     if (devices.length >= maxDevices) return refuse("device_limit", "this Server already has " + maxDevices + " paired devices: revoke one on its Security page first", ev);
-    if (devices.some((d) => d.publicKey === pk.text)) return refuse("already_paired", "this device is already paired with this Server", ev);
+    // the same key asking again from the machine it paired from (its Desktop missed the approval: closed, or the answered request was dropped): told its device id, so it can
+    // sign in. Not a secret (the proof is the key); from anywhere else nothing more is said.
+    const same = devices.find((d) => d.publicKey === pk.text);
+    if (same) return { ...refuse("already_paired", "this device is already paired with this Server", ev), ...(same.login === who.login && same.tailnetDevice === who.device ? { deviceId: same.id } : {}) };
     const open = [...requests.values()].filter((r) => r.state === "pending");
     for (const r of open) if (r.publicKey === pk.text) { r.state = "expired"; r.answeredAt = t; }       // the same key asking again replaces its own request
     while ([...requests.values()].filter((r) => r.state === "pending").length >= MAX_PENDING) { const oldest = [...requests.values()].find((r) => r.state === "pending"); oldest.state = "expired"; oldest.answeredAt = t; }

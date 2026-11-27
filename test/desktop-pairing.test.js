@@ -68,7 +68,6 @@ test("Desktop: Link a Server, use it with tokens and a socket ticket, then Revok
   const sec = await s.req("GET", "/api/v2/security");
   const pend = sec.json.devices.pending; assert.equal(pend.length, 1);
   assert.deepEqual([pend[0].name, pend[0].osName, pend[0].code, pend[0].tailnetDevice], ["Laptop", "Linux", code, "d-100-3-3-3"], "the Server shows the same code");
-  assert.equal((await linking.constructor === Promise), true);
   const ok = await s.req("POST", "/api/v2/security/devices/approve", J, JSON.stringify({ id: pend[0].id, code: await freshCode(s) }));
   assert.equal(ok.status, 200, ok.body);
   assert.equal((await linking).step, "linked");
@@ -141,5 +140,31 @@ test("Desktop: the 30-day re-confirm with a fresh code from the Server's authent
   assert.equal((await c.json("/api/servers")).status, 200);
   const list = (await s.req("GET", "/api/v2/security")).json.devices.list;
   assert.ok(list[0].confirmedAt > old, "the Server started the 30 days again");
+  pr.stop();
+});
+
+test("Desktop: an approval the app missed (closed while waiting, the Server's answer dropped) is found again with the same key", { timeout: 120000 }, async (t) => {
+  const s = await startServer(t, { prefix: "byx-dmissed-" });
+  const L = await load("linkedServers.js");
+  webview(s.port, []);
+  const fake = createFakeShell({ send: shellSend(s.port) });
+  const shell = L.shellOf({ __TAURI_INTERNALS__: { invoke: invokeOf(fake) } });
+  const steps = [];
+  L.createLinkFlow({ shell, sleep: () => new Promise(() => {}), onUpdate: (st) => steps.push(st) }).start(ORIGIN, "Laptop");      // the app closes while it waits
+  await waitFor(() => steps.some((x) => x.step === "code"), 10000);
+  const pend = (await s.req("GET", "/api/v2/security")).json.devices.pending[0];
+  assert.equal((await s.req("POST", "/api/v2/security/devices/approve", J, JSON.stringify({ id: pend.id, code: await freshCode(s) }))).status, 200);
+  const key = fake.keys.get(ORIGIN);
+  fake.entries.get(ORIGIN).requestId = "requestTheServerLost0";      // the answered request is gone on the Server (10 minutes, or a restart): pair/status says not_found
+  // the same key from another machine learns nothing more than "already paired"
+  const other = await request(s.port, "POST", "/api/devices/pair/start", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.4.4.4", ...J }, JSON.stringify({ name: "X", os: "linux", publicKey: key.publicKey }));
+  assert.equal(other.status, 409); assert.equal(other.json.code, "already_paired"); assert.equal(other.json.deviceId, undefined);
+  // the app opens again: Settings' refresh asks about the waiting request, the shell asks again with the same key and is told its device id
+  const pr = L.createLinkedProvider({ shell });
+  pr.start(() => {}); await pr.refresh();
+  assert.equal(fake.entries.get(ORIGIN).state, "linked"); assert.equal(fake.keys.get(ORIGIN), key, "the key was kept");
+  assert.equal(pr.machines()[0].status, "connected");
+  assert.equal((await L.createServerClient({ shell, origin: ORIGIN }).json("/api/servers")).status, 200);
+  assert.equal((await s.req("GET", "/api/v2/security")).json.devices.list.length, 1, "one device on the Server, not an orphan and a second one");
   pr.stop();
 });

@@ -221,6 +221,9 @@ function createGate(o) {
       const dev = paired.redeemTicket(url.searchParams.get("ticket"));
       if (!authorized(req)) return deny(req, "identity");
       if (!DEVICE_ORIGINS.has(String(req.headers.origin || ""))) return deny(req, "origin");
+      // what closes the device's HTTP to it closes its sockets too (checkDevice): no usable second factor, or plain http on a Server with an https address
+      if (setup.needed() || step.broken() || passkeys.broken()) return deny(req, "locked");
+      if (HTTPS_ORIGIN && !isHttps(req)) return deny(req, "plain_http");
       const id = authorized.identity(req);
       if (!dev || dev.login !== id.login || dev.tailnetDevice !== id.device || paired.needsReconfirm(dev)) return deny(req, "ticket");
       if (p !== "/ws" && p !== "/term-ws") return deny(req, "path");

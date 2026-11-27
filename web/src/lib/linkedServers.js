@@ -118,10 +118,12 @@ export function createLinkFlow({ shell, hello = serverHello, sleep = (ms) => new
       const problem = helloProblem(h);
       if (problem) return say({ step: "error", origin, error: problem });
       let st;
-      try { st = await shell.linkStart(origin, name); } catch (e) { return say({ step: "error", origin, error: asLinkError(e).message }); }
+      waiting = origin;      // before the ask: a cancel while it runs forgets what it leaves behind (the shell does one step at a time per Server, so it runs after)
+      try { st = await shell.linkStart(origin, name); } catch (e) { waiting = ""; return say({ step: "error", origin, error: asLinkError(e).message }); }
       if (!live()) return { step: "cancelled" };
-      waiting = origin;
-      say({ step: "code", origin, code: st.code, name: st.name });
+      if (st.linked) { waiting = ""; return say({ step: "linked", origin, name: st.name }); }      // this key was already paired there (an approval this app missed)
+      let code = st.code;
+      say({ step: "code", origin, code, name: st.name });
       const until = now() + WAIT_MS;
       for (;;) {
         if (now() > until) { waiting = ""; try { await shell.unlink(origin); } catch { /* gone already */ } return say({ step: "expired", origin }); }
@@ -130,7 +132,7 @@ export function createLinkFlow({ shell, hello = serverHello, sleep = (ms) => new
         let s;
         try { s = await shell.linkStatus(origin); } catch (e) { const le = asLinkError(e); if (le.code === "unreachable") continue; waiting = ""; return say({ step: "error", origin, error: le.message }); }
         if (!live()) return { step: "cancelled" };
-        if (s.state === "pending") continue;
+        if (s.state === "pending") { if (s.code && s.code !== code) { code = s.code; say({ step: "code", origin, code, name: st.name }); } continue; }      // the Server lost the request: a new one, a new code
         waiting = "";
         if (s.state === "linked") return say({ step: "linked", origin, name: st.name });
         return say({ step: s.state === "denied" ? "denied" : "expired", origin });
@@ -227,6 +229,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   /** @type {LinkEntry[]} */ let entries = [];
   /** @type {Map<string, { status: string, level: number, minLevel: number, version: string, lastSeen: number, reconfirm: boolean }>} */ const seen = new Map();
   /** @type {Set<(entries: LinkEntry[]) => void>} */ const watchers = new Set();
+  /** @type {Set<string>} */ const pollers = new Set();      // origins a running Link a Server flow is polling (refresh leaves those to it)
   let gen = 0;
   const machines = () => {
     const taken = new Set();
@@ -261,10 +264,18 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     try { list = await shell.links(); } catch { return; }
     if (mine !== gen) return;
     entries = (Array.isArray(list && list.servers) ? list.servers : []).filter((e) => e && isServerOrigin(e.origin));
+    // a request still waiting from before (the app was closed, or nothing is polling it): asked once, so an approval given meanwhile turns it into a link
+    const waits = entries.filter((e) => e.state === "pending" && (!origin || e.origin === origin) && !pollers.has(e.origin));
+    if (waits.length) {
+      await Promise.all(waits.map((e) => shell.linkStatus(e.origin).catch(() => null)));
+      try { list = await shell.links(); } catch { return; }
+      if (mine !== gen) return;
+      entries = (Array.isArray(list && list.servers) ? list.servers : []).filter((e) => e && isServerOrigin(e.origin));
+    }
     for (const e of entries) if (e.state === "linked" && (!origin || e.origin === origin) && seen.has(e.origin)) seen.set(e.origin, { ...seen.get(e.origin), status: "reconnecting" });
     send();
     await Promise.all(entries.filter((e) => e.state === "linked" && (!origin || e.origin === origin)).map(check));
-    if (mine === gen) send();
+    send();      // always: a later refresh that finished first must not leave these results unsent
   }
   return {
     /** @param {(list: unknown[]) => void} p */
@@ -277,6 +288,8 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
     machines,
     entries: () => entries,
+    /** A Link a Server flow polls this origin itself (on) or no longer (off). @param {string} origin @param {boolean} on */
+    polling(origin, on) { if (on) pollers.add(origin); else pollers.delete(origin); },
     /** The 30-day re-confirm: a fresh code from that Server's authenticator, sent by the shell with a signed proof. @param {string} origin @param {string} code */
     async reconfirm(origin, code) { await shell.reconfirm(origin, code); await refresh(origin); },
     /** Forget a Server here (key, token, entry). @param {string} origin */
