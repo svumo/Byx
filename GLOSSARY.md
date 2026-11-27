@@ -1,0 +1,41 @@
+# Byx
+
+Byx lets one person reach their own coding-agent terminals (the official `claude`, `copilot` and `codex` CLIs in a PTY) from their own devices.
+
+## Language
+
+**Server**:
+One Byx install, used by exactly one person, which runs that person's sessions on its machine.
+_Avoid_: Tenant, instance, host
+
+**Engine**:
+The Byx program that owns the PTYs and serves the API. It runs on its own as a Server, or inside Byx Desktop.
+_Avoid_: Backend, daemon, sidecar
+
+**Byx Desktop**:
+The installable app for Windows, macOS and Linux. It holds a Byx engine of its own, so it works without any Server and can also link to Servers.
+_Avoid_: Desktop client, thick client, harness
+
+**Linked Server**:
+A Server that a Byx Desktop has been paired with and can open.
+_Avoid_: Remote, tenant, connection
+
+**Local session**:
+A session whose PTY runs on the Byx Desktop's own machine, under that machine's CLI login.
+_Avoid_: Offline session, desktop chat
+
+**Session owner**:
+The one machine whose PTY runs a session. It is the only machine that writes to that session.
+_Avoid_: Primary, master
+
+**Session record**:
+The transcript and metadata of a session, kept apart from the live PTY.
+_Avoid_: Backup, snapshot
+
+**Sync**:
+Copying session records one way, from the session owner to a Linked Server, where they can be read but not run.
+_Avoid_: Mirror, replication, two-way sync
+
+**Web console**:
+The browser and PWA interface a Server serves to that person's devices.
+_Avoid_: Web client, frontend
