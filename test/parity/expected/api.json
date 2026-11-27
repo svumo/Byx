@@ -308,6 +308,15 @@
      "title": "string"
     }
    ],
+   "devices": {
+    "list": [
+     "empty array"
+    ],
+    "max": "number",
+    "pending": [
+     "empty array"
+    ]
+   },
    "ok": "boolean",
    "panicReady": "boolean",
    "unlock": {

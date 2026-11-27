@@ -1,0 +1,304 @@
+"use strict";
+// Paired devices: the Byx Desktops that may use this Server (spec 7, "Device pairing"). A Server only; the desktop profile never loads this file.
+//
+//   A Desktop makes an Ed25519 key pair and keeps the private key (in the OS keychain, held by its shell). It asks to pair with its name, its OS and the public key;
+//   this Server answers with a short code (4F7-K2Q) that both sides show. The person approves the request on this Server's own Security page with a FRESH code
+//   from the authenticator (the Server side checks the code: v2/security.js), after checking the two codes match. From then on the Desktop proves it holds the key
+//   (it signs a one-time challenge) and gets a 15-minute access token. The Server keeps the public key only: no shared secret is stored here.
+//
+//   createPairing({ file, deviceList, now, onEvent, log }) -> pairing
+//     start({ name, os, publicKey }, who)        a pending request (10 minutes) -> { ok, requestId, code, expiresAt } | { ok: false, code, error }
+//     status(requestId, who)                     -> { ok, state: "pending" | "approved" | "denied" | "expired", deviceId? }
+//     pending() / list()                         what the Security page shows (no key material in either)
+//     approve(requestId, by) / deny(requestId, by)   the console's answer (the fresh code was checked by the caller)
+//     revoke(deviceId, by)                       immediate: the record goes, every token of it stops working, onRevoke listeners (given the device as list() shows it) close its sockets
+//     challenge(deviceId, who) / prove({ deviceId, challenge, signature, purpose }, who)   the challenge-response
+//     issue(deviceId) / verifyToken(token, who)  15-minute access tokens (HMAC with a key that lives only in memory: a restart ends every token, the Desktop just asks again)
+//     confirmed(deviceId)                        a fresh authenticator code was given (approval or the 30-day re-confirm)
+//     tailnetNames()                             the tailnet machine names pairing added to BYX_DEVICES (auth.js extraDevices)
+//     issueTicket(deviceId) / redeemTicket(t)    one-time WebSocket tickets (30 s), fetched with an access token
+//     panic()                                    the panic switch: every token dies, waiting requests expire, every device must give a fresh code again (re-confirm)
+//
+// "who" is the caller's verified tailnet identity { login, device } (gate.js, from tailscale whois). A device is bound to the tailnet machine it paired from: its proof and
+// its tokens are refused from any other machine (so a key copied to another computer, or a relay through another Server, gets nothing).
+// The store is <data>/devices.json, owner-only (secure-file.js writeSecretFile: locked before it is written). It holds names, OS, public keys and times; never a token.
+// Events for the audit log go to onEvent as { type: "device", action, ... } (v2/security.js observeEvent words them and rate-limits the refusals).
+const crypto = require("crypto");
+const fs = require("fs");
+const { writeSecretFile } = require("./secure-file");
+
+const MAX_DEVICES = 10;
+const PENDING_MS = 10 * 60 * 1000, ANSWERED_MS = 10 * 60 * 1000, MAX_PENDING = 5;
+const TOKEN_MS = 15 * 60 * 1000;
+const RECONFIRM_MS = 30 * 24 * 3600 * 1000;
+const CHALLENGE_MS = 60 * 1000, MAX_CHALLENGES = 64;
+const TICKET_MS = 30 * 1000, MAX_TICKETS = 64;
+const START_WINDOW_MS = 10 * 60 * 1000, MAX_STARTS = 10;           // pairing requests per login in ten minutes
+const FAIL_WINDOW_MS = 10 * 60 * 1000, MAX_FAILS = 10;             // bad proofs per tailnet machine in ten minutes, then refused for the rest of the window
+const SEEN_WRITE_MS = 5 * 60 * 1000;                               // "last seen" is written to the file at most this often (it is kept in memory between)
+const OS_NAMES = Object.freeze({ windows: "Windows", macos: "macOS", linux: "Linux" });
+const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";       // no 0/O, 1/I/L: read off one screen, compared on another
+const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+
+const b64u = (b) => Buffer.from(b).toString("base64url");
+const clean = (s, n) => String(s == null ? "" : s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+const sameText = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+// A short code from the alphabet above: 6 characters as XXX-XXX (about 29 bits). Unbiased (rejection sampling).
+function shortCode() {
+  let out = "";
+  while (out.length < 6) { const b = crypto.randomBytes(8); for (const x of b) { if (x < 248 && out.length < 6) out += CODE_ALPHABET[x % 31]; } }
+  return out.slice(0, 3) + "-" + out.slice(3);
+}
+// The public key: 32 raw bytes of an Ed25519 key, base64url (or base64). -> a KeyObject, or null.
+function publicKeyOf(s) {
+  const t = String(s || "").trim().replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  if (!/^[A-Za-z0-9_-]{43}$/.test(t)) return null;
+  const raw = Buffer.from(t, "base64url"); if (raw.length !== 32) return null;
+  try { return { text: b64u(raw), key: crypto.createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: b64u(raw) }, format: "jwk" }) }; } catch { return null; }
+}
+const proofText = (purpose, deviceId, challenge) => "byx-device-proof v1\n" + purpose + "\n" + deviceId + "\n" + challenge;      // the same as src/protocol.ts deviceProof (a test checks they agree)
+
+function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => {}, log = () => {}, maxDevices = MAX_DEVICES } = {}) {
+  if (!file) throw new Error("devices: a file is needed");
+  const LISTED = new Set(deviceList.map((d) => String(d).toLowerCase().split(".")[0]).filter(Boolean));      // BYX_DEVICES, as auth.js reads it
+  const emit = (e) => { try { onEvent({ type: "device", ...e }); } catch { /* the audit tap must never break pairing */ } };
+  let key = crypto.randomBytes(32);                                  // the access-token key: memory only
+  let devices = [];                                                  // { id, name, os, publicKey, login, tailnetDevice, autoAdded, pairedAt, confirmedAt, lastSeen }
+  let broken = false;
+  try {
+    const j = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (j && Array.isArray(j.devices)) devices = j.devices.filter((d) => d && ID_RE.test(String(d.id || "")) && publicKeyOf(d.publicKey));
+  } catch (e) { if (!(e && e.code === "ENOENT")) { broken = true; log("devices: " + file + " could not be read (" + String(e.code || e.message).slice(0, 80) + "): no device can sign in until it is fixed or removed"); } }
+  let seenSavedAt = now();
+  function save() {
+    if (broken) throw Object.assign(new Error("the device list file is unreadable: fix or remove it first"), { code: "broken" });
+    writeSecretFile(file, JSON.stringify({ v: 1, devices }, null, 1) + "\n");
+    seenSavedAt = now();
+  }
+  const byId = (id) => (typeof id === "string" && ID_RE.test(id) ? devices.find((d) => d.id === id) || null : null);
+  const view = (d) => ({ id: d.id, name: d.name, os: d.os, osName: OS_NAMES[d.os] || d.os, tailnetDevice: d.tailnetDevice, pairedAt: d.pairedAt, lastSeen: d.lastSeen || null, confirmedAt: d.confirmedAt, reconfirmBy: d.confirmedAt + RECONFIRM_MS, autoAdded: !!d.autoAdded });
+  const whoText = (who) => (who ? who.login + " via " + who.device : "unknown");
+
+  // ---- pairing requests (memory only: a restart drops them, the Desktop asks again)
+  const requests = new Map();                                        // requestId -> { id, code, name, os, publicKey, login, tailnetDevice, createdAt, expiresAt, state, deviceId?, answeredAt? }
+  const starts = new Map();                                          // login -> [times]
+  function sweep() {
+    const t = now();
+    for (const [id, r] of requests) {
+      if (r.state === "pending" && r.expiresAt <= t) { r.state = "expired"; r.answeredAt = t; emit({ action: "expired", name: r.name, who: r.login + " via " + r.tailnetDevice, res: "info" }); }
+      if (r.state !== "pending" && t - r.answeredAt > ANSWERED_MS) requests.delete(id);
+    }
+  }
+  const refuse = (code, error, ev) => { if (ev) emit({ action: "refused", why: code, ...ev, res: "blocked" }); return { ok: false, code, error }; };
+  function start(body, who) {
+    sweep();
+    const b = body && typeof body === "object" ? body : {};
+    const ev = { who: whoText(who), name: clean(b.name, 40) };
+    if (!who || !who.login || !who.device || who.device === "unknown") return refuse("bad_request", "this machine has no tailnet name, so it cannot be paired", ev);
+    const name = clean(b.name, 40), os = String(b.os || "");
+    if (!name) return refuse("bad_request", "a device name is needed", null);
+    if (!Object.hasOwn(OS_NAMES, os)) return refuse("bad_request", "os must be windows, macos or linux", null);
+    const pk = publicKeyOf(b.publicKey); if (!pk) return refuse("bad_request", "publicKey must be a 32-byte Ed25519 public key (base64url)", null);
+    const t = now(), mine = (starts.get(who.login) || []).filter((x) => t - x < START_WINDOW_MS);
+    if (mine.length >= MAX_STARTS) { starts.set(who.login, mine); return refuse("rate_limited", "too many pairing requests: try again in a few minutes", ev); }
+    mine.push(t); starts.set(who.login, mine); if (starts.size > 100) starts.clear();
+    if (broken) return refuse("broken", "the device list file on the Server is unreadable", ev);
+    if (devices.length >= maxDevices) return refuse("device_limit", "this Server already has " + maxDevices + " paired devices: revoke one on its Security page first", ev);
+    if (devices.some((d) => d.publicKey === pk.text)) return refuse("already_paired", "this device is already paired with this Server", ev);
+    const open = [...requests.values()].filter((r) => r.state === "pending");
+    for (const r of open) if (r.publicKey === pk.text) { r.state = "expired"; r.answeredAt = t; }       // the same key asking again replaces its own request
+    while ([...requests.values()].filter((r) => r.state === "pending").length >= MAX_PENDING) { const oldest = [...requests.values()].find((r) => r.state === "pending"); oldest.state = "expired"; oldest.answeredAt = t; }
+    const r = { id: b64u(crypto.randomBytes(16)), code: shortCode(), name, os, publicKey: pk.text, login: who.login, tailnetDevice: who.device, createdAt: t, expiresAt: t + PENDING_MS, state: "pending" };
+    requests.set(r.id, r);
+    emit({ action: "requested", name, os, who: whoText(who), res: "info" });
+    return { ok: true, requestId: r.id, code: r.code, expiresAt: r.expiresAt };
+  }
+  function status(requestId, who) {
+    sweep();
+    const r = typeof requestId === "string" ? requests.get(requestId) : null;
+    if (!r || !who || r.login !== who.login || r.tailnetDevice !== who.device) return { ok: false, code: "not_found", error: "no such pairing request (it may have expired)" };
+    return { ok: true, state: r.state, ...(r.state === "approved" ? { deviceId: r.deviceId } : {}), expiresAt: r.expiresAt };
+  }
+  const pending = () => { sweep(); return [...requests.values()].filter((r) => r.state === "pending").map((r) => ({ id: r.id, name: r.name, os: r.os, osName: OS_NAMES[r.os], code: r.code, tailnetDevice: r.tailnetDevice, createdAt: r.createdAt, expiresAt: r.expiresAt })); };
+  function approve(requestId, by = "you") {
+    sweep();
+    const r = typeof requestId === "string" ? requests.get(requestId) : null;
+    if (!r || r.state !== "pending") return { ok: false, code: "not_found", error: "that request is no longer waiting (it may have expired): ask the device to start again" };
+    if (devices.length >= maxDevices) { emit({ action: "refused", why: "device_limit", name: r.name, who: by, res: "blocked" }); return { ok: false, code: "device_limit", error: "this Server already has " + maxDevices + " paired devices: revoke one first" }; }
+    if (devices.some((d) => d.publicKey === r.publicKey)) { r.state = "denied"; r.answeredAt = now(); return { ok: false, code: "already_paired", error: "that device is already paired" }; }
+    const t = now();
+    // BYX_DEVICES in use and this machine not in it: pairing adds its tailnet name (auth.js extraDevices) for as long as the device stays paired. An empty list means "any device": nothing to add.
+    const autoAdded = LISTED.size > 0 && !LISTED.has(r.tailnetDevice);
+    const d = { id: b64u(crypto.randomBytes(12)), name: r.name, os: r.os, publicKey: r.publicKey, login: r.login, tailnetDevice: r.tailnetDevice, autoAdded, pairedAt: t, confirmedAt: t, lastSeen: null };
+    devices.push(d);
+    try { save(); } catch (e) { devices.pop(); log("devices: could not save the device list: " + e.message); return { ok: false, code: "save_failed", error: "could not save the device list, so nothing was paired" }; }
+    r.state = "approved"; r.deviceId = d.id; r.answeredAt = t;
+    emit({ action: "approved", name: d.name, os: d.os, who: by, tailnetDevice: d.tailnetDevice, autoAdded, res: "ok" });
+    return { ok: true, device: view(d) };
+  }
+  function deny(requestId, by = "you") {
+    const r = typeof requestId === "string" ? requests.get(requestId) : null;
+    if (!r || r.state !== "pending") return { ok: false, code: "not_found", error: "that request is no longer waiting" };
+    r.state = "denied"; r.answeredAt = now();
+    emit({ action: "denied", name: r.name, who: by, res: "ok" });
+    return { ok: true };
+  }
+
+  // ---- revoke
+  const revokeListeners = new Set();
+  function revoke(deviceId, by = "you") {
+    const d = byId(deviceId); if (!d) return { ok: false, code: "not_found", error: "no such device" };
+    const before = devices; devices = devices.filter((x) => x !== d);
+    try { save(); } catch (e) { devices = before; log("devices: could not save the device list: " + e.message); return { ok: false, code: "save_failed", error: "could not save the device list, so the device is still paired" }; }
+    for (const [t, v] of tickets) if (v.deviceId === d.id) tickets.delete(t);
+    for (const [c, v] of challenges) if (v.deviceId === d.id) challenges.delete(c);
+    emit({ action: "revoked", name: d.name, who: by, tailnetDevice: d.tailnetDevice, res: "ok" });
+    for (const fn of revokeListeners) { try { fn(view(d)); } catch { /* one listener must not stop the others */ } }
+    return { ok: true };
+  }
+
+  // ---- challenge-response
+  const challenges = new Map();                                      // challenge -> { deviceId, tailnetDevice, login, expiresAt }
+  const fails = new Map();                                           // login|machine -> [times]
+  const failKey = (who) => (who ? who.login + "|" + who.device : "?");
+  const failing = (who) => { const t = now(), f = (fails.get(failKey(who)) || []).filter((x) => t - x < FAIL_WINDOW_MS); fails.set(failKey(who), f); return f.length >= MAX_FAILS; };
+  const noteFail = (who) => { const k = failKey(who), f = fails.get(k) || []; f.push(now()); fails.set(k, f); if (fails.size > 200) fails.clear(); };
+  // A device asks for a challenge. Its id is not a secret (the proof is the key), so an unknown id gets the same answer shape as a known one, and the proof fails later.
+  function challenge(deviceId, who) {
+    if (failing(who)) return refuse("rate_limited", "too many failed proofs: try again later", { who: whoText(who) });
+    const t = now(); for (const [c, v] of challenges) if (v.expiresAt <= t) challenges.delete(c);
+    while (challenges.size >= MAX_CHALLENGES) challenges.delete(challenges.keys().next().value);
+    const c = b64u(crypto.randomBytes(32));
+    challenges.set(c, { deviceId: String(deviceId || ""), login: who && who.login, tailnetDevice: who && who.device, expiresAt: t + CHALLENGE_MS });
+    return { ok: true, challenge: c, expiresAt: t + CHALLENGE_MS };
+  }
+  // Checks a signed challenge. The challenge is spent whatever the answer. -> { ok, device } | refusal. purpose: "token" or "reconfirm" (signed as part of the text).
+  function prove({ deviceId, challenge: c, signature, purpose = "token" } = {}, who) {
+    const ev = { who: whoText(who) };
+    if (failing(who)) return refuse("rate_limited", "too many failed proofs: try again later", ev);
+    const ch = typeof c === "string" ? challenges.get(c) : null; if (ch) challenges.delete(c);
+    const d = byId(deviceId);
+    if (!d) { noteFail(who); return refuse("device_removed", "this Server does not know this device (it was removed, or never paired)", { ...ev, name: "" }); }
+    ev.name = d.name;
+    if (!ch || ch.expiresAt <= now() || ch.deviceId !== d.id || !who || ch.login !== who.login || ch.tailnetDevice !== who.device) { noteFail(who); return refuse("bad_proof", "the challenge is unknown, used or expired: ask for a new one", ev); }
+    if (who.login !== d.login || who.device !== d.tailnetDevice) { noteFail(who); return refuse("wrong_machine", "this device was paired from another tailnet machine", ev); }
+    let good = false;
+    try { const sig = Buffer.from(String(signature || ""), "base64url"); good = sig.length === 64 && crypto.verify(null, Buffer.from(proofText(purpose, d.id, c)), publicKeyOf(d.publicKey).key, sig); } catch { good = false; }
+    if (!good) { noteFail(who); return refuse("bad_proof", "the signature does not match this device's key", ev); }
+    return { ok: true, device: d };
+  }
+  const needsReconfirm = (d) => now() - (d.confirmedAt || 0) >= RECONFIRM_MS;
+  function confirmed(deviceId) {
+    const d = byId(deviceId); if (!d) return false;
+    d.confirmedAt = now(); try { save(); } catch (e) { log("devices: could not save the device list: " + e.message); }
+    emit({ action: "reconfirmed", name: d.name, who: d.login + " via " + d.tailnetDevice, res: "ok" });
+    return true;
+  }
+
+  // ---- access tokens: byxd1.<deviceId>.<expiry>.<nonce>.<mac>
+  const mac = (body) => b64u(crypto.createHmac("sha256", key).update(body).digest());
+  function issue(deviceId) {
+    const d = byId(deviceId); if (!d) return null;
+    const exp = now() + TOKEN_MS, body = "byxd1." + d.id + "." + exp + "." + b64u(crypto.randomBytes(9));
+    touch(d);
+    return { token: body + "." + mac(body), expiresAt: exp, reconfirmBy: d.confirmedAt + RECONFIRM_MS };
+  }
+  // -> { ok, device } | { ok: false, code: "token_expired" | "device_removed" | "reconfirm_required" | "wrong_machine" }. Looked up on every call, so a revoked device is refused at once.
+  function verifyToken(token, who) {
+    const m = /^byxd1\.([A-Za-z0-9_-]{8,64})\.(\d{1,15})\.([A-Za-z0-9_-]{1,24})\.([A-Za-z0-9_-]{43})$/.exec(String(token || ""));
+    if (!m || !sameText(mac("byxd1." + m[1] + "." + m[2] + "." + m[3]), m[4])) return { ok: false, code: "token_expired" };      // not one of ours (or from before a restart): the Desktop asks for a new one
+    const d = byId(m[1]); if (!d) return { ok: false, code: "device_removed" };
+    if (!who || who.login !== d.login || who.device !== d.tailnetDevice) return { ok: false, code: "wrong_machine" };
+    if (+m[2] <= now()) return { ok: false, code: "token_expired" };
+    if (needsReconfirm(d)) return { ok: false, code: "reconfirm_required" };
+    touch(d);
+    return { ok: true, device: d };
+  }
+  function touch(d) { d.lastSeen = now(); if (now() - seenSavedAt > SEEN_WRITE_MS) { try { save(); } catch { /* last seen is kept in memory; the next write saves it */ } } }
+
+  // ---- one-time WebSocket tickets (a WebSocket cannot carry the Authorization header)
+  const tickets = new Map();                                         // ticket -> { deviceId, expiresAt }
+  function issueTicket(deviceId) {
+    const t = now(); for (const [k, v] of tickets) if (v.expiresAt <= t) tickets.delete(k);
+    while (tickets.size >= MAX_TICKETS) tickets.delete(tickets.keys().next().value);
+    const k = b64u(crypto.randomBytes(16)); tickets.set(k, { deviceId, expiresAt: t + TICKET_MS });
+    return { ticket: k, expiresInMs: TICKET_MS };
+  }
+  // Spent by the first upgrade that shows it. -> the device, or null.
+  function redeemTicket(k) {
+    if (typeof k !== "string" || !tickets.has(k)) return null;
+    const v = tickets.get(k); tickets.delete(k);
+    return v.expiresAt > now() ? byId(v.deviceId) : null;
+  }
+
+  // -> { devices, saved }: saved false means the forced re-confirm holds only until a restart (the caller says so).
+  function panic() {
+    key = crypto.randomBytes(32); tickets.clear(); challenges.clear();
+    const t = now(); for (const r of requests.values()) if (r.state === "pending") { r.state = "expired"; r.answeredAt = t; }      // nothing asked before the panic can be approved after it
+    for (const d of devices) d.confirmedAt = 0;
+    let saved = true; try { save(); } catch (e) { saved = false; log("devices: could not save the device list after the panic switch: " + e.message); }
+    return { devices: devices.length, saved };
+  }
+
+  return {
+    isPending: (id) => { sweep(); const r = typeof id === "string" ? requests.get(id) : null; return !!(r && r.state === "pending"); },
+    start, status, pending, approve, deny, revoke, challenge, prove, confirmed, issue, verifyToken, issueTicket, redeemTicket, panic, needsReconfirm,
+    list: () => devices.map(view), has: (id) => !!byId(id), get: (id) => { const d = byId(id); return d ? view(d) : null; },
+    tailnetNames: () => devices.filter((d) => d.autoAdded).map((d) => d.tailnetDevice),
+    onRevoke: (fn) => { revokeListeners.add(fn); return () => revokeListeners.delete(fn); },
+    broken: () => broken, max: maxDevices,
+  };
+}
+
+// ---- The device API over HTTP (server.js hands it every request gate.js let in as route "device"). Tailscale identity was checked by the gate; this checks the rest.
+//   createDeviceApi({ pairing, gate, readBody, sendJson, replyError }) -> { handle(req, res, url, decision) }
+// Each answer is { ok: true, ... } or { ok: false, code, error } with code one of src/protocol.ts DeviceRefusal (and "not_found", "fresh_code_required").
+const STATUS_OF = { bad_request: 400, rate_limited: 429, device_limit: 409, already_paired: 409, broken: 503, device_removed: 401, bad_proof: 401, wrong_machine: 403, reconfirm_required: 403, not_found: 404, fresh_code_required: 403, save_failed: 500 };
+function createDeviceApi({ pairing, gate, readBody, sendJson, replyError, routes }) {
+  const R = routes;
+  const answer = (res, r) => sendJson(res, r.ok ? 200 : STATUS_OF[r.code] || 400, r);
+  const loginWho = (req) => gate.authorized.loginIdentity(req);
+  const fullWho = (req) => gate.authorized.identity(req);
+  const body = (req) => readBody(req, { limit: 4096 });
+  async function handle(req, res, url) {
+    const p = url.pathname;
+    if (p === R.pairStatus) {
+      if (req.method !== "GET") return sendJson(res, 405, { ok: false, error: "GET only" });
+      return answer(res, pairing.status(String(url.searchParams.get("id") || ""), loginWho(req)));
+    }
+    const known = Object.values(R).includes(p);
+    if (!known) return sendJson(res, 404, { ok: false, code: "not_found", error: "not found" });
+    if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "POST only" });
+    if (!gate.devicePostOk(req)) return sendJson(res, 403, { ok: false, code: "bad_request", error: "forbidden: send X-Byx: 1 and JSON" });
+    let b; try { b = await body(req); } catch (e) { return replyError(res, e); }
+    if (p === R.pairStart) return answer(res, pairing.start(b, loginWho(req)));
+    if (p === R.challenge) return answer(res, pairing.challenge(String(b.deviceId || ""), fullWho(req)));
+    if (p === R.wsTicket) {
+      const id = gate.deviceOf(req); if (!id) return sendJson(res, 401, { ok: false, code: "token_expired", error: "an access token is needed" });
+      return sendJson(res, 200, { ok: true, ...pairing.issueTicket(id) });
+    }
+    if (p === R.token || p === R.reconfirm) {
+      const re = p === R.reconfirm, who = fullWho(req);
+      const pr = pairing.prove({ deviceId: String(b.deviceId || ""), challenge: b.challenge, signature: b.signature, purpose: re ? "reconfirm" : "token" }, who);
+      if (!pr.ok) return answer(res, pr);
+      if (re) {
+        // the 30-day re-confirm: a FRESH code from this Server's authenticator (the same rules as the panic switch: never a replay, counted in the same lockout)
+        const fresh = gate.step.confirm(req, b.code);
+        if (!fresh.ok) {
+          gate.audit.emit({ type: "device", action: "refused", why: "reconfirm_code", name: pr.device.name, who: who.login + " via " + who.device, res: "blocked" });
+          return sendJson(res, fresh.reason === "locked" ? 429 : 403, { ok: false, code: fresh.reason === "locked" ? "rate_limited" : "fresh_code_required", error: fresh.reason === "replay" ? "That code was already used. Wait for the next one." : fresh.reason === "locked" ? "Too many wrong codes. Try again in a few minutes." : "Enter a fresh code from this Server's authenticator app." });
+        }
+        pairing.confirmed(pr.device.id);
+      } else if (pairing.needsReconfirm(pr.device)) {
+        gate.audit.emit({ type: "device", action: "refused", why: "reconfirm_required", name: pr.device.name, who: who.login + " via " + who.device, res: "blocked" });
+        return answer(res, { ok: false, code: "reconfirm_required", error: "30 days have passed: give a fresh code from this Server's authenticator" });
+      }
+      const t = pairing.issue(pr.device.id); if (!t) return answer(res, { ok: false, code: "device_removed", error: "This Server removed this device" });
+      return sendJson(res, 200, { ok: true, deviceId: pr.device.id, ...t });
+    }
+    return sendJson(res, 404, { ok: false, code: "not_found", error: "not found" });
+  }
+  return { handle };
+}
+
+module.exports = { createDeviceApi, createPairing, publicKeyOf, proofText, shortCode, OS_NAMES, MAX_DEVICES, PENDING_MS, TOKEN_MS, RECONFIRM_MS, CHALLENGE_MS, TICKET_MS };
