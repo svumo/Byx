@@ -28,12 +28,13 @@ const BROWSER_HINT = "This chat has its own built-in browser, driven with the to
 // SG-7: of the live browser's tools only the READ-ONLY ones are pre-approved (look at the page: snapshot, screenshot, scroll, wait_for). navigate, click, type, press, back and close stay
 // a permission prompt in the terminal, because anything that opens an address, submits a form or types can send data out, and page text (untrusted) is what steers the agent there.
 // The live browser: every Claude terminal gets the byx-browser MCP server (alongside the person's own) and the environment it reads. ext: not a Claude Code terminal.
+// Its address and key are in <data>/<id>.browser.key.json (owner-only, written by v2/livebrowser.js): a re-attached tmux chat gets this grant again, so the file holds this Byx's key.
 function browserGrant(o, dataDir, log) {
   return (t, ext) => {
     const liveBrowser = !ext && !!o.browserMcp;      // Copilot and Codex terminals do not get the live browser (yet)
     const allowed = [...(t.allowedTools || []), ...(liveBrowser ? BROWSER_READ_ONLY : [])], args = []; let env = null;
     if (liveBrowser) {
-      try { const b = o.browserMcp(t.id), f = path.join(dataDir, t.id + ".browser.mcp.json"); fs.writeFileSync(f, JSON.stringify(b.config)); args.push("--mcp-config", f); env = b.env; args.push("--append-system-prompt", BROWSER_HINT); }
+      try { const b = o.browserMcp(t.id, path.join(dataDir, t.id + ".browser.key.json")), f = path.join(dataDir, t.id + ".browser.mcp.json"); fs.writeFileSync(f, JSON.stringify(b.config)); args.push("--mcp-config", f); env = b.env; args.push("--append-system-prompt", BROWSER_HINT); }
       catch (e) { log("terminals: the live browser could not be added to " + t.id + ": " + e.message); }
     }
     return { allowed, args, env };

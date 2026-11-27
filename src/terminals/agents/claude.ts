@@ -103,6 +103,8 @@ export function createClaude(d: ClaudeDeps): Agent {
       return args;
     },
     env: (base) => base,
+    // A chat tmux kept alive across a restart of Byx: nothing is started, but its live-browser grant is made again, so its key file holds this Byx's port and key (B13).
+    reattach(t, l) { if (d.browser) { try { d.browser(t, false); } catch (e) { d.log("terminals: the live browser could not be renewed for " + t.id + ": " + (e as Error).message); } } this.finish(t, {}, l); },
     finish(t, env, l) {
       if (l.dir) env.CLAUDE_CONFIG_DIR = l.dir;
       if (t.account) { const ae = d.accountEnv(t.account); if (ae.error) throw d.fail(ae.error, { noRetry: true }); Object.assign(env, ae.env); prepareDir(t.account, l.dir); }

@@ -127,7 +127,8 @@ const LIVEBROWSER = require("./v2/livebrowser").createLiveBrowser({
   blockedPorts: BLOCKED_PORTS, blockedHosts: [process.env.BYX_HTTPS_ORIGIN ? (() => { try { return new URL(process.env.BYX_HTTPS_ORIGIN).hostname.toLowerCase(); } catch { return ""; } })() : ""].filter(Boolean),
   audit, log: LOG.scoped("browser"),
 });
-const TERMS = createTerminals({ browserMcp: (id) => LIVEBROWSER.mcpFor(id, { url: "http://127.0.0.1:" + boundPort, script: path.join(__dirname, "scripts", "browser-mcp.js") }), dataDir: TERMS_DIR, env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
+// A chat's address and key for it are in an owner-only file (file), rewritten once listening: a chat tmux kept alive across a restart then reaches this Byx (B13). Port 0 is no address yet.
+const TERMS = createTerminals({ browserMcp: (id, file) => LIVEBROWSER.mcpFor(id, { url: () => boundPort ? "http://127.0.0.1:" + boundPort : "", file, script: path.join(__dirname, "scripts", "browser-mcp.js") }), dataDir: TERMS_DIR, env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
   sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; return r && r.kind === "api" ? [] : later("shared").mcpFlags(c.kind, c.id); } });
 built.terms = TERMS;
 // Settings > Accounts (v2/account-store.js): add, rename and remove the logins of Claude Code, Copilot and Codex. Writes data/accounts.json, then rebuilds the table.
@@ -362,6 +363,7 @@ wss.on("connection", (ws, req) => {
 server.requestTimeout = 120000; server.headersTimeout = 20000;      // a slow or stalled upload is dropped; bodies are size-limited in http-kit.js
 server.listen(PORT, "127.0.0.1", () => {
   boundPort = server.address().port; if (!BLOCKED_PORTS.includes(boundPort)) BLOCKED_PORTS.push(boundPort);
+  LIVEBROWSER.rewrite();      // the chats re-attached above (and any started before now) get this port and this process's key
   console.log("byx on 127.0.0.1:" + boundPort);
   // SG-2: with no second factor the console is closed to everyone. This line (and only this line) says how to open the one door: the host's own browser, loopback, with this one-time token.
   if (GATE.setup.needed() && !DESKTOP) console.log("SETUP REQUIRED: the second factor is not set up, so Byx is closed. On THIS computer open  " + GATE.setup.url(boundPort) + "  (one-time address; it is not saved anywhere; restart Byx for a new one).");

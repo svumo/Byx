@@ -2,8 +2,16 @@
 "use strict";
 // byx-browser: the MCP server that lets an agent in a Byx terminal drive the live browser (v2/livebrowser.js). Claude Code starts it over stdio
 // (Byx adds it to every terminal it launches). It holds no browser: each tool call is one HTTP request to Byx, with the key Byx gave this terminal.
-// Environment (set by Byx): BYX_BROWSER_URL, BYX_BROWSER_KEY, BYX_BROWSER_TERM. No other dependency than Node.
-const http = require("http");
+// Environment (set by Byx): BYX_BROWSER_FILE (an owner-only file with Byx's address and this chat's key, read again at every call, so a chat that tmux keeps alive across a restart
+// of Byx follows its new port and key) and BYX_BROWSER_TERM. Older chats have BYX_BROWSER_URL and BYX_BROWSER_KEY instead. No other dependency than Node.
+const http = require("http"), fs = require("fs");
+
+/** Where Byx is and this chat's key: { url, key }, from BYX_BROWSER_FILE when set, else the environment. Never logs the key. */
+function target(env = process.env) {
+  if (!env.BYX_BROWSER_FILE) return { url: env.BYX_BROWSER_URL || "", key: env.BYX_BROWSER_KEY || "" };
+  try { const j = JSON.parse(fs.readFileSync(env.BYX_BROWSER_FILE, "utf8")); return { url: String(j.url || ""), key: String(j.key || "") }; }
+  catch { return { url: "", key: "", error: "the live browser's key file could not be read: is Byx running? (restart this chat if it keeps failing)" }; }
+}
 
 const TOOLS = [
   { name: "navigate", description: "Open a web address in the shared browser (starts it if needed). The person can watch it live in the Web tab of byx. Only http and https are allowed.",
@@ -50,9 +58,10 @@ function content(tool, r) {
 /** One request to byx. Resolves { ok, result?, error? }. */
 function post(tool, args, env = process.env) {
   return new Promise((resolve) => {
-    let u; try { u = new URL((env.BYX_BROWSER_URL || "") + "/api/browser-agent/" + encodeURIComponent(tool)); } catch { return resolve({ ok: false, error: "BYX_BROWSER_URL is not set: this terminal was not started by Byx with the browser enabled" }); }
+    const at = target(env); if (at.error) return resolve({ ok: false, error: at.error });
+    let u; try { u = new URL(at.url + "/api/browser-agent/" + encodeURIComponent(tool)); } catch { return resolve({ ok: false, error: env.BYX_BROWSER_FILE ? "Byx is still starting: try again in a moment" : "BYX_BROWSER_URL is not set: this terminal was not started by Byx with the browser enabled" }); }
     const body = JSON.stringify(args || {});
-    const req = http.request(u, { method: "POST", timeout: 60000, headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body), authorization: "Bearer " + (env.BYX_BROWSER_KEY || ""), "x-byx-terminal": env.BYX_BROWSER_TERM || "" } }, (res) => {
+    const req = http.request(u, { method: "POST", timeout: 60000, headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body), authorization: "Bearer " + at.key, "x-byx-terminal": env.BYX_BROWSER_TERM || "" } }, (res) => {
       let b = ""; res.on("data", (c) => { b += c; }); res.on("end", () => { try { resolve(JSON.parse(b)); } catch { resolve({ ok: false, error: "byx answered with something unexpected (" + res.statusCode + ")" }); } });
     });
     req.on("error", (e) => resolve({ ok: false, error: "could not reach Byx: " + e.message }));
@@ -96,4 +105,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { TOOLS, handle, formatSnapshot, content, post };
+module.exports = { TOOLS, handle, formatSnapshot, content, post, target };

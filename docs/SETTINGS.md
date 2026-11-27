@@ -71,7 +71,7 @@ You should not need these. Byx sets some itself, and others exist for the test s
 
 | Variable | What it is |
 |---|---|
-| `BYX_BROWSER_URL`, `BYX_BROWSER_KEY`, `BYX_BROWSER_TERM` | Set by Byx for the Browser tab's MCP server in each terminal. The key belongs to one chat and stops working when Byx restarts. Never set them yourself |
+| `BYX_BROWSER_FILE`, `BYX_BROWSER_TERM` | Set by Byx for the Browser tab's MCP server in each terminal. The file (owner-only, in the terminals folder) holds Byx's address and the chat's key; Byx writes a new key into it each time it starts, so a chat tmux kept running follows the restart and the old key stops working. Chats started by an older Byx have `BYX_BROWSER_URL` and `BYX_BROWSER_KEY` instead. Never set them yourself |
 | `BYX_PERM_WAIT_MS` | How long the permission hook waits for your answer, in milliseconds (default 300000, between 1000 and 600000) |
 | `BYX_PERM_ALIVE_MS` | How fresh the server's heartbeat must be for the permission hook (default 8000). Tests shorten it |
 | `BYX_TERMINALS_DIR` | Terminal state folder (default `<data folder>/terminals`; an older install that set `BYX_DATA` keeps `data/terminals` until the new folder exists). Meant for tests |

@@ -12,11 +12,14 @@
 //     link-local, tailnet or IPv4-mapped-private address, however it is spelled), every redirect hop is checked again, http/https only, never Byx's own port or the browser's debugging port.
 //     The address Chrome really connected to is checked too, and the page may never be left on chrome:, file:, devtools: or view-source:.
 //   * The agent's door is its own route with a key derived from this process's secret and the terminal id; it is not the host token, and it opens nothing but this module.
+//     The key and Byx's address reach the chat's MCP server through an owner-only file (mcpFor's `file`), never argv or the environment: a chat that tmux keeps alive across a
+//     restart of Byx reads the new port and key there (rewrite(), once listening; the old process's key is refused because its secret is gone).
 //   * The agent never types into a password field; sign-in is the person's job (Take over, type, hand back). Downloads are refused, pop-ups are closed.
 //   * Page text handed to the agent is marked as untrusted by the MCP server.
 const fs = require("fs"), path = require("path"), crypto = require("crypto"), http = require("http");
 const { spawn } = require("child_process");
 const { scrubEnv } = require("../child-env");
+const { writeSecretFile } = require("../secure-file");
 const { withProfile, killHolders } = require("../chrome-profile");
 const { connect } = require("./cdp");
 const POLICY = require("./livebrowser-policy");
@@ -401,17 +404,31 @@ function createLiveBrowser(o = {}) {
   }
   const matchesAgent = (p) => p.startsWith("/api/browser-agent/");
 
-  /** What a terminal needs to reach its browser: an MCP definition for claude, and the environment the MCP server reads. */
-  function mcpFor(id, { url, script, node = process.execPath }) {
-    return {
-      config: { mcpServers: { "byx-browser": { command: node, args: [String(script).replace(/\\/g, "/")] } } },
-      env: { BYX_BROWSER_URL: url, BYX_BROWSER_KEY: keyFor(id), BYX_BROWSER_TERM: id },
-    };
+  // Chats handed a key file: chat id -> { file, url }. rewrite() fills each one again with this process's address and key (a restart, PORT=0's new port).
+  const FILES = new Map();
+  const urlOf = (u) => String((typeof u === "function" ? u() : u) || "");
+  const writeKey = (id, f) => writeSecretFile(f.file, JSON.stringify({ url: urlOf(f.url), key: keyFor(id) }) + "\n");      // owner-only, written atomically (secure-file.js); fails closed
+  /** What a terminal needs to reach its browser: an MCP definition for claude, and the environment the MCP server reads. With `file` (terminals.js) the address and key go
+   *  into that owner-only file and the environment names only the file; `url` may be a function, read at every write. Without `file` the key is in the environment. */
+  function mcpFor(id, { url, script, node = process.execPath, file = "" }) {
+    const config = { mcpServers: { "byx-browser": { command: node, args: [String(script).replace(/\\/g, "/")] } } };
+    if (!file) return { config, env: { BYX_BROWSER_URL: urlOf(url), BYX_BROWSER_KEY: keyFor(id), BYX_BROWSER_TERM: id } };
+    const f = { file: String(file), url }; writeKey(id, f); FILES.set(id, f);
+    return { config, env: { BYX_BROWSER_FILE: f.file, BYX_BROWSER_TERM: id } };
+  }
+  /** Every key file handed out by this process, written again with the current address (server.js, once listening). Returns how many were written. Never logs a key. */
+  function rewrite() {
+    let n = 0;
+    for (const [id, f] of [...FILES]) {
+      if (!fs.existsSync(f.file)) { FILES.delete(id); continue; }      // the chat was removed (terminals deletes its file): nothing to write
+      try { writeKey(id, f); n++; } catch (e) { log("livebrowser: " + id + ": " + e.message); }
+    }
+    return n;
   }
 
   function start() { if (!sweeper) { sweeper = setInterval(() => { for (const s of [...S.values()]) if (!s.closed && !s.viewers.size && !s.busy && Date.now() - s.lastAct > idleMs) teardown(s, "Closed after being idle."); }, 30000); if (sweeper.unref) sweeper.unref(); } }
   function stop() { if (sweeper) { clearInterval(sweeper); sweeper = null; } for (const s of [...S.values()]) teardown(s, "byx is stopping."); }
-  return { handleWs, handleAgent, matchesAgent, mcpFor, agentCall, start, stop, keyFor, session, ensure, _S: S };
+  return { handleWs, handleAgent, matchesAgent, mcpFor, rewrite, agentCall, start, stop, keyFor, session, ensure, _S: S };
 }
 
 module.exports = { createLiveBrowser, VIEW, pickView, findBrowser: defaultFindBrowser };
