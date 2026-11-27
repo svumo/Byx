@@ -661,7 +661,8 @@ test("limits: request bodies are capped (413), a stalled upload is dropped, and 
   // a body that lies about its length, and one that never ends
   const raw = (head, body, ms = 10000) => new Promise((resolve) => { const c = net.connect(s.port, "127.0.0.1", () => { c.write(head); if (body) c.write(body); }); let out = ""; const fin = () => { clearTimeout(timer); c.destroy(); resolve(out); }; const timer = setTimeout(fin, ms); c.on("data", (d) => { out += d; if (out.includes("\r\n\r\n")) fin(); }); c.on("close", fin); c.on("error", fin); });   // done as soon as the answer's head is in (the wait is only an upper bound; a slow machine must not turn a late 413 into an empty answer)
   const H = (extra) => ["POST /api/projects/new HTTP/1.1", "Host: 127.0.0.1:" + s.port, "tailscale-user-login: me@example.com", "x-forwarded-for: 100.1.1.1", "cookie: " + s.cookie, "x-csrf-token: " + s.csrf, "x-byx: 1", "content-type: application/json", ...extra, "", ""].join("\r\n");
-  const lie = await raw(H(["Content-Length: 99999999"]), "x".repeat(8000)); assert.match(lie, /^HTTP\/1\.1 413/, "an announced huge body is refused without reading it all");
+  // only the head: the refusal must come from the announced length alone (sending a body as well made Windows reset the socket on the server's close, which drops the 413 before it is read)
+  const lie = await raw(H(["Content-Length: 99999999"]), ""); assert.match(lie, /^HTTP\/1\.1 413/, "an announced huge body is refused without reading it all");
   const chunked = await raw(H(["Transfer-Encoding: chunked"]), (3000).toString(16) + "\r\n" + "x".repeat(3000) + "\r\n0\r\n\r\n"); assert.match(chunked, /^HTTP\/1\.1 413/, "chunked bodies are counted too");
   const src = read("server.js"); assert.match(src, /headersTimeout\s*=\s*\d+/); assert.match(src, /requestTimeout\s*=\s*\d+/);
   // websockets: payload caps
