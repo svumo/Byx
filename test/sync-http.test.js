@@ -94,7 +94,7 @@ test("Sync end to end: a Sync token appends to its own device's records and open
   assert.deepEqual(one.json.chat.messages.map((m) => [m.role, m.content[0].text]), [["user", "why does the parser drop the last token?"], ["assistant", "Because the loop stops one short. Fixed."], ["user", "here is my token [redacted: github]"]]);
   assert.equal(one.json.chat.deviceName, "Laptop"); assert.equal(one.json.chat.paired, true);
   const pic = await s.req("GET", "/api/v2/synced/image?device=" + deviceId + "&sha=" + h); assert.equal(pic.status, 200);
-  assert.equal(pic.headers["content-type"], "image/png"); assert.equal(pic.headers["x-content-type-options"], "nosniff"); assert.equal(pic.headers["content-security-policy"], "sandbox");
+  assert.equal(pic.headers["content-type"], "image/png"); assert.equal(pic.headers["x-content-type-options"], "nosniff"); assert.match(pic.headers["content-security-policy"], /^sandbox;/);
   for (const q of ["device=" + deviceId + "&sha=" + "0".repeat(64), "device=" + deviceId + "&sha=../../x", "device=nope&sha=" + h]) assert.equal((await s.req("GET", "/api/v2/synced/image?" + q)).status, 404, q);
   assert.equal((await desk("GET", "/api/v2/synced/image?device=" + deviceId + "&sha=" + h, S)).json.code, "console_only", "a device never reads the pictures back");
   assert.equal((await s.req("GET", "/api/v2/synced/record?device=" + deviceId + "&cli=claude&sid=../../x")).status, 400);
@@ -170,7 +170,11 @@ test("the console's synced view shows a synced picture by its hash (the Claude r
   const r = v.readChat(D, "claude", SID); assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(r.chat.messages.map((m) => m.content), [[{ type: "image", sha256: h }, { type: "text", text: "look" }], [{ type: "text", text: "[image not synced]" }, { type: "text", text: "look" }], [{ type: "text", text: "[image not synced]" }, { type: "text", text: "look" }], [{ type: "text", text: "[image not synced]" }, { type: "text", text: "look" }]], "a hash that is not one, or a picture not stored here, is a note, never a link");
   const get = async (q) => { const res = { statusCode: 200, headers: {}, body: Buffer.alloc(0), setHeader(k, val) { this.headers[k.toLowerCase()] = val; }, end(b) { if (b) this.body = Buffer.isBuffer(b) ? b : Buffer.from(b); } }; await v.handleApi({ method: "GET", headers: {} }, res, new URL("/api/v2/synced/image?" + q, "http://x")); return res; };
-  const ok = await get("device=" + D + "&sha=" + h); assert.equal(ok.statusCode, 200); assert.ok(ok.body.equals(png)); assert.equal(ok.headers["content-type"], "image/png"); assert.equal(ok.headers["x-content-type-options"], "nosniff"); assert.equal(ok.headers["content-security-policy"], "sandbox");
+  const ok = await get("device=" + D + "&sha=" + h); assert.equal(ok.statusCode, 200); assert.ok(ok.body.equals(png)); assert.equal(ok.headers["content-type"], "image/png"); assert.equal(ok.headers["x-content-type-options"], "nosniff"); assert.match(ok.headers["content-security-policy"], /^sandbox; default-src 'none'/); assert.equal(ok.headers["cache-control"], "no-store", "a deleted picture does not stay in the browser");
+  const { messagesOf } = require("../v2/synced");
+  assert.deepEqual(messagesOf([{ type: "message", role: "user", blocks: [{ type: "text", text: "see [image: sha256:" + h + "] here" }] }])[0].content, [{ type: "text", text: "see [image] here" }], "a Codex or Copilot picture note shows as [image], not a hash");
+  const { syncedHandoffText } = require("../v2/earlier-handoff");
+  assert.match(syncedHandoffText(r.chat), /You asked: \[image\] look/, "the hand-off note names the picture");
   // a file in the store that is not what its name says (only a hand-made one could be) is refused, not served under the stored type
   const svg = Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"), hs = sha256(svg);
   fs.writeFileSync(path.join(dir, "sync", D, "images", hs + ".png"), svg);

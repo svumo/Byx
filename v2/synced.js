@@ -4,7 +4,7 @@
 //   GET  /api/v2/synced                                   the devices (name, paired or not, last sync, records, space used of the limit) and every record's meta
 //   GET  /api/v2/synced/record?device=&cli=&sid=&limit=   one record as the earlier-chat message list (the same transcript readers as live chats, src/terminals/transcript/)
 //   GET  /api/v2/synced/image?device=&sha=                 a picture of that device, by its SHA-256 (PNG, JPEG, GIF or WebP only, the type checked again by its bytes; never SVG):
-//                                                          nosniff and a sandbox CSP, so even a picture a browser misreads cannot run anything
+//                                                          nosniff and a sandbox CSP, so even a picture a browser misreads cannot run anything; no-store, so a deleted one is gone
 //   POST /api/v2/synced/delete         { deviceId, cli, sid }   the files go and a tombstone stops the record coming back (the Desktop is told 410 on its next append)
 //   POST /api/v2/synced/delete-device  { deviceId }             every record and picture of a device (tombstoned while it is still paired; a revoked device's folder goes whole)
 //   POST /api/v2/synced/continue       { deviceId, cli, sid, account? }   "Continue here in a new chat": a NEW chat on this Server that starts with a short note of the last turns
@@ -16,6 +16,7 @@ const { sniff } = require("../images");
 const CLAUDE = require("./transcript"), CODEX = require("./codex-transcript"), COPILOT = require("./copilot-transcript");
 
 const READERS = { claude: CLAUDE, codex: CODEX, copilot: COPILOT };
+const PIC_NOTE = /\[image: sha256:[0-9a-f]{64}\]/g;        // sync-redact.js's note for a data: URL picture (Codex, Copilot): only Claude's image blocks are drawn as pictures
 const SHA_RE = /^[0-9a-f]{64}$/, SHOWN_TYPES = Object.freeze(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const MAX_MESSAGES = 400, MAX_TEXT = 20000, MAX_TOOL_OUT = 4000, MAX_ARGS = 1500;
 const clip = (s, n) => { s = String(s == null ? "" : s); return s.length > n ? s.slice(0, n) + "\n[cut: " + (s.length - n) + " more characters]" : s; };
@@ -33,7 +34,7 @@ function messagesOf(items, { has = () => false } = {}) {
     if (!it || it.type !== "message" || it.sidechain) continue;
     const blocks = Array.isArray(it.blocks) ? it.blocks : [];
     if (it.role === "user") {
-      const content = blocks.map((b) => (b.type === "text" ? { type: "text", text: clip(b.text, MAX_TEXT) } : b.type === "image" ? (typeof b.sha256 === "string" && SHA_RE.test(b.sha256) && has(b.sha256) ? { type: "image", sha256: b.sha256 } : { type: "text", text: "[image not synced]" }) : null)).filter(Boolean);      // a synced picture by its hash (GET /api/v2/synced/image)
+      const content = blocks.map((b) => (b.type === "text" ? { type: "text", text: clip(String(b.text || "").replace(PIC_NOTE, "[image]"), MAX_TEXT) } : b.type === "image" ? (typeof b.sha256 === "string" && SHA_RE.test(b.sha256) && has(b.sha256) ? { type: "image", sha256: b.sha256 } : { type: "text", text: "[image not synced]" }) : null)).filter(Boolean);      // a synced picture by its hash (GET /api/v2/synced/image)
       if (content.length) out.push({ role: "user", content, at: it.at || 0 });
     } else if (it.role === "assistant") {
       const content = [], results = [];
@@ -84,7 +85,7 @@ function createSynced({ store, pairing = null, sendJson, needPost, readJson, log
     let buf; try { buf = fs.readFileSync(img.file); } catch { return sendJson(res, 404, { ok: false, error: "no such picture" }); }
     const type = sniff(buf);
     if (!type || type !== img.type || !SHOWN_TYPES.includes(type)) { log("synced: a stored picture is not the type it was stored as; not shown"); return sendJson(res, 415, { ok: false, error: "not a picture this console shows" }); }
-    res.statusCode = 200; res.setHeader("Content-Type", type); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Content-Security-Policy", "sandbox"); res.setHeader("Cache-Control", "private, max-age=3600");
+    res.statusCode = 200; res.setHeader("Content-Type", type); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; frame-ancestors 'none'");      // no-store (set above): a deleted picture is gone from the browser too
     return res.end(buf);
   });
   api.post("/api/v2/synced/delete", async (req, res) => {

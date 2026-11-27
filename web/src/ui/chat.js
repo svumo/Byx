@@ -37,9 +37,9 @@ export function createChatLog({ imageSrc = () => "" } = {}) {
   function add(m) {
     if (m.role === "user") {
       const x = row("u"), blocks = typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content || [];
-      const pics = blocks.map((b) => (b && b.type === "image" ? imageSrc(b) : "")).filter(Boolean);
+      const pics = blocks.map((b) => (b && b.type === "image" ? imageSrc(b) : "")).filter(Boolean), lost = blocks.filter((b) => b && b.type === "image").length - pics.length;
       if (pics.length) x.b.append(h("div", { class: "tthumbs" }, ...pics.map((src, i) => { const alt = "picture " + (i + 1); return h("button", { type: "button", class: "pvo tthumb", "aria-label": "View " + alt + " full size", onClick: lightboxClick(src, alt) }, h("img", { src, alt, loading: "lazy" })); })));
-      x.b.append(blocks.filter((b) => b && b.type !== "image").map((b) => b.text || "").join("\n"));
+      x.b.append([...(lost > 0 ? ["[image]"] : []), ...blocks.filter((b) => b && b.type !== "image").map((b) => b.text || "")].join("\n"));
     } else if (m.role === "assistant") {
       for (const b of m.content || []) {
         if (b.type === "text" && b.text.trim()) renderMarkdown(h, row("a").b, b.text);
