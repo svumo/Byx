@@ -57,14 +57,15 @@ export function createFirstRun({ nav = (hash) => { location.hash = hash; } } = {
   function draw() {
     clear(el);
     const list = cards || [];
-    el.append(h("h2", { class: "set-h fr-h" }, "CLIs on this computer"),
+    // Element.append writes a null as the text "null": the parts that are not shown are dropped first
+    el.append(...[h("h2", { class: "set-h fr-h" }, "CLIs on this computer"),
       !cards && !failed ? h("p", { class: "set-p" }, "Looking for claude, codex and copilot…") : null,
       cards && !anyFound(list) ? h("p", { class: "set-p" }, "None of the three CLIs is installed yet. A chat runs one of them, so install at least one, then press Check again.") : null,
       list.length ? h("div", { class: "fr-cards" }, ...list.map(card)) : null,
       // whose sign-in it is, said once: the CLI's own, in its own terminal (spec 9: nothing about signing in inside the chat)
       h("p", { class: "set-p fr-note" }, ...byxText("Each CLI signs in its own way, in its own terminal, the first time you use it. That sign-in belongs to the CLI: Byx never sees, stores or sends it.")),
       accounts(),
-      h("div", { class: "prov-btns" }, button("Check again", { onClick: () => load(true), disabled: busy }), note ? h("span", { class: "prov-note", role: "status" }, note) : null));
+      h("div", { class: "prov-btns" }, button("Check again", { onClick: () => load(true), disabled: busy }), note ? h("span", { class: "prov-note", role: "status" }, note) : null)].filter(Boolean));
   }
 
   draw(); load(false);
