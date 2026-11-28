@@ -653,3 +653,5 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .mtoast-row { display: flex; gap: 8px; }
 .mtoast--note { border-left-color: var(--line2); }
 .mtoast-p { margin: 0; color: var(--tx2); font-size: 12.5px; line-height: 1.45; }
+/* Byx Desktop, idle (lib/caretIdle.js): the caret stays where it is but stops blinking, so an idle window stops repainting (B14) */
+.caret-idle textarea, .caret-idle input, .caret-idle [contenteditable] { caret-animation: manual; }
