@@ -15,6 +15,8 @@
     "web:install": "npm --prefix web ci",
     "web:build": "npm --prefix web run build",
     "web:check": "node scripts/web-check.js",
+    "build:ts": "node prestrip.js",
+    "idle-rss": "node scripts/idle-rss.js",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.web.json"
   },
   "keywords": ["claude-code", "remote-control", "terminal", "tailscale", "pty"],
