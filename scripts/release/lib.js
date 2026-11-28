@@ -73,6 +73,10 @@ function checkConfig(c) {
   const bad = (m) => { throw new Error("release config: " + m); };
   if (!c || typeof c !== "object") bad("not an object");
   if (!/^[\w.-]+\/[\w.-]+$/.test(c.repo || "")) bad('"repo" must be owner/name');
+  // "repo" is where releases are published and the app reads updates from: a PUBLIC releases-only repo (the updater reads Releases without a
+  // token). The source repo stays private, so it can never be the feed.
+  const src = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(typeof c.gitUrl === "string" ? c.gitUrl : "");
+  if (src && src[1].toLowerCase() === c.repo.toLowerCase()) bad('"repo" must be the public releases-only repo (for example svumo/releases-repo), not the source repo in "gitUrl"');
   // where the build hosts clone from: the repo itself, or a mirror or git bundle on the hosts (an absolute path), never something a shell would read twice
   if (typeof c.gitUrl !== "string" || !/^(https:\/\/|git@|ssh:\/\/|\/|[A-Za-z]:[\\/])/.test(c.gitUrl) || /["'$`;&|<>\s]/.test(c.gitUrl)) bad('"gitUrl" must be an https or ssh git URL or an absolute path, without spaces or quotes');
   if (!c.hosts || typeof c.hosts !== "object" || !Object.keys(c.hosts).length) bad('"hosts" must name at least one build host');

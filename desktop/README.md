@@ -57,7 +57,8 @@ every crate and takes several minutes. `cargo test` in `src-tauri/` runs the she
 - Quit closes the engine's stdin, waits up to 3 s for it to stop, then kills it. On Windows the engine runs in a job object, so its PTYs end with
   it, and the engine ends if the shell dies.
 
-- Updates: only when asked ("Check for updates" in the tray). The feed and the public key are in `tauri.conf.json` (`plugins.updater`); the key there
+- Updates: only when asked ("Check for updates" in the tray; the M3 posture, with a per-user NSIS install). The feed is the public releases-only repo
+  `svumo/releases-repo` (the source repo stays private). The feed and the public key are in `tauri.conf.json` (`plugins.updater`); the key there
   now is a **TEST key** that must be replaced before any public release. Releases: `RELEASING.md` and `scripts/release/`.
 
 Not done yet: the "chats are running" question on Quit, the "start at login" setting (off by default), the Tauri isolation pattern, Windows code signing.

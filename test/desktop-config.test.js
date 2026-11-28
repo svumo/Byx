@@ -106,8 +106,8 @@ test("the shell's own connection sends this platform's app origin, one the engin
 test("updates: the fixed desktop-updates feed over https, signature and signed version required, no downgrades, no updater API for the window", () => {
   const u = conf.plugins.updater;
   const L = require("../scripts/release/lib");
-  assert.deepEqual(u.endpoints, ["https://github.com/svumo/Byx/releases/download/desktop-updates/latest.json"]);
-  assert.deepEqual(u.endpoints, [L.updatesUrl("svumo/Byx")], "the release scripts publish where the app looks");
+  assert.deepEqual(u.endpoints, ["https://github.com/svumo/releases-repo/releases/download/desktop-updates/latest.json"]);
+  assert.deepEqual(u.endpoints, [L.updatesUrl("svumo/releases-repo")], "the release scripts publish where the app looks");
   assert.equal(u.requireSignedVersion, true, "a signature must name the version latest.json announces (no old artefact under a new number)");
   for (const k of ["allowDowngrades", "dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts", "dangerousAcceptInvalidHostnames"]) assert.equal(u[k], undefined, k);
   assert.equal(u.windows.installMode, "passive");
