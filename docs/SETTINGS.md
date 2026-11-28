@@ -1,6 +1,6 @@
 # Byx settings
 
-A table of every `BYX_*` environment variable the code reads. Set them in your environment before `npm start`; a variable that is set and not empty wins over `data/config.json`. Only `BYX_ALLOWED` is required (the wizard saves it for you).
+A table of every `BYX_*` environment variable the code reads. Set them in your environment before `npm start`; a variable that is set and not empty wins over `data/config.json`. Only `BYX_ALLOWED` is required (the wizard saves it for you). Everything on this page is about a Server (the Byx you install and reach over your tailnet) unless it says otherwise; the engine inside Byx Desktop is set up differently, see [Byx Desktop's engine](#byx-desktops-engine).
 
 ## Access and security
 
@@ -47,7 +47,7 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 | `BYX_SSH_BIN` | The `ssh` program | Windows OpenSSH; on macOS `/usr/bin/ssh` |
 | `BYX_PUSH_SUBJECT` | The contact address sent with push messages (the VAPID subject) | `mailto:byx@localhost.invalid` |
 
-Two variables that are not `BYX_` ones: `PORT` (listen port, default 8601) and `TAILSCALE_BIN` (full path to `tailscale`).
+Two variables that are not `BYX_` ones: `PORT` (listen port, default 8601; on a Server `0` also means 8601) and `TAILSCALE_BIN` (full path to `tailscale`).
 
 ## Terminals
 
@@ -77,6 +77,27 @@ Node runs the engine's TypeScript files (`src/**/*.ts`) by stripping their types
 | `BYX_TS_CACHE` | The cache folder (an absolute path). It holds code that runs as you, so keep it as protected as the Byx folder itself: on Linux and macOS a folder that is not yours (or root's) or that others may write to is not used | `build/ts` next to `server.js` |
 
 `npm run build:ts` (`node prestrip.js`) builds the cache by hand, `node prestrip.js --check` says whether it is fresh, and `node prestrip.js --args --size` prints the node arguments a launcher should use (Desktop packaging builds the cache before it bundles the engine and starts node with those arguments).
+
+## Byx Desktop's engine
+
+Byx Desktop (not released yet) runs the same Byx engine inside its app, on your own computer only, with no Tailscale and no second factor. The app sets these variables itself when it starts the engine; you never set them for a Server. Unset, or `server`, everything on this page works exactly as before.
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `BYX_PROFILE` | Which Byx this is. Unset, empty or `server`: a Server. `desktop`: Byx Desktop's engine. Any other value refuses to start, so a typo never runs a mix of the two. `npm start` (`start.js`) refuses `desktop`: it only sets up a Server | Server |
+| `BYX_LAUNCH_SECRET` | Desktop only, **required**. A new random secret from the app at every launch: exactly 64 hex characters (32 random bytes). Anything else refuses to start. The engine reads it once and deletes it from its environment straight away, so nothing it starts can inherit it. Every request from the app carries it in the `X-Byx-Launch` header. Never written to disk or to a log | none |
+| `BYX_UI_ORIGIN` | Desktop only. Narrows the allowed app origin to one of `http://tauri.localhost`, `https://tauri.localhost` or `tauri://localhost`. Any other value refuses to start | this platform's app origins: the two `tauri.localhost` ones on Windows, `tauri://localhost` on macOS and Linux |
+
+What else changes on the desktop profile:
+
+- **`BYX_DATA` is required** and must be an absolute path (the app passes its own app-data folder). The engine never uses `data/` next to `server.js`, and never moves an older install's terminals folder.
+- **Byx's own files move into that folder**, so nothing of a Server on the same computer is read or shared. Unless you set the variable, `BYX_SESSIONS_DIR` is `<data>/sessions`, `BYX_MCP` is `<data>/mcp.json`, `BYX_SHARED` is `<data>/shared`, `BYX_WT_ROOT` is `<data>/worktrees` and `BYX_CHROME_DIR` is `<data>/chrome-profiles`. It never reads `~/.byx-totp` or `~/.byx-passkeys.json`.
+- **Shared with a Server on purpose:** the library (`BYX_LIBRARY`, `~/byx-library`), memory (`BYX_MEMORY`, `~/byx-memory`), the extra logins in `~/.byx/accounts` and `~/.byx/providers`, and the CLIs' own login folders.
+- **`PORT`:** unset or `0` means a free port the operating system picks. Once listening, the engine prints one line, `BYX_READY <port>`, on stdout for the app. Anything that is not a port number refuses to start.
+- **The Server's tailnet settings refuse to start** if any of them has a value: `BYX_ALLOWED`, `BYX_DEVICES`, `BYX_HTTPS_ORIGIN`, `BYX_HOSTS`, `BYX_STEP_HOURS`.
+- **Logs** go to `<data>/logs/engine.log` (five files of 5 MB, owner-only), not to the console. When the app closes the engine's stdin (Quit, or the app going away), the engine stops.
+- **Terminals:** tmux is on by default on Linux and macOS when tmux 3.2 or newer is found (`BYX_TMUX=0` turns it off). The socket is `byx-desktop` (`BYX_TMUX_SOCKET` still wins), kept in `<data>/tmux` (when that path is too long for a socket, tmux's own folder under a name made from the data folder), so Byx Desktop and a Server on the same computer never see each other's chats.
+- **No Web Push:** notifications go to the app, which shows them as normal system notifications. `BYX_PUSH_SUBJECT` is not used.
 
 ## Internal and test-only
 
