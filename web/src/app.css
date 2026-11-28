@@ -600,3 +600,6 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .app--rz-hide .sidebar { opacity: .35; }
 .srow--split { box-shadow: inset 2px 0 0 var(--acc); }
 @media (max-width: 899px) { .mux { display: none; } }
+
+/* Byx Desktop, idle (lib/caretIdle.js): the caret stays where it is but stops blinking, so an idle window stops repainting (B14) */
+.caret-idle textarea, .caret-idle input, .caret-idle [contenteditable] { caret-animation: manual; }

@@ -287,3 +287,28 @@ test("projects: applyOrder, shiftKey and moveBefore keep the saved order and nev
   const model = { groups: [{ key: "c:/x", name: "x", path: "C:/x", project: true, sessions: [1] }], empty: [{ name: "y", path: "C:/Y" }] };
   assert.deepEqual(projectItems(model).map((i) => i.key), ["c:/x", "c:/y"], "chat groups first, then projects with no chat, keyed the same way");
 });
+
+test("Desktop idle: the caret stops blinking after a few idle seconds and blinks again on a key, a click or a focus change (B14)", async () => {
+  const { pathToFileURL } = require("url");
+  const C = await import(pathToFileURL(require("path").join(__dirname, "..", "web", "src", "lib", "caretIdle.js")).href);
+  const cls = new Set(), handlers = {};
+  const doc = {
+    documentElement: { classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c), contains: (c) => cls.has(c) } },
+    addEventListener: (ev, fn) => { handlers[ev] = fn; }, removeEventListener: (ev) => { delete handlers[ev]; },
+  };
+  let now = 0, seq = 0; const timers = new Map();
+  const win = { setTimeout: (fn, ms) => { timers.set(++seq, { fn, at: now + ms }); return seq; }, clearTimeout: (id) => timers.delete(id) };
+  const advance = (ms) => { now += ms; for (const [id, t] of [...timers]) if (t.at <= now) { timers.delete(id); t.fn(); } };
+  const stop = C.caretIdle(doc, win, 5000);
+  assert.deepEqual(Object.keys(handlers).sort(), ["focusin", "input", "keydown", "pointerdown"]);
+  advance(4999); assert.equal(cls.has("caret-idle"), false);
+  advance(1); assert.equal(cls.has("caret-idle"), true, "idle after 5 s");
+  handlers.keydown(); assert.equal(cls.has("caret-idle"), false, "a key brings the blink back");
+  advance(3000); handlers.pointerdown(); advance(3000); assert.equal(cls.has("caret-idle"), false, "each wake starts the wait again");
+  advance(2000); assert.equal(cls.has("caret-idle"), true);
+  assert.equal(timers.size, 0, "no timer runs while idle: nothing wakes the window");
+  stop(); assert.equal(cls.has("caret-idle"), false); assert.deepEqual(Object.keys(handlers), []);
+  const fs = require("fs"), path = require("path");
+  assert.match(fs.readFileSync(path.join(__dirname, "..", "web", "src", "app.css"), "utf8"), /\.caret-idle textarea, \.caret-idle input, \.caret-idle \[contenteditable\] \{ caret-animation: manual; \}/);
+  assert.match(fs.readFileSync(path.join(__dirname, "..", "web", "src", "main.js"), "utf8"), /if \(transportMode\(\) === "desktop"\) caretIdle\(document, window\);/, "Desktop only");
+});
