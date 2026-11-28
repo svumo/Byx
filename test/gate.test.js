@@ -50,6 +50,7 @@ test("check order over http: identity first (on every route), then the https red
     const d = r.gate.checkHttp(r.req({ url: p, headers: EVIL, id: false })); assert.equal(d.type, "deny", p); assert.equal(d.status, 403, p);
   }
   assert.ok(r.blocked().length >= 7 && r.blocked().every((e) => e.who === "evil@example.com" || e.who === "127.0.0.1"), "every refusal is audited with who it was");
+  assert.ok(r.blocked().every((e) => e.verified === false), "a claimed login Tailscale did not vouch for is never marked verified");
   assert.deepEqual(r.gate.checkHttp(r.req({ url: "/", id: false })), { type: "deny", status: 403 }, "no identity at all (a loopback caller without the token) is refused too");
 
   // the https redirect: for plain http with the identity, before any second-factor question; the target is the fixed origin + the path and query
@@ -109,7 +110,7 @@ test("ws: a signed-in, unlocked caller with a wrong or missing Origin, or an unk
   const r = rig(t, { totp: true }), ck = r.cookieFor();
   for (const origin of [undefined, "", "null", "http://evil.example"]) {
     const before = r.blocked().length, d = r.gate.checkUpgrade(r.req({ url: "/ws", headers: { cookie: ck, ...(origin !== undefined ? { origin } : {}) } }));
-    assert.equal(d.type, "deny"); assert.deepEqual(r.blocked().slice(before).map((e) => [e.why, e.who]), [["origin", "me@example.com"]], JSON.stringify(origin));
+    assert.equal(d.type, "deny"); assert.deepEqual(r.blocked().slice(before).map((e) => [e.why, e.who, e.verified]), [["origin", "me@example.com", true]], JSON.stringify(origin) + ": a verified login is marked verified, so its audit line is never shared");
   }
   const before = r.blocked().length; assert.equal(r.gate.checkUpgrade(r.req({ url: "/nope", headers: { cookie: ck, origin: "http://" + HOST } })).type, "deny");
   assert.deepEqual(r.blocked().slice(before).map((e) => e.why), ["path"]);

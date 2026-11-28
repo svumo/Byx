@@ -190,7 +190,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     return true;
   }
 
-  return { record: (e) => security.record(e), handleApi, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); }, push, bridge, _store: store };
+  return { record: (e) => security.record(e), handleApi, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); security.stop(); }, push, bridge, _store: store };
 }
 
 module.exports = { createV2 };

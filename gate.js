@@ -130,7 +130,8 @@ function createGate(o) {
   // A ws upgrade cannot carry the X-Byx header, so it needs a real same-origin Origin instead (no Origin, "" or "null" is refused).
   const originOk = (req) => { const og = req.headers.origin; if (!og || !req.headers.host) return false; try { return new URL(og).host === req.headers.host; } catch { return false; } };
 
-  const blocked = (req, why) => audit.emit({ type: "blocked", who: ident(req), why });
+  // verified: the login is the one Tailscale vouched for (not text the caller chose), so the audit log keeps its refusals on a line of their own (v2/security.js).
+  const blocked = (req, why) => audit.emit({ type: "blocked", who: ident(req), why, verified: !!authorized.identity(req) });
   const deny = (req, why, audited = true) => { if (audited) blocked(req, why); return { type: "deny", status: 403 }; };
 
   // A request line that is not a URL at all (e.g. "//") is a 400 for a caller who passed the identity gate, and a plain refusal for everyone else.
@@ -393,7 +394,8 @@ function createLocalGate(o) {
   const { local, features = [], log = () => {} } = o;
   const audit = createAuditBuffer();
   const who = (req) => (req.socket && req.socket.remoteAddress) || "unknown";
-  const blocked = (req, why) => audit.emit({ type: "blocked", who: who(req), why });
+  // verified: a "secret" refusal comes from a loopback process that passed the address, proxy, Host and Origin checks, so its line is never shared with other callers (v2/security.js).
+  const blocked = (req, why) => audit.emit({ type: "blocked", who: who(req), why, verified: why === "secret" });
   const deny = (req, why, audited = true) => { if (audited) blocked(req, why); return { type: "deny", status: 403 }; };
   const parse = (req) => { try { return new URL(req.url, "http://x"); } catch { return null; } };
 
