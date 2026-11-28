@@ -105,7 +105,7 @@ test("refusal limiter: callers that name themselves cannot flood it; past 20 cal
 test("the desktop local door: a process hammering it gets the same bare 403 every time, and the audit log one line plus a count", (t) => {
   const r = rig(t), tm = fakeTimers(); let clock = Date.UTC(2026, 10, 15, 12, 0, 0);
   const S = createSecurity({ dataDir: r.dir, stepUp: null, sendJson() {}, needPost() {}, readJson() {}, auditOnly: true, now: () => clock, setTimer: tm.setTimer });
-  const local = createLocalAuth({ secret: "s".repeat(40), port: () => 47123, origins: ["tauri://localhost"], now: () => clock });
+  const local = createLocalAuth({ secret: "ab".repeat(32), port: () => 47123, origins: ["tauri://localhost"], now: () => clock });
   const gate = createGate({ local }); gate.audit.attach((e) => S.observeEvent(e));
   const req = { method: "GET", url: "/", headers: { host: "127.0.0.1:47123", origin: "tauri://localhost", [SECRET_HEADER]: "wrong".repeat(8) }, socket: { remoteAddress: "127.0.0.1" } };
   for (let i = 0; i < 1000; i++) {
@@ -116,7 +116,43 @@ test("the desktop local door: a process hammering it gets the same bare 403 ever
   assert.equal(fs.readFileSync(r.file, "utf8").trim().split("\n").length, 1);
   clock += 60000; tm.fire();
   const lines = fs.readFileSync(r.file, "utf8").trim().split("\n").map((x) => JSON.parse(x));
-  assert.equal(lines.length, 2); assert.match(lines[1].what, /\(refused 999 more times since 12:00:00 UTC\)$/); assert.ok(!JSON.stringify(lines).includes("wrong"), "never the secret it sent");
+  assert.equal(lines.length, 2); assert.ok(!JSON.stringify(lines).includes("wrongwrong"), "never the secret it sent");
+  assert.deepEqual(lines.map((l) => [l.kind, l.what, l.who, l.res]), [
+    ["access", "Local door refused: missing or wrong launch secret", "127.0.0.1", "blocked"],
+    ["access", "Local door refused: missing or wrong launch secret (refused 999 more times since 12:00:00 UTC)", "127.0.0.1", "blocked"],
+  ], "local-door wording, never 'Sign-in from an unknown device or login'");
+  // The other local-door reasons each have their own wording too.
+  const say = { remote: "Local door refused: not from this computer", proxy: "Local door refused: the request came through a proxy", host: "Local door refused: wrong Host (not this engine's loopback address)" };
+  const tries = { remote: { ...req, socket: { remoteAddress: "10.0.0.9" } }, proxy: { ...req, headers: { ...req.headers, "x-forwarded-for": "10.0.0.9" } }, host: { ...req, headers: { ...req.headers, host: "localhost:47123" } } };
+  for (const [why, r2] of Object.entries(tries)) { gate.checkHttp(r2); const l = fs.readFileSync(r.file, "utf8").trim().split("\n").map((x) => JSON.parse(x)).at(-1); assert.equal(l.what, say[why], why); }
+});
+
+test("refusal limiter: a caller the gate vouches for (own) always keeps its own window, however many invented callers fill the reason first", () => {
+  let clock = 0; const tm = fakeTimers(), out = [];
+  const L = createRefusalLimiter({ now: () => clock, setTimer: tm.setTimer, onSummary: (s) => out.push(s) });
+  for (let i = 0; i < 500; i++) L.admit("made-up" + i + "@example.com", "stepup");
+  assert.equal(L.admit("me@example.com", "stepup", true), "me@example.com", "a verified login is named on its own line, not 'several callers'");
+  assert.equal(L.admit("me@example.com", "stepup", true), null, "and counted in its own window after that");
+  assert.equal(L.admit("other@example.com", "stepup", false), null, "an unknown caller still goes to the shared window");
+  for (let i = 0; i < 30; i++) assert.equal(L.admit("real" + i + "@example.com", "stepup", true), "real" + i + "@example.com", "own windows are never capped into the shared one");
+  clock = 60000; tm.fire();
+  assert.deepEqual(out.find((s) => s.who === "me@example.com"), { who: "me@example.com", why: "stepup", n: 1, since: 0 });
+});
+
+test("observeEvent: a verified caller's refusals keep their own line; unknown ones share the window past 20 callers", (t) => {
+  const r = rig(t, { setTimer: () => 1 });
+  for (let i = 0; i < 25; i++) r.S.observeEvent({ type: "blocked", who: "x" + i + "@example.com", why: "identity" });
+  r.S.observeEvent({ type: "blocked", who: "me@example.com", why: "identity", verified: true });
+  const l = r.S.list(); assert.equal(l.at(-1).who, "me@example.com"); assert.equal(l.filter((e) => /^several callers/.test(e.who)).length, 1);
+  r.S.observeEvent({ type: "blocked", who: "127.0.0.1", why: "secret", verified: true }); assert.equal(r.S.list().at(-1).what, "Local door refused: missing or wrong launch secret");
+});
+
+test("refusal limiter: stop() (flush everything) leaves no timer armed", () => {
+  let clock = 0; const armed = [], cleared = [];
+  const L = createRefusalLimiter({ now: () => clock, setTimer: (fn, ms) => { armed.push({ fn, ms }); return armed.length; }, clearTimer: (h) => cleared.push(h), onSummary: () => {} });
+  L.admit("a", "x"); L.admit("a", "x"); assert.equal(armed.length, 1);
+  clock = 5000; L.flush(true); assert.deepEqual(cleared, [1], "the armed timer is cleared once nothing is held back"); assert.equal(L.open(), 0);
+  L.flush(true); assert.deepEqual(cleared, [1], "and nothing more to clear after that");
 });
 
 test("refusal limiter: the timer follows the earliest window that holds something back; stop writes every count at once", (t) => {
@@ -131,12 +167,21 @@ test("refusal limiter: the timer follows the earliest window that holds somethin
   r.S.observeEvent({ type: "blocked", who: "127.0.0.1", why: "constructor" }); assert.equal(r.S.list()[2].what, "Sign-in from an unknown device or login", "a reason that is only a name on Object is not a reason");
 });
 
-test("the audit file is cut back while the process runs, the oldest refusals going first, and never left cut by a failed write", (t) => {
+test("the audit file is cut back while the process runs, the oldest refusals going first", (t) => {
   const k = rig(t); k.S.record({ kind: "unlock", what: "Unlocked with a code", who: "me@example.com", res: "ok" });
   for (let i = 0; i < 2200; i++) k.S.record({ kind: "access", what: "refused " + i, who: "127.0.0.1", res: "blocked" });
   const kept = fs.readFileSync(k.file, "utf8").trim().split("\n").map((x) => JSON.parse(x));
   assert.equal(kept[0].what, "Unlocked with a code", "a flood of refusals cannot push an unlock out"); assert.ok(kept.length <= 2100); assert.equal(kept.at(-1).what, "refused 2199");
   assert.ok(!fs.existsSync(k.file + ".tmp"), "the file beside it is gone once renamed");
+});
+
+test("the audit file is never left cut by a failed rewrite: the old file stays whole", (t) => {
+  const k = rig(t); for (let i = 0; i < 2100; i++) k.S.record({ what: "n" + i });
+  const before = fs.readFileSync(k.file, "utf8"); assert.equal(before.trim().split("\n").length, 2100);
+  fs.mkdirSync(k.file + ".tmp");          // the file beside it cannot be written, so the cut's rewrite fails part way
+  fs.writeFileSync(path.join(k.file + ".tmp", "x"), "keep");
+  k.S.record({ what: "n2100" });
+  assert.equal(fs.readFileSync(k.file, "utf8"), before, "audit.jsonl keeps its old content, every line whole");
 });
 
 test("the audit file is cut back while the process runs, not only at the next start", (t) => {

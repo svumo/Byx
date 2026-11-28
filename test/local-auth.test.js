@@ -65,7 +65,7 @@ test("http: every refusal is the same bare 403 (remote, proxy headers, Host, Ori
     assert.deepEqual(d, { type: "deny", status: 403 }, why + " " + method + " " + url);
     const s = r.res(); r.gate.reply(s, d);
     assert.equal(s.statusCode, 403); assert.equal(s.body, undefined, "no body at all"); assert.deepEqual(s.headers, {}, "no header of its own");
-    assert.deepEqual(r.events.slice(before), [{ type: "blocked", who: over.remote || "127.0.0.1", why }], why);
+    assert.deepEqual(r.events.slice(before), [{ type: "blocked", who: over.remote || "127.0.0.1", why, verified: why === "secret" }], why + ": only a loopback caller that passed every check but the secret is vouched for");
   }
   assert.ok(!JSON.stringify(r.events).includes(SECRET.slice(0, 20)), "the secret is never in the audit log");
   assert.equal(r.gate.checkHttp(r.req({ url: "//" })).status, 400, "a broken request line from the app itself is a 400");
@@ -144,7 +144,7 @@ test("ws ticket: POST only, 128-bit, works once, expires after 30 s, and is spen
     ["remote", { remote: "10.1.1.1" }], ["proxy", { headers: { host: HOST, origin: ORIGIN, "tailscale-user-login": "x" } }]]) {
     const t = tk(), before = r.events.length;
     assert.deepEqual(up(t.ticket, over), { type: "deny", status: 403 }, why);
-    assert.deepEqual(r.events.slice(before), [{ type: "blocked", who: over.remote || "127.0.0.1", why }]);
+    assert.deepEqual(r.events.slice(before), [{ type: "blocked", who: over.remote || "127.0.0.1", why, verified: why === "secret" }]);
     assert.equal(up(t.ticket).type, "deny", why + ": the ticket was spent by the refused upgrade");
   }
   assert.equal(up(undefined).type, "deny", "no ticket"); assert.equal(up("").type, "deny"); assert.equal(up("x".repeat(22)).type, "deny", "an unknown ticket");

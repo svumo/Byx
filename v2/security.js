@@ -43,8 +43,10 @@ const CHECKLIST = [
 // the ones after it in that window are only counted, and when the window is over one line says how many there were ("refused 1,234 more times since 12:00:00 UTC").
 // Who a refused caller is can be text it chose (a Server names an unverified caller by the login it claimed), so at most MAX_CALLERS callers get their own window per reason
 // at a time; refusals from any more share one window, written as "several callers" with the first few names it saw. So whatever arrives, a minute writes at most
-// (MAX_CALLERS + 1) x 2 lines per reason.
-//   createRefusalLimiter({ windowMs, maxCallers, now, setTimer, clearTimer, onSummary }) -> { admit(who, why) -> the who to write, or null (counted), flush(all), open() }
+// (MAX_CALLERS + 1) x 2 lines per reason from unknown callers.
+// A caller the gate vouches for (own: a Server's verified login, or a local process that passed every local check but the launch secret) always keeps its own window and
+// never counts against MAX_CALLERS, so invented logins cannot hide it in the shared one. There are only ever a few of those (the tailnet's real logins, loopback addresses).
+//   createRefusalLimiter({ windowMs, maxCallers, now, setTimer, clearTimer, onSummary }) -> { admit(who, why, own?) -> the who to write, or null (counted), flush(all), open() }
 //   flush(true) ends every window now, whatever its age (V2 stop: the counts are written before the process goes).
 const unrefTimer = (fn, ms) => { const t = setTimeout(fn, ms); if (t && typeof t.unref === "function") t.unref(); return t; };
 const SEVERAL = "several callers", SEVERAL_KEY = "\u0000several";      // the key no caller can have (ONE cuts control characters out of every name)
@@ -59,16 +61,16 @@ function createRefusalLimiter({ windowMs = 60000, maxCallers = 20, now = Date.no
   // One timer at a time, for the earliest window that has held something back, so its count is written when its minute is over even if nothing else arrives.
   function arm() {
     let next = Infinity; for (const w of windows.values()) if (w.n > 0) next = Math.min(next, w.since + windowMs);
+    if (next === Infinity) { if (timer) { clearTimer(timer); timer = null; due = Infinity; } return; }      // nothing held back: no timer (stop() leaves none armed)
     if (next >= due && timer) return;
     if (timer) { clearTimer(timer); timer = null; due = Infinity; }
-    if (next === Infinity) return;
     due = next; timer = setTimer(() => { timer = null; due = Infinity; flush(); }, Math.max(0, next - now()));
   }
-  function admit(who, why) {
+  function admit(who, why, own = false) {
     flush();
-    let callers = 0; for (const w of windows.values()) if (w.why === why && !w.names) callers++;
+    let callers = 0; for (const w of windows.values()) if (w.why === why && !w.names && !w.own) callers++;
     let k = who + "|" + why;
-    if (!windows.has(k) && callers >= maxCallers) {
+    if (!own && !windows.has(k) && callers >= maxCallers) {
       k = SEVERAL_KEY + "|" + why;
       const s = windows.get(k);
       if (s) { if (s.names.length < 3 && !s.names.includes(who)) s.names.push(who); s.n++; arm(); return null; }
@@ -76,8 +78,8 @@ function createRefusalLimiter({ windowMs = 60000, maxCallers = 20, now = Date.no
       return SEVERAL + ": " + who;
     }
     const w = windows.get(k);
-    if (w) { w.n++; arm(); return null; }
-    windows.set(k, { who, why, since: now(), n: 0 });
+    if (w) { w.n++; if (own) w.own = true; arm(); return null; }
+    windows.set(k, { who, why, since: now(), n: 0, own: !!own });
     return who;
   }
   return { admit, flush, open: () => windows.size };
@@ -110,7 +112,9 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
   // the refusals held back are counted and written as one line when the minute is over (refusalLimiter below).
   // Enrolling an authenticator ("totp_enrolled": the first code from a pending secret) is deliberately NOT an unlock.
   const loginOfIdent = (id) => String(id || "").split("|")[0];
-  const BLOCKED_WHAT = { identity: "Sign-in from an unknown device or login", token: "Local API call refused: not from this machine", stepup: "Request refused: second factor not passed", csrf: "Request refused: it failed the same-origin / request-header guard", origin: "Connection refused: not from one of our pages (wrong or missing Origin)", path: "Connection refused: not a socket path Byx serves", setup: "Setup page refused: not this computer, or a wrong setup address", fresh: "A new authenticator QR was refused: no fresh code" };
+  const BLOCKED_WHAT = { identity: "Sign-in from an unknown device or login", token: "Local API call refused: not from this machine", stepup: "Request refused: second factor not passed", csrf: "Request refused: it failed the same-origin / request-header guard", origin: "Connection refused: not from one of our pages (wrong or missing Origin)", path: "Connection refused: not a socket path Byx serves", setup: "Setup page refused: not this computer, or a wrong setup address", fresh: "A new authenticator QR was refused: no fresh code",
+    // The desktop local door (local-auth.js refuse): a local process, not a sign-in. "origin" above serves it too.
+    remote: "Local door refused: not from this computer", proxy: "Local door refused: the request came through a proxy", host: "Local door refused: wrong Host (not this engine's loopback address)", secret: "Local door refused: missing or wrong launch secret" };
   const limiter = createRefusalLimiter({ now, setTimer, clearTimer, onSummary: ({ who, why, n, since }) => record({ kind: "access", what: BLOCKED_WHAT[why] + " (refused " + n.toLocaleString("en-US") + " more " + (n === 1 ? "time" : "times") + " since " + new Date(since).toISOString().slice(11, 19) + " UTC)", who, res: "blocked" }) });
   function observeEvent(e) {
     if (!e || typeof e !== "object") return null;
@@ -124,7 +128,8 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
       case "passkey_registered": return record({ kind: "setup", what: "Passkey added: " + ONE(e.name, 40) + " (" + (+e.count || 0) + " in total)", who: loginOfIdent(e.ident), res: "ok" });
       case "passkey_removed": return record({ kind: "setup", what: "Passkey removed (" + (+e.count || 0) + " left)", who: loginOfIdent(e.ident), res: "ok" });
       case "blocked": {
-        const why = Object.hasOwn(BLOCKED_WHAT, e.why) ? e.why : "identity", who = limiter.admit(ONE(e.who, 80) || "unknown", why);
+        // e.verified: the gate vouches for who this is (gate.js), so it keeps its own window however many invented callers arrive.
+        const why = Object.hasOwn(BLOCKED_WHAT, e.why) ? e.why : "identity", who = limiter.admit(ONE(e.who, 80) || "unknown", why, e.verified === true);
         return who === null ? null : record({ kind: "access", what: BLOCKED_WHAT[why], who, res: "blocked" });
       }
       default: return null;
