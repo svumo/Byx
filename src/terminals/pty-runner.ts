@@ -84,12 +84,10 @@ export function createPtyRunner(o: PtyRunnerOpts) {
     const out = (d: string) => { if (t.screen) t.screen.write(d); t.lastOutAt = Date.now(); t.outTotal = (t.outTotal || 0) + d.length; t.buf += d; if (t.buf.length > MAX_BUF + BUF_SLACK) t.buf = t.buf.slice(t.buf.length - MAX_BUF); o.notify(t, { type: "out", data: d }); };
     const da = answerDa ? createDaAnswer({ write: (d) => p.write(d), emit: out }) : null;
     p.onData(da ? da.feed : out);
-    p.onExit((e) => {
-      if (da) da.close(t.p !== p);
-    p.onData((d) => { if (t.screen) t.screen.write(d); t.lastOutAt = Date.now(); t.outTotal = (t.outTotal || 0) + d.length; t.buf += d; if (t.buf.length > MAX_BUF + BUF_SLACK) t.buf = t.buf.slice(t.buf.length - MAX_BUF); o.notify(t, { type: "out", data: d }); });
     let ended = false;
     p.onExit((e) => {
       if (ended) return; ended = true;      // once per PTY: the Windows release below must not run the cleanup a second time
+      if (da) da.close(t.p !== p);
       if (t.p !== p) return;      // a stale exit from an earlier process of this terminal must not clobber the new one
       if (t.screen) { t.screen.dispose(); t.screen = null; }
       const stopped = t.killed;      // stop() has called kill() already
