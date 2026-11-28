@@ -49,6 +49,8 @@ const MAGIC = { png: (b) => b.length > 8 && b[0] === 0x89 && b.toString("latin1"
 const META_TEXT = Object.freeze({ name: 120, title: 200, cwd: 1000, project: 200, model: 120, account: 60, source: 40, deviceName: 80, engineVersion: 40 });
 const META_NUM = Object.freeze(["createdAt", "lastActiveAt", "turns", "redactRules"]);
 const RATE_BURST = 20, RATE_PER_S = 5;
+// One entry of a part's chunk index as cursor.json keeps it; anything else (a damaged cursor: null, a string, a missing number) makes the index place nothing.
+const indexEntryOk = (e) => !!e && typeof e === "object" && Number.isSafeInteger(e.n) && e.n >= 0 && Number.isSafeInteger(e.from) && e.from >= 0 && Number.isSafeInteger(e.to) && e.to >= 0;
 const INDEX_CHUNKS = 64;                       // stored chunks remembered per part ({ from, to, n, sha256 }) for checking a resent range; an older start is a 409
 
 const int = (v, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(v) && v >= 0 && v <= max;
@@ -164,7 +166,7 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
     let buf = Buffer.alloc(0);
     try { if (have) buf = fs.readFileSync(file); } catch (e) { if (e.code !== "ENOENT") return fail("is shorter than its cursor says and could not be read", e); }
     let whole = 0; for (let i = buf.indexOf(10); i >= 0; i = buf.indexOf(10, i + 1)) whole++;
-    const idx = Array.isArray(p.chunks) && p.chunks.every((e) => e && typeof e === "object" && int(e.n) && int(e.from) && int(e.to)) ? p.chunks : [];      // a damaged index places nothing
+    const idx = Array.isArray(p.chunks) && p.chunks.every(indexEntryOk) ? p.chunks : [];      // a damaged index places nothing
     const before = (p.lines || 0) - idx.reduce((a, e) => a + e.n, 0);
     let lines = 0, at = 0, keep = 0;
     if (idx.length && before >= 0 && whole >= before && (before > 0 || idx[0].from === 0)) {      // the index's first start stands after the lines before it
@@ -233,6 +235,7 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
   // not a stored chunk's, or older than the index; "mismatch": other bytes). The stored chunks are contiguous (each starts where the one before ended), so walking
   // them from the chunk's start covers [from, min(to, committed)) exactly or not at all. A cursor from before the index has only its last chunk, matched whole.
   function storedPrefix(p, ch) {
+    if (Array.isArray(p.chunks) && !p.chunks.every(indexEntryOk)) return { why: "unknown" };      // a damaged index (as repairShort): nothing can be checked, so a 409, never a TypeError
     const idx = Array.isArray(p.chunks) ? p.chunks : p.last && p.last.from === ch.from && p.last.to === ch.to ? [{ ...p.last, n: ch.lines.length }] : [], upTo = Math.min(ch.to, p.committed);
     let i = idx.findIndex((e) => e && e.from === ch.from), n = 0, at = ch.from;
     if (i < 0) return { why: "unknown" };
@@ -305,7 +308,7 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
     try { if (n) { fs.writeSync(fd, data); fs.fsyncSync(fd); } } finally { fs.closeSync(fd); }
     const grown = Math.max(0, have < 0 ? 0 : Math.min(have, stored)) + n;
     cur.parts[part] = { gen: ch.gen, committed: ch.to, storedBytes: grown, lines: (base ? base.lines || 0 : 0) + out.length,
-      chunks: [...(base && Array.isArray(base.chunks) ? base.chunks : []), { from: at, to: ch.to, n: take.length, sha256: hash }].slice(-INDEX_CHUNKS) };
+      chunks: [...(base && Array.isArray(base.chunks) ? base.chunks.filter(indexEntryOk) : []), { from: at, to: ch.to, n: take.length, sha256: hash }].slice(-INDEX_CHUNKS) };
     use(d).text += grown - stored;
     const old = cur.old[part];
     if (old && ch.to >= old.committed) { try { fs.unlinkSync(oldFile); } catch { /* gone */ } use(d).text -= old.storedBytes || 0; delete cur.old[part]; }

@@ -347,3 +347,18 @@ test("the Accept synced records switch: on by default, saved, audited when it ch
   }
   assert.equal(createAcceptSwitch({ file, env: "  " }).view().env, false, "an empty BYX_SYNC leaves it to the switch");
 });
+
+test("a damaged chunk index on a part that is not short: a resent range is 409 offset (never a TypeError), and the next append keeps only the good entries", (t) => {
+  const { s, part, mk } = rig(t);
+  const a = chunk(0, 0, [line(1)]), b = chunk(0, a.to, [line(2)]), c = chunk(0, b.to, [line(3)]);
+  assert.ok(s.append(DEV, "claude", SID, "main", a, INFO).ok); assert.ok(s.append(DEV, "claude", SID, "main", b, INFO).ok);
+  const cf = path.join(path.dirname(part()), "cursor.json"), cur = JSON.parse(fs.readFileSync(cf, "utf8"));
+  cur.parts.main.chunks = [cur.parts.main.chunks[0], null, "x", { from: 1 }, cur.parts.main.chunks[1]]; fs.writeFileSync(cf, JSON.stringify(cur));
+  const s2 = mk();
+  const again = s2.append(DEV, "claude", SID, "main", b, INFO); assert.equal(again.status, 409); assert.equal(again.code, "offset"); assert.equal(again.committed, b.to);
+  assert.ok(s2.append(DEV, "claude", SID, "main", c, INFO).ok, "an append from the committed offset still works");
+  const kept = JSON.parse(fs.readFileSync(cf, "utf8")).parts.main.chunks;
+  assert.ok(kept.every((e) => e && typeof e === "object" && Number.isSafeInteger(e.n)), JSON.stringify(kept));
+  assert.equal(s2.append(DEV, "claude", SID, "main", c, INFO).duplicate, true, "a retry of the newest chunk matches again");
+  assert.equal(fs.readFileSync(part(), "utf8"), [1, 2, 3].map((i) => line(i)).join("\n") + "\n");
+});
