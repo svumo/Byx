@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { EventEmitter } = require("events");
 const B = require("../v2/terminal-bridge");
+const { createTold } = require("../v2/term-attach");
 
 const FX = path.join(__dirname, "fixtures", "v2-term");
 // A fake home and a folder outside it, in this OS's own path form: the bridge resolves folders and checks they sit inside a project or the home, and a C:\ path
@@ -764,4 +765,42 @@ test("carry on: no account = the same one (the note then does not say the memory
   const [e2] = await r.ask({ type: "v2_term_carry_on", id: "t99" }, "v2_term_error"); assert.equal(e2.code, "no_such_terminal");
   const o = rig({ dirExists: () => true }); o.T.get("t1").cwd = path.join(OUTSIDE, "elsewhere");
   const [c] = await o.ask({ type: "v2_term_carry_on", id: "t1", account: "work" }, "v2_term_created"); assert.equal(c.handoff.folderFellBack, true); assert.equal(o.calls.create[0].cwd, HOMEP);
+});
+
+test("move to project (the sidebar's right click): the chat's summary and every page get the new project; an unknown project is refused; an empty name goes back to its folder's project", async () => {
+  const r = rig(); r.sync();
+  const proj = () => r.bridge.summaries().find((s) => s.id === "t1").project;
+  let m = await r.ask({ type: "v2_term_project", id: "t1", project: "other", rid: 1 }, "v2_term_ack");
+  assert.equal(m.find((x) => x.type === "v2_term_ack").project, "other"); assert.equal(proj(), "other");
+  assert.ok(r.sent.some((o) => o.type === "v2_term_state" && o.id === "t1" && o.project === "other"), "every page is told");
+  m = await r.ask({ type: "v2_term_project", id: "t1", project: "nope", rid: 2 }, "v2_term_error"); assert.match(m[0].error, /unknown project/); assert.equal(m[0].code, "bad_request"); assert.equal(proj(), "other", "a refused name changes nothing");
+  m = await r.ask({ type: "v2_term_project", id: "t1", project: "", rid: 3 }, "v2_term_ack"); assert.equal(proj(), "probe", "back to the project its folder is in");
+  m = await r.ask({ type: "v2_term_project", id: "t99", project: "other", rid: 4 }, "v2_term_error"); assert.equal(m[0].code, "no_such_terminal");
+});
+
+test("move to project: the project is kept in the chat's attachment record (what was told stays) and is read back after a restart", async () => {
+  const r = rig(); r.sync();
+  r.bridge._told.set("t1", { project: "probe", keys: ["skill\0tdd"] });
+  await r.ask({ type: "v2_term_project", id: "t1", project: "other", rid: 1 }, "v2_term_ack");
+  assert.deepEqual(r.bridge._told.get("t1"), { project: "other", keys: ["skill\0tdd"] }, "the keys it was told are kept");
+  const again = createTold({ file: path.join(r.dir, "term-attach.json") });
+  assert.equal(again.get("t1").project, "other", "read back from the store");
+  const n = rig(); n.sync(); await n.ask({ type: "v2_term_project", id: "t1", project: "other", rid: 1 }, "v2_term_ack");
+  assert.equal(n.bridge._told.get("t1").project, "other", "a chat with no record gets one that only remembers its project"); assert.equal(n.bridge._told.get("t1").fresh, true);
+});
+
+test("a page cannot type a sign-out, exit or bare /resume into a terminal, nor send pictures with a /command; other commands go through", async () => {
+  const r = rig(); r.sync();
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
+  for (const text of ["/logout", "/exit", "/resume", "/LOGIN", "/quit now"]) { const m = await r.ask({ type: "v2_term_send", id: "t1", text, rid: 1 }, "v2_term_error"); assert.equal(m[0].code, "bad_request", text); assert.match(m[0].error, /not sent from the chat/, text); }
+  const withImg = await r.ask({ type: "v2_term_send", id: "t1", text: "/compact", images: [{ mimeType: "image/png", data: png }], rid: 3 }, "v2_term_error");
+  assert.equal(withImg[0].code, "bad_request"); assert.match(withImg[0].error, /cannot carry pictures/);
+  assert.deepEqual(r.calls.submit, []);
+  const ok = await r.ask({ type: "v2_term_send", id: "t1", text: "/compact", rid: 2 }, "v2_term_ack"); assert.ok(ok.some((x) => x.type === "v2_term_ack"));
+  const arg = await r.ask({ type: "v2_term_send", id: "t1", text: "/resume abc", rid: 4 }, "v2_term_ack"); assert.ok(arg.some((x) => x.type === "v2_term_ack"), "/resume with an argument is allowed");
+  assert.deepEqual(r.calls.submit.map((c) => c[1]), ["/compact", "/resume abc"]);
+  // a message that merely starts with a path is not a command: pictures may go with it, and a path ending in a blocked name is not blocked
+  const pathImg = await r.ask({ type: "v2_term_send", id: "t1", text: "/home/me/app.log why does this fail?", images: [{ mimeType: "image/png", data: png }], rid: 5 }, "v2_term_ack");
+  assert.ok(pathImg.some((x) => x.type === "v2_term_ack"), "a path with a picture is a normal message");
+  const pathExit = await r.ask({ type: "v2_term_send", id: "t1", text: "/usr/exit/notes.txt", rid: 6 }, "v2_term_ack"); assert.ok(pathExit.some((x) => x.type === "v2_term_ack"));
 });

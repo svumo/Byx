@@ -1,13 +1,16 @@
 "use strict";
 // Starts server.js and starts it again 2 seconds after it exits. `npm start` (start.js) runs this; `node supervise.js` still works on its own.
 //   supervise({ cwd, env, logFile, onLine, delayMs })  ->  { stop(), pid() }
+// It starts on the pre-stripped TypeScript unless BYX_PRESTRIP=0, and with the V8 size flags when BYX_SIZE_FLAGS=1 (prestrip.js); o.nodeArgs overrides both.
 // The server's output goes to <data folder>/server.log (owner-only, because the first-run line holds a one-time setup address) and, line by line, to onLine.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path");
 const { createLockedFile, lockDownFile } = require("./secure-file");
+const { engineArgs, optsFromEnv } = require("./prestrip");
 
 function supervise(o = {}) {
   const cwd = o.cwd || __dirname, env = o.env || process.env, delay = o.delayMs === undefined ? 2000 : o.delayMs;
+  const nodeArgs = o.nodeArgs || engineArgs({ ...optsFromEnv(env), root: cwd });      // the hook of the tree server.js runs from
   const spawnFn = o.spawn || spawn, warn = o.warn || ((m) => console.error(m));
   require("./src/profile.ts").profileOrExit(env, { err: warn, exit: o.exit });      // an unknown BYX_PROFILE: one line and exit 1, not a stack trace or a server.js restarted every 2 seconds
   const logFile = o.logFile === undefined ? path.join(require("./src/platform/index.ts").defaultDirs(env, { root: __dirname }).data, "server.log") : o.logFile;
@@ -27,7 +30,7 @@ function supervise(o = {}) {
   };
   function run() {
     if (stopped) return;
-    child = spawnFn(process.execPath, ["server.js"], { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...env, PORT: env.PORT || "8601" }, windowsHide: true });
+    child = spawnFn(process.execPath, [...nodeArgs, "server.js"], { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...env, PORT: env.PORT || "8601" }, windowsHide: true });
     if (child.stdout) pipe(child.stdout);
     if (child.stderr) pipe(child.stderr);
     child.on("exit", () => { child = null; if (!stopped) timer = setTimeout(run, delay); });

@@ -7,7 +7,7 @@ import { icon } from "../lib/icons.js";
 import { menu } from "../components.js";
 import { serverState } from "../lib/servers.js";
 import { isLive } from "../lib/group.js";
-import { serverTree, dropServer, addFolder, removeFolder, moveTop, HOME, folderKey, folderNames, folderOf } from "../lib/sidebarPrefs.js";
+import { serverTree, dropServer, addFolder, removeFolder, moveTop, HOME, folderKey, folderNames, folderOf, firstFolderKey } from "../lib/sidebarPrefs.js";
 import { showServerDetail } from "./fleet.js";
 import { openAddServer } from "./addServer.js";
 
@@ -66,7 +66,7 @@ export function createServers(sb) {
       const moveTo = (anchor, done) => {
         const cur = folderOf(sb.layout()).get(s.alias) || "";
         menu(anchor, [{ title: "Move " + s.alias + " to" }, { label: "Top", value: "", selected: !cur }, ...folderNames(sb.layout()).map((n) => ({ label: n, value: n, selected: cur === n }))],
-          (it) => { if (it.value !== cur) sb.setLayout(dropServer(sb.layout(), all, s.alias, it.value, null)); if (done) done(); });
+          (it) => { if (it.value !== cur) sb.setLayout(dropServer(sb.layout(), all, s.alias, it.value, it.value ? null : firstFolderKey(sb.layout(), all))); if (done) done(); });      // Top: above the folders, where it was before folders could move
       };
       const hasFolders = () => folderNames(sb.layout()).length > 0;
       const open = (e) => { e.preventDefault(); showServerDetail(s, refreshLists, hasFolders() ? moveTo : null); };

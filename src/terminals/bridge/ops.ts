@@ -6,6 +6,9 @@ import RAW from "../../../v2/raw-dialog.js";
 
 const { answerForm, FormError } = FA, { pickOption } = RAW;
 type Any = any;      // the bridge's records (terminals, watchers, messages) are plain objects shared with JavaScript
+// slash commands a page must never type into a terminal, whatever page sent them: they sign out, exit or detach the CLI, or open a screen the chat cannot answer
+// (the page refuses these and more, web/src/lib/slashData.js; this is the server's own copy so an old page cannot type them). Bare /resume is refused in opSend.
+const NEVER = new Set(["login", "logout", "exit", "quit", "tui", "background", "bg", "keybindings", "delete", "user"]);
 
 export interface OpsDeps {
   terms: Any; sn: Any; notes: Any; restarts: Any; formOpts: Any; now: () => number; sleep: (ms: number) => Promise<void>;
@@ -25,6 +28,10 @@ export function createOps(d: OpsDeps) {
     if (t.needsInput) throw bad("answer the open question first", "busy");
     const text = typeof m.text === "string" ? m.text : "";
     if (text.length > 100000) throw bad("message too large");
+    const cmd = /^\/([\w:.-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());   // the name must end at a space or the end: "/home/me/a.log why?" is a path, not a command
+    const cname = cmd ? String(cmd[1]).toLowerCase() : "", cargs = cmd ? String(cmd[2] || "").trim() : "";
+    if (cmd && (NEVER.has(cname) || (cname === "resume" && !cargs))) throw bad("/" + cname + " is not sent from the chat (it signs out, exits or opens a menu the chat cannot answer); use the Terminal tab");
+    if (cmd && Array.isArray(m.images) && m.images.length) throw bad("a /" + cname + " command cannot carry pictures; send them in a message of their own");
     const files = images.saveImages(t.id, m.images);
     const body = images.withImages(files, text);
     if (!body) throw bad("empty message");

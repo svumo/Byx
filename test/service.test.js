@@ -82,7 +82,7 @@ test("--install-service writes the unit and ~/.config/byx/env through the ACL he
   assert.deepEqual(h.saved, [["dir", p.configDir], ["file", p.envFile], ["file", p.unit], ["dir", h.dataDir]], "owner-only: the config folder, the env file, the unit and the data folder");
   assert.deepEqual(fs.readFileSync(p.envFile, "utf8").split("\n").slice(1, -1), ['BYX_ALLOWED="me@example.com"', 'PORT="8609"', 'BYX_DATA="' + h.dataDir.replace(/\\/g, "\\\\") + '"', 'BYX_DEVICES="phone"']);
   const unit = fs.readFileSync(p.unit, "utf8");
-  assert.match(unit, /^ExecStart=\/opt\/node\/bin\/node \/srv\/byx\/server\.js$/m); assert.match(unit, /^EnvironmentFile=.*\/\.config\/byx\/env$/m); assert.match(unit, /PATH=[^"]*\/\.local\/bin:\/home\/me\/\.npm-global\/bin:\/opt\/node\/bin:/);
+  assert.match(unit, /^ExecStart=\/opt\/node\/bin\/node --require \/srv\/byx\/ts-hook\.js \/srv\/byx\/server\.js$/m, "on the pre-stripped TypeScript by default"); assert.match(unit, /^EnvironmentFile=.*\/\.config\/byx\/env$/m); assert.match(unit, /PATH=[^"]*\/\.local\/bin:\/home\/me\/\.npm-global\/bin:\/opt\/node\/bin:/);
   assert.ok(!h.calls.some((c) => c[0] === "systemctl" || c[0] === "loginctl" || c[0] === "sudo"), "nothing is started or enabled: " + JSON.stringify(h.calls));
   for (const s of ["systemctl --user daemon-reload", "systemctl --user enable --now byx", "sudo loginctl enable-linger $USER", "journalctl --user -u byx -f", "/srv/byx/start.js --enrol", "sudo tailscale set --operator=$USER", "tailscale serve --bg --https=8443 http://127.0.0.1:8609"]) assert.ok(h.text().includes(s), "prints: " + s);
   assert.equal(h.sup, null, "the server is not started from here");
@@ -251,7 +251,7 @@ test("--install-service on macOS writes the log (owner-only before launchd opens
   assert.deepEqual(h.saved, [["dir", p.logDir], ["new", p.log], ["file", p.plist], ["dir", h.dataDir]], "owner-only: the log folder, the log, the plist and the data folder");
   const plist = fs.readFileSync(p.plist, "utf8");
   assert.match(plist, /<key>BYX_ALLOWED<\/key><string>me@example\.com<\/string>/); assert.match(plist, /<key>PORT<\/key><string>8609<\/string>/); assert.match(plist, /<key>BYX_DEVICES<\/key><string>phone<\/string>/);
-  assert.match(plist, /<string>\/opt\/node\/bin\/node<\/string>\n {4}<string>\/srv\/byx\/server\.js<\/string>/); assert.match(plist, /<integer>24576<\/integer>/); assert.match(plist, /<key>SHELL<\/key><string>\/bin\/zsh<\/string>/);
+  assert.match(plist, /<string>\/opt\/node\/bin\/node<\/string>\n {4}<string>--require<\/string>\n {4}<string>\/srv\/byx\/ts-hook\.js<\/string>\n {4}<string>\/srv\/byx\/server\.js<\/string>/, "on the pre-stripped TypeScript by default"); assert.match(plist, /<integer>24576<\/integer>/); assert.match(plist, /<key>SHELL<\/key><string>\/bin\/zsh<\/string>/);
   assert.match(plist, /<key>PATH<\/key><string>[^<]*\/\.local\/bin:\/home\/me\/\.npm-global\/bin:\/opt\/node\/bin:\/opt\/homebrew\/bin:/);
   assert.ok(!h.calls.some((c) => /launchctl|sudo|systemctl/.test(c[0])), "nothing is loaded or started: " + JSON.stringify(h.calls));
   assert.ok(h.calls.some((c) => c.join(" ") === "/usr/sbin/sysctl -n kern.maxfilesperproc"), "the open-files limit is asked of sysctl by its absolute path");
