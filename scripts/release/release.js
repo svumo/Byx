@@ -9,7 +9,7 @@
 //   sign                  on the key machine: tauri signer sign --app-version <version> for every artefact, then every .sig is checked against the
 //                         updater pubkey in tauri.conf.json (and the version it was signed for)
 //   manifest              <out>/latest.json (every configured platform) and <out>/SHA256SUMS
-//   prerelease            a GitHub PRE-RELEASE "Byx Desktop Preview <version>" on the existing tag, with the artefacts, signatures, latest.json, SHA256SUMS
+//   prerelease            a GitHub PRE-RELEASE "Byx Desktop Preview <version>" in the public releases repo (config "repo"), under the shared tag name, with the artefacts, signatures, latest.json, SHA256SUMS
 //   smoke-build <os>      the version to update FROM (--from <tag>, or --from-candidate: this tag built as the version just below, e.g. 1.3.1 -> 1.3.0), reading its updates from
 //                         the pre-release's smoke-feed.json; never published
 //   smoke-feed <kind>     uploads a smoke-feed.json variant to the pre-release: good | older --installed <v> | mismatch | tampered
@@ -209,7 +209,9 @@ function prerelease(ctx, o, s) {
   const seen = ctx.sh("no release exists yet on " + s.tag, ["gh", "release", "view", s.tag, "--repo", s.cfg.repo, "--json", "isPrerelease"], { capture: true, okToFail: true });
   ctx.step("refuse if " + s.tag + " already has a release", () => { if (seen.status === 0) throw new Error(s.tag + " already has a release on " + s.cfg.repo + ": this script never changes one it did not make"); });
   ctx.step("write the release notes", () => fs.writeFileSync(path.join(s.out, "notes.md"), "Byx Desktop Preview " + s.version + ": an unsigned preview build (Windows SmartScreen will warn). Install it only if you test Byx Desktop.\n\nThe update signatures (.sig) are Ed25519, checked by Byx Desktop's updater. SHA256SUMS lists every file.\n"));
-  ctx.sh("create the PRE-RELEASE (never /releases/latest) on the existing tag", ["gh", "release", "create", s.tag, "--repo", s.cfg.repo, "--prerelease", "--verify-tag", "--title", "Byx Desktop Preview " + s.version, "--notes-file", path.join(s.out, "notes.md"), ...releaseFiles(s)], { timeout: LONG });
+  // The releases repo holds no source (the tag v<version> lives in the source repo, made by the normal Byx release): gh makes the same tag name in
+  // the releases repo, on its default branch, for this pre-release. So no --verify-tag.
+  ctx.sh("create the PRE-RELEASE (never /releases/latest) under the shared tag name " + s.tag + " in the public releases repo " + s.cfg.repo, ["gh", "release", "create", s.tag, "--repo", s.cfg.repo, "--prerelease", "--title", "Byx Desktop Preview " + s.version, "--notes-file", path.join(s.out, "notes.md"), ...releaseFiles(s)], { timeout: LONG });
 }
 
 function smokeBuild(ctx, o, s) {
@@ -293,9 +295,8 @@ function promote(ctx, o, s) {
   }
   if (ctx.dry || missing) {
     if (ctx.dry) ctx.log("     (if it does not exist yet, the first promote makes it:)");
-    const sha = ctx.sh("the commit of " + s.tag, ["git", "rev-parse", s.tag + "^{commit}"], { capture: true });
-    const target = ctx.dry ? "<commit of " + s.tag + ">" : sha.stdout.trim();
-    ctx.sh("create the " + L.UPDATES_TAG + " release: a pre-release, so it is never /releases/latest, holding only latest.json", ["gh", "release", "create", L.UPDATES_TAG, "--repo", s.cfg.repo, "--prerelease", "--target", target, "--title", "Byx Desktop update feed", "--notes", "Byx Desktop's updater reads latest.json here. It is replaced by scripts/release/release.js promote only after a smoke test."]);
+    // on the releases repo's default branch: that repo holds no source, so a commit of the source tag would not exist there
+    ctx.sh("create the " + L.UPDATES_TAG + " release: a pre-release, so it is never /releases/latest, holding only latest.json", ["gh", "release", "create", L.UPDATES_TAG, "--repo", s.cfg.repo, "--prerelease", "--title", "Byx Desktop update feed", "--notes", "Byx Desktop's updater reads latest.json here. It is replaced by scripts/release/release.js promote only after a smoke test."]);
   } else if (!hasLatest) ctx.log("     " + L.UPDATES_TAG + " exists but holds no latest.json yet: this is the first one");
   ctx.sh("replace latest.json on " + L.UPDATES_TAG, ["gh", "release", "upload", L.UPDATES_TAG, latest, "--repo", s.cfg.repo, "--clobber"]);
   ctx.step("clear " + served, () => fs.rmSync(served, { recursive: true, force: true }));

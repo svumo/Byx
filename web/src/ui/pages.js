@@ -3,7 +3,7 @@ import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { PRESETS, tok, DEFAULT_ACCENT } from "../lib/accent.js";
 import { createNotifyControl } from "./notifyControl.js";
-import { segmented, topbar } from "../components.js";
+import { segmented, topbar, switchEl } from "../components.js";
 import { THEMES, LABELS } from "../lib/theme.js";
 import { CHANGELOG, KIND_LABEL, groupByDate, mergeChangelog } from "../lib/changelog.js";
 import { getJson } from "../lib/socket.js";
@@ -33,7 +33,8 @@ export function createPlaceholder() {
   };
 }
 
-export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {} }) {
+// switching: { get(), set(on) } in Byx Desktop only (app.js), else null: the Linked Servers switch (Server switching, lib/machines.js), off by default.
+export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null }) {
   const body = h("div", { class: "page-body settings" });
   const head = h("div", null, topbar("Settings"));
   const el = h("section", { class: "page" }, head, body);
@@ -66,7 +67,12 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
     h("p", { class: "set-p" }, "How loaded this machine is: CPU, memory, disks, network, the busiest programs and what the terminals use."),
     h("div", null, h("a", { class: "btn", href: "#/settings/usage" }, icon("server", 15), "Open server usage")));
   const app = hasShell() ? createDesktopApp() : null;      // Byx Desktop only: start at login and Quit (ui/desktopApp.js)
+  // Linked Servers (Byx Desktop only): a preview switch, kept in this browser, until pairing and the connection to a Server are built
+  const switchSec = switching ? h("div", { class: "set-sec" }, h("h2", { class: "set-h" }, "Linked Servers"),
+    h("div", { class: "set-row" }, h("span", { class: "grow" }, "Show Servers in the sidebar (preview)"), switchEl({ checked: switching.get(), label: "Show Linked Servers in the sidebar", onChange: (v) => switching.set(v) })),
+    h("p", { class: "set-p set-note" }, "The sidebar's Servers section lists This computer and the Servers this app is linked to, their chats carry a location tag, and New session can pick where a chat runs. Linking a Server is not built yet.")) : null;
   body.append(notify.el, ...(app ? [app.el] : []), provSec, usageSec);
+  if (switchSec) body.append(switchSec);
   return { el, update() { draw(); logins.update(); providers.update(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); if (app) app.refresh(); } } };
 }
 

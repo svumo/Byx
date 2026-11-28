@@ -31,16 +31,36 @@ test("folderNeeded: a Server keeps its default folder; Desktop's first chat need
   assert.equal(F.folderNeeded("browser", s), false);
   assert.equal(F.folderNeeded("browser", null), false);
   assert.equal(F.folderNeeded("desktop", s), true);
+  F.forgetFolderPickedHere();
   assert.equal(F.folderNeeded("desktop", null), true, "no storage and nothing picked yet: asked");
   assert.equal(F.folderNeeded("desktop", { getItem() { throw new Error("denied"); } }), true);
   F.noteFolderPicked(s);
   assert.equal(F.folderNeeded("desktop", s), false);
-  assert.equal(F.folderNeeded("desktop", memStore()), false, "picked in this page load");
-  // a new page load (a fresh module) reads the stored pick
-  const G = await import(pathToFileURL(path.join(WEB, "lib/firstRun.js")).href + "?reload-stored");
-  assert.equal(G.folderNeeded("desktop", s), false, "the stored pick is kept across page loads");
-  assert.equal(G.folderNeeded("desktop", memStore()), true, "an empty store in a fresh page load: asked");
+  F.forgetFolderPickedHere();
+  assert.equal(F.folderNeeded("desktop", s), false, "kept in storage across a reload");
+  assert.equal(F.folderNeeded("desktop", memStore()), true, "a fresh storage asks again");
+  F.forgetFolderPickedHere();
   assert.match(src("ui/newChat.js"), /else if \(st\.route\.fresh && !desktop\)/, "New session on Desktop keeps the last folder (spec 9)");
+});
+
+test("folderNeeded with no working localStorage: a pick holds for the page, so chats can still be started on Desktop", async () => {
+  const F = await load("lib/firstRun.js");
+  F.forgetFolderPickedHere();
+  const broken = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); } };
+  assert.equal(F.folderNeeded("desktop", broken), true);
+  F.noteFolderPicked(broken);
+  assert.equal(F.folderNeeded("desktop", broken), false, "the pick is kept in memory when storage throws");
+  F.forgetFolderPickedHere();
+  assert.equal(F.folderNeeded("desktop", null), true);
+  F.noteFolderPicked(null);
+  assert.equal(F.folderNeeded("desktop", null), false, "and when there is no storage at all");
+  assert.equal(F.folderNeeded("browser", null), false);
+  F.forgetFolderPickedHere();
+});
+
+test("New chat opened on a project (the sidebar's + or ?project=) counts as a folder picked, so its first Start is not refused", () => {
+  const nc = src("ui/newChat.js");
+  assert.match(nc, /if \(st\.route\.project\) \{ project = st\.route\.project; ls\.set\("byx\.v2\.project", project\); noteFolderPicked\(store\(\)\); \}/);
 });
 
 test("folderNeeded: with localStorage missing or refusing, a pick still counts for this page load (else no chat could ever start on Desktop)", async () => {

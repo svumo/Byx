@@ -8,7 +8,7 @@ import { projColor } from "../lib/projColor.js";
 import { EARLIER_ROUTE, earlierHash, earlierTitle, filterEarlierChats } from "../lib/earlierChats.js";
 import { RULES, termKey, earlierKey, setArchived, archivedChats, visibleEarlier, archivedEarlier, staleTermKeys, staleEarlierKeys, OLD_DAYS } from "../lib/archive.js";
 import { sectionOrder, moveSection, dropSection } from "../lib/layout.js";
-import { baseName, sessionTitle, relTime, shiftKey, moveBefore } from "../lib/group.js";
+import { baseName, sessionTitle, relTime, shiftKey, moveBefore, startsHere } from "../lib/group.js";
 
 /** sb: the sidebar's state and actions (createSidebar in sidebar.js). */
 // "Custom colour…": the browser's own colour picker, opened beside the project's row. The colour is kept when the picker closes on a choice.
@@ -50,13 +50,13 @@ export function createSidebarGroups(sb) {
     const move = (keys) => sb.setLayout({ order: keys });
     const ph = h("div", { class: "ph" + (orderKeys ? " ph--movable" : "") },
       h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { const c = new Set(sb.layout().collapsed); if (c.has(g.key)) c.delete(g.key); else c.add(g.key); sb.setLayout({ collapsed: [...c] }); } },
-        h("span", { class: "dot dot--sq", title: g.name, style: { background: g.project ? projColor(g.path) : "var(--tx3)" } }), h("span", { class: "ph-t" }, g.name)),
+        h("span", { class: "dot dot--sq", title: g.name, style: { background: g.project ? projColor(g.path || g.name) : "var(--tx3)" } }), h("span", { class: "ph-t" }, g.name)),
       sb.reorder() && orderKeys
         ? h("span", { class: "ph-move" },
           h("button", { class: "pm pm--up", type: "button", "aria-label": "Move " + g.name + " up", disabled: orderKeys[0] === g.key, onClick: () => move(shiftKey(orderKeys, g.key, -1)) }, icon("chevron", 15)),
           h("button", { class: "pm", type: "button", "aria-label": "Move " + g.name + " down", disabled: orderKeys[orderKeys.length - 1] === g.key, onClick: () => move(shiftKey(orderKeys, g.key, 1)) }, icon("chevron", 15)))
         : [h("span", { class: "pc" }, String(count)),
-          g.project ? h("button", { class: "pl", type: "button", "aria-label": "New chat in " + g.name, title: "New chat in " + g.name, onClick: () => sb.newChat(g.path) }, icon("plus", 14)) : null]);
+          startsHere(g) ? h("button", { class: "pl", type: "button", "aria-label": "New chat in " + g.name, title: "New chat in " + g.name, onClick: () => sb.newChat(g.path) }, icon("plus", 14)) : null]);
     // right click (or the context-menu key): pick the project's colour. It is used wherever the project shows (projColor), and fills the dot of its running chats.
     if (g.project && g.path) ph.addEventListener("contextmenu", (e) => {
       e.preventDefault(); const cur = colorMap(sb.layout()).get(normPath(g.path)) || "";

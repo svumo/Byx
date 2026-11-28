@@ -9,7 +9,7 @@ const { main, SMOKE_CHECKS } = require("../scripts/release/release");
 
 const root = path.join(__dirname, "..");
 const HOSTS = { windows: { ssh: "build-win", dir: "C:\\wt\\rel" }, linux: { ssh: "build-linux", dir: "/srv/rel" } };
-const CFG = L.checkConfig({ repo: "svumo/Byx", gitUrl: "https://github.com/svumo/Byx.git", hosts: HOSTS });
+const CFG = L.checkConfig({ repo: "svumo/releases-repo", gitUrl: "https://github.com/svumo/Byx.git", hosts: HOSTS });
 
 // A minisign key pair in the Tauri CLI's format (base64 of the minisign text files), made per test run: the real TEST key's private half is never in the repo.
 function keypair() {
@@ -49,7 +49,7 @@ test("the release config names hosts by ssh alias only, from the gitignored rele
   assert.deepEqual(Object.keys(ex.hosts).sort(), ["linux", "macos", "windows"]);
   assert.equal(L.LOCAL_CONFIG, path.join(root, "scripts", "release", "release.local.json"));
   assert.throws(() => L.loadConfig(path.join(os.tmpdir(), "no-such-byx-release.json")), /release\.example\.json/);
-  const base = { repo: "svumo/Byx", gitUrl: "https://github.com/svumo/Byx.git" };
+  const base = { repo: "svumo/releases-repo", gitUrl: "https://github.com/svumo/Byx.git" };
   for (const [hosts, why] of [
     [{}, /at least one/], [{ beos: { ssh: "b", dir: "/x" } }, /unknown OS/], [{ linux: { ssh: "-oProxyCommand=x", dir: "/x" } }, /ssh alias/],
     [{ linux: { ssh: "a b", dir: "/x" } }, /ssh alias/], [{ linux: { ssh: "b", dir: "relative" } }, /absolute/], [{ windows: { ssh: "b", dir: "/x" } }, /absolute/],
@@ -58,6 +58,8 @@ test("the release config names hosts by ssh alias only, from the gitignored rele
   ]) assert.throws(() => L.checkConfig({ ...base, hosts }), why, JSON.stringify(hosts));
   assert.throws(() => L.checkConfig({ ...base, gitUrl: "x'; id", hosts: HOSTS }), /gitUrl/);
   assert.throws(() => L.checkConfig({ ...base, repo: "nope", hosts: HOSTS }), /repo/);
+  assert.throws(() => L.checkConfig({ ...base, repo: "svumo/Byx", hosts: HOSTS }), /releases-only/, "the private source repo is never the update feed");
+  assert.throws(() => L.checkConfig({ ...base, repo: "svumo/byx", gitUrl: "git@github.com:svumo/Byx.git", hosts: HOSTS }), /releases-only/);
   assert.ok(L.checkConfig({ ...base, gitUrl: "C:/wt/mirror.bundle", hosts: HOSTS }), "a git bundle or mirror on the hosts is fine");
 });
 
@@ -78,8 +80,8 @@ test("latest.json carries every configured platform, with URLs in the version's 
   const sigs = Object.fromEntries(L.allArtefacts(CFG, "1.4.0").map((a) => [a.name, "c2ln" + a.name.length]));
   const m = L.buildManifest({ cfg: CFG, version: "1.4.0", sigs, date: new Date("2026-11-27T10:00:00.123Z") });
   assert.deepEqual(Object.keys(m.platforms).sort(), ["linux-x86_64-deb", "linux-x86_64-rpm", "windows-x86_64", "windows-x86_64-nsis"]);
-  assert.equal(m.platforms["windows-x86_64-nsis"].url, "https://github.com/svumo/Byx/releases/download/v1.4.0/byx-desktop_1.4.0_x64-setup.exe");
-  assert.equal(m.platforms["linux-x86_64-deb"].url, "https://github.com/svumo/Byx/releases/download/v1.4.0/byx-desktop_1.4.0_amd64.deb");
+  assert.equal(m.platforms["windows-x86_64-nsis"].url, "https://github.com/svumo/releases-repo/releases/download/v1.4.0/byx-desktop_1.4.0_x64-setup.exe");
+  assert.equal(m.platforms["linux-x86_64-deb"].url, "https://github.com/svumo/releases-repo/releases/download/v1.4.0/byx-desktop_1.4.0_amd64.deb");
   assert.equal(m.pub_date, "2026-11-27T10:00:00Z");
   assert.ok(!Object.values(m.platforms).some((p) => / /.test(p.url)), "no spaces in asset names (GitHub would turn them into dots)");
   assert.deepEqual(L.manifestProblems(m, { cfg: CFG }), []);
@@ -91,7 +93,7 @@ test("latest.json carries every configured platform, with URLs in the version's 
   assert.match(L.manifestProblems(half, { cfg: CFG }).join(), /linux-x86_64-rpm is missing/);
   const foreign = JSON.parse(JSON.stringify(m)); foreign.platforms["windows-x86_64-nsis"].url = "https://example.com/x.exe";
   assert.match(L.manifestProblems(foreign, { cfg: CFG }).join(), /not in this repo's v1.4.0 release/);
-  assert.equal(L.updatesUrl("svumo/Byx"), "https://github.com/svumo/Byx/releases/download/desktop-updates/latest.json");
+  assert.equal(L.updatesUrl("svumo/releases-repo"), "https://github.com/svumo/releases-repo/releases/download/desktop-updates/latest.json");
 });
 
 test("update signatures: the Tauri CLI's minisign format verifies, and anything changed, or signed by another key, does not", () => {
@@ -151,7 +153,7 @@ test("the build scripts: PowerShell over -EncodedCommand on Windows, xz repack o
 function rig(t, { conf } = {}) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "byx-release-")); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
   const config = path.join(d, "release.local.json"), out = path.join(d, "out"), key = path.join(d, "update.key");
-  fs.writeFileSync(config, JSON.stringify({ repo: "svumo/Byx", gitUrl: "https://github.com/svumo/Byx.git", hosts: HOSTS, updateKey: { path: key } }));
+  fs.writeFileSync(config, JSON.stringify({ repo: "svumo/releases-repo", gitUrl: "https://github.com/svumo/Byx.git", hosts: HOSTS, updateKey: { path: key } }));
   fs.writeFileSync(key, "not a real key");
   fs.mkdirSync(out);
   const logs = [], errs = [], calls = [];
@@ -172,12 +174,12 @@ test("--dry-run prints every step of every command and runs nothing", (t) => {
     "build windows on build-win (v1.4.0)", "build linux on build-linux (v1.4.0)", "-Zxz -z9", "scp -q -o BatchMode=yes",
     "npx tauri signer sign -f " + path.join(r.d, "update.key") + " --app-version 1.4.0",
     "write " + path.join(r.out, "latest.json") + " (platforms: windows-x86_64-nsis, windows-x86_64, linux-x86_64-deb, linux-x86_64-rpm)",
-    "gh release create v1.4.0 --repo svumo/Byx --prerelease --verify-tag --title 'Byx Desktop Preview 1.4.0'",
+    "gh release create v1.4.0 --repo svumo/releases-repo --prerelease --title 'Byx Desktop Preview 1.4.0'",
     "smoke build 1.3.0", "releases/download/v1.4.0/smoke-feed.json", "gh release upload v1.4.0",
     "check: " + SMOKE_CHECKS[0], "the smoke test passed for this exact latest.json",
     "refuse unless 1.4.0 is newer than the version served now (no downgrade, no replay)",
-    "gh release upload desktop-updates " + path.join(r.out, "latest.json") + " --repo svumo/Byx --clobber",
-    "gh release create desktop-updates --repo svumo/Byx --prerelease",
+    "gh release upload desktop-updates " + path.join(r.out, "latest.json") + " --repo svumo/releases-repo --clobber",
+    "gh release create desktop-updates --repo svumo/releases-repo --prerelease",
     "dry run done: nothing was run",
   ]) assert.ok(out.includes(want), "missing from the dry run: " + want);
   assert.ok(!/gh release (create|edit) v1\.4\.0[^\n]*--latest/.test(out), "a preview is never marked latest");
@@ -217,7 +219,7 @@ function signedRelease(r, k) {
  *  fail: "view" (gh cannot read the release) or "download" (the fetch of the served latest.json fails). */
 function promoteRig(t, served, { fail } = {}) {
   const k = keypair();
-  const conf = { version: "../../package.json", plugins: { updater: { pubkey: k.pub, endpoints: [L.updatesUrl("svumo/Byx")] } } };
+  const conf = { version: "../../package.json", plugins: { updater: { pubkey: k.pub, endpoints: [L.updatesUrl("svumo/releases-repo")] } } };
   const r = rig(t, { conf });
   signedRelease(r, k);
   assert.equal(r.run(["manifest", "--run"]), 0, r.errs.join("\n"));
@@ -229,7 +231,6 @@ function promoteRig(t, served, { fail } = {}) {
       if (served === null) return { status: 1, stdout: "", stderr: "release not found" };
       return { status: 0, stdout: JSON.stringify({ assets: served === "empty" ? [] : [{ name: "latest.json" }] }), stderr: "" };
     }
-    if (cmd === "git" && args[0] === "rev-parse") return { status: 0, stdout: "0123abcd\n", stderr: "" };
     if (a.startsWith("release download desktop-updates")) {
       if (fail === "download" && !r.calls.some((c) => c.slice(1, 4).join(" ") === "release upload desktop-updates")) return { status: 1, stdout: "", stderr: "timeout" };
       const dir = args[args.indexOf("--dir") + 1];
@@ -273,16 +274,16 @@ test("promote replaces latest.json on desktop-updates when the version is newer,
   assert.equal(r.run(["promote", "--run"], { spawn }), 0, r.errs.join("\n"));
   assert.ok(uploaded());
   assert.ok(!r.calls.some((c) => c.join(" ").includes("release create desktop-updates")), "the feed exists: not created again");
-  assert.ok(r.calls.some((c) => c.join(" ") === "gh release delete-asset v1.4.0 smoke-feed.json --repo svumo/Byx --yes"));
+  assert.ok(r.calls.some((c) => c.join(" ") === "gh release delete-asset v1.4.0 smoke-feed.json --repo svumo/releases-repo --yes"));
 });
 
-test("the first promote makes the desktop-updates feed as a pre-release, on the tag's commit", (t) => {
+test("the first promote makes the desktop-updates feed as a pre-release on the releases repo's default branch", (t) => {
   const { r, spawn, uploaded } = promoteRig(t, null);
   assert.equal(r.run(["smoke", "--run"], { ask: () => "yes" }), 0);
   assert.equal(r.run(["promote", "--run"], { spawn }), 0, r.errs.join("\n"));
   const create = r.calls.find((c) => c.join(" ").startsWith("gh release create desktop-updates"));
   assert.ok(create && create.includes("--prerelease"));
-  assert.equal(create[create.indexOf("--target") + 1], "0123abcd", "GitHub takes a commit SHA or a branch, not rev syntax");
+  assert.ok(!create.includes("--target"), "the releases repo holds no source: a source commit would not exist there");
   assert.ok(uploaded());
 });
 
@@ -304,7 +305,7 @@ for (const fail of ["view", "download"]) test("promote stops, uploading nothing,
 
 test("sign refuses an artefact signed for another version or with another key (what requireSignedVersion and the updater would refuse later)", (t) => {
   const k = keypair(), other = keypair();
-  const conf = { version: "../../package.json", plugins: { updater: { pubkey: k.pub, endpoints: [L.updatesUrl("svumo/Byx")] } } };
+  const conf = { version: "../../package.json", plugins: { updater: { pubkey: k.pub, endpoints: [L.updatesUrl("svumo/releases-repo")] } } };
   const r = rig(t, { conf });
   signedRelease(r, k);
   const deb = path.join(r.out, "byx-desktop_1.4.0_amd64.deb");
@@ -321,7 +322,7 @@ test("sign refuses an artefact signed for another version or with another key (w
 
 test("prerelease refuses artefacts built from a --ref instead of the tag, or not recorded by build for every OS", (t) => {
   const k = keypair();
-  const conf = { version: "../../package.json", plugins: { updater: { pubkey: k.pub, endpoints: [L.updatesUrl("svumo/Byx")] } } };
+  const conf = { version: "../../package.json", plugins: { updater: { pubkey: k.pub, endpoints: [L.updatesUrl("svumo/releases-repo")] } } };
   const r = rig(t, { conf });
   signedRelease(r, k);
   const spawn = (cmd, args) => { r.calls.push([cmd, ...args]); return { status: 1, stdout: "" }; };

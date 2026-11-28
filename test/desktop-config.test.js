@@ -22,7 +22,8 @@ test("the window loads the bundled Web console, never a dev server or a remote p
 });
 
 test("a CSP is set: own origin only, the engine on loopback, nothing remote", () => {
-  // no frame-src: frames fall back to default-src, where Tauri adds the isolation frame's origin at run time (a frame-src would block that frame)
+  // frame-src 'none' here; at start the shell swaps in the isolation frame's own origin and nothing else (main.rs context(), policy::csp_with_frame_src),
+  // because Tauri adds that origin only to default-src, which a frame-src overrides
   const csp = conf.app.security.csp;
   assert.equal(typeof csp, "string");
   const dir = Object.fromEntries(csp.split(";").map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
@@ -30,6 +31,10 @@ test("a CSP is set: own origin only, the engine on loopback, nothing remote", ()
   assert.deepEqual(dir["script-src"], ["'self'"]);
   assert.deepEqual(dir["object-src"], ["'none'"]);
   assert.deepEqual(dir["frame-ancestors"], ["'none'"]);
+  assert.deepEqual(dir["frame-src"], ["'none'"]);
+  const main = rust("main.rs");
+  assert.match(main, /\.build\(context\(\)\)/, "the app is built from the context whose frame-src names the isolation origin");
+  assert.match(main, /tauri::Pattern::Isolation \{ schema, \.\. \} => policy::isolation_frame_src\(schema, cfg!\(windows\)\)/);
   for (const [k, v] of Object.entries(dir)) for (const src of v) {
     if (/^(https?|wss?):/.test(src)) assert.match(src, /^(https?|wss?):\/\/(127\.0\.0\.1|ipc\.localhost)(:\*)?$/, k + " allows " + src);
     assert.notEqual(src, "*", k + " allows everything");
@@ -184,8 +189,8 @@ test("start at login (spec 4.4): the official autostart plugin starting Byx with
 test("updates: the fixed desktop-updates feed over https, signature and signed version required, no downgrades, no updater API for the window", () => {
   const u = conf.plugins.updater;
   const L = require("../scripts/release/lib");
-  assert.deepEqual(u.endpoints, ["https://github.com/svumo/Byx/releases/download/desktop-updates/latest.json"]);
-  assert.deepEqual(u.endpoints, [L.updatesUrl("svumo/Byx")], "the release scripts publish where the app looks");
+  assert.deepEqual(u.endpoints, ["https://github.com/svumo/releases-repo/releases/download/desktop-updates/latest.json"]);
+  assert.deepEqual(u.endpoints, [L.updatesUrl("svumo/releases-repo")], "the release scripts publish where the app looks");
   assert.equal(u.requireSignedVersion, true, "a signature must name the version latest.json announces (no old artefact under a new number)");
   for (const k of ["allowDowngrades", "dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts", "dangerousAcceptInvalidHostnames"]) assert.equal(u[k], undefined, k);
   assert.equal(u.windows.installMode, "passive");
@@ -205,4 +210,38 @@ test("the committed update pubkey is the TEST key, marked as such: the release s
   assert.match(u._TEST_KEY_WARNING, /TEST-ONLY KEY.*MUST be replaced by the owner's real update key.*before any public release/);
   assert.ok(u._TEST_KEY_WARNING.includes(L.TEST_KEY_ID));
   assert.match(Buffer.from(u.pubkey, "base64").toString(), /^untrusted comment: minisign public key: [0-9A-F]{16}\nRW/);
+});
+
+test("only the shell's Quit sends the quit line; any other app exit is a bare EOF, so tmux chats outlive it", () => {
+  const main = rust("main.rs"), eng = rust("engine.rs"), pol = rust("policy.rs");
+  assert.match(pol, /pub const QUIT_LINE: &\[u8\] = b"quit\\n";/);
+  assert.match(fs.readFileSync(path.join(__dirname, "..", "src", "desktop", "startup.ts"), "utf8"), /export const QUIT_LINE = "quit";/, "the shell and the engine agree on the line");
+  // the line is written in one place, behind the quit flag
+  assert.strictEqual((eng.match(/QUIT_LINE/g) || []).length, 1);
+  assert.match(eng, /if quit_line \{ let _ = s\.write_all\(policy::QUIT_LINE\)/);
+  assert.match(eng, /pub fn quit\(&self, grace: Duration\) \{\s*self\.end\(grace, true\);/);
+  assert.match(eng, /pub fn stop\(&self, grace: Duration\) \{\s*self\.end\(grace, false\);/);
+  // quit() (asked first) is the one caller of Engine::quit; RunEvent::Exit only stops
+  assert.deepStrictEqual(main.match(/\.quit\(QUIT_GRACE\)/g), [".quit(QUIT_GRACE)"]);
+  assert.match(main.slice(main.indexOf("fn quit(app: &AppHandle)")), /^fn quit\(app: &AppHandle\) \{[\s\S]*?confirm_quit[\s\S]*?e\.quit\(QUIT_GRACE\)/);
+  const exit = main.slice(main.indexOf("RunEvent::Exit =>"));
+  assert.match(exit.slice(0, 200), /e\.stop\(QUIT_GRACE\)/);
+});
+
+test("a chat's BROWSER and its marker reach the chat's CLI; only the relayed form opens a page in the running shell", () => {
+  const { scrubEnv } = require("../child-env");
+  const marker = rust("policy.rs").match(/pub const CHAT_MARKER: &str = "([^"]+)"/)[1];
+  // child-env.js drops BYX_ names from a chat's environment: the marker must survive it, or every chat's sign-in page opens a Byx window instead
+  const env = scrubEnv({ BROWSER: "C:\\PROGRA~1\\BYXDES~1\\byx.exe", [marker]: "1", BYX_LAUNCH_SECRET: "x" });
+  assert.strictEqual(env.BROWSER, "C:\\PROGRA~1\\BYXDES~1\\byx.exe");
+  assert.strictEqual(env[marker], "1");
+  assert.strictEqual(env.BYX_LAUNCH_SECRET, undefined);
+  const eng = rust("engine.rs");
+  assert.match(eng, /cmd\.env\("BROWSER", b\)\.env\(policy::CHAT_MARKER, "1"\)/, "the marker is set together with BROWSER");
+  const main = rust("main.rs");
+  assert.match(main, /var_os\(policy::CHAT_MARKER\)/, "a one-argument start is a browser open only with the marker");
+  assert.match(main, /fn on_second_launch[\s\S]*?start_kind\(args\.get\(1\.\.\)\.unwrap_or\(&\[\]\), false\)/, "the running shell never trusts the marker of a hand-off");
+  // the address-only copy opens and exits before the engine or the tray exist
+  const setup = main.slice(main.indexOf(".setup(move |app| {"));
+  assert.ok(setup.indexOf("open_url.as_deref()") < setup.indexOf("engine::Engine::new"), "open-and-exit comes first in setup");
 });

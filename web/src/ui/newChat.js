@@ -11,6 +11,7 @@ import { openFolderPicker } from "./folderPicker.js";
 import { lockup, byxText } from "../lib/brand.js";
 import { accountList, accountColor, accountOrDefault, baseName, projectOf } from "../lib/group.js";
 import { modelKind } from "../lib/accounts.js";
+import { LOCAL_ID, whereOptions, machineOf, reachable, startRefusal } from "../lib/machines.js";
 import { modelsFor, modelStorageKey, termModel, modelLabel as labelOf, newChatMessage, folderIssue, createStartTracker } from "../lib/newChatModels.js";
 import { transportMode } from "../lib/transport.js";
 import { firstRunOn, folderNeeded, noteFolderPicked } from "../lib/firstRun.js";
@@ -25,6 +26,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor }) {
   const pick = () => accountOrDefault(pref);
   let account = pick();
   let routeKey = null, lastSig = "";
+  let where = LOCAL_ID;      // the "where" chip (Server switching on): This computer, or a Linked Server (lib/machines.js). Back to This computer each time New session opens
   const kind = () => modelKind(account);      // the model list follows the account's tool: Claude aliases, Copilot's models, Codex's own default
   const modelKey = () => modelStorageKey(kind());
   const modelId = () => termModel(kind(), ls.get(modelKey(), ""));
@@ -57,6 +59,11 @@ export function createNewChat({ ws, bus, getState, nav, noteFor }) {
     if (folderNeeded(transportMode(), store())) { flash("err", "Pick the folder this chat works in first."); pickFolder(); return; }
     const st = getState(), issue = st.projects.length ? folderIssue(project, st.projects) : "";
     if (issue) { flash("err", issue); return; }
+    if (where !== LOCAL_ID) {      // a chat on a Linked Server: the connection that would start it there is not built yet (M4), so nothing is sent
+      const m = st.switching ? machineOf(st.machines, where) : null;
+      flash("err", startRefusal(m) + (m && reachable(m) ? " Pick This computer to start it here." : ""));      // the same words as a start on one of its ssh hosts (ui/sidebarMachines.js)
+      return;
+    }
     let name = text.replace(/\s+/g, " ").trim();
     if (name.length > 40) name = name.slice(0, 40).replace(/\s\S*$/, "") + "…";
     account = pick();
@@ -96,11 +103,20 @@ export function createNewChat({ ws, bus, getState, nav, noteFor }) {
     clear(ctxRow);
     const proj = projectOf(project, st.projects), issue = st.projects.length ? folderIssue(project, st.projects) : "";     // a folder from an older visit that is not a project: said here, not at the first failed Start
     put(ctxRow,
-      chip({ label: ["This computer"], title: "Where the chat runs.", disabled: true }),
+      whereChip(st),
       chip({ label: [folderNeeded(transportMode(), store()) ? "Pick a folder" : proj ? proj.name : project ? baseName(project) : "Default folder", " ", icon("chevron", 12)], dot: projColor(project || (proj && proj.name)), dotTitle: proj ? proj.name : null, title: project || "Your home folder", onClick: () => pickFolder() }),
       project ? h("span", { class: "mono ctx-path" }, project) : null,
       issue ? h("span", { class: "hero-msg err", role: "alert" }, issue) : null,
       chip({ label: ["Worktree off"], title: "Run in a separate git worktree. Not available from this screen yet.", disabled: true }));
+  }
+  // Where the chat runs. Without Server switching only This computer (the chip stays a plain label); with it, a menu of This computer and the Linked Servers.
+  function whereChip(st) {
+    const m = st.switching && where !== LOCAL_ID ? machineOf(st.machines, where) : null;
+    if (!m) where = LOCAL_ID;      // a Server that went away: back to This computer
+    if (!st.switching) return chip({ label: ["This computer"], title: "Where the chat runs.", disabled: true });
+    return chip({ label: [icon(m ? "server" : "desktop", 13), m ? m.name : "This computer", " ", icon("chevron", 12)], title: "Where the chat runs.",
+      onClick: (e) => menu(e.currentTarget, [{ title: "Where the chat runs" }, ...whereOptions(getState().machines).map((o) => (o.ok ? { label: o.name, value: o.id, hint: o.hint, selected: o.id === where } : { note: o.name + " · " + o.hint }))],
+        (it) => { where = it.value; flash("", ""); redraw(); }) });
   }
   function pickFolder() {
     const st = getState();
@@ -116,9 +132,9 @@ export function createNewChat({ ws, bus, getState, nav, noteFor }) {
     el, composer,
     update(st) {
       const key = "new:" + (st.route.project || "") + ":" + (st.route.fresh || "");
-      if (key !== routeKey) { routeKey = key; if (st.route.project) { project = st.route.project; ls.set("byx.v2.project", project); noteFolderPicked(store()); } else if (st.route.fresh && !desktop) { project = ""; ls.set("byx.v2.project", ""); } composer.focus(); }      // New session starts in the default folder (Byx Desktop: in the last folder used, spec 9)
+      if (key !== routeKey) { routeKey = key; if (st.route.project) { project = st.route.project; ls.set("byx.v2.project", project); noteFolderPicked(store()); } else if (st.route.fresh && !desktop) { project = ""; ls.set("byx.v2.project", ""); } where = LOCAL_ID; composer.focus(); }      // New session starts in the default folder (Byx Desktop: in the last folder used, spec 9)
       if (st.conn !== "open" && tracker.abort()) ended("Lost the connection before the server answered. Check the sidebar before trying again: the chat may have been started.");
-      const sig = [key, project, account, mode, modelId(), accountList().length, st.projects.length, folderNeeded(transportMode(), store())].join("|");
+      const sig = [key, project, account, mode, modelId(), accountList().length, st.projects.length, folderNeeded(transportMode(), store()), where, st.switching ? (st.machines || []).map((m) => m.id + ":" + m.name + ":" + m.status).join(",") : ""].join("|");
       if (firstRun && sig !== lastSig) firstRun.redraw();      // the accounts row follows the account table
       if (sig === lastSig) return;               // nothing this screen shows changed: don't rebuild (keeps open menus anchored)
       lastSig = sig; drawTitle(st); drawChips(); drawCtx(st);
