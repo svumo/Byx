@@ -92,6 +92,26 @@ pub fn is_app_url(scheme: &str, host: Option<&str>) -> bool {
 /// exactly these, and the isolation app (desktop/isolation) passes no other command name on. main.rs registers the same set.
 pub const COMMANDS: [&str; 4] = ["open_external", "start_at_login", "set_start_at_login", "quit_app"];
 
+/// The origin Tauri serves the isolation frame from (tauri's protocol/isolation.rs): `http://<schema>.localhost` on Windows (no https scheme is
+/// asked for), `<schema>:` on macOS and Linux. The schema is `isolation-<uuid>`, made at build time, so it is read from the app's context at start
+/// (main.rs). None for a schema that is not that shape: the CSP then keeps tauri.conf.json's frame-src 'none'.
+pub fn isolation_frame_src(schema: &str, windows: bool) -> Option<String> {
+    let ok = schema.len() <= 64 && schema.starts_with("isolation-") && schema.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if !ok { return None; }
+    Some(if windows { format!("http://{schema}.localhost") } else { format!("{schema}:") })
+}
+
+/// The window's CSP with its frame-src set to `src` alone: tauri.conf.json's frame-src (`'none'`) is replaced, every other directive kept. Tauri
+/// itself adds the isolation origin only to default-src, which a frame-src overrides, so without this the isolation frame cannot load.
+pub fn csp_with_frame_src(csp: &str, src: &str) -> String {
+    let mut parts: Vec<&str> = csp.split(';').map(str::trim)
+        .filter(|d| !d.is_empty() && !d.split_whitespace().next().is_some_and(|n| n.eq_ignore_ascii_case("frame-src")))
+        .collect();
+    let frame = format!("frame-src {src}");
+    parts.push(&frame);
+    parts.join("; ")
+}
+
 /// The longest link the shell opens in the system browser.
 pub const EXTERNAL_MAX: usize = 2048;
 
@@ -256,6 +276,21 @@ pub fn backoff(fails: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_isolation_frame_is_the_only_frame_allowed() {
+        let s = "isolation-6f1c0d6e-3b6a-4c55-9a8e-0d2b6f0f4a11";
+        assert_eq!(isolation_frame_src(s, true).as_deref(), Some("http://isolation-6f1c0d6e-3b6a-4c55-9a8e-0d2b6f0f4a11.localhost"));
+        assert_eq!(isolation_frame_src(s, false).as_deref(), Some("isolation-6f1c0d6e-3b6a-4c55-9a8e-0d2b6f0f4a11:"));
+        for bad in ["", "isolation-a b", "isolation-x; script-src *", "tauri", "isolation-a.evil.com", &format!("isolation-{}", "a".repeat(80))] {
+            assert_eq!(isolation_frame_src(bad, true), None, "{bad:?}");
+        }
+        let conf = "default-src 'self'; script-src 'self'; frame-src 'none'; object-src 'none'; frame-ancestors 'none'";
+        let out = csp_with_frame_src(conf, "http://isolation-x.localhost");
+        assert_eq!(out, "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; frame-src http://isolation-x.localhost");
+        assert_eq!(out.matches("frame-src").count(), 1, "frame-ancestors is a different directive and stays");
+        assert_eq!(csp_with_frame_src("default-src 'self'", "a:"), "default-src 'self'; frame-src a:");
+    }
 
     #[test]
     fn three_restarts_a_minute_then_no_more() {
