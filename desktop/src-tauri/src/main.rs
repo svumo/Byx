@@ -137,11 +137,12 @@ fn shell_open(target: &str) -> bool {
     }
 }
 
-/// A second launch (the single-instance hand-off): a chat's browser open (one address, policy::start_kind) is opened by this shell, which is not in
-/// the engine's job object, so the browser outlives the engine and the chats (a sign-in page must not close when Byx does). Anything else shows the window.
+/// A second launch (the single-instance hand-off): a chat's browser open (the relayed `OPEN_ARG <address>` form, policy::start_kind) is opened by this
+/// shell, which is not in the engine's job object, so the browser outlives the engine and the chats (a sign-in page must not close when Byx does). A
+/// plain launch with one argument is never opened here. Anything else shows the window.
 fn on_second_launch(app: &AppHandle, args: &[String]) {
     #[cfg(windows)]
-    if let policy::Start::OpenUrl(url) = policy::start_kind(args.get(1..).unwrap_or(&[])) {
+    if let policy::Start::OpenUrl(url) = policy::start_kind(args.get(1..).unwrap_or(&[]), false) {
         let (app, url) = (app.clone(), url.to_string());
         // off the event loop: the open waits until it has been handed over
         std::thread::spawn(move || {
@@ -290,15 +291,24 @@ fn context() -> tauri::Context<tauri::Wry> {
 }
 
 fn main() {
-    // A chat's CLI opening a page (BROWSER, set for the engine's chats on Windows) starts this program with the address: a malformed one is refused here,
-    // a good one goes on to the single-instance hand-off below, which gives it to the running shell and exits. Another single target (a file) is
-    // opened here, in the job, as the tool's own fallback did before.
+    // A chat's CLI opening a page (BROWSER and CHAT_MARKER, set for the engine's chats on Windows) starts this program with the address. A malformed
+    // one is refused here. A good one is relayed: this program starts again as `OPEN_ARG <address>`, and that copy's single-instance hand-off below
+    // gives it to the running shell and exits (a plain launch never carries that form, so a one-argument launch from elsewhere stays the app).
+    // Another single target from a chat (a file) is opened here, in the job, as the tool's own fallback did before.
     #[cfg(windows)]
     let open_url = {
         let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
-        match policy::start_kind(&args) {
+        let from_chat = std::env::var_os(policy::CHAT_MARKER).is_some();
+        match policy::start_kind(&args, from_chat) {
             policy::Start::BadUrl => std::process::exit(1),
             policy::Start::OpenHere(t) => std::process::exit(if shell_open(t) { 0 } else { 1 }),
+            policy::Start::Relay(url) => {
+                // waits for the relayed copy, so a CLI that waits for its browser command sees the open's own result
+                let code = std::env::current_exe()
+                    .and_then(|me| std::process::Command::new(me).args([policy::OPEN_ARG, url]).env_remove(policy::CHAT_MARKER).status())
+                    .ok().and_then(|s| s.code()).unwrap_or(1);
+                std::process::exit(code)
+            }
             policy::Start::OpenUrl(url) => Some(url.to_string()),
             policy::Start::App => None,
         }
@@ -317,6 +327,10 @@ fn main() {
         // the allow-list: exactly policy::COMMANDS (build.rs and capabilities/default.json grant the same set)
         .invoke_handler(tauri::generate_handler![open_external, start_at_login, set_start_at_login, quit_app])
         .setup(move |app| {
+            // started with an address and no running copy to hand it to (the hand-off above did not exit): open it and stop before anything else
+            // (no engine, no tray), so this copy is primary for as short a time as possible and never becomes a second Byx
+            #[cfg(windows)]
+            if let Some(u) = open_url.as_deref() { std::process::exit(if shell_open(u) { 0 } else { 1 }); }
             let eng = Arc::new(engine::Engine::new(engine::Layout::new(app.handle())?)?);
             app.manage(Arc::clone(&eng));
             let open = MenuItem::with_id(app, "open", "Open Byx", true, None::<&str>)?;
@@ -346,9 +360,6 @@ fn main() {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev { open_window(tray.app_handle()); }
                 })
                 .build(app)?;
-            // started with an address and no running copy to hand it to (the hand-off above did not exit): open it and stop, never a second Byx
-            #[cfg(windows)]
-            if let Some(u) = open_url.as_deref() { std::process::exit(if shell_open(u) { 0 } else { 1 }); }
             let h = app.handle().clone();
             eng.start(move |ev| on_engine_event(&h, ev, tray_only));
             let h = app.handle().clone();

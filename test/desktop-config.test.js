@@ -226,3 +226,21 @@ test("only the shell's Quit sends the quit line; any other app exit is a bare EO
   const exit = main.slice(main.indexOf("RunEvent::Exit =>"));
   assert.match(exit.slice(0, 200), /e\.stop\(QUIT_GRACE\)/);
 });
+
+test("a chat's BROWSER and its marker reach the chat's CLI; only the relayed form opens a page in the running shell", () => {
+  const { scrubEnv } = require("../child-env");
+  const marker = rust("policy.rs").match(/pub const CHAT_MARKER: &str = "([^"]+)"/)[1];
+  // child-env.js drops BYX_ names from a chat's environment: the marker must survive it, or every chat's sign-in page opens a Byx window instead
+  const env = scrubEnv({ BROWSER: "C:\\PROGRA~1\\BYXDES~1\\byx.exe", [marker]: "1", BYX_LAUNCH_SECRET: "x" });
+  assert.strictEqual(env.BROWSER, "C:\\PROGRA~1\\BYXDES~1\\byx.exe");
+  assert.strictEqual(env[marker], "1");
+  assert.strictEqual(env.BYX_LAUNCH_SECRET, undefined);
+  const eng = rust("engine.rs");
+  assert.match(eng, /cmd\.env\("BROWSER", b\)\.env\(policy::CHAT_MARKER, "1"\)/, "the marker is set together with BROWSER");
+  const main = rust("main.rs");
+  assert.match(main, /var_os\(policy::CHAT_MARKER\)/, "a one-argument start is a browser open only with the marker");
+  assert.match(main, /fn on_second_launch[\s\S]*?start_kind\(args\.get\(1\.\.\)\.unwrap_or\(&\[\]\), false\)/, "the running shell never trusts the marker of a hand-off");
+  // the address-only copy opens and exits before the engine or the tray exist
+  const setup = main.slice(main.indexOf(".setup(move |app| {"));
+  assert.ok(setup.indexOf("open_url.as_deref()") < setup.indexOf("engine::Engine::new"), "open-and-exit comes first in setup");
+});
