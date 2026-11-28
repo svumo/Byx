@@ -175,7 +175,7 @@ const { createSyncStore, createSyncApi } = require("../sync-store");
 const { readBody, sendJson } = require("../http-kit");
 const { createSyncOut, createShellTokens } = require("../sync-desktop");
 
-function rig(t, { sources, offline = () => false, answer } = {}) {
+function rig(t, { sources, offline = () => false, answer, tokens, now } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-syncout-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = createSyncStore({ dir: path.join(dir, "server"), diskFree: () => null });
   const api = createSyncApi({ store, readBody, sendJson, writeOk: (req, re) => req.headers["x-byx"] === "1" && re.test(String(req.headers["content-type"] || "")) });
@@ -192,7 +192,7 @@ function rig(t, { sources, offline = () => false, answer } = {}) {
     if (swap) return new Response(JSON.stringify(swap.json), { status: swap.status, headers: { "content-type": "application/json" } });
     return new Response(res.body, { status: res.statusCode, headers: res.headers });
   };
-  const make = () => createSyncOut({ dir: path.join(dir, "desk"), sources, tokens: { tokenFor: async () => "byxs1.test-token-0123456789", forget() {} }, fetch,
+  const make = () => createSyncOut({ dir: path.join(dir, "desk"), sources, tokens: tokens || { tokenFor: async () => "byxs1.test-token-0123456789", forget() {} }, fetch, ...(now ? { now } : {}),
     setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimer: () => {}, watch: () => ({ close() {} }) });
   return { dir, store, calls, timers, make };
 }
@@ -246,7 +246,7 @@ test("the shell's Sync tokens: asked over the shell's socket, kept in memory, re
   await assert.rejects(q, (e) => e.kind === "pause" && /removed this device/.test(e.message));
   const a = tk.tokenFor(ORIGIN, true); tk.onMessage({ type: "desktop_sync_token", rid: sent[2].rid, origin: ORIGIN, token: "byxd1.an-app-token-1" });
   await assert.rejects(a, (e) => e.kind === "pause", "an app token is not a Sync token");
-  await assert.rejects(tk.tokenFor(ORIGIN, true), (e) => e.kind === "wait", "no answer in time: wait for the app");
+  await assert.rejects(tk.tokenFor(ORIGIN, true), (e) => e.kind === "error" && e.code === "shell_timeout", "the shell took the request but did not answer in time: an error, so the retry timer runs");
   connected = false; await assert.rejects(tk.tokenFor(ORIGIN, true), (e) => e.kind === "wait" && e.code === "no_shell", "no shell socket");
   assert.equal(tk.onMessage({ type: "v2_notify" }), false);
 });
@@ -310,5 +310,41 @@ test("a 409 offset partway through a resent chunk (the first answer was lost) se
   assert.equal((await settle(out)).state, "synced");
   assert.ok(fs.existsSync(path.join(r.dir, "server", "devAAAAAAAA", "images", PICTURE_SHA + ".png")), "the held line's picture is on the Server");
   assert.equal((stored().match(/a screenshot/g) || []).length, 1, "nothing twice");
+  out.stop();
+});
+
+test("a part the Server refuses for good (400, or a 413 other than record_full) stops that record only: the pass goes on to the next and says so", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-syncsrc-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const fa = path.join(dir, SID_A + ".jsonl"), fb = path.join(dir, SID_B + ".jsonl"), fc = path.join(dir, SID_C + ".jsonl");
+  fs.writeFileSync(fa, userLine("a1", SID_A, "refused one")); fs.writeFileSync(fb, userLine("b1", SID_B, "next one")); fs.writeFileSync(fc, userLine("c1", SID_C, "too large one"));
+  const answer = (method, p) => (method === "POST" && p.includes(SID_A) ? { status: 400, json: { ok: false, code: "bad_line", error: "x" } } : method === "POST" && p.includes(SID_C) ? { status: 413, json: { ok: false, code: "line_too_large", error: "x" } } : null);
+  const t0 = Date.now() + 1000;
+  const r = rig(t, { sources: () => [{ cli: "claude", sid: SID_A, file: fa, name: "A", lastActiveAt: t0 + 2 }, { cli: "claude", sid: SID_C, file: fc, name: "C", lastActiveAt: t0 + 1 }, { cli: "claude", sid: SID_B, file: fb, name: "B", lastActiveAt: t0 }], answer });
+  const out = r.make(); out.set(ORIGIN, { on: true, images: false });
+  const st = await settle(out);
+  assert.equal(st.state, "synced"); assert.equal(st.refused, 2); assert.match(st.reason, /2 records were refused by byx/);
+  assert.ok(r.calls.some((c) => c.startsWith("POST") && c.includes(SID_B)), "the next record still went");
+  const posts = r.calls.filter((c) => c.startsWith("POST")).length;
+  out.kick("turn"); await sleep(200); await settle(out);
+  assert.equal(r.calls.filter((c) => c.startsWith("POST") && (c.includes(SID_A) || c.includes(SID_C))).length, 2, "a refused record is not sent again");
+  assert.ok(r.calls.filter((c) => c.startsWith("POST")).length >= posts);
+  out.stop();
+});
+
+test("reconfirm_required and not_linked pauses ask the shell at most once a minute per Server, and at once after Resume", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-syncsrc-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, SID_A + ".jsonl"); fs.writeFileSync(file, userLine("r1", SID_A, "hello"));
+  const clock = { now: Date.now() }; let asks = 0, refuse = "reconfirm_required";
+  // the shell's answers through the real createShellTokens (its refusals become the engine's own pauses)
+  const tokens = createShellTokens({ send: (m) => { asks++; setImmediate(() => tokens.onMessage(refuse ? { type: "desktop_sync_token", rid: m.rid, origin: m.origin, code: refuse, error: "x" } : { type: "desktop_sync_token", rid: m.rid, origin: m.origin, token: "byxs1.test-token-0123456789", expiresAt: clock.now + 900000 })); return true; }, now: () => clock.now });
+  const r = rig(t, { sources: () => [{ cli: "claude", sid: SID_A, file, name: "R", lastActiveAt: clock.now + 1000 }], tokens, now: () => clock.now });
+  const out = r.make(); out.set(ORIGIN, { on: true, images: false });
+  assert.equal((await settle(out)).state, "paused"); assert.equal(asks, 1);
+  for (let i = 0; i < 5; i++) { out.kick("turn"); await sleep(20); }
+  assert.equal(asks, 1, "file changes and turns within the minute do not ask again");
+  clock.now += 61000; out.kick("turn"); await until("asked again", () => asks === 2); await sleep(50);
+  refuse = "not_linked"; clock.now += 61000; out.kick("turn"); await until("asked again", () => asks === 3); await sleep(50);
+  out.kick("turn"); await sleep(50); assert.equal(asks, 3);
+  refuse = ""; out.resume(ORIGIN); await until("synced after Resume", () => out.status()[0].state === "synced");
   out.stop();
 });

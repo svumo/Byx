@@ -10,7 +10,8 @@
 //     resume(origin)                      after a pause (quota, revoked, switched off on the Server): try again now
 //     forget(cli, sid)                    "Also delete the copy on my Servers": a tombstone on every Server it went to; this record is never sent again -> { deleting }
 //     kick(why)                           something changed (a file, a chat's state): a pass soon (3 s debounce); "turn", "start" and "shell" at once
-//     status()                            per Server: { origin, on, images, backfill, since, state, reason, waiting, records, full, lastAt } (states below)
+//     status()                            per Server: { origin, on, images, backfill, since, state, reason, waiting, records, full, refused, lastAt } (states below)
+//                                         refused: records stopped because the Server refused a part for good (400, or a 413 other than record_full); the pass goes on without them
 //     stop()
 //   createShellTokens({ send, timeoutMs }) -> { tokenFor(origin, fresh), onMessage(m), forget(origin) }
 //     The Sync tokens come from Byx Desktop's shell (desktop/src-tauri/src/linked.rs sync_token), which holds the device key in the OS keychain and signs for them.
@@ -72,11 +73,16 @@ const PAUSE_WORDS = {
   unsupported_version: (n) => n + " speaks another version of Sync. Update this app or " + n + ".",
   not_linked: (n) => n + " is not linked any more.",
 };
-const TOKEN_PAUSES = new Set(["reconfirm_required", "not_linked"]);      // tried again on the next change (fixed elsewhere, in Settings); the others wait for Resume or a restart
+const TOKEN_PAUSES = new Set(["reconfirm_required", "not_linked"]);      // fixed elsewhere (Settings): asked again at most once a TOKEN_PAUSE_MS per Server, or at once on Resume or a new choice; the others wait for Resume or a restart
+const TOKEN_PAUSE_MS = 60000;
+// A refusal of one part that sending it again cannot change (the Server will never take those bytes): that record stops, the pass goes on to the next one.
+const REFUSED_FOR_GOOD = (status, code) => status === 400 || (status === 413 && code !== "record_full");
 
 class Stop extends Error { constructor(kind, code, message) { super(message); this.kind = kind; this.code = code; } }      // kind: "pause" | "error" | "wait"
 
-function createShellTokens({ send, timeoutMs = 20000, now = Date.now } = {}) {
+// timeoutMs: above the shell's own worst case (two 10 s requests to the Server plus its op lock). A timeout while the shell's socket took the request is an "error"
+// (the retry timer runs); with no shell socket at all it is a "wait" (the shell's connect kicks a pass).
+function createShellTokens({ send, timeoutMs = 30000, now = Date.now } = {}) {
   const cache = new Map(), waits = new Map();      // origin -> { token, expiresAt }; rid -> { origin, done }
   let n = 0;
   return {
@@ -87,7 +93,7 @@ function createShellTokens({ send, timeoutMs = 20000, now = Date.now } = {}) {
       cache.delete(origin);
       const rid = "st" + (++n) + "-" + now().toString(36);
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { waits.delete(rid); reject(new Stop("wait", "no_shell", "waiting for the app")); }, timeoutMs);
+        const timer = setTimeout(() => { waits.delete(rid); reject(new Stop("error", "shell_timeout", "This app did not get a Sync token for " + serverName(origin) + " in time: Sync tries again later.")); }, timeoutMs);
         waits.set(rid, { origin, done: (m) => {
           clearTimeout(timer); waits.delete(rid);
           if (typeof m.token === "string" && /^byxs1\.[\x21-\x7e]{10,400}$/.test(m.token)) { cache.set(origin, { token: m.token, expiresAt: int(m.expiresAt) ? m.expiresAt : now() + 10 * 60000 }); return resolve(m.token); }
@@ -126,8 +132,8 @@ function createSyncOut({ dir, sources, tokens, fetch: fetchImpl = globalThis.fet
   const savePrefs = () => { root(); writeJson(settingsFile(), { v: 1, servers: prefs }); };
 
   // ---- per-Server run state (memory) and cursor (disk)
-  const runs = new Map();      // origin -> { state, reason, busy, again, tries, retry, stated, images, lastAt, waiting, records, full, paused }
-  const runOf = (o) => { let r = runs.get(o); if (!r) { r = { state: "pending", reason: "", busy: false, again: false, tries: 0, retry: null, stated: false, images: new Set(), lastAt: 0, waiting: 0, records: 0, full: 0, paused: "" }; runs.set(o, r); } return r; };
+  const runs = new Map();      // origin -> { state, reason, busy, again, tries, retry, stated, images, lastAt, waiting, records, full, refused, paused, pausedAt }
+  const runOf = (o) => { let r = runs.get(o); if (!r) { r = { state: "pending", reason: "", busy: false, again: false, tries: 0, retry: null, stated: false, images: new Set(), lastAt: 0, waiting: 0, records: 0, full: 0, refused: 0, paused: "", pausedAt: 0 }; runs.set(o, r); } return r; };
   const cursors = new Map();
   function cursorOf(o) {
     let c = cursors.get(o);
@@ -141,7 +147,7 @@ function createSyncOut({ dir, sources, tokens, fetch: fetchImpl = globalThis.fet
     return Object.entries(prefs).map(([origin, p]) => {
       const r = runs.get(origin);
       return { origin, on: p.on, images: p.images, backfill: p.backfill, since: p.since, state: !p.on ? "off" : r ? r.state : "pending", reason: p.on && r ? r.reason : "",
-        waiting: r ? r.waiting : 0, records: r ? r.records : 0, full: r ? r.full : 0, lastAt: (r && r.lastAt) || cursorOf(origin).lastAt || 0 };
+        waiting: r ? r.waiting : 0, records: r ? r.records : 0, full: r ? r.full : 0, refused: r ? r.refused : 0, lastAt: (r && r.lastAt) || cursorOf(origin).lastAt || 0 };
     });
   }
   let told = "";
@@ -288,6 +294,7 @@ function createSyncOut({ dir, sources, tokens, fetch: fetchImpl = globalThis.fet
           continue;
         } else if (r.status === 410) { rec.stop = "tombstoned"; return; }      // deleted on the Server: it does not come back
         else if (r.status === 413 && r.code === "record_full") { rec.stop = "record_full"; return; }
+        else if (REFUSED_FOR_GOOD(r.status, r.code)) { rec.stop = "refused"; rec.why = String(r.code || r.status).slice(0, 40); log("sync: " + serverName(o) + " refused a part of a record for good (" + rec.why + "); that record stops, the others go on"); return; }
         else throw new Stop("error", r.code || "refused", serverName(o) + " refused a part of a record (" + (r.code || r.status) + "): Sync tries again later.");
         loops = 0;
         saveCursor(o);
@@ -356,7 +363,8 @@ function createSyncOut({ dir, sources, tokens, fetch: fetchImpl = globalThis.fet
   let stopped = false, debounce = null;
   async function pass(o) {
     const p = prefs[o], r = runOf(o);
-    if (!p || stopped || r.paused || (!p.on && !cursorOf(o).deletes.length)) return;      // Sync off: only the deletes asked for still go
+    if (r.paused) { if (!TOKEN_PAUSES.has(r.paused) || now() - r.pausedAt < TOKEN_PAUSE_MS) return; r.paused = ""; }      // a token pause: asked again at most once a minute
+    if (!p || stopped || (!p.on && !cursorOf(o).deletes.length)) return;      // Sync off: only the deletes asked for still go
     if (r.busy) { r.again = true; return; }
     r.busy = true; r.again = false;
     try {
@@ -388,15 +396,18 @@ function createSyncOut({ dir, sources, tokens, fetch: fetchImpl = globalThis.fet
         r.waiting = --left;      // the records this pass has not reached yet (what a failure leaves waiting)
       }
       const recs = Object.values(c.records);
-      r.records = recs.filter((x) => !x.stop && x.metaSig).length; r.full = recs.filter((x) => x.stop === "record_full").length; r.waiting = 0;
+      r.records = recs.filter((x) => !x.stop && x.metaSig).length; r.full = recs.filter((x) => x.stop === "record_full").length; r.refused = recs.filter((x) => x.stop === "refused").length; r.waiting = 0;
       c.lastAt = r.lastAt = now(); saveCursor(o);
       r.tries = 0;
-      setState(o, "synced", r.full ? r.full + (r.full === 1 ? " record is" : " records are") + " over " + serverName(o) + "'s limit for one record and stopped there." : "");
+      const notes = [];
+      if (r.full) notes.push(r.full + (r.full === 1 ? " record is" : " records are") + " over " + serverName(o) + "'s limit for one record and stopped there.");
+      if (r.refused) notes.push(r.refused + (r.refused === 1 ? " record was" : " records were") + " refused by " + serverName(o) + " (a part it will not take) and stopped there.");
+      setState(o, "synced", notes.join(" "));
     } catch (e) {
       const s = e instanceof Stop ? e : new Stop("error", "failed", "Sync stopped: " + String((e && e.message) || e).slice(0, 200));
       if (!(e instanceof Stop)) log("sync: " + serverName(o) + ": " + String((e && e.stack) || e).slice(0, 500));
       if (s.code === "loop") r.stated = false;
-      if (s.kind === "pause") { if (!TOKEN_PAUSES.has(s.code)) r.paused = s.code; setState(o, "paused", s.message); }
+      if (s.kind === "pause") { r.paused = s.code; r.pausedAt = now(); setState(o, "paused", s.message); }
       else if (s.kind === "wait") setState(o, "pending", "Waiting for the app to connect.");
       else { setState(o, "error", s.message); if (r.tries < RETRY_MS.length && !r.retry) { const ms = RETRY_MS[r.tries++]; r.retry = setTimer(() => { r.retry = null; pass(o); }, ms); } }
     } finally {
