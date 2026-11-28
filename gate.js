@@ -52,8 +52,8 @@ const DEVICE_LOGIN_ONLY = new Set(["/api/hello", "/api/devices/pair/start", "/ap
 const DEVICE_PATH = /^\/api\/devices\//;
 // What an access token never opens: the second-factor pages, the Security page (and with it pairing, revoke, lock and panic). Those need the Server's own console and a fresh code.
 const DEVICE_NEVER = /^\/(setup|unlock|2fa)$|^\/api\/passkey\/|^\/api\/v2\/security(\/|$)/;
-const DEVICE_STATUS = { token_expired: 401, device_removed: 401, reconfirm_required: 403, wrong_machine: 403, console_only: 403, locked: 401, plain_http: 403 };
-const DEVICE_WORDS = { token_expired: "the access token is not valid or has expired: fetch a new one", device_removed: "This Server removed this device", reconfirm_required: "30 days have passed: give a fresh code from this Server's authenticator", wrong_machine: "this device was paired from another tailnet machine", console_only: "this needs the Server's own console", locked: "this Server is locked: its second factor is not set up or is unusable", plain_http: "use this Server's https address" };
+const DEVICE_STATUS = { token_expired: 401, broken: 503, device_removed: 401, reconfirm_required: 403, wrong_machine: 403, console_only: 403, locked: 401, plain_http: 403 };
+const DEVICE_WORDS = { token_expired: "the access token is not valid or has expired: fetch a new one", broken: "the device list file on the Server is unreadable", device_removed: "This Server removed this device", reconfirm_required: "30 days have passed: give a fresh code from this Server's authenticator", wrong_machine: "this device was paired from another tailnet machine", console_only: "this needs the Server's own console", locked: "this Server is locked: its second factor is not set up or is unusable", plain_http: "use this Server's https address" };
 const DEVICE_CORS_HEADERS = "Authorization, X-Byx, X-Csrf-Token, Content-Type";
 // The token of an Authorization: Bearer header: null when there is none, "" when it is malformed (then refused like a bad token).
 const bearerOf = (req) => { const a = req.headers.authorization; if (a === undefined) return null; const m = /^Bearer ([\x21-\x7e]{1,400})$/.exec(String(a)); return m ? m[1] : ""; };
@@ -142,6 +142,8 @@ function createGate(o) {
   }
   const sameHost = (req) => { try { return !!req.headers.host && new URL(req.headers.origin).host === req.headers.host; } catch { return false; } };
   const deviceRefused = (req, code, cors) => { audit.emit({ type: "device", action: "refused", why: code, who: ident(req), res: "blocked" }); return { type: "device_refused", status: DEVICE_STATUS[code] || 401, code, cors }; };
+  // What closes the console to browsers closes it to devices too: no second factor yet, or one that is unusable (SG-2) -> "locked"; plain http when the Server has an https address -> "plain_http".
+  const closed = (req) => (setup.needed() || step.broken() || passkeys.broken() ? "locked" : HTTPS_ORIGIN && !isHttps(req) ? "plain_http" : null);
   // A paired device's requests (see the top of this file). null: not one of them, the usual checks follow.
   function checkDevice(req, url) {
     const p = url.pathname, h = req.headers, origin = h.origin;
@@ -163,16 +165,18 @@ function createGate(o) {
       // A device this Server removed, asking from the machine pairing had added to BYX_DEVICES (its name left with it): told "device_removed", not just refused, so the
       // Desktop can say "This Server removed this device" and offer Link again. Only for the allowed login (whois), and only about a device that is gone: a token this
       // Server made for it (its MAC checked), or the device id its shell's challenge or token request names (devices.js answers that; nothing else gets through).
+      // A locked Server, plain http, or an unreadable device file is said first (closed, below; "broken" from devices.js), so none of them ever makes a shell delete its key.
       const lid = loginOnly ? null : authorized.loginIdentity(req);
-      if (lid && tok !== null && paired.verifyToken(tok, lid).code === "device_removed") return deviceRefused(req, "device_removed", cors);
-      if (lid && tok === null && req.method === "POST" && (p === "/api/devices/challenge" || p === "/api/devices/token")) return { type: "allow", route: "device", via: "device", url, cors, removedOnly: true };
+      const v = lid && tok !== null ? paired.verifyToken(tok, lid) : null;
+      const ask = lid && tok === null && req.method === "POST" && (p === "/api/devices/challenge" || p === "/api/devices/token");
+      if ((v && (v.code === "device_removed" || v.code === "broken")) || ask) {
+        const why = closed(req); if (why) return deviceRefused(req, why, cors);
+        if (v) return deviceRefused(req, v.code, cors);
+        return { type: "allow", route: "device", via: "device", url, cors, removedOnly: true };
+      }
       return deny(req, "identity");
     }
-    if (p !== "/api/hello") {
-      // what closes the console to browsers closes it to devices too: no second factor yet, or one that is unusable (SG-2); and plain http when the Server has an https address
-      if (setup.needed() || step.broken() || passkeys.broken()) return deviceRefused(req, "locked", cors);
-      if (HTTPS_ORIGIN && !isHttps(req)) return deviceRefused(req, "plain_http", cors);
-    }
+    if (p !== "/api/hello") { const why = closed(req); if (why) return deviceRefused(req, why, cors); }
     if (tok === null) return { type: "allow", route: route ? "device" : "app", via: "device", url, cors };      // pairing, the challenge, the token: the device API (devices.js) checks the rest; /api/hello: the app's
     const v = paired.verifyToken(tok, authorized.identity(req));
     if (!v.ok) return deviceRefused(req, v.code, cors);
@@ -222,8 +226,7 @@ function createGate(o) {
       if (!authorized(req)) return deny(req, "identity");
       if (!DEVICE_ORIGINS.has(String(req.headers.origin || ""))) return deny(req, "origin");
       // what closes the device's HTTP to it closes its sockets too (checkDevice): no usable second factor, or plain http on a Server with an https address
-      if (setup.needed() || step.broken() || passkeys.broken()) return deny(req, "locked");
-      if (HTTPS_ORIGIN && !isHttps(req)) return deny(req, "plain_http");
+      const why = closed(req); if (why) return deny(req, why);
       const id = authorized.identity(req);
       if (!dev || dev.login !== id.login || dev.tailnetDevice !== id.device || paired.needsReconfirm(dev)) return deny(req, "ticket");
       if (p !== "/ws" && p !== "/term-ws") return deny(req, "path");

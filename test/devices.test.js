@@ -174,3 +174,31 @@ test("an unreadable device file fails closed: nothing pairs and nothing is overw
   assert.equal(p.start({ name: "L", os: "linux", publicKey: newDevice().publicKey }, ME).code, "broken");
   assert.equal(fs.readFileSync(r.file, "utf8"), "{not json");
 });
+
+test("an unreadable device file: a device that was paired is told broken, never device_removed (its shell deletes its key on that answer)", (t) => {
+  const r = rig(t), { dev, deviceId } = pair(r);
+  const tk = r.p.issue(deviceId).token;
+  fs.writeFileSync(r.file, "{not json");
+  const p = r.make(); assert.equal(p.broken(), true);
+  const c = p.challenge(deviceId, ME); assert.equal(c.code, "broken"); assert.equal(c.challenge, undefined);
+  assert.equal(p.prove({ deviceId, challenge: "x".repeat(43), signature: dev.sign("token", deviceId, "x".repeat(43)) }, ME).code, "broken");
+  assert.equal(p.removed(deviceId, ME).code, "broken");
+  assert.notEqual(p.verifyToken(tk, ME).code, "device_removed", "a token from before: not ours any more (a restart), never device_removed");
+  assert.ok(!r.events.some((e) => e.why === "device_removed"));
+});
+
+test("removed(): device_removed only about a device id this Server does not have; counted as a failed proof", (t) => {
+  const r = rig(t), { deviceId } = pair(r);
+  assert.equal(r.p.removed(deviceId, ME), null, "a known device: the caller refuses it as the gate would");
+  assert.equal(r.p.removed("devNotHere01", ME).code, "device_removed");
+  for (let i = 0; i < 12; i++) r.p.removed("devNotHere01", ME);
+  assert.equal(r.p.removed("devNotHere01", ME).code, "rate_limited", "probing ids from one machine runs into the failed-proof limit");
+});
+
+test("pair/start: an already-paired key is told its device id only from the login and machine it paired from", (t) => {
+  const r = rig(t), { dev, deviceId } = pair(r);
+  const same = r.p.start({ name: "Laptop", os: "windows", publicKey: dev.publicKey }, ME);
+  assert.equal(same.code, "already_paired"); assert.equal(same.deviceId, deviceId);
+  const other = r.p.start({ name: "Laptop", os: "windows", publicKey: dev.publicKey }, { login: "me@example.com", device: "desktop2" });
+  assert.equal(other.code, "already_paired"); assert.equal(other.deviceId, undefined);
+});
