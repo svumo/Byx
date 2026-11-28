@@ -37,7 +37,7 @@ test("a provider's list is cleaned: bad machines and chats dropped, unknown stat
   assert.deepEqual(list.map((m) => m.id), ["studio", "old"]);
   const [s, o] = list;
   assert.equal(s.name, "Studio"); assert.equal(s.level, 2); assert.equal(s.minLevel, 1); assert.deepEqual(s.sshHosts, ["gpu"]);
-  assert.deepEqual(s.sync, { on: true, images: true, ready: true, waiting: 2, records: 0, lastAt: 0 });
+  assert.deepEqual(s.sync, { on: true, images: true, backfill: false, ready: true, state: "synced", reason: "", waiting: 2, records: 0, lastAt: 0 });
   assert.deepEqual(s.chats.map((c) => [c.id, c.term, c.machine, c.status, c.lastAt]), [["studio~t1", "t1", "studio", "needs_you", 0], ["studio~t2", "t2", "studio", "idle", 0]]);
   assert.equal(o.baseUrl, "", "only an https base URL is kept");
   assert.equal(o.status, "offline", "an unknown status reads as offline (read only)");
@@ -200,8 +200,9 @@ test("Sync on asks in the UI: the switch stays off until the dialog's button, an
   const src = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "sidebarMachines.js"), "utf8");
   assert.ok(src.includes("if (!syncNeedsConfirm(x, v)) { actions.setSync(m.id, v);"), "off (or already on): set at once");
   assert.ok(src.includes("setSw(syncSw, false);      // stays off until the dialog is answered"), "on: the switch flips back while the dialog asks");
-  assert.ok(/confirmSync\(x, \(\) => \{ actions\.setSync\(m\.id, true\)/.test(src), "only the dialog's yes switches it on");
-  assert.ok(src.includes('button("Cancel", { onClick: () => dlg.close() }), button(c.ok, { variant: "primary", onClick: () => { dlg.close(); yes(); } })'), "Cancel (or Esc, or a click outside) leaves it off");
+  assert.ok(/confirmSync\(x, \(o\) => \{ actions\.setSync\(m\.id, true, o\)/.test(src), "only the dialog's yes switches it on (with its 30-day choice)");
+  assert.ok(src.includes('button("Cancel", { onClick: () => dlg.close() }), button(c.ok, { variant: "primary", onClick: () => { dlg.close(); yes({ backfill }); } })'), "Cancel (or Esc, or a click outside) leaves it off");
+  assert.ok(src.includes('switchEl({ checked: false, label: "Also send the last 30 days"'), "the 30-day backfill is offered, off unless ticked");
   assert.ok(src.includes('"Include images"') && src.includes("actions.setImages(m.id, v)"), "the Include images option is in the Server's details");
 });
 

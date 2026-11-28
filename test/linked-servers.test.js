@@ -180,15 +180,16 @@ test("the machines provider: linked Servers as machines (connected, offline, rev
 
 test("protocol levels and a dropped socket: a Server too new or too old says what to update (nothing works from here), a newer one that still serves this level works with a note; reconnecting, then offline until Retry", async () => {
   const L = await load("linkedServers.js"), M = await load("machines.js");
-  const hello = (o) => ({ level: 1, minLevel: 1, version: "1.3.0", features: ["pairing"], ...o });
+  const hello = (o) => ({ level: 2, minLevel: 1, version: "1.3.0", features: ["pairing", "sync"], ...o });
   assert.deepEqual(L.levelWords(hello({}), "byx"), { problem: "", note: "" });
-  assert.match(L.levelWords(hello({ level: 3, minLevel: 2 }), "byx").problem, /^byx runs a newer version \(protocol level 3\) that no longer serves this app's level 1\. Update this app.*Local sessions are not affected/);
+  assert.match(L.levelWords(hello({ level: 4, minLevel: 3 }), "byx").problem, /^byx runs a newer version \(protocol level 4\) that no longer serves this app's level 2\. Update this app.*Local sessions are not affected/);
+  const older = L.levelWords(hello({ level: 1, features: ["pairing"] }), "byx"); assert.equal(older.problem, ""); assert.match(older.note, /older version \(protocol level 1, this app speaks 2\)/, "a Server from before Sync: it works, without what level 2 adds");
   assert.match(L.levelWords(hello({ level: 0, minLevel: 0 }), "byx").problem, /too old to serve a linked device.*its own Web console still works/);
   assert.match(L.levelWords(hello({ features: [] }), "byx").problem, /too old/, "no pairing: too old");
-  const newer = L.levelWords(hello({ level: 2 }), "byx"); assert.equal(newer.problem, ""); assert.match(newer.note, /newer version \(protocol level 2, this app speaks 1\)\. Its chats, status and New chat work from here/);
+  const newer = L.levelWords(hello({ level: 3 }), "byx"); assert.equal(newer.problem, ""); assert.match(newer.note, /newer version \(protocol level 3, this app speaks 2\)\. Its chats, status and New chat work from here/);
   const { w, shell } = world();
   w.servers = [{ origin: O, name: "byx", state: "linked", since: 1, code: null }];
-  let answer = hello({ level: 3, minLevel: 2 });
+  let answer = hello({ level: 4, minLevel: 3 });
   global.fetch = async (url) => (String(url).endsWith("/api/hello") ? json(200, answer) : String(url).endsWith("/ws-ticket") ? json(200, { ok: true, ticket: "ticket-0002" }) : json(200, { ok: true, servers: [], projects: [] }));
   const socks = [];
   global.WebSocket = class { constructor(u) { this.url = u; this.l = {}; socks.push(this); setImmediate(() => this.emit("open")); }
@@ -201,7 +202,7 @@ test("protocol levels and a dropped socket: a Server too new or too old says wha
   assert.deepEqual([list[0].status, M.statusText(list[0])], ["offline", "Version mismatch"]); assert.match(list[0].problem, /Update this app/);
   assert.match(M.startRefusal(list[0]), /Update this app/, "New chat there says the same");
   assert.equal(socks.length, 0, "no socket to a Server this app can't use, and its token is not asked for");
-  answer = hello({ level: 2 }); store.retry("byx"); await new Promise((r) => setTimeout(r, 20));
+  answer = hello({ level: 3 }); store.retry("byx"); await new Promise((r) => setTimeout(r, 20));
   assert.equal(list[0].status, "connected"); assert.match(list[0].note, /newer version/); assert.equal(list[0].chats.length, 1);
   // the socket drops: reconnecting (the last copies kept), tried again after each wait, then offline until Retry
   socks.at(-1).emit("close", { code: 1006 }); await new Promise((r) => setTimeout(r, 5));
@@ -234,6 +235,6 @@ test("review fixes: machine ids never move to another Server; Sync is off again 
   assert.deepEqual(list.map((m) => m.id), ["byx-2"]);
   // revoked: the Sync choice goes with it, so a new link asks again
   w.refuseShell = "device_removed"; await pr.refresh(B);
-  assert.equal(list[0].status, "revoked"); assert.deepEqual(prefs.get(B), { on: false, images: true });
+  assert.equal(list[0].status, "revoked"); assert.deepEqual(prefs.get(B), { on: false, images: true, backfill: false, ready: false });
   store.stop();
 });

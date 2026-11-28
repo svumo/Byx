@@ -117,16 +117,17 @@ function runOnce({ env = {}, timeout = 4000 } = {}) {
 
 // The desktop profile's engine as Byx Desktop's shell runs it (src/desktop/startup.ts): BYX_PROFILE=desktop, its own BYX_DATA, a launch secret, PORT=0, no tailnet settings,
 // stdin a pipe the shell holds open (closing it stops the engine). Waits for the "BYX_READY <port>" line on stdout. Registers cleanup with t.after.
-//   opts: prefix, env (overrides, or a function (home) returning them; a key set to undefined is removed), setup(home), nodeArgs, timeout (ms to wait for the ready line)
+//   opts: prefix, env (overrides, or a function (home) returning them; a key set to undefined is removed), setup(home), nodeArgs, timeout (ms to wait for the ready line),
+//         home (start again on the home of an earlier one: a restart; that one's cleanup removes it)
 //   -> { port, home, data, proc, secret, env, stdout(), stderr(), engineLog() (the text of <data>/logs/engine.log), exited (a promise of { code, signal }) }
 const LAUNCH_SECRET = "5ec7e7".repeat(10) + "0a0b";       // 64 hex characters, the shape the shell sends (32 random bytes)
-async function startDesktop(t, { prefix = "byx-desk-", env = {}, setup, nodeArgs = [], timeout = 10000 } = {}) {
-  const home = tempHome(prefix, { token: false }), data = path.join(home, "app-data");
+async function startDesktop(t, { prefix = "byx-desk-", env = {}, setup, nodeArgs = [], timeout = 10000, home: again = null } = {}) {
+  const home = again || tempHome(prefix, { token: false }), data = path.join(home, "app-data");
   const full = serverEnv(home, 0, { PORT: "0", BYX_PROFILE: "desktop", BYX_DATA: data, BYX_LAUNCH_SECRET: LAUNCH_SECRET, BYX_ALLOWED: undefined, BYX_DEVICES: undefined, BYX_TOTP: undefined, BYX_PASSKEYS: undefined, BYX_TERMINALS_DIR: undefined, ...(typeof env === "function" ? env(home) : env) });
   for (const [k, v] of Object.entries(full)) if (v === undefined) delete full[k];
   if (setup) setup(home);
   const proc = spawn(process.execPath, [...nodeArgs, SERVER], { env: full, stdio: ["pipe", "pipe", "pipe"] });
-  t.after(() => { try { proc.kill(); } catch {} removeHome(home); });
+  t.after(() => { try { proc.kill(); } catch {} if (!again) removeHome(home); });
   let stdout = "", stderr = "";
   proc.stdout.on("data", (d) => { stdout += d; }); proc.stderr.on("data", (d) => { stderr = (stderr + d).slice(-4000); });
   const exited = new Promise((r) => proc.on("exit", (code, signal) => r({ code, signal })));

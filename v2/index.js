@@ -20,11 +20,12 @@ const { createFiles, protectedDirs } = require("./files");
 const { createChangelog } = require("./changelog");           // What's new page data (scripts/gen-changelog.js writes it)
 const { createSecurity } = require("./security");              // Security screen: audit log, lock now, panic switch
 const { createClaudeMemory } = require("./claude-memory");      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder), see v2/claude-memory.js
-const { createSynced } = require("./synced");                                  // Fleet > Synced from devices: the read-only records paired Byx Desktops sent (sync-store.js)
+const { createSynced } = require("./synced");                                // Fleet > Synced from devices: the read-only records paired Byx Desktops sent (sync-store.js)
+const { createSyncOutRoutes } = require("./sync-out");                       // Byx Desktop: the per-Server Sync choice and state (sync-desktop.js)
 const { createServerUsage } = require("./server-usage");                    // Settings > Server usage (src/sysstats): GET /api/v2/server-usage and the v2_server_usage_sub ws message
 const MCPS = require("../mcp");                                 // Library > MCP: the servers listed in one JSON file (read-only)
 
-function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below once readJson exists
   const bcast = bcastRaw;
@@ -68,6 +69,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   const files = createFiles({ rootOf: (id) => { const t = terminals && terminals.get ? terminals.get(id) : null; return t && typeof t.cwd === "string" ? t.cwd : null; }, protect: protectDirs, log });
 
   security = createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf, panic, pairing, auditOnly: isDesktop(process.env), log });      // desktop: the audit log only (no lock, no panic: Quit stops everything)
+  const syncOutView = syncOut ? createSyncOutRoutes({ out: syncOut.out, recordOf: syncOut.recordOf, sendJson, needPost, readJson }) : null;
   if (synced) syncedView = createSynced({ store: synced, accept: syncAccept, pairing, sendJson, needPost, readJson, loginOf, bridge: () => bridge, log });
 
   // ---- Claude memory (v2/claude-memory.js): browse and edit the memory store. BYX_MEMORY overrides the folder (default ~/byx-memory, outside the app's own folder).
@@ -174,6 +176,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     if (security.matches(p)) return security.handleApi(req, res, url);
     if (claudeMemory.matches(p)) return claudeMemory.handleApi(req, res, url);
     if (syncedView && syncedView.matches(p)) return syncedView.handleApi(req, res, url);
+    if (syncOutView && syncOutView.matches(p)) return syncOutView.handleApi(req, res, url);
     if (files.matches(p)) return files.handleApi(req, res, url, { sendJson });       // read-only file explorer: before the bridge, which would answer any /api/v2/term/ path
     try {
       if (p.startsWith("/api/v2/push/")) return await push.handleApi(req, res, url, { readJson, needPost, loginOf, sendJson });   // D2

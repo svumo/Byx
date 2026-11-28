@@ -16,6 +16,7 @@ const { hotp } = require("../stepup");
 const { startServer, request, SECRET, sleep, waitFor } = require("./helpers/server");
 const { createFakeShell, invokeOf } = require("./helpers/desktop-shell");
 const { newDevice } = require("./helpers/device-client");
+const P = require("../src/protocol.ts");
 
 const LIB = path.join(__dirname, "..", "web", "src", "lib");
 const load = (f) => import(pathToFileURL(path.join(LIB, f)).href);
@@ -79,7 +80,7 @@ test("Desktop: Link a Server, use it with tokens and a socket ticket, then Revok
   // the machines provider: one connected machine at the Server's level
   const pushes = [], pr = L.createLinkedProvider({ shell });
   pr.start((l) => pushes.push(l)); await pr.refresh();
-  assert.deepEqual(pushes.at(-1).map((m) => [m.id, m.status, m.level, m.baseUrl]), [["byx", "connected", 2, ORIGIN]]);
+  assert.deepEqual(pushes.at(-1).map((m) => [m.id, m.status, m.level, m.baseUrl]), [["byx", "connected", P.PROTOCOL_LEVEL, ORIGIN]]);
 
   // the Server's API with the token; a socket with a ticket
   const told = [], c = L.createServerClient({ shell, origin: ORIGIN, onRefusal: (x) => told.push(x) });
@@ -90,7 +91,7 @@ test("Desktop: Link a Server, use it with tokens and a socket ticket, then Revok
   ws.on("message", (d) => got.push(JSON.parse(String(d))));
   await new Promise((ok2, no) => { ws.on("open", ok2); ws.on("error", no); });
   await waitFor(() => got.some((m) => m.type === "csrf"));
-  assert.equal(got[0].type, "hello"); assert.equal(got[0].level, 2);
+  assert.equal(got[0].type, "hello"); assert.equal(got[0].level, P.PROTOCOL_LEVEL);
   const closed = new Promise((ok2) => ws.on("close", (cd) => ok2(cd)));
   // the token expired (here: the Server restarted its key would do the same): one fresh token, the request goes through
   fake.tokens.set(ORIGIN, { token: "byxd1.AAAAAAAA.1.n." + "x".repeat(43), expiresAt: Date.now() + 600000, reconfirmBy: 0 });
@@ -197,7 +198,7 @@ test("Desktop: the Server switching store on a real Linked Server: its chats by 
   store.start();
   const on = () => M.machineOf(list, "byx");
   await waitFor(() => on() && on().status === "connected" && on().projects.length, 15000);
-  assert.deepEqual([on().name, on().level, on().sshHosts, on().projects, on().chats], ["byx", 1, ["gpu-box"], ["app"], []], "connected over its socket: its SSH hosts and projects, no chats yet");
+  assert.deepEqual([on().name, on().level, on().sshHosts, on().projects, on().chats], ["byx", P.PROTOCOL_LEVEL, ["gpu-box"], ["app"], []], "connected over its socket: its SSH hosts and projects, no chats yet");
   assert.equal(M.startRefusal(on()), "", "a connected Server can start a chat");
 
   // New chat there, in its project "app" (by name): the Server starts it, the store lists it as a remote chat in that project with the Server's location tag
@@ -222,7 +223,7 @@ test("Desktop: the Server switching store on a real Linked Server: its chats by 
   // the Sync choice: kept per Server once the dialog was answered (Sync itself is M6: on, but nothing is copied yet)
   assert.equal(M.syncNeedsConfirm(on(), true), true, "switching it on asks first");
   store.setSync("byx", true); store.setImages("byx", false);
-  assert.deepEqual(prefs.get(ORIGIN), { on: true, images: false }); assert.deepEqual([on().sync.on, on().sync.images], [true, false]);
+  assert.deepEqual(prefs.get(ORIGIN), { on: true, images: false, backfill: false, ready: false }); assert.deepEqual([on().sync.on, on().sync.images], [true, false]);
   assert.equal(M.syncText(on()), "Sync on · copying starts with a later update");
 
   // Revoke on the Server: the socket drops, the Server shows as revoked here, nothing of it is kept, and starting there is refused

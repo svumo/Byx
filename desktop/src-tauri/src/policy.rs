@@ -1,6 +1,6 @@
 //! The shell's pure rules: the restart budget, reading the engine's ready line, the engine's node flags, the navigation lock, the links that may open in the
 //! system browser, the commands the window may call, which log lines are kept, the console's hand-off script, the shell's own engine connection (the WS
-//! ticket request and answer, the v2_notify message), what Quit asks, a chat's browser open, and the no-downgrade rule for updates.
+//! ticket request and answer, the v2_notify message, the engine's Sync token ask), what Quit asks, a chat's browser open, and the no-downgrade rule for updates.
 //! Kept apart from the window and the engine so `cargo test` checks them on any machine.
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -307,6 +307,35 @@ pub fn offer_is_newer(installed: &str, offered: &str) -> bool {
     }
 }
 
+/// The engine asking its shell for a Sync token (sync-desktop.js createShellTokens): { type: "desktop_sync_token_need", rid, origin, fresh }.
+#[derive(Debug, PartialEq)]
+pub struct SyncNeed {
+    pub rid: String,
+    pub origin: String,
+    pub fresh: bool,
+}
+
+/// A desktop_sync_token_need message from the engine, or None for any other (or a malformed one).
+pub fn sync_need(text: &str) -> Option<SyncNeed> {
+    if !text.contains("\"desktop_sync_token_need\"") { return None; }
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    if v.get("type")?.as_str()? != "desktop_sync_token_need" { return None; }
+    let rid = v.get("rid")?.as_str()?;
+    if rid.is_empty() || rid.len() > 80 || !rid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { return None; }
+    let origin = v.get("origin")?.as_str()?;
+    if origin.is_empty() || origin.len() > 300 { return None; }
+    Some(SyncNeed { rid: rid.to_string(), origin: origin.to_string(), fresh: v.get("fresh").and_then(|f| f.as_bool()).unwrap_or(false) })
+}
+
+/// The shell's answer to it: Ok((token, expiresAt)) or Err((code, words)). Only the token goes to the engine (never the key, never the app's token).
+pub fn sync_reply(n: &SyncNeed, r: Result<(String, u64), (String, String)>) -> String {
+    match r {
+        Ok((token, expires_at)) => serde_json::json!({ "type": "desktop_sync_token", "rid": n.rid, "origin": n.origin, "token": token, "expiresAt": expires_at }),
+        Err((code, error)) => serde_json::json!({ "type": "desktop_sync_token", "rid": n.rid, "origin": n.origin, "code": code, "error": error }),
+    }
+    .to_string()
+}
+
 /// How long the shell's own connection waits before it tries again after `fails` failures in a row: 0.5 s, doubling, at most 30 s.
 pub fn backoff(fails: u32) -> Duration {
     Duration::from_millis(500u64.saturating_mul(1u64 << fails.min(6)).min(30_000))
@@ -329,6 +358,20 @@ mod tests {
         assert_eq!(out, "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; frame-src http://isolation-x.localhost");
         assert_eq!(out.matches("frame-src").count(), 1, "frame-ancestors is a different directive and stays");
         assert_eq!(csp_with_frame_src("default-src 'self'", "a:"), "default-src 'self'; frame-src a:");
+    }
+
+    #[test]
+    fn the_engine_asks_for_a_sync_token_and_gets_one_or_the_reason() {
+        let n = sync_need(r#"{"type":"desktop_sync_token_need","rid":"st1-abc","origin":"https://byx.example.ts.net","fresh":true}"#).unwrap();
+        assert_eq!(n, SyncNeed { rid: "st1-abc".into(), origin: "https://byx.example.ts.net".into(), fresh: true });
+        assert_eq!(sync_need(r#"{"type":"v2_notify","title":"x"}"#), None);
+        assert_eq!(sync_need(r#"{"type":"desktop_sync_token_need","rid":"a b","origin":"x"}"#), None, "a rid of letters, digits and dashes only");
+        assert_eq!(sync_need(r#"{"type":"desktop_sync_token_need","rid":"r1"}"#), None, "no origin");
+        assert_eq!(sync_need(r#"{"note":"desktop_sync_token_need"}"#), None);
+        let ok: serde_json::Value = serde_json::from_str(&sync_reply(&n, Ok(("byxs1.t".into(), 9)))).unwrap();
+        assert_eq!(ok, serde_json::json!({ "type": "desktop_sync_token", "rid": "st1-abc", "origin": "https://byx.example.ts.net", "token": "byxs1.t", "expiresAt": 9 }));
+        let no: serde_json::Value = serde_json::from_str(&sync_reply(&n, Err(("device_removed".into(), "This Server removed this device".into())))).unwrap();
+        assert_eq!(no["code"], "device_removed"); assert!(no.get("token").is_none());
     }
 
     #[test]

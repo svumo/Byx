@@ -364,7 +364,8 @@ fn main() {
             if let Some(u) = open_url.as_deref() { std::process::exit(if shell_open(u) { 0 } else { 1 }); }
             let layout = engine::Layout::new(app.handle())?;
             // the Linked Servers' list sits beside the engine's data folder, not in it: the engine never reads it
-            app.manage(Arc::new(linked::Linked::open(layout.root().to_path_buf())));
+            let links = Arc::new(linked::Linked::open(layout.root().to_path_buf()));
+            app.manage(Arc::clone(&links));
             let eng = Arc::new(engine::Engine::new(layout)?);
             app.manage(Arc::clone(&eng));
             let open = MenuItem::with_id(app, "open", "Open Byx", true, None::<&str>)?;
@@ -397,7 +398,7 @@ fn main() {
             let h = app.handle().clone();
             eng.start(move |ev| on_engine_event(&h, ev, tray_only));
             let h = app.handle().clone();
-            notify::start(Arc::clone(&eng), move |n| on_notice(&h, n));
+            notify::start(Arc::clone(&eng), links, move |n| on_notice(&h, n));
             Ok(())
         })
         // closing destroys the webview (hiding would keep its memory); the app stays in the tray

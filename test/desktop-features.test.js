@@ -73,7 +73,7 @@ test("server.js wires the desktop profile's pushSender to a v2_notify for the sh
   const src = read("server.js");
   assert.match(src, /pushSender: PROFILE === "desktop" \? \(_sub, payload\) => \{ if \(!bcastTo\(shellClients, \{ type: "v2_notify", \.\.\.JSON\.parse\(payload\) \}\)\) throw Object\.assign\(new Error\([^)]*\), \{ code: "no_window" \}\); \} : null/);
   assert.match(src, /const bcastTo = \(set, o\) => \{[^\n]*return n; \}/, "bcastTo says how many sockets it reached");
-  assert.match(src, /if \(DESKTOP && GATE\.fromShell\(req\)\) \{ shellClients\.add\(ws\); ws\.on\("close", \(\) => shellClients\.delete\(ws\)\); \}/, "a /ws from the shell (no browser headers) is one of the shell's");
+  assert.match(src, /if \(DESKTOP && GATE\.fromShell\(req\)\) \{ shellClients\.add\(ws\); ws\.on\("close", \(\) => shellClients\.delete\(ws\)\);/, "a /ws from the shell (no browser headers) is one of the shell's");
   assert.match(src, /panic: PROFILE === "desktop" \? null : \(o\) => panicNow\(o\)/);
   const P2 = read("src/protocol.ts"); assert.match(P2, /type: "v2_notify"; kind: "needs_you" \| "failed" \| "review" \| "finished"; title: string; body: string; url: string; tag: string/);
 });

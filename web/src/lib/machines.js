@@ -13,8 +13,11 @@
 
 /** @typedef {"connected" | "reconnecting" | "offline" | "revoked"} MachineStatus */
 /** images: the per-Server "Include images" option (spec section 8: on unless switched off; images can't be checked for secrets). */
-/** ready: false while Sync itself is not built (M6): the choice is kept, nothing is copied yet. */
-/** @typedef {{ on: boolean, images: boolean, ready: boolean, waiting: number, records: number, lastAt: number }} SyncState */
+/** ready: false where nothing copies (the made-up Servers, a test's memory prefs): the choice is kept only. */
+/** state: the engine's Sync for that Server (sync-desktop.js): "off", "pending" (copying or waiting), "synced", "paused" (reason: the Server's space is full, it removed
+ *  this device, ...), "error" (reason: could not reach it; tried again later). backfill: the 30 days before Sync went on were sent too. */
+/** @typedef {{ on: boolean, images: boolean, backfill: boolean, ready: boolean, state: SyncMark, reason: string, waiting: number, records: number, lastAt: number }} SyncState */
+/** @typedef {"off" | "pending" | "synced" | "paused" | "error"} SyncMark */
 /**
  * A chat on a Linked Server, as the console keeps it (the last copy while the machine is not connected).
  * @typedef {{ id: string, term: string, machine: string, name: string, cwd: string, project: string, status: string, lastAt: number, started: number, account: string }} RemoteChat
@@ -27,7 +30,7 @@
  * Where the machines come from. start(push) hands over the whole list now and whenever it changes; stop() ends that. retry, setSync and setImages are asks,
  * answered by a push. startChat starts a chat on that Server (the made-up provider has none: see startRefusal) and answers with the Server's terminal id.
  * @typedef {{ text?: string, name?: string, project?: string, plan?: boolean, images?: unknown[] }} StartAsk
- * @typedef {{ start(push: (list: unknown[]) => void): void, stop(): void, retry?(id: string): void, setSync?(id: string, on: boolean): void, setImages?(id: string, on: boolean): void,
+ * @typedef {{ start(push: (list: unknown[]) => void): void, stop(): void, retry?(id: string): void, setSync?(id: string, on: boolean, o?: { backfill?: boolean }): void, setImages?(id: string, on: boolean): void, resumeSync?(id: string): void,
  *   startChat?(id: string, o: StartAsk): Promise<{ ok: true, term: string } | { ok: false, error: string }> }} MachineProvider
  */
 
@@ -37,6 +40,7 @@ export const MOCK_KEY = "byx.dev.mockServers";            // "1": the made-up Li
 export const MAX_MACHINES = 20, MAX_CHATS = 200, MAX_SSH = 50, MAX_PROJECTS = 200;
 
 const STATUSES = ["connected", "reconnecting", "offline", "revoked"];
+const SYNC_MARKS = ["off", "pending", "synced", "paused", "error"];
 const CHAT_STATUSES = ["running", "needs_you", "idle", "failed", "stopped"];
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const TERM_RE = /^t\d{1,8}$/;
@@ -91,7 +95,7 @@ export function normalizeMachine(m) {
   return {
     id: m.id, name, baseUrl: typeof m.baseUrl === "string" && BASE_RE.test(m.baseUrl) ? m.baseUrl : "", status: STATUSES.includes(m.status) ? m.status : "offline",
     level: num(m.level), minLevel: num(m.minLevel), version: str(m.version, 40), features: names(m.features, 20, 40), problem: str(m.problem, 400), note: str(m.note, 400), lastSeen: num(m.lastSeen),
-    sync: { on: s.on === true, images: s.images !== false, ready: s.ready !== false, waiting: num(s.waiting), records: num(s.records), lastAt: num(s.lastAt) }, sshHosts: ssh, projects: names(m.projects, MAX_PROJECTS, 80), chats,
+    sync: { on: s.on === true, images: s.images !== false, backfill: s.backfill === true, ready: s.ready !== false, state: s.on !== true ? "off" : SYNC_MARKS.includes(s.state) && s.state !== "off" ? s.state : "synced", reason: str(s.reason, 400), waiting: num(s.waiting), records: num(s.records), lastAt: num(s.lastAt) }, sshHosts: ssh, projects: names(m.projects, MAX_PROJECTS, 80), chats,
   };
 }
 
@@ -131,7 +135,11 @@ export const statusDotClass = (m) => (m.status === "connected" ? "dot--live" : m
 export function syncText(m, now = Date.now()) {
   if (!m.sync.on) return "Sync off";
   if (!m.sync.ready) return "Sync on · copying starts with a later update";
+  if (m.sync.state === "paused") return "Sync paused" + (m.sync.reason ? " · " + m.sync.reason : "");
   if (!reachable(m)) return "Sync paused while " + (m.status === "revoked" ? "not paired" : "offline") + (m.sync.waiting ? " · " + m.sync.waiting + " record" + (m.sync.waiting === 1 ? "" : "s") + " waiting" : "");
+  if (m.sync.state === "error") return "Sync problem" + (m.sync.reason ? " · " + m.sync.reason : "");
+  if (m.sync.state === "pending") return "Sync copying" + (m.sync.waiting ? " · " + m.sync.waiting + " record" + (m.sync.waiting === 1 ? "" : "s") + " waiting" : "") + (m.sync.reason ? " · " + m.sync.reason : "");
+  if (m.sync.reason) return "Sync up to date · " + m.sync.reason;
   return "Sync up to date" + (m.sync.lastAt ? " · " + ago(m.sync.lastAt, now) : "");
 }
 
@@ -210,6 +218,12 @@ export function startRefusal(m, ssh = "", canStart = true) {
 
 /** Switching Sync on asks first (a dialog that says what is copied); switching it off never does. @param {Machine} m @param {boolean} on */
 export const syncNeedsConfirm = (m, on) => !!on && !m.sync.on;
+/** The sidebar's mark for a Server's Sync (a class on its sync icon): off, pending, synced, paused or error. Not reachable: pending, as nothing can go now. @param {Machine} m @returns {SyncMark} */
+export function syncMark(m) {
+  if (!m.sync.on) return "off";
+  if (!m.sync.ready || m.sync.state === "paused" || m.sync.state === "error") return m.sync.ready ? m.sync.state : "pending";
+  return reachable(m) ? m.sync.state : "pending";
+}
 
 /**
  * The words of the Sync switch-on dialog: what gets copied to the Server, one way, and whether images go too (only with "Include images" on).
@@ -225,6 +239,7 @@ export function syncConfirm(m) {
       m.sync.images ? "Images in those chats are included, because Include images is on. Images can't be checked for secrets: a screenshot can show one."
         : "Images are not included: Include images is off.",
       "Text that looks like a key, token or password is replaced before it leaves this computer. Passwords written as plain words and unusual formats can slip through.",
+      "Only chats you use from now on are copied, unless you choose to send the last 30 days too.",
       "Switching Sync off later stops new copies and leaves the ones already on " + m.name + ".",
     ],
     ok: "Start syncing",
@@ -250,8 +265,10 @@ export function createMachines({ provider, onChange }) {
     stop() { if (!on) return; on = false; if (provider) provider.stop(); list = []; prev = null; onChange(list, []); },
     /** @param {string} id */
     retry(id) { if (on && provider && provider.retry && machineOf(list, id)) provider.retry(id); },
-    /** @param {string} id @param {boolean} v */
-    setSync(id, v) { if (on && provider && provider.setSync && machineOf(list, id)) provider.setSync(id, !!v); },
+    /** @param {string} id @param {boolean} v @param {{ backfill?: boolean }} [o] */
+    setSync(id, v, o = {}) { if (on && provider && provider.setSync && machineOf(list, id)) provider.setSync(id, !!v, { backfill: !!(o && o.backfill) }); },
+    /** @param {string} id */
+    resumeSync(id) { if (on && provider && provider.resumeSync && machineOf(list, id)) provider.resumeSync(id); },
     /** @param {string} id @param {boolean} v */
     setImages(id, v) { if (on && provider && provider.setImages && machineOf(list, id)) provider.setImages(id, !!v); },
     /**
