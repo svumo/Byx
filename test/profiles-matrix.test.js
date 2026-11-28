@@ -146,7 +146,7 @@ test("a Server and a desktop engine side by side: the same requests get each pro
 
   await t.test("the Security API: a Server answers unlock, checklist and panic; the desktop engine the audit log only", async () => {
     const s = (await srv.req("GET", "/api/v2/security")).json, d = (await request(desk.port, "GET", "/api/v2/security", app)).json;
-    assert.deepEqual(Object.keys(s).sort(), ["about", "audit", "checklist", "ok", "panicReady", "unlock"]); assert.equal(s.panicReady, true);
+    assert.deepEqual(Object.keys(s).sort(), ["about", "audit", "checklist", "devices", "ok", "panicReady", "unlock"]); assert.equal(s.panicReady, true);      // devices: the paired Byx Desktops (#93)
     assert.deepEqual(Object.keys(d).sort(), ["about", "audit", "ok", "profile"]); assert.equal(d.profile, "desktop");
   });
 
@@ -169,11 +169,15 @@ test("a Server and a desktop engine side by side: the same requests get each pro
     assert.deepEqual(await open(desk.port, ""), { ok: false, status: 403 }, "no ticket");
   });
 
-  await t.test("CORS: only the desktop engine answers the app's origin; a Server sends no CORS header", async () => {
+  // A Server answers the app's preflight too, for a paired Byx Desktop (#93, gate.js checkDevice), but with the device header list (Authorization, never X-Byx-Launch);
+  // a request that carries no device token gets no CORS header from a Server.
+  await t.test("CORS: the desktop engine answers the app's origin; a Server only a paired device's preflight and token requests", async () => {
     const pre = { origin: ORIGIN, "access-control-request-method": "GET", "access-control-request-headers": "x-byx-launch" };
     const dp = await request(desk.port, "OPTIONS", "/api/stepup", pre); assert.equal(dp.status, 204); assert.equal(dp.headers["access-control-allow-origin"], ORIGIN);
     assert.equal(deskStep.headers["access-control-allow-origin"], ORIGIN);
-    const sp = await request(srv.port, "OPTIONS", "/api/stepup", { ...ID, ...pre }); assert.equal(sp.headers["access-control-allow-origin"], undefined);
+    const sp = await request(srv.port, "OPTIONS", "/api/stepup", { ...ID, ...pre }); assert.equal(sp.status, 204); assert.equal(sp.headers["access-control-allow-origin"], ORIGIN);
+    assert.match(sp.headers["access-control-allow-headers"], /Authorization/); assert.doesNotMatch(sp.headers["access-control-allow-headers"], /X-Byx-Launch/i);
+    assert.equal((await request(srv.port, "OPTIONS", "/api/stepup", pre)).status, 403, "no tailnet identity: no preflight answer");
     assert.equal((await srv.req("GET", "/api/stepup", { origin: ORIGIN })).headers["access-control-allow-origin"], undefined);
   });
 

@@ -72,7 +72,7 @@ Byx Desktop (not released yet) runs the same engine inside an app on your own co
 
 **No step-up.** There is no second factor to ask for: `/setup`, `/unlock`, `/2fa` and `/api/passkey/*` answer 404, and the engine never loads the second-factor code. `GET /api/stepup` answers `enabled: false, unlocked: true, profile: "desktop"` with a per-launch CSRF token, which every write still has to carry (with `X-Byx` and a JSON body), as on a Server.
 
-**Cross-origin on purpose.** The app's bundled console runs on its own origin, so the engine answers CORS for that origin only (a preflight passes the loopback, Host and Origin checks without the secret, and serves nothing). A Server sends no CORS headers at all.
+**Cross-origin on purpose.** The app's bundled console runs on its own origin, so the engine answers CORS for that origin only (a preflight passes the loopback, Host and Origin checks without the secret, and serves nothing). A Server sends CORS headers only to a paired Byx Desktop (its preflight and its token requests, see [Paired devices](#paired-devices)); its console never gets one.
 
 **What else is different.**
 
