@@ -34,13 +34,86 @@ test("append: from 0, then from where it ended; a retry is a 200 duplicate that 
   assert.ok(s.append(DEV, "claude", SID, "sub-agent_1", chunk(0, 0, [line(5)]), INFO).ok, "a subagent part");
 });
 
-test("append: a resent range with a different hash keeps the stored copy and is logged once", (t) => {
+test("append: a resent range that matches what is stored is a 200 duplicate, even when it spans several stored chunks", (t) => {
+  const { s, part } = rig(t);
+  const a = chunk(0, 0, [line(1), line(2)]), b = chunk(0, a.to, [line(3)]), c = chunk(0, b.to, [line(4), line(5)]);
+  for (const x of [a, b, c]) assert.ok(s.append(DEV, "claude", SID, "main", x, INFO).ok);
+  const before = fs.readFileSync(part(), "utf8");
+  assert.deepEqual(s.append(DEV, "claude", SID, "main", chunk(0, a.to, [line(3), line(4), line(5)], c.to), INFO), { ok: true, committed: c.to, gen: 0, duplicate: true }, "b and c as one chunk");
+  assert.deepEqual(s.append(DEV, "claude", SID, "main", chunk(0, 0, [line(1), line(2), line(3)], b.to), INFO), { ok: true, committed: c.to, gen: 0, duplicate: true }, "a and b, below committed");
+  assert.equal(fs.readFileSync(part(), "utf8"), before, "nothing written");
+});
+
+test("append: a resent range with other bytes is 409 offset with the committed offset, keeps the stored copy and is logged once", (t) => {
   const { s, logs, part } = rig(t);
-  const a = chunk(0, 0, [line(1)]); s.append(DEV, "claude", SID, "main", a, INFO);
+  const a = chunk(0, 0, [line(1)]), b = chunk(0, a.to, [line(2)]); s.append(DEV, "claude", SID, "main", a, INFO); s.append(DEV, "claude", SID, "main", b, INFO);
   const changed = chunk(0, 0, [line(1, { extra: 1 })], a.to);
-  assert.equal(s.append(DEV, "claude", SID, "main", changed, INFO).duplicate, true); s.append(DEV, "claude", SID, "main", changed, INFO);
-  assert.equal(logs.filter((l) => /differs from the stored one/.test(l)).length, 1);
-  assert.equal(fs.readFileSync(part(), "utf8"), line(1) + "\n");
+  const r = s.append(DEV, "claude", SID, "main", changed, INFO);
+  assert.equal(r.status, 409); assert.equal(r.code, "offset"); assert.equal(r.committed, b.to); assert.equal(r.gen, 0);
+  s.append(DEV, "claude", SID, "main", changed, INFO);
+  assert.equal(logs.filter((l) => /does not match the stored one/.test(l)).length, 1, "logged once");
+  assert.equal(s.append(DEV, "claude", SID, "main", chunk(0, 0, [line(1), line(2, { extra: 1 })], b.to), INFO).code, "offset", "the second stored chunk differs");
+  assert.equal(s.append(DEV, "claude", SID, "main", chunk(0, 0, [line(1), line(2), line(9)], b.to), INFO).code, "offset", "more lines than the stored range holds");
+  assert.equal(fs.readFileSync(part(), "utf8"), line(1) + "\n" + line(2) + "\n", "the stored copy is kept");});
+
+test("append: a resent range that does not start on a stored chunk, or starts before the kept index, is 409 offset", (t) => {
+  const { s } = rig(t);
+  const a = chunk(0, 0, [line(1), line(2)]); s.append(DEV, "claude", SID, "main", a, INFO);
+  const mid = s.append(DEV, "claude", SID, "main", chunk(0, 5, [line(2)], a.to), INFO); assert.equal(mid.code, "offset"); assert.equal(mid.committed, a.to);
+  const inside = s.append(DEV, "claude", SID, "main", chunk(0, 0, [line(1)], 10), INFO); assert.equal(inside.code, "offset", "ends inside a stored chunk");
+});
+
+test("append: a cursor from before the chunk index still takes a retry of its last chunk as a duplicate", (t) => {
+  const { s, part, mk } = rig(t);
+  const a = chunk(0, 0, [line(1)]), b = chunk(0, a.to, [line(2), line(3)]); s.append(DEV, "claude", SID, "main", a, INFO); s.append(DEV, "claude", SID, "main", b, INFO);
+  const cf = path.join(path.dirname(part()), "cursor.json"), c = JSON.parse(fs.readFileSync(cf, "utf8"));
+  delete c.parts.main.chunks; c.parts.main.last = { from: b.from, to: b.to, sha256: b.sha256 }; fs.writeFileSync(cf, JSON.stringify(c));
+  const s2 = mk();
+  assert.equal(s2.append(DEV, "claude", SID, "main", b, INFO).duplicate, true);
+  assert.equal(s2.append(DEV, "claude", SID, "main", chunk(0, b.from, [line(2), line(9)], b.to), INFO).code, "offset", "other bytes");
+  assert.equal(s2.append(DEV, "claude", SID, "main", a, INFO).code, "offset", "older than what it remembers");
+  assert.ok(s2.append(DEV, "claude", SID, "main", chunk(0, b.to, [line(4)]), INFO).ok, "and appends carry on, starting the index");
+});
+
+test("append: a partial overlap whose tail is only blank source lines writes nothing, so a full quota does not stop it", (t) => {
+  const { s, part, mk } = rig(t);
+  const a = chunk(0, 0, [line(1)]); s.append(DEV, "claude", SID, "main", a, INFO);
+  const full = mk({ limits: { deviceBytes: fs.statSync(part()).size } });
+  assert.equal(full.append(DEV, "claude", SID, "main", chunk(0, a.to, [line(2)]), INFO).code, "quota", "a real append is refused");
+  assert.deepEqual(full.append(DEV, "claude", SID, "main", chunk(0, 0, [line(1)], a.to + 3), INFO), { ok: true, committed: a.to + 3, gen: 0 });
+});
+
+test("append: a partial overlap appends only the lines past committed; the size limit counts only those", (t) => {
+  const { s, part, mk } = rig(t);
+  const a = chunk(0, 0, [line(1), line(2)]), b = chunk(0, a.to, [line(3)]);
+  s.append(DEV, "claude", SID, "main", a, INFO); s.append(DEV, "claude", SID, "main", b, INFO);
+  const over = chunk(0, a.to, [line(3), line(4), line(5)], b.to + 40);
+  assert.deepEqual(s.append(DEV, "claude", SID, "main", over, INFO), { ok: true, committed: b.to + 40, gen: 0 });
+  assert.equal(fs.readFileSync(part(), "utf8"), [1, 2, 3, 4, 5].map((i) => line(i)).join("\n") + "\n", "line 3 once");
+  assert.equal(s.quota(DEV).used, fs.statSync(part()).size);
+  assert.deepEqual(s.append(DEV, "claude", SID, "main", over, INFO).duplicate, true, "the same chunk again is now a duplicate");
+  assert.deepEqual(s.append(DEV, "claude", SID, "main", chunk(0, b.to, [line(4), line(5)], b.to + 40), INFO).duplicate, true, "the stored tail is a chunk of its own");
+  // only blank source lines past committed: committed moves, nothing is written
+  const len = fs.statSync(part()).size;
+  assert.equal(s.append(DEV, "claude", SID, "main", chunk(0, b.to, [line(4), line(5)], b.to + 43), INFO).committed, b.to + 43);
+  assert.equal(fs.statSync(part()).size, len);
+  assert.ok(s.append(DEV, "claude", SID, "main", chunk(0, b.to + 43, [line(6)]), INFO).ok, "and carries on from there");
+  // the record limit: a tail that does not fit is refused even though the whole chunk is mostly a duplicate
+  const tight = mk({ limits: { recordBytes: fs.statSync(part()).size + 10 } });
+  const c = JSON.parse(fs.readFileSync(path.join(path.dirname(part()), "cursor.json"), "utf8")).parts.main;
+  const full = tight.append(DEV, "claude", SID, "main", chunk(0, b.to + 43, [line(6), line(7)], c.committed + 50), INFO);
+  assert.equal(full.code, "record_full"); assert.equal(full.committed, c.committed);
+});
+
+test("append: only the newest INDEX_CHUNKS chunks are kept for the check; a resend from before them is 409 offset", (t) => {
+  const { s, part } = rig(t);
+  const { INDEX_CHUNKS } = require("../sync-store");
+  let at = 0; const starts = [];
+  for (let i = 0; i < INDEX_CHUNKS + 2; i++) { const x = chunk(0, at, [line(i)]); starts.push(at); assert.ok(s.append(DEV, "claude", SID, "main", x, INFO).ok); at = x.to; }
+  const c = JSON.parse(fs.readFileSync(path.join(path.dirname(part()), "cursor.json"), "utf8")).parts.main;
+  assert.equal(c.chunks.length, INDEX_CHUNKS);
+  assert.equal(s.append(DEV, "claude", SID, "main", chunk(0, 0, [line(0)], starts[1]), INFO).code, "offset", "too old to check");
+  assert.equal(s.append(DEV, "claude", SID, "main", chunk(0, starts[INDEX_CHUNKS + 1], [line(INDEX_CHUNKS + 1)], at), INFO).duplicate, true, "the newest still checks");
 });
 
 test("generations: an older gen is 409 stale_gen; a new gen starts from 0 only, the old text stays until the new one has caught up, then goes", (t) => {
@@ -80,6 +153,55 @@ test("crash repair: bytes past what cursor.json recorded (a write that died befo
   const s2 = mk();                                              // a restart
   assert.ok(s2.append(DEV, "claude", SID, "main", chunk(0, a.to, [line(2)]), INFO).ok);
   assert.equal(fs.readFileSync(part(), "utf8"), line(1) + "\n" + line(2) + "\n");
+});
+
+test("crash repair: a part file shorter than its cursor (lost bytes) cuts the cursor and its index back to the whole chunks still there; the next append is 409 offset there, logged once", (t) => {
+  const { s, part, mk, logs } = rig(t);
+  const a = chunk(0, 0, [line(1), line(2)]), b = chunk(0, a.to, [line(3)]), c = chunk(0, b.to, [line(4), line(5)]);
+  for (const x of [a, b, c]) assert.ok(s.append(DEV, "claude", SID, "main", x, INFO).ok);
+  const used = s.quota(DEV).used;
+  const full = fs.readFileSync(part(), "utf8"), keep = [1, 2, 3, 4].map((i) => line(i)).join("\n") + "\n" + line(5).slice(0, 7);      // chunk c is half there
+  fs.writeFileSync(part(), keep);
+  const s2 = mk();
+  const r = s2.append(DEV, "claude", SID, "main", chunk(0, c.to, [line(6)]), INFO);      // the Desktop carries on from where it was
+  assert.equal(r.status, 409); assert.equal(r.code, "offset"); assert.equal(r.committed, b.to, "back to the end of the last whole stored chunk");
+  assert.equal(fs.readFileSync(part(), "utf8"), [1, 2, 3].map((i) => line(i)).join("\n") + "\n", "only whole chunks are kept");
+  assert.deepEqual(s2.state(DEV).records[0].parts, [{ part: "main", gen: 0, committed: b.to }]);
+  assert.equal(s2.quota(DEV).used, Buffer.byteLength(fs.readFileSync(part(), "utf8")));
+  assert.ok(used > s2.quota(DEV).used);
+  assert.equal(logs.filter((l) => /shorter than its cursor/.test(l)).length, 1, "logged once");
+  // the Desktop sends again from there: a resend of the kept range is still a duplicate, the rest goes in once
+  assert.equal(s2.append(DEV, "claude", SID, "main", b, INFO).duplicate, true, "the index still holds the kept chunks");
+  assert.ok(s2.append(DEV, "claude", SID, "main", c, INFO).ok);
+  assert.equal(fs.readFileSync(part(), "utf8"), full);
+  assert.equal(logs.filter((l) => /shorter than its cursor/.test(l)).length, 1);
+});
+
+test("crash repair: found on a read too (state, the console's record); lines from before the index, or a lost file, start the part again from 0", (t) => {
+  const { s, part, mk, logs } = rig(t);
+  const a = chunk(0, 0, [line(1)]), b = chunk(0, a.to, [line(2)]);
+  for (const x of [a, b]) assert.ok(s.append(DEV, "claude", SID, "main", x, INFO).ok);
+  fs.writeFileSync(part(), line(1) + "\n" + line(2).slice(0, 4));
+  assert.deepEqual(mk().state(DEV).records[0].parts, [{ part: "main", gen: 0, committed: a.to }], "the Desktop's state call sees the corrected offset");
+  // a cursor from before the index (no chunks kept) cannot place its lines: from 0
+  const cf = path.join(path.dirname(part()), "cursor.json"), cur = JSON.parse(fs.readFileSync(cf, "utf8"));
+  delete cur.parts.main.chunks; fs.writeFileSync(cf, JSON.stringify(cur)); fs.writeFileSync(part(), "");
+  const s3 = mk(), rec = s3.record(DEV, "claude", SID);
+  assert.ok(rec.ok); assert.equal(rec.text, "");
+  assert.deepEqual(s3.state(DEV).records[0].parts, [{ part: "main", gen: 0, committed: 0 }]);
+  const again = s3.append(DEV, "claude", SID, "main", b, INFO); assert.equal(again.code, "offset"); assert.equal(again.committed, 0);
+  assert.ok(s3.append(DEV, "claude", SID, "main", a, INFO).ok); assert.ok(s3.append(DEV, "claude", SID, "main", b, INFO).ok);
+  assert.equal(fs.readFileSync(part(), "utf8"), line(1) + "\n" + line(2) + "\n");
+  // a damaged chunk index places nothing (and throws nothing): from 0
+  const c2 = JSON.parse(fs.readFileSync(cf, "utf8")); c2.parts.main.chunks = [null, ...c2.parts.main.chunks]; fs.writeFileSync(cf, JSON.stringify(c2)); fs.writeFileSync(part(), line(1) + "\n");
+  assert.deepEqual(mk().state(DEV).records[0].parts, [{ part: "main", gen: 0, committed: 0 }]);
+  assert.equal(fs.readFileSync(part(), "utf8"), "");
+  assert.ok(s3.append(DEV, "claude", SID, "main", a, INFO).ok); assert.ok(s3.append(DEV, "claude", SID, "main", b, INFO).ok);
+  // the file gone altogether: the same, from 0
+  fs.rmSync(part());
+  const s4 = mk(); assert.equal(s4.append(DEV, "claude", SID, "main", chunk(0, b.to, [line(3)]), INFO).committed, 0);
+  assert.equal(s4.quota(DEV).used, 0);
+  assert.ok(logs.filter((l) => /shorter than its cursor/.test(l)).length >= 1);
 });
 
 test("refused before anything is written: bad ids (no paths, one spelling), a bad hash, lines that are not one JSON object, an oversize line; never a path from the client", (t) => {
@@ -224,4 +346,19 @@ test("the Accept synced records switch: on by default, saved, audited when it ch
     const r = e.set(!on); assert.equal(r.ok, false); assert.equal(r.code, "env"); assert.equal(e.on(), on);
   }
   assert.equal(createAcceptSwitch({ file, env: "  " }).view().env, false, "an empty BYX_SYNC leaves it to the switch");
+});
+
+test("a damaged chunk index on a part that is not short: a resent range is 409 offset (never a TypeError), and the next append keeps only the good entries", (t) => {
+  const { s, part, mk } = rig(t);
+  const a = chunk(0, 0, [line(1)]), b = chunk(0, a.to, [line(2)]), c = chunk(0, b.to, [line(3)]);
+  assert.ok(s.append(DEV, "claude", SID, "main", a, INFO).ok); assert.ok(s.append(DEV, "claude", SID, "main", b, INFO).ok);
+  const cf = path.join(path.dirname(part()), "cursor.json"), cur = JSON.parse(fs.readFileSync(cf, "utf8"));
+  cur.parts.main.chunks = [cur.parts.main.chunks[0], null, "x", { from: 1 }, cur.parts.main.chunks[1]]; fs.writeFileSync(cf, JSON.stringify(cur));
+  const s2 = mk();
+  const again = s2.append(DEV, "claude", SID, "main", b, INFO); assert.equal(again.status, 409); assert.equal(again.code, "offset"); assert.equal(again.committed, b.to);
+  assert.ok(s2.append(DEV, "claude", SID, "main", c, INFO).ok, "an append from the committed offset still works");
+  const kept = JSON.parse(fs.readFileSync(cf, "utf8")).parts.main.chunks;
+  assert.ok(kept.every((e) => e && typeof e === "object" && Number.isSafeInteger(e.n)), JSON.stringify(kept));
+  assert.equal(s2.append(DEV, "claude", SID, "main", c, INFO).duplicate, true, "a retry of the newest chunk matches again");
+  assert.equal(fs.readFileSync(part(), "utf8"), [1, 2, 3].map((i) => line(i)).join("\n") + "\n");
 });

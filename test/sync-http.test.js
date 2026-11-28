@@ -69,7 +69,7 @@ test("Sync end to end: a Sync token appends to its own device's records and open
   const r1 = await put(a); assert.equal(r1.status, 200, r1.body); assert.equal(r1.json.committed, a.to);
   assert.equal((await put(a)).json.duplicate, true, "a retry is a 200 that writes nothing");
   const gap = await put(chunk(0, a.to + 9, [userLine("u2", "x")])); assert.equal(gap.status, 409); assert.equal(gap.json.code, "offset"); assert.equal(gap.json.committed, a.to);
-  assert.equal((await put(chunk(0, 0, ["not json"]))).status, 200, "a range already committed is a duplicate whatever it holds");
+  const other = await put(chunk(0, 0, ["not json"], a.to)); assert.equal(other.status, 409, "a committed range with other bytes is refused"); assert.equal(other.json.code, "offset"); assert.equal(other.json.committed, a.to);
   const secret = "ghp_" + "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7aB3dE6gH9";
   const b = chunk(0, a.to, [userLine("u2", "here is my token " + secret)]); const r2 = await put(b); assert.equal(r2.status, 200, r2.body); assert.equal(r2.json.redacted, 1);
   const stored = fs.readFileSync(path.join(s.data, "sync", deviceId, "claude-" + SID, "main.jsonl"), "utf8"); assert.ok(!stored.includes(secret), "never stored"); assert.match(stored, /\[redacted: github\]/);
