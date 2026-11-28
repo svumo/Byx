@@ -83,7 +83,7 @@ test("server.js answers HTTP from one route table, in the order the gate needs, 
   assert.ok(!/url\.pathname ===|pathname\.startsWith/.test(handler), "the request handler tests no paths itself");
   const t = /const ROUTES = createRouter\(\[([\s\S]*?)\n\], \{/.exec(code)[1];
   const keys = [...t.matchAll(/^ {2}\{ (path|prefix|match): ("[^"]*"|\/[^,]*\/),/gm)].map((m) => m[2]);
-  assert.deepEqual(keys, ['"/ver"', '"/api/v2/"', '"/api/projects"', '"/api/projects/new"', '"/api/library"', '"/api/library/item"', '"/api/terminals"', '"/api/servers"', '"/api/servers/detail"', '"/api/servers/add"', '"/api/servers/check"', "/^\\/v2\\/?$/", '"/"'], "the order of the table");
+  assert.deepEqual(keys, ['"/ver"', '"/api/hello"', '"/api/v2/"', '"/api/projects"', '"/api/projects/new"', '"/api/library"', '"/api/library/item"', '"/api/terminals"', '"/api/servers"', '"/api/servers/detail"', '"/api/servers/add"', '"/api/servers/check"', "/^\\/v2\\/?$/", '"/"'], "the order of the table");
   assert.ok(!/(path|prefix):\s*[^"\s]/.test(t), "every path in the table is a string literal (the release gate reads them from the source)");
 });
 

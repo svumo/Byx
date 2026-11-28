@@ -21,5 +21,17 @@ export function headState(data, busy = false) {
   const auditOnly = !!(data && data.profile === "desktop"), u = data && data.unlock, unlocked = !auditOnly && !!(u && u.enabled && u.unlocked);
   return { auditOnly, pill: !auditOnly, unlocked, lock: unlocked, lockDisabled: !!busy };
 }
+/** Paired devices (server: devices.js via GET /api/v2/security "devices"). The approval question the person answers after checking the code on the Desktop. */
+const osName = (os) => ({ windows: "Windows", macos: "macOS", linux: "Linux" })[String(os)] || "unknown OS";
+export const approveText = (p) => "Approve '" + String((p && p.name) || "") + "' (" + osName(p && p.os) + "), code " + String((p && p.code) || "") + "?";
+/** "Windows · paired 3 Nov · last seen 5 min ago" (never seen: "not used yet"). */
+export function deviceText(d, now = Date.now()) {
+  if (!d) return "";
+  const day = (ms) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return osName(d.os) + " · paired " + day(d.pairedAt) + " · " + (d.lastSeen ? "last seen " + ago(d.lastSeen, now) : "not used yet") + (d.autoAdded ? " · its machine is not in BYX_DEVICES: device access only, no browser console" : "");
+}
+/** A device whose 30 days are up: its next sign-in needs a fresh code from this Server's authenticator. */
+export const needsReconfirm = (d, now = Date.now()) => !!(d && d.reconfirmBy && d.reconfirmBy <= now);
+export const codeOk = (v) => /^\d{6}$/.test(String(v == null ? "" : v).replace(/\s/g, ""));
 export const RES_COLOR = { ok: "var(--live)", blocked: "var(--err)", failed: "var(--err)", rejected: "var(--err)", "rolled back": "var(--warn)", info: "var(--tx3)" };
 export const RES_TEXT = { ok: "ok", blocked: "blocked", failed: "failed", rejected: "rejected", "rolled back": "rolled back", info: "" };
