@@ -195,3 +195,96 @@ test("the 30-day re-confirm: the token endpoint refuses after 30 days until a fr
   for (let i = 0; i < 20; i++) sec.observeEvent({ type: "device", action: "refused", why: "token_expired", who: "me@example.com" });
   assert.equal(sec.list().length, 1);
 });
+
+// ---- in process: what a locked Server, plain http or an unreadable device file says, and in which order (review of B23: none of them may ever answer device_removed)
+test("gate: locked, plain http and an unreadable device file are said before any device_removed; a ticket socket is refused the same way; Private Network Access is for the app origin only", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-closed-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const KEY = Buffer.from("closed-secret-0123456789"), clock = { now: Date.UTC(2026, 10, 28, 12, 0, 0) }, totp = path.join(dir, "totp"), file = path.join(dir, "devices.json");
+  fs.writeFileSync(totp, b32encode(KEY) + "\n");
+  const whois = { "100.3.3.3": { login: "me@example.com", device: "laptop" }, "100.4.4.4": { login: "me@example.com", device: "gone" } };
+  const GONE = { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.4.4.4" }, HTTPS = { "x-forwarded-proto": "https" };
+  const rig = () => {
+    const paired = createPairing({ file, deviceList: ["laptop"], now: () => clock.now });
+    const gate = createGate({ logins: ["me@example.com"], devices: ["laptop"], paired, whois: (ip) => whois[ip], totpFile: totp, passkeysFile: path.join(dir, "pk.json"), httpsOrigin: "https://box.example.ts.net", now: () => clock.now });
+    const api = createDeviceApi({ pairing: paired, gate, readBody, sendJson, replyError, routes: R });
+    const call = async (method, url, headers = {}, body) => {
+      const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(body)]), { method, url, socket: { remoteAddress: "127.0.0.1" }, headers: { host: "box.example.ts.net", ...DESK, ...headers } });
+      const res = { statusCode: 200, headers: {}, body: "", setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(b) { this.body += b || ""; this.done(); } };
+      const done = new Promise((ok) => { res.done = ok; });
+      const d = gate.checkHttp(req);
+      if (d.type !== "allow") gate.reply(res, d); else if (d.route === "device") await api.handle(req, res, d.url, d); else sendJson(res, 200, { ok: true, route: d.route, via: d.via });
+      await done; let json = null; try { json = JSON.parse(res.body); } catch {} return { status: res.statusCode, json, headers: res.headers };
+    };
+    const upgrade = (ticket, headers = {}) => gate.checkUpgrade({ method: "GET", url: "/ws?ticket=" + ticket, socket: { remoteAddress: "127.0.0.1" }, headers: { host: "box.example.ts.net", origin: APP, ...DESK, ...headers } });
+    return { paired, gate, call, upgrade };
+  };
+  let g = rig();
+  // a device on the listed machine, and one paired from "gone" (auto-added) and then revoked: its machine is unlisted again, and it holds a token this Server made
+  const dev = newDevice(), s0 = g.paired.start({ name: "Laptop", os: "linux", publicKey: dev.publicKey }, whois["100.3.3.3"]), deviceId = g.paired.approve(s0.requestId).device.id;
+  const s1 = g.paired.start({ name: "Old", os: "linux", publicKey: newDevice().publicKey }, whois["100.4.4.4"]), oldId = g.paired.approve(s1.requestId).device.id;
+  const oldTok = g.paired.issue(oldId).token; assert.equal(g.paired.revoke(oldId).ok, true);
+  const ask = (h) => g.call("POST", R.challenge, { ...GONE, ...J, ...h }, JSON.stringify({ deviceId: oldId }));
+  const bearer = (h) => g.call("GET", "/api/terminals", { ...GONE, authorization: "Bearer " + oldTok, ...h });
+
+  // open and on https: the unlisted machine is told its device is gone (the shell then deletes its key and offers Link again)
+  assert.equal((await ask(HTTPS)).json.code, "device_removed");
+  assert.equal((await bearer(HTTPS)).json.code, "device_removed");
+  // plain http on a Server with an https address: plain_http, never device_removed
+  for (const r of [await ask({}), await bearer({})]) { assert.equal(r.status, 403); assert.equal(r.json.code, "plain_http"); }
+  // a ticket socket: refused over plain http, let in over https
+  assert.equal(g.upgrade(g.paired.issueTicket(deviceId).ticket).type, "deny", "plain http: no device socket even with a good ticket");
+  assert.equal(g.upgrade(g.paired.issueTicket(deviceId).ticket, HTTPS).type, "allow");
+  // Private Network Access: the app origin's preflight is told yes; another origin gets no CORS answer at all
+  const pna = { "access-control-request-method": "POST", "access-control-request-private-network": "true" };
+  const pre = await g.call("OPTIONS", R.challenge, { ...pna, origin: APP, ...HTTPS }); assert.equal(pre.status, 204); assert.equal(pre.headers["access-control-allow-private-network"], "true");
+  const evil = await g.call("OPTIONS", R.challenge, { ...pna, origin: "https://evil.example", ...HTTPS });
+  assert.notEqual(evil.status, 204); assert.equal(evil.headers["access-control-allow-private-network"], undefined); assert.equal(evil.headers["access-control-allow-origin"], undefined);
+  const plain = await g.call("OPTIONS", R.challenge, { "access-control-request-method": "POST", origin: APP, ...HTTPS }); assert.equal(plain.headers["access-control-allow-private-network"], undefined, "not asked, not told");
+
+  // a second factor that became unusable: the Server is locked, and says so before device_removed
+  fs.writeFileSync(totp, "not base32 at all!\n"); clock.now += 5000;
+  for (const r of [await ask(HTTPS), await bearer(HTTPS)]) { assert.equal(r.status, 401); assert.equal(r.json.code, "locked"); }
+  assert.equal(g.upgrade(g.paired.issueTicket(deviceId).ticket, HTTPS).type, "deny", "locked: no device socket even with a good ticket");
+  fs.writeFileSync(totp, b32encode(KEY) + "\n"); clock.now += 5000;
+  assert.equal((await ask(HTTPS)).json.code, "device_removed", "unlocked again");
+
+  // an unreadable devices.json (read at start): every device is told broken (503), the known one on its listed machine and the unlisted one alike
+  fs.writeFileSync(file, "{not json"); g = rig(); assert.equal(g.paired.broken(), true);
+  const known = await g.call("POST", R.challenge, { ...J, ...HTTPS }, JSON.stringify({ deviceId }));
+  assert.equal(known.status, 503); assert.equal(known.json.code, "broken");
+  const tok = await g.call("POST", R.token, { ...J, ...HTTPS }, JSON.stringify({ deviceId, challenge: "c".repeat(43), signature: dev.sign("token", deviceId, "c".repeat(43)) }));
+  assert.equal(tok.status, 503); assert.equal(tok.json.code, "broken");
+  for (const id of [deviceId, oldId]) { const r = await g.call("POST", R.challenge, { ...GONE, ...J, ...HTTPS }, JSON.stringify({ deviceId: id })); assert.equal(r.json.code, "broken", id); }
+  assert.notEqual((await bearer(HTTPS)).json?.code, "device_removed", "a token from before the restart is not ours any more: never device_removed");
+});
+
+test("Revoke keeps a machine's browser sockets while another device paired from it still allows it, and closes them (4401) with the last one", { timeout: 120000 }, async (t) => {
+  const a = newDevice(), b = newDevice(), now = Date.now();
+  const rec = (id, name, key) => ({ id, name, os: "windows", publicKey: key.publicKey, login: "me@example.com", tailnetDevice: "d-100-3-3-3", autoAdded: true, pairedAt: now, confirmedAt: now, lastSeen: null });
+  const s = await startServer(t, { prefix: "byx-pair3-", env: { BYX_DEVICES: "d-100-1-1-1" }, setup(home) {
+    fs.mkdirSync(path.join(home, "data"), { recursive: true });
+    fs.writeFileSync(path.join(home, "data", "devices.json"), JSON.stringify({ v: 1, devices: [rec("devFirst0001", "First", a), rec("devSecond001", "Second", b)] }));
+  } });
+  const desk = (method, p, headers = {}, body) => request(s.port, method, p, { ...DESK, ...headers }, body);
+  // the first device's own socket (a token, then a ticket)
+  const c = await desk("POST", R.challenge, J, JSON.stringify({ deviceId: "devFirst0001" })); assert.equal(c.status, 200, c.body);
+  const tk = await desk("POST", R.token, J, JSON.stringify({ deviceId: "devFirst0001", challenge: c.json.challenge, signature: a.sign("token", "devFirst0001", c.json.challenge) })); assert.equal(tk.status, 200, tk.body);
+  const ticket = (await desk("POST", R.wsTicket, { authorization: "Bearer " + tk.json.token, ...J }, "{}")).json.ticket;
+  const devWs = wsConnect(s.port, "/ws?ticket=" + ticket, { origin: APP, cookie: "", headers: DESK });
+  await new Promise((ok, no) => { devWs.on("open", ok); devWs.on("error", no); });
+  const devClosed = new Promise((ok) => devWs.on("close", (code) => ok(code)));
+  // a browser on that machine, unlocked, with its socket open
+  const un = await request(s.port, "POST", "/unlock", { ...DESK, "x-forwarded-proto": "https", "content-type": "application/x-www-form-urlencoded" }, "code=" + await freshCode(s));
+  const cookie = /byx_step=[^;]+/.exec([].concat(un.headers["set-cookie"] || []).join(";")); assert.ok(cookie, "unlocked on the paired machine: " + un.status);
+  const browserWs = wsConnect(s.port, "/ws", { cookie: cookie[0], headers: DESK });
+  await new Promise((ok, no) => { browserWs.on("open", ok); browserWs.on("error", no); });
+  let browserCode = null; const browserClosed = new Promise((ok) => browserWs.on("close", (code) => { browserCode = code; ok(code); }));
+
+  assert.equal((await s.req("POST", "/api/v2/security/devices/revoke", J, JSON.stringify({ id: "devFirst0001" }))).status, 200);
+  assert.equal(await devClosed, 4401, "the revoked device's own socket is closed");
+  await sleep(300);
+  assert.equal(browserCode, null, "the browser socket stays: the second device still keeps its machine in");
+  assert.equal(browserWs.readyState, 1);
+  assert.equal((await s.req("POST", "/api/v2/security/devices/revoke", J, JSON.stringify({ id: "devSecond001" }))).status, 200);
+  assert.equal(await browserClosed, 4401, "the last one gone: the machine's browser socket is closed");
+});
