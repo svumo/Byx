@@ -112,3 +112,19 @@ test("start at login (spec 4.4): the official autostart plugin starting Byx with
   assert.match(main, /let tray_only = std::env::args\(\)\.any\(\|a\| a == "--tray"\)/, "--tray starts without the window");
   assert.equal(main.match(/\.enable\(\)/g).length, 1, "enabled in one place only: set_login_start, which the tray item and the Settings switch call");
 });
+
+test("only the shell's Quit sends the quit line; any other app exit is a bare EOF, so tmux chats outlive it", () => {
+  const main = rust("main.rs"), eng = rust("engine.rs"), pol = rust("policy.rs");
+  assert.match(pol, /pub const QUIT_LINE: &\[u8\] = b"quit\\n";/);
+  assert.match(fs.readFileSync(path.join(__dirname, "..", "src", "desktop", "startup.ts"), "utf8"), /export const QUIT_LINE = "quit";/, "the shell and the engine agree on the line");
+  // the line is written in one place, behind the quit flag
+  assert.strictEqual((eng.match(/QUIT_LINE/g) || []).length, 1);
+  assert.match(eng, /if quit_line \{ let _ = s\.write_all\(policy::QUIT_LINE\)/);
+  assert.match(eng, /pub fn quit\(&self, grace: Duration\) \{\s*self\.end\(grace, true\);/);
+  assert.match(eng, /pub fn stop\(&self, grace: Duration\) \{\s*self\.end\(grace, false\);/);
+  // quit() (asked first) is the one caller of Engine::quit; RunEvent::Exit only stops
+  assert.deepStrictEqual(main.match(/\.quit\(QUIT_GRACE\)/g), [".quit(QUIT_GRACE)"]);
+  assert.match(main.slice(main.indexOf("fn quit(app: &AppHandle)")), /^fn quit\(app: &AppHandle\) \{[\s\S]*?confirm_quit[\s\S]*?e\.quit\(QUIT_GRACE\)/);
+  const exit = main.slice(main.indexOf("RunEvent::Exit =>"));
+  assert.match(exit.slice(0, 200), /e\.stop\(QUIT_GRACE\)/);
+});

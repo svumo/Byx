@@ -155,8 +155,10 @@ const orphanCount = () => { try { return TERMS.orphans().length; } catch { retur
 const runningChats = () => TERMS.list().filter((t) => t.live).length + orphanCount();
 function stopChats() {
   let n = 0;
+  // the orphans are read before any live chat is stopped: a tmux chat stopped here must not be counted again as an orphan
+  let orphans = []; try { orphans = TERMS.orphans(); } catch { /* no tmux */ }
   for (const t of TERMS.list()) { if (!t.live) continue; try { TERMS.kill(t.id); n++; } catch (e) { log("quit: could not stop " + t.id + ": " + String((e && e.message) || e).slice(0, 200)); } }
-  try { for (const o of TERMS.orphans()) if (TERMS.stopOrphan(o.name)) n++; } catch { /* no tmux */ }
+  for (const o of orphans) { try { if (TERMS.stopOrphan(o.name)) n++; } catch { /* no tmux */ } }
   return n;
 }
 if (DESKTOP) STARTUP.stopOnStdinEnd(process.stdin, (why, quit) => { log("stdin " + why + (quit ? ": the app quit, stopping" : " without a quit: the app went, stopping")); const n = quit ? stopChats() : 0; if (n) log("quit: stopped " + n + " chat" + (n === 1 ? "" : "s")); setTimeout(() => process.exit(0), n ? 250 : 0); });

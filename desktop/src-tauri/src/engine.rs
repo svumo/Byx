@@ -154,9 +154,19 @@ impl Engine {
         self.state.lock().unwrap().child.is_some()
     }
 
-    /// Stops the engine for good: the line "quit" (this is Quit, not the shell dying: the engine stops its chats too, server.js), then stdin is closed (EOF is
-    /// the engine's signal to stop), then after `grace` it is killed. Safe to call twice.
+    /// Quit (only the shell's confirmed Quit, main.rs quit()): the line "quit", so the engine stops its chats too, tmux ones included (server.js), then
+    /// as stop(). Safe to call twice; a call after stop() or quit() sends nothing.
+    pub fn quit(&self, grace: Duration) {
+        self.end(grace, true);
+    }
+
+    /// Stops the engine for good without the quit line: stdin is closed (a bare EOF, the engine's signal to stop; tmux chats live on, as when the shell
+    /// dies), then after `grace` it is killed. Every app exit that did not come through Quit (RunEvent::Exit) uses this. Safe to call twice.
     pub fn stop(&self, grace: Duration) {
+        self.end(grace, false);
+    }
+
+    fn end(&self, grace: Duration, quit_line: bool) {
         let (child, stdin, grace) = {
             let mut s = self.state.lock().unwrap();
             s.quitting = true;
@@ -164,7 +174,9 @@ impl Engine {
             self.changed.notify_all();
             (s.child.clone(), s.stdin.take(), grace)
         };
-        if let Some(mut s) = stdin { let _ = s.write_all(b"quit\n").and_then(|_| s.flush()); }      // dropped here: EOF
+        if let Some(mut s) = stdin {
+            if quit_line { let _ = s.write_all(policy::QUIT_LINE).and_then(|_| s.flush()); }
+        }      // dropped here: EOF
         if let Some(c) = child {
             let deadline = Instant::now() + grace;
             while Instant::now() < deadline && matches!(c.try_wait(), Ok(None)) { std::thread::sleep(Duration::from_millis(50)); }

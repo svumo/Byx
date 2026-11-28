@@ -119,7 +119,7 @@ fn quit(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         if !confirm_quit(&app) { QUITTING.store(false, Ordering::SeqCst); return; }
-        if let Some(e) = app.try_state::<Arc<engine::Engine>>() { e.stop(QUIT_GRACE); }
+        if let Some(e) = app.try_state::<Arc<engine::Engine>>() { e.quit(QUIT_GRACE); }
         app.exit(0);
     });
 }
@@ -236,6 +236,8 @@ fn main() {
             RunEvent::ExitRequested { api, code, .. } => {
                 if code.is_none() { api.prevent_exit(); }
             }
+            // any exit: a bare EOF (after Quit the engine has already had its quit line and stopped; this then sends nothing). An exit that did not
+            // come through Quit asked nobody, so it must not stop tmux chats.
             RunEvent::Exit => {
                 if let Some(e) = app.try_state::<Arc<engine::Engine>>() { e.stop(QUIT_GRACE); }
             }
