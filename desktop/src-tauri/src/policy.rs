@@ -86,7 +86,10 @@ pub fn is_app_url(scheme: &str, host: Option<&str>) -> bool {
 
 /// The commands the window may call (spec 6: one allow-list). build.rs generates a permission for each (AppManifest::commands), the main capability grants
 /// exactly these, and the isolation app (desktop/isolation) passes no other command name on. main.rs registers the same set.
-pub const COMMANDS: [&str; 4] = ["open_external", "start_at_login", "set_start_at_login", "quit_app"];
+pub const COMMANDS: [&str; 5] = ["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control"];
+
+/// What the window's own title bar may ask of its window (window_control; the window has no OS frame): the three buttons and dragging. Nothing else.
+pub const WINDOW_ACTIONS: [&str; 4] = ["minimize", "toggle_maximize", "close", "drag"];
 
 /// The longest link the shell opens in the system browser.
 pub const EXTERNAL_MAX: usize = 2048;
@@ -458,7 +461,8 @@ mod tests {
 
     #[test]
     fn the_allow_list() {
-        assert_eq!(COMMANDS, ["open_external", "start_at_login", "set_start_at_login", "quit_app"]);
+        assert_eq!(COMMANDS, ["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control"]);
+        assert_eq!(WINDOW_ACTIONS, ["minimize", "toggle_maximize", "close", "drag"]);
     }
 
     #[test]

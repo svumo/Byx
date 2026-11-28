@@ -52,6 +52,8 @@ fn build_window(app: &AppHandle, focused: bool) -> Option<tauri::WebviewWindow> 
     let (w, h) = first_size(app);
     WebviewWindowBuilder::new(app, "main", WebviewUrl::App("v2/index.html".into()))
         .title("Byx")
+        // no OS frame: the console draws its own title bar (web/src/ui/titleBar.js) with the three window buttons, which call window_control
+        .decorations(false)
         .inner_size(w, h)
         .center()
         .focused(focused)
@@ -251,6 +253,20 @@ fn quit_app(app: AppHandle) {
     quit(&app);
 }
 
+/// The console's own title bar (the window has no OS frame): minimise, maximise or restore, close (to the tray, as the frame's close did) and dragging the
+/// window by the bar. Only policy::WINDOW_ACTIONS; a sync command, so it runs on the main thread, where moving and sizing windows has to happen.
+#[tauri::command]
+fn window_control(window: tauri::WebviewWindow, action: String) -> Result<(), String> {
+    let done = match action.as_str() {
+        "minimize" => window.minimize(),
+        "toggle_maximize" => if window.is_maximized().unwrap_or(false) { window.unmaximize() } else { window.maximize() },
+        "close" => window.close(),
+        "drag" => window.start_dragging(),
+        _ => return Err("not a window action".into()),
+    };
+    done.map_err(|e| e.to_string())
+}
+
 fn on_engine_event(app: &AppHandle, ev: engine::Event, tray_only: bool) {
     let tip = |t: &str| {
         if let Some(tray) = app.tray_by_id("main") { let _ = tray.set_tooltip(Some(t)); }
@@ -299,7 +315,7 @@ fn main() {
         // endpoint and public key from tauri.conf.json (plugins.updater); used from Rust only (update.rs), the window has no updater permission
         .plugin(tauri_plugin_updater::Builder::new().build())
         // the allow-list: exactly policy::COMMANDS (build.rs and capabilities/default.json grant the same set)
-        .invoke_handler(tauri::generate_handler![open_external, start_at_login, set_start_at_login, quit_app])
+        .invoke_handler(tauri::generate_handler![open_external, start_at_login, set_start_at_login, quit_app, window_control])
         .setup(move |app| {
             let eng = Arc::new(engine::Engine::new(engine::Layout::new(app.handle())?)?);
             app.manage(Arc::clone(&eng));
