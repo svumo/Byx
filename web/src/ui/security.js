@@ -7,7 +7,7 @@ import { menuButton } from "../components.js";
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { getJson, postJson } from "../lib/socket.js";
-import { clock, unlockText, aboutText, confirmOk, CONFIRM_WORDS, RES_COLOR, RES_TEXT } from "../lib/securityData.js";
+import { clock, unlockText, aboutText, confirmOk, headState, CONFIRM_WORDS, RES_COLOR, RES_TEXT } from "../lib/securityData.js";
 
 export function createSecurity({ getState }) {
   let data = null, err = "", loading = false, timer = 0, asking = false, showList = false, done = null, busy = false, typed = "", typedCode = "";
@@ -43,13 +43,14 @@ export function createSecurity({ getState }) {
     err = (r && r.error) || "The panic switch did not run."; draw();
   }
 
+  // Every draw sets both from headState, so "Lock now" comes back whenever the state allows it again (never left hidden by an earlier draw).
   function drawPill() {
-    if (auditOnly()) { pill.hidden = true; lockBtn.hidden = true; sub.textContent = "What has happened"; return; }
-    pill.hidden = false; sub.textContent = "Who is unlocked, and what has happened";
-    const u = data && data.unlock, ok = !!(u && u.enabled && u.unlocked);
-    pill.className = "sc-pill" + (ok ? " sc-pill--ok" : "");
-    clear(pill); put(pill, icon("lock", 14), unlockText(u));
-    lockBtn.hidden = !ok; lockBtn.disabled = busy;
+    const st = headState(data, busy);
+    pill.hidden = !st.pill; lockBtn.hidden = !st.lock; lockBtn.disabled = st.lockDisabled;
+    sub.textContent = st.auditOnly ? "What has happened" : "Who is unlocked, and what has happened";
+    if (st.auditOnly) return;
+    pill.className = "sc-pill" + (st.unlocked ? " sc-pill--ok" : "");
+    clear(pill); put(pill, icon("lock", 14), unlockText(data && data.unlock));
   }
   const row = (e) => h("div", { class: "sc-row" }, h("span", { class: "sc-at mono" }, clock(e.at)),
     h("div", { class: "sc-what" }, h("span", { class: "sc-t" }, e.what), e.who ? h("span", { class: "sc-who" }, e.who) : null),

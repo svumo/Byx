@@ -11,7 +11,7 @@ export const loadTerminals = async () => { const j = await getJson("/api/termina
 export const loadPrompts = async () => { const j = await getJson("/api/v2/prompts"); return j && j.ok ? j.prompts || [] : null; };
 export const savePrompt = (id, title, body) => postJson("/api/v2/prompts", id ? { op: "update", id, title, body } : { op: "create", title, body });
 export const deletePrompt = (id) => postJson("/api/v2/prompts", { op: "delete", id });
-export const loadMcp = async () => { const j = await getJson("/api/v2/mcp"); return j && j.ok ? j.servers || [] : null; };
+export const loadMcp = async () => { const j = await getJson("/api/v2/mcp"); return j && j.ok ? { servers: j.servers || [], file: typeof j.file === "string" ? j.file : "" } : null; };      // file: where the server reads the list (BYX_MCP, or the profile's own default)
 export const loadLibrary = async () => { const j = await getJson("/api/library"); return j && j.ok ? j : null; };
 export const loadLibraryItem = async (type, id) => getJson("/api/library/item?type=" + encodeURIComponent(type) + "&id=" + encodeURIComponent(id));
 export const terminalAction = (action, id) => postJson("/api/terminals/" + action, { id });
