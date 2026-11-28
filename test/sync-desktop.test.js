@@ -82,7 +82,7 @@ test("Byx Desktop syncs its Local sessions to a Linked Server: cleaned first, pi
   const st = await request(s.port, "POST", R.pairStart, { ...DESK, ...J }, JSON.stringify({ name: "Laptop", os: "linux", publicKey: dev.publicKey })); assert.equal(st.status, 200, st.body);
   assert.equal((await s.req("POST", "/api/v2/security/devices/approve", J, JSON.stringify({ id: st.json.requestId, code: await freshCode(s) }))).status, 200);
   const deviceId = (await request(s.port, "GET", R.pairStatus + "?id=" + st.json.requestId, DESK)).json.deviceId;
-  const stored = (sid) => { try { return fs.readFileSync(path.join(s.data, "synced", deviceId, "claude-" + sid, "main.jsonl"), "utf8"); } catch { return ""; } };
+  const stored = (sid) => { try { return fs.readFileSync(path.join(s.data, "sync", deviceId, "claude-" + sid, "main.jsonl"), "utf8"); } catch { return ""; } };
   const serverState = async () => { const c = await request(s.port, "POST", R.challenge, { ...DESK, ...J }, JSON.stringify({ deviceId })); const tk = await request(s.port, "POST", R.token, { ...DESK, ...J }, JSON.stringify({ deviceId, challenge: c.json.challenge, signature: dev.sign("token", deviceId, c.json.challenge), scope: "sync" })); return (await request(s.port, "GET", P.SYNC_ROUTES.state, { ...DESK, authorization: "Bearer " + tk.json.token, "byx-sync": "1" })).json; };
 
   let files = null;
@@ -112,7 +112,7 @@ test("Byx Desktop syncs its Local sessions to a Linked Server: cleaned first, pi
   assert.ok(sent().every((r) => !("x-byx-launch" in r.headers) && /^Bearer byxs1\./.test(r.headers.authorization) && r.headers["byx-sync"] === "1"), "a Sync token, never the launch secret");
   const audit = async () => (await s.req("GET", "/api/v2/security")).json.audit.map((e) => e.what);
   assert.ok(!(await audit()).some((w) => /Secrets redacted on arrival/.test(w)), "the Desktop cleaned it before sending");
-  assert.ok(fs.existsSync(path.join(s.data, "synced", deviceId, "images", PICTURE_SHA + ".png")), "the picture is there, by its hash");
+  assert.ok(fs.existsSync(path.join(s.data, "sync", deviceId, "images", PICTURE_SHA + ".png")), "the picture is there, by its hash");
   const meta = (await s.req("GET", "/api/v2/synced")).json.records.find((r) => r.sid === SID_A); assert.equal(meta.name, "Chat t1"); assert.equal(meta.cli, "claude");
   // the choice and the cursor: owner-only files of the engine's, not the window's storage
   const outDir = path.join(d.data, "sync-out");
