@@ -16,17 +16,17 @@ require("./helpers/chrome-dir");
 
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "byx-dstart-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 
-test("takeLaunchSecret: deletes BYX_LAUNCH_SECRET from env (also when refused), keeps it in memory, and never puts it in an error", () => {
-  const good = "x".repeat(32), env = { BYX_LAUNCH_SECRET: good, OTHER: "1" };
+test("takeLaunchSecret: deletes BYX_LAUNCH_SECRET from env (also when refused), keeps it in memory, takes only 64 hex characters, and never puts it in an error", () => {
+  const good = "0123456789abcdef".repeat(4), env = { BYX_LAUNCH_SECRET: good, OTHER: "1" };
   assert.equal(ST.takeLaunchSecret(env), good); assert.ok(!("BYX_LAUNCH_SECRET" in env), "gone from env at once"); assert.equal(env.OTHER, "1");
   assert.equal(ST.launchSecret(), good, "the getter the local gate reads");
-  for (const bad of [undefined, "", "short-secret-" + "q".repeat(18), "z".repeat(513), "\u00e9".repeat(16), "with a space " + "w".repeat(30), "tab\t" + "w".repeat(30)]) {
+  for (const bad of [undefined, "", "short-secret-" + "q".repeat(18), "z".repeat(1025), "x".repeat(32), "a".repeat(63), "a".repeat(65), "g".repeat(64), "a".repeat(62) + "\u00e9", " " + "a".repeat(63)]) {
     const e2 = bad === undefined ? {} : { BYX_LAUNCH_SECRET: bad };
     assert.throws(() => ST.takeLaunchSecret(e2), (e) => e.code === "no_secret" && /Refusing to start/.test(e.message) && (!bad || !e.message.includes(bad)), JSON.stringify(bad && bad.slice(0, 20)));
     assert.ok(!("BYX_LAUNCH_SECRET" in e2), "deleted even when refused");
   }
   assert.equal(ST.launchSecret(), good, "a refused later value never replaces the one read at startup");
-  assert.ok(ST.takeLaunchSecret({ BYX_LAUNCH_SECRET: "z".repeat(512) }), "up to 512 visible ASCII characters (it travels in a header)");
+  assert.ok(ST.takeLaunchSecret({ BYX_LAUNCH_SECRET: "ABCDEF0123456789".repeat(4) }), "upper-case hex is hex too");
 });
 
 test("child-env drops BYX_LAUNCH_SECRET from every child (the second net)", () => {
