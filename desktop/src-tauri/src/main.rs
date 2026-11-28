@@ -158,6 +158,22 @@ fn on_engine_event(app: &AppHandle, ev: engine::Event, tray_only: bool) {
     }
 }
 
+/// The app's context with the window CSP's frame-src narrowed to the isolation frame's own origin (policy::csp_with_frame_src). tauri.conf.json says
+/// frame-src 'none'; the frame's schema is made at build time and is known only here, so this swaps in exactly that origin and nothing else. If the
+/// schema cannot be read, frame-src stays 'none' (the isolation frame, and so every command, then fails closed).
+fn context() -> tauri::Context<tauri::Wry> {
+    let mut ctx = tauri::generate_context!();
+    let src = match ctx.pattern() {
+        tauri::Pattern::Isolation { schema, .. } => policy::isolation_frame_src(schema, cfg!(windows)),
+        _ => None,
+    };
+    if let Some(src) = src {
+        let sec = &mut ctx.config_mut().app.security;
+        if let Some(tauri::utils::config::Csp::Policy(p)) = sec.csp.as_mut() { *p = policy::csp_with_frame_src(p, &src); }
+    }
+    ctx
+}
+
 fn main() {
     // --tray: start without the window (what "start at login" will use)
     let tray_only = std::env::args().any(|a| a == "--tray");
@@ -199,7 +215,7 @@ fn main() {
         .on_window_event(|w, ev| {
             if let WindowEvent::CloseRequested { .. } = ev { let _ = w.destroy(); }
         })
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("byx desktop: could not build the app")
         .run(|app, ev| match ev {
             // the last window closing is not a reason to exit; only Quit (app.exit) is

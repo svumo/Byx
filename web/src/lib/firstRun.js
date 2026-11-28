@@ -3,6 +3,7 @@
 //   firstRunOn(mode)                       true only for Byx Desktop's bundled console (transport.js transportMode() === "desktop")
 //   CLIS / cliCards(answer, os)            the three CLI cards: found with its version, or not found with the official install command and link, in the order the engine sent
 //   folderNeeded(mode, store)              the first chat on Desktop needs a folder picked on purpose (no default to home); afterwards the last one used is kept
+//                                          (noteFolderPicked; also kept in memory for the page, so a webview with no working localStorage can still start chats)
 //   safeExternal(url)                      the https URL a link may open in the system browser, else "" (the shell checks it again, desktop/src-tauri/src/policy.rs external_url)
 //   openExternal(url, win)                 hands it to the shell's one command for that (open_external); false when it was not sent
 //   linksOutside(doc, win)                 Desktop: a click on a link to another site opens it in the system browser (https only) instead of in the app's window, which may not leave
@@ -47,12 +48,17 @@ export function cliCards(answer, os = "win") {
 export const anyFound = (cards) => cards.some((c) => c.found);
 
 const PICKED = "byx.v2.folderPicked";
+// The pick, for this page's life, too: with no localStorage (missing, or it throws) the stored flag can never be read back, and without this no chat could
+// ever be started on Desktop. A pick then lasts until the window reloads.
+let pickedHere = false;
 /** True while Desktop's first chat still needs a folder picked on purpose. A Server keeps its default folder as before. */
 export function folderNeeded(mode, store) {
-  if (!firstRunOn(mode)) return false;
+  if (!firstRunOn(mode) || pickedHere) return false;
   try { return !store || store.getItem(PICKED) !== "1"; } catch { return true; }
 }
-export function noteFolderPicked(store) { try { if (store) store.setItem(PICKED, "1"); } catch { /* private storage: asked again next time */ } }
+export function noteFolderPicked(store) { pickedHere = true; try { if (store) store.setItem(PICKED, "1"); } catch { /* no storage: kept for this page only */ } }
+/** Tests only: forget the in-memory pick. */
+export function forgetFolderPickedHere() { pickedHere = false; }
 
 /** The URL a link may open outside the app: https only, a real host name (no IP address, no localhost, no user:password), at most 2048 characters. Else "". */
 export function safeExternal(url) {

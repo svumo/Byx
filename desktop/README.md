@@ -61,6 +61,9 @@ every crate and takes several minutes. `cargo test` in `src-tauri/` runs the she
   `policy::external_url`'s check (the console checks first, `web/src/lib/firstRun.js`). The command allow-list is `policy::COMMANDS`, `build.rs`
   (`AppManifest::commands`), `generate_handler!` and `capabilities/default.json`, kept equal by `test/desktop-config.test.js`. The isolation pattern is
   on; `freezePrototype` is off because the bundled xterm.js throws at load with a frozen `Object.prototype` (the test says when it can go on).
+  The CSP's `frame-src` allows only the isolation frame's own origin: `tauri.conf.json` says `'none'`, and at start `main.rs` `context()` swaps in
+  that origin (`http://isolation-<id>.localhost` on Windows, `isolation-<id>:` elsewhere; the id is made at build time). Tauri adds it only to
+  `default-src`, which a `frame-src` overrides, so it has to be named there.
 - First run (desktop only): New chat shows which of claude, codex and copilot are installed (`GET /api/v2/clis`, `src/desktop/clis.ts`), with the
   official install command and link for a missing one and "Check again"; nothing is installed. The first chat needs a folder picked on purpose.
 
