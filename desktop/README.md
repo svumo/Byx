@@ -4,7 +4,7 @@ The Tauri v2 shell of Byx Desktop: a tray app whose window shows the bundled Web
 computer with the official Node binary bundled next to it. Design: process architecture and lifecycle (the shell spawns and supervises the
 engine, closing the window goes to the tray, Quit stops the engine).
 
-Status: internal Windows and macOS (Intel) builds, unsigned (Windows) and ad-hoc signed (macOS). The shell starts the engine on its desktop profile (`BYX_PROFILE=desktop`) and hands the window's
+Status: internal Windows and macOS (Intel) builds, unsigned (Windows) and ad-hoc signed (macOS); Linux `.deb` and `.rpm` build and run (milestone M7). The shell starts the engine on its desktop profile (`BYX_PROFILE=desktop`) and hands the window's
 console the engine's address and per-launch secret; the shell keeps a connection of its own for native notifications.
 
 ## What is here
@@ -55,6 +55,23 @@ ditto -c -k --keepParent "src-tauri/target/release/bundle/macos/Byx Desktop.app"
 bundled Node 24's own minimum). An unsigned or ad-hoc signed app downloaded from elsewhere is quarantined: open it with right-click, Open (or
 `xattr -dr com.apple.quarantine` on it). A copy built on the Mac is not quarantined.
 
+## Build (Linux)
+
+Releases are built by `scripts/release/release.js build linux` on an Ubuntu 22.04 host or container (RELEASING.md, "One-time setup"). By hand,
+on Ubuntu 22.04 with Node 24 and Rust:
+
+```
+sudo apt install build-essential pkg-config file libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
+cd desktop
+npm ci
+node scripts/assemble.js
+npx tauri build --bundles deb,rpm
+```
+
+The packages land in `src-tauri/target/release/bundle/deb/` and `.../rpm/`. The `.deb` is gzip; the release build repacks it with xz
+(`dpkg-deb -Zxz`) to get under 40 MB. Installed, the shell is `/usr/bin/byx-desktop` and node and the engine are under
+`/usr/lib/Byx Desktop/`.
+
 ## How it runs
 
 - Data: `%LOCALAPPDATA%\Byx Desktop` (macOS `~/Library/Application Support/Byx Desktop`, Linux `~/.local/share/byx-desktop`), never a Server's
@@ -78,7 +95,8 @@ bundled Node 24's own minimum). An unsigned or ad-hoc signed app downloaded from
   only) and, when any do, asks "N chats are running. Quit stops them." (Quit / Cancel; on macOS and Linux "them too", since tmux would otherwise
   keep them). Then it writes the line `quit` to the engine's stdin and closes it, waits up to 3 s for it to stop, then kills it. On that
   line the engine stops its chats (tmux sessions included) before it exits. Only this confirmed Quit sends `quit`: any other exit of the app (or an
-  update) only closes stdin, so tmux chats keep running. On Windows the engine runs in a job object, so its PTYs end with it, and the engine ends if the shell dies.
+  update) only closes stdin, so tmux chats keep running. On Windows the engine runs in a job object, so its PTYs end with it, and the engine ends if the shell dies. On Linux the engine ends if the shell dies too (its stdin closes), but chats run in tmux (socket
+  `byx-desktop` under `<data>/terminals/tmux`): they outlive an engine crash and an in-app update (`Engine::stop_for_update` only closes stdin), and the next engine re-attaches them.
 - macOS: an app started from Finder, the Dock or `open` gets launchd's bare PATH and no locale. At start the shell reads the PATH of the
   person's login shell once (`$SHELL -l -i`, 5 s at most), so CLIs under nvm or a custom npm prefix are found. The engine's PATH keeps the
   login shell's and the person's own entries first, then `~/.local/bin`, Homebrew and MacPorts ahead of the system folders, then the bundled node's folder (for

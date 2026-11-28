@@ -172,17 +172,39 @@ impl Engine {
         self.end(grace, false);
     }
 
+    /// Stops the engine for an in-app update: ONLY closes stdin (then kills after `grace`), and never sends the "quit" line, so chats running in
+    /// tmux keep running and the new engine re-attaches them after the restart (owner decision Q9). On Windows (no tmux) the chats still end with
+    /// the engine's job. test/desktop-config.test.js checks that this path never writes "quit".
+    pub fn stop_for_update(&self, grace: Duration) {
+        self.shut(grace);
+    }
+
+    /// Quit's and stop's way down: the quit line first when it is Quit (the only place it is written), then the common stop.
     fn end(&self, grace: Duration, quit_line: bool) {
-        let (child, stdin, grace) = {
-            let mut s = self.state.lock().unwrap();
-            s.quitting = true;
-            s.conn = None;
-            self.changed.notify_all();
-            (s.child.clone(), s.stdin.take(), grace)
-        };
-        if let Some(mut s) = stdin {
+        if let Some(mut s) = self.take_stdin() {
             if quit_line { let _ = s.write_all(policy::QUIT_LINE).and_then(|_| s.flush()); }
         }      // dropped here: EOF
+        self.wait_or_kill(grace);
+    }
+
+    /// The common stop: mark quitting, close stdin, wait up to `grace`, then kill. Writes nothing to the engine.
+    fn shut(&self, grace: Duration) {
+        drop(self.take_stdin());      // EOF
+        self.wait_or_kill(grace);
+    }
+
+    /// Marks the engine as stopping for good and takes its stdin (closed when the caller drops it). Writes nothing.
+    fn take_stdin(&self) -> Option<ChildStdin> {
+        let mut s = self.state.lock().unwrap();
+        s.quitting = true;
+        s.conn = None;
+        self.changed.notify_all();
+        s.stdin.take()
+    }
+
+    /// After stdin is closed: waits up to `grace` for the engine to stop, then kills it, then closes the job (Windows). Writes nothing.
+    fn wait_or_kill(&self, grace: Duration) {
+        let child = self.state.lock().unwrap().child.clone();
         if let Some(c) = child {
             let deadline = Instant::now() + grace;
             while Instant::now() < deadline && matches!(c.try_wait(), Ok(None)) { std::thread::sleep(Duration::from_millis(50)); }

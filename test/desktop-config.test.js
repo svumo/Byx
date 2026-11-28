@@ -273,3 +273,54 @@ test("macOS: the .app is ad-hoc signed for 13.5 and up (the bundled node's minim
   assert.match(rust("engine.rs"), /match login_shell_path\(\) \{ Some\(p\) => format!\("\{p\}:\{\}"/);
   assert.match(rust("main.rs"), /RunEvent::Reopen \{ has_visible_windows: false, \.\. \} => open_window\(app\)/);
 });
+
+test("Linux packages: tmux is a dependency (chats outlive the engine), and the Depends list stays this one (dpkg -i and rpm -U fetch nothing new)", () => {
+  const min = /MIN_VERSION\s*=\s*\[(\d+),\s*(\d+)\]/.exec(fs.readFileSync(path.join(__dirname, "..", "src", "terminals", "tmux.ts"), "utf8"));
+  assert.ok(min, "src/terminals/tmux.ts MIN_VERSION");
+  assert.deepEqual(conf.bundle.linux.deb.depends, ["tmux (>= " + min[1] + "." + min[2] + ")"], "the oldest tmux the engine uses (older: node-pty, and chats end with the engine)");
+  // the rpm bundler writes a Requires string as one package name ("tmux >= 3.2" would need a package of that name), so the rpm cannot say the
+  // version; every rpm distribution with webkit2gtk-4.1 ships tmux 3.2 or newer
+  assert.deepEqual(conf.bundle.linux.rpm.depends, ["tmux"]);
+  assert.equal(conf.bundle.linux.deb.compression, undefined, "the .deb is repacked with xz by the release build (scripts/release/lib.js), not by the bundler");
+  const L = require("../scripts/release/lib");
+  assert.deepEqual(L.artefacts("linux", "1.4.0").flatMap((a) => a.keys), ["linux-x86_64-deb", "linux-x86_64-rpm"], "the keys the updater looks up for a .deb and an .rpm install");
+});
+
+test("Linux updates install through pkexec only: the shell's own install, never the plugin's zenity or sudo fallback", () => {
+  const u = rust("update.rs");
+  assert.match(u, /Command::new\("\/usr\/bin\/pkexec"\)\.arg\(how\.tool\)\.arg\(how\.arg\)\.arg\(&file\)/);
+  assert.match(u, /#\[cfg\(not\(target_os = "linux"\)\)\]\s*let done = update\.install\(&bytes\)/, "the plugin installs everywhere but Linux");
+  assert.doesNotMatch(u.replace(/^\s*\/\/.*$/gm, ""), /Command::new\("(sudo|zenity|kdialog)"\)/);
+  const p = rust("policy.rs");
+  assert.match(p, /tool: "\/usr\/bin\/dpkg", arg: "-i", ext: "deb"/);
+  assert.match(p, /tool: "\/usr\/bin\/rpm", arg: "-U", ext: "rpm"/);
+  assert.ok(u.indexOf("linux_plan(&bytes)") < u.indexOf("e.stop_for_update(QUIT_GRACE)"), "the package is checked before the engine (and the chats) are stopped");
+});
+
+/** The body of fn name in Rust source src (from its opening brace to the matching closing one). */
+function rustFnBody(src, name) {
+  const at = src.search(new RegExp("fn " + name + "\\s*\\("));
+  assert.ok(at >= 0, "fn " + name);
+  const open = src.indexOf("{", at);
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === "{") depth++;
+    else if (src[i] === "}" && --depth === 0) return src.slice(open, i + 1);
+  }
+  throw new Error("unbalanced fn " + name);
+}
+
+test("an in-app update keeps tmux chats: the update path stops the engine with stop_for_update, which only closes stdin and never sends the quit line", () => {
+  const u = rust("update.rs").replace(/^\s*\/\/.*$/gm, ""), e = rust("engine.rs");
+  assert.match(u, /e\.stop_for_update\(QUIT_GRACE\)/, "the update path uses the update stop");
+  assert.doesNotMatch(u, /\.stop\(/, "the update path never calls Engine::stop (Quit's stop, which may end every chat)");
+  assert.doesNotMatch(u, /"quit"|b"quit|quit\\n/, "update.rs never writes the quit line itself");
+  // stop_for_update and everything it calls on self: no write to the engine, no quit line
+  const body = rustFnBody(e, "stop_for_update"), seen = new Set(["stop_for_update"]), todo = [body];
+  while (todo.length) {
+    const b = /** @type {string} */ (todo.pop()).replace(/^\s*\/\/.*$/gm, "");
+    assert.doesNotMatch(b, /quit\\n|"quit"|b"quit|write_all|writeln!|\.write\(/, "the update stop writes nothing to the engine's stdin");
+    for (const m of b.matchAll(/self\.(\w+)\(/g)) if (!seen.has(m[1]) && new RegExp("fn " + m[1] + "\\s*\\(").test(e)) { seen.add(m[1]); todo.push(rustFnBody(e, m[1])); }
+  }
+  assert.ok(seen.has("shut"), "stop_for_update goes through the common stop");
+});

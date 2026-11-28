@@ -35,9 +35,9 @@ normal Byx release; in the releases repo `gh` makes the same name on its default
     `policy::offer_is_newer`;
   - an artefact whose signature does not verify with the public key built into the app;
   - an artefact signed for a different version than `latest.json` announces (`requireSignedVersion`; every artefact is signed with `--app-version`).
-- Installing stops the engine and every running chat (the person is asked first), then Byx starts again. Windows: the NSIS installer runs in
-  passive mode. Linux: `.deb` with `dpkg -i`, `.rpm` with `rpm -U`, behind a polkit password prompt. Keep the packages' `Depends` stable:
-  `dpkg -i` installs no new dependencies.
+- Installing stops the engine (the person is asked first), then Byx starts again. Windows: the NSIS installer runs in passive mode, and every
+  running chat ends. Linux: `pkexec dpkg -i` or `pkexec rpm -U` behind the polkit password prompt, and running chats keep running in tmux (see
+  "Linux updates"). Keep the packages' `Depends` stable: `dpkg -i` installs no new dependencies.
 
 ## One-time setup
 
@@ -47,7 +47,12 @@ normal Byx release; in the releases repo `gh` makes the same name on its default
    - `windows`: a Windows 11 machine; `dir` under a short path such as `C:\wt\…` (path-length limit). Its login shell may be PowerShell 5.1: the
      scripts send it `-EncodedCommand`, never `&&`.
    - `linux`: the **oldest** target (an Ubuntu 22.04 VM or container), so the packages run on older glibc. Needs `dpkg-deb` (and `ar` for the
-     xz check).
+     xz check), and the Tauri build packages: `build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+     libssl-dev libxdo-dev file`. When the Linux machine is newer than 22.04, build in an `ubuntu:22.04` container on it: for example a podman
+     container kept running, and a separate login user on that machine whose login shell runs each ssh command inside it
+     (`podman exec -i <container> /bin/sh -c "$2"`, through a sudo rule for exactly that command), so the alias in the config is `user@<alias>`.
+     scp also goes through that shell, so the container needs `openssh-sftp-server`. Keep the toolchain (`CARGO_HOME`, `RUSTUP_HOME`, Node) and
+     `cargoTargetDir` on a folder mounted into the container, so they survive a new container.
    - `macos` (later, milestone M7): the Mac VM; `arch` `x86_64` or `aarch64`; `path` for a user-space Rust and Node.
    - optional `cargoTargetDir`: a Rust build cache kept between releases (much faster); `gitUrl` may be a mirror or a git bundle path on the hosts.
 2. **Update key** (see below): made offline, `updateKey.path` in the config points at it on the key machine. The build hosts never hold it.
@@ -69,13 +74,39 @@ first; these scripts never create a tag.
 | smoke test | a test machine | below |
 | `promote --run` | anywhere with `gh` | refuses without a passed smoke test for this exact `latest.json`; fetches the served `latest.json` and refuses unless the new version is newer; replaces `latest.json` on `desktop-updates` (made on the first promote), reads it back, removes `smoke-feed.json` from the pre-release |
 
-**Linux .deb with xz.** Tauri 2.12 writes the `.deb` with gzip (about 10 MB bigger; over the 40 MB target). Until Tauri ships its
+**Linux .deb with xz.** Tauri 2.12 writes the `.deb` with gzip (1.3.0: 48.1 MiB, over the 40 MB target; 31.2 MiB with xz). Until Tauri ships its
 `bundle.linux.deb.compression` option, the Linux build repacks it: `dpkg-deb -R` then `dpkg-deb --root-owner-group -Zxz -z9 --build`. The repack
 changes the file, so it must happen **before** signing, which is the order here (build, then sign). If a `.deb` is ever repacked again after
 `sign`, sign it again: the old `.sig` no longer matches and the updater refuses it. The `.rpm` is already xz (`bundle.linux.rpm.compression`).
 
 **Windows code signing** (when a certificate is chosen): it must run inside `tauri build` (`bundle.windows.signCommand`), because Tauri patches the
 bundle type into the exe and that would break a signature added afterwards. The update signature (`sign`) is separate and stays.
+
+## Linux updates
+
+The `.deb` and `.rpm` update themselves in-app (spec 11), with the same feed, signatures and no-downgrade rule as Windows. What differs:
+
+- The bundler marks the binary with the format it went into (deb or rpm), and the updater asks `latest.json` for `linux-x86_64-deb` or
+  `linux-x86_64-rpm` (lib.js `artefacts`). A copy that was not installed from a package (a plain `tauri build` binary, an AppImage) cannot
+  update itself: it says so and the person installs the new version by hand.
+- The shell installs the package itself (`update.rs`), not the updater plugin: it checks that the download is a package of the installed format
+  (after the plugin checked its signature and signed version), saves it in a new owner-only folder under the temp folder, and runs
+  `pkexec /usr/bin/dpkg -i <file>` or `pkexec /usr/bin/rpm -U <file>`. polkit shows its own password prompt. There is **no fallback**: the
+  plugin's own install would try a zenity or kdialog password box next and hand the password to `sudo -S`, then a terminal `sudo`; Byx never
+  asks for or handles that password. Without pkexec (polkit) or without a polkit agent in the session (every GNOME and KDE desktop has one; a bare
+  window manager may not), the update is refused with the reason and Byx starts again as it was.
+- The engine is stopped before the install, but chats run in tmux (socket `byx-desktop`, a `Depends` of both packages), so they keep running
+  and the new engine re-attaches them. Checked on Ubuntu 22.04: a chat survived `kill -9` of the engine (the shell restarted it in about 0.35 s and
+  it re-attached the same pane) and a Quit and new start. That a Quit leaves them running too is today's behaviour, not a decision.
+- `Depends` (deb) / `Requires` (rpm): what Tauri adds (`libwebkit2gtk-4.1-0`, `libgtk-3-0`, `libayatana-appindicator3-1`, as sonames in the
+  rpm) plus `tmux` (`bundle.linux.deb.depends`, `bundle.linux.rpm.depends`): `tmux (>= 3.2)` in the .deb, the oldest the engine uses; plain
+  `tmux` in the .rpm, because Tauri's rpm writes a Requires string as one package name (`tmux >= 3.2` would ask for a package called that),
+  and the rpm distributions with webkit2gtk-4.1 ship tmux 3.2 or newer anyway. Never add one in an update: `dpkg -i` and `rpm -U` do not
+  fetch it, and the install fails.
+- The glibc floor: the shell built on Ubuntu 22.04 needs glibc 2.34 symbols, the bundled official Node 2.28, and webkit2gtk-4.1 comes with Ubuntu
+  22.04 and Debian 12 or later, and current Fedora (43 tested). Those are the oldest systems the packages are for.
+- Not verified yet: a real update through pkexec (it needs a pre-release on GitHub and a desktop session with a polkit agent). Add it to the smoke
+  test on a Linux desktop: install the smoke build's `.deb` (and the `.rpm` on Fedora), then steps 3 to 7 below.
 
 ## Smoke test
 

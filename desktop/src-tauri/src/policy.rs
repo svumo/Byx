@@ -1,12 +1,14 @@
 //! The shell's pure rules: the restart budget, reading the engine's ready line, the engine's node flags, the navigation lock, the links that may open in the
 //! system browser, the commands the window may call, which log lines are kept, the console's hand-off script, the shell's own engine connection (the WS
-//! ticket request and answer, the v2_notify message, the engine's Sync token ask), what Quit asks, a chat's browser open, and the no-downgrade rule for updates.
+//! ticket request and answer, the v2_notify message, the engine's Sync token ask), what Quit asks, a chat's browser open, the no-downgrade rule for updates,
+//! and how a Linux update package is installed.
 //! Kept apart from the window and the engine so `cargo test` checks them on any machine.
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// Byx Desktop's data folder name under the OS app-data folder on Windows and macOS (Linux: byx-desktop). Not "Byx": a Server's %LOCALAPPDATA%\byx is
 /// the same folder there, since Windows names are case-blind.
+#[cfg_attr(all(unix, not(target_os = "macos")), allow(dead_code))]
 pub const DATA_DIR_NAME: &str = "Byx Desktop";
 
 /// The line the shell writes to the engine's stdin before EOF on a confirmed Quit only (engine.rs Engine::quit): the engine then stops its chats,
@@ -378,6 +380,42 @@ pub fn sync_reply(n: &SyncNeed, r: Result<(String, u64), (String, String)>) -> S
     .to_string()
 }
 
+/// How a Linux update is installed (spec 11: .deb and .rpm, updated in-app behind a polkit prompt): the package tool for the format this copy was
+/// installed as, run by pkexec as root after the polkit password prompt.
+#[derive(Debug, PartialEq)]
+pub struct LinuxInstall {
+    /// The package tool, a full path (pkexec shows it in its prompt; never looked up on the person's PATH).
+    pub tool: &'static str,
+    pub arg: &'static str,
+    /// The file name extension the downloaded package is saved with.
+    pub ext: &'static str,
+}
+
+/// The Linux install for an update: `bundle` is the format the bundler marked this binary as ("deb" or "rpm"; None for an unpackaged build or an
+/// AppImage), and the downloaded bytes must be a package of that same format. Anything else is refused with the reason, before the engine is stopped,
+/// and the person installs the new version by hand. Only pkexec (polkit) is used: no password typed into a Byx dialog, no sudo.
+pub fn linux_install(bundle: Option<&str>, bytes: &[u8]) -> Result<LinuxInstall, String> {
+    const DEB: &[u8] = b"!<arch>\ndebian-binary";
+    const RPM: &[u8] = &[0xed, 0xab, 0xee, 0xdb];
+    match bundle {
+        Some("deb") if bytes.starts_with(DEB) => Ok(LinuxInstall { tool: "/usr/bin/dpkg", arg: "-i", ext: "deb" }),
+        Some("rpm") if bytes.starts_with(RPM) => Ok(LinuxInstall { tool: "/usr/bin/rpm", arg: "-U", ext: "rpm" }),
+        Some(b @ ("deb" | "rpm")) => Err(format!("the download is not a .{b} package")),
+        _ => Err("this copy of Byx Desktop was not installed from a .deb or .rpm package, so it cannot update itself".into()),
+    }
+}
+
+/// What pkexec's exit status means for an update install (126: the password prompt was dismissed, 127: not allowed, or no polkit agent is running;
+/// anything else is the package tool's own failure, after which dpkg may have unpacked the new files without configuring them).
+pub fn pkexec_failure(code: Option<i32>) -> String {
+    match code {
+        Some(126) => "the administrator password prompt was cancelled".into(),
+        Some(127) => "polkit did not allow it (no password prompt could be shown, or this account may not install software)".into(),
+        Some(c) => format!("the package tool failed (exit {c}); if it left the package half installed, finish it in a terminal (sudo apt-get -f install, or install the new package by hand)"),
+        None => "the package tool was stopped".into(),
+    }
+}
+
 /// How long the shell's own connection waits before it tries again after `fails` failures in a row: 0.5 s, doubling, at most 30 s.
 pub fn backoff(fails: u32) -> Duration {
     Duration::from_millis(500u64.saturating_mul(1u64 << fails.min(6)).min(30_000))
@@ -660,6 +698,35 @@ mod tests {
                                      ("1.3.1", "1.3.1-rc.1"), ("1.3.1", "1.3.1+rebuild"), ("1.3.1", "1.3.1+zzz")] {
             assert!(!offer_is_newer(installed, offered), "{installed} -> {offered}");
         }
+    }
+
+    #[test]
+    fn a_linux_update_is_installed_with_the_tool_of_the_format_this_copy_came_in() {
+        let deb = b"!<arch>\ndebian-binary   1764212345  0     0     100644  4         `\n2.0\n";
+        let rpm = [0xed, 0xab, 0xee, 0xdb, 3, 0, 0, 0];
+        assert_eq!(linux_install(Some("deb"), deb), Ok(LinuxInstall { tool: "/usr/bin/dpkg", arg: "-i", ext: "deb" }));
+        assert_eq!(linux_install(Some("rpm"), &rpm), Ok(LinuxInstall { tool: "/usr/bin/rpm", arg: "-U", ext: "rpm" }));
+    }
+
+    #[test]
+    fn a_linux_update_of_another_format_or_for_an_unpackaged_copy_is_refused() {
+        let deb = b"!<arch>\ndebian-binary   ";
+        let rpm = [0xed, 0xab, 0xee, 0xdb];
+        assert!(linux_install(Some("deb"), &rpm).unwrap_err().contains("not a .deb"));
+        assert!(linux_install(Some("rpm"), deb).unwrap_err().contains("not a .rpm"));
+        assert!(linux_install(Some("deb"), b"!<arch>\nother").is_err(), "an ar archive that is not a Debian package");
+        assert!(linux_install(Some("deb"), b"").is_err());
+        for b in [None, Some("appimage"), Some("nsis")] {
+            assert!(linux_install(b, deb).unwrap_err().contains("not installed from a .deb or .rpm"), "{b:?}");
+        }
+    }
+
+    #[test]
+    fn pkexec_failures_say_what_happened() {
+        assert!(pkexec_failure(Some(126)).contains("cancelled"));
+        assert!(pkexec_failure(Some(127)).contains("polkit"));
+        assert!(pkexec_failure(Some(1)).contains("exit 1"));
+        assert!(pkexec_failure(None).contains("stopped"));
     }
 
     #[test]
