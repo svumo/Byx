@@ -2,7 +2,7 @@
 // so the server's settings check (v2/settings.js SIDEBAR_KEYS) stays a plain "list of strings":
 //   serverOrder   ["alias", ...]          the order the person dragged the servers into (servers not listed follow, as ssh lists them). It also holds where
 //                                         This computer ("@home") and each folder ("@f=<name>") sit among the top-level rows, so they can go anywhere
-//   serverFolders ["name", ...]           the folders in the Servers section, in order
+//   serverFolders ["name", ...]           the folders in the SSH hosts section, in order
 //   serverIn      ["alias=folder", ...]   which folder a server sits in (an ssh alias has no "=")
 //   projectColors ["<project path>=#rrggbb"] a project's own colour (its folder icon, chips, the dot of its running chats)
 
@@ -40,7 +40,7 @@ function topKeys(lay, topAliases, names) {
 }
 
 /**
- * The Servers section as a tree: { top: [server], folders: [{ name, servers }], rows: [{ kind: "home" } | { kind: "server", s } | { kind: "folder", name, servers }] }.
+ * The SSH hosts section as a tree: { top: [server], folders: [{ name, servers }], rows: [{ kind: "home" } | { kind: "server", s } | { kind: "folder", name, servers }] }.
  * rows is the screen order of the top level. Hidden servers are left out.
  */
 export function serverTree(servers, lay, hidden = new Set()) {

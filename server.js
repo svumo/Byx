@@ -7,7 +7,7 @@ require("./secure-file").ownerOnlyProcess();      // SG-6, before anything else:
 const http = require("http"), fs = require("fs"), path = require("path");
 const { WebSocketServer } = require("ws");
 const { tailscaleWhois } = require("./auth");
-const { applySecurityHeaders, appCsp } = require("./security-headers");
+const { applySecurityHeaders, appCsp, applyCors } = require("./security-headers");
 const { createGate } = require("./gate");
 const { createEarlierHistory } = require("./earlier-history");
 const { createLibrary } = require("./library");
@@ -17,24 +17,43 @@ const { createServers } = require("./servers");
 const { readBody, sendJson, replyError, needPost } = require("./http-kit");
 const { createRouter } = require("./src/http/router.ts");      // the route table (src/http/router.ts)
 const { frontVersion } = require("./src/http/version.ts");     // the front-end's version, worked out once at startup
+const { hello: PROTOCOL_HELLO, clientTooOld, DEVICE_ROUTES } = require("./src/protocol.ts");      // the protocol level hello and the device routes
 
-const PORT = +process.env.PORT || 8601;
-// Required, no default: with no allowed login configured the server refuses to start (fail closed).
+// The profile (src/profile.ts): unset or "server" is a Server as always; "desktop" is Byx Desktop's engine; anything else refuses to start.
+const PROFILE = require("./src/profile.ts").profileOrExit(process.env);
+// The desktop profile's startup contract with its shell (src/desktop/startup.ts): the per-launch secret is read and deleted from the environment first, before anything
+// could hand it on (kept in that module's memory for the local gate below, never logged); the Server's tailnet settings refuse the start; PORT=0 (or none) is a free port,
+// reported by the one "BYX_READY <port>" line on stdout once listening.
+const DESKTOP = PROFILE === "desktop";
+const STARTUP = require("./src/desktop/startup.ts");
+// The app origins the local gate accepts (BYX_UI_ORIGIN, local-auth.js) are checked here too, so a bad one is refused on stderr, before the log file takes stderr over.
+const UI_ORIGINS = DESKTOP ? (() => { try { STARTUP.takeLaunchSecret(process.env); STARTUP.refuseTailnet(process.env); return require("./local-auth").uiOrigins(process.env); } catch (e) { console.error("byx: " + e.message); process.exit(1); } })() : null;
+const PORT = (() => { try { return STARTUP.listenPort(process.env, PROFILE); } catch (e) { console.error("byx: " + e.message); process.exit(1); } })();      // a Server: +PORT || 8601, as always
+let boundPort = PORT;      // the port really listened on (PORT=0 on the desktop profile is the OS's pick), set once listening
+// Required on a Server, no default: with no allowed login configured the server refuses to start (fail closed). The desktop profile has no Tailscale logins (refused above):
+// the local gate (local-auth.js, below) lets in the app's webview with the launch secret instead.
 const ALLOWED = (process.env.BYX_ALLOWED || "").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
-if (!ALLOWED.length) { console.error("byx: BYX_ALLOWED is not set. Set it to the Tailscale login(s) allowed in, comma separated (e.g. you@example.com). Refusing to start."); process.exit(1); }
+if (!ALLOWED.length && !DESKTOP) { console.error("byx: BYX_ALLOWED is not set. Set it to the Tailscale login(s) allowed in, comma separated (e.g. you@example.com). Refusing to start."); process.exit(1); }
 // Optional device allowlist (tailnet machine names, comma separated). Empty = any device signed in as an allowed login.
 // Connections are logged as "access <login> via <device>" so you can see the names to put here.
 const DEVICES = (process.env.BYX_DEVICES || "").split(",").map((s) => s.trim()).filter(Boolean);
 const PUB = path.join(__dirname, "public");
 const PLAT = require("./src/platform/index.ts");      // what differs per operating system (src/platform)
 const LOG = require("./src/lib/log.ts");               // "<time> <level> <scope>: message" on stdout / stderr (src/lib/log.ts)
-const DIRS = PLAT.defaultDirs(process.env, { root: __dirname });      // home (USERPROFILE on Windows, HOME elsewhere), projects root, data folder
+// home (USERPROFILE on Windows, HOME elsewhere), projects root, data folder, and Byx's own things (DIRS.own: the home folder on a Server, the data folder on the desktop profile,
+// which refuses to start without BYX_DATA; src/platform/dirs.ts)
+const DIRS = (() => { try { return PLAT.defaultDirs(process.env, { root: __dirname }); } catch (e) { console.error("byx: " + e.message); process.exit(1); } })();
+const OWN = DIRS.own;
 const HOME = DIRS.home;
 const clients = new Set();
-const bcast = (o) => { const s = JSON.stringify(o); for (const c of clients) if (c.readyState === 1) c.send(s); };
+const bcast = (o) => { const s = JSON.stringify(o); let n = 0; for (const c of clients) if (c.readyState === 1) { c.send(s); n++; } return n; };      // -> how many sockets it reached
 const ACC = require("./accounts");                       // the accounts a terminal can be started on (accounts.js): BYX_ACCOUNTS, data/accounts.json, or one default account on ~/.claude
 // Where Byx keeps its own state (terminals.json, settings.json, push subscriptions, the audit log). BYX_DATA overrides it, for tests and for a second copy.
 const DATA = DIRS.data;
+// The desktop profile logs to <data>/logs/engine.log, rotated by size (5 x 5 MB, src/lib/rotating-log.ts). stdout carries nothing but the ready line (the shell reads it),
+// so everything printed there goes to the file only, and so does stderr once this is in place (a refusal before it still reaches stderr, for the shell to show). STDOUT is the real stdout, kept for the ready line.
+// Before the data folder is locked down, so a warning from that is in the file too (the file is made owner-only on its own, secure-file.js).
+const STDOUT = DESKTOP ? (() => { const RL = require("./src/lib/rotating-log.ts"), ENGINE_LOG = RL.createRotatingLog({ file: path.join(DATA, "logs", "engine.log"), createLocked: (f) => require("./secure-file").createLockedFile(f) }); const toStderr = RL.captureStream(process.stderr, ENGINE_LOG); return RL.captureStream(process.stdout, ENGINE_LOG, { fallback: toStderr }); })() : null;      // a line the log refuses goes to stderr, never ahead of the ready line
 // SG-6: the data folder (secrets, audit log, push keys, provider keys) is readable by its owner only, and so is everything created in it later (secure-file.js).
 try { fs.mkdirSync(DATA, { recursive: true }); require("./secure-file").lockDownDir(DATA); } catch (e) { console.error("byx: could not restrict the data folder to its owner (" + String(e.code || e.message).slice(0, 100) + "): secrets are still written one file at a time with owner-only permissions"); }
 // Under a service (src/service/profile.ts: systemd's INVOCATION_ID, or Byx's launchd agent's XPC_SERVICE_NAME).
@@ -47,7 +66,7 @@ require("./src/service/logrotate.ts").startLogRotation({ env: process.env, home:
 if (UNDER_SERVICE) { const r = SERVICE.writeStartupChecks({ dataDir: DATA, root: DIRS.projects, secure: require("./secure-file") }); if (!r.check.ok) console.error("byx: the projects folder " + DIRS.projects + " cannot be listed (" + r.check.code + ")" + (r.check.code === "EPERM" ? ": macOS privacy settings deny it to this node; see docs/macos.md" : "")); }
 
 // Earlier chats (earlier-history.js): the read-only history of the old chats (nothing in it runs an agent).
-const EARLIERHIST = createEarlierHistory({ dir: process.env.BYX_SESSIONS_DIR || path.join(HOME, ".byx/sessions"), accountsFile: path.join(DATA, "session-accounts.json"), log: LOG.scoped("history") });
+const EARLIERHIST = createEarlierHistory({ dir: process.env.BYX_SESSIONS_DIR || OWN.sessions, accountsFile: path.join(DATA, "session-accounts.json"), log: LOG.scoped("history") });
 
 // The access gate (gate.js): Tailscale identity, device allowlist, second factor (TOTP and passkeys), CSRF guard, and the /unlock, /2fa and /api/passkey pages.
 // Every decision about who may reach the rest of this file is made there; this file only asks it (gate.checkHttp / gate.checkUpgrade below).
@@ -60,9 +79,21 @@ const built = {};
 const later = (name) => { const v = built[name]; if (!v) throw new Error("byx: " + name + " is used before it is built (server.js construction order)"); return v; };
 // The audit tap the stores and the live browser are given: it writes to V2's audit log. An event from before V2 exists is dropped, as it always was (none is sent that early).
 const audit = (e) => { try { later("v2").record(e); } catch { /* the audit tap must never break a save or the browser */ } };
+// The desktop profile: the launch secret and the app's origins (both taken and checked above) make the local gate (local-auth.js), which checks the secret again.
+// The port in the exact-Host check is the one the server really listens on, asked at request time.
+const LOCAL = DESKTOP ? (() => {
+  try {
+    return require("./local-auth").createLocalAuth({ secret: STARTUP.launchSecret(), origins: UI_ORIGINS, port: () => { const a = server.address(); return a && typeof a === "object" ? a.port : 0; } });
+  } catch (e) { console.error("byx: " + e.message); process.exit(1); }
+})() : null;
+// Paired devices (devices.js, spec 7): the Byx Desktops that may use this Server, in <data>/devices.json (owner-only). A Server only: the desktop profile pairs with nobody.
+// Pairing adds a device's tailnet name to BYX_DEVICES when that list is in use; its events go to the audit log through the gate's buffer.
+const PAIRED = DESKTOP ? null : require("./devices").createPairing({ file: path.join(DATA, "devices.json"), deviceList: DEVICES, onEvent: (e) => GATE.audit.emit(e), log: LOG.scoped("devices") });
 const GATE = createGate({
+  local: LOCAL,      // desktop: loopback + Host + Origin + launch secret instead of everything below (gate.js createLocalGate)
+  paired: PAIRED,      // a Server: a paired device's routes, access tokens and socket tickets (gate.js checkDevice)
   logins: ALLOWED, devices: DEVICES, whois: (ip) => tailscaleWhois(ip), log,      // `tailscale whois` (TAILSCALE_BIN, else the default install path): every request's identity headers are checked against it (SG-1)
-  totpFile: process.env.BYX_TOTP || path.join(HOME, ".byx-totp"), passkeysFile: process.env.BYX_PASSKEYS || path.join(HOME, ".byx-passkeys.json"),
+  totpFile: process.env.BYX_TOTP || OWN.totp, passkeysFile: process.env.BYX_PASSKEYS || OWN.passkeys,      // ~/.byx-totp, ~/.byx-passkeys.json on a Server; never HOME's on the desktop profile
   stepHours: +process.env.BYX_STEP_HOURS || 24, httpsOrigin: process.env.BYX_HTTPS_ORIGIN || "", pkHosts: (process.env.BYX_HOSTS || "").split(","),
 });
 const STEP = GATE.step, PASSKEYS = GATE.passkeys, writeAllowed = GATE.writeAllowed;
@@ -79,7 +110,8 @@ let libCache = { at: 0, v: null };
 const libScan = () => { if (Date.now() - libCache.at > 10000) libCache = { at: Date.now(), v: LIBRARY.scan() }; return libCache.v; };
 // Git repos under the projects root, offered as projects in the new-chat picker and the Projects tab. BYX_PROJECTS overrides the root (default ~/Documents/github).
 const PROJECTS_ROOT = DIRS.projects;
-const WT_ROOT = process.env.BYX_WT_ROOT || path.join(HOME, "byx-worktrees");      // Byx's own worktrees for chats (v2/terminal-bridge.js): its worktrees are never listed as projects, even inside the projects root
+const WT_ROOT = process.env.BYX_WT_ROOT || OWN.worktrees;      // Byx's own worktrees for chats (v2/terminal-bridge.js): its worktrees are never listed as projects, even inside the projects root
+const MCP_FILE = process.env.BYX_MCP || OWN.mcp;      // the MCP servers list (mcp.js): ~/.byx/mcp.json on a Server, <data>/mcp.json on the desktop profile
 let projCache = { at: 0, v: [] };
 const projScan = () => { if (Date.now() - projCache.at > 5000) projCache = { at: Date.now(), v: scanProjects(PROJECTS_ROOT, { skip: [WT_ROOT] }) }; return projCache.v; };
 // ---- Terminals: real interactive `claude` sessions in pseudo-terminals Byx owns (terminals.js; the v2 console is web/src/ui/termView.js).
@@ -95,11 +127,13 @@ const TERMS_DIR = DIRS.terminals;      // BYX_TERMINALS_DIR, else <data folder>/
 // Claude Code sessions somebody runs outside Byx on these accounts (outside-sessions.js): shown in Fleet as running, and a resume of the same conversation is refused while they run.
 const OUTSIDE = require("./outside-sessions").createOutside({ profiles: () => ACC.claudeIds().map((a) => ({ account: a, dir: ACC.configDir(a, HOME) })).filter((p) => p.dir), ownPids: () => later("terms").liveOwn().pids, ownSids: () => later("terms").liveOwn().sids, log: LOG.scoped("outside") });
 // The live browser (v2/livebrowser.js): a Chrome the terminals' agents drive through the byx-browser MCP server and the Browser tab shows. Its pages may never reach Byx itself.
+const BLOCKED_PORTS = [PORT];      // Byx's own port: the real one is added once listening (the desktop profile's PORT=0 is not a port)
 const LIVEBROWSER = require("./v2/livebrowser").createLiveBrowser({
-  blockedPorts: [PORT], blockedHosts: [process.env.BYX_HTTPS_ORIGIN ? (() => { try { return new URL(process.env.BYX_HTTPS_ORIGIN).hostname.toLowerCase(); } catch { return ""; } })() : ""].filter(Boolean),
+  blockedPorts: BLOCKED_PORTS, blockedHosts: [process.env.BYX_HTTPS_ORIGIN ? (() => { try { return new URL(process.env.BYX_HTTPS_ORIGIN).hostname.toLowerCase(); } catch { return ""; } })() : ""].filter(Boolean),
   audit, log: LOG.scoped("browser"),
 });
-const TERMS = createTerminals({ browserMcp: (id) => LIVEBROWSER.mcpFor(id, { url: "http://127.0.0.1:" + PORT, script: path.join(__dirname, "scripts", "browser-mcp.js") }), dataDir: TERMS_DIR, env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
+// A chat's address and key for it are in an owner-only file (file), rewritten once listening: a chat tmux kept alive across a restart then reaches this Byx (B13). Port 0 is no address yet.
+const TERMS = createTerminals({ browserMcp: (id, file) => LIVEBROWSER.mcpFor(id, { url: () => boundPort ? "http://127.0.0.1:" + boundPort : "", file, script: path.join(__dirname, "scripts", "browser-mcp.js") }), browserForget: (id) => LIVEBROWSER.forget(id), dataDir: TERMS_DIR, env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
   sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; return r && r.kind === "api" ? [] : later("shared").mcpFlags(c.kind, c.id); } });
 built.terms = TERMS;
 // Settings > Accounts (v2/account-store.js): add, rename and remove the logins of Claude Code, Copilot and Codex. Writes data/accounts.json, then rebuilds the table.
@@ -108,13 +142,15 @@ const ACCOUNT_STORE = require("./v2/account-store").createAccountStore({ home: H
   audit, log: LOG.scoped("accounts") });
 // Settings > Accounts > Share my setup (v2/shared-setup.js): one set of instructions, skills and MCP servers for every account; links for named items, launch flags for MCP. Writes data/shared-setup.json.
 const SHARED = require("./v2/shared-setup").createSharedSetup({ file: path.join(DATA, "shared-setup.json"), home: HOME, env: process.env, dataDir: TERMS_DIR, accounts: () => ACCOUNT_STORE.list(),
-  mcpFile: () => process.env.BYX_MCP || path.join(HOME, ".byx", "mcp.json"), audit, log: LOG.scoped("shared-setup") });
+  dir: process.env.BYX_SHARED || OWN.shared, mcpFile: () => MCP_FILE, audit, log: LOG.scoped("shared-setup") });
 built.shared = SHARED;
 const CHAT = createChatStarter({ terms: TERMS, creatable: () => ACC.chatIds(), defaultAccount: () => ACC.defaultId(), log });   // starting a terminal chat from the console's /api/terminals/new
 // Shutdown, in one place: Ctrl+C or a service stop exits, and on exit every terminal is let go of, then V2 (once it is built). With tmux (src/terminals/tmux.ts) the
 // terminals keep running and the next start re-attaches; without it, letting go is stopping. The panic switch and Stop all still stop them.
 process.on("exit", () => { try { TERMS.detach(); } catch {} try { if (built.v2) built.v2.stop(); } catch {} });
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(0));
+// The desktop profile: the shell's Quit closes stdin (Windows has no SIGTERM to send), and so does the shell dying. Either way the engine stops the same way as above.
+if (DESKTOP) STARTUP.stopOnStdinEnd(process.stdin, (why) => { log("stdin " + why + ": the app quit, stopping"); process.exit(0); });
 function handleTerminalsApi(req, res, url) {
   const p = url.pathname;
   if (p === "/api/terminals" && req.method === "GET") {
@@ -193,8 +229,13 @@ const V2 = require("./v2").createV2({
   accountStore: ACCOUNT_STORE,                                                           // Settings: the logins of Claude Code, Copilot and Codex (/api/v2/logins)
   liveBrowser: LIVEBROWSER,                                                              // the Browser tab (v2_web_* ws messages)
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state
-  panic: (o) => panicNow(o),                                                             // Security screen: "Cut off access" (v2/security.js)
+  panic: PROFILE === "desktop" ? null : (o) => panicNow(o),                              // Security screen: "Cut off access" (v2/security.js); the desktop profile shows the audit log only
+  pairing: PAIRED,                                                                       // Security screen: paired devices, approve (a fresh code) and revoke; null on the desktop profile
+  // Notifications: a Server sends Web Push (v2/push.js); the desktop profile has none and tells the connected window instead, which shows a native notification.
+  // No window connected (closed to the tray, or reconnecting): it throws, so push.js does not count it as told and a repeat is not held back as a duplicate.
+  pushSender: PROFILE === "desktop" ? (_sub, payload) => { if (!bcast({ type: "v2_notify", ...JSON.parse(payload) })) throw Object.assign(new Error("no window connected"), { code: "no_window" }); } : null,
   sysStats: SYS,                                                                         // Settings > Server usage (/api/v2/server-usage, v2_server_usage_sub)
+  mcpFile: MCP_FILE, worktreeRoot: WT_ROOT,                                               // Library > MCP and the chats' worktrees: DIRS.own unless BYX_MCP / BYX_WT_ROOT say otherwise
   log: LOG.scoped("v2"),
 });
 built.v2 = V2;
@@ -207,8 +248,11 @@ built.v2 = V2;
 // Body limits are set where each body is read; a wrong method is answered as the entry says (a JSON 405, an empty 405, or the next entry).
 const VERSION = frontVersion(PUB);      // the front-end's version, once at startup (src/http/version.ts); a deploy restarts the server and so changes it
 const sendList = (res, status, o) => { res.statusCode = status; res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("X-Content-Type-Options", "nosniff"); return res.end(JSON.stringify(o)); };
+// The protocol hello (src/protocol.ts): this engine's protocol level, the oldest client level it serves, the Byx version and its features. The same on /ws (its first message).
+const HELLO = PROTOCOL_HELLO({ version: require("./package.json").version, features: PAIRED ? ["pairing"] : [] });
 const ROUTES = createRouter([
   { path: "/ver", handler: (req, res) => { res.setHeader("Cache-Control", "no-store"); res.end(VERSION); } },
+  { path: "/api/hello", handler: (req, res) => sendJson(res, 200, { ok: true, ...HELLO }) },     // a Server: the allowed login only (a Desktop asks before it is paired; gate.js); desktop: the local gate
   { prefix: "/api/v2/", handler: (req, res, url) => V2.handleApi(req, res, url) },                 // after the identity and step-up gates above
   { path: "/api/projects", methods: ["GET"], wrongMethod: "empty", handler: (req, res) => sendList(res, 200, { ok: true, root: PROJECTS_ROOT, projects: projScan() }) },
   { path: "/api/projects/new", write: true, handler: (req, res) => {      // "+" on Projects in the sidebar: a new folder under the projects root, git-initialised
@@ -269,11 +313,14 @@ function serveStatic(req, res, url) {
   }
   fs.createReadStream(f).pipe(res);
 }
+const DEVICE_API = PAIRED ? require("./devices").createDeviceApi({ pairing: PAIRED, gate: GATE, readBody, sendJson, replyError, routes: DEVICE_ROUTES }) : null;
 const server = http.createServer((req, res) => {
   applySecurityHeaders(req, res);                            // CSP, nosniff, frame, referrer, no-store on every answer, including refusals
   const gate = GATE.checkHttp(req);                          // identity, device, https redirect, second factor: all in gate.js
   if (gate.type !== "allow") return GATE.reply(res, gate);
+  if (gate.cors) applyCors(res, gate.cors);                  // the app origin the gate allowed: the desktop profile's UI, or on a Server a paired device's request (never the console's)
   if (GATE.serve(req, res, gate)) return;                    // /unlock, /api/stepup, /2fa, /api/passkey/*
+  if (gate.route === "device" && DEVICE_API) return DEVICE_API.handle(req, res, gate.url);      // a Server: /api/devices/* (pairing, the challenge, tokens, socket tickets; devices.js)
   if (gate.route === "browser-agent") return LIVEBROWSER.handleAgent(req, res, gate.url, { sendJson });
   if (!ROUTES(req, res, gate.url)) { res.statusCode = 404; res.end(); }      // not reached: the last route takes every path
 });
@@ -290,7 +337,25 @@ server.on("upgrade", (req, socket, head) => {
 });
 // One terminal per socket: output stream out, keystrokes and resize in. Same gates as /ws (identity, second factor, same-origin).
 const tws = new WebSocketServer({ noServer: true, maxPayload: 128 << 10 });
+// The sockets a paired device opened (with a ticket, gate.js): Revoke on the Security page closes them at once (4401), the same moment its tokens stop working.
+// A device socket also ends when the access token its ticket was fetched with expires (4440, at most 15 minutes): the Desktop fetches a new token and ticket and opens it again.
+// Browser sockets are never closed by Revoke: pairing never lets a browser in (auth.js deviceIdentity serves the device routes only), so none depends on a pairing.
+const DEVICE_SOCKETS = new Map();      // device id -> Set of sockets
+const shutSocket = (w, code, why) => { try { w.close(code, why); } catch {} try { w.terminate(); } catch {} };
+const holdDeviceSocket = (ws, req) => {
+  const id = GATE.deviceOf(req); if (!id) return;
+  if (!DEVICE_SOCKETS.has(id)) DEVICE_SOCKETS.set(id, new Set());
+  DEVICE_SOCKETS.get(id).add(ws);
+  const exp = GATE.deviceExpiry(req), timer = setTimeout(() => shutSocket(ws, 4440, "access token expired: fetch a new one"), Math.max(0, exp - Date.now()));
+  if (timer.unref) timer.unref();
+  ws.on("close", () => { clearTimeout(timer); const s = DEVICE_SOCKETS.get(id); if (s) { s.delete(ws); if (!s.size) DEVICE_SOCKETS.delete(id); } });
+};
+if (PAIRED) PAIRED.onRevoke((d) => {
+  for (const w of DEVICE_SOCKETS.get(d.id) || []) shutSocket(w, 4401, "This Server removed this device");
+  DEVICE_SOCKETS.delete(d.id);
+});
 tws.on("connection", (ws, req) => {
+  holdDeviceSocket(ws, req);
   const id = String(new URL(req.url, "http://x").searchParams.get("id") || "");
   const send = (o) => { if (ws.readyState !== 1) return; if (ws.bufferedAmount > 8 << 20) return ws.terminate(); ws.send(wire(o)); };
   const off = /^t\d{1,8}$/.test(id) ? TERMS.attach(id, send) : null;
@@ -309,12 +374,15 @@ tws.on("connection", (ws, req) => {
 wss.on("connection", (ws, req) => {
   const login = String((req && req.headers["tailscale-user-login"]) || "").toLowerCase();
   clients.add(ws);
+  holdDeviceSocket(ws, req);
+  ws.send(JSON.stringify({ type: "hello", ...HELLO }));      // the protocol level first (src/protocol.ts): a client too old for it is told and closed when it says its own level
   ws.send(JSON.stringify({ type: "ver", v: VERSION }));      // the page reloads when this differs from the one it first saw (a deploy, which restarts the server)
   ws.send(JSON.stringify({ type: "csrf", token: GATE.csrfToken(req) }));      // the page puts this in every message that changes anything (SG-3)
   ws.on("close", () => clients.delete(ws));
   const reply = (o) => ws.readyState === 1 && ws.send(wire(o));
   ws.on("message", async (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m && m.type === "hello") { if (clientTooOld(m.level)) { reply({ type: "hello", ok: false, error: "this client's protocol level is too old for this Server: update it", ...HELLO }); ws.close(4426, "client too old"); } return; }
     if (!GATE.wsAllowed(req, m, "ws")) return reply({ type: "v2_denied", ...(m.rid !== undefined ? { rid: m.rid } : {}), ok: false, error: "forbidden: reload the page and try again" });   // SG-3: no valid token, nothing happens
     const chk = PROTOCOL.checkClient(m, "ws");                 // after the token (SG-3): a forged message is refused before its shape is looked at
     if (!chk.ok && chk.why !== "unknown_type") { const no = PROTOCOL.refusal(m, chk); if (no) reply(no); return; }     // a known type with a field of the wrong kind gets its family's error; not an object: nothing
@@ -326,13 +394,17 @@ wss.on("connection", (ws, req) => {
 
 server.requestTimeout = 120000; server.headersTimeout = 20000;      // a slow or stalled upload is dropped; bodies are size-limited in http-kit.js
 server.listen(PORT, "127.0.0.1", () => {
-  console.log("byx on 127.0.0.1:" + PORT);
+  boundPort = server.address().port; if (!BLOCKED_PORTS.includes(boundPort)) BLOCKED_PORTS.push(boundPort);
+  LIVEBROWSER.rewrite();      // the chats re-attached above (and any started before now) get this port and this process's key
+  console.log("byx on 127.0.0.1:" + boundPort);
   // SG-2: with no second factor the console is closed to everyone. This line (and only this line) says how to open the one door: the host's own browser, loopback, with this one-time token.
-  if (GATE.setup.needed()) console.log("SETUP REQUIRED: the second factor is not set up, so Byx is closed. On THIS computer open  " + GATE.setup.url(PORT) + "  (one-time address; it is not saved anywhere; restart Byx for a new one).");
+  if (GATE.setup.needed() && !DESKTOP) console.log("SETUP REQUIRED: the second factor is not set up, so Byx is closed. On THIS computer open  " + GATE.setup.url(boundPort) + "  (one-time address; it is not saved anywhere; restart Byx for a new one).");
   // A machine with no browser (a Linux server, a systemd service or Byx's launchd agent: src/service/profile.ts): the two other local ways in. Neither is a network path (SG-2).
-  if (GATE.setup.needed() && (UNDER_SERVICE || !PLAT.canOpenUrl)) console.log("No browser on this machine? In a terminal here run  node start.js --enrol  (a QR code in the terminal), or from your own computer run  ssh -L " + PORT + ":127.0.0.1:" + PORT + " <this machine>  and open the address above there.");
+  if (GATE.setup.needed() && !DESKTOP && (UNDER_SERVICE || !PLAT.canOpenUrl)) console.log("No browser on this machine? In a terminal here run  node start.js --enrol  (a QR code in the terminal), or from your own computer run  ssh -L " + boundPort + ":127.0.0.1:" + boundPort + " <this machine>  and open the address above there.");
   V2.start(); GATE.audit.attach((e) => V2.observeEvent(e));   // events from before this point (a start-up refusal, a passkey line) are handed over now, in order
-  console.log("security: logins=" + ALLOWED.join(",") + " devices=" + (DEVICES.join(",") || "ANY") + " second-factor=" + (STEP.broken() || PASSKEYS.broken() ? "BROKEN-LOCKED" : STEP.enabled() ? "on" : STEP.pending() ? "pending" : "off") + " totp=" + STEP.methods().totp + " passkeys=" + PASSKEYS.list().length);
+  if (DESKTOP) console.log("security: desktop profile, loopback + launch secret, origins " + LOCAL.origins.join(" "));
+  else console.log("security: logins=" + ALLOWED.join(",") + " devices=" + (DEVICES.join(",") || "ANY") + " second-factor=" + (STEP.broken() || PASSKEYS.broken() ? "BROKEN-LOCKED" : STEP.enabled() ? "on" : STEP.pending() ? "pending" : "off") + " totp=" + STEP.methods().totp + " passkeys=" + PASSKEYS.list().length);
+  if (STDOUT) STDOUT(STARTUP.readyLine(boundPort) + "\n");      // the desktop profile: the shell's one line, last, once everything above is up
 });
 // The panic switch (Security screen). In this process only: lock every unlocked device, stop every terminal, close every open connection.
 // It does NOT touch the network or the tailscale serve entries: that is on the host (SECURITY.md), and the screen's checklist says so.
@@ -341,6 +413,7 @@ function panicNow() {
   const done = [];
   try { STEP.revokeAll(); done.push("Every unlocked device was locked"); } catch (e) { done.push("Could not lock devices: " + e.message); }
   try { const live = TERMS.list().filter((t) => t.live).length; TERMS.stop(); done.push(live + " terminal" + (live === 1 ? "" : "s") + " stopped (they can be resumed later)"); } catch (e) { done.push("Could not stop terminals: " + e.message); }
+  try { if (PAIRED) { const r = PAIRED.panic(); done.push("Every device access token was cut off; " + r.devices + " paired device" + (r.devices === 1 ? "" : "s") + " must give a fresh code again" + (r.saved ? "" : " (NOT saved: after a restart they would not; revoke them on the Security page)")); } } catch (e) { done.push("Could not cut off the paired devices: " + e.message); }
   try { V2.stop(); } catch {}
   let c = 0; for (const w of [...clients, ...tws.clients]) { try { w.close(1008, "access cut off"); c++; } catch {} }   // the browser's socket and every terminal socket
   done.push(c + " open connection" + (c === 1 ? "" : "s") + " closed");

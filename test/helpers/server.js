@@ -115,6 +115,29 @@ function runOnce({ env = {}, timeout = 4000 } = {}) {
   finally { fs.rmSync(home, { recursive: true, force: true }); }
 }
 
+// The desktop profile's engine as Byx Desktop's shell runs it (src/desktop/startup.ts): BYX_PROFILE=desktop, its own BYX_DATA, a launch secret, PORT=0, no tailnet settings,
+// stdin a pipe the shell holds open (closing it stops the engine). Waits for the "BYX_READY <port>" line on stdout. Registers cleanup with t.after.
+//   opts: prefix, env (overrides, or a function (home) returning them; a key set to undefined is removed), setup(home), nodeArgs, timeout (ms to wait for the ready line)
+//   -> { port, home, data, proc, secret, env, stdout(), stderr(), engineLog() (the text of <data>/logs/engine.log), exited (a promise of { code, signal }) }
+const LAUNCH_SECRET = "5ec7e7".repeat(10) + "0a0b";       // 64 hex characters, the shape the shell sends (32 random bytes)
+async function startDesktop(t, { prefix = "byx-desk-", env = {}, setup, nodeArgs = [], timeout = 10000 } = {}) {
+  const home = tempHome(prefix, { token: false }), data = path.join(home, "app-data");
+  const full = serverEnv(home, 0, { PORT: "0", BYX_PROFILE: "desktop", BYX_DATA: data, BYX_LAUNCH_SECRET: LAUNCH_SECRET, BYX_ALLOWED: undefined, BYX_DEVICES: undefined, BYX_TOTP: undefined, BYX_PASSKEYS: undefined, BYX_TERMINALS_DIR: undefined, ...(typeof env === "function" ? env(home) : env) });
+  for (const [k, v] of Object.entries(full)) if (v === undefined) delete full[k];
+  if (setup) setup(home);
+  const proc = spawn(process.execPath, [...nodeArgs, SERVER], { env: full, stdio: ["pipe", "pipe", "pipe"] });
+  t.after(() => { try { proc.kill(); } catch {} removeHome(home); });
+  let stdout = "", stderr = "";
+  proc.stdout.on("data", (d) => { stdout += d; }); proc.stderr.on("data", (d) => { stderr = (stderr + d).slice(-4000); });
+  const exited = new Promise((r) => proc.on("exit", (code, signal) => r({ code, signal })));
+  const s = { home, data, proc, secret: LAUNCH_SECRET, env: full, exited, stdout: () => stdout, stderr: () => stderr, engineLog: () => { try { return fs.readFileSync(path.join(data, "logs", "engine.log"), "utf8"); } catch { return ""; } } };
+  let gone = null; exited.then((e) => { gone = e; });
+  const ready = await waitFor(() => gone || /^BYX_READY (\d+)\n/.exec(stdout), timeout);
+  if (!ready || gone) throw new Error("desktop engine " + (gone ? "exited (code " + gone.code + ")" : "printed no ready line") + ":\n" + stderr + "\nstdout: " + stdout.slice(0, 400));
+  s.port = +ready[1];
+  return s;
+}
+
 // A websocket client to the server (not yet open). headers default to the allowed login, a same-origin Origin and the loopback Host.
 const wsConnect = (port, p = "/ws", { cookie, origin, headers = {} } = {}) =>
   new WebSocket("ws://127.0.0.1:" + port + p, { headers: { ...ID, origin: origin === undefined ? "http://127.0.0.1:" + port : origin, host: "127.0.0.1:" + port, cookie: cookie === undefined ? (sessions.get(port) || {}).cookie || "" : cookie, ...headers } });
@@ -129,4 +152,4 @@ async function wsCollect(port, opts) {
 // Waits (up to ms) for fn() to return something truthy; returns it, or null.
 const waitFor = async (fn, ms = 5000) => { const t0 = Date.now(); for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) return null; await sleep(50); } };
 
-module.exports = { ID, SECRET, codeNow, sessions, WHOIS_STUB, SERVER, free, sleep, serverEnv, cleanEnv, tempHome, removeHome, request, startServer, runOnce, wsConnect, wsCollect, waitFor };
+module.exports = { startDesktop, LAUNCH_SECRET, ID, SECRET, codeNow, sessions, WHOIS_STUB, SERVER, free, sleep, serverEnv, cleanEnv, tempHome, removeHome, request, startServer, runOnce, wsConnect, wsCollect, waitFor };

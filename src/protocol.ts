@@ -9,12 +9,45 @@
 //                             An unknown type is reported as such and handled as it always was (the server passes it on).
 //   refusal(m, check)         what the server answers a known type whose fields are of the wrong kind (null: nothing)
 //   WS_MAX_PAYLOAD, TERM_WS_MAX_PAYLOAD   the frame size caps of the two sockets (server.js writes the same numbers out, as the release gate reads them there)
+//   PROTOCOL_LEVEL, MIN_CLIENT_LEVEL      the protocol level this engine speaks, and the oldest client level it still serves (spec 11, "Protocol levels")
+//   hello(o) / clientTooOld(level)        the hello both doors answer (GET /api/hello, and the first message on /ws), and whether a client's level is below the minimum
+//   DEVICE_ROUTES                         the Server's device API (devices.js): a Byx Desktop pairs, proves its key and fetches 15-minute access tokens through these
+//
+// Protocol levels: one integer, raised whenever anything in this file changes what goes over the wire (a type, a field, a device route). Changes are additive only and both
+// sides ignore what they do not know, so a client at an older level keeps working down to MIN_CLIENT_LEVEL (about 6 months / 3 releases back). test/protocol-level.test.js
+// keeps a snapshot of this file with its level: it fails when the protocol changed and the level did not.
 //
 // Loaded by server.js as require("./src/protocol.ts") (see src/platform/index.ts for how that works), by v2/term-ws.js for its types
 // (JSDoc, @ts-check), and by web/src/lib/socket.js and bus.js for theirs (a type-only import: nothing of this file reaches the page).
 
 export const WS_MAX_PAYLOAD = 12 << 20;            // /ws: pictures go over it (v2_term_send, v2_term_create, v2_term_attach_image)
 export const TERM_WS_MAX_PAYLOAD = 128 << 10;      // /term-ws: keystrokes and resizes only
+export const PROTOCOL_LEVEL = 1;                  // 1: the first level (hello, device pairing)
+export const MIN_CLIENT_LEVEL = 1;                // the oldest client level this engine serves
+
+/** What GET /api/hello and the first /ws message carry. features: what this engine offers beyond the level ("pairing": the device routes below, Servers only). */
+export interface HelloInfo { level: number; minLevel: number; version: string; features: string[] }
+export const hello = (o: { version: string; features?: readonly string[] }): HelloInfo => ({ level: PROTOCOL_LEVEL, minLevel: MIN_CLIENT_LEVEL, version: String(o.version || ""), features: [...(o.features || [])] });
+/** A client that says its level and is below MIN_CLIENT_LEVEL. One that says nothing (or something that is not a whole number) is not refused here: the console sends no level. */
+export const clientTooOld = (level: unknown): boolean => Number.isInteger(level) && (level as number) < MIN_CLIENT_LEVEL;
+
+// ---------------------------------------------------------------------------------------------------- the device API (a Server only; devices.js)
+/** Every device route. pair/start and pair/status are the only ones a tailnet machine that is not (yet) in BYX_DEVICES may reach; every one needs the allowed login (whois). */
+export const DEVICE_ROUTES = Object.freeze({
+  pairStart: "/api/devices/pair/start",      // POST { name, os, publicKey } -> { requestId, code, expiresAt }
+  pairStatus: "/api/devices/pair/status",    // GET ?id=<requestId> -> { state, deviceId? }
+  challenge: "/api/devices/challenge",       // POST { deviceId } -> { challenge, expiresAt }
+  token: "/api/devices/token",               // POST { deviceId, challenge, signature } -> { token, expiresAt, reconfirmBy }
+  reconfirm: "/api/devices/reconfirm",       // POST { deviceId, challenge, signature, code } -> the same as token, and the 30 days start again
+  wsTicket: "/api/devices/ws-ticket",        // POST, with the access token -> { ticket, expiresInMs }: one /ws or /term-ws upgrade, ?ticket=
+} as const);
+export type DeviceOs = "windows" | "macos" | "linux";
+export interface PairStart { name: string; os: DeviceOs; publicKey: string }
+export type PairState = "pending" | "approved" | "denied" | "expired";
+/** What a device signs (Ed25519) to prove it holds its key: the purpose, its id and the Server's one-time challenge, one per line. */
+export const deviceProof = (purpose: "token" | "reconfirm", deviceId: string, challenge: string): string => "byx-device-proof v1\n" + purpose + "\n" + deviceId + "\n" + challenge;
+/** A device request refused: "token_expired" (fetch a new token), "device_removed" (revoked: drop everything from this Server), "reconfirm_required" (30 days: a fresh code). */
+export type DeviceRefusal = "token_expired" | "device_removed" | "reconfirm_required" | "bad_proof" | "wrong_machine" | "device_limit" | "rate_limited" | "bad_request";
 
 /** The request id the page puts on a message; every direct answer echoes it. */
 export type Rid = string | number;
@@ -32,6 +65,8 @@ export interface TermSummary {
   sid: string | null; title: string | null; createdAt?: number; lastActiveAt: number | null; exitCode: number | null; outside: unknown; needsLogin: boolean;
   /** Byx closed it by itself (idle too long, to make room under the cap, or for memory): "closed (idle), resume to continue" */
   closedIdle?: { at: number; why: "idle" | "recycled" | "memory" } | null;
+  /** a tmux chat started by a Byx from before the live browser's key file: restart it to use its browser (B13) */
+  browserRestart?: boolean;
   /** The memory watchdog: it uses 80 % of its limit (BYX_WATCHDOG_RSS_MAX) or more, in bytes. Only while it runs. */
   memWarn?: { rss: number; max: number } | null;
 }
@@ -87,7 +122,9 @@ export type WsClientMessage =
   | ({ type: "v2_web_view"; id: string; width: number; dpr?: number } & Req)
   | ({ type: "v2_web_nav"; id: string; action?: "reload" | "back" | "forward"; url?: string } & Req)
   | ({ type: "v2_web_input"; id: string; ev: WebInputEvent } & Req)
-  | ({ type: "v2_server_usage_sub"; on: boolean } & Req);
+  | ({ type: "v2_server_usage_sub"; on: boolean } & Req)
+  /** The client's own level (optional): below MIN_CLIENT_LEVEL the server answers a hello with ok: false and closes the socket (4426). */
+  | ({ type: "hello"; level: number } & Req);
 export type WsClientType = WsClientMessage["type"];
 export type ClientMessageOf<K extends WsClientType> = Extract<WsClientMessage, { type: K }>;
 export type TermWsType = Extract<WsClientType, `v2_term_${string}`>;
@@ -99,6 +136,8 @@ type Answer = { rid?: Rid };
 export type TermAck = { type: "v2_term_ack"; id: string; op: TermOp; noted?: boolean; interrupted?: boolean; paths?: string[]; submitted?: boolean; n?: number; model?: string; mode?: string; changed?: boolean; restarted?: boolean } & Answer;
 export type TermCreated = { type: "v2_term_created"; terminal: TermSummary; worktree: { branch: string; dir: string } | null; handoff?: { from: string; turns: number; folderFellBack: boolean; cwd: string; compacted?: boolean } } & Answer;
 export type WsServerMessage =
+  /** The first message on every /ws socket. ok: false (and the socket closes) answers a client hello whose level is too old. */
+  | ({ type: "hello"; ok?: false; error?: string } & HelloInfo)
   | { type: "ver"; v: string }
   | { type: "csrf"; token: string | null }
   | ({ type: "v2_denied"; ok: false; error: string } & Answer)
@@ -118,7 +157,9 @@ export type WsServerMessage =
   | { type: "v2_web_log"; id: string; entry: WebLogEntry }
   | ({ type: "v2_web_error"; id: string; error: string } & Answer)
   /** Server usage (v2/server-usage.js), only to a socket that sent v2_server_usage_sub on: a live snapshot every 5 s, and a minute point once a minute. */
-  | { type: "v2_server_usage"; snapshot?: Snapshot; minute?: MinutePoint };
+  | { type: "v2_server_usage"; snapshot?: Snapshot; minute?: MinutePoint }
+  /** Desktop profile only (v2/push.js local mode): a notification for the window to show natively, sent to every connected socket. Never transcript text. */
+  | { type: "v2_notify"; kind: "needs_you" | "failed" | "review" | "finished"; title: string; body: string; url: string; tag: string };
 export type WsServerType = WsServerMessage["type"];
 export type ServerMessageOf<K extends WsServerType> = Extract<WsServerMessage, { type: K }>;
 
@@ -165,6 +206,7 @@ const WS_CLIENT = {
   v2_web_nav: { readOnly: false, fields: { ...ID, action: "string", url: "string" } },
   v2_web_input: { readOnly: false, fields: { ...ID, ev: "object" } },
   v2_server_usage_sub: { readOnly: true, fields: { on: "boolean" } },
+  hello: { readOnly: true, fields: { level: "number" } },
 } as const satisfies Record<WsClientType, Spec>;
 const TERM_WS_CLIENT = {
   in: { readOnly: false, fields: { data: "string" } },

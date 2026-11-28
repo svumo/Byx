@@ -1,4 +1,4 @@
-// The @ menu in every composer: type "@" at the start of a word and a list of Projects, Skills, Servers, Agents and Prompts opens
+// The @ menu in every composer: type "@" at the start of a word and a list of Projects, Skills, SSH hosts, Agents and Prompts opens
 // above the box. Arrow keys move, Enter or Tab inserts "@name", Esc closes. The lists are real: the store (projects, servers, terminals,
 // chats), /api/v2/skills and /api/v2/prompts, refreshed when the menu opens. The inserted text is a plain "@name" in the message.
 import { h } from "../lib/dom.js";
@@ -71,7 +71,7 @@ export function attachMention(ta) {
     }
     if (!view.rows.length) body.append(h("div", { class: "mn-empty" }, cache.loading || !cache.loaded ? "Loading…" : kind === "all" ? (total ? "No match" : "Nothing to mention yet") : EMPTY_TEXT[kind] || "Nothing here"));
     box.replaceChildren(tabs, body, h("div", { class: "mn-foot" },
-      h("span", null, h("b", null, "Server"), " runs the work on that machine. ", h("b", null, "Agent"), " lets this chat read from it or hand work to it. ", h("b", null, "Prompt"), " pastes its text into the message."),
+      h("span", null, h("b", null, "SSH host"), " runs the work on that machine. ", h("b", null, "Agent"), " lets this chat read from it or hand work to it. ", h("b", null, "Prompt"), " pastes its text into the message."),
       h("span", { class: "mono" }, "↑↓ move · ↵ insert · esc close")));
     place();
     const cur = box.querySelector(".mn-row.on"); if (cur) cur.scrollIntoView({ block: "nearest" });

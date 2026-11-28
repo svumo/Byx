@@ -9,8 +9,9 @@ const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const { b32encode } = require("./stepup");
 const { writeSecretFile } = require("./secure-file");
 const PLAT = require("./src/platform/index.ts");
-const HOME = PLAT.defaultDirs(process.env).home;
-const FILE = process.env.BYX_TOTP || path.join(HOME, ".byx-totp"), PEND = FILE + ".pending";
+// BYX_TOTP, else ~/.byx-totp on a Server and <data>/totp on the desktop profile (src/platform/dirs.ts), the file the running engine reads
+const OWN = (() => { try { return PLAT.defaultDirs(process.env).own; } catch (e) { console.error("byx: " + e.message); process.exit(1); } })();
+const FILE = process.env.BYX_TOTP || OWN.totp, PEND = FILE + ".pending";
 const cmd = process.argv[2] || "create";
 const state = () => (fs.existsSync(FILE) ? (fs.existsSync(PEND) ? "on (a replacement is pending)" : "on") : fs.existsSync(PEND) ? "pending (not enforced yet)" : "off");
 if (cmd === "status") { console.log("second factor: " + state()); process.exit(0); }

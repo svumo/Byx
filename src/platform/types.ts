@@ -102,6 +102,28 @@ export interface Dirs {
   data: string;
   /** the terminals' state (terminals.json and each terminal's files): BYX_TERMINALS_DIR, else <data>/terminals. See dirs.ts. */
   terminals: string;
+  /** Byx's own things outside the data folder: the home folder on a Server, <data> on the Desktop profile. Defaults only: each caller's BYX_* override wins. See dirs.ts. */
+  own: OwnPaths;
+}
+
+/** The Byx-owned defaults (dirs.ts ownPaths). Server: the old home-folder names. Desktop: all under <data>. */
+export interface OwnPaths {
+  /** the folder they sit in: home (Server) or <data> (Desktop) */
+  dir: string;
+  /** the second factor's secret (BYX_TOTP): ~/.byx-totp, <data>/totp; its .pending file sits next to it */
+  totp: string;
+  /** registered passkeys (BYX_PASSKEYS): ~/.byx-passkeys.json, <data>/passkeys.json */
+  passkeys: string;
+  /** the earlier chats, read-only (BYX_SESSIONS_DIR): ~/.byx/sessions, <data>/sessions */
+  sessions: string;
+  /** the MCP servers list (BYX_MCP): ~/.byx/mcp.json, <data>/mcp.json */
+  mcp: string;
+  /** Share my setup's source folder (BYX_SHARED): ~/.byx/shared, <data>/shared */
+  shared: string;
+  /** Byx's own worktrees for chats (BYX_WT_ROOT): ~/byx-worktrees, <data>/worktrees */
+  worktrees: string;
+  /** the fixed Chrome profiles (BYX_CHROME_DIR): the platform's chromeProfileBase, <data>/chrome-profiles */
+  chromeProfiles: string;
 }
 
 /** A Platform plus the helpers that are the same everywhere but read its answers. */

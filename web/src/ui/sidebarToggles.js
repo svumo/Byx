@@ -1,9 +1,9 @@
-// The sidebar's toggles (ui/sidebar.js): "Live only" in the Projects header, and the section titles that fold Servers and Projects away.
+// The sidebar's toggles (ui/sidebar.js): "Live only" in the Projects header, and the section titles that fold SSH hosts and Projects away.
 // Both choices are kept in this browser.
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 
-export const CLOSED_KEY = "byx.v2.sidebar.closed";             // which sections (Servers, Projects) are folded
+export const CLOSED_KEY = "byx.v2.sidebar.closed";             // which sections (SSH hosts, Projects) are folded
 export const LIVE_ONLY_KEY = "byx.v2.sidebar.liveOnly";        // "Live only": only chats that are live
 
 /** q: the search text now (a search shows the matches whatever is folded). redraw: draw the sidebar again. */

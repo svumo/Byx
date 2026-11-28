@@ -87,7 +87,7 @@ test("dirs (Linux): the projects root is ~/projects, else ~/src, else ~/Document
   assert.equal(lin({ BYX_PROJECTS: "P" }), "P");
   assert.equal(PLAT.forPlatform("win32").defaultDirs({ USERPROFILE: home }).projects, path.join(home, "Documents/github"));
   const r = PLAT.resolveDirs({ name: "linux", env: {}, home: "/h", root: "/r", isDir: (p) => p === path.join("/h", "src"), isFile: () => false });
-  assert.deepEqual(r, { home: "/h", projects: path.join("/h", "src"), data: path.join("/h", ".local", "state", "byx"), terminals: path.join("/h", ".local", "state", "byx", "terminals") }, "the pure form takes its own file-system answers");
+  assert.deepEqual(r, { home: "/h", projects: path.join("/h", "src"), data: path.join("/h", ".local", "state", "byx"), terminals: path.join("/h", ".local", "state", "byx", "terminals"), own: PLAT.ownPaths({ desktop: false, home: "/h", data: "" }) }, "the pure form takes its own file-system answers");
 });
 
 test("dirs (macOS): the projects root is the first of ~/Developer, ~/projects, ~/src, ~/code, ~/github, ~/Documents/github (TCC-protected, so last), else home", () => {
@@ -96,7 +96,7 @@ test("dirs (macOS): the projects root is the first of ~/Developer, ~/projects, ~
   assert.equal(mac([]).projects, "/h", "none of them: the home folder");
   for (let i = 0; i < order.length; i++) assert.equal(mac(order.slice(i)).projects, order[i], "the earliest that exists: " + order[i]);
   assert.equal(PLAT.resolveDirs({ name: "darwin", env: { BYX_PROJECTS: "P" }, home: "/h", root: "/r", isDir: () => true }).projects, "P");
-  assert.deepEqual(mac([]), { home: "/h", projects: "/h", data: path.join("/h", "Library", "Application Support", "byx"), terminals: path.join("/h", "Library", "Application Support", "byx", "terminals") });
+  assert.deepEqual(mac([]), { home: "/h", projects: "/h", data: path.join("/h", "Library", "Application Support", "byx"), terminals: path.join("/h", "Library", "Application Support", "byx", "terminals"), own: PLAT.ownPaths({ desktop: false, home: "/h", data: "" }) });
 });
 
 test("findBinary: PATH first (a file, not a folder of that name), then the extra folders; the names follow the platform", (t) => {

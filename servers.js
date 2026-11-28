@@ -1,4 +1,5 @@
-// SSH servers: the Host entries in ~/.ssh/config, listed with a connection check that runs ONLY when the person presses Check (or has just added a server).
+// SSH hosts (the console's "SSH hosts" list; "Servers" before Byx Desktop, and still /api/servers and "server" in the API and stored prefs): the Host entries in ~/.ssh/config,
+// listed with a connection check that runs ONLY when the person presses Check (or has just added a host).
 // Safety model: the client only ever names a Host ALIAS that exists in the config; the ssh argv is fixed (never built from client text except the alias, which is validated)
 // and the remote command is one of two constants (a version probe). There is no remote command runner, no installer and no private-key upload (SG-6b), and nothing polls in the
 // background (SG-8): a server is contacted when somebody asks. ssh runs BatchMode with the host-key check ON, so it can never prompt, hang for a password, or silently trust an unknown host.
@@ -104,7 +105,7 @@ function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
   function addHost(input) {
     const r = validateNewHost(input); if (!r.ok) return r;
     const v = r.v, file = path.join(sshDir, "config");
-    if (list().some((h) => h.alias.toLowerCase() === v.alias.toLowerCase())) return { ok: false, error: "A server called " + v.alias + " already exists" };
+    if (list().some((h) => h.alias.toLowerCase() === v.alias.toLowerCase())) return { ok: false, error: "An SSH host called " + v.alias + " already exists" };
     // SG-6b: a private key is never uploaded. A key is named by file name and must already be in ~/.ssh.
     if (input && (input.keyText !== undefined || input.keyFile !== undefined)) return { ok: false, error: "Byx does not take private keys. Put the key in your .ssh folder yourself and type its file name" };
     if (v.key) { try { if (!fs.statSync(path.join(sshDir, v.key)).isFile()) throw new Error("not a file"); } catch { return { ok: false, error: "No key file called " + v.key + " in " + sshDir } } }
@@ -191,7 +192,7 @@ function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
 
   // On demand only: this runs when the person presses Check (POST /api/servers/check) or has just added a server. Nothing calls it on a timer. Two presses at once share one ssh.
   function check(alias) {
-    if (!find(alias)) return Promise.resolve({ ok: false, error: "unknown server" });
+    if (!find(alias)) return Promise.resolve({ ok: false, error: "unknown SSH host" });
     if (inflight.has(alias)) return inflight.get(alias);
     const p = probeServer(alias).finally(() => inflight.delete(alias)); inflight.set(alias, p); return p;
   }
@@ -203,7 +204,7 @@ function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
     if (r.code === 0 && /^(Linux|Darwin|FreeBSD|OpenBSD|NetBSD)$/i.test(first[0] || "")) { os = first[0].toLowerCase() === "darwin" ? "macos" : "linux"; claudeLine = (first[1] || "").trim(); }
     else {                                              // `uname` is not a thing here: assume Windows and ask PowerShell
       r = await runSsh(alias, CMD.winProbe); probe = "windows";
-      if (r.code !== 0 && !r.out.trim()) return record(alias, { state: "error", error: classify(r.err) || "could not tell what this server runs", at: Date.now() }, r, probe);
+      if (r.code !== 0 && !r.out.trim()) return record(alias, { state: "error", error: classify(r.err) || "could not tell what this host runs", at: Date.now() }, r, probe);
       os = "windows"; claudeLine = r.out.trim().split(/\r?\n/).pop().trim();
     }
     const installed = claudeLine && claudeLine !== "NOCLAUDE" && !/not recognized|not found/i.test(claudeLine);
@@ -212,7 +213,7 @@ function createServers({ sshDir, sshBin, spawnFn, stub, log = () => {} }) {
 
   const brief = (st) => { if (!st) return null; const { detail, ...rest } = st; return rest; };   // the 60s list stays small; the full probe output is fetched on demand
   const snapshot = () => list().map((h) => ({ ...h, status: brief(status.get(h.alias)), busy: inflight.has(h.alias) }));
-  const detail = (alias) => { const h = find(alias); if (!h) return { ok: false, error: "unknown server" }; const st = status.get(alias) || null; return { ok: true, server: { alias: h.alias, host: h.host, user: h.user, port: h.port, proxied: h.proxied, key: h.key, ...("project" in h ? { project: h.project } : {}) }, status: st, history: (history.get(alias) || []).slice().reverse(), hint: st && st.state !== "online" ? hintFor(st) : "" }; };
+  const detail = (alias) => { const h = find(alias); if (!h) return { ok: false, error: "unknown SSH host" }; const st = status.get(alias) || null; return { ok: true, server: { alias: h.alias, host: h.host, user: h.user, port: h.port, proxied: h.proxied, key: h.key, ...("project" in h ? { project: h.project } : {}) }, status: st, history: (history.get(alias) || []).slice().reverse(), hint: st && st.state !== "online" ? hintFor(st) : "" }; };
   return { list: snapshot, detail, check, addHost, parseConfig };
 }
 

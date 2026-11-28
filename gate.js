@@ -15,13 +15,25 @@
 //   everything else: tailnet identity (login + device) -> https redirect -> second factor -> the route
 // The one exception is /api/browser-agent/ (the live browser's MCP server on this machine): loopback only, and v2/livebrowser.js checks its own per-chat key.
 // There is no other local door: nothing on this machine can start a chat or fire a webhook without a signed-in, unlocked browser.
+//
+// A paired Byx Desktop on a Server (spec 7; createGate({ paired }), devices.js) is a third kind of caller, and Tailscale identity is still required on every one of its requests:
+//   /api/hello, /api/devices/pair/start and /pair/status: the allowed login (whois) only, not the device list (a machine that is not in BYX_DEVICES yet asks to be added)
+//   the other /api/devices/ routes: the full identity (login and device: BYX_DEVICES, or a machine a paired device is bound to, auth.js deviceIdentity); the device API (devices.js) checks the key's proof
+//   a request with Authorization: Bearer <access token>: that identity, then the token (looked up on every request, so a revoked device is refused at once);
+//     it stands in for the second factor on the app's routes, never on the console-only ones (the Security page, pairing, the second-factor pages)
+//   a WebSocket with ?ticket= (one-time, from /api/devices/ws-ticket): that identity, the same locked / https checks, a Tauri app Origin and a live ticket; the socket is closed when the
+//     access token the ticket was fetched with expires (server.js, 4440), so it never outlives its 15 minutes
+//   A machine BYX_DEVICES leaves out reaches only these device requests through pairing: the browser console still asks the plain identity (BYX_DEVICES only).
+//   CORS: only for the Tauri app origins, only on these requests; never with credentials
+//
+// Byx Desktop's engine (BYX_PROFILE=desktop) gets the same interface from a second identity source, injected as createGate({ local }) (local-auth.js):
+//   /api/browser-agent/: the same loopback-only rule as above
+//   everything else: loopback + exact Host + the app's Origin + the per-launch secret (HTTP) or a one-time ticket (WebSocket) -> the route. Any refusal is the same bare 403.
+//   There is no second factor (a null step-up), and /setup, /unlock, /2fa and /api/passkey/* answer 404. The gate does not load stepup.js or passkeys.js for it.
 const crypto = require("crypto");
 const { makeAuth } = require("./auth");
-const { createStepUp } = require("./stepup");
-const { createPasskeys } = require("./passkeys");
-const { renderUnlock } = require("./unlock-page");
-const { renderTwofa, renderSetup } = require("./twofa-page");
 const { readBody, sendJson, replyError } = require("./http-kit");
+const { applyCors } = require("./security-headers");
 const { hostname } = require("./src/platform/index.ts");
 const { LOOPBACK } = require("./src/lib/net.ts");      // the one list of loopback socket addresses (auth.js reads the same one)
 // The name the setup and Security pages show and the authenticator entry is labelled with: os.hostname() (on Windows that is COMPUTERNAME).
@@ -35,7 +47,18 @@ const LOOPBACK_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/i;      // 
 const SETUP_ASSETS = /^\/(icon\.svg|icon-192\.png|design\/(tokens|pages)\.css|design\/theme\.js|fonts\/(Inter-variable|JetBrainsMono|SpaceGrotesk-variable)\.woff2)$/;
 // WebSocket messages that only READ may go without the CSRF token; every other /ws message and a /term-ws keystroke needs it (SG-3).
 // The message types themselves are in src/protocol.ts; test/ws-protocol.test.js checks that this list is exactly its WS_READ_ONLY_TYPES.
-const WS_READ_ONLY = new Set(["v2_sync", "v2_term_list", "v2_term_open", "v2_term_close", "v2_web_sub", "v2_server_usage_sub"]);
+const WS_READ_ONLY = new Set(["v2_sync", "v2_term_list", "v2_term_open", "v2_term_close", "v2_web_sub", "v2_server_usage_sub", "hello"]);
+// A paired device (a Server only). The app origins are the same three as local-auth.js TAURI_ORIGINS (a Server does not load that file; test/devices-http.test.js checks they agree).
+const DEVICE_ORIGINS = new Set(["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"]);
+const DEVICE_LOGIN_ONLY = new Set(["/api/hello", "/api/devices/pair/start", "/api/devices/pair/status"]);
+const DEVICE_PATH = /^\/api\/devices\//;
+// What an access token never opens: the second-factor pages, the Security page (and with it pairing, revoke, lock and panic). Those need the Server's own console and a fresh code.
+const DEVICE_NEVER = /^\/(setup|unlock|2fa)$|^\/api\/passkey\/|^\/api\/v2\/security(\/|$)/;
+const DEVICE_STATUS = { token_expired: 401, device_removed: 401, reconfirm_required: 403, wrong_machine: 403, console_only: 403, locked: 401, plain_http: 403 };
+const DEVICE_WORDS = { token_expired: "the access token is not valid or has expired: fetch a new one", device_removed: "This Server removed this device", reconfirm_required: "30 days have passed: give a fresh code from this Server's authenticator", wrong_machine: "this device was paired from another tailnet machine", console_only: "this needs the Server's own console", locked: "this Server is locked: its second factor is not set up or is unusable", plain_http: "use this Server's https address" };
+const DEVICE_CORS_HEADERS = "Authorization, X-Byx, X-Csrf-Token, Content-Type";
+// The token of an Authorization: Bearer header: null when there is none, "" when it is malformed (then refused like a bad token).
+const bearerOf = (req) => { const a = req.headers.authorization; if (a === undefined) return null; const m = /^Bearer ([\x21-\x7e]{1,400})$/.exec(String(a)); return m ? m[1] : ""; };
 const isHttps = (req) => String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https";
 // The one loopback rule. tailscale serve also connects from 127.0.0.1, but it always adds identity headers, so any of these headers (even an empty one) means "not the host's own call".
 const isLoopback = (req) => LOOPBACK.has(req.socket && req.socket.remoteAddress) && ["x-forwarded-for", "tailscale-user-login", "tailscale-ip"].every((h) => req.headers[h] === undefined);
@@ -52,14 +75,21 @@ function createAuditBuffer(cap = 500) {
 }
 
 function createGate(o) {
-  const { logins, devices = [], whois, totpFile, passkeysFile, stepHours = 24, httpsOrigin = "", pkHosts = [], log = () => {}, now = Date.now } = o;
+  if (o.local) return createLocalGate(o);
+  // Loaded only for a Server: the desktop profile has no second factor and none of these pages.
+  const { createStepUp } = require("./stepup");
+  const { createPasskeys } = require("./passkeys");
+  const { renderUnlock } = require("./unlock-page");
+  const { renderTwofa, renderSetup } = require("./twofa-page");
+  const { logins, devices = [], paired = null, whois, totpFile, passkeysFile, stepHours = 24, httpsOrigin = "", pkHosts = [], log = () => {}, now = Date.now } = o;
   const HTTPS_ORIGIN = /^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(httpsOrigin || "") ? httpsOrigin : "";   // e.g. https://my-server.example.ts.net:8443
   const PK_HOSTS = pkHosts.map((s) => String(s).trim().toLowerCase()).filter(Boolean);
   const audit = createAuditBuffer();
 
   // Tailscale serve sets Tailscale-User-Login after authenticating the tailnet peer.
   // SG-1: the identity is only accepted after `tailscale whois` agrees with the header (auth.js). authorized.identity(req) is the verified { login, device, ip }.
-  const authorized = makeAuth({ logins, devices, whois, log, now });
+  const authorized = makeAuth({ logins, devices, extraDevices: () => (paired ? paired.tailnetNames() : []), whois, log, now });
+  const deviceOf = new WeakMap();                                  // req -> { id, exp, csrf? }: a request or socket a paired device's token or ticket let in (exp: when that access token expires)
   // Who to name in the audit log: the verified login, else what the caller claimed (it is untrusted text, the audit log cuts it to one short line) or its address.
   const ident = (req) => { const i = authorized.identity(req); return i ? i.login : String(req.headers["tailscale-user-login"] || "").trim() || (req.socket && req.socket.remoteAddress) || "unknown"; };
   // SG-4: lockout counters are keyed on the VERIFIED login + device; the unlock cookie is tied to login + device + ip. The host's own loopback setup page has the fixed key "local-setup" and gets no cookie.
@@ -78,6 +108,7 @@ function createGate(o) {
   // SG-3: on top of that, an unlocked session AND its per-session CSRF token (X-Csrf-Token, from GET /api/stepup or the socket's first message). `opts.preSession` is for the few calls that happen BEFORE
   // there is a session (passkey sign-in), which cannot carry one; everything else, including every v2 POST, needs the token.
   function writeAllowed(req, typeRe = /^application\/json/i, opts = {}) {
+    if (deviceOf.has(req)) return devicePostOk(req, typeRe);      // a paired device's token: cross-origin by design, and a page elsewhere cannot send the header (the token does the CSRF token's job)
     const h = req.headers, sfs = h["sec-fetch-site"]; if (sfs !== undefined && sfs !== "same-origin") return false;   // the browser itself says it is not one of our pages
     // An Origin header that is present must name this host. An empty one ("") is a refusal, not "absent"; and with no Host to compare against there is nothing to match.
     if (h.origin !== undefined) { if (!h.host) return false; try { if (new URL(h.origin).host !== h.host) return false; } catch { return false; } }
@@ -99,11 +130,50 @@ function createGate(o) {
   // A ws upgrade cannot carry the X-Byx header, so it needs a real same-origin Origin instead (no Origin, "" or "null" is refused).
   const originOk = (req) => { const og = req.headers.origin; if (!og || !req.headers.host) return false; try { return new URL(og).host === req.headers.host; } catch { return false; } };
 
-  const blocked = (req, why) => audit.emit({ type: "blocked", who: ident(req), why });
+  // verified: the login is the one Tailscale vouched for (not text the caller chose), so the audit log keeps its refusals on a line of their own (v2/security.js).
+  const blocked = (req, why) => audit.emit({ type: "blocked", who: ident(req), why, verified: !!authorized.identity(req) });
   const deny = (req, why, audited = true) => { if (audited) blocked(req, why); return { type: "deny", status: 403 }; };
 
   // A request line that is not a URL at all (e.g. "//") is a 400 for a caller who passed the identity gate, and a plain refusal for everyone else.
   const parse = (req) => { try { return new URL(req.url, "http://x"); } catch { return null; } };
+
+  // A device's POST: X-Byx and JSON (so a browser has to ask first, and only the app's origins get an answer), and no Origin but the app's (or this host's own).
+  function devicePostOk(req, typeRe = /^application\/json/i) {
+    const h = req.headers;
+    if (h.origin !== undefined && !DEVICE_ORIGINS.has(h.origin) && !sameHost(req)) return false;
+    return h["x-byx"] === "1" && typeRe.test(String(h["content-type"] || ""));
+  }
+  const sameHost = (req) => { try { return !!req.headers.host && new URL(req.headers.origin).host === req.headers.host; } catch { return false; } };
+  const deviceRefused = (req, code, cors) => { audit.emit({ type: "device", action: "refused", why: code, who: ident(req), res: "blocked" }); return { type: "device_refused", status: DEVICE_STATUS[code] || 401, code, cors }; };
+  const sockRefused = (req, code) => { audit.emit({ type: "device", action: "refused", why: code, who: ident(req), res: "blocked" }); return { type: "deny", status: 403 }; };      // a device socket: the same bare 403 as any refused upgrade
+  // A paired device's requests (see the top of this file). null: not one of them, the usual checks follow.
+  function checkDevice(req, url) {
+    const p = url.pathname, h = req.headers, origin = h.origin;
+    const app = typeof origin === "string" && DEVICE_ORIGINS.has(origin), cors = app ? origin : undefined;
+    const loginOnly = DEVICE_LOGIN_ONLY.has(p), route = DEVICE_PATH.test(p), ours = loginOnly || route;
+    const who = () => (loginOnly ? authorized.loginIdentity(req) : authorized.deviceIdentity(req));
+    // The app's CORS preflight: a browser puts no header of its own on it, so it gets the identity check, and the answer only says which headers may follow.
+    if (req.method === "OPTIONS" && h["access-control-request-method"] !== undefined && app) {
+      if (!who()) return deny(req, "identity");
+      return { type: "preflight", status: 204, cors };
+    }
+    const tok = bearerOf(req);
+    if (!ours && tok === null) return null;
+    if (origin !== undefined && !app && !sameHost(req)) return deny(req, "origin");      // a device route asked by a page somewhere else
+    const id = who(); if (!id) return deny(req, "identity");
+    if (p !== "/api/hello") {
+      // what closes the console to browsers closes it to devices too: no second factor yet, or one that is unusable (SG-2); and plain http when the Server has an https address
+      if (setup.needed() || step.broken() || passkeys.broken()) return deviceRefused(req, "locked", cors);
+      if (HTTPS_ORIGIN && !isHttps(req)) return deviceRefused(req, "plain_http", cors);
+    }
+    if (tok === null) return { type: "allow", route: route ? "device" : "app", via: "device", url, cors };      // pairing, the challenge, the token: the device API (devices.js) checks the rest; /api/hello: the app's
+    const v = paired.verifyToken(tok, authorized.deviceIdentity(req));
+    if (!v.ok) return deviceRefused(req, v.code, cors);
+    if (DEVICE_NEVER.test(p)) return deviceRefused(req, "console_only", cors);
+    deviceOf.set(req, { id: v.device.id, exp: v.expiresAt });
+    if (p === "/api/stepup") return { type: "allow", route: "stepup", via: "device", url, cors };
+    return { type: "allow", route: route ? "device" : "app", via: "device", url, cors, device: v.device.id };
+  }
 
   function checkHttp(req) {
     const url = parse(req);
@@ -116,6 +186,7 @@ function createGate(o) {
       return { type: "allow", route: "setup", via: "loopback", url };
     }
     if (url && req.method === "GET" && SETUP_ASSETS.test(url.pathname) && (setup.needed() || now() - setupDoneAt < SETUP_DONE_GRACE_MS) && isLoopback(req) && LOOPBACK_HOST.test(String(req.headers.host || ""))) return { type: "allow", route: "app", via: "loopback", url };   // what the setup page itself shows (and for two minutes after it finishes, so the "done" page is styled)
+    if (paired && url) { const d = checkDevice(req, url); if (d) return d; }      // a paired Byx Desktop: its own routes and its access token (Tailscale identity still first)
     if (!authorized(req)) return deny(req, "identity");
     if (!url) return { type: "deny", status: 400 };
     const p = url.pathname;
@@ -138,6 +209,19 @@ function createGate(o) {
   function checkUpgrade(req) {
     const url = parse(req); if (!url) return deny(req, "path", false);
     const p = url.pathname;
+    // A paired device's socket: the ticket is spent first (whatever else is wrong), then the device identity, the same locked and https checks as its HTTP requests,
+    // the app's Origin and a device that is still paired from this machine, with an access token that has not run out.
+    if (paired && url.searchParams.has("ticket")) {
+      const r = paired.redeemTicket(url.searchParams.get("ticket")), dev = r && r.device;
+      const id = authorized.deviceIdentity(req); if (!id) return deny(req, "identity");
+      if (setup.needed() || step.broken() || passkeys.broken()) return sockRefused(req, "locked");
+      if (HTTPS_ORIGIN && !isHttps(req)) return sockRefused(req, "plain_http");
+      if (!DEVICE_ORIGINS.has(String(req.headers.origin || ""))) return deny(req, "origin");
+      if (!dev || dev.login !== id.login || dev.tailnetDevice !== id.device || paired.needsReconfirm(dev) || !(r.tokenExp > now())) return sockRefused(req, "ticket");
+      if (p !== "/ws" && p !== "/term-ws") return deny(req, "path");
+      deviceOf.set(req, { id: dev.id, exp: r.tokenExp, csrf: crypto.randomBytes(24).toString("base64url") });
+      return { type: "allow", route: p === "/ws" ? "ws" : "term-ws", via: "device", url, device: dev.id };
+    }
     if (!authorized(req)) return deny(req, "identity");
     if (!step.valid(req)) return deny(req, "stepup");
     if (!originOk(req)) return deny(req, "origin");              // a signed-in, unlocked browser whose Origin is not ours (a hostile page): audited like the rest
@@ -147,6 +231,8 @@ function createGate(o) {
 
   function reply(res, d) {
     if (d.type === "deny") { res.statusCode = d.status; return res.end(d.status === 400 ? "bad request" : "forbidden"); }
+    if (d.type === "preflight") { applyCors(res, d.cors, { preflight: true, headers: DEVICE_CORS_HEADERS }); res.statusCode = d.status; return res.end(); }
+    if (d.type === "device_refused") { if (d.cors) applyCors(res, d.cors); return sendJson(res, d.status, { ok: false, device: true, code: d.code, error: DEVICE_WORDS[d.code] || "refused" }); }
     if (d.type === "redirect" || d.type === "unlock") { res.statusCode = d.status; res.setHeader("Location", d.location); res.setHeader("Cache-Control", "no-store"); return res.end(); }
     if (d.type === "locked") return sendJson(res, d.status, { ok: false, locked: true, ...(d.setup ? { setup: true } : {}), error: d.setup ? "Byx has no second factor yet: finish the first-run setup on the computer that runs it" : "locked: open Byx and enter your code" });
     throw new Error("gate.reply: nothing to say for a decision of type " + d.type);
@@ -262,7 +348,7 @@ function createGate(o) {
   }
 
   // The per-session CSRF token for the page that is unlocked right now (null otherwise). Also what the sockets say in their first message.
-  const csrfToken = (req) => step.csrfToken(req);
+  const csrfToken = (req) => { const dv = deviceOf.get(req); if (dv) return dv.csrf || null; return step.csrfToken(req); };
   // SG-3 for WebSocket messages: does this message need the token, and does it carry the right one? The token is re-checked against the connection's cookie on EVERY message,
   // so a session that expired or was cut off by the panic switch cannot keep typing into a terminal over a socket that is still open.
   function wsNeedsCsrf(kind, m) {
@@ -271,7 +357,10 @@ function createGate(o) {
     return m.type.startsWith("v2_") && !WS_READ_ONLY.has(m.type);
   }
   function wsAllowed(req, m, kind) {
+    const dv = deviceOf.get(req);
+    if (dv) { const d = paired.has(dv.id) ? paired.get(dv.id) : null; if (!d || d.reconfirmBy <= now() || !(dv.exp > now())) return false; }      // revoked while the socket was open (server.js closes it too), its 30 days ran out, or its access token expired: nothing more goes through it
     if (!wsNeedsCsrf(kind, m)) return true;
+    if (dv) { const t = typeof m.csrf === "string" ? m.csrf : ""; if (dv.csrf && t.length === dv.csrf.length && crypto.timingSafeEqual(Buffer.from(t), Buffer.from(dv.csrf))) return true; blocked(req, "csrf"); return false; }
     if (step.csrfOk(req, typeof m.csrf === "string" ? m.csrf : "")) return true;
     blocked(req, "csrf"); return false;
   }
@@ -280,13 +369,109 @@ function createGate(o) {
   function serve(req, res, d) {
     if (d.route === "unlock") { handleUnlock(req, res); return true; }
     if (d.route === "setup") { handleSetup(req, res, d.url); return true; }
+    if (d.route === "stepup" && d.via === "device") { sendJson(res, 200, { ok: true, enabled: true, unlocked: true, device: true, setup: false, pending: false, methods: step.methods() }); return true; }      // a paired device: its token is its unlock; it needs no CSRF token over HTTP
     if (d.route === "stepup") { const unlocked = step.valid(req); sendJson(res, 200, { ok: true, enabled: step.enabled(), unlocked, setup: setup.needed(), pending: step.pending(), methods: step.methods(), ...(unlocked ? { csrf: csrfToken(req) } : {}) }); return true; }
     if (d.route === "2fa") { handle2fa(req, res); return true; }
     if (d.route === "passkey") { handlePasskeyApi(req, res, d.url.pathname); return true; }
     return false;
   }
 
-  return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, wsAllowed, csrfToken, formSameOrigin, isHttps, isLoopback, authorized, step, passkeys, audit, setup };
+  return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, wsAllowed, csrfToken, formSameOrigin, isHttps, isLoopback, authorized, step, passkeys, audit, setup, devicePostOk, deviceOf: (req) => (deviceOf.get(req) || {}).id || null, deviceExpiry: (req) => (deviceOf.get(req) || {}).exp || 0 };
 }
 
-module.exports = { createGate, createAuditBuffer, isHttps, isLoopback, OPEN_BEFORE_UNLOCK, PAGE_CSP };
+// ---- Byx Desktop's engine. The same interface as createGate's, over local-auth.js instead of Tailscale identity and a second factor.
+// What the desktop UI is allowed to know about its engine before anything else: GET /api/stepup answers { enabled: false, unlocked: true, csrf, profile: "desktop", features }.
+const LOCAL_GONE = /^\/(setup|unlock|2fa)$|^\/api\/passkey\//;     // the second-factor pages a Server has: not here at all
+// The step-up the rest of server.js and the Security screen ask: there is none. Nothing is ever "unlocked by a code", and there is no code to confirm (so the panic switch is refused).
+const NULL_STEP = Object.freeze({
+  enabled: () => false, broken: () => false, pending: () => false, hasPending: () => false, valid: () => false, expiryOf: () => 0,
+  methods: () => ({ totp: false, totpPending: false, passkey: false }), revokeAll: () => 0, refresh: () => {}, csrfToken: () => null, csrfOk: () => false,
+});
+const NULL_PASSKEYS = Object.freeze({ enabled: () => false, broken: () => false, list: () => [] });
+const NULL_SETUP = Object.freeze({ needed: () => false, token: () => null, url: () => "" });
+
+function createLocalGate(o) {
+  const { local, features = [], log = () => {} } = o;
+  const audit = createAuditBuffer();
+  const who = (req) => (req.socket && req.socket.remoteAddress) || "unknown";
+  // verified: a "secret" refusal comes from a loopback process that passed the address, proxy, Host and Origin checks, so its line is never shared with other callers (v2/security.js).
+  const blocked = (req, why) => audit.emit({ type: "blocked", who: who(req), why, verified: why === "secret" });
+  const deny = (req, why, audited = true) => { if (audited) blocked(req, why); return { type: "deny", status: 403 }; };
+  const parse = (req) => { try { return new URL(req.url, "http://x"); } catch { return null; } };
+
+  function checkHttp(req) {
+    if (String(req.url || "").startsWith("/api/browser-agent/")) {      // the live browser's MCP server on this machine: loopback only, its per-chat key is checked by v2/livebrowser.js. Never the launch secret (a PTY must never hold it).
+      if (req.method !== "POST" || !isLoopback(req)) return deny(req, "token", req.method === "POST");
+      return { type: "allow", route: "browser-agent", via: "key", url: parse(req) };
+    }
+    // The UI is cross-origin to the engine, so the webview asks first (a CORS preflight), and a browser never puts a custom header such as X-Byx-Launch on that question.
+    // It gets the loopback, Host and Origin checks without the secret, and the answer only says which headers may follow: nothing is served or changed by an OPTIONS.
+    if (req.method === "OPTIONS" && req.headers["access-control-request-method"] !== undefined) {
+      const why = local.refuse(req, { secret: false }); if (why) return deny(req, why);
+      return { type: "preflight", status: 204, cors: req.headers.origin };
+    }
+    const why = local.refuse(req); if (why) return deny(req, why);
+    const cors = req.headers.origin;      // an allowed app origin (refuse checked it): the answer names it so the webview may read it
+    const url = parse(req); if (!url) return { type: "deny", status: 400 };
+    const p = url.pathname;
+    if (LOCAL_GONE.test(p)) return { type: "missing", status: 404 };
+    if (p === "/api/stepup") return { type: "allow", route: "stepup", via: "local", url, cors };
+    if (p === "/api/local/ws-ticket") return { type: "allow", route: "ws-ticket", via: "local", url, cors };
+    return { type: "allow", route: "app", via: "local", url, cors };
+  }
+  // A WebSocket upgrade: the same loopback, Host and Origin checks, and a live one-time ticket in the URL instead of the secret header.
+  // The ticket is spent first, so a ticket shown to an upgrade that is refused for another reason is gone too.
+  function checkUpgrade(req) {
+    const url = parse(req); if (!url) return deny(req, "path", false);
+    const ticketOk = local.redeemTicket(url.searchParams.get("ticket"));
+    const why = local.refuse(req, { secret: false }); if (why) return deny(req, why);
+    if (!ticketOk) return deny(req, "ticket");
+    const p = url.pathname;
+    if (p !== "/ws" && p !== "/term-ws") return deny(req, "path");
+    return { type: "allow", route: p === "/ws" ? "ws" : "term-ws", via: "local", url };
+  }
+  // Every refusal is the same bare 403: no body, no JSON, nothing that names Byx (the security headers every answer carries are set before the gate).
+  function reply(res, d) {
+    if (d.type === "preflight") { applyCors(res, d.cors, { preflight: true }); res.statusCode = d.status; return res.end(); }
+    if (d.type === "deny" || d.type === "missing") { res.statusCode = d.status; return res.end(d.status === 400 ? "bad request" : undefined); }
+    throw new Error("gate.reply: nothing to say for a decision of type " + d.type);
+  }
+  function refuseSocket(socket) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); socket.destroy(); }
+
+  // The CSRF guard for state-changing endpoints. The request already passed the Origin allow-list and the secret (checkHttp), and the UI is cross-origin to the engine by design,
+  // so the same-origin and Sec-Fetch-Site rules of a Server do not apply. X-Byx, the content type and the per-launch CSRF token still do.
+  function writeAllowed(req, typeRe = /^application\/json/i, opts = {}) {
+    const h = req.headers;
+    if (!(h["x-byx"] === "1" && typeRe.test(String(h["content-type"] || "")))) return false;
+    if (opts.preSession) return true;
+    if (local.csrfOk(String(h["x-csrf-token"] || ""))) return true;
+    blocked(req, "csrf"); return false;
+  }
+  // The form pages it guards (unlock, 2fa, setup) do not exist here, so nothing is a form post of ours.
+  const formSameOrigin = () => false;
+  function wsNeedsCsrf(kind, m) {
+    if (!m || typeof m.type !== "string") return false;
+    if (kind === "term-ws") return m.type === "in";
+    return m.type.startsWith("v2_") && !WS_READ_ONLY.has(m.type);
+  }
+  function wsAllowed(req, m, kind) {
+    if (!wsNeedsCsrf(kind, m)) return true;
+    if (local.csrfOk(typeof m.csrf === "string" ? m.csrf : "")) return true;
+    blocked(req, "csrf"); return false;
+  }
+  function serve(req, res, d) {
+    if (d.route === "stepup") { sendJson(res, 200, { ok: true, enabled: false, unlocked: true, setup: false, pending: false, methods: NULL_STEP.methods(), csrf: local.csrfToken(), profile: "desktop", features: [...features] }); return true; }
+    if (d.route === "ws-ticket") {
+      if (req.method !== "POST") { sendJson(res, 405, { ok: false, error: "POST only" }); return true; }
+      sendJson(res, 200, { ok: true, ...local.issueTicket() }); return true;
+    }
+    return false;
+  }
+  log("access: desktop profile (loopback, launch secret, origins " + local.origins.join(" ") + ")");
+  // authorized: what a Server's identity check answers; here the same question is the local checks (used by nothing on the desktop path, kept so the shape matches).
+  const authorized = (req) => !local.refuse(req);
+  authorized.identity = () => null;
+  return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, wsAllowed, csrfToken: () => local.csrfToken(), formSameOrigin, isHttps, isLoopback, authorized, step: NULL_STEP, passkeys: NULL_PASSKEYS, audit, setup: NULL_SETUP, profile: "desktop", devicePostOk: () => false, deviceOf: () => null, deviceExpiry: () => 0 };
+}
+
+module.exports = { createGate, createAuditBuffer, isHttps, isLoopback, OPEN_BEFORE_UNLOCK, PAGE_CSP, DEVICE_ORIGINS, DEVICE_NEVER };

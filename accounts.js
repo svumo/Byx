@@ -68,7 +68,7 @@ function parseFile(text) {
   const arr = Array.isArray(j) ? j : j && Array.isArray(j.accounts) ? j.accounts : [];
   return dedupe(arr.map(cleanEntry));
 }
-const defaultFile = (env = process.env) => env.BYX_ACCOUNTS_FILE || path.join(require("./src/platform/index.ts").defaultDirs(env, { root: __dirname }).data, "accounts.json");      // the server's own data folder (src/platform/dirs.ts)
+const defaultFile = (env = process.env) => env.BYX_ACCOUNTS_FILE || (require("./src/profile.ts").profileOrExit(env), path.join(require("./src/platform/index.ts").defaultDirs(env, { root: __dirname }).data, "accounts.json"));      // the server's own data folder (src/platform/dirs.ts); an unknown BYX_PROFILE is one line and exit 1, never a raw throw (or a silent "no file yet" in load)
 /** Both places are read and added together: the environment variable first, then the data file (Settings writes it). An id in both is the environment variable's. */
 function load(env = process.env) {
   const fromEnv = typeof env.BYX_ACCOUNTS === "string" && env.BYX_ACCOUNTS.trim() ? parseAccounts(env.BYX_ACCOUNTS) : [];

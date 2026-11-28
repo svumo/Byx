@@ -45,13 +45,43 @@ What it does **not** protect against:
 
 ### Where the layers are decided: `gate.js`
 
-Layers 2 to 5 are decided in one in-process module, `gate.js`. `server.js` only asks it: `checkHttp` for requests, `checkUpgrade` for WebSocket upgrades. The order: Tailscale identity and device, then the https redirect, then the second factor (an unlocked cookie), then the route. `/unlock`, `/api/stepup` and the passkey sign-in steps are open before the second factor. The setup page (`/2fa`) and passkey register and remove are not. The one other door is the live browser's agent route (`/api/browser-agent/`): loopback only, with a per-chat key. There is no local token door, so nothing on this machine can start a chat without a signed-in, unlocked browser.
+Layers 2 to 5 are decided in one in-process module, `gate.js`. `server.js` only asks it: `checkHttp` for requests, `checkUpgrade` for WebSocket upgrades. The order: Tailscale identity and device, then the https redirect, then the second factor (an unlocked cookie), then the route. `/unlock`, `/api/stepup` and the passkey sign-in steps are open before the second factor. The setup page (`/2fa`) and passkey register and remove are not. The one other door is the live browser's agent route (`/api/browser-agent/`): loopback only, with a per-chat key. On a Server there is no local token door, so nothing on this machine can start a chat without a signed-in, unlocked browser. The one exception is Byx Desktop's engine, which is a different install with a door of its own (see [Byx Desktop's engine: the local door](#byx-desktops-engine-the-local-door)); a Server never has it.
 
 - **WebSocket upgrades** ask the same questions in the same order and additionally need a same-origin `Origin` header. A missing, empty or `null` Origin is refused.
 - The CSRF guard treats an `Origin` header that is present but empty as a refusal, and an Origin can only match a non-empty Host.
 - **Passkey registration** is refused while the caller is locked out after failed attempts, like sign-in is.
 - A test lists every route in the source and sends every method to each without the right headers, and the same for every WebSocket upgrade (`test/security-release-gate.test.js`, "Gate").
 - Every response carries security headers (CSP without inline script or eval, `X-Frame-Options: DENY`, `nosniff`, `Cache-Control: no-store`, and others). Request bodies and WebSocket payloads have size limits.
+
+## Byx Desktop's engine: the local door
+
+Byx Desktop (not released yet) runs the same engine inside an app on your own computer, started with `BYX_PROFILE=desktop` (see [docs/SETTINGS.md](docs/SETTINGS.md#byx-desktops-engine)). It is a separate install from any Server, with its own data folder and its own tmux socket. It has no Tailscale door and no second factor, so it has a different gate, in the same `gate.js` (`createGate({ local })`, with the checks in `local-auth.js`). A Server never loads `local-auth.js`.
+
+**Who is trusted.** The person signed in to the computer as the same OS user, as for any desktop app or terminal. There is no Desktop login and no unlock. As on a Server, malware running as the same user or as an administrator is out of scope: it could read the engine's start-up environment (`/proc/<pid>/environ` on Linux, the process block on Windows) and the data folder.
+
+**What every request must show.** The engine listens on 127.0.0.1 only, on a port the operating system picks at every launch. A request gets in only when all of these hold:
+
+- it came over loopback and carries no `Tailscale-*`, `X-Forwarded-*`, `Forwarded` or `X-Real-IP` header (nothing proxies to this engine, so such a header means something is wrong);
+- `Host` is exactly `127.0.0.1:<port>`, which stops DNS rebinding (`localhost` is refused too: one spelling only);
+- `Origin` is the app's own origin (`http(s)://tauri.localhost` on Windows, `tauri://localhost` on macOS and Linux). A missing, `null` or other Origin is refused. The Origin is not a credential: it stops a web page in your browser before the secret is even looked at;
+- the per-launch secret in the `X-Byx-Launch` header, compared in constant time. The app makes a new random one at every launch and passes it in `BYX_LAUNCH_SECRET`; the engine deletes it from its environment on reading, never logs it, never writes it to disk, and never puts it in a URL or a cookie. Children get no `BYX_*` settings, so a terminal never holds it.
+
+**The same bare 403.** Every refusal, whichever check failed, is the same empty 403 with the same headers: no Byx page, no JSON, no reason. A page on this computer probing ports cannot tell that Byx is there. The reason goes to the audit log, never the secret.
+
+**WebSockets use a ticket.** A browser cannot put a header on a WebSocket, so the app first asks `POST /api/local/ws-ticket` (with the secret) for a one-time ticket, and opens the socket with `?ticket=`. A ticket is 128 random bits, works once, lasts 30 seconds, and is spent by the first upgrade that shows it, even one refused for another reason. The upgrade also gets the loopback, Host and Origin checks.
+
+**No step-up.** There is no second factor to ask for: `/setup`, `/unlock`, `/2fa` and `/api/passkey/*` answer 404, and the engine never loads the second-factor code. `GET /api/stepup` answers `enabled: false, unlocked: true, profile: "desktop"` with a per-launch CSRF token, which every write still has to carry (with `X-Byx` and a JSON body), as on a Server.
+
+**Cross-origin on purpose.** The app's bundled console runs on its own origin, so the engine answers CORS for that origin only (a preflight passes the loopback, Host and Origin checks without the secret, and serves nothing). A Server sends CORS headers only to a paired Byx Desktop (its preflight and its token requests, see [Paired devices](#paired-devices)); its console never gets one.
+
+**What else is different.**
+
+- The live browser's agent door (`/api/browser-agent/`) is the same as on a Server: loopback only, its own per-chat key, and never the launch secret.
+- No Web Push: notifications go to the app as a message, and the app shows them. `/api/v2/push/*` answers 404.
+- The Security page is the audit log only: there is no Lock now (nothing to lock) and no Cut off access (Quit stops everything).
+- The engine refuses to start without the secret or its own data folder, or with any of the Server's tailnet settings (`BYX_ALLOWED`, `BYX_DEVICES`, `BYX_HTTPS_ORIGIN`, `BYX_HOSTS`, `BYX_STEP_HOURS`).
+
+Tests: `test/local-auth.test.js` (every refusal, the ticket, CORS, the 404 pages), `test/desktop-startup.test.js` (the secret, the port, stdin, the log) and `test/profiles-matrix.test.js`, which starts a Server and a desktop engine side by side and checks the same requests get each profile's own answers, so desktop behaviour can never leak into a Server.
 
 ## Cookies
 
@@ -63,7 +93,7 @@ The authenticator secret, the passkey store and its cookie secret, the push (VAP
 
 ## Audit log
 
-Security events are written to an append-only log in the data folder (`audit.jsonl`, the last 2000 lines are kept). It records unlocks, locks, lockouts, blocked sign-ins, enrolling or replacing an authenticator, passkeys added or removed, "cut off access", opening and closing the live browser and similar. Blocked requests from the same caller for the same reason are written at most once a minute. Enrolling an authenticator is logged as a setup step, never as an unlock.
+Security events are written to an append-only log in the data folder (`audit.jsonl`, the last 2000 lines are kept). It records unlocks, locks, lockouts, blocked sign-ins, enrolling or replacing an authenticator, passkeys added or removed, "cut off access", opening and closing the live browser and similar. Blocked requests from the same caller for the same reason are written at most once a minute, and the ones held back are counted in one more line when the minute is over ("refused 1,234 more times since 12:00:00 UTC"). This holds for a Server's gate and for Byx Desktop's local door alike; past 20 callers for one reason in a minute, the rest share one line ("several callers" and the first names seen), so a caller that names itself cannot flood the log either. When the log is cut back to 2000 lines (also while Byx runs), the oldest refused requests go first, so a flood of them cannot push an unlock or a setup change out. Enrolling an authenticator is logged as a setup step, never as an unlock.
 
 Not audited: ordinary requests that are refused while the browser is simply locked (these go to `server.log` at most). The audit log is a record, not a tamper-proof one: someone who controls the host can edit the file.
 
@@ -77,6 +107,21 @@ Open **Security** in the sidebar (behind the same gates). It shows who is unlock
 | Set up or replace the authenticator | Use the Security page. Or `node totp-setup.js rotate` and add the key to your app (`create` only prepares a secret: finish it on the local setup page) |
 | Locked out of the unlock page | Over ssh from a trusted machine: `node totp-setup.js disable` **and** delete the passkey store, restart Byx, then use the `SETUP REQUIRED` address it prints. Until then Byx stays closed |
 | What did the server think at start? | The last `security:` line in `server.log` |
+
+## Paired devices
+
+A Byx Desktop on one of your own computers can be paired with a Server, so the Desktop can list and use that Server's chats (`devices.js`, `gate.js` `checkDevice`).
+
+- **Pairing.** The Desktop makes an Ed25519 key pair and keeps the private key (its shell holds it in the OS keychain). It asks the Server to pair from a tailnet machine with an allowed login; both sides show a short code (`XXX-XXX`). You approve the request on the Server's own **Security** page with a **fresh** authenticator code, after checking the codes match. Requests expire after 10 minutes; at most 10 devices. The Server stores only the public key, in `<data>/devices.json` (owner-only); no shared secret.
+- **Every request.** Tailscale identity (whois) is still checked on every device request. A device then signs a one-time 60-second challenge for a 15-minute access token (`Authorization: Bearer`), which is looked up on every request. A device's key and tokens work only from the tailnet machine it paired from.
+- **`BYX_DEVICES`.** When a device list is in use and the Desktop's machine is not on it, that machine reaches **only the paired device's own requests** (its challenge, token and token-bearing calls, and its sockets) while the device stays paired. It never opens the browser console: a browser on that machine is refused at the identity gate as before. This is worked out from the current list each time (the Security page marks such a device), never stored.
+- **What a token never opens.** The Security page (and with it pairing, Revoke, Lock and Cut off access), the second-factor pages and passkeys. Those need the Server's own console and a fresh code.
+- **Sockets.** A device opens a socket with a one-time 30-second ticket fetched with its token. The socket is closed when that token expires (code 4440, at most 15 minutes), and the Desktop opens a new one with a new token. The same locked and https checks apply as on its HTTP requests.
+- **Revoke** (Security page, no fresh code needed: build choice, kept by the owner) is immediate: the next request is refused and the device's open sockets are closed (4401).
+- **Every 30 days** a device must give a fresh authenticator code again (re-confirm). **Cut off access** ends every device token and makes every device re-confirm.
+- **Locked or broken.** While the Server is locked (no usable second factor), over plain http when it has an https address, or while `devices.json` is unreadable, a device is refused with that reason, never told it was removed (a Desktop deletes its key only on "removed").
+- **CORS** answers name only the Tauri app origins, only on device requests, never with credentials. Every pairing, approval, revoke and refusal is in the audit log (refusals at most once a minute per caller and reason).
+- The signed proof does not name the Server; the binding to the tailnet machine stands in for it (owner decision).
 
 ## Terminals
 

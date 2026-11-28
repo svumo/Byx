@@ -11,6 +11,7 @@
 // No path ever comes from a request: every path is built here from the account table and the names below.
 const fs = require("fs"), path = require("path");
 const PLAT = require("../src/platform/index.ts");
+const { isDesktop } = require("../src/profile.ts");      // the desktop profile's shared folder sits under its data folder (src/platform/dirs.ts)
 const MCPS = require("../mcp");
 
 const MAX_TEXT = 20000;
@@ -30,7 +31,7 @@ const same = (a, b) => PLAT.pathKey(String(a)) === PLAT.pathKey(String(b));
 const exists = (p) => { try { fs.statSync(p); return true; } catch { return false; } };
 
 function createSharedSetup({ file, dir, home = "", accounts = () => [], mcpFile = () => "", env = process.env, dataDir = "", audit = () => {}, log = () => {}, onChange = () => {} } = {}) {
-  const sharedDir = () => dir || env.BYX_SHARED || path.join(home || require("os").homedir(), ".byx", "shared");
+  const sharedDir = () => dir || env.BYX_SHARED || (isDesktop(env) ? PLAT.defaultDirs(env).own.shared : path.join(home || require("os").homedir(), ".byx", "shared"));
   let state = { ...DEFAULTS, items: { ...DEFAULTS.items } };
   const load = () => { try { const j = JSON.parse(fs.readFileSync(file, "utf8")); state = { enabled: !!j.enabled, items: { ...DEFAULTS.items, ...Object.fromEntries(Object.keys(DEFAULTS.items).filter((k) => typeof (j.items || {})[k] === "boolean").map((k) => [k, j.items[k]])) } }; } catch { /* first run */ } };
   const save = () => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(state, null, 1)); };
