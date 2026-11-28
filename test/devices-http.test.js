@@ -66,8 +66,8 @@ test("pair, use, revoke: a Desktop end to end against a Server with BYX_DEVICES 
   const stat = await desk("GET", R.pairStatus + "?id=" + st.json.requestId); assert.equal(stat.json.state, "approved"); const deviceId = stat.json.deviceId;
   if (process.platform !== "win32") assert.equal(fs.statSync(path.join(s.data, "devices.json")).mode & 0o077, 0, "devices.json is owner-only");
 
-  // the Desktop's machine is listed now (auto-added); a browser there still needs the second factor, the device its token
-  assert.equal((await desk("GET", "/api/servers")).status, 401);
+  // the Desktop's machine is not in BYX_DEVICES: its device routes take it while it stays paired, but a browser there never reaches the console (owner decision)
+  assert.equal((await desk("GET", "/api/servers")).status, 403, "a browser on the machine pairing let in is refused at the identity gate, as before pairing");
   const token = async () => {
     const c = await desk("POST", R.challenge, J, JSON.stringify({ deviceId })); assert.equal(c.status, 200, c.body);
     return desk("POST", R.token, J, JSON.stringify({ deviceId, challenge: c.json.challenge, signature: dev.sign("token", deviceId, c.json.challenge) }));
@@ -105,24 +105,21 @@ test("pair, use, revoke: a Desktop end to end against a Server with BYX_DEVICES 
   live.ws.send(JSON.stringify({ type: "v2_term_stop", id: "t1", rid: 2 })); await waitFor(() => live.got.some((m) => m.rid === 2));
   assert.equal(live.got.find((m) => m.rid === 2).type, "v2_denied", "a changing message without the socket's token is refused");
 
-  // a browser on the Desktop's machine (allowed only because pairing added it), unlocked, with its socket open
+  // a browser on the Desktop's machine cannot even unlock: the console never takes a machine only pairing lets in
   const un = await request(s.port, "POST", "/unlock", { ...DESK, "x-forwarded-proto": "https", "content-type": "application/x-www-form-urlencoded" }, "code=" + await freshCode(s));
-  const deskCookie = /byx_step=[^;]+/.exec([].concat(un.headers["set-cookie"] || []).join(";")); assert.ok(deskCookie, "unlocked on the Desktop's machine: " + un.status);
-  const browserWs = wsConnect(s.port, "/ws", { cookie: deskCookie[0], headers: DESK });
-  await new Promise((ok, no) => { browserWs.on("open", ok); browserWs.on("error", no); });
-  const browserClosed = new Promise((ok) => browserWs.on("close", (code) => ok(code)));
+  assert.equal(un.status, 403, "no unlock for a browser on the auto-added machine"); assert.equal(/byx_step=/.test([].concat(un.headers["set-cookie"] || []).join(";")), false);
 
   // Revoke: at once, the token, the socket and the machine's place in BYX_DEVICES
   const closed = new Promise((ok) => live.ws.on("close", (code) => ok(code)));
   const rv = await s.req("POST", "/api/v2/security/devices/revoke", J, JSON.stringify({ id: deviceId })); assert.equal(rv.status, 200, rv.body);
   assert.equal(await closed, 4401, "the open socket is closed");
-  assert.equal(await browserClosed, 4401, "and the browser socket from the machine pairing had added");
   const after = await desk("GET", "/api/servers", { ...auth, origin: APP }); assert.equal(after.status, 403, "the very next request is refused");
   assert.equal(after.headers["access-control-allow-origin"], undefined);
-  assert.equal((await desk("GET", "/api/servers")).status, 403, "the auto-added tailnet name is gone");
+  assert.equal((await desk("GET", "/api/servers")).status, 403, "a browser there is still refused");
+  const c2 = await desk("POST", R.challenge, J, JSON.stringify({ deviceId })); assert.equal(c2.status, 403, "and the machine's place on the device routes went with the pairing");
   const st2 = await desk("POST", R.pairStart, J, JSON.stringify({ name: "Laptop", os: "windows", publicKey: dev.publicKey })); assert.equal(st2.status, 200, "Link again works (a new approval)");
   const audit = (await s.req("GET", "/api/v2/security")).json.audit.map((e) => e.what);
-  for (const re of [/Pairing asked by 'Laptop' \(Windows\)/, /Device paired: 'Laptop' \(Windows\); its tailnet name d-100-3-3-3 was added/, /Pairing approval refused/, /Device removed: 'Laptop'/, /Device (refused|sign-in refused)/]) assert.ok(audit.some((w) => re.test(w)), re + " in " + JSON.stringify(audit));
+  for (const re of [/Pairing asked by 'Laptop' \(Windows\)/, /Device paired: 'Laptop' \(Windows\); its tailnet machine d-100-3-3-3 is not in BYX_DEVICES, so it may use this device's own routes only/, /Pairing approval refused/, /Device removed: 'Laptop'/, /Device (refused|sign-in refused)/]) assert.ok(audit.some((w) => re.test(w)), re + " in " + JSON.stringify(audit));
   assert.ok(!audit.some((w) => w.includes(st.json.code)), "the pairing code is never in the audit log");
 });
 

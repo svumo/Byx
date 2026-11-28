@@ -11,7 +11,7 @@ const { createGate } = require("../gate");
 const { startServer, startDesktop, runOnce, request, waitFor, ID } = require("./helpers/server");
 require("./helpers/chrome-dir");      // a server this file starts must never resolve the real Chrome profiles
 
-const SECRET = "s".repeat(20) + "-launch-secret-0123456789abcdef";       // 51 visible characters
+const SECRET = "0123456789abcdef".repeat(3) + "fedcba9876543210";       // 64 hex characters, the shape the shell sends
 const PORT = 47123, HOST = "127.0.0.1:" + PORT, ORIGIN = "tauri://localhost";
 const GOOD = { host: HOST, origin: ORIGIN, [SECRET_HEADER]: SECRET };
 
@@ -27,11 +27,11 @@ function rig(o = {}) {
   return { clock, events, local, gate, req, res, without };
 }
 
-test("createLocalAuth refuses a missing, short or non-ASCII secret, and its message never repeats the value", () => {
-  for (const bad of [undefined, "", "short", "x".repeat(31), "x".repeat(40) + " y", "x".repeat(40) + "\u00e9", "x".repeat(513)]) {
+test("createLocalAuth refuses a secret that is not exactly 64 hex characters, and its message never repeats the value", () => {
+  for (const bad of [undefined, "", "short", "x".repeat(31), "x".repeat(32), "a".repeat(63), "a".repeat(65), "g".repeat(64), "a".repeat(62) + " y", "a".repeat(63) + "\u00e9", "x".repeat(513)]) {
     assert.throws(() => createLocalAuth({ secret: bad, port: () => 1 }), (e) => e.code === "no_secret" && /Refusing to start/.test(e.message) && (!bad || !e.message.includes(bad)), JSON.stringify(bad));
   }
-  assert.ok(createLocalAuth({ secret: "x".repeat(32), port: () => 1 }));
+  assert.ok(createLocalAuth({ secret: "A".repeat(64), port: () => 1 }));
   assert.throws(() => createLocalAuth({ secret: SECRET, port: 1 }), /port must be a function/);
   assert.throws(() => createLocalAuth({ secret: SECRET, port: () => 1, origins: ["http://127.0.0.1"] }), /no allowed origin/, "only Tauri origins can be allowed");
 });
@@ -217,7 +217,7 @@ test("desktop server: starts without BYX_ALLOWED, never prints the secret, and s
   const ticket = async () => (await request(s.port, "POST", "/api/local/ws-ticket", H)).json.ticket;
   const open = (q, origin = ORIGIN) => new Promise((resolve) => {
     const ws = new WebSocket("ws://127.0.0.1:" + s.port + "/ws" + q, { headers: { origin, host: "127.0.0.1:" + s.port } }), got = [];
-    ws.on("message", (d) => { got.push(JSON.parse(String(d))); if (got.length >= 2) { ws.close(); resolve({ ok: true, got }); } });
+    ws.on("message", (d) => { got.push(JSON.parse(String(d))); if (got.some((m) => m.type === "csrf")) { ws.close(); resolve({ ok: true, got }); } });      // hello and ver come first: wait for the csrf frame itself, never a count
     ws.on("unexpected-response", (_q, res) => resolve({ ok: false, status: res.statusCode }));
     ws.on("error", () => resolve({ ok: false, status: 0 }));
   });
