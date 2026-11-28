@@ -91,7 +91,7 @@ pub fn keep_in_log(line: &str) -> bool {
 /// Where a macOS app started from Finder, the Dock or `open` looks for programs besides the PATH launchd gives it (only /usr/bin:/bin:/usr/sbin:/sbin):
 /// the CLIs' own folders (~/.local/bin), Homebrew (arm64, then Intel) and MacPorts, as the Server's launchd agent has them (src/service/launchd.ts
 /// servicePathDarwin). The engine finds claude, codex, copilot and tmux on this PATH, and the chats inherit it. An npm global folder elsewhere (nvm,
-/// a custom prefix) is only there when the app was started from a terminal that has it.
+/// a custom prefix) comes from the login shell's PATH, read once at start (engine.rs login_shell_path, login_path_from_output below).
 pub const MAC_EXTRA_PATH: [&str; 5] = ["~/.local/bin", "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/opt/local/bin"];
 
 /// The engine's PATH on macOS: the inherited entries other than the system folders, in their order (started from a terminal they are the person's own,
@@ -107,6 +107,21 @@ pub fn mac_path(home: &str, inherited: &str, node_dir: &str) -> String {
         if !d.is_empty() && !out.contains(&d) { out.push(d); }
     }
     out.join(":")
+}
+
+/// What the login shell runs to print its PATH between two marks (rc files may print their own lines around it). printenv, not "$PATH": fish keeps
+/// PATH as a list and would join it with spaces, but exports it with colons. sh, bash, zsh and fish all read this line.
+pub const LOGIN_PATH_SCRIPT: &str = "printf '__BYX_PATH__'; /usr/bin/printenv PATH; printf '__BYX_PATH__'";
+const LOGIN_PATH_MARK: &str = "__BYX_PATH__";
+
+/// The PATH out of the login shell's output: the text between the first two marks, absolute entries only (an empty or relative entry would mean
+/// the current folder). None when the marks are missing or nothing absolute is left.
+pub fn login_path_from_output(out: &str) -> Option<String> {
+    let start = out.find(LOGIN_PATH_MARK)? + LOGIN_PATH_MARK.len();
+    let rest = &out[start..];
+    let body = &rest[..rest.find(LOGIN_PATH_MARK)?];
+    let kept: Vec<&str> = body.trim().split(':').filter(|d| d.starts_with('/') && !d.contains(['\n', '\r', '\0'])).collect();
+    if kept.is_empty() { None } else { Some(kept.join(":")) }
 }
 
 /// A macOS app's launchd environment has no locale, so the chats' terminals would not be UTF-8: the engine gets LANG=en_US.UTF-8 (as the Server's
@@ -333,6 +348,17 @@ mod tests {
         );
         assert!(mac_path("/h", "", "").starts_with("/h/.local/bin:"));
         assert!(mac_path("/h", "", "").ends_with(":/sbin"));
+    }
+
+    #[test]
+    fn the_login_shell_path_is_read_between_the_marks_absolute_entries_only() {
+        let out = "Last login: today\nnvm ready\n__BYX_PATH__/Users/you/.nvm/versions/node/v24/bin:/opt/homebrew/bin:/usr/bin\n__BYX_PATH__";
+        assert_eq!(login_path_from_output(out).as_deref(), Some("/Users/you/.nvm/versions/node/v24/bin:/opt/homebrew/bin:/usr/bin"));
+        assert_eq!(login_path_from_output("__BYX_PATH__.:bin::/usr/bin__BYX_PATH__").as_deref(), Some("/usr/bin"), "relative and empty entries go");
+        assert_eq!(login_path_from_output("__BYX_PATH__.:__BYX_PATH__"), None);
+        assert_eq!(login_path_from_output("__BYX_PATH__/usr/bin"), None, "no closing mark: the shell was cut off");
+        assert_eq!(login_path_from_output("zsh: no such option"), None);
+        assert!(LOGIN_PATH_SCRIPT.contains("printenv PATH") && LOGIN_PATH_SCRIPT.matches(LOGIN_PATH_MARK).count() == 2);
     }
 
     #[test]

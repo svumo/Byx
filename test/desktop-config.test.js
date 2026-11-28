@@ -112,5 +112,9 @@ test("macOS: the .app is ad-hoc signed for 13.5 and up (the bundled node's minim
   for (const f of ["x/prebuilds/darwin-x64/pty.node", "x/prebuilds/darwin-x64/spawn-helper"]) assert.ok(A.isMacNative(f), f);
   for (const f of ["x/lib/index.js", "x/spawn-helper.c"]) assert.ok(!A.isMacNative(f), f);
   assert.match(rust("engine.rs"), /cmd\.env\("PATH", policy::mac_path\(/);
+  // nvm / custom npm prefix CLIs: the login shell's PATH, read once per app start (a OnceLock), with a time limit, ahead of the inherited PATH
+  assert.match(rust("engine.rs"), /static PATH: std::sync::OnceLock<Option<String>>/);
+  assert.match(rust("engine.rs"), /\.args\(\["-l", "-i", "-c", policy::LOGIN_PATH_SCRIPT\]\)[\s\S]*?recv_timeout\(LOGIN_SHELL_WAIT\)/);
+  assert.match(rust("engine.rs"), /match login_shell_path\(\) \{ Some\(p\) => format!\("\{p\}:\{\}"/);
   assert.match(rust("main.rs"), /RunEvent::Reopen \{ has_visible_windows: false, \.\. \} => open_window\(app\)/);
 });

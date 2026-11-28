@@ -71,10 +71,13 @@ bundled Node 24's own minimum). An unsigned or ad-hoc signed app downloaded from
   says so and it stays down.
 - Quit closes the engine's stdin, waits up to 3 s for it to stop, then kills it. On Windows the engine runs in a job object, so its PTYs end with
   it, and the engine ends if the shell dies.
-- macOS: an app started from Finder, the Dock or `open` gets launchd's bare PATH and no locale. The engine's PATH keeps the person's
-  own entries first, then `~/.local/bin`, Homebrew and MacPorts ahead of the system folders, then the bundled node's folder (for
+- macOS: an app started from Finder, the Dock or `open` gets launchd's bare PATH and no locale. At start the shell reads the PATH of the
+  person's login shell once (`$SHELL -l -i`, 5 s at most), so CLIs under nvm or a custom npm prefix are found. The engine's PATH keeps the
+  login shell's and the person's own entries first, then `~/.local/bin`, Homebrew and MacPorts ahead of the system folders, then the bundled node's folder (for
   `#!/usr/bin/env node` CLIs); LANG is `en_US.UTF-8` when no locale is set. Chats run in tmux (socket `byx-desktop`) when tmux 3.2 or
-  newer is found, and then outlive Quit as they outlive a crash; without tmux they run directly under the engine and end when it stops.
-  Cmd+Q, Dock Quit and a quit Apple Event stop the engine as the tray's Quit does. Clicking the Dock icon with no window open builds one.
+  newer is found, as on a Server; without tmux they run directly under the engine and end when it stops. The tray's Quit stops the engine as
+  described above; whether Cmd+Q, Dock Quit and a quit Apple Event take the same path (or are held by the shell's exit guard) has not been checked
+  on a Mac yet. Clicking the Dock icon with no window open builds one.
 
-Not done yet: the "chats are running" question on Quit, the "start at login" setting (off by default), the Tauri isolation pattern, signing.
+Not done yet: the "chats are running" question on Quit, the "start at login" setting (off by default), the Tauri isolation pattern, Windows code
+signing, and macOS Developer ID signing and notarization (macOS builds are ad-hoc signed for now).
