@@ -222,6 +222,17 @@ pre code { background: none; padding: 0; }
 .ctx-path { color: var(--tx3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }
 .hero-msg { min-height: 20px; text-align: center; font-size: 13px; color: var(--tx3); }
 .hero-msg.err { color: var(--err); }
+/* Byx Desktop's first run on New chat (ui/firstRun.js): the CLI cards, whose sign-in it is, the accounts */
+.fr { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; border-top: 1px solid var(--line); }
+.fr-h { font-size: 15px; }
+.fr-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.fr-card--missing { border-style: dashed; }
+.fr-ok { color: var(--live); }
+.fr-how { font-size: 12.5px; }
+.fr-cmd { display: block; padding: 6px 8px; border-radius: var(--r-s); background: var(--bg3); font-size: 11.5px; overflow-wrap: anywhere; user-select: all; }
+.fr-note { font-size: 12.5px; color: var(--tx3); }
+.fr-acc { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; color: var(--tx3); }
+.fr-acc-h { margin-right: 2px; }
 
 /* ---- folder picker */
 .fp-list { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; }
@@ -434,6 +445,10 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .earlier-err { flex: none; padding: 8px 20px; color: var(--err); font-size: 13px; }
 .earlier-err--wait { color: var(--tx2); }
 @media (max-width: 899px) { .earlier-banner { padding: 10px 12px; } .earlier-actions { width: 100%; } .earlier-actions .btn { flex: 1 1 auto; } .earlier-err { padding: 8px 12px; } }
+/* a synced record's pictures (ui/chat.js imageSrc): thumbnails like a live chat's, and a tiny picture still gets a whole tap target */
+.chat--earlier .u .bub .tthumb { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
+.chat--earlier .u .bub .tthumb img { max-width: 160px; max-height: 120px; margin: 0; object-fit: cover; }
+@media (max-width: 899px) { .chat--earlier .md-copy { min-width: 44px; min-height: 44px; } }      /* touch-size screens, like components.css */
 .set-theme { margin-bottom: 4px; }
 
 /* Files tab (ui/files.js) */
@@ -600,3 +615,78 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .app--rz-hide .sidebar { opacity: .35; }
 .srow--split { box-shadow: inset 2px 0 0 var(--acc); }
 @media (max-width: 899px) { .mux { display: none; } }
+
+/* Byx Desktop's own title bar (ui/titleBar.js): the window has no OS frame. The traffic-light colours are the macOS ones. */
+body.has-tb { --tb-h: 38px; }
+body.has-tb .app { height: calc(100dvh - var(--tb-h)); }
+.tb { height: var(--tb-h); display: flex; align-items: center; gap: 12px; padding: 0 12px; background: var(--bg1); border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; cursor: default; position: relative; z-index: 60; }
+.tb-brand { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; letter-spacing: -.01em; color: var(--tx); pointer-events: none; }
+.tb-sp { flex: 1; align-self: stretch; }
+.tb-dots { display: inline-flex; align-items: center; gap: 2px; }
+.tb-dot { position: relative; width: 22px; height: 26px; padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; }
+.tb-dot::before { content: ""; width: 13px; height: 13px; border-radius: 50%; background: var(--tb-c); box-shadow: inset 0 0 0 .5px var(--tl-edge); }
+.tb-dot--close { --tb-c: var(--tl-close); }
+.tb-dot--min { --tb-c: var(--tl-min); }
+.tb-dot--max { --tb-c: var(--tl-max); }
+.tb-glyph { position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; transform: translate(-50%, -50%); fill: none; stroke: var(--tl-ink); stroke-width: 1.6; stroke-linecap: round; opacity: 0; transition: opacity .12s; }
+.tb-dots:hover .tb-glyph, .tb-dot:focus-visible .tb-glyph { opacity: 1; }
+.tb-dot:focus-visible { outline: none; }
+.tb-dot:focus-visible::before { box-shadow: 0 0 0 2px var(--bg1), 0 0 0 3.5px var(--accl); }
+/* ---- Server switching (Byx Desktop, lib/machines.js): Linked Servers in the sidebar, the location tag, chats on a Server, "needs you" toasts. Tidy, not final: the visual pass comes later. */
+.dot--live { background: var(--live); }
+.dot--wait { background: var(--warn); animation: pulse 1.6s ease-in-out infinite; }      /* reconnecting */
+.loc { flex: none; display: inline-flex; align-items: center; gap: 4px; max-width: 96px; height: 18px; padding: 0 6px; border: 1px solid var(--line2); border-radius: 6px; color: var(--tx3); font-size: 11px; line-height: 1; white-space: nowrap; }
+.loc > svg { flex: none; }
+.loc-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.loc--lg { height: 24px; max-width: 160px; padding: 0 8px; font-size: 12px; }
+.loc--off { border-style: dashed; }
+.srow--dim { opacity: .55; }
+.srv-needs { flex: none; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: var(--warn); color: var(--on-warn); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
+.srv-sync { flex: none; display: inline-flex; color: var(--tx3); opacity: .45; }
+.srv-sync.on { color: var(--live); opacity: 1; }
+.srv-sync--pending.on { color: var(--tx2); }      /* Sync marks (lib/machines.js syncMark): copying or waiting, paused (with the reason in the title), a problem */
+.srv-sync--paused.on { color: var(--warn); }
+.srv-sync--error.on { color: var(--err); }
+.srv-mrow--off .srv-t { color: var(--tx3); }
+.srv-ssh { height: 26px; font-size: 12.5px; }
+button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }      /* an ssh host under a Linked Server: a new chat there */
+.srvd-p { margin: 0 0 10px; color: var(--tx2); font-size: 13.5px; line-height: 1.5; }
+.msync { display: flex; align-items: center; gap: 12px; padding: 6px 0; font-size: 13px; }
+.set-row { display: flex; align-items: center; gap: 12px; }
+.btn--sm { height: 30px; padding: 0 11px; font-size: 12.5px; border-radius: 8px; }
+.mwin-chat > [hidden], .mwin-bar > [hidden] { display: none; }
+.rchat--off .rchat-body, .rchat--off .dock { opacity: .6; }
+.rchat-banners:empty { display: none; }
+.rchat-banner { display: flex; align-items: center; gap: 10px; padding: 8px 20px; border-bottom: 1px solid var(--line); background: var(--bg2); color: var(--tx2); font-size: 13px; }
+.rchat-banner > svg { flex: none; color: var(--tx3); }
+.rchat-banner--wait > svg { color: var(--warn); }
+.rchat-banner--bad { color: var(--err); }
+.rchat-banner--bad > svg { color: var(--err); }
+.rchat-body { overflow: auto; }
+.rchat-note { max-width: 760px; width: 100%; margin: 0 auto; padding: 24px 20px; color: var(--tx2); line-height: 1.55; }
+.rchat-note p { margin: 0 0 10px; }
+.rchat-composer { min-height: 52px; justify-content: center; cursor: not-allowed; }
+.rchat-ph { color: var(--tx3); font-size: 13.5px; }
+.mwin .rchat .chat-head { min-height: 44px; padding: 6px 12px; }
+.mtoasts { position: fixed; right: 16px; bottom: 16px; z-index: 45; display: flex; flex-direction: column; gap: 8px; width: 320px; max-width: calc(100vw - 32px); pointer-events: none; }
+.mtoast { pointer-events: auto; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 12px; border-radius: var(--r-m); background: var(--bg1); border: 1px solid var(--line2); border-left: 3px solid var(--warn); box-shadow: 0 12px 32px color-mix(in srgb, var(--shade) calc(50% * var(--sh)), transparent); }
+.mtoast-r1 { display: flex; align-items: center; gap: 6px; color: var(--tx3); font-size: 12px; }
+.mtoast-x { width: 28px; height: 28px; }
+.mtoast-t { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.mtoast-row { display: flex; gap: 8px; }
+.mtoast--note { border-left-color: var(--line2); }
+.mtoast-p { margin: 0; color: var(--tx2); font-size: 12.5px; line-height: 1.45; }
+/* Byx Desktop, idle (lib/caretIdle.js): the caret stays where it is but stops blinking, so an idle window stops repainting (B14) */
+.caret-idle textarea, .caret-idle input, .caret-idle [contenteditable] { caret-animation: manual; }
+/* Settings > Linked Servers (ui/linkedServers.js, Byx Desktop only) */
+.ls-list { display: flex; flex-direction: column; gap: 10px; }
+.ls-row { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg1); }
+.ls-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.ls-addr { font-size: 12px; color: var(--tx3); overflow-wrap: anywhere; }
+.ls-bad { color: var(--err); }
+.ls-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ls-code { width: 120px; }
+.ls-form { display: flex; flex-direction: column; gap: 10px; max-width: 460px; }
+.ls-lab { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--tx2); }
+.ls-pair { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line2); border-radius: var(--r-m); background: var(--bg1); }
+.ls-bigcode { font-size: 30px; letter-spacing: 0.12em; font-weight: 600; }

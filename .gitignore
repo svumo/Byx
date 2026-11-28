@@ -48,6 +48,9 @@ graphify-out/
 # Local pre-push denylist: it contains the very identifiers it hunts for
 scripts/.pii-denylist.txt
 
+# Byx Desktop release config: the person's own build hosts (scripts/release/release.example.json is the committed shape)
+scripts/release/release.local.json
+
 # Editor / OS
 .DS_Store
 Thumbs.db

@@ -9,7 +9,8 @@ import { statusInfo } from "../lib/termData.js";
 import { attachOffered } from "../lib/termPanel.js";
 import { usageView } from "../lib/termSpend.js";
 import { meter, armedButton } from "../components.js";
-import { terminalAction } from "../lib/data.js";
+import { terminalAction, forgetSynced } from "../lib/data.js";
+import { transportMode } from "../lib/transport.js";
 import { createFiles } from "./files.js";
 import { createWebView } from "./webview.js";
 import { accountKind, toolFull } from "../lib/accounts.js";
@@ -32,6 +33,11 @@ export function createTabContent({ openAttach, useFile, web: webIO, onChange = (
       if (alive) killBox.append(armedButton({ label: "Terminate session", confirmLabel: "Click again to terminate", onConfirm: async () => {
         const id = session.id, r = await terminalAction("kill", id);
         if (killFor === id && !(r && r.ok)) killNote.textContent = (r && r.error) || "Could not terminate this session.";
+      } }));
+      // Byx Desktop with Sync: the copy of this chat on the Linked Servers goes too (a tombstone on each; sync-desktop.js forget). Asked, never automatic.
+      if (transportMode() === "desktop") killBox.append(armedButton({ label: "Delete synced copies", confirmLabel: "Click again to delete them on your Servers", onConfirm: async () => {
+        const id = session.id, r = await forgetSynced(id);
+        if (killFor === id) killNote.textContent = r && r.ok ? (r.deleting ? "Deleting the copy on " + r.deleting + " Server" + (r.deleting === 1 ? "" : "s") + ". This chat is not synced again." : "No Server has a copy. This chat is not synced again.") : (r && r.error) || "Could not delete the synced copies.";
       } }));
     }
     return killSec;

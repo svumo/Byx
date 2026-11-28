@@ -1,0 +1,28 @@
+{
+  "_readme": "Copy this file to scripts/release/release.local.json (gitignored) and put YOUR build hosts there: ssh aliases from your own ~/.ssh/config, never names in the repo. hosts may list windows, linux and macos; latest.json must carry every OS listed here. linux: build on the oldest target (an Ubuntu 22.04 VM or container) so the .deb/.rpm run on older glibc. dir: an absolute folder on that host under which each job gets its own folder (removed afterwards). Optional per host: arch (macos: x86_64 or aarch64), cargoTargetDir (a kept Rust build cache, faster builds), path (folders put first on PATH, e.g. a user-space Rust or Node). updateKey.path: the offline update key on the key machine (never in the repo, never on a build host). repo: the PUBLIC releases-only repo the app reads updates from (pre-releases and the desktop-updates feed go there); gitUrl: the source repo the build hosts clone (it may stay private). See desktop/RELEASING.md.",
+  "repo": "svumo/releases-repo",
+  "gitUrl": "https://github.com/svumo/Byx.git",
+  "updateKey": {
+    "path": "/media/offline-key/byx-desktop-update.key"
+  },
+  "hosts": {
+    "windows": {
+      "ssh": "build-win",
+      "dir": "C:\\wt\\byx-release",
+      "cargoTargetDir": "C:\\wt\\byx-release-target"
+    },
+    "linux": {
+      "ssh": "build-linux",
+      "dir": "/home/builder/byx-release"
+    },
+    "macos": {
+      "ssh": "build-mac",
+      "dir": "/Users/builder/byx-release",
+      "arch": "x86_64",
+      "path": [
+        "/Users/builder/.cargo/bin",
+        "/Users/builder/node/bin"
+      ]
+    }
+  }
+}

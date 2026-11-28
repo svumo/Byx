@@ -10,7 +10,13 @@
     "windows": [],
     "withGlobalTauri": false,
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'",
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:* https://*.ts.net:* wss://*.ts.net:*; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "pattern": {
+        "use": "isolation",
+        "options": {
+          "dir": "../isolation"
+        }
+      },
       "capabilities": [
         "default"
       ]
@@ -18,6 +24,8 @@
   },
   "bundle": {
     "active": true,
+    "category": "DeveloperTool",
+    "longDescription": "Byx Desktop runs the Byx engine on this computer: Local sessions with the official coding CLIs (claude, codex, copilot) in terminals, no Server needed.",
     "targets": [
       "nsis"
     ],
@@ -30,11 +38,42 @@
     ],
     "resources": {
       "../engine-dist/": "engine/",
-      "../node/": "node/"
+      "../node/": "node/",
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
     },
     "windows": {
       "nsis": {
         "installMode": "currentUser"
+      }
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "tmux (>= 3.2)"
+        ]
+      },
+      "rpm": {
+        "depends": [
+          "tmux"
+        ],
+        "compression": {
+          "type": "xz",
+          "level": 9
+        }
+      }
+    },
+    "createUpdaterArtifacts": false
+  },
+  "plugins": {
+    "updater": {
+      "_TEST_KEY_WARNING": "THIS pubkey IS A TEST-ONLY KEY (minisign key id 5DC3A2059B6E7E21). Its private half sits on one development machine and is not protected. It MUST be replaced by the owner's real update key (made offline: desktop/RELEASING.md, 'Update key') before any public release; scripts/release refuses to publish with it unless --test-key is given.",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVEQzNBMjA1OUI2RTdFMjEKUldRaGZtNmJCYUxEWGJyWVNkM3pUQWlKTVZvdGxVdmlvMGt5VFJnbzRBWWptL3c4Nkw4alZzV08K",
+      "endpoints": [
+        "https://github.com/svumo/releases-repo/releases/download/desktop-updates/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

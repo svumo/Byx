@@ -56,7 +56,7 @@ export function groupSessions(sessions, projects) {
   const byKey = new Map(), other = new Map();
   for (const s of sessions || []) {
     const p = sessionProject(s, projects);
-    const bucket = p ? byKey : other, key = p ? norm(p.path) : norm(s.cwd) || "~";
+    const bucket = p ? byKey : other, key = p ? norm(p.path) || "project:" + p.name : norm(s.cwd) || "~";      // a project with no folder here (one only a Linked Server has) goes by its name
     if (!bucket.has(key)) bucket.set(key, { key, name: p ? p.name : baseName(s.cwd) || "Home", path: p ? p.path : s.cwd || "", project: !!p, branch: p ? p.branch : "", sessions: [] });
     bucket.get(key).sessions.push(s);
   }
@@ -69,6 +69,9 @@ export function groupSessions(sessions, projects) {
   const empty = (projects || []).filter((p) => !used.has(norm(p.path)));
   return { groups, others, empty };
 }
+
+/** A group's "+ New chat" starts a chat in the project's folder on this computer, so it is offered only on a project with a folder here (not on one only Linked Servers' chats name). */
+export const startsHere = (g) => !!g && !!g.project && !!g.path;
 
 /** How many chats a project shows before the rest fold away, and how recent a chat must be to stay out of the fold. */
 export const FOLD_MAX = 3, FOLD_RECENT_MS = 15 * 60 * 1000;
@@ -154,9 +157,9 @@ export function parseRoute(hash) {
   const parts = pathPart.split("/").filter(Boolean), q = new URLSearchParams(query);
   const first = parts[0] || "sessions";
   if (first === "new") return { dest: "sessions", id: null, draft: true, project: q.get("project") || "", ...(q.get("fresh") ? { fresh: q.get("fresh") } : {}) };
-  const dests = ["sessions", "earlier", "fleet", "library", "memory", "security", "settings", "changelog"];
+  const dests = ["sessions", "earlier", "synced", "fleet", "library", "memory", "security", "settings", "changelog"];
   const dest = dests.includes(first) ? first : "sessions";
-  if (dest === "earlier") { let id = null; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; } catch { /* a bad escape: no chat */ } return { dest, id, draft: false, project: "" }; }   // an earlier chat (read-only)
+  if (dest === "earlier" || dest === "synced") { let id = null; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; } catch { /* a bad escape: no chat */ } return { dest, id, draft: false, project: "" }; }   // an earlier chat, or a record a Byx Desktop synced (both read-only)
   if (dest === "settings" && SETTINGS_SUBS.includes(parts[1])) return { dest, id: null, draft: false, project: "", sub: parts[1] };      // a sub-page of Settings (Server usage); an unknown one is plain Settings
   return { dest, id: dest === "sessions" && parts[1] ? parts[1] : null, draft: false, project: "", ...(dest === "sessions" && parts[1] && q.get("tab") === "term" ? { tab: "term" } : {}) };      // tab: "term" opens a chat on its Terminal tab (the sign-in chat of Settings > Accounts)
 }

@@ -58,6 +58,16 @@ test("stopOnStdinEnd: end, close or an error stops once; data alone does not", (
   }
 });
 
+test("stopOnStdinEnd: quit is true only after the shell's line \"quit\" (its Quit), false when the pipe just ends (the shell died)", async () => {
+  for (const [sent, quit] of [["quit\n", true], ["quit\r\n", true], ["", false], ["quit", false], ["noise\nquit\n", true], ["quitting\n", false]]) {
+    const s = new PassThrough(), got = []; ST.stopOnStdinEnd(s, (w, q) => got.push(q));
+    if (sent) s.write(sent);
+    await new Promise((r) => setImmediate(r));
+    s.end(); await new Promise((r) => setImmediate(r));
+    assert.deepEqual(got, [quit], JSON.stringify(sent));
+  }
+});
+
 test("rotating log: appends, rotates past maxBytes, keeps at most keep files (engine.log included), owner-only", (t) => {
   const d = tmp(t), file = path.join(d, "logs", "engine.log");
   const { createLockedFile } = require("../secure-file"), made = [];
@@ -148,7 +158,7 @@ test("the desktop engine: one BYX_READY line on stdout with the real port, the l
   s.proc.stdin.end();
   const gone = await Promise.race([s.exited, sleep(8000).then(() => null)]);
   assert.deepEqual(gone, { code: 0, signal: null }, "a clean exit after end of stdin");
-  assert.match(s.engineLog(), /stdin end of input: the app quit, stopping/);
+  assert.match(s.engineLog(), /stdin end of input without a quit: the app went, stopping/, "a bare end of stdin (the shell died): no quit line came first");
   assert.equal(s.stdout(), "BYX_READY " + s.port + "\n", "still only the one line");
 });
 

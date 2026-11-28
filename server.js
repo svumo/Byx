@@ -46,7 +46,10 @@ const DIRS = (() => { try { return PLAT.defaultDirs(process.env, { root: __dirna
 const OWN = DIRS.own;
 const HOME = DIRS.home;
 const clients = new Set();
-const bcast = (o) => { const s = JSON.stringify(o); let n = 0; for (const c of clients) if (c.readyState === 1) { c.send(s); n++; } return n; };      // -> how many sockets it reached
+// The desktop profile: the shell's own sockets (desktop/src-tauri/src/notify.rs, gate fromShell), the ones that turn a v2_notify into a native notification. The webview ignores v2_notify.
+const shellClients = new Set();
+const bcastTo = (set, o) => { const s = JSON.stringify(o); let n = 0; for (const c of set) if (c.readyState === 1) { c.send(s); n++; } return n; };      // -> how many sockets it reached
+const bcast = (o) => bcastTo(clients, o);
 const ACC = require("./accounts");                       // the accounts a terminal can be started on (accounts.js): BYX_ACCOUNTS, data/accounts.json, or one default account on ~/.claude
 // Where Byx keeps its own state (terminals.json, settings.json, push subscriptions, the audit log). BYX_DATA overrides it, for tests and for a second copy.
 const DATA = DIRS.data;
@@ -89,6 +92,12 @@ const LOCAL = DESKTOP ? (() => {
 // Paired devices (devices.js, spec 7): the Byx Desktops that may use this Server, in <data>/devices.json (owner-only). A Server only: the desktop profile pairs with nobody.
 // Pairing adds a device's tailnet name to BYX_DEVICES when that list is in use; its events go to the audit log through the gate's buffer.
 const PAIRED = DESKTOP ? null : require("./devices").createPairing({ file: path.join(DATA, "devices.json"), deviceList: DEVICES, onEvent: (e) => GATE.audit.emit(e), log: LOG.scoped("devices") });
+// Sync (sync-store.js, spec 8): the Session records paired Byx Desktops send, append-only, in <data>/sync/<device id>/ (owner-only; read-only here). A Server only.
+// The console's "Accept synced records" switch (Fleet > Synced from devices) is on by default; with it off every Sync request is refused (403 sync_disabled).
+// BYX_SYNC, when set, decides instead (0 or off: refused); BYX_SYNC_*_MB set the limits (docs/SETTINGS.md).
+const SYNC = PAIRED ? require("./sync-store").createSyncStore({ dir: path.join(DATA, "sync"), limits: require("./sync-store").limitsFrom(process.env), onEvent: (e) => GATE.audit.emit(e), log: LOG.scoped("sync") }) : null;
+const SYNC_ACCEPT = SYNC ? require("./sync-store").createAcceptSwitch({ file: path.join(DATA, "sync", "accept.json"), env: process.env.BYX_SYNC, onEvent: (e) => GATE.audit.emit(e), log: LOG.scoped("sync") }) : null;
+const SYNC_ENV_OFF = /^(0|off|false|no)$/i.test(String(process.env.BYX_SYNC || "").trim());      // the hello names "sync" unless BYX_SYNC switched it off for good (the console switch can be turned on again)
 const GATE = createGate({
   local: LOCAL,      // desktop: loopback + Host + Origin + launch secret instead of everything below (gate.js createLocalGate)
   paired: PAIRED,      // a Server: a paired device's routes, access tokens and socket tickets (gate.js checkDevice)
@@ -147,10 +156,24 @@ built.shared = SHARED;
 const CHAT = createChatStarter({ terms: TERMS, creatable: () => ACC.chatIds(), defaultAccount: () => ACC.defaultId(), log });   // starting a terminal chat from the console's /api/terminals/new
 // Shutdown, in one place: Ctrl+C or a service stop exits, and on exit every terminal is let go of, then V2 (once it is built). With tmux (src/terminals/tmux.ts) the
 // terminals keep running and the next start re-attaches; without it, letting go is stopping. The panic switch and Stop all still stop them.
-process.on("exit", () => { try { TERMS.detach(); } catch {} try { if (built.v2) built.v2.stop(); } catch {} });
+process.on("exit", () => { try { if (SYNC_OUT) SYNC_OUT.stop(); } catch {} try { TERMS.detach(); } catch {} try { if (built.v2) built.v2.stop(); } catch {} });
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(0));
 // The desktop profile: the shell's Quit closes stdin (Windows has no SIGTERM to send), and so does the shell dying. Either way the engine stops the same way as above.
-if (DESKTOP) STARTUP.stopOnStdinEnd(process.stdin, (why) => { log("stdin " + why + ": the app quit, stopping"); process.exit(0); });
+// Quit (the shell writes the line "quit" first) stops the chats too (spec 4.4: the shell asked "N chats are running. Quit stops them."): with tmux (macOS, Linux) the
+// exit handler's detach would leave them running, so they are stopped first, and the tmux sessions no terminal owns with them (whether Quit may leave them running
+// instead is M7's call). The shell dying asked nobody, so then tmux chats live on as before. A short wait lets the group kills each stop queues run before the exit;
+// the shell kills the engine only after its own grace (3 s). runningChats counts what stopChats would stop.
+const orphanCount = () => { try { return TERMS.orphans().length; } catch { return 0; } };
+const runningChats = () => TERMS.list().filter((t) => t.live).length + orphanCount();
+function stopChats() {
+  let n = 0;
+  // the orphans are read before any live chat is stopped: a tmux chat stopped here must not be counted again as an orphan
+  let orphans = []; try { orphans = TERMS.orphans(); } catch { /* no tmux */ }
+  for (const t of TERMS.list()) { if (!t.live) continue; try { TERMS.kill(t.id); n++; } catch (e) { log("quit: could not stop " + t.id + ": " + String((e && e.message) || e).slice(0, 200)); } }
+  for (const o of orphans) { try { if (TERMS.stopOrphan(o.name)) n++; } catch { /* no tmux */ } }
+  return n;
+}
+if (DESKTOP) STARTUP.stopOnStdinEnd(process.stdin, (why, quit) => { log("stdin " + why + (quit ? ": the app quit, stopping" : " without a quit: the app went, stopping")); const n = quit ? stopChats() : 0; if (n) log("quit: stopped " + n + " chat" + (n === 1 ? "" : "s")); setTimeout(() => process.exit(0), n ? 250 : 0); });
 function handleTerminalsApi(req, res, url) {
   const p = url.pathname;
   if (p === "/api/terminals" && req.method === "GET") {
@@ -219,21 +242,39 @@ function handleTerminalsApi(req, res, url) {
 // ---- Server usage (Settings > Server usage): the machine's load, from the platform's system reader (src/sysstats). An OS with no reader yet: supported=false, nothing runs.
 // It starts and stops with V2 below; the live 5 s sampling runs only while a page is watching.
 const SYS = require("./src/sysstats/sampler.ts").createSysStats({ reader: typeof PLAT.systemReader === "function" ? PLAT.systemReader() : undefined, terminals: TERMS, log: LOG.scoped("usage") });
+// ---- Sync, Byx Desktop's side (sync-desktop.js, spec 8): the Local sessions' records copied to the Linked Servers whose Sync is on, cleaned by sync-redact.js first.
+// The Sync tokens come from the shell over its own socket (shellClients below); the engine never holds the device key. The desktop profile only.
+const SHELL_TOKENS = DESKTOP ? require("./sync-desktop").createShellTokens({ send: (m) => bcastTo(shellClients, m) > 0 }) : null;
+const syncKind = (account) => (account && ACC.isCodex(account) ? "codex" : account && ACC.isCopilot(account) ? "copilot" : "claude");
+const syncSources = () => TERMS.list().map((i) => {
+  const t = TERMS.get(i.id), pr = i.cwd ? projScan().find((p) => i.cwd === p.path || i.cwd.startsWith(p.path + path.sep)) : null;
+  return { cli: syncKind(i.account), sid: i.sid, file: t && t.transcript, name: i.name, cwd: i.cwd, project: pr ? pr.name : "", model: i.model, account: i.account, source: i.source,
+    createdAt: i.createdAt, lastActiveAt: i.lastActiveAt || 0, turns: i.turns, ended: !i.live && (i.status === "stopped" || i.status === "exited"), live: !!i.live };
+});
+const SYNC_OUT = DESKTOP ? require("./sync-desktop").createSyncOut({ dir: path.join(DATA, "sync-out"), sources: syncSources, tokens: SHELL_TOKENS, log: LOG.scoped("sync"),
+  deviceName: require("os").hostname(), engineVersion: require("./package.json").version, onStatus: (servers) => bcast({ type: "v2_sync_out", servers }) }) : null;
+// a chat's state change is a reason to look (a turn that ended: at once); the console's own broadcasts are the one place every terminal's changes pass through
+const bcastV2 = SYNC_OUT ? (o) => { if (o && (o.type === "v2_term_state" || o.type === "v2_term_status")) SYNC_OUT.kick(o.type === "v2_term_state" && o.status !== "busy" && o.status !== "starting" ? "turn" : "state"); return bcast(o); } : bcast;
+const syncRecordOf = (id) => { const t = /^t\d{1,8}$/.test(id) ? TERMS.get(id) : null; return t && t.sid ? { cli: syncKind(t.account), sid: t.sid } : null; };      // "Also delete the copy on my Servers" (v2/sync-out.js)
 // ---- v2 console server pieces (v2/): attach model, skill discovery, per-person settings, push, files. Additive: nothing above depends on it.
 const V2 = require("./v2").createV2({
-  dataDir: DATA, termsDir: TERMS_DIR, home: HOME, projScan, bcast, sendJson, writeAllowed, earlierHistory: EARLIERHIST,
+  dataDir: DATA, termsDir: TERMS_DIR, home: HOME, projScan, bcast: bcastV2, sendJson, writeAllowed, earlierHistory: EARLIERHIST,
   termAccounts: () => ACC.claudeIds(), createAccounts: () => ACC.chatIds(), defaultAccount: () => ACC.defaultId(),      // terminal bridge (uses `terminals` below) and web push
   terminals: TERMS, changelogFile: process.env.BYX_CHANGELOG || undefined,
   customProviders: CUSTOM,                                                               // Settings: providers added by the person (/api/v2/custom-providers)
   sharedSetup: SHARED,
   accountStore: ACCOUNT_STORE,                                                           // Settings: the logins of Claude Code, Copilot and Codex (/api/v2/logins)
+  clis: DESKTOP ? require("./src/desktop/clis.ts").createCliCheck() : null,              // Byx Desktop's first run: which CLIs are on PATH (/api/v2/clis); a Server has none
   liveBrowser: LIVEBROWSER,                                                              // the Browser tab (v2_web_* ws messages)
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state
   panic: PROFILE === "desktop" ? null : (o) => panicNow(o),                              // Security screen: "Cut off access" (v2/security.js); the desktop profile shows the audit log only
   pairing: PAIRED,                                                                       // Security screen: paired devices, approve (a fresh code) and revoke; null on the desktop profile
+  syncOut: SYNC_OUT ? { out: SYNC_OUT, recordOf: syncRecordOf } : null,               // Byx Desktop: Settings and the Servers rows read and change the Sync choice (v2/sync-out.js)
+  synced: SYNC, syncAccept: SYNC_ACCEPT,                                                                   // Fleet: "Synced from devices", the read-only records and "Continue here in a new chat" (v2/synced.js); null on the desktop profile
   // Notifications: a Server sends Web Push (v2/push.js); the desktop profile has none and tells the connected window instead, which shows a native notification.
   // No window connected (closed to the tray, or reconnecting): it throws, so push.js does not count it as told and a repeat is not held back as a duplicate.
-  pushSender: PROFILE === "desktop" ? (_sub, payload) => { if (!bcast({ type: "v2_notify", ...JSON.parse(payload) })) throw Object.assign(new Error("no window connected"), { code: "no_window" }); } : null,
+  // only the shell shows it: with no shell socket open (it is reconnecting) it was not delivered, so push.js does not hold back its repeat
+  pushSender: PROFILE === "desktop" ? (_sub, payload) => { if (!bcastTo(shellClients, { type: "v2_notify", ...JSON.parse(payload) })) throw Object.assign(new Error("the app's notification connection is not open"), { code: "no_window" }); } : null,
   sysStats: SYS,                                                                         // Settings > Server usage (/api/v2/server-usage, v2_server_usage_sub)
   mcpFile: MCP_FILE, worktreeRoot: WT_ROOT,                                               // Library > MCP and the chats' worktrees: DIRS.own unless BYX_MCP / BYX_WT_ROOT say otherwise
   log: LOG.scoped("v2"),
@@ -249,7 +290,7 @@ built.v2 = V2;
 const VERSION = frontVersion(PUB);      // the front-end's version, once at startup (src/http/version.ts); a deploy restarts the server and so changes it
 const sendList = (res, status, o) => { res.statusCode = status; res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("X-Content-Type-Options", "nosniff"); return res.end(JSON.stringify(o)); };
 // The protocol hello (src/protocol.ts): this engine's protocol level, the oldest client level it serves, the Byx version and its features. The same on /ws (its first message).
-const HELLO = PROTOCOL_HELLO({ version: require("./package.json").version, features: PAIRED ? ["pairing"] : [] });
+const HELLO = PROTOCOL_HELLO({ version: require("./package.json").version, features: PAIRED ? ["pairing", ...(SYNC_ENV_OFF ? [] : ["sync"])] : [] });
 const ROUTES = createRouter([
   { path: "/ver", handler: (req, res) => { res.setHeader("Cache-Control", "no-store"); res.end(VERSION); } },
   { path: "/api/hello", handler: (req, res) => sendJson(res, 200, { ok: true, ...HELLO }) },     // a Server: the allowed login only (a Desktop asks before it is paired; gate.js); desktop: the local gate
@@ -265,6 +306,8 @@ const ROUTES = createRouter([
   { path: "/api/library", methods: ["GET"], wrongMethod: "empty", handler: (req, res) => { const out = libScan(); sendList(res, out.ok === false ? 404 : 200, out); } },
   { path: "/api/library/item", methods: ["GET"], wrongMethod: "empty", handler: (req, res, url) => { const out = LIBRARY.read(url.searchParams.get("type"), url.searchParams.get("id")); sendList(res, out.ok === false ? 404 : 200, out); } },
   { prefix: "/api/terminals", handler: handleTerminalsApi },                                        // GET /api/terminals, the rest POST (handleTerminalsApi above)
+  // Byx Desktop's shell asks this before Quit (desktop/src-tauri/src/main.rs): how many chats would stop. Desktop only; on a Server the path falls through to a 404.
+  ...(DESKTOP ? [{ path: "/api/local/running", methods: ["GET"], handler: (req, res) => sendJson(res, 200, { ok: true, running: runningChats() }) }] : []),
   { path: "/api/servers", methods: ["GET"], wrongMethod: "next", handler: (req, res) => sendJson(res, 200, { ok: true, servers: SERVERS.list() }) },
   { path: "/api/servers/detail", methods: ["GET"], handler: (req, res, url) => {      // the full result of the last check (ssh output, exit code, command) plus recent state changes
     const r = SERVERS.detail(String(url.searchParams.get("alias") || ""));
@@ -314,13 +357,15 @@ function serveStatic(req, res, url) {
   fs.createReadStream(f).pipe(res);
 }
 const DEVICE_API = PAIRED ? require("./devices").createDeviceApi({ pairing: PAIRED, gate: GATE, readBody, sendJson, replyError, routes: DEVICE_ROUTES }) : null;
+const SYNC_API = SYNC ? require("./sync-store").createSyncApi({ store: SYNC, pairing: PAIRED, readBody, sendJson, writeOk: (req, typeRe) => GATE.devicePostOk(req, typeRe), enabled: () => SYNC_ACCEPT.on(), log: LOG.scoped("sync") }) : null;
 const server = http.createServer((req, res) => {
   applySecurityHeaders(req, res);                            // CSP, nosniff, frame, referrer, no-store on every answer, including refusals
   const gate = GATE.checkHttp(req);                          // identity, device, https redirect, second factor: all in gate.js
   if (gate.type !== "allow") return GATE.reply(res, gate);
   if (gate.cors) applyCors(res, gate.cors);                  // the app origin the gate allowed: the desktop profile's UI, or on a Server a paired device's request (never the console's)
   if (GATE.serve(req, res, gate)) return;                    // /unlock, /api/stepup, /2fa, /api/passkey/*
-  if (gate.route === "device" && DEVICE_API) return DEVICE_API.handle(req, res, gate.url);      // a Server: /api/devices/* (pairing, the challenge, tokens, socket tickets; devices.js)
+  if (gate.route === "device" && DEVICE_API) return DEVICE_API.handle(req, res, gate.url, gate);      // a Server: /api/devices/* (pairing, the challenge, tokens, socket tickets; devices.js)
+  if (gate.route === "sync") return SYNC_API ? SYNC_API.handle(req, res, gate.url, gate.device) : sendJson(res, 404, { ok: false, error: "not found" });      // a Server: /api/v2/sync/* with a device's Sync token (sync-store.js)
   if (gate.route === "browser-agent") return LIVEBROWSER.handleAgent(req, res, gate.url, { sendJson });
   if (!ROUTES(req, res, gate.url)) { res.statusCode = 404; res.end(); }      // not reached: the last route takes every path
 });
@@ -374,6 +419,7 @@ tws.on("connection", (ws, req) => {
 wss.on("connection", (ws, req) => {
   const login = String((req && req.headers["tailscale-user-login"]) || "").toLowerCase();
   clients.add(ws);
+  if (DESKTOP && GATE.fromShell(req)) { shellClients.add(ws); ws.on("close", () => shellClients.delete(ws)); if (SYNC_OUT) SYNC_OUT.kick("shell"); }      // the shell is there again: Sync can get its tokens
   holdDeviceSocket(ws, req);
   ws.send(JSON.stringify({ type: "hello", ...HELLO }));      // the protocol level first (src/protocol.ts): a client too old for it is told and closed when it says its own level
   ws.send(JSON.stringify({ type: "ver", v: VERSION }));      // the page reloads when this differs from the one it first saw (a deploy, which restarts the server)
@@ -382,6 +428,7 @@ wss.on("connection", (ws, req) => {
   const reply = (o) => ws.readyState === 1 && ws.send(wire(o));
   ws.on("message", async (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
+    if (SHELL_TOKENS && m && m.type === "desktop_sync_token") { if (shellClients.has(ws)) SHELL_TOKENS.onMessage(m); return; }      // a Sync token from the shell (sync-desktop.js), only from the shell's own socket
     if (m && m.type === "hello") { if (clientTooOld(m.level)) { reply({ type: "hello", ok: false, error: "this client's protocol level is too old for this Server: update it", ...HELLO }); ws.close(4426, "client too old"); } return; }
     if (!GATE.wsAllowed(req, m, "ws")) return reply({ type: "v2_denied", ...(m.rid !== undefined ? { rid: m.rid } : {}), ok: false, error: "forbidden: reload the page and try again" });   // SG-3: no valid token, nothing happens
     const chk = PROTOCOL.checkClient(m, "ws");                 // after the token (SG-3): a forged message is refused before its shape is looked at
@@ -402,6 +449,7 @@ server.listen(PORT, "127.0.0.1", () => {
   // A machine with no browser (a Linux server, a systemd service or Byx's launchd agent: src/service/profile.ts): the two other local ways in. Neither is a network path (SG-2).
   if (GATE.setup.needed() && !DESKTOP && (UNDER_SERVICE || !PLAT.canOpenUrl)) console.log("No browser on this machine? In a terminal here run  node start.js --enrol  (a QR code in the terminal), or from your own computer run  ssh -L " + boundPort + ":127.0.0.1:" + boundPort + " <this machine>  and open the address above there.");
   V2.start(); GATE.audit.attach((e) => V2.observeEvent(e));   // events from before this point (a start-up refusal, a passkey line) are handed over now, in order
+  if (SYNC_OUT) SYNC_OUT.kick("start");      // Sync: whatever changed while the engine was not running
   if (DESKTOP) console.log("security: desktop profile, loopback + launch secret, origins " + LOCAL.origins.join(" "));
   else console.log("security: logins=" + ALLOWED.join(",") + " devices=" + (DEVICES.join(",") || "ANY") + " second-factor=" + (STEP.broken() || PASSKEYS.broken() ? "BROKEN-LOCKED" : STEP.enabled() ? "on" : STEP.pending() ? "pending" : "off") + " totp=" + STEP.methods().totp + " passkeys=" + PASSKEYS.list().length);
   if (STDOUT) STDOUT(STARTUP.readyLine(boundPort) + "\n");      // the desktop profile: the shell's one line, last, once everything above is up

@@ -1,18 +1,18 @@
 // Assembles what the Tauri build bundles next to the shell (run on the build host, before `tauri build`; README.md):
 //   desktop/engine-dist/   the engine: the repo's tracked runtime files, its production dependencies for THIS platform (npm ci --omit=dev),
-//                          no .pdb files, every .ts of src/ and v2/ pre-stripped into tscache/ plus the loader hook (spec 13.1), and
-//                          desktop-engine.json, which tells the shell how this engine reports that it is ready
+//                          no .pdb files, on macOS the native files ad-hoc signed, the pre-stripped TypeScript cache in build/ts (prestrip.js, served by ts-hook.js; spec 13.1), and
+//                          desktop-engine.json, the node flags the shell starts it with (the V8 size flags and the hook)
 //   desktop/node/          the official node binary that runs it: the one running this script, which must be Node 24
+//   desktop/THIRD_PARTY_NOTICES.md   every bundled npm package and Rust crate with its licence (scripts/release/notices.js; needs cargo, as the build
+//                          does). Node.js's LICENSE is read next to this node, or from BYX_NODE_LICENSE (the Windows MSI does not install one)
 // Usage: node scripts/assemble.js            (from desktop/)
 "use strict";
-const fs = require("fs"), path = require("path"), { spawnSync } = require("child_process"), { stripTypeScriptTypes } = require("module");
+const fs = require("fs"), path = require("path"), { spawnSync } = require("child_process");
 
 const desktop = path.resolve(__dirname, "..");
 const repo = path.resolve(desktop, "..");
 const out = path.join(desktop, "engine-dist");
 const nodeDir = path.join(desktop, "node");
-// Until the engine prints "BYX_READY <port>" (B5) the shell starts it on this fixed loopback port instead of PORT=0.
-const FALLBACK_PORT = 47123;
 
 // The engine's runtime files: the tracked top-level .js files and these folders/files. Not the Web console's source, tests, docs or tooling.
 const KEEP_DIRS = ["src/", "v2/", "public/", "vendor/"];
@@ -34,6 +34,21 @@ function walk(dir) {
 }
 const mb = (dir) => (walk(dir).reduce((n, f) => n + fs.statSync(f).size, 0) / 1048576).toFixed(1) + " MB";
 
+/** The native parts of the engine's dependencies that macOS runs as code (node-pty's pty.node and spawn-helper): each is ad-hoc signed before the
+ *  bundle seals them (spec 11: sign node, pty.node and spawn-helper). The bundled node keeps the official build's own signature. */
+const isMacNative = (f) => f.endsWith(".node") || path.basename(f) === "spawn-helper";
+function signMacNative(dir) {
+  const files = walk(dir).filter(isMacNative);
+  for (const f of files) {
+    const r = spawnSync("/usr/bin/codesign", ["--force", "--sign", "-", "--timestamp=none", f], { stdio: "inherit" });
+    if (r.status !== 0) throw new Error("codesign failed for " + f + " (" + (r.error ? r.error.message : "exit " + r.status) + ")");
+  }
+  return files.length;
+}
+
+/** What the shell reads from engine/desktop-engine.json (desktop/src-tauri/src/policy.rs node_args): the V8 size flags and the pre-strip hook's file name. */
+const engineConfig = (P) => ({ nodeArgs: [...P.SIZE_FLAGS], hook: "ts-hook.js" });
+
 function main() {
   const major = +process.versions.node.split(".")[0];
   if (major !== 24) throw new Error("run this with Node 24 (the bundled runtime is the node running it); this is " + process.version);
@@ -53,30 +68,30 @@ function main() {
   let pdb = 0;
   for (const f of walk(path.join(out, "node_modules"))) if (f.endsWith(".pdb")) { fs.rmSync(f); pdb++; }
   console.log("removed .pdb files: " + pdb);
+  if (process.platform === "darwin") console.log("ad-hoc signed native files: " + signMacNative(path.join(out, "node_modules")));
 
-  // Pre-strip: every .ts of src/ and v2/ into tscache/<same path>.js, served by tshook.js in place of Node's own stripping.
-  let n = 0;
-  for (const f of [...walk(path.join(out, "src")), ...walk(path.join(out, "v2"))]) {
-    if (!f.endsWith(".ts")) continue;
-    const src = fs.readFileSync(f, "utf8");
-    let js;
-    try { js = stripTypeScriptTypes(src, { mode: "transform" }); } catch { js = stripTypeScriptTypes(src); }
-    const o = path.join(out, "tscache", path.relative(out, f).replace(/\.ts$/, ".js"));
-    fs.mkdirSync(path.dirname(o), { recursive: true });
-    fs.writeFileSync(o, js);
-    n++;
-  }
-  fs.copyFileSync(path.join(__dirname, "tshook.js"), path.join(out, "tshook.js"));
-  console.log("pre-stripped .ts files: " + n);
+  // Pre-strip: the engine's own build step, run on the copy (its prestrip.js, so the manifest names the copy's files) by this node, which is the node
+  // that is bundled (the cache is tied to its version). The engine starts with ts-hook.js, which serves the stripped copies (build/ts).
+  const P = require(path.join(out, "prestrip.js"));
+  process.removeAllListeners("warning");      // stripTypeScriptTypes says it is experimental on every run (prestrip.js's own command line does the same)
+  const built = P.build({ root: out, out: P.cacheDir({}, out) });
+  if (built.skipped.length) console.log("left out of the pre-strip (they load the normal way): " + built.skipped.join("; "));
+  if (P.staleFiles(out, P.readManifest(built.out)).length) throw new Error("the pre-stripped cache does not cover every .ts file");
+  console.log("pre-stripped .ts files: " + built.files);
 
-  const readyLine = fs.readFileSync(path.join(out, "server.js"), "utf8").includes("BYX_READY");
-  fs.writeFileSync(path.join(out, "desktop-engine.json"), JSON.stringify({ readyLine, fallbackPort: FALLBACK_PORT }, null, 2) + "\n");
-  console.log("ready line: " + (readyLine ? "yes (PORT=0)" : "no, fixed fallback port " + FALLBACK_PORT));
+  fs.writeFileSync(path.join(out, "desktop-engine.json"), JSON.stringify(engineConfig(P), null, 2) + "\n");
 
   fs.rmSync(nodeDir, { recursive: true, force: true });
   fs.mkdirSync(nodeDir, { recursive: true });
   fs.copyFileSync(process.execPath, path.join(nodeDir, process.platform === "win32" ? "node.exe" : "node"));
   console.log("node " + process.version + ": " + mb(nodeDir) + ", engine-dist: " + mb(out));
+
+  // The notices the installer bundles (tauri.conf.json bundle.resources), from the crates cargo has downloaded for this Cargo.lock
+  const meta = spawnSync("cargo", ["metadata", "--format-version", "1", "--locked"], { cwd: path.join(desktop, "src-tauri"), encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  if (meta.status !== 0) throw new Error("cargo metadata failed (the notices need it): " + (meta.error ? meta.error.message : String(meta.stderr).split("\n").slice(-3).join(" ")));
+  const N = require(path.join(repo, "scripts", "release", "notices.js"));
+  console.log(N.generate({ meta: JSON.parse(meta.stdout), npmRoot: out, nodeLicenseFile: process.env.BYX_NODE_LICENSE || undefined, out: path.join(desktop, "THIRD_PARTY_NOTICES.md") }));
 }
 
-main();
+module.exports = { keep, engineConfig, isMacNative };
+if (require.main === module) main();

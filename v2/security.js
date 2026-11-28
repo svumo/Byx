@@ -130,6 +130,7 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
       case "passkey_registered": return record({ kind: "setup", what: "Passkey added: " + ONE(e.name, 40) + " (" + (+e.count || 0) + " in total)", who: loginOfIdent(e.ident), res: "ok" });
       case "passkey_removed": return record({ kind: "setup", what: "Passkey removed (" + (+e.count || 0) + " left)", who: loginOfIdent(e.ident), res: "ok" });
       case "device": return deviceEvent(e);
+      case "sync": return syncEvent(e);
       case "blocked": {
         // e.verified: the gate vouches for who this is (gate.js), so it keeps its own window however many invented callers arrive.
         const why = Object.hasOwn(BLOCKED_WHAT, e.why) ? e.why : "identity", who = limiter.admit(ONE(e.who, 80) || "unknown", why, e.verified === true);
@@ -140,7 +141,7 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
   }
   // Paired devices (devices.js). A refusal (a bad proof, a revoked device's token, a wrong machine) is written at most once a minute per caller and reason, like "blocked".
   const lastDevice = new Map();
-  const DEVICE_REFUSED = { bad_proof: "Device sign-in refused: the key's proof did not match", device_removed: "Device refused: it was removed from this Server (or never paired)", wrong_machine: "Device refused: it is paired from another tailnet machine", token_expired: "Device refused: its access token is not valid or has expired", reconfirm_required: "Device refused: its 30 days are up, it must give a fresh code", reconfirm_code: "Device re-confirm refused: no fresh code", console_only: "Device refused: that needs this Server's own console", device_limit: "Pairing refused: the device limit is reached", already_paired: "Pairing refused: that device is already paired", rate_limited: "Device refused: too many tries", challenge_limit: "Device refused: too many challenges asked from one machine", locked: "Device refused: the second factor is not set up or is unusable, so the Server is closed", plain_http: "Device refused: it came over plain http", bad_request: "Pairing refused: this machine has no tailnet name", broken: "Device refused: the device list file on this Server is unreadable", ticket: "Device socket refused: no valid ticket (unknown, used, expired, another machine, or its access token ran out)" };
+  const DEVICE_REFUSED = { bad_proof: "Device sign-in refused: the key's proof did not match", device_removed: "Device refused: it was removed from this Server (or never paired)", wrong_machine: "Device refused: it is paired from another tailnet machine", token_expired: "Device refused: its access token is not valid or has expired", reconfirm_required: "Device refused: its 30 days are up, it must give a fresh code", reconfirm_code: "Device re-confirm refused: no fresh code", console_only: "Device refused: that needs this Server's own console", device_limit: "Pairing refused: the device limit is reached", already_paired: "Pairing refused: that device is already paired", rate_limited: "Device refused: too many tries", challenge_limit: "Device refused: too many challenges asked from one machine", locked: "Device refused: the second factor is not set up or is unusable, so the Server is closed", plain_http: "Device refused: it came over plain http", wrong_scope: "Device refused: that access token cannot do that (a Sync token only syncs)", bad_request: "Pairing refused: this machine has no tailnet name", broken: "Device refused: the device list file on this Server is unreadable", ticket: "Device socket refused: no valid ticket (unknown, used, expired, another machine, or its access token ran out)" };
   const OS_NAME = { windows: "Windows", macos: "macOS", linux: "Linux" };
   const named = (e) => "'" + ONE(e.name, 40) + "'" + (OS_NAME[e.os] ? " (" + OS_NAME[e.os] + ")" : "");
   function deviceEvent(e) {
@@ -157,6 +158,25 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
         lastDevice.set(k, t); if (lastDevice.size > 200) lastDevice.clear();
         return record({ kind: "device", what: (DEVICE_REFUSED[e.why] || "Device request refused") + (e.name ? ": " + named(e) : ""), who, res: "blocked" });
       }
+      default: return null;
+    }
+  }
+  // Sync (sync-store.js): a device starting Sync, deletes (by whom), Sync stopping (quota, disk) and secrets caught on arrival. Never one per chunk; a stop or a catch is written
+  // at most once every ten minutes per device and reason (a paused Desktop retries, with back-off, for as long as it is full).
+  const lastSync = new Map();
+  const SYNC_STOPPED = { quota: "its Sync space on this Server is full", quota_total: "this Server's Sync space for all devices is full", disk_low: "this Server is low on disk space", record_full: "a record reached its size limit (its Sync stopped)" };
+  function syncEvent(e) {
+    const dev = "'" + (ONE(e.device, 40) || "a device") + "'";
+    const limited = (k) => { const key = String(e.deviceId || e.device || "") + "|" + k, t = now(); if (lastSync.has(key) && t - lastSync.get(key) < 600000) return true; lastSync.set(key, t); if (lastSync.size > 200) lastSync.clear(); return false; };
+    switch (e.action) {
+      case "started": return record({ kind: "sync", what: "Sync started from " + dev + ": its first record arrived", who: ONE(e.device, 80) || "a device", res: "ok" });
+      case "deleted": return record({ kind: "sync", what: "A synced record from " + dev + " was deleted" + (e.by === "the device" ? " by the device" : "") + "; it will not come back by itself", who: ONE(e.by, 80) || "you", res: "ok" });
+      case "device_deleted": return record({ kind: "sync", what: "Every synced record from " + dev + " was deleted (" + (+e.records || 0) + ")", who: ONE(e.by, 80) || "you", res: "ok" });
+      case "accept_on": return record({ kind: "sync", what: "Accept synced records switched on: paired devices may sync to this Server", who: ONE(e.by, 80) || "you", res: "ok" });
+      case "accept_off": return record({ kind: "sync", what: "Accept synced records switched off: paired devices' Sync is refused (records already here stay)", who: ONE(e.by, 80) || "you", res: "ok" });
+      case "resumed": return record({ kind: "sync", what: "Sync again: a record deleted here may come back from " + dev, who: ONE(e.device, 80) || "a device", res: "info" });
+      case "stopped": if (limited("stopped|" + e.why)) return null; return record({ kind: "sync", what: "Sync paused for " + dev + ": " + (SYNC_STOPPED[e.why] || "refused"), who: ONE(e.device, 80) || "a device", res: "blocked" });
+      case "redacted": if (limited("redacted")) return null; return record({ kind: "sync", what: "Secrets redacted on arrival from " + dev + " (" + (+e.count || 0) + "): the Desktop should have caught them", who: ONE(e.device, 80) || "a device", res: "info" });
       default: return null;
     }
   }

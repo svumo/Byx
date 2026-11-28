@@ -20,6 +20,8 @@ export const takeOverTerminal = (a) => postJson("/api/terminals/takeover", a && 
 // Stop a Claude Code process running outside Byx (by its conversation id; the server closes only the process it reports for that conversation), and Stop all live (outside: also close every session running outside Byx).
 export const killOutsideTerminal = (sid) => postJson("/api/terminals/kill-outside", { sid });
 /** Stop for a tmux session of Byx's that no terminal owns (an orphan): the server ends its whole session and process group. */
+/** Byx Desktop: delete this Local chat's copy on every Linked Server it was synced to, and never sync it again (v2/sync-out.js). */
+export const forgetSynced = (id) => postJson("/api/v2/sync-out", { op: "forget", id });
 export const killOrphan = (name) => postJson("/api/terminals/kill-orphan", { name });
 export const killAllLive = ({ outside = false } = {}) => postJson("/api/terminals/kill-all", { outside: !!outside });
 export const checkServer = (alias) => postJson("/api/servers/check", { alias });

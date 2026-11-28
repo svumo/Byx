@@ -7,19 +7,47 @@ edition = "2021"
 publish = false
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2", features = ["isolation"] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+# isolation: every IPC message passes desktop/isolation first (spec 6)
+tauri = { version = "2", features = ["tray-icon", "isolation"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-autostart = "2"
+# updates (update.rs): Ed25519-signed artefacts from the desktop-updates release; 2.14 checks the version a signature was made for (requireSignedVersion)
+tauri-plugin-updater = "2.14"
+# the no-downgrade rule (policy::offer_is_newer); the same crate the updater compares versions with
+semver = "1"
+# the shell's own engine connection (notify.rs): a plain ws:// client on loopback, no TLS
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 shared_child = "1"
 dunce = "1"
 getrandom = "0.2"
 serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+# Linked Servers (linked.rs, device.rs): the device key (Ed25519), its proofs, and HTTPS to a Server's *.ts.net address (rustls, no redirects)
+ed25519-dalek = "2"
+base64 = "0.22"
+ureq = { version = "2", default-features = false, features = ["tls"] }
+
+# the device keys in the OS keychain (spec 4.3): Credential Manager, Keychain, Secret Service (Linux builds need libdbus-1-dev)
+[target.'cfg(windows)'.dependencies.keyring]
+version = "3"
+features = ["windows-native"]
+
+[target.'cfg(target_os = "macos")'.dependencies.keyring]
+version = "3"
+features = ["apple-native"]
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies.keyring]
+version = "3"
+features = ["sync-secret-service", "crypto-rust"]
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+# Win32_System_Registry looks unused but is needed: windows-sys gates SHELLEXECUTEINFOW (main.rs shell_open) behind it, for its hkeyClass field.
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # Small and quiet: the size targets (installer < 40 MB, idle RAM < 150 MB) count every MB.
 [profile.release]

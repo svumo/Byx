@@ -1,0 +1,174 @@
+// Sync's secret rules (sync-redact.js, spec 8 "Secret filtering"; strawman section 9): every one of the 17 text rules and the JSON key rule, each with secrets it must catch
+// and look-alikes it must leave alone; then the Desktop's line cleaning and the Server's re-check. Every "secret" here is fake and built by joining pieces, so no
+// whole token shape sits in this file (push protection and secret scanners stay quiet).
+const test = require("node:test");
+const assert = require("node:assert");
+const R = require("../sync-redact");
+
+const mix = (n) => { const s = "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7"; let o = ""; while (o.length < n) o += s; return o.slice(0, n); };
+const UP = (n) => { const s = "ABCDEFGHJKLMNPQRSTUVWXYZ234567"; let o = ""; while (o.length < n) o += s; return o.slice(0, n); };
+const red = (s) => R.redactText(s);
+const M = (k) => "[redacted: " + k + "]";
+const REF = (name) => "$" + "{" + name + "}";      // a shell reference to a variable, never a value
+
+// rule id -> { yes: [[input, expected output]], no: [inputs left as they are] }
+const CASES = {
+  "private-key": {
+    yes: [
+      ["-----BEGIN " + "RSA PRIVATE KEY-----\n" + mix(64) + "\n-----END " + "RSA PRIVATE KEY-----", M("private-key")],
+      ["key:\n-----BEGIN " + "OPENSSH PRIVATE KEY-----\n" + mix(70) + "\n" + mix(70) + "\n-----END " + "OPENSSH PRIVATE KEY-----\nafter", "key:\n" + M("private-key") + "\nafter"],
+      ["-----BEGIN " + "PRIVATE KEY-----\n" + mix(40) + "\n(the rest was cut)", M("private-key")],      // a block cut short: redacted to the end
+      ["-----BEGIN " + "EC PRIVATE KEY-----\n" + mix(40) + "\n-----END " + "EC PRIVATE KEY-----", M("private-key")],
+    ],
+    no: ["-----BEGIN " + "PUBLIC KEY-----\n" + mix(64) + "\n-----END PUBLIC KEY-----", "-----BEGIN CERTIFICATE-----\n" + mix(64) + "\n-----END CERTIFICATE-----", "the private key lives in the keychain"],
+  },
+  anthropic: {
+    yes: [["use " + "sk-" + "ant-" + "api03-" + mix(40) + " here", "use " + M("anthropic") + " here"], ["KEY:" + "sk-" + "ant-" + "admin01-" + mix(30), "KEY:" + M("anthropic")]],
+    no: ["sk-" + "ant-" + "short", "mask-" + "ant-" + mix(30), "the sk-ant- prefix"],
+  },
+  openai: {
+    yes: [["sk-" + "proj-" + mix(48), M("openai")], ["token sk-" + mix(48) + ".", "token " + M("openai") + "."], ["sk-" + "svcacct-" + mix(40), M("openai")]],
+    no: ["task-" + mix(40), "disk-" + mix(40), "sk-" + mix(20), "risk-" + mix(40)],
+  },
+  github: {
+    yes: [["ghp_" + mix(36), M("github")], ["gho_" + mix(36) + " x", M("github") + " x"], ["github_pat_" + mix(22) + "_" + mix(59), M("github")], ["(ghs_" + mix(40) + ")", "(" + M("github") + ")"]],
+    no: ["ghp_" + mix(20), "xghp_" + mix(36), "github_pat_short", "ghx_" + mix(36)],
+  },
+  gitlab: { yes: [["glpat-" + mix(20), M("gitlab")], ["token=glpat-" + mix(26) + "&x", "token=" + M("gitlab") + "&x"]], no: ["glpat-" + mix(8), "xglpat-" + mix(20)] },
+  "aws-key-id": {
+    yes: [["AKIA" + UP(16), M("aws-key-id")], ["id ASIA" + UP(16) + " end", "id " + M("aws-key-id") + " end"]],
+    no: ["AKIA" + UP(10), "XAKIA" + UP(16), "AKIA" + UP(17), "akia" + UP(16).toLowerCase()],
+  },
+  "aws-secret": {
+    yes: [["aws_secret_access_key = " + mix(40), "aws_secret_access_key = " + M("aws-secret")], ["AWS_SECRET_ACCESS_KEY: \"" + mix(40), "AWS_SECRET_ACCESS_KEY: \"" + M("aws-secret")]],
+    no: ["aws_secret_access_key = short", "the aws_secret_access_key setting"],
+  },
+  "google-api": { yes: [["AIza" + mix(35), M("google-api")], ["key=AIza" + mix(35) + "&q=1", "key=" + M("google-api") + "&q=1"]], no: ["AIza" + mix(20), "xAIza" + mix(35)] },
+  slack: {
+    yes: [["xoxb-" + "1234567890-" + mix(24), M("slack")], ["post to https://hooks.slack.com/services/" + "T000/B000/" + mix(24), "post to " + M("slack")], ["xoxp-" + mix(30), M("slack")]],
+    no: ["xoxb-" + "short", "https://hooks.slack.com/other/thing", "xoxz-" + mix(30)],
+  },
+  stripe: { yes: [["sk_" + "live_" + mix(24), M("stripe")], ["rk_" + "test_" + mix(30), M("stripe")]], no: ["sk_live_" + "short", "desk_" + "live_" + mix(24), "sk_prod_" + mix(24)] },
+  "package-registry": {
+    yes: [["npm_" + mix(36), M("package-registry")], ["pypi-" + "AgEIcHlwaS5vcmc" + mix(60), M("package-registry")], ["hf_" + mix(34), M("package-registry")]],
+    no: ["npm_" + mix(10), "npm_" + mix(40), "hf_" + mix(10), "pypi-" + mix(60), "my_npm_" + "x"],
+  },
+  tailscale: { yes: [["tskey-" + "auth-" + mix(12) + "-" + mix(30), M("tailscale")], ["tskey-" + "api-" + mix(20), M("tailscale")]], no: ["tskey-" + "auth-short", "tskey-" + "AUTH-" + mix(20), "notskey-" + "auth-" + mix(20)] },
+  jwt: {
+    yes: [["eyJ" + mix(20) + ".eyJ" + mix(30) + "." + mix(43), M("jwt")], ["Cookie: s=eyJ" + mix(12) + ".eyJ" + mix(12) + "." + mix(12) + ";", "Cookie: s=" + M("jwt") + ";"]],
+    no: ["eyJ" + mix(20), "eyJ" + mix(20) + "." + mix(20) + "." + mix(20), "eyJabc.eyJdef.ghi"],
+  },
+  bearer: {
+    yes: [["Authorization: Bearer " + mix(40), "Authorization: Bearer " + M("bearer")], ["proxy-authorization=basic " + mix(24), "proxy-authorization=basic " + M("bearer")], ["-H \"authorization: token " + mix(30) + "\"", "-H \"authorization: token " + M("bearer") + "\""]],
+    no: ["Authorization: Bearer $TOKEN", "Authorization: Bearer <token>", "a Bearer token goes in the header", "Authorization: Bearer short"],
+  },
+  "url-password": {
+    yes: [["postgres://admin:" + "s3cret" + "pw@db.example.com/app", "postgres://admin:" + M("url-password") + "@db.example.com/app"], ["git clone https://me:" + mix(20) + "@git.example.com/r.git", "git clone https://me:" + M("url-password") + "@git.example.com/r.git"]],
+    no: ["https://example.com/a:b:c", "ssh://git@example.com/repo", "https://user@example.com/x", "http://host:8080/path"],
+  },
+  otpauth: {
+    yes: [["otpauth://totp/Byx:me?secret=" + UP(32) + "&issuer=Byx", "otpauth://totp/Byx:me?secret=" + M("otpauth") + "&issuer=Byx"], ["otpauth://totp/x?issuer=X&secret=" + UP(16), "otpauth://totp/x?issuer=X&secret=" + M("otpauth")]],
+    no: ["otpauth://totp/x?issuer=Byx", "otpauth://totp/x?secret=SHORT", "secret=" + UP(32)],
+  },
+  "env-line": {
+    yes: [
+      ["export DB_PASSWORD=" + "hunter2" + "hunter2", "export DB_PASSWORD=" + M("env-line")],
+      ["$env:GITHUB_TOKEN=\"" + mix(20) + "\"", "$env:GITHUB_TOKEN=\"" + M("env-line") + "\""],
+      ["set ZOHO_CLIENT_SECRET=" + mix(16), "set ZOHO_CLIENT_SECRET=" + M("env-line")],
+      ["line one\nAPI_KEY='" + mix(12) + "'\nline three", "line one\nAPI_KEY='" + M("env-line") + "'\nline three"],
+      ["STRIPE_KEY_2 = " + mix(12), "STRIPE_KEY_2 = " + M("env-line")],
+    ],
+    no: ["MAX_TOKENS=8000", "TOKEN_PATH=/home/me/.tok", "API_KEY=" + REF("API_KEY"), "API_KEY=your-key-here", "API_KEY=<paste here>", "db_password=lowercase12345", "PASSWORD=short", "SESSION_TOKEN_ID=" + mix(20), "API_KEY=" + mix(12) + " # and a comment", "echo API_KEY=" + mix(12), "SECRET_ENC=" + mix(20)],
+  },
+};
+
+test("there are 17 text rules plus the JSON key rule, each with a distinct id, and every one has cases here", () => {
+  assert.equal(R.RULES.length, 17);
+  assert.equal(new Set(R.RULES.map((r) => r.id)).size, 17);
+  assert.deepEqual(Object.keys(CASES).sort(), R.RULES.map((r) => r.id).sort(), "every rule is tested");
+  assert.equal(R.KEY_RULE.id, "key-name");
+  assert.ok(Number.isInteger(R.RULES_VERSION) && R.RULES_VERSION >= 1);
+});
+
+for (const [id, c] of Object.entries(CASES)) {
+  test("rule " + id + ": catches its secrets and leaves the look-alikes", () => {
+    for (const [input, want] of c.yes) {
+      const r = red(input);
+      assert.equal(r.text, want, id + " on " + JSON.stringify(input.slice(0, 40)));
+      assert.ok(r.hits[id] >= 1, id + " is counted");
+      assert.equal(R.countHits(red(r.text).hits), 0, "redacted text has nothing left to catch (" + id + ")");
+    }
+    for (const input of c.no) { const r = red(input); assert.equal(r.text, input, id + " must leave " + JSON.stringify(input.slice(0, 40))); assert.equal(R.countHits(r.hits), 0, input); }
+  });
+}
+
+test("several secrets in one string, each named; one rule does not eat another's match", () => {
+  const s = "a=" + "ghp_" + mix(36) + " b=" + "sk-" + "ant-" + mix(30) + "\nexport NPM_TOKEN=" + "npm_" + mix(36);
+  const r = red(s);
+  assert.equal(r.text, "a=" + M("github") + " b=" + M("anthropic") + "\nexport NPM_TOKEN=" + M("package-registry"));
+  assert.deepEqual(r.hits, { github: 1, anthropic: 1, "package-registry": 1 });
+});
+
+test("the key rule: a value under a key named like a secret (8+ characters, not a placeholder or number)", () => {
+  const yes = [{ password: "hunter2" + "hunter2" }, { api_key: mix(20) }, { accessToken: mix(12) }, { client_secret: mix(30) }, { "x-auth-token": mix(16) }, { private_key: mix(40) }, { nested: { refresh_token: mix(20) } }];
+  for (const o of yes) {
+    const r = R.redactValue(o), flat = JSON.stringify(r.value);
+    assert.match(flat, /\[redacted: key-name\]/, JSON.stringify(Object.keys(o)));
+    assert.equal(r.hits["key-name"], 1);
+  }
+  const no = [{ password: "12345678" }, { password: "<your password>" }, { token: "short" }, { max_tokens: "200000000" }, { input_tokens: 123456789 }, { tokenizer: mix(20) }, { password: REF("PASSWORD") }, { secret: true }, { passwordHint: mix(20) }];
+  for (const o of no) { const r = R.redactValue(o); assert.deepEqual(r.value, o, JSON.stringify(o)); assert.equal(R.countHits(r.hits), 0); }
+});
+
+test("structural ids are never touched, even when they look like a secret; strings inside arrays and objects are", () => {
+  const id = "sk-" + "proj-" + mix(48);
+  const r = R.redactValue({ uuid: id, parentUuid: id, sessionId: id, tool_use_id: id, message: { content: [{ type: "text", text: "use " + id }] } });
+  assert.equal(r.value.uuid, id); assert.equal(r.value.tool_use_id, id);
+  assert.equal(r.value.message.content[0].text, "use " + M("openai"));
+});
+
+test("cleanLine (the Desktop): secrets redacted inside tool output with real newlines, signatures dropped, long strings clipped, pictures handed out by hash", () => {
+  const tool = { type: "user", uuid: "u1", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "cat .env\nDB_PASSWORD=" + mix(14) + "\nPORT=8080" }] } };
+  const c1 = R.cleanLine(JSON.stringify(tool));
+  assert.equal(JSON.parse(c1.line).message.content[0].content, "cat .env\nDB_PASSWORD=" + M("env-line") + "\nPORT=8080"); assert.deepEqual(c1.hits, { "env-line": 1 });
+  const think = { type: "assistant", uuid: "a1", message: { content: [{ type: "thinking", thinking: "hmm", signature: mix(200) }, { type: "reasoning", encrypted_content: mix(100) }] } };
+  const c2 = JSON.parse(R.cleanLine(JSON.stringify(think)).line);
+  assert.equal(c2.message.content[0].signature, undefined, "signature dropped"); assert.equal(c2.message.content[1].encrypted_content, undefined, "encrypted_content dropped"); assert.equal(c2.message.content[0].thinking, "hmm");
+  const big = R.cleanLine(JSON.stringify({ type: "user", text: "x".repeat(R.STRING_MAX + 10) }));
+  assert.match(JSON.parse(big.line).text, /\n\[cut: 10 more characters\]$/);
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(100, 7)]), seen = [];
+  const img = { type: "user", message: { content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } }] } };
+  const c3 = R.cleanLine(JSON.stringify(img), { image: (buf, type) => { seen.push([buf.length, type]); return R.sha256(buf); } });
+  assert.deepEqual(JSON.parse(c3.line).message.content[0].source, { type: "byx-image", sha256: R.sha256(png), media_type: "image/png", bytes: png.length });
+  assert.deepEqual(seen, [[png.length, "image/png"]]); assert.deepEqual(c3.images, [R.sha256(png)]);
+  assert.deepEqual(JSON.parse(R.cleanLine(JSON.stringify(img)).line).message.content[0].source, { type: "omitted", media_type: "image/png", bytes: png.length }, "no image handler: the picture is left out");
+  const du = R.cleanLine(JSON.stringify({ type: "x", url: "data:image/png;base64," + png.toString("base64") }), { image: () => "f".repeat(64) });
+  assert.equal(JSON.parse(du.line).url, "[image: sha256:" + "f".repeat(64) + "]");
+  assert.equal(R.cleanLine(JSON.stringify(tool)).line, c1.line, "deterministic: a resend makes the same bytes (and so the same hash)");
+});
+
+test("cleanLine: a line that is not JSON goes as byx-raw (redacted); a cleaned line over 512 KiB becomes a stub", () => {
+  const raw = R.cleanLine("not json: " + "ghp_" + mix(36));
+  assert.deepEqual(JSON.parse(raw.line), { type: "byx-raw", text: "not json: " + M("github") });
+  const many = { type: "assistant", uuid: "u9", timestamp: "2026-11-27T00:00:00Z", message: { content: Array.from({ length: 12 }, () => ({ type: "text", text: "y".repeat(R.STRING_MAX - 10) })) } };
+  const s = R.cleanLine(JSON.stringify(many));
+  assert.equal(s.stub, true); const j = JSON.parse(s.line);
+  assert.deepEqual([j.type, j.uuid, j.timestamp, j.byxOmitted], ["assistant", "u9", "2026-11-27T00:00:00Z", "too-large"]); assert.ok(j.bytes > R.LINE_MAX);
+  assert.ok(!s.line.includes("\n"), "a cleaned line is one line");
+});
+
+test("recheckLine (the Server): a clean line is stored byte for byte; a secret is redacted; garbage, arrays, raw newlines and oversize lines are refused; inline pictures go", () => {
+  const clean = JSON.stringify({ type: "user", text: "café ok", n: 1 }).replace("café", "caf\\u00e9");      // an escape JSON.stringify would not write: kept as it came
+  const r1 = R.recheckLine(clean); assert.equal(r1.ok, true); assert.equal(r1.line, clean); assert.equal(r1.changed, false);
+  const leaked = JSON.stringify({ type: "user", text: "Authorization: Bearer " + mix(40) });
+  const r2 = R.recheckLine(leaked); assert.equal(r2.ok, true); assert.equal(r2.changed, true); assert.equal(JSON.parse(r2.line).text, "Authorization: Bearer " + M("bearer")); assert.deepEqual(r2.hits, { bearer: 1 });
+  for (const bad of ["not json", "[1,2]", "\"text\"", "null", "{\"a\":1}\n{\"b\":2}", "{\"a\":\r1}"]) assert.equal(R.recheckLine(bad).code, "bad_line", JSON.stringify(bad));
+  assert.equal(R.recheckLine("{\"a\":\"" + "z".repeat(R.LINE_MAX) + "\"}").code, "line_too_large");
+  const r3 = R.recheckLine(JSON.stringify({ type: "user", source: { type: "base64", media_type: "image/png", data: "aGVsbG8=" } }));
+  assert.deepEqual(JSON.parse(r3.line).source, { type: "omitted", media_type: "image/png", bytes: 5 }, "a picture inline in a line is not stored (pictures go up on their own)");
+  assert.equal(R.recheckLine(R.cleanLine(leaked).line).changed, false, "what the Desktop cleaned passes the Server's check unchanged");
+});
+
+test("known misses stay misses (the switch-on text says so): prose passwords, plain high-entropy strings, custom formats", () => {
+  for (const s of ["the password is hunter2", "commit " + "0123456789abcdef".repeat(2) + "01234567", mix(64), "my custom token CUST-" + mix(30)]) assert.equal(red(s).text, s);
+});

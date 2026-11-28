@@ -3,13 +3,18 @@ import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { PRESETS, tok, DEFAULT_ACCENT } from "../lib/accent.js";
 import { createNotifyControl } from "./notifyControl.js";
-import { segmented, topbar } from "../components.js";
+import { segmented, topbar, switchEl } from "../components.js";
 import { THEMES, LABELS } from "../lib/theme.js";
 import { CHANGELOG, KIND_LABEL, groupByDate, mergeChangelog } from "../lib/changelog.js";
 import { getJson } from "../lib/socket.js";
 import { lockup, byxText } from "../lib/brand.js";
 import { createProviders } from "./providers.js";
 import { createLogins } from "./logins.js";
+import { createDesktopApp } from "./desktopApp.js";
+import { hasShell } from "../lib/shell.js";
+import { transportMode } from "../lib/transport.js";
+import { desktopLinks } from "../lib/linkedServers.js";
+import { createLinkedServers } from "./linkedServers.js";
 
 const COMING = {
   fleet: ["Fleet", "server", "Agents by project, terminals and SSH hosts."],
@@ -31,7 +36,8 @@ export function createPlaceholder() {
   };
 }
 
-export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {} }) {
+// switching: { get(), set(on) } in Byx Desktop only (app.js), else null: the Linked Servers switch (Server switching, lib/machines.js), off by default.
+export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null }) {
   const body = h("div", { class: "page-body settings" });
   const head = h("div", null, topbar("Settings"));
   const el = h("section", { class: "page" }, head, body);
@@ -40,7 +46,9 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const appear = h("div", { class: "set-sec" });
   const logins = createLogins({ ws, bus, nav, onChanged: onAccountsChanged });      // the logins of Claude Code, Copilot and Codex (Settings): v2/account-store.js
   const loginSec = h("div", { class: "set-sec" }, logins.el);
-  body.append(about, loginSec, appear);
+  // Byx Desktop only: Link a Server and the Linked Servers (ui/linkedServers.js); a Server's own console has none
+  const links = transportMode() === "desktop" ? desktopLinks() : null, linked = links ? createLinkedServers(links) : null;
+  body.append(about, ...(linked ? [linked.el] : []), loginSec, appear);
   const providers = createProviders({});      // other providers (Settings): v2/custom-providers.js
   const provSec = h("div", { class: "set-sec" }, providers.el);
   function draw() {
@@ -63,8 +71,14 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const usageSec = h("div", { class: "set-sec" }, h("h2", { class: "set-h" }, "Server usage"),
     h("p", { class: "set-p" }, "How loaded this machine is: CPU, memory, disks, network, the busiest programs and what the terminals use."),
     h("div", null, h("a", { class: "btn", href: "#/settings/usage" }, icon("server", 15), "Open server usage")));
-  body.append(notify.el, provSec, usageSec);
-  return { el, update() { draw(); logins.update(); providers.update(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); } } };
+  const app = hasShell() ? createDesktopApp() : null;      // Byx Desktop only: start at login and Quit (ui/desktopApp.js)
+  // Server switching (Byx Desktop only): a preview switch, kept in this browser, that puts the Linked Servers above into the sidebar
+  const switchSec = switching ? h("div", { class: "set-sec" }, h("h2", { class: "set-h" }, "Servers in the sidebar"),
+    h("div", { class: "set-row" }, h("span", { class: "grow" }, "Show Servers in the sidebar (preview)"), switchEl({ checked: switching.get(), label: "Show Linked Servers in the sidebar", onChange: (v) => switching.set(v) })),
+    h("p", { class: "set-p set-note" }, "The sidebar's Servers section lists This computer and the Servers this app is linked to, their chats carry a location tag, and New session can pick where a chat runs. Link a Server above first.")) : null;
+  body.append(notify.el, ...(app ? [app.el] : []), provSec, usageSec);
+  if (switchSec) body.append(switchSec);
+  return { el, update() { draw(); logins.update(); providers.update(); if (linked) linked.update(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); if (app) app.refresh(); } } };
 }
 
 export function createChangelog() {

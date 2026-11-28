@@ -39,7 +39,8 @@ export function createSidebarNav() {
   });
 
   function navItem(n, st, route) {
-    const running = st.sessions.filter((s) => s.running).length, alive = st.sessions.filter(isLive).length;
+    const own = st.sessions.filter((s) => !s.loc);      // this computer's chats only: a Linked Server's rows carry loc and are not counted, as in Fleet's "This computer · N live"
+    const running = own.filter((s) => s.running).length, alive = own.filter(isLive).length;
     const text = alive + " live" + (running ? " · " + running + " working" : "");
     // The "N live" badge is its own link (a link inside a link is not valid): it opens Fleet already filtered to live agents. Fleet reads this key for its state filter.
     const badge = n.dest === "fleet" && alive ? h("a", { class: "nbadge nbadge--live", href: "#/fleet", title: alive + " running or resting on this machine. Show them in Fleet", "aria-label": text + ". Show live agents in Fleet",
