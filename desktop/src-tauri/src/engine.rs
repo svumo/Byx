@@ -275,9 +275,14 @@ impl Engine {
             cmd.creation_flags(CREATE_NO_WINDOW);
             // A page a chat's CLI opens (a sign-in) goes through this program, which hands it to the running shell to open (main.rs,
             // policy::start_kind), so the browser is not started inside the job and does not end with it. The chats inherit it (child-env.js keeps
-            // BROWSER). A BROWSER the person set is theirs and stays (its browser is then in the job, as before).
+            // BROWSER and the marker). CHAT_MARKER tells this program that a one-argument start comes from a chat, so a plain launch with one
+            // argument is never taken as a browser open. A BROWSER the person set is theirs and stays (its browser is then in the job, as before).
+            // Only CLIs that honour BROWSER benefit: Claude Code and gh do. Codex ignores BROWSER and opens pages with ShellExecute in its own
+            // process, so a page Codex opens is still in the job and closes with Byx. How Copilot CLI opens pages is not known.
             if std::env::var_os("BROWSER").is_none() {
-                if let Some(b) = std::env::current_exe().ok().and_then(|me| job::short_path(dunce::simplified(&me))) { cmd.env("BROWSER", b); }
+                if let Some(b) = std::env::current_exe().ok().and_then(|me| job::short_path(dunce::simplified(&me))) {
+                    cmd.env("BROWSER", b).env(policy::CHAT_MARKER, "1");
+                }
             }
         }
         cmd
@@ -498,12 +503,16 @@ mod tests {
         let root = std::env::temp_dir().join(format!("byx-desktop-test-{}", std::process::id()));
         let eng = Engine::new(Layout { node: root.join("node.exe"), engine: root.join("engine"), root: root.clone() }).unwrap();
         let cmd = eng.command("00");
-        let browser = cmd.get_envs().find(|(k, _)| k.to_ascii_uppercase() == "BROWSER").and_then(|(_, v)| v.map(|v| v.to_os_string()));
+        let var = |name: &str| cmd.get_envs().find(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case(name)).and_then(|(_, v)| v.map(|v| v.to_os_string()));
+        let (browser, marker) = (var("BROWSER"), var(policy::CHAT_MARKER));
         drop(eng);
         let _ = fs::remove_dir_all(&root);
         match std::env::var_os("BROWSER") {
-            None => assert_eq!(browser, job::short_path(dunce::simplified(&std::env::current_exe().unwrap()))),
-            Some(_) => assert_eq!(browser, None, "a BROWSER the person set is left as it is"),
+            None => {
+                assert_eq!(browser, job::short_path(dunce::simplified(&std::env::current_exe().unwrap())));
+                assert_eq!(marker.is_some(), browser.is_some(), "the chat marker goes with BROWSER");
+            }
+            Some(_) => assert_eq!((browser, marker), (None, None), "a BROWSER the person set is left as it is"),
         }
     }
 }
