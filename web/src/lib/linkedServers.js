@@ -18,7 +18,7 @@
 // Link again; "reconfirm_required" (30 days) asks for a fresh code from that Server's authenticator, which the shell sends with a signed proof.
 import { serverRequest, serverHello, serverSocket, isServerOrigin } from "./transport.js";
 
-export const CLIENT_LEVEL = 1;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
+export const CLIENT_LEVEL = 2;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
 export const MIN_SERVER_LEVEL = 1;      // the oldest Server level it can link to: the one that brought pairing
 export const POLL_MS = 2000;            // how often "waiting for approval" asks the Server
 export const WAIT_MS = 11 * 60 * 1000;  // and for how long: the Server's request lasts 10 minutes (devices.js PENDING_MS), so a Server unreachable past that has let it expire

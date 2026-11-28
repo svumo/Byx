@@ -156,7 +156,7 @@ test("the machines provider: linked Servers as machines (connected, offline, rev
   const pr = L.createLinkedProvider({ shell, now: () => 42 });
   pr.start((l) => pushes.push(l)); await pr.refresh();
   const last = pushes.at(-1);
-  assert.deepEqual(last.map((m) => [m.id, m.status, m.level, m.version, m.lastSeen, m.baseUrl]), [["byx", "connected", 1, "1.3.0", 42, O], ["old", "revoked", 0, "", 0, "https://old.example.ts.net"]]);
+  assert.deepEqual(last.map((m) => [m.id, m.status, m.level, m.version, m.lastSeen, m.baseUrl]), [["byx", "connected", 2, "1.3.0", 42, O], ["old", "revoked", 0, "", 0, "https://old.example.ts.net"]]);
   assert.deepEqual(last[0].chats, []); assert.equal(pr.entries().length, 3, "the waiting one is in entries, not in the machines");
   assert.equal(L.linkText({ ...pr.entries()[1] }), "Waiting for approval on pi · code AAA-BBB");
   assert.equal(L.linkText(last[1]), "This Server removed this device");

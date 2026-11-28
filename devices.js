@@ -259,9 +259,9 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
   // -> { ok, device, expiresAt, scope } | { ok: false, code: "token_expired" | "broken" | "device_removed" | "reconfirm_required" | "wrong_machine" }. Looked up on every call, so a revoked device is refused at once.
   // scope: "" (the app's token) or "sync" (gate.js lets that one reach /api/v2/sync/ only, and nothing else reach it).
   function verifyToken(token, who) {
+    if (broken) return { ok: false, code: "broken" };
     const m = /^(byx[ds]1)\.([A-Za-z0-9_-]{8,64})\.(\d{1,15})\.([A-Za-z0-9_-]{1,24})\.([A-Za-z0-9_-]{43})$/.exec(String(token || ""));
     if (!m || !sameText(mac(m[1] + "." + m[2] + "." + m[3] + "." + m[4]), m[5])) return { ok: false, code: "token_expired" };      // not one of ours (or from before a restart): the Desktop asks for a new one
-    if (broken) return { ok: false, code: "broken" };      // after the MAC: only a token this Server made is told "broken" (gate.js: a removed device's machine)
     const [, kind, id, exp] = m, scope = kind === "byxs1" ? "sync" : "";
     const d = byId(id); if (!d) return { ok: false, code: "device_removed" };
     if (!who || who.login !== d.login || who.device !== d.tailnetDevice) return { ok: false, code: "wrong_machine" };

@@ -77,7 +77,7 @@ test("Desktop: Link a Server, use it with tokens and a socket ticket, then Revok
   // the machines provider: one connected machine at the Server's level
   const pushes = [], pr = L.createLinkedProvider({ shell });
   pr.start((l) => pushes.push(l)); await pr.refresh();
-  assert.deepEqual(pushes.at(-1).map((m) => [m.id, m.status, m.level, m.baseUrl]), [["byx", "connected", 1, ORIGIN]]);
+  assert.deepEqual(pushes.at(-1).map((m) => [m.id, m.status, m.level, m.baseUrl]), [["byx", "connected", 2, ORIGIN]]);
 
   // the Server's API with the token; a socket with a ticket
   const told = [], c = L.createServerClient({ shell, origin: ORIGIN, onRefusal: (x) => told.push(x) });
@@ -88,7 +88,7 @@ test("Desktop: Link a Server, use it with tokens and a socket ticket, then Revok
   ws.on("message", (d) => got.push(JSON.parse(String(d))));
   await new Promise((ok2, no) => { ws.on("open", ok2); ws.on("error", no); });
   await waitFor(() => got.some((m) => m.type === "csrf"));
-  assert.equal(got[0].type, "hello"); assert.equal(got[0].level, 1);
+  assert.equal(got[0].type, "hello"); assert.equal(got[0].level, 2);
   const closed = new Promise((ok2) => ws.on("close", (cd) => ok2(cd)));
   // the token expired (here: the Server restarted its key would do the same): one fresh token, the request goes through
   fake.tokens.set(ORIGIN, { token: "byxd1.AAAAAAAA.1.n." + "x".repeat(43), expiresAt: Date.now() + 600000, reconfirmBy: 0 });

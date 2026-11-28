@@ -267,8 +267,8 @@ test("gate: locked, plain http and an unreadable device file are said before any
   // plain http on a Server with an https address: plain_http, never device_removed
   for (const r of [await ask({}), await bearer({})]) { assert.equal(r.status, 403); assert.equal(r.json.code, "plain_http"); }
   // a ticket socket: refused over plain http, let in over https
-  assert.equal(g.upgrade(g.paired.issueTicket(deviceId).ticket).type, "deny", "plain http: no device socket even with a good ticket");
-  assert.equal(g.upgrade(g.paired.issueTicket(deviceId).ticket, HTTPS).type, "allow");
+  assert.equal(g.upgrade(g.paired.issueTicket(deviceId, clock.now + 60000).ticket).type, "deny", "plain http: no device socket even with a good ticket");
+  assert.equal(g.upgrade(g.paired.issueTicket(deviceId, clock.now + 60000).ticket, HTTPS).type, "allow");
   // Private Network Access: the app origin's preflight is told yes; another origin gets no CORS answer at all
   const pna = { "access-control-request-method": "POST", "access-control-request-private-network": "true" };
   const pre = await g.call("OPTIONS", R.challenge, { ...pna, origin: APP, ...HTTPS }); assert.equal(pre.status, 204); assert.equal(pre.headers["access-control-allow-private-network"], "true");
@@ -279,7 +279,7 @@ test("gate: locked, plain http and an unreadable device file are said before any
   // a second factor that became unusable: the Server is locked, and says so before device_removed
   fs.writeFileSync(totp, "not base32 at all!\n"); clock.now += 5000;
   for (const r of [await ask(HTTPS), await bearer(HTTPS)]) { assert.equal(r.status, 401); assert.equal(r.json.code, "locked"); }
-  assert.equal(g.upgrade(g.paired.issueTicket(deviceId).ticket, HTTPS).type, "deny", "locked: no device socket even with a good ticket");
+  assert.equal(g.upgrade(g.paired.issueTicket(deviceId, clock.now + 60000).ticket, HTTPS).type, "deny", "locked: no device socket even with a good ticket");
   fs.writeFileSync(totp, b32encode(KEY) + "\n"); clock.now += 5000;
   assert.equal((await ask(HTTPS)).json.code, "device_removed", "unlocked again");
 
