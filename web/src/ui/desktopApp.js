@@ -20,7 +20,7 @@ export function createDesktopApp() {
   }
   async function quit() {
     try { await quitApp(); }
-    catch (e) { msg = "Could not quit Byx: " + String((e && /** @type {any} */ (e).message) || e || "the app did not answer.").slice(0, 200); draw(); }
+    catch (e) { msg = "Could not quit: " + String((e && /** @type {any} */ (e).message) || e || "the app did not answer.").slice(0, 200); draw(); }
   }
   function draw() {
     const box = h("div", { class: "ntf" },
