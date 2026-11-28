@@ -79,6 +79,8 @@ export interface TerminalsOpts {
   tmux?: boolean;
   /** the live browser's grant for one terminal (terminals.js) */
   browserGrant?: BrowserGrant | null;
+  /** the live browser forgets a chat's key file (v2/livebrowser.js forget): called when the chat exits or is removed */
+  browserForget?: ((id: string) => void) | null;
   /** the memory watchdog (capacity.ts memoryVerdict): the process table and the kernel's pressure level (default the platform's; a test with its own pty gets
    *  neither unless it passes them, since its fake pids must never be matched with real processes), the machine's memory and how often to sample */
   processTable?: (() => ProcRow[]) | null;
@@ -154,7 +156,7 @@ export function createTerminals(o: TerminalsOpts) {
 
   const permDir = (t: Term) => path.join(dataDir, t.id + ".perm");
   const agents: Record<string, Agent> = {
-    claude: createClaude({ nodeBin, hookScript, permScript, permHook, permDir, modes, allowBypass, accountEnv, browser: o.browserGrant || null, log, fail }),
+    claude: createClaude({ nodeBin, hookScript, permScript, permHook, permDir, modes, allowBypass, accountEnv, browser: o.browserGrant ? (t: Term, ext: boolean) => o.browserGrant!(t, ext, { keyFile: !!tmux }) : null, log, fail }),
     copilot: createCopilot({ dataDir, modes, fail }),
     codex: createCodex({ modes, bin: () => bins.codex!, fail }),
   };
@@ -170,7 +172,7 @@ export function createTerminals(o: TerminalsOpts) {
 
   const info = (t: Term) => { const x = glue.runningOutside(t); return { id: t.id, name: t.name, cwd: t.cwd, status: t.status, needsInput: t.needsInput, model: t.model, permissionMode: t.permissionMode, account: t.account, pid: t.p ? (t.p.pid > 0 ? t.p.pid : t.pid) || null : null, source: t.source,
     createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin,
-    outside: x ? { pid: x.pid, account: x.account, since: x.startedAt } : null, ...(t.closedIdle ? { closedIdle: t.closedIdle } : {}), ...(t.memWarn && t.p ? { memWarn: t.memWarn } : {}) }; };
+    outside: x ? { pid: x.pid, account: x.account, since: x.startedAt } : null, ...(t.closedIdle ? { closedIdle: t.closedIdle } : {}), ...(t.memWarn && t.p ? { memWarn: t.memWarn } : {}), ...(t.browserRestart && t.p ? { browserRestart: true } : {}) }; };
   const notify = (t: Term, msg: Msg) => { for (const s of t.subs) { try { s(msg); } catch {} } };
 
   const status = createStatus({ get, agentOf, notify, info, persist, log });
@@ -178,11 +180,15 @@ export function createTerminals(o: TerminalsOpts) {
   const pollEvents = (t: Term, o?: Lazy) => agentOf(t).poll(t, core, o);
   const input = createInput({ core, get, agentOf, pollEvents, pasteWaitMs, pasteQuietMs, quietMs, idleGoMs, autoTrust: autoTrustDefault, enterCheckMs });
 
-  const runner = createPtyRunner({ pty: o.pty, killPtyGroup: o.killPtyGroup, killPtyGroupSync: o.killPtyGroupSync, screen: o.screen, notify, syncPid: status.syncPid, tmux,
+  const runner = createPtyRunner({ pty: o.pty, killPtyGroup: o.killPtyGroup, killPtyGroupSync: o.killPtyGroupSync, screen: o.screen, notify, syncPid: status.syncPid, tmux, log,
+    conpty: o.pty ? null : PLAT.conptyMode(envOf()),
     exited(t, e) {
       pollEvents(t); if (t.perm) { try { t.perm.releaseAll(); } catch {} } t.permReq = null; t.p = null; t.pid = null; t.exitCode = e && e.exitCode != null ? e.exitCode : null; t.status = t.killed ? "stopped" : "exited"; t.needsInput = null; t.memWarn = null;
+      try { fs.unlinkSync(path.join(dataDir, t.id + ".browser.key.json")); } catch {}      // its live-browser key goes with it (written again at the next start or re-attach)
+      t.browserRestart = false; if (o.browserForget) { try { o.browserForget(t.id); } catch {} }
       notify(t, { type: "exit", info: info(t) }); persist(); log("terminal " + t.id + " exited code=" + t.exitCode);
     } });
+  if (runner.conpty) log("terminals: ConPTY " + (runner.conpty === "dll" ? "node-pty's conpty.dll" : "built into Windows") + " (" + os.release() + ", BYX_CONPTY=" + (envOf().BYX_CONPTY || "auto") + ")");
 
   // lazy: the timer's tick, whose reads skip the files the OS reported no change to (src/lib/file-changes.ts, at least one full read every 2 s); _poll() reads everything
   // slice / slices: the scheduler's tick does only the terminals in its slot (and the idle check on slot 0); _poll() does them all
@@ -309,7 +315,12 @@ export function createTerminals(o: TerminalsOpts) {
   function reattach(t: Term, p: Pane) {
     const ag = agentOf(t), lock = tmux!.readLock(t.id), l: Launch = { resume: true, dir: t.account ? accountDir(t.account) : null };
     t.launchedAt = (lock && lock.at) || Date.now(); t.sessionStarted = false; t.ready = false; t.killed = false; t.status = "starting"; t.needsInput = null; t.exitCode = null; t.lastError = null; t.trustTaps = 5; t.lastOutAt = Date.now(); t.needsLogin = false; t.needsChk = 0; t.closedIdle = null;
+    // A chat started by a Byx from before the key file (B13) has its old key in its environment, which this Byx refuses: the re-attach writes a key file it never reads.
+    // So a key file that only appears now marks a chat that must be restarted to use its browser again (info.browserRestart, a banner in the chat).
+    const keyFile = path.join(dataDir, t.id + ".browser.key.json"), hadKey = fs.existsSync(keyFile);
     try { if (ag.reattach) ag.reattach(t, l); else ag.finish(t, {}, l); } catch (e) { log("terminals: " + t.id + ": " + (e as Error).message); }
+    t.browserRestart = !hadKey && fs.existsSync(keyFile);
+    if (t.browserRestart) log("terminals: " + t.id + " was started by an older Byx: its live browser works again once the chat is restarted");
     if (permHook) { t.perm = PERM.createPermBroker({ dir: permDir(t), log } as Parameters<typeof PERM.createPermBroker>[0]) as unknown as Term["perm"]; try { t.perm!.touch(); } catch {} } t.permReq = null;
     t.events = createTail(t.eventsFile);
     runner.reattach(t, p);
@@ -373,7 +384,7 @@ export function createTerminals(o: TerminalsOpts) {
     t.permissionMode = mode; notify(t, { type: "state", info: info(t) }); persist(); return true;
   }
   function kill(id: unknown) { const t = get(id); if (!t) return false; if (t.p) runner.stop(t); return true; }
-  function remove(id: unknown) { const t = get(id); if (!t) return false; if (t.p) runner.stop(t); for (const s of t.subs) { try { s({ type: "gone" }); } catch {} } T.delete(t.id); try { fs.unlinkSync(t.eventsFile); } catch {} try { fs.rmSync(permDir(t), { recursive: true, force: true }); } catch {} persist(); return true; }
+  function remove(id: unknown) { const t = get(id); if (!t) return false; if (t.p) runner.stop(t); for (const s of t.subs) { try { s({ type: "gone" }); } catch {} } T.delete(t.id); try { fs.unlinkSync(t.eventsFile); } catch {} for (const x of [".browser.key.json", ".browser.mcp.json"]) { try { fs.unlinkSync(path.join(dataDir, t.id + x)); } catch {} } if (o.browserForget) { try { o.browserForget(t.id); } catch {} } try { fs.rmSync(permDir(t), { recursive: true, force: true }); } catch {} persist(); return true; }
   // Keystrokes to the TUI. A write clears the needs-input flag (typing is an answer), unless keepNeeds: the bridge pressing keys inside a form it is
   // still filling in. person: it is the human typing in the raw Terminal tab, so the bridge never pastes an attachment note over a half-typed draft.
   const write = (id: unknown, data: unknown, { keepNeeds = false, person = false } = {}) => { const t = get(id); if (!t || !t.p) return false; if (!keepNeeds) t.needsInput = null; if (person) t.lastInputAt = Date.now(); t.p.write(String(data).slice(0, 65536)); return true; };

@@ -7,7 +7,7 @@ import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { sidebarToggle } from "../components.js";
 import { createTermView } from "./termView.js";
-import { projColor, projName, chatDot } from "../lib/projColor.js";
+import { projColor, projName, chatDot, chatProject } from "../lib/projColor.js";
 import { createTabContent } from "./tabContent.js";
 import { terminalPanelData } from "../lib/termPanel.js";
 import { statusInfo } from "../lib/termData.js";
@@ -178,11 +178,11 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
       const rm = isRemoteId(cid) ? findRemote(st.machines || [], cid) : null;
       if (rm) { const ok = rm.machine.status === "connected"; return { id: cid, title: rm.chat.name, sub: rm.machine.name, dot: ok ? statusInfo(rm.chat.status).dot : "stopped", cwd: REMOTE_DIR + rm.chat.cwd, rproj: rm.chat.project, loc: { name: rm.machine.name, status: rm.machine.status, reach: ok } }; }
       const s = (st.v2terms || []).find((t) => t.id === cid);
-      return { id: cid, title: (s && (s.title || s.name)) || "Claude terminal", sub: s ? (s.project || (s.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "") : "", dot: s && s.status === "idle" && seen.isReady(cid) ? "ready" : statusInfo(s && s.status).dot, cwd: s ? s.cwd || "" : "" };
+      return { s, id: cid, title: (s && (s.title || s.name)) || "Claude terminal", sub: s ? (s.project || (s.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "") : "", dot: s && s.status === "idle" && seen.isReady(cid) ? "ready" : statusInfo(s && s.status).dot, cwd: s ? s.cwd || "" : "" };
     });
     // project groups: two or more neighbouring tabs of one project get a card in its colour in front of them; the card folds the group (the open tab stays)
     for (const r of rows) {
-      r.proj = projName(r.cwd); r.pc = projColor(r.cwd);
+      const cp = r.s ? chatProject(r.s) : null; r.proj = cp ? cp.name : projName(r.cwd); r.pc = projColor(cp ? cp.key : r.cwd);      // the chat's recorded project first (a chat moved to another project takes its colour), as the sidebar does
       if (r.loc) { r.proj = r.rproj ? projName(r.rproj) || r.rproj : ""; if (r.rproj) r.pc = projColor(r.rproj); }      // a Linked Server chat goes by the project its Server recorded, as in the sidebar (lib/machines.js remoteRows)
     }
     const runs = []; for (const r of rows) { const last = runs[runs.length - 1]; if (last && r.proj && last.proj === r.proj) last.rows.push(r); else runs.push({ proj: r.proj, pc: r.pc, rows: [r] }); }
@@ -200,7 +200,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
       const on = r.id === g.active;
       if (shut && !on) continue;
       const t = h("div", { class: "ctab" + (on ? " on" : "") + (grouped ? " ctab--grp" : ""), role: "tab", tabindex: "0", draggable: "true", "data-id": r.id, "aria-selected": String(on), title: r.title + (r.sub ? " · " + r.sub : ""), onClick: () => cb.onTabSelect(r.id) },
-        chatDot(r.dot, r.cwd), h("span", { class: "ctab-t" }, r.title), r.loc ? locTag(r.loc) : null,
+        chatDot(r.dot, r.s || r.cwd), h("span", { class: "ctab-t" }, r.title), r.loc ? locTag(r.loc) : null,
         many ? h("button", { class: "ctab-x", type: "button", title: "Close this tab", "aria-label": "Close " + r.title, onClick: (e) => { e.stopPropagation(); cb.onTabClose(r.id); } }, icon("x", 12)) : null);
       t.style.setProperty("--tc", r.pc);      // the tab's outline is its project's colour
       if (grouped) withPc(t, run.pc);

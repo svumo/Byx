@@ -73,8 +73,8 @@ const request = (port, method, p, headers = {}, body) => new Promise((resolve, r
 });
 
 // Spawns server.js and waits until /ver answers. Registers cleanup with t.after (kills it, removes the home unless keepHome).
-//   opts: prefix, root (a folder holding another copy of server.js to run instead of this repo's), nodeArgs (node's own flags before server.js, e.g. --require of the load test's probe), env (overrides, or a function (home, port) returning them; a key set to undefined is removed), setup(home, port) (runs before the spawn, e.g. to write a totp file), token (false: leave the token file to the server), keepHome, tries (readiness polls, 100 ms apart)
-async function startServer(t, { prefix, env = {}, setup, token, keepHome = false, tries = 100, root, factor = true, session = true, nodeArgs = [] } = {}) {
+//   opts: prefix, root (a folder holding another copy of server.js to run instead of this repo's), nodeArgs (node's own flags before server.js, e.g. --require of the load test's probe), env (overrides, or a function (home, port) returning them; a key set to undefined is removed), setup(home, port) (runs before the spawn, e.g. to write a totp file), token (false: leave the token file to the server), keepHome, tries (readiness polls, 100 ms apart; 300 so a cold start on a loaded host has 30 s, a server that exits is still reported at once)
+async function startServer(t, { prefix, env = {}, setup, token, keepHome = false, tries = 300, root, factor = true, session = true, nodeArgs = [] } = {}) {
   const home = tempHome(prefix, { token }), port = await free();
   const full = serverEnv(home, port, typeof env === "function" ? env(home, port) : env);
   const ownTotp = full.BYX_TOTP !== path.join(home, "totp");      // the test brought its own second-factor file: leave the factor alone
@@ -119,7 +119,7 @@ function runOnce({ env = {}, timeout = 4000 } = {}) {
 // stdin a pipe the shell holds open (closing it stops the engine). Waits for the "BYX_READY <port>" line on stdout. Registers cleanup with t.after.
 //   opts: prefix, env (overrides, or a function (home) returning them; a key set to undefined is removed), setup(home), nodeArgs, timeout (ms to wait for the ready line)
 //   -> { port, home, data, proc, secret, env, stdout(), stderr(), engineLog() (the text of <data>/logs/engine.log), exited (a promise of { code, signal }) }
-const LAUNCH_SECRET = "launch-secret-" + "s".repeat(40);
+const LAUNCH_SECRET = "5ec7e7".repeat(10) + "0a0b";       // 64 hex characters, the shape the shell sends (32 random bytes)
 async function startDesktop(t, { prefix = "byx-desk-", env = {}, setup, nodeArgs = [], timeout = 10000 } = {}) {
   const home = tempHome(prefix, { token: false }), data = path.join(home, "app-data");
   const full = serverEnv(home, 0, { PORT: "0", BYX_PROFILE: "desktop", BYX_DATA: data, BYX_LAUNCH_SECRET: LAUNCH_SECRET, BYX_ALLOWED: undefined, BYX_DEVICES: undefined, BYX_TOTP: undefined, BYX_PASSKEYS: undefined, BYX_TERMINALS_DIR: undefined, ...(typeof env === "function" ? env(home) : env) });

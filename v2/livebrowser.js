@@ -12,11 +12,15 @@
 //     link-local, tailnet or IPv4-mapped-private address, however it is spelled), every redirect hop is checked again, http/https only, never Byx's own port or the browser's debugging port.
 //     The address Chrome really connected to is checked too, and the page may never be left on chrome:, file:, devtools: or view-source:.
 //   * The agent's door is its own route with a key derived from this process's secret and the terminal id; it is not the host token, and it opens nothing but this module.
+//     With the tmux backend the key and Byx's address reach the chat's MCP server through an owner-only file (mcpFor's `file`), never argv: a chat that tmux keeps alive across a
+//     restart of Byx reads the new port and key there (rewrite(), once listening; the old process's key is refused because its secret is gone). Without tmux (Windows) a chat
+//     never outlives Byx, so the key is in its environment, as before.
 //   * The agent never types into a password field; sign-in is the person's job (Take over, type, hand back). Downloads are refused, pop-ups are closed.
 //   * Page text handed to the agent is marked as untrusted by the MCP server.
 const fs = require("fs"), path = require("path"), crypto = require("crypto"), http = require("http");
 const { spawn } = require("child_process");
 const { scrubEnv } = require("../child-env");
+const { writeSecretFile } = require("../secure-file");
 const { withProfile, killHolders } = require("../chrome-profile");
 const { connect } = require("./cdp");
 const POLICY = require("./livebrowser-policy");
@@ -106,9 +110,10 @@ function createLiveBrowser(o = {}) {
       let port = 0;
       for (let attempt = 0; attempt < 2 && !port; attempt++) {
         const proc = spawn(exe, args, { windowsHide: true, stdio: "ignore", env: scrubEnv(process.env) }); s.proc = proc;
-        proc.on("exit", () => { if (!s.closed && s.proc === proc) teardown(s, "The browser was closed."); });
+        let exited = false;      // a launch that dies before it opens its port (the previous browser of this folder still shutting down hands it over and quits) is tried once more, not given up
+        proc.on("exit", () => { if (!port) { exited = true; return; } if (!s.closed && s.proc === proc) teardown(s, "The browser was closed."); });
         proc.on("error", () => { if (!s.closed && s.proc === proc) teardown(s, "The browser could not be started."); });
-        for (let i = 0; i < 70 && !port; i++) { await sleep(150); port = portOf(L.dir); if (s.closed) throw fail("closed while starting"); }
+        for (let i = 0; i < 70 && !port; i++) { await sleep(150); port = portOf(L.dir); if (s.closed) throw fail("closed while starting"); if (exited && !port) break; }
         if (!port) { s.proc = null; try { proc.kill(); } catch { /* gone */ } await killHolders(L.dir); try { fs.unlinkSync(portFile); } catch { /* none */ } }      // one more try after clearing leftovers
       }
       if (!port) throw fail("the browser did not open its debugging port in time");
@@ -394,24 +399,45 @@ function createLiveBrowser(o = {}) {
     if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "POST only" });
     const tool = decodeURIComponent(url.pathname.slice("/api/browser-agent/".length)), id = String(req.headers["x-byx-terminal"] || "");
     const bearer = /^Bearer (.+)$/.exec(String(req.headers.authorization || ""));
-    if (!ID.test(id) || !bearer || !keyOk(id, bearer[1])) return sendJson(res, 403, { ok: false, error: "not allowed" });
+    // A chat started by an older Byx that tmux kept alive still sends the old process's key: say what to do (the agent shows this to the person). Nothing about the key is revealed.
+    if (!ID.test(id) || !bearer || !keyOk(id, bearer[1])) return sendJson(res, 403, { ok: false, error: "not allowed: this chat's browser key is not one this Byx gave out. If Byx was restarted or updated while the chat ran, restart the chat (stop it, then Resume) to use the browser again" });
     let args; try { args = await readBody(req, { limit: 20000 }); } catch (e) { return sendJson(res, 400, { ok: false, error: "bad request" }); }
     try { return sendJson(res, 200, { ok: true, result: await agentCall(id, tool, args) }); }
     catch (e) { return sendJson(res, 200, { ok: false, error: String((e && e.message) || e).slice(0, 300), ...(e && e.paused ? { paused: true } : {}) }); }
   }
   const matchesAgent = (p) => p.startsWith("/api/browser-agent/");
 
-  /** What a terminal needs to reach its browser: an MCP definition for claude, and the environment the MCP server reads. */
-  function mcpFor(id, { url, script, node = process.execPath }) {
-    return {
-      config: { mcpServers: { "byx-browser": { command: node, args: [String(script).replace(/\\/g, "/")] } } },
-      env: { BYX_BROWSER_URL: url, BYX_BROWSER_KEY: keyFor(id), BYX_BROWSER_TERM: id },
-    };
+  // Chats handed a key file: chat id -> { file, url }. rewrite() fills each one again with this process's address and key (a restart, PORT=0's new port).
+  const FILES = new Map();
+  const urlOf = (u) => String((typeof u === "function" ? u() : u) || "");
+  const writeKey = (id, f) => writeSecretFile(f.file, JSON.stringify({ url: urlOf(f.url), key: keyFor(id) }) + "\n");      // owner-only, written atomically (secure-file.js); fails closed
+  /** What a terminal needs to reach its browser: an MCP definition for claude, and the environment the MCP server reads. With `file` (terminals.js) the address and key go
+   *  into that owner-only file and the environment names only the file; `url` may be a function, read at every write. Without `file` the key is in the environment. */
+  function mcpFor(id, { url, script, node = process.execPath, file = "" }) {
+    const config = { mcpServers: { "byx-browser": { command: node, args: [String(script).replace(/\\/g, "/")] } } };
+    const inEnv = () => ({ config, env: { BYX_BROWSER_URL: urlOf(url), BYX_BROWSER_KEY: keyFor(id), BYX_BROWSER_TERM: id } });
+    if (!file) return inEnv();
+    const f = { file: String(file), url };
+    // The file could not be made owner-only (secure-file fails closed): the key goes in the environment as before, so the chat keeps its browser but will not follow a restart.
+    try { writeKey(id, f); } catch (e) { log("livebrowser: " + id + ": " + e.message + "; its key is in its environment instead"); FILES.delete(id); return inEnv(); }
+    FILES.set(id, f);
+    return { config, env: { BYX_BROWSER_FILE: f.file, BYX_BROWSER_TERM: id } };
+  }
+  /** The chat exited or was removed (terminals.js): its key file is gone, so nothing to write again for it. */
+  const forget = (id) => { FILES.delete(String(id)); };
+  /** Every key file handed out by this process, written again with the current address (server.js, once listening). Returns how many were written. Never logs a key. */
+  function rewrite() {
+    let n = 0;
+    for (const [id, f] of [...FILES]) {
+      if (!fs.existsSync(f.file)) { FILES.delete(id); continue; }      // the chat was removed (terminals deletes its file): nothing to write
+      try { writeKey(id, f); n++; } catch (e) { log("livebrowser: " + id + ": " + e.message); }
+    }
+    return n;
   }
 
   function start() { if (!sweeper) { sweeper = setInterval(() => { for (const s of [...S.values()]) if (!s.closed && !s.viewers.size && !s.busy && Date.now() - s.lastAct > idleMs) teardown(s, "Closed after being idle."); }, 30000); if (sweeper.unref) sweeper.unref(); } }
   function stop() { if (sweeper) { clearInterval(sweeper); sweeper = null; } for (const s of [...S.values()]) teardown(s, "byx is stopping."); }
-  return { handleWs, handleAgent, matchesAgent, mcpFor, agentCall, start, stop, keyFor, session, ensure, _S: S };
+  return { handleWs, handleAgent, matchesAgent, mcpFor, rewrite, forget, agentCall, start, stop, keyFor, session, ensure, _S: S };
 }
 
 module.exports = { createLiveBrowser, VIEW, pickView, findBrowser: defaultFindBrowser };

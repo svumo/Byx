@@ -151,7 +151,9 @@ test("viewers get a snapshot then live output; exit is announced", async () => {
   S.h().p.kill(); assert.ok(got.some((x) => x.type === "exit")); off(); S.m.stop();
 });
 test("persistence: a restarted Byx lists terminals as stopped and resumes them with --resume", async () => {
-  const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "keep", model: "opus" }); const sid = t.sid; await sleep(450); S.m.stop();
+  const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "keep", model: "opus" }); const sid = t.sid;
+  const saved = () => { try { return fs.readFileSync(path.join(S.dir, "terminals.json"), "utf8").includes('"keep"'); } catch { return false; } };
+  for (let i = 0; i < 100 && !saved(); i++) await sleep(50); await sleep(100); S.m.stop();      // wait for the save itself, not a fixed time (a busy Windows runner took longer than 450 ms)
   const m2 = S.mk(); const l = m2.list(); assert.equal(l.length, 1); assert.equal(l[0].status, "stopped"); assert.equal(l[0].name, "keep");
   m2.resume(l[0].id); const a = S.pty.spawned[1].args; assert.equal(a[0], "--resume"); assert.equal(a[1], sid); assert.equal(a[a.indexOf("--model") + 1], "opus");
   assert.equal(m2.create({ cwd: S.cwd }).id, "t2", "ids don't collide with restored terminals"); m2.stop();

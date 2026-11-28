@@ -11,7 +11,7 @@ const { createGate } = require("../gate");
 const { startServer, startDesktop, runOnce, request, waitFor, ID } = require("./helpers/server");
 require("./helpers/chrome-dir");      // a server this file starts must never resolve the real Chrome profiles
 
-const SECRET = "s".repeat(20) + "-launch-secret-0123456789abcdef";       // 51 visible characters
+const SECRET = "0123456789abcdef".repeat(3) + "fedcba9876543210";       // 64 hex characters, the shape the shell sends
 const PORT = 47123, HOST = "127.0.0.1:" + PORT, ORIGIN = "tauri://localhost";
 const GOOD = { host: HOST, origin: ORIGIN, [SECRET_HEADER]: SECRET };
 
@@ -27,11 +27,11 @@ function rig(o = {}) {
   return { clock, events, local, gate, req, res, without };
 }
 
-test("createLocalAuth refuses a missing, short or non-ASCII secret, and its message never repeats the value", () => {
-  for (const bad of [undefined, "", "short", "x".repeat(31), "x".repeat(40) + " y", "x".repeat(40) + "\u00e9", "x".repeat(513)]) {
+test("createLocalAuth refuses a secret that is not exactly 64 hex characters, and its message never repeats the value", () => {
+  for (const bad of [undefined, "", "short", "x".repeat(31), "x".repeat(32), "a".repeat(63), "a".repeat(65), "g".repeat(64), "a".repeat(62) + " y", "a".repeat(63) + "\u00e9", "x".repeat(513)]) {
     assert.throws(() => createLocalAuth({ secret: bad, port: () => 1 }), (e) => e.code === "no_secret" && /Refusing to start/.test(e.message) && (!bad || !e.message.includes(bad)), JSON.stringify(bad));
   }
-  assert.ok(createLocalAuth({ secret: "x".repeat(32), port: () => 1 }));
+  assert.ok(createLocalAuth({ secret: "A".repeat(64), port: () => 1 }));
   assert.throws(() => createLocalAuth({ secret: SECRET, port: 1 }), /port must be a function/);
   assert.throws(() => createLocalAuth({ secret: SECRET, port: () => 1, origins: ["http://127.0.0.1"] }), /no allowed origin/, "only Tauri origins can be allowed");
 });
@@ -65,7 +65,7 @@ test("http: every refusal is the same bare 403 (remote, proxy headers, Host, Ori
     assert.deepEqual(d, { type: "deny", status: 403 }, why + " " + method + " " + url);
     const s = r.res(); r.gate.reply(s, d);
     assert.equal(s.statusCode, 403); assert.equal(s.body, undefined, "no body at all"); assert.deepEqual(s.headers, {}, "no header of its own");
-    assert.deepEqual(r.events.slice(before), [{ type: "blocked", who: over.remote || "127.0.0.1", why }], why);
+    assert.deepEqual(r.events.slice(before), [{ type: "blocked", who: over.remote || "127.0.0.1", why, verified: why === "secret" }], why + ": only a loopback caller that passed every check but the secret is vouched for");
   }
   assert.ok(!JSON.stringify(r.events).includes(SECRET.slice(0, 20)), "the secret is never in the audit log");
   assert.equal(r.gate.checkHttp(r.req({ url: "//" })).status, 400, "a broken request line from the app itself is a 400");
@@ -176,7 +176,7 @@ test("ws ticket: POST only, 128-bit, works once, expires after 30 s, and is spen
     ["remote", { remote: "10.1.1.1" }], ["proxy", { headers: { host: HOST, origin: ORIGIN, "tailscale-user-login": "x" } }]]) {
     const t = tk(), before = r.events.length;
     assert.deepEqual(up(t.ticket, over), { type: "deny", status: 403 }, why);
-    assert.deepEqual(r.events.slice(before), [{ type: "blocked", who: over.remote || "127.0.0.1", why }]);
+    assert.deepEqual(r.events.slice(before), [{ type: "blocked", who: over.remote || "127.0.0.1", why, verified: why === "secret" }]);
     assert.equal(up(t.ticket).type, "deny", why + ": the ticket was spent by the refused upgrade");
   }
   assert.equal(up(undefined).type, "deny", "no ticket"); assert.equal(up("").type, "deny"); assert.equal(up("x".repeat(22)).type, "deny", "an unknown ticket");
@@ -244,12 +244,12 @@ test("desktop server: starts without BYX_ALLOWED, never prints the secret, and s
   assert.notEqual(withCsrf.status, 403, "and passes with it");
   // the live browser's agent door: no secret needed, its own per-chat key answers (JSON, not the gate's bare 403)
   const ag = await request(s.port, "POST", "/api/browser-agent/navigate", {}, "{}");
-  assert.equal(ag.status, 403); assert.deepEqual(ag.json, { ok: false, error: "not allowed" });
+  assert.equal(ag.status, 403); assert.equal(ag.json.ok, false); assert.match(ag.json.error, /^not allowed: .*restart the chat/);
 
   const ticket = async () => (await request(s.port, "POST", "/api/local/ws-ticket", H)).json.ticket;
   const open = (q, origin = ORIGIN) => new Promise((resolve) => {
     const ws = new WebSocket("ws://127.0.0.1:" + s.port + "/ws" + q, { headers: { origin, host: "127.0.0.1:" + s.port } }), got = [];
-    ws.on("message", (d) => { got.push(JSON.parse(String(d))); if (got.length >= 2) { ws.close(); resolve({ ok: true, got }); } });
+    ws.on("message", (d) => { got.push(JSON.parse(String(d))); if (got.some((m) => m.type === "csrf")) { ws.close(); resolve({ ok: true, got }); } });      // hello and ver come first: wait for the csrf frame itself, never a count
     ws.on("unexpected-response", (_q, res) => resolve({ ok: false, status: res.statusCode }));
     ws.on("error", () => resolve({ ok: false, status: 0 }));
   });
@@ -273,6 +273,9 @@ test("Server unchanged when the profile is unset: BYX_ALLOWED still required, th
   assert.equal((await s.req("POST", "/api/local/ws-ticket", { "x-byx": "1", "content-type": "application/json" }, "{}")).status, 404, "no ticket route on a Server, even unlocked");
   assert.match(s.output(), /security: logins=me@example.com/);
   const pre = await request(s.port, "OPTIONS", "/api/stepup", { ...ID, origin: ORIGIN, "access-control-request-method": "GET" });
-  assert.equal(pre.headers["access-control-allow-origin"], undefined, "a Server sends no CORS header");
+  // A Server answers the app's preflight now (a paired Byx Desktop's token goes in Authorization, gate.js checkDevice), but never lets the launch secret header through,
+  // and a request without a device token gets no CORS header at all
+  assert.equal(pre.status, 204); assert.doesNotMatch(String(pre.headers["access-control-allow-headers"]), /X-Byx-Launch/i, "the launch secret is not a Server header");
+  assert.equal((await request(s.port, "GET", "/api/terminals", { ...ID, origin: ORIGIN, cookie: "" })).headers["access-control-allow-origin"], undefined, "no token: no CORS header");
   assert.equal(st.headers["access-control-allow-origin"], undefined);
 });

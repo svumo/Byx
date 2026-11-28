@@ -147,3 +147,39 @@ button.chip:hover { color: var(--tx); }
 .dot--ready { background: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 22%, transparent); }
 .srow-m.ready { color: var(--accl); font-weight: 600; }
 .srow--ready .srow-t { color: var(--tx); font-weight: 600; }
+
+/* the / menu of a chat composer (ui/slash.js): a panel joined to the top of the composer, same width and one outline, one line per command; about eight rows show */
+.composer { position: relative; }
+.composer--sl { border-top-left-radius: 0; border-top-right-radius: 0; border-top-color: var(--line); }
+.tqueue-host:not([hidden]) + .composer > .sl { bottom: 100%; }
+.sl { position: absolute; left: -1.5px; right: -1.5px; bottom: calc(100% + 1.5px); z-index: 20; display: flex; flex-direction: column; max-height: min(300px, 45vh);
+  background: var(--bg2); border: 1.5px solid var(--line2); border-bottom: 0; border-radius: var(--r-l) var(--r-l) 0 0; overflow: hidden;
+  box-shadow: 0 -10px 24px color-mix(in srgb, var(--shade) calc(25% * var(--sh)), transparent); animation: sl-in .12s ease-out; }
+@keyframes sl-in { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .sl { animation: none; } }
+.sl-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 2px; display: flex; flex-direction: column; scrollbar-width: thin; }
+.sl-row { flex: none; display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--tx); text-align: left; cursor: pointer; font: 13px var(--font); }
+.sl-row.on, .sl-row:hover { background: var(--bg3); }
+.sl-n { flex: none; font-family: var(--mono); font-size: 12.5px; font-weight: 600; }
+.sl-row.off .sl-n { color: var(--tx2); }
+.sl-w { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--tx3); }
+.sl-row.on .sl-w { color: var(--tx2); }
+.sl-b { flex: none; font-size: 10.5px; line-height: 17px; padding: 0 7px; border-radius: 999px; background: var(--bg1); color: var(--tx3); }
+.sl-b--warn { color: var(--warn); } .sl-b--acc { color: var(--accl); } .sl-b--skill { color: var(--skill); }
+.sl-empty { padding: 10px; font-size: 12px; color: var(--tx3); }
+.sl-foot { flex: none; display: flex; justify-content: space-between; padding: 4px 14px 6px; font-size: 11px; color: var(--tx3); }
+@media (pointer: coarse) { .sl-row { min-height: 44px; } }
+/* the "move to project" box (ui/projectPicker.js): small, a search field over four project rows that scroll */
+.ppk { position: fixed; z-index: 60; width: 220px; padding: 6px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg2); box-shadow: 0 10px 28px color-mix(in srgb, var(--shade) calc(50% * var(--sh)), transparent); display: flex; flex-direction: column; gap: 4px; }
+.ppk-h { padding: 2px 6px 2px; font-size: 11.5px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ppk-q { height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg0); color: var(--tx); font: 12.5px var(--font); outline: none; }
+.ppk-q:focus { border-color: var(--acc); }
+.ppk-list { max-height: 120px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; scrollbar-width: thin; }      /* four 30px rows show, the rest scroll */
+.ppk-row { flex: none; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--tx2); font: 13px var(--font); text-align: left; cursor: pointer; }
+.ppk-row.on { background: var(--bg3); color: var(--tx); }
+.ppk-row.cur { color: var(--tx); font-weight: 600; }
+.ppk-dot { width: 9px; height: 9px; flex: none; border-radius: 3px; }
+.ppk-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ppk-cur { flex: none; color: var(--accl); font-size: 12px; }
+@media (hover: none) { .ppk-q { height: 44px; font-size: 16px; } .ppk-row { height: 44px; } .ppk-list { max-height: 176px; } .srow { -webkit-touch-callout: none; } }      /* touch: 44px rows, four of them show; 16px stops iOS zooming into the field; no link callout on a long press */
+.ppk-none { padding: 8px; font-size: 12px; color: var(--tx3); }

@@ -42,6 +42,7 @@
  * @property {(m: any) => AckBody} opStop
  * @property {(m: any) => Promise<AckBody>} opModel
  * @property {(m: any) => Promise<AckBody>} opMode
+ * @property {(m: any) => AckBody} opProject
  * @property {(msg: string, code?: string) => Error} bad
  * @property {new (...a: any[]) => Error & { code: string }} BridgeError
  * @property {string[]} CODES
@@ -50,7 +51,7 @@
 
 /** @param {TermWsDeps} d */
 function createTermWs(d) {
-  const { W, terms, need, snapshot, summaries, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opModel, opMode, bad, BridgeError, CODES, log } = d;
+  const { W, terms, need, snapshot, summaries, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opModel, opMode, opProject, bad, BridgeError, CODES, log } = d;
 
   /** @type {import("../src/protocol.ts").TermHandlers<HandlerCtx>} */
   const HANDLERS = {
@@ -71,6 +72,7 @@ function createTermWs(d) {
     v2_term_stop: (m, { out, status }) => { const r = opStop(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); },
     v2_term_model: async (m, { out, status }) => { const r = await opModel(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); },
     v2_term_mode: async (m, { out, status }) => { const r = await opMode(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); },
+    v2_term_project: (m, { out, status }) => { const r = opProject(m); out({ type: "v2_term_ack", id: m.id, ...r }); status(m.id); },
   };
 
   // ---- ws. ctx = { reply, login, ws? }; a request's rid is echoed on every direct reply.

@@ -133,21 +133,28 @@ test("installHook: no cache folder and no rebuild means no hook; a cache folder 
   assert.equal(open.active, false); assert.equal(hooks.length, 0); assert.match(warns.join("\n"), /not this user's alone/);
 });
 
-test("cacheDir, engineArgs, optsFromEnv: build/ts unless BYX_TS_CACHE is absolute; the hook and the V8 size flags only when asked, with exactly 1", () => {
+test("cacheDir, engineArgs, optsFromEnv: build/ts unless BYX_TS_CACHE is absolute; the hook unless BYX_PRESTRIP is exactly 0, the V8 size flags only with exactly 1", () => {
   assert.equal(P.cacheDir({}, "/r"), path.join("/r", "build", "ts"));
   assert.equal(P.cacheDir({ BYX_TS_CACHE: "rel/dir" }, "/r"), path.join("/r", "build", "ts"), "a relative path is ignored");
   const abs = path.join(os.tmpdir(), "c"); assert.equal(P.cacheDir({ BYX_TS_CACHE: abs }, "/r"), abs);
   assert.deepEqual(P.engineArgs(), []);
   assert.deepEqual(P.engineArgs({ prestrip: true, size: true, root: "/r" }), ["--optimize-for-size", "--max-semi-space-size=1", "--require", path.join("/r", "ts-hook.js")]);
   assert.deepEqual(P.optsFromEnv({ BYX_PRESTRIP: "1", BYX_SIZE_FLAGS: "true" }), { prestrip: true, size: false });
+  assert.deepEqual(P.optsFromEnv({}), { prestrip: true, size: false }, "on by default");
+  assert.deepEqual(P.optsFromEnv({ BYX_PRESTRIP: "" }), { prestrip: true, size: false }, "empty is unset");
+  assert.deepEqual(P.optsFromEnv({ BYX_PRESTRIP: "0" }), { prestrip: false, size: false }, "0 opts out");
   assert.ok(fs.existsSync(path.join(ROOT, "ts-hook.js")));
 });
 
-test("supervise: BYX_PRESTRIP=1 and BYX_SIZE_FLAGS=1 start server.js with the hook and the size flags", (t) => {
+test("supervise: server.js starts with the hook unless BYX_PRESTRIP=0, and with the size flags when BYX_SIZE_FLAGS=1", (t) => {
   const kids = [], spawnFn = (bin, args) => { const k = new (require("events").EventEmitter)(); k.kill = () => {}; k.args = args; kids.push(k); return k; };
   const dir = tmpdir(t, "sup");
   const s = supervise({ cwd: dir, env: { BYX_PRESTRIP: "1", BYX_SIZE_FLAGS: "1" }, logFile: null, spawn: spawnFn }); s.stop();
   assert.deepEqual(kids[0].args, ["--optimize-for-size", "--max-semi-space-size=1", "--require", path.join(dir, "ts-hook.js"), "server.js"], "the hook of the tree server.js runs from");
+  const d = supervise({ cwd: dir, env: {}, logFile: null, spawn: spawnFn }); d.stop();
+  assert.deepEqual(kids[1].args, ["--require", path.join(dir, "ts-hook.js"), "server.js"], "the hook by default");
+  const off = supervise({ cwd: dir, env: { BYX_PRESTRIP: "0" }, logFile: null, spawn: spawnFn }); off.stop();
+  assert.deepEqual(kids[2].args, ["server.js"], "BYX_PRESTRIP=0: plain node server.js");
 });
 
 test("the service files carry the node arguments before server.js (quoted for systemd, one string each in the plist)", () => {
@@ -167,4 +174,36 @@ test("ts-hook.js for real: every engine .ts loads from a fresh cache it builds i
   assert.deepEqual(loaded.filter((m) => /amaro/.test(m)), [], "amaro stays out");
   assert.deepEqual(P.staleFiles(ROOT, P.readManifest(out)), [], "the hook built the cache");
   assert.ok(JSON.parse(run([])).some((m) => /amaro/.test(m)), "without the hook the same loads pull amaro in (the check would see it)");
+});
+
+test("build under a umask of 002 still gives a cache the hook serves (no group write); a deleted or edited copy makes the next start rebuild, a folder others may write to is refused", (t) => {
+  const r = fakeRoot(t), out = path.join(tmpdir(t, "tscache"), "ts"), env = { BYX_TS_CACHE: out };
+  const old = process.umask(0o002); let after; try { P.build({ root: r, out }); } finally { after = process.umask(old); }
+  assert.equal(after, 0o002, "the build puts the umask back");
+  const m = P.readManifest(out); assert.ok(m, "the manifest is read");
+  assert.deepEqual(P.brokenCopies(out, m), [], "every copy would be served");
+  if (typeof process.getuid === "function") for (const d of [out, path.join(out, "src"), path.join(out, "src", "lib")]) assert.equal(fs.statSync(d).mode & 0o022, 0, d + " is not group/world-writable");
+  const calls = [], spawnSync = (bin, args) => { calls.push(args); P.build({ root: r, out }); return { status: 0 }; };
+  const hook = () => P.installHook({ root: r, env, spawnSync, register: () => {}, warn: () => {} });
+  assert.equal(hook().rebuilt, false, "fresh: no rebuild");
+  fs.rmSync(P.cachedPath(out, "src/b.ts")); assert.deepEqual(P.brokenCopies(out, P.readManifest(out)), ["src/b.ts"]);
+  assert.equal(hook().rebuilt, true, "a missing copy: rebuilt"); assert.deepEqual(P.brokenCopies(out, P.readManifest(out)), []);
+  fs.appendFileSync(P.cachedPath(out, "src/lib/a.ts"), "// x\n"); assert.equal(hook().rebuilt, true, "an edited copy: rebuilt");
+  if (typeof process.getuid !== "function") return;
+  assert.equal(calls.length, 2);
+  fs.chmodSync(path.join(out, "src", "lib"), 0o777); assert.deepEqual(P.brokenCopies(out, P.readManifest(out)), [], "a rebuild would not fix who may write there");
+  const warns = [], hooks = [];
+  P.installHook({ root: r, env, spawnSync, register: (h) => hooks.push(h), warn: (m) => warns.push(m) }); assert.equal(calls.length, 2, "no rebuild for it");
+  const aSrc = fs.readFileSync(path.join(r, "src", "lib", "a.ts")), res = { format: "module-typescript", source: aSrc };
+  assert.equal(hooks[0].load(require("url").pathToFileURL(path.join(r, "src", "lib", "a.ts")).href, {}, () => res), res, "not served");
+  assert.match(warns.join("\n"), /not this user's alone.*delete/);
+});
+
+test("readManifest: a manifest that is a symlink or that others may write to is no manifest (POSIX); cacheDir normalises BYX_TS_CACHE", (t) => {
+  const abs = path.join(os.tmpdir(), "c"); assert.equal(P.cacheDir({ BYX_TS_CACHE: abs + path.sep + "." + path.sep + "ts" }, "/r"), path.join(abs, "ts"));
+  if (typeof process.getuid !== "function") return;
+  const r = fakeRoot(t), out = path.join(tmpdir(t, "tscache"), "ts"); P.build({ root: r, out });
+  const mf = path.join(out, "manifest.json");
+  fs.chmodSync(mf, 0o666); assert.equal(P.readManifest(out), null, "world-writable"); fs.chmodSync(mf, 0o644); assert.ok(P.readManifest(out));
+  const real = path.join(path.dirname(out), "m.json"); fs.renameSync(mf, real); fs.symlinkSync(real, mf); assert.equal(P.readManifest(out), null, "a symlink");
 });

@@ -46,7 +46,7 @@ function withHelpers(p: Platform): PlatformApi {
     },
     // macOS: APFS ignores Unicode normalisation but keeps it (and HFS+ stored NFD), so one folder can arrive in either form: compare the NFC one.
     pathKey: (s) => { const n = p.name === "darwin" ? s.normalize("NFC") : s; return p.foldsCase ? n.toLowerCase() : n; },
-    // macOS reports "my-mac.local": the authenticator entry and the setup page show "my-mac".
+    // macOS reports "mac-mini.local": the authenticator entry and the setup page show "mac-mini".
     hostname: () => { const h = os.hostname(); return p.name === "darwin" ? h.replace(/\.local$/i, "") : h; },
   };
 }
@@ -62,7 +62,7 @@ export function forPlatform(name: string = process.platform): PlatformApi {
 
 /** This machine's. */
 export const current: PlatformApi = forPlatform();
-export const { name, foldsCase, canOpenUrl, eol, dirLinkType, procStartTime, killTree, killPtyGroup, killPtyGroupSync, binaryNames, findBinary, openUrl, chromeCandidates, chromeArgs, chromeProfileBase, killProfileHolders, homeDir, defaultDirs, pathKey, hostname, tailscaleBin, sshBin } = current;
+export const { name, foldsCase, canOpenUrl, eol, dirLinkType, procStartTime, killTree, killPtyGroup, killPtyGroupSync, conptyMode, binaryNames, findBinary, openUrl, chromeCandidates, chromeArgs, chromeProfileBase, killProfileHolders, homeDir, defaultDirs, pathKey, hostname, tailscaleBin, sshBin } = current;
 /** Optional members (absent on Windows): the process table and the kernel's memory-pressure level, for the memory watchdog (terminals/index.ts). */
 export const processTable: (() => ProcRow[]) | undefined = current.processTable;
 export const memoryPressure: (() => number | null) | undefined = current.memoryPressure;

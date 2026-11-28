@@ -163,7 +163,13 @@ export function start(root) {
     const st = store.get();
     return { ...st, sessions: chatRows(st), account: viewAccount({ routeId: st.route.id, terms: st.v2terms, own: null, fallback: accountOrDefault(ls.get("byx.v2.account", "")) }) };
   };
-  const sidebar = createSidebar({ store: { get: viewState }, nav, newChat, openBeside, machines: machineActions, refreshLists: () => loadLists(), setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), createProject });
+  // the sidebar's right-click "move to project": the server keeps it with the chat and tells every page (v2_term_state)
+  const setChatProject = async (id, project) => {
+    const r = await ws.call({ type: "v2_term_project", id, project });
+    if (!r || r.type !== "v2_term_ack" || r.ok === false) { flashAny(id, "err", "Could not move the chat: " + ((r && r.error) || "the server did not answer")); return; }
+    ws.send({ type: "v2_term_list" });
+  };
+  const sidebar = createSidebar({ store: { get: viewState }, nav, newChat, openBeside, machines: machineActions, setChatProject, refreshLists: () => loadLists(), setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), createProject });
   const openAttach = (session, tab) => openAttachPicker({ ws, getState: () => store.get(), session, tab, onApplied: refreshAttach });
   const panel = createPanel({ openAttach, useFile: (rel) => views.term.composer.insertText(atPath(rel)), web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) } });
   const togglePanel = () => { const v = !store.get().panel; ls.set("byx.v2.panel", v ? "1" : "0"); store.set({ panel: v }); };

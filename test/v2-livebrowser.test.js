@@ -173,7 +173,7 @@ test("the page follows the picture's width: a viewer asks for a size, the real p
   assert.equal(await inner(), "1280x800"); lb.handleWs({ type: "v2_web_unsub", id: "t1" }, { reply });
 });
 
-test("mcpFor hands the key over only through the environment; a chat with no free browser slot is told so; closing frees the slot for the next chat", { skip: !HAVE, timeout: 90000 }, async () => {
+test("mcpFor with no key file hands the key over through the environment; a chat with no free browser slot is told so; closing frees the slot for the next chat", { skip: !HAVE, timeout: 90000 }, async () => {
   const cfg = lb.mcpFor("t1", { url: "http://127.0.0.1:8601", script: "C:\\x\\browser-mcp.js", node: "node" });
   assert.deepEqual(Object.keys(cfg.config.mcpServers), ["byx-browser"]); assert.equal(JSON.stringify(cfg.config).includes(lb.keyFor("t1")), false, "the key is not written into the MCP file");
   assert.equal(cfg.env.BYX_BROWSER_KEY, lb.keyFor("t1")); assert.equal(cfg.env.BYX_BROWSER_TERM, "t1"); assert.notEqual(lb.keyFor("t1"), lb.keyFor("t2"));

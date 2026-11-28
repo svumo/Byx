@@ -9,7 +9,8 @@
 //   Cross-Origin-Opener-Policy / Resource-Policy same-origin
 //   Permissions-Policy                           no camera, microphone, location, payment or USB for the console
 //   Strict-Transport-Security                    only when the request came in over https (tailscale serve sets X-Forwarded-Proto)
-//   applyCors (desktop profile only)             Access-Control-Allow-Origin for the Tauri app origin the gate allowed; a Server sends none
+//   applyCors                                    Access-Control-Allow-Origin for the Tauri app origin the gate allowed: the desktop profile's own UI, and on a Server a paired
+//                                                Byx Desktop's requests only (gate.js checkDevice); a Server's console gets none
 const API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 // The console. Scripts and styles are this origin only (no inline script, no eval); inline STYLE is allowed because the console sets style attributes. connect-src names this host's websockets
 // explicitly (older Safari does not count ws:// as 'self').
@@ -26,17 +27,18 @@ function applySecurityHeaders(req, res) {
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
   if (String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https") res.setHeader("Strict-Transport-Security", "max-age=31536000");
 }
-// CORS, for Byx Desktop's engine only (gate.js createLocalGate): its bundled UI runs on the Tauri app origin, which is cross-origin to http://127.0.0.1:<port>.
-// The gate has already checked that `origin` is one of the app's own origins (local-auth.js); a Server never calls this, so it sends no CORS header at all.
-// No credentials (no cookies on the desktop profile, so no Allow-Credentials): the secret travels in X-Byx-Launch, which is why it has to be listed in Allow-Headers.
-// Allow-Headers is every header the console's transport sends (web/src/lib/transport.js and its callers); no Expose-Headers, the console reads no response header.
+// CORS, for Byx Desktop: the desktop engine's own UI (gate.js createLocalGate) runs on the Tauri app origin, which is cross-origin to http://127.0.0.1:<port>.
+// The gate has already checked that `origin` is one of the app's own origins (local-auth.js). A Server calls it only for a paired Byx Desktop's requests from a Tauri origin
+// (gate.js checkDevice: its preflight, its device routes and its token requests, with Authorization in Allow-Headers); the console never gets a CORS header.
+// No credentials (no cookies on the desktop profile): the secret travels in X-Byx-Launch, which is why it has to be listed in Allow-Headers.
+// Allow-Headers defaults to every header the console's transport sends (web/src/lib/transport.js and its callers); no Expose-Headers, the console reads no response header.
 // privateNetwork: the webview's page is not on 127.0.0.1, so a Chromium webview (WebView2) may ask first whether a page may reach the local network (Private Network Access,
 // "Access-Control-Request-Private-Network: true"); the app origin, already checked, is told yes. Nobody else ever gets a CORS header.
 const CORS_HEADERS = "X-Byx-Launch, X-Byx, X-Csrf-Token, Content-Type";
-function applyCors(res, origin, { preflight = false, privateNetwork = false } = {}) {
+function applyCors(res, origin, { preflight = false, privateNetwork = false, headers = CORS_HEADERS } = {}) {
   res.setHeader("Access-Control-Allow-Origin", origin);
   res.setHeader("Vary", "Origin");
-  if (preflight) { res.setHeader("Access-Control-Allow-Methods", "GET, POST"); res.setHeader("Access-Control-Allow-Headers", CORS_HEADERS); res.setHeader("Access-Control-Max-Age", "600"); }
+  if (preflight) { res.setHeader("Access-Control-Allow-Methods", "GET, POST"); res.setHeader("Access-Control-Allow-Headers", headers); res.setHeader("Access-Control-Max-Age", "600"); }
   if (preflight && privateNetwork) res.setHeader("Access-Control-Allow-Private-Network", "true");
 }
 module.exports = { applySecurityHeaders, appCsp, API_CSP, applyCors, CORS_HEADERS };
