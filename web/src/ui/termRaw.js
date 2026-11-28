@@ -4,6 +4,7 @@
 import { h } from "../lib/dom.js";
 import { getCsrf, setCsrf } from "../lib/socket.js";
 import { createSwipe, wheelSeq } from "../lib/termTouch.js";
+import { keyHandler } from "../lib/termKeys.js";
 import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
 
 const KEYS = [["Esc", "\x1b"], ["Tab", "\t"], ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["Enter", "\r"], ["Ctrl+C", "\x03"]];
@@ -93,6 +94,7 @@ export function createRawTerm({ attach } = {}) {
             send({ type: "in", data: paths.map((p) => "[image: " + p + "] ").join("") }); note("");
           }).catch((err) => note("Could not attach the picture: " + String((err && err.message) || err).slice(0, 120), 5000));
         }, true);
+        term.attachCustomKeyEventHandler(keyHandler((d) => send({ type: "in", data: d })));      // Shift/Ctrl/Alt+Enter: a newline (ESC CR), not xterm's plain CR
         refit(); term.onData((d) => send({ type: "in", data: d })); term.onResize((s) => send({ type: "resize", cols: s.cols, rows: s.rows }));
         ro = new ResizeObserver(refit); ro.observe(screen);
         msg.textContent = "Connecting..."; connect(id, g);
