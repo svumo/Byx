@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-server-unlink"
+description = "Enables the server_unlink command without any pre-configured scope."
+commands.allow = ["server_unlink"]
+
+[[permission]]
+identifier = "deny-server-unlink"
+description = "Denies the server_unlink command without any pre-configured scope."
+commands.deny = ["server_unlink"]
