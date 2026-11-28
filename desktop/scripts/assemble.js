@@ -1,6 +1,6 @@
 // Assembles what the Tauri build bundles next to the shell (run on the build host, before `tauri build`; README.md):
 //   desktop/engine-dist/   the engine: the repo's tracked runtime files, its production dependencies for THIS platform (npm ci --omit=dev),
-//                          no .pdb files, the pre-stripped TypeScript cache in build/ts (prestrip.js, served by ts-hook.js; spec 13.1), and
+//                          no .pdb files, on macOS the native files ad-hoc signed, the pre-stripped TypeScript cache in build/ts (prestrip.js, served by ts-hook.js; spec 13.1), and
 //                          desktop-engine.json, the node flags the shell starts it with (the V8 size flags and the hook)
 //   desktop/node/          the official node binary that runs it: the one running this script, which must be Node 24
 //   desktop/THIRD_PARTY_NOTICES.md   every bundled npm package and Rust crate with its licence (scripts/release/notices.js; needs cargo, as the build
@@ -34,6 +34,18 @@ function walk(dir) {
 }
 const mb = (dir) => (walk(dir).reduce((n, f) => n + fs.statSync(f).size, 0) / 1048576).toFixed(1) + " MB";
 
+/** The native parts of the engine's dependencies that macOS runs as code (node-pty's pty.node and spawn-helper): each is ad-hoc signed before the
+ *  bundle seals them (spec 11: sign node, pty.node and spawn-helper). The bundled node keeps the official build's own signature. */
+const isMacNative = (f) => f.endsWith(".node") || path.basename(f) === "spawn-helper";
+function signMacNative(dir) {
+  const files = walk(dir).filter(isMacNative);
+  for (const f of files) {
+    const r = spawnSync("/usr/bin/codesign", ["--force", "--sign", "-", "--timestamp=none", f], { stdio: "inherit" });
+    if (r.status !== 0) throw new Error("codesign failed for " + f + " (" + (r.error ? r.error.message : "exit " + r.status) + ")");
+  }
+  return files.length;
+}
+
 /** What the shell reads from engine/desktop-engine.json (desktop/src-tauri/src/policy.rs node_args): the V8 size flags and the pre-strip hook's file name. */
 const engineConfig = (P) => ({ nodeArgs: [...P.SIZE_FLAGS], hook: "ts-hook.js" });
 
@@ -56,6 +68,7 @@ function main() {
   let pdb = 0;
   for (const f of walk(path.join(out, "node_modules"))) if (f.endsWith(".pdb")) { fs.rmSync(f); pdb++; }
   console.log("removed .pdb files: " + pdb);
+  if (process.platform === "darwin") console.log("ad-hoc signed native files: " + signMacNative(path.join(out, "node_modules")));
 
   // Pre-strip: the engine's own build step, run on the copy (its prestrip.js, so the manifest names the copy's files) by this node, which is the node
   // that is bundled (the cache is tied to its version). The engine starts with ts-hook.js, which serves the stripped copies (build/ts).
@@ -80,5 +93,5 @@ function main() {
   console.log(N.generate({ meta: JSON.parse(meta.stdout), npmRoot: out, nodeLicenseFile: process.env.BYX_NODE_LICENSE || undefined, out: path.join(desktop, "THIRD_PARTY_NOTICES.md") }));
 }
 
-module.exports = { keep, engineConfig };
+module.exports = { keep, engineConfig, isMacNative };
 if (require.main === module) main();

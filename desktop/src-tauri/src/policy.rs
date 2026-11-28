@@ -138,6 +138,48 @@ pub fn keep_in_log(line: &str) -> bool {
     !line.trim_start().starts_with("SETUP REQUIRED")
 }
 
+/// Where a macOS app started from Finder, the Dock or `open` looks for programs besides the PATH launchd gives it (only /usr/bin:/bin:/usr/sbin:/sbin):
+/// the CLIs' own folders (~/.local/bin), Homebrew (arm64, then Intel) and MacPorts, as the Server's launchd agent has them (src/service/launchd.ts
+/// servicePathDarwin). The engine finds claude, codex, copilot and tmux on this PATH, and the chats inherit it. An npm global folder elsewhere (nvm,
+/// a custom prefix) comes from the login shell's PATH, read once at start (engine.rs login_shell_path, login_path_from_output below).
+pub const MAC_EXTRA_PATH: [&str; 5] = ["~/.local/bin", "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/opt/local/bin"];
+
+/// The engine's PATH on macOS: the inherited entries other than the system folders, in their order (started from a terminal they are the person's own,
+/// and they win); then each of MAC_EXTRA_PATH they lack, ahead of the system folders (so Homebrew's tools come before /usr/bin's, as on the Server's
+/// launchd agent); then the bundled node's folder `node_dir`, last, so CLIs started with `#!/usr/bin/env node` run when no other node is found.
+/// Empty entries are dropped (an empty entry means the current folder).
+pub fn mac_path(home: &str, inherited: &str, node_dir: &str) -> String {
+    const SYSTEM: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+    let mut out: Vec<String> = Vec::new();
+    let extra = MAC_EXTRA_PATH.iter().map(|d| match d.strip_prefix("~/") { Some(rest) => format!("{}/{rest}", home.trim_end_matches('/')), None => d.to_string() });
+    let own = inherited.split(':').filter(|d| !SYSTEM.contains(d)).map(str::to_string);
+    for d in own.chain(extra).chain(SYSTEM.iter().map(|d| d.to_string())).chain([node_dir.to_string()]) {
+        if !d.is_empty() && !out.contains(&d) { out.push(d); }
+    }
+    out.join(":")
+}
+
+/// What the login shell runs to print its PATH between two marks (rc files may print their own lines around it). printenv, not "$PATH": fish keeps
+/// PATH as a list and would join it with spaces, but exports it with colons. sh, bash, zsh and fish all read this line.
+pub const LOGIN_PATH_SCRIPT: &str = "printf '__BYX_PATH__'; /usr/bin/printenv PATH; printf '__BYX_PATH__'";
+const LOGIN_PATH_MARK: &str = "__BYX_PATH__";
+
+/// The PATH out of the login shell's output: the text between the first two marks, absolute entries only (an empty or relative entry would mean
+/// the current folder). None when the marks are missing or nothing absolute is left.
+pub fn login_path_from_output(out: &str) -> Option<String> {
+    let start = out.find(LOGIN_PATH_MARK)? + LOGIN_PATH_MARK.len();
+    let rest = &out[start..];
+    let body = &rest[..rest.find(LOGIN_PATH_MARK)?];
+    let kept: Vec<&str> = body.trim().split(':').filter(|d| d.starts_with('/') && !d.contains(['\n', '\r', '\0'])).collect();
+    if kept.is_empty() { None } else { Some(kept.join(":")) }
+}
+
+/// A macOS app's launchd environment has no locale, so the chats' terminals would not be UTF-8: the engine gets LANG=en_US.UTF-8 (as the Server's
+/// launchd agent does) unless the person's environment names a locale already.
+pub fn mac_needs_lang(lang: Option<&str>, lc_all: Option<&str>, lc_ctype: Option<&str>) -> bool {
+    [lang, lc_all, lc_ctype].iter().all(|v| v.map_or(true, |s| s.trim().is_empty()))
+}
+
 /// Lowercase hex, for the per-launch secret.
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -625,6 +667,43 @@ mod tests {
         for (installed, offered) in [("1.3.0", ""), ("1.3.0", "1.4"), ("1.3.0", "latest"), ("1.3.0", "99999999999999999999.0.0"), ("", "1.3.1"), ("junk", "9.9.9")] {
             assert!(!offer_is_newer(installed, offered), "{installed:?} -> {offered:?}");
         }
+    }
+
+    #[test]
+    fn mac_path_keeps_the_persons_entries_first_and_adds_what_launchd_lacks() {
+        let node = "/Applications/Byx Desktop.app/Contents/Resources/node";
+        // launchd's bare PATH (Finder, the Dock, open): Homebrew ahead of the system folders, the bundled node last
+        assert_eq!(
+            mac_path("/Users/you", "/usr/bin:/bin:/usr/sbin:/sbin", node),
+            format!("/Users/you/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/opt/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:{node}")
+        );
+        // from a terminal: the person's own order wins, nothing is repeated, empty entries (the current folder) go
+        assert_eq!(
+            mac_path("/Users/you/", "/Users/you/.nvm/bin::/usr/local/bin:/usr/bin", node),
+            format!("/Users/you/.nvm/bin:/usr/local/bin:/Users/you/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/opt/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:{node}")
+        );
+        assert!(mac_path("/h", "", "").starts_with("/h/.local/bin:"));
+        assert!(mac_path("/h", "", "").ends_with(":/sbin"));
+    }
+
+    #[test]
+    fn the_login_shell_path_is_read_between_the_marks_absolute_entries_only() {
+        let out = "Last login: today\nnvm ready\n__BYX_PATH__/Users/you/.nvm/versions/node/v24/bin:/opt/homebrew/bin:/usr/bin\n__BYX_PATH__";
+        assert_eq!(login_path_from_output(out).as_deref(), Some("/Users/you/.nvm/versions/node/v24/bin:/opt/homebrew/bin:/usr/bin"));
+        assert_eq!(login_path_from_output("__BYX_PATH__.:bin::/usr/bin__BYX_PATH__").as_deref(), Some("/usr/bin"), "relative and empty entries go");
+        assert_eq!(login_path_from_output("__BYX_PATH__.:__BYX_PATH__"), None);
+        assert_eq!(login_path_from_output("__BYX_PATH__/usr/bin"), None, "no closing mark: the shell was cut off");
+        assert_eq!(login_path_from_output("zsh: no such option"), None);
+        assert!(LOGIN_PATH_SCRIPT.contains("printenv PATH") && LOGIN_PATH_SCRIPT.matches(LOGIN_PATH_MARK).count() == 2);
+    }
+
+    #[test]
+    fn mac_lang_only_when_no_locale_is_set() {
+        assert!(mac_needs_lang(None, None, None));
+        assert!(mac_needs_lang(Some(""), None, Some(" ")));
+        assert!(!mac_needs_lang(Some("de_DE.UTF-8"), None, None));
+        assert!(!mac_needs_lang(None, Some("C"), None));
+        assert!(!mac_needs_lang(None, None, Some("UTF-8")));
     }
 
     #[test]

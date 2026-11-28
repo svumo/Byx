@@ -292,6 +292,17 @@ impl Engine {
             .env("BYX_DATA", l.root.join("data"))
             .env("BYX_LAUNCH_SECRET", secret)
             .env("PORT", "0");
+        // macOS: an app started from Finder, the Dock or `open` gets launchd's bare PATH and no locale (policy::mac_path, policy::mac_needs_lang)
+        #[cfg(target_os = "macos")]
+        {
+            let var = |k: &str| std::env::var(k).ok();
+            let home = var("HOME").unwrap_or_default();
+            let node_dir = l.node.parent().map(|d| d.display().to_string()).unwrap_or_default();
+            // the login shell's PATH first (nvm, a custom npm prefix: read once per app start), then what launchd or the terminal gave the app
+            let inherited = match login_shell_path() { Some(p) => format!("{p}:{}", var("PATH").unwrap_or_default()), None => var("PATH").unwrap_or_default() };
+            cmd.env("PATH", policy::mac_path(&home, &inherited, &node_dir));
+            if policy::mac_needs_lang(var("LANG").as_deref(), var("LC_ALL").as_deref(), var("LC_CTYPE").as_deref()) { cmd.env("LANG", "en_US.UTF-8"); }
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -369,6 +380,43 @@ impl LogFile {
             if writeln!(f, "{s}").is_ok() { self.size += s.len() as u64 + 1; }
         }
     }
+}
+
+/// macOS: the PATH of the person's login shell, read once per app start (owner decision for B17). An app started from Finder or the Dock gets
+/// launchd's bare PATH, so CLIs installed under nvm or a custom npm prefix (set up in ~/.zshrc, ~/.bash_profile, ...) would not be found. The shell
+/// runs as a login, interactive shell (-l -i, so rc files that set up nvm are read) with no stdin, and is killed after LOGIN_SHELL_WAIT; any failure
+/// means no extra PATH (the fixed folders in policy::MAC_EXTRA_PATH still apply).
+#[cfg(target_os = "macos")]
+fn login_shell_path() -> Option<&'static str> {
+    static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    PATH.get_or_init(read_login_shell_path).as_deref()
+}
+
+#[cfg(target_os = "macos")]
+const LOGIN_SHELL_WAIT: Duration = Duration::from_secs(5);
+
+#[cfg(target_os = "macos")]
+fn read_login_shell_path() -> Option<String> {
+    let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/zsh".to_string());
+    let mut child = Command::new(&shell)
+        .args(["-l", "-i", "-c", policy::LOGIN_PATH_SCRIPT])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut out = match child.stdout.take() { Some(o) => o, None => { let _ = child.kill(); let _ = child.wait(); return None; } };
+    let (tx, rx) = mpsc::channel();
+    // a reader thread, so a shell that never ends (or leaves a background job holding stdout) cannot hold up the engine start past the wait
+    let _ = std::thread::Builder::new().name("login-shell-path".into()).spawn(move || {
+        let mut s = String::new();
+        let _ = out.read_to_string(&mut s);
+        let _ = tx.send(s);
+    });
+    let got = rx.recv_timeout(LOGIN_SHELL_WAIT).ok();
+    let _ = child.kill();
+    let _ = child.wait();
+    policy::login_path_from_output(&got?)
 }
 
 /// A Windows job object that kills every process in it when it is closed: the engine, its PTYs and their conhost/OpenConsole. One per engine

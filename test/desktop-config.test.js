@@ -255,3 +255,21 @@ test("a chat's BROWSER and its marker reach the chat's CLI; only the relayed for
   const setup = main.slice(main.indexOf(".setup(move |app| {"));
   assert.ok(setup.indexOf("open_url.as_deref()") < setup.indexOf("engine::Engine::new"), "open-and-exit comes first in setup");
 });
+
+test("macOS: the .app is ad-hoc signed for 13.5 and up (the bundled node's minimum), the native parts are signed, and launchd's bare PATH is filled in", () => {
+  const mac = JSON.parse(fs.readFileSync(path.join(tauri, "tauri.macos.conf.json"), "utf8"));
+  assert.deepEqual(Object.keys(mac).filter((k) => k !== "$schema"), ["bundle"], "the macOS file only changes how the bundle is made");
+  assert.deepEqual(mac.bundle.targets, ["app"]);
+  assert.equal(mac.bundle.macOS.signingIdentity, "-", "ad-hoc until Developer ID (spec 11)");
+  assert.equal(mac.bundle.macOS.minimumSystemVersion, "13.5");
+  assert.equal(JSON.stringify(mac).match(/https?:\/\/(?!schema\.tauri\.app)[^"\s]*/), null, "no remote URL");
+  const A = require("../desktop/scripts/assemble");
+  for (const f of ["x/prebuilds/darwin-x64/pty.node", "x/prebuilds/darwin-x64/spawn-helper"]) assert.ok(A.isMacNative(f), f);
+  for (const f of ["x/lib/index.js", "x/spawn-helper.c"]) assert.ok(!A.isMacNative(f), f);
+  assert.match(rust("engine.rs"), /cmd\.env\("PATH", policy::mac_path\(/);
+  // nvm / custom npm prefix CLIs: the login shell's PATH, read once per app start (a OnceLock), with a time limit, ahead of the inherited PATH
+  assert.match(rust("engine.rs"), /static PATH: std::sync::OnceLock<Option<String>>/);
+  assert.match(rust("engine.rs"), /\.args\(\["-l", "-i", "-c", policy::LOGIN_PATH_SCRIPT\]\)[\s\S]*?recv_timeout\(LOGIN_SHELL_WAIT\)/);
+  assert.match(rust("engine.rs"), /match login_shell_path\(\) \{ Some\(p\) => format!\("\{p\}:\{\}"/);
+  assert.match(rust("main.rs"), /RunEvent::Reopen \{ has_visible_windows: false, \.\. \} => open_window\(app\)/);
+});
