@@ -65,6 +65,8 @@ export interface TermSummary {
   sid: string | null; title: string | null; createdAt?: number; lastActiveAt: number | null; exitCode: number | null; outside: unknown; needsLogin: boolean;
   /** Byx closed it by itself (idle too long, to make room under the cap, or for memory): "closed (idle), resume to continue" */
   closedIdle?: { at: number; why: "idle" | "recycled" | "memory" } | null;
+  /** a tmux chat started by a Byx from before the live browser's key file: restart it to use its browser (B13) */
+  browserRestart?: boolean;
   /** The memory watchdog: it uses 80 % of its limit (BYX_WATCHDOG_RSS_MAX) or more, in bytes. Only while it runs. */
   memWarn?: { rss: number; max: number } | null;
 }

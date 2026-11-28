@@ -1,5 +1,5 @@
 // The banners over a terminal chat (ui/termView.js): why it failed, that its account is not signed in, and that it is stopped
-// (or closed by Byx when idle or for memory) with Resume, and the memory watchdog's warning while it runs.
+// (or closed by Byx when idle or for memory) with Resume, the memory watchdog's warning while it runs, and a restart notice for a tmux chat an older Byx started.
 import { byxText } from "../lib/brand.js";
 import { h, clear } from "../lib/dom.js";
 import { accountKind } from "../lib/accounts.js";
@@ -11,7 +11,7 @@ export function createTermBanners(v, { banners }) {
   function draw(s) {
     const acct = s.account || "";
     const mem = memWarnText(s);
-    if (!v.changed("banners", [s.status, s.failure, acct, !!s.needsLogin, s.live, mem, s.closedIdle ? s.closedIdle.why : ""])) return;
+    if (!v.changed("banners", [s.status, s.failure, acct, !!s.needsLogin, s.live, mem, s.closedIdle ? s.closedIdle.why : "", !!s.browserRestart])) return;
     clear(banners);
     const f = failureView(s.failure);
     if (f) {
@@ -25,6 +25,9 @@ export function createTermBanners(v, { banners }) {
     }
     if (mem && s.status !== "stopped") {      // the memory watchdog: 80% of this terminal's limit or more
       banners.append(h("div", { class: "tbanner", role: "status" }, h("span", { class: "dot dot--needs" }), h("span", { class: "tb-t" }, h("b", null, "Near its memory limit. "), h("span", null, ...byxText(mem)))));
+    }
+    if (s.browserRestart && s.live) {      // a tmux chat an older Byx started: its browser key is the old one (B13)
+      banners.append(h("div", { class: "tbanner", role: "status" }, h("span", { class: "dot dot--needs" }), h("span", { class: "tb-t" }, h("b", null, "Restart this chat to use its browser. "), h("span", null, ...byxText("It was started by an earlier Byx and kept running, so its built-in browser cannot reach this one. Stop it and press Resume: the conversation carries on.")))));
     }
     if (s.status === "stopped") {
       const why = s.closedIdle ? s.closedIdle.why : "";

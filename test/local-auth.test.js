@@ -212,7 +212,7 @@ test("desktop server: starts without BYX_ALLOWED, never prints the secret, and s
   assert.notEqual(withCsrf.status, 403, "and passes with it");
   // the live browser's agent door: no secret needed, its own per-chat key answers (JSON, not the gate's bare 403)
   const ag = await request(s.port, "POST", "/api/browser-agent/navigate", {}, "{}");
-  assert.equal(ag.status, 403); assert.deepEqual(ag.json, { ok: false, error: "not allowed" });
+  assert.equal(ag.status, 403); assert.equal(ag.json.ok, false); assert.match(ag.json.error, /^not allowed: .*restart the chat/);
 
   const ticket = async () => (await request(s.port, "POST", "/api/local/ws-ticket", H)).json.ticket;
   const open = (q, origin = ORIGIN) => new Promise((resolve) => {
