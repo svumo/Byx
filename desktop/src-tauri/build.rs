@@ -2,6 +2,6 @@
 // exactly these. Keep it equal to policy::COMMANDS and to main.rs's generate_handler! (test/desktop-config.test.js checks all three).
 fn main() {
     // The window's commands are an allow-list (spec 6, policy::COMMANDS): each one named here needs its allow-<name> permission in capabilities/default.json.
-    let app = tauri_build::AppManifest::new().commands(&["open_external", "start_at_login", "set_start_at_login", "quit_app"]);
+    let app = tauri_build::AppManifest::new().commands(&["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control"]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(app)).expect("byx desktop: the tauri build step failed");
 }

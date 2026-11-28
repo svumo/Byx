@@ -612,6 +612,22 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .srow--split { box-shadow: inset 2px 0 0 var(--acc); }
 @media (max-width: 899px) { .mux { display: none; } }
 
+/* Byx Desktop's own title bar (ui/titleBar.js): the window has no OS frame. The traffic-light colours are the macOS ones. */
+body.has-tb { --tb-h: 38px; }
+body.has-tb .app { height: calc(100dvh - var(--tb-h)); }
+.tb { height: var(--tb-h); display: flex; align-items: center; gap: 12px; padding: 0 12px; background: var(--bg1); border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; cursor: default; position: relative; z-index: 60; }
+.tb-brand { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; letter-spacing: -.01em; color: var(--tx); pointer-events: none; }
+.tb-sp { flex: 1; align-self: stretch; }
+.tb-dots { display: inline-flex; align-items: center; gap: 2px; }
+.tb-dot { position: relative; width: 22px; height: 26px; padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; }
+.tb-dot::before { content: ""; width: 13px; height: 13px; border-radius: 50%; background: var(--tb-c); box-shadow: inset 0 0 0 .5px var(--tl-edge); }
+.tb-dot--close { --tb-c: var(--tl-close); }
+.tb-dot--min { --tb-c: var(--tl-min); }
+.tb-dot--max { --tb-c: var(--tl-max); }
+.tb-glyph { position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; transform: translate(-50%, -50%); fill: none; stroke: var(--tl-ink); stroke-width: 1.6; stroke-linecap: round; opacity: 0; transition: opacity .12s; }
+.tb-dots:hover .tb-glyph, .tb-dot:focus-visible .tb-glyph { opacity: 1; }
+.tb-dot:focus-visible { outline: none; }
+.tb-dot:focus-visible::before { box-shadow: 0 0 0 2px var(--bg1), 0 0 0 3.5px var(--accl); }
 /* ---- Server switching (Byx Desktop, lib/machines.js): Linked Servers in the sidebar, the location tag, chats on a Server, "needs you" toasts. Tidy, not final: the visual pass comes later. */
 .dot--live { background: var(--live); }
 .dot--wait { background: var(--warn); animation: pulse 1.6s ease-in-out infinite; }      /* reconnecting */

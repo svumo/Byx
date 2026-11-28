@@ -4,6 +4,7 @@
 //   start_at_login           -> bool   whether Byx starts at login, in the tray
 //   set_start_at_login {on}  -> bool   turns it on or off; the setting the OS now has
 //   quit_app                            Quit, as the tray's: the shell asks first when chats are running
+//   window_control {action}             the title bar (ui/titleBar.js): minimize, toggle_maximize, close (to the tray) or drag; the window has no OS frame
 import { transportMode } from "./transport.js";
 
 /** @returns {{ invoke: (cmd: string, args?: Record<string, unknown>) => Promise<any> } | null} */
@@ -27,3 +28,5 @@ export const startAtLogin = () => call("start_at_login").then((v) => v === true)
 export const setStartAtLogin = (on) => call("set_start_at_login", { on: !!on }).then((v) => v === true);
 /** @returns {Promise<void>} */
 export const quitApp = () => call("quit_app").then(() => {});
+/** @param {"minimize" | "toggle_maximize" | "close" | "drag"} action @returns {Promise<void>} */
+export const windowControl = (action) => call("window_control", { action }).then(() => {});

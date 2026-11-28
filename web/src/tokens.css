@@ -20,6 +20,8 @@
 
   /* entity dots */
   --proj: #46d6c8; --skill: #e879c8;
+  /* Byx Desktop title bar (ui/titleBar.js): the macOS traffic-light buttons, the same in every theme */
+  --tl-close: #ff5f57; --tl-min: #febc2e; --tl-max: #28c840; --tl-ink: rgba(0, 0, 0, .55); --tl-edge: rgba(0, 0, 0, .18);
 
   /* text on a filled accent (set with the accent) / error / warning surface, the switch knob, outlines of an empty radio or step, the fill of a running step */
   --on-acc: #0a0a0a; --knob: #fff; --on-err: #1a0707; --on-warn: #1a1405; --ring: #4a4f5e; --live-fill: #1d7a4f;
@@ -46,6 +48,8 @@
   --acc: #2bd373; --accl: #1b8046; --accbg: #e6faee; --run: #1b8046;
   --live: #12875a; --rest: #67655f; --warn: #a35f00; --err: #cf3535;
   --proj: #0e8a80; --skill: #bf3a98;
+  /* Byx Desktop title bar (ui/titleBar.js): the macOS traffic-light buttons, the same in every theme */
+  --tl-close: #ff5f57; --tl-min: #febc2e; --tl-max: #28c840; --tl-ink: rgba(0, 0, 0, .55); --tl-edge: rgba(0, 0, 0, .18);
   --on-acc: #0a0a0a; --knob: #ffffff; --on-err: #ffffff; --on-warn: #ffffff; --ring: #b7b3a8; --live-fill: #1d7a4f;
   --scrim: rgba(28, 30, 38, .42); --scrim-lb: rgba(6, 7, 9, .93); --shade: #1c2030; --sh: .35;
   --term-bg: #121317; --term-tx: #e8e9ee;
@@ -59,6 +63,8 @@
     --acc: #2bd373; --accl: #1b8046; --accbg: #e6faee; --run: #1b8046;
     --live: #12875a; --rest: #67655f; --warn: #a35f00; --err: #cf3535;
     --proj: #0e8a80; --skill: #bf3a98;
+  /* Byx Desktop title bar (ui/titleBar.js): the macOS traffic-light buttons, the same in every theme */
+  --tl-close: #ff5f57; --tl-min: #febc2e; --tl-max: #28c840; --tl-ink: rgba(0, 0, 0, .55); --tl-edge: rgba(0, 0, 0, .18);
     --on-acc: #0a0a0a; --knob: #ffffff; --on-err: #ffffff; --on-warn: #ffffff; --ring: #b7b3a8; --live-fill: #1d7a4f;
     --scrim: rgba(28, 30, 38, .42); --scrim-lb: rgba(6, 7, 9, .93); --shade: #1c2030; --sh: .35;
   --term-bg: #121317; --term-tx: #e8e9ee;

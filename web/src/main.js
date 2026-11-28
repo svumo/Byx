@@ -11,6 +11,8 @@ import { applyStoredTheme } from "./lib/theme.js";
 import { loadAccounts } from "./lib/accounts.js";
 import { configure, readDesktopConfig, transportMode } from "./lib/transport.js";
 import { linksOutside } from "./lib/firstRun.js";
+import { hasShell } from "./lib/shell.js";
+import { createTitleBar } from "./ui/titleBar.js";
 import { caretIdle } from "./lib/caretIdle.js";
 
 // The account table (colours, the default account, the new-chat menu) comes from the server. loadAccounts never rejects and falls back to
@@ -21,6 +23,8 @@ applyStoredTheme();   // before anything renders: the page paints in the chosen 
 try { configure(readDesktopConfig(window)); }
 catch (e) { const app = document.getElementById("app"); if (app) app.textContent = String((e && e.message) || e); throw e; }
 if (transportMode() === "desktop") linksOutside(document, window);      // links to other sites open in the system browser, never in the app's window
+// Byx Desktop's window has no OS frame: the console draws the title bar (drag, and the three window buttons).
+if (hasShell()) { document.body.classList.add("has-tb"); document.body.prepend(createTitleBar().el); }
 // Byx Desktop: a focused box's caret stops blinking after a few idle seconds, so an idle window stops repainting (B14, lib/caretIdle.js)
 if (transportMode() === "desktop") caretIdle(document, window);
 loadAccounts().catch(() => {}).then(() => start(document.getElementById("app")));

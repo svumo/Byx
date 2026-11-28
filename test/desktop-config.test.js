@@ -48,7 +48,7 @@ test("a CSP is set: own origin only, the engine on loopback, nothing remote", ()
 test("the main window's capability grants no Tauri or plugin API, only Byx's own allow-listed commands", () => {
   assert.deepEqual(conf.app.security.capabilities, ["default"]);
   assert.deepEqual(cap.windows, ["main"]);
-  assert.deepEqual(cap.permissions, ["allow-open-external", "allow-start-at-login", "allow-set-start-at-login", "allow-quit-app"], "no plugin permission (autostart:*, dialog:*, ...) and nothing else");
+  assert.deepEqual(cap.permissions, ["allow-open-external", "allow-start-at-login", "allow-set-start-at-login", "allow-quit-app", "allow-window-control"], "no plugin permission (autostart:*, dialog:*, ...) and nothing else");
   for (const p of cap.permissions) assert.ok(!/^(core|shell|fs|updater|http|dialog|notification|opener|process|os|clipboard|autostart)/.test(p), p);
   assert.equal(cap.remote, undefined, "no remote origin may call into the shell");
 });
@@ -57,7 +57,7 @@ test("the main window's capability grants no Tauri or plugin API, only Byx's own
 test("the command allow-list is one list everywhere: policy.rs, build.rs, main.rs, the capability and the isolation hook", () => {
   const listOf = (src, re, what) => { const m = re.exec(src); assert.ok(m, what); return m[1].split(",").map((s) => s.trim().replace(/^"|"$/g, "")).filter(Boolean).sort(); };
   const policy = listOf(rust("policy.rs"), /pub const COMMANDS: \[&str; \d+\] = \[([^\]]*)\]/, "policy.rs COMMANDS");
-  assert.deepEqual(policy, ["open_external", "quit_app", "set_start_at_login", "start_at_login"]);
+  assert.deepEqual(policy, ["open_external", "quit_app", "set_start_at_login", "start_at_login", "window_control"]);
   assert.deepEqual(listOf(fs.readFileSync(path.join(tauri, "build.rs"), "utf8"), /\.commands\(&\[([^\]]*)\]\)/, "build.rs commands"), policy);
   assert.deepEqual(listOf(rust("main.rs"), /generate_handler!\[([^\]]*)\]/, "main.rs generate_handler!"), policy);
   assert.deepEqual(cap.permissions.map((p) => p.replace(/^allow-/, "").replace(/-/g, "_")).sort(), policy);
@@ -108,10 +108,11 @@ test("the isolation hook passes the allow-listed commands with their exact argum
   const msg = (cmd, payload) => ({ cmd, callback: 1, error: 2, payload, options: undefined });
   const ok = msg("open_external", { url: "https://github.com/openai/codex" });
   assert.equal(hook(ok), ok, "passed on unchanged");
-  for (const good of [msg("start_at_login", {}), msg("set_start_at_login", { on: true }), msg("set_start_at_login", { on: false }), msg("quit_app", {})]) assert.equal(hook(good), good, good.cmd);
+  for (const good of [msg("start_at_login", {}), msg("set_start_at_login", { on: true }), msg("set_start_at_login", { on: false }), msg("quit_app", {}), msg("window_control", { action: "minimize" }), msg("window_control", { action: "toggle_maximize" }), msg("window_control", { action: "close" }), msg("window_control", { action: "drag" })]) assert.equal(hook(good), good, good.cmd);
   for (const bad of [msg("open_external", { url: "http://example.com/" }), msg("open_external", { url: "file:///etc/passwd" }), msg("open_external", { url: "https://u:p@example.com/" }),
     msg("open_external", { url: "https://example.com/", extra: 1 }), msg("open_external", { url: ["https://example.com/"] }), msg("open_external", null), msg("open_external", { url: "https://localhost/" }), msg("open_external", { url: "https://127.0.0.1/" }), msg("open_external", { url: "https://tauri.localhost/" }),
     msg("set_start_at_login", { on: "yes" }), msg("set_start_at_login", {}), msg("set_start_at_login", { on: true, x: 1 }), msg("quit_app", { now: true }), msg("start_at_login", null),
+    msg("window_control", { action: "fullscreen" }), msg("window_control", { action: "close", x: 1 }), msg("window_control", {}), msg("window_control", { action: ["close"] }), msg("plugin:window|start_dragging", {}), msg("plugin:window|close", {}),
     msg("plugin:autostart|enable", {}), msg("plugin:notification|notify", { options: {} }), msg("plugin:shell|open", { path: "https://example.com/" }), msg("toString", {}), msg("__proto__", {}), null]) {
     const out = hook(bad);
     assert.equal(out.cmd, "refused_by_isolation", JSON.stringify(bad));
