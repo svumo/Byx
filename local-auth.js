@@ -20,7 +20,7 @@ const TAURI_ORIGINS = Object.freeze(["http://tauri.localhost", "https://tauri.lo
 // This machine's own app origins: a webview on Windows never sends tauri://localhost and one on macOS or Linux never sends http(s)://tauri.localhost.
 const platformOrigins = (platform = process.platform) => (platform === "win32" ? TAURI_ORIGINS.slice(0, 2) : TAURI_ORIGINS.slice(2));
 const SECRET_HEADER = "x-byx-launch";
-const SECRET_OK = /^[\x21-\x7e]{32,512}$/;      // 32 to 512 visible ASCII characters (it travels in a header); the shell sends 256 random bits
+const SECRET_OK = /^[0-9a-fA-F]{64}$/;      // 64 hex characters: the 32 random bytes the shell makes (src/desktop/startup.ts takes the same shape)
 const TICKET_TTL_MS = 30 * 1000, TICKET_CAP = 64;
 // Headers only a proxy (tailscale serve, a reverse proxy) adds. The desktop engine has none in front of it.
 const PROXY_HEADER = /^(tailscale-|x-forwarded-|forwarded$|x-real-ip$)/;
@@ -38,7 +38,7 @@ function uiOrigins(env = process.env, platform = process.platform) {
 
 function createLocalAuth({ secret, port, origins = platformOrigins(), now = Date.now }) {
   // Checked here, once, so a short or malformed secret refuses to start instead of making a weak door. The message never repeats the value.
-  if (typeof secret !== "string" || !SECRET_OK.test(secret)) throw Object.assign(new Error("BYX_LAUNCH_SECRET is missing or not 32-512 visible ASCII characters. The desktop engine needs the secret its shell made. Refusing to start."), { code: "no_secret" });
+  if (typeof secret !== "string" || !SECRET_OK.test(secret)) throw Object.assign(new Error("BYX_LAUNCH_SECRET is missing or not 64 hex characters. The desktop engine needs the secret its shell made. Refusing to start."), { code: "no_secret" });
   if (typeof port !== "function") throw new Error("local-auth: port must be a function (the port is known only once the engine listens)");
   const ORIGINS = new Set(origins.filter((o) => TAURI_ORIGINS.includes(o)));
   if (!ORIGINS.size) throw new Error("local-auth: no allowed origin");

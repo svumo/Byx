@@ -533,10 +533,12 @@ const CLOSED = ["/", "/ver", "/2fa", "/api/projects", "/api/projects/new", "/api
   "/api/v2/push/key", "/api/v2/push/status", "/api/v2/push/subscribe", "/api/v2/push/test", "/api/v2/push/unsubscribe", "/api/v2/security", "/api/v2/security/lock", "/api/v2/security/panic", "/api/v2/settings", "/api/v2/skills", "/api/v2/server-usage", "/api/v2/term", "/api/v2/term/t1/transcript", "/api/v2/term-images/a.png", "/api/v2/files/x", "/api/v2/nothing-here",
   "/v2/index.html", "/v2/assets/x.js", "/vendor/xterm/xterm.js", "/data/x", "/nonexistent", "/server.js", "/package.json", "/..%2fserver.js", "/hook/x", "/bridge", "/ws", "/term-ws", "/api/local/ws-ticket"];
 const OTHER = ["/setup", "/api/browser-agent/"];      // /setup: this computer only (SG-2 tests); /api/browser-agent/: loopback and a per-chat key (tested below)
+// A paired Byx Desktop's routes (gate.js checkDevice, devices.js): the allowed login still on every one, but no second factor (the device key is its proof; test/devices-http.test.js).
+const DEVICE = ["/api/hello", ...Object.values(require("../src/protocol.ts").DEVICE_ROUTES)];
 const METHODS = ["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"];
 
 test("gate: every route the source mentions is in the route list this test walks (a new route cannot be added without being listed here)", () => {
-  const known = [...OPEN, ...CLOSED, ...OTHER];
+  const known = [...OPEN, ...CLOSED, ...OTHER, ...DEVICE];
   const found = new Set();
   for (const f of ["server.js", "gate.js", ...fs.readdirSync(path.join(ROOT, "v2")).filter((n) => SOURCE.test(n)).map((n) => "v2/" + n), ...srcTs()]) {
     for (const m of read(f).matchAll(/["'`](\/(?:api|ws|term-ws|setup|unlock|2fa|ver|v2|passkey|hook|bridge)[A-Za-z0-9_./:\-]*)/g)) found.add(m[1]);
@@ -558,7 +560,7 @@ test("gate: every route, every method, without a login, with the wrong login, wi
   const NONE = {}, EVIL = { "tailscale-user-login": "evil@example.com", "x-forwarded-for": "100.9.9.9" }, FORGED = { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.9.9.9" };
   const NOIP = { "tailscale-user-login": "me@example.com" }, FUNNEL = { ...ID, "tailscale-funnel-request": "?1" }, STRANGER = { "tailscale-user-login": "me@example.com", "x-forwarded-for": "203.0.113.7" };
   const bad = [];
-  const all = [...OPEN, ...CLOSED.filter((p) => p !== "/ws" && p !== "/term-ws"), "/ws", "/term-ws"];
+  const all = [...OPEN, ...CLOSED.filter((p) => p !== "/ws" && p !== "/term-ws"), "/ws", "/term-ws", ...DEVICE];
   // at most 32 requests at once: ~3000 in one burst overflowed the listen backlog (macOS somaxconn is 128) and came back as ECONNRESET, not as an answer
   const pool = async (jobs, n = 32) => { let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < jobs.length) await jobs[i++](); })); };
   await pool(all.flatMap((p) => METHODS.flatMap((m) => [["none", NONE], ["evil", EVIL], ["forged", FORGED], ["noip", NOIP], ["funnel", FUNNEL], ["stranger", STRANGER]].map(([label, h]) => async () => {
@@ -572,6 +574,10 @@ test("gate: every route, every method, without a login, with the wrong login, wi
     else if (m !== "HEAD" && m !== "OPTIONS" && !(r.json && r.json.locked === true)) locked.push(m + " " + p + " -> 401 without the locked answer");
   })));
   assert.deepEqual(locked, [], "a verified person who has not passed the second factor gets 401 locked on everything that is not a pre-unlock page");
+  // a made-up access token opens nothing: every closed route answers the device refusal (fetch a new token), never the route
+  const forged = [];
+  await pool(CLOSED.filter((p) => p !== "/ws" && p !== "/term-ws").map((p) => async () => { const r = await hit("GET", p, { ...ID, authorization: "Bearer byxd1.AAAAAAAA.99999999999999.AAAA." + "A".repeat(43) }); if (r.status !== 401 || !(r.json && r.json.code === "token_expired")) forged.push(p + " -> " + r.status); }));
+  assert.deepEqual(forged, [], "a forged device token is refused everywhere");
   const page = await hit("GET", "/", { ...ID, accept: "text/html" }); assert.equal(page.status, 303); assert.equal(page.headers.location, "/unlock");
   // unknown paths do not reveal what exists: the same answer for a real and a made-up path
   assert.equal((await hit("GET", "/api/v2/security", ID)).status, (await hit("GET", "/api/v2/zzz", ID)).status);
@@ -659,9 +665,10 @@ test("limits: request bodies are capped (413), a stalled upload is dropped, and 
     const under = await request(s.port, "POST", p, W, big(20)); assert.notEqual(under.status, 413, p + " a small body is fine");
   }
   // a body that lies about its length, and one that never ends
-  const raw = (head, body, ms = 800) => new Promise((resolve) => { const c = net.connect(s.port, "127.0.0.1", () => { c.write(head); if (body) c.write(body); }); let out = ""; c.on("data", (d) => { out += d; }); c.on("close", () => resolve(out)); c.on("error", () => resolve(out)); setTimeout(() => { c.destroy(); resolve(out); }, ms); });
+  const raw = (head, body, ms = 10000) => new Promise((resolve) => { const c = net.connect(s.port, "127.0.0.1", () => { c.write(head); if (body) c.write(body); }); let out = ""; const fin = () => { clearTimeout(timer); c.destroy(); resolve(out); }; const timer = setTimeout(fin, ms); c.on("data", (d) => { out += d; if (out.includes("\r\n\r\n")) fin(); }); c.on("close", fin); c.on("error", fin); });   // done as soon as the answer's head is in (the wait is only an upper bound; a slow machine must not turn a late 413 into an empty answer)
   const H = (extra) => ["POST /api/projects/new HTTP/1.1", "Host: 127.0.0.1:" + s.port, "tailscale-user-login: me@example.com", "x-forwarded-for: 100.1.1.1", "cookie: " + s.cookie, "x-csrf-token: " + s.csrf, "x-byx: 1", "content-type: application/json", ...extra, "", ""].join("\r\n");
-  const lie = await raw(H(["Content-Length: 99999999"]), "x".repeat(8000)); assert.match(lie, /^HTTP\/1\.1 413/, "an announced huge body is refused without reading it all");
+  // only the head: the refusal must come from the announced length alone (sending a body as well made Windows reset the socket on the server's close, which drops the 413 before it is read)
+  const lie = await raw(H(["Content-Length: 99999999"]), ""); assert.match(lie, /^HTTP\/1\.1 413/, "an announced huge body is refused without reading it all");
   const chunked = await raw(H(["Transfer-Encoding: chunked"]), (3000).toString(16) + "\r\n" + "x".repeat(3000) + "\r\n0\r\n\r\n"); assert.match(chunked, /^HTTP\/1\.1 413/, "chunked bodies are counted too");
   const src = read("server.js"); assert.match(src, /headersTimeout\s*=\s*\d+/); assert.match(src, /requestTimeout\s*=\s*\d+/);
   // websockets: payload caps
@@ -860,7 +867,7 @@ test("SG-6: with the real tools, every file Byx keeps a secret in ends up readab
 });
 
 test("SG-6: no secret is written any other way: the writers use secure-file.js and nothing else sets '0o600' or calls icacls/chmod", () => {
-  for (const [f, what] of [["stepup.js", "authenticator seed"], ["passkeys.js", "passkey store and cookie secret"], ["totp-setup.js", "authenticator seed (cli)"], ["src/enrol.ts", "authenticator seed (terminal enrolment)"], ["v2/push.js", "VAPID keys and subscriptions"], ["v2/custom-providers.js", "provider keys"]]) {
+  for (const [f, what] of [["stepup.js", "authenticator seed"], ["passkeys.js", "passkey store and cookie secret"], ["totp-setup.js", "authenticator seed (cli)"], ["src/enrol.ts", "authenticator seed (terminal enrolment)"], ["v2/push.js", "VAPID keys and subscriptions"], ["v2/custom-providers.js", "provider keys"], ["devices.js", "paired devices' public keys"]]) {
     const code = read(f).replace(/\/\/[^\n]*/g, "");
     assert.match(code, /writeSecretFile\(/, f + " (" + what + ") writes through writeSecretFile");
     assert.ok(!(f === "stepup.js" ? /writeFileSync\(\s*(pendingFile|file)\b/ : /fs\.writeFileSync\(/).test(code), f + " has no direct writeFileSync of its own");      // (stepup.js also saves a non-secret revocation time)
@@ -892,15 +899,17 @@ test("SG-8: ssh servers are contacted only when somebody asks: nothing on a time
   const { EventEmitter } = require("events");
   const dir = tmp(t); fs.writeFileSync(path.join(dir, "config"), "Host a\n  HostName example.com\nHost b\n  HostName example.org\n");
   const calls = [];
-  const spawnFn = (bin, argv) => { calls.push(argv); const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; setTimeout(() => { c.stdout.emit("data", Buffer.from("Linux\nNOCLAUDE\n")); c.emit("close", 0); }, 30); return c; };
+  const versions = [];      // the local ssh -V (which -o options this ssh takes): once, at the first press, never on a list
+  const spawnFn = (bin, argv) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; if (argv[0] === "-V") { versions.push(argv); setImmediate(() => { c.stderr.emit("data", Buffer.from("OpenSSH_9.6p1\n")); c.emit("close", 0); }); return c; } calls.push(argv); setTimeout(() => { c.stdout.emit("data", Buffer.from("Linux\nNOCLAUDE\n")); c.emit("close", 0); }, 30); return c; };
   const { createServers } = require("../servers");
   const timers = []; const realSet = global.setInterval; global.setInterval = (...a) => { timers.push(a); return realSet(...a); };
   let s; try { s = createServers({ sshDir: dir, spawnFn }); } finally { global.setInterval = realSet; }
   assert.equal(timers.length, 0, "creating the module starts no timer");
-  s.list(); s.detail("a"); await sleep(120); assert.equal(calls.length, 0, "listing and reading details never run ssh");
+  s.list(); s.detail("a"); await sleep(120); assert.equal(calls.length + versions.length, 0, "listing and reading details never run ssh");
   const [r1, r2] = await Promise.all([s.check("a"), s.check("a")]); assert.equal(calls.length, 1, "two presses at once: one ssh"); assert.equal(r1.ok, true); assert.equal(r2.ok, true);
   assert.equal(s.list().find((x) => x.alias === "b").status, null, "a server nobody checked has no status and was never contacted");
   await s.check("a"); assert.equal(calls.length, 2, "each press is one ssh"); await sleep(150); assert.equal(calls.length, 2, "and nothing happens in between");
+  assert.equal(versions.length, 1, "ssh -V ran once, for the first press");
   // the real server: no timer for servers, and the console never calls check on its own
   const srv = read("server.js").replace(/\/\/[^\n]*/g, ""); assert.ok(!/startPolling|pollOnce|BYX_SERVERS_POLL/.test(srv), "server.js does not poll");
   assert.ok(!/setInterval/.test(read("servers.js")), "servers.js has no timer");

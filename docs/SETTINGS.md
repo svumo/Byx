@@ -1,6 +1,6 @@
 # Byx settings
 
-A table of every `BYX_*` environment variable the code reads. Set them in your environment before `npm start`; a variable that is set and not empty wins over `data/config.json`. Only `BYX_ALLOWED` is required (the wizard saves it for you).
+A table of every `BYX_*` environment variable the code reads. Set them in your environment before `npm start`; a variable that is set and not empty wins over `data/config.json`. Only `BYX_ALLOWED` is required (the wizard saves it for you). Everything on this page is about a Server (the Byx you install and reach over your tailnet) unless it says otherwise; the engine inside Byx Desktop is set up differently, see [Byx Desktop's engine](#byx-desktops-engine).
 
 ## Access and security
 
@@ -47,7 +47,7 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 | `BYX_SSH_BIN` | The `ssh` program | Windows OpenSSH; on macOS `/usr/bin/ssh` |
 | `BYX_PUSH_SUBJECT` | The contact address sent with push messages (the VAPID subject) | `mailto:byx@localhost.invalid` |
 
-Two variables that are not `BYX_` ones: `PORT` (listen port, default 8601) and `TAILSCALE_BIN` (full path to `tailscale`).
+Two variables that are not `BYX_` ones: `PORT` (listen port, default 8601; on a Server `0` also means 8601) and `TAILSCALE_BIN` (full path to `tailscale`).
 
 ## Terminals
 
@@ -58,6 +58,7 @@ Two variables that are not `BYX_` ones: `PORT` (listen port, default 8601) and `
 | `BYX_TMUX` | `1`: run terminals in tmux (Linux and macOS, tmux 3.2 or newer), so they keep running when Byx restarts and Byx attaches to them again. `0`: never. Unset: on for the service (`--install-service`: systemd on Linux, launchd on macOS) when tmux is installed, off otherwise. Windows never uses tmux. See [linux.md](linux.md#terminals-survive-a-restart) and [macos.md](macos.md#terminals-survive-a-restart) | on for the service |
 | `BYX_TMUX_SOCKET` | The name of Byx's own tmux socket (`tmux -L <name>`). Letters, digits, `.`, `_` and `-` | `byx` |
 | `BYX_TMUX_BIN` | Full path to `tmux` if it is not found on its own (on macOS Byx also looks in `/opt/homebrew/bin`, `/usr/local/bin` and `/opt/local/bin`) | found automatically |
+| `BYX_CONPTY` | Windows: which ConPTY runs the terminals. `inbox`: the one built into Windows. `dll`: the `conpty.dll` that node-pty ships; it asks the terminal what it is when a terminal starts, and Byx answers so the start is not delayed by about 3 s. `auto`: `inbox` on Windows 11 24H2 (build 26100) or newer, `dll` on older builds (when the DLL cannot start a program, Byx falls back to the built-in one and logs it). The start-up log names the one in use. Ignored on Linux and macOS | `auto` |
 | `BYX_TERMINALS_MEMORY_HIGH`, `BYX_TERMINALS_MEMORY_MAX` | Linux: the memory limits of `byx-terminals.slice` (all terminals together), read by `--install-service`: a percentage of the machine's memory or a size such as `6G` | `75%`, `85%` |
 | `BYX_TERMINAL_MEMORY_MAX` | Linux: the memory limit of each terminal on the service (its own systemd scope in `byx-terminals.slice`): a percentage of the machine's memory or a size such as `3G`. An agent that goes over it is stopped by the kernel and only its terminal ends | `40%` |
 | `BYX_WATCHDOG_RSS_MAX` | The memory watchdog's limit for one terminal (its process group, its tty and its descendants), where no cgroup holds the terminals: a size such as `3G`, a percentage, or `off`. At 80% the chat shows a warning; after two samples in a row over it (15 s apart) the terminal is closed, keeps its conversation and says `closed (memory limit), resume to continue`. It acts after the fact and counts resident memory only; see [macos.md](macos.md#memory-limits). Never active inside `byx-terminals.slice` (the Linux service), where the kernel's limits above apply | macOS: `3G` on the service, off otherwise. Linux: off |
@@ -65,13 +66,46 @@ Two variables that are not `BYX_` ones: `PORT` (listen port, default 8601) and `
 
 Not a `BYX_` one: `TMUX_TMPDIR`, the folder tmux keeps its socket in. On macOS Byx sets it to `<data folder>/terminals/tmux` (owner-only) for its own tmux, unless you set it yourself or that path is too long for a socket; elsewhere tmux's own default (`/tmp`) is kept.
 
+## Memory
+
+Node runs the engine's TypeScript files (`src/**/*.ts`) by stripping their types itself, and the stripper it loads for that (WebAssembly) costs about 35 MB of idle memory. Pre-stripping them once into a cache avoids it: on Linux with Node 24 idle goes from about 110 MB RSS (55 MB private) to about 74 MB (24 MB private), and to about 70 MB (19 MB private) with the V8 size flags too. `npm run idle-rss` measures it on your machine (Linux and macOS). Byx Desktop uses both; a Server pre-strips by default and takes the size flags when you ask.
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `BYX_PRESTRIP` | The server starts as `node --require ts-hook.js server.js`: the .ts files load from the pre-stripped cache. Set to exactly `0` to start it the plain way (`node server.js`). `npm start` reads it, and so does `--install-service` (run that again after changing it). At every start the hook checks the cache against the .ts files and rebuilds it (`node prestrip.js`, in a separate process) when one changed or a cached copy is missing or was changed; a file the cache still does not match loads the normal way, so the server always runs the code on disk | on |
+| `BYX_SIZE_FLAGS` | Set to exactly `1` to start the server with the V8 flags `--optimize-for-size --max-semi-space-size=1` (about 4 MB less, slightly slower garbage collection under load). Read by `npm start` and `--install-service` | off |
+| `BYX_TS_CACHE` | The cache folder (an absolute path). It holds code that runs as you, so keep it as protected as the Byx folder itself: on Linux and macOS a folder that is not yours (or root's) or that others may write to is not used | `build/ts` next to `server.js` |
+
+`npm run build:ts` (`node prestrip.js`) builds the cache by hand, `node prestrip.js --check` says whether it is fresh, and `node prestrip.js --args --size` prints the node arguments a launcher should use (Desktop packaging builds the cache before it bundles the engine and starts node with those arguments).
+
+## Byx Desktop's engine
+
+Byx Desktop (not released yet) runs the same Byx engine inside its app, on your own computer only, with no Tailscale and no second factor. The app sets these variables itself when it starts the engine; you never set them for a Server. Unset, or `server`, everything on this page works exactly as before.
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `BYX_PROFILE` | Which Byx this is. Unset, empty or `server`: a Server. `desktop`: Byx Desktop's engine. Any other value refuses to start, so a typo never runs a mix of the two. `npm start` (`start.js`) refuses `desktop`: it only sets up a Server | Server |
+| `BYX_LAUNCH_SECRET` | Desktop only, **required**. A new random secret from the app at every launch: exactly 64 hex characters (32 random bytes). Anything else refuses to start. The engine reads it once and deletes it from its environment straight away, so nothing it starts can inherit it. Every request from the app carries it in the `X-Byx-Launch` header. Never written to disk or to a log | none |
+| `BYX_UI_ORIGIN` | Desktop only. Narrows the allowed app origin to one of `http://tauri.localhost`, `https://tauri.localhost` or `tauri://localhost`. Any other value refuses to start | this platform's app origins: the two `tauri.localhost` ones on Windows, `tauri://localhost` on macOS and Linux |
+
+What else changes on the desktop profile:
+
+- **`BYX_DATA` is required** and must be an absolute path (the app passes its own app-data folder). The engine never uses `data/` next to `server.js`, and never moves an older install's terminals folder.
+- **Byx's own files move into that folder**, so nothing of a Server on the same computer is read or shared. Unless you set the variable, `BYX_SESSIONS_DIR` is `<data>/sessions`, `BYX_MCP` is `<data>/mcp.json`, `BYX_SHARED` is `<data>/shared`, `BYX_WT_ROOT` is `<data>/worktrees` and `BYX_CHROME_DIR` is `<data>/chrome-profiles`. It never reads `~/.byx-totp` or `~/.byx-passkeys.json`.
+- **Shared with a Server on purpose:** the library (`BYX_LIBRARY`, `~/byx-library`), memory (`BYX_MEMORY`, `~/byx-memory`), the extra logins in `~/.byx/accounts` and `~/.byx/providers`, and the CLIs' own login folders.
+- **`PORT`:** unset or `0` means a free port the operating system picks. Once listening, the engine prints one line, `BYX_READY <port>`, on stdout for the app. Anything that is not a port number refuses to start.
+- **The Server's tailnet settings refuse to start** if any of them has a value: `BYX_ALLOWED`, `BYX_DEVICES`, `BYX_HTTPS_ORIGIN`, `BYX_HOSTS`, `BYX_STEP_HOURS`.
+- **Logs** go to `<data>/logs/engine.log` (five files of 5 MB, owner-only), not to the console. When the app closes the engine's stdin (Quit, or the app going away), the engine stops.
+- **Terminals:** tmux is on by default on Linux and macOS when tmux 3.2 or newer is found (`BYX_TMUX=0` turns it off). The socket is `byx-desktop` (`BYX_TMUX_SOCKET` still wins), kept in `<data>/tmux` (when that path is too long for a socket, tmux's own folder under a name made from the data folder), so Byx Desktop and a Server on the same computer never see each other's chats.
+- **No Web Push:** notifications go to the app, which shows them as normal system notifications. `BYX_PUSH_SUBJECT` is not used.
+
 ## Internal and test-only
 
 You should not need these. Byx sets some itself, and others exist for the test suite.
 
 | Variable | What it is |
 |---|---|
-| `BYX_BROWSER_URL`, `BYX_BROWSER_KEY`, `BYX_BROWSER_TERM` | Set by Byx for the Browser tab's MCP server in each terminal. The key belongs to one chat and stops working when Byx restarts. Never set them yourself |
+| `BYX_BROWSER_FILE`, `BYX_BROWSER_TERM` | Set by Byx for the Browser tab's MCP server in each terminal when the tmux backend runs it (Linux, macOS). The file (owner-only, in the terminals folder) holds Byx's address and the chat's key; Byx writes a new key into it each time it starts, so a chat tmux kept running follows the restart and the old key stops working. Without tmux (Windows, or tmux off) a chat never outlives Byx, so it gets `BYX_BROWSER_URL` and `BYX_BROWSER_KEY` instead, as do chats started by an older Byx (those show a "Restart this chat to use its browser" notice after an upgrade). Never set them yourself |
 | `BYX_PERM_WAIT_MS` | How long the permission hook waits for your answer, in milliseconds (default 300000, between 1000 and 600000) |
 | `BYX_PERM_ALIVE_MS` | How fresh the server's heartbeat must be for the permission hook (default 8000). Tests shorten it |
 | `BYX_TERMINALS_DIR` | Terminal state folder (default `<data folder>/terminals`; an older install that set `BYX_DATA` keeps `data/terminals` until the new folder exists). Meant for tests |

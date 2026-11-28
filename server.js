@@ -17,6 +17,7 @@ const { createServers } = require("./servers");
 const { readBody, sendJson, replyError, needPost } = require("./http-kit");
 const { createRouter } = require("./src/http/router.ts");      // the route table (src/http/router.ts)
 const { frontVersion } = require("./src/http/version.ts");     // the front-end's version, worked out once at startup
+const { hello: PROTOCOL_HELLO, clientTooOld, DEVICE_ROUTES } = require("./src/protocol.ts");      // the protocol level hello and the device routes
 
 // The profile (src/profile.ts): unset or "server" is a Server as always; "desktop" is Byx Desktop's engine; anything else refuses to start.
 const PROFILE = require("./src/profile.ts").profileOrExit(process.env);
@@ -85,8 +86,12 @@ const LOCAL = DESKTOP ? (() => {
     return require("./local-auth").createLocalAuth({ secret: STARTUP.launchSecret(), origins: UI_ORIGINS, port: () => { const a = server.address(); return a && typeof a === "object" ? a.port : 0; } });
   } catch (e) { console.error("byx: " + e.message); process.exit(1); }
 })() : null;
+// Paired devices (devices.js, spec 7): the Byx Desktops that may use this Server, in <data>/devices.json (owner-only). A Server only: the desktop profile pairs with nobody.
+// Pairing adds a device's tailnet name to BYX_DEVICES when that list is in use; its events go to the audit log through the gate's buffer.
+const PAIRED = DESKTOP ? null : require("./devices").createPairing({ file: path.join(DATA, "devices.json"), deviceList: DEVICES, onEvent: (e) => GATE.audit.emit(e), log: LOG.scoped("devices") });
 const GATE = createGate({
   local: LOCAL,      // desktop: loopback + Host + Origin + launch secret instead of everything below (gate.js createLocalGate)
+  paired: PAIRED,      // a Server: a paired device's routes, access tokens and socket tickets (gate.js checkDevice)
   logins: ALLOWED, devices: DEVICES, whois: (ip) => tailscaleWhois(ip), log,      // `tailscale whois` (TAILSCALE_BIN, else the default install path): every request's identity headers are checked against it (SG-1)
   totpFile: process.env.BYX_TOTP || OWN.totp, passkeysFile: process.env.BYX_PASSKEYS || OWN.passkeys,      // ~/.byx-totp, ~/.byx-passkeys.json on a Server; never HOME's on the desktop profile
   stepHours: +process.env.BYX_STEP_HOURS || 24, httpsOrigin: process.env.BYX_HTTPS_ORIGIN || "", pkHosts: (process.env.BYX_HOSTS || "").split(","),
@@ -127,7 +132,8 @@ const LIVEBROWSER = require("./v2/livebrowser").createLiveBrowser({
   blockedPorts: BLOCKED_PORTS, blockedHosts: [process.env.BYX_HTTPS_ORIGIN ? (() => { try { return new URL(process.env.BYX_HTTPS_ORIGIN).hostname.toLowerCase(); } catch { return ""; } })() : ""].filter(Boolean),
   audit, log: LOG.scoped("browser"),
 });
-const TERMS = createTerminals({ browserMcp: (id) => LIVEBROWSER.mcpFor(id, { url: "http://127.0.0.1:" + boundPort, script: path.join(__dirname, "scripts", "browser-mcp.js") }), dataDir: TERMS_DIR, env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
+// A chat's address and key for it are in an owner-only file (file), rewritten once listening: a chat tmux kept alive across a restart then reaches this Byx (B13). Port 0 is no address yet.
+const TERMS = createTerminals({ browserMcp: (id, file) => LIVEBROWSER.mcpFor(id, { url: () => boundPort ? "http://127.0.0.1:" + boundPort : "", file, script: path.join(__dirname, "scripts", "browser-mcp.js") }), browserForget: (id) => LIVEBROWSER.forget(id), dataDir: TERMS_DIR, env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
   sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; return r && r.kind === "api" ? [] : later("shared").mcpFlags(c.kind, c.id); } });
 built.terms = TERMS;
 // Settings > Accounts (v2/account-store.js): add, rename and remove the logins of Claude Code, Copilot and Codex. Writes data/accounts.json, then rebuilds the table.
@@ -224,6 +230,7 @@ const V2 = require("./v2").createV2({
   liveBrowser: LIVEBROWSER,                                                              // the Browser tab (v2_web_* ws messages)
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state
   panic: PROFILE === "desktop" ? null : (o) => panicNow(o),                              // Security screen: "Cut off access" (v2/security.js); the desktop profile shows the audit log only
+  pairing: PAIRED,                                                                       // Security screen: paired devices, approve (a fresh code) and revoke; null on the desktop profile
   // Notifications: a Server sends Web Push (v2/push.js); the desktop profile has none and tells the connected window instead, which shows a native notification.
   // No window connected (closed to the tray, or reconnecting): it throws, so push.js does not count it as told and a repeat is not held back as a duplicate.
   pushSender: PROFILE === "desktop" ? (_sub, payload) => { if (!bcast({ type: "v2_notify", ...JSON.parse(payload) })) throw Object.assign(new Error("no window connected"), { code: "no_window" }); } : null,
@@ -241,8 +248,11 @@ built.v2 = V2;
 // Body limits are set where each body is read; a wrong method is answered as the entry says (a JSON 405, an empty 405, or the next entry).
 const VERSION = frontVersion(PUB);      // the front-end's version, once at startup (src/http/version.ts); a deploy restarts the server and so changes it
 const sendList = (res, status, o) => { res.statusCode = status; res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("X-Content-Type-Options", "nosniff"); return res.end(JSON.stringify(o)); };
+// The protocol hello (src/protocol.ts): this engine's protocol level, the oldest client level it serves, the Byx version and its features. The same on /ws (its first message).
+const HELLO = PROTOCOL_HELLO({ version: require("./package.json").version, features: PAIRED ? ["pairing"] : [] });
 const ROUTES = createRouter([
   { path: "/ver", handler: (req, res) => { res.setHeader("Cache-Control", "no-store"); res.end(VERSION); } },
+  { path: "/api/hello", handler: (req, res) => sendJson(res, 200, { ok: true, ...HELLO }) },     // a Server: the allowed login only (a Desktop asks before it is paired; gate.js); desktop: the local gate
   { prefix: "/api/v2/", handler: (req, res, url) => V2.handleApi(req, res, url) },                 // after the identity and step-up gates above
   { path: "/api/projects", methods: ["GET"], wrongMethod: "empty", handler: (req, res) => sendList(res, 200, { ok: true, root: PROJECTS_ROOT, projects: projScan() }) },
   { path: "/api/projects/new", write: true, handler: (req, res) => {      // "+" on Projects in the sidebar: a new folder under the projects root, git-initialised
@@ -303,12 +313,14 @@ function serveStatic(req, res, url) {
   }
   fs.createReadStream(f).pipe(res);
 }
+const DEVICE_API = PAIRED ? require("./devices").createDeviceApi({ pairing: PAIRED, gate: GATE, readBody, sendJson, replyError, routes: DEVICE_ROUTES }) : null;
 const server = http.createServer((req, res) => {
   applySecurityHeaders(req, res);                            // CSP, nosniff, frame, referrer, no-store on every answer, including refusals
   const gate = GATE.checkHttp(req);                          // identity, device, https redirect, second factor: all in gate.js
   if (gate.type !== "allow") return GATE.reply(res, gate);
-  if (gate.cors) applyCors(res, gate.cors);                  // desktop profile only: the app origin the gate allowed (a Server's decisions never carry one)
+  if (gate.cors) applyCors(res, gate.cors);                  // the app origin the gate allowed: the desktop profile's UI, or on a Server a paired device's request (never the console's)
   if (GATE.serve(req, res, gate)) return;                    // /unlock, /api/stepup, /2fa, /api/passkey/*
+  if (gate.route === "device" && DEVICE_API) return DEVICE_API.handle(req, res, gate.url);      // a Server: /api/devices/* (pairing, the challenge, tokens, socket tickets; devices.js)
   if (gate.route === "browser-agent") return LIVEBROWSER.handleAgent(req, res, gate.url, { sendJson });
   if (!ROUTES(req, res, gate.url)) { res.statusCode = 404; res.end(); }      // not reached: the last route takes every path
 });
@@ -325,7 +337,25 @@ server.on("upgrade", (req, socket, head) => {
 });
 // One terminal per socket: output stream out, keystrokes and resize in. Same gates as /ws (identity, second factor, same-origin).
 const tws = new WebSocketServer({ noServer: true, maxPayload: 128 << 10 });
+// The sockets a paired device opened (with a ticket, gate.js): Revoke on the Security page closes them at once (4401), the same moment its tokens stop working.
+// A device socket also ends when the access token its ticket was fetched with expires (4440, at most 15 minutes): the Desktop fetches a new token and ticket and opens it again.
+// Browser sockets are never closed by Revoke: pairing never lets a browser in (auth.js deviceIdentity serves the device routes only), so none depends on a pairing.
+const DEVICE_SOCKETS = new Map();      // device id -> Set of sockets
+const shutSocket = (w, code, why) => { try { w.close(code, why); } catch {} try { w.terminate(); } catch {} };
+const holdDeviceSocket = (ws, req) => {
+  const id = GATE.deviceOf(req); if (!id) return;
+  if (!DEVICE_SOCKETS.has(id)) DEVICE_SOCKETS.set(id, new Set());
+  DEVICE_SOCKETS.get(id).add(ws);
+  const exp = GATE.deviceExpiry(req), timer = setTimeout(() => shutSocket(ws, 4440, "access token expired: fetch a new one"), Math.max(0, exp - Date.now()));
+  if (timer.unref) timer.unref();
+  ws.on("close", () => { clearTimeout(timer); const s = DEVICE_SOCKETS.get(id); if (s) { s.delete(ws); if (!s.size) DEVICE_SOCKETS.delete(id); } });
+};
+if (PAIRED) PAIRED.onRevoke((d) => {
+  for (const w of DEVICE_SOCKETS.get(d.id) || []) shutSocket(w, 4401, "This Server removed this device");
+  DEVICE_SOCKETS.delete(d.id);
+});
 tws.on("connection", (ws, req) => {
+  holdDeviceSocket(ws, req);
   const id = String(new URL(req.url, "http://x").searchParams.get("id") || "");
   const send = (o) => { if (ws.readyState !== 1) return; if (ws.bufferedAmount > 8 << 20) return ws.terminate(); ws.send(wire(o)); };
   const off = /^t\d{1,8}$/.test(id) ? TERMS.attach(id, send) : null;
@@ -344,12 +374,15 @@ tws.on("connection", (ws, req) => {
 wss.on("connection", (ws, req) => {
   const login = String((req && req.headers["tailscale-user-login"]) || "").toLowerCase();
   clients.add(ws);
+  holdDeviceSocket(ws, req);
+  ws.send(JSON.stringify({ type: "hello", ...HELLO }));      // the protocol level first (src/protocol.ts): a client too old for it is told and closed when it says its own level
   ws.send(JSON.stringify({ type: "ver", v: VERSION }));      // the page reloads when this differs from the one it first saw (a deploy, which restarts the server)
   ws.send(JSON.stringify({ type: "csrf", token: GATE.csrfToken(req) }));      // the page puts this in every message that changes anything (SG-3)
   ws.on("close", () => clients.delete(ws));
   const reply = (o) => ws.readyState === 1 && ws.send(wire(o));
   ws.on("message", async (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m && m.type === "hello") { if (clientTooOld(m.level)) { reply({ type: "hello", ok: false, error: "this client's protocol level is too old for this Server: update it", ...HELLO }); ws.close(4426, "client too old"); } return; }
     if (!GATE.wsAllowed(req, m, "ws")) return reply({ type: "v2_denied", ...(m.rid !== undefined ? { rid: m.rid } : {}), ok: false, error: "forbidden: reload the page and try again" });   // SG-3: no valid token, nothing happens
     const chk = PROTOCOL.checkClient(m, "ws");                 // after the token (SG-3): a forged message is refused before its shape is looked at
     if (!chk.ok && chk.why !== "unknown_type") { const no = PROTOCOL.refusal(m, chk); if (no) reply(no); return; }     // a known type with a field of the wrong kind gets its family's error; not an object: nothing
@@ -362,6 +395,7 @@ wss.on("connection", (ws, req) => {
 server.requestTimeout = 120000; server.headersTimeout = 20000;      // a slow or stalled upload is dropped; bodies are size-limited in http-kit.js
 server.listen(PORT, "127.0.0.1", () => {
   boundPort = server.address().port; if (!BLOCKED_PORTS.includes(boundPort)) BLOCKED_PORTS.push(boundPort);
+  LIVEBROWSER.rewrite();      // the chats re-attached above (and any started before now) get this port and this process's key
   console.log("byx on 127.0.0.1:" + boundPort);
   // SG-2: with no second factor the console is closed to everyone. This line (and only this line) says how to open the one door: the host's own browser, loopback, with this one-time token.
   if (GATE.setup.needed() && !DESKTOP) console.log("SETUP REQUIRED: the second factor is not set up, so Byx is closed. On THIS computer open  " + GATE.setup.url(boundPort) + "  (one-time address; it is not saved anywhere; restart Byx for a new one).");
@@ -379,6 +413,7 @@ function panicNow() {
   const done = [];
   try { STEP.revokeAll(); done.push("Every unlocked device was locked"); } catch (e) { done.push("Could not lock devices: " + e.message); }
   try { const live = TERMS.list().filter((t) => t.live).length; TERMS.stop(); done.push(live + " terminal" + (live === 1 ? "" : "s") + " stopped (they can be resumed later)"); } catch (e) { done.push("Could not stop terminals: " + e.message); }
+  try { if (PAIRED) { const r = PAIRED.panic(); done.push("Every device access token was cut off; " + r.devices + " paired device" + (r.devices === 1 ? "" : "s") + " must give a fresh code again" + (r.saved ? "" : " (NOT saved: after a restart they would not; revoke them on the Security page)")); } } catch (e) { done.push("Could not cut off the paired devices: " + e.message); }
   try { V2.stop(); } catch {}
   let c = 0; for (const w of [...clients, ...tws.clients]) { try { w.close(1008, "access cut off"); c++; } catch {} }   // the browser's socket and every terminal socket
   done.push(c + " open connection" + (c === 1 ? "" : "s") + " closed");
