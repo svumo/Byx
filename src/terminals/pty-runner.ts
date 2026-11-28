@@ -6,10 +6,13 @@
 // synchronously (killPtyGroupSync), since no promise runs after process.exit.
 // With the tmux backend (tmux.ts) the agent runs in a tmux session and the PTY here is a tmux client attached to it: pid is the agent's (the pane), stop() ends the
 // session and the agent's process group, detach() only lets go of it (Byx stopping or restarting), and reattach() picks a running one up again after a restart.
+// Windows: the ConPTY (src/platform conptyMode) is Windows' own from build 26100, else node-pty's conpty.dll, whose start-up query the engine answers (conpty.ts).
 import { createRequire } from "node:module";
 import * as PLAT from "../platform/index.ts";
 import SCREEN from "../../v2/screen.js";
 import { fail } from "./text.ts";
+import { createDaAnswer } from "./conpty.ts";
+import type { ConptyMode } from "../platform/types.ts";
 import type { Msg, Pty, PtyLib, Screen, Term } from "./types.ts";
 import type { Pane, Tmux } from "./tmux.ts";
 
@@ -34,6 +37,9 @@ export interface PtyRunnerOpts {
   exited: (t: Term, e: { exitCode?: number | null } | undefined) => void;
   /** the tmux backend, or null: node-pty runs the program itself */
   tmux?: Tmux | null;
+  /** Windows: which ConPTY to start terminals with (src/platform conptyMode); null elsewhere. Default: the platform's, none with a test's own pty */
+  conpty?: ConptyMode | null;
+  log?: (s: string) => void;
   /** a test's process.platform name (the Windows release after a natural exit) */
   platform?: string | null;
 }
@@ -48,14 +54,20 @@ export function createPtyRunner(o: PtyRunnerOpts) {
     return null;
   }
   const tmux = o.tmux || null;
+  const conpty = o.conpty !== undefined ? o.conpty : (o.pty ? null : PLAT.conptyMode());
   const win = (o.platform || PLAT.name) === "win32";
   function start(t: Term, file: string, args: string[], { cwd, env, label }: { cwd: string; env: Record<string, string>; label: string }): Pty {
-    let p: Pty;
+    let p: Pty, dll = !tmux && conpty === "dll";
     try {
       if (tmux) { const pane = tmux.start(t.id, t.sid, file, args, { cwd, env, cols: 120, rows: 36 }); p = tmux.attach(ptyLib!, pane, { cols: 120, rows: 36 }); }
-      else p = ptyLib!.spawn(file, args, { name: "xterm-256color", cols: 120, rows: 36, cwd, env });
+      else {
+        const spawn = (dll: boolean | null) => ptyLib!.spawn(file, args, { name: "xterm-256color", cols: 120, rows: 36, cwd, env, ...(dll === null ? {} : { useConptyDll: dll }) });
+        // the DLL starts OpenConsole.exe from node-pty's folder; where that is blocked (a policy, an antivirus) the inbox ConPTY still runs the terminal
+        try { p = spawn(conpty ? conpty === "dll" : null); }
+        catch (e) { if (conpty !== "dll") throw e; o.log?.("terminal " + t.id + ": conpty.dll could not start it (" + (e as Error).message + "), using the ConPTY built into Windows"); p = spawn(false); dll = false; }
+      }
     } catch (e) { t.status = "stopped"; throw fail("could not start " + label + ": " + (e as Error).message); }
-    return wire(t, p, 120, 36, "");
+    return wire(t, p, 120, 36, "", dll);
   }
   /** A tmux session that outlived the Byx that started it: its screen (scrollback and colours, from capture-pane) seeds the buffer and the emulator, then a client attaches. */
   function reattach(t: Term, pane: Pane): Pty {
@@ -63,15 +75,19 @@ export function createPtyRunner(o: PtyRunnerOpts) {
     const p = tmux!.attach(ptyLib!, pane, { cols: pane.cols, rows: pane.rows });
     return wire(t, p, pane.cols, pane.rows, tmux!.capture(pane.name));
   }
-  function wire(t: Term, p: Pty, cols: number, rows: number, seed: string): Pty {
+  /** answerDa: the conpty.dll's start-up query is answered here (conpty.ts) */
+  function wire(t: Term, p: Pty, cols: number, rows: number, seed: string, answerDa = false): Pty {
     t.p = p; t.pid = p.pid > 0 ? p.pid : null;      // Windows: 0 at first, resolved by syncPid() in the next ticks
     if (!t.pid) { let n = 0; const retry = () => { if (t.p !== p) return; if (o.syncPid(t) || p.pid > 0 || ++n > 50) return; setTimeout(retry, 50); }; setTimeout(retry, 50); }
     if (t.screen) t.screen.dispose(); t.screen = (o.screen || SCREEN.createScreen)(cols, rows); t.cols = cols; t.rows = rows;      // same size as the PTY; resize() keeps them equal
     if (seed) { t.buf = seed.length > MAX_BUF ? seed.slice(seed.length - MAX_BUF) : seed; t.screen!.write(seed); t.outTotal = (t.outTotal || 0) + seed.length; }
-    p.onData((d) => { if (t.screen) t.screen.write(d); t.lastOutAt = Date.now(); t.outTotal = (t.outTotal || 0) + d.length; t.buf += d; if (t.buf.length > MAX_BUF + BUF_SLACK) t.buf = t.buf.slice(t.buf.length - MAX_BUF); o.notify(t, { type: "out", data: d }); });
+    const out = (d: string) => { if (t.screen) t.screen.write(d); t.lastOutAt = Date.now(); t.outTotal = (t.outTotal || 0) + d.length; t.buf += d; if (t.buf.length > MAX_BUF + BUF_SLACK) t.buf = t.buf.slice(t.buf.length - MAX_BUF); o.notify(t, { type: "out", data: d }); };
+    const da = answerDa ? createDaAnswer({ write: (d) => p.write(d), emit: out }) : null;
+    p.onData(da ? da.feed : out);
     let ended = false;
     p.onExit((e) => {
       if (ended) return; ended = true;      // once per PTY: the Windows release below must not run the cleanup a second time
+      if (da) da.close(t.p !== p);
       if (t.p !== p) return;      // a stale exit from an earlier process of this terminal must not clobber the new one
       if (t.screen) { t.screen.dispose(); t.screen = null; }
       const stopped = t.killed;      // stop() has called kill() already
@@ -98,5 +114,5 @@ export function createPtyRunner(o: PtyRunnerOpts) {
     if (killPtyGroupSync && Number.isInteger(pid) && pid > 0) { try { killPtyGroupSync(pid); } catch {} }
   }
   function resize(t: Term, cols: number, rows: number): void { if (t.p) { try { t.p.resize(cols, rows); t.cols = cols; t.rows = rows; if (t.screen) t.screen.resize(cols, rows); } catch {} } }
-  return { load, start, reattach, stop, detach, resize, tmux };
+  return { load, start, reattach, stop, detach, resize, tmux, conpty };
 }

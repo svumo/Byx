@@ -62,7 +62,7 @@ export function forPlatform(name: string = process.platform): PlatformApi {
 
 /** This machine's. */
 export const current: PlatformApi = forPlatform();
-export const { name, foldsCase, canOpenUrl, eol, dirLinkType, procStartTime, killTree, killPtyGroup, killPtyGroupSync, binaryNames, findBinary, openUrl, chromeCandidates, chromeArgs, chromeProfileBase, killProfileHolders, homeDir, defaultDirs, pathKey, hostname, tailscaleBin, sshBin } = current;
+export const { name, foldsCase, canOpenUrl, eol, dirLinkType, procStartTime, killTree, killPtyGroup, killPtyGroupSync, conptyMode, binaryNames, findBinary, openUrl, chromeCandidates, chromeArgs, chromeProfileBase, killProfileHolders, homeDir, defaultDirs, pathKey, hostname, tailscaleBin, sshBin } = current;
 /** Optional members (absent on Windows): the process table and the kernel's memory-pressure level, for the memory watchdog (terminals/index.ts). */
 export const processTable: (() => ProcRow[]) | undefined = current.processTable;
 export const memoryPressure: (() => number | null) | undefined = current.memoryPressure;
