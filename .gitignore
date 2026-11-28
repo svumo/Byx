@@ -16,6 +16,8 @@ SECURITY.local.md
 docs/KICKOFF-*.md
 docs/PROGRESS.md
 docs/design/checks/
+# Local issue tracker for the agent skills (wayfinder maps, tickets): planning notes, never committed
+.scratch/
 
 # Real deployment config lives in data/config.json (written by `npm start`, owner-only). These old launcher names stay ignored in case a host still has them.
 data/
@@ -31,6 +33,17 @@ web/dist/
 
 # The pre-stripped TypeScript (node prestrip.js, npm run build:ts): built from src/, never committed
 /build/
+# Build, profile and merge leftovers: a CPU profile or heap snapshot (scripts/load-test.js --prof) holds this machine's paths
+*.cpuprofile
+*.heapsnapshot
+*.tsbuildinfo
+coverage/
+*.orig
+*.rej
+
+# Personal agent notes and generated knowledge graphs: they describe the owner's own setup
+CLAUDE.local.md
+graphify-out/
 
 # Local pre-push denylist: it contains the very identifiers it hunts for
 scripts/.pii-denylist.txt
@@ -38,6 +51,11 @@ scripts/.pii-denylist.txt
 # Editor / OS
 .DS_Store
 Thumbs.db
+desktop.ini
+._*
+*.swp
+*~
+.history/
 .vscode/
 .idea/
 
@@ -45,3 +63,22 @@ deployed.json
 
 # PowerShell module cache that can appear when a shell is started in the repo
 Microsoft/
+
+# Claude Code: agent worktrees and personal settings
+.claude/worktrees/
+.claude/settings.local.json
+
+# Signing keys and certificates: they make a build the official one, and never belong in the repo
+*.key
+*.pem
+*.pfx
+*.p12
+*.p8
+*.mobileprovision
+
+# Release config that names the owner's machines, and desktop build output
+release.local.json
+.env.release
+src-tauri/target/
+desktop/**/target/
+desktop/dist/

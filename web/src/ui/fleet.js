@@ -125,7 +125,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
       h("div", { class: "page-title" }, h("b", null, "Fleet"), h("span", null, "This computer · " + c.all + " agent" + (c.all === 1 ? "" : "s") + " · " + (capacityText(st.terms.capacity) || c.running + " running") + (c.needs ? " · " + c.needs + " need you" : ""))),      // "2 of 4 running": the terminals' processes against the server's cap
       h("span", { class: "grow" }),
       liveSet(agents).total ? button("Stop all live (" + liveSet(agents).total + ")", { variant: "danger", title: "Stop every live agent, with a list to confirm", onClick: openStopAll }) : null,
-      h("a", { class: "btn btn--primary pg-new", href: "#/new" }, icon("plus", 15), "New session"));      // hidden while the sidebar (which has its own) is on screen: app.css .pg-new
+      h("a", { class: "btn btn--primary pg-new", href: "#/new", onClick: (e) => { e.preventDefault(); location.hash = "#/new?fresh=" + Date.now().toString(36); } }, icon("plus", 15), "New session"));      // hidden while the sidebar (which has its own) is on screen: app.css .pg-new
   }
 
   function drawTabs(st, agents) {
@@ -181,7 +181,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
   }
   function drawAgents(st, all) {
     clear(content); content.append(serversStrip(st));
-    if (!all.length) { content.append(h("div", { class: "empty" }, h("b", null, "No agents yet"), h("p", null, "Start a chat or a terminal and it shows up here."), h("a", { class: "btn btn--primary", href: "#/new" }, "New session"))); return; }
+    if (!all.length) { content.append(h("div", { class: "empty" }, h("b", null, "No agents yet"), h("p", null, "Start a chat or a terminal and it shows up here."), h("a", { class: "btn btn--primary", href: "#/new", onClick: (e) => { e.preventDefault(); location.hash = "#/new?fresh=" + Date.now().toString(36); } }, "New session"))); return; }
     if (accountFilter !== "all" && !all.some((a) => (a.account || "unknown") === accountFilter)) { accountFilter = "all"; ls.set("byx.v2.fleet.account", "all"); }
     content.append(filterBar(all));
     const agents = filterAgents(all, { state: stateFilter, account: accountFilter });

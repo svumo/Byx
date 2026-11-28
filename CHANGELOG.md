@@ -41,6 +41,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Fixed
 
 - Memory lists the hubs of a Linux machine. Their folder names start with `-` (`-home-<you>-projects-<repo>`), which the hub check refused, so they never showed. A hub name still cannot hold a separator, `:` or `..`, and git is always given it as a path, never as an option.
+- On Windows, a chat whose program ended on its own no longer leaves about 16 MB, some 15 handles and a thread behind in Byx: the terminal's pseudo-terminal is now let go when the program exits, as Stop already did (node-pty issue #965). Linux and macOS are unchanged.
 - In Fleet, a Stop (on a card, a row or an orphan session), Remove or Take over pressed once stays armed for its 4 seconds when the page redraws, so the second press confirms instead of starting over.
 - The live-browser tests no longer use the real Chrome profile folders (`~/.byx/chrome-profiles`, `%LOCALAPPDATA%\byx\chrome-profiles`); they and the servers the tests start use a fixed folder under the temp folder, and a test fails if one does not.
 - A git worktree folder in the projects folder (its `.git` is a file) is a project, so a chat can start in it; before, Byx skipped it and refused the folder. Worktrees elsewhere, and the ones Byx makes for chats (`BYX_WT_ROOT`), are not listed.
