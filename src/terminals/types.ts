@@ -49,6 +49,8 @@ export interface Term {
   perm?: PermBroker | null; permReq?: PermReq | null; interruptedAt?: number; changing?: boolean; lastInputAt?: number;
   // ---- the cap and idle closing (capacity.ts): prompts being typed now, who has it open, and why it was last closed by Byx
   typing?: number; waitingReady?: number; viewers?: number; viewedAt?: number; closedIdle?: { at: number; why: "idle" | "recycled" | "memory" } | null;
+  /** re-attached after a restart, but started by a Byx from before the live browser's key file: the browser works again once the chat is restarted (B13) */
+  browserRestart?: boolean;
   /** the memory watchdog: it uses 80 % of its limit or more (bytes), while it runs */
   memWarn?: { rss: number; max: number } | null;
   // ---- files

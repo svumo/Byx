@@ -12,8 +12,9 @@
 //     link-local, tailnet or IPv4-mapped-private address, however it is spelled), every redirect hop is checked again, http/https only, never Byx's own port or the browser's debugging port.
 //     The address Chrome really connected to is checked too, and the page may never be left on chrome:, file:, devtools: or view-source:.
 //   * The agent's door is its own route with a key derived from this process's secret and the terminal id; it is not the host token, and it opens nothing but this module.
-//     The key and Byx's address reach the chat's MCP server through an owner-only file (mcpFor's `file`), never argv or the environment: a chat that tmux keeps alive across a
-//     restart of Byx reads the new port and key there (rewrite(), once listening; the old process's key is refused because its secret is gone).
+//     With the tmux backend the key and Byx's address reach the chat's MCP server through an owner-only file (mcpFor's `file`), never argv: a chat that tmux keeps alive across a
+//     restart of Byx reads the new port and key there (rewrite(), once listening; the old process's key is refused because its secret is gone). Without tmux (Windows) a chat
+//     never outlives Byx, so the key is in its environment, as before.
 //   * The agent never types into a password field; sign-in is the person's job (Take over, type, hand back). Downloads are refused, pop-ups are closed.
 //   * Page text handed to the agent is marked as untrusted by the MCP server.
 const fs = require("fs"), path = require("path"), crypto = require("crypto"), http = require("http");
@@ -397,7 +398,8 @@ function createLiveBrowser(o = {}) {
     if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "POST only" });
     const tool = decodeURIComponent(url.pathname.slice("/api/browser-agent/".length)), id = String(req.headers["x-byx-terminal"] || "");
     const bearer = /^Bearer (.+)$/.exec(String(req.headers.authorization || ""));
-    if (!ID.test(id) || !bearer || !keyOk(id, bearer[1])) return sendJson(res, 403, { ok: false, error: "not allowed" });
+    // A chat started by an older Byx that tmux kept alive still sends the old process's key: say what to do (the agent shows this to the person). Nothing about the key is revealed.
+    if (!ID.test(id) || !bearer || !keyOk(id, bearer[1])) return sendJson(res, 403, { ok: false, error: "not allowed: this chat's browser key is not one this Byx gave out. If Byx was restarted or updated while the chat ran, restart the chat (stop it, then Resume) to use the browser again" });
     let args; try { args = await readBody(req, { limit: 20000 }); } catch (e) { return sendJson(res, 400, { ok: false, error: "bad request" }); }
     try { return sendJson(res, 200, { ok: true, result: await agentCall(id, tool, args) }); }
     catch (e) { return sendJson(res, 200, { ok: false, error: String((e && e.message) || e).slice(0, 300), ...(e && e.paused ? { paused: true } : {}) }); }
@@ -420,6 +422,8 @@ function createLiveBrowser(o = {}) {
     FILES.set(id, f);
     return { config, env: { BYX_BROWSER_FILE: f.file, BYX_BROWSER_TERM: id } };
   }
+  /** The chat exited or was removed (terminals.js): its key file is gone, so nothing to write again for it. */
+  const forget = (id) => { FILES.delete(String(id)); };
   /** Every key file handed out by this process, written again with the current address (server.js, once listening). Returns how many were written. Never logs a key. */
   function rewrite() {
     let n = 0;
@@ -432,7 +436,7 @@ function createLiveBrowser(o = {}) {
 
   function start() { if (!sweeper) { sweeper = setInterval(() => { for (const s of [...S.values()]) if (!s.closed && !s.viewers.size && !s.busy && Date.now() - s.lastAct > idleMs) teardown(s, "Closed after being idle."); }, 30000); if (sweeper.unref) sweeper.unref(); } }
   function stop() { if (sweeper) { clearInterval(sweeper); sweeper = null; } for (const s of [...S.values()]) teardown(s, "byx is stopping."); }
-  return { handleWs, handleAgent, matchesAgent, mcpFor, rewrite, agentCall, start, stop, keyFor, session, ensure, _S: S };
+  return { handleWs, handleAgent, matchesAgent, mcpFor, rewrite, forget, agentCall, start, stop, keyFor, session, ensure, _S: S };
 }
 
 module.exports = { createLiveBrowser, VIEW, pickView, findBrowser: defaultFindBrowser };

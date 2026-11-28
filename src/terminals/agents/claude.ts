@@ -39,7 +39,8 @@ export function transcriptStats(file: string, sinceMs = 0, fromByte = 0): Stats 
 }
 
 /** What the live browser adds to one Claude terminal (terminals.js owns that grant: SG-7). allowed: the tools pre-approved with it; args and env: its MCP server. */
-export type BrowserGrant = (t: Term, ext: boolean) => { allowed: string[]; args: string[]; env: Record<string, string> | null };
+/** keyFile: hand the address and key over in an owner-only file (only with the tmux backend, where a chat can outlive Byx; elsewhere, Windows included, the environment). */
+export type BrowserGrant = (t: Term, ext: boolean, opts?: { keyFile?: boolean }) => { allowed: string[]; args: string[]; env: Record<string, string> | null };
 
 export interface ClaudeDeps {
   nodeBin: string;

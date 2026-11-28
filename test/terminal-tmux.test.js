@@ -112,6 +112,30 @@ test("tmux: a chat that survives a restart of Byx gets the new Byx's live-browse
   port = 41002; assert.equal(lb2.rewrite(), 1);
   const now = JSON.parse(fs.readFileSync(kf, "utf8")); assert.deepEqual(now, { url: "http://127.0.0.1:41002", key: lb2.keyFor(first.id) }); assert.notEqual(now.key, first.key, "the old key is gone from the file");
   assert.equal(fs.statSync(kf).mode & 0o777, 0o600, "owner-only");
+  assert.equal(!!T._T.get(first.id).browserRestart, false, "a chat that reads the key file needs no restart notice");
+});
+
+test("tmux: a chat started by a Byx from before the key file is flagged browserRestart after the next Byx re-attaches it (its old key is in its environment)", { skip: SKIP, timeout: 90000 }, async (t) => {
+  const s = setup(t), tdir = path.join(s.dir, "terminals");
+  const script = path.join(s.dir, "old-lb.js");
+  fs.writeFileSync(script, [
+    "const { createTerminals } = require(" + JSON.stringify(path.join(ROOT, "terminals.js")) + ");",
+    "const lb = require(" + JSON.stringify(path.join(ROOT, "v2", "livebrowser.js")) + ").createLiveBrowser({ slots: [], chromeDir: " + JSON.stringify(TEST_CHROME_DIR) + ", log: () => {} });",
+    // the older Byx: no key file, the key in the environment
+    "const T = createTerminals({ dataDir: " + JSON.stringify(tdir) + ", env: process.env, log: () => {}, pollMs: 50, browserMcp: (id) => lb.mcpFor(id, { url: 'http://127.0.0.1:41001', script: 'browser-mcp.js' }) });",
+    "const a = T.create({ cwd: " + JSON.stringify(s.dir) + ", name: 'a' });",
+    "const iv = setInterval(() => { const x = T._T.get(a.id); if (x.sessionStarted && x.pid) { clearInterval(iv); process.stdout.write(JSON.stringify({ id: a.id, pid: x.pid }) + '\\n'); } }, 50);",
+  ].join("\n"));
+  const child = cp.spawn(process.execPath, [script], { env: s.env, stdio: ["ignore", "pipe", "inherit"] });
+  let out = ""; child.stdout.on("data", (d) => { out += d; });
+  const first = JSON.parse(await until(() => out.includes("\n") && out.split("\n")[0], 30000, "the older Byx"));
+  await sleep(600); child.kill("SIGKILL"); await new Promise((r) => child.on("exit", r));
+  assert.equal(fs.existsSync(path.join(tdir, first.id + ".browser.key.json")), false, "the older Byx made no key file");
+  const { createLiveBrowser } = require("../v2/livebrowser"); const lb2 = createLiveBrowser({ slots: [], chromeDir: TEST_CHROME_DIR, log: () => {} });
+  const T = s.open({ browserMcp: (id, file) => lb2.mcpFor(id, { url: "http://127.0.0.1:41002", file, script: "browser-mcp.js" }) });
+  const r = await until(() => T._T.get(first.id).p && T._T.get(first.id), 15000, "re-attached"); assert.equal(r.pid, first.pid);
+  assert.equal(r.browserRestart, true, "flagged: the chat must be restarted to use its browser");
+  assert.equal(T.list().find((x) => x.id === first.id).browserRestart, true, "and the chat's info says so (the banner reads it)");
 });
 
 test("tmux: the cap recycles the terminal idle longest, and its whole session goes", { skip: SKIP, timeout: 90000 }, async (t) => {
