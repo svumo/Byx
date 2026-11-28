@@ -12,7 +12,11 @@
 // readDesktopConfig() reads it once, checks it, and deletes it from window, so the secret lives only inside this module afterwards (never in localStorage, a cookie or a URL).
 // Rules it enforces: baseUrl is exactly http://127.0.0.1:<1-65535> (no path, no other host: the engine refuses "localhost" anyway); headers holds X-Byx-Launch and nothing else, a value of
 // 32-512 visible ASCII characters. Anything else throws (the message never repeats a value) and the console shows why instead of starting half-connected.
-// No __BYX_DESKTOP__ at all = browser mode. Linked Servers (M4) will add their own base URL and bearer token through this same layer.
+// No __BYX_DESKTOP__ at all = browser mode.
+//
+// Linked Servers (spec 7, desktop only): a paired Byx Server's API, reached straight from the webview (serverRequest, serverSocket, serverHello). The address is checked to be
+// https://<name>.ts.net[:port] (the webview's CSP allows nothing else remote); a request carries the shell's 15-minute access token as Authorization: Bearer and never the launch
+// secret or a cookie; a WebSocket carries the Server's one-time ticket (POST /api/devices/ws-ticket with the token) in ?ticket=. lib/linkedServers.js asks the shell for the tokens.
 //
 // Notes for the bundled console (B10): the webview CSP must allow connect-src http://127.0.0.1:* ws://127.0.0.1:* and img-src data: (pictures arrive as data: URLs, see mediaSrc);
 // the console's static files (index.html, /v2/*, /vendor/xterm/*, icons) are bundled with the app, not fetched from the engine (a <script> or <link> cannot carry the secret).
@@ -128,4 +132,43 @@ export function mediaSrc(path, set, { keep = true } = {}) {
     }
   }
   p.then((u) => { if (u) set(u); }, () => {});
+}
+
+// ---- Linked Servers (see the top of this file)
+const SERVER_RE = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2,}ts\.net(?::[1-9]\d{0,4})?$/;
+const TOKEN_RE = /^byxd1\.[A-Za-z0-9._-]{1,250}$/;
+/** A Linked Server's origin as lib/linkedServers.js normalizeAddress makes it. @param {unknown} origin */
+export const isServerOrigin = (origin) => typeof origin === "string" && SERVER_RE.test(origin) && Number((/:(\d+)$/.exec(origin) || [])[1] || 443) <= 65535;
+/** @param {string} origin @param {string} path */
+function serverUrl(origin, path) {
+  if (!isServerOrigin(origin)) throw new TypeError("transport: not a Linked Server address: " + String(origin).slice(0, 80));
+  checkPath(path);
+  return origin + path;
+}
+/** The headers of a Linked Server request: the caller's, minus anything that would carry this computer's own credentials, plus the token. @param {RequestInit["headers"]} h @param {string} token */
+function serverHeaders(h, token) {
+  const extra = h instanceof Headers || Array.isArray(h) ? Object.fromEntries(new Headers(h)) : /** @type {Record<string, string>} */ ({ ...(h || {}) });
+  for (const k of Object.keys(extra)) if (/^(x-byx-launch|cookie|authorization)$/i.test(k)) delete extra[k];
+  if (token !== "") { if (!TOKEN_RE.test(token)) throw new TypeError("transport: not an access token"); extra.authorization = "Bearer " + token; }
+  return extra;
+}
+
+/**
+ * fetch() for a path on a Linked Server, with its access token (from the shell; lib/linkedServers.js). No cookie, no launch secret. token "": no Authorization (GET /api/hello).
+ * @param {string} origin @param {string} path @param {string} token @param {RequestInit} [init] @returns {Promise<Response>}
+ */
+export function serverRequest(origin, path, token, init = {}) {
+  let url, headers;
+  try { url = serverUrl(origin, path); headers = serverHeaders(init.headers, token); } catch (e) { return Promise.reject(e); }
+  return fetch(url, { ...init, credentials: "omit", redirect: "error", headers });
+}
+
+/** A Linked Server's hello (GET /api/hello: its protocol level, version and features), before any token exists. @param {string} origin */
+export const serverHello = (origin) => serverRequest(origin, "/api/hello", "", { cache: "no-store" });
+
+/** A WebSocket to a path on a Linked Server with its one-time ticket. @param {string} origin @param {string} path @param {string} ticket @returns {WebSocket} */
+export function serverSocket(origin, path, ticket) {
+  const url = serverUrl(origin, path);
+  if (typeof ticket !== "string" || !/^[A-Za-z0-9_-]{8,128}$/.test(ticket)) throw new TypeError("transport: not a socket ticket");
+  return new WebSocket("wss://" + url.slice("https://".length) + (path.includes("?") ? "&" : "?") + "ticket=" + encodeURIComponent(ticket));
 }

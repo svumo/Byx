@@ -26,6 +26,24 @@ shared_child = "1"
 dunce = "1"
 getrandom = "0.2"
 serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+# Linked Servers (linked.rs, device.rs): the device key (Ed25519), its proofs, and HTTPS to a Server's *.ts.net address (rustls, no redirects)
+ed25519-dalek = "2"
+base64 = "0.22"
+ureq = { version = "2", default-features = false, features = ["tls"] }
+
+# the device keys in the OS keychain (spec 4.3): Credential Manager, Keychain, Secret Service (Linux builds need libdbus-1-dev)
+[target.'cfg(windows)'.dependencies.keyring]
+version = "3"
+features = ["windows-native"]
+
+[target.'cfg(target_os = "macos")'.dependencies.keyring]
+version = "3"
+features = ["apple-native"]
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies.keyring]
+version = "3"
+features = ["sync-secret-service", "crypto-rust"]
 
 [target.'cfg(windows)'.dependencies]
 # Win32_System_Registry looks unused but is needed: windows-sys gates SHELLEXECUTEINFOW (main.rs shell_open) behind it, for its hkeyClass field.

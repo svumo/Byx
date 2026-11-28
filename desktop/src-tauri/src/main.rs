@@ -1,11 +1,14 @@
 // Byx Desktop's shell (spec section 4): the tray, the window with the bundled Web console, the supervised engine (engine.rs), the shell's own
-// engine connection for native notifications (notify.rs) and updates when the person asks for them (update.rs). On Windows it is also the chats'
-// BROWSER: a copy started with one address hands it to the running shell, which opens it outside the engine's job object (policy::start_kind, on_second_launch).
+// engine connection for native notifications (notify.rs), updates when the person asks for them (update.rs) and the Linked Servers: device keys
+// in the OS keychain and access tokens (linked.rs). On Windows it is also the chats' BROWSER: a copy started with one address hands it to the
+// running shell, which opens it outside the engine's job object (policy::start_kind, on_second_launch).
 // Closing the window destroys the webview (the app stays in the tray, the engine and chats keep running); Quit stops the engine.
 // Hardening (spec 6): the window shows only the bundled console (navigation lock, no new windows), every IPC message passes the isolation app (desktop/isolation),
 // and it may call only the commands in policy::COMMANDS: open_external (a checked https link in the system browser) and Settings' start at login and Quit.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod device;
 mod engine;
+mod linked;
 mod notify;
 mod policy;
 mod update;
@@ -340,14 +343,29 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--tray"])))
         // endpoint and public key from tauri.conf.json (plugins.updater); used from Rust only (update.rs), the window has no updater permission
         .plugin(tauri_plugin_updater::Builder::new().build())
-        // the allow-list: exactly policy::COMMANDS (build.rs and capabilities/default.json grant the same set)
-        .invoke_handler(tauri::generate_handler![open_external, start_at_login, set_start_at_login, quit_app, window_control])
+        // the allow-list: exactly policy::COMMANDS (build.rs and capabilities/default.json grant the same set; the server_* ones live in linked.rs)
+        .invoke_handler(tauri::generate_handler![
+            open_external,
+            start_at_login,
+            set_start_at_login,
+            quit_app,
+            window_control,
+            linked::server_links,
+            linked::server_link_start,
+            linked::server_link_status,
+            linked::server_access_token,
+            linked::server_reconfirm,
+            linked::server_unlink
+        ])
         .setup(move |app| {
             // started with an address and no running copy to hand it to (the hand-off above did not exit): open it and stop before anything else
             // (no engine, no tray), so this copy is primary for as short a time as possible and never becomes a second Byx
             #[cfg(windows)]
             if let Some(u) = open_url.as_deref() { std::process::exit(if shell_open(u) { 0 } else { 1 }); }
-            let eng = Arc::new(engine::Engine::new(engine::Layout::new(app.handle())?)?);
+            let layout = engine::Layout::new(app.handle())?;
+            // the Linked Servers' list sits beside the engine's data folder, not in it: the engine never reads it
+            app.manage(Arc::new(linked::Linked::open(layout.root().to_path_buf())));
+            let eng = Arc::new(engine::Engine::new(layout)?);
             app.manage(Arc::clone(&eng));
             let open = MenuItem::with_id(app, "open", "Open Byx", true, None::<&str>)?;
             let version = MenuItem::with_id(app, "version", format!("Byx Desktop {}", app.package_info().version), false, None::<&str>)?;

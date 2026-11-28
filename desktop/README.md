@@ -16,6 +16,8 @@ console the engine's address and per-launch secret; the shell keeps a connection
 | `src-tauri/src/main.rs` | window (with the console's engine hand-off), tray, Quit and its question, start at login, the window's commands, single instance, native notifications |
 | `src-tauri/src/engine.rs` | spawning and supervising the engine |
 | `src-tauri/src/notify.rs` | the shell's own engine connection: WS ticket, `/ws`, `v2_notify` to native notifications, reconnecting after a restart; the running-chat count for Quit |
+| `src-tauri/src/linked.rs` | Linked Servers: the six window commands, the device keys in the OS keychain, the challenge-response and the 15-minute tokens in memory, the list in `<app data>/linked-servers.json` |
+| `src-tauri/src/device.rs` | pure rules with unit tests: the `*.ts.net` address, the Ed25519 key and its proof, the token cache, the Server's answers, the list file |
 | `src-tauri/src/update.rs` | "Check for updates" in the tray: the Tauri updater against the fixed `desktop-updates` feed, signature and signed version checked, never a downgrade |
 | `src-tauri/src/policy.rs` | pure rules with unit tests: restart budget, ready line, node flags, navigation lock, the external-link check, the command allow-list, the hand-off script, the ticket request and answer, `v2_notify`, the running-chat count and Quit's question, the no-downgrade rule |
 | `isolation/` | the isolation app (Tauri's isolation pattern): every IPC message of the window passes its hook first, which lets only the allow-listed commands with their exact arguments through |
@@ -78,6 +80,9 @@ every crate and takes several minutes. `cargo test` in `src-tauri/` runs the she
 - Updates: only when asked ("Check for updates" in the tray; the M3 posture, with a per-user NSIS install). The feed is the public releases-only repo
   `svumo/releases-repo` (the source repo stays private). The feed and the public key are in `tauri.conf.json` (`plugins.updater`); the key there
   now is a **TEST key** that must be replaced before any public release. Releases: `RELEASING.md` and `scripts/release/`.
-
+- Linked Servers (Settings > Linked Servers): the console checks the Server's `GET /api/hello`, the shell makes a key pair (OS keychain,
+  service `io.github.svumo.byx.device`, one item per Server) and asks to pair; the code shown is approved on the Server's Security page.
+  The window may call the six `server_*` commands (part of `policy::COMMANDS`); it gets 15-minute tokens, never the key.
+  Linux builds need `libdbus-1-dev` (Secret Service).
 
 Not done yet: Windows code signing; whether Quit may leave tmux chats running on macOS/Linux (M7).

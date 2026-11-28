@@ -13,6 +13,8 @@
 //     approve(requestId, by) / deny(requestId, by)   the console's answer (the fresh code was checked by the caller)
 //     revoke(deviceId, by)                       immediate: the record goes, every token of it stops working, onRevoke listeners (given the device as list() shows it) close its sockets
 //     challenge(deviceId, who) / prove({ deviceId, challenge, signature, purpose }, who)   the challenge-response
+//     removed(deviceId, who)                     for a machine the gate does not let in: device_removed about an unknown device id, else null
+//   While the device file is unreadable every device answer is "broken" (503), never device_removed (a Desktop deletes its key on that one).
 //   Rate limits, per caller (tailnet login and machine): 5 pairing requests in ten minutes (and 10 per login), 2 waiting at once, 10 challenges a minute, 10 bad proofs in
 //   ten minutes. A refusal is { ok: false, code: "rate_limited", error, retryMs } (HTTP 429 with Retry-After); real use (a token every ~15 minutes, one pairing) never meets them.
 //     issue(deviceId, scope) / verifyToken(token, who)  15-minute access tokens (HMAC with a key that lives only in memory: a restart ends every token, the Desktop just asks again);
@@ -129,7 +131,10 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
     const pk = publicKeyOf(b.publicKey); if (!pk) return refuse("bad_request", "publicKey must be a 32-byte Ed25519 public key (base64url)", null);
     if (broken) return refuse("broken", "the device list file on the Server is unreadable", ev);      // these three refusals cost nothing and use no slot of the limits below
     if (devices.length >= maxDevices) return refuse("device_limit", "this Server already has " + maxDevices + " paired devices: revoke one on its Security page first", ev);
-    if (devices.some((d) => d.publicKey === pk.text)) return refuse("already_paired", "this device is already paired with this Server", ev);
+    // the same key asking again from the machine it paired from (its Desktop missed the approval: closed, or the answered request was dropped): told its device id, so it can
+    // sign in. Not a secret (the proof is the key); from anywhere else nothing more is said.
+    const same = devices.find((d) => d.publicKey === pk.text);
+    if (same) return { ...refuse("already_paired", "this device is already paired with this Server", ev), ...(same.login === who.login && same.tailnetDevice === who.device ? { deviceId: same.id } : {}) };
     const t = now(), mine = (starts.get(who.login) || []).filter((x) => t - x < START_WINDOW_MS);
     if (mine.length >= MAX_STARTS) { starts.set(who.login, mine); return refuse("rate_limited", "too many pairing requests: try again in a few minutes", ev, mine[mine.length - MAX_STARTS] + START_WINDOW_MS - t); }
     const wait = callerStarts.hit(callerKey(who)); if (wait) return refuse("rate_limited", "too many pairing requests from this machine: try again in a few minutes", ev, wait);
@@ -196,9 +201,11 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
   const failing = (who) => { const t = now(), f = (fails.get(failKey(who)) || []).filter((x) => t - x < FAIL_WINDOW_MS); fails.set(failKey(who), f); return f.length >= MAX_FAILS ? Math.max(1, f[f.length - MAX_FAILS] + FAIL_WINDOW_MS - t) : 0; };
   const noteFail = (who) => { const k = failKey(who), f = fails.get(k) || []; f.push(now()); fails.set(k, f); if (fails.size > 200) fails.clear(); };
   // A device asks for a challenge. Its id is not a secret (the proof is the key), so an unknown id gets the same answer shape as a known one, and the proof fails later.
+  // While the device file is unreadable (broken) every device is unknown here, so a device is told "broken" (503), never device_removed: its shell deletes its key on that answer.
+  const BROKEN_WORDS = "the device list file on the Server is unreadable";
   const callerChallenges = windowLimit(MAX_CALLER_CHALLENGES, CHALLENGE_WINDOW_MS, now);
   function challenge(deviceId, who) {
-    if (broken) return refuse("broken", "the device list file on the Server is unreadable", { who: whoText(who) });
+    if (broken) return refuse("broken", BROKEN_WORDS, { who: whoText(who) });
     const failWait = failing(who); if (failWait) return refuse("rate_limited", "too many failed proofs: try again later", { who: whoText(who) }, failWait);
     const wait = callerChallenges.hit(callerKey(who)); if (wait) return refuse("rate_limited", "too many challenges asked from this machine: try again in a minute", { who: whoText(who), why: "challenge_limit" }, wait);      // its own audit reason, so it never hides the failed proofs' line
     const t = now(); for (const [c, v] of challenges) if (v.expiresAt <= t) challenges.delete(c);
@@ -210,7 +217,7 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
   // Checks a signed challenge. The challenge is spent whatever the answer. -> { ok, device } | refusal. purpose: "token" or "reconfirm" (signed as part of the text).
   function prove({ deviceId, challenge: c, signature, purpose = "token" } = {}, who) {
     const ev = { who: whoText(who) };
-    if (broken) return refuse("broken", "the device list file on the Server is unreadable", ev);
+    if (broken) return refuse("broken", BROKEN_WORDS, ev);
     const failWait = failing(who); if (failWait) return refuse("rate_limited", "too many failed proofs: try again later", ev, failWait);
     const ch = typeof c === "string" ? challenges.get(c) : null; if (ch) challenges.delete(c);
     const d = byId(deviceId);
@@ -222,6 +229,15 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
     try { const sig = Buffer.from(String(signature || ""), "base64url"); good = sig.length === 64 && crypto.verify(null, Buffer.from(proofText(purpose, d.id, c)), publicKeyOf(d.publicKey).key, sig); } catch { good = false; }
     if (!good) { noteFail(who); return refuse("bad_proof", "the signature does not match this device's key", ev); }
     return { ok: true, device: d };
+  }
+  // The challenge or token request of a machine the gate does not let in (decision.removedOnly): only "this device was removed" is said, about a device id this Server
+  // does not have. -> null (the device is known: refuse it as the gate would) | a refusal. Counted as a failed proof and audited through the same tap (one line a minute per caller and reason).
+  function removed(deviceId, who) {
+    const ev = { who: whoText(who), name: "" };
+    if (broken) return refuse("broken", BROKEN_WORDS, ev);
+    if (failing(who)) return refuse("rate_limited", "too many failed proofs: try again later", ev);
+    if (byId(deviceId)) return null;
+    noteFail(who); return refuse("device_removed", "This Server removed this device", ev);
   }
   const needsReconfirm = (d) => now() - (d.confirmedAt || 0) >= RECONFIRM_MS;
   function confirmed(deviceId) {
@@ -240,12 +256,12 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
     touch(d);
     return { token: body + "." + mac(body), expiresAt: exp, reconfirmBy: d.confirmedAt + RECONFIRM_MS, ...(scope === "sync" ? { scope } : {}) };
   }
-  // -> { ok, device, expiresAt, scope } | { ok: false, code: "broken" | "token_expired" | "device_removed" | "reconfirm_required" | "wrong_machine" }. Looked up on every call, so a revoked device is refused at once.
+  // -> { ok, device, expiresAt, scope } | { ok: false, code: "token_expired" | "broken" | "device_removed" | "reconfirm_required" | "wrong_machine" }. Looked up on every call, so a revoked device is refused at once.
   // scope: "" (the app's token) or "sync" (gate.js lets that one reach /api/v2/sync/ only, and nothing else reach it).
   function verifyToken(token, who) {
-    if (broken) return { ok: false, code: "broken" };
     const m = /^(byx[ds]1)\.([A-Za-z0-9_-]{8,64})\.(\d{1,15})\.([A-Za-z0-9_-]{1,24})\.([A-Za-z0-9_-]{43})$/.exec(String(token || ""));
     if (!m || !sameText(mac(m[1] + "." + m[2] + "." + m[3] + "." + m[4]), m[5])) return { ok: false, code: "token_expired" };      // not one of ours (or from before a restart): the Desktop asks for a new one
+    if (broken) return { ok: false, code: "broken" };      // after the MAC: only a token this Server made is told "broken" (gate.js: a removed device's machine)
     const [, kind, id, exp] = m, scope = kind === "byxs1" ? "sync" : "";
     const d = byId(id); if (!d) return { ok: false, code: "device_removed" };
     if (!who || who.login !== d.login || who.device !== d.tailnetDevice) return { ok: false, code: "wrong_machine" };
@@ -283,7 +299,7 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
 
   return {
     isPending: (id) => { sweep(); const r = typeof id === "string" ? requests.get(id) : null; return !!(r && r.state === "pending"); },
-    start, status, pending, approve, deny, revoke, challenge, prove, confirmed, issue, verifyToken, issueTicket, redeemTicket, panic, needsReconfirm,
+    start, status, pending, approve, deny, revoke, challenge, prove, removed, confirmed, issue, verifyToken, issueTicket, redeemTicket, panic, needsReconfirm,
     list: () => devices.map(view), has: (id) => !!byId(id), get: (id) => { const d = byId(id); return d ? view(d) : null; },
     tailnetNames: () => devices.filter(isAuto).map((d) => d.tailnetDevice),
     onRevoke: (fn) => { revokeListeners.add(fn); return () => revokeListeners.delete(fn); },
@@ -293,6 +309,7 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
 
 // ---- The device API over HTTP (server.js hands it every request gate.js let in as route "device"). Tailscale identity was checked by the gate; this checks the rest.
 //   createDeviceApi({ pairing, gate, readBody, sendJson, replyError }) -> { handle(req, res, url, decision) }
+// decision.removedOnly (gate.js checkDevice): the caller's machine is not allowed (the allowed login, though); only "this device was removed" is answered, to the challenge and token routes.
 // Each answer is { ok: true, ... } or { ok: false, code, error } with code one of src/protocol.ts DeviceRefusal (and "not_found", "fresh_code_required").
 const STATUS_OF = { bad_request: 400, rate_limited: 429, device_limit: 409, already_paired: 409, broken: 503, device_removed: 401, bad_proof: 401, wrong_machine: 403, reconfirm_required: 403, not_found: 404, fresh_code_required: 403, save_failed: 500 };
 function createDeviceApi({ pairing, gate, readBody, sendJson, replyError, routes }) {
@@ -307,7 +324,7 @@ function createDeviceApi({ pairing, gate, readBody, sendJson, replyError, routes
   const loginWho = (req) => gate.authorized.loginIdentity(req);
   const fullWho = (req) => gate.authorized.deviceIdentity(req);      // the console's identity, or a machine only this pairing lets in (device routes only)
   const body = (req) => readBody(req, { limit: 4096 });
-  async function handle(req, res, url) {
+  async function handle(req, res, url, decision = {}) {
     const p = url.pathname;
     if (p === R.pairStatus) {
       if (req.method !== "GET") return sendJson(res, 405, { ok: false, error: "GET only" });
@@ -318,6 +335,13 @@ function createDeviceApi({ pairing, gate, readBody, sendJson, replyError, routes
     if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "POST only" });
     if (!gate.devicePostOk(req)) return sendJson(res, 403, { ok: false, code: "bad_request", error: "forbidden: send X-Byx: 1 and JSON" });
     let b; try { b = await body(req); } catch (e) { return replyError(res, e); }
+    if (decision.removedOnly) {
+      // a device this Server no longer has, from a machine that is no longer allowed (pairing had added it): told so, so its Desktop can say it; anything else is refused as the gate would
+      const lw = loginWho(req);
+      if (p === R.challenge || p === R.token) { const r = pairing.removed(String(b.deviceId || ""), lw); if (r) return answer(res, r); }
+      gate.audit.emit({ type: "blocked", who: lw ? lw.login + " via " + lw.device : "unknown", why: "identity" });
+      res.statusCode = 403; return res.end("forbidden");
+    }
     if (p === R.pairStart) return answer(res, pairing.start(b, loginWho(req)));
     if (p === R.challenge) return answer(res, pairing.challenge(String(b.deviceId || ""), fullWho(req)));
     if (p === R.wsTicket) {

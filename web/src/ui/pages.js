@@ -12,6 +12,9 @@ import { createProviders } from "./providers.js";
 import { createLogins } from "./logins.js";
 import { createDesktopApp } from "./desktopApp.js";
 import { hasShell } from "../lib/shell.js";
+import { transportMode } from "../lib/transport.js";
+import { desktopLinks } from "../lib/linkedServers.js";
+import { createLinkedServers } from "./linkedServers.js";
 
 const COMING = {
   fleet: ["Fleet", "server", "Agents by project, terminals and SSH hosts."],
@@ -43,7 +46,9 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const appear = h("div", { class: "set-sec" });
   const logins = createLogins({ ws, bus, nav, onChanged: onAccountsChanged });      // the logins of Claude Code, Copilot and Codex (Settings): v2/account-store.js
   const loginSec = h("div", { class: "set-sec" }, logins.el);
-  body.append(about, loginSec, appear);
+  // Byx Desktop only: Link a Server and the Linked Servers (ui/linkedServers.js); a Server's own console has none
+  const links = transportMode() === "desktop" ? desktopLinks() : null, linked = links ? createLinkedServers(links) : null;
+  body.append(about, ...(linked ? [linked.el] : []), loginSec, appear);
   const providers = createProviders({});      // other providers (Settings): v2/custom-providers.js
   const provSec = h("div", { class: "set-sec" }, providers.el);
   function draw() {
@@ -73,7 +78,7 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
     h("p", { class: "set-p set-note" }, "The sidebar's Servers section lists This computer and the Servers this app is linked to, their chats carry a location tag, and New session can pick where a chat runs. Linking a Server is not built yet.")) : null;
   body.append(notify.el, ...(app ? [app.el] : []), provSec, usageSec);
   if (switchSec) body.append(switchSec);
-  return { el, update() { draw(); logins.update(); providers.update(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); if (app) app.refresh(); } } };
+  return { el, update() { draw(); logins.update(); providers.update(); if (linked) linked.update(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); if (app) app.refresh(); } } };
 }
 
 export function createChangelog() {
