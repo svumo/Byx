@@ -6,9 +6,11 @@ import { isMulti, allIds as muxAll } from "../lib/mux.js";
 import { termKey, setArchived } from "../lib/archive.js";
 import { statusOf, sessionTitle, relTime } from "../lib/group.js";
 import { chatDot } from "../lib/projColor.js";
+import { isTermId } from "../lib/termData.js";
 import { setDragChat } from "../lib/dragChat.js";
+import { openProjectPicker } from "./projectPicker.js";
 
-/** sb: the sidebar's state and actions (createSidebar in sidebar.js): store, layout(), setLayout and openBeside are used here. */
+/** sb: the sidebar's state and actions (createSidebar in sidebar.js): store, layout(), setLayout, openBeside and setChatProject are used here. */
 export function createSidebarRows(sb) {
   // The little box on a row that puts the chat away (or brings it back). Inside a link, so it must not follow it.
   const archBtn = (keys, on, what) => h("button", { class: "srow-x", type: "button", title: (on ? "Archive " : "Restore ") + what, "aria-label": (on ? "Archive " : "Restore ") + what,
@@ -19,12 +21,32 @@ export function createSidebarRows(sb) {
     const meta = st === "running" ? "running" : st === "needs" ? "needs you" : st === "ready" ? "ready" : st === "failed" ? "failed" : relTime(s.lastAt || s.started);
     const mx = sb.store.get().mux, inSplit = isMulti(mx) && muxAll(mx).includes(s.id);
     // dragged into the split view: onto a window's tab row it becomes a tab there, onto a side of a window it opens there (ui/mux.js)
-    return h("a", { class: "srow" + (on ? " on" : "") + (inSplit ? " srow--split" : "") + (st === "ready" ? " srow--ready" : ""), title: st === "ready" ? sessionTitle(s) + ": finished, waiting for you to view it" : null, href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null, draggable: "true",
+    const row = h("a", { class: "srow" + (on ? " on" : "") + (inSplit ? " srow--split" : "") + (st === "ready" ? " srow--ready" : ""), title: st === "ready" ? sessionTitle(s) + ": finished, waiting for you to view it" : null, href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null, draggable: "true",
       onDragstart: (e) => { e.stopPropagation(); setDragChat(s.id); try { e.dataTransfer.setData("application/x-byx-chat", s.id); e.dataTransfer.effectAllowed = "copyMove"; } catch { /* ignore */ } },
       onDragend: () => setDragChat("") },
       chatDot(st, s), h("span", { class: "srow-t" }, sessionTitle(s)), h("span", { class: "srow-m" + (st === "running" ? " run" : st === "needs" ? " needs" : st === "ready" ? " ready" : st === "failed" ? " failed" : "") }, meta),
       inSplit ? null : h("button", { class: "srow-x srow-split", type: "button", title: "Open beside the current chat", "aria-label": "Open " + sessionTitle(s) + " beside the current chat", onClick: (e) => { e.preventDefault(); e.stopPropagation(); sb.openBeside(s.id); } }, icon("layout", 14)),
       st === "running" || st === "needs" ? null : sb.archBtn([termKey(s.id)], true, sessionTitle(s)));
+    // right click (or the context-menu key) on a terminal chat: put it in another project, from a small searchable list of projects with their colours
+    // On a touch screen a long press does the same (iOS Safari never sends contextmenu for a link), and the tap that ends it does not open the chat.
+    if (sb.setChatProject && isTermId(s.id)) {
+      const pick = (at) => openProjectPicker({ at, projects: sb.store.get().projects || [], current: s.project || "", title: "Move \u201c" + sessionTitle(s) + "\u201d to", onPick: (name) => sb.setChatProject(s.id, name) });
+      let hold = 0, held = 0;
+      row.addEventListener("contextmenu", (e) => {
+        e.preventDefault(); if (held && Date.now() - held < 800) return;      // the long press below already opened it
+        const r = row.getBoundingClientRect(); pick(e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: r.left + 16, y: r.bottom });
+      });
+      const stopHold = () => { clearTimeout(hold); hold = 0; };
+      row.addEventListener("touchstart", (e) => {
+        if (e.touches.length !== 1) return stopHold();
+        const t = e.touches[0], at = { x: t.clientX, y: t.clientY };
+        stopHold(); hold = setTimeout(() => { hold = 0; held = Date.now(); pick(at); }, 550);
+      }, { passive: true });
+      row.addEventListener("touchmove", stopHold, { passive: true });
+      row.addEventListener("touchend", (e) => { stopHold(); if (held && Date.now() - held < 2000) { e.preventDefault(); held = 0; } });
+      row.addEventListener("touchcancel", stopHold, { passive: true });
+    }
+    return row;
   }
   return { archBtn, sessionRow };
 }

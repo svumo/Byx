@@ -170,14 +170,25 @@
 
 /* queued follow-ups: messages typed while Claude works, sent when it is idle */
 .tqueue-host:empty, .tqueue-host[hidden] { display: none; }
-.tqueue { margin-bottom: 10px; border: 1px solid var(--line2); border-radius: 14px; background: var(--bg1); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
-.tqueue-h { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; }
-.tqueue-h .btn { height: 32px; }
-.tqueue-t { color: var(--tx3); font-size: 12.5px; min-width: 0; }
-.tqueue-i { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 8px; border-radius: var(--r-m); background: var(--bg2); }
-.tqueue-i.err { border: 1px solid color-mix(in srgb, var(--err) 50%, transparent); }
-.tqueue-x { flex: 1; min-width: 0; font-size: 13px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tqueue-c, .tqueue-n { height: 32px; flex: none; }
+/* the queue is a panel joined to the top of the composer (same width, one outline), compact rows */
+.tqueue { border: 1.5px solid var(--line2); border-bottom: 1px solid var(--line); border-radius: var(--r-l) var(--r-l) 0 0; background: var(--bg2); padding: 8px 8px 6px; display: flex; flex-direction: column; gap: 4px; max-height: min(200px, 30vh); overflow-y: auto; overscroll-behavior: contain; }
+.tqueue-host:not([hidden]) + .composer { border-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+.dock-in:has(.composer:focus-within) .tqueue, .composer:focus-within > .sl { border-color: var(--run); }
+.dock-in:has(.composer:focus-within) .tqueue { border-bottom-color: var(--line); }
+.tqueue-h { display: flex; align-items: center; gap: 8px; padding: 0 4px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); font-size: 11.5px; color: var(--tx3); }      /* a rule between "Clear all" and the per-message buttons */
+.tqueue-h b { font-weight: 600; color: var(--tx2); white-space: nowrap; }
+.tqueue-h .btn { height: 28px; padding: 0 12px; font-size: 12.5px; }
+.tqueue-clr { background: var(--bg3); border-color: var(--line2); color: var(--tx); }      /* Clear all: a solid neutral, apart from the per-message buttons */
+.tqueue-clr:hover { background: var(--line2); }
+.tqueue-t { color: var(--tx3); font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tqueue-i { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 40px; padding: 4px 4px 4px 8px; border-radius: 7px; }
+.tqueue-i:hover { background: var(--bg3); }
+.tqueue-i.err { box-shadow: inset 2px 0 0 var(--err); }
+.tqueue-x { flex: 1; min-width: 0; font-size: 13px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx2); }
+.tqueue-c, .tqueue-n { height: 30px; padding: 0 14px; flex: none; font-size: 12.5px; }
+.tqueue-c { border-color: var(--err); }
+.tqueue-c:hover:not([disabled]) { background: color-mix(in srgb, var(--err) 12%, transparent); }      /* Cancel: red outline (btn--danger), a red tint on hover */
+.tqueue-n + .tqueue-c { margin-left: 2px; }
 
 /* raw terminal */
 .raw { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
@@ -245,6 +256,7 @@
   .tneeds-note-row .btn { min-height: 44px; flex: 1 1 auto; }
   .swrow { min-height: 52px; }
   .tqueue-h .btn, .tqueue-c, .tqueue-n { min-height: 44px; }
+  .tqueue-i { min-height: 52px; gap: 8px; }      /* 44px buttons with room between rows, so a tap lands on the row meant */
   .swap-ra .btn, .tbanner--reauth .btn { min-height: 44px; }
   .swap-foot .btn { min-height: 44px; flex: 1 1 auto; }
   .swtag { display: none; }
@@ -306,10 +318,10 @@
 
 /* ---- the "needs you" card joined to the composer: one framed piece, the card on top (rounded top corners), a hairline, the composer below.
    Tighter than before: a smaller header, slimmer options, the description in the same row's smaller text. The frame is amber while it waits for you. */
-.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not(:empty), > .tflash:not([hidden]))) .tneeds { margin-bottom: 0; border-width: 1.5px; border-bottom: 0; border-radius: var(--r-l) var(--r-l) 0 0; background: var(--bg2); }
-.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not(:empty), > .tflash:not([hidden]))) .composer { border-top-left-radius: 0; border-top-right-radius: 0; border-color: color-mix(in srgb, var(--warn) 50%, transparent); border-top: 1px solid var(--line); }
-.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not(:empty), > .tflash:not([hidden]))):has(.composer:focus-within) .tneeds { border-color: var(--run); }
-.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not(:empty), > .tflash:not([hidden]))) .composer:focus-within { border-color: var(--run); border-top-color: var(--line); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .tneeds { margin-bottom: 0; border-width: 1.5px; border-bottom: 0; border-radius: var(--r-l) var(--r-l) 0 0; background: var(--bg2); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .composer { border-top-left-radius: 0; border-top-right-radius: 0; border-color: color-mix(in srgb, var(--warn) 50%, transparent); border-top: 1px solid var(--line); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))):has(.composer:focus-within) .tneeds { border-color: var(--run); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .composer:focus-within { border-color: var(--run); border-top-color: var(--line); }
 .tneeds { padding: 10px 12px; gap: 8px; max-height: 46vh; overflow-y: auto; scrollbar-width: none; }
 .tneeds::-webkit-scrollbar { display: none; }
 .tneeds-h { gap: 8px; }

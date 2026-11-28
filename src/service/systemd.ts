@@ -62,6 +62,8 @@ export interface UnitInput {
   envFile: string;
   /** servicePath() */
   path: string;
+  /** node arguments before server.js (prestrip.js engineArgs(): the V8 size flags, --require ts-hook.js); none when unset */
+  nodeArgs?: string[];
 }
 
 /** The unit: server.js under node, restarted always (2 s apart, at most 10 starts a minute), owner-only files (UMask), the whole control group stopped together, 65536 open files,
@@ -80,7 +82,7 @@ export function unitText(i: UnitInput): string {
     "[Service]",
     "Type=simple",
     "WorkingDirectory=" + pct(noBreak("the repo folder", i.root)),
-    "ExecStart=" + execWord(i.node) + " " + execWord(path.posix.join(i.root, "server.js")),
+    "ExecStart=" + [i.node, ...(i.nodeArgs || []), path.posix.join(i.root, "server.js")].map(execWord).join(" "),
     "EnvironmentFile=" + pct(noBreak("the environment file", i.envFile)),
     "Environment=" + envAssign("PATH", i.path),
     "Environment=" + envAssign("LANG", "C.UTF-8"),
