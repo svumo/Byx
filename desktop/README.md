@@ -76,7 +76,8 @@ The packages land in `src-tauri/target/release/bundle/deb/` and `.../rpm/`. The 
   `byx-desktop` under `<data>/terminals/tmux`): they outlive an engine crash and an update, and the next engine re-attaches them. Today they outlive a Quit too (the engine detaches them on
   stdin EOF); whether Quit should stop them instead is not decided yet.
 
-- Updates: only when asked ("Check for updates" in the tray). The feed and the public key are in `tauri.conf.json` (`plugins.updater`); the key there
+- Updates: only when asked ("Check for updates" in the tray; the M3 posture, with a per-user NSIS install). The feed is the public releases-only repo
+  `svumo/releases-repo` (the source repo stays private). The feed and the public key are in `tauri.conf.json` (`plugins.updater`); the key there
   now is a **TEST key** that must be replaced before any public release. Releases: `RELEASING.md` and `scripts/release/`.
 
 Not done yet: the "chats are running" question on Quit, the "start at login" setting (off by default), the Tauri isolation pattern, Windows code signing.
