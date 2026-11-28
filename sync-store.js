@@ -10,7 +10,9 @@
 //     remove(deviceId, cli, sid, { by, clear })          the files go and a tombstone stops the record coming back; clear (the Desktop's "Sync again") lifts it, at gen + 1
 //     removeDevice(deviceId, { by, keepTombstones })     every record and picture of a device (tombstoned while the device is still paired)
 //     list() / record(deviceId, cli, sid, { maxBytes })  the console's read-only view (v2/synced.js)
-//   createSyncApi({ store, pairing, readBody, sendJson, writeOk, enabled }) -> { handle(req, res, url, deviceId) }   the HTTP side (server.js, after gate.js let in a sync token)
+//   createSyncApi({ store, pairing, readBody, sendJson, writeOk, enabled, log }) -> { handle(req, res, url, deviceId) }   the HTTP side (server.js, after gate.js let in a sync token);
+//                                                     a storage error while handling is logged and answered 503 storage
+//   createAcceptSwitch({ file, env, onEvent, log })    the console's "Accept synced records" switch (on by default; BYX_SYNC, when set, decides)
 //   limitsFrom(env)                                     the limits from BYX_SYNC_* (docs/SETTINGS.md)
 //
 // Every answer is { ok: true, ... } or { ok: false, code, error, ... } with code one of src/protocol.ts SyncRefusal. The append rule (strawman section 3), per part:
@@ -50,6 +52,29 @@ const readJsonFile = (f, fallback) => { try { const j = JSON.parse(fs.readFileSy
 // Written whole or not at all: a temporary file, then a rename over the old one. Owner-only through the folder (lockDownDir below: inherited on Windows, a default ACL on Linux)
 // and the server's umask 077 (secure-file.js ownerOnlyProcess).
 function writeJsonFile(f, o) { const tmp = f + "." + process.pid + ".tmp"; fs.writeFileSync(tmp, JSON.stringify(o)); fs.renameSync(tmp, f); }
+const DRIFT_MAX = 1000;
+
+// The console's "Accept synced records" switch (Fleet > Synced from devices): on by default, saved in <dir>/accept.json. BYX_SYNC, when set, decides instead
+// (0/off/false/no: off, anything else: on) and the switch only shows what it says.
+//   createAcceptSwitch({ file, env, onEvent, log }) -> { on(), view() -> { on, env }, set(on, by) -> { ok, on } | { ok: false, code, error, status } }
+function createAcceptSwitch({ file, env = "", onEvent = () => {}, log = () => {} } = {}) {
+  const e = String(env == null ? "" : env).trim();
+  const forced = e === "" ? null : !/^(0|off|false|no)$/i.test(e);
+  let saved = true;
+  try { const j = JSON.parse(fs.readFileSync(file, "utf8")); if (j && j.accept === false) saved = false; } catch { /* no file yet (or unreadable): on */ }
+  const on = () => (forced === null ? saved : forced);
+  return {
+    on, view: () => ({ on: on(), env: forced !== null }),
+    set(next, by = "you") {
+      if (forced !== null) return { ok: false, code: "env", error: "BYX_SYNC is set on this Server, so it decides", status: 409 };
+      const was = saved; saved = next === true;
+      try { fs.mkdirSync(path.dirname(file), { recursive: true }); writeJsonFile(file, { accept: saved }); }
+      catch (err) { saved = was; log("sync: could not save the Accept synced records switch: " + String((err && (err.code || err.message)) || err).slice(0, 80)); return { ok: false, code: "storage", error: "could not save the setting", status: 500 }; }
+      if (was !== saved) { try { onEvent({ type: "sync", action: saved ? "accept_on" : "accept_off", by: String(by || "you").slice(0, 80), res: "ok" }); } catch { /* the audit tap must never break this */ } }
+      return { ok: true, on: saved };
+    },
+  };
+}
 const sizeOf = (f) => { try { return fs.statSync(f).size; } catch { return -1; } };
 
 function limitsFrom(env = {}) {
@@ -164,7 +189,7 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
   }
 
   // ---- one chunk
-  const drift = new Set();
+  const drift = new Set();      // "<device>/<record>/<part>" whose resent chunk differed: logged once each, the set emptied past DRIFT_MAX like rateOk's buckets
   function append(d, cli, sid, part, c, info) {
     const bad = idsBad(d, cli, sid) || (!PART_RE.test(String(part || "")) ? "part must be main or sub-<name>" : ""); if (bad) return no(400, "bad_request", bad);
     const ch = c && typeof c === "object" ? c : {};
@@ -181,7 +206,7 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
     } else if (ch.gen < p.gen) return no(409, "stale_gen", "the Server has a newer generation of this part", { gen: p.gen, committed: p.committed });
     else if (ch.gen === p.gen) {
       if (ch.to <= p.committed) {
-        if (p.last && p.last.from === ch.from && p.last.to === ch.to && p.last.sha256 !== ch.sha256 && !drift.has(d + "/" + key + "/" + part)) { drift.add(d + "/" + key + "/" + part); log("sync: a resent chunk of " + key + "/" + part + " differs from the stored one (a newer ruleset on the Desktop?); the stored copy is kept"); }
+        if (p.last && p.last.from === ch.from && p.last.to === ch.to && p.last.sha256 !== ch.sha256 && !drift.has(d + "/" + key + "/" + part)) { if (drift.size >= DRIFT_MAX) drift.clear(); drift.add(d + "/" + key + "/" + part); log("sync: a resent chunk of " + key + "/" + part + " differs from the stored one (a newer ruleset on the Desktop?); the stored copy is kept"); }
         return { ok: true, committed: p.committed, gen: p.gen, duplicate: true };
       }
       if (ch.from !== p.committed) return no(409, "offset", "that chunk does not start where this part ends", { gen: p.gen, committed: p.committed });
@@ -290,7 +315,7 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
       const t = tombs(d);
       for (const e of fs.readdirSync(devDir(d), { withFileTypes: true })) {
         const m = /^(claude|codex|copilot)-(.+)$/.exec(e.name); if (!e.isDirectory() || !m) continue;
-        const cur = cursorOf(d, e.name), gen = Math.max(0, ...Object.values(cur.parts).map((p) => p.gen || 0));
+        const cur = cursorOf(d, e.name), gen = Math.max(0, ...Object.values(cur.parts).map((p) => p.gen || 0), ...Object.values(cur.old).map((p) => p.gen || 0));      // as remove(): after a crash mid-rotation the kept generation is in old
         fs.rmSync(path.join(devDir(d), e.name), { recursive: true, force: true }); t.keys[e.name] = { gen, at: now(), by: one(by, 80) }; delete t.reopened[e.name]; n++;
       }
       fs.rmSync(imgDir(d), { recursive: true, force: true });
@@ -352,7 +377,7 @@ function createSyncStore({ dir, limits = {}, now = Date.now, onEvent = () => {},
 // ---- HTTP (server.js hands this every request gate.js let in as route "sync": a paired device's sync-scope token, Tailscale identity checked). The device is the token's, never the URL's.
 const REC = /^\/api\/v2\/sync\/records\/([a-z]+)\/([^/]+)(?:\/(meta|parts\/([^/]+)))?$/;
 const IMG = /^\/api\/v2\/sync\/images\/([^/]+)$/;
-function createSyncApi({ store, pairing = null, readBody, sendJson, writeOk = () => false, enabled = () => true, now = Date.now }) {
+function createSyncApi({ store, pairing = null, readBody, sendJson, writeOk = () => false, enabled = () => true, now = Date.now, log = () => {} }) {
   const buckets = new Map();      // deviceId -> { tokens, at }
   function rateOk(d) {
     const t = now(), b = buckets.get(d) || { tokens: RATE_BURST, at: t };
@@ -363,7 +388,16 @@ function createSyncApi({ store, pairing = null, readBody, sendJson, writeOk = ()
   }
   const answer = (res, r) => { const { status, ...body } = r; return sendJson(res, r.ok ? 200 : status || 400, body); };
   const refuse = (res, status, code, error, extra = {}) => sendJson(res, status, { ok: false, code, error, ...extra });
+  // A storage error (ENOSPC, EPERM, EBUSY on a Windows rename) in append, putImage, the cursor or the tombstones: logged, and the Desktop is told 503 storage (it retries later),
+  // never left hanging on an unhandled rejection.
   async function handle(req, res, url, d) {
+    try { return await handleOne(req, res, url, d); } catch (e) {
+      log("sync: a request failed (" + String((e && (e.code || e.message)) || e).slice(0, 80) + "): answered 503 storage");
+      if (!res.headersSent) { try { return refuse(res, 503, "storage", "the Server could not store that: try again later"); } catch { /* the socket is gone */ } }
+      try { res.end(); } catch { /* the socket is gone */ }
+    }
+  }
+  async function handleOne(req, res, url, d) {
     if (!d) return refuse(res, 401, "token_expired", "a sync access token is needed");
     if (!enabled()) return refuse(res, 403, "sync_disabled", "this Server is not accepting Sync");
     if (String(req.headers["byx-sync"] || "") !== "1") return refuse(res, 426, "unsupported_version", "send Byx-Sync: 1", { versions: [1] });
@@ -403,4 +437,4 @@ function createSyncApi({ store, pairing = null, readBody, sendJson, writeOk = ()
   return { handle };
 }
 
-module.exports = { createSyncStore, createSyncApi, limitsFrom, DEFAULTS, CLIS, SID_RE, PART_RE, SHA_RE, IMAGE_TYPES, CHUNK_BODY, META_BODY, IMAGE_MAX, RATE_BURST, RATE_PER_S, MAX_LINES };
+module.exports = { createSyncStore, createSyncApi, createAcceptSwitch, limitsFrom, DEFAULTS, CLIS, SID_RE, PART_RE, SHA_RE, IMAGE_TYPES, CHUNK_BODY, META_BODY, IMAGE_MAX, RATE_BURST, RATE_PER_S, MAX_LINES };

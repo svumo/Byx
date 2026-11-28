@@ -157,6 +157,31 @@ test("the Sync API's edges: no device, Sync switched off, another version, an en
   assert.equal((await call(api, "devBBBBBBBB")).status, 200, "one device's burst does not slow another");
 });
 
+test("the console's Accept synced records switch: on by default, switched off and on (audited); with BYX_SYNC set it only shows what the env says", { timeout: 120000 }, async (t) => {
+  const s = await startServer(t, { prefix: "byx-syncacc-" });
+  assert.deepEqual((await s.req("GET", "/api/v2/synced")).json.accept, { on: true, env: false });
+  const off = await s.req("POST", "/api/v2/synced/accept", J, JSON.stringify({ on: false })); assert.equal(off.status, 200, off.body); assert.deepEqual(off.json.accept, { on: false, env: false });
+  assert.equal((await s.req("POST", "/api/v2/synced/accept", J, JSON.stringify({ on: "no" }))).status, 400);
+  assert.equal((await request(s.port, "POST", "/api/v2/synced/accept", { ...DESK, ...J }, JSON.stringify({ on: true }))).status, 401, "not without the console's unlock");
+  assert.equal((await s.req("POST", "/api/v2/synced/accept", J, JSON.stringify({ on: true }))).json.accept.on, true);
+  const audit = (await s.req("GET", "/api/v2/security")).json.audit.map((e) => e.what);
+  assert.ok(audit.some((w) => /Accept synced records switched off/.test(w)) && audit.some((w) => /Accept synced records switched on/.test(w)), JSON.stringify(audit));
+  const e = await startServer(t, { prefix: "byx-syncacc2-", env: { BYX_SYNC: "off" } });
+  assert.deepEqual((await e.req("GET", "/api/v2/synced")).json.accept, { on: false, env: true });
+  const no = await e.req("POST", "/api/v2/synced/accept", J, JSON.stringify({ on: true })); assert.equal(no.status, 409); assert.equal(no.json.code, "env");
+});
+
+test("a storage error while handling (ENOSPC on append) is logged and answered 503 storage, never a hanging request", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-syncerr-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const real = createSyncStore({ dir: path.join(dir, "sync"), diskFree: () => null }), logs = [];
+  const store = { ...real, append() { throw Object.assign(new Error("no space left on device, write"), { code: "ENOSPC" }); } };
+  const api = createSyncApi({ store, readBody, sendJson, writeOk: () => true, log: (s) => logs.push(s) });
+  const r = await call(api, "devAAAAAAAA", { method: "POST", url: "/api/v2/sync/records/claude/" + SID + "/parts/main", headers: { "x-byx": "1", "content-type": "application/json" }, body: JSON.stringify(chunk(0, 0, ["{}"])) });
+  assert.equal(r.status, 503); assert.equal(r.json.code, "storage");
+  assert.ok(logs.some((s) => /ENOSPC/.test(s)), JSON.stringify(logs));
+  assert.equal((await call(api, "devAAAAAAAA")).status, 200, "the next request is answered as usual");
+});
+
 test("the console's synced view shows a synced picture by its hash (the Claude reader keeps it), only as the type it was stored as, never anything else", async (t) => {
   const { createSynced } = require("../v2/synced");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-syncimg-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

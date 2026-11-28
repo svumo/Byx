@@ -15,6 +15,9 @@ test("cleanSynced keeps well-formed devices and records (newest first, each name
   assert.deepEqual(c.devices.map((d) => [d.id, d.name, d.paired]), [["devAAAAAAAA", "Laptop", true], ["devBBBBBBBB", "Unknown device", false]]);
   assert.deepEqual(c.records.map((r) => [r.cli, r.deviceName, r.title || r.name]), [["codex", "Laptop", "new"], ["claude", "Laptop", "old"]], "unknown devices and CLIs are dropped");
   assert.deepEqual(cleanSynced(null), { devices: [], records: [] }); assert.deepEqual(cleanSynced({ ok: false }), { devices: [], records: [] });
+  assert.equal(c.accept, undefined, "no switch in the answer (a desktop profile): none shown");
+  assert.deepEqual(cleanSynced({ ok: true, accept: { on: false, env: true } }).accept, { on: false, env: true });
+  assert.deepEqual(cleanSynced({ ok: true, accept: {} }).accept, { on: true, env: false }, "on unless the Server says off");
 });
 
 test("a record's route: #/synced/<device>~<cli>~<sid>, parsed back by parseRoute and parseSyncedId; anything else is not a record", async () => {

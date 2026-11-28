@@ -108,7 +108,9 @@ export function createCreate(d: CreateDeps) {
     const r = synced.read(String(m.deviceId || ""), String(m.cli || ""), String(m.sid || ""), { messages: HANDOFF_READ });
     if (!r.ok) throw bad(r.error || "no such synced record", r.code === "bad_request" ? "bad_request" : "failed");
     const chat = r.chat;
-    const cwd = home, fellBack = true;
+    // the record's folder when this Server has it and the folder rule lets it in (home, or inside a project Byx lists); else the home folder, and the note says so
+    let cwd = "", fellBack = false;
+    try { if (!chat.cwd) throw new Error("none"); cwd = cwdFor({ cwd: chat.cwd }); if (!dirExists(cwd)) throw new Error("gone"); } catch { cwd = home; fellBack = true; }
     if (!cwd) throw bad("there is no folder to start the terminal in", "failed");
     const account = m.account ? String(m.account) : d.defaultAccount() || "";
     const text = syncedHandoffText(chat, { n: HANDOFF_TURNS, fellBack });

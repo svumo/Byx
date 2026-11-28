@@ -1,10 +1,12 @@
 "use strict";
 // The console's read-only view of Sync (spec 8, "On the Server"): the Session records paired Byx Desktops sent (sync-store.js), as a "Synced from devices" group in Fleet
-// and a read-only chat. Nothing here runs, resumes or opens a record: a record's folder is the Desktop's, never used as a cwd here, and its text is drawn as text.
+// and a read-only chat. Nothing here runs, resumes or opens a record by itself, and its text is drawn as text. "Continue here" starts in the record's folder only when the same
+// path passes the terminal bridge's folder rule on this Server (home, or inside a project Byx lists) and exists; else in the home folder.
 //   GET  /api/v2/synced                                   the devices (name, paired or not, last sync, records, space used of the limit) and every record's meta
 //   GET  /api/v2/synced/record?device=&cli=&sid=&limit=   one record as the earlier-chat message list (the same transcript readers as live chats, src/terminals/transcript/)
 //   GET  /api/v2/synced/image?device=&sha=                 a picture of that device, by its SHA-256 (PNG, JPEG, GIF or WebP only, the type checked again by its bytes; never SVG):
 //                                                          nosniff and a sandbox CSP, so even a picture a browser misreads cannot run anything; no-store, so a deleted one is gone
+//   POST /api/v2/synced/accept         { on }                   the "Accept synced records" switch (on by default; refused 409 env while BYX_SYNC decides); audited
 //   POST /api/v2/synced/delete         { deviceId, cli, sid }   the files go and a tombstone stops the record coming back (the Desktop is told 410 on its next append)
 //   POST /api/v2/synced/delete-device  { deviceId }             every record and picture of a device (tombstoned while it is still paired; a revoked device's folder goes whole)
 //   POST /api/v2/synced/continue       { deviceId, cli, sid, account? }   "Continue here in a new chat": a NEW chat on this Server that starts with a short note of the last turns
@@ -51,7 +53,7 @@ function messagesOf(items, { has = () => false } = {}) {
   return out;
 }
 
-function createSynced({ store, pairing = null, sendJson, needPost, readJson, loginOf = () => "", audit = () => {}, bridge = () => null, log = () => {} }) {
+function createSynced({ store, accept = null, pairing = null, sendJson, needPost, readJson, loginOf = () => "", audit = () => {}, bridge = () => null, log = () => {} }) {
   const paired = (id) => !!(pairing && pairing.has && pairing.has(id));
   const pairedName = (id) => { const d = pairing && pairing.get ? pairing.get(id) : null; return (d && d.name) || ""; };
   const nameOf = (id, fallback) => pairedName(id) || fallback || "Unknown device";
@@ -72,7 +74,14 @@ function createSynced({ store, pairing = null, sendJson, needPost, readJson, log
   const api = createRoutes({ send: sendJson, needPost, onError: (res, e) => sendJson(res, /bad json|too large/.test(String(e && e.message)) ? 400 : 500, { ok: false, error: String((e && e.message) || e).slice(0, 160) }) });
   api.get("/api/v2/synced", (req, res) => {
     const l = store.list();
-    return sendJson(res, 200, { ok: true, ...l, devices: l.devices.map((d) => ({ ...d, name: nameOf(d.id, d.name), paired: paired(d.id) })) });
+    return sendJson(res, 200, { ok: true, ...l, devices: l.devices.map((d) => ({ ...d, name: nameOf(d.id, d.name), paired: paired(d.id) })), ...(accept ? { accept: accept.view() } : {}) });
+  });
+  api.post("/api/v2/synced/accept", async (req, res) => {
+    const j = await readJson(req, 512);
+    if (!accept) return sendJson(res, 501, { ok: false, error: "Sync is not available on this server" });
+    if (!j || typeof j.on !== "boolean") return sendJson(res, 400, { ok: false, error: "on must be true or false" });
+    const r = accept.set(j.on, loginOf(req) || "you");
+    return sendJson(res, status(r), { ...strip(r), accept: accept.view() });
   });
   api.get("/api/v2/synced/record", (req, res, url) => {
     const q = url.searchParams, r = readChat(q.get("device"), q.get("cli"), q.get("sid"), { messages: +q.get("limit") || MAX_MESSAGES });

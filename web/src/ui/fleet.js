@@ -4,7 +4,7 @@ import { byxText } from "../lib/brand.js";
 import { projColor } from "../lib/projColor.js";
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { chip, armedButton, button, segmented, statusDot, modal, menuButton } from "../components.js";
+import { chip, armedButton, button, segmented, statusDot, modal, menuButton, switchEl } from "../components.js";
 import { createArms } from "../lib/armed.js";
 import { relTime, duration, projectOf, baseName, accountColor, groupSessions } from "../lib/group.js";
 import { buildAgents, groupAgents, fleetCounts, filterAgents, filterCounts, FLEET_STATES, syncFleetFilters, sharedSummary, STATUS_LABEL, stopTarget, liveSet, stopAllMessage, capacityText, closedWhy } from "../lib/fleet.js";
@@ -272,9 +272,20 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
   // state, so there is no Stop, Resume or take-over here. "Delete this device's records" empties it (a device still paired cannot send them back by itself).
   function drawSynced(st) {
     const sy = st.synced || { devices: [], records: [] };
-    if (!sy.devices.length) return;
+    if (!sy.devices.length && !sy.accept) return;
+    // "Accept synced records" (on by default): off refuses every paired device's Sync; what is here stays. With BYX_SYNC set the env decides and the switch only shows it.
+    let accept = null;
+    if (sy.accept) {
+      const sw = switchEl({ checked: sy.accept.on, label: "Accept synced records", onChange: async (v) => {
+        const r = await postJson("/api/v2/synced/accept", { on: v });
+        say(r && r.ok ? (v ? "Synced records are accepted again." : "Sync from paired devices is refused now. The records already here stay.") : (r && r.error) || "Could not change it."); refreshSynced();
+      } });
+      if (sy.accept.env) { sw.disabled = true; sw.setAttribute("aria-disabled", "true"); }
+      accept = h("label", { class: "fl-accept", title: sy.accept.env ? "BYX_SYNC is set here, so it decides" : "Paired devices may sync their chats here" }, sw, h("span", null, "Accept synced records"));
+    }
     const sec = h("section", { class: "fl-group fl-synced", "aria-label": "Synced from devices" },
-      h("div", { class: "fl-gh" }, h("span", { class: "gi", style: { color: "var(--tx3)" } }, icon("folder", 16)), h("b", null, "Synced from devices"), h("span", { class: "grow" }), h("span", { class: "shared" }, "Read-only copies")));
+      h("div", { class: "fl-gh" }, h("span", { class: "gi", style: { color: "var(--tx3)" } }, icon("folder", 16)), h("b", null, "Synced from devices"), h("span", { class: "grow" }), accept, h("span", { class: "shared" }, "Read-only copies")));
+    if (!sy.devices.length) sec.append(h("p", { class: "empty-note" }, "No device has synced here yet."));
     for (const d of sy.devices) {
       const recs = recordsOf(sy.records, d.id);
       const del = armedButton({ label: "Delete this device's records", confirmLabel: "Confirm delete", variant: "ghost", arms, armKey: "synced-device:" + d.id, onConfirm: async () => {

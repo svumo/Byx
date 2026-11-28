@@ -51,7 +51,7 @@ export function createSyncedChatView({ getState, nav, refreshSynced = () => {}, 
     const id = curId, r = await postJson("/api/v2/synced/continue", { ...p, account, rid: "sc" + Date.now() });
     busy = false;
     if (r && r.ok && r.terminal && r.terminal.id) {
-      if (r.handoff && r.handoff.folderFellBack) noteFor(r.terminal.id, "", "The synced chat's folder is on the other device, so this chat started in your home folder. The hand-off note says where it was working.");
+      if (r.handoff && r.handoff.folderFellBack) noteFor(r.terminal.id, "", "The synced chat's folder is not on this Server (or is not a project here), so this chat started in your home folder. The hand-off note says where it was working.");
       if (curId === id) nav("#/sessions/" + encodeURIComponent(r.terminal.id)); return;
     }
     err = (r && r.error) || "Could not start the chat"; if (curId === id) drawBanner();

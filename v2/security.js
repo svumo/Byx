@@ -111,6 +111,8 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
       case "started": return record({ kind: "sync", what: "Sync started from " + dev + ": its first record arrived", who: ONE(e.device, 80) || "a device", res: "ok" });
       case "deleted": return record({ kind: "sync", what: "A synced record from " + dev + " was deleted" + (e.by === "the device" ? " by the device" : "") + "; it will not come back by itself", who: ONE(e.by, 80) || "you", res: "ok" });
       case "device_deleted": return record({ kind: "sync", what: "Every synced record from " + dev + " was deleted (" + (+e.records || 0) + ")", who: ONE(e.by, 80) || "you", res: "ok" });
+      case "accept_on": return record({ kind: "sync", what: "Accept synced records switched on: paired devices may sync to this Server", who: ONE(e.by, 80) || "you", res: "ok" });
+      case "accept_off": return record({ kind: "sync", what: "Accept synced records switched off: paired devices' Sync is refused (records already here stay)", who: ONE(e.by, 80) || "you", res: "ok" });
       case "resumed": return record({ kind: "sync", what: "Sync again: a record deleted here may come back from " + dev, who: ONE(e.device, 80) || "a device", res: "info" });
       case "stopped": if (limited("stopped|" + e.why)) return null; return record({ kind: "sync", what: "Sync paused for " + dev + ": " + (SYNC_STOPPED[e.why] || "refused"), who: ONE(e.device, 80) || "a device", res: "blocked" });
       case "redacted": if (limited("redacted")) return null; return record({ kind: "sync", what: "Secrets redacted on arrival from " + dev + " (" + (+e.count || 0) + "): the Desktop should have caught them", who: ONE(e.device, 80) || "a device", res: "info" });

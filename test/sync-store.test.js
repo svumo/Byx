@@ -4,7 +4,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createSyncStore, limitsFrom, DEFAULTS } = require("../sync-store");
+const { createSyncStore, createAcceptSwitch, limitsFrom, DEFAULTS } = require("../sync-store");
 const { sha256 } = require("../sync-redact");
 
 const DEV = "devAAAAAAAA", DEV2 = "devBBBBBBBB", SID = "0b0e6c2a-1111-4222-8333-444455556666", SID2 = "0b0e6c2a-1111-4222-8333-444455556667";
@@ -194,4 +194,34 @@ test("the space used is counted again from the disk after a restart; the folder 
   const used = s.quota(DEV).used; assert.ok(used > png.length);
   assert.equal(mk().quota(DEV).used, used);
   if (process.platform !== "win32") assert.equal(fs.statSync(dir).mode & 0o077, 0, "<data>/sync is owner-only");
+});
+
+test("delete a paired device's records after a crash mid-rotation: the tombstone takes the kept generation in old too, so an old chunk cannot bring the text back", (t) => {
+  const { s, part, mk } = rig(t);
+  s.append(DEV, "claude", SID, "main", chunk(1, 0, [line(1)]), INFO);
+  s.append(DEV, "claude", SID, "main", chunk(4, 0, [line(2), line(3)]), INFO);
+  // the files moved for a gen-5 chunk that never finished: gen 4 sits in old, the part has not started
+  const oldFile = part().replace(/main\.jsonl$/, "main.old.jsonl"); try { fs.unlinkSync(oldFile); } catch {} fs.renameSync(part(), oldFile);
+  const cf = path.join(path.dirname(part()), "cursor.json"), c = JSON.parse(fs.readFileSync(cf, "utf8"));
+  c.old.main = { gen: 4, committed: c.parts.main.committed, storedBytes: c.parts.main.storedBytes }; delete c.parts.main; fs.writeFileSync(cf, JSON.stringify(c));
+  const s2 = mk(); assert.equal(s2.removeDevice(DEV, { by: "you", keepTombstones: true }).ok, true);
+  assert.equal(s2.state(DEV).tombstoned.find((x) => x.sid === SID).gen, 4, "the gen kept in old counts");
+  assert.equal(s2.remove(DEV, "claude", SID, { clear: true }).gen, 5, "Sync again starts above it");
+});
+
+test("the Accept synced records switch: on by default, saved, audited when it changes; BYX_SYNC decides when set and the switch then refuses", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-accept-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "sync", "accept.json"), events = [];
+  const a = createAcceptSwitch({ file, onEvent: (e) => events.push(e) });
+  assert.deepEqual(a.view(), { on: true, env: false });
+  assert.deepEqual(a.set(false, "me@example.com"), { ok: true, on: false }); assert.equal(a.on(), false);
+  assert.equal(createAcceptSwitch({ file }).on(), false, "kept across a restart");
+  a.set(false); assert.equal(events.length, 1, "no line when nothing changed");
+  assert.deepEqual(events[0], { type: "sync", action: "accept_off", by: "me@example.com", res: "ok" });
+  a.set(true); assert.equal(createAcceptSwitch({ file }).on(), true); assert.equal(events[1].action, "accept_on");
+  for (const [env, on] of [["0", false], ["off", false], ["1", true], ["on", true]]) {
+    const e = createAcceptSwitch({ file, env }); assert.deepEqual(e.view(), { on, env: true }, env);
+    const r = e.set(!on); assert.equal(r.ok, false); assert.equal(r.code, "env"); assert.equal(e.on(), on);
+  }
+  assert.equal(createAcceptSwitch({ file, env: "  " }).view().env, false, "an empty BYX_SYNC leaves it to the switch");
 });

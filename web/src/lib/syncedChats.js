@@ -18,7 +18,8 @@ export function parseSyncedId(id) {
 
 const str = (v, n) => String(v == null ? "" : v).slice(0, n);
 const num = (v) => (Number.isFinite(+v) && +v > 0 ? +v : 0);
-/** The server's answer -> { devices, records }: only well-formed rows; records newest first, each with its device's name. A desktop profile (no answer) is empty. */
+/** The server's answer -> { devices, records, accept? }: only well-formed rows; records newest first, each with its device's name. A desktop profile (no answer) is empty.
+ *  accept (a Server only): the "Accept synced records" switch, { on, env } (env: BYX_SYNC decides, so the switch only shows it). */
 export function cleanSynced(j) {
   if (!j || !j.ok) return { devices: [], records: [] };
   const devices = (Array.isArray(j.devices) ? j.devices : []).filter((d) => d && typeof d.id === "string" && d.id)
@@ -27,7 +28,8 @@ export function cleanSynced(j) {
   const records = (Array.isArray(j.records) ? j.records : []).filter((r) => r && names.has(r.deviceId) && /^(claude|codex|copilot)$/.test(r.cli) && typeof r.sid === "string")
     .map((r) => ({ deviceId: r.deviceId, deviceName: names.get(r.deviceId), cli: r.cli, sid: r.sid, name: str(r.name, 120), title: str(r.title, 200), cwd: str(r.cwd, 1000), model: str(r.model, 120), turns: num(r.turns), ended: r.ended === true, bytes: num(r.bytes), lastActiveAt: num(r.lastActiveAt), syncedAt: num(r.syncedAt) }))
     .sort((a, b) => (b.lastActiveAt || b.syncedAt) - (a.lastActiveAt || a.syncedAt));
-  return { devices, records };
+  const accept = j.accept && typeof j.accept === "object" ? { accept: { on: j.accept.on !== false, env: j.accept.env === true } } : {};
+  return { devices, records, ...accept };
 }
 
 export const syncedTitle = (r) => (r && (r.title || r.name || baseName(r.cwd))) || "Synced chat";
