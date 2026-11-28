@@ -57,8 +57,9 @@ every crate and takes several minutes. `cargo test` in `src-tauri/` runs the she
   says so and it stays down.
 - Quit (the tray's "Quit Byx", or Settings > This app in the window) first asks the engine how many chats run (`GET /api/local/running`, desktop
   only) and, when any do, asks "N chats are running. Quit stops them." (Quit / Cancel; on macOS and Linux "them too", since tmux would otherwise
-  keep them). Then it closes the engine's stdin, waits up to 3 s for it to stop, then kills it. On end of stdin the engine stops its chats (tmux
-  sessions included) before it exits. On Windows the engine runs in a job object, so its PTYs end with it, and the engine ends if the shell dies.
+  keep them). Then it writes the line `quit` to the engine's stdin and closes it, waits up to 3 s for it to stop, then kills it. On that
+  line the engine stops its chats (tmux sessions included) before it exits. Only this confirmed Quit sends `quit`: any other exit of the app (or an
+  update) only closes stdin, so tmux chats keep running. On Windows the engine runs in a job object, so its PTYs end with it, and the engine ends if the shell dies.
 - Start at login, in the tray: off by default; the tray's check item and Settings > This app turn it on or off (the official autostart plugin:
   the HKCU Run key on Windows, a LaunchAgent on macOS, an XDG autostart entry on Linux, each starting Byx with `--tray`).
 - The window may call three of the shell's commands and nothing else (`build.rs` lists them, `capabilities/default.json` grants them):
@@ -74,7 +75,8 @@ every crate and takes several minutes. `cargo test` in `src-tauri/` runs the she
   `default-src`, which a `frame-src` overrides, so it has to be named there.
 - First run (desktop only): New chat shows which of claude, codex and copilot are installed (`GET /api/v2/clis`, `src/desktop/clis.ts`), with the
   official install command and link for a missing one and "Check again"; nothing is installed. The first chat needs a folder picked on purpose.
-- Updates: only when asked ("Check for updates" in the tray). The feed and the public key are in `tauri.conf.json` (`plugins.updater`); the key there
+- Updates: only when asked ("Check for updates" in the tray; the M3 posture, with a per-user NSIS install). The feed is the public releases-only repo
+  `svumo/releases-repo` (the source repo stays private). The feed and the public key are in `tauri.conf.json` (`plugins.updater`); the key there
   now is a **TEST key** that must be replaced before any public release. Releases: `RELEASING.md` and `scripts/release/`.
 
 

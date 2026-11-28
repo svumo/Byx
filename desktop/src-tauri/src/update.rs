@@ -89,7 +89,7 @@ mod tests {
     fn the_committed_updater_config_is_strict() {
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let c: tauri_plugin_updater::Config = serde_json::from_value(conf["plugins"]["updater"].clone()).unwrap();
-        assert_eq!(c.endpoints.iter().map(|u| u.as_str()).collect::<Vec<_>>(), ["https://github.com/svumo/Byx/releases/download/desktop-updates/latest.json"]);
+        assert_eq!(c.endpoints.iter().map(|u| u.as_str()).collect::<Vec<_>>(), ["https://github.com/svumo/releases-repo/releases/download/desktop-updates/latest.json"]);
         assert!(c.require_signed_version);
         assert!(!c.allow_downgrades);
         assert!(!c.dangerous_insecure_transport_protocol && !c.dangerous_accept_invalid_certs && !c.dangerous_accept_invalid_hostnames);

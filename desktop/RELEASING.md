@@ -7,12 +7,28 @@ step, on the machines named in their own config. Run every step with `--dry-run`
 Status: the tooling is in place with a **TEST update key** (see "Update key"). Windows code signing is not chosen yet, so builds are unsigned and go
 out only as GitHub pre-releases named "Byx Desktop Preview <version>".
 
+## Where releases live
+
+The Byx source repo stays private. The in-app updater reads GitHub Releases without a token, so everything the app downloads lives in a separate
+**public, releases-only** repo: `svumo/releases-repo` (it holds no source; it does not exist yet and must be made, public, with only a README, before
+the first public release). `repo` in the release config names it; `gitUrl` names the source repo the build hosts clone. The config refuses the
+source repo as `repo`. Each preview pre-release there reuses the shared tag name `v<version>` (the tag itself is made in the source repo by the
+normal Byx release; in the releases repo `gh` makes the same name on its default branch), and the `desktop-updates` feed release lives there too.
+
+## Update posture for M3 (owner decision)
+
+- **Manual checks only.** The app checks for updates only when the person picks "Check for updates" in the tray; there is no background check yet.
+  When an update is found the person is asked, and on yes it installs at once (stopping running chats, as described below). Spec section 11's
+  on-by-default check with an off switch, installing on quit or when no chat runs, is later work.
+- **Per-user NSIS install.** The Windows installer installs for the current user (`bundle.windows.nsis.installMode` is `currentUser`): no admin
+  prompt, the app lives under the user's local app data. Spec section 6's per-machine install comes later, with code signing.
+
 ## How updates reach people
 
-- The app reads one fixed feed: `https://github.com/svumo/Byx/releases/download/desktop-updates/latest.json` (`plugins.updater.endpoints` in
+- The app reads one fixed feed: `https://github.com/svumo/releases-repo/releases/download/desktop-updates/latest.json` (`plugins.updater.endpoints` in
   `desktop/src-tauri/tauri.conf.json`). `desktop-updates` is a pre-release that holds only `latest.json`, so it is never `/releases/latest` and a
   Server-only release can never break Desktop updates.
-- `latest.json` names the artefacts inside the version's own release (`v<version>`), with their Ed25519 signatures. It is replaced only by
+- `latest.json` names the artefacts inside the version's own pre-release (`v<version>`, in the same releases repo), with their Ed25519 signatures. It is replaced only by
   `promote`, and only after the smoke test passed for that exact file. It always carries every OS the build hosts make.
 - The app checks only when the person picks "Check for updates" in the tray, from Rust (the window has no updater permission). It refuses:
   - a version that is not newer than the installed one, equal included (no downgrade, no replay): the updater's own comparison plus the shell's
@@ -35,7 +51,8 @@ out only as GitHub pre-releases named "Byx Desktop Preview <version>".
    - `macos` (later, milestone M7): the Mac VM; `arch` `x86_64` or `aarch64`; `path` for a user-space Rust and Node.
    - optional `cargoTargetDir`: a Rust build cache kept between releases (much faster); `gitUrl` may be a mirror or a git bundle path on the hosts.
 2. **Update key** (see below): made offline, `updateKey.path` in the config points at it on the key machine. The build hosts never hold it.
-3. The repo (or a releases repo) must be **public** before the first update works: the updater reads Releases without a token.
+3. The releases repo (`svumo/releases-repo`, "Where releases live") must exist and be **public** before the first update works: the updater reads
+   Releases without a token. The build hosts clone the private source repo, so they need read access to it (`gitUrl` may also be a mirror or bundle).
 
 ## Each release
 
@@ -48,7 +65,7 @@ first; these scripts never create a tag.
 | `build all --run` | each build host over ssh | fresh clone of the tag, `npm ci`, `scripts/assemble.js`, `tauri build` (Windows NSIS; Linux deb + rpm; macOS app), artefacts copied into `local/release/<version>/` under fixed names, the host folder removed. Prints each file's sha256 and size. |
 | `sign --run` | the key machine (the person, never an agent) | `tauri signer sign --app-version <version>` for every artefact (asks for the key password, or reads `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), then every `.sig` is checked against the pubkey in tauri.conf.json and for the version it names |
 | `manifest --run` | anywhere | `latest.json` with every platform, and `SHA256SUMS` |
-| `prerelease --run` | anywhere with `gh` | a **pre-release** "Byx Desktop Preview <version>" on the existing tag with the artefacts, `.sig` files, `latest.json` and `SHA256SUMS`. Refuses if the tag already has a release. Nobody's app sees it yet. |
+| `prerelease --run` | anywhere with `gh` | a **pre-release** "Byx Desktop Preview <version>" in the releases repo, under the shared tag name, with the artefacts, `.sig` files, `latest.json` and `SHA256SUMS`. Refuses if the tag already has a release. Nobody's app sees it yet. |
 | smoke test | a test machine | below |
 | `promote --run` | anywhere with `gh` | refuses without a passed smoke test for this exact `latest.json`; fetches the served `latest.json` and refuses unless the new version is newer; replaces `latest.json` on `desktop-updates` (made on the first promote), reads it back, removes `smoke-feed.json` from the pre-release |
 
@@ -121,7 +138,7 @@ The app trusts exactly one public key, the one it was built with. To move to a n
   release with the new public key, publish it as a normal download, and tell people to install it by hand (it installs over the old version and
   keeps their data). From then on that key signs. This is why the key has an offline backup.
 - **Leaked**: treat it as compromised at once. Whoever has it can sign an update that installed apps accept, but only if they can also serve it
-  from the feed (`desktop-updates` on GitHub). So: secure the GitHub account (and any token with release rights), check `desktop-updates/latest.json`
+  from the feed (`desktop-updates` in the releases repo). So: secure the GitHub account (and any token with release rights), check `desktop-updates/latest.json`
   and every release asset against `SHA256SUMS`, make a new key, and ship a rotation release (as above, signed with the leaked key one last time if
   no attacker release is out, otherwise as for a lost key). Say so in the release notes and SECURITY.md.
 
@@ -157,7 +174,7 @@ Linked Server.
 
 ## What the tooling does not do yet
 
-- Windows code signing (route deferred: spec 16), and the per-machine NSIS install (`installMode` is still `currentUser`).
+- Windows code signing (route deferred: spec 16), and the per-machine NSIS install (`installMode` is `currentUser` for M3, see "Update posture").
 - The macOS build is wired (`app` bundle, `.app.tar.gz`) but untested until M7; macOS ships unsigned or ad-hoc at first.
-- A background update check (with an off switch): the app checks only when asked. Installing "on quit or when no chat runs" needs the running-chat
+- A background update check (with an off switch): for M3 the app checks only when asked (see "Update posture"). Installing "on quit or when no chat runs" needs the running-chat
   count the Quit question uses.
