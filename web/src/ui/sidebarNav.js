@@ -2,7 +2,7 @@
 // that tucks the list away (its height is kept in this browser).
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { localLiveCounts } from "../lib/machines.js";
+import { isLive } from "../lib/group.js";
 import { navHeight, dragNav } from "../lib/layout.js";
 
 export const NAV = [
@@ -39,7 +39,8 @@ export function createSidebarNav() {
   });
 
   function navItem(n, st, route) {
-    const { running, alive } = localLiveCounts(st.sessions);      // this computer's chats only: a Linked Server's rows (loc) are not counted, as in Fleet
+    const own = st.sessions.filter((s) => !s.loc);      // this computer's chats only: a Linked Server's rows carry loc and are not counted, as in Fleet's "This computer · N live"
+    const running = own.filter((s) => s.running).length, alive = own.filter(isLive).length;
     const text = alive + " live" + (running ? " · " + running + " working" : "");
     // The "N live" badge is its own link (a link inside a link is not valid): it opens Fleet already filtered to live agents. Fleet reads this key for its state filter.
     const badge = n.dest === "fleet" && alive ? h("a", { class: "nbadge nbadge--live", href: "#/fleet", title: alive + " running or resting on this machine. Show them in Fleet", "aria-label": text + ". Show live agents in Fleet",

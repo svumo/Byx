@@ -271,11 +271,14 @@ test("split view: a Server's saved chats wait only until the provider's first pu
 });
 
 test("the Fleet nav badge counts this computer's chats only, never a Linked Server's rows", async () => {
-  const M = await load("machines.js");
+  const G = await load("group.js");
+  const nav = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "sidebarNav.js"), "utf8");
+  assert.match(nav, /const own = st\.sessions\.filter\(\(s\) => !s\.loc\);/);
+  assert.match(nav, /const running = own\.filter\(\(s\) => s\.running\)\.length, alive = own\.filter\(isLive\)\.length;/);
+  assert.ok(!/st\.sessions\.filter\(isLive\)|st\.sessions\.filter\(\(s\) => s\.running\)/.test(nav), "nothing counts every row");
+  // the same rule, run on rows like the sidebar's (remote rows carry loc)
   const rows = [{ id: "t1", alive: true, running: true }, { id: "t2", alive: true }, { id: "t3", alive: false },
     { id: "studio~t1", alive: true, running: true, loc: "Studio" }, { id: "studio~t2", alive: true, loc: "Studio" }];
-  assert.deepEqual(M.localLiveCounts(rows), { alive: 2, running: 1 });
-  assert.deepEqual(M.localLiveCounts([]), { alive: 0, running: 0 });
-  const nav = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "sidebarNav.js"), "utf8");
-  assert.match(nav, /const \{ running, alive \} = localLiveCounts\(st\.sessions\);/);
+  const own = rows.filter((s) => !s.loc);
+  assert.deepEqual([own.filter(G.isLive).length, own.filter((s) => s.running).length], [2, 1]);
 });

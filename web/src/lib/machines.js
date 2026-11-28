@@ -147,15 +147,6 @@ export function pendingRemoteIds(ids, list, loaded) {
   if (loaded) return [];
   return (ids || []).filter((id) => { const p = parseRemoteId(id); return !!p && !machineOf(list, p.machine); });
 }
-/**
- * The Fleet badge's counts: this computer's own chats only (a Linked Server's rows carry loc), as Fleet's "This computer · N live".
- * @param {{ loc?: unknown, alive?: boolean, running?: boolean }[]} sessions
- */
-export function localLiveCounts(sessions) {
-  const own = (sessions || []).filter((s) => s && !s.loc);
-  return { alive: own.filter((s) => s.alive !== false).length, running: own.filter((s) => s.running).length };
-}
-
 /** The folder key of a Linked Server chat that has no project: never a path on this computer (lib/group.js projectOf can't file it under a local project). */
 export const REMOTE_DIR = "~remote/";
 
