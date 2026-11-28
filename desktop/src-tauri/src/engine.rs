@@ -10,8 +10,9 @@ use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
-/// Longest wait for the ready line before the start counts as failed.
-const READY_TIMEOUT: Duration = Duration::from_secs(20);
+/// Longest wait for the ready line before the start counts as failed. Generous on purpose: the first start after a login or an update can rebuild
+/// the TypeScript cache and wait on a cold disk (about a minute seen on a busy Windows VM), and a start killed too early only starts again slower.
+const READY_TIMEOUT: Duration = Duration::from_secs(120);
 /// The engine's console output file is rotated (one old copy kept) past this size.
 const LOG_MAX: u64 = 5 * 1024 * 1024;
 
@@ -149,8 +150,24 @@ impl Engine {
             .expect("byx desktop: could not start the engine supervisor");
     }
 
-    /// Stops the engine for good: stdin is closed (EOF is the engine's signal to stop), then after `grace` it is killed. Safe to call twice.
+    /// Whether an engine process runs now (it may not be ready yet, as during a restart).
+    pub fn is_running(&self) -> bool {
+        self.state.lock().unwrap().child.is_some()
+    }
+
+    /// Quit (only the shell's confirmed Quit, main.rs quit()): the line "quit", so the engine stops its chats too, tmux ones included (server.js), then
+    /// as stop(). Safe to call twice; a call after stop() or quit() sends nothing.
+    pub fn quit(&self, grace: Duration) {
+        self.end(grace, true);
+    }
+
+    /// Stops the engine for good without the quit line: stdin is closed (a bare EOF, the engine's signal to stop; tmux chats live on, as when the shell
+    /// dies), then after `grace` it is killed. Every app exit that did not come through Quit (RunEvent::Exit) uses this. Safe to call twice.
     pub fn stop(&self, grace: Duration) {
+        self.end(grace, false);
+    }
+
+    fn end(&self, grace: Duration, quit_line: bool) {
         let (child, stdin, grace) = {
             let mut s = self.state.lock().unwrap();
             s.quitting = true;
@@ -158,7 +175,9 @@ impl Engine {
             self.changed.notify_all();
             (s.child.clone(), s.stdin.take(), grace)
         };
-        drop(stdin);
+        if let Some(mut s) = stdin {
+            if quit_line { let _ = s.write_all(policy::QUIT_LINE).and_then(|_| s.flush()); }
+        }      // dropped here: EOF
         if let Some(c) = child {
             let deadline = Instant::now() + grace;
             while Instant::now() < deadline && matches!(c.try_wait(), Ok(None)) { std::thread::sleep(Duration::from_millis(50)); }
@@ -236,7 +255,7 @@ impl Engine {
                     was_ready = true;
                     None
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => { let _ = child.kill(); Some("no ready line within 20 s".to_string()) }
+                Err(mpsc::RecvTimeoutError::Timeout) => { let _ = child.kill(); Some(format!("no ready line within {} s", READY_TIMEOUT.as_secs())) }
                 Err(mpsc::RecvTimeoutError::Disconnected) => None,
             }
         };
@@ -273,6 +292,17 @@ impl Engine {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
+            // A page a chat's CLI opens (a sign-in) goes through this program, which hands it to the running shell to open (main.rs,
+            // policy::start_kind), so the browser is not started inside the job and does not end with it. The chats inherit it (child-env.js keeps
+            // BROWSER and the marker). CHAT_MARKER tells this program that a one-argument start comes from a chat, so a plain launch with one
+            // argument is never taken as a browser open. A BROWSER the person set is theirs and stays (its browser is then in the job, as before).
+            // Only CLIs that honour BROWSER benefit: Claude Code and gh do. Codex ignores BROWSER and opens pages with ShellExecute in its own
+            // process, so a page Codex opens is still in the job and closes with Byx. How Copilot CLI opens pages is not known.
+            if std::env::var_os("BROWSER").is_none() {
+                if let Some(b) = std::env::current_exe().ok().and_then(|me| job::short_path(dunce::simplified(&me))) {
+                    cmd.env("BROWSER", b).env(policy::CHAT_MARKER, "1");
+                }
+            }
         }
         cmd
     }
@@ -337,11 +367,16 @@ impl LogFile {
 }
 
 /// A Windows job object that kills every process in it when it is closed: the engine, its PTYs and their conhost/OpenConsole. One per engine
-/// run, so a crashed engine's leftovers end with it, and the shell dying (even killed) takes the engine with it.
+/// run, so a crashed engine's leftovers end with it, and the shell dying (even killed) takes the engine with it. Nothing breaks away from it (no
+/// BREAKAWAY_OK): a page a chat opens is opened by the shell, which is outside it.
 #[cfg(windows)]
 mod job {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::os::windows::io::AsRawHandle;
+    use std::path::Path;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -372,6 +407,131 @@ mod job {
     impl Drop for Job {
         fn drop(&mut self) {
             unsafe { CloseHandle(self.0); }
+        }
+    }
+
+    /// The path without spaces (its 8.3 name when it has some): tools that split BROWSER on spaces (gh, a shell's `$BROWSER url`) would cut
+    /// "Byx Desktop" in two. None on a volume that keeps no 8.3 names: then BROWSER is not set and the chats open pages as before (in the job).
+    pub fn short_path(p: &Path) -> Option<OsString> {
+        if !p.as_os_str().to_string_lossy().contains(' ') { return Some(p.as_os_str().to_os_string()); }
+        let wide: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut buf = vec![0u16; 1024];
+        let n = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        if n == 0 || n >= buf.len() { return None; }
+        let s = OsString::from_wide(&buf[..n]);
+        (!s.to_string_lossy().contains(' ')).then_some(s)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, TerminateProcess, CREATE_BREAKAWAY_FROM_JOB, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE};
+
+        /// Set for the copy of this test program that the job test puts in its job.
+        const INNER: &str = "BYX_JOB_TEST_INNER";
+        const STILL_ACTIVE: u32 = 259;
+
+        /// A process that runs for a minute and needs nothing (it stands in for a chat's program).
+        fn sleeper() -> Command {
+            let mut c = Command::new("ping");
+            c.args(["-n", "60", "127.0.0.1"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            c
+        }
+
+        fn alive(pid: u32) -> bool {
+            unsafe {
+                let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                if h.is_null() { return false; }
+                let mut code = 0u32;
+                let ok = GetExitCodeProcess(h, &mut code);
+                CloseHandle(h);
+                ok != 0 && code == STILL_ACTIVE
+            }
+        }
+
+        fn kill(pid: u32) {
+            unsafe {
+                let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+                if !h.is_null() { TerminateProcess(h, 1); CloseHandle(h); }
+            }
+        }
+
+        /// The process the job test puts in its job (a stand-in for the engine): once it is in (a line on stdin), it starts a sleeper as usual (a
+        /// chat) and tries one more with CREATE_BREAKAWAY_FROM_JOB, prints what happened and waits. Run on its own (no INNER), it does nothing.
+        #[test]
+        fn inner_process() {
+            if std::env::var_os(INNER).is_none() { return; }
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line).unwrap();
+            let chat = sleeper().spawn().unwrap();
+            let away = match sleeper().creation_flags(CREATE_BREAKAWAY_FROM_JOB).spawn() { Ok(c) => c.id().to_string(), Err(_) => "refused".into() };
+            println!("PIDS {} {}", chat.id(), away);
+            std::io::stdout().flush().unwrap();
+            std::thread::sleep(Duration::from_secs(60));
+        }
+
+        #[test]
+        fn closing_the_job_ends_its_tree_and_nothing_breaks_away() {
+            let mut engine = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "engine::job::tests::inner_process", "--nocapture", "--test-threads=1"])
+                .env(INNER, "1")
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+                .spawn().unwrap();
+            let job = Job::for_child(&engine).unwrap();
+            writeln!(engine.stdin.as_mut().unwrap(), "go").unwrap();
+            // libtest prints "test ... " before the test runs, on the same line
+            let line = BufReader::new(engine.stdout.take().unwrap()).lines().map_while(Result::ok).find_map(|l| l.split_once("PIDS ").map(|(_, r)| r.to_string())).expect("no pids from the inner process");
+            let mut it = line.split(' ');
+            let chat: u32 = it.next().unwrap().trim().parse().unwrap();
+            let away = it.next().unwrap().trim().to_string();
+            drop(job);
+            let t0 = Instant::now();
+            while (alive(chat) || alive(engine.id())) && t0.elapsed() < Duration::from_secs(10) { std::thread::sleep(Duration::from_millis(100)); }
+            let after = (alive(engine.id()), alive(chat));
+            kill(chat);
+            if let Ok(p) = away.parse() { kill(p); }
+            let _ = engine.kill();
+            let _ = engine.wait();
+            assert_eq!(away, "refused", "a process in the job could start one outside it");
+            assert_eq!(after, (false, false), "alive after the job closed: (engine, chat)");
+        }
+
+        #[test]
+        fn short_path_has_no_space() {
+            let dir = std::env::temp_dir().join(format!("byx desktop test {}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let s = short_path(&dir);
+            let _ = std::fs::remove_dir_all(&dir);
+            // the 8.3 name, or none on a volume that keeps none
+            if let Some(s) = s { assert!(!s.to_string_lossy().contains(' '), "{s:?}"); }
+            assert_eq!(short_path(Path::new(r"C:\Windows\System32")), Some(OsString::from(r"C:\Windows\System32")));
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_engine_hands_its_chats_this_program_as_browser() {
+        let root = std::env::temp_dir().join(format!("byx-desktop-test-{}", std::process::id()));
+        let eng = Engine::new(Layout { node: root.join("node.exe"), engine: root.join("engine"), root: root.clone() }).unwrap();
+        let cmd = eng.command("00");
+        let var = |name: &str| cmd.get_envs().find(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case(name)).and_then(|(_, v)| v.map(|v| v.to_os_string()));
+        let (browser, marker) = (var("BROWSER"), var(policy::CHAT_MARKER));
+        drop(eng);
+        let _ = fs::remove_dir_all(&root);
+        match std::env::var_os("BROWSER") {
+            None => {
+                assert_eq!(browser, job::short_path(dunce::simplified(&std::env::current_exe().unwrap())));
+                assert_eq!(marker.is_some(), browser.is_some(), "the chat marker goes with BROWSER");
+            }
+            Some(_) => assert_eq!((browser, marker), (None, None), "a BROWSER the person set is left as it is"),
         }
     }
 }

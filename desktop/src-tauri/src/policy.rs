@@ -1,5 +1,6 @@
-//! The shell's pure rules: the restart budget, reading the engine's ready line, the engine's node flags, the navigation lock, which log lines are kept,
-//! the console's hand-off script, and the shell's own engine connection (the WS ticket request and answer, the v2_notify message).
+//! The shell's pure rules: the restart budget, reading the engine's ready line, the engine's node flags, the navigation lock, the links that may open in the
+//! system browser, the commands the window may call, which log lines are kept, the console's hand-off script, the shell's own engine connection (the WS
+//! ticket request and answer, the v2_notify message), what Quit asks, a chat's browser open, and the no-downgrade rule for updates.
 //! Kept apart from the window and the engine so `cargo test` checks them on any machine.
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -7,6 +8,10 @@ use std::time::{Duration, Instant};
 /// Byx Desktop's data folder name under the OS app-data folder on Windows and macOS (Linux: byx-desktop). Not "Byx": a Server's %LOCALAPPDATA%\byx is
 /// the same folder there, since Windows names are case-blind.
 pub const DATA_DIR_NAME: &str = "Byx Desktop";
+
+/// The line the shell writes to the engine's stdin before EOF on a confirmed Quit only (engine.rs Engine::quit): the engine then stops its chats,
+/// tmux ones included (server.js, src/desktop/startup.ts). Any other stop is a bare EOF, and tmux chats live on.
+pub const QUIT_LINE: &[u8] = b"quit\n";
 
 /// The V8 size flags (prestrip.js SIZE_FLAGS), used when engine/desktop-engine.json does not list its own.
 pub const SIZE_FLAGS: [&str; 2] = ["--optimize-for-size", "--max-semi-space-size=1"];
@@ -83,6 +88,47 @@ pub fn is_app_url(scheme: &str, host: Option<&str>) -> bool {
     matches!((scheme, host), ("tauri", Some("localhost")) | ("http", Some("tauri.localhost")) | ("https", Some("tauri.localhost")))
 }
 
+/// The commands the window may call (spec 6: one allow-list). build.rs generates a permission for each (AppManifest::commands), the main capability grants
+/// exactly these, and the isolation app (desktop/isolation) passes no other command name on. main.rs registers the same set.
+pub const COMMANDS: [&str; 4] = ["open_external", "start_at_login", "set_start_at_login", "quit_app"];
+
+/// The origin Tauri serves the isolation frame from (tauri's protocol/isolation.rs): `http://<schema>.localhost` on Windows (no https scheme is
+/// asked for), `<schema>:` on macOS and Linux. The schema is `isolation-<uuid>`, made at build time, so it is read from the app's context at start
+/// (main.rs). None for a schema that is not that shape: the CSP then keeps tauri.conf.json's frame-src 'none'.
+pub fn isolation_frame_src(schema: &str, windows: bool) -> Option<String> {
+    let ok = schema.len() <= 64 && schema.starts_with("isolation-") && schema.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if !ok { return None; }
+    Some(if windows { format!("http://{schema}.localhost") } else { format!("{schema}:") })
+}
+
+/// The window's CSP with its frame-src set to `src` alone: tauri.conf.json's frame-src (`'none'`) is replaced, every other directive kept. Tauri
+/// itself adds the isolation origin only to default-src, which a frame-src overrides, so without this the isolation frame cannot load.
+pub fn csp_with_frame_src(csp: &str, src: &str) -> String {
+    let mut parts: Vec<&str> = csp.split(';').map(str::trim)
+        .filter(|d| !d.is_empty() && !d.split_whitespace().next().is_some_and(|n| n.eq_ignore_ascii_case("frame-src")))
+        .collect();
+    let frame = format!("frame-src {src}");
+    parts.push(&frame);
+    parts.join("; ")
+}
+
+/// The longest link the shell opens in the system browser.
+pub const EXTERNAL_MAX: usize = 2048;
+
+/// The address an external link may open in the system browser (open_external, spec 6), normalised; None for anything else: https only, a real host
+/// name with a dot in it (no IP address, no localhost or *.localhost, no user or password in it), no space or control character, at most EXTERNAL_MAX long.
+/// The console checks the same before it asks (web/src/lib/firstRun.js safeExternal).
+pub fn external_url(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.len() > EXTERNAL_MAX || raw.chars().any(|c| c.is_whitespace() || c.is_control()) { return None; }
+    let u = tauri::Url::parse(raw).ok()?;
+    if u.scheme() != "https" || !u.username().is_empty() || u.password().is_some() { return None; }
+    let host = u.host_str()?.to_ascii_lowercase();
+    if host.starts_with('[') || host.chars().all(|c| c.is_ascii_digit() || c == '.') { return None; }      // an IP address (the parser has already normalised 0x7f.1 and the like)
+    if !host.contains('.') || host == "localhost" || host.ends_with(".localhost") || host.ends_with('.') { return None; }
+    let out = u.to_string();
+    (out.len() <= EXTERNAL_MAX).then_some(out)
+}
+
 /// Engine output kept out of the log file: a Server-mode gate prints its one-time setup address (a secret) on this line.
 pub fn keep_in_log(line: &str) -> bool {
     !line.trim_start().starts_with("SETUP REQUIRED")
@@ -148,6 +194,115 @@ pub fn notice(text: &str) -> Option<Notice> {
     Some(Notice { kind, title, body })
 }
 
+/// The question before Quit (spec 4.4): how many chats are running, from GET /api/local/running (server.js, desktop only).
+pub fn running_request(port: u16, secret: &str, origin: &str) -> String {
+    format!("GET /api/local/running HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nX-Byx-Launch: {secret}\r\nConnection: close\r\n\r\n")
+}
+
+/// The count in the engine's answer ({"ok":true,"running":N} with status 200), when there is one.
+pub fn running_from_response(raw: &[u8]) -> Option<u32> {
+    let text = std::str::from_utf8(raw).ok()?;
+    let (head, body) = text.split_once("\r\n\r\n")?;
+    let mut status = head.lines().next()?.split_whitespace();
+    if !status.next()?.starts_with("HTTP/1.") || status.next()? != "200" { return None; }
+    let (a, b) = (body.find('{')?, body.rfind('}')?);
+    let v: serde_json::Value = serde_json::from_str(body.get(a..=b)?).ok()?;
+    u32::try_from(v.get("running")?.as_u64()?).ok()
+}
+
+/// What Quit asks first, or None to quit at once. `running`: the engine's count (None: it did not answer); `engine_up`: an engine is running at all (when none is,
+/// no chat can be). Quit stops the engine and every chat with it on every OS; on macOS and Linux the chats run in tmux and would outlive a closed window, so the
+/// question says they stop too (whether Quit may leave them running instead is decided in M7).
+pub fn quit_question(running: Option<u32>, engine_up: bool, windows: bool) -> Option<String> {
+    let also = if windows { "" } else { " too" };
+    match running {
+        Some(0) => None,
+        None if !engine_up => None,
+        Some(1) => Some(format!("1 chat is running. Quit stops it{also}.")),
+        Some(n) => Some(format!("{n} chats are running. Quit stops them{also}.")),
+        None => Some(format!("Byx could not tell whether chats are running. Quit stops any that are{}.", if windows { "" } else { ", tmux ones too" })),
+    }
+}
+
+/// What one start of the shell's program is for. On Windows the engine's chats get BROWSER set to this program and CHAT_MARKER set beside it
+/// (engine.rs), so a CLI that opens a page (a sign-in) starts it with the address as its only argument and the marker in its environment. That copy
+/// starts this program again as `OPEN_ARG <address>` (Relay), whose single-instance hand-off gives the address to the running shell; the shell opens
+/// it (main.rs), outside the engine's job object, so the browser does not end with the engine. Without the marker a one-argument start is the app.
+#[derive(Debug, PartialEq)]
+pub enum Start<'a> {
+    /// The app itself (no argument, --tray, a launch that does not come from a chat, ...).
+    App,
+    /// Open this address in the default browser (only the `OPEN_ARG <address>` form: what the running shell receives over the hand-off).
+    OpenUrl(&'a str),
+    /// A chat asked to open this address: start this program again as `OPEN_ARG <address>` so the hand-off carries the request in a form a plain
+    /// launch never has.
+    Relay(&'a str),
+    /// A chat (marker set) gave one argument that is not an option or an http(s) address. Anything ShellExecute takes can get here: a file, a
+    /// file: or mailto: address, another protocol (ms-settings:, search-ms:), a program name. This copy opens it with its default handler and
+    /// exits, as the tool's own fallback did before BROWSER was set (inside the job, as then). Only a chat's own process starts it this way, and
+    /// that process can already start any of these itself.
+    OpenHere(&'a str),
+    /// An http(s) argument that is not a plain address: refused (exit code 1), never the app.
+    BadUrl,
+}
+
+/// Set beside BROWSER on the engine (and so on its chats): a start of this program that has it comes from a chat's browser open. Not BYX_-prefixed:
+/// child-env.js drops every BYX_ name from a chat's environment, and this one must reach the chat's CLI.
+pub const CHAT_MARKER: &str = "BYXDESKTOP_CHAT_BROWSER";
+/// The first argument of the relayed start that carries a chat's address to the running shell.
+pub const OPEN_ARG: &str = "--open-from-chat";
+
+/// Longest address the browser open takes (a sign-in address with its state and challenge is well under 4 KB).
+pub const URL_MAX: usize = 16 * 1024;
+
+/// Reads the shell's arguments (without the program name); `from_chat` says whether CHAT_MARKER is set. The running shell opens an address only
+/// from `OPEN_ARG <address>`. A chat's one argument (marker set) is relayed when it is an address, opened in place when it is another target
+/// (OpenHere). An address is one (one pair of quotes around it is dropped) that is http: or https: with a host, at most URL_MAX long, with no space,
+/// quote or control character; the shell hands it to ShellExecute as the file to open, never to a command line. Every other start is the app.
+pub fn start_kind(args: &[String], from_chat: bool) -> Start<'_> {
+    if let [flag, a] = args {
+        if flag == OPEN_ARG {
+            return match address(a) { Some(Ok(u)) => Start::OpenUrl(u), _ => Start::BadUrl };
+        }
+    }
+    let [a] = args else { return Start::App };
+    if !from_chat { return Start::App; }
+    match address(a) {
+        Some(Ok(u)) => Start::Relay(u),
+        Some(Err(())) => Start::BadUrl,
+        None => {
+            let a = unquote(a);
+            if a.is_empty() || a.starts_with('-') { Start::App } else { Start::OpenHere(a) }
+        }
+    }
+}
+
+fn unquote(a: &str) -> &str {
+    a.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(a)
+}
+
+/// None: not an http(s) argument. Some(Ok): a plain address. Some(Err): http(s), but not plain.
+fn address(a: &str) -> Option<Result<&str, ()>> {
+    let a = unquote(a);
+    let lower = a.get(..8).unwrap_or(a).to_ascii_lowercase();
+    let rest = if lower.starts_with("https://") { &a[8..] } else if lower.starts_with("http://") { &a[7..] } else { return None };
+    let plain = a.len() <= URL_MAX && a.chars().all(|c| !c.is_whitespace() && !c.is_control() && c != '"');
+    let host = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+    Some(if plain && !host.is_empty() && !host.starts_with('@') { Ok(a) } else { Err(()) })
+}
+
+/// The no-downgrade rule (spec 6, update channel): an offered update is taken only when its version is strictly newer than the installed one. The same
+/// version again (an old latest.json served again: a replay) and any older one are refused, and so is a version that is not semver. Build metadata
+/// (`+...`) does not make a version newer. The updater's own comparison says the same and is not overridden (`allowDowngrades` stays off); this is the
+/// shell's own check, before anything is downloaded. scripts/release/lib.js isNewer is the same rule for the release scripts.
+pub fn offer_is_newer(installed: &str, offered: &str) -> bool {
+    let parse = |v: &str| semver::Version::parse(v.trim().strip_prefix('v').unwrap_or(v.trim())).ok();
+    match (parse(installed), parse(offered)) {
+        (Some(i), Some(o)) => (o.major, o.minor, o.patch, &o.pre) > (i.major, i.minor, i.patch, &i.pre),
+        _ => false,
+    }
+}
+
 /// How long the shell's own connection waits before it tries again after `fails` failures in a row: 0.5 s, doubling, at most 30 s.
 pub fn backoff(fails: u32) -> Duration {
     Duration::from_millis(500u64.saturating_mul(1u64 << fails.min(6)).min(30_000))
@@ -156,6 +311,21 @@ pub fn backoff(fails: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_isolation_frame_is_the_only_frame_allowed() {
+        let s = "isolation-6f1c0d6e-3b6a-4c55-9a8e-0d2b6f0f4a11";
+        assert_eq!(isolation_frame_src(s, true).as_deref(), Some("http://isolation-6f1c0d6e-3b6a-4c55-9a8e-0d2b6f0f4a11.localhost"));
+        assert_eq!(isolation_frame_src(s, false).as_deref(), Some("isolation-6f1c0d6e-3b6a-4c55-9a8e-0d2b6f0f4a11:"));
+        for bad in ["", "isolation-a b", "isolation-x; script-src *", "tauri", "isolation-a.evil.com", &format!("isolation-{}", "a".repeat(80))] {
+            assert_eq!(isolation_frame_src(bad, true), None, "{bad:?}");
+        }
+        let conf = "default-src 'self'; script-src 'self'; frame-src 'none'; object-src 'none'; frame-ancestors 'none'";
+        let out = csp_with_frame_src(conf, "http://isolation-x.localhost");
+        assert_eq!(out, "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; frame-src http://isolation-x.localhost");
+        assert_eq!(out.matches("frame-src").count(), 1, "frame-ancestors is a different directive and stays");
+        assert_eq!(csp_with_frame_src("default-src 'self'", "a:"), "default-src 'self'; frame-src a:");
+    }
 
     #[test]
     fn three_restarts_a_minute_then_no_more() {
@@ -262,12 +432,80 @@ mod tests {
     }
 
     #[test]
+    fn running_request_carries_host_origin_and_secret() {
+        let r = running_request(51234, "s3cret", "http://tauri.localhost");
+        assert!(r.starts_with("GET /api/local/running HTTP/1.1\r\n"));
+        assert!(r.contains("\r\nHost: 127.0.0.1:51234\r\n"));
+        assert!(r.contains("\r\nOrigin: http://tauri.localhost\r\n"));
+        assert!(r.contains("\r\nX-Byx-Launch: s3cret\r\n"));
+        assert!(r.ends_with("\r\n\r\n"));
+    }
+
+    #[test]
+    fn reads_the_running_count_only_from_a_200() {
+        assert_eq!(running_from_response(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true,\"running\":3}"), Some(3));
+        assert_eq!(running_from_response(b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"running\":0}"), Some(0));
+        for bad in [&b"HTTP/1.1 403 Forbidden\r\n\r\n"[..], b"HTTP/1.1 404 Not Found\r\n\r\n{\"running\":2}", b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":true}", b"HTTP/1.1 200 OK\r\n\r\n{\"running\":-1}", b"HTTP/1.1 200 OK\r\n\r\n{\"running\":\"2\"}", b"garbage", b""] {
+            assert_eq!(running_from_response(bad), None, "{:?}", String::from_utf8_lossy(bad));
+        }
+    }
+
+    #[test]
+    fn quit_asks_only_when_chats_may_be_running() {
+        assert_eq!(quit_question(Some(0), true, true), None);
+        assert_eq!(quit_question(None, false, true), None, "no engine: no chat runs");
+        assert_eq!(quit_question(Some(1), true, true).as_deref(), Some("1 chat is running. Quit stops it."));
+        assert_eq!(quit_question(Some(3), true, true).as_deref(), Some("3 chats are running. Quit stops them."));
+        assert_eq!(quit_question(Some(3), true, false).as_deref(), Some("3 chats are running. Quit stops them too."), "macOS/Linux: tmux would keep them, Quit does not");
+        assert!(quit_question(None, true, true).unwrap().starts_with("Byx could not tell"), "an engine that does not answer: ask anyway");
+    }
+
+    #[test]
     fn backoff_doubles_up_to_30_s() {
         assert_eq!(backoff(0), Duration::from_millis(500));
         assert_eq!(backoff(1), Duration::from_secs(1));
         assert_eq!(backoff(3), Duration::from_secs(4));
         assert_eq!(backoff(6), Duration::from_secs(30));
         assert_eq!(backoff(99), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn start_kind_opens_plain_addresses_only() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let open = |u: &str| a(&[OPEN_ARG, u]);
+        let url = "https://claude.ai/oauth/authorize?code=true&client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback&state=a~b";
+        // a chat's one address is relayed; the relayed form is what the running shell opens
+        assert_eq!(start_kind(&a(&[url]), true), Start::Relay(url));
+        assert_eq!(start_kind(&open(url), false), Start::OpenUrl(url));
+        assert_eq!(start_kind(&open(url), true), Start::OpenUrl(url));
+        assert_eq!(start_kind(&open("http://localhost:1455/auth"), false), Start::OpenUrl("http://localhost:1455/auth"));
+        assert_eq!(start_kind(&open("HTTPS://Example.com"), false), Start::OpenUrl("HTTPS://Example.com"));
+        assert_eq!(start_kind(&a(&["\"https://a.b/x\""]), true), Start::Relay("https://a.b/x"), "one pair of quotes around it is dropped");
+        assert_eq!(start_kind(&open("https://b\u{fc}cher.example/\u{e9}"), false), Start::OpenUrl("https://b\u{fc}cher.example/\u{e9}"));
+        // no argument, an option or several: the app starts as before
+        let apps: [&[&str]; 5] = [&[], &["--tray"], &["https://a.b", "--tray"], &["--x=https://a.b"], &[""]];
+        for v in apps {
+            assert_eq!(start_kind(&a(v), true), Start::App, "{v:?}");
+            assert_eq!(start_kind(&a(v), false), Start::App, "{v:?}");
+        }
+        // a launch that does not come from a chat (no marker) is the app, whatever its one argument; the running shell never opens a bare address
+        for v in [url, "file:///C:/x/index.html", "C:\\x\\report.html", "mailto:a@b.c", "https://a.b/x y"] {
+            assert_eq!(start_kind(&a(&[v]), false), Start::App, "{v:?}");
+        }
+        // a chat's one argument that is not an http(s) address: opened by this copy, as without BROWSER
+        for v in ["file:///C:/x/index.html", "C:\\x\\report.html", "mailto:a@b.c", "\"C:\\x y\\r.html\""] {
+            assert_eq!(start_kind(&a(&[v]), true), Start::OpenHere(v.trim_matches('"')), "{v:?}");
+        }
+        // only an address follows OPEN_ARG
+        for v in ["file:///C:/x/index.html", "mailto:a@b.c", "calc"] {
+            assert_eq!(start_kind(&open(v), false), Start::BadUrl, "{v:?}");
+        }
+        // an address that is not plain: refused, and never the app
+        let long = format!("https://a.b/{}", "x".repeat(URL_MAX));
+        for bad in ["https://", "http:///x", "https://\\\\host\\share", "https://a.b/x y", "https://a.b/\"&calc", "https://a.b/\tx", "https://@a.b", "https://a.b/\r\nx", "\"https://a.b/\"x\"", long.as_str()] {
+            assert_eq!(start_kind(&a(&[bad]), true), Start::BadUrl, "{bad:?}");
+            assert_eq!(start_kind(&open(bad), false), Start::BadUrl, "{bad:?}");
+        }
     }
 
     #[test]
@@ -286,9 +524,59 @@ mod tests {
     }
 
     #[test]
+    fn navigation_refuses_every_other_scheme_and_host() {
+        for (s, h) in [("https", Some("tauri.localhost.example.com")), ("http", Some("localhost")), ("tauri", Some("example.com")), ("ws", Some("127.0.0.1")), ("javascript", None), ("data", None), ("about", None), ("blob", None)] {
+            assert!(!is_app_url(s, h), "{s} {h:?}");
+        }
+    }
+
+    #[test]
+    fn external_links_https_to_a_web_site_only() {
+        assert_eq!(external_url("https://claude.com/claude-code"), Some("https://claude.com/claude-code".into()));
+        assert_eq!(external_url("https://github.com/openai/codex"), Some("https://github.com/openai/codex".into()));
+        assert_eq!(external_url("https://GitHub.com/a?b=c#d"), Some("https://github.com/a?b=c#d".into()), "the host is lower-cased");
+        let long = format!("https://example.com/{}", "a".repeat(EXTERNAL_MAX));
+        for bad in ["", "http://example.com/", "file:///C:/Windows/System32/calc.exe", "javascript:alert(1)", "tauri://localhost/x", "ms-settings:privacy",
+            "https://user:pw@example.com/", "https://user@example.com/", "https://127.0.0.1/", "https://[::1]/", "https://10.0.0.1:8601/", "https://0x7f.1/", "https://2130706433/", "https://localhost/",
+            "https://tauri.localhost/v2/", "https://intranet/", "https://example.com/a b", "https://example.com/\n", " https://example.com/", "https://example.com./",
+            "https://", "not a url", long.as_str()] {
+            assert_eq!(external_url(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_allow_list() {
+        assert_eq!(COMMANDS, ["open_external", "start_at_login", "set_start_at_login", "quit_app"]);
+    }
+
+    #[test]
     fn setup_address_never_reaches_the_log() {
         assert!(!keep_in_log("SETUP REQUIRED: the second factor is not set up ..."));
         assert!(keep_in_log("byx on 127.0.0.1:51234"));
+    }
+
+    #[test]
+    fn only_a_newer_version_is_an_update() {
+        assert!(offer_is_newer("1.3.0", "1.3.1"));
+        assert!(offer_is_newer("1.3.0", "1.4.0"));
+        assert!(offer_is_newer("1.3.9", "2.0.0"));
+        assert!(offer_is_newer("1.3.1-smoke.1", "1.3.1"), "a smoke build updates to its release");
+        assert!(offer_is_newer("v1.3.0", "1.3.1"));
+    }
+
+    #[test]
+    fn refuses_a_downgrade_or_the_same_version_again() {
+        for (installed, offered) in [("1.3.1", "1.3.0"), ("1.3.1", "0.9.9"), ("2.0.0", "1.99.99"), ("1.3.1", "1.3.1"), ("1.3.1", "v1.3.1"),
+                                     ("1.3.1", "1.3.1-rc.1"), ("1.3.1", "1.3.1+rebuild"), ("1.3.1", "1.3.1+zzz")] {
+            assert!(!offer_is_newer(installed, offered), "{installed} -> {offered}");
+        }
+    }
+
+    #[test]
+    fn refuses_what_is_not_a_version() {
+        for (installed, offered) in [("1.3.0", ""), ("1.3.0", "1.4"), ("1.3.0", "latest"), ("1.3.0", "99999999999999999999.0.0"), ("", "1.3.1"), ("junk", "9.9.9")] {
+            assert!(!offer_is_newer(installed, offered), "{installed:?} -> {offered:?}");
+        }
     }
 
     #[test]

@@ -23,7 +23,7 @@ const { createClaudeMemory } = require("./claude-memory");      // Memory screen
 const { createServerUsage } = require("./server-usage");                    // Settings > Server usage (src/sysstats): GET /api/v2/server-usage and the v2_server_usage_sub ws message
 const MCPS = require("../mcp");                                 // Library > MCP: the servers listed in one JSON file (read-only)
 
-function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below once readJson exists
   const bcast = bcastRaw;
@@ -114,6 +114,9 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
       } catch (e) { return sendJson(res, e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not save that provider" }); }
     });
   }
+  // Byx Desktop's first run (src/desktop/clis.ts, desktop profile only): which of claude, codex and copilot are on PATH and their versions. ?fresh=1 looks again ("Check again").
+  // Found or not and a version only: no path, no login folder, nothing installed.
+  if (clis) api.get("/api/v2/clis", async (req, res, url) => sendJson(res, 200, { ok: true, ...(await clis.status({ fresh: url.searchParams.get("fresh") === "1" })) }));
   // Logins of Claude Code, Copilot and Codex (v2/account-store.js): the folder each one lives in is shown here (this is the settings page, behind the same gate), never a credential.
   if (accountStore) {
     api.get("/api/v2/logins", (req, res) => sendJson(res, 200, { ok: true, accounts: accountStore.list(), tools: accountStore.tools() }));

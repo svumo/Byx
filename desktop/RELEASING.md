@@ -1,0 +1,180 @@
+# Releasing Byx Desktop
+
+How a Byx Desktop release is built, signed, smoke-tested and promoted, and what to do when the update key is lost or must change. The steps are
+`node scripts/release/release.js <step> --dry-run | --run` (the rules live in `scripts/release/lib.js`). There is no hosted CI: the person runs each
+step, on the machines named in their own config. Run every step with `--dry-run` first: it prints every command, check and remote script, and runs none.
+
+Status: the tooling is in place with a **TEST update key** (see "Update key"). Windows code signing is not chosen yet, so builds are unsigned and go
+out only as GitHub pre-releases named "Byx Desktop Preview <version>".
+
+## Where releases live
+
+The Byx source repo stays private. The in-app updater reads GitHub Releases without a token, so everything the app downloads lives in a separate
+**public, releases-only** repo: `svumo/releases-repo` (it holds no source; it does not exist yet and must be made, public, with only a README, before
+the first public release). `repo` in the release config names it; `gitUrl` names the source repo the build hosts clone. The config refuses the
+source repo as `repo`. Each preview pre-release there reuses the shared tag name `v<version>` (the tag itself is made in the source repo by the
+normal Byx release; in the releases repo `gh` makes the same name on its default branch), and the `desktop-updates` feed release lives there too.
+
+## Update posture for M3 (owner decision)
+
+- **Manual checks only.** The app checks for updates only when the person picks "Check for updates" in the tray; there is no background check yet.
+  When an update is found the person is asked, and on yes it installs at once (stopping running chats, as described below). Spec section 11's
+  on-by-default check with an off switch, installing on quit or when no chat runs, is later work.
+- **Per-user NSIS install.** The Windows installer installs for the current user (`bundle.windows.nsis.installMode` is `currentUser`): no admin
+  prompt, the app lives under the user's local app data. Spec section 6's per-machine install comes later, with code signing.
+
+## How updates reach people
+
+- The app reads one fixed feed: `https://github.com/svumo/releases-repo/releases/download/desktop-updates/latest.json` (`plugins.updater.endpoints` in
+  `desktop/src-tauri/tauri.conf.json`). `desktop-updates` is a pre-release that holds only `latest.json`, so it is never `/releases/latest` and a
+  Server-only release can never break Desktop updates.
+- `latest.json` names the artefacts inside the version's own pre-release (`v<version>`, in the same releases repo), with their Ed25519 signatures. It is replaced only by
+  `promote`, and only after the smoke test passed for that exact file. It always carries every OS the build hosts make.
+- The app checks only when the person picks "Check for updates" in the tray, from Rust (the window has no updater permission). It refuses:
+  - a version that is not newer than the installed one, equal included (no downgrade, no replay): the updater's own comparison plus the shell's
+    `policy::offer_is_newer`;
+  - an artefact whose signature does not verify with the public key built into the app;
+  - an artefact signed for a different version than `latest.json` announces (`requireSignedVersion`; every artefact is signed with `--app-version`).
+- Installing stops the engine and every running chat (the person is asked first), then Byx starts again. Windows: the NSIS installer runs in
+  passive mode. Linux: `.deb` with `dpkg -i`, `.rpm` with `rpm -U`, behind a polkit password prompt. Keep the packages' `Depends` stable:
+  `dpkg -i` installs no new dependencies.
+
+## One-time setup
+
+1. **Build hosts.** Copy `scripts/release/release.example.json` to `scripts/release/release.local.json` (gitignored) and name your own hosts there,
+   by ssh alias. Never put a hostname in the repo: hosts move. Each host needs git, Node 24 (its node is the one bundled), Rust and the Tauri build
+   dependencies, and key-only ssh (`BatchMode`: the scripts never type a password).
+   - `windows`: a Windows 11 machine; `dir` under a short path such as `C:\wt\…` (path-length limit). Its login shell may be PowerShell 5.1: the
+     scripts send it `-EncodedCommand`, never `&&`.
+   - `linux`: the **oldest** target (an Ubuntu 22.04 VM or container), so the packages run on older glibc. Needs `dpkg-deb` (and `ar` for the
+     xz check).
+   - `macos` (later, milestone M7): the Mac VM; `arch` `x86_64` or `aarch64`; `path` for a user-space Rust and Node.
+   - optional `cargoTargetDir`: a Rust build cache kept between releases (much faster); `gitUrl` may be a mirror or a git bundle path on the hosts.
+2. **Update key** (see below): made offline, `updateKey.path` in the config points at it on the key machine. The build hosts never hold it.
+3. The releases repo (`svumo/releases-repo`, "Where releases live") must exist and be **public** before the first update works: the updater reads
+   Releases without a token. The build hosts clone the private source repo, so they need read access to it (`gitUrl` may also be a mirror or bundle).
+
+## Each release
+
+The version is the shared Byx version (package.json; Desktop X.Y.Z bundles the X.Y.Z engine). The tag `vX.Y.Z` is made by the normal Byx release
+first; these scripts never create a tag.
+
+| Step | Where | What |
+|---|---|---|
+| `prep --run` | this checkout, at the tag | clean tree, tag here and on origin, one version in package.json and Cargo.toml, the updater endpoint is the feed, the pubkey is not the TEST key, typecheck, `npm test`, `web:check` |
+| `build all --run` | each build host over ssh | fresh clone of the tag, `npm ci`, `scripts/assemble.js`, `tauri build` (Windows NSIS; Linux deb + rpm; macOS app), artefacts copied into `local/release/<version>/` under fixed names, the host folder removed. Prints each file's sha256 and size. |
+| `sign --run` | the key machine (the person, never an agent) | `tauri signer sign --app-version <version>` for every artefact (asks for the key password, or reads `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), then every `.sig` is checked against the pubkey in tauri.conf.json and for the version it names |
+| `manifest --run` | anywhere | `latest.json` with every platform, and `SHA256SUMS` |
+| `prerelease --run` | anywhere with `gh` | a **pre-release** "Byx Desktop Preview <version>" in the releases repo, under the shared tag name, with the artefacts, `.sig` files, `latest.json` and `SHA256SUMS`. Refuses if the tag already has a release. Nobody's app sees it yet. |
+| smoke test | a test machine | below |
+| `promote --run` | anywhere with `gh` | refuses without a passed smoke test for this exact `latest.json`; fetches the served `latest.json` and refuses unless the new version is newer; replaces `latest.json` on `desktop-updates` (made on the first promote), reads it back, removes `smoke-feed.json` from the pre-release |
+
+**Linux .deb with xz.** Tauri 2.12 writes the `.deb` with gzip (about 10 MB bigger; over the 40 MB target). Until Tauri ships its
+`bundle.linux.deb.compression` option, the Linux build repacks it: `dpkg-deb -R` then `dpkg-deb --root-owner-group -Zxz -z9 --build`. The repack
+changes the file, so it must happen **before** signing, which is the order here (build, then sign). If a `.deb` is ever repacked again after
+`sign`, sign it again: the old `.sig` no longer matches and the updater refuses it. The `.rpm` is already xz (`bundle.linux.rpm.compression`).
+
+**Windows code signing** (when a certificate is chosen): it must run inside `tauri build` (`bundle.windows.signCommand`), because Tauri patches the
+bundle type into the exe and that would break a signature added afterwards. The update signature (`sign`) is separate and stays.
+
+## Smoke test
+
+Before anything is promoted, a machine that has the **previous** version installed must update to the new one, and refuse bad updates. The installed
+app reads only the real feed, so the smoke test uses a smoke build: the previous version built to read the pre-release's `smoke-feed.json` instead.
+It is never published.
+
+1. `smoke-build windows --from v<previous> --run` (the previous version must already have the updater). For the first release with an updater, or
+   when the previous tag cannot be built any more: `--from-candidate` builds this tag under the version just below (1.3.1 as 1.3.0, 1.4.0 as 1.3.9999), plain numbers so the .rpm takes it.
+   The installer lands in `local/release/<version>/smoke/`.
+2. On a clean test machine (or one with only an older Byx Desktop): install the smoke build. It starts, the engine answers, the tray shows its
+   version.
+3. `smoke-feed older --installed <smoke build version> --run`, then "Check for updates": **up to date**, nothing offered (the same version again).
+4. `smoke-feed mismatch --run` (announces <version>+1 with the real artefacts): an update is offered, and the download is **refused** (the
+   signature names another version). The app keeps running as it was.
+5. `smoke-feed tampered --run` (one byte of every signature changed): offered, download **refused** (bad signature), app unchanged.
+6. `smoke-feed good --run`: offered, installs, Byx starts again as <version>.
+7. After the update: the engine starts, a Local session runs one prompt in its CLI; installer under 40 MB; idle memory and CPU still meet the M2
+   targets on the installed build.
+8. `smoke --run` asks each check in turn (type `yes`); one `no` stops it. It writes `smoke.json` with the sha256 of this `latest.json`, which
+   `promote` requires. A failed check means a new version, never a re-promote of a fixed-up file.
+
+GitHub may cache a downloaded asset for a minute or two; if a check sees the previous feed, wait and check again.
+
+## Update key
+
+The update key is an Ed25519 (minisign) key pair: the public half is built into every app (`plugins.updater.pubkey`), the private half signs
+every artefact. Whoever holds the private key can ship code to every install, so:
+
+- Make it offline, on the key machine only: `npx tauri signer generate -w <offline path>/byx-desktop-update.key` (from `desktop/`), with a strong
+  password. Keep the key file and its password apart (for example the file on an encrypted drive, the password in the password manager), and keep
+  one backup copy of the file offline in a second place.
+- Never in the repo, on a build host, in an environment file or in an agent's session. `sign` is run by the person.
+- Put the public half (`.key.pub`, one base64 line) into `plugins.updater.pubkey`, and note its key id (`node -e "console.log(require('./scripts/release/lib').keyId(process.argv[1]))" <pubkey>`) in the release notes.
+
+### The TEST key (now)
+
+The committed `pubkey` is a **TEST-ONLY** key (key id `5DC3A2059B6E7E21`; `_TEST_KEY_WARNING` in tauri.conf.json). Its private half lives on a
+development machine in a gitignored scratch folder and is not protected. `sign`, `prerelease`, `promote` and `prep` refuse it unless
+`--test-key` is given, and a `--test-key` release must never be promoted to real users.
+
+**Before any public release:** make the real key as above, replace `pubkey` with its public half, delete `_TEST_KEY_WARNING`, and run the tests
+(`test/desktop-config.test.js` checks the TEST key is there today: change that test with the key). Every build signed with the TEST key trusts the
+TEST key; never ship one.
+
+### Rotating the key (planned)
+
+The app trusts exactly one public key, the one it was built with. To move to a new key:
+
+1. Make the new key pair (offline, as above).
+2. Release N: built with the **new** public key in tauri.conf.json, and its artefacts signed with the **old** private key (that is what installed
+   apps check). Smoke-test as usual: the update from N-1 must work.
+3. From release N+1 on, sign with the new key. Smoke-test that N updates to N+1 (proves the new key is in the field).
+4. Keep the old private key until nobody is on a version older than N (then destroy it). People who skip N cannot update in-app past it; they
+   install N+1 by hand once.
+
+### Losing the key, or a leak
+
+- **Lost** (file or password): installed apps can never be updated in-app again; nothing signed by another key is accepted. Make a new key, build a
+  release with the new public key, publish it as a normal download, and tell people to install it by hand (it installs over the old version and
+  keeps their data). From then on that key signs. This is why the key has an offline backup.
+- **Leaked**: treat it as compromised at once. Whoever has it can sign an update that installed apps accept, but only if they can also serve it
+  from the feed (`desktop-updates` in the releases repo). So: secure the GitHub account (and any token with release rights), check `desktop-updates/latest.json`
+  and every release asset against `SHA256SUMS`, make a new key, and ship a rotation release (as above, signed with the leaked key one last time if
+  no attacker release is out, otherwise as for a lost key). Say so in the release notes and SECURITY.md.
+
+## Third-party notices
+
+`desktop/scripts/assemble.js` writes `desktop/THIRD_PARTY_NOTICES.md` at every build (`scripts/release/notices.js`: every npm package in
+`package-lock.json` and every crate in `Cargo.lock`, with its licence, copyright lines and licence texts, plus Node.js's own LICENSE), and the installer
+bundles it next to the app. It needs `cargo metadata` (the build host has cargo) and is not committed. Node.js's LICENSE is read next to the node that
+runs the build; the Windows MSI install has none, so point `BYX_NODE_LICENSE` at the LICENSE of the same Node version (from the official zip or tarball)
+on a Windows build host, or the notices carry only a link for Node.js.
+
+## Smoke-test log
+
+### 2026-11-27, Windows 11 25H2 test VM, TEST key, no GitHub (B26)
+
+Both builds came from `feat/desktop-m2` with the B26 notices change (the app code as in 78f8bad) and the TEST update key, built on the Windows build host with a test-only
+config passed to `tauri build --config` (never committed): `plugins.updater.endpoints = ["http://127.0.0.1:8765/latest.json"]` and
+`dangerousInsecureTransportProtocol: true`, and for N+1 `version: "1.3.1"`. N = 1.3.0 (25.94 MiB installer), N+1 = 1.3.1 (25.94 MiB). Each installer
+was signed with `tauri signer sign --app-version <its version>`. A small Node static server on the test VM itself (127.0.0.1:8765) served
+`latest.json` and the installers; each check replaced `latest.json` and then used the tray's "Check for updates" in the signed-in desktop session.
+
+| Feed offered (installed: 1.3.0) | Result | Pass |
+|---|---|---|
+| 1.3.0 (the same version) | "Byx Desktop 1.3.0 is up to date." Nothing downloaded | yes |
+| 1.2.9 (older, N-1) | "Byx Desktop 1.3.0 is up to date." Nothing downloaded | yes |
+| 1.3.1 with one byte of the signature changed | offered; after "Install and restart" the download is refused: "The signature was created with a different key than the one provided". The engine was not stopped; still 1.3.0 | yes |
+| 1.3.2 announcing the 1.3.1 artefact (signed for 1.3.1) | offered; refused on download: "The update was signed for version 1.3.1 but the update endpoint announced version 1.3.2 ..." (requireSignedVersion). Still 1.3.0 | yes |
+| 1.3.1 (good) | offered, "Install and restart": downloaded, the engine stopped, the NSIS installer ran passive, Byx started again in the tray (the `--tray` it was started with is kept), engine ready in 1.6 s; the tray shows "Byx Desktop 1.3.1", Windows lists 1.3.1, `THIRD_PARTY_NOTICES.md` is in the install folder | yes |
+| 1.3.1 again, now installed | "Byx Desktop 1.3.1 is up to date." | yes |
+
+Not covered here: per-machine install (still `currentUser`), the real `desktop-updates` feed on GitHub, Windows code signing, a skew test against a
+Linked Server.
+
+## What the tooling does not do yet
+
+- Windows code signing (route deferred: spec 16), and the per-machine NSIS install (`installMode` is `currentUser` for M3, see "Update posture").
+- The macOS build is wired (`app` bundle, `.app.tar.gz`) but untested until M7; macOS ships unsigned or ad-hoc at first.
+- A background update check (with an off switch): for M3 the app checks only when asked (see "Update posture"). Installing "on quit or when no chat runs" needs the running-chat
+  count the Quit question uses.

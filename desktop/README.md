@@ -13,10 +13,13 @@ console the engine's address and per-launch secret; the shell keeps a connection
 |---|---|
 | `package.json` | the pinned Tauri CLI and the build scripts |
 | `scripts/assemble.js` | makes `engine-dist/` (the engine's runtime files, production dependencies, no `.pdb`, the pre-stripped `.ts` cache from `prestrip.js`, `desktop-engine.json` with the node flags) and `node/` (the node running the script) |
-| `src-tauri/src/main.rs` | window (with the console's engine hand-off), tray, Quit, single instance, native notifications |
+| `src-tauri/src/main.rs` | window (with the console's engine hand-off), tray, Quit and its question, start at login, the window's commands, single instance, native notifications |
 | `src-tauri/src/engine.rs` | spawning and supervising the engine |
-| `src-tauri/src/notify.rs` | the shell's own engine connection: WS ticket, `/ws`, `v2_notify` to native notifications, reconnecting after a restart |
-| `src-tauri/src/policy.rs` | pure rules with unit tests: restart budget, ready line, node flags, navigation lock, the hand-off script, the ticket request and answer, `v2_notify` |
+| `src-tauri/src/notify.rs` | the shell's own engine connection: WS ticket, `/ws`, `v2_notify` to native notifications, reconnecting after a restart; the running-chat count for Quit |
+| `src-tauri/src/update.rs` | "Check for updates" in the tray: the Tauri updater against the fixed `desktop-updates` feed, signature and signed version checked, never a downgrade |
+| `src-tauri/src/policy.rs` | pure rules with unit tests: restart budget, ready line, node flags, navigation lock, the external-link check, the command allow-list, the hand-off script, the ticket request and answer, `v2_notify`, the running-chat count and Quit's question, the no-downgrade rule |
+| `isolation/` | the isolation app (Tauri's isolation pattern): every IPC message of the window passes its hook first, which lets only the allow-listed commands with their exact arguments through |
+| `RELEASING.md` | the release runbook: build hosts, signing, the smoke test, promote, the update key (rotation, loss) |
 
 ## Build (Windows)
 
@@ -52,7 +55,29 @@ every crate and takes several minutes. `cargo test` in `src-tauri/` runs the she
   reconnects after an engine restart.
 - If the engine stops on its own it is restarted, at most 3 times a minute (and at most 3 failed starts in a row); after that a dialog
   says so and it stays down.
-- Quit closes the engine's stdin, waits up to 3 s for it to stop, then kills it. On Windows the engine runs in a job object, so its PTYs end with
-  it, and the engine ends if the shell dies.
+- Quit (the tray's "Quit Byx", or Settings > This app in the window) first asks the engine how many chats run (`GET /api/local/running`, desktop
+  only) and, when any do, asks "N chats are running. Quit stops them." (Quit / Cancel; on macOS and Linux "them too", since tmux would otherwise
+  keep them). Then it writes the line `quit` to the engine's stdin and closes it, waits up to 3 s for it to stop, then kills it. On that
+  line the engine stops its chats (tmux sessions included) before it exits. Only this confirmed Quit sends `quit`: any other exit of the app (or an
+  update) only closes stdin, so tmux chats keep running. On Windows the engine runs in a job object, so its PTYs end with it, and the engine ends if the shell dies.
+- Start at login, in the tray: off by default; the tray's check item and Settings > This app turn it on or off (the official autostart plugin:
+  the HKCU Run key on Windows, a LaunchAgent on macOS, an XDG autostart entry on Linux, each starting Byx with `--tray`).
+- The window may call three of the shell's commands and nothing else (`build.rs` lists them, `capabilities/default.json` grants them):
+  `start_at_login`, `set_start_at_login`, `quit_app` (`web/src/lib/shell.js`). No plugin permission is granted.
 
-Not done yet: the "chats are running" question on Quit, the "start at login" setting (off by default), the Tauri isolation pattern, signing.
+- Hardening: the window shows only the bundled console (`on_navigation` refuses every other page, `on_new_window` refuses every new window); links to other
+  sites go through `open_external` (one of the few commands the window may call), which opens an https link to a web site in the system browser after
+  `policy::external_url`'s check (the console checks first, `web/src/lib/firstRun.js`). The command allow-list is `policy::COMMANDS`, `build.rs`
+  (`AppManifest::commands`), `generate_handler!` and `capabilities/default.json`, kept equal by `test/desktop-config.test.js`. The isolation pattern is
+  on; `freezePrototype` is off because the bundled xterm.js throws at load with a frozen `Object.prototype` (the test says when it can go on).
+  The CSP's `frame-src` allows only the isolation frame's own origin: `tauri.conf.json` says `'none'`, and at start `main.rs` `context()` swaps in
+  that origin (`http://isolation-<id>.localhost` on Windows, `isolation-<id>:` elsewhere; the id is made at build time). Tauri adds it only to
+  `default-src`, which a `frame-src` overrides, so it has to be named there.
+- First run (desktop only): New chat shows which of claude, codex and copilot are installed (`GET /api/v2/clis`, `src/desktop/clis.ts`), with the
+  official install command and link for a missing one and "Check again"; nothing is installed. The first chat needs a folder picked on purpose.
+- Updates: only when asked ("Check for updates" in the tray; the M3 posture, with a per-user NSIS install). The feed is the public releases-only repo
+  `svumo/releases-repo` (the source repo stays private). The feed and the public key are in `tauri.conf.json` (`plugins.updater`); the key there
+  now is a **TEST key** that must be replaced before any public release. Releases: `RELEASING.md` and `scripts/release/`.
+
+
+Not done yet: Windows code signing; whether Quit may leave tmux chats running on macOS/Linux (M7).

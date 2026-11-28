@@ -22,6 +22,8 @@ test("the window loads the bundled Web console, never a dev server or a remote p
 });
 
 test("a CSP is set: own origin only, the engine on loopback, nothing remote", () => {
+  // frame-src 'none' here; at start the shell swaps in the isolation frame's own origin and nothing else (main.rs context(), policy::csp_with_frame_src),
+  // because Tauri adds that origin only to default-src, which a frame-src overrides
   const csp = conf.app.security.csp;
   assert.equal(typeof csp, "string");
   const dir = Object.fromEntries(csp.split(";").map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
@@ -29,24 +31,98 @@ test("a CSP is set: own origin only, the engine on loopback, nothing remote", ()
   assert.deepEqual(dir["script-src"], ["'self'"]);
   assert.deepEqual(dir["object-src"], ["'none'"]);
   assert.deepEqual(dir["frame-ancestors"], ["'none'"]);
+  assert.deepEqual(dir["frame-src"], ["'none'"]);
+  const main = rust("main.rs");
+  assert.match(main, /\.build\(context\(\)\)/, "the app is built from the context whose frame-src names the isolation origin");
+  assert.match(main, /tauri::Pattern::Isolation \{ schema, \.\. \} => policy::isolation_frame_src\(schema, cfg!\(windows\)\)/);
   for (const [k, v] of Object.entries(dir)) for (const src of v) {
     if (/^(https?|wss?):/.test(src)) assert.match(src, /^(https?|wss?):\/\/(127\.0\.0\.1|ipc\.localhost)(:\*)?$/, k + " allows " + src);
     assert.notEqual(src, "*", k + " allows everything");
   }
   assert.equal(conf.app.security.dangerousDisableAssetCspModification, undefined);
-  assert.equal(JSON.stringify(conf).match(/https?:\/\/(?!127\.0\.0\.1|ipc\.localhost|schema\.tauri\.app)[^"\s]*/), null, "no remote URL anywhere in the config");
+  const { endpoints, ...rest } = conf.plugins.updater;
+  assert.equal(JSON.stringify({ ...conf, plugins: { ...conf.plugins, updater: rest } }).match(/https?:\/\/(?!127\.0\.0\.1|ipc\.localhost|schema\.tauri\.app)[^"\s]*/), null, "no remote URL anywhere in the config but the update feed");
+  assert.equal(endpoints.length, 1);
 });
 
-test("the main window's capability grants no Tauri API", () => {
+test("the main window's capability grants no Tauri or plugin API, only Byx's own allow-listed commands", () => {
   assert.deepEqual(conf.app.security.capabilities, ["default"]);
   assert.deepEqual(cap.windows, ["main"]);
-  assert.deepEqual(cap.permissions, []);
+  assert.deepEqual(cap.permissions, ["allow-open-external", "allow-start-at-login", "allow-set-start-at-login", "allow-quit-app"], "no plugin permission (autostart:*, dialog:*, ...) and nothing else");
+  for (const p of cap.permissions) assert.ok(!/^(core|shell|fs|updater|http|dialog|notification|opener|process|os|clipboard|autostart)/.test(p), p);
   assert.equal(cap.remote, undefined, "no remote origin may call into the shell");
+});
+
+// The command allow-list (spec 6): the same names in policy.rs COMMANDS, build.rs's AppManifest, main.rs's generate_handler!, the capability and the isolation hook.
+test("the command allow-list is one list everywhere: policy.rs, build.rs, main.rs, the capability and the isolation hook", () => {
+  const listOf = (src, re, what) => { const m = re.exec(src); assert.ok(m, what); return m[1].split(",").map((s) => s.trim().replace(/^"|"$/g, "")).filter(Boolean).sort(); };
+  const policy = listOf(rust("policy.rs"), /pub const COMMANDS: \[&str; \d+\] = \[([^\]]*)\]/, "policy.rs COMMANDS");
+  assert.deepEqual(policy, ["open_external", "quit_app", "set_start_at_login", "start_at_login"]);
+  assert.deepEqual(listOf(fs.readFileSync(path.join(tauri, "build.rs"), "utf8"), /\.commands\(&\[([^\]]*)\]\)/, "build.rs commands"), policy);
+  assert.deepEqual(listOf(rust("main.rs"), /generate_handler!\[([^\]]*)\]/, "main.rs generate_handler!"), policy);
+  assert.deepEqual(cap.permissions.map((p) => p.replace(/^allow-/, "").replace(/-/g, "_")).sort(), policy);
+  assert.equal((rust("main.rs").match(/#\[tauri::command\]/g) || []).length, policy.length, "no command outside the list");
+});
+
+test("Tauri hardening: isolation pattern, no global API, no asset protocol, no devtools or remote features", () => {
+  const sec = conf.app.security;
+  assert.deepEqual(sec.pattern, { use: "isolation", options: { dir: "../isolation" } });
+  assert.equal(conf.app.withGlobalTauri, false);
+  assert.equal(sec.assetProtocol, undefined, "the asset protocol stays off");
+  assert.equal(sec.dangerousRemoteDomainIpcAccess, undefined);
+  const cargo = fs.readFileSync(path.join(tauri, "Cargo.toml"), "utf8");
+  const feats = /^tauri = \{[^}]*features = \[([^\]]*)\]/m.exec(cargo);
+  assert.ok(feats, "tauri features in Cargo.toml");
+  assert.deepEqual(feats[1].split(",").map((s) => s.trim().replace(/"/g, "")).sort(), ["isolation", "tray-icon"], "isolation on; no devtools, protocol-asset or unstable feature");
+  assert.ok(!/tauri-plugin-(shell|fs|http|opener)/.test(cargo), "no plugin that gives the window a shell, files, http or an opener (the updater runs from Rust only, no permission)");
+  const iso = path.resolve(tauri, sec.pattern.options.dir);
+  assert.match(fs.readFileSync(path.join(iso, "index.html"), "utf8"), /<script src="index\.js"><\/script>/);
+  assert.match(fs.readFileSync(path.join(iso, "index.js"), "utf8"), /window\.__TAURI_ISOLATION_HOOK__ = /);
+});
+
+test("the navigation lock: the window stays on the bundled console and never opens a second window", () => {
+  const main = rust("main.rs");
+  assert.match(main, /\.on_navigation\(\|url\| policy::is_app_url\(url\.scheme\(\), url\.host_str\(\)\)\)/);
+  assert.match(main, /\.on_new_window\(\|_, _\| NewWindowResponse::Deny\)/);
+  assert.match(main, /fn open_external\(url: String\) -> Result<\(\), String> \{\s*let Some\(u\) = policy::external_url\(&url\)/, "open_external checks before it opens");
+});
+
+// Spec 6 asks for freezePrototype, but the bundled xterm.js (strict mode) assigns toString on a plain object while its modules load, which throws once
+// Object.prototype is frozen: the terminal would not start. It stays off while that is so; this test says when it can be turned on.
+test("freezePrototype stays off while the bundled xterm.js cannot run with a frozen Object.prototype", () => {
+  const xterm = fs.readFileSync(path.join(__dirname, "..", "public", "vendor", "xterm", "xterm.js"), "utf8");
+  const breaks = xterm.includes('"use strict"') && /[^\w.]e\.toString=function/.test(xterm);
+  if (breaks) assert.notEqual(conf.app.security.freezePrototype, true, "xterm.js would throw at load (Cannot assign to read only property 'toString')");
+  else assert.equal(conf.app.security.freezePrototype, true, "xterm.js no longer assigns toString: turn freezePrototype on (spec 6)");
+  const vm = require("vm");
+  assert.throws(() => vm.runInNewContext('"use strict"; Object.freeze(Object.prototype); var u; (function (e) { e.toString = function () {}; })(u || (u = {}));'), /read only property 'toString'/, "the pattern xterm.js uses fails under a frozen prototype");
+});
+
+// The isolation hook, run as the frame runs it: only open_external with an https link passes, anything else is renamed so the shell refuses it.
+test("the isolation hook passes the allow-listed commands with their exact arguments only (open_external: an https link)", () => {
+  const vm = require("vm");
+  const win = {};
+  vm.runInNewContext(fs.readFileSync(path.join(desktop, "isolation", "index.js"), "utf8"), { window: win, URL });
+  const hook = win.__TAURI_ISOLATION_HOOK__;
+  assert.equal(typeof hook, "function");
+  const msg = (cmd, payload) => ({ cmd, callback: 1, error: 2, payload, options: undefined });
+  const ok = msg("open_external", { url: "https://github.com/openai/codex" });
+  assert.equal(hook(ok), ok, "passed on unchanged");
+  for (const good of [msg("start_at_login", {}), msg("set_start_at_login", { on: true }), msg("set_start_at_login", { on: false }), msg("quit_app", {})]) assert.equal(hook(good), good, good.cmd);
+  for (const bad of [msg("open_external", { url: "http://example.com/" }), msg("open_external", { url: "file:///etc/passwd" }), msg("open_external", { url: "https://u:p@example.com/" }),
+    msg("open_external", { url: "https://example.com/", extra: 1 }), msg("open_external", { url: ["https://example.com/"] }), msg("open_external", null), msg("open_external", { url: "https://localhost/" }), msg("open_external", { url: "https://127.0.0.1/" }), msg("open_external", { url: "https://tauri.localhost/" }),
+    msg("set_start_at_login", { on: "yes" }), msg("set_start_at_login", {}), msg("set_start_at_login", { on: true, x: 1 }), msg("quit_app", { now: true }), msg("start_at_login", null),
+    msg("plugin:autostart|enable", {}), msg("plugin:notification|notify", { options: {} }), msg("plugin:shell|open", { path: "https://example.com/" }), msg("toString", {}), msg("__proto__", {}), null]) {
+    const out = hook(bad);
+    assert.equal(out.cmd, "refused_by_isolation", JSON.stringify(bad));
+    assert.deepEqual(out.payload, {});
+    if (bad) assert.deepEqual([out.callback, out.error], [1, 2], "the caller still gets its answer (an error)");
+  }
 });
 
 test("the Tauri CLI is pinned and the bundle carries the engine and node", () => {
   assert.match(pkg.devDependencies["@tauri-apps/cli"], /^\d+\.\d+\.\d+$/);
-  assert.deepEqual(conf.bundle.resources, { "../engine-dist/": "engine/", "../node/": "node/" });
+  assert.deepEqual(conf.bundle.resources, { "../engine-dist/": "engine/", "../node/": "node/", "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md" });
   assert.equal(conf.version, "../../package.json", "one shared Byx version (spec 11)");
   for (const i of conf.bundle.icon) assert.ok(fs.existsSync(path.join(tauri, i)), i);
 });
@@ -99,4 +175,72 @@ test("the shell's own connection sends this platform's app origin, one the engin
   assert.ok(platformOrigins("linux").includes(m[2]) && platformOrigins("darwin").includes(m[2]), m[2]);
   assert.match(rust("notify.rs"), /POST|ticket_request/);
   assert.match(src, /POST \/api\/local\/ws-ticket HTTP\/1\.1/);
+});
+
+test("start at login (spec 4.4): the official autostart plugin starting Byx with --tray, off until the person turns it on", () => {
+  const main = rust("main.rs");
+  assert.match(fs.readFileSync(path.join(tauri, "Cargo.toml"), "utf8"), /^tauri-plugin-autostart = "2"$/m);
+  assert.match(main, /tauri_plugin_autostart::init\(MacosLauncher::LaunchAgent, Some\(vec!\["--tray"\]\)\)/);
+  assert.match(main, /let tray_only = std::env::args(_os)?\(\)\.any\(\|a\| a == "--tray"\)/, "--tray starts without the window");
+  assert.equal(main.match(/\.enable\(\)/g).length, 1, "enabled in one place only: set_login_start, which the tray item and the Settings switch call");
+});
+
+test("updates: the fixed desktop-updates feed over https, signature and signed version required, no downgrades, no updater API for the window", () => {
+  const u = conf.plugins.updater;
+  const L = require("../scripts/release/lib");
+  assert.deepEqual(u.endpoints, ["https://github.com/svumo/releases-repo/releases/download/desktop-updates/latest.json"]);
+  assert.deepEqual(u.endpoints, [L.updatesUrl("svumo/releases-repo")], "the release scripts publish where the app looks");
+  assert.equal(u.requireSignedVersion, true, "a signature must name the version latest.json announces (no old artefact under a new number)");
+  for (const k of ["allowDowngrades", "dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts", "dangerousAcceptInvalidHostnames"]) assert.equal(u[k], undefined, k);
+  assert.equal(u.windows.installMode, "passive");
+  assert.ok(!JSON.stringify(cap).includes("updater"), "the window gets no updater:* permission (spec 4: checks run from Rust only)");
+  assert.equal(conf.bundle.createUpdaterArtifacts, false, "build hosts never hold the update key: artefacts are signed by scripts/release/release.js sign");
+  assert.deepEqual(conf.bundle.linux.rpm.compression, { type: "xz", level: 9 });
+  assert.match(rust("main.rs"), /tauri_plugin_updater::Builder::new\(\)\.build\(\)/);
+  assert.match(rust("update.rs"), /policy::offer_is_newer\(&installed, &update\.version\)/, "the shell's own no-downgrade check runs before the download");
+  assert.doesNotMatch(rust("update.rs"), /version_comparator|default_version_comparator/, "the updater's own comparison is not overridden");
+});
+
+test("the committed update pubkey is the TEST key, marked as such: the release scripts refuse it unless --test-key", () => {
+  const L = require("../scripts/release/lib");
+  const u = conf.plugins.updater;
+  assert.equal(L.keyId(u.pubkey), L.TEST_KEY_ID);
+  assert.ok(L.usesTestKey(conf));
+  assert.match(u._TEST_KEY_WARNING, /TEST-ONLY KEY.*MUST be replaced by the owner's real update key.*before any public release/);
+  assert.ok(u._TEST_KEY_WARNING.includes(L.TEST_KEY_ID));
+  assert.match(Buffer.from(u.pubkey, "base64").toString(), /^untrusted comment: minisign public key: [0-9A-F]{16}\nRW/);
+});
+
+test("only the shell's Quit sends the quit line; any other app exit is a bare EOF, so tmux chats outlive it", () => {
+  const main = rust("main.rs"), eng = rust("engine.rs"), pol = rust("policy.rs");
+  assert.match(pol, /pub const QUIT_LINE: &\[u8\] = b"quit\\n";/);
+  assert.match(fs.readFileSync(path.join(__dirname, "..", "src", "desktop", "startup.ts"), "utf8"), /export const QUIT_LINE = "quit";/, "the shell and the engine agree on the line");
+  // the line is written in one place, behind the quit flag
+  assert.strictEqual((eng.match(/QUIT_LINE/g) || []).length, 1);
+  assert.match(eng, /if quit_line \{ let _ = s\.write_all\(policy::QUIT_LINE\)/);
+  assert.match(eng, /pub fn quit\(&self, grace: Duration\) \{\s*self\.end\(grace, true\);/);
+  assert.match(eng, /pub fn stop\(&self, grace: Duration\) \{\s*self\.end\(grace, false\);/);
+  // quit() (asked first) is the one caller of Engine::quit; RunEvent::Exit only stops
+  assert.deepStrictEqual(main.match(/\.quit\(QUIT_GRACE\)/g), [".quit(QUIT_GRACE)"]);
+  assert.match(main.slice(main.indexOf("fn quit(app: &AppHandle)")), /^fn quit\(app: &AppHandle\) \{[\s\S]*?confirm_quit[\s\S]*?e\.quit\(QUIT_GRACE\)/);
+  const exit = main.slice(main.indexOf("RunEvent::Exit =>"));
+  assert.match(exit.slice(0, 200), /e\.stop\(QUIT_GRACE\)/);
+});
+
+test("a chat's BROWSER and its marker reach the chat's CLI; only the relayed form opens a page in the running shell", () => {
+  const { scrubEnv } = require("../child-env");
+  const marker = rust("policy.rs").match(/pub const CHAT_MARKER: &str = "([^"]+)"/)[1];
+  // child-env.js drops BYX_ names from a chat's environment: the marker must survive it, or every chat's sign-in page opens a Byx window instead
+  const env = scrubEnv({ BROWSER: "C:\\PROGRA~1\\BYXDES~1\\byx.exe", [marker]: "1", BYX_LAUNCH_SECRET: "x" });
+  assert.strictEqual(env.BROWSER, "C:\\PROGRA~1\\BYXDES~1\\byx.exe");
+  assert.strictEqual(env[marker], "1");
+  assert.strictEqual(env.BYX_LAUNCH_SECRET, undefined);
+  const eng = rust("engine.rs");
+  assert.match(eng, /cmd\.env\("BROWSER", b\)\.env\(policy::CHAT_MARKER, "1"\)/, "the marker is set together with BROWSER");
+  const main = rust("main.rs");
+  assert.match(main, /var_os\(policy::CHAT_MARKER\)/, "a one-argument start is a browser open only with the marker");
+  assert.match(main, /fn on_second_launch[\s\S]*?start_kind\(args\.get\(1\.\.\)\.unwrap_or\(&\[\]\), false\)/, "the running shell never trusts the marker of a hand-off");
+  // the address-only copy opens and exits before the engine or the tray exist
+  const setup = main.slice(main.indexOf(".setup(move |app| {"));
+  assert.ok(setup.indexOf("open_url.as_deref()") < setup.indexOf("engine::Engine::new"), "open-and-exit comes first in setup");
 });

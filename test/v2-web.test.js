@@ -116,6 +116,64 @@ test("createRunTail: a pulsing dot, the running tool's name or a changing word, 
   delete globalThis.document;
 });
 
+// ---- idle timers (B14: a window left open must not wake every second for nothing)
+const fakeDom = () => {
+  const mkNode = (tag) => ({ tag, nodeType: 1, className: "", style: {}, dataset: {}, kids: [], _t: "", isConnected: true, attrs: {}, content: {},
+    get textContent() { return this._t; }, set textContent(s) { this._t = s; if (s === "") this.kids = []; },      // clear() empties the node
+    classList: { add() {}, remove() {}, toggle() {} }, setAttribute(k, v) { this.attrs[k] = v; }, addEventListener() {}, append(...k) { this.kids.push(...k); } });
+  globalThis.document = { hidden: false, createElement: (tag) => { const n = mkNode(tag); if (tag === "template") Object.defineProperty(n, "innerHTML", { set() { n.content.firstChild = mkNode("svg"); } }); return n; }, createTextNode: (s) => ({ nodeType: 3, textContent: String(s) }) };
+};
+const countTimers = (t) => {
+  const c = { set: 0, cleared: 0 }, set = globalThis.setInterval, clr = globalThis.clearInterval;
+  globalThis.setInterval = (...a) => { c.set++; return set(...a); }; globalThis.clearInterval = (id) => { c.cleared++; return clr(id); };
+  t.after(() => { globalThis.setInterval = set; globalThis.clearInterval = clr; delete globalThis.document; });      // also when an assertion fails
+  return c;
+};
+const find = (n, pred) => { if (!n || !n.kids) return null; for (const k of n.kids) { if (pred(k)) return k; const f = find(k, pred); if (f) return f; } return null; };
+
+test("createTermHead: the running clock has a timer only while a turn runs, and an unchanged status is not written again", async (t) => {
+  fakeDom(); t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 }); const c = countTimers(t);
+  const { createTermHead } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "termHead.js")).href);
+  let sum = { id: "t1", status: "idle", cwd: "/tmp" };
+  const v = { doc: () => ({ stats: null, items: [] }), changed: () => true, narrow: { matches: false }, summary: () => sum, who: () => "Claude", id: () => "t1", queue: { size: () => 0 } };
+  const head = document.createElement("div"), hd = createTermHead(v, { head, tabs: null, onTogglePanel() {}, compact: false });
+  hd.draw(sum);
+  assert.equal(c.set, 0, "an idle chat starts no timer");
+  sum = { ...sum, status: "running" }; hd.draw(sum);
+  assert.equal(c.set, 1, "a running turn starts the clock");
+  const pill = find(head, (k) => /^pill /.test(k.className)), text = pill.kids[1];
+  assert.equal(text.textContent, "Running · 0m 00s");
+  t.mock.timers.tick(5000); assert.equal(text.textContent, "Running · 0m 05s", "it counts");
+  hd.draw(sum); assert.equal(c.set, 1, "drawing again does not start a second timer");
+  const text2 = find(head, (k) => /^pill /.test(k.className)).kids[1];
+  document.hidden = true; t.mock.timers.tick(3000); assert.equal(text2.textContent, "Running · 0m 05s", "a hidden page is not written to"); document.hidden = false;
+  t.mock.timers.tick(1000); assert.equal(text2.textContent, "Running · 0m 09s", "and catches up when it shows again");
+  sum = { ...sum, status: "idle" }; t.mock.timers.tick(1000);
+  assert.equal(c.cleared, 1, "the turn is over: the timer stops");
+  let writes = 0; const txt = find(head, (k) => /^pill /.test(k.className)).kids[1]; let val = txt.textContent;
+  Object.defineProperty(txt, "textContent", { get: () => val, set: (x) => { writes++; val = x; } });
+  t.mock.timers.tick(10_000); assert.equal(writes, 0, "nothing ticks afterwards");
+});
+
+test("createFollowUps: the 1 s pump runs only while the open chat has queued messages that can go (not paused, not held by a failed one)", async (t) => {
+  fakeDom(); t.mock.timers.enable({ apis: ["setInterval"] }); const c = countTimers(t);
+  const { createFollowUps } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "termFollowUps.js")).href);
+  let n = 0, statuses = 0, paused = false, failed = false;
+  const v = { id: () => "t1", summary: () => ({ status: "running" }), changed: () => false,
+    queue: { size: () => n, list: () => (failed ? [{ qid: "q1", error: "no" }] : []), isPaused: () => paused, noteStatus: () => { statuses++; }, next: () => null } };
+  const fu = createFollowUps(v, { queueHost: document.createElement("div") });
+  fu.draw(); t.mock.timers.tick(5000);
+  assert.equal(c.set, 0, "an empty queue starts no timer"); assert.equal(statuses, 0);
+  n = 1; fu.draw(); fu.draw(); assert.equal(c.set, 1, "a queued message starts one");
+  t.mock.timers.tick(3000); assert.equal(statuses, 3, "it pumps every second");
+  n = 0; t.mock.timers.tick(1000); assert.equal(c.cleared, 1, "an empty queue stops it"); t.mock.timers.tick(5000); assert.equal(statuses, 3);
+  n = 2; fu.draw(); assert.equal(c.set, 2, "and the next queued message starts it again");
+  paused = true; t.mock.timers.tick(1000); assert.equal(c.cleared, 2, "Stop pauses the queue: the timer stops"); fu.draw(); assert.equal(c.set, 2, "and a redraw does not start it");
+  paused = false; fu.draw(); assert.equal(c.set, 3, "resume starts it");
+  failed = true; t.mock.timers.tick(1000); assert.equal(c.cleared, 3, "a failed message holds the queue: the timer stops"); fu.draw(); assert.equal(c.set, 3);
+  failed = false; fu.draw(); assert.equal(c.set, 4, "Retry starts it");
+});
+
 // ---- grouping
 const projects = [{ name: "byx", path: "C:\\Users\\you\\projects\\byx", branch: "main" }, { name: "example", path: "C:\\Users\\you\\projects\\example" }, { name: "empty", path: "C:\\Users\\you\\projects\\empty" }];
 
@@ -228,4 +286,29 @@ test("projects: applyOrder, shiftKey and moveBefore keep the saved order and nev
   assert.deepEqual(moveBefore(["a", "b"], "a", "a"), ["a", "b"]);
   const model = { groups: [{ key: "c:/x", name: "x", path: "C:/x", project: true, sessions: [1] }], empty: [{ name: "y", path: "C:/Y" }] };
   assert.deepEqual(projectItems(model).map((i) => i.key), ["c:/x", "c:/y"], "chat groups first, then projects with no chat, keyed the same way");
+});
+
+test("Desktop idle: the caret stops blinking after a few idle seconds and blinks again on a key, a click or a focus change (B14)", async () => {
+  const { pathToFileURL } = require("url");
+  const C = await import(pathToFileURL(require("path").join(__dirname, "..", "web", "src", "lib", "caretIdle.js")).href);
+  const cls = new Set(), handlers = {};
+  const doc = {
+    documentElement: { classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c), contains: (c) => cls.has(c) } },
+    addEventListener: (ev, fn) => { handlers[ev] = fn; }, removeEventListener: (ev) => { delete handlers[ev]; },
+  };
+  let now = 0, seq = 0; const timers = new Map();
+  const win = { setTimeout: (fn, ms) => { timers.set(++seq, { fn, at: now + ms }); return seq; }, clearTimeout: (id) => timers.delete(id) };
+  const advance = (ms) => { now += ms; for (const [id, t] of [...timers]) if (t.at <= now) { timers.delete(id); t.fn(); } };
+  const stop = C.caretIdle(doc, win, 5000);
+  assert.deepEqual(Object.keys(handlers).sort(), ["focusin", "input", "keydown", "pointerdown"]);
+  advance(4999); assert.equal(cls.has("caret-idle"), false);
+  advance(1); assert.equal(cls.has("caret-idle"), true, "idle after 5 s");
+  handlers.keydown(); assert.equal(cls.has("caret-idle"), false, "a key brings the blink back");
+  advance(3000); handlers.pointerdown(); advance(3000); assert.equal(cls.has("caret-idle"), false, "each wake starts the wait again");
+  advance(2000); assert.equal(cls.has("caret-idle"), true);
+  assert.equal(timers.size, 0, "no timer runs while idle: nothing wakes the window");
+  stop(); assert.equal(cls.has("caret-idle"), false); assert.deepEqual(Object.keys(handlers), []);
+  const fs = require("fs"), path = require("path");
+  assert.match(fs.readFileSync(path.join(__dirname, "..", "web", "src", "app.css"), "utf8"), /\.caret-idle textarea, \.caret-idle input, \.caret-idle \[contenteditable\] \{ caret-animation: manual; \}/);
+  assert.match(fs.readFileSync(path.join(__dirname, "..", "web", "src", "main.js"), "utf8"), /if \(transportMode\(\) === "desktop"\) caretIdle\(document, window\);/, "Desktop only");
 });

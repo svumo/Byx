@@ -12,5 +12,5 @@ test("parseRoute: #/new?fresh= is a fresh draft; ?project= still names the folde
 test("the sidebar's New session asks for a fresh draft, and the new-chat screen then forgets the last folder", () => {
   const app = fs.readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8"), nc = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "newChat.js"), "utf8");
   assert.match(app, /"\?fresh=" \+ Date\.now\(\)/);
-  assert.match(nc, /else if \(st\.route\.fresh\) \{ project = ""; ls\.set\("byx\.v2\.project", ""\); \}/);
+  assert.match(nc, /else if \(st\.route\.fresh && !desktop\) \{ project = ""; ls\.set\("byx\.v2\.project", ""\); \}/, "(Byx Desktop keeps the last folder, spec 9: test/v2-first-run-web.test.js)");
 });
