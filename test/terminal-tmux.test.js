@@ -120,7 +120,8 @@ test("tmux: a chat started by a Byx from before the key file is flagged browserR
   const script = path.join(s.dir, "old-lb.js");
   fs.writeFileSync(script, [
     "const { createTerminals } = require(" + JSON.stringify(path.join(ROOT, "terminals.js")) + ");",
-    "const lb = require(" + JSON.stringify(path.join(ROOT, "v2", "livebrowser.js")) + ").createLiveBrowser({ slots: [], chromeDir: " + JSON.stringify(TEST_CHROME_DIR) + ", log: () => {} });",
+    "const TEST_CHROME_DIR = " + JSON.stringify(TEST_CHROME_DIR) + ";",
+    "const lb = require(" + JSON.stringify(path.join(ROOT, "v2", "livebrowser.js")) + ").createLiveBrowser({ slots: [], chromeDir: TEST_CHROME_DIR, log: () => {} });",
     // the older Byx: no key file, the key in the environment
     "const T = createTerminals({ dataDir: " + JSON.stringify(tdir) + ", env: process.env, log: () => {}, pollMs: 50, browserMcp: (id) => lb.mcpFor(id, { url: 'http://127.0.0.1:41001', script: 'browser-mcp.js' }) });",
     "const a = T.create({ cwd: " + JSON.stringify(s.dir) + ", name: 'a' });",
