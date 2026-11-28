@@ -4,6 +4,7 @@
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { attachMention } from "./mention.js";
+import { attachSlash } from "./slash.js";
 import { lightboxClick } from "./lightbox.js";
 import { FILE_MIME, atPath } from "../lib/filesView.js";
 import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
@@ -15,7 +16,7 @@ import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
 /** composer element -> its addFiles(list): a picture pasted on the page (outside any field) is handed to the chat on screen (app.js). */
 export const composerFiles = new WeakMap();
 
-export function createComposer({ placeholder, hero, onSend, onFlash }) {
+export function createComposer({ placeholder, hero, onSend, onFlash, slashTool = null }) {
   let images = [], running = false;
   const ta = h("textarea", { class: "ta", name: "message", rows: hero ? 4 : 1, placeholder, "aria-label": "Message" });
   const previews = h("div", { class: "previews" });
@@ -52,6 +53,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash }) {
   send.addEventListener("click", submit);
   previews.hidden = true;
   attachMention(ta);   // the @ menu (Projects, Skills, Workflows, Servers, Agents)
+  if (slashTool) attachSlash(ta, slashTool);   // the / menu of a chat's commands (only a chat composer passes slashTool)
   composerFiles.set(el, addFiles);
 
   return {

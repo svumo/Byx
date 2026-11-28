@@ -40,6 +40,8 @@ export interface PtyRunnerOpts {
   /** Windows: which ConPTY to start terminals with (src/platform conptyMode); null elsewhere. Default: the platform's, none with a test's own pty */
   conpty?: ConptyMode | null;
   log?: (s: string) => void;
+  /** a test's process.platform name (the Windows release after a natural exit) */
+  platform?: string | null;
 }
 
 export function createPtyRunner(o: PtyRunnerOpts) {
@@ -53,6 +55,7 @@ export function createPtyRunner(o: PtyRunnerOpts) {
   }
   const tmux = o.tmux || null;
   const conpty = o.conpty !== undefined ? o.conpty : (o.pty ? null : PLAT.conptyMode());
+  const win = (o.platform || PLAT.name) === "win32";
   function start(t: Term, file: string, args: string[], { cwd, env, label }: { cwd: string; env: Record<string, string>; label: string }): Pty {
     let p: Pty, dll = !tmux && conpty === "dll";
     try {
@@ -83,9 +86,17 @@ export function createPtyRunner(o: PtyRunnerOpts) {
     p.onData(da ? da.feed : out);
     p.onExit((e) => {
       if (da) da.close(t.p !== p);
+    p.onData((d) => { if (t.screen) t.screen.write(d); t.lastOutAt = Date.now(); t.outTotal = (t.outTotal || 0) + d.length; t.buf += d; if (t.buf.length > MAX_BUF + BUF_SLACK) t.buf = t.buf.slice(t.buf.length - MAX_BUF); o.notify(t, { type: "out", data: d }); });
+    let ended = false;
+    p.onExit((e) => {
+      if (ended) return; ended = true;      // once per PTY: the Windows release below must not run the cleanup a second time
       if (t.p !== p) return;      // a stale exit from an earlier process of this terminal must not clobber the new one
       if (t.screen) { t.screen.dispose(); t.screen = null; }
+      const stopped = t.killed;      // stop() has called kill() already
       o.exited(t, e);
+      // Windows: a program that ends on its own leaves node-pty's ConPTY handles, a thread and about 16 MB in Byx per session until kill() (node-pty #965), so the
+      // PTY is let go here too. Not t.killed and not stop(): the exit stays a natural one. Never on Unix, where the pid may already belong to another process.
+      if (win && !stopped) { try { p.kill(); } catch {} }
     });
     return p;
   }

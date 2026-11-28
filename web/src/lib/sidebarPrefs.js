@@ -96,6 +96,9 @@ export function dropServer(lay, all, alias, folder, beforeAlias = null) {
   return { serverOrder: order, serverIn: inList };
 }
 
+/** The first folder among the top-level rows (its key), or null when there are none: "Top" in the move menu files a server just above it. */
+export function firstFolderKey(lay, all = []) { return fullOrder(lay, all).find((k) => String(k).startsWith("@f=")) || null; }
+
 /** Add a folder (refused when the name is empty or taken). -> the patch, or { error }. */
 export function addFolder(lay, name) {
   const n = String(name || "").trim().slice(0, FOLDER_MAX), names = folderNames(lay);
