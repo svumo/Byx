@@ -10,13 +10,19 @@ const root = path.join(__dirname, "..");
 const lock = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8"));
 const cargoLock = fs.readFileSync(path.join(root, "desktop", "src-tauri", "Cargo.lock"), "utf8");
 
-/** A notices file generated from metadata that knows every crate of Cargo.lock (licences as MIT OR Apache-2.0, no sources on disk). */
+/** A notices file generated from metadata that knows every crate of Cargo.lock (licences as MIT OR Apache-2.0). Nothing comes from the installed
+ *  node_modules or a crate cache: the npm root is an empty fixture folder, and one fixture crate (tauri) ships an Apache-2.0 and an MIT licence file,
+ *  so the licence texts section does not depend on what happens to be installed here. */
 function generated(t) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "byx-notices-")); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  const crateDir = path.join(d, "none", "tauri"); fs.mkdirSync(crateDir, { recursive: true });
+  fs.writeFileSync(path.join(crateDir, "LICENSE-APACHE"), "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\n\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n");
+  fs.writeFileSync(path.join(crateDir, "LICENSE-MIT"), "MIT License\n\nCopyright (c) 2019 Fixture Authors\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software ...\n");
+  const npmRoot = path.join(d, "npm"); fs.mkdirSync(npmRoot);
   const meta = { packages: N.cratesFromLock(cargoLock).map((c) => ({ name: c.name, version: c.version, license: "MIT OR Apache-2.0", manifest_path: path.join(d, "none", c.name, "Cargo.toml"), repository: "https://github.com/example/" + c.name })) };
   const nodeLicense = path.join(d, "NODE-LICENSE"); fs.writeFileSync(nodeLicense, "Node.js is licensed for use as follows:\n\nCopyright Node.js contributors. All rights reserved.\n");
   const out = path.join(d, "THIRD_PARTY_NOTICES.md");
-  const said = N.generate({ meta, npmRoot: root, nodeLicenseFile: nodeLicense, out });
+  const said = N.generate({ meta, npmRoot, nodeLicenseFile: nodeLicense, out });
   return { md: fs.readFileSync(out, "utf8"), out, said, d };
 }
 

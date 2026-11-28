@@ -116,7 +116,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor }) {
     el, composer,
     update(st) {
       const key = "new:" + (st.route.project || "") + ":" + (st.route.fresh || "");
-      if (key !== routeKey) { routeKey = key; if (st.route.project) { project = st.route.project; ls.set("byx.v2.project", project); } else if (st.route.fresh && !desktop) { project = ""; ls.set("byx.v2.project", ""); } composer.focus(); }      // New session starts in the default folder (Byx Desktop: in the last folder used, spec 9)
+      if (key !== routeKey) { routeKey = key; if (st.route.project) { project = st.route.project; ls.set("byx.v2.project", project); noteFolderPicked(store()); } else if (st.route.fresh && !desktop) { project = ""; ls.set("byx.v2.project", ""); } composer.focus(); }      // New session starts in the default folder (Byx Desktop: in the last folder used, spec 9)
       if (st.conn !== "open" && tracker.abort()) ended("Lost the connection before the server answered. Check the sidebar before trying again: the chat may have been started.");
       const sig = [key, project, account, mode, modelId(), accountList().length, st.projects.length, folderNeeded(transportMode(), store())].join("|");
       if (firstRun && sig !== lastSig) firstRun.redraw();      // the accounts row follows the account table

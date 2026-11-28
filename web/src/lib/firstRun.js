@@ -47,12 +47,15 @@ export function cliCards(answer, os = "win") {
 export const anyFound = (cards) => cards.some((c) => c.found);
 
 const PICKED = "byx.v2.folderPicked";
+// A pick made in this page load counts even when localStorage is missing or refuses: without it no chat could ever start on Desktop.
+let pickedHere = false;
 /** True while Desktop's first chat still needs a folder picked on purpose. A Server keeps its default folder as before. */
 export function folderNeeded(mode, store) {
   if (!firstRunOn(mode)) return false;
+  if (pickedHere) return false;
   try { return !store || store.getItem(PICKED) !== "1"; } catch { return true; }
 }
-export function noteFolderPicked(store) { try { if (store) store.setItem(PICKED, "1"); } catch { /* private storage: asked again next time */ } }
+export function noteFolderPicked(store) { pickedHere = true; try { if (store) store.setItem(PICKED, "1"); } catch { /* no storage: kept for this page load only, asked again next time */ } }
 
 /** The URL a link may open outside the app: https only, a real host name (no IP address, no localhost, no user:password), at most 2048 characters. Else "". */
 export function safeExternal(url) {
