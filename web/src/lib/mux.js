@@ -4,6 +4,10 @@
 //          focus: the chat of the window the route points at, tree: the layout (see layoutOf), tabs: { chat id: panel tab } }.
 // Saved per browser (localStorage). Two or more windows (or one window with two or more chats) = the split view; fewer = the normal single chat.
 import { isTermId } from "./termData.js";
+import { isRemoteId } from "./machines.js";
+
+// A chat a window can hold: a terminal on this computer, or a chat on a Linked Server (lib/machines.js remoteId; only kept while Server switching is on: app.js prunes the rest).
+const isChatId = (id) => isTermId(id) || isRemoteId(id);
 
 export const MUX_MAX = 4;          // windows
 export const TAB_MAX = 8;          // chats in one window
@@ -40,7 +44,7 @@ export function readMux(raw) {
   if (!v || typeof v !== "object") v = {};
   const seen = new Set(), groups = [];
   const take = (chats, active, u) => {
-    const cs = []; for (const x of Array.isArray(chats) ? chats : []) if (typeof x === "string" && isTermId(x) && !seen.has(x) && cs.length < TAB_MAX) { seen.add(x); cs.push(x); }
+    const cs = []; for (const x of Array.isArray(chats) ? chats : []) if (typeof x === "string" && isChatId(x) && !seen.has(x) && cs.length < TAB_MAX) { seen.add(x); cs.push(x); }
     if (!cs.length) return null;
     return { u: freshU(groups, typeof u === "string" && u ? u.slice(0, 40) : cs[0]), chats: cs, active: cs.includes(active) ? active : cs[0] };
   };
@@ -63,9 +67,9 @@ export const setTab = (m, id, tab) => (!allIds(m).includes(id) || !TAB_IDS.inclu
  * Already open (in any window, showing or behind a tab): only that tab comes forward and takes focus. All windows taken: the chat becomes a tab of the focused window.
  */
 export function open(m, id, current = "") {
-  if (!isTermId(id)) return m;
+  if (!isChatId(id)) return m;
   if (!isMulti(m) && id === current) return m;
-  const gs = isMulti(m) ? copyG(groupsOf(m)) : isTermId(current) && current !== id ? [grp(current)] : [];
+  const gs = isMulti(m) ? copyG(groupsOf(m)) : isChatId(current) && current !== id ? [grp(current)] : [];
   const have = findGroup(gs, id);
   if (have >= 0) { gs[have].active = id; return build(m, gs, { focus: id }); }
   if (gs.length >= MUX_MAX) return addTab(m, id, m.focus);
@@ -75,7 +79,7 @@ export function open(m, id, current = "") {
 
 /** Put `id` behind a new tab of the window that holds `toId` (the focused window by default) and show it. An open chat just comes forward. A full window gives up its showing chat. */
 export function addTab(m, id, toId = m.focus) {
-  if (!isTermId(id) || !isMulti(m)) return m;
+  if (!isChatId(id) || !isMulti(m)) return m;
   const gs = copyG(groupsOf(m)), have = findGroup(gs, id);
   if (have >= 0) { if (gs[have].active === id && m.focus === id) return m; gs[have].active = id; return build(m, gs, { focus: id }); }
   const gi = findGroup(gs, toId); if (gi < 0) return m;
@@ -174,7 +178,7 @@ export function mergeWindow(m, id, toId) {
 
 /** The page's route now points at `routeId`. An open chat (showing or behind a tab): it comes forward and takes focus. Another chat while split: it opens as a new tab of the focused window. */
 export function follow(m, routeId) {
-  if (!isMulti(m) || !isTermId(routeId)) return m;
+  if (!isMulti(m) || !isChatId(routeId)) return m;
   return addTab(m, routeId, m.focus);
 }
 
@@ -251,7 +255,7 @@ export function moveWin(m, id, toId, side) {
 }
 /** A chat dragged in from the sidebar onto a side of the window holding `toId`: open already, it moves there like a dragged tab; else it opens in a window of its own there (all windows taken: a tab of that window). */
 export function openAt(m, id, toId, side) {
-  if (!isTermId(id) || !uOf(m, toId)) return m;
+  if (!isChatId(id) || !uOf(m, toId)) return m;
   if (uOf(m, id)) return splitTabAt(m, id, toId, side);
   const gs = copyG(groupsOf(m));
   if (gs.length >= MUX_MAX) return addTab(m, id, toId);

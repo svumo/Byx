@@ -15,6 +15,8 @@ import { seen } from "../lib/seen.js";
 import { atPath } from "../lib/filesView.js";
 import { WIN_TABS, MUX_MAX, tabOf, groupsOf, layoutOf, resize } from "../lib/mux.js";
 import { dragChat } from "../lib/dragChat.js";
+import { isRemoteId, findRemote, REMOTE_DIR } from "../lib/machines.js";
+import { createRemoteChat, locTag } from "./remoteChat.js";
 
 /**
  * deps: the same ones createTermView takes (ws, bus, getState, nav, refreshTerms), plus openAttach and web ({ send, on }) for the tabs.
@@ -23,8 +25,9 @@ import { dragChat } from "../lib/dragChat.js";
  * Dragging: a chat tab onto a tab strip moves it there (or reorders it); onto a side of a window it splits off into a window of its own on that side.
  * The empty space of the tab bar moves the whole window (all its tabs): onto a side of another window to move it there, onto another window's tab strip to merge the two.
  * Windows are keyed by their group key (lib/mux.js groups[].u), not by chat: a window keeps its pieces when it shows another of its chats.
+ * A chat on a Linked Server (Server switching, lib/machines.js) shows in its window as ui/remoteChat.js (its Chat tab only); retry(machine id) is its Retry now.
  */
-export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, web, cb }) {
+export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, web, cb, retry = () => {} }) {
   const statsById = new Map();                  // each window's chat has its own context/cost numbers (the single chat's store.termStats holds one chat's)
   const scoped = (id) => {
     const st = getState(), s = statsById.get(id);
@@ -47,7 +50,9 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     w.plus = h("button", { class: "iconbtn ctab-add", type: "button", title: "Add a chat as a tab in this window", "aria-label": "Add a chat as a tab in this window", onClick: (e) => cb.onTabAdd(e.currentTarget, w.id) }, icon("plus", 15));
     w.ctabs.setAttribute("draggable", "true");      // its empty space moves the window too (a tab's own drag stops before it gets here)
     w.bar = h("div", { class: "mwin-bar" }, w.ctabs, w.plus, w.gap, w.close, w.tabsEl);      // tabs from the left edge, + right after the last one, like a browser
-    w.chatHost = h("div", { class: "mwin-chat" }, w.view.el);
+    w.remote = createRemoteChat({ getState: () => scoped(w.id), compact: true, retry });
+    w.remote.el.hidden = true;
+    w.chatHost = h("div", { class: "mwin-chat" }, w.view.el, w.remote.el);
     w.tabHost = h("div", { class: "mwin-tab panel-body", hidden: true });
     w.body = h("div", { class: "mwin-body" }, w.chatHost, w.tabHost);
     w.el = h("section", { class: "mwin", "aria-label": "Chat window" }, w.bar, w.body);
@@ -170,14 +175,19 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
   // The chat tabs of a window. Rebuilt only when a title, a status dot, the tab order or the showing tab changes (a rebuild between a press and a release would lose the click).
   function drawStrip(w, st, g) {
     const rows = g.chats.map((cid) => {
+      const rm = isRemoteId(cid) ? findRemote(st.machines || [], cid) : null;
+      if (rm) { const ok = rm.machine.status === "connected"; return { id: cid, title: rm.chat.name, sub: rm.machine.name, dot: ok ? statusInfo(rm.chat.status).dot : "stopped", cwd: REMOTE_DIR + rm.chat.cwd, rproj: rm.chat.project, loc: { name: rm.machine.name, status: rm.machine.status, reach: ok } }; }
       const s = (st.v2terms || []).find((t) => t.id === cid);
       return { id: cid, title: (s && (s.title || s.name)) || "Claude terminal", sub: s ? (s.project || (s.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "") : "", dot: s && s.status === "idle" && seen.isReady(cid) ? "ready" : statusInfo(s && s.status).dot, cwd: s ? s.cwd || "" : "" };
     });
     // project groups: two or more neighbouring tabs of one project get a card in its colour in front of them; the card folds the group (the open tab stays)
-    for (const r of rows) { r.proj = projName(r.cwd); r.pc = projColor(r.cwd); }
+    for (const r of rows) {
+      r.proj = projName(r.cwd); r.pc = projColor(r.cwd);
+      if (r.loc) { r.proj = r.rproj ? projName(r.rproj) || r.rproj : ""; if (r.rproj) r.pc = projColor(r.rproj); }      // a Linked Server chat goes by the project its Server recorded, as in the sidebar (lib/machines.js remoteRows)
+    }
     const runs = []; for (const r of rows) { const last = runs[runs.length - 1]; if (last && r.proj && last.proj === r.proj) last.rows.push(r); else runs.push({ proj: r.proj, pc: r.pc, rows: [r] }); }
     const folded = foldedGroups();
-    const sig = g.active + "\n" + [...folded].filter((k) => k.startsWith(w.u + "|")).join(",") + "\n" + rows.map((r) => [r.id, r.title, r.sub, r.dot, r.pc, r.proj].join("|")).join("\n");
+    const sig = g.active + "\n" + [...folded].filter((k) => k.startsWith(w.u + "|")).join(",") + "\n" + rows.map((r) => [r.id, r.title, r.sub, r.dot, r.pc, r.proj, r.loc ? r.loc.status : ""].join("|")).join("\n");
     if (w.strip === sig) return;
     w.strip = sig; clear(w.ctabs);
     const many = rows.length > 1;
@@ -190,7 +200,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
       const on = r.id === g.active;
       if (shut && !on) continue;
       const t = h("div", { class: "ctab" + (on ? " on" : "") + (grouped ? " ctab--grp" : ""), role: "tab", tabindex: "0", draggable: "true", "data-id": r.id, "aria-selected": String(on), title: r.title + (r.sub ? " · " + r.sub : ""), onClick: () => cb.onTabSelect(r.id) },
-        chatDot(r.dot, r.cwd), h("span", { class: "ctab-t" }, r.title),
+        chatDot(r.dot, r.cwd), h("span", { class: "ctab-t" }, r.title), r.loc ? locTag(r.loc) : null,
         many ? h("button", { class: "ctab-x", type: "button", title: "Close this tab", "aria-label": "Close " + r.title, onClick: (e) => { e.stopPropagation(); cb.onTabClose(r.id); } }, icon("x", 12)) : null);
       t.style.setProperty("--tc", r.pc);      // the tab's outline is its project's colour
       if (grouped) withPc(t, run.pc);
@@ -208,9 +218,11 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
   function foldedGroups() { try { const v = JSON.parse(localStorage.getItem(FOLD_KEY) || "[]"); return new Set(Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, 200) : []); } catch { return new Set(); } }
   function toggleGroup(key) { const s = foldedGroups(); if (s.has(key)) s.delete(key); else s.add(key); try { localStorage.setItem(FOLD_KEY, JSON.stringify([...s])); } catch { /* ignore */ } }
   function drawWin(w, st, focused) {
-    const id = w.id, tab = tabOf(mux, id), g = w.group;
+    const id = w.id, g = w.group, rem = isRemoteId(id), tab = rem ? "chat" : tabOf(mux, id);
     w.el.classList.toggle("mwin--focus", focused);
     drawStrip(w, st, g);
+    w.view.el.hidden = rem; w.remote.el.hidden = !rem; w.tabsEl.hidden = rem;      // a Linked Server's chat: its own view, and only the Chat tab
+    if (rem) { if (w.tab !== "chat" || w.lastTab !== id + "|chat") { w.tab = "chat"; w.lastTab = id + "|chat"; w.chatHost.hidden = false; w.tabHost.hidden = true; clear(w.tabHost); } w.remote.show(id); return; }
     if (w.tab !== tab || w.lastTab !== id + "|" + tab) {
       w.tab = tab; w.lastTab = id + "|" + tab; clear(w.tabsEl);
       for (const [t, label] of WIN_TABS) w.tabsEl.append(h("button", { type: "button", role: "tab", class: "ptab mtab" + (t === tab ? " on" : ""), "aria-selected": String(t === tab), onClick: () => cb.onTab(id, t) }, label));
@@ -223,9 +235,9 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     if (tab === "chat" && focused && w.askFocus) { w.askFocus = false; w.view.focus(); }
   }
 
-  function release(w) { wins.delete(w.u); w.view.hide(); if (w.tc.web) w.tc.web.hide(); w.id = ""; w.u = ""; w.group = null; w.tab = "chat"; w.lastTab = ""; w.strip = ""; w.el.remove(); pool.push(w); }
+  function release(w) { wins.delete(w.u); w.view.hide(); w.remote.hide(); if (w.tc.web) w.tc.web.hide(); w.id = ""; w.u = ""; w.group = null; w.tab = "chat"; w.lastTab = ""; w.strip = ""; w.el.remove(); pool.push(w); }
   // The window shows another of its chats (a tab was picked): the chat view starts over for it, like a window taken from the pool.
-  function retarget(w, id, focusIt) { w.view.hide(); if (w.tc.web) w.tc.web.hide(); w.id = id; w.tab = "chat"; w.lastTab = ""; w.askFocus = focusIt; }
+  function retarget(w, id, focusIt) { w.view.hide(); w.remote.hide(); if (w.tc.web) w.tc.web.hide(); w.id = id; w.tab = "chat"; w.lastTab = ""; w.askFocus = focusIt; }
 
   return {
     el,
