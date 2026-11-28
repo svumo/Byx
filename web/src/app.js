@@ -36,7 +36,7 @@ import { setMentionSource } from "./ui/mention.js";
 import { composerFiles } from "./ui/composer.js";
 import { seen } from "./lib/seen.js";
 import { transportMode } from "./lib/transport.js";
-import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteIds, isRemoteId, parseRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
+import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteIds, pendingRemoteIds, isRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
 import { createMockProvider } from "./lib/machinesMock.js";
 import { createRemoteChat } from "./ui/remoteChat.js";
 import { createMachineToasts } from "./ui/machineToasts.js";
@@ -64,7 +64,7 @@ export function start(root) {
     mux: readMux(ls.get("byx.v2.mux", "")),             // the split view: which chats are open side by side (lib/mux.js), kept per browser
     sidebar: readSidebar(ls.get("byx.v2.sidebar", "")),   // folded projects and their order: saved on the server per login, cached here so the first paint is right
     account: accountOrDefault(ls.get("byx.v2.account", "")), conn: "connecting", panel: ls.get("byx.v2.panel", "1") === "1",
-    switching: false, machines: [],      // Server switching (Byx Desktop, behind a setting): the Linked Servers and their chats (lib/machines.js); off = none of it shows
+    switching: false, machines: [], machinesLoaded: false,      // machinesLoaded: the provider's first push has arrived (or there is no provider). Server switching (Byx Desktop, behind a setting): the Linked Servers and their chats (lib/machines.js); off = none of it shows
   });
   const bus = createBus();
   let ver = null;
@@ -146,11 +146,11 @@ export function start(root) {
   function applySwitching() {
     const on = switchingOn({ mode: transportMode(), setting: ls.get(SWITCH_KEY, "") });
     if (on === !!machines) return;
-    if (machines) { machines.stop(); machines = null; toasts.clear(); try { delete globalThis.__byxMockServers; } catch { /* ignore */ } store.set({ switching: false, machines: [] }); return; }
+    if (machines) { machines.stop(); machines = null; toasts.clear(); try { delete globalThis.__byxMockServers; } catch { /* ignore */ } store.set({ switching: false, machines: [], machinesLoaded: false }); return; }
     const provider = mockOn({ on, flag: ls.get(MOCK_KEY, "") }) ? createMockProvider() : null;
     if (provider) globalThis.__byxMockServers = provider.sim;      // dev only: try the states by hand (needs(), drop(), back(), offline(), revoke())
-    machines = createMachines({ provider, onChange: (list, arrivals) => { store.set({ machines: list }); if (arrivals.length) toasts.add(arrivals, onScreenIds()); } });
-    store.set({ switching: true }); machines.start();
+    machines = createMachines({ provider, onChange: (list, arrivals) => { store.set({ machines: list, machinesLoaded: true }); if (arrivals.length) toasts.add(arrivals, onScreenIds()); } });
+    store.set({ switching: true, machinesLoaded: !provider }); machines.start();      // no provider: nothing will ever arrive, so saved Server tabs close at once
   }
   // The chat rows every list shows: this computer's terminals, then (switching on) the Linked Servers' chats with their location (lib/machines.js remoteRows).
   function chatRows(st) { return st.switching ? [...termRows(st.v2terms), ...remoteRows(st.machines)] : termRows(st.v2terms); }
@@ -269,8 +269,9 @@ export function start(root) {
     const routeChanged = lastRouteId !== r.id; lastRouteId = r.id;
     if ((key === "term" || key === "remote") && isMulti(st.mux) && !phone.matches) {
       let next = routeChanged ? muxFollow(st.mux, r.id) : st.mux;
-      // a Linked Server chat is closed when its Server lists it no more; one from a Server not listed yet (its first list still on the way) waits
-      const pending = st.switching ? muxAll(next).filter((id) => { const p = parseRemoteId(id); return !!p && !st.machines.some((m) => m.id === p.machine); }) : [];
+      // a Linked Server chat is closed when its Server lists it no more; one from a Server not listed yet waits, but only until the provider's first push
+      // (machinesLoaded): after that a Server that is not listed is gone, and so are its windows
+      const pending = st.switching ? pendingRemoteIds(muxAll(next), st.machines, st.machinesLoaded) : [];
       if (st.termsLoaded) { const p = muxPrune(next, [...st.v2terms.map((t) => t.id), ...(st.switching ? remoteIds(st.machines) : []), ...pending]); if (p.mux !== next) { next = p.mux; if (p.last) { go(hashOf(p.last), next); return; } } }
       if (next !== st.mux) { setMux(next); return; }
       key = "mux";

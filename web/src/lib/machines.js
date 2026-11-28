@@ -138,6 +138,23 @@ export function findRemote(list, id) {
 }
 /** Every remote chat id the console knows (the split view keeps these open like local terminals). @param {Machine[]} list */
 export const remoteIds = (list) => (list || []).flatMap((m) => m.chats.map((c) => c.id));
+/**
+ * The split view's Linked Server chats that wait instead of closing: ids whose Server is not in the list, but only until the provider's first push has
+ * arrived (loaded). After that a Server that is not listed is gone (dropped, or no provider at all), and its chats' windows close.
+ * @param {string[]} ids @param {Machine[]} list @param {boolean} loaded
+ */
+export function pendingRemoteIds(ids, list, loaded) {
+  if (loaded) return [];
+  return (ids || []).filter((id) => { const p = parseRemoteId(id); return !!p && !machineOf(list, p.machine); });
+}
+/**
+ * The Fleet badge's counts: this computer's own chats only (a Linked Server's rows carry loc), as Fleet's "This computer · N live".
+ * @param {{ loc?: unknown, alive?: boolean, running?: boolean }[]} sessions
+ */
+export function localLiveCounts(sessions) {
+  const own = (sessions || []).filter((s) => s && !s.loc);
+  return { alive: own.filter((s) => s.alive !== false).length, running: own.filter((s) => s.running).length };
+}
 
 /** The folder key of a Linked Server chat that has no project: never a path on this computer (lib/group.js projectOf can't file it under a local project). */
 export const REMOTE_DIR = "~remote/";

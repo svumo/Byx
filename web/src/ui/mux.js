@@ -222,7 +222,8 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     w.el.classList.toggle("mwin--focus", focused);
     drawStrip(w, st, g);
     w.view.el.hidden = rem; w.remote.el.hidden = !rem; w.tabsEl.hidden = rem;      // a Linked Server's chat: its own view, and only the Chat tab
-    if (rem) { if (w.tab !== "chat" || w.lastTab !== id + "|chat") { w.tab = "chat"; w.lastTab = id + "|chat"; w.chatHost.hidden = false; w.tabHost.hidden = true; clear(w.tabHost); } w.remote.show(id); return; }    if (w.tab !== tab || w.lastTab !== id + "|" + tab) {
+    if (rem) { if (w.tab !== "chat" || w.lastTab !== id + "|chat") { w.tab = "chat"; w.lastTab = id + "|chat"; w.chatHost.hidden = false; w.tabHost.hidden = true; clear(w.tabHost); } w.remote.show(id); return; }
+    if (w.tab !== tab || w.lastTab !== id + "|" + tab) {
       w.tab = tab; w.lastTab = id + "|" + tab; clear(w.tabsEl);
       for (const [t, label] of WIN_TABS) w.tabsEl.append(h("button", { type: "button", role: "tab", class: "ptab mtab" + (t === tab ? " on" : ""), "aria-selected": String(t === tab), onClick: () => cb.onTab(id, t) }, label));
       w.chatHost.hidden = tab !== "chat"; w.tabHost.hidden = tab === "chat";

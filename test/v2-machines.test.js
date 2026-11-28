@@ -255,3 +255,27 @@ test("toasts: notices are capped apart, so a refused start never pushes a waitin
   assert.ok(src.includes("const MAX = 3, MAX_NOTES = 2;") && src.includes("shown.filter((t) => !!t.note === note)"), "each kind has its own cap");
   assert.ok(src.includes("if (!t.note && !keep(t.id))"), "prune leaves notices to the person");
 });
+
+test("split view: a Server's saved chats wait only until the provider's first push; after it, or with no provider, a missing Server's windows close", async () => {
+  const M = await load("machines.js");
+  const list = M.normalizeMachines([{ id: "studio", name: "Studio", baseUrl: "https://studio.example", status: "connected", level: 1, minLevel: 1, chats: [{ term: "t1", name: "a", status: "idle" }] }]);
+  const ids = ["t3", "studio~t1", "studio~t9", "gone~t2"];
+  assert.deepEqual(M.pendingRemoteIds(ids, [], false), ["studio~t1", "studio~t9", "gone~t2"], "before the first push every remote id waits");
+  assert.deepEqual(M.pendingRemoteIds(ids, list, false), ["gone~t2"], "a listed Server's ids are judged by its own list");
+  assert.deepEqual(M.pendingRemoteIds(ids, list, true), [], "after the first push nothing waits: gone~t2 is pruned");
+  assert.deepEqual(M.pendingRemoteIds(ids, [], true), [], "no provider (loaded at once) or a dropped Server: nothing waits");
+  const app = fs.readFileSync(path.join(__dirname, "..", "web", "src", "app.js"), "utf8");
+  assert.match(app, /pendingRemoteIds\(muxAll\(next\), st\.machines, st\.machinesLoaded\)/);
+  assert.match(app, /store\.set\(\{ machines: list, machinesLoaded: true \}\)/, "set by the provider's push");
+  assert.match(app, /store\.set\(\{ switching: true, machinesLoaded: !provider \}\)/, "no provider: loaded at once");
+});
+
+test("the Fleet nav badge counts this computer's chats only, never a Linked Server's rows", async () => {
+  const M = await load("machines.js");
+  const rows = [{ id: "t1", alive: true, running: true }, { id: "t2", alive: true }, { id: "t3", alive: false },
+    { id: "studio~t1", alive: true, running: true, loc: "Studio" }, { id: "studio~t2", alive: true, loc: "Studio" }];
+  assert.deepEqual(M.localLiveCounts(rows), { alive: 2, running: 1 });
+  assert.deepEqual(M.localLiveCounts([]), { alive: 0, running: 0 });
+  const nav = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "sidebarNav.js"), "utf8");
+  assert.match(nav, /const \{ running, alive \} = localLiveCounts\(st\.sessions\);/);
+});
