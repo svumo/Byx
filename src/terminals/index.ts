@@ -180,13 +180,15 @@ export function createTerminals(o: TerminalsOpts) {
   const pollEvents = (t: Term, o?: Lazy) => agentOf(t).poll(t, core, o);
   const input = createInput({ core, get, agentOf, pollEvents, pasteWaitMs, pasteQuietMs, quietMs, idleGoMs, autoTrust: autoTrustDefault, enterCheckMs });
 
-  const runner = createPtyRunner({ pty: o.pty, killPtyGroup: o.killPtyGroup, killPtyGroupSync: o.killPtyGroupSync, screen: o.screen, notify, syncPid: status.syncPid, tmux,
+  const runner = createPtyRunner({ pty: o.pty, killPtyGroup: o.killPtyGroup, killPtyGroupSync: o.killPtyGroupSync, screen: o.screen, notify, syncPid: status.syncPid, tmux, log,
+    conpty: o.pty ? null : PLAT.conptyMode(envOf()),
     exited(t, e) {
       pollEvents(t); if (t.perm) { try { t.perm.releaseAll(); } catch {} } t.permReq = null; t.p = null; t.pid = null; t.exitCode = e && e.exitCode != null ? e.exitCode : null; t.status = t.killed ? "stopped" : "exited"; t.needsInput = null; t.memWarn = null;
       try { fs.unlinkSync(path.join(dataDir, t.id + ".browser.key.json")); } catch {}      // its live-browser key goes with it (written again at the next start or re-attach)
       t.browserRestart = false; if (o.browserForget) { try { o.browserForget(t.id); } catch {} }
       notify(t, { type: "exit", info: info(t) }); persist(); log("terminal " + t.id + " exited code=" + t.exitCode);
     } });
+  if (runner.conpty) log("terminals: ConPTY " + (runner.conpty === "dll" ? "node-pty's conpty.dll" : "built into Windows") + " (" + os.release() + ", BYX_CONPTY=" + (envOf().BYX_CONPTY || "auto") + ")");
 
   // lazy: the timer's tick, whose reads skip the files the OS reported no change to (src/lib/file-changes.ts, at least one full read every 2 s); _poll() reads everything
   // slice / slices: the scheduler's tick does only the terminals in its slot (and the idle check on slot 0); _poll() does them all

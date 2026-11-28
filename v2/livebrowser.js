@@ -110,9 +110,10 @@ function createLiveBrowser(o = {}) {
       let port = 0;
       for (let attempt = 0; attempt < 2 && !port; attempt++) {
         const proc = spawn(exe, args, { windowsHide: true, stdio: "ignore", env: scrubEnv(process.env) }); s.proc = proc;
-        proc.on("exit", () => { if (!s.closed && s.proc === proc) teardown(s, "The browser was closed."); });
+        let exited = false;      // a launch that dies before it opens its port (the previous browser of this folder still shutting down hands it over and quits) is tried once more, not given up
+        proc.on("exit", () => { if (!port) { exited = true; return; } if (!s.closed && s.proc === proc) teardown(s, "The browser was closed."); });
         proc.on("error", () => { if (!s.closed && s.proc === proc) teardown(s, "The browser could not be started."); });
-        for (let i = 0; i < 70 && !port; i++) { await sleep(150); port = portOf(L.dir); if (s.closed) throw fail("closed while starting"); }
+        for (let i = 0; i < 70 && !port; i++) { await sleep(150); port = portOf(L.dir); if (s.closed) throw fail("closed while starting"); if (exited && !port) break; }
         if (!port) { s.proc = null; try { proc.kill(); } catch { /* gone */ } await killHolders(L.dir); try { fs.unlinkSync(portFile); } catch { /* none */ } }      // one more try after clearing leftovers
       }
       if (!port) throw fail("the browser did not open its debugging port in time");

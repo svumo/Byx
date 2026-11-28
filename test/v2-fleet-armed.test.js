@@ -43,10 +43,10 @@ test("armedButton with arms + armKey: a button rebuilt between the two presses i
   // without a key the button keeps its own state, as before (other screens that do not redraw)
   const plain = armedButton({ label: "Remove", confirmLabel: "Remove it", onConfirm: () => confirmed++ });
   plain.click(); assert.equal(plain.textContent, "Remove it"); assert.equal(armedButton({ label: "Remove", onConfirm() {} }).textContent, "Remove", "unkeyed buttons share nothing");
-  // timing out: a short window, and the rebuilt button disarms itself on time
-  const quick = createArms({ ms: 60 }), q1 = armedButton({ label: "Stop", confirmLabel: "Confirm", arms: quick, armKey: "orphan:x", onConfirm: () => confirmed++ });
+  // timing out: a short window, and the rebuilt button disarms itself on time (600 ms, not 60: on a loaded Mac the 20 ms wait alone took longer than 60)
+  const quick = createArms({ ms: 600 }), q1 = armedButton({ label: "Stop", confirmLabel: "Confirm", arms: quick, armKey: "orphan:x", onConfirm: () => confirmed++ });
   q1.click(); await sleep(20); const q2 = armedButton({ label: "Stop", confirmLabel: "Confirm", arms: quick, armKey: "orphan:x", onConfirm: () => confirmed++ });
-  assert.equal(q2.textContent, "Confirm"); await sleep(80); assert.equal(q2.textContent, "Stop", "the rebuilt button disarms when the original window ends");
+  assert.equal(q2.textContent, "Confirm"); await sleep(800); assert.equal(q2.textContent, "Stop", "the rebuilt button disarms when the original window ends");
   q2.click(); assert.equal(confirmed, 1, "a press after the timeout arms again and does not confirm"); assert.equal(q2.textContent, "Confirm");
 });
 

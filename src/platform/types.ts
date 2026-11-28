@@ -40,6 +40,8 @@ export interface ProcRow {
   command: string;
 }
 
+export type ConptyMode = "inbox" | "dll";
+
 export type PlatformName = "win32" | "linux" | "darwin" | "posix";
 
 export interface Platform {
@@ -62,6 +64,9 @@ export interface Platform {
   /** The exit path's group kill: SIGTERM and SIGHUP to the PTY's process group, synchronously, since no promise runs after process.exit (Linux, macOS; false on Windows).
    *  pty-runner's detach() calls it when there is no tmux. True when a signal was delivered. */
   killPtyGroupSync(pid: number): boolean;
+  /** Which ConPTY node-pty starts a terminal with (Windows): "inbox", the one built into Windows, or "dll", the conpty.dll node-pty ships (useConptyDll). BYX_CONPTY=inbox|dll
+   *  decides; unset or auto, the inbox one from Windows 11 24H2 (build 26100) on, the DLL before that. null where there is no ConPTY (everywhere else). */
+  conptyMode(env?: Env): ConptyMode | null;
   /** Every live process of this user, from one read of the process table (Linux from /proc, macOS from one `ps`). Absent where it is not implemented (Windows). */
   processTable?(): ProcRow[];
   /** The kernel's memory-pressure level, where it has one (macOS: kern.memorystatus_vm_pressure_level, 1 normal, 2 warning, 4 critical), else null. Absent elsewhere. */

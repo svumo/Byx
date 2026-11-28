@@ -65,6 +65,8 @@ export interface PlistInput {
   maxFiles: number;
   /** BYX_ALLOWED, PORT, BYX_DATA and the optional settings (empty ones are left out). Never a secret. */
   vars: Record<string, string | undefined>;
+  /** node arguments before server.js (prestrip.js engineArgs()); none when unset */
+  nodeArgs?: string[];
 }
 
 /** The plist: server.js under node, started at load and kept alive (5 s apart), owner-only files (Umask 077), not throttled as a background job, 15 s to stop,
@@ -91,6 +93,7 @@ export function plistText(i: PlistInput): string {
     "  " + key("ProgramArguments"),
     "  <array>",
     "    " + str("the node path", i.node),
+    ...(i.nodeArgs || []).map((a) => "    " + str("a node argument", a)),
     "    " + str("the repo folder", path.posix.join(i.root, "server.js")),
     "  </array>",
     "  " + key("WorkingDirectory") + str("the repo folder", i.root),

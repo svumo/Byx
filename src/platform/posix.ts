@@ -33,6 +33,7 @@ export function makePosix(name: PlatformName, over: Partial<Platform> = {}): Pla
     killTree,
     killPtyGroup: () => Promise.resolve(false),      // linux.ts and darwin.ts have their own; another Unix-like keeps node-pty's kill() alone
     killPtyGroupSync: () => false,
+    conptyMode: () => null,
     binaryNames: (n) => [n],
     chromeCandidates: () => ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"],
     chromeArgs: () => [],

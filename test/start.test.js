@@ -191,6 +191,17 @@ test("--install-service refuses on Windows only: Linux and macOS take it, and a 
   }
 });
 
+test("--install-service: the unit starts server.js on the pre-stripped TypeScript (ts-hook.js) unless BYX_PRESTRIP=0", async (t) => {
+  for (const [env, hook] of [[{}, true], [{ BYX_PRESTRIP: "0" }, false]]) {
+    const h = harness(t, { env: { BYX_ALLOWED: "a@example.com", ...env }, deps: { uid: 1000, nodePath: "/opt/node/bin/node" } });
+    Object.assign(h.deps.secure, { createLockedFile: (f) => { fs.writeFileSync(f, ""); return true; }, lockDownFile: () => {} });
+    assert.equal((await h.run(["--install-service"])).code, 0, h.text());
+    const exec = /^ExecStart=(.*)$/m.exec(fs.readFileSync(path.join(h.home, ".config", "systemd", "user", "byx.service"), "utf8"))[1];
+    assert.equal(/--require \S*ts-hook\.js /.test(exec), hook, JSON.stringify(env) + ": " + exec);
+    assert.match(exec, /server\.js"?$/);
+  }
+});
+
 test("setup address: printed prominently with 3 short steps; the browser is opened only after y, only on Windows, only for the exact loopback address", async (t) => {
   const explorer = (h) => h.calls.filter((c) => /explorer\.exe$/i.test(c.file));
   const yes = harness(t, { tty: true, platform: "win32", env: { SystemRoot: "C:\\Windows" }, answers: ["", "", "", "", "y", "n"] });
@@ -260,7 +271,7 @@ test("supervise: pipes the server's output line by line, restarts it after it ex
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-sup-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const kids = [], spawnFn = (bin, args, opts) => { const k = new EventEmitter(); k.stdout = new EventEmitter(); k.stderr = new EventEmitter(); k.pid = kids.length + 1; k.kill = () => k.emit("exit", 0); k.opts = opts; k.args = args; kids.push(k); return k; };
   const lines = []; const s = supervise({ cwd: dir, env: { PORT: "8123", BYX_ALLOWED: "a@example.com" }, logFile: path.join(dir, "server.log"), onLine: (l) => lines.push(l), delayMs: 5, spawn: spawnFn });
-  assert.equal(kids.length, 1); assert.deepEqual(kids[0].args, ["server.js"]); assert.equal(kids[0].opts.env.PORT, "8123"); assert.equal(kids[0].opts.env.BYX_ALLOWED, "a@example.com");
+  assert.equal(kids.length, 1); assert.deepEqual(kids[0].args, ["--require", path.join(dir, "ts-hook.js"), "server.js"], "on the pre-stripped TypeScript by default"); assert.equal(kids[0].opts.env.PORT, "8123"); assert.equal(kids[0].opts.env.BYX_ALLOWED, "a@example.com");
   kids[0].stdout.emit("data", Buffer.from("byx on 127.0.0.1:8123\nSETUP RE")); kids[0].stdout.emit("data", Buffer.from("QUIRED x\r\npartial")); kids[0].stderr.emit("data", Buffer.from("err line\n"));
   assert.deepEqual(lines, ["byx on 127.0.0.1:8123", "SETUP REQUIRED x", "err line"]);
   kids[0].emit("exit", 1); await new Promise((r) => setTimeout(r, 40)); assert.equal(kids.length, 2, "restarted");
