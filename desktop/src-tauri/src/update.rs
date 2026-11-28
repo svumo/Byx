@@ -82,9 +82,9 @@ async fn install(app: AppHandle, update: tauri_plugin_updater::Update) {
             return;
         }
     };
-    // stop() waits up to QUIT_GRACE for the engine: off the async runtime's threads
+    // stop_for_update() only closes stdin (never Quit's "quit" line: tmux chats keep running) and waits up to QUIT_GRACE: off the async runtime's threads
     if let Some(e) = app.try_state::<Arc<engine::Engine>>().map(|e| Arc::clone(&e)) {
-        let _ = tauri::async_runtime::spawn_blocking(move || e.stop(QUIT_GRACE)).await;
+        let _ = tauri::async_runtime::spawn_blocking(move || e.stop_for_update(QUIT_GRACE)).await;
     }
     // install() checks the signature again; on Windows it starts the installer (passive) and this process exits. Linux: download() checked it, and
     // pkexec installs exactly those bytes

@@ -149,5 +149,33 @@ test("Linux updates install through pkexec only: the shell's own install, never 
   const p = rust("policy.rs");
   assert.match(p, /tool: "\/usr\/bin\/dpkg", arg: "-i", ext: "deb"/);
   assert.match(p, /tool: "\/usr\/bin\/rpm", arg: "-U", ext: "rpm"/);
-  assert.ok(u.indexOf("linux_plan(&bytes)") < u.indexOf("e.stop(QUIT_GRACE)"), "the package is checked before the engine (and the chats) are stopped");
+  assert.ok(u.indexOf("linux_plan(&bytes)") < u.indexOf("e.stop_for_update(QUIT_GRACE)"), "the package is checked before the engine (and the chats) are stopped");
+});
+
+/** The body of fn name in Rust source src (from its opening brace to the matching closing one). */
+function rustFnBody(src, name) {
+  const at = src.search(new RegExp("fn " + name + "\\s*\\("));
+  assert.ok(at >= 0, "fn " + name);
+  const open = src.indexOf("{", at);
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === "{") depth++;
+    else if (src[i] === "}" && --depth === 0) return src.slice(open, i + 1);
+  }
+  throw new Error("unbalanced fn " + name);
+}
+
+test("an in-app update keeps tmux chats: the update path stops the engine with stop_for_update, which only closes stdin and never sends the quit line", () => {
+  const u = rust("update.rs").replace(/^\s*\/\/.*$/gm, ""), e = rust("engine.rs");
+  assert.match(u, /e\.stop_for_update\(QUIT_GRACE\)/, "the update path uses the update stop");
+  assert.doesNotMatch(u, /\.stop\(/, "the update path never calls Engine::stop (Quit's stop, which may end every chat)");
+  assert.doesNotMatch(u, /"quit"|b"quit|quit\\n/, "update.rs never writes the quit line itself");
+  // stop_for_update and everything it calls on self: no write to the engine, no quit line
+  const body = rustFnBody(e, "stop_for_update"), seen = new Set(["stop_for_update"]), todo = [body];
+  while (todo.length) {
+    const b = /** @type {string} */ (todo.pop()).replace(/^\s*\/\/.*$/gm, "");
+    assert.doesNotMatch(b, /quit\\n|"quit"|b"quit|write_all|writeln!|\.write\(/, "the update stop writes nothing to the engine's stdin");
+    for (const m of b.matchAll(/self\.(\w+)\(/g)) if (!seen.has(m[1]) && new RegExp("fn " + m[1] + "\\s*\\(").test(e)) { seen.add(m[1]); todo.push(rustFnBody(e, m[1])); }
+  }
+  assert.ok(seen.has("shut"), "stop_for_update goes through the common stop");
 });

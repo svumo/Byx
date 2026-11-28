@@ -149,8 +149,21 @@ impl Engine {
             .expect("byx desktop: could not start the engine supervisor");
     }
 
-    /// Stops the engine for good: stdin is closed (EOF is the engine's signal to stop), then after `grace` it is killed. Safe to call twice.
+    /// Stops the engine for good (Quit, app exit): stdin is closed (EOF is the engine's signal to stop), then after `grace` it is killed. Safe to
+    /// call twice. Quit's own confirmation that every chat should end (the "quit" line, B16) belongs here and only here, never in stop_for_update.
     pub fn stop(&self, grace: Duration) {
+        self.shut(grace);
+    }
+
+    /// Stops the engine for an in-app update: ONLY closes stdin (then kills after `grace`), and never sends the "quit" line, so chats running in
+    /// tmux keep running and the new engine re-attaches them after the restart (owner decision Q9). On Windows (no tmux) the chats still end with
+    /// the engine's job. test/desktop-config.test.js checks that this path never writes "quit".
+    pub fn stop_for_update(&self, grace: Duration) {
+        self.shut(grace);
+    }
+
+    /// The common stop: mark quitting, close stdin, wait up to `grace`, then kill. Writes nothing to the engine.
+    fn shut(&self, grace: Duration) {
         let (child, stdin, grace) = {
             let mut s = self.state.lock().unwrap();
             s.quitting = true;
