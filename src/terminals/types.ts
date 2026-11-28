@@ -16,7 +16,7 @@ export interface Pty {
   resize(cols: number, rows: number): void;
   kill(signal?: string): void;
 }
-export interface PtyLib { spawn(file: string, args: string[], opts: { name: string; cols: number; rows: number; cwd: string; env: Record<string, string> }): Pty }
+export interface PtyLib { spawn(file: string, args: string[], opts: { name: string; cols: number; rows: number; cwd: string; env: Record<string, string>; useConptyDll?: boolean }): Pty }
 
 /** The headless screen emulator (v2/screen.js), or a test's fake. */
 export interface Screen { write(d: string): void; lines(): string[]; resize(cols: number, rows: number): void; dispose(): void }

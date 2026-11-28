@@ -28,6 +28,8 @@ export interface ServiceDeps {
   platform?: string;
   /** macOS: the login shell for the agent (os.userInfo().shell); /bin/zsh when unset */
   loginShell?: string;
+  /** node arguments before server.js in the unit / plist (start.js: prestrip.js engineArgs() from BYX_PRESTRIP and BYX_SIZE_FLAGS) */
+  nodeArgs?: string[];
 }
 
 const firstLine = (e: unknown): string => { const x = e as { stderr?: string; message?: string; code?: string } | null; return String((x && (x.stderr || x.message || x.code)) || e).split("\n")[0]!.slice(0, 160); };
@@ -52,7 +54,7 @@ export async function installService(d: ServiceDeps, i: InstallInput): Promise<n
   if (!String(i.vars.BYX_ALLOWED || "").trim()) { d.err("No allowed login: set BYX_ALLOWED=you@example.com (your Tailscale login), or run  npm start -- --reconfigure  first, then run this again."); return 1; }
   if (isDarwin(d)) return installDarwin(d, i);
   const p = servicePaths(d.env, d.home), npmBin = await npmGlobalBin(d);
-  const unit = unitText({ node: d.nodePath, root: d.root, envFile: p.envFile, path: servicePath({ home: d.home, nodeDir: path.posix.dirname(d.nodePath), npmBin }) });
+  const unit = unitText({ node: d.nodePath, root: d.root, envFile: p.envFile, path: servicePath({ home: d.home, nodeDir: path.posix.dirname(d.nodePath), npmBin }), nodeArgs: d.nodeArgs });
   const envText = envFileText(i.vars), had = fs.existsSync(p.unit);
   try {
     fs.mkdirSync(p.configDir, { recursive: true }); d.secure.lockDownDir(p.configDir, d.secureOpts);
@@ -103,7 +105,7 @@ async function installDarwin(d: ServiceDeps, i: InstallInput): Promise<number> {
   const p = agentPaths(d.home), [npmBin, files] = await Promise.all([npmGlobalBin(d), openFilesLimit(d)]);
   let text: string;
   try {
-    text = plistText({ node: d.nodePath, root: d.root, home: d.home, loginShell: d.loginShell || "/bin/zsh", path: servicePathDarwin({ home: d.home, nodeDir: path.posix.dirname(d.nodePath), npmBin }), log: p.log, maxFiles: files, vars: i.vars });
+    text = plistText({ node: d.nodePath, root: d.root, home: d.home, loginShell: d.loginShell || "/bin/zsh", path: servicePathDarwin({ home: d.home, nodeDir: path.posix.dirname(d.nodePath), npmBin }), log: p.log, maxFiles: files, vars: i.vars, nodeArgs: d.nodeArgs });
   } catch (e) { d.err("Could not write the service files: " + firstLine(e)); return 1; }
   const had = fs.existsSync(p.plist);
   try {

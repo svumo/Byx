@@ -214,10 +214,16 @@ test("macOS, real: a PTY's background job outlives node-pty's kill(), and killPt
   const pty = require("@lydell/node-pty"), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const p = pty.spawn("/bin/zsh", ["-f", "-c", "trap '' HUP; /bin/sleep 999 & /bin/sleep 998 & wait"],{ name: "xterm-256color", cols: 80, rows: 24, cwd: process.cwd(), env: { PATH: "/usr/bin:/bin" } });
   const pid = p.pid, mine = () => PLAT.processTable().filter((r) => r.pgid === pid || r.ppid === pid).map((r) => r.pid);
+  // the jobs' pids while zsh is still their parent: once zsh is gone they are re-parented and mine() no longer finds them, and a job left alive
+  // holds the PTY open, so the test file would never end (a hang of the whole suite instead of one failure)
+  let jobs = [];
   try {
-    await sleep(800); assert.ok(mine().length >= 2, "the jobs started: " + mine());
+    await sleep(800); jobs = mine(); assert.ok(jobs.length >= 2, "the jobs started: " + jobs);
     p.kill(); await sleep(500);
     assert.equal(await PLAT.killPtyGroup(pid, { graceMs: 2000 }), true);
     await sleep(300); assert.deepEqual(mine(), [], "nothing of the terminal is left");
-  } finally { for (const q of mine()) { try { process.kill(q, "SIGKILL"); } catch {} } }
+  } finally {
+    for (const q of new Set([...jobs, ...mine()])) { try { process.kill(q, "SIGKILL"); } catch {} }
+    try { p.kill("SIGKILL"); } catch {} try { if (p.destroy) p.destroy(); } catch {}
+  }
 });

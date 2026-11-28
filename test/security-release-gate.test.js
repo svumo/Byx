@@ -665,9 +665,10 @@ test("limits: request bodies are capped (413), a stalled upload is dropped, and 
     const under = await request(s.port, "POST", p, W, big(20)); assert.notEqual(under.status, 413, p + " a small body is fine");
   }
   // a body that lies about its length, and one that never ends
-  const raw = (head, body, ms = 800) => new Promise((resolve) => { const c = net.connect(s.port, "127.0.0.1", () => { c.write(head); if (body) c.write(body); }); let out = ""; c.on("data", (d) => { out += d; }); c.on("close", () => resolve(out)); c.on("error", () => resolve(out)); setTimeout(() => { c.destroy(); resolve(out); }, ms); });
+  const raw = (head, body, ms = 10000) => new Promise((resolve) => { const c = net.connect(s.port, "127.0.0.1", () => { c.write(head); if (body) c.write(body); }); let out = ""; const fin = () => { clearTimeout(timer); c.destroy(); resolve(out); }; const timer = setTimeout(fin, ms); c.on("data", (d) => { out += d; if (out.includes("\r\n\r\n")) fin(); }); c.on("close", fin); c.on("error", fin); });   // done as soon as the answer's head is in (the wait is only an upper bound; a slow machine must not turn a late 413 into an empty answer)
   const H = (extra) => ["POST /api/projects/new HTTP/1.1", "Host: 127.0.0.1:" + s.port, "tailscale-user-login: me@example.com", "x-forwarded-for: 100.1.1.1", "cookie: " + s.cookie, "x-csrf-token: " + s.csrf, "x-byx: 1", "content-type: application/json", ...extra, "", ""].join("\r\n");
-  const lie = await raw(H(["Content-Length: 99999999"]), "x".repeat(8000)); assert.match(lie, /^HTTP\/1\.1 413/, "an announced huge body is refused without reading it all");
+  // only the head: the refusal must come from the announced length alone (sending a body as well made Windows reset the socket on the server's close, which drops the 413 before it is read)
+  const lie = await raw(H(["Content-Length: 99999999"]), ""); assert.match(lie, /^HTTP\/1\.1 413/, "an announced huge body is refused without reading it all");
   const chunked = await raw(H(["Transfer-Encoding: chunked"]), (3000).toString(16) + "\r\n" + "x".repeat(3000) + "\r\n0\r\n\r\n"); assert.match(chunked, /^HTTP\/1\.1 413/, "chunked bodies are counted too");
   const src = read("server.js"); assert.match(src, /headersTimeout\s*=\s*\d+/); assert.match(src, /requestTimeout\s*=\s*\d+/);
   // websockets: payload caps
@@ -898,15 +899,17 @@ test("SG-8: ssh servers are contacted only when somebody asks: nothing on a time
   const { EventEmitter } = require("events");
   const dir = tmp(t); fs.writeFileSync(path.join(dir, "config"), "Host a\n  HostName example.com\nHost b\n  HostName example.org\n");
   const calls = [];
-  const spawnFn = (bin, argv) => { calls.push(argv); const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; setTimeout(() => { c.stdout.emit("data", Buffer.from("Linux\nNOCLAUDE\n")); c.emit("close", 0); }, 30); return c; };
+  const versions = [];      // the local ssh -V (which -o options this ssh takes): once, at the first press, never on a list
+  const spawnFn = (bin, argv) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; if (argv[0] === "-V") { versions.push(argv); setImmediate(() => { c.stderr.emit("data", Buffer.from("OpenSSH_9.6p1\n")); c.emit("close", 0); }); return c; } calls.push(argv); setTimeout(() => { c.stdout.emit("data", Buffer.from("Linux\nNOCLAUDE\n")); c.emit("close", 0); }, 30); return c; };
   const { createServers } = require("../servers");
   const timers = []; const realSet = global.setInterval; global.setInterval = (...a) => { timers.push(a); return realSet(...a); };
   let s; try { s = createServers({ sshDir: dir, spawnFn }); } finally { global.setInterval = realSet; }
   assert.equal(timers.length, 0, "creating the module starts no timer");
-  s.list(); s.detail("a"); await sleep(120); assert.equal(calls.length, 0, "listing and reading details never run ssh");
+  s.list(); s.detail("a"); await sleep(120); assert.equal(calls.length + versions.length, 0, "listing and reading details never run ssh");
   const [r1, r2] = await Promise.all([s.check("a"), s.check("a")]); assert.equal(calls.length, 1, "two presses at once: one ssh"); assert.equal(r1.ok, true); assert.equal(r2.ok, true);
   assert.equal(s.list().find((x) => x.alias === "b").status, null, "a server nobody checked has no status and was never contacted");
   await s.check("a"); assert.equal(calls.length, 2, "each press is one ssh"); await sleep(150); assert.equal(calls.length, 2, "and nothing happens in between");
+  assert.equal(versions.length, 1, "ssh -V ran once, for the first press");
   // the real server: no timer for servers, and the console never calls check on its own
   const srv = read("server.js").replace(/\/\/[^\n]*/g, ""); assert.ok(!/startPolling|pollOnce|BYX_SERVERS_POLL/.test(srv), "server.js does not poll");
   assert.ok(!/setInterval/.test(read("servers.js")), "servers.js has no timer");

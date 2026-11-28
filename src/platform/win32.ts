@@ -3,7 +3,7 @@ import cp from "node:child_process";
 import path from "node:path";
 import os from "node:os";
 import childEnv from "../../child-env.js";
-import type { Env, Platform, StartTimeReader } from "./types.ts";
+import type { ConptyMode, Env, Platform, StartTimeReader } from "./types.ts";
 
 const { scrubEnv } = childEnv;
 const envOf = (env?: Env): Env => env || process.env;
@@ -33,6 +33,17 @@ function killProfileHolders(dir: string): Promise<void> {
   });
 }
 
+// The inbox ConPTY passes Shift/Ctrl/Alt+Enter through byte for byte on build 26300 (.scratch B4); older Windows 11 builds have an older one, so the gate is 24H2
+// (build 26100), not "Windows 11" (build choice). Before it: the conpty.dll node-pty ships, whose 3 s start-up wait pty-runner.ts cuts short (conpty.ts).
+// An os.release() that cannot be read gets the DLL: it works on every build.
+export const INBOX_CONPTY_BUILD = 26100;
+export function conptyFor(setting: string | undefined, release: string): ConptyMode {
+  const v = String(setting || "").trim().toLowerCase();
+  if (v === "inbox" || v === "dll") return v;
+  const m = /^10\.0\.(\d+)/.exec(String(release || ""));
+  return m && Number(m[1]) >= INBOX_CONPTY_BUILD ? "inbox" : "dll";
+}
+
 const win32: Platform = {
   name: "win32",
   foldsCase: true,
@@ -43,6 +54,7 @@ const win32: Platform = {
   killTree,
   killPtyGroup: () => Promise.resolve(false),      // ConPTY closes the whole tree of a terminal itself
   killPtyGroupSync: () => false,
+  conptyMode: (env) => conptyFor(envOf(env).BYX_CONPTY, os.release()),
   binaryNames: (name, o = {}) => (o.shims ? [name + ".exe", name + ".cmd", name + ".bat"] : [name + ".exe"]),
   chromeCandidates: () => ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe"],
   chromeArgs: () => [],
