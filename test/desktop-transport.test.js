@@ -12,7 +12,7 @@ const { CORS_HEADERS } = require("../security-headers");
 require("./helpers/chrome-dir");      // a server this file starts must never resolve the real Chrome profiles
 
 const ORIGIN = "tauri://localhost";
-const SECRET = "d".repeat(24) + "-desktop-transport-0123456789abcdef";
+const SECRET = "d7".repeat(16) + "0123456789abcdef".repeat(2);        // 64 hex characters (32 random bytes), the shape the engine requires (Q1)
 const load = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", f)).href);
 const realFetch = global.fetch;
 
