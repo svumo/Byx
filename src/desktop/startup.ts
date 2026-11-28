@@ -1,7 +1,8 @@
 // The desktop profile's startup contract with Byx Desktop's shell (spec 4.4 and 5, step 3). A Server (BYX_PROFILE unset or "server") never calls any of this,
 // except listenPort, which gives a Server exactly the port it always had.
 //   takeLaunchSecret(env)       reads BYX_LAUNCH_SECRET once and deletes it from env straight away (also when it is refused), so nothing started later can inherit it.
-//                               child-env.js drops every BYX_* name from children as a second net. Throws (code "no_secret") when it is missing or shorter than 32 bytes.
+//                               child-env.js drops every BYX_* name from children as a second net. Throws (code "no_secret") unless it is exactly 64 hex characters
+//                               (32 random bytes, which is what the shell makes), so a weak or hand-typed secret never starts an engine.
 //                               What deleting cannot do: the environment block the OS gave the process at launch (/proc/<pid>/environ on Linux, the PEB on Windows)
 //                               still holds it, readable by the same OS user, which is the boundary on the desktop profile anyway (spec 5).
 //   launchSecret()              the secret, kept in this module's memory for the local gate. Never logged, never written anywhere.
@@ -12,20 +13,21 @@
 import type { Env } from "../platform/types.ts";
 import type { Profile } from "../profile.ts";
 
-export const SECRET_MIN_BYTES = 32;
-export const SECRET_MAX_BYTES = 1024;
+/** 32 random bytes, hex-encoded: 64 characters. Nothing shorter, longer or not hex is taken. */
+export const SECRET_BYTES = 32;
+export const SECRET_HEX = /^[0-9a-fA-F]{64}$/;
 export const TAILNET_SETTINGS: readonly string[] = ["BYX_ALLOWED", "BYX_DEVICES", "BYX_HTTPS_ORIGIN", "BYX_HOSTS", "BYX_STEP_HOURS"];
 export const SERVER_PORT = 8601;
 
 let secret: string | null = null;
 
-/** Reads and deletes BYX_LAUNCH_SECRET. Throws (code "no_secret") when it is missing, under 32 bytes or absurdly long; the message never contains the value. */
+/** Reads and deletes BYX_LAUNCH_SECRET. Throws (code "no_secret") when it is missing or not exactly 64 hex characters; the message never contains the value. */
 export function takeLaunchSecret(env: Env): string {
   const v = env.BYX_LAUNCH_SECRET;
   delete env.BYX_LAUNCH_SECRET;
-  const n = typeof v === "string" ? Buffer.byteLength(v, "utf8") : 0;
-  if (!v || n < SECRET_MIN_BYTES || n > SECRET_MAX_BYTES) {
-    throw Object.assign(new Error("the desktop profile needs BYX_LAUNCH_SECRET (" + SECRET_MIN_BYTES + " to " + SECRET_MAX_BYTES + " bytes, a new random one per launch; Byx Desktop's app passes it)" + (v ? ": the one given is " + n + " bytes" : "") + ". Refusing to start."), { code: "no_secret" });
+  const n = typeof v === "string" ? v.length : 0;
+  if (typeof v !== "string" || !SECRET_HEX.test(v)) {
+    throw Object.assign(new Error("the desktop profile needs BYX_LAUNCH_SECRET (64 hex characters: " + SECRET_BYTES + " random bytes, a new one per launch; Byx Desktop's app passes it)" + (v ? ": the one given is " + n + " characters" + (n === 64 ? ", not all hex" : "") : "") + ". Refusing to start."), { code: "no_secret" });
   }
   secret = v;
   return v;
