@@ -4,7 +4,9 @@
 // test/helpers/desktop-shell.js (the same six commands as desktop/src-tauri/src/linked.rs, whose flow is a Rust unit test) behind a stand-in for Tauri's invoke.
 // The webview's fetch and WebSocket go to the test Server as if to https://byx.example.ts.net, from the Desktop's tailnet machine, with the app's Origin.
 // Covers: Link a Server (hello, code shown on both sides, approval with a fresh code), the access token and the WS ticket, Revoke (the socket closes, the next request
-// is refused, the shell deletes the key, "This Server removed this device", Link again), and the 30-day re-confirm with a fresh code from the Server's authenticator.
+// is refused, the shell deletes the key, "This Server removed this device", Link again), the 30-day re-confirm with a fresh code from the Server's authenticator,
+// and the Server switching UI's store (web/src/lib/machines.js createMachines) on the real provider: the Server's chats over its socket, grouped by project with
+// the location tag, a "needs you" toast from its own state events, New chat there, an ssh host refused with what works instead, the Sync choice, Revoke.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path"), http = require("http");
@@ -167,4 +169,68 @@ test("Desktop: an approval the app missed (closed while waiting, the Server's an
   assert.equal((await L.createServerClient({ shell, origin: ORIGIN }).json("/api/servers")).status, 200);
   assert.equal((await s.req("GET", "/api/v2/security")).json.devices.list.length, 1, "one device on the Server, not an orphan and a second one");
   pr.stop();
+});
+
+// A stand-in for claude the Server's PTY can start: test/fixtures/parity-agent.js ("perm" asks for a permission through Byx's own hook, so the chat needs you).
+function agentBin(dir) {
+  const AGENT = path.join(__dirname, "fixtures", "parity-agent.js");
+  fs.mkdirSync(dir, { recursive: true });
+  if (process.platform === "win32") { const f = path.join(dir, "claude.cmd"); fs.writeFileSync(f, "@\"" + process.execPath + "\" \"" + AGENT + "\" %*\r\n"); return f; }
+  const f = path.join(dir, "claude"); fs.copyFileSync(AGENT, f); fs.chmodSync(f, 0o755); return f;      // (test only: an executable stand-in for claude)
+}
+
+test("Desktop: the Server switching store on a real Linked Server: its chats by project with the location, needs-you from its events, New chat there, ssh hosts, Sync choice, Revoke", { timeout: 120000 }, async (t) => {
+  const dev = newDevice(), deviceId = "devSwitching01";
+  const s = await startServer(t, { prefix: "byx-dswitch-", env: (home) => ({ BYX_CLAUDE_BIN: agentBin(path.join(home, "bin")), BYX_PROJECTS: path.join(home, "projects"), BYX_TMUX: "0", BYX_IDLE_CLOSE_MIN: "0" }), setup(home) {
+    fs.mkdirSync(path.join(home, "data"), { recursive: true }); fs.mkdirSync(path.join(home, "projects", "app", ".git"), { recursive: true }); fs.writeFileSync(path.join(home, "projects", "app", ".git", "HEAD"), "ref: refs/heads/main\n"); fs.mkdirSync(path.join(home, "ssh"), { recursive: true });
+    fs.writeFileSync(path.join(home, "ssh", "config"), "Host gpu-box\n  HostName 192.0.2.10\n");
+    fs.writeFileSync(path.join(home, "data", "devices.json"), JSON.stringify({ v: 1, devices: [{ id: deviceId, name: "Laptop", os: "linux", publicKey: dev.publicKey, login: "me@example.com", tailnetDevice: "d-100-3-3-3", autoAdded: false, pairedAt: Date.now(), confirmedAt: Date.now(), lastSeen: null }] }));
+  } });
+  const L = await load("linkedServers.js"), M = await load("machines.js");
+  webview(s.port, []);
+  const fake = createFakeShell({ send: shellSend(s.port) });
+  fake.keys.set(ORIGIN, dev); fake.entries.set(ORIGIN, { origin: ORIGIN, name: "byx", state: "linked", deviceId, requestId: null, code: null, since: Date.now() });
+  const shell = L.shellOf({ __TAURI_INTERNALS__: { invoke: invokeOf(fake) } });
+  const prefs = L.memorySyncPrefs(), provider = L.createLinkedProvider({ shell, prefs });
+  let list = []; const toasts = [];
+  const store = M.createMachines({ provider, onChange: (l, arrivals) => { list = l; toasts.push(...arrivals); } });
+  store.start();
+  const on = () => M.machineOf(list, "byx");
+  await waitFor(() => on() && on().status === "connected" && on().projects.length, 15000);
+  assert.deepEqual([on().name, on().level, on().sshHosts, on().projects, on().chats], ["byx", 1, ["gpu-box"], ["app"], []], "connected over its socket: its SSH hosts and projects, no chats yet");
+  assert.equal(M.startRefusal(on()), "", "a connected Server can start a chat");
+
+  // New chat there, in its project "app" (by name): the Server starts it, the store lists it as a remote chat in that project with the Server's location tag
+  const started = await store.startChat("byx", { text: "perm", name: "Remote one", project: "app" });
+  assert.equal(started.ok, true, JSON.stringify(started)); assert.match(started.id, /^byx~t\d+$/);
+  const term = M.parseRemoteId(started.id).term;
+  const onServer = (await s.req("GET", "/api/terminals")).json.terminals.find((x) => x.id === term);
+  assert.ok(onServer && onServer.cwd === path.join(s.home, "projects", "app"), "the chat runs on the Server, in its own project folder");
+  const row = M.remoteRows(list).find((r) => r.id === started.id);
+  assert.deepEqual([row.project, row.loc.name, row.loc.reach], ["app", "byx", true], "grouped by its project, tagged with its machine");
+  // its own state events: the chat asks for a permission, so it needs you, and the store hands that over once as a toast
+  await waitFor(() => toasts.some((x) => x.chat.id === started.id), 30000);
+  assert.equal(M.needsCount(on()), 1); assert.equal(toasts.filter((x) => x.chat.id === started.id).length, 1, "one toast for one needs-you");
+  // a folder that is not one of its projects is refused here, nothing sent
+  assert.match((await store.startChat("byx", { project: "elsewhere" })).error, /not a project on byx/);
+  // the ssh host: refused with what works instead, and nothing reaches the Server
+  const before = (await s.req("GET", "/api/terminals")).json.terminals.length;
+  const ssh = await store.startChat("byx", { ssh: "gpu-box" });
+  assert.equal(ssh.ok, false); assert.match(ssh.error, /can't start a chat on its SSH host gpu-box: .*New session \(where: byx\)/);
+  assert.equal((await s.req("GET", "/api/terminals")).json.terminals.length, before);
+
+  // the Sync choice: kept per Server once the dialog was answered (Sync itself is M6: on, but nothing is copied yet)
+  assert.equal(M.syncNeedsConfirm(on(), true), true, "switching it on asks first");
+  store.setSync("byx", true); store.setImages("byx", false);
+  assert.deepEqual(prefs.get(ORIGIN), { on: true, images: false }); assert.deepEqual([on().sync.on, on().sync.images], [true, false]);
+  assert.equal(M.syncText(on()), "Sync on · copying starts with a later update");
+
+  // Revoke on the Server: the socket drops, the Server shows as revoked here, nothing of it is kept, and starting there is refused
+  const id = (await s.req("GET", "/api/v2/security")).json.devices.list[0].id;
+  assert.equal((await s.req("POST", "/api/v2/security/devices/revoke", J, JSON.stringify({ id }))).status, 200);
+  await waitFor(() => on() && on().status === "revoked", 15000);
+  assert.deepEqual([on().chats, on().sshHosts, on().projects], [[], [], []]);
+  assert.match((await store.startChat("byx", {})).error, /no longer paired/);
+  store.stop();
+  await s.req("POST", "/api/terminals/kill", J, JSON.stringify({ id: term }));
 });

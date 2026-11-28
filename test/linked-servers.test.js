@@ -152,7 +152,12 @@ test("the machines provider: linked Servers as machines (connected, offline, rev
   const { w, shell } = world();
   w.servers = [{ origin: O, name: "byx", state: "linked", since: 1, code: null }, { origin: "https://pi.example.ts.net", name: "pi", state: "pending", since: 2, code: "AAA-BBB" },
     { origin: "https://old.example.ts.net", name: "old", state: "revoked", since: 3, code: null }, { origin: "https://evil.example", name: "x", state: "linked" }];
-  const pushes = [];
+  const pushes = [], socks = [];
+  // the Server's /ws as the provider reads it: hello, csrf, then the list it asks for
+  global.WebSocket = class { constructor(u) { this.url = u; this.l = {}; socks.push(this); setImmediate(() => this.emit("open")); }
+    addEventListener(t, fn) { (this.l[t] = this.l[t] || []).push(fn); } emit(t, ev = {}) { for (const fn of this.l[t] || []) fn(ev); }
+    send(d) { const m = JSON.parse(d); if (m.type === "hello") { this.emit("message", { data: JSON.stringify({ type: "csrf", token: "c1" }) }); } if (m.type === "v2_term_list") this.emit("message", { data: JSON.stringify({ type: "v2_term_list", terminals: [] }) }); }
+    close() { if (!this.closed) { this.closed = true; setImmediate(() => this.emit("close", { code: 1000 })); } } };
   const pr = L.createLinkedProvider({ shell, now: () => 42 });
   pr.start((l) => pushes.push(l)); await pr.refresh();
   const last = pushes.at(-1);
@@ -168,5 +173,67 @@ test("the machines provider: linked Servers as machines (connected, offline, rev
   await pr.refresh(O); assert.equal(pr.machines()[0].status, "offline", "no hello: offline, not revoked");
   const src = fs.readFileSync(path.join(LIB, "linkedServers.js"), "utf8");
   assert.ok(!/setInterval|setTimeout\(\s*refresh|localStorage|sessionStorage|indexedDB|document\.cookie/.test(src), "no polling timer, nothing stored in the page");
+  assert.equal(socks[0].url, "wss://byx.example.ts.net/ws?ticket=ticket-0001", "one socket, with a ticket, once the switching UI started the provider");
+  assert.ok(socks[0].closed, "revoked: the socket is closed and nothing of that Server is kept");
   pr.stop();
+});
+
+test("protocol levels and a dropped socket: a Server too new or too old says what to update (nothing works from here), a newer one that still serves this level works with a note; reconnecting, then offline until Retry", async () => {
+  const L = await load("linkedServers.js"), M = await load("machines.js");
+  const hello = (o) => ({ level: 1, minLevel: 1, version: "1.3.0", features: ["pairing"], ...o });
+  assert.deepEqual(L.levelWords(hello({}), "byx"), { problem: "", note: "" });
+  assert.match(L.levelWords(hello({ level: 3, minLevel: 2 }), "byx").problem, /^byx runs a newer version \(protocol level 3\) that no longer serves this app's level 1\. Update this app.*Local sessions are not affected/);
+  assert.match(L.levelWords(hello({ level: 0, minLevel: 0 }), "byx").problem, /too old to serve a linked device.*its own Web console still works/);
+  assert.match(L.levelWords(hello({ features: [] }), "byx").problem, /too old/, "no pairing: too old");
+  const newer = L.levelWords(hello({ level: 2 }), "byx"); assert.equal(newer.problem, ""); assert.match(newer.note, /newer version \(protocol level 2, this app speaks 1\)\. Its chats, status and New chat work from here/);
+  const { w, shell } = world();
+  w.servers = [{ origin: O, name: "byx", state: "linked", since: 1, code: null }];
+  let answer = hello({ level: 3, minLevel: 2 });
+  global.fetch = async (url) => (String(url).endsWith("/api/hello") ? json(200, answer) : String(url).endsWith("/ws-ticket") ? json(200, { ok: true, ticket: "ticket-0002" }) : json(200, { ok: true, servers: [], projects: [] }));
+  const socks = [];
+  global.WebSocket = class { constructor(u) { this.url = u; this.l = {}; socks.push(this); setImmediate(() => this.emit("open")); }
+    addEventListener(t, fn) { (this.l[t] = this.l[t] || []).push(fn); } emit(t, ev = {}) { for (const fn of this.l[t] || []) fn(ev); }
+    send(d) { const m = JSON.parse(d); if (m.type === "v2_term_list") this.emit("message", { data: JSON.stringify({ type: "v2_term_list", terminals: [{ id: "t1", name: "x", cwd: "/srv/app", project: "app", status: "running" }] }) }); }
+    close() { this.emit("close", { code: 1000 }); } };
+  const timers = [], pr = L.createLinkedProvider({ shell, setTimer: (fn, ms) => { if (ms !== L.CONNECT_MS) timers.push(fn); return timers.length; }, clearTimer: () => {} });      // the waits between tries (not one try's own limit)
+  let list = []; const store = M.createMachines({ provider: pr, onChange: (l) => { list = l; } });
+  store.start(); await pr.refresh();
+  assert.deepEqual([list[0].status, M.statusText(list[0])], ["offline", "Version mismatch"]); assert.match(list[0].problem, /Update this app/);
+  assert.match(M.startRefusal(list[0]), /Update this app/, "New chat there says the same");
+  assert.equal(socks.length, 0, "no socket to a Server this app can't use, and its token is not asked for");
+  answer = hello({ level: 2 }); store.retry("byx"); await new Promise((r) => setTimeout(r, 20));
+  assert.equal(list[0].status, "connected"); assert.match(list[0].note, /newer version/); assert.equal(list[0].chats.length, 1);
+  // the socket drops: reconnecting (the last copies kept), tried again after each wait, then offline until Retry
+  socks.at(-1).emit("close", { code: 1006 }); await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual([list[0].status, list[0].chats.length], ["reconnecting", 1]);
+  global.WebSocket = class { constructor() { throw new Error("no network"); } };
+  for (let i = 0; i < L.RECONNECT_MS.length; i++) { assert.equal(timers.length, i + 1, "one wait at a time"); timers[i](); await new Promise((r) => setTimeout(r, 20)); }
+  assert.equal(list[0].status, "offline", "given up after the waits: offline, no more timers"); assert.equal(timers.length, L.RECONNECT_MS.length);
+  assert.equal(list[0].chats[0].term, "t1", "the last copy stays");
+  store.stop();
+});
+
+test("review fixes: machine ids never move to another Server; Sync is off again after a revoke or unlink; a socket try that fails waits for the next one", async () => {
+  const L = await load("linkedServers.js"), M = await load("machines.js");
+  const { w, shell } = world(), A = "https://byx.example.ts.net", B = "https://byx.other.example.ts.net";
+  w.servers = [{ origin: A, name: "byx", state: "linked", since: 1, code: null }, { origin: B, name: "byx", state: "linked", since: 2, code: null }];
+  let ticket = 503;
+  global.fetch = async (url) => (String(url).endsWith("/api/hello") ? json(200, { level: 1, minLevel: 1, version: "1.3.0", features: ["pairing"] }) : String(url).endsWith("/ws-ticket") ? json(ticket, ticket === 200 ? { ok: true, ticket: "ticket-0003" } : { ok: false }) : json(200, { ok: true }));
+  global.WebSocket = class { constructor() { this.l = {}; setImmediate(() => this.emit("open")); } addEventListener(t, fn) { (this.l[t] = this.l[t] || []).push(fn); } emit(t, ev = {}) { for (const fn of this.l[t] || []) fn(ev); }
+    send(d) { if (JSON.parse(d).type === "v2_term_list") this.emit("message", { data: JSON.stringify({ type: "v2_term_list", terminals: [] }) }); } close() {} };
+  const timers = [], prefs = L.memorySyncPrefs(), pr = L.createLinkedProvider({ shell, prefs, setTimer: (fn, ms) => { if (ms !== L.CONNECT_MS) timers.push(fn); return timers.length; }, clearTimer: () => {} });
+  let list = []; const store = M.createMachines({ provider: pr, onChange: (l) => { list = l; } });
+  store.start(); await pr.refresh();
+  assert.deepEqual(list.map((m) => [m.id, m.status]), [["byx", "reconnecting"], ["byx-2", "reconnecting"]]);
+  assert.equal(timers.length, 2, "no ticket: each Server waits for its next try, none spins forever");
+  ticket = 200; for (const fn of timers.splice(0)) fn(); await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(list.map((m) => m.status), ["connected", "connected"]);
+  store.setSync("byx-2", true); assert.equal(prefs.get(B).on, true);
+  // the first Server is unlinked elsewhere: the second keeps its id (its chats' ids, open tabs and routes stay its own)
+  w.servers = w.servers.slice(1); await pr.refresh();
+  assert.deepEqual(list.map((m) => m.id), ["byx-2"]);
+  // revoked: the Sync choice goes with it, so a new link asks again
+  w.refuseShell = "device_removed"; await pr.refresh(B);
+  assert.equal(list[0].status, "revoked"); assert.deepEqual(prefs.get(B), { on: false, images: true });
+  store.stop();
 });

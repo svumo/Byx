@@ -72,10 +72,10 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
     h("p", { class: "set-p" }, "How loaded this machine is: CPU, memory, disks, network, the busiest programs and what the terminals use."),
     h("div", null, h("a", { class: "btn", href: "#/settings/usage" }, icon("server", 15), "Open server usage")));
   const app = hasShell() ? createDesktopApp() : null;      // Byx Desktop only: start at login and Quit (ui/desktopApp.js)
-  // Linked Servers (Byx Desktop only): a preview switch, kept in this browser, until pairing and the connection to a Server are built
-  const switchSec = switching ? h("div", { class: "set-sec" }, h("h2", { class: "set-h" }, "Linked Servers"),
+  // Server switching (Byx Desktop only): a preview switch, kept in this browser, that puts the Linked Servers above into the sidebar
+  const switchSec = switching ? h("div", { class: "set-sec" }, h("h2", { class: "set-h" }, "Servers in the sidebar"),
     h("div", { class: "set-row" }, h("span", { class: "grow" }, "Show Servers in the sidebar (preview)"), switchEl({ checked: switching.get(), label: "Show Linked Servers in the sidebar", onChange: (v) => switching.set(v) })),
-    h("p", { class: "set-p set-note" }, "The sidebar's Servers section lists This computer and the Servers this app is linked to, their chats carry a location tag, and New session can pick where a chat runs. Linking a Server is not built yet.")) : null;
+    h("p", { class: "set-p set-note" }, "The sidebar's Servers section lists This computer and the Servers this app is linked to, their chats carry a location tag, and New session can pick where a chat runs. Link a Server above first.")) : null;
   body.append(notify.el, ...(app ? [app.el] : []), provSec, usageSec);
   if (switchSec) body.append(switchSec);
   return { el, update() { draw(); logins.update(); providers.update(); if (linked) linked.update(); if (Date.now() - last > 4000) { last = Date.now(); notify.refresh(true); if (app) app.refresh(); } } };

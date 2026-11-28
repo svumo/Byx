@@ -10,7 +10,7 @@ import { isLive } from "../lib/group.js";
 import { serverTree, dropServer, addFolder, removeFolder, moveTop, HOME, folderKey, folderNames, folderOf, firstFolderKey } from "../lib/sidebarPrefs.js";
 import { showServerDetail } from "./fleet.js";
 import { openAddServer } from "./addServer.js";
-import { drawLinked, LINKED_TITLE, LINK_NOTE } from "./sidebarMachines.js";
+import { drawLinked, LINKED_TITLE, LINK_ITEM } from "./sidebarMachines.js";
 
 const FOLDERS_CLOSED_KEY = "byx.v2.sidebar.foldersClosed";      // which server folders are folded, kept in this browser
 
@@ -31,8 +31,8 @@ export function createServers(sb) {
     // Server switching on (Byx Desktop, lib/machines.js): the section is "Servers", This computer and its SSH hosts first, then each Linked Server with its own SSH hosts
     const linked = !!st.switching;
     const toggle = linked ? secToggle("servers", LINKED_TITLE) : secToggle("servers", "SSH hosts"), move = () => (linked ? secMove("servers", LINKED_TITLE) : secMove("servers", "SSH hosts"));
-    const addMenu = (e) => menu(e.currentTarget, [{ label: "Add SSH host", value: "server", hint: "a Host in ~/.ssh/config" }, { label: "New folder", value: "folder", hint: "drag SSH hosts into it" }, ...(linked ? [LINK_NOTE] : [])],
-      (it) => { if (it.value === "server") openAddServer({ refreshLists }); else { adding = true; err = ""; closed.delete("servers"); sb.redraw(); input.focus(); } });
+    const addMenu = (e) => menu(e.currentTarget, [{ label: "Add SSH host", value: "server", hint: "a Host in ~/.ssh/config" }, { label: "New folder", value: "folder", hint: "drag SSH hosts into it" }, ...(linked ? [LINK_ITEM] : [])],
+      (it) => { if (it.value === "server") openAddServer({ refreshLists }); else if (it.value === "link") sb.machines.link(); else { adding = true; err = ""; closed.delete("servers"); sb.redraw(); input.focus(); } });
     box.append(dragSection(h("div", { class: "sb-sec" }, toggle, sb.reorder() ? move() : h("button", { class: "sb-add", type: "button", title: "Add an SSH host or a folder", "aria-label": "Add an SSH host or a folder", "aria-haspopup": "menu", onClick: addMenu }, "+ Add")), "servers"));
     if (!(q || !closed.has("servers"))) return;
     const tree = serverTree(st.servers, sb.layout()), all = st.servers.map((s) => s.alias);
