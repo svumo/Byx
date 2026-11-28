@@ -67,7 +67,6 @@ pub fn running_chats(c: &Conn) -> Result<u32, String> {
 
 /// One connection, from the ticket to the socket closing (Ok: it was open and the engine closed it, as on a restart or Quit).
 fn session(c: &Conn, on_notice: &impl Fn(Notice), linked: &Linked) -> Result<(), String> {
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, c.port));
     let origin = policy::app_origin();
     let ticket = {
         let buf = http_once(c, &policy::ticket_request(c.port, &c.secret, origin)).map_err(|e| format!("ticket: {e}"))?;
