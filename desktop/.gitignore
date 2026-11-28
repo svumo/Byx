@@ -1,0 +1,6 @@
+# Build inputs made by scripts/assemble.js on the build host, and build output
+node_modules/
+engine-dist/
+node/
+src-tauri/target/
+src-tauri/gen/
