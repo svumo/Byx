@@ -157,9 +157,9 @@ export function parseRoute(hash) {
   const parts = pathPart.split("/").filter(Boolean), q = new URLSearchParams(query);
   const first = parts[0] || "sessions";
   if (first === "new") return { dest: "sessions", id: null, draft: true, project: q.get("project") || "", ...(q.get("fresh") ? { fresh: q.get("fresh") } : {}) };
-  const dests = ["sessions", "earlier", "fleet", "library", "memory", "security", "settings", "changelog"];
+  const dests = ["sessions", "earlier", "synced", "fleet", "library", "memory", "security", "settings", "changelog"];
   const dest = dests.includes(first) ? first : "sessions";
-  if (dest === "earlier") { let id = null; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; } catch { /* a bad escape: no chat */ } return { dest, id, draft: false, project: "" }; }   // an earlier chat (read-only)
+  if (dest === "earlier" || dest === "synced") { let id = null; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; } catch { /* a bad escape: no chat */ } return { dest, id, draft: false, project: "" }; }   // an earlier chat, or a record a Byx Desktop synced (both read-only)
   if (dest === "settings" && SETTINGS_SUBS.includes(parts[1])) return { dest, id: null, draft: false, project: "", sub: parts[1] };      // a sub-page of Settings (Server usage); an unknown one is plain Settings
   return { dest, id: dest === "sessions" && parts[1] ? parts[1] : null, draft: false, project: "", ...(dest === "sessions" && parts[1] && q.get("tab") === "term" ? { tab: "term" } : {}) };      // tab: "term" opens a chat on its Terminal tab (the sign-in chat of Settings > Accounts)
 }

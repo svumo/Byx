@@ -24,6 +24,7 @@
 //   a WebSocket with ?ticket= (one-time, from /api/devices/ws-ticket): that identity, the same locked / https checks, a Tauri app Origin and a live ticket; the socket is closed when the
 //     access token the ticket was fetched with expires (server.js, 4440), so it never outlives its 15 minutes
 //   A machine BYX_DEVICES leaves out reaches only these device requests through pairing: the browser console still asks the plain identity (BYX_DEVICES only).
+//   /api/v2/sync/: a Sync token only (scope "sync", devices.js issue), and a Sync token opens nothing else (sync-store.js; the device is the token's, never the URL's)
 //   CORS: only for the Tauri app origins, only on these requests; never with credentials
 //
 // Byx Desktop's engine (BYX_PROFILE=desktop) gets the same interface from a second identity source, injected as createGate({ local }) (local-auth.js):
@@ -52,11 +53,15 @@ const WS_READ_ONLY = new Set(["v2_sync", "v2_term_list", "v2_term_open", "v2_ter
 const DEVICE_ORIGINS = new Set(["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"]);
 const DEVICE_LOGIN_ONLY = new Set(["/api/hello", "/api/devices/pair/start", "/api/devices/pair/status"]);
 const DEVICE_PATH = /^\/api\/devices\//;
+// Sync (spec 8; sync-store.js): a Sync token (scope "sync") opens these routes and nothing else, and no other token or cookie opens them.
+const SYNC_PATH = /^\/api\/v2\/sync(\/|$)/;
 // What an access token never opens: the second-factor pages, the Security page (and with it pairing, revoke, lock and panic). Those need the Server's own console and a fresh code.
-const DEVICE_NEVER = /^\/(setup|unlock|2fa)$|^\/api\/passkey\/|^\/api\/v2\/security(\/|$)/;
-const DEVICE_STATUS = { token_expired: 401, device_removed: 401, reconfirm_required: 403, wrong_machine: 403, console_only: 403, locked: 401, plain_http: 403 };
-const DEVICE_WORDS = { token_expired: "the access token is not valid or has expired: fetch a new one", device_removed: "This Server removed this device", reconfirm_required: "30 days have passed: give a fresh code from this Server's authenticator", wrong_machine: "this device was paired from another tailnet machine", console_only: "this needs the Server's own console", locked: "this Server is locked: its second factor is not set up or is unusable", plain_http: "use this Server's https address" };
-const DEVICE_CORS_HEADERS = "Authorization, X-Byx, X-Csrf-Token, Content-Type";
+// The console's own view of synced records (v2/synced.js: delete, Continue here) is console-only too: one device never reads or deletes what another sent.
+const DEVICE_NEVER = /^\/(setup|unlock|2fa)$|^\/api\/passkey\/|^\/api\/v2\/security(\/|$)|^\/api\/v2\/synced(\/|$)/;
+const DEVICE_STATUS = { token_expired: 401, device_removed: 401, reconfirm_required: 403, wrong_machine: 403, console_only: 403, locked: 401, plain_http: 403, wrong_scope: 403 };
+const DEVICE_WORDS = { token_expired: "the access token is not valid or has expired: fetch a new one", device_removed: "This Server removed this device", reconfirm_required: "30 days have passed: give a fresh code from this Server's authenticator", wrong_machine: "this device was paired from another tailnet machine", console_only: "this needs the Server's own console", locked: "this Server is locked: its second factor is not set up or is unusable", plain_http: "use this Server's https address", wrong_scope: "this access token cannot do that (Sync needs a Sync token, and a Sync token does nothing else)" };
+const DEVICE_CORS_HEADERS = "Authorization, X-Byx, X-Csrf-Token, Content-Type, Byx-Sync";      // Byx-Sync, PUT and DELETE: the Sync routes (meta, pictures, Delete synced copy)
+const DEVICE_CORS_METHODS = "GET, POST, PUT, DELETE";
 // The token of an Authorization: Bearer header: null when there is none, "" when it is malformed (then refused like a bad token).
 const bearerOf = (req) => { const a = req.headers.authorization; if (a === undefined) return null; const m = /^Bearer ([\x21-\x7e]{1,400})$/.exec(String(a)); return m ? m[1] : ""; };
 const isHttps = (req) => String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https";
@@ -150,7 +155,7 @@ function createGate(o) {
   function checkDevice(req, url) {
     const p = url.pathname, h = req.headers, origin = h.origin;
     const app = typeof origin === "string" && DEVICE_ORIGINS.has(origin), cors = app ? origin : undefined;
-    const loginOnly = DEVICE_LOGIN_ONLY.has(p), route = DEVICE_PATH.test(p), ours = loginOnly || route;
+    const loginOnly = DEVICE_LOGIN_ONLY.has(p), route = DEVICE_PATH.test(p), sync = SYNC_PATH.test(p), ours = loginOnly || route || sync;
     const who = () => (loginOnly ? authorized.loginIdentity(req) : authorized.deviceIdentity(req));
     // The app's CORS preflight: a browser puts no header of its own on it, so it gets the identity check, and the answer only says which headers may follow.
     if (req.method === "OPTIONS" && h["access-control-request-method"] !== undefined && app) {
@@ -166,11 +171,14 @@ function createGate(o) {
       if (setup.needed() || step.broken() || passkeys.broken()) return deviceRefused(req, "locked", cors);
       if (HTTPS_ORIGIN && !isHttps(req)) return deviceRefused(req, "plain_http", cors);
     }
+    if (tok === null && sync) return deviceRefused(req, "wrong_scope", cors);      // Sync is a device's only: a browser's cookie never opens it
     if (tok === null) return { type: "allow", route: route ? "device" : "app", via: "device", url, cors };      // pairing, the challenge, the token: the device API (devices.js) checks the rest; /api/hello: the app's
     const v = paired.verifyToken(tok, authorized.deviceIdentity(req));
     if (!v.ok) return deviceRefused(req, v.code, cors);
     if (DEVICE_NEVER.test(p)) return deviceRefused(req, "console_only", cors);
+    if (sync !== (v.scope === "sync")) return deviceRefused(req, "wrong_scope", cors);      // a Sync token only appends to its own device's records; the app's token never does
     deviceOf.set(req, { id: v.device.id, exp: v.expiresAt });
+    if (sync) return { type: "allow", route: "sync", via: "device", url, cors, device: v.device.id };
     if (p === "/api/stepup") return { type: "allow", route: "stepup", via: "device", url, cors };
     return { type: "allow", route: route ? "device" : "app", via: "device", url, cors, device: v.device.id };
   }
@@ -231,7 +239,7 @@ function createGate(o) {
 
   function reply(res, d) {
     if (d.type === "deny") { res.statusCode = d.status; return res.end(d.status === 400 ? "bad request" : "forbidden"); }
-    if (d.type === "preflight") { applyCors(res, d.cors, { preflight: true, headers: DEVICE_CORS_HEADERS }); res.statusCode = d.status; return res.end(); }
+    if (d.type === "preflight") { applyCors(res, d.cors, { preflight: true, headers: DEVICE_CORS_HEADERS, methods: DEVICE_CORS_METHODS }); res.statusCode = d.status; return res.end(); }
     if (d.type === "device_refused") { if (d.cors) applyCors(res, d.cors); return sendJson(res, d.status, { ok: false, device: true, code: d.code, error: DEVICE_WORDS[d.code] || "refused" }); }
     if (d.type === "redirect" || d.type === "unlock") { res.statusCode = d.status; res.setHeader("Location", d.location); res.setHeader("Cache-Control", "no-store"); return res.end(); }
     if (d.type === "locked") return sendJson(res, d.status, { ok: false, locked: true, ...(d.setup ? { setup: true } : {}), error: d.setup ? "Byx has no second factor yet: finish the first-run setup on the computer that runs it" : "locked: open Byx and enter your code" });

@@ -66,7 +66,7 @@ function rig(over = {}) {
   };
   const sent = [], pushed = [];
   const bridge = B.createBridge({ terms, dataDir: dir, projScan: () => [{ name: "probe", path: at("projects", "example-app") }, { name: "other", path: at("projects", "other") }], bcast: (o) => sent.push(o), push: { notify: (n) => { pushed.push(n); return Promise.resolve({}); } },
-    home: HOMEP, accounts: ["default", "work", "spare"], createAccounts: over.createAccounts, attachments: over.attachments, earlierHistory: over.earlierHistory, dirExists: over.dirExists, defaultAccount: () => "default", formOpts: over.formOpts, formHoldMs: over.formHoldMs, pollMs: 50, interruptMs: 30, forceWaitMs: 300, modelSettleMs: 0, modelDialogMs: 500, restartStopMs: 400, worktreeRoot: path.join(dir, "wt"), git: over.git, guard: over.guard, usage: over.usage, log: () => {} });
+    home: HOMEP, accounts: ["default", "work", "spare"], createAccounts: over.createAccounts, attachments: over.attachments, earlierHistory: over.earlierHistory, synced: over.synced, dirExists: over.dirExists, defaultAccount: () => "default", formOpts: over.formOpts, formHoldMs: over.formHoldMs, pollMs: 50, interruptMs: 30, forceWaitMs: 300, modelSettleMs: 0, modelDialogMs: 500, restartStopMs: 400, worktreeRoot: path.join(dir, "wt"), git: over.git, guard: over.guard, usage: over.usage, log: () => {} });
   const msgs = [], ws = new EventEmitter(), ctx = { reply: (o) => { msgs.push(o); }, login: "me@x", ws };
   const ask = async (m, expect) => { const n = msgs.length; assert.equal(bridge.handleWs(m, ctx), true); if (expect === null) { await new Promise((x) => setTimeout(x, 20)); return msgs.slice(n); } await until(() => msgs.length > n && (!expect || msgs.slice(n).some((x) => x.type === expect))); return msgs.slice(n); };
   const append = (file, ...lines) => fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + "\n").join(""));
@@ -803,4 +803,31 @@ test("a page cannot type a sign-out, exit or bare /resume into a terminal, nor s
   const pathImg = await r.ask({ type: "v2_term_send", id: "t1", text: "/home/me/app.log why does this fail?", images: [{ mimeType: "image/png", data: png }], rid: 5 }, "v2_term_ack");
   assert.ok(pathImg.some((x) => x.type === "v2_term_ack"), "a path with a picture is a normal message");
   const pathExit = await r.ask({ type: "v2_term_send", id: "t1", text: "/usr/exit/notes.txt", rid: 6 }, "v2_term_ack"); assert.ok(pathExit.some((x) => x.type === "v2_term_ack"));
+});
+
+// ---- "Continue here in a new chat" on a record a Byx Desktop synced (v2/synced.js readChat): a NEW chat on this Server with a hand-off note, never the record itself
+test("continue a synced record: a new chat in the record's folder when this Server has it (a listed project that exists), else the home folder; the default account, a note naming the device; a retry starts one", async () => {
+  const chat = { deviceId: "devAAAAAAAA", cli: "claude", sid: SID, deviceName: "Laptop", name: "Tidy the parser", cwd: "D:\\work\\parser", messages: EARLIER_CHAT().messages };
+  const reads = [];
+  const synced = { read: (d, cli, sid, o) => { reads.push([d, cli, sid, o.messages]); return d === chat.deviceId && cli === "claude" && sid === SID ? { ok: true, chat } : { ok: false, code: "not_found", error: "no such synced record" }; } };
+  const r = rig({ synced, dirExists: () => true });
+  chat.cwd = at("projects", "example-app"); const deviceCwd = chat.cwd;      // a folder Byx lists here, and it exists: the new chat starts there
+  const c0 = await r.bridge.continueSynced({ deviceId: chat.deviceId, cli: "claude", sid: SID, rid: "s0" }); assert.equal(r.calls.create[0].cwd, deviceCwd); assert.equal(c0.handoff.cwd, deviceCwd); assert.equal(c0.handoff.folderFellBack, false);
+  assert.ok(await until(() => r.calls.submit.length === 1)); assert.match(r.calls.submit[0][1], /the same folder is on this Server and this chat runs there/);
+  const gone = rig({ synced, dirExists: () => false });      // the same listed folder, but not on this disk: the home folder
+  const g0 = await gone.bridge.continueSynced({ deviceId: chat.deviceId, cli: "claude", sid: SID, rid: "g0" }); assert.equal(gone.calls.create[0].cwd, HOMEP); assert.equal(g0.handoff.folderFellBack, true);
+  r.calls.create.length = 0; r.calls.submit.length = 0; chat.cwd = "D:\\work\\parser";      // a folder this Server does not have
+  const c = await r.bridge.continueSynced({ deviceId: chat.deviceId, cli: "claude", sid: SID, rid: "s1" });
+  assert.equal(c.type, "v2_term_created"); assert.deepEqual(c.handoff, { from: chat.deviceId + "/claude/" + SID, turns: 8, folderFellBack: true, cwd: chat.cwd });
+  assert.equal(r.calls.create.length, 1); assert.equal(r.calls.create[0].cwd, HOMEP); assert.equal(r.calls.create[0].account, "default"); assert.equal(r.calls.create[0].name, "Tidy the parser");
+  assert.equal(reads[0][3], 120, "the last 120 messages are read for the note");
+  assert.ok(await until(() => r.calls.submit.length === 1)); const note = r.calls.submit[0][1];
+  assert.match(note, /^\[Byx synced chat\] You are continuing a chat that ran on another device \(Laptop\), "Tidy the parser"\. It was synced to this Server, where it is read-only/);
+  assert.match(note, /On that device it ran in D:\\work\\parser; that folder is not here \(or is not a project Byx knows\), so this chat runs in the home folder/);
+  assert.match(note, /You asked: the login page 500s on submit\nThe assistant replied: I will look at the handler\./); assert.doesNotMatch(note, /TOOL-OUTPUT-NOT-IN-NOTE/);
+  const again = await r.bridge.continueSynced({ deviceId: chat.deviceId, cli: "claude", sid: SID, rid: "s1" });
+  assert.equal(again.terminal.id, c.terminal.id); assert.equal(r.calls.create.length, 1, "the same request id starts one chat");
+  await assert.rejects(r.bridge.continueSynced({ deviceId: chat.deviceId, cli: "claude", sid: "00000000-0000-4000-8000-00000000000f" }), /no such synced record/);
+  await assert.rejects(rig({ dirExists: () => true }).bridge.continueSynced({ deviceId: "x", cli: "claude", sid: SID }), /not available/);
+  assert.equal(r.calls.create.length, 1, "nothing started for a refused one");
 });

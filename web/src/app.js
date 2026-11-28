@@ -19,6 +19,8 @@ import { readLayout, sectionOrder } from "./lib/layout.js";
 import { createResizer } from "./ui/resizer.js";
 import { createSidebar } from "./ui/sidebar.js";
 import { createEarlierChatView } from "./ui/earlierChat.js";
+import { createSyncedChatView } from "./ui/syncedChat.js";
+import { cleanSynced, SYNCED_ROUTE, syncedTitle, parseSyncedId } from "./lib/syncedChats.js";
 import { createNewChat } from "./ui/newChat.js";
 import { createPanel } from "./ui/panel.js";
 import { atPath } from "./lib/filesView.js";
@@ -59,7 +61,7 @@ export function start(root) {
   Theme.followSystem(() => theme, (t) => applyAccent(document.documentElement, accent, t));
 
   const store = createStore({
-    route: parseRoute(location.hash), earlierChats: [], projects: [], servers: [], attach: {}, terms: {},
+    route: parseRoute(location.hash), earlierChats: [], synced: { devices: [], records: [] }, projects: [], servers: [], attach: {}, terms: {},
     v2terms: [], termAccounts: [], termModes: [], termMax: 0, termsLoaded: false,   // Claude terminals from the terminal bridge (v2_term_*); `terms` above is Fleet's GET /api/terminals. Chats are exactly these terminals (termRows(v2terms) where a screen wants chat rows); earlierChats is the read-only history
     mux: readMux(ls.get("byx.v2.mux", "")),             // the split view: which chats are open side by side (lib/mux.js), kept per browser
     sidebar: readSidebar(ls.get("byx.v2.sidebar", "")),   // folded projects and their order: saved on the server per login, cached here so the first paint is right
@@ -180,10 +182,11 @@ export function start(root) {
   let lastStats = "";
   const views = {
     earlier: createEarlierChatView({ ws, bus, getState: () => store.get(), nav, noteFor(id, kind, text) { flashAny(id, kind, text); } }),
+    synced: createSyncedChatView({ getState: () => store.get(), nav, refreshSynced: () => loadSynced(), noteFor(id, kind, text) { flashAny(id, kind, text); } }),      // a record a Byx Desktop synced here (read-only)
     fresh: createNewChat({ ws, bus, getState: () => store.get(), nav }),
     term: createTermView({ ws, bus, getState: () => store.get(), nav, refreshTerms, onTogglePanel, onSplit: besideMenu, setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     mux: createMux({ ws, bus, getState: () => store.get(), nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry }),      // the Context tab reads these; an update that changed nothing does not redraw the app
-    fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists() }),
+    fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists(), refreshSynced: () => loadSynced() }),
     library: createLibrary({ getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true) }),
     memory: createClaudeMemory(),
     security: createSecurity({ getState: () => store.get() }),
@@ -264,7 +267,7 @@ export function start(root) {
 
   function render(st) {
     const r = st.route;
-    let key = r.dest === "sessions" ? (r.draft ? "fresh" : "term") : r.dest === EARLIER_ROUTE ? "earlier" : r.dest === "settings" ? (r.sub === "usage" ? "usage" : "settings") : r.dest === "changelog" ? "changelog" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "memory" ? "memory" : r.dest === "security" ? "security" : "soon";
+    let key = r.dest === "sessions" ? (r.draft ? "fresh" : "term") : r.dest === EARLIER_ROUTE ? "earlier" : r.dest === SYNCED_ROUTE ? "synced" : r.dest === "settings" ? (r.sub === "usage" ? "usage" : "settings") : r.dest === "changelog" ? "changelog" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "memory" ? "memory" : r.dest === "security" ? "security" : "soon";
     // Sessions with no terminal chosen (or an id that is not a terminal, such as an old bookmark): open the one you had last, else the first live one, else the new-chat screen.
     if (key === "term" && st.switching && isRemoteId(r.id)) key = "remote";      // a chat on a Linked Server
     if (key === "term" && !isTermId(r.id) && st.termsLoaded) {
@@ -306,8 +309,9 @@ export function start(root) {
     const tsum = key === "term" || key === "mux" ? st.v2terms.find((t) => t.id === r.id) : null;
     const rsum = key === "remote" || key === "mux" ? findRemote(st.machines, r.id) : null;
     const earlier = key === "earlier" ? (st.earlierChats || []).find((c) => c.id === r.id) : null;
+    const sp = key === "synced" ? parseSyncedId(r.id) : null, synced = sp ? (st.synced.records || []).find((x) => x.deviceId === sp.deviceId && x.cli === sp.cli && x.sid === sp.sid) : null;
     const waiting = seen.count() + (st.v2terms || []).filter((t) => t.status === "needs_you").length + (st.switching ? st.machines.reduce((n, m) => n + needsCount(m), 0) : 0);
-    document.title = (waiting ? "(" + waiting + ") " : "") + (earlier ? (earlier.name || "Earlier chat") + " (read-only) · " : tsum ? (tsum.title || tsum.name || "Terminal") + " · " : rsum ? rsum.chat.name + " · " + rsum.machine.name + " · " : "") + "Byx";
+    document.title = (waiting ? "(" + waiting + ") " : "") + (earlier ? (earlier.name || "Earlier chat") + " (read-only) · " : synced ? syncedTitle(synced) + " (synced, read-only) · " : tsum ? (tsum.title || tsum.name || "Terminal") + " · " : rsum ? rsum.chat.name + " · " + rsum.machine.name + " · " : "") + "Byx";
   }
   // project colours: refreshed before any screen draws, only when the layout or the project list really changed
   let pcSig = null; setProjectColors(store.get().sidebar || {}, store.get().projects);
@@ -323,7 +327,9 @@ export function start(root) {
     const earlierChats = e && e.ok ? cleanEarlierChats(e.chats) : store.get().earlierChats;
     store.set({ projects: (p && p.projects) || store.get().projects, servers: (s && s.servers) || store.get().servers, ...(JSON.stringify(earlierChats) !== JSON.stringify(store.get().earlierChats) ? { earlierChats } : {}) });
   }
-  loadLists();
+  // Synced from devices (a Server only: the desktop profile answers 404 and the list stays empty). Asked with the other lists, and again after a delete.
+  async function loadSynced() { const j = await getJson("/api/v2/synced"); const next = cleanSynced(j); if (JSON.stringify(next) !== JSON.stringify(store.get().synced)) store.set({ synced: next }); }
+  loadLists(); loadSynced();
   // Web push: the worker (scope /) asks an open window to go to the notification's screen when it cannot navigate it itself; a device that
   // had notifications on at the old /v2/ scope is moved to the new one.
   if ("serviceWorker" in navigator) {
@@ -336,11 +342,11 @@ export function start(root) {
   let missed = false;
   const poll = (/** @type {() => unknown} */ fn) => () => { if (document.visibilityState === "hidden") missed = true; else fn(); };
   const termList = () => ws.send({ type: "v2_term_list" });
-  setInterval(poll(loadLists), 60000);
+  setInterval(poll(() => { loadLists(); loadSynced(); }), 60000);
   setInterval(poll(refreshAttach), 30000);
   setInterval(poll(termList), 20000);
   setInterval(poll(() => { if (store.get().route.dest === "fleet") refreshTerms().then((drawn) => { if (!drawn) render(store.get()); }); }), 10000);     // Fleet's "up" times and "last active" keep moving while it is open
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && missed) { missed = false; loadLists(); refreshAttach(); termList(); if (store.get().route.dest === "fleet") refreshTerms(); } });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && missed) { missed = false; loadLists(); loadSynced(); refreshAttach(); termList(); if (store.get().route.dest === "fleet") refreshTerms(); } });
   getJson("/api/v2/settings").then((j) => { const s = j && j.settings, a = s && s.accent; if (a && a.toLowerCase() !== accent.toLowerCase()) setAccent(a, false); if (s && s.theme && Theme.normalize(s.theme) !== theme) setTheme(s.theme, false); if (s && s.sidebar) setSidebar({ ...store.get().sidebar, ...s.sidebar }, false); });
   applySwitching();
   render(store.get());

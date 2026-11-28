@@ -4,8 +4,10 @@
 import { h } from "../lib/dom.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import { toolArgsView } from "../lib/earlierChats.js";
+import { lightboxClick } from "./lightbox.js";
 
-export function createChatLog() {
+// imageSrc(block) -> a URL or "": a user picture block ({ type: "image", sha256 }) shown as a thumbnail (a synced record: ui/syncedChat.js); without it pictures are not drawn.
+export function createChatLog({ imageSrc = () => "" } = {}) {
   const el = h("div", { class: "log", role: "log", "aria-label": "Earlier chat transcript" });
   const steps = new Map();
 
@@ -34,8 +36,10 @@ export function createChatLog() {
 
   function add(m) {
     if (m.role === "user") {
-      const x = row("u");
-      x.b.textContent = typeof m.content === "string" ? m.content : (m.content || []).map((b) => (b && b.text) || "").join("\n");
+      const x = row("u"), blocks = typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content || [];
+      const pics = blocks.map((b) => (b && b.type === "image" ? imageSrc(b) : "")).filter(Boolean), lost = blocks.filter((b) => b && b.type === "image").length - pics.length;
+      if (pics.length) x.b.append(h("div", { class: "tthumbs" }, ...pics.map((src, i) => { const alt = "picture " + (i + 1); return h("button", { type: "button", class: "pvo tthumb", "aria-label": "View " + alt + " full size", onClick: lightboxClick(src, alt) }, h("img", { src, alt, loading: "lazy" })); })));
+      x.b.append([...(lost > 0 ? ["[image]"] : []), ...blocks.filter((b) => b && b.type !== "image").map((b) => b.text || "")].join("\n"));
     } else if (m.role === "assistant") {
       for (const b of m.content || []) {
         if (b.type === "text" && b.text.trim()) renderMarkdown(h, row("a").b, b.text);

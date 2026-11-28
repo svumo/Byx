@@ -92,6 +92,12 @@ const LOCAL = DESKTOP ? (() => {
 // Paired devices (devices.js, spec 7): the Byx Desktops that may use this Server, in <data>/devices.json (owner-only). A Server only: the desktop profile pairs with nobody.
 // Pairing adds a device's tailnet name to BYX_DEVICES when that list is in use; its events go to the audit log through the gate's buffer.
 const PAIRED = DESKTOP ? null : require("./devices").createPairing({ file: path.join(DATA, "devices.json"), deviceList: DEVICES, onEvent: (e) => GATE.audit.emit(e), log: LOG.scoped("devices") });
+// Sync (sync-store.js, spec 8): the Session records paired Byx Desktops send, append-only, in <data>/sync/<device id>/ (owner-only; read-only here). A Server only.
+// The console's "Accept synced records" switch (Fleet > Synced from devices) is on by default; with it off every Sync request is refused (403 sync_disabled).
+// BYX_SYNC, when set, decides instead (0 or off: refused); BYX_SYNC_*_MB set the limits (docs/SETTINGS.md).
+const SYNC = PAIRED ? require("./sync-store").createSyncStore({ dir: path.join(DATA, "sync"), limits: require("./sync-store").limitsFrom(process.env), onEvent: (e) => GATE.audit.emit(e), log: LOG.scoped("sync") }) : null;
+const SYNC_ACCEPT = SYNC ? require("./sync-store").createAcceptSwitch({ file: path.join(DATA, "sync", "accept.json"), env: process.env.BYX_SYNC, onEvent: (e) => GATE.audit.emit(e), log: LOG.scoped("sync") }) : null;
+const SYNC_ENV_OFF = /^(0|off|false|no)$/i.test(String(process.env.BYX_SYNC || "").trim());      // the hello names "sync" unless BYX_SYNC switched it off for good (the console switch can be turned on again)
 const GATE = createGate({
   local: LOCAL,      // desktop: loopback + Host + Origin + launch secret instead of everything below (gate.js createLocalGate)
   paired: PAIRED,      // a Server: a paired device's routes, access tokens and socket tickets (gate.js checkDevice)
@@ -249,6 +255,7 @@ const V2 = require("./v2").createV2({
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state
   panic: PROFILE === "desktop" ? null : (o) => panicNow(o),                              // Security screen: "Cut off access" (v2/security.js); the desktop profile shows the audit log only
   pairing: PAIRED,                                                                       // Security screen: paired devices, approve (a fresh code) and revoke; null on the desktop profile
+  synced: SYNC, syncAccept: SYNC_ACCEPT,                                                                   // Fleet: "Synced from devices", the read-only records and "Continue here in a new chat" (v2/synced.js); null on the desktop profile
   // Notifications: a Server sends Web Push (v2/push.js); the desktop profile has none and tells the connected window instead, which shows a native notification.
   // No window connected (closed to the tray, or reconnecting): it throws, so push.js does not count it as told and a repeat is not held back as a duplicate.
   // only the shell shows it: with no shell socket open (it is reconnecting) it was not delivered, so push.js does not hold back its repeat
@@ -268,7 +275,7 @@ built.v2 = V2;
 const VERSION = frontVersion(PUB);      // the front-end's version, once at startup (src/http/version.ts); a deploy restarts the server and so changes it
 const sendList = (res, status, o) => { res.statusCode = status; res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("X-Content-Type-Options", "nosniff"); return res.end(JSON.stringify(o)); };
 // The protocol hello (src/protocol.ts): this engine's protocol level, the oldest client level it serves, the Byx version and its features. The same on /ws (its first message).
-const HELLO = PROTOCOL_HELLO({ version: require("./package.json").version, features: PAIRED ? ["pairing"] : [] });
+const HELLO = PROTOCOL_HELLO({ version: require("./package.json").version, features: PAIRED ? ["pairing", ...(SYNC_ENV_OFF ? [] : ["sync"])] : [] });
 const ROUTES = createRouter([
   { path: "/ver", handler: (req, res) => { res.setHeader("Cache-Control", "no-store"); res.end(VERSION); } },
   { path: "/api/hello", handler: (req, res) => sendJson(res, 200, { ok: true, ...HELLO }) },     // a Server: the allowed login only (a Desktop asks before it is paired; gate.js); desktop: the local gate
@@ -335,6 +342,7 @@ function serveStatic(req, res, url) {
   fs.createReadStream(f).pipe(res);
 }
 const DEVICE_API = PAIRED ? require("./devices").createDeviceApi({ pairing: PAIRED, gate: GATE, readBody, sendJson, replyError, routes: DEVICE_ROUTES }) : null;
+const SYNC_API = SYNC ? require("./sync-store").createSyncApi({ store: SYNC, pairing: PAIRED, readBody, sendJson, writeOk: (req, typeRe) => GATE.devicePostOk(req, typeRe), enabled: () => SYNC_ACCEPT.on(), log: LOG.scoped("sync") }) : null;
 const server = http.createServer((req, res) => {
   applySecurityHeaders(req, res);                            // CSP, nosniff, frame, referrer, no-store on every answer, including refusals
   const gate = GATE.checkHttp(req);                          // identity, device, https redirect, second factor: all in gate.js
@@ -342,6 +350,7 @@ const server = http.createServer((req, res) => {
   if (gate.cors) applyCors(res, gate.cors);                  // the app origin the gate allowed: the desktop profile's UI, or on a Server a paired device's request (never the console's)
   if (GATE.serve(req, res, gate)) return;                    // /unlock, /api/stepup, /2fa, /api/passkey/*
   if (gate.route === "device" && DEVICE_API) return DEVICE_API.handle(req, res, gate.url);      // a Server: /api/devices/* (pairing, the challenge, tokens, socket tickets; devices.js)
+  if (gate.route === "sync") return SYNC_API ? SYNC_API.handle(req, res, gate.url, gate.device) : sendJson(res, 404, { ok: false, error: "not found" });      // a Server: /api/v2/sync/* with a device's Sync token (sync-store.js)
   if (gate.route === "browser-agent") return LIVEBROWSER.handleAgent(req, res, gate.url, { sendJson });
   if (!ROUTES(req, res, gate.url)) { res.statusCode = 404; res.end(); }      // not reached: the last route takes every path
 });

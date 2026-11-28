@@ -15,7 +15,8 @@
 //     challenge(deviceId, who) / prove({ deviceId, challenge, signature, purpose }, who)   the challenge-response
 //   Rate limits, per caller (tailnet login and machine): 5 pairing requests in ten minutes (and 10 per login), 2 waiting at once, 10 challenges a minute, 10 bad proofs in
 //   ten minutes. A refusal is { ok: false, code: "rate_limited", error, retryMs } (HTTP 429 with Retry-After); real use (a token every ~15 minutes, one pairing) never meets them.
-//     issue(deviceId) / verifyToken(token, who)  15-minute access tokens (HMAC with a key that lives only in memory: a restart ends every token, the Desktop just asks again)
+//     issue(deviceId, scope) / verifyToken(token, who)  15-minute access tokens (HMAC with a key that lives only in memory: a restart ends every token, the Desktop just asks again);
+//                                                scope "sync" makes a Sync token, which opens /api/v2/sync/ for this device and nothing else (gate.js)
 //     confirmed(deviceId)                        a fresh authenticator code was given (the 30-day re-confirm) -> { ok, code? }: "save_failed" when the list could not be saved (nothing changed)
 //     tailnetNames()                             the tailnet machines of paired devices that BYX_DEVICES leaves out (auth.js extraDevices): they reach the device routes only, never the console.
 //                                                Worked out from the BYX_DEVICES this process started with each time it is asked (autoAdded is never stored), so a device paired while the
@@ -231,25 +232,27 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
     return { ok: true };
   }
 
-  // ---- access tokens: byxd1.<deviceId>.<expiry>.<nonce>.<mac>
+  // ---- access tokens: byxd1.<deviceId>.<expiry>.<nonce>.<mac>; a Sync token (scope "sync": appends to this device's own records, nothing else; gate.js) is byxs1.<...>
   const mac = (body) => b64u(crypto.createHmac("sha256", key).update(body).digest());
-  function issue(deviceId) {
+  function issue(deviceId, scope = "") {
     const d = byId(deviceId); if (!d) return null;
-    const exp = now() + TOKEN_MS, body = "byxd1." + d.id + "." + exp + "." + b64u(crypto.randomBytes(9));
+    const exp = now() + TOKEN_MS, body = (scope === "sync" ? "byxs1." : "byxd1.") + d.id + "." + exp + "." + b64u(crypto.randomBytes(9));
     touch(d);
-    return { token: body + "." + mac(body), expiresAt: exp, reconfirmBy: d.confirmedAt + RECONFIRM_MS };
+    return { token: body + "." + mac(body), expiresAt: exp, reconfirmBy: d.confirmedAt + RECONFIRM_MS, ...(scope === "sync" ? { scope } : {}) };
   }
-  // -> { ok, device, expiresAt } | { ok: false, code: "broken" | "token_expired" | "device_removed" | "reconfirm_required" | "wrong_machine" }. Looked up on every call, so a revoked device is refused at once.
+  // -> { ok, device, expiresAt, scope } | { ok: false, code: "broken" | "token_expired" | "device_removed" | "reconfirm_required" | "wrong_machine" }. Looked up on every call, so a revoked device is refused at once.
+  // scope: "" (the app's token) or "sync" (gate.js lets that one reach /api/v2/sync/ only, and nothing else reach it).
   function verifyToken(token, who) {
     if (broken) return { ok: false, code: "broken" };
-    const m = /^byxd1\.([A-Za-z0-9_-]{8,64})\.(\d{1,15})\.([A-Za-z0-9_-]{1,24})\.([A-Za-z0-9_-]{43})$/.exec(String(token || ""));
-    if (!m || !sameText(mac("byxd1." + m[1] + "." + m[2] + "." + m[3]), m[4])) return { ok: false, code: "token_expired" };      // not one of ours (or from before a restart): the Desktop asks for a new one
-    const d = byId(m[1]); if (!d) return { ok: false, code: "device_removed" };
+    const m = /^(byx[ds]1)\.([A-Za-z0-9_-]{8,64})\.(\d{1,15})\.([A-Za-z0-9_-]{1,24})\.([A-Za-z0-9_-]{43})$/.exec(String(token || ""));
+    if (!m || !sameText(mac(m[1] + "." + m[2] + "." + m[3] + "." + m[4]), m[5])) return { ok: false, code: "token_expired" };      // not one of ours (or from before a restart): the Desktop asks for a new one
+    const [, kind, id, exp] = m, scope = kind === "byxs1" ? "sync" : "";
+    const d = byId(id); if (!d) return { ok: false, code: "device_removed" };
     if (!who || who.login !== d.login || who.device !== d.tailnetDevice) return { ok: false, code: "wrong_machine" };
-    if (+m[2] <= now()) return { ok: false, code: "token_expired" };
+    if (+exp <= now()) return { ok: false, code: "token_expired" };
     if (needsReconfirm(d)) return { ok: false, code: "reconfirm_required" };
     touch(d);
-    return { ok: true, device: d, expiresAt: +m[2] };
+    return { ok: true, device: d, expiresAt: +exp, scope };
   }
   function touch(d) { d.lastSeen = now(); if (now() - seenSavedAt > SEEN_WRITE_MS) { try { save(); } catch { /* last seen is kept in memory; the next write saves it */ } } }
 
@@ -337,7 +340,7 @@ function createDeviceApi({ pairing, gate, readBody, sendJson, replyError, routes
         gate.audit.emit({ type: "device", action: "refused", why: "reconfirm_required", name: pr.device.name, who: who.login + " via " + who.device, res: "blocked" });
         return answer(res, { ok: false, code: "reconfirm_required", error: "30 days have passed: give a fresh code from this Server's authenticator" });
       }
-      const t = pairing.issue(pr.device.id); if (!t) return answer(res, { ok: false, code: "device_removed", error: "This Server removed this device" });
+      const t = pairing.issue(pr.device.id, b.scope === "sync" ? "sync" : ""); if (!t) return answer(res, { ok: false, code: "device_removed", error: "This Server removed this device" });
       return sendJson(res, 200, { ok: true, deviceId: pr.device.id, ...t });
     }
     return sendJson(res, 404, { ok: false, code: "not_found", error: "not found" });

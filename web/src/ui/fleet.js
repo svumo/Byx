@@ -4,7 +4,7 @@ import { byxText } from "../lib/brand.js";
 import { projColor } from "../lib/projColor.js";
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { chip, armedButton, button, segmented, statusDot, modal, menuButton } from "../components.js";
+import { chip, armedButton, button, segmented, statusDot, modal, menuButton, switchEl } from "../components.js";
 import { createArms } from "../lib/armed.js";
 import { relTime, duration, projectOf, baseName, accountColor, groupSessions } from "../lib/group.js";
 import { buildAgents, groupAgents, fleetCounts, filterAgents, filterCounts, FLEET_STATES, syncFleetFilters, sharedSummary, STATUS_LABEL, stopTarget, liveSet, stopAllMessage, capacityText, closedWhy } from "../lib/fleet.js";
@@ -12,6 +12,8 @@ import { terminalAction, takeOverTerminal, killOutsideTerminal, killAllLive, kil
 import { serverState } from "../lib/servers.js";
 import { accountKind, toolFull } from "../lib/accounts.js";
 import { openAddServer } from "./addServer.js";
+import { syncedHash, syncedTitle, cliName, sizeText, deviceHealth, recordsOf } from "../lib/syncedChats.js";
+import { postJson } from "../lib/socket.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 const TABS = [["agents", "Agents"], ["terminals", "Terminals"]];
@@ -52,7 +54,7 @@ export function showServerDetail(s, refreshLists, moveTo) {      // moveTo(ancho
   load(false);
 }
 
-export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
+export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, refreshSynced = () => {} }) {
   let tab = ls.get("byx.v2.fleet.tab", "agents"), mode = ls.get("byx.v2.fleet.mode", "project"), sel = null, drawerOpen = false;
   let stateFilter = ls.get("byx.v2.fleet.state", "all"), accountFilter = ls.get("byx.v2.fleet.account", "all");
   if (!FLEET_STATES.some(([id]) => id === stateFilter)) stateFilter = "all";
@@ -266,13 +268,53 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists }) {
       })));
   }
 
+  // ---- Synced from devices (a Server only; v2/synced.js): the read-only records paired Byx Desktops sent, one block per device. Open and Delete only: Sync carries no live
+  // state, so there is no Stop, Resume or take-over here. "Delete this device's records" empties it (a device still paired cannot send them back by itself).
+  function drawSynced(st) {
+    const sy = st.synced || { devices: [], records: [] };
+    if (!sy.devices.length && !sy.accept) return;
+    // "Accept synced records" (on by default): off refuses every paired device's Sync; what is here stays. With BYX_SYNC set the env decides and the switch only shows it.
+    let accept = null;
+    if (sy.accept) {
+      const sw = switchEl({ checked: sy.accept.on, label: "Accept synced records", onChange: async (v) => {
+        const r = await postJson("/api/v2/synced/accept", { on: v });
+        say(r && r.ok ? (v ? "Synced records are accepted again." : "Sync from paired devices is refused now. The records already here stay.") : (r && r.error) || "Could not change it."); refreshSynced();
+      } });
+      if (sy.accept.env) { sw.disabled = true; sw.setAttribute("aria-disabled", "true"); }
+      accept = h("label", { class: "fl-accept", title: sy.accept.env ? "BYX_SYNC is set here, so it decides" : "Paired devices may sync their chats here" }, sw, h("span", null, "Accept synced records"));
+    }
+    const sec = h("section", { class: "fl-group fl-synced", "aria-label": "Synced from devices" },
+      h("div", { class: "fl-gh" }, h("span", { class: "gi", style: { color: "var(--tx3)" } }, icon("folder", 16)), h("b", null, "Synced from devices"), h("span", { class: "grow" }), accept, h("span", { class: "shared" }, "Read-only copies")));
+    if (!sy.devices.length) sec.append(h("p", { class: "empty-note" }, "No device has synced here yet."));
+    for (const d of sy.devices) {
+      const recs = recordsOf(sy.records, d.id);
+      const del = armedButton({ label: "Delete this device's records", confirmLabel: "Confirm delete", variant: "ghost", arms, armKey: "synced-device:" + d.id, onConfirm: async () => {
+        const r = await postJson("/api/v2/synced/delete-device", { deviceId: d.id });
+        say(r && r.ok ? "Deleted " + r.records + " synced record" + (r.records === 1 ? "" : "s") + " from " + d.name + "." : (r && r.error) || "Could not delete them."); refreshSynced();
+      } });
+      sec.append(h("div", { class: "fl-sdev" + (d.paired ? "" : " fl-sdev--gone") },
+        h("div", { class: "fl-sdev-h" }, h("b", null, d.name), h("span", { class: "fl-sdev-st" + (d.paired && !d.warn ? "" : " warn") }, deviceHealth(d)), h("span", { class: "grow" }),
+          h("span", { class: "fl-sdev-n" }, recs.length + " record" + (recs.length === 1 ? "" : "s") + " · " + sizeText(d.used) + " of " + sizeText(d.limit) + (d.lastSync ? " · last sync " + relTime(d.lastSync) : "")), del),
+        recs.length ? h("div", { class: "table" }, ...recs.map((r) => h("div", { class: "trow trow--synced" },
+          statusDot("stopped", "Read-only"),
+          h("span", { class: "trow-t" }, h("b", null, syncedTitle(r)), h("small", null, cliName(r.cli) + (r.cwd ? " · " + (baseName(r.cwd) || r.cwd) : "") + (r.ended ? " · closed on the device" : ""))),
+          h("span", { class: "trow-c" }, relTime(r.lastActiveAt || r.syncedAt) || ""), h("span", { class: "trow-c" }, sizeText(r.bytes)),
+          h("span", { class: "trow-a" }, h("a", { class: "btn btn--ghost", href: syncedHash(r) }, "Open"),
+            armedButton({ label: "Delete", confirmLabel: "Confirm", variant: "ghost", arms, armKey: "synced:" + r.deviceId + "/" + r.cli + "/" + r.sid, onConfirm: async () => {
+              const x = await postJson("/api/v2/synced/delete", { deviceId: r.deviceId, cli: r.cli, sid: r.sid }); say(x && x.ok ? "Deleted the synced copy of " + syncedTitle(r) + "." : (x && x.error) || "Could not delete it."); refreshSynced();
+            } })))))
+          : h("p", { class: "empty-note" }, "No records from this device.")));
+    }
+    content.append(sec);
+  }
+
   const agentsOf = (st) => buildAgents({ terminals: st.terms.terminals || [], outside: st.terms.outside || [] });
   function render() {
     if (!last) return;
     const st = last, agents = agentsOf(st);
     if (sel && !agents.some((a) => a.key === sel)) { sel = null; drawerOpen = false; }
     drawHead(st, agents); drawTabs(st, agents);
-    if (tab === "agents") drawAgents(st, agents); else drawTerminals(st);
+    if (tab === "agents") { drawAgents(st, agents); drawSynced(st); } else drawTerminals(st);
     drawDrawer(st, agents);
   }
   // Re-read the saved filters on every show (see syncFleetFilters): the sidebar's "N live" badge sets them and then opens this page, which is not rebuilt.
