@@ -337,21 +337,21 @@ server.on("upgrade", (req, socket, head) => {
 // One terminal per socket: output stream out, keystrokes and resize in. Same gates as /ws (identity, second factor, same-origin).
 const tws = new WebSocketServer({ noServer: true, maxPayload: 128 << 10 });
 // The sockets a paired device opened (with a ticket, gate.js): Revoke on the Security page closes them at once (4401), the same moment its tokens stop working.
+// A device socket also ends when the access token its ticket was fetched with expires (4440, at most 15 minutes): the Desktop fetches a new token and ticket and opens it again.
+// Browser sockets are never closed by Revoke: pairing never lets a browser in (auth.js deviceIdentity serves the device routes only), so none depends on a pairing.
 const DEVICE_SOCKETS = new Map();      // device id -> Set of sockets
-const SOCKET_MACHINE = new WeakMap();  // socket -> the tailnet machine it was opened from (whois): Revoke of an auto-added device closes that machine's browser sockets too
+const shutSocket = (w, code, why) => { try { w.close(code, why); } catch {} try { w.terminate(); } catch {} };
 const holdDeviceSocket = (ws, req) => {
-  const who = GATE.authorized.identity(req); if (who) SOCKET_MACHINE.set(ws, who.device);
   const id = GATE.deviceOf(req); if (!id) return;
   if (!DEVICE_SOCKETS.has(id)) DEVICE_SOCKETS.set(id, new Set());
   DEVICE_SOCKETS.get(id).add(ws);
-  ws.on("close", () => { const s = DEVICE_SOCKETS.get(id); if (s) { s.delete(ws); if (!s.size) DEVICE_SOCKETS.delete(id); } });
+  const exp = GATE.deviceExpiry(req), timer = setTimeout(() => shutSocket(ws, 4440, "access token expired: fetch a new one"), Math.max(0, exp - Date.now()));
+  if (timer.unref) timer.unref();
+  ws.on("close", () => { clearTimeout(timer); const s = DEVICE_SOCKETS.get(id); if (s) { s.delete(ws); if (!s.size) DEVICE_SOCKETS.delete(id); } });
 };
 if (PAIRED) PAIRED.onRevoke((d) => {
-  const shut = (w) => { try { w.close(4401, "This Server removed this device"); } catch {} try { w.terminate(); } catch {} };
-  for (const w of DEVICE_SOCKETS.get(d.id) || []) shut(w);
+  for (const w of DEVICE_SOCKETS.get(d.id) || []) shutSocket(w, 4401, "This Server removed this device");
   DEVICE_SOCKETS.delete(d.id);
-  // its machine was in BYX_DEVICES only because of this pairing: a browser there is not allowed any more either, so its open sockets go too
-  if (d.autoAdded) for (const w of [...clients, ...tws.clients]) if (SOCKET_MACHINE.get(w) === d.tailnetDevice) shut(w);
 });
 tws.on("connection", (ws, req) => {
   holdDeviceSocket(ws, req);

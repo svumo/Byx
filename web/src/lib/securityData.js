@@ -28,7 +28,7 @@ export const approveText = (p) => "Approve '" + String((p && p.name) || "") + "'
 export function deviceText(d, now = Date.now()) {
   if (!d) return "";
   const day = (ms) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-  return osName(d.os) + " · paired " + day(d.pairedAt) + " · " + (d.lastSeen ? "last seen " + ago(d.lastSeen, now) : "not used yet");
+  return osName(d.os) + " · paired " + day(d.pairedAt) + " · " + (d.lastSeen ? "last seen " + ago(d.lastSeen, now) : "not used yet") + (d.autoAdded ? " · its machine is not in BYX_DEVICES: device access only, no browser console" : "");
 }
 /** A device whose 30 days are up: its next sign-in needs a fresh code from this Server's authenticator. */
 export const needsReconfirm = (d, now = Date.now()) => !!(d && d.reconfirmBy && d.reconfirmBy <= now);

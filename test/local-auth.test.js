@@ -217,7 +217,7 @@ test("desktop server: starts without BYX_ALLOWED, never prints the secret, and s
   const ticket = async () => (await request(s.port, "POST", "/api/local/ws-ticket", H)).json.ticket;
   const open = (q, origin = ORIGIN) => new Promise((resolve) => {
     const ws = new WebSocket("ws://127.0.0.1:" + s.port + "/ws" + q, { headers: { origin, host: "127.0.0.1:" + s.port } }), got = [];
-    ws.on("message", (d) => { got.push(JSON.parse(String(d))); if (got.length >= 2) { ws.close(); resolve({ ok: true, got }); } });
+    ws.on("message", (d) => { got.push(JSON.parse(String(d))); if (got.some((m) => m.type === "csrf")) { ws.close(); resolve({ ok: true, got }); } });      // hello and ver come first: wait for the csrf frame itself, never a count
     ws.on("unexpected-response", (_q, res) => resolve({ ok: false, status: res.statusCode }));
     ws.on("error", () => resolve({ ok: false, status: 0 }));
   });

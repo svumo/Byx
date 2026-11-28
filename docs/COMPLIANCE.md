@@ -23,16 +23,16 @@ Byx is unofficial. It is not affiliated with, endorsed by or sponsored by Anthro
 - It does **not** run Claude headlessly or on a schedule. There is no workflow engine, no "`claude -p`" loop and no agent that sends prompts for you. A person types in the terminal.
 - It does **not** switch, pool or rotate accounts for you, move a chat from one login to another, or spread work across several subscriptions. If you list several logins, they must be yours. The one related thing is manual: the account chip of a chat can start a **new** chat on another of your own accounts, with a short note of the last turns. You press it, Byx never looks at limits to offer it, and the old chat stays on its own login (see [accounts.md](accounts.md#carrying-a-chat-on-in-a-new-chat)).
 - It is **not** a hosted service, and it has no multi-user mode. One person, one machine, one subscription.
-- It does **not** let anyone else use your login. Access is limited to the Tailscale identity and devices you allow, plus a second factor.
+- It does **not** let anyone else use your login. Access is limited to the Tailscale identity and devices you allow, plus a second factor. A Byx Desktop can be paired with a Server only from a tailnet machine with your allowed login, after you approve it on the Server with a fresh authenticator code; pair your own computers only (see [SECURITY.md](../SECURITY.md#paired-devices)).
 - It does **not** poll your usage, limits or sign-in state. The usage numbers it shows come from the chat's own transcript on your machine.
 
 ## Passages to read yourself
 
 Section numbers and headings can move when the terms are updated, so search for the topic if you cannot find the number.
 
-1. **Consumer Terms of Service, section 2 and section 3.** These cover how you may access the services. Look at what they say about automated or non-human access, and about sharing your account login or credentials with other people.
+1. **Consumer Terms of Service, section 2 and section 3.** These cover how you may access the services. Look at what they say about automated or non-human access, and about sharing your account login or credentials with other people. Pairing a Byx Desktop with your Server is meant for your own computers: do not pair a device someone else uses.
 2. **Claude Code documentation, section "Authentication and credential use".** This explains how Claude Code expects to be signed in, and what third-party tools may and may not do with subscription credentials.
-3. **Usage Policy, the part on abusing the platform.** Look for what it says about routing requests through consumer subscriptions or circumventing limits. This matters most if you list several logins or use custom providers: keep every login your own, and do not use either to get around a limit.
+3. **Usage Policy, the part on abusing the platform.** Look for what it says about routing requests through consumer subscriptions or circumventing limits. This matters most if you list several logins or use custom providers: keep every login your own, and do not use either to get around a limit. A paired Byx Desktop uses the Server's chats and logins; it does not add a subscription or spread work across accounts.
 4. **Consumer Terms of Service, section 11.** Look at what it says about non-commercial use. As the author reads it, the consumer terms are meant for personal, non-commercial use. If you want to use Claude for work or for a business, look at Anthropic's commercial terms instead, and check what applies to you.
 
 Please read the originals. Do not rely on this summary.

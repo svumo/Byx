@@ -39,6 +39,7 @@ test("paired devices: the approval question, the device line, the re-confirm mar
   assert.equal(approveText({ name: "Mac", os: "macos", code: "ABC-DEF" }), "Approve 'Mac' (macOS), code ABC-DEF?");
   assert.match(deviceText({ os: "linux", pairedAt: Date.UTC(2026, 10, 3, 12), lastSeen: now - 5 * 60000 }, now), /^Linux · paired 3 Nov · last seen 5 min ago$/);
   assert.match(deviceText({ os: "windows", pairedAt: now, lastSeen: null }, now), /not used yet$/);
+  assert.match(deviceText({ os: "windows", pairedAt: now, lastSeen: null, autoAdded: true }, now), /not used yet · its machine is not in BYX_DEVICES: device access only, no browser console$/, "a machine only pairing lets in is marked");
   assert.equal(needsReconfirm({ reconfirmBy: now - 1 }, now), true); assert.equal(needsReconfirm({ reconfirmBy: now + 1 }, now), false);
   for (const [v, ok] of [["123456", true], ["123 456", true], ["12345", false], ["abcdef", false], [null, false]]) assert.equal(codeOk(v), ok, String(v));
   const ui = fs.readFileSync(path.join(root, "ui", "security.js"), "utf8");

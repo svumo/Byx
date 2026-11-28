@@ -18,10 +18,12 @@
 //
 // A paired Byx Desktop on a Server (spec 7; createGate({ paired }), devices.js) is a third kind of caller, and Tailscale identity is still required on every one of its requests:
 //   /api/hello, /api/devices/pair/start and /pair/status: the allowed login (whois) only, not the device list (a machine that is not in BYX_DEVICES yet asks to be added)
-//   the other /api/devices/ routes: the full identity (login and device); the device API (devices.js) checks the key's proof
-//   a request with Authorization: Bearer <access token>: the full identity, then the token (looked up on every request, so a revoked device is refused at once);
+//   the other /api/devices/ routes: the full identity (login and device: BYX_DEVICES, or a machine a paired device is bound to, auth.js deviceIdentity); the device API (devices.js) checks the key's proof
+//   a request with Authorization: Bearer <access token>: that identity, then the token (looked up on every request, so a revoked device is refused at once);
 //     it stands in for the second factor on the app's routes, never on the console-only ones (the Security page, pairing, the second-factor pages)
-//   a WebSocket with ?ticket= (one-time, from /api/devices/ws-ticket): the full identity, a Tauri app Origin and a live ticket
+//   a WebSocket with ?ticket= (one-time, from /api/devices/ws-ticket): that identity, the same locked / https checks, a Tauri app Origin and a live ticket; the socket is closed when the
+//     access token the ticket was fetched with expires (server.js, 4440), so it never outlives its 15 minutes
+//   A machine BYX_DEVICES leaves out reaches only these device requests through pairing: the browser console still asks the plain identity (BYX_DEVICES only).
 //   CORS: only for the Tauri app origins, only on these requests; never with credentials
 //
 // Byx Desktop's engine (BYX_PROFILE=desktop) gets the same interface from a second identity source, injected as createGate({ local }) (local-auth.js):
@@ -87,7 +89,7 @@ function createGate(o) {
   // Tailscale serve sets Tailscale-User-Login after authenticating the tailnet peer.
   // SG-1: the identity is only accepted after `tailscale whois` agrees with the header (auth.js). authorized.identity(req) is the verified { login, device, ip }.
   const authorized = makeAuth({ logins, devices, extraDevices: () => (paired ? paired.tailnetNames() : []), whois, log, now });
-  const deviceOf = new WeakMap();                                  // req -> { id, csrf? }: a request or socket a paired device's token or ticket let in
+  const deviceOf = new WeakMap();                                  // req -> { id, exp, csrf? }: a request or socket a paired device's token or ticket let in (exp: when that access token expires)
   // Who to name in the audit log: the verified login, else what the caller claimed (it is untrusted text, the audit log cuts it to one short line) or its address.
   const ident = (req) => { const i = authorized.identity(req); return i ? i.login : String(req.headers["tailscale-user-login"] || "").trim() || (req.socket && req.socket.remoteAddress) || "unknown"; };
   // SG-4: lockout counters are keyed on the VERIFIED login + device; the unlock cookie is tied to login + device + ip. The host's own loopback setup page has the fixed key "local-setup" and gets no cookie.
@@ -142,12 +144,13 @@ function createGate(o) {
   }
   const sameHost = (req) => { try { return !!req.headers.host && new URL(req.headers.origin).host === req.headers.host; } catch { return false; } };
   const deviceRefused = (req, code, cors) => { audit.emit({ type: "device", action: "refused", why: code, who: ident(req), res: "blocked" }); return { type: "device_refused", status: DEVICE_STATUS[code] || 401, code, cors }; };
+  const sockRefused = (req, code) => { audit.emit({ type: "device", action: "refused", why: code, who: ident(req), res: "blocked" }); return { type: "deny", status: 403 }; };      // a device socket: the same bare 403 as any refused upgrade
   // A paired device's requests (see the top of this file). null: not one of them, the usual checks follow.
   function checkDevice(req, url) {
     const p = url.pathname, h = req.headers, origin = h.origin;
     const app = typeof origin === "string" && DEVICE_ORIGINS.has(origin), cors = app ? origin : undefined;
     const loginOnly = DEVICE_LOGIN_ONLY.has(p), route = DEVICE_PATH.test(p), ours = loginOnly || route;
-    const who = () => (loginOnly ? authorized.loginIdentity(req) : authorized.identity(req));
+    const who = () => (loginOnly ? authorized.loginIdentity(req) : authorized.deviceIdentity(req));
     // The app's CORS preflight: a browser puts no header of its own on it, so it gets the identity check, and the answer only says which headers may follow.
     if (req.method === "OPTIONS" && h["access-control-request-method"] !== undefined && app) {
       if (!who()) return deny(req, "identity");
@@ -163,10 +166,10 @@ function createGate(o) {
       if (HTTPS_ORIGIN && !isHttps(req)) return deviceRefused(req, "plain_http", cors);
     }
     if (tok === null) return { type: "allow", route: route ? "device" : "app", via: "device", url, cors };      // pairing, the challenge, the token: the device API (devices.js) checks the rest; /api/hello: the app's
-    const v = paired.verifyToken(tok, authorized.identity(req));
+    const v = paired.verifyToken(tok, authorized.deviceIdentity(req));
     if (!v.ok) return deviceRefused(req, v.code, cors);
     if (DEVICE_NEVER.test(p)) return deviceRefused(req, "console_only", cors);
-    deviceOf.set(req, { id: v.device.id });
+    deviceOf.set(req, { id: v.device.id, exp: v.expiresAt });
     if (p === "/api/stepup") return { type: "allow", route: "stepup", via: "device", url, cors };
     return { type: "allow", route: route ? "device" : "app", via: "device", url, cors, device: v.device.id };
   }
@@ -205,15 +208,17 @@ function createGate(o) {
   function checkUpgrade(req) {
     const url = parse(req); if (!url) return deny(req, "path", false);
     const p = url.pathname;
-    // A paired device's socket: the ticket is spent first (whatever else is wrong), then the full identity, the app's Origin and a device that is still paired from this machine.
+    // A paired device's socket: the ticket is spent first (whatever else is wrong), then the device identity, the same locked and https checks as its HTTP requests,
+    // the app's Origin and a device that is still paired from this machine, with an access token that has not run out.
     if (paired && url.searchParams.has("ticket")) {
-      const dev = paired.redeemTicket(url.searchParams.get("ticket"));
-      if (!authorized(req)) return deny(req, "identity");
+      const r = paired.redeemTicket(url.searchParams.get("ticket")), dev = r && r.device;
+      const id = authorized.deviceIdentity(req); if (!id) return deny(req, "identity");
+      if (setup.needed() || step.broken() || passkeys.broken()) return sockRefused(req, "locked");
+      if (HTTPS_ORIGIN && !isHttps(req)) return sockRefused(req, "plain_http");
       if (!DEVICE_ORIGINS.has(String(req.headers.origin || ""))) return deny(req, "origin");
-      const id = authorized.identity(req);
-      if (!dev || dev.login !== id.login || dev.tailnetDevice !== id.device || paired.needsReconfirm(dev)) return deny(req, "ticket");
+      if (!dev || dev.login !== id.login || dev.tailnetDevice !== id.device || paired.needsReconfirm(dev) || !(r.tokenExp > now())) return sockRefused(req, "ticket");
       if (p !== "/ws" && p !== "/term-ws") return deny(req, "path");
-      deviceOf.set(req, { id: dev.id, csrf: crypto.randomBytes(24).toString("base64url") });
+      deviceOf.set(req, { id: dev.id, exp: r.tokenExp, csrf: crypto.randomBytes(24).toString("base64url") });
       return { type: "allow", route: p === "/ws" ? "ws" : "term-ws", via: "device", url, device: dev.id };
     }
     if (!authorized(req)) return deny(req, "identity");
@@ -352,7 +357,7 @@ function createGate(o) {
   }
   function wsAllowed(req, m, kind) {
     const dv = deviceOf.get(req);
-    if (dv) { const d = paired.has(dv.id) ? paired.get(dv.id) : null; if (!d || d.reconfirmBy <= now()) return false; }      // revoked while the socket was open (server.js closes it too), or its 30 days ran out: nothing more goes through it
+    if (dv) { const d = paired.has(dv.id) ? paired.get(dv.id) : null; if (!d || d.reconfirmBy <= now() || !(dv.exp > now())) return false; }      // revoked while the socket was open (server.js closes it too), its 30 days ran out, or its access token expired: nothing more goes through it
     if (!wsNeedsCsrf(kind, m)) return true;
     if (dv) { const t = typeof m.csrf === "string" ? m.csrf : ""; if (dv.csrf && t.length === dv.csrf.length && crypto.timingSafeEqual(Buffer.from(t), Buffer.from(dv.csrf))) return true; blocked(req, "csrf"); return false; }
     if (step.csrfOk(req, typeof m.csrf === "string" ? m.csrf : "")) return true;
@@ -370,7 +375,7 @@ function createGate(o) {
     return false;
   }
 
-  return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, wsAllowed, csrfToken, formSameOrigin, isHttps, isLoopback, authorized, step, passkeys, audit, setup, devicePostOk, deviceOf: (req) => (deviceOf.get(req) || {}).id || null };
+  return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, wsAllowed, csrfToken, formSameOrigin, isHttps, isLoopback, authorized, step, passkeys, audit, setup, devicePostOk, deviceOf: (req) => (deviceOf.get(req) || {}).id || null, deviceExpiry: (req) => (deviceOf.get(req) || {}).exp || 0 };
 }
 
 // ---- Byx Desktop's engine. The same interface as createGate's, over local-auth.js instead of Tailscale identity and a second factor.
@@ -464,7 +469,7 @@ function createLocalGate(o) {
   // authorized: what a Server's identity check answers; here the same question is the local checks (used by nothing on the desktop path, kept so the shape matches).
   const authorized = (req) => !local.refuse(req);
   authorized.identity = () => null;
-  return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, wsAllowed, csrfToken: () => local.csrfToken(), formSameOrigin, isHttps, isLoopback, authorized, step: NULL_STEP, passkeys: NULL_PASSKEYS, audit, setup: NULL_SETUP, profile: "desktop", devicePostOk: () => false, deviceOf: () => null };
+  return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, wsAllowed, csrfToken: () => local.csrfToken(), formSameOrigin, isHttps, isLoopback, authorized, step: NULL_STEP, passkeys: NULL_PASSKEYS, audit, setup: NULL_SETUP, profile: "desktop", devicePostOk: () => false, deviceOf: () => null, deviceExpiry: () => 0 };
 }
 
 module.exports = { createGate, createAuditBuffer, isHttps, isLoopback, OPEN_BEFORE_UNLOCK, PAGE_CSP, DEVICE_ORIGINS, DEVICE_NEVER };

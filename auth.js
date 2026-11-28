@@ -6,8 +6,10 @@
 //      names one valid IP (the LAST entry: the proxy appends the real peer after anything the client sent);
 //   2. `tailscale whois` for that IP returns a login, and it is the same login the Tailscale-User-Login header claims (the header alone proves nothing:
 //      anything that can reach 127.0.0.1:8601 can type it);
-//   3. that login is in `logins`, and if `devices` is non-empty the device name from whois is in it too (or in `extraDevices()`: the tailnet names of the
-//      paired Byx Desktops, which pairing adds when BYX_DEVICES is in use; devices.js. A revoked device's name leaves that list at once).
+//   3. that login is in `logins`, and if `devices` is non-empty the device name from whois is in it too.
+// authorized.deviceIdentity(req) asks the same, but also takes a machine in `extraDevices()`: the tailnet names of paired Byx Desktops that are not in BYX_DEVICES
+//   (devices.js). Only a paired device's own routes ask it (gate.js checkDevice, the device API); the browser console never does, so pairing never opens the console
+//   to a machine BYX_DEVICES leaves out. A revoked device's name leaves that list at once.
 // authorized.loginIdentity(req) asks 1 and 2 and the login only, never the device list: for the two pairing routes, where a Desktop on a machine that is not listed yet asks to be added.
 // Every step fails closed. A whois answer is cached briefly (a good answer for a minute, a failure for ten seconds), so a burst of requests costs one lookup.
 // The verified identity (login + device + ip) is kept for the request: authorized.identity(req). Lockouts and cookies are keyed on it, never on the raw headers.
@@ -77,12 +79,21 @@ function makeAuth({ logins, devices = [], extraDevices = () => [], whois, log = 
   function decide(req) {
     const v = verify(req); if (!v) return null;
     const { login, ip } = v, w = { device: v.device };
-    const ok = !D.length || D.includes(w.device) || (!!w.device && extra().includes(w.device));
+    const ok = !D.length || D.includes(w.device);
     if (said(login + "|" + w.device + "|" + ok)) log((ok ? "access " : "DENIED ") + login + " via " + (w.device || "unknown device") + " (" + ip + ")");
     return ok ? { login, device: w.device || "unknown", ip } : null;
   }
+  // A paired device's routes: the console's identity, or the login half plus a machine pairing added (extraDevices).
+  const deviceVerified = new WeakMap();
+  function deviceIdentity(req) {
+    if (deviceVerified.has(req)) return deviceVerified.get(req);
+    let id = identity(req);
+    if (!id) { const v = verify(req); id = v && v.device && extra().includes(v.device) ? { login: v.login, device: v.device, ip: v.ip } : null; }
+    deviceVerified.set(req, id); return id;
+  }
   const authorized = (req) => !!identity(req);
   authorized.identity = identity;
+  authorized.deviceIdentity = deviceIdentity;
   const loginVerified = new WeakMap();
   authorized.loginIdentity = (req) => { if (loginVerified.has(req)) return loginVerified.get(req); const v = verify(req); const id = v ? { login: v.login, device: v.device || "unknown", ip: v.ip } : null; loginVerified.set(req, id); return id; };
   return authorized;

@@ -14,11 +14,14 @@
 //     revoke(deviceId, by)                       immediate: the record goes, every token of it stops working, onRevoke listeners (given the device as list() shows it) close its sockets
 //     challenge(deviceId, who) / prove({ deviceId, challenge, signature, purpose }, who)   the challenge-response
 //     issue(deviceId) / verifyToken(token, who)  15-minute access tokens (HMAC with a key that lives only in memory: a restart ends every token, the Desktop just asks again)
-//     confirmed(deviceId)                        a fresh authenticator code was given (approval or the 30-day re-confirm)
-//     tailnetNames()                             the tailnet machine names pairing added to BYX_DEVICES (auth.js extraDevices)
-//     issueTicket(deviceId) / redeemTicket(t)    one-time WebSocket tickets (30 s), fetched with an access token
+//     confirmed(deviceId)                        a fresh authenticator code was given (the 30-day re-confirm) -> { ok, code? }: "save_failed" when the list could not be saved (nothing changed)
+//     tailnetNames()                             the tailnet machines of paired devices that BYX_DEVICES leaves out (auth.js extraDevices): they reach the device routes only, never the console.
+//                                                Worked out from the BYX_DEVICES this process started with each time it is asked (autoAdded is never stored), so a device paired while the
+//                                                list was empty keeps working when a list is set later.
+//     issueTicket(deviceId, tokenExp) / redeemTicket(t)   one-time WebSocket tickets (30 s), fetched with an access token; redeem -> { device, tokenExp } (the socket ends with the token)
 //     panic()                                    the panic switch: every token dies, waiting requests expire, every device must give a fresh code again (re-confirm)
 //
+// While devices.json is unreadable (broken) every device request is refused "broken", never "device_removed": a Desktop deletes its key on device_removed.
 // "who" is the caller's verified tailnet identity { login, device } (gate.js, from tailscale whois). A device is bound to the tailnet machine it paired from: its proof and
 // its tokens are refused from any other machine (so a key copied to another computer, or a relay through another Server, gets nothing).
 // The store is <data>/devices.json, owner-only (secure-file.js writeSecretFile: locked before it is written). It holds names, OS, public keys and times; never a token.
@@ -63,11 +66,11 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
   const LISTED = new Set(deviceList.map((d) => String(d).toLowerCase().split(".")[0]).filter(Boolean));      // BYX_DEVICES, as auth.js reads it
   const emit = (e) => { try { onEvent({ type: "device", ...e }); } catch { /* the audit tap must never break pairing */ } };
   let key = crypto.randomBytes(32);                                  // the access-token key: memory only
-  let devices = [];                                                  // { id, name, os, publicKey, login, tailnetDevice, autoAdded, pairedAt, confirmedAt, lastSeen }
+  let devices = [];                                                  // { id, name, os, publicKey, login, tailnetDevice, pairedAt, confirmedAt, lastSeen }
   let broken = false;
   try {
     const j = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (j && Array.isArray(j.devices)) devices = j.devices.filter((d) => d && ID_RE.test(String(d.id || "")) && publicKeyOf(d.publicKey));
+    if (j && Array.isArray(j.devices)) devices = j.devices.filter((d) => d && ID_RE.test(String(d.id || "")) && publicKeyOf(d.publicKey)).map((d) => { const { autoAdded, ...rest } = d; return rest; });      // (an older file's stored autoAdded is ignored: it is worked out live)
   } catch (e) { if (!(e && e.code === "ENOENT")) { broken = true; log("devices: " + file + " could not be read (" + String(e.code || e.message).slice(0, 80) + "): no device can sign in until it is fixed or removed"); } }
   let seenSavedAt = now();
   function save() {
@@ -75,8 +78,10 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
     writeSecretFile(file, JSON.stringify({ v: 1, devices }, null, 1) + "\n");
     seenSavedAt = now();
   }
+  // Not in the BYX_DEVICES list (when one is in use): the device's machine reaches its own routes through pairing (auth.js deviceIdentity), never the console.
+  const isAuto = (d) => LISTED.size > 0 && !LISTED.has(String(d.tailnetDevice || "").toLowerCase());
   const byId = (id) => (typeof id === "string" && ID_RE.test(id) ? devices.find((d) => d.id === id) || null : null);
-  const view = (d) => ({ id: d.id, name: d.name, os: d.os, osName: OS_NAMES[d.os] || d.os, tailnetDevice: d.tailnetDevice, pairedAt: d.pairedAt, lastSeen: d.lastSeen || null, confirmedAt: d.confirmedAt, reconfirmBy: d.confirmedAt + RECONFIRM_MS, autoAdded: !!d.autoAdded });
+  const view = (d) => ({ id: d.id, name: d.name, os: d.os, osName: OS_NAMES[d.os] || d.os, tailnetDevice: d.tailnetDevice, pairedAt: d.pairedAt, lastSeen: d.lastSeen || null, confirmedAt: d.confirmedAt, reconfirmBy: d.confirmedAt + RECONFIRM_MS, autoAdded: isAuto(d) });
   const whoText = (who) => (who ? who.login + " via " + who.device : "unknown");
 
   // ---- pairing requests (memory only: a restart drops them, the Desktop asks again)
@@ -127,9 +132,9 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
     if (devices.length >= maxDevices) { emit({ action: "refused", why: "device_limit", name: r.name, who: by, res: "blocked" }); return { ok: false, code: "device_limit", error: "this Server already has " + maxDevices + " paired devices: revoke one first" }; }
     if (devices.some((d) => d.publicKey === r.publicKey)) { r.state = "denied"; r.answeredAt = now(); return { ok: false, code: "already_paired", error: "that device is already paired" }; }
     const t = now();
-    // BYX_DEVICES in use and this machine not in it: pairing adds its tailnet name (auth.js extraDevices) for as long as the device stays paired. An empty list means "any device": nothing to add.
-    const autoAdded = LISTED.size > 0 && !LISTED.has(r.tailnetDevice);
-    const d = { id: b64u(crypto.randomBytes(12)), name: r.name, os: r.os, publicKey: r.publicKey, login: r.login, tailnetDevice: r.tailnetDevice, autoAdded, pairedAt: t, confirmedAt: t, lastSeen: null };
+    // BYX_DEVICES in use and this machine not in it: its device routes take that machine while the device stays paired (auth.js deviceIdentity); the console does not.
+    const d = { id: b64u(crypto.randomBytes(12)), name: r.name, os: r.os, publicKey: r.publicKey, login: r.login, tailnetDevice: r.tailnetDevice, pairedAt: t, confirmedAt: t, lastSeen: null };
+    const autoAdded = isAuto(d);
     devices.push(d);
     try { save(); } catch (e) { devices.pop(); log("devices: could not save the device list: " + e.message); return { ok: false, code: "save_failed", error: "could not save the device list, so nothing was paired" }; }
     r.state = "approved"; r.deviceId = d.id; r.answeredAt = t;
@@ -165,6 +170,7 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
   const noteFail = (who) => { const k = failKey(who), f = fails.get(k) || []; f.push(now()); fails.set(k, f); if (fails.size > 200) fails.clear(); };
   // A device asks for a challenge. Its id is not a secret (the proof is the key), so an unknown id gets the same answer shape as a known one, and the proof fails later.
   function challenge(deviceId, who) {
+    if (broken) return refuse("broken", "the device list file on the Server is unreadable", { who: whoText(who) });
     if (failing(who)) return refuse("rate_limited", "too many failed proofs: try again later", { who: whoText(who) });
     const t = now(); for (const [c, v] of challenges) if (v.expiresAt <= t) challenges.delete(c);
     while (challenges.size >= MAX_CHALLENGES) challenges.delete(challenges.keys().next().value);
@@ -175,6 +181,7 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
   // Checks a signed challenge. The challenge is spent whatever the answer. -> { ok, device } | refusal. purpose: "token" or "reconfirm" (signed as part of the text).
   function prove({ deviceId, challenge: c, signature, purpose = "token" } = {}, who) {
     const ev = { who: whoText(who) };
+    if (broken) return refuse("broken", "the device list file on the Server is unreadable", ev);
     if (failing(who)) return refuse("rate_limited", "too many failed proofs: try again later", ev);
     const ch = typeof c === "string" ? challenges.get(c) : null; if (ch) challenges.delete(c);
     const d = byId(deviceId);
@@ -189,10 +196,11 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
   }
   const needsReconfirm = (d) => now() - (d.confirmedAt || 0) >= RECONFIRM_MS;
   function confirmed(deviceId) {
-    const d = byId(deviceId); if (!d) return false;
-    d.confirmedAt = now(); try { save(); } catch (e) { log("devices: could not save the device list: " + e.message); }
+    const d = byId(deviceId); if (!d) return { ok: false, code: "device_removed", error: "This Server removed this device" };
+    const was = d.confirmedAt; d.confirmedAt = now();
+    try { save(); } catch (e) { d.confirmedAt = was; log("devices: could not save the device list: " + e.message); return { ok: false, code: "save_failed", error: "could not save the device list, so the re-confirm did not take: try again" }; }
     emit({ action: "reconfirmed", name: d.name, who: d.login + " via " + d.tailnetDevice, res: "ok" });
-    return true;
+    return { ok: true };
   }
 
   // ---- access tokens: byxd1.<deviceId>.<expiry>.<nonce>.<mac>
@@ -203,8 +211,9 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
     touch(d);
     return { token: body + "." + mac(body), expiresAt: exp, reconfirmBy: d.confirmedAt + RECONFIRM_MS };
   }
-  // -> { ok, device } | { ok: false, code: "token_expired" | "device_removed" | "reconfirm_required" | "wrong_machine" }. Looked up on every call, so a revoked device is refused at once.
+  // -> { ok, device, expiresAt } | { ok: false, code: "broken" | "token_expired" | "device_removed" | "reconfirm_required" | "wrong_machine" }. Looked up on every call, so a revoked device is refused at once.
   function verifyToken(token, who) {
+    if (broken) return { ok: false, code: "broken" };
     const m = /^byxd1\.([A-Za-z0-9_-]{8,64})\.(\d{1,15})\.([A-Za-z0-9_-]{1,24})\.([A-Za-z0-9_-]{43})$/.exec(String(token || ""));
     if (!m || !sameText(mac("byxd1." + m[1] + "." + m[2] + "." + m[3]), m[4])) return { ok: false, code: "token_expired" };      // not one of ours (or from before a restart): the Desktop asks for a new one
     const d = byId(m[1]); if (!d) return { ok: false, code: "device_removed" };
@@ -212,23 +221,24 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
     if (+m[2] <= now()) return { ok: false, code: "token_expired" };
     if (needsReconfirm(d)) return { ok: false, code: "reconfirm_required" };
     touch(d);
-    return { ok: true, device: d };
+    return { ok: true, device: d, expiresAt: +m[2] };
   }
   function touch(d) { d.lastSeen = now(); if (now() - seenSavedAt > SEEN_WRITE_MS) { try { save(); } catch { /* last seen is kept in memory; the next write saves it */ } } }
 
   // ---- one-time WebSocket tickets (a WebSocket cannot carry the Authorization header)
-  const tickets = new Map();                                         // ticket -> { deviceId, expiresAt }
-  function issueTicket(deviceId) {
+  const tickets = new Map();                                         // ticket -> { deviceId, expiresAt, tokenExp }
+  function issueTicket(deviceId, tokenExp = 0) {
     const t = now(); for (const [k, v] of tickets) if (v.expiresAt <= t) tickets.delete(k);
     while (tickets.size >= MAX_TICKETS) tickets.delete(tickets.keys().next().value);
-    const k = b64u(crypto.randomBytes(16)); tickets.set(k, { deviceId, expiresAt: t + TICKET_MS });
+    const k = b64u(crypto.randomBytes(16)); tickets.set(k, { deviceId, expiresAt: t + TICKET_MS, tokenExp: +tokenExp || 0 });
     return { ticket: k, expiresInMs: TICKET_MS };
   }
-  // Spent by the first upgrade that shows it. -> the device, or null.
+  // Spent by the first upgrade that shows it. -> { device, tokenExp } (the expiry of the access token the ticket was fetched with), or null.
   function redeemTicket(k) {
     if (typeof k !== "string" || !tickets.has(k)) return null;
     const v = tickets.get(k); tickets.delete(k);
-    return v.expiresAt > now() ? byId(v.deviceId) : null;
+    const d = v.expiresAt > now() ? byId(v.deviceId) : null;
+    return d ? { device: d, tokenExp: v.tokenExp } : null;
   }
 
   // -> { devices, saved }: saved false means the forced re-confirm holds only until a restart (the caller says so).
@@ -244,7 +254,7 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
     isPending: (id) => { sweep(); const r = typeof id === "string" ? requests.get(id) : null; return !!(r && r.state === "pending"); },
     start, status, pending, approve, deny, revoke, challenge, prove, confirmed, issue, verifyToken, issueTicket, redeemTicket, panic, needsReconfirm,
     list: () => devices.map(view), has: (id) => !!byId(id), get: (id) => { const d = byId(id); return d ? view(d) : null; },
-    tailnetNames: () => devices.filter((d) => d.autoAdded).map((d) => d.tailnetDevice),
+    tailnetNames: () => devices.filter(isAuto).map((d) => d.tailnetDevice),
     onRevoke: (fn) => { revokeListeners.add(fn); return () => revokeListeners.delete(fn); },
     broken: () => broken, max: maxDevices,
   };
@@ -258,7 +268,7 @@ function createDeviceApi({ pairing, gate, readBody, sendJson, replyError, routes
   const R = routes;
   const answer = (res, r) => sendJson(res, r.ok ? 200 : STATUS_OF[r.code] || 400, r);
   const loginWho = (req) => gate.authorized.loginIdentity(req);
-  const fullWho = (req) => gate.authorized.identity(req);
+  const fullWho = (req) => gate.authorized.deviceIdentity(req);      // the console's identity, or a machine only this pairing lets in (device routes only)
   const body = (req) => readBody(req, { limit: 4096 });
   async function handle(req, res, url) {
     const p = url.pathname;
@@ -275,7 +285,7 @@ function createDeviceApi({ pairing, gate, readBody, sendJson, replyError, routes
     if (p === R.challenge) return answer(res, pairing.challenge(String(b.deviceId || ""), fullWho(req)));
     if (p === R.wsTicket) {
       const id = gate.deviceOf(req); if (!id) return sendJson(res, 401, { ok: false, code: "token_expired", error: "an access token is needed" });
-      return sendJson(res, 200, { ok: true, ...pairing.issueTicket(id) });
+      return sendJson(res, 200, { ok: true, ...pairing.issueTicket(id, gate.deviceExpiry(req)) });
     }
     if (p === R.token || p === R.reconfirm) {
       const re = p === R.reconfirm, who = fullWho(req);
@@ -288,7 +298,7 @@ function createDeviceApi({ pairing, gate, readBody, sendJson, replyError, routes
           gate.audit.emit({ type: "device", action: "refused", why: "reconfirm_code", name: pr.device.name, who: who.login + " via " + who.device, res: "blocked" });
           return sendJson(res, fresh.reason === "locked" ? 429 : 403, { ok: false, code: fresh.reason === "locked" ? "rate_limited" : "fresh_code_required", error: fresh.reason === "replay" ? "That code was already used. Wait for the next one." : fresh.reason === "locked" ? "Too many wrong codes. Try again in a few minutes." : "Enter a fresh code from this Server's authenticator app." });
         }
-        pairing.confirmed(pr.device.id);
+        const c = pairing.confirmed(pr.device.id); if (!c.ok) return answer(res, c);
       } else if (pairing.needsReconfirm(pr.device)) {
         gate.audit.emit({ type: "device", action: "refused", why: "reconfirm_required", name: pr.device.name, who: who.login + " via " + who.device, res: "blocked" });
         return answer(res, { ok: false, code: "reconfirm_required", error: "30 days have passed: give a fresh code from this Server's authenticator" });

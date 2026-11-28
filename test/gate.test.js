@@ -25,7 +25,7 @@ function rig(t, o = {}) {
   for (let i = 0; i < 30; i++) whois["100.8.8." + i] = { login: "me@example.com", device: "d" + i };      // many devices of mine, for the lockout tests
   const gate = createGate({
     logins: ["me@example.com"], devices: o.devices || [], whois: (ip) => { if (!whois[ip]) throw new Error("not on the tailnet"); return whois[ip]; },
-    tokenFile, totpFile, passkeysFile: path.join(dir, "passkeys.json"), httpsOrigin: o.httpsOrigin || "", pkHosts: o.pkHosts || [], log: () => {}, now: () => clock.now,
+    tokenFile, totpFile, passkeysFile: path.join(dir, "passkeys.json"), httpsOrigin: o.httpsOrigin || "", pkHosts: o.pkHosts || [], log: () => {}, now: () => clock.now, paired: o.paired ? o.paired(clock) : null,
   });
   if (o.attach !== false) gate.audit.attach((e) => events.push(e));
   // a request double: identity headers by default (what tailscale serve adds), arriving from loopback
@@ -325,3 +325,43 @@ test("on the real server with a second factor: the console needs the unlock cook
 });
 
 // PR 6's swap route (POST /api/v2/term/<id>/swap, reason user or guard from the browser) is an /api/v2 route, so it sits behind the whole gate.
+// Paired devices (devices.js) through the gate: a machine BYX_DEVICES leaves out reaches only the device's own requests, never the console (owner decision), and a device socket
+// stops when the access token its ticket was fetched with runs out.
+test("pairing: a machine BYX_DEVICES leaves out gets the device's token routes only, never the browser console; a device socket ends with its token", async (t) => {
+  const { createPairing, TOKEN_MS } = require("../devices"), { newDevice } = require("./helpers/device-client");
+  const pdir = tmp(t); let P = null;
+  const r = rig(t, { totp: true, devices: ["phone2"], paired: (clock) => (P = createPairing({ file: path.join(pdir, "devices.json"), deviceList: ["phone2"], now: () => clock.now, log: () => {} })) });
+  const dev = newDevice(), LAPTOP = { login: "me@example.com", device: "laptop" };
+  const s = P.start({ name: "Laptop", os: "linux", publicKey: dev.publicKey }, LAPTOP); const a = P.approve(s.requestId); assert.equal(a.ok, true); assert.equal(a.device.autoAdded, true);
+  // the browser on that machine: refused as before (identity), however unlocked it might try to be
+  const browser = r.gate.checkHttp(r.req({ url: "/api/servers" })); assert.deepEqual(browser, { type: "deny", status: 403 }, "pairing never opens the console to it");
+  assert.equal(r.gate.checkUpgrade(r.req({ url: "/ws", headers: { origin: "https://" + HOST } })).type, "deny");
+  // the device itself, with its token: let in on the app's routes
+  const tk = P.issue(a.device.id), auth = { authorization: "Bearer " + tk.token, origin: "tauri://localhost" };
+  const d = r.gate.checkHttp(r.req({ url: "/api/servers", headers: auth })); assert.equal(d.type, "allow"); assert.equal(d.via, "device");
+  // its socket: the ticket carries the token's expiry, and nothing goes through once it has passed
+  const tq = r.req({ url: "/api/devices/ws-ticket", method: "POST", headers: auth }); r.gate.checkHttp(tq); assert.equal(r.gate.deviceExpiry(tq), tk.expiresAt);
+  const ticket = P.issueTicket(a.device.id, r.gate.deviceExpiry(tq)).ticket;
+  const up = r.req({ url: "/ws?ticket=" + ticket, headers: { origin: "tauri://localhost" } }), u = r.gate.checkUpgrade(up);
+  assert.equal(u.type, "allow", JSON.stringify(u)); assert.equal(r.gate.deviceExpiry(up), tk.expiresAt, "server.js closes the socket at this time (4440)");
+  assert.equal(r.gate.wsAllowed(up, { type: "v2_term_list" }, "ws"), true);
+  r.clock.now += TOKEN_MS + 1;
+  assert.equal(r.gate.wsAllowed(up, { type: "v2_term_list" }, "ws"), false, "its token ran out: nothing more goes through the socket");
+  const late = P.issueTicket(a.device.id, tk.expiresAt).ticket;
+  assert.deepEqual(r.gate.checkUpgrade(r.req({ url: "/ws?ticket=" + late, headers: { origin: "tauri://localhost" } })), { type: "deny", status: 403 }, "a ticket fetched with a token that has run out opens nothing");
+});
+
+test("pairing: the ticket upgrade asks the same locked and https checks as a device's HTTP requests", async (t) => {
+  const { createPairing } = require("../devices"), { newDevice } = require("./helpers/device-client");
+  const pdir = tmp(t); let P = null;
+  const r = rig(t, { totp: false, httpsOrigin: "", paired: (clock) => (P = createPairing({ file: path.join(pdir, "devices.json"), now: () => clock.now, log: () => {} })) });
+  const dev = newDevice(), s = P.start({ name: "L", os: "linux", publicKey: dev.publicKey }, { login: "me@example.com", device: "laptop" }), a = P.approve(s.requestId);
+  const tk = P.issue(a.device.id), ticket = P.issueTicket(a.device.id, tk.expiresAt).ticket;
+  assert.deepEqual(r.gate.checkUpgrade(r.req({ url: "/ws?ticket=" + ticket, headers: { origin: "tauri://localhost" } })), { type: "deny", status: 403 }, "no second factor yet: the Server is locked to devices too");
+  assert.ok(r.events.some((e) => e.type === "device" && e.why === "locked"), "audited as a device refusal");
+  const r2 = rig(t, { totp: true, httpsOrigin: "https://box.example.ts.net", paired: (clock) => (P = createPairing({ file: path.join(tmp(t), "devices.json"), now: () => clock.now, log: () => {} })) });
+  const s2 = P.start({ name: "L", os: "linux", publicKey: newDevice().publicKey }, { login: "me@example.com", device: "laptop" }), a2 = P.approve(s2.requestId);
+  const t2 = P.issueTicket(a2.device.id, P.issue(a2.device.id).expiresAt).ticket;
+  assert.deepEqual(r2.gate.checkUpgrade(r2.req({ url: "/ws?ticket=" + t2, headers: { origin: "tauri://localhost" } })), { type: "deny", status: 403 }, "plain http when the Server has an https address");
+  assert.ok(r2.events.some((e) => e.type === "device" && e.why === "plain_http"));
+});

@@ -78,6 +78,21 @@ Open **Security** in the sidebar (behind the same gates). It shows who is unlock
 | Locked out of the unlock page | Over ssh from a trusted machine: `node totp-setup.js disable` **and** delete the passkey store, restart Byx, then use the `SETUP REQUIRED` address it prints. Until then Byx stays closed |
 | What did the server think at start? | The last `security:` line in `server.log` |
 
+## Paired devices
+
+A Byx Desktop on one of your own computers can be paired with a Server, so the Desktop can list and use that Server's chats (`devices.js`, `gate.js` `checkDevice`).
+
+- **Pairing.** The Desktop makes an Ed25519 key pair and keeps the private key (its shell holds it in the OS keychain). It asks the Server to pair from a tailnet machine with an allowed login; both sides show a short code (`XXX-XXX`). You approve the request on the Server's own **Security** page with a **fresh** authenticator code, after checking the codes match. Requests expire after 10 minutes; at most 10 devices. The Server stores only the public key, in `<data>/devices.json` (owner-only); no shared secret.
+- **Every request.** Tailscale identity (whois) is still checked on every device request. A device then signs a one-time 60-second challenge for a 15-minute access token (`Authorization: Bearer`), which is looked up on every request. A device's key and tokens work only from the tailnet machine it paired from.
+- **`BYX_DEVICES`.** When a device list is in use and the Desktop's machine is not on it, that machine reaches **only the paired device's own requests** (its challenge, token and token-bearing calls, and its sockets) while the device stays paired. It never opens the browser console: a browser on that machine is refused at the identity gate as before. This is worked out from the current list each time (the Security page marks such a device), never stored.
+- **What a token never opens.** The Security page (and with it pairing, Revoke, Lock and Cut off access), the second-factor pages and passkeys. Those need the Server's own console and a fresh code.
+- **Sockets.** A device opens a socket with a one-time 30-second ticket fetched with its token. The socket is closed when that token expires (code 4440, at most 15 minutes), and the Desktop opens a new one with a new token. The same locked and https checks apply as on its HTTP requests.
+- **Revoke** (Security page, no fresh code needed: build choice, kept by the owner) is immediate: the next request is refused and the device's open sockets are closed (4401).
+- **Every 30 days** a device must give a fresh authenticator code again (re-confirm). **Cut off access** ends every device token and makes every device re-confirm.
+- **Locked or broken.** While the Server is locked (no usable second factor), over plain http when it has an https address, or while `devices.json` is unreadable, a device is refused with that reason, never told it was removed (a Desktop deletes its key only on "removed").
+- **CORS** answers name only the Tauri app origins, only on device requests, never with credentials. Every pairing, approval, revoke and refusal is in the audit log (refusals at most once a minute per caller and reason).
+- The signed proof does not name the Server; the binding to the tailnet machine stands in for it (owner decision).
+
 ## Terminals
 
 The console's terminals start a real interactive `claude` (or Copilot CLI) in a pseudo-terminal on the host. This is a **shell-equivalent surface**: whoever can type there can make Claude run commands as this user.

@@ -135,7 +135,7 @@ test("the 30-day re-confirm: tokens stop after 30 days until confirmed() (a fres
   const fresh = r.p.issue(deviceId);
   assert.equal(r.p.verifyToken(fresh.token, ME).code, "reconfirm_required", "even a new token is refused once the 30 days are up");
   assert.equal(tokenFor(r, dev, deviceId, ME, "reconfirm").ok, true, "the proof itself still works (the re-confirm needs it)");
-  assert.equal(r.p.confirmed(deviceId), true);
+  assert.deepEqual(r.p.confirmed(deviceId), { ok: true });
   assert.equal(r.p.verifyToken(r.p.issue(deviceId).token, ME).ok, true);
   assert.equal(r.make().get(deviceId).confirmedAt, at + RECONFIRM_MS, "saved");
   void tk;
@@ -150,10 +150,40 @@ test("BYX_DEVICES: pairing adds the tailnet name only when the list is in use an
   r.p.revoke(deviceId); assert.deepEqual(r.p.tailnetNames(), []);
 });
 
+test("autoAdded is worked out live from BYX_DEVICES: a device paired while the list was empty keeps working when a list is set later", (t) => {
+  const r = rig(t), { deviceId } = pair(r);
+  assert.equal(r.p.list()[0].autoAdded, false, "no list: any device, nothing added");
+  assert.equal(JSON.parse(fs.readFileSync(r.file, "utf8")).devices[0].autoAdded, undefined, "never stored");
+  const later = createPairing({ file: r.file, deviceList: ["phone"], now: () => r.clock.now, log: () => {} });
+  assert.deepEqual(later.tailnetNames(), ["laptop"], "the next start with a list that leaves its machine out: its device routes still take it");
+  assert.equal(later.get(deviceId).autoAdded, true, "and the Security page says so");
+  const listed = createPairing({ file: r.file, deviceList: ["laptop"], now: () => r.clock.now, log: () => {} });
+  assert.deepEqual(listed.tailnetNames(), [], "listed by name: nothing extra");
+});
+
+test("an unreadable devices.json: every device request is refused 'broken', never 'device_removed' (a Desktop deletes its key on that)", (t) => {
+  const r = rig(t), { dev, deviceId } = pair(r), tk = r.p.issue(deviceId);
+  fs.writeFileSync(r.file, "{ not json");
+  const b = r.make();
+  assert.equal(b.challenge(deviceId, ME).code, "broken");
+  assert.equal(b.prove({ deviceId, challenge: "x", signature: dev.sign("token", deviceId, "x") }, ME).code, "broken");
+  assert.equal(b.verifyToken(tk.token, ME).code, "broken");
+  assert.equal(b.verifyToken("byxd1.nosuchdevice." + (T0 + 1e6) + ".abc." + "A".repeat(43), ME).code, "broken");
+});
+
+test("confirmed() reports a failed save and changes nothing", (t) => {
+  const r = rig(t), { deviceId } = pair(r), before = r.p.get(deviceId).confirmedAt;
+  r.clock.now += 1000; fs.rmSync(r.file); fs.mkdirSync(r.file);      // the file cannot be written now
+  const c = r.p.confirmed(deviceId); assert.equal(c.ok, false); assert.equal(c.code, "save_failed");
+  assert.equal(r.p.get(deviceId).confirmedAt, before, "the re-confirm did not take");
+  assert.equal(r.p.confirmed("nosuchdevice").code, "device_removed");
+});
+
 test("socket tickets work once, for 30 seconds", (t) => {
   const r = rig(t), { deviceId } = pair(r);
-  const a = r.p.issueTicket(deviceId); assert.equal(a.expiresInMs, TICKET_MS);
-  assert.equal(r.p.redeemTicket(a.ticket).id, deviceId); assert.equal(r.p.redeemTicket(a.ticket), null, "once");
+  const a = r.p.issueTicket(deviceId, T0 + 999999); assert.equal(a.expiresInMs, TICKET_MS);
+  const got = r.p.redeemTicket(a.ticket); assert.equal(got.device.id, deviceId); assert.equal(got.tokenExp, T0 + 999999, "the access token's expiry travels with the ticket (the socket ends with it)");
+  assert.equal(r.p.redeemTicket(a.ticket), null, "once");
   const b = r.p.issueTicket(deviceId); r.clock.now += TICKET_MS; assert.equal(r.p.redeemTicket(b.ticket), null, "30 seconds");
   assert.equal(r.p.redeemTicket(undefined), null);
 });
