@@ -18,13 +18,17 @@ export function createDesktopApp() {
     catch (e) { msg = String((e && /** @type {any} */ (e).message) || e || "The app did not answer.").slice(0, 200); }
     busy = false; draw();
   }
+  async function quit() {
+    try { await quitApp(); }
+    catch (e) { msg = "Could not quit: " + String((e && /** @type {any} */ (e).message) || e || "the app did not answer.").slice(0, 200); draw(); }
+  }
   function draw() {
     const box = h("div", { class: "ntf" },
       h("div", { class: "ntf-row" }, h("span", null, "Start at login, in the tray", h("small", null, byxText("Byx starts when you sign in to this computer, without opening the window."))),
         on === null ? h("small", null, "Checking…") : switchEl({ checked: on, label: "Start at login, in the tray", onChange: (x) => set(x) })),
       h("div", { class: "ntf-row" }, h("span", null, byxText("Quit Byx"), h("small", null, byxText("Stops Byx and every chat it runs. Closing the window keeps them running in the tray."))),
-        h("button", { class: "btn", type: "button", onClick: () => { quitApp().catch(() => {}); } }, "Quit")));
-    if (msg) box.append(h("div", { class: "ntf-msg err", role: "status" }, msg));
+        h("button", { class: "btn", type: "button", onClick: () => quit() }, "Quit")));
+    if (msg) box.append(h("div", { class: "ntf-msg err", role: "status" }, byxText(msg)));
     el.replaceChildren(h("h2", { class: "set-h" }, "This app"), box);
   }
   // Settings asks again now and then (the tray item may have changed it); the section is drawn again only when something changed, so focus stays put.

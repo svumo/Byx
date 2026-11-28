@@ -9,6 +9,10 @@ use std::time::{Duration, Instant};
 /// the same folder there, since Windows names are case-blind.
 pub const DATA_DIR_NAME: &str = "Byx Desktop";
 
+/// The line the shell writes to the engine's stdin before EOF on a confirmed Quit only (engine.rs Engine::quit): the engine then stops its chats,
+/// tmux ones included (server.js, src/desktop/startup.ts). Any other stop is a bare EOF, and tmux chats live on.
+pub const QUIT_LINE: &[u8] = b"quit\n";
+
 /// The V8 size flags (prestrip.js SIZE_FLAGS), used when engine/desktop-engine.json does not list its own.
 pub const SIZE_FLAGS: [&str; 2] = ["--optimize-for-size", "--max-semi-space-size=1"];
 /// The pre-strip hook (ts-hook.js at the repo root), used when engine/desktop-engine.json does not name it.
