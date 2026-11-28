@@ -3,6 +3,7 @@
 // xterm.js is loaded the first time the tab is opened, from /vendor/xterm (served by the same gated static handler).
 import { h } from "../lib/dom.js";
 import { getCsrf, setCsrf } from "../lib/socket.js";
+import { openSocket } from "../lib/transport.js";
 import { createSwipe, wheelSeq } from "../lib/termTouch.js";
 import { keyHandler } from "../lib/termKeys.js";
 import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
@@ -22,7 +23,7 @@ function loadXterm() {
 
 /** opts.attach(id, images) -> Promise<paths>: the page's way to have the server save pasted pictures (v2_term_attach_image). Without it, paste is text only. */
 export function createRawTerm({ attach } = {}) {
-  let sock = null, term = null, fit = null, ro = null, retry = 0, curId = null, gen = 0;
+  let sock = null, term = null, fit = null, ro = null, retry = 0, curId = null, gen = 0, cancelOpen = () => {}, misses = 0;
   const msg = h("div", { class: "raw-msg" }, "Opens when you choose this tab.");
   let noteT = 0;          // a short status line in the strip at the top (the chat's flash line is not visible on this tab)
   const note = (t, ms) => { clearTimeout(noteT); if (!t) { msg.hidden = true; return; } msg.hidden = false; msg.textContent = t; if (ms) noteT = setTimeout(() => { msg.hidden = true; }, ms); };
@@ -51,7 +52,7 @@ export function createRawTerm({ attach } = {}) {
   }
 
   function stop() {
-    gen++; clearTimeout(retry);
+    gen++; clearTimeout(retry); cancelOpen();
     if (sock) { sock.onclose = null; try { sock.close(); } catch { /* ignore */ } sock = null; }
     if (ro) { ro.disconnect(); ro = null; }
     if (term) { try { term.dispose(); } catch { /* ignore */ } term = null; }
@@ -59,7 +60,12 @@ export function createRawTerm({ attach } = {}) {
   }
   function connect(id, g) {
     if (g !== gen || !term) return;
-    sock = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/term-ws?id=" + encodeURIComponent(id));
+    // lib/transport.js: at once on a Server; after a one-time ticket in Byx Desktop, so a socket that arrives after the tab moved on is closed unused.
+    cancelOpen = openSocket("/term-ws?id=" + encodeURIComponent(id), (s) => { if (g !== gen || !term) { try { s.close(); } catch { /* ignore */ } return; } misses = 0; wire(s, id, g); },
+      () => { if (g === gen && term) { note("Cannot reach the engine. Trying again..."); retry = setTimeout(() => connect(id, g), Math.min(2000 + misses++ * 1000, 8000)); } });
+  }
+  function wire(s, id, g) {
+    sock = s;
     sock.onopen = () => { msg.hidden = true; send({ type: "resize", cols: term.cols, rows: term.rows }); };
     sock.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch { return; }

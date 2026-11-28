@@ -408,7 +408,7 @@ function createLocalGate(o) {
     // It gets the loopback, Host and Origin checks without the secret, and the answer only says which headers may follow: nothing is served or changed by an OPTIONS.
     if (req.method === "OPTIONS" && req.headers["access-control-request-method"] !== undefined) {
       const why = local.refuse(req, { secret: false }); if (why) return deny(req, why);
-      return { type: "preflight", status: 204, cors: req.headers.origin };
+      return { type: "preflight", status: 204, cors: req.headers.origin, privateNetwork: String(req.headers["access-control-request-private-network"] || "").toLowerCase() === "true" };
     }
     const why = local.refuse(req); if (why) return deny(req, why);
     const cors = req.headers.origin;      // an allowed app origin (refuse checked it): the answer names it so the webview may read it
@@ -432,7 +432,7 @@ function createLocalGate(o) {
   }
   // Every refusal is the same bare 403: no body, no JSON, nothing that names Byx (the security headers every answer carries are set before the gate).
   function reply(res, d) {
-    if (d.type === "preflight") { applyCors(res, d.cors, { preflight: true }); res.statusCode = d.status; return res.end(); }
+    if (d.type === "preflight") { applyCors(res, d.cors, { preflight: true, privateNetwork: !!d.privateNetwork }); res.statusCode = d.status; return res.end(); }
     if (d.type === "deny" || d.type === "missing") { res.statusCode = d.status; return res.end(d.status === 400 ? "bad request" : undefined); }
     throw new Error("gate.reply: nothing to say for a decision of type " + d.type);
   }

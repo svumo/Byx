@@ -6,6 +6,7 @@ import { h } from "../lib/dom.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import { toolsSummary, toolsActivity, isQuietStep, decisionLabel, hhmm, askView, sameEntry } from "../lib/termData.js";
 import { lightboxClick } from "./lightbox.js";
+import { mediaSrc } from "../lib/transport.js";
 
 const dur = (ms) => (ms >= 60000 ? Math.floor(ms / 60000) + "m " + String(Math.round((ms % 60000) / 1000)).padStart(2, "0") + "s" : (ms / 1000).toFixed(ms >= 10000 ? 0 : 1) + "s");
 const glyph = (s) => (s.status === "error" ? "x" : s.status === "running" ? "…" : "✓");
@@ -38,7 +39,10 @@ function build(e, old) {
     case "user": {
       const names = e.imageNames || [], other = (e.images || 0) - names.length;          // images whose file is ours show as thumbnails; the rest (pasted into the terminal) only as a count
       return h("div", { class: "row u" }, h("div", { class: "bub" },
-        names.length ? h("div", { class: "tthumbs" }, ...names.map((n, i) => { const src = "/api/v2/term-images/" + encodeURIComponent(n), alt = "attached image " + (i + 1); return h("button", { type: "button", class: "pvo tthumb", "aria-label": "View " + alt + " full size", onClick: lightboxClick(src, alt) }, h("img", { src, alt, loading: "lazy" })); })) : null,
+        names.length ? h("div", { class: "tthumbs" }, ...names.map((n, i) => {      // the picture: its path on a Server, a data: URL fetched with the auth header in Byx Desktop (lib/transport.js)
+          const alt = "attached image " + (i + 1), img = h("img", { alt, loading: "lazy" }); mediaSrc("/api/v2/term-images/" + encodeURIComponent(n), (u) => { img.src = u; });
+          return h("button", { type: "button", class: "pvo tthumb", "aria-label": "View " + alt + " full size", onClick: (e) => { const u = img.getAttribute("src"); if (u) lightboxClick(u, alt)(e); } }, img);
+        })) : null,
         e.text,
         other > 0 ? h("div", { class: "timg" }, other + (other > 1 ? " images" : " image") + " attached") : null));
     }

@@ -2,6 +2,8 @@
 // socket is refused because the second-factor unlock expired it sends the page to the unlock screen instead of
 // retrying forever. Messages are handed to onMessage already parsed.
 // The messages are typed in src/protocol.ts (a type-only import: nothing of it is bundled).
+// Every request and socket goes through lib/transport.js (the same origin and cookie on a Server; the engine's base URL, auth header and a WS ticket in Byx Desktop).
+import { request, openSocket } from "./transport.js";
 /** @typedef {import("../../../src/protocol.ts").WsClientMessage} WsClientMessage */
 /** @typedef {import("../../../src/protocol.ts").WsServerMessage} WsServerMessage */
 /** @typedef {"connecting" | "open" | "closed"} SocketState */
@@ -11,7 +13,7 @@ let csrf = "";
 export const getCsrf = () => csrf;
 export const setCsrf = (/** @type {unknown} */ t) => { csrf = typeof t === "string" ? t : ""; };
 async function freshCsrf() {
-  try { const r = await fetch("/api/stepup", { credentials: "same-origin", cache: "no-store" }); const j = await r.json(); if (j && j.csrf) csrf = j.csrf; } catch { /* the POST will fail and say so */ }
+  try { const r = await request("/api/stepup", { cache: "no-store" }); const j = await r.json(); if (j && j.csrf) csrf = j.csrf; } catch { /* the POST will fail and say so */ }
   return csrf;
 }
 
@@ -19,8 +21,7 @@ async function freshCsrf() {
 export function createSocket({ onMessage, onState }) {
   /** @type {WebSocket | null} */
   let ws = null;
-  let closed = false, retry = 0;
-  const url = () => (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
+  let closed = false, retry = 0, cancel = () => {};
   /** @param {WsClientMessage} obj @returns {boolean} */
   const send = (obj) => { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(csrf ? { ...obj, csrf } : obj)); return true; } return false; };
   // Request/reply: the server echoes `rid`, so the answer resolves this promise.
@@ -39,24 +40,27 @@ export function createSocket({ onMessage, onState }) {
   function connect() {
     if (closed) return;
     onState("connecting");
-    ws = new WebSocket(url());
-    ws.onopen = () => { retry = 0; onState("open"); send({ type: "v2_sync" }); };   // v2_sync: this person's settings, queued attach notes
-    ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m && m.type === "csrf") { setCsrf(m.token); return; } if (settle(m)) return; onMessage(m); };
-    ws.onclose = () => {
-      onState("closed");
-      fetch("/api/stepup", { credentials: "same-origin", cache: "no-store" }).then((r) => r.json())
-        .then((j) => { if (j && j.enabled && !j.unlocked) location.reload(); }).catch(() => {});
-      setTimeout(connect, Math.min(1500 + retry++ * 500, 8000));
-    };
+    cancel = openSocket("/ws", (s) => {
+      ws = s;
+      ws.onopen = () => { retry = 0; onState("open"); send({ type: "v2_sync" }); };   // v2_sync: this person's settings, queued attach notes
+      ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m && m.type === "csrf") { setCsrf(m.token); return; } if (settle(m)) return; onMessage(m); };
+      ws.onclose = lost;
+    }, lost);      // Byx Desktop: no ticket (the engine is restarting) counts as a close, and is retried the same way
+  }
+  function lost() {
+    onState("closed");
+    request("/api/stepup", { cache: "no-store" }).then((r) => r.json())
+      .then((j) => { if (j && j.enabled && !j.unlocked) location.reload(); }).catch(() => {});
+    setTimeout(connect, Math.min(1500 + retry++ * 500, 8000));
   }
   connect();
-  return { send, call, close() { closed = true; if (ws) ws.close(); } };
+  return { send, call, close() { closed = true; cancel(); if (ws) ws.close(); } };
 }
 
-/** POST JSON to a v2 endpoint (same-origin only; the server requires the x-byx header). */
+/** POST JSON to a v2 endpoint (the server requires the x-byx header and the CSRF token). */
 /** @param {string} path @param {unknown} body @returns {Promise<any>} */
 export async function postJson(path, body) {
-  const go = () => fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", "x-byx": "1", "x-csrf-token": csrf }, body: JSON.stringify(body) });
+  const go = () => request(path, { method: "POST", headers: { "content-type": "application/json", "x-byx": "1", "x-csrf-token": csrf }, body: JSON.stringify(body) });
   try {
     if (!csrf) await freshCsrf();
     let r = await go();
@@ -67,5 +71,5 @@ export async function postJson(path, body) {
 
 /** @param {string} path @returns {Promise<any>} */
 export async function getJson(path) {
-  try { const r = await fetch(path, { credentials: "same-origin", cache: "no-store" }); return r.ok ? await r.json() : null; } catch { return null; }
+  try { const r = await request(path, { cache: "no-store" }); return r.ok ? await r.json() : null; } catch { return null; }
 }
