@@ -307,3 +307,7 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .chipsrow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
 /* the project square in a page header [.hd-sq] (from sidebar.css) */
 .hd-sq { width: 10px; height: 10px; flex: none; border-radius: 3px; background: var(--tx3); }
+/* drag and drop by pointer (lib/pointerDrag.js): while a drag is on, the whole page shows the grabbing hand and nothing gets text-selected; a small chip
+   with the name of what is moving follows the pointer (it never catches the pointer itself) */
+.dnd-on, .dnd-on * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+.dnd-ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; max-width: 220px; padding: 4px 10px; border-radius: 8px; background: var(--bg1); border: 1px solid var(--line2); box-shadow: var(--sh-pop); color: var(--tx); font: 600 12px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

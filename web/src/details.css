@@ -31,7 +31,7 @@
 .panel-tabs.seg .ptab { flex: 1 1 auto; min-width: 0; padding: 0 2px; border: 0; font: 600 11.5px var(--font); color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel-tabs.seg .ptab.on { color: var(--tx); }
 .panel-tabs.seg .ptab:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }      /* inset: the track clips anything outside it */
-.ptab[draggable="true"] { cursor: grab; }
+@media (pointer: fine) { .ptab[data-dnd] { cursor: grab; } }      /* a tab is dragged with the mouse to another pane (lib/pointerDrag.js) */
 .ptab { border: 0; border-bottom: 2px solid transparent; background: none; color: var(--tx3); padding: 8px 9px; font: 500 13px var(--font); cursor: pointer; flex: none; white-space: nowrap; }
 .ptab.on { color: var(--tx); border-bottom-color: var(--acc); }
 .panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 12px 20px; scrollbar-gutter: stable; }

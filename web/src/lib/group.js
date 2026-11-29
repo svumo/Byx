@@ -111,10 +111,14 @@ export function projectItems(model) {
   return [...model.groups, ...model.empty.map((p) => ({ key: norm(p.path), name: p.name, path: p.path, project: true, sessions: [] }))];
 }
 
-/** Puts items in the person's saved order. Keys the list does not mention keep their default order, after the ones it does. */
+/**
+ * Puts items in the person's saved order. With no saved order the default order stays. Keys a saved order does not mention are new since the person last
+ * moved something (a project folder made on the Server, a repo cloned under the projects root): they go on top in their default order, where they are seen,
+ * not at the bottom where the empty ones fold away.
+ */
 export function applyOrder(items, order) {
   const idx = new Map((order || []).map((k, i) => [k, i]));
-  return [...items.filter((i) => idx.has(i.key)).sort((a, b) => idx.get(a.key) - idx.get(b.key)), ...items.filter((i) => !idx.has(i.key))];
+  return [...items.filter((i) => !idx.has(i.key)), ...items.filter((i) => idx.has(i.key)).sort((a, b) => idx.get(a.key) - idx.get(b.key))];
 }
 
 /** keys is the order on screen. Moves `key` one step (delta -1 up, +1 down); returns a new list, or the same keys when it cannot move. */
@@ -129,6 +133,13 @@ export function moveBefore(keys, key, beforeKey) {
   if (key === beforeKey || !keys.includes(key)) return keys.slice();
   const out = keys.filter((k) => k !== key), at = beforeKey == null ? out.length : out.indexOf(beforeKey);
   out.splice(at < 0 ? out.length : at, 0, key); return out;
+}
+
+/** Drag and drop by pointer (lib/pointerDrag.js): moves `key` next to `target`, after it when `after`, else before it. Same keys back when either is unknown. */
+export function placeKey(keys, key, target, after) {
+  if (key === target || !keys.includes(key) || !keys.includes(target)) return keys.slice();
+  const out = keys.filter((k) => k !== key), at = out.indexOf(target) + (after ? 1 : 0);
+  out.splice(at, 0, key); return out;
 }
 
 /** "Live only": keeps the live chats and the groups that still have one. Projects with no chat are dropped (they have nothing live). */

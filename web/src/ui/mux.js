@@ -15,6 +15,7 @@ import { seen } from "../lib/seen.js";
 import { atPath } from "../lib/filesView.js";
 import { WIN_TABS, tabOf, groupsOf, layoutOf, resize, winMeta } from "../lib/mux.js";
 import { dragChat } from "../lib/dragChat.js";
+import { dragSource, dropZone } from "../lib/pointerDrag.js";
 import { isRemoteId, findRemote, REMOTE_DIR } from "../lib/machines.js";
 import { createRemoteChat, locTag } from "./remoteChat.js";
 
@@ -43,7 +44,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     const w = { id: "", u: "", tab: "chat", lastTab: "", strip: "" };
     w.view = createTermView({ ws, bus, getState: () => scoped(w.id), nav, refreshTerms, compact: true, setStats: (id, stats) => { statsById.set(id, stats); } });
     w.tc = createTabContent({ openAttach, useFile: (rel) => { w.view.composer.insertText(atPath(rel)); cb.onTab(w.id, "chat"); }, web, onChange: () => { if (mux && w.tab === "web") drawTab(w); } });
-    w.gap = h("span", { class: "grow mwin-gap", draggable: "true", title: "Drag to move this window and all its tabs" });
+    w.gap = h("span", { class: "grow mwin-gap", title: "Drag to move this window and all its tabs" });
     w.tabList = h("div", { class: "mwin-tl", role: "tablist", "aria-label": "What this window shows" });
     w.meta = h("span", { class: "mmeta" }); w.metaSig = "";      // the chat's project tag and account chip, at the end of the panel tab row (concept .mmeta)
     w.tabsEl = h("div", { class: "mwin-tabs" }, w.tabList, w.meta);
@@ -58,7 +59,6 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     w.close = h("button", { class: "iconbtn mwin-x", type: "button", title: "Close this window", "aria-label": "Close this window", onClick: () => cb.onClose(w.id) }, icon("x", 16));
     w.ctabs = h("div", { class: "mwin-ctabs", role: "tablist", "aria-label": "Chats in this window" });
     w.plus = h("button", { class: "iconbtn ctab-add", type: "button", title: "Add a chat as a tab in this window", "aria-label": "Add a chat as a tab in this window", onClick: (e) => cb.onTabAdd(e.currentTarget, w.id) }, icon("plus", 15));
-    w.ctabs.setAttribute("draggable", "true");      // its empty space moves the window too (a tab's own drag stops before it gets here)
     w.bar = h("div", { class: "mwin-bar" }, w.ctabs, w.plus, w.gap, w.close, w.tabsEl);      // tabs from the left edge, + right after the last one, like a browser
     w.remote = createRemoteChat({ getState: () => scoped(w.id), compact: true, retry, pairAgain });
     w.remote.el.hidden = true;
@@ -69,15 +69,12 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     // a window the pointer or keyboard enters is the focused one: the page's route (sidebar highlight, the title) follows it
     w.el.addEventListener("pointerdown", () => cb.onFocus(w.id), true);
     w.el.addEventListener("focusin", () => cb.onFocus(w.id));
-    // dragging: the empty part of the tab bar moves the whole window, a chat tab moves one chat (drawStrip makes each tab draggable). See dropAt for where a drop goes.
-    // A press that starts on a tab, a group card, + or close never moves the window.
-    let fromEmpty = false;
-    w.ctabs.addEventListener("mousedown", (e) => { fromEmpty = e.target === w.ctabs; });
-    const winDrag = (e) => {
-      if (e.target !== w.gap && !(e.target === w.ctabs && fromEmpty)) { if (e.target === w.ctabs) e.preventDefault(); return; }
-      startDrag(e, { kind: "win", id: w.id }, w.el);
-    };
-    for (const x of [w.gap, w.ctabs]) { x.addEventListener("dragstart", winDrag); x.addEventListener("dragend", endDrag); }
+    // dragging (mouse, lib/pointerDrag.js): the empty part of the tab bar moves the whole window, a chat tab moves one chat (drawStrip makes each tab a
+    // source). See dropAt for where a drop goes. A press that starts on a tab, a group card, + or close never moves the window (fromEmpty).
+    dropZone(w.el, "mux", w);
+    const fromEmpty = (e) => e.target === w.gap || e.target === w.ctabs;
+    for (const x of [w.gap, w.ctabs]) dragSource(x, pdrag(() => ({ kind: "win", id: w.id }), () => "Window: " + ((w.ctabs.querySelector(".ctab.on .ctab-t") || {}).textContent || "chat"), fromEmpty));
+    // a chat row dragged out of the sidebar is the browser's own drag (ui/sidebarRows.js): it lands here
     w.el.addEventListener("dragover", (e) => {
       if (!drag && dragChat()) { drag = { kind: "chat", id: dragChat() }; el.classList.add("mux--dragging", "mux--drag-tab"); }      // a chat row from the sidebar
       const d = dropAt(w, e); if (!d) return;
@@ -86,10 +83,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     w.el.addEventListener("dragleave", (e) => { if (!w.el.contains(e.relatedTarget)) { unmark(w); if (drag && drag.kind === "chat" && !el.contains(e.relatedTarget)) endDrag(); } });
     w.el.addEventListener("drop", (e) => {
       const d = dropAt(w, e), dr = drag; e.preventDefault(); endDrag(); if (!d || !dr) return;
-      if (dr.kind === "chat") { cb.onChatDrop(dr.id, w.id, d.kind === "strip" ? "" : d.side); return; }
-      if (d.kind === "strip") { if (dr.kind === "tab") cb.onTabMove(dr.id, w.id, d.before); else cb.onMerge(dr.id, w.id); }
-      else if (dr.kind === "tab") cb.onTabSplit(dr.id, w.id, d.side);
-      else cb.onWinMove(dr.id, w.id, d.side);
+      dropped(w, d, dr);
     });
     all.push(w);
     return w;
@@ -97,10 +91,20 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
   // the side of the window the pointer is nearest to (as a share of its width and height, so a tall window still offers left and right)
   const sideOf = (w, e) => { const r = w.el.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height; const d = { l: x, r: 1 - x, t: y, b: 1 - y }; return Object.keys(d).reduce((a, b) => (d[b] < d[a] ? b : a)); };
   const groupOf = (id) => (mux ? groupsOf(mux).find((g) => g.chats.includes(id)) : null);
-  function startDrag(e, d, img) {
-    drag = d;
-    try { e.dataTransfer.setData("application/x-byx-" + d.kind, d.id); e.dataTransfer.effectAllowed = "move"; if (img) e.dataTransfer.setDragImage(img, 24, 18); } catch { /* ignore */ }
-    setTimeout(() => { if (drag) el.classList.add("mux--dragging", "mux--drag-" + d.kind); }, 0);      // after the drag image is taken: the pictures inside a window must not swallow the drop
+  // A tab or a window moved with the mouse. The same rules as a chat row's drop (dropAt, the cb calls); the windows are the zones.
+  function pdrag(payload, label, from) {
+    return { group: "mux", scope: "mux", payload, label, from,
+      start: (d) => { drag = d; el.classList.add("mux--dragging", "mux--drag-" + d.kind); },      // the pictures inside a window must not catch the pointer (split.css)
+      accept: (w, _d, at) => { const d = dropAt(w, at); if (d) mark(w, d); else unmark(w); return !!d; },
+      leave: (w) => unmark(w),
+      drop: (w, dr, at) => { const d = dropAt(w, at); endDrag(); if (d) dropped(w, d, dr); },
+      end: () => { if (drag) endDrag(); } };
+  }
+  function dropped(w, d, dr) {
+    if (dr.kind === "chat") { cb.onChatDrop(dr.id, w.id, d.kind === "strip" ? "" : d.side); return; }
+    if (d.kind === "strip") { if (dr.kind === "tab") cb.onTabMove(dr.id, w.id, d.before); else cb.onMerge(dr.id, w.id); }
+    else if (dr.kind === "tab") cb.onTabSplit(dr.id, w.id, d.side);
+    else cb.onWinMove(dr.id, w.id, d.side);
   }
   /**
    * Where a drop on window w would go, or null (nowhere): { kind: "strip", before: chat id | null } over the tab strip, { kind: "side", side } over the rest.
@@ -211,14 +215,13 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
       for (const r of run.rows) {
       const on = r.id === g.active;
       if (shut && !on) continue;
-      const t = h("div", { class: "ctab" + (on ? " on" : "") + (grouped ? " ctab--grp" : ""), role: "tab", tabindex: "0", draggable: "true", "data-id": r.id, "aria-selected": String(on), title: r.title + (r.sub ? " · " + r.sub : ""), onClick: () => cb.onTabSelect(r.id) },
+      const t = h("div", { class: "ctab" + (on ? " on" : "") + (grouped ? " ctab--grp" : ""), role: "tab", tabindex: "0", "data-id": r.id, "aria-selected": String(on), title: r.title + (r.sub ? " · " + r.sub : ""), onClick: () => cb.onTabSelect(r.id) },
         chatDot(r.dot, r.s || r.cwd), h("span", { class: "ctab-t" }, r.title), r.loc ? locTag(r.loc) : null,
         many ? h("button", { class: "ctab-x", type: "button", title: "Close this tab", "aria-label": "Close " + r.title, onClick: (e) => { e.stopPropagation(); cb.onTabClose(r.id); } }, icon("x", 12)) : null);
       t.style.setProperty("--tc", r.pc);      // the tab's outline is its project's colour
       if (grouped) withPc(t, run.pc);
       t.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === t) { e.preventDefault(); cb.onTabSelect(r.id); } });
-      t.addEventListener("dragstart", (e) => { e.stopPropagation(); startDrag(e, { kind: "tab", id: r.id }, t); t.classList.add("ctab--dragging"); });
-      t.addEventListener("dragend", () => { t.classList.remove("ctab--dragging"); endDrag(); });
+      dragSource(t, pdrag(() => ({ kind: "tab", id: r.id }), () => r.title, null));
       w.ctabs.append(t);
       }
     }

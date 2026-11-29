@@ -53,7 +53,6 @@
 .as-k { font-size: 12.5px; color: var(--tx2); }
 .sb-add:hover { color: var(--tx); }
 .sb-block + .sb-block { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 2px; }
-.sec--movable { cursor: grab; }
 .sec-move { margin-left: auto; }
 .srv { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 8px; border-radius: 8px; color: var(--tx2); text-decoration: none; }
 .srv:hover { background: var(--bg2); color: var(--tx); }
@@ -111,6 +110,10 @@
 .sb-sec-tools { display: inline-flex; align-items: center; gap: 4px; }
 button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; border-radius: 6px; }
 .sb-reorder.on { color: var(--acc); }
+/* Reorder is the touch way to move projects and sections: with a mouse they are dragged (lib/pointerDrag.js), so the button shows only on a phone-wide
+   window or a touch screen (build choice). Once on, it stays until Done, so it can always be closed. */
+@media (min-width: 900px) { .sb-reorder:not(.on) { display: none; } }
+@media (min-width: 900px) and (pointer: coarse) { .sb-reorder:not(.on) { display: inline-block; } }
 .sb-live { height: 20px; padding: 0 7px; display: inline-flex; align-items: center; font-size: 11.5px; line-height: 1; }      /* a small pill, the height of the section title, on or off */
 .sb-live.on { color: color-mix(in srgb, var(--live) 70%, var(--tx)); font-weight: 600; box-shadow: inset 0 0 0 1px var(--live); }   /* the text is a little darker than the ring: --live alone is 4.3:1 on the light theme */
 .nav-wrap { position: relative; }
@@ -128,9 +131,11 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .ph-move { display: inline-flex; gap: 2px; }
 .pm:disabled { opacity: .3; cursor: default; }
 .pm--up svg { transform: rotate(180deg); }
-.ph--movable[draggable="true"] { cursor: grab; }
-.ph--drag { opacity: .5; }
-.ph--over { box-shadow: 0 -2px 0 var(--acc); }
+/* dragging (lib/pointerDrag.js): the row being moved fades, the row under the pointer shows a line where it will land */
+@media (pointer: fine) { .ph--movable, .ph--movable .ph-name, .sb-sec[data-dnd], .srv-row[data-dnd], .srv-row[data-dnd] .srv, .srv--home[data-dnd], .srv-folder[data-dnd] .srv-hid { cursor: grab; } }
+.dnd-src { opacity: .5; }
+.ph.dnd-over--before, .sb-sec.dnd-over--before { box-shadow: 0 -2px 0 var(--acc); }
+.ph.dnd-over--after, .sb-sec.dnd-over--after { box-shadow: 0 2px 0 var(--acc); }
 .sb-newproj { display: flex; flex-direction: column; gap: 4px; padding: 4px 6px 8px; }
 .sb-newproj-in { height: 32px; padding: 0 10px; border-radius: 8px; border: 1.5px solid var(--acc); background: var(--bg1); color: var(--tx); font: inherit; font-size: 13.5px; }
 .sb-newproj-m { font-size: 11.5px; color: var(--tx3); }
@@ -162,9 +167,9 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 @media (max-width: 899px) and (hover: none) { .srv-fx { width: 44px; height: 44px; } .srv-hid { min-height: 44px; } }
 .srv-row--in { padding-left: 14px; }      /* a server inside a folder (folders can sit anywhere now, so "after a folder" no longer means "in it") */
 .srv-empty { padding: 4px 10px 6px 30px; font-size: 12px; color: var(--tx3); font-style: italic; }
-.srv-row[draggable="true"], .srv--home[draggable="true"], .srv-folder[draggable="true"] { cursor: grab; }
-.srv-row.ph--over, .srv-folder.ph--over, .srv--home.ph--over { box-shadow: inset 0 2px 0 var(--acc); border-radius: 6px; }
-.srv-folder.ph--over { background: color-mix(in srgb, var(--acc) 12%, transparent); box-shadow: none; outline: 1px dashed var(--acc); }
+.srv-row.dnd-over--before, .srv--home.dnd-over--before, .srv-folder.dnd-over--before { box-shadow: inset 0 2px 0 var(--acc); border-radius: 6px; }
+.srv-row.dnd-over--after, .srv--home.dnd-over--after, .srv-folder.dnd-over--after { box-shadow: inset 0 -2px 0 var(--acc); border-radius: 6px; }
+.srv-folder.dnd-into { background: color-mix(in srgb, var(--acc) 12%, transparent); box-shadow: none; outline: 1px dashed var(--acc); }      /* an SSH host dropped here goes into the folder */
 /* each section's body: stretched or tucked by the grip under it, scrolls inside */
 .sb-body { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 .sb-body--short { overscroll-behavior: contain; mask-image: linear-gradient(to bottom, black calc(100% - 14px), transparent); }

@@ -5,6 +5,7 @@ import { icon } from "../lib/icons.js";
 import { createTabContent } from "./tabContent.js";
 import { readSplit, panesOf, moveTab, layoutOf, zonesOf, slotOf, dragRatio, keyRatio, clampPx, MIN_PANE, RATIO, SLOTS, SLOT_LABEL, SIDE_BY_SIDE_MIN } from "../lib/panelSplit.js";
 import { menu } from "../components.js";
+import { dragSource, dropZone } from "../lib/pointerDrag.js";
 
 const TABS = [["context", "Context"], ["files", "Files"], ["web", "Browser"], ["terminals", "Terminals"], ["process", "Process"]];      // "Browser" is the live in-app browser
 
@@ -36,13 +37,12 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
   const sep = (cls, orient, label) => h("div", { class: cls, role: "separator", "aria-orientation": orient, tabindex: "0", "aria-label": label, title: "Drag to resize, double click to reset", "aria-valuemin": "20", "aria-valuemax": "80" });
   const hdiv = sep("pane-div", "horizontal", "Resize the top and bottom rows"), vdT = sep("pane-vdiv", "vertical", "Resize the two panes in the top row"), vdB = sep("pane-vdiv", "vertical", "Resize the two panes in the bottom row");
   const rowT = h("div", { class: "prow prow--top" }, P.tl.el, vdT, P.tr.el), rowB = h("div", { class: "prow prow--bottom" }, P.bl.el, vdB, P.br.el);
-  let dragging = false, pending = false, dragId = "";
-  const zones = {};
+  // A tab is dragged with the mouse (lib/pointerDrag.js): once it moves, four drop zones cover the panel's four places; letting go over one puts the tab there.
+  let dragging = false, pending = false;
+  const zones = {}, group = "ptab-" + idBase;
   for (const s of SLOTS) {
     const z = zones[s] = h("div", { class: "pane-drop", hidden: true }, h("span", null));
-    z.addEventListener("dragover", (e) => { if (!dragId) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; z.classList.add("on"); });
-    z.addEventListener("dragleave", () => z.classList.remove("on"));
-    z.addEventListener("drop", (e) => { e.preventDefault(); const id = dragId; endDrag(); if (id) place(id, s); });
+    dropZone(z, group, s);
   }
   el.append(rowT, hdiv, rowB, ...SLOTS.map((s) => zones[s]));
 
@@ -61,24 +61,22 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
     menu(anchor, [{ title: "Move this tab to" }, ...SLOTS.filter((s) => s !== slot).map((s) => ({ label: cap(SLOT_LABEL[s]), value: s, hint: now[s].length ? "joins its tabs" : "new pane" }))], (it) => place(id, it.value));
   }
   function endDrag() {
-    dragging = false; dragId = ""; el.classList.remove("panel--dragging"); for (const s of SLOTS) { zones[s].classList.remove("on"); zones[s].hidden = true; }
+    dragging = false; el.classList.remove("panel--dragging"); for (const s of SLOTS) { zones[s].classList.remove("on"); zones[s].hidden = true; }
     if (pending) { pending = false; redraw(); }
   }
-  addEventListener("dragend", () => { if (dragging) endDrag(); }, true); addEventListener("drop", () => { if (dragging) setTimeout(() => dragging && endDrag(), 0); }, true);
-  function startDrag(id, e) {
-    dragId = id; try { e.dataTransfer.setData("application/x-byx-tab", id); e.dataTransfer.effectAllowed = "move"; } catch { /* ignore */ }
-    setTimeout(() => {                                // after the browser has taken its drag image, so the overlay cannot cancel the drag
-      if (!dragId) return;
-      dragging = true; el.classList.add("panel--dragging");
-      const zs = zonesOf(split, ids), now = panesOf(split, ids), cur = slotOf(split, dragId);
-      for (const s of SLOTS) {
-        const z = zones[s], r = zs[s];
-        z.style.cssText = "left:calc(" + r.left + "% + 4px);top:calc(" + r.top + "% + 4px);width:calc(" + r.width + "% - 8px);height:calc(" + r.height + "% - 8px)";      // inset 4px so neighbouring zones do not touch
-        z.firstChild.textContent = s === cur ? "Keep it here" : now[s].length ? "Add it to the " + SLOT_LABEL[s] + " tabs" : "Split: show it in the " + SLOT_LABEL[s];
-        z.hidden = false;
-      }
-    }, 0);
+  function startDrag(id) {
+    dragging = true; el.classList.add("panel--dragging");
+    const zs = zonesOf(split, ids), now = panesOf(split, ids), cur = slotOf(split, id);
+    for (const s of SLOTS) {
+      const z = zones[s], r = zs[s];
+      z.style.cssText = "left:calc(" + r.left + "% + 4px);top:calc(" + r.top + "% + 4px);width:calc(" + r.width + "% - 8px);height:calc(" + r.height + "% - 8px)";      // inset 4px so neighbouring zones do not touch
+      z.firstChild.textContent = s === cur ? "Keep it here" : now[s].length ? "Add it to the " + SLOT_LABEL[s] + " tabs" : "Split: show it in the " + SLOT_LABEL[s];
+      z.hidden = false;
+    }
   }
+  const tabDrag = (id, label) => ({ group, scope: "panel", payload: id, label: () => label, axis: "x",
+    start: () => startDrag(id), accept: (s, _id, at) => { for (const x of SLOTS) zones[x].classList.toggle("on", zones[x] === at.el); return true; },
+    leave: (s) => zones[s].classList.remove("on"), drop: (s, tid) => { endDrag(); place(tid, s); }, end: () => { if (dragging) endDrag(); } });
   // Each divider: a drag on the window while it lasts (not only through pointer capture), so it follows the pointer over the chat, an iframe or anything else.
   function wireDivider(div, vertical, rectOf, get, set) {
     const put = (r) => { const b = rectOf(); set(vertical ? clampPx(r, b.width, MIN_PANE.w) : clampPx(r, b.height, MIN_PANE.h)); };      // never a sliver
@@ -125,8 +123,8 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
     if (sig !== p.sig) {
       p.sig = sig; p.btns = new Map(); clear(p.tabs);
       for (const [id, label] of tabsOf) {
-        const b = h("button", { type: "button", role: "tab", draggable: "true", id: idBase + "-" + p.slot + "-" + id + "-" + (++uid), class: "ptab", "aria-controls": p.bodyId, title: "Drag to another part of the panel to split it", onClick: () => { p.active = id; redraw(); } }, label);
-        b.addEventListener("dragstart", (e) => startDrag(id, e)); p.tabs.append(b); p.btns.set(id, b);
+        const b = h("button", { type: "button", role: "tab", id: idBase + "-" + p.slot + "-" + id + "-" + (++uid), class: "ptab", "aria-controls": p.bodyId, title: "Drag to another part of the panel to split it", onClick: () => { p.active = id; redraw(); } }, label);
+        dragSource(b, tabDrag(id, label)); p.tabs.append(b); p.btns.set(id, b);
       }
     }
     for (const [id, b] of p.btns) {

@@ -8,7 +8,8 @@ import { projColor } from "../lib/projColor.js";
 import { EARLIER_ROUTE, earlierHash, earlierTitle, filterEarlierChats } from "../lib/earlierChats.js";
 import { RULES, termKey, earlierKey, setArchived, archivedChats, visibleEarlier, archivedEarlier, staleTermKeys, staleEarlierKeys, OLD_DAYS } from "../lib/archive.js";
 import { sectionOrder, moveSection, dropSection } from "../lib/layout.js";
-import { baseName, sessionTitle, relTime, shiftKey, moveBefore, startsHere } from "../lib/group.js";
+import { baseName, sessionTitle, relTime, shiftKey, placeKey, startsHere } from "../lib/group.js";
+import { dragSource, dropZone } from "../lib/pointerDrag.js";
 
 /** sb: the sidebar's state and actions (createSidebar in sidebar.js). */
 // "Custom colour…": the browser's own colour picker, opened beside the project's row. The colour is kept when the picker closes on a choice.
@@ -24,23 +25,21 @@ function pickColor(anchor, start, onPick) {
 }
 
 export function createSidebarGroups(sb) {
-  let secDrag = null, dragKey = null;                                               // what is being dragged: a section, a project
   let earlierAll = false;                                                           // Earlier chats past the first 12. Earlier chats and Archived fold like every section (sidebarToggles.js), folded by default
 
-  // Sections (Servers, Projects, Earlier chats, Archived): in Reorder mode each head shows up/down buttons and can be dragged onto another. The order is saved with the sidebar layout.
+  // Sections (Machines, Chats, Projects, Earlier chats, Archived): a section's head is dragged (mouse) onto another head to move the section there; in
+  // Reorder mode (touch, ui/sidebar.js) each head shows up/down buttons instead. The order is saved with the sidebar layout.
   const secOrder = () => sectionOrder(sb.layout().sectionOrder);
   const secMove = (id, label) => h("span", { class: "ph-move sec-move" },
     h("button", { class: "pm pm--up sec-up", type: "button", "aria-label": "Move the " + label + " section up", title: "Move the " + label + " section up", onClick: () => sb.setLayout({ sectionOrder: moveSection(secOrder(), sb.visibleSecs(), id, -1) }) }, icon("chevron", 15)),
     h("button", { class: "pm sec-dn", type: "button", "aria-label": "Move the " + label + " section down", title: "Move the " + label + " section down", onClick: () => sb.setLayout({ sectionOrder: moveSection(secOrder(), sb.visibleSecs(), id, 1) }) }, icon("chevron", 15)));
+  // The parts of the sidebar that move by drag share these: the drag holds the sidebar's redraws (sidebar.js) and draws it once at the end; the
+  // list scrolls when the pointer nears its edge.
+  const scrollerOf = (el) => () => { for (let x = el.parentNode; x && x.nodeType === 1; x = x.parentNode) if (x.classList.contains("sb-body") || x.classList.contains("sb-scroll")) return x; return null; };
   function dragSection(head, id) {
-    if (!sb.reorder() || sb.q()) return head;
-    head.draggable = true; head.classList.add("sec--movable");
-    head.addEventListener("dragstart", (e) => { secDrag = id; head.classList.add("ph--drag"); try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", id); } catch { /* ignore */ } });
-    head.addEventListener("dragend", () => { secDrag = null; head.classList.remove("ph--drag"); sb.scroll.querySelectorAll(".ph--over").forEach((x) => x.classList.remove("ph--over")); });
-    head.addEventListener("dragover", (e) => { if (secDrag && secDrag !== id) { e.preventDefault(); head.classList.add("ph--over"); } });
-    head.addEventListener("dragleave", () => head.classList.remove("ph--over"));
-    head.addEventListener("drop", (e) => { e.preventDefault(); head.classList.remove("ph--over"); if (secDrag && secDrag !== id) sb.setLayout({ sectionOrder: dropSection(secOrder(), secDrag, id) }); secDrag = null; });
-    return head;
+    if (sb.q()) return head;
+    dropZone(head, "section", id);    return dragSource(head, { group: "section", scope: "sidebar", payload: id, not: ".sb-sec-tools, .sb-add, .sec-move", label: () => (head.querySelector(".sec-title") || head).textContent, scroller: () => sb.scroll,
+      drop: (target, key, at) => sb.setLayout({ sectionOrder: placeKey(secOrder(), key, target, at.after) }), end: () => sb.redraw() });
   }
 
   // orderKeys: the project keys in screen order when this head can be moved (null for the non-project folders at the bottom).
@@ -65,13 +64,10 @@ export function createSidebarGroups(sb) {
         { label: "Custom colour…", value: "?", hint: "any colour" }, { label: "Default", value: "", hint: "the theme colour", selected: !cur }],
         (it) => (it.value === "?" ? pickColor(ph, cur || "#46d6c8", set) : set(it.value)));
     });
-    if (orderKeys && !sb.q()) {       // mouse: drag a project onto another to put it there
-      ph.draggable = true;
-      ph.addEventListener("dragstart", (e) => { dragKey = g.key; ph.classList.add("ph--drag"); try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", g.name); } catch { /* ignore */ } });
-      ph.addEventListener("dragend", () => { dragKey = null; ph.classList.remove("ph--drag"); sb.scroll.querySelectorAll(".ph--over").forEach((x) => x.classList.remove("ph--over")); });
-      ph.addEventListener("dragover", (e) => { if (dragKey && dragKey !== g.key) { e.preventDefault(); ph.classList.add("ph--over"); } });
-      ph.addEventListener("dragleave", () => ph.classList.remove("ph--over"));
-      ph.addEventListener("drop", (e) => { e.preventDefault(); ph.classList.remove("ph--over"); if (dragKey && dragKey !== g.key) move(moveBefore(orderKeys, dragKey, g.key)); dragKey = null; });
+    if (orderKeys && !sb.q()) {       // mouse: drag a project onto another to put it there (above it from its top half, below it from its bottom half); touch uses Reorder
+      dropZone(ph, "project", g.key);
+      dragSource(ph, { group: "project", scope: "sidebar", payload: g.key, not: ".pl, .ph-move", label: () => g.name, scroller: scrollerOf(ph),
+        drop: (target, key, at) => move(placeKey(orderKeys, key, target, at.after)), end: () => sb.redraw() });
     }
     return ph;
   }

@@ -52,7 +52,7 @@ const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { re
 function readSidebar(s) {
   const v = readJson(s), list = (x) => (Array.isArray(x) ? x.filter((k) => typeof k === "string") : []);
   const lay = readLayout(v);          // widths and the folded flag: only kept when they are real values
-  return { collapsed: list(v.collapsed), order: list(v.order), archived: list(v.archived), archivedSkills: list(v.archivedSkills), serverOrder: list(v.serverOrder), serverFolders: list(v.serverFolders), serverIn: list(v.serverIn), projectColors: list(v.projectColors), ...(Array.isArray(v.sectionOrder) ? { sectionOrder: sectionOrder(v.sectionOrder) } : {}),
+  return { collapsed: list(v.collapsed), order: list(v.order), archived: list(v.archived), archivedSkills: list(v.archivedSkills), serverOrder: list(v.serverOrder), serverFolders: list(v.serverFolders), serverIn: list(v.serverIn), projectColors: list(v.projectColors), machineOrder: list(v.machineOrder), ...(Array.isArray(v.sectionOrder) ? { sectionOrder: sectionOrder(v.sectionOrder) } : {}),
     ...(typeof v.width === "number" ? { width: lay.width } : {}), ...(typeof v.panelWidth === "number" ? { panelWidth: lay.panelWidth } : {}), ...(v.hidden === true ? { hidden: true } : {}) };
 }
 

@@ -209,7 +209,7 @@ const server = http.createServer(async (req, res) => {
   if (p === "/api/v2/accounts") return json(res, 200, { ok: true, accounts: [{ id: "default", kind: "claude", color: "#8b7bff", default: true, who: "you@example.com" }, { id: "work", kind: "claude", color: "#5db8ff", default: false, who: "work@example.com" }, { id: "spare", kind: "claude", color: "#ff8fb1", default: false }, { id: "glm", kind: "glm", color: "#ff9d5c", default: false }, ...(global.__prov || []).map((r) => ({ id: r.id, kind: "api", color: r.color, default: false, label: r.label, models: r.models, modelList: r.modelList }))] });
   if (p === "/api/v2/settings") return json(res, 200, { ok: true, settings: { accent: "#2bd373", ...(global.__notify ? { notify: global.__notify } : {}) } });
   if (p === "/api/projects") return json(res, 200, EMPTY ? { projects: [] } : { projects: [{ name: "byx", path: "C:\\Users\\you\\byx", branch: "main" }] });
-  if (p === "/api/servers") return json(res, 200, { servers: [] });
+  if (p === "/api/servers") return json(res, 200, { servers: process.env.BYX_FAKE_SERVERS === "1" ? [{ alias: "build-box" }, { alias: "lab-a" }, { alias: "lab-b" }] : [] });      // BYX_FAKE_SERVERS=1: three SSH hosts (test/v2-drag-browser.test.js drags them)
   // BYX_FAKE_LIBRARY=1: a filled Library (R15 screenshots): skills, MCP servers, agents, commands and prompts with neutral names. Off by default (parity shots unchanged).
   if (process.env.BYX_FAKE_LIBRARY === "1" && FAKE_LIB[p]) return json(res, 200, FAKE_LIB[p]);
   if (p === "/api/v2/attachments") return json(res, 200, { ok: true, data: {} });

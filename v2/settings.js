@@ -23,7 +23,7 @@ function validateNotify(v) {
 
 // Sidebar layout: which project groups are folded and the order the person dragged them into. Keys are normalised project paths.
 // archived / archivedSkills: chats and Library skills the person put away (hidden, never deleted), so they can run to the hundreds.
-const SIDEBAR_KEYS = ["collapsed", "order", "archived", "archivedSkills", "serverOrder", "serverFolders", "serverIn", "projectColors"];      // the last four: web/src/lib/sidebarPrefs.js
+const SIDEBAR_KEYS = ["collapsed", "order", "archived", "archivedSkills", "serverOrder", "serverFolders", "serverIn", "projectColors", "machineOrder"];      // serverOrder to projectColors: web/src/lib/sidebarPrefs.js; machineOrder: the Linked Servers' order (web/src/ui/sidebarMachines.js)
 const SIDEBAR_MAX = { archived: 3000, archivedSkills: 3000 };
 // Layout: how wide the sidebar and the details panel are (px, the same limits as web/src/lib/layout.js) and whether the sidebar is folded away.
 const SIDEBAR_WIDTHS = { width: [200, 420], panelWidth: [280, 1200] };

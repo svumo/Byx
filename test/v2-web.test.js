@@ -275,8 +275,8 @@ test("projects: applyOrder, shiftKey and moveBefore keep the saved order and nev
   const { applyOrder, shiftKey, moveBefore, projectItems } = await lib("group.js");
   const items = ["a", "b", "c", "d"].map((key) => ({ key }));
   assert.deepEqual(applyOrder(items, []).map((i) => i.key), ["a", "b", "c", "d"], "no saved order: default order");
-  assert.deepEqual(applyOrder(items, ["c", "a"]).map((i) => i.key), ["c", "a", "b", "d"], "saved keys first, new ones after in default order");
-  assert.deepEqual(applyOrder(items, ["gone", "d"]).map((i) => i.key), ["d", "a", "b", "c"], "a saved key that no longer exists is ignored");
+  assert.deepEqual(applyOrder(items, ["c", "a"]).map((i) => i.key), ["b", "d", "c", "a"], "keys the saved order does not know are new: on top in default order, then the saved ones");
+  assert.deepEqual(applyOrder(items, ["gone", "d"]).map((i) => i.key), ["a", "b", "c", "d"], "a saved key that no longer exists is ignored");
   assert.deepEqual(shiftKey(["a", "b", "c"], "b", -1), ["b", "a", "c"]);
   assert.deepEqual(shiftKey(["a", "b", "c"], "b", 1), ["a", "c", "b"]);
   assert.deepEqual(shiftKey(["a", "b", "c"], "a", -1), ["a", "b", "c"], "top stays at the top");
