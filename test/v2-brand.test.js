@@ -26,7 +26,7 @@ test("the in-console mark takes its colours from the theme tokens, never from a 
 test("the mark is shown beside New session, on the new-chat screen and on the pages the server renders", () => {
   assert.match(rd("web/src/ui/sidebar.js"), /sb-toprow[\s\S]{0,400}sb-brand[\s\S]{0,200}mark\([\s\S]{0,400}sb-new/, "the mark comes first in the row: left of New session");
   // R17: Settings (ui/settings.js) follows the concept's #prefs, which has no brand block; the version moves to Settings › Updates (R18).
-  assert.match(rd("web/src/ui/newChat.js"), /class: "hero" \}, lockup\(48\)/);
+  assert.match(rd("web/src/ui/newChat.js"), /class: "hero" \}, lockup\(46\)/);
   const { renderUnlock } = require("../unlock-page"), { renderTwofa } = require("../twofa-page");
   const u = renderUnlock({});
   assert.ok(u.includes('class="brandmark"') && u.indexOf("brandmark") < u.indexOf("<h1>"));

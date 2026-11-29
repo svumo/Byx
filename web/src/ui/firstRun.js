@@ -1,22 +1,25 @@
-// Byx Desktop's first run, on the New chat screen (spec 9): which of claude, codex and copilot this computer has (GET /api/v2/clis, src/desktop/clis.ts), each one found with its
-// version or not found with its official install command and link, "Check again", and the accounts the engine already knows (the table New chat uses). Desktop only:
-// newChat.js builds it when lib/firstRun.js firstRunOn() says so, which a Server's console never does. Nothing here installs a CLI or touches a login: a CLI signs in in its
-// own terminal, the first time a chat runs it. Everything the engine sends goes in as text.
+// The CLIs under New chat (spec 6.2): which of claude, codex and copilot this computer has (GET /api/v2/clis, src/desktop/clis.ts). Byx Desktop only: newChat.js builds it
+// when lib/firstRun.js firstRunOn() says so, which a Server's console never does (its engine has no such route).
+//   - First run (no chats yet, lib/firstRun.js isFirstRun): the three cards side by side, each found with its command and version, or not found with its official
+//     install command, Copy and Install page; whose sign-in it is; the accounts the engine knows with Manage; Check again with "Checked just now."
+//   - After that (compact): the short "CLIs on this computer" list, one row per CLI (version and accounts, or How to install, which opens the same command in place).
+// Nothing here installs a CLI or touches a login: a CLI signs in in its own terminal, the first time a chat runs it. Everything the engine sends goes in as text.
 import { h, clear } from "../lib/dom.js";
-import { button } from "../components.js";
+import { button, pill, kv, sec, item } from "../components.js";
 import { getJson } from "../lib/socket.js";
 import { accountList } from "../lib/accounts.js";
 import { toolName } from "../lib/loginsData.js";
 import { byxText } from "../lib/brand.js";
-import { cliCards, anyFound, osOf, openExternal } from "../lib/firstRun.js";
+import { cliCards, anyFound, osOf, openExternal, cliLine } from "../lib/firstRun.js";
 
 const URL_ = "/api/v2/clis";
 
-/** nav(hash): go to a screen. */
-export function createFirstRun({ nav = (hash) => { location.hash = hash; } } = {}) {
-  let cards = null, failed = false, busy = false, note = "";
+/** nav(hash): go to a screen. compact(): true once this computer has chats (the short list instead of the cards). */
+export function createFirstRun({ nav = (hash) => { location.hash = hash; }, compact = () => false } = {}) {
+  let cards = null, failed = false, busy = false, note = "", focusKind = "";
+  const open = new Set();      // the CLIs whose How to install is open in the short list
   const os = osOf();
-  const el = h("section", { class: "fr", "aria-label": "Set up" });
+  const el = h("section", { class: "frw", "aria-label": "CLIs on this computer" });
 
   async function load(fresh) {
     if (busy) return;
@@ -30,42 +33,54 @@ export function createFirstRun({ nav = (hash) => { location.hash = hash; } } = {
   async function copy(text, btn) {
     try { await navigator.clipboard.writeText(text); btn.textContent = "Copied"; } catch { btn.textContent = "Select and copy it"; }
   }
+  // the official command with Copy and Install page (a card's lower half, and the short list's How to install)
+  function how(c) {
+    const cp = button("Copy");
+    cp.addEventListener("click", () => copy(c.command, cp));
+    return [h("p", { class: "fr-how" }, "To use it, install it yourself from " + c.where + ":"),
+      h("code", { class: "field mono frcmd", title: c.command }, c.command),
+      h("div", { class: "chipsrow" }, cp, button("Install page", { variant: "ghost", title: c.link, onClick: () => { if (!openExternal(c.link)) note = "Open " + c.link + " in your browser."; draw(); } }))];
+  }
 
   function card(c) {
-    const kids = [h("div", { class: "acc-h" }, h("b", null, c.name), h("span", { class: "grow" }), h("span", { class: "st " + (c.found ? "fr-ok" : "st--idle") }, c.found ? "Found" : "Not found")),
-      h("div", { class: "kv" }, h("span", null, "Command"), h("b", { class: "mono" }, c.bin)),
-      h("div", { class: "kv" }, h("span", null, c.found ? "Version" : "Status"), h("b", null, c.found ? c.version || "not known" : "Not on this computer"))];
-    if (!c.found) {
-      const cp = button("Copy");
-      cp.addEventListener("click", () => copy(c.command, cp));
-      kids.push(h("p", { class: "set-p fr-how" }, "To use it, install it yourself from " + c.where + ":"),
-        h("code", { class: "mono fr-cmd" }, c.command),
-        h("div", { class: "prov-btns" }, cp, button("Install page", { variant: "ghost", title: c.link, onClick: () => { if (!openExternal(c.link)) note = "Open " + c.link + " in your browser."; draw(); } })));
-    }
-    return h("div", { class: "acc-card fr-card" + (c.found ? "" : " fr-card--missing") }, ...kids);
+    return h("div", { class: "card frc" + (c.found ? "" : " miss") },
+      h("div", { class: "frh" }, h("b", null, c.name), h("span", { class: "grow" }), pill(c.found ? "run" : "idle", c.found ? "Found" : "Not found")),
+      kv([["Command", h("span", { class: "mono" }, c.bin)], [c.found ? "Version" : "Status", c.found ? c.version || "not known" : "Not on this computer"]]),
+      ...(c.found ? [] : how(c)));
+  }
+
+  function row(c) {
+    const l = cliLine(c, accountList());
+    if (c.found) return [item(l.title, l.sub, pill("run", "Ready"))];
+    const on = open.has(c.kind);
+    const b = button("How to install", { onClick: () => { if (on) open.delete(c.kind); else open.add(c.kind); focusKind = c.kind; draw(); } });
+    b.setAttribute("aria-expanded", String(on)); b.dataset.cli = c.kind;
+    return [item(l.title, l.sub, b), on ? h("div", { class: "fr-hows" }, ...how(c)) : null];
   }
 
   function accounts() {
     const rows = accountList();
     if (!rows.length) return null;
-    return h("div", { class: "fr-acc" },
-      h("span", { class: "fr-acc-h" }, "Accounts"),
-      ...rows.map((a) => h("span", { class: "chip fr-acc-chip", title: a.kind === "api" ? "A provider added in Settings" : toolName(a.kind) }, h("span", { class: "dot", style: { background: a.color } }), a.label || a.id)),
-      h("a", { class: "linkbtn", href: "#/settings", onClick: (e) => { e.preventDefault(); nav("#/settings"); } }, "Manage"));
+    return h("div", { class: "fracc" },
+      h("span", { class: "fracc-h" }, "Accounts"),
+      ...rows.map((a) => h("span", { class: "tag", title: a.kind === "api" ? "A provider added in Settings" : toolName(a.kind) }, h("i", { class: "fracc-dot", "aria-hidden": "true", style: { background: a.color } }), a.label || a.id)),
+      h("a", { class: "linkbtn", href: "#/settings/accounts", onClick: (e) => { e.preventDefault(); nav("#/settings/accounts"); } }, "Manage"));
   }
 
   function draw() {
     clear(el);
-    const list = cards || [];
+    const list = cards || [], short = compact();
+    el.className = short ? "recent fr-short" : "frw";
     // Element.append writes a null as the text "null": the parts that are not shown are dropped first
-    el.append(...[h("h2", { class: "set-h fr-h" }, "CLIs on this computer"),
-      !cards && !failed ? h("p", { class: "set-p" }, "Looking for claude, codex and copilot…") : null,
-      cards && !anyFound(list) ? h("p", { class: "set-p" }, "None of the three CLIs is installed yet. A chat runs one of them, so install at least one, then press Check again.") : null,
-      list.length ? h("div", { class: "fr-cards" }, ...list.map(card)) : null,
+    el.append(...[sec("CLIs on this computer"),
+      !cards && !failed ? h("p", { class: "fr-p" }, "Looking for claude, codex and copilot…") : null,
+      cards && !anyFound(list) ? h("p", { class: "fr-p" }, "None of the three CLIs is installed yet. A chat runs one of them, so install at least one, then press Check again.") : null,
+      list.length ? (short ? h("div", { class: "card list" }, ...list.flatMap(row).filter(Boolean)) : h("div", { class: "frcards" }, ...list.map(card))) : null,
       // whose sign-in it is, said once: the CLI's own, in its own terminal (spec 9: nothing about signing in inside the chat)
-      h("p", { class: "set-p fr-note" }, ...byxText("Each CLI signs in its own way, in its own terminal, the first time you use it. That sign-in belongs to the CLI: Byx never sees, stores or sends it.")),
-      accounts(),
-      h("div", { class: "prov-btns" }, button("Check again", { onClick: () => load(true), disabled: busy }), note ? h("span", { class: "prov-note", role: "status" }, note) : null)].filter(Boolean));
+      short ? null : h("p", { class: "frnote" }, h("span", { class: "ic", "aria-hidden": "true" }, "i"), h("span", null, ...byxText("Each CLI signs in its own way, in its own terminal, the first time you use it. That sign-in belongs to the CLI: Byx never sees, stores or sends it."))),
+      short ? null : accounts(),
+      short && !note && anyFound(list) ? null : h("div", { class: "chipsrow fr-again" }, button("Check again", { onClick: () => load(true), disabled: busy }), note ? h("span", { class: "fr-p", role: "status" }, note) : null)].filter(Boolean));
+    if (focusKind) { const b = el.querySelector('[data-cli="' + focusKind + '"]'); focusKind = ""; if (b) b.focus(); }
   }
 
   draw(); load(false);

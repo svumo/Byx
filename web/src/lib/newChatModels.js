@@ -3,6 +3,7 @@
 // or a Claude Code terminal pointed at a provider added in Settings (which takes that provider's own model names, passed to `claude --model` as they are).
 
 import { accountModelList } from "./accounts.js";
+import { statusOf, sessionTitle, sessionProject, baseName, relTime } from "./group.js";
 
 export const MODELS = {
   claude: [["sonnet", "Sonnet 5.5"], ["fable", "Fable 5.1"], ["opus", "Opus 5.5"], ["haiku", "Haiku"]],
@@ -87,4 +88,42 @@ export function newChatMessage({ text = "", images = [], name = "", account, kin
   if (text) msg.text = text;
   if (images && images.length) msg.images = images;
   return msg;
+}
+
+// ---- what the New chat screen shows around the composer (spec 6.2)
+
+/** "Pick up where you left off": at most this many chats (build choice: 5). */
+export const PICKUP_MAX = 5;
+const PICKUP = { needs: [0, "need", "Needs you"], running: [1, "run", "Working"], ready: [2, "info", "Ready"] };
+const lastOf = (s) => (s && (s.lastAt || s.started)) || 0;
+/**
+ * The chats New chat offers to pick up: only those that are running, need you or are ready (finished while you were away), needs-you first, then
+ * working, then ready, each kind newest first; at most `max`. -> [{ id, title, sub, pill, word, status }] (pill: the components.pill state).
+ */
+export function pickUpChats(sessions, { projects = [], max = PICKUP_MAX, now = Date.now() } = {}) {
+  return (sessions || []).filter(Boolean).map((s) => ({ s, st: statusOf(s) })).filter((x) => PICKUP[x.st])
+    .sort((a, b) => PICKUP[a.st][0] - PICKUP[b.st][0] || lastOf(b.s) - lastOf(a.s))
+    .slice(0, Math.max(0, max))
+    .map(({ s, st }) => {
+      const p = sessionProject(s, projects), at = lastOf(s);
+      return { id: s.id, title: sessionTitle(s), sub: [p ? p.name : baseName(s.cwd) || "Default folder", s.acc || "", at ? relTime(at, now) : ""].filter(Boolean).join(" · "), pill: PICKUP[st][1], word: PICKUP[st][2], status: st };
+    });
+}
+
+/** The line under the chips while Desktop's first chat still needs its folder picked. */
+export const PICK_FIRST = "Pick the folder this chat works in first.";
+
+/**
+ * The chip row under the composer, per mode. mode: "desktop" for the desktop app, anything else for a Server's Web console.
+ * switching: Server switching is on (Desktop), so the machine chip is a menu. folderNeeded: Desktop's first chat has no folder yet. folder: the folder's name ("" = default).
+ * -> [{ key, label, menu, warn }]: machine, folder, worktree, permissions. Worktree and permissions are shown, not chosen, here (the chat's own mode chip changes them).
+ */
+export function contextChips({ mode, switching = false, folderNeeded = false, folder = "" } = {}) {
+  const desk = mode === "desktop";
+  return [
+    { key: "machine", label: desk ? "This computer" : "On the Server", menu: desk && !!switching, warn: false },
+    { key: "folder", label: desk && folderNeeded ? "Pick a folder" : "Folder: " + (folder || "Default folder"), menu: true, warn: desk && !!folderNeeded },
+    { key: "worktree", label: "Worktree off", menu: false, warn: false },
+    { key: "perm", label: "Permissions: ask", menu: false, warn: false },
+  ];
 }

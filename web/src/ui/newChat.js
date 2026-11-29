@@ -1,24 +1,30 @@
-// New chat: one big composer ("What should <project> work on?"), with Plan|Agent, model and account on the
-// composer, and folder / machine / worktree underneath. A new chat is always a Claude Code terminal: Start sends
+// New chat (spec 6.2, concept #new / #firstrun): the page header, the hero (the 46 px lockup and "What should <project> work on?"), the full composer with
+// Agent | Plan, model and account on it, and the chip row under it: where it runs, the folder, worktree, permissions (lib/newChatModels.js contextChips).
+// Below: "Pick up where you left off" (running / needs you / ready, at most 5: pickUpChats) and, on Byx Desktop, the CLIs (ui/firstRun.js: the three cards
+// while this computer has no chats yet, then a short list). A new chat is always a Claude Code terminal: Start sends
 // `v2_term_create` (account, folder, model, mode and the first message in one go) and opens the terminal chat it answers with.
 // Plan mode starts the terminal in plan mode. The model choices and the message shape live in lib/newChatModels.js.
 import { h, clear, put } from "../lib/dom.js";
-import { projColor } from "../lib/projColor.js";
 import { icon } from "../lib/icons.js";
-import { chip, segmented, menu, topbar } from "../components.js";
+import { chip, segmented, menu, topbar, tag, sec, card, pill } from "../components.js";
 import { createComposer } from "./composer.js";
 import { openFolderPicker } from "./folderPicker.js";
 import { lockup, byxText } from "../lib/brand.js";
 import { accountList, accountColor, accountOrDefault, baseName, projectOf } from "../lib/group.js";
 import { modelKind } from "../lib/accounts.js";
 import { LOCAL_ID, whereOptions, machineOf, startRefusal } from "../lib/machines.js";
-import { modelsFor, modelStorageKey, termModel, modelLabel as labelOf, newChatMessage, folderIssue, createStartTracker } from "../lib/newChatModels.js";
+import { modelsFor, modelStorageKey, termModel, modelLabel as labelOf, newChatMessage, folderIssue, createStartTracker, pickUpChats, contextChips, PICK_FIRST } from "../lib/newChatModels.js";
 import { transportMode } from "../lib/transport.js";
-import { firstRunOn, folderNeeded, noteFolderPicked } from "../lib/firstRun.js";
+import { firstRunOn, folderNeeded, noteFolderPicked, isFirstRun } from "../lib/firstRun.js";
 import { createFirstRun } from "./firstRun.js";
+import { termRows } from "../lib/termData.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 const store = () => { try { return globalThis.localStorage || null; } catch { return null; } };
+// The chats as rows (the app's state holds the terminals; a test may hand rows in directly)
+const chatsOf = (st) => (st && Array.isArray(st.sessions) ? st.sessions : termRows((st && st.v2terms) || []));
+// The full first run only once the terminal list has arrived and is empty (no flash of the cards while it loads)
+const firstRunNow = (st) => !!st && st.termsLoaded !== false && isFirstRun(transportMode(), chatsOf(st));
 
 // remoteStart(machine id, ask) -> Promise<{ ok, id } | { ok: false, error }>: a chat on a Linked Server (app.js, lib/machines.js createMachines startChat).
 export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = null }) {
@@ -36,17 +42,20 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
 
   const title = h("h1", { class: "hero-title" });
   const composer = createComposer({
-    hero: true, placeholder: "Describe a task",
+    hero: true, atButton: true, placeholder: "Describe a task. Paste screenshots. Type @ for a project or skill, / for commands.",
     onFlash: (k, t) => flash(k, t),
     attachTo: () => (where === LOCAL_ID ? { project: project || null } : null),      // the Attach sheet: the picked project, or everywhere (a Linked Server's attachments are its own)
     onSend: (p) => start(p),
   });
-  const ctxRow = h("div", { class: "hero-ctx" });
+  const ctxRow = h("div", { class: "hero-ctx chipsrow", role: "group", "aria-label": "Where this chat works" });
+  const pickLine = h("p", { class: "nc-pick", role: "status" });      // Desktop's first chat: "Pick the folder this chat works in first." until one is chosen
   const msg = h("div", { class: "hero-msg", role: "status" });
+  const pickUp = h("section", { class: "recent nc-pickup", "aria-label": "Pick up where you left off" });
   // Byx Desktop only (lib/firstRun.js): the CLI cards and accounts under the composer, and the first chat needs a folder picked on purpose. A Server's console has neither.
   const desktop = firstRunOn(transportMode());
-  const firstRun = desktop ? createFirstRun({ nav }) : null;
-  const el = h("section", { class: "newchat", "aria-label": "New chat" }, topbar("New chat"), h("div", { class: "nc-body" }, h("div", { class: "hero" }, lockup(48), title, composer.el, ctxRow, msg, firstRun ? firstRun.el : null)));
+  const firstRun = desktop ? createFirstRun({ nav, compact: () => !firstRunNow(getState()) }) : null;
+  const el = h("section", { class: "newchat", "aria-label": "New chat" }, topbar({ title: "New chat" }), h("div", { class: "nc-body" },
+    h("div", { class: "hero" }, lockup(46), title, h("div", { class: "nc-comp" }, composer.el, ctxRow, pickLine, msg)), pickUp, firstRun ? firstRun.el : null));
 
   function flash(kind, text) { msg.className = "hero-msg " + kind; msg.textContent = text; }
 
@@ -118,37 +127,47 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
 
   function drawCtx(st) {
     clear(ctxRow);
+    const need = folderNeeded(transportMode(), store());
+    pickLine.textContent = need ? PICK_FIRST : ""; pickLine.hidden = !need;
     const away = st.switching && where !== LOCAL_ID ? machineOf(st.machines, where) : null;
-    if (away) { put(ctxRow, whereChip(st), remoteFolderChip(away)); return; }      // a Linked Server: its own folders
     const proj = projectOf(project, st.projects), issue = st.projects.length ? folderIssue(project, st.projects) : "";     // a folder from an older visit that is not a project: said here, not at the first failed Start
+    const [mc, fc, wc, pc] = contextChips({ mode: transportMode(), switching: st.switching, folderNeeded: need, folder: proj ? proj.name : project ? baseName(project) : "" });
+    if (away) { put(ctxRow, whereChip(st, mc), remoteFolderChip(away)); return; }      // a Linked Server: its own folders
     put(ctxRow,
-      whereChip(st),
-      chip({ label: [folderNeeded(transportMode(), store()) ? "Pick a folder" : proj ? proj.name : project ? baseName(project) : "Default folder", " ", icon("chevron", 12)], dot: projColor(project || (proj && proj.name)), dotTitle: proj ? proj.name : null, title: project || "Your home folder", onClick: () => pickFolder() }),
-      project ? h("span", { class: "mono ctx-path" }, project) : null,
+      whereChip(st, mc),
+      tag(fc.label, { warn: fc.warn, title: project || "Your home folder", onClick: () => pickFolder() }),
       issue ? h("span", { class: "hero-msg err", role: "alert" }, issue) : null,
-      chip({ label: ["Worktree off"], title: "Run in a separate git worktree. Not available from this screen yet.", disabled: true }));
+      tag(wc.label, { title: "Run in a separate git worktree. Not available from this screen yet." }),
+      tag(pc.label, { title: "A new chat asks before it edits or runs anything. The mode chip in the chat changes it." }));
   }
-  // Where the chat runs. Without Server switching only This computer (the chip stays a plain label); with it, a menu of This computer and the Linked Servers.
-  function whereChip(st) {
+  // Where the chat runs: "On the Server" on a Server's console; on Desktop This computer, a menu of This computer and the Linked Servers when Server switching is on.
+  function whereChip(st, mc) {
     const m = st.switching && where !== LOCAL_ID ? machineOf(st.machines, where) : null;
     if (!m) where = LOCAL_ID;      // a Server that went away: back to This computer
-    if (!st.switching) return chip({ label: ["This computer"], title: "Where the chat runs.", disabled: true });
-    return chip({ label: [icon(m ? "server" : "desktop", 13), m ? m.name : "This computer", " ", icon("chevron", 12)], title: "Where the chat runs.",
+    if (!mc.menu) return tag(mc.label, { title: "Where the chat runs." });
+    return tag(m ? m.name : mc.label, { title: "Where the chat runs.",
       onClick: (e) => menu(e.currentTarget, [{ title: "Where the chat runs" }, ...whereOptions(getState().machines).map((o) => (o.ok ? { label: o.name, value: o.id, hint: o.hint, selected: o.id === where } : { note: o.name + " · " + o.hint }))],
         (it) => { if (it.value !== where) remoteProject = ""; where = it.value; flash("", ""); redraw(); }) });
   }
   // The folder on a Linked Server: its home folder or one of the projects it lists (names only; the Server turns a name into its own path)
   function remoteFolderChip(m) {
     if (remoteProject && !m.projects.includes(remoteProject)) remoteProject = "";
-    return chip({ label: [remoteProject || "Home folder", " ", icon("chevron", 12)], dot: remoteProject ? projColor(remoteProject) : null, title: "The folder on " + m.name + " the chat runs in",
+    return tag("Folder: " + (remoteProject || "Home folder"), { title: "The folder on " + m.name + " the chat runs in",
       onClick: (e) => menu(e.currentTarget, [{ title: "Folder on " + m.name }, { label: "Home folder", value: "~", selected: !remoteProject }, ...m.projects.map((p) => ({ label: p, value: p, selected: p === remoteProject }))],
         (it) => { remoteProject = it.value === "~" ? "" : it.value; redraw(); }) });
+  }
+  // "Pick up where you left off": the chats running, needing you or ready (lib/newChatModels.js pickUpChats), each opening its chat
+  function drawPickUp(rows) {
+    clear(pickUp); pickUp.hidden = !rows.length;
+    if (!rows.length) return;
+    pickUp.append(sec("Pick up where you left off"), card(rows.map((r) => h("a", { class: "li nc-pu", href: "#/sessions/" + encodeURIComponent(r.id) },
+      h("div", { class: "li-t" }, h("b", null, r.title), h("small", null, r.sub)), pill(r.pill, r.word))), { list: true }));
   }
   function pickFolder() {
     const st = getState();
     openFolderPicker({ projects: st.projects, projectsOnly: true, current: folderIssue(project, st.projects) ? "" : project, onPick: (p) => { project = p; ls.set("byx.v2.project", p); noteFolderPicked(store()); flash("", ""); redraw(); composer.focus(); } });
   }
-  function redraw() { lastSig = ""; const st = getState(); drawTitle(st); drawChips(); drawCtx(st); }
+  function redraw() { lastSig = ""; const st = getState(); drawTitle(st); drawChips(); drawCtx(st); drawPickUp(pickUpChats(chatsOf(st), { projects: st.projects })); }
   function drawTitle(st) {
     const proj = projectOf(project, st.projects);
     title.replaceChildren(...byxText("What should " + (proj ? proj.name : project ? baseName(project) : "Byx") + " work on?"));      // every Byx in the font, including a project that has the name in it
@@ -160,10 +179,12 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
       const key = "new:" + (st.route.project || "") + ":" + (st.route.fresh || "");
       if (key !== routeKey) { routeKey = key; if (st.route.project) { project = st.route.project; ls.set("byx.v2.project", project); noteFolderPicked(store()); } else if (st.route.fresh && !desktop) { project = ""; ls.set("byx.v2.project", ""); } where = LOCAL_ID; remoteProject = ""; composer.focus(); }      // New session starts in the default folder (Byx Desktop: in the last folder used, spec 9)
       if (st.conn !== "open" && tracker.abort()) ended("Lost the connection before the server answered. Check the sidebar before trying again: the chat may have been started.");
-      const sig = [key, project, account, mode, modelId(), accountList().length, st.projects.length, folderNeeded(transportMode(), store()), where, remoteProject, st.switching ? (st.machines || []).map((m) => m.id + ":" + m.name + ":" + m.status + ":" + m.projects.length).join(",") : ""].join("|");
-      if (firstRun && sig !== lastSig) firstRun.redraw();      // the accounts row follows the account table
+      const rows = pickUpChats(chatsOf(st), { projects: st.projects });
+      const sig = [key, project, account, mode, modelId(), accountList().length, st.projects.length, folderNeeded(transportMode(), store()), where, remoteProject, st.switching ? (st.machines || []).map((m) => m.id + ":" + m.name + ":" + m.status + ":" + m.projects.length).join(",") : "",
+        firstRunNow(st), rows.map((r) => r.id + ":" + r.status + ":" + r.title + ":" + r.sub).join(",")].join("|");
+      if (firstRun && sig !== lastSig) firstRun.redraw();      // the accounts row follows the account table; the cards turn into the short list once there is a chat
       if (sig === lastSig) return;               // nothing this screen shows changed: don't rebuild (keeps open menus anchored)
-      lastSig = sig; drawTitle(st); drawChips(); drawCtx(st);
+      lastSig = sig; drawTitle(st); drawChips(); drawCtx(st); drawPickUp(rows);
     },
     focus: () => composer.focus(),
     nav,

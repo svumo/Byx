@@ -1,35 +1,75 @@
-/* New chat: the hero, first run, folder picker. Moved unchanged from app.css (R3). */
+/* New chat (spec 6.2, concept #new / #firstrun): the hero, the chip row, Pick up where you left off, the CLIs (first-run cards or the short list), the folder sheet.
+   Colours come from tokens.css only. */
 /* ---- new chat */
-.nc-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; }
-.hero { width: min(720px, 100%); margin: auto; padding: 32px 20px; display: flex; flex-direction: column; gap: 18px; }
-.hero-title { margin: 0; text-align: center; font-size: 28px; line-height: 1.25; font-weight: 600; }
-.hero-ctx { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.ctx-path { color: var(--tx3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }
-.hero-msg { min-height: 20px; text-align: center; font-size: 13px; color: var(--tx3); }
+.newchat { display: flex; flex-direction: column; min-height: 0; }
+.nc-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 22px; padding: 0 20px 40px; }
+.newchat .hero { width: min(680px, 100%); display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 46px 0 0; }
+.newchat .hero .brand-lockup { margin: 0; }
+.hero-title { margin: 0; text-align: center; font: var(--t-hero); text-wrap: balance; }
+.nc-comp { width: 100%; display: flex; flex-direction: column; gap: 0; }
+.newchat .chipsrow { display: flex; gap: 6px; flex-wrap: wrap; }
+.hero-ctx { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.hero-ctx .tag { font-size: 12px; padding: 3px 9px; max-width: 100%; }
+.hero-ctx .tag:not(button) { color: var(--tx2); }
+.nc-pick { margin: 8px 0 0; text-align: center; color: var(--err); font: var(--t-small); }
+.nc-pick[hidden] { display: none; }
+.hero-msg { min-height: 20px; margin-top: 6px; text-align: center; font-size: 13px; color: var(--tx3); }
+.hero-msg:empty { min-height: 0; margin: 0; }
 .hero-msg.err { color: var(--err); }
-/* Byx Desktop's first run on New chat (ui/firstRun.js): the CLI cards, whose sign-in it is, the accounts */
-.fr { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; border-top: 1px solid var(--line); }
-.fr-h { font-size: 15px; }
-.fr-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
-.fr-card--missing { border-style: dashed; }
-.fr-ok { color: var(--live); }
-.fr-how { font-size: 12.5px; }
-.fr-cmd { display: block; padding: 6px 8px; border-radius: var(--r-s); background: var(--bg3); font-size: 11.5px; overflow-wrap: anywhere; user-select: all; }
-.fr-note { font-size: 12.5px; color: var(--tx3); }
-.fr-acc { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; color: var(--tx3); }
-.fr-acc-h { margin-right: 2px; }
+.hero-ctx .hero-msg { margin: 0; min-height: 0; flex-basis: 100%; }
+/* Pick up where you left off, and the short CLI list: item rows in one card */
+.newchat .recent { width: min(680px, 100%); display: grid; gap: 8px; }
+.newchat .recent[hidden], .nc-pickup[hidden] { display: none; }
+a.li.nc-pu { color: inherit; text-decoration: none; }
+a.li.nc-pu:hover { background: var(--bg2); }
+a.li.nc-pu:first-child { border-radius: 12px 12px 0 0; }
+a.li.nc-pu:last-child { border-radius: 0 0 12px 12px; }
+a.li.nc-pu:only-child { border-radius: 12px; }
+.li .li-t b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.li .li-t small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fr-hows { display: grid; gap: 8px; padding: 0 14px 12px; }
 
-/* ---- folder picker */
-.fp-list { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; }
-.fp-list .sec-title { padding: 10px 4px 2px; }
-.fp-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 6px 12px; border-radius: 10px; border: 1.5px solid transparent; background: none; color: var(--tx2); text-align: left; cursor: pointer; }
-.fp-row:hover { background: var(--bg2); }
-.fp-row.on { border-color: var(--run); background: var(--accbg); color: var(--tx); }
-.fp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
-.fp-main b { color: var(--tx); font-weight: 500; }
-.fp-main small { font-size: 11.5px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Byx Desktop's first run (ui/firstRun.js): three CLI cards, whose sign-in it is, the accounts, Check again */
+.frw { width: min(880px, 100%); display: grid; gap: 12px; }
+.frcards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.frc { padding: 12px 14px; display: grid; gap: 8px; align-content: start; }
+.frc.miss { background: var(--bg0); border-style: dashed; }
+.frh { display: flex; align-items: center; gap: 8px; }
+.frh b { font-weight: 600; }
+.frc .kv { grid-template-columns: 62px minmax(0, 1fr); }
+.fr-how, .fr-p { margin: 0; font: var(--t-small); color: var(--tx2); }
+.frcmd { display: block; height: auto; padding: 6px 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 11.5px/1.5 var(--mono); user-select: all; }
+.frnote { margin: 0; font: var(--t-small); color: var(--tx2); display: flex; gap: 8px; align-items: flex-start; }
+.frnote .ic { width: 22px; height: 22px; border-radius: 6px; flex: none; display: grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--info); background: var(--infobg); }
+.fracc { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font: var(--t-small); }
+.fracc-h { font-size: 11px; letter-spacing: var(--t-cap-ls); text-transform: uppercase; color: var(--tx3); font-weight: 600; }
+.fracc .tag { font-size: 12px; padding: 2px 9px; }
+.fracc-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: block; }
+.fracc .linkbtn { color: var(--accl); font-weight: 600; font-size: 12.5px; text-decoration: none; }
+.fr-again { align-items: center; }
 
+/* ---- folder sheet ("Choose where to work") */
+.fp-sheet .sheet-body { display: grid; gap: 10px; }
+.fpl { display: grid; gap: 1px; max-height: 300px; overflow: auto; overscroll-behavior: contain; }
+.fph { font-size: 11px; letter-spacing: var(--t-cap-ls); text-transform: uppercase; color: var(--tx3); font-weight: 600; padding: 8px 10px 2px; }
+.fpr { display: grid; grid-template-columns: 18px minmax(0, 1fr) 16px; gap: 10px; align-items: center; width: 100%; min-height: 40px; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: var(--tx2); text-align: left; cursor: pointer; font: inherit; }
+.fpr:hover { background: var(--bg2); }
+.fpr.on { background: var(--bg3); color: var(--tx); }
+.fpr.on svg:last-child { color: var(--accl); }
+.fpm { display: grid; min-width: 0; line-height: 1.3; }
+.fpm b { color: var(--tx); font-weight: 500; font-size: 13px; }
+.fpm small { font-size: 11.5px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-note { margin: 0; font-size: 12px; color: var(--tx3); }
+
+/* ---- the project picker box (ui/projectPicker.js, concept #states Pickers): the concept's surface and heading. Base rules are in components.css (R22 moves these there) */
+.ppk { background: var(--bg1); width: 236px; gap: 5px; }
+.ppk-h { font-size: 11px; letter-spacing: var(--t-cap-ls); text-transform: uppercase; font-weight: 600; padding: 2px 4px 0; }
+
+@media (max-width: 1099px) { .frcards { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 899px) {
-  .hero { padding: 20px 14px; }
-  .hero-title { font-size: 24px; }
+  .nc-body { padding: 0 14px 28px; gap: 18px; }
+  .newchat .hero { padding-top: 24px; }
+  .hero-title { font-size: 22px; }
+  .fpr { min-height: 48px; }
+  .hero-ctx .tag { min-height: 32px; }
 }

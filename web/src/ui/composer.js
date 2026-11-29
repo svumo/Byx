@@ -26,7 +26,7 @@ export const setAttachOpener = (fn) => { attachOpener = fn; };
  * attachTo: what the Attach sheet attaches to (the chat, or on New chat the picked project); without it "+ Attach" adds a picture.
  * Returns { el, chipsEl, focus, setRunning, setBusy, getText, setText, clear, hasContent, insertText, menus }.
  */
-export function createComposer({ placeholder, hero, onSend, onFlash, slashTool = null, attachTo = null }) {
+export function createComposer({ placeholder, hero, onSend, onFlash, slashTool = null, attachTo = null, atButton = false }) {
   let images = [], running = false;
   const ta = h("textarea", { class: "ta", name: "message", rows: hero ? 4 : 1, placeholder, "aria-label": "Message" });
   const previews = h("div", { class: "previews imgs", "aria-label": "Pictures to send" });
@@ -35,7 +35,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
   const attach = h("button", { class: "btn ghost c-att", type: "button", "aria-label": "Attach", "aria-haspopup": attachTo ? "menu" : null,
     title: attachTo ? "Attach skills, memory, projects or a picture" : "Attach a picture (or paste one)", onClick: (e) => openAttach(e.currentTarget) },
     h("span", { "aria-hidden": "true" }, "+"), h("span", { class: "c-attl" }, " Attach"));
-  const atBtn = slashTool ? h("button", { class: "btn ghost c-at", type: "button", "aria-label": "Mention a project, skill, host or agent", title: "Mention (@)", onClick: () => mention.open() }, "@") : null;      // the @ and / buttons are a chat's (concept); typing @ opens the menu everywhere
+  const atBtn = slashTool || atButton ? h("button", { class: "btn ghost c-at", type: "button", "aria-label": "Mention a project, skill, host or agent", title: "Mention (@)", onClick: () => mention.open() }, "@") : null;      // the @ and / buttons are a chat's (concept); New chat asks for @ too (atButton, concept #new); typing @ opens the menu everywhere
   const slBtn = slashTool ? h("button", { class: "btn ghost c-sl", type: "button", "aria-label": "Commands", title: "Commands (/)", onClick: () => slash && slash.open() }, "/") : null;
   const hint = h("span", { class: "chint" }, hintText(false));
   const send = h("button", { class: "send sendbtn", type: "button", "aria-label": "Send", title: "Send" }, icon("send", 16));
