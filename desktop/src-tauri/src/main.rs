@@ -64,6 +64,8 @@ fn build_window(app: &AppHandle, focused: bool) -> Option<tauri::WebviewWindow> 
         .on_navigation(|url| policy::is_app_url(url.scheme(), url.host_str()))
         // no second window, ever (window.open, target=_blank): the console sends external links to open_external instead (web/src/lib/firstRun.js)
         .on_new_window(|_, _| NewWindowResponse::Deny)
+        // files dragged from Explorer / Finder reach the page as HTML drag events (the composer attaches them); Tauri's own drop handler would swallow them on Windows
+        .disable_drag_drop_handler()
         .build()
         .ok()
 }

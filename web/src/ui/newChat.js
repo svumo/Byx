@@ -44,10 +44,14 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
 
   const title = h("h1", { class: "hero-title" });
   const composer = createComposer({
-    hero: true, atButton: true, placeholder: "Describe a task. Paste screenshots. Type @ for a project or skill, / for commands.",
+    hero: true, atButton: true, placeholder: "Describe a task. Paste or drop screenshots and files. Type @ for a project or skill, / for commands.",
     slashTool: () => slashTool(),      // the / button and menu, as in a chat: the commands and skills of the tool this chat will start (a picked one goes at the start of the first message)
     onFlash: (k, t) => flash(k, t),
     attachTo: () => (where === LOCAL_ID ? { project: project || null } : null),      // the Attach sheet: the picked project, or everywhere (a Linked Server's attachments are its own)
+    // Files are uploaded before the chat exists ("new"); the engine moves them into the chat's folder when it is made. A Linked Server takes pictures only:
+    // its chats are started over that Server's own socket, and an upload to it is not built yet.
+    uploadTo: () => (where === LOCAL_ID ? "new" : null),
+    noFilesWhy: () => "Files can't be sent to a chat on a Linked Server yet. Pictures can: paste or attach them.",
     onSend: (p) => start(p),
   });
   const ctxRow = h("div", { class: "hero-ctx chipsrow", role: "group", "aria-label": "Where this chat works" });
@@ -58,7 +62,9 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   // A Server's console keeps its default folder and shows only the short list of the Server's own CLIs.
   const desktop = firstRunOn(transportMode());
   const firstRun = createFirstRun({ nav, where: desktop ? "this computer" : "this Server", compact: () => !desktop || !firstRunNow(getState()) });
-  const el = h("section", { class: "newchat", "aria-label": "New chat" }, topbar({ title: "New chat" }), h("div", { class: "nc-body" },
+  const ncBody = h("div", { class: "nc-body" });
+  composer.dropOn(ncBody);      // files dropped anywhere on the page are attached to the first message
+  const el = h("section", { class: "newchat", "aria-label": "New chat" }, topbar({ title: "New chat" }), put(ncBody,
     h("div", { class: "hero" }, lockup(46), title, h("div", { class: "nc-comp" }, composer.el, ctxRow, pickLine, msg)), pickUp, firstRun.el));
 
   function flash(kind, text) { msg.className = "hero-msg " + kind; msg.textContent = text; }
@@ -70,21 +76,21 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   let settling = false, giveUp = 0;
   function ended(failText) { clearTimeout(giveUp); settling = false; composer.setBusy(false); if (failText) flash("err", failText); }
 
-  function start({ text, images }) {
+  function start({ text, images, files = [] }) {
     if (settling) { flash("", "Still starting your chat, one moment…"); return; }
     const st = getState();
     let name = text.replace(/\s+/g, " ").trim();
     if (name.length > 40) name = name.slice(0, 40).replace(/\s\S*$/, "") + "…";
-    const sc = checkSlash(slashTool(), text, { images: (images || []).length });      // a first message that is a /command the chat cannot run (lib/slashData.js), as in a chat
+    const sc = checkSlash(slashTool(), text, { images: (images || []).length, files: (files || []).length });      // a first message that is a /command the chat cannot run (lib/slashData.js), as in a chat
     if (!sc.ok) { flash("err", sc.why); return; }
-    if (where !== LOCAL_ID) { startRemote(st, { text, images, name }); return; }
+    if (where !== LOCAL_ID) { if (files.length) { flash("err", "Files can't be sent to a chat on a Linked Server yet. Remove them, or pick This computer."); return; } startRemote(st, { text, images, name }); return; }
     if (folderNeeded(transportMode(), store())) { flash("err", "Pick the folder this chat works in first."); pickFolder(); return; }      // this computer's first chat needs a folder picked on purpose
     const issue = st.projects.length ? folderIssue(project, st.projects) : "";
     if (issue) { flash("err", issue); return; }
     account = pick();
     const b = tracker.begin({ text, images });
     if (b.busy) { flash("", "Still starting your chat, one moment…"); return; }
-    let out; try { out = newChatMessage({ text, images, name, account, kind: kind(), project, model: modelId(), plan: mode === "plan", rid: b.rid }); } catch (e) { tracker.abort(); flash("err", e.message); return; }
+    let out; try { out = newChatMessage({ text, images, files, name, account, kind: kind(), project, model: modelId(), plan: mode === "plan", rid: b.rid }); } catch (e) { tracker.abort(); flash("err", e.message); return; }
     composer.setBusy(true); flash("", "Starting…");
     giveUp = setTimeout(() => { if (tracker.expire()) ended("The server did not answer. Check the sidebar before trying again: the chat may have been started."); }, 20500);
     if (!ws.send(out)) { tracker.abort(); ended("Not connected to the server. Try again in a moment."); }

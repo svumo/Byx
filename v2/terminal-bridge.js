@@ -32,6 +32,7 @@ const { statusOf, createSummaries } = require("../src/terminals/bridge/status.ts
 const { createOps } = require("../src/terminals/bridge/ops.ts");                            // send, attach a picture, stop a turn, answer, resume, stop
 const { createCreate, allowedFolder } = require("../src/terminals/bridge/create.ts");       // a new chat, Continue in Claude Code, Carry on in a new chat
 const { createImages } = require("../src/terminals/bridge/images.ts");                      // chat images
+const { createFiles } = require("../src/terminals/bridge/files.ts");                        // files attached to a message (any type), uploaded first
 const { createHttp } = require("../src/terminals/bridge/http.ts");                          // /api/v2/term*
 
 const ID = /^t\d{1,8}$/;
@@ -64,6 +65,7 @@ function createBridge(o) {
 
   const { summaryOf, pushFor } = createSummaries({ terms, told, sn, projectOf, push, now, log });      // the summary every list shows, and when a change is worth a notification
   const images = createImages({ dataDir, now, bad });
+  const files = createFiles({ dataDir: dataDir || "", now, bad, log });
   // ---- watchers: one per terminal terminals.js knows about
   function watcherFor(id) {
     let w = W.get(id); if (w) return w;
@@ -220,14 +222,14 @@ function createBridge(o) {
   }
 
   // ---- the operations on a running chat (src/terminals/bridge/ops.ts) and starting one (create.ts). Each returns the ws reply (without rid) or throws a BridgeError.
-  const { opSend, opAttachImage, opInterrupt, opAnswer, opResume, opStop } = createOps({ terms, sn, notes, restarts, formOpts, now, sleep, interruptMs, forceWaitMs, bad, need, update, serial, images });
-  const { opCreate, continueOnce, carryOnce, syncedOnce } = createCreate({ terms, home, projScan, projectOf, attachments, notes, earlierHistory, synced, log, now, bad, git, wtRoot, dirExists, creatable, defaultAccount, accountRows, images, serial, watcherFor, update, need, snapshotOf });
+  const { opSend, opAttachImage, opInterrupt, opAnswer, opResume, opStop } = createOps({ terms, sn, notes, restarts, formOpts, now, sleep, interruptMs, forceWaitMs, bad, need, update, serial, images, files });
+  const { opCreate, continueOnce, carryOnce, syncedOnce } = createCreate({ terms, home, projScan, projectOf, attachments, notes, earlierHistory, synced, log, now, bad, git, wtRoot, dirExists, creatable, defaultAccount, accountRows, images, files, serial, watcherFor, update, need, snapshotOf });
 
   // ---- ws: the v2_term_* messages, one handler per type (v2/term-ws.js, typed against src/protocol.ts). ctx = { reply, login, ws? }; a request's rid is echoed on every direct reply.
   const { handleWs } = createTermWs({ W, terms, need, snapshot, summaries, capacity, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opModel, opMode, opProject, bad, BridgeError, CODES, log });
 
   // ---- HTTP (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed): src/terminals/bridge/http.ts
-  const { handleApi } = createHttp({ dataDir, summaries, capacity, accountRows, modeList, snapshot, BridgeError });
+  const { handleApi } = createHttp({ dataDir, files, hasChat: (id) => !!terms.get(id), summaries, capacity, accountRows, modeList, snapshot, BridgeError });
 
   return { start, stop, tick, chats, attachmentsChanged, pendingNotes, handleWs, handleApi, snapshot, summaries, continueSynced: syncedOnce, _W: W, _told: told, _parseDialog: parseDialog };
 }

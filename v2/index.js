@@ -61,6 +61,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   const readJson = (req, max = 65536) => readBody(req, { limit: max });                  // rejects with code too_large (413) or bad_json (400); see http-kit.js
   const loginOf = (req) => String(req.headers["tailscale-user-login"] || "").toLowerCase();
   const needPost = (req, res) => needPostKit(req, res, writeAllowed, sendJson);              // POST only, and writeAllowed (http-kit.js); handed to every module below
+  const needUpload = (req, res) => needPostKit(req, res, (r) => writeAllowed(r, /^application\/octet-stream$/i), sendJson);      // the same, for a file's bytes (POST /api/v2/term-files)
 
   // The Files tab browses the folder the SERVER has on record for that terminal (terminals.js t.cwd); the page sends only a relative path.
   // SG-9: whole folders the explorer never opens, however they are reached (a link, a junction, a terminal started in or above them): see protectedDirs in v2/files.js. The one hole is
@@ -183,7 +184,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     if (files.matches(p)) return files.handleApi(req, res, url, { sendJson });       // read-only file explorer: before the bridge, which would answer any /api/v2/term/ path
     try {
       if (p.startsWith("/api/v2/push/")) return await push.handleApi(req, res, url, { readJson, needPost, loginOf, sendJson });   // D2
-      if (bridge && (p === "/api/v2/term" || p.startsWith("/api/v2/term/") || p.startsWith("/api/v2/term-images/"))) return await bridge.handleApi(req, res, url, { readJson, needPost, sendJson });   // D2
+      if (bridge && (p === "/api/v2/term" || p.startsWith("/api/v2/term/") || p.startsWith("/api/v2/term-images/") || p === "/api/v2/term-files" || p.startsWith("/api/v2/term-files/"))) return await bridge.handleApi(req, res, url, { readJson, needPost, needUpload, sendJson });   // D2
       if (await api.handle(req, res, url)) return;
       return sendJson(res, 404, { ok: false, error: "not found" });
     } catch (e) {

@@ -15,7 +15,7 @@ export function createFollowUps(v, { queueHost }) {
   // Put one queued message into the terminal. force: "Send now": the server presses Escape once if Claude is working, waits for it to stop, then sends (opSend in v2/terminal-bridge.js).
   function deliver(id, it, force) {
     (async () => {
-      const r = await v.ws.call({ type: "v2_term_send", id, text: it.text, images: it.images, ...(force ? { force: true } : {}) }, force ? 20000 : undefined);       // a forced send waits for Claude to stop first
+      const r = await v.ws.call({ type: "v2_term_send", id, text: it.text, images: it.images, ...(it.files && it.files.length ? { files: it.files } : {}), ...(force ? { force: true } : {}) }, force ? 20000 : undefined);       // a forced send waits for Claude to stop first
       if (r && r.type === "v2_term_ack" && r.ok !== false) v.queue.done(id, it.qid);
       else if (r && r.type === "v2_term_error" && r.code === "busy") { v.queue.defer(id, it.qid); if (force && id === v.id()) v.flash("err", v.errText(r)); }       // a restart / a question has the terminal: keep it, try again shortly
       else { const why = r && r.timeout ? "the server did not answer; check the transcript before sending it again" : v.errText(r); v.queue.fail(id, it.qid, why); if (id === v.id()) v.flash("err", "A queued message was not sent: " + why); }
@@ -50,7 +50,7 @@ export function createFollowUps(v, { queueHost }) {
         err ? h("button", { class: "btn btn--sm", type: "button", onClick: () => { v.queue.resume(id); v.redraw(); } }, "Retry") : null,
         h("button", { class: "btn btn--ghost btn--sm tqueue-clr", type: "button", title: "Remove every queued message", onClick: () => { v.queue.clear(id); v.redraw(); } }, "Clear all")),
       ...items.map((it) => h("div", { class: "tqueue-i" + (it.error ? " err" : "") },
-        h("span", { class: "tqueue-x" }, (it.images && it.images.length ? "[" + it.images.length + " image" + (it.images.length > 1 ? "s" : "") + "] " : "") + it.text),
+        h("span", { class: "tqueue-x" }, (it.images && it.images.length ? "[" + it.images.length + " image" + (it.images.length > 1 ? "s" : "") + "] " : "") + (it.files && it.files.length ? "[" + it.files.length + " file" + (it.files.length > 1 ? "s" : "") + "] " : "") + it.text),
         h("button", { class: "btn btn--ghost btn--sm tqueue-n", type: "button", disabled: !canNow || it.sending, title: s && s.status === "running" ? "Stop " + v.who(s) + "'s current turn and send this now" : "Send this now", onClick: () => sendNow(it.qid) }, "Send now"),
         h("button", { class: "btn btn--ghost btn--sm tqueue-c", type: "button", disabled: it.sending, "aria-label": "Cancel this queued message", title: it.sending ? "Already being sent" : "Cancel this queued message", onClick: () => { v.queue.cancel(id, it.qid); v.redraw(); } }, it.sending ? "Sending…" : "Cancel")))));
   }

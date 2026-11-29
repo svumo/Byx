@@ -84,6 +84,29 @@ export function request(path, init = {}) {
   return fetch(live.base + path, { ...init, credentials: "omit", headers: { ...extra, ...live.headers } });
 }
 
+/**
+ * An upload with progress (fetch() reports none): POST the body to a path on the engine with XMLHttpRequest. Browser: the page's origin and cookie, as request().
+ * Desktop: the engine's base URL and the auth headers, no cookie. onProgress(sent, total) while the bytes go out. Returns { done, abort }: done resolves
+ * { status, json } (status 0 = the connection failed or was aborted; json null when the answer is not JSON) and never rejects.
+ * @param {string} path @param {Blob} body @param {{ headers?: Record<string, string>, onProgress?: (sent: number, total: number) => void }} [opts]
+ * @returns {{ done: Promise<{ status: number, json: any }>, abort: () => void }}
+ */
+export function upload(path, body, { headers = {}, onProgress } = {}) {
+  /** @type {XMLHttpRequest | null} */ let x = null;
+  const done = new Promise((resolve) => {
+    try { checkPath(path); } catch { resolve({ status: 0, json: null }); return; }
+    x = new XMLHttpRequest();
+    x.open("POST", live ? live.base + path : path);
+    x.withCredentials = !live;
+    for (const [k, v] of Object.entries({ ...headers, ...(live ? live.headers : {}) })) x.setRequestHeader(k, v);
+    if (onProgress && x.upload) x.upload.onprogress = (e) => onProgress(e.loaded, e.lengthComputable ? e.total : body.size);
+    const end = () => { const r = /** @type {XMLHttpRequest} */ (x); let j = null; try { j = JSON.parse(r.responseText); } catch { /* not JSON */ } resolve({ status: r.status, json: j }); };
+    x.onload = end; x.onerror = () => resolve({ status: 0, json: null }); x.onabort = () => resolve({ status: 0, json: null });
+    x.send(body);
+  });
+  return { done, abort: () => { if (x) x.abort(); } };
+}
+
 /** A one-time WebSocket ticket from the engine (desktop only). @returns {Promise<string>} */
 async function ticket() {
   const r = await request(TICKET_PATH, { method: "POST", cache: "no-store" });

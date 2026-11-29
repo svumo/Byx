@@ -35,6 +35,7 @@ import { isTermId, reduceTerms, termRows, viewAccount } from "./lib/termData.js"
 import { terminalPanelData } from "./lib/termPanel.js";
 import { setMentionSource } from "./ui/mention.js";
 import { composerFiles, setAttachOpener } from "./ui/composer.js";
+import { filesOf } from "./lib/fileAttach.js";
 import { seen } from "./lib/seen.js";
 import { transportMode } from "./lib/transport.js";
 import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteIds, pendingRemoteIds, isRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
@@ -271,10 +272,10 @@ export function start(root) {
   app.append(rzSidebar.el, rzPanel.el);
   // Two panes side by side need room: the panel asks for a minimum width when a tab goes to a right-hand pane (ui/panel.js); a panel already that wide is left alone.
   document.addEventListener("byx:panel-min", (e) => { const want = e.detail && e.detail.width; if (typeof want === "number" && want > readLayout(store.get().sidebar).panelWidth) setLayout({ panelWidth: want }); });
-  // A picture pasted while no text field has focus goes to the chat on screen (the focused split window first), as if it was pasted into its message box.
+  // A picture or file pasted while no text field has focus goes to the chat on screen (the focused split window first), as if it was pasted into its message box.
   document.addEventListener("paste", (e) => {
     const t = e.target, editable = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || "")) || !!(t && t.closest && t.closest(".xterm"));
-    const files = [...(e.clipboardData ? e.clipboardData.files : [])].filter((f) => f.type && f.type.startsWith("image/"));
+    const files = filesOf(e.clipboardData);
     if (editable || !files.length) return;
     const all = [...document.querySelectorAll(".tchat .composer, .chat .composer")].filter((c) => c.offsetParent !== null && composerFiles.has(c));
     const target = all.find((c) => c.closest(".mwin--focus")) || all[0];

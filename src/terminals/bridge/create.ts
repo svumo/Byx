@@ -30,13 +30,14 @@ export interface CreateDeps {
   git: (args: string[], cwd: string) => Promise<string>; wtRoot: string; dirExists: (p: string) => boolean;
   creatable: () => string[]; defaultAccount: () => string; accountRows: () => { name: string; loggedIn?: boolean }[];
   images: { checkedImages(images: unknown): Any[]; saveImages(id: string, images: unknown, already?: Any): string[]; withImages(files: string[], text: string): string };
+  files: { resolve(chat: string, ids: unknown): string[]; adopt(tid: string, ids: unknown): string[]; withFiles(files: string[], body: string): string };
   serial: (id: string, fn: () => Promise<unknown>) => Promise<unknown>;
   watcherFor: (id: string) => Any; update: (w: Any) => void; need: (id: unknown, o?: { running?: boolean }) => { t: Any; w: Any };
   snapshotOf: (w: Any, limit: number) => { items: Any[] };
 }
 
 export function createCreate(d: CreateDeps) {
-  const { terms, home, projScan, projectOf, attachments, notes, earlierHistory, synced, log, now, bad, git, wtRoot, dirExists, images, serial } = d;
+  const { terms, home, projScan, projectOf, attachments, notes, earlierHistory, synced, log, now, bad, git, wtRoot, dirExists, images, serial, files: attached } = d;
   function cwdFor(m: Any): string {
     if (m.project != null && m.project !== "") { if (m.project === "~") return home; const p = projScan().find((x) => x.name === m.project); if (!p) throw bad("unknown project"); return p.path; }
     if (typeof m.cwd === "string" && m.cwd) {                         // never an arbitrary path: the home folder or inside a project Byx itself lists
@@ -77,8 +78,9 @@ export function createCreate(d: CreateDeps) {
     const account = m.account ? String(m.account) : d.defaultAccount() || ""; if (account && !d.creatable().includes(account)) throw bad("unknown account", "unknown_account");
     const text = typeof m.text === "string" ? m.text.slice(0, 100000) : "";
     const checked = images.checkedImages(m.images);                         // refused before anything (a worktree, a terminal) exists
+    attached.resolve("new", m.files);                                       // New chat's uploads (bridge/files.ts): all there, or nothing is made
     const attach = Array.isArray(m.attach) ? m.attach.filter(A.validItem).slice(0, 200).map((i: Any) => ({ type: i.type, id: i.id, mode: i.mode })) : [];
-    let cwd = cwdFor(m), wt: Any = null, t: Any = null, files: string[] = []; const project = projectOf(cwd);
+    let cwd = cwdFor(m), wt: Any = null, t: Any = null, files: string[] = [], fpaths: string[] = []; const project = projectOf(cwd);
     // The images go to disk first (named "new-..." as the terminal has no id yet): a disk failure then costs nothing but the files.
     files = images.saveImages("new", null, checked);
     try {
@@ -88,10 +90,11 @@ export function createCreate(d: CreateDeps) {
       log("terminal bridge: new " + t.id + " " + cwd + (wt ? " (worktree " + wt.branch + ")" : ""));
       // This chat's own ticks, always written (an empty list too): a terminal id that is reused after a removal must not inherit the old chat's ticks.
       if (attachments) { try { attachments.replaceScope("chat:" + t.id, attach); } catch (e) { throw bad("could not save the attachments: " + String((e && (e as Error).message) || e).slice(0, 200), "failed"); } }
+      fpaths = attached.adopt(t.id, m.files);                               // last: the uploads move into the chat's own folder (all or nothing; a failure leaves them in New chat's)
     } catch (e) { await undoCreate({ t, wt, files }); throw e; }
     // The first message: what is attached in front, then the image paths, then the text (v2/attach-notes.js decides what goes in front and what the chat is recorded as told).
-    const nc = notes.forNewChat(t, { project, text, files }), pre = nc.pre;
-    const body = images.withImages(files, text), first = body && pre ? pre + "\n\n" + body : body;
+    const nc = notes.forNewChat(t, { project, text, files: [...files, ...fpaths] }), pre = nc.pre;
+    const body = images.withImages(files, attached.withFiles(fpaths, text)), first = body && pre ? pre + "\n\n" + body : body;
     if (first.trim()) serial(t.id, () => terms.waitReady(t).then(() => terms.submit(t.id, first))).catch((e) => { nc.failed(); log("terminal bridge: " + t.id + ": first message not sent: " + String((e && e.message) || e).slice(0, 200)); });
     const w = d.watcherFor(t.id); d.update(w);
     return { type: "v2_term_created", terminal: JSON.parse(w.last), worktree: wt ? { branch: wt.branch, dir: wt.dir } : null };

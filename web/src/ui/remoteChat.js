@@ -56,7 +56,7 @@ export function createRemoteChat({ getState, compact = false, onSplit = null, re
       h("p", null, "This chat runs on " + m.name + ": its terminal, files and CLI login are all there. This window only shows it."),
       h("p", { class: "empty-note" }, ok ? "Reading and answering it from here comes in a later update. Until then, open it in " + m.name + "'s own Web console." : "This is the last copy this app saw.")));
     dock.append(h("div", { class: "dock-in" }, h("div", { class: "composer rchat-composer off", "aria-disabled": "true" },
-      h("span", { class: "rchat-ph" }, ok ? "Answering from here is not available yet" : "Can't send: " + m.name + " is not connected"))));
+      h("span", { class: "rchat-ph" }, ok ? "Answering from here is not available yet: no messages, pictures or files" : "Can't send: " + m.name + " is not connected"))));
   }
   return {
     el,

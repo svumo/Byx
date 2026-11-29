@@ -113,10 +113,11 @@ export function buildTimeline(items, { sidechain = false } = {}) {
       if (it.sidechain && !sidechain) { if (last && last.kind === "tools") last.side = (last.side || 0) + 1; continue; }
       if (it.role === "user") {
         const text = textOf(it.blocks), imgs = it.blocks.filter((b) => b.type === "image"), images = imgs.length, notes = it.blocks.filter((b) => b.type === "tool_result");
+        const fileNames = it.blocks.filter((b) => b.type === "file" && b.name).map((b) => String(b.name));      // files attached to the message (the transcript's "[file: ...]" lines): their names, never a path
         const ev = userEvent(text);
         if (ev && !ev.hide) push({ kind: "event", key: it.id + "#ev", tone: ev.tone, label: ev.label, sub: ev.sub || "", at: it.at });
         const rest = ev ? ev.rest || "" : text;
-        if (rest || images) push({ kind: "user", key: it.id, text: rest, images, imageNames: imgs.filter((b) => b.name).map((b) => b.name), at: it.at, src: [it] });
+        if (rest || images || fileNames.length) push({ kind: "user", key: it.id, text: rest, images, imageNames: imgs.filter((b) => b.name).map((b) => b.name), ...(fileNames.length ? { fileNames } : {}), at: it.at, src: [it] });
         for (const n of notes) push({ kind: "note", key: it.id + "#r" + n.toolUseId, text: n.text, bad: !!n.isError });
         continue;
       }

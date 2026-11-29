@@ -42,7 +42,8 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     return r.paths;
   } });
   const composer = createComposer({ placeholder: "Message Claude", onFlash: (k, t) => flash(k, t), onSend: (x) => send(x), slashTool: () => { const s = summary(); return s ? toolOfKind(accountKind(s.account || "")) : ""; },
-    attachTo: () => { const s = termAsSession(summary()); return s ? { session: s } : null; } });      // "+ Attach" opens the Attach sheet for this chat (spec 6.3)
+    attachTo: () => { const s = termAsSession(summary()); return s ? { session: s } : null; },      // "+ Attach" opens the Attach sheet for this chat (spec 6.3)
+    uploadTo: () => (curId && isTermId(curId) ? curId : null) });      // files go to this chat's own folder on the engine (lib/fileAttach.js)
   const head = h("header", { class: "chat-head" }), banners = h("div", { class: "tbanners" });
   const more = h("div", { class: "tmore", hidden: true });
   const empty = h("div", { class: "term-note tempty", hidden: true });
@@ -57,6 +58,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   const tabs = segmented({ options: [{ value: "chat", label: "Chat" }, { value: "term", label: "Terminal" }], value: "chat", tabs: true, label: "Chat or Terminal", controls: (v) => uid + "-" + v, onChange: (v) => setTab(v) });
   const tabsBar = h("div", { class: "ctabs", hidden: true });
   const el = h("section", { class: "chat tchat", "aria-label": "Terminal chat" }, head, tabsBar, banners, body, dock);      // banners under the Chat | Terminal strip, over the transcript (spec 6.3)
+  composer.dropOn(chatPane);      // files dropped anywhere on the conversation are attached to the message (the box lights up)
 
   const runTail = createRunTail();
   const summary = () => (getState().v2terms || []).find((t) => t.id === curId) || null;
@@ -103,16 +105,16 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     return r;
   }
 
-  async function send({ text, images }) {
+  async function send({ text, images, files = [] }) {
     const s = summary(); if (!s) return;
     // a /command the chat cannot run well: hidden ones (sign-in, exit, ...), ones that open a full-screen menu, ones that need an argument, or one with pictures (lib/slashData.js)
-    const sc = checkSlash(toolOfKind(accountKind(s.account || "")), text, { images: (images || []).length });
+    const sc = checkSlash(toolOfKind(accountKind(s.account || "")), text, { images: (images || []).length, files: (files || []).length });
     if (!sc.ok) return flash("err", sc.why);
     if (s.status === "needs_you") return flash("err", who(s) + " is waiting for your answer above. Answer it first.");
     if (s.status === "stopped") return flash("err", "This terminal is stopped. Resume it first.");
     const id = curId, paused = queue.isPaused(id);
     const keep = (why) => {
-      const q = queue.add(id, { text, images });
+      const q = queue.add(id, { text, images, files });
       if (!q.ok) return flash("err", q.error);
       composer.clear(); drafts.delete(id); followUps.draw(); flash("", why);
     };
@@ -120,7 +122,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     // A paused queue (the person pressed Stop) does not hold a new message back: it goes out now and the pause ends.
     // /btw is a side question Claude Code answers while its turn runs (owner, 2026-11-29): it goes in now, never into the queue.
     if (!isBtw(text) && (s.status === "running" || (!paused && queue.size(id)))) return keep("Queued. It is sent when " + who(s) + " finishes, while this chat is open.");
-    const r = await ws.call({ type: "v2_term_send", id, text, images });
+    const r = await ws.call({ type: "v2_term_send", id, text, images, ...(files.length ? { files } : {}) });
     if (r && r.type === "v2_term_ack" && r.ok !== false) { composer.clear(); drafts.delete(id); if (paused) { queue.resume(id); draw(getState()); } return; }
     if (r && r.type === "v2_term_error" && r.code === "busy") return keep("The terminal is busy for a moment (a restart or a question). Queued: it is sent as soon as that is over, while this chat is open.");   // the server knows better than the page's last poll
     flash("err", errText(r));
@@ -216,7 +218,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     update(st) {
       const id = st.route.id;
       if (id !== curId) {
-        if (curId) { drafts.set(curId, composer.getText()); close(); }
+        if (curId) { drafts.set(curId, composer.getText()); close(); composer.dropFiles(); }      // a file uploaded for one chat can't go to another
         for (const k of Object.keys(sigs)) delete sigs[k];
         flashEl.hidden = true;
         curId = id; wantLimit = 300; doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" }; log.reset(); needs.reset(); header.reset();      // the previous chat's question card must not stay on the next chat

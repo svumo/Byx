@@ -3,6 +3,7 @@
 // rebuilds that row only and keeps the scroll position and whatever the person had expanded.
 // Everything is built with DOM nodes, never innerHTML.
 import { h } from "../lib/dom.js";
+import { icon } from "../lib/icons.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import { toolsSummary, toolsActivity, isQuietStep, decisionLabel, hhmm, askView, sameEntry } from "../lib/termData.js";
 import { lightboxClick } from "./lightbox.js";
@@ -73,6 +74,7 @@ function build(e, old) {
           const alt = "attached image " + (i + 1), img = h("img", { alt, loading: "lazy" }); mediaSrc("/api/v2/term-images/" + encodeURIComponent(n), (u) => { img.src = u; });
           return h("button", { type: "button", class: "pvo tthumb", "aria-label": "View " + alt + " full size", onClick: (e) => { const u = img.getAttribute("src"); if (u) lightboxClick(u, alt)(e); } }, img);
         })) : null,
+        e.fileNames && e.fileNames.length ? h("div", { class: "tfiles", role: "list", "aria-label": "Attached files" }, ...e.fileNames.map((n) => h("span", { class: "tfile", role: "listitem", title: n }, icon("file", 12), h("span", { class: "tfile-n" }, n)))) : null,
         e.text,
         other > 0 ? h("div", { class: "timg" }, other + (other > 1 ? " images" : " image") + " attached") : null));
     }

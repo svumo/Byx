@@ -86,12 +86,13 @@ export function badgeOf(r) {
  *  with a command (they are written in front of the text, so the command would no longer start the message). An unknown /word (a custom command or skill) goes through.
  * -> { ok: true } | { ok: false, why, terminal?: true }
  */
-export function checkSlash(tool, text, { images = 0 } = {}) {
+export function checkSlash(tool, text, { images = 0, files = 0 } = {}) {
   const t = String(text || "").trim();
   const m = /^\/([\w:.\-]+)(?:\s+([\s\S]*))?$/.exec(t);
   if (!m) return { ok: true };
   const name = "/" + m[1], args = (m[2] || "").trim();
   if (images > 0) return { ok: false, why: "A " + name + " command cannot carry pictures. Send the pictures in a message of their own." };
+  if (files > 0) return { ok: false, why: "A " + name + " command cannot carry files. Send the files in a message of their own." };
   const r = catalogue(tool).find((x) => x.name === name || x.aliases.includes(name)) || (tool === "claude" && name === BTW_ROW.name ? BTW_ROW : null);
   if (!r) return { ok: true };
   if (r.tr === "hide") return { ok: false, why: name + " is not sent from the chat" + (r.note ? ": " + r.note : ".") };

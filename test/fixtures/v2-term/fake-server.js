@@ -197,6 +197,15 @@ const server = http.createServer(async (req, res) => {
     if (m.op === "remove") { global.__prov = global.__prov.filter((r) => r.id !== m.id); return json(res, 200, { ok: true, id: m.id, providers: view() }); }
     return json(res, 400, { ok: false, error: "bad op" });
   }
+  // Files in chats (src/terminals/bridge/files.ts): an upload answers with an id of the real shape; a name with "slow" in it answers after 60 s (the chip stays "Uploading").
+  if (p === "/api/v2/term-files" && req.method === "POST") {
+    let n = 0; for await (const ch of req) n += ch.length;
+    const name = String(u.searchParams.get("name") || "file").replace(/[^A-Za-z0-9._-]+/g, "_"), chat = String(u.searchParams.get("chat") || "new");
+    const answer = () => json(res, 200, { ok: true, file: { id: chat + "/" + Date.now() + "-a1b2c3-" + name, name, size: n } });
+    if (/slow/.test(name)) { setTimeout(answer, 60000).unref(); return; }
+    return answer();
+  }
+  if (p === "/api/v2/term-files/remove") return json(res, 200, { ok: true });
   if (p === "/api/v2/accounts") return json(res, 200, { ok: true, accounts: [{ id: "default", kind: "claude", color: "#8b7bff", default: true, who: "you@example.com" }, { id: "work", kind: "claude", color: "#5db8ff", default: false, who: "work@example.com" }, { id: "spare", kind: "claude", color: "#ff8fb1", default: false }, { id: "glm", kind: "glm", color: "#ff9d5c", default: false }, ...(global.__prov || []).map((r) => ({ id: r.id, kind: "api", color: r.color, default: false, label: r.label, models: r.models, modelList: r.modelList }))] });
   if (p === "/api/v2/settings") return json(res, 200, { ok: true, settings: { accent: "#2bd373", ...(global.__notify ? { notify: global.__notify } : {}) } });
   if (p === "/api/projects") return json(res, 200, EMPTY ? { projects: [] } : { projects: [{ name: "byx", path: "C:\\Users\\you\\byx", branch: "main" }] });

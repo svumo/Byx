@@ -63,11 +63,25 @@ function imageRefs(text: unknown): { imgs: Block[]; rest: string } | null {
   }
   return imgs.length ? { imgs, rest: parts.slice(i).join("\n") } : null;
 }
-/** A prompt's text as blocks: the chat's own image lines first (as images), then the rest as text; text Claude Code injected is dropped. */
+// Files attached to a message (bridge/files.ts) come next as "[file: <path>]" lines: only a file in <...>/term-files/<chat>/ with the stored name shape is ours,
+// and the page gets the name the person gave it (the stored name without its time and random part), never the path.
+const FILE_LINE = /^\[file: (.+)\]$/, FILE_NAME = /^\d{10,15}-[0-9a-f]{6}-([A-Za-z0-9][A-Za-z0-9._-]{0,99})$/, FILE_CHAT = /^(t\d{1,8}|new)$/;
+function fileRefs(text: string): { files: Block[]; rest: string } | null {
+  const parts = text.split("\n"), files: Block[] = []; let i = 0;
+  for (; i < parts.length; i++) {
+    const m = FILE_LINE.exec(parts[i]!); if (!m) break;
+    const segs = m[1]!.split(/[\\/]/), n = segs.length, nm = n >= 3 ? FILE_NAME.exec(segs[n - 1]!) : null;
+    if (!nm || segs[n - 3] !== "term-files" || !FILE_CHAT.test(segs[n - 2]!)) break;
+    files.push({ type: "file", name: nm[1] });
+  }
+  return files.length ? { files, rest: parts.slice(i).join("\n") } : null;
+}
+/** A prompt's text as blocks: the chat's own image lines first (as images), then its file lines (as files), then the rest as text; text Claude Code injected is dropped. */
 export function textBlocks(text: unknown, cleanFn: (s: string) => string): Block[] {
-  const r = imageRefs(text);
-  if (!r) return String(text || "").trim() && !INJECTED.test(text as string) ? [{ type: "text", text: cleanFn(text as string) }] : [];
-  return [...r.imgs, ...(r.rest.trim() ? [{ type: "text", text: cleanFn(r.rest) }] : [])];
+  const r = imageRefs(text), after = r ? r.rest : String(text == null ? "" : text), f = fileRefs(after);
+  if (!r && !f) return String(text || "").trim() && !INJECTED.test(text as string) ? [{ type: "text", text: cleanFn(text as string) }] : [];
+  const rest = f ? f.rest : after;
+  return [...(r ? r.imgs : []), ...(f ? f.files : []), ...(rest.trim() ? [{ type: "text", text: cleanFn(rest) }] : [])];
 }
 
 /** The items read so far, and what changed during the current push(). */
