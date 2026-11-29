@@ -157,9 +157,10 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .hd .sub { color: var(--tx3); font-size: 12.5px; }
 .hd .acts { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
-.menu { position: fixed; z-index: 50; min-width: 200px; max-width: min(340px, calc(100vw - 16px)); box-sizing: border-box; overscroll-behavior: contain; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; padding: 4px; border-radius: var(--r-m); background: var(--bg1); border: 1px solid var(--line2); box-shadow: 0 12px 32px color-mix(in srgb, var(--shade) calc(50% * var(--sh)), transparent); }
+.menu { position: fixed; z-index: 50; min-width: 200px; max-width: min(340px, calc(100vw - 16px)); box-sizing: border-box; overscroll-behavior: contain; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; padding: 4px; border-radius: var(--r-m); background: var(--bg1); border: 1px solid var(--line2); box-shadow: var(--sh-pop); }
 .menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 6px 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--tx); font: 13.5px var(--font); text-align: left; cursor: pointer; }
-.menu button:hover, .menu button[aria-selected="true"] { background: var(--bg3); }
+.menu button:hover, .menu button[aria-selected="true"], .menu button:focus-visible { background: var(--bg3); }
+.menu button:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 .menu::-webkit-scrollbar { display: none; }      /* it still scrolls with the wheel or a finger, with no bars */
 .menu .menu-l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu small { margin-left: auto; flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx3); font-size: 12px; }
@@ -191,12 +192,51 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 899px) { .qn-pill, .qn-x { min-height: 44px; } .qn-go { width: 44px; height: 44px; } }
 .menu .menu-title { overflow-wrap: anywhere; padding: 8px 10px 4px; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; font-weight: 600; color: var(--tx3); }
 
-.scrim { position: fixed; inset: 0; z-index: 40; background: var(--scrim); display: flex; align-items: center; justify-content: center; padding: 16px; }
-.modal { width: min(520px, 100%); max-height: min(660px, 100%); display: flex; flex-direction: column; border-radius: 18px; background: var(--bg1); border: 1px solid var(--line2); box-shadow: 0 24px 64px color-mix(in srgb, var(--shade) calc(60% * var(--sh)), transparent); overflow: hidden; }
-.modal-head { display: flex; align-items: center; gap: 10px; padding: 16px 20px 8px; }
-.modal-head h2 { margin: 0; font-size: 17px; font-weight: 600; flex: 1; }
-.modal-body { padding: 8px 20px; overflow: auto; flex: 1; min-height: 0; }
-.modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--line); }
+/* Overlays (spec 5.6 item 14, components.js): the scrim [.ovl] holds a sheet [.sheet] or a dialog [.ndlg]; 16px from every edge, so a sheet fits a phone with 16px margins */
+.scrim, .ovl { position: fixed; inset: 0; z-index: 40; background: var(--scrim); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+.modal, .sheet { width: min(460px, 100%); max-height: min(660px, 100%); box-sizing: border-box; display: flex; flex-direction: column; border-radius: var(--r-l); background: var(--bg1); border: 1px solid var(--line2); box-shadow: var(--sh-sheet); overflow: hidden; }
+.modal-head, .sheet-head { display: flex; align-items: center; gap: 10px; padding: 14px 12px 6px 16px; }
+.modal-head h2, .sheet-head h2 { margin: 0; font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sheet-x { flex: none; color: var(--tx3); }
+.sheet-x:hover { color: var(--tx); }
+.modal-body, .sheet-body { padding: 6px 16px 12px; overflow: auto; flex: 1; min-height: 0; }
+.modal-foot, .sheet-foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+/* in-app confirmation [.ndlg]: a title bar, an icon tile with the words, the buttons */
+.ndlg { width: min(400px, 100%); max-height: 100%; box-sizing: border-box; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--bg1); border: 1px solid var(--line2); border-radius: 10px; box-shadow: var(--sh-pop); overflow: hidden; }
+.ndt { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--line); background: var(--bg2); font-size: 12.5px; font-weight: 600; color: var(--tx2); }
+.ndt-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ndt-x { width: 28px; height: 28px; }
+.ndb { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 16px; overflow: auto; font-size: 13px; line-height: 1.5; }
+.ndb p { margin: 0 0 6px; overflow-wrap: anywhere; } .ndb p:last-child { margin: 0; }
+.ndi { width: 32px; height: 32px; border-radius: var(--r-s); display: inline-flex; align-items: center; justify-content: center; background: var(--accbg); color: var(--accl); }
+.ndi.w { background: var(--warnbg); color: var(--warn); }
+.ndi.e { background: var(--errbg); color: var(--err); }
+.ndi.ok { background: color-mix(in srgb, var(--run) 16%, transparent); color: var(--run); }
+.ndf { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 0 16px 14px; }
+/* popover [.pop]: anchored (components.js placeBox), 340px at most */
+.pop { position: fixed; z-index: 50; width: min(340px, calc(100vw - 24px)); box-sizing: border-box; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; display: grid; gap: 2px; padding: 6px; border-radius: var(--r-m); background: var(--bg1); border: 1px solid var(--line2); box-shadow: var(--sh-pop); font-size: 12.5px; }
+.pop::-webkit-scrollbar { display: none; }
+/* the menu picker [.pkb]: a field button, and its list [.pkm] with a check on the chosen row */
+.pkb { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 34px; box-sizing: border-box; padding: 6px 8px 6px 10px; border: 1px solid var(--line2); border-radius: var(--r-s); background: var(--bg0); color: var(--tx); font: 500 12.5px var(--font); text-align: left; white-space: nowrap; cursor: pointer; }
+.pkb:hover:not([disabled]) { border-color: color-mix(in srgb, var(--tx3) 60%, var(--line2)); }
+.pkb:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.pkb[disabled] { opacity: .6; cursor: default; }
+.pkb[aria-expanded="true"] { border-color: var(--acc); }
+.pkb-v { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; }
+.pkb-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pkb-ph { color: var(--tx3); }
+.pkb-c { flex: none; margin-left: auto; font-style: normal; color: var(--tx3); font-size: 10px; }
+.pkb .sq { width: 8px; height: 8px; border-radius: 2px; display: inline-block; flex: none; }
+.pkm .pkm-ck { flex: none; width: 14px; height: 14px; display: inline-flex; color: var(--accl); }
+/* toasts [.mtoasts > .mtoast]: bottom right, newest on top, at most three (components.js toastStack) */
+.mtoasts { position: fixed; right: 16px; bottom: 16px; z-index: 45; display: flex; flex-direction: column; gap: 8px; width: 320px; max-width: calc(100vw - 32px); pointer-events: none; }
+.mtoast { pointer-events: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; border-radius: 10px; background: var(--bg1); border: 1px solid var(--line2); box-shadow: var(--sh-pop); font-size: 12.5px; }
+.mtoast-r1 { display: flex; align-items: center; gap: 6px; color: var(--tx3); font-size: 12px; }
+.mtoast-x { width: 28px; height: 28px; }
+.mtoast-t { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.mtoast-row { display: flex; gap: 8px; }
+.mtoast--note .mtoast-t { font-weight: 600; }
+.mtoast-p { margin: 0; color: var(--tx2); font-size: 12px; line-height: 1.45; }
 
 .field { width: 100%; box-sizing: border-box; height: 38px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line2); background: var(--bg2); color: var(--tx); font: 14px var(--font); outline: none; }
 .field:focus { border-color: var(--run); }
@@ -205,6 +245,8 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
 @media (max-width: 899px) {
   .btn, .iconbtn, .chip, .menu button, .field { min-height: 44px; }
+  .pkb { min-height: 44px; }
+  .mtoast-x, .ndt-x { min-height: 44px; min-width: 44px; margin: -8px -6px -8px 0; }
   .send { width: 44px; height: 44px; }
   /* tags that are buttons keep their look; the touch area reaches 44px tall from ::after */
   button.tag::after, button.ptag::after { content: ""; position: absolute; inset: -12px -2px; }
@@ -225,7 +267,9 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .lb-stage.lb--zoomed { cursor: grab; }
 .lb-stage.lb--grab.lb--zoomed { cursor: grabbing; }
 .lb-img { max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center; will-change: transform; user-select: none; -webkit-user-drag: none; }
-.lb-bar { position: absolute; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: var(--r-m); background: var(--bg1); border: 1px solid var(--line2); box-shadow: 0 8px 28px color-mix(in srgb, var(--shade) calc(50% * var(--sh)), transparent); }
+/* the frame: the overlays' floating bar (popover radius and depth) */
+.lb-bar { position: absolute; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: var(--r-m); background: var(--bg1); border: 1px solid var(--line2); box-shadow: var(--sh-pop); }
+.lb-btn:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 .lb-btn { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
 .lb-pct { min-width: 52px; text-align: center; font-size: 12.5px; color: var(--tx2); font-variant-numeric: tabular-nums; }
 .pvo { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; }

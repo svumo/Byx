@@ -239,11 +239,3 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .rchat-composer { min-height: 52px; justify-content: center; cursor: not-allowed; }
 .rchat-ph { color: var(--tx3); font-size: 13.5px; }
 .mwin .rchat .chat-head { min-height: 44px; padding: 6px 12px; }
-.mtoasts { position: fixed; right: 16px; bottom: 16px; z-index: 45; display: flex; flex-direction: column; gap: 8px; width: 320px; max-width: calc(100vw - 32px); pointer-events: none; }
-.mtoast { pointer-events: auto; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 12px; border-radius: var(--r-m); background: var(--bg1); border: 1px solid var(--line2); border-left: 3px solid var(--warn); box-shadow: 0 12px 32px color-mix(in srgb, var(--shade) calc(50% * var(--sh)), transparent); }
-.mtoast-r1 { display: flex; align-items: center; gap: 6px; color: var(--tx3); font-size: 12px; }
-.mtoast-x { width: 28px; height: 28px; }
-.mtoast-t { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
-.mtoast-row { display: flex; gap: 8px; }
-.mtoast--note { border-left-color: var(--line2); }
-.mtoast-p { margin: 0; color: var(--tx2); font-size: 12.5px; line-height: 1.45; }

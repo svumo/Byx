@@ -2,7 +2,7 @@
 // Each becomes an account that starts Claude Code terminals pointed at that endpoint. The key is sent to the server once and never comes back
 // (the list only says whether one is saved). Server side: v2/custom-providers.js. Everything the server sends goes in as text.
 import { h, clear } from "../lib/dom.js";
-import { button, armedButton } from "../components.js";
+import { button, armedButton, picker } from "../components.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { loadAccounts, accountIds } from "../lib/accounts.js";
 import { formFrom, bodyOf, formIssue, modelOptions } from "../lib/providerForm.js";
@@ -45,8 +45,7 @@ export function createProviders({ onChanged = () => {} } = {}) {
 
   function drawForm() {
     const presets = data.presets || [], list = "prov-models";
-    const pick = h("select", { class: "field", name: "prov-preset", "aria-label": "Provider" }, ...presets.map((p) => h("option", { value: p.id }, p.label)));
-    pick.value = form.preset; pick.disabled = form.editing;
+    const pick = picker({ options: presets.map((p) => ({ value: p.id, label: p.label })), value: form.preset, label: "Provider", name: "prov-preset", disabled: form.editing });
     pick.addEventListener("change", () => { const keep = { key: form.key }; form = { ...formFrom(presets.find((p) => p.id === pick.value)), ...keep }; draw(); });
     const key = h("input", { class: "field", type: "password", name: "prov-key", autocomplete: "new-password", spellcheck: "false", placeholder: form.hasKey ? "Saved. Leave empty to keep it." : "Paste the API key" });
     key.value = form.key; key.addEventListener("input", () => { form.key = key.value; });

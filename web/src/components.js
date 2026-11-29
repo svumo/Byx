@@ -186,47 +186,262 @@ export const empty = ({ title, text, action } = {}) => h("div", { class: "empt" 
 /** The quiet one-line empty note of a sidebar section [.sbe]. */
 export const sbEmpty = (text) => h("p", { class: "sbe" }, text);
 
-let openMenu = null;
-export function closeMenu() { if (openMenu) { openMenu.el.remove(); document.removeEventListener("pointerdown", openMenu.away, true); document.removeEventListener("keydown", openMenu.key, true); openMenu = null; } }
+// ---- Overlays (spec 5.6 item 14): sheets [.ovl + .sheet], dialogs [.ndlg], popovers [.pop], menus [.menu] and the menu picker [.pkb], toasts [.mtoast].
+// Every open overlay is a layer: Escape and Tab go to the top layer only (a menu opened from a sheet closes alone), and a closed overlay gives focus back
+// to what had it. The image lightbox (ui/lightbox.js) keeps its own window-level keys, which run first.
+const layers = [];
+let keysOn = null;          // the document the one keydown listener is on
+function onLayerKey(e) { const top = layers[layers.length - 1]; if (top) top.key(e); }
+function pushLayer(l) { layers.push(l); if (keysOn !== document) { if (keysOn) keysOn.removeEventListener("keydown", onLayerKey, true); document.addEventListener("keydown", onLayerKey, true); keysOn = document; } }
+function dropLayer(l) { const i = layers.indexOf(l); if (i >= 0) layers.splice(i, 1); if (!layers.length && keysOn) { keysOn.removeEventListener("keydown", onLayerKey, true); keysOn = null; } }
+/** How many overlays are open (tests, and code that must not open a second one). */
+export const openLayers = () => layers.length;
+const refocus = (el) => { if (el && typeof el.focus === "function" && el !== document.body && document.body.contains(el)) { try { el.focus({ preventScroll: true }); } catch { /* gone */ } } };
+const stopKey = (e) => { e.preventDefault(); e.stopPropagation(); };
+
+const FOCUSABLE = "button, a[href], input, select, textarea, [tabindex]";
+/** The controls Tab can reach inside root, in order. */
+export function focusables(root) {
+  return [...root.querySelectorAll(FOCUSABLE)].filter(ok);
+  function ok(n) { return !n.disabled && n.getAttribute("tabindex") !== "-1" && !n.hidden && n.getAttribute("aria-hidden") !== "true" && (typeof n.getClientRects !== "function" || n.getClientRects().length > 0); }
+}
+/** Keep Tab inside box: past the last control it wraps to the first, Shift+Tab before the first wraps to the last. */
+export function trapTab(e, box) {
+  if (e.key !== "Tab") return;
+  const f = focusables(box), last = f.length - 1, i = f.indexOf(document.activeElement);
+  if (!f.length) { e.preventDefault(); return; }
+  if (e.shiftKey ? i <= 0 : i < 0 || i === last) { e.preventDefault(); f[e.shiftKey ? last : 0].focus(); }
+}
+
+// A modal layer (sheet or dialog): the scrim [.ovl], focus trapped in box, Escape and a press on the scrim close, focus goes back on close.
+function openModal(box, { onClose, focus, dismiss = true } = {}) {
+  const returnTo = document.activeElement;
+  const scrim = h("div", { class: "scrim ovl" }, box);
+  let open = true;
+  const layer = { key: (e) => { if (e.key === "Escape") { stopKey(e); if (dismiss) close(); } else trapTab(e, box); } };
+  function close() { if (!open) return; open = false; if (watch) watch.disconnect(); dropLayer(layer); scrim.remove(); refocus(returnTo); if (onClose) onClose(); }
+  scrim.addEventListener("pointerdown", (e) => { if (dismiss && e.target === scrim) close(); });
+  pushLayer(layer);
+  document.body.append(scrim);
+  const focusFirst = () => {
+    const all = focusables(box), first = (typeof focus === "function" ? focus(box) : focus ? box.querySelector(focus) : null) || all.find((n) => !n.classList.contains("sheet-x")) || all[0];
+    if (first) first.focus({ preventScroll: true });
+  };
+  focusFirst();
+  // a caller that fills or redraws the body (now or when its data comes) may remove what had focus: focus then comes back into the box
+  const lost = () => { if (open && (!document.activeElement || document.activeElement === document.body)) focusFirst(); };
+  Promise.resolve().then(lost);
+  const watch = typeof MutationObserver === "function" ? new MutationObserver(lost) : null;
+  if (watch) watch.observe(box, { childList: true, subtree: true });
+  return { close, scrim, get open() { return open; } };
+}
+
+let uid = 0;
+/**
+ * Sheet [.ovl + .sheet]: centred, at most 460px wide (a cls such as modal--picker may widen it), a close button top right, focus trapped,
+ * Escape and the backdrop close it, focus returns to what had it. body/foot: element(s). focus: a selector or (box) => element to focus first
+ * (default: the first control after the close button). Returns { close, box }.
+ */
+export function sheet({ title, body, foot, onClose, cls, focus, label } = {}) {
+  const id = "sh" + ++uid;
+  let m = null;
+  const x = h("button", { class: "iconbtn sheet-x", type: "button", "aria-label": "Close", title: "Close", onClick: () => m && m.close() }, icon("x", 18));
+  const box = h("div", { class: "modal sheet" + (cls ? " " + cls : ""), role: "dialog", "aria-modal": "true", "aria-labelledby": title ? id : null, "aria-label": title ? null : label || null },
+    h("div", { class: "modal-head sheet-head" }, h("h2", { id }, title || ""), x),
+    h("div", { class: "modal-body sheet-body" }, body), foot ? h("div", { class: "modal-foot sheet-foot" }, foot) : null);
+  m = openModal(box, { onClose, focus });
+  return { close: m.close, box };
+}
+/** The older name: every in-app modal is a sheet now. */
+export const modal = (o) => sheet(o);
+
+const DLG_ICON = { "": "info", w: "warn", e: "x", ok: "check" }, DLG_KIND = { info: "", warn: "w", err: "e", error: "e" };
+/**
+ * In-app confirmation dialog [.ndlg]: a title bar, an icon tile with the text, then the buttons. kind: "" info, "w" warn, "e" error, "ok".
+ * actions: [{ label, primary, warn, onClick, keep }]: a press closes the dialog (unless keep) and then runs onClick. text: a string or element(s).
+ * onClose(action) gets the action that closed it (null for Escape, the backdrop or X).
+ * Focus starts on the first button, or on the last one (the way out) for a warning. Returns { close, box }.
+ */
+export function dialog({ title, text, kind = "", actions = [{ label: "OK", primary: true }], onClose, dismiss = true } = {}) {
+  const id = "dl" + ++uid;
+  let m = null, chosen = null;
+  const btns = actions.map((a) => h("button", { type: "button", class: "btn" + (a.primary ? " btn--primary" : a.warn ? " warn" : ""), onClick: () => { chosen = a; if (!a.keep) m.close(); if (a.onClick) a.onClick(); } }, a.label));
+  const paras = typeof text === "string" ? text.split("\n\n").map((t) => h("p", null, t)) : text;
+  const k = kind in DLG_KIND ? DLG_KIND[kind] : kind in DLG_ICON ? kind : "";
+  const box = h("div", { class: "ndlg", role: kind === "w" || kind === "e" ? "alertdialog" : "dialog", "aria-modal": "true", "aria-labelledby": id },
+    h("div", { class: "ndt" }, h("span", { id, class: "ndt-t" }, title || ""), dismiss ? h("button", { class: "iconbtn ndt-x sheet-x", type: "button", "aria-label": "Close", title: "Close", onClick: () => m.close() }, icon("x", 14)) : null),
+    h("div", { class: "ndb" }, h("span", { class: "ndi" + (k ? " " + k : ""), "aria-hidden": "true" }, icon(DLG_ICON[k], 18)), h("div", { class: "ndx" }, paras)),
+    h("div", { class: "ndf" }, ...btns));
+  m = openModal(box, { onClose: () => { if (onClose) onClose(chosen); }, dismiss, focus: () => (k === "w" && btns.length > 1 ? btns[btns.length - 1] : btns[0]) });
+  return { close: m.close, box };
+}
+/** A yes/no dialog as a promise: true only for the confirm button (Escape, the backdrop, X and Cancel give false). */
+export function confirmDialog({ title, text, confirm = "OK", cancel = "Cancel", warn = false } = {}) {
+  return new Promise((resolve) => {
+    dialog({ title, text, kind: warn ? "w" : "", onClose: (a) => resolve(!!(a && a.yes)), actions: [{ label: confirm, primary: !warn, warn, yes: true }, { label: cancel }] });
+  });
+}
 
 /**
+ * Where a floating box goes beside its anchor (pure, so it is tested without a browser). r: the anchor's rect, w/full: the box's size, then the viewport's width and height.
+ * It opens below, or above when there is not room below and there is more above (it flips at the screen edge), lines up with the anchor's left edge,
+ * or with its right edge when that would run off the right, and never closer than 8px to an edge. A box taller than the room shrinks (and scrolls).
+ */
+export function placeBox(r, w, full, innerWidth, innerHeight, gap = 6) {      // the viewport's size by the globals' names: the same sums as before
+  const down = innerHeight - r.bottom - 14, up = r.top - 14;
+  const above = full > down && up > down, mh = Math.min(full, Math.max(120, above ? up : down));
+  const end = r.left + w > innerWidth - 8 && r.right - w >= 8;
+  return { top: Math.max(8, above ? r.top - mh - gap : r.bottom + gap), left: Math.max(8, Math.min(end ? r.right - w : r.left, innerWidth - w - 8)), maxHeight: mh, side: above ? "top" : "bottom", align: end ? "end" : "start" };
+}
+function place(anchor, el) {
+  // the box is as tall as its rows and opens on the side with room for it (or the roomier side); only a very short screen shrinks it, and it then scrolls without a bar
+  const r = anchor.getBoundingClientRect(), full = el.offsetHeight, mw = el.offsetWidth;
+  const p = placeBox(r, mw, full, innerWidth, innerHeight), mh = p.maxHeight;
+  el.style.maxHeight = mh + "px";
+  el.style.top = p.top + "px"; el.style.left = p.left + "px";
+  el.dataset.side = p.side;
+}
+
+// One floating box at a time (menu, picker list or popover). closeMenu(back): back = give focus back to the anchor.
+let openMenu = null;
+export function closeMenu(back = false) {
+  const f = openMenu; if (!f) return;
+  openMenu = null; f.el.remove(); document.removeEventListener("pointerdown", f.away, true); dropLayer(f.layer);
+  if (f.onClose) f.onClose();
+  if (back || (document.activeElement && (document.activeElement === document.body || !document.body.contains(document.activeElement)))) refocus(f.anchor);
+}
+function float(anchor, el, { onClose, keys } = {}) {
+  closeMenu();
+  document.body.append(el);
+  place(anchor, el);
+  const away = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) closeMenu(); };
+  const layer = { key: (e) => { if (e.key === "Escape") { stopKey(e); closeMenu(true); } else if (keys) keys(e); } };
+  document.addEventListener("pointerdown", away, true); pushLayer(layer);
+  openMenu = { el, away, layer, anchor, onClose };
+}
+
+const labelText = (l) => (Array.isArray(l) ? l.map(labelText).join("") : l && l.nodeType ? l.textContent : String(l == null ? "" : l)).trim();
+// Arrow keys, Home/End, Enter and (for the picker) type-ahead in a menu or listbox; Tab closes it and goes on.
+function listKeys(el, typeahead) {
+  let buf = "", last = 0;
+  return (e) => {
+    const items = [...el.querySelectorAll('[role="menuitem"], [role="option"]')].filter((n) => !n.disabled);
+    const i = items.indexOf(document.activeElement);
+    const go = (j) => { e.preventDefault(); const n = items[(j + items.length) % items.length]; if (n) n.focus({ preventScroll: false }); };
+    if (e.key === "Tab") return closeMenu();
+    if (e.key === "ArrowDown") return go(i + 1);
+    if (e.key === "ArrowUp") return go(i < 0 ? items.length - 1 : i - 1);
+    if (e.key === "Home" || e.key === "PageUp") return go(0);
+    if (e.key === "End" || e.key === "PageDown") return go(items.length - 1);
+    if (e.key === "Enter" && i >= 0) { e.preventDefault(); items[i].click(); return; }
+    if (typeahead && e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key !== " " || buf)) {
+      const now = Date.now(); buf = now - last > 700 ? e.key.toLowerCase() : buf + e.key.toLowerCase(); last = now;
+      const from = buf.length > 1 ? Math.max(i, 0) : i + 1;
+      for (let k = 0; k < items.length; k++) { const n = items[(from + k) % items.length]; if (labelText(n.querySelector(".menu-l") || n).toLowerCase().startsWith(buf)) { e.preventDefault(); n.focus({ preventScroll: false }); return; } }
+    }
+  };
+}
+/**
  * Popover menu anchored to an element. items: [{ label, value, hint, dot, selected }], { title } headings or { note } sentences (not focusable).
- * onPick(item) runs after the menu closes.
+ * onPick(item) runs after the menu closes. Arrows, Home/End and Enter move and pick; Escape closes and gives focus back to the anchor.
  */
 export function menu(anchor, items, onPick) {
-  closeMenu();
   const el = h("div", { class: "menu", role: "menu" });
   for (const it of items) {
     if (it.title) { el.append(h("div", { class: "menu-title" }, it.title)); continue; }
     if (it.note) { el.append(h("div", { class: "menu-note" }, it.note)); continue; }
-    el.append(h("button", { type: "button", role: "menuitem", class: it.cls || null, "aria-selected": it.selected ? "true" : null, onClick: () => { closeMenu(); onPick(it); } },
+    el.append(h("button", { type: "button", role: "menuitem", class: it.cls || null, "aria-selected": it.selected ? "true" : null, onClick: () => { closeMenu(true); onPick(it); } },
       it.dot ? h("span", { class: "dot", style: { background: it.dot } }) : null, h("span", { class: "menu-l" }, it.label), it.hint ? h("small", null, it.hint) : null));
   }
-  document.body.append(el);
-  // the menu is as tall as its rows and opens on the side with room for it (or the roomier side); only a very short screen shrinks it, and it then scrolls without a bar
-  const r = anchor.getBoundingClientRect(), full = el.offsetHeight, mw = el.offsetWidth, down = innerHeight - r.bottom - 14, up = r.top - 14;
-  const above = full > down && up > down, mh = Math.min(full, Math.max(120, above ? up : down));
-  el.style.maxHeight = mh + "px";
-  el.style.top = Math.max(8, above ? r.top - mh - 6 : r.bottom + 6) + "px";
-  el.style.left = Math.max(8, Math.min(r.left, innerWidth - mw - 8)) + "px";
-  const away = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) closeMenu(); };
-  const key = (e) => { if (e.key === "Escape") closeMenu(); };
-  document.addEventListener("pointerdown", away, true); document.addEventListener("keydown", key, true);
-  openMenu = { el, away, key };
+  float(anchor, el, { keys: listKeys(el, false) });
+  const first = el.querySelector('[role="menuitem"][aria-selected="true"]') || el.querySelector('[role="menuitem"]');
+  if (first) first.focus({ preventScroll: true });
   return el;
 }
 
-/** Centered modal. content: element(s); returns { close }. */
-export function modal({ title, body, foot, onClose }) {
-  const scrim = h("div", { class: "scrim" });
-  const close = () => { scrim.remove(); document.removeEventListener("keydown", key, true); if (onClose) onClose(); };
-  const key = (e) => { if (e.key === "Escape") close(); };
-  const box = h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": title },
-    h("div", { class: "modal-head" }, h("h2", null, title), h("button", { class: "iconbtn", type: "button", "aria-label": "Close", onClick: close }, icon("x", 18))),
-    h("div", { class: "modal-body" }, body), foot ? h("div", { class: "modal-foot" }, foot) : null);
-  scrim.append(box);
-  scrim.addEventListener("pointerdown", (e) => { if (e.target === scrim) close(); });
-  document.addEventListener("keydown", key, true);
-  document.body.append(scrim);
-  return { close, box };
+/**
+ * Popover [.pop]: a box of any content anchored to an element (the split view's "+"), 340px wide at most, flips at the screen edge,
+ * Escape or a press outside closes it and focus goes back to the anchor. Returns { el, close }.
+ */
+export function popover(anchor, content, { label, cls, onClose } = {}) {
+  const el = h("div", { class: "pop" + (cls ? " " + cls : ""), role: "dialog", "aria-label": label || null }, content);
+  float(anchor, el, { onClose, keys: (e) => { if (e.key === "Tab") { const f = focusables(el); if (f.length && (e.shiftKey ? f.indexOf(document.activeElement) <= 0 : f.indexOf(document.activeElement) === f.length - 1)) closeMenu(); } } });
+  const f = focusables(el); if (f[0]) f[0].focus({ preventScroll: true });
+  return { el, close: (back = true) => { if (openMenu && openMenu.el === el) closeMenu(back); } };
+}
+
+/**
+ * The menu picker [.pkb]: a field button that opens a listbox with a check on the chosen row; the one picker for forms and Settings (in place of
+ * a native <select>). options: [{ value, label, hint, dot }]. Like a select it has .value and fires "change"; onChange(value, option) too.
+ * On the button ArrowDown/ArrowUp (or Enter/Space, a click) open it; in the list arrows, Home/End, type-ahead, Enter pick, Escape closes.
+ * Returns the button; setValue(v) and setOptions(list) change it without firing "change".
+ */
+export function picker({ options = [], value, onChange, label, placeholder = "Choose", name, cls, disabled } = {}) {
+  let opts = options, cur = value == null ? "" : String(value);
+  const vEl = h("span", { class: "pkb-v" });
+  const btn = h("button", { type: "button", class: "pkb" + (cls ? " " + cls : ""), name: name || null, "aria-haspopup": "listbox", "aria-expanded": "false", disabled: disabled ? true : null },
+    vEl, h("i", { class: "pkb-c", "aria-hidden": "true" }, "▾"));
+  const find = (v) => opts.find((o) => String(o.value) === v);
+  const show = () => {
+    const o = find(cur);
+    vEl.textContent = "";
+    if (o && o.dot) vEl.append(h("i", { class: "sq", style: { background: o.dot } }));
+    vEl.append(h("span", { class: "pkb-l" + (o ? "" : " pkb-ph") }, o ? o.label : placeholder));
+    btn.value = cur;
+    btn.setAttribute("aria-label", (label ? label + ": " : "") + (o ? labelText(o.label) : placeholder));
+  };
+  const choose = (o) => {
+    closeMenu(true);
+    const v = String(o.value); if (v === cur) return;
+    cur = v; show();
+    btn.dispatchEvent(new CustomEvent("change", { bubbles: true }));
+    if (onChange) onChange(o.value, o);
+  };
+  const open = () => {
+    if (btn.disabled) return;
+    if (openMenu && openMenu.anchor === btn) { closeMenu(true); return; }
+    const list = h("div", { class: "menu pkm", role: "listbox", "aria-label": label || null });
+    for (const o of opts) {
+      const on = String(o.value) === cur;
+      list.append(h("button", { type: "button", role: "option", "aria-selected": on ? "true" : "false", "data-value": String(o.value), disabled: o.disabled ? true : null, onClick: () => choose(o) },
+        h("span", { class: "pkm-ck", "aria-hidden": "true" }, on ? icon("check", 14) : null), o.dot ? h("span", { class: "dot", style: { background: o.dot } }) : null,
+        h("span", { class: "menu-l" }, o.label), o.hint ? h("small", null, o.hint) : null));
+    }
+    float(btn, list, { onClose: () => btn.setAttribute("aria-expanded", "false"), keys: listKeys(list, true) });
+    btn.setAttribute("aria-expanded", "true");
+    const first = list.querySelector('[role="option"][aria-selected="true"]') || list.querySelector('[role="option"]');
+    if (first) first.focus({ preventScroll: true });
+  };
+  btn.addEventListener("click", open);
+  btn.addEventListener("keydown", (e) => { if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !(openMenu && openMenu.anchor === btn)) { e.preventDefault(); e.stopPropagation(); open(); } });
+  show();
+  return Object.assign(btn, {
+    setValue(v) { cur = v == null ? "" : String(v); show(); },
+    setOptions(list) { opts = list; show(); },
+  });
+}
+
+/**
+ * Toast stack [.mtoasts]: bottom right, newest on top, at most max (three) at once; a full stack drops its oldest low-priority toast first, then its oldest.
+ * push(id, node, { low }) shows node (the same id again replaces it); drop(id), clear(), ids().
+ */
+export function toastStack({ label = "Notifications", max = 3 } = {}) {
+  const el = h("div", { class: "mtoasts", role: "region", "aria-label": label, "aria-live": "polite" });
+  /** @type {{ id: string, node: any, low?: boolean }[]} */ let shown = [];
+  const drop = (id) => { const t = shown.find((x) => x.id === id); if (t) { t.node.remove(); shown = shown.filter((x) => x !== t); } };
+  return {
+    el,
+    push(id, node, { low = false } = {}) {
+      drop(id); el.prepend(node); shown.unshift({ id, node, low });
+      while (shown.length > max) { const old = shown.slice(1).reverse(); drop((old.find((t) => t.low) || old[0]).id); }
+      return node;
+    },
+    drop, clear() { for (const t of [...shown]) drop(t.id); }, ids: () => shown.map((t) => t.id),
+  };
+}
+/** One toast card [.mtoast]: a small head (icon + from + dismiss), the bold line, an optional sentence and buttons. */
+export function toast({ from, icon: ic = "server", title, text, actions, onDismiss, note } = {}) {
+  return h("div", { class: "mtoast" + (note ? " mtoast--note" : ""), role: note ? "status" : null },
+    h("div", { class: "mtoast-r1" }, ic ? icon(ic, 13) : null, h("span", { class: "grow" }, from || ""), onDismiss ? h("button", { class: "iconbtn mtoast-x", type: "button", "aria-label": "Dismiss", title: "Dismiss", onClick: onDismiss }, icon("x", 13)) : null),
+    h("b", { class: "mtoast-t" }, title), text ? h("p", { class: "mtoast-p" }, text) : null, actions && actions.length ? h("div", { class: "mtoast-row" }, ...actions) : null);
 }

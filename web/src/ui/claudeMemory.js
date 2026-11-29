@@ -2,7 +2,7 @@
 // Sources: GET /api/v2/claude-memory (hubs), /notes, /note, /history, /search and POST /note { op: save|delete|restore } (v2/claude-memory.js).
 // Three levels: projects -> notes in one project -> one note in an editor. Saves are refused when the note changed underneath you (409), never overwritten.
 // Everything from the server goes in as text nodes (notes are plain text here; nothing is rendered as markup).
-import { menuButton } from "../components.js";
+import { menuButton, picker } from "../components.js";
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { getJson, postJson } from "../lib/socket.js";
@@ -129,8 +129,8 @@ export function createClaudeMemory() {
     const kids = [crumb(), ...status()];
     if (adding) {
       const name = h("input", { class: "mm-input", type: "text", name: "note-name", placeholder: "Title, e.g. Usage guard", "aria-label": "Note title", autocomplete: "off" }), desc = h("input", { class: "mm-input", type: "text", name: "note-desc", placeholder: "One line: when is this useful?", "aria-label": "One-line description", autocomplete: "off" });
-      const type = h("select", { class: "mm-input", name: "note-type", "aria-label": "Type" }, ...Object.entries(TYPE_LABEL).map(([k, v]) => h("option", { value: k }, v)));
-      name.value = newForm.name; desc.value = newForm.description; type.value = newForm.type;
+      const type = picker({ options: Object.entries(TYPE_LABEL).map(([k, v]) => ({ value: k, label: v })), value: newForm.type, label: "Type", name: "note-type" });
+      name.value = newForm.name; desc.value = newForm.description;
       const go = h("button", { class: "btn btn--primary", type: "button", onClick: () => { const f = slugFile(name.value); if (!f) { err = "Give the note a title."; draw(); return; } if ((notes || []).some((n) => n.file === f)) { err = "A note called " + f + " already exists here."; draw(); return; } newForm = { name: name.value, description: desc.value, type: type.value }; openNote(f, true, newNoteText(newForm)); } }, "Create and edit");
       kids.push(h("div", { class: "mm-card" }, h("b", null, "New note in " + hub.title), name, desc, type, h("div", { class: "mm-btns" }, go, h("button", { class: "btn btn--ghost", type: "button", onClick: () => { adding = false; err = ""; draw(); } }, "Cancel"))));
     } else kids.push(h("div", { class: "mm-btns" }, h("button", { class: "btn", type: "button", onClick: () => { adding = true; err = ""; info = ""; draw(); } }, "New note")));
