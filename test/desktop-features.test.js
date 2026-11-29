@@ -141,7 +141,8 @@ test("SSH hosts: no screen still calls the ssh host list \"Servers\" (a Server n
 
 test("the console: Security hides unlock, panic and the authenticator link on the desktop profile, and the notification control knows Byx Desktop shows them itself", async () => {
   const ui = read("web/src/ui/security.js");
-  assert.match(ui, /data\.profile === "desktop"/); assert.match(ui, /const right = auditOnly\(\) \? null :/);
+  // R18 moved the page into Settings › Safety: on the desktop profile Sign-in and security has no second-factor rows and Approvals and audit no panic switch
+  assert.match(ui, /data\.profile === "desktop"/); assert.match(ui, /const rows = auditOnly\(\) \? \[\] :/); assert.match(ui, /if \(auditOnly\(\) \|\| !data\) return null;/);
   const nc = read("web/src/ui/notifyControl.js"); assert.match(nc, /r\.status === 404/); assert.match(nc, /server = "local"/);
   const { pushView, NOTIFY_DEFAULTS } = await import(pathToFileURL(path.join(ROOT, "web", "src", "lib", "pushView.js")).href);
   const v = pushView({ supported: false, server: "local" }); assert.deepEqual([v.state, v.canEnable, v.canDisable, v.canTest], ["local", false, false, false]); assert.match(v.text, /desktop app/);

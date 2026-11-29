@@ -1,10 +1,12 @@
-// Settings > Server usage (#/settings/usage): how loaded this machine is. GET /api/v2/server-usage paints the page (the current sample plus the last hour), then the
+// Settings › Server usage (#/settings/usage, Web console only; spec 6.9, concept #prefs setSec = usage): how loaded this machine is. On top the concept's summary
+// (CPU, memory and network cards with sparklines; disk, busiest programs, terminals with a Fleet link), then today's detail below it (build choice: kept, so nothing
+// the page showed before is lost). GET /api/v2/server-usage paints the page (the current sample plus the last hour), then the
 // read-only v2_server_usage_sub asks the server for a live sample every 5 s and a minute point once a minute while the page is open (v2/server-usage.js). Leaving the page
 // sends on:false, so the server's live tick can stop. Each section shows only what this machine's reader can give (caps) and what the sample has.
 // Everything the server sends goes in as text or as whole numbers in a sparkline; a process is its program name and user only, never its command line.
 import { h } from "../lib/dom.js";
 import { byxText } from "../lib/brand.js";
-import { meter, segmented, topbar } from "../components.js";
+import { meter, segmented, card, item } from "../components.js";
 import { getJson } from "../lib/socket.js";
 import { fmtBytes, fmtRate, fmtPct, fmtUptime, levelOf, minuteSeries, mergeLive, mergeMinute, sortProcs, diskRows, psiRows } from "../lib/usageData.js";
 import { sparkline } from "./spark.js";
@@ -14,8 +16,8 @@ const pctOf = (a, b) => (ok(a) && ok(b) && b > 0 ? (a / b) * 100 : null);
 
 /** ws: the console's socket (send). bus: its event bus (v2_server_usage). nav(hash): go to a screen. */
 export function createUsage({ ws, bus, nav = (hash) => { location.hash = hash; } } = {}) {
-  const body = h("div", { class: "page-body" });
-  const el = h("section", { class: "page usage" }, h("div", null, topbar("Server usage")), body);
+  const body = h("div", { class: "us-body" });
+  const el = h("div", { class: "set-sec" }, body);      // a section of the Settings shell (ui/settings.js)
   let data = null, failed = false, on = false, subbed = false, gen = 0, sortBy = "cpu";
 
   bus.on("v2_server_usage", (m) => {
@@ -131,15 +133,37 @@ export function createUsage({ ws, bus, nav = (hash) => { location.hash = hash; }
         rows, "minmax(150px, 2fr) minmax(80px, 1fr) 56px 70px 90px minmax(70px, 1fr)"));
   }
 
+  // The concept's summary: three cards with a sparkline each, then one card of rows (the root disk, the busiest programs, the terminals with a Fleet link).
+  function summary(s, caps, now) {
+    const m = s.mem || {}, n = s.net, mm = data.history.minute, live = data.history.live;
+    const lc = (label, value, values, max) => h("div", { class: "card us-lc" }, h("b", null, label), h("span", { class: "us-note" }, value), sparkline(values, { w: 180, h: 40, max }));
+    const cpuVals = live.length > 1 ? live.map((x) => x.cpu && x.cpu.pct) : minuteSeries(mm, "cpu", now);
+    const cores = s.host && s.host.cores;
+    const disks = caps.disks ? diskRows(s.disks) : [], root = disks.find((d) => d.mount === "/") || disks[0];
+    const top = s.procs && s.procs.top ? sortProcs(s.procs.top, "cpu").slice(0, 3) : [];
+    const terms = s.terminals || [];
+    const rows = [
+      root ? item("Disk " + root.mount, fmtBytes(root.avail) + " free of " + fmtBytes(root.total), null) : null,
+      top.length ? item("Busiest programs", top.map((p) => p.comm + " " + fmtPct(p.cpu)).join(" · "), null) : null,
+      item("Terminals", terms.length + " running", h("a", { class: "btn", href: "#/fleet", onClick: (e) => { e.preventDefault(); nav("#/fleet"); } }, "Fleet")),
+    ].filter(Boolean);
+    return [
+      h("div", { class: "us-grid3" },
+        lc("CPU", fmtPct(s.cpu && s.cpu.pct) + (cores ? " of " + cores + (cores === 1 ? " core" : " cores") : ""), cpuVals, 100),
+        lc("Memory", fmtBytes(m.used) + " of " + fmtBytes(m.total), minuteSeries(mm, "memUsed", now), m.total || undefined),
+        caps.net && n ? lc("Network", "↓ " + fmtRate(n.total.rxBps) + " ↑ " + fmtRate(n.total.txBps), minuteSeries(mm, "rxBps", now)) : null),
+      card(rows, { list: true })];
+  }
+
   function draw() {
-    const back = h("a", { class: "us-back linkbtn", href: "#/settings" }, "‹ Settings");
-    if (!data) { body.replaceChildren(h("div", { class: "us" }, back, h("p", { class: "set-p" }, failed ? "Could not load the server usage. It tries again when the connection comes back." : "Loading…"))); return; }
-    if (!data.supported) { body.replaceChildren(h("div", { class: "us" }, back, h("h2", { class: "set-h" }, "Server usage"), h("p", { class: "set-p" }, "Not available on this system yet."))); return; }
+    const head = (...kids) => h("div", { class: "grp" }, h("h3", null, "Server usage"), h("p", { class: "d" }, "This machine, live every 5 seconds while the page is open."), ...kids);
+    if (!data) { body.replaceChildren(head(h("p", { class: "set-p" }, failed ? "Could not load the server usage. It tries again when the connection comes back." : "Loading…"))); return; }
+    if (!data.supported) { body.replaceChildren(head(h("p", { class: "set-p" }, "Not available on this system yet."))); return; }
     const s = data.snapshot, caps = data.caps || {};
-    if (!s) { body.replaceChildren(h("div", { class: "us" }, back, h("p", { class: "set-p" }, "Waiting for the first sample…"))); return; }
+    if (!s) { body.replaceChildren(head(h("p", { class: "set-p" }, "Waiting for the first sample…"))); return; }
     const now = Math.max(data.now || 0, s.t);
-    body.replaceChildren(h("div", { class: "us" },
-      h("div", { class: "us-top" }, back, h("span", { class: "grow" }), h("span", { class: "us-note" }, (subbed ? "Live, every 5 s · " : "") + "updated " + new Date(s.t).toLocaleTimeString())),
+    body.replaceChildren(head(...summary(s, caps, now)), h("div", { class: "us" },
+      h("div", { class: "us-top" }, h("h3", { class: "us-h" }, "In detail"), h("span", { class: "grow" }), h("span", { class: "us-note" }, (subbed ? "Live, every 5 s · " : "") + "updated " + new Date(s.t).toLocaleTimeString())),
       host(s), tiles(s, caps), cpuSec(s, caps, now), caps.psi ? psiSec(s) : null, memSec(s, now), caps.disks ? diskSec(s) : null, caps.diskIo ? ioSec(s, now) : null,
       caps.net ? netSec(s, now) : null, termSec(s), caps.slice ? sliceSec(s, now) : null, procSec(s, caps)));
   }

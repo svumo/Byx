@@ -3,13 +3,15 @@
 //   its own route, #/settings/<sec> (#/settings is General). At 899 px and below the nav is a horizontal row of tabs without the group labels (settings.css).
 //   Byx Desktop, nothing linked and the Link card not dismissed: the "Link your Server" callout on top of every section but Servers.
 //   Sections: General (ui/settingsGeneral.js), Accounts (ui/logins.js), Shared setup (ui/sharedSetup.js), Other providers (ui/providers.js),
-//   Notifications (ui/notifyControl.js), and on Byx Desktop Servers (ui/linkedServers.js, as today). Server usage keeps its own page (#/settings/usage, ui/usage.js).
+//   Notifications (ui/notifyControl.js); Connections: Servers on Byx Desktop (ui/linkedServers.js), Server usage on the Web console (ui/usage.js, live only while open);
+//   Safety: Sign-in and security, Approvals and audit (ui/security.js: the old Security page's parts; #/security opens Approvals and audit); About: Updates.
 // Each section is one persistent element (a half-typed form survives a redraw); only the one on screen is updated, so a section loads its data when it is opened.
 import { h } from "../lib/dom.js";
 import { topbar, switchEl, callout, card, item } from "../components.js";
 import { transportMode } from "../lib/transport.js";
 import { desktopLinks } from "../lib/linkedServers.js";
-import { gateCtx } from "../lib/features.js";
+import { gateCtx, featureOn, privateSwitchOn } from "../lib/features.js";
+import { getJson } from "../lib/socket.js";
 import { LINK_HIDE_KEY } from "../lib/sidebarPrefs.js";
 import { settingsNav, settingsSection, showLinkCallout, settingsHash } from "../lib/settingsNav.js";
 import { createGeneral } from "./settingsGeneral.js";
@@ -18,11 +20,15 @@ import { createSharedSetup } from "./sharedSetup.js";
 import { createProviders } from "./providers.js";
 import { createNotifyControl } from "./notifyControl.js";
 import { createLinkedServers } from "./linkedServers.js";
+import { createSecurity } from "./security.js";
+import { createUsage } from "./usage.js";
+import { createUpdates } from "./settingsUpdates.js";
 
 const linkDismissed = () => { try { return localStorage.getItem(LINK_HIDE_KEY) === "1"; } catch { return false; } };
 
 // switching: { get(), set(on) } in Byx Desktop only (app.js), else null: the Linked Servers switch (Server switching, lib/machines.js), off by default.
-export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined }) {
+// serverRows: a private build's rows under each Linked Server (ui/linkedServers.js); public Byx passes none.
+export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined, serverRows = [] }) {
   const navEl = h("nav", { class: "snav", "aria-label": "Settings sections" });
   const top = h("div", { class: "set-top" }), slot = h("div", { class: "set-slot" });
   const main = h("div", { class: "set-main" }, top, slot);
@@ -36,7 +42,13 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const providers = createProviders({ onChanged: onAccountsChanged });              // other providers: v2/custom-providers.js
   const notify = createNotifyControl({ getGate: () => gate });
   // Byx Desktop only: Link a Server and the Linked Servers (ui/linkedServers.js, R18 redraws it); a Server's own console has none
-  const links = (fixedMode || transportMode()) === "desktop" ? desktopLinks() : null, linked = links ? createLinkedServers(links) : null;
+  const modeAtStart = (fixedMode || transportMode()) === "desktop" ? "desktop" : "server";
+  let lastSt = /** @type {any} */ (null);
+  const links = modeAtStart === "desktop" ? desktopLinks() : null, linked = links ? createLinkedServers({ ...links, serverRows, onChange: () => { if (lastSt) api.update(lastSt); } }) : null;
+  const security = createSecurity({ mode: modeAtStart, links: () => (links ? links.provider.entries().map((e) => ({ name: e.name || "", origin: e.origin, state: e.state })) : []), workflows: () => featureOn("workflows", gate) });
+  const usage = modeAtStart === "server" && ws && bus ? createUsage({ ws, bus, ...(nav ? { nav } : {}) }) : null;      // Server usage: the Web console only (spec 2)
+  let version = "", helloAsked = false;
+  const updates = createUpdates({ mode: modeAtStart, getVersion: () => version });
   const switchSec = switching ? h("div", { class: "grp" }, h("h3", null, "Servers in the sidebar"),
     card([item("Show Servers in the sidebar (preview)", "The sidebar lists This computer and the Servers this app is linked to, and New chat can pick where a chat runs.", switchEl({ checked: switching.get(), label: "Show Linked Servers in the sidebar", onChange: (v) => switching.set(v) }))], { list: true })) : null;
   const servers = linked ? { el: h("div", { class: "set-servers" }, linked.el, ...(switchSec ? [switchSec] : [])), update() { linked.update(); } } : null;
@@ -49,6 +61,10 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
     providers: { el: providers.el, update() { providers.update(); } },
     notify: { el: notify.el, update() { if (Date.now() - lastNotify > 4000) { lastNotify = Date.now(); notify.refresh(true); } } },      // checked at most every 4 s
     ...(servers ? { servers } : {}),
+    ...(usage ? { usage } : {}),
+    security: security.signIn,
+    approvals: security.approvals,
+    updates,
   };
 
   let navSig = "", shownSec = "";
@@ -68,18 +84,23 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
     top.replaceChildren(...(show ? [callout({ icon: "server", title: "Link your Server", text: "See its chats here and start chats on it. About a minute.", action: h("a", { class: "btn btn--primary", href: settingsHash("servers") }, "Link a Server") })] : []));
   }
 
-  return {
+  const api = {
     el,
     /** st: the app state (route.sub: the section; mode, linked, features: spec 2 and 4; termMax: the engine's terminal cap). */
     update(st = /** @type {any} */ ({})) {
       const mode = fixedMode || (st.mode === "desktop" ? "desktop" : st.mode === "server" ? "server" : transportMode() === "desktop" ? "desktop" : "server");
-      gate = gateCtx({ features: st.features, mode, linked: !!st.linked, switchOn: false });
+      lastSt = st;
+      gate = gateCtx({ features: st.features, mode, linked: !!st.linked, switchOn: privateSwitchOn(globalThis.localStorage) });
+      if (!helloAsked) { helloAsked = true; getJson("/api/hello").then((r) => { if (r && typeof r.version === "string" && r.version !== version) { version = r.version; if (lastSt) api.update(lastSt); } }, () => {}); }      // the version for Updates (and its nav note)
       let sec = settingsSection(st.route && st.route.sub, mode);
       if (!SECTIONS[sec]) sec = "general";
-      drawNav(settingsNav({ mode, linkedCount: st.linked ? 1 : 0 }), sec);
+      drawNav(settingsNav({ mode, linkedCount: linked ? linked.linkedCount() : st.linked ? 1 : 0, version }), sec);
       drawCallout(showLinkCallout({ mode, linked: !!st.linked, dismissed: linkDismissed(), sec }));
-      if (shownSec !== sec) { shownSec = sec; slot.replaceChildren(SECTIONS[sec].el); slot.dataset.sec = sec; }
+      if (shownSec !== sec) { const prev = /** @type {any} */ (SECTIONS)[shownSec]; if (prev && prev.hide) prev.hide(); shownSec = sec; slot.replaceChildren(SECTIONS[sec].el); slot.dataset.sec = sec; }
       SECTIONS[sec].update(st);
     },
+    /** Settings left the screen: the open section stops what it runs (Server usage's live samples, the security refresh). */
+    hide() { const cur = /** @type {any} */ (SECTIONS)[shownSec]; if (cur && cur.hide) cur.hide(); shownSec = ""; },
   };
+  return api;
 }

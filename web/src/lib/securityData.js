@@ -33,5 +33,27 @@ export function deviceText(d, now = Date.now()) {
 /** A device whose 30 days are up: its next sign-in needs a fresh code from this Server's authenticator. */
 export const needsReconfirm = (d, now = Date.now()) => !!(d && d.reconfirmBy && d.reconfirmBy <= now);
 export const codeOk = (v) => /^\d{6}$/.test(String(v == null ? "" : v).replace(/\s/g, ""));
+/**
+ * Settings › Approvals and audit (spec 6.9): the three counts. terms: the engine's terminal chats (status "needs_you" / "running"); audit: the log's entries.
+ * Build choice: "Decided today" counts today's audit lines that were decided (allowed or refused: every result but info).
+ */
+export function approvalCounts(terms, audit, now = Date.now()) {
+  const list = Array.isArray(terms) ? terms : [], day = new Date(now).toDateString();
+  return {
+    waiting: list.filter((t) => t && t.status === "needs_you").length,
+    decided: (Array.isArray(audit) ? audit : []).filter((e) => e && e.res && e.res !== "info" && new Date(e.at).toDateString() === day).length,
+    running: list.filter((t) => t && t.status === "running").length,
+  };
+}
+/** The audit lines a screen may show: no workflow line unless the Workflows capability is on (spec 4). @param {unknown} audit @param {boolean} workflows */
+export const auditLines = (audit, workflows = false) => (Array.isArray(audit) ? audit : []).filter((e) => e && (workflows || !/workflow/i.test(String(e.what || "") + " " + String(e.kind || ""))));
+/** Sign-in and security, Web console: the second-factor rows from the unlock state (v2/security.js unlock.methods). */
+export function factorRows(unlock) {
+  const m = (unlock && unlock.methods) || {};
+  return [
+    { key: "passkey", title: "Passkeys", sub: m.passkey ? "On for this login" : "None yet", action: m.passkey ? "Manage" : "Add a passkey" },
+    { key: "totp", title: "Authenticator app", sub: m.totp ? "On" + (m.totpPending ? " · a new one waits for its first code" : "") : m.totpPending ? "Waiting for its first code" : "Not set up", action: m.totp ? "Change" : "Set up" },
+  ];
+}
 export const RES_COLOR = { ok: "var(--live)", blocked: "var(--err)", failed: "var(--err)", rejected: "var(--err)", "rolled back": "var(--warn)", info: "var(--tx3)" };
 export const RES_TEXT = { ok: "ok", blocked: "blocked", failed: "failed", rejected: "rejected", "rolled back": "rolled back", info: "" };

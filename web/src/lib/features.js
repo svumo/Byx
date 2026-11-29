@@ -11,6 +11,12 @@
 // Owner decision 2026-11-29: /btw is built natively in public Byx (it types "/btw <question>" into the chat's own Claude Code terminal),
 // so "btw" is always on. Tasks, Move-to-account and usage meters stay private (hidden unless the capability is reported), like Workflows.
 
+/** Settings › Servers: the switch for a Linked Server's private features (switchOn above; off by default, kept in this browser). The public build draws no such switch:
+ *  a private build adds its row through ui/linkedServers.js serverRows, shown only when that Server reports the capability. */
+export const SWITCH_ON_KEY = "byx.v2.servers.privateOn";
+/** The switch's state from a storage (localStorage): on only when it was switched on. @param {{ getItem(k: string): string | null } | null | undefined} storage */
+export function privateSwitchOn(storage) { try { return !!storage && storage.getItem(SWITCH_ON_KEY) === "1"; } catch { return false; } }
+
 /** Feature names that only a private engine reports. */
 export const PRIVATE_FEATURES = Object.freeze(["workflows", "tasks", "move", "usage"]);
 /** Feature names that public Byx has natively. */

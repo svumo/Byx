@@ -231,6 +231,7 @@ const server = http.createServer(async (req, res) => {
   if (p === "/api/v2/mcp") return json(res, 200, { ok: true, file: HOME_ + "\\.byx\\mcp.json", servers: [] });
   if (p === "/api/v2/prompts") return json(res, 200, { ok: true, prompts: [] });
   if (p === "/api/v2/changelog") return json(res, 200, { ok: true, generatedAt: null, entries: [] });
+  if (p === "/api/hello") return json(res, 200, { ok: true, level: 2, minLevel: 1, version: "1.3.0", features: ["pairing"] });      // the engine's hello (src/protocol.ts): Settings › Updates shows its version
   if (p === "/api/v2/claude-memory") return json(res, 200, { ok: true, available: false, head: "", hubs: [] });
   if (p === "/api/library") return json(res, 200, { ok: true, root: HOME_ + "\\lib", exists: false, installed: false, counts: {}, items: [] });
   if (p === "/api/stepup") return json(res, 200, { ok: true, enabled: false, unlocked: true, csrf: "" });      // no second factor here

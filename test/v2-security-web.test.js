@@ -55,8 +55,10 @@ test("the confirm words are exact (case and spaces aside)", async () => {
 test("the screen is wired and builds no markup from server text", () => {
   const ui = fs.readFileSync(path.join(root, "ui", "security.js"), "utf8");
   assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML|document\.write/.test(ui), "text nodes only");
-  const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
-  assert.match(app, /security: createSecurity\(/); assert.match(app, /r\.dest === "security" \? "security"/);
+  // R18: the Security page's parts are Settings sections now (Sign-in and security, Approvals and audit); #/security redirects to the second (lib/group.js)
+  const settings = fs.readFileSync(path.join(root, "ui", "settings.js"), "utf8");
+  assert.match(settings, /const security = createSecurity\(/); assert.match(settings, /security: security\.signIn,/); assert.match(settings, /approvals: security\.approvals,/);
+  assert.match(fs.readFileSync(path.join(root, "app.js"), "utf8"), /if \(r\.redirect\) \{ location\.replace\(r\.redirect\); return; \}/);
   assert.match(fs.readFileSync(path.join(root, "main.js"), "utf8"), /settings\.css/);
   assert.match(ui, /\/api\/v2\/security\/panic/); assert.match(ui, /confirm: words/);
 });

@@ -166,8 +166,10 @@ export function duration(ms) {
   return m >= 60 ? Math.floor(m / 60) + "h " + (m % 60) + "m" : m + "m " + String(s % 60).padStart(2, "0") + "s";
 }
 
-/** The sections under Settings that have a route of their own, "#/settings/<sec>" (lib/settingsNav.js SECTIONS; Server usage is a page of its own). */
-export const SETTINGS_SUBS = ["general", "accounts", "shared", "providers", "notify", "servers", "usage"];
+/** The sections under Settings that have a route of their own, "#/settings/<sec>" (lib/settingsNav.js SECTIONS). */
+export const SETTINGS_SUBS = ["general", "accounts", "shared", "providers", "notify", "servers", "usage", "security", "approvals", "updates"];
+/** Old destinations that moved into Settings (lib/settingsNav.js MOVED): the route is answered with that section and a redirect, so the address bar is replaced. */
+const MOVED_TO_SETTINGS = { security: "approvals" };
 
 /** "#/sessions/12", "#/new?project=C%3A%5Cx", "#/fleet", "#/settings/usage" -> { dest, id, project } (and sub for a Settings sub-page) */
 export function parseRoute(hash) {
@@ -175,7 +177,9 @@ export function parseRoute(hash) {
   const parts = pathPart.split("/").filter(Boolean), q = new URLSearchParams(query);
   const first = parts[0] || "sessions";
   if (first === "new") return { dest: "sessions", id: null, draft: true, project: q.get("project") || "", ...(q.get("fresh") ? { fresh: q.get("fresh") } : {}) };
-  const dests = ["sessions", "earlier", "synced", "fleet", "library", "memory", "security", "settings", "changelog"];
+  const sub = Object.prototype.hasOwnProperty.call(MOVED_TO_SETTINGS, first) ? /** @type {Record<string, string>} */ (MOVED_TO_SETTINGS)[first] : "";
+  if (sub) { return { dest: "settings", id: null, draft: false, project: "", sub, redirect: "#/settings/" + sub }; }      // #/security: Approvals and audit (spec 6.9)
+  const dests = ["sessions", "earlier", "synced", "fleet", "library", "memory", "settings", "changelog"];
   const dest = dests.includes(first) ? first : "sessions";
   if (dest === "earlier" || dest === "synced") { let id = null; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; } catch { /* a bad escape: no chat */ } return { dest, id, draft: false, project: "" }; }   // an earlier chat, or a record a Byx Desktop synced (both read-only)
   if (dest === "settings" && SETTINGS_SUBS.includes(parts[1])) return { dest, id: null, draft: false, project: "", sub: parts[1] };      // a section of Settings (or the Server usage page); an unknown one is plain Settings

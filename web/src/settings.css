@@ -1,4 +1,5 @@
-/* Settings: the shell and its sections, swatches, changelog, providers, Linked Servers, notifications, Security, Server usage (R3 moved them here; R17 the shell). */
+/* Settings: the shell and its sections, swatches, changelog, providers, Servers, notifications, Sign-in and security, Approvals and audit, Server usage
+   (R3 moved them here; R17 the shell; R18 Connections, Safety, About). */
 
 /* ---- Settings shell (R17, spec 6.9, concept #prefs): the left nav (180 px, sticky, group labels) and the section; a row of tabs at 899 px and below */
 .page-body.settings { padding: 18px 20px 28px; }
@@ -106,73 +107,80 @@
 .sh-st--ok { color: var(--live); }
 @media (max-width: 899px) { .sh-grid { grid-template-columns: minmax(0, 1fr); } }
 
-/* Settings > Linked Servers (ui/linkedServers.js, Byx Desktop only) */
-.ls-list { display: flex; flex-direction: column; gap: 10px; }
-.ls-row { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg1); }
-.ls-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
-.ls-addr { font-size: 12px; color: var(--tx3); overflow-wrap: anywhere; }
-.ls-bad { color: var(--err); }
-.ls-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* Settings › Servers (ui/linkedServers.js, Byx Desktop only; concept #prefs setSec = servers): Link a Server in three step cards (the one on screen ringed),
+   the Linked Servers as item rows with their Sync and Show workflows rows. One column of steps at 899 px and below. */
+.ls-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ls-step { padding: 13px; display: grid; gap: 7px; align-content: start; }
+.ls-step h4 { margin: 0; font-size: 13.5px; font-weight: 600; }
+.ls-step p { margin: 0; font-size: 12.5px; color: var(--tx2); line-height: 1.5; }
+.ls-step .field { width: 100%; box-sizing: border-box; }
+.ls-bigcode { font: 600 24px/1 var(--mono); letter-spacing: .18em; text-align: center; padding: 12px; border-radius: 10px; background: var(--bg2); overflow-wrap: anywhere; }
+.ls-lab { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--tx2); }
+.ls-sub { overflow-wrap: anywhere; }
+.ls-bad { color: var(--err); margin: 0; font-size: 12.5px; }
+.ls-row--bad .ls-sub { color: var(--err); }
+.ls-btns { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.ls-step .ls-btns { justify-content: flex-start; }
 .ls-code { width: 120px; }
-.ls-form { display: flex; flex-direction: column; gap: 10px; max-width: 460px; }
-.ls-lab { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--tx2); }
-.ls-pair { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line2); border-radius: var(--r-m); background: var(--bg1); }
-.ls-bigcode { font-size: 30px; letter-spacing: 0.12em; font-weight: 600; }
-/* Security screen (ui/security.js). Colours follow the design system: green = ok, red = blocked/failed, amber = needs you; the accent is only for actions. */
-.sc-page { padding: 24px; }
-.sc-about { font-size: 12px; color: var(--tx3); margin: 0 0 14px; overflow-wrap: anywhere; }   /* what is running: commit, deploy and restart times */
-.sc-grid { display: flex; gap: 24px; align-items: flex-start; }
-.sc-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
-.sc-col--main { flex: 1.35; }
-.sc-sec { display: flex; align-items: center; gap: 10px; }
-.sc-sec--gap { margin-top: 6px; }
-.sc-pill { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 999px; background: var(--bg3); color: var(--tx2); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
-.sc-pill--ok { background: color-mix(in srgb, var(--live) 12%, transparent); color: var(--live); }
-.sc-list { border: 1px solid var(--line); border-radius: 12px; background: var(--bg1); display: flex; flex-direction: column; }
-.sc-row { display: flex; align-items: center; gap: 12px; min-height: 46px; box-sizing: border-box; padding: 6px 16px; border-bottom: 1px solid var(--line); }
-.sc-row:last-child { border-bottom: 0; }
-.sc-at { flex: none; width: 46px; font-size: 12px; color: var(--tx3); }
-.sc-row .dot { flex: none; width: 8px; height: 8px; }
-.sc-what { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
-.sc-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sc-grow { flex: 1; min-width: 0; }
-.sc-who { font-size: 12px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sc-res { flex: none; font-size: 12px; }
-.sc-empty { padding: 14px 16px; color: var(--tx3); font-size: 13px; }
-.sc-link { color: var(--tx2); font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; }
-.sc-card { border: 1px solid var(--line); border-radius: 12px; background: var(--bg1); padding: 16px; display: flex; flex-direction: column; gap: 10px; }
-.sc-ph { display: flex; align-items: center; gap: 10px; }
-.sc-ph small { color: var(--tx3); font-size: 12.5px; }
-.sc-pt { margin: 0; color: var(--tx2); line-height: 1.5; font-size: 13.5px; }
+.ls-left { margin: 0; text-align: center; }
+@media (max-width: 899px) {
+  .ls-steps { grid-template-columns: minmax(0, 1fr); }
+  .ls .btn, .ls .field, .sc .btn, .sc .field, .us-body .btn { min-height: 44px; }
+  .ls .li:has(> .ls-btns) { grid-template-columns: minmax(0, 1fr); }
+  .ls .li > .ls-btns { justify-content: flex-start; }
+}
+
+/* Settings › Sign-in and security, Approvals and audit (ui/security.js; concept #prefs setSec = security, approvals). Colours: green = ok, red = blocked/failed,
+   amber = needs you (the count, the panic callout); the accent is only for actions. */
+.sc-req .sc-btns { justify-content: flex-end; }
+.sc-code { width: 110px; }
+.sc-sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.sc-sum .card { padding: 11px 14px; display: grid; gap: 1px; }
+.sc-sum .n { font: 600 21px/1.15 var(--font); font-variant-numeric: tabular-nums; }
+.sc-sum .l { font-size: 12px; color: var(--tx3); }
+.sc-sum .card.need { border-color: var(--warn); }
+.sc-sum .card.need .n { color: var(--warn); }
+.sc-det { padding: 14px 16px; display: grid; gap: 10px; }
+.sc-dh { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.sc-dh small { color: var(--tx3); font-size: 11.5px; }
+.sc-audit { font: 12px/1.7 var(--mono); color: var(--tx2); }
+.sc-line { display: grid; grid-template-columns: 60px minmax(0, 1fr) auto; gap: 10px; border-top: 1px solid var(--line); padding: 3px 0; align-items: baseline; }
+.sc-line:first-child { border-top: 0; }
+.sc-what { min-width: 0; overflow-wrap: anywhere; }
+.sc-what small { color: var(--tx3); font-size: inherit; }
+.sc-res { font-size: 11.5px; }
 .sc-btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .sc-danger { border-color: color-mix(in srgb, var(--err) 50%, transparent); color: var(--err); background: none; }
 .sc-danger:disabled { opacity: .45; }
-.sc-ask { display: flex; flex-direction: column; gap: 8px; }
-.sc-ask small { color: var(--tx3); font-size: 12.5px; }
-.sc-confirm { height: 38px; min-width: 0; flex: 1 1 160px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 9px; background: transparent; color: var(--tx); font: 500 14px/1 ui-monospace, monospace; }
-.sc-done { border: 1px solid color-mix(in srgb, var(--live) 40%, transparent); border-radius: 10px; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.sc-panic { display: grid; gap: 8px; }
+.sc-toggle { font-size: 12.5px; color: var(--tx2); text-decoration: underline; text-underline-offset: 3px; }
+.sc-ask { padding: 14px 16px; display: grid; gap: 10px; border-color: var(--warn); }
+.sc-confirm { min-width: 0; flex: 1 1 160px; }
+.sc-done { padding: 14px 16px; display: grid; gap: 8px; border-color: color-mix(in srgb, var(--live) 45%, transparent); font-size: 13px; }
 .sc-done ul { margin: 0; padding-left: 18px; color: var(--tx2); }
 .sc-done small { color: var(--tx3); }
 .sc-check { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
 .sc-check li { line-height: 1.45; }
 .sc-check b { display: block; font-weight: 600; }
 .sc-check span { color: var(--tx2); overflow-wrap: anywhere; }
-.sc-dev { display: flex; align-items: center; gap: 12px; min-height: 46px; border-top: 1px solid var(--line); padding-top: 10px; }
-.sc-dev .sc-who { white-space: normal; }      /* the whole line, so "needs a fresh code" is never cut off */
-.sc-dev-ask b { font-weight: 600; overflow-wrap: anywhere; }
-@media (max-width: 860px) {
-  .sc-page { padding: 16px; }
-  .sc-grid { flex-direction: column; }
-  .sc-col, .sc-col--main { width: 100%; flex: none; }
-  .sc-row { min-height: 52px; }
-  .sc-btns .btn, .sc-dev .btn, .sc-confirm, .sc-link { min-height: 44px; }
-  .sc-link { display: inline-flex; align-items: center; }
+@media (max-width: 599px) {
+  .sc-sum { gap: 8px; }
+  .sc-sum .card { padding: 10px; }
+  .sc-line { grid-template-columns: 42px minmax(0, 1fr) auto; gap: 8px; }
+  .callout:has(.sc-btns), .sc-panic .callout { grid-template-columns: auto minmax(0, 1fr); }
+  .callout:has(.sc-btns) > .sc-btns, .sc-panic .callout > .btn { grid-column: 1 / -1; justify-self: start; }
+  .sc .li:has(> .sc-btns) { grid-template-columns: minmax(0, 1fr); }
 }
 /* Settings > Server usage (ui/usage.js). Tokens only: grey until it matters (the meter's amber and red), the accent for the chart lines. Full width;
    below 899px every table becomes one card per row (the account-card look) and the controls keep 44px tap targets. */
-.us { width: 100%; max-width: 1600px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; padding-bottom: 32px; }
+.us-body { display: grid; gap: 28px; min-width: 0; }
+.us-grid3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.us-lc { padding: 12px 14px; display: grid; gap: 5px; align-content: start; min-width: 0; }
+.us-lc b { font-weight: 600; }
+.us-lc .spark { height: 40px; }
+.us { width: 100%; display: flex; flex-direction: column; gap: 28px; padding-bottom: 32px; }
 .us-top { display: flex; align-items: center; gap: 12px; min-width: 0; margin-bottom: -16px; }
-.us-back { display: inline-flex; align-items: center; min-height: 32px; text-decoration: none; font-size: 13.5px; }
+.us-h { margin: 0; font-size: 15px; font-weight: 600; }
 .us-host { margin-top: -12px; color: var(--tx3); font-size: 13px; overflow-wrap: anywhere; }
 .us-note { font-size: 12.5px; color: var(--tx3); }
 .us-num { font-variant-numeric: tabular-nums; }
@@ -234,7 +242,6 @@
 }
 @media (max-width: 899px) {
   .us { gap: 24px; }
-  .us-back { min-height: 44px; }
   .us-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .us-tile > b { font-size: 17px; }
   .us-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }      /* five tiles: the last one takes the whole row */

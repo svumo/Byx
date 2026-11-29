@@ -33,8 +33,6 @@ import { openAttachPicker } from "./ui/attachPicker.js";
 import { createTermView } from "./ui/termView.js";
 import { isTermId, reduceTerms, termRows, viewAccount } from "./lib/termData.js";
 import { terminalPanelData } from "./lib/termPanel.js";
-import { createSecurity } from "./ui/security.js";
-import { createUsage } from "./ui/usage.js";
 import { setMentionSource } from "./ui/mention.js";
 import { composerFiles, setAttachOpener } from "./ui/composer.js";
 import { seen } from "./lib/seen.js";
@@ -42,7 +40,7 @@ import { transportMode } from "./lib/transport.js";
 import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteIds, pendingRemoteIds, isRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
 import { createMockProvider } from "./lib/machinesMock.js";
 import { desktopLinks, engineSyncPrefs, OLD_SYNC_KEY } from "./lib/linkedServers.js";
-import { gateCtx } from "./lib/features.js";
+import { gateCtx, privateSwitchOn } from "./lib/features.js";
 import { createRemoteChat } from "./ui/remoteChat.js";
 import { createMachineToasts } from "./ui/machineToasts.js";
 
@@ -175,7 +173,7 @@ export function start(root) {
   // The sidebar footer shows the account you are acting as: the open terminal chat's own, else the one new chats start on.
   const viewState = () => {
     const st = store.get();
-    return { ...st, gate: gateCtx({ features: st.features, mode: st.mode, linked: st.linked, switchOn: false }), sessions: chatRows(st), account: viewAccount({ routeId: st.route.id, terms: st.v2terms, own: null, fallback: accountOrDefault(ls.get("byx.v2.account", "")) }) };
+    return { ...st, gate: gateCtx({ features: st.features, mode: st.mode, linked: st.linked, switchOn: privateSwitchOn(localStorage) }), sessions: chatRows(st), account: viewAccount({ routeId: st.route.id, terms: st.v2terms, own: null, fallback: accountOrDefault(ls.get("byx.v2.account", "")) }) };
   };
   // the sidebar's right-click "move to project": the server keeps it with the chat and tells every page (v2_term_state)
   const setChatProject = async (id, project) => {
@@ -212,8 +210,6 @@ export function start(root) {
     fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists(), refreshSynced: () => loadSynced() }),
     library: createLibrary({ getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true) }),
     memory: createClaudeMemory(),
-    security: createSecurity({ getState: () => store.get() }),
-    usage: createUsage({ ws, bus, nav }),      // Settings > Server usage (#/settings/usage): subscribes to the live samples while it is on screen, and hide() ends that
     changelog: createChangelog(),
     soon: createPlaceholder(),
     remote: createRemoteChat({ getState: () => store.get(), onSplit: besideMenu, retry: machineActions.retry, pairAgain: machineActions.link }),      // a chat on a Linked Server (Server switching)
@@ -309,7 +305,8 @@ export function start(root) {
 
   function render(st) {
     const r = st.route;
-    let key = r.dest === "sessions" ? (r.draft ? "fresh" : "term") : r.dest === EARLIER_ROUTE ? "earlier" : r.dest === SYNCED_ROUTE ? "synced" : r.dest === "settings" ? (r.sub === "usage" ? "usage" : "settings") : r.dest === "changelog" ? "changelog" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "memory" ? "memory" : r.dest === "security" ? "security" : "soon";
+    if (r.redirect) { location.replace(r.redirect); return; }      // a destination that moved (#/security is Settings › Approvals and audit): the address bar follows, then this draws again
+    let key = r.dest === "sessions" ? (r.draft ? "fresh" : "term") : r.dest === EARLIER_ROUTE ? "earlier" : r.dest === SYNCED_ROUTE ? "synced" : r.dest === "settings" ? "settings" : r.dest === "changelog" ? "changelog" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "memory" ? "memory" : "soon";      // Server usage and Security are Settings sections (spec 6.9)
     // Sessions with no terminal chosen (or an id that is not a terminal, such as an old bookmark): open the one you had last, else the first live one, else the new-chat screen.
     if (key === "term" && st.switching && isRemoteId(r.id)) key = "remote";      // a chat on a Linked Server
     if (key === "term" && !isTermId(r.id) && st.termsLoaded) {
