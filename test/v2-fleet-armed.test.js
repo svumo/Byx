@@ -56,7 +56,7 @@ test("fleet.js: every two-press button is keyed into the page's arms (cards, dra
   assert.ok(calls.length >= 4, "stop, take over, orphan stop and remove (" + calls.length + ")");
   for (const c of calls) assert.match(c, /\barms\b.*armKey:/, "keyed: " + c.slice(0, 80));
   assert.match(src, /armKey: "orphan:" \+ o\.name/); assert.match(src, /armKey: "remove:" \+ a\.id/);
-  for (const at of ["card", "drawer", "row"]) assert.match(src, new RegExp('stopButton\\(a, \\{[^}]*at: "' + at + '"'), "Stop on the " + at + " is keyed");
+  for (const at of ["drawer", "row"])      // R14: the agent cards are gone (one row per agent, its Stop is in the detail sheet, "drawer") assert.match(src, new RegExp('stopButton\\(a, \\{[^}]*at: "' + at + '"'), "Stop on the " + at + " is keyed");
   assert.ok(!/stopButton\(a\)/.test(src), "no unkeyed Stop left"); assert.ok(!/takeOverButton\(a\)/.test(src), "no unkeyed Take over left");
   assert.match(src, /const arms = createArms\(\)/, "one arms per Fleet page, so it survives render()");
   // Stop all live is not a two-press button: it opens a modal (appended to document.body, not to the page render() clears), and its Stop N now lives there.

@@ -4,10 +4,10 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path");
 const src = (f) => fs.readFileSync(path.join(__dirname, "..", "web", "src", f), "utf8");
 
-test("Fleet card Stop: stays 28px tall on touch screens (the global 44px .btn rule would cover the card's meta row), with a 44px tap area from ::after", () => {
+test("Fleet rows (R14): the agent title, a machine's name and the link buttons are 44px tap targets at 899px and below (the card Stop moved into the agent sheet)", () => {
   const c = src("fleet.css");
-  assert.match(c, /\.agent-stop \.btn \{[^}]*height: 28px; min-height: 28px;/, "min-height beats the touch rule in components.css");
-  assert.match(c, /\.agent-stop \.btn::after \{[^}]*inset: -9px -4px;/, "26px padding box + 18px = 44px");
+  assert.match(c, /\.ag-t, button\.mach-n \{ min-height: 44px;/);
+  assert.match(c, /\.more \.linkbtn, \.mach \.r \.linkbtn \{ min-height: 44px; \}/);
 });
 
 test("Stop all live dialog: the \"also close the outside sessions\" label is a 44px tap target on touch screens", () => {

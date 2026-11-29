@@ -1,13 +1,15 @@
 // Fleet and Library data shaping. Pure and DOM-free (unit-tested in node).
 // Agents are the Claude Code terminals from GET /api/terminals (every chat is one). Nothing here is invented: where the server does not report something (CPU, memory, browsers) the
 // screens say so instead of showing a number.
-import { groupSessions, baseName } from "./group.js";
+import { groupSessions, baseName, relTime } from "./group.js";
 import { summarizeScope, find } from "./ticks.js";
 
 /** Claude Code terminal status (from terminals.js) -> the status language used everywhere. */
 export function terminalStatus(t) {
   if (!t) return "stopped";
-  if (t.needsInput) return "needs";
+  if (t.needsInput || t.status === "needs_you") return "needs";      // needs_you, running, failed: the terminal bridge's words (src/terminals/bridge/status.ts), accepted too
+  if (t.status === "failed") return "failed";
+  if (t.status === "running") return "running";
   if (t.outside && !t.live) return "running";          // the conversation is open in a Claude Code terminal outside Byx: it is running, just not here
   if (t.status === "busy") return "running";
   if (t.status === "starting") return "running";
@@ -115,6 +117,120 @@ export function fleetCounts(agents) {
   const c = { all: agents.length, running: 0, needs: 0, idle: 0, stopped: 0, failed: 0, claude: 0 };
   for (const a of agents) { c[a.status] = (c[a.status] || 0) + 1; c[a.kind]++; }
   return c;
+}
+
+// ---- the redesigned Fleet page (spec 6.6): pure shaping for ui/fleet.js, unit-tested in test/v2-redesign-fleet.test.js
+
+/** Marks the agents that finished while nobody was looking (lib/seen.js isReady), so the counts and the pills can say "Ready". Returns new objects. */
+export function markReady(agents, isReady) {
+  return (agents || []).map((a) => ({ ...a, ready: a.status === "idle" && !!a.terminal && typeof isReady === "function" && !!isReady(a.id) }));
+}
+
+/** The state an agent's pill shows: needs, running, ready, idle, failed or stopped (ready only for an idle chat that finished unseen). */
+export const pillState = (a) => (a && a.ready ? "ready" : (a && a.status) || "stopped");
+export const PILL_LABEL = { needs: "Needs you", running: "Working", ready: "Ready", idle: "Idle", failed: "Failed", stopped: "Stopped" };
+
+/**
+ * The four count cards at the top of the Agents tab, computed from the agents themselves. The fourth card is "Terminals in use" (the server's cap when it
+ * reports one) unless the private usage capability is on (lib/features.js featureOn("usage")) and the engine reported a usage figure: then it is that account's usage.
+ * @returns {{ key: string, n: string, label: string, need?: boolean }[]}
+ */
+export function fleetSummary(agents, { capacity, usageOn = false, usage = [] } = {}) {
+  const list = agents || [];
+  const needs = list.filter((a) => a.status === "needs").length, working = list.filter((a) => a.status === "running").length, ready = list.filter((a) => a.ready).length;
+  const cards = [{ key: "needs", n: String(needs), label: "Needs you", need: needs > 0 }, { key: "working", n: String(working), label: "Working" }, { key: "ready", n: String(ready), label: "Ready to look at" }];
+  const top = usageOn ? (usage || []).filter((u) => u && Number.isFinite(u.percent)).sort((a, b) => b.percent - a.percent)[0] : null;
+  if (top) cards.push({ key: "usage", n: Math.round(top.percent) + "%", label: top.name + " usage" });
+  else {
+    const inUse = list.filter((a) => a.terminal && a.terminal.live).length;
+    const ok = capacity && Number.isFinite(capacity.running) && Number.isFinite(capacity.max) && capacity.max > 0;
+    cards.push({ key: "terminals", n: ok ? capacity.running + " of " + capacity.max : String(inUse), label: "Terminals in use" });
+  }
+  return cards;
+}
+
+const STATE_GROUPS = ["needs", "running", "ready", "idle", "failed", "stopped"];
+const byRecent = (a, b) => (b.lastAt || 0) - (a.lastAt || 0);
+const byState = (a, b) => (STATE_GROUPS.indexOf(pillState(a)) - STATE_GROUPS.indexOf(pillState(b))) || byRecent(a, b);
+
+/**
+ * The Agents list in one of the three groupings: "state" (Needs you first, then Working, Ready, Idle, Failed, Stopped), "project" (the project of the folder,
+ * busiest first) or "account". Every group: { key, label, agents }, its agents sorted by state and then by the latest activity. An unknown grouping means "state".
+ */
+export function groupFleet(agents, by, projects) {
+  const list = (agents || []).slice();
+  if (by === "project") {
+    const g = groupAgents(list, projects || []);
+    return [...g.groups, ...g.others].map((x) => ({ key: "p:" + (x.key || x.name), label: x.name, path: x.path || "", project: !!x.project, agents: x.agents.slice().sort(byState) }))
+      .sort((a, b) => (STATE_GROUPS.indexOf(pillState(a.agents[0])) - STATE_GROUPS.indexOf(pillState(b.agents[0]))) || b.agents.length - a.agents.length);
+  }
+  if (by === "account") {
+    const m = new Map();
+    for (const a of list) { const k = a.account || "default"; if (!m.has(k)) m.set(k, []); m.get(k).push(a); }
+    return [...m].map(([k, v]) => ({ key: "a:" + k, label: k, account: k, agents: v.sort(byState) })).sort((a, b) => b.agents.length - a.agents.length || a.label.localeCompare(b.label));
+  }
+  const m = new Map();
+  for (const a of list.sort(byState)) { const k = pillState(a); if (!m.has(k)) m.set(k, []); m.get(k).push(a); }
+  return STATE_GROUPS.filter((k) => m.has(k)).map((k) => ({ key: "s:" + k, label: PILL_LABEL[k], agents: m.get(k) }));
+}
+export const GROUPINGS = [["state", "By state"], ["project", "By project"], ["account", "By account"]];
+
+/** What an agent is doing now, from what the server reports (nothing is made up): the question it asks, where it runs, why it closed, or its state. */
+export function nowText(a, now = Date.now()) {
+  if (!a) return "";
+  if (a.needsInput) return "Asks: " + (a.needsInput.message || "a permission prompt is open");
+  if (a.status === "needs") return "Waiting for you";
+  if (a.status === "failed") return a.error ? "Failed: " + String(a.error).slice(0, 120) : "Failed";
+  if (a.source === "outside" || (a.outsideInfo && !(a.terminal && a.terminal.live))) return "Running in its own terminal, started outside";
+  if (a.closedNote) return a.closedNote;
+  if (a.status === "running") return "Working" + (a.turns ? " · turn " + a.turns : "");
+  if (a.ready) return "Finished, not looked at yet";
+  if (a.status === "idle") return "Waiting for your next message";
+  return a.lastAt ? "Stopped " + relTime(a.lastAt, now) + " ago" : "Stopped";
+}
+
+/** "3 machines · 5 agents" for the header. */
+export const fleetSub = (machines, agents) => machines + " machine" + (machines === 1 ? "" : "s") + " · " + agents + " agent" + (agents === 1 ? "" : "s");
+
+/**
+ * The machine cards. This computer (Desktop) or this machine (Web console) first, then the Linked Servers (Desktop with switching on), the paired devices that
+ * synced here (Web console), then the SSH hosts that have been checked. SSH hosts never checked are not contacted by themselves, so they are folded into "more":
+ * { n, tags } (the first three names), unless showAll. A meter is drawn only where there is a real number (the terminal cap, a device's space): pct null otherwise.
+ * @returns {{ cards: { key: string, name: string, kind: string, state: string, tone: string, pct: number | null, facts: string[], alias?: string }[], more: { n: number, tags: string[] } }}
+ */
+export function machineCards({ mode = "server", conn = "open", capacity, liveCount = 0, servers = [], linked = [], devices = [], showAll = false, now = Date.now() } = {}) {
+  const cards = [];
+  const cap = capacity && Number.isFinite(capacity.running) && Number.isFinite(capacity.max) && capacity.max > 0 ? capacity : null;
+  cards.push({ key: "local", name: mode === "desktop" ? "This computer" : "This machine", kind: "local", state: conn === "open" ? "Online" : "Offline", tone: conn === "open" ? "run" : "idle",
+    pct: cap ? Math.round((cap.running / cap.max) * 100) : null, facts: [cap ? cap.running + " of " + cap.max + " terminals" : liveCount + " live", "now"] });
+  for (const m of linked || []) {
+    const ok = m.status === "connected";
+    cards.push({ key: "linked:" + m.id, name: m.name, kind: "linked", state: ok ? "Online" : m.status === "reconnecting" ? "Reconnecting" : "Offline", tone: ok ? "run" : m.status === "reconnecting" ? "need" : "idle", pct: null,
+      facts: [ok ? (m.chats || []).filter((c) => c.status !== "stopped").length + " live" : "not connected", m.lastSeen ? relTime(m.lastSeen, now) + " ago" : ""] });
+  }
+  for (const d of devices || []) {
+    const pct = d.limit > 0 && Number.isFinite(d.used) ? Math.min(100, Math.round((d.used / d.limit) * 100)) : null;
+    cards.push({ key: "device:" + d.id, name: d.name, kind: "desktop app", state: d.paired ? "Paired" : "Removed", tone: d.paired ? (d.warn ? "need" : "run") : "idle", pct,
+      facts: [(d.records || 0) + " record" + (d.records === 1 ? "" : "s"), d.lastSync ? "synced " + relTime(d.lastSync, now) + " ago" : "never synced"] });
+  }
+  const checked = [], rest = [];
+  for (const s of servers || []) (s.status || showAll ? checked : rest).push(s);
+  for (const s of checked) {
+    const st = s.status, ok = !!st && st.state === "online";
+    cards.push({ key: "ssh:" + s.alias, alias: s.alias, name: s.alias, kind: "ssh", state: !st ? "Not checked" : ok ? "Online" : "Unreachable", tone: !st ? "idle" : ok ? "run" : "err", pct: null,
+      facts: [!st ? "not checked yet" : ok ? "reachable" : "no answer" + (st.lastOk ? " since " + relTime(st.lastOk, now) + " ago" : ""), st && st.at ? "checked " + relTime(st.at, now) + " ago" : ""] });
+  }
+  return { cards, more: { n: rest.length, tags: rest.slice(0, 3).map((s) => s.alias) } };
+}
+
+/** The Claude Code processes running outside Byx that "Kill outside terminals" would end (each closed by its conversation id). */
+export const outsideOf = (agents) => liveSet(agents).outside;
+
+/** One line for what "Kill outside terminals" did, from one answer per process ({ ok, error }). */
+export function killOutsideMessage(results) {
+  const list = results || [], ok = list.filter((r) => r && r.ok).length, bad = list.length - ok;
+  if (!list.length) return "Nothing was running outside.";
+  return (ok ? "Killed " + ok + " process" + (ok === 1 ? "" : "es") + "." : "") + (bad ? (ok ? " " : "") + bad + " could not be killed" + (list.find((r) => r && !r.ok && r.error) ? ": " + list.find((r) => r && !r.ok && r.error).error : "") + "." : "");
 }
 
 /** The Fleet state filters. "live" means the same as the "This computer · N live" chip: the terminal's process is running now. */
