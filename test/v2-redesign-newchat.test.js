@@ -111,8 +111,11 @@ test("New chat on a Server's console: header, hero, On the Server, folder chip, 
   assert.equal(rows[0].getAttribute("href"), "#/sessions/b", "needs you first");
   assert.ok(rows.every((r) => r.querySelector(".pill")), "each with its pill");
   assert.ok(!rows.some((r) => r.getAttribute("href") === "#/sessions/c"), "an idle chat is not offered");
-  assert.ok(!el.querySelector(".frw") && !el.querySelector(".fr-short"), "no CLI list: a Server has no /api/v2/clis");
-  assert.ok(!asked.some((u) => /clis/.test(u)), "and it is never asked");
+  const fr = el.querySelector(".fr-short");
+  assert.ok(fr && !el.querySelector(".frcards"), "a Server shows only the short CLI list, never the first-run cards");
+  assert.equal(fr.getAttribute("aria-label"), "CLIs on this Server");
+  assert.match(text(fr.querySelector(".sec")), /CLIs on this Server/);
+  assert.ok(asked.some((u) => /\/api\/v2\/clis/.test(u)), "the Server's own CLIs are asked for");
   gate.assertNoTrace({ el, text: text(el), labels: [], nav: [], traces: [] }, "New chat, public Server");
   assert.doesNotMatch(text(el), /Workflow|Tasks|usage/i);
 });

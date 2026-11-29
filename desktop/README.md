@@ -119,6 +119,7 @@ The packages land in `src-tauri/target/release/bundle/deb/` and `.../rpm/`. The 
   `default-src`, which a `frame-src` overrides, so it has to be named there.
 - First run (desktop only): New chat shows which of claude, codex and copilot are installed (`GET /api/v2/clis`, `src/desktop/clis.ts`), with the
   official install command and link for a missing one and "Check again"; nothing is installed. The first chat needs a folder picked on purpose.
+  A Server answers the same route, and its Web console's New chat shows the short "CLIs on this Server" list (no first-run cards).
 - Updates: only when asked ("Check for updates" in the tray; the M3 posture, with a per-user NSIS install). The feed is the public releases-only repo
   `svumo/releases-repo` (the source repo stays private). The feed and the public key are in `tauri.conf.json` (`plugins.updater`); the key there
   now is a **TEST key** that must be replaced before any public release. Releases: `RELEASING.md` and `scripts/release/`.

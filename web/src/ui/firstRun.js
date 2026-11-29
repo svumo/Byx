@@ -1,5 +1,5 @@
-// The CLIs under New chat (spec 6.2): which of claude, codex and copilot this computer has (GET /api/v2/clis, src/desktop/clis.ts). Byx Desktop only: newChat.js builds it
-// when lib/firstRun.js firstRunOn() says so, which a Server's console never does (its engine has no such route).
+// The CLIs under New chat (spec 6.2): which of claude, codex and copilot the engine's machine has (GET /api/v2/clis, src/desktop/clis.ts). On Byx Desktop that is this
+// computer (cards on the first run, lib/firstRun.js isFirstRun); on a Server's console it is the Server, always as the short list (where: "this Server").
 //   - First run (no chats yet, lib/firstRun.js isFirstRun): the three cards side by side, each found with its command and version, or not found with its official
 //     install command, Copy and Install page; whose sign-in it is; the accounts the engine knows with Manage; Check again with "Checked just now."
 //   - After that (compact): the short "CLIs on this computer" list, one row per CLI (version and accounts, or How to install, which opens the same command in place).
@@ -14,18 +14,19 @@ import { cliCards, anyFound, osOf, openExternal, cliLine } from "../lib/firstRun
 
 const URL_ = "/api/v2/clis";
 
-/** nav(hash): go to a screen. compact(): true once this computer has chats (the short list instead of the cards). */
-export function createFirstRun({ nav = (hash) => { location.hash = hash; }, compact = () => false } = {}) {
+/** nav(hash): go to a screen. compact(): true once this computer has chats (the short list instead of the cards). where: whose CLIs ("this computer", "this Server"). */
+export function createFirstRun({ nav = (hash) => { location.hash = hash; }, compact = () => false, where = "this computer" } = {}) {
   let cards = null, failed = false, busy = false, note = "", focusKind = "";
   const open = new Set();      // the CLIs whose How to install is open in the short list
-  const os = osOf();
-  const el = h("section", { class: "frw", "aria-label": "CLIs on this computer" });
+  const browserOs = osOf();      // the engine says its own OS (the CLI is installed there); the browser's is the fallback for an older engine
+  const heading = "CLIs on " + where;
+  const el = h("section", { class: "frw", "aria-label": heading });
 
   async function load(fresh) {
     if (busy) return;
     busy = true; if (fresh) { note = "Checking…"; draw(); }
     const r = await getJson(URL_ + (fresh ? "?fresh=1" : ""));
-    busy = false; failed = !(r && r.ok); if (!failed) cards = cliCards(r, os);
+    busy = false; failed = !(r && r.ok); if (!failed) cards = cliCards(r, r.os === "win" || r.os === "unix" ? r.os : browserOs);
     note = failed ? "Could not ask the engine which CLIs are installed. Try again in a moment." : fresh ? "Checked just now." : "";
     draw();
   }
@@ -72,7 +73,7 @@ export function createFirstRun({ nav = (hash) => { location.hash = hash; }, comp
     const list = cards || [], short = compact();
     el.className = short ? "recent fr-short" : "frw";
     // Element.append writes a null as the text "null": the parts that are not shown are dropped first
-    el.append(...[sec("CLIs on this computer"),
+    el.append(...[sec(heading),
       !cards && !failed ? h("p", { class: "fr-p" }, "Looking for claude, codex and copilot…") : null,
       cards && !anyFound(list) ? h("p", { class: "fr-p" }, "None of the three CLIs is installed yet. A chat runs one of them, so install at least one, then press Check again.") : null,
       list.length ? (short ? h("div", { class: "card list" }, ...list.flatMap(row).filter(Boolean)) : h("div", { class: "frcards" }, ...list.map(card))) : null,

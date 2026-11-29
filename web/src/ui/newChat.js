@@ -1,7 +1,7 @@
 // New chat (spec 6.2, concept #new / #firstrun): the page header, the hero (the 46 px lockup and "What should <project> work on?"), the full composer with
 // Agent | Plan, model and account on it, and the chip row under it: where it runs, the folder, worktree, permissions (lib/newChatModels.js contextChips).
-// Below: "Pick up where you left off" (running / needs you / ready, at most 5: pickUpChats) and, on Byx Desktop, the CLIs (ui/firstRun.js: the three cards
-// while this computer has no chats yet, then a short list). A new chat is always a Claude Code terminal: Start sends
+// Below: "Pick up where you left off" (running / needs you / ready, at most 5: pickUpChats) and the CLIs (ui/firstRun.js): on Byx Desktop the three cards
+// while this computer has no chats yet, then a short list; on a Server's console always the short list, "CLIs on this Server". A new chat is always a Claude Code terminal: Start sends
 // `v2_term_create` (account, folder, model, mode and the first message in one go) and opens the terminal chat it answers with.
 // Plan mode starts the terminal in plan mode. The model choices and the message shape live in lib/newChatModels.js.
 import { h, clear, put } from "../lib/dom.js";
@@ -51,11 +51,12 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   const pickLine = h("p", { class: "nc-pick", role: "status" });      // Desktop's first chat: "Pick the folder this chat works in first." until one is chosen
   const msg = h("div", { class: "hero-msg", role: "status" });
   const pickUp = h("section", { class: "recent nc-pickup", "aria-label": "Pick up where you left off" });
-  // Byx Desktop only (lib/firstRun.js): the CLI cards and accounts under the composer, and the first chat needs a folder picked on purpose. A Server's console has neither.
+  // Byx Desktop only (lib/firstRun.js): the CLI cards and accounts under the composer, and the first chat needs a folder picked on purpose.
+  // A Server's console keeps its default folder and shows only the short list of the Server's own CLIs.
   const desktop = firstRunOn(transportMode());
-  const firstRun = desktop ? createFirstRun({ nav, compact: () => !firstRunNow(getState()) }) : null;
+  const firstRun = createFirstRun({ nav, where: desktop ? "this computer" : "this Server", compact: () => !desktop || !firstRunNow(getState()) });
   const el = h("section", { class: "newchat", "aria-label": "New chat" }, topbar({ title: "New chat" }), h("div", { class: "nc-body" },
-    h("div", { class: "hero" }, lockup(46), title, h("div", { class: "nc-comp" }, composer.el, ctxRow, pickLine, msg)), pickUp, firstRun ? firstRun.el : null));
+    h("div", { class: "hero" }, lockup(46), title, h("div", { class: "nc-comp" }, composer.el, ctxRow, pickLine, msg)), pickUp, firstRun.el));
 
   function flash(kind, text) { msg.className = "hero-msg " + kind; msg.textContent = text; }
 

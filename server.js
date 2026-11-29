@@ -264,7 +264,7 @@ const V2 = require("./v2").createV2({
   customProviders: CUSTOM,                                                               // Settings: providers added by the person (/api/v2/custom-providers)
   sharedSetup: SHARED,
   accountStore: ACCOUNT_STORE,                                                           // Settings: the logins of Claude Code, Copilot and Codex (/api/v2/logins)
-  clis: DESKTOP ? require("./src/desktop/clis.ts").createCliCheck() : null,              // Byx Desktop's first run: which CLIs are on PATH (/api/v2/clis); a Server has none
+  clis: require("./src/desktop/clis.ts").createCliCheck(),              // which CLIs are on PATH (/api/v2/clis): Byx Desktop's first run, and New chat's "CLIs on this Server" list
   liveBrowser: LIVEBROWSER,                                                              // the Browser tab (v2_web_* ws messages)
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state
   panic: PROFILE === "desktop" ? null : (o) => panicNow(o),                              // Security screen: "Cut off access" (v2/security.js); the desktop profile shows the audit log only

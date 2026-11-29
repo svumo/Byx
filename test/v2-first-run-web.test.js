@@ -19,7 +19,7 @@ test("the gate: first run is on for Byx Desktop's console only; a Server's conso
   assert.equal(F.firstRunOn("desktop"), true);
   const nc = src("ui/newChat.js");
   assert.match(nc, /const desktop = firstRunOn\(transportMode\(\)\);/);
-  assert.match(nc, /const firstRun = desktop \? createFirstRun\(/, "the cards are built only on Desktop");
+  assert.match(nc, /compact: \(\) => !desktop \|\| !firstRunNow\(getState\(\)\)/, "the cards are built only on Desktop (a Server always gets the short list)");
   assert.match(nc, /folderNeeded\(transportMode\(\), store\(\)\)/);
   assert.match(src("main.js"), /if \(transportMode\(\) === "desktop"\) linksOutside\(document, window\);/);
   assert.ok(!/firstRun|clis/.test(src("ui/pages.js")), "nothing in Settings asks for the CLI check (a Server has no such route)");

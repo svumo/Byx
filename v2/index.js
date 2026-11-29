@@ -121,9 +121,11 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
       } catch (e) { return sendJson(res, e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not save that provider" }); }
     });
   }
-  // Byx Desktop's first run (src/desktop/clis.ts, desktop profile only): which of claude, codex and copilot are on PATH and their versions. ?fresh=1 looks again ("Check again").
-  // Found or not and a version only: no path, no login folder, nothing installed.
-  if (clis) api.get("/api/v2/clis", async (req, res, url) => sendJson(res, 200, { ok: true, ...(await clis.status({ fresh: url.searchParams.get("fresh") === "1" })) }));
+  // Which of claude, codex and copilot are on this engine's PATH and their versions (src/desktop/clis.ts): Byx Desktop's first run, and the short "CLIs on this Server" list
+  // under a Server's New chat (owner, 2026-11-29). ?fresh=1 looks again ("Check again"). Found or not, a version, and the engine's OS family (so the install command shown
+  // is the one for the machine the CLI runs on, not the browser's): no path, no login folder, nothing installed.
+  const engineOs = process.platform === "win32" ? "win" : "unix";
+  if (clis) api.get("/api/v2/clis", async (req, res, url) => sendJson(res, 200, { ok: true, os: engineOs, ...(await clis.status({ fresh: url.searchParams.get("fresh") === "1" })) }));
   // Logins of Claude Code, Copilot and Codex (v2/account-store.js): the folder each one lives in is shown here (this is the settings page, behind the same gate), never a credential.
   if (accountStore) {
     api.get("/api/v2/logins", (req, res) => sendJson(res, 200, { ok: true, accounts: accountStore.list(), tools: accountStore.tools() }));
