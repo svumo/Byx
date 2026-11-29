@@ -89,7 +89,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     linkBox.append(h("div", { class: "sb-link", role: "region", "aria-label": "Link your Server" },
       h("div", { class: "sb-link-h" }, h("b", null, "Link your Server"), h("button", { class: "sb-link-x", type: "button", "aria-label": "Dismiss", title: "Hide this. You can link later in Settings \u203a Servers", onClick: hideLink }, icon("x", 13))),
       h("span", null, "See its chats here and start chats on it. Optional: ", ...byxText("Byx"), " works fully on its own."),
-      button("Link a Server", { variant: "primary", onClick: () => (machines && machines.link ? machines.link() : nav("#/settings")) }),
+      button("Link a Server", { variant: "primary", onClick: () => (machines && machines.link ? machines.link() : nav("#/settings/servers")) }),
       button("I don't have one", { variant: "ghost", onClick: hideLink })));
   }
 

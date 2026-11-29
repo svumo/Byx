@@ -1,8 +1,8 @@
-// Settings > Other providers: add any service that speaks Claude's own API (DeepSeek, Moonshot, MiniMax, Qwen, OpenRouter, ...).
+// Settings › Other providers (spec 6.9, concept #prefs setSec=providers): add any service that speaks Claude's own API (DeepSeek, Moonshot, MiniMax, Qwen, OpenRouter, ...).
 // Each becomes an account that starts Claude Code terminals pointed at that endpoint. The key is sent to the server once and never comes back
 // (the list only says whether one is saved). Server side: v2/custom-providers.js. Everything the server sends goes in as text.
 import { h, clear } from "../lib/dom.js";
-import { button, armedButton, picker } from "../components.js";
+import { button, armedButton, picker, card } from "../components.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { loadAccounts, accountIds } from "../lib/accounts.js";
 import { formFrom, bodyOf, formIssue, modelOptions } from "../lib/providerForm.js";
@@ -12,7 +12,7 @@ const URL_ = "/api/v2/custom-providers";
 /** onChanged(): called after a provider was saved or removed and the account table was reloaded (the page redraws what lists accounts). */
 export function createProviders({ onChanged = () => {} } = {}) {
   let data = null, form = null, note = "", busy = false, loadedAt = 0, noteBad = false;
-  const el = h("div", { class: "prov" });
+  const el = h("div", { class: "grp prov" });
 
   async function load(force) {
     if (busy || (!force && data && Date.now() - loadedAt < 30000)) return;
@@ -62,22 +62,21 @@ export function createProviders({ onChanged = () => {} } = {}) {
       note ? h("div", { class: "prov-note" + (noteBad ? " prov-note--bad" : ""), role: "status" }, note) : null);
   }
 
-  function card(p) {
+  // One item row per provider: its name, the endpoint's host, the key state and the main model; Edit and Remove on the right.
+  function row(p) {
     const host = (() => { try { return new URL(p.baseUrl).host; } catch { return p.baseUrl; } })();
-    return h("div", { class: "acc-card" },
-      h("div", { class: "acc-h" }, h("span", { class: "abadge", style: { color: p.color, background: "color-mix(in srgb, " + p.color + " 20%, transparent)" } }, (p.label || p.id)[0]), h("b", null, p.label), h("span", { class: "grow" }), h("span", { class: "st " + (p.hasKey ? "st--running" : "st--idle") }, p.hasKey ? "Key saved" : "No key")),
-      h("div", { class: "kv" }, h("span", null, "Short name"), h("b", null, p.id)), h("div", { class: "kv" }, h("span", null, "Endpoint"), h("b", null, host)),
-      h("div", { class: "kv" }, h("span", null, "Main model"), h("b", null, p.models.sonnet || "—")),
-      h("div", { class: "prov-btns" }, button("Edit", { onClick: () => { form = formFrom(null, p); note = ""; draw(); } }), h("span", { class: "grow" }), armedButton({ label: "Remove", confirmLabel: "Remove it", onConfirm: () => remove(p) })));
+    return h("div", { class: "li" },
+      h("div", { class: "li-t" }, h("b", null, p.label), h("small", null, h("span", { class: "mono" }, host), " · " + (p.hasKey ? "key saved" : "no key") + (p.models && p.models.sonnet ? " · " + p.models.sonnet : ""))),
+      h("div", { class: "lg-acts" }, button("Edit", { onClick: () => { form = formFrom(null, p); note = ""; draw(); } }), armedButton({ label: "Remove", confirmLabel: "Remove it", onConfirm: () => remove(p) })));
   }
 
   function draw() {
     clear(el);
-    if (!data) { el.append(h("p", { class: "set-p" }, "Loading…")); return; }
-    el.append(h("h3", { class: "prov-h" }, "Other providers"),
-      h("p", { class: "set-p" }, "Add any service that speaks Claude's own API (DeepSeek, Moonshot, MiniMax, Qwen, OpenRouter…). It then appears in the New chat account list and runs in a Claude Code terminal. A chat stays on the account it was started on. Services that only speak the OpenAI API (OpenAI, Gemini, Mistral, Groq) do not work directly."));
+    el.append(h("h3", null, "Other providers"),
+      h("p", { class: "d" }, "Any service that speaks Claude's own API (DeepSeek, Moonshot, MiniMax, Qwen, OpenRouter…) becomes an account that runs Claude Code terminals. It then appears in the New chat account list. The key is sent once and never shown again. Services that only speak the OpenAI API (OpenAI, Gemini, Mistral, Groq) do not work directly."));
+    if (!data) { el.append(h("p", { class: "d" }, "Loading…")); return; }
     if (data.failed) el.append(h("p", { class: "prov-note prov-note--bad", role: "status" }, "Could not load the providers from the server."));
-    if (data.providers.length) el.append(h("div", { class: "acc-grid" }, ...data.providers.map(card)));
+    if (data.providers.length) el.append(card(data.providers.map(row), { list: true }));
     if (form) el.append(drawForm());
     else {
       el.append(h("div", { class: "prov-btns" }, button("Add a provider", { icon: "plus", variant: "primary", onClick: () => { form = formFrom((data.presets || [])[0]); note = ""; draw(); } })));

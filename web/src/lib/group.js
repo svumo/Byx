@@ -166,8 +166,8 @@ export function duration(ms) {
   return m >= 60 ? Math.floor(m / 60) + "h " + (m % 60) + "m" : m + "m " + String(s % 60).padStart(2, "0") + "s";
 }
 
-/** The sub-pages under Settings that have a route of their own: "#/settings/usage". */
-export const SETTINGS_SUBS = ["usage"];
+/** The sections under Settings that have a route of their own, "#/settings/<sec>" (lib/settingsNav.js SECTIONS; Server usage is a page of its own). */
+export const SETTINGS_SUBS = ["general", "accounts", "shared", "providers", "notify", "servers", "usage"];
 
 /** "#/sessions/12", "#/new?project=C%3A%5Cx", "#/fleet", "#/settings/usage" -> { dest, id, project } (and sub for a Settings sub-page) */
 export function parseRoute(hash) {
@@ -178,7 +178,7 @@ export function parseRoute(hash) {
   const dests = ["sessions", "earlier", "synced", "fleet", "library", "memory", "security", "settings", "changelog"];
   const dest = dests.includes(first) ? first : "sessions";
   if (dest === "earlier" || dest === "synced") { let id = null; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; } catch { /* a bad escape: no chat */ } return { dest, id, draft: false, project: "" }; }   // an earlier chat, or a record a Byx Desktop synced (both read-only)
-  if (dest === "settings" && SETTINGS_SUBS.includes(parts[1])) return { dest, id: null, draft: false, project: "", sub: parts[1] };      // a sub-page of Settings (Server usage); an unknown one is plain Settings
+  if (dest === "settings" && SETTINGS_SUBS.includes(parts[1])) return { dest, id: null, draft: false, project: "", sub: parts[1] };      // a section of Settings (or the Server usage page); an unknown one is plain Settings
   return { dest, id: dest === "sessions" && parts[1] ? parts[1] : null, draft: false, project: "", ...(dest === "sessions" && parts[1] && q.get("tab") === "term" ? { tab: "term" } : {}) };      // tab: "term" opens a chat on its Terminal tab (the sign-in chat of Settings > Accounts)
 }
 export const routeHash = (r) => (r.draft ? "#/new" + (r.project ? "?project=" + encodeURIComponent(r.project) : "") : "#/" + r.dest + (r.id ? "/" + r.id : r.sub ? "/" + r.sub : ""));

@@ -3,12 +3,15 @@
 
 /** The server's defaults (v2/settings.js NOTIFY_DEFAULTS): what notifies before the person changes anything. */
 export const NOTIFY_DEFAULTS = Object.freeze({ needsYou: true, failed: true, review: true, anyFinish: false });
+// gate: a choice about a private-only feature, listed only when lib/features.js featureOn(gate, ctx) says so (spec 4; review is about Tasks).
 export const NOTIFY_PREFS = [
-  { key: "needsYou", label: "Something needs you", hint: "A permission or question is waiting" },
-  { key: "failed", label: "A run fails", hint: "Usage limit, sign-in or billing problems, errors" },
-  { key: "review", label: "A task is ready for review", hint: "" },
-  { key: "anyFinish", label: "Any chat finishes", hint: "Off by default: it can be a lot" },
+  { key: "needsYou", label: "A chat needs you", hint: "A permission or question is waiting" },
+  { key: "failed", label: "A chat fails", hint: "Sign-in or billing problems, a limit reached, errors" },
+  { key: "anyFinish", label: "A chat finished", hint: "Off by default: it can be a lot" },
+  { key: "review", label: "A task is ready for review", hint: "", gate: "tasks" },
 ];
+/** The choices this screen lists: the gated ones only where featureOn(gate) is true. on(gate) -> boolean. */
+export const notifyPrefsFor = (on) => NOTIFY_PREFS.filter((p) => !p.gate || on(p.gate));
 
 /**
  * facts: { supported, secure, permission: "default"|"granted"|"denied", subscribed, server: "ok"|"unavailable"|"unknown"|"local" }  (local: the desktop app, no Web Push)
@@ -23,7 +26,7 @@ export function pushView(f) {
   if (f.server === "unavailable") return { state: "unavailable", canEnable: false, canDisable: !!f.subscribed, canTest: false, text: "The server cannot send notifications yet: its push library is not installed. Run npm ci on the host." };
   if (f.permission === "denied") return { state: "blocked", canEnable: false, canDisable: !!f.subscribed, canTest: false, text: "Notifications are blocked for this site. Allow them in the browser's site settings, then come back." };
   if (f.subscribed) return { state: "on", canEnable: false, canDisable: true, canTest: true, text: "This browser gets a notification when something needs you." };
-  return { state: "off", canEnable: true, canDisable: false, canTest: false, text: "Get a notification on this device when a terminal or task needs you, so you do not have to keep the page open." };
+  return { state: "off", canEnable: true, canDisable: false, canTest: false, text: "Get a notification on this device when a chat needs you, so you do not have to keep the page open." };
 }
 
 /** Human text for a failed enablePush(): its `code` is unsupported | denied | server | failed. */

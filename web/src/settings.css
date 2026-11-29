@@ -1,13 +1,61 @@
-/* Settings: sections, swatches, changelog, providers, Linked Servers, notifications, Security, Server usage. Moved unchanged from app.css, term.css, security.css and usage.css (R3). */
-.settings { max-width: 1040px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 40px; padding-bottom: 32px; }      /* space between the sections */
+/* Settings: the shell and its sections, swatches, changelog, providers, Linked Servers, notifications, Security, Server usage (R3 moved them here; R17 the shell). */
+
+/* ---- Settings shell (R17, spec 6.9, concept #prefs): the left nav (180 px, sticky, group labels) and the section; a row of tabs at 899 px and below */
+.page-body.settings { padding: 18px 20px 28px; }
+.set { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 22px; align-items: start; width: 100%; box-sizing: border-box; }
+.snav { display: grid; gap: 1px; position: sticky; top: 0; align-content: start; }
+.snav a { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 7px; color: var(--tx2); font-weight: 500; font-size: 13px; text-decoration: none; cursor: pointer; }
+.snav a:hover { color: var(--tx); background: var(--bg2); }
+.snav a.on { background: var(--bg3); color: var(--tx); }
+.snav a:focus-visible { outline: 2px solid var(--accl); outline-offset: 2px; }
+.snav a small { font-size: 10.5px; color: var(--tx3); }
+.snav .g { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--tx3); padding: 10px 10px 2px; font-weight: 600; }
+.snav .g:first-child { padding-top: 0; }
+.set-main { display: grid; gap: 16px; min-width: 0; }
+.set-top:empty { display: none; }
+.set-slot { min-width: 0; }
+.set-servers { display: grid; gap: 22px; min-width: 0; }
+
+/* A section [.grp]: its title, the explanation line, then a card of item rows (components .card.list / .li) */
+.grp { display: grid; gap: 8px; min-width: 0; align-content: start; }
+.grp > h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.grp > p.d, .grp p.d { margin: 0; color: var(--tx3); font-size: 12.5px; line-height: 1.5; max-width: 68ch; }
+.grp .li .acct:has(> .tag-l) { font-size: 13px; color: var(--tx); font-weight: 500; }
+.lg-acts { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.lg-row .field { height: 32px; max-width: 260px; }
+.set-err { color: var(--err); }
+.set-wait { color: var(--tx3); font-size: 12px; }
+
+@media (max-width: 899px) {
+  .set { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .snav { position: static; grid-auto-flow: column; grid-auto-columns: max-content; justify-content: start; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+  .snav::-webkit-scrollbar { display: none; }
+  .snav .g { display: none; }
+  .snav a { white-space: nowrap; min-height: 44px; box-sizing: border-box; padding: 0 12px; }
+}
+@media (max-width: 599px) {
+  .page-body.settings { padding: 14px 12px 24px; }
+  /* a row whose controls do not fit beside its words puts them under the words */
+  .li--wrap, .grp .li:has(> .lg-acts > :nth-child(2)) { grid-template-columns: minmax(0, 1fr); }
+  .lg-acts { justify-content: flex-start; }
+}
 .set-sec { display: flex; flex-direction: column; gap: 14px; }      /* space between the parts inside one section */
 .set-h { margin: 0; font-size: 18px; }
 .set-p { margin: 0; color: var(--tx2); line-height: 1.55; }
 .set-note { color: var(--tx3); font-size: 12.5px; }
-.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
-.swatch { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 12px; border-radius: 10px; border: 1.5px solid var(--line2); background: var(--bg1); color: var(--tx2); cursor: pointer; }
-.swatch.on { border-color: var(--run); color: var(--tx); background: var(--accbg); }
-.sw { width: 18px; height: 18px; border-radius: 50%; flex: none; }
+/* Settings › General › Accent colour: six round swatches (20 px, the chosen one ringed) and Custom, a colour well under a dashed swatch */
+.swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.swatch { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 28px; height: 28px; box-sizing: border-box; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--tx2); cursor: pointer; }
+.swatch:focus-visible, .swatch--custom:focus-within { outline: 2px solid var(--accl); outline-offset: 2px; }
+.sw { width: 20px; height: 20px; border-radius: 50%; flex: none; box-sizing: border-box; }
+.swatch.on .sw { outline: 2px solid var(--tx); outline-offset: 2px; }
+.swatch--custom { width: auto; padding: 0 8px 0 4px; border-radius: var(--r-pill); font-size: 12px; font-weight: 500; }
+.swatch--custom .sw { border: 1.5px dashed var(--line2); background: var(--bg2); }
+.swatch--custom.on .sw { border: 0; }
+.swatch--custom.on { color: var(--tx); }
+.swatch-l { white-space: nowrap; }
+.swatch-in { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; padding: 0; cursor: pointer; }
+@media (max-width: 899px) { .swatch { width: 44px; height: 44px; } .swatch--custom { width: auto; padding: 0 12px 0 12px; } }
 .set-read { font-size: 12px; color: var(--tx3); }
 .set-prev { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg1); }
 
@@ -24,7 +72,7 @@
 @media (max-width: 520px) { .cl-item { grid-template-columns: 1fr auto; } .cl-kind { grid-column: 1 / -1; } }
 
 /* Settings > Accounts > Other providers (ui/providers.js) */
-.prov { margin-top: 22px; display: flex; flex-direction: column; gap: 10px; }
+.prov { display: flex; flex-direction: column; gap: 10px; }
 .prov-h { margin: 0; font-size: 15px; font-weight: 600; }
 .prov .acc-grid { margin-bottom: 0; }
 .prov-form { gap: 12px; max-width: 640px; }
@@ -46,7 +94,7 @@
 .lg .acc-grid { margin-bottom: 12px; }
 
 /* Settings > Accounts > Share my setup */
-.sh { margin-top: 22px; display: flex; flex-direction: column; gap: 10px; max-width: 760px; }
+.sh { display: flex; flex-direction: column; gap: 10px; max-width: 760px; }
 .sh-tick { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; font-size: 13.5px; min-height: 44px; }
 .sh-tick .switch { flex: none; margin-top: 2px; }
 .sh-tick > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

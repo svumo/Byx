@@ -133,7 +133,7 @@ test("SSH hosts: no screen still calls the ssh host list \"Servers\" (a Server n
     const strings = (read(f).match(/"[^"\n]*"/g) || []).filter((s) => /\bservers?\b/i.test(s) && !/^"[\w./-]*"$/.test(s));
     assert.deepEqual(strings, [], f + ": no visible text says server");
   }
-  const pages = read("web/src/ui/pages.js"); assert.ok(pages.includes("terminals and SSH hosts in one place") && pages.includes("terminals and SSH hosts.\"") && !/terminals and servers/.test(pages));
+  const pages = read("web/src/ui/pages.js") + read("web/src/ui/settings.js") + read("web/src/ui/settingsGeneral.js"); assert.ok(pages.includes("terminals and SSH hosts.\"") && !/terminals and servers/.test(pages));      // R17: Settings' brand line went with the concept's #prefs
   const M = await import(pathToFileURL(path.join(ROOT, "web", "src", "lib", "mentionData.js")).href);
   assert.deepEqual(M.KINDS.find((k) => k[0] === "server"), ["server", "SSH hosts"]); assert.equal(M.GROUP_TITLE.server, "SSH hosts"); assert.match(M.EMPTY_TEXT.server, /^No SSH hosts in/);
   assert.match(read("README.md"), /\*\*SSH hosts\.\*\*/); assert.doesNotMatch(read("README.md"), /ssh servers/i);

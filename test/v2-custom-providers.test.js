@@ -130,6 +130,6 @@ test("wiring: the routes (list, save, remove, test) sit behind needPost and are 
   assert.match(srv, /creatable: \(\) => ACC\.chatIds\(\)/); assert.match(srv, /createAccounts: \(\) => ACC\.chatIds\(\)/); assert.ok(srv.includes("customProviders: CUSTOM") && srv.includes("CUSTOM.load()"));
   assert.ok(!/TERM_CREATE|\.splice\(/.test(srv), "no shared copy of the list is spliced");
   assert.ok(srv.indexOf("CUSTOM.load()") < srv.indexOf("const OUTSIDE"), "the providers are in the table before the first user of it is built");
-  assert.ok(rd("web/src/ui/pages.js").includes("createProviders(") && rd("web/src/ui/pages.js").includes("providers.update()"), "the form is one persistent element in Settings");
+  assert.ok(rd("web/src/ui/settings.js").includes("createProviders(") && rd("web/src/ui/settings.js").includes("providers.update()"), "the form is one persistent element in Settings (ui/settings.js since R17)");
   assert.ok(prov.includes('type: "password"') && prov.includes('autocomplete: "new-password"') && !/innerHTML/.test(prov), "a password box, and server text only as text");
 });

@@ -24,7 +24,8 @@ import { cleanSynced, SYNCED_ROUTE, syncedTitle, parseSyncedId } from "./lib/syn
 import { createNewChat } from "./ui/newChat.js";
 import { createPanel } from "./ui/panel.js";
 import { atPath } from "./lib/filesView.js";
-import { createPlaceholder, createSettings, createChangelog } from "./ui/pages.js";
+import { createPlaceholder, createChangelog } from "./ui/pages.js";
+import { createSettings } from "./ui/settings.js";
 import { createFleet } from "./ui/fleet.js";
 import { createLibrary } from "./ui/library.js";
 import { createClaudeMemory } from "./ui/claudeMemory.js";
@@ -152,7 +153,7 @@ export function start(root) {
     setImages: (id, on) => { if (machines) machines.setImages(id, on); }, resumeSync: (id) => { if (machines) machines.resumeSync(id); },
     // an ssh host under a Linked Server: a new chat on it through that Server (lib/machines.js startRefusal says why not), a refusal said in the toast corner
     startChat: (id, ssh) => { if (!machines) return; const m = machineOf(store.get().machines, id); machines.startChat(id, { ssh }).then((r) => { if (r.ok) nav(hashOf(r.id)); else toasts.notice({ key: "start:" + id + ":" + ssh, from: m ? m.name : "Server", title: "Can't start a chat on " + ssh, text: r.error }); }); },
-    link: () => nav("#/settings") };      // Link a Server lives in Settings (ui/linkedServers.js)
+    link: () => nav("#/settings/servers") };      // Link a Server lives in Settings (ui/linkedServers.js)
   // New session's "where" chip on a Linked Server (ui/newChat.js): the chat starts there
   const remoteStart = (id, ask) => (machines ? machines.startChat(id, ask) : Promise.resolve({ ok: false, error: "Server switching is off." }));
   // Open beside from a toast: beside the chat on screen, else beside the last chat you had open (else it just opens)
