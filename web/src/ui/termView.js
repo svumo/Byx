@@ -4,12 +4,12 @@
 // and the transcript HTTP route. This file wires the parts together and keeps the transcript; the header, banners, chips, question card
 // and queued follow-ups are drawn by termHead.js, termBanners.js, termChips.js, termNeeds.js and termFollowUps.js.
 import { h, clear } from "../lib/dom.js";
-import { segmented, menuButton } from "../components.js";
+import { segmented, menuButton, openLayers } from "../components.js";
 import { createFollowQueue } from "../lib/termQueue.js";
 import { createComposer } from "./composer.js";
 import { createTermLog, createRunTail } from "./termChat.js";
 import { createRawTerm } from "./termRaw.js";
-import { createTermHead } from "./termHead.js";
+import { createTermHead, createCarryOn } from "./termHead.js";
 import { createTermBanners } from "./termBanners.js";
 import { createTermChips } from "./termChips.js";
 import { createTermNeeds } from "./termNeeds.js";
@@ -26,8 +26,9 @@ export const viewContext = (/** @type {any} */ c) => c;
  * onTogglePanel: the details-panel button in the header (the panel itself is drawn by app.js).
  * compact: a multiplexer window (ui/mux.js): the window bar above carries the title and the panel buttons, so the header is one slim row of status, Stop and usage.
  * onSplit(anchor, id): the "open another chat beside this one" button of the full-size header.
+ * panelOpen(): whether the details panel shows now (the header's button then reads "Hide details").
  */
-export function createTermView({ ws, bus, getState, nav = (hash) => { location.hash = hash; }, onTogglePanel = () => {}, setStats = () => {}, compact = false, onSplit = null }) {
+export function createTermView({ ws, bus, getState, nav = (hash) => { location.hash = hash; }, onTogglePanel = () => {}, setStats = () => {}, compact = false, onSplit = null, panelOpen = () => false }) {
   let wantTerm = false, curId = null, tab = "chat", opened = false, flashTimer = 0, moreBusy = false, wantLimit = 300;      // wantLimit: how far back the person has paged (kept across a reconnect)
   const narrow = window.matchMedia ? window.matchMedia("(max-width: 899px)") : { matches: false };    // phone layout: one slim header row, the Chat/Terminal switch inside it, one row of chips under the composer
   const who = (s) => toolWord(accountKind((s && s.account) || ""));      // "Claude", "Copilot" or "Codex": the tool this chat runs, for every sentence that names it
@@ -44,14 +45,17 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   const head = h("header", { class: "chat-head" }), banners = h("div", { class: "tbanners" });
   const more = h("div", { class: "tmore", hidden: true });
   const empty = h("div", { class: "term-note tempty", hidden: true });
-  const chatPane = h("div", { class: "tpane" }, more, log.el, empty);
-  const rawPane = h("div", { class: "tpane tpane--raw", hidden: true }, raw.el);
+  const uid = "tv" + Math.random().toString(36).slice(2, 8);         // the tab list points at its two panes (aria-controls)
+  const chatPane = h("div", { class: "tpane", id: uid + "-chat", role: "tabpanel", "aria-label": "Chat" }, more, log.el, empty);
+  const rawPane = h("div", { class: "tpane tpane--raw", id: uid + "-term", role: "tabpanel", "aria-label": "Terminal", hidden: true }, raw.el);
   const body = h("div", { class: "chat-body tbody" }, chatPane, rawPane);
   const flashEl = h("div", { class: "tflash", role: "status", hidden: true });
   const needsHost = h("div", { class: "tneeds-host" }), queueHost = h("div", { class: "tqueue-host" }), notesHost = h("div", { class: "tnotes-host", "aria-label": "Attachment changes" });
   const dock = h("div", { class: "dock" }, h("div", { class: "dock-in" }, needsHost, notesHost, flashEl, queueHost, composer.el));
-  const tabs = segmented({ options: [{ value: "chat", label: "Chat" }, { value: "term", label: "Terminal" }], value: "chat", onChange: (v) => setTab(v) });
-  const el = h("section", { class: "chat tchat", "aria-label": "Terminal chat" }, head, banners, body, dock);
+  // Chat | Terminal is a tab list (spec 5.6.5): arrows move and switch, Home/End jump. On a desktop it is the strip under the header (spec 6.3).
+  const tabs = segmented({ options: [{ value: "chat", label: "Chat" }, { value: "term", label: "Terminal" }], value: "chat", tabs: true, label: "Chat or Terminal", controls: (v) => uid + "-" + v, onChange: (v) => setTab(v) });
+  const tabsBar = h("div", { class: "ctabs", hidden: true });
+  const el = h("section", { class: "chat tchat", "aria-label": "Terminal chat" }, head, banners, tabsBar, body, dock);
 
   const runTail = createRunTail();
   const summary = () => (getState().v2terms || []).find((t) => t.id === curId) || null;
@@ -124,7 +128,8 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   // termBanners.js, termChips.js, termNeeds.js, termFollowUps.js), each given this view's state and actions.
   const ctx = viewContext({ ws, getState, nav, narrow, compact, queue, who, summary, changed, flash, call, errText, setTab,
     id: () => curId, doc: () => doc, lastErr: () => lastErr, redraw: () => draw(getState()), drawQueue: () => followUps.draw() });
-  const header = createTermHead(ctx, { head, tabs, onTogglePanel, onSplit, compact });
+  const carry = createCarryOn(ctx); ctx.carry = carry;              // "Carry on in a new chat": the header's account chip (desktop) or the composer's (phone, split window)
+  const header = createTermHead(ctx, { head, tabs, tabsBar, onTogglePanel, onSplit, compact, panelOpen });
   const bannerView = createTermBanners(ctx, { banners });
   const chips = createTermChips(ctx, { composer });
   const needs = createTermNeeds(ctx, { needsHost });
@@ -168,7 +173,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     const s = summary();
     if (!s) {
       for (const k of Object.keys(sigs)) delete sigs[k];
-      clear(head); head.append(menuButton(), h("b", { class: "chat-title" }, st.termsLoaded ? "That terminal is gone" : "Loading…"));
+      clear(head); head.classList.remove("chd"); tabsBar.hidden = true; head.append(menuButton(), h("b", { class: "chat-title" }, st.termsLoaded ? "That terminal is gone" : "Loading…"));
       clear(banners); banners.hidden = true; needs.reset(); log.reset(); more.hidden = true; dock.hidden = true; chatPane.hidden = false; rawPane.hidden = true;
       empty.hidden = false; clear(empty);
       empty.append(h("b", null, st.termsLoaded ? "That terminal is not running." : "Looking for the terminal…"), h("p", null, st.termsLoaded ? "It may have been removed or the server restarted. Pick another chat from the sidebar." : ""),
@@ -188,8 +193,19 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   bus.on("v2_term_snapshot", (m) => { if (!mine(m)) return; doc = { items: m.items || [], truncatedBefore: m.truncatedBefore || 0, stats: m.stats || null, loaded: true, error: "" }; setStats(curId, doc.stats); draw(getState()); log.scrollEnd(); });
   bus.on("v2_term_items", (m) => { if (!mine(m)) return; doc = { ...doc, items: upsertItems(doc.items, m.upserts), stats: m.stats || doc.stats }; if (m.stats) setStats(curId, doc.stats); draw(getState()); });      // fresh totals ride with every update: the Context tab reads them
   bus.on("v2_term_status", (m) => { if (mine(m)) draw(getState()); });
-  bus.on("v2_term_created", (m) => { chips.created(m); });
-  bus.on("v2_term_error", (m) => { if (chips.failed(m)) return; if (mine(m) && m.op === "open") { doc = { ...doc, loaded: true, error: m.code === "no_such_terminal" ? "That terminal no longer exists." : m.error || "Could not open the terminal" }; draw(getState()); } });
+  bus.on("v2_term_created", (m) => { carry.created(m); });
+  bus.on("v2_term_error", (m) => { if (carry.failed(m)) return; if (mine(m) && m.op === "open") { doc = { ...doc, loaded: true, error: m.code === "no_such_terminal" ? "That terminal no longer exists." : m.error || "Could not open the terminal" }; draw(getState()); } });
+
+  // Esc stops a running turn (the hint on Stop), on the Chat tab of the full-size chat only: the Terminal tab sends Esc to Claude Code itself, and an open
+  // menu, sheet, popover, slide-over or drawer takes Esc first (those either stop the key or are checked here).
+  if (!compact) document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || e.repeat || !curId || tab !== "chat" || !el.isConnected || openLayers()) return;
+    if (el.closest("[hidden]") || document.querySelector(".app--sheet, .app--drawer")) return;
+    const s = summary(); if (!s || s.status !== "running") return;
+    e.preventDefault();
+    if (queue.size(curId)) queue.pause(curId);
+    call({ type: "v2_term_interrupt", id: curId });
+  });
 
   function close() { if (curId && opened) ws.send({ type: "v2_term_close", id: curId }); opened = false; raw.hide(); }
 

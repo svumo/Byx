@@ -7,6 +7,34 @@ import { renderMarkdown } from "../lib/markdown.js";
 import { toolsSummary, toolsActivity, isQuietStep, decisionLabel, hhmm, askView, sameEntry } from "../lib/termData.js";
 import { lightboxClick } from "./lightbox.js";
 import { mediaSrc } from "../lib/transport.js";
+import { diffLines } from "../lib/diff.js";
+
+const DIFF_MAX = 60;      // lines shown in a step's diff box; the rest is one "N more lines" line (the Input below has all of it)
+/**
+ * The diff box of an edit step (spec 6.3), pure: Edit (old_string -> new_string), MultiEdit (each edit) and Write (the new file, all added).
+ * -> { file, lines: [{ t: " " | "-" | "+", s }], more } or null for any other tool or an input without the strings.
+ */
+export function stepDiff(name, input) {
+  const i = input && typeof input === "object" ? input : null;
+  if (!i) return null;
+  const file = String(i.file_path || i.path || i.notebook_path || "");
+  let lines = null;
+  if (name === "Edit" && typeof i.old_string === "string" && typeof i.new_string === "string") lines = diffLines(i.old_string, i.new_string);
+  else if (name === "MultiEdit" && Array.isArray(i.edits)) lines = i.edits.filter((e) => e && typeof e.old_string === "string" && typeof e.new_string === "string").flatMap((e) => diffLines(e.old_string, e.new_string));
+  else if (name === "Write" && typeof i.content === "string") lines = diffLines("", i.content);
+  if (!lines || !lines.length) return null;
+  const changed = lines.filter((l) => l.t !== " ");
+  if (!changed.length) return null;
+  const shown = lines.length > DIFF_MAX ? changed.slice(0, DIFF_MAX) : lines;      // a long change shows only its changed lines
+  return { file, lines: shown, more: Math.max(0, (lines.length > DIFF_MAX ? changed.length : lines.length) - shown.length) };
+}
+const DIFF_CLS = { "+": "tdiff-a", "-": "tdiff-d", " ": "tdiff-c" };
+function diffEl(d) {
+  return h("div", { class: "tdiff", role: "group", "aria-label": "Changes" + (d.file ? " to " + d.file : "") },
+    d.file ? h("div", { class: "tdiff-h" }, d.file) : null,
+    ...d.lines.map((l) => h("div", { class: DIFF_CLS[l.t] || "tdiff-c" }, l.t + l.s)),
+    d.more ? h("div", { class: "tdiff-m" }, d.more + " more line" + (d.more > 1 ? "s" : "")) : null);
+}
 
 const dur = (ms) => (ms >= 60000 ? Math.floor(ms / 60000) + "m " + String(Math.round((ms % 60000) / 1000)).padStart(2, "0") + "s" : (ms / 1000).toFixed(ms >= 10000 ? 0 : 1) + "s");
 const glyph = (s) => (s.status === "error" ? "x" : s.status === "running" ? "…" : "✓");
@@ -23,6 +51,8 @@ function stepEl(s, wasOpen) {
     h("div", { class: "task-o" }, ...q.options.map((o) => h("span", { class: "task-opt" + (q.answer != null && q.answer.toLowerCase().includes(o.toLowerCase()) ? " on" : "") }, o))),
     q.answer != null ? h("div", { class: "task-a" }, "→ ", h("b", null, q.answer)) : h("div", { class: "tpend" }, "Waiting for your answer")))));
   if (s.name === "ExitPlanMode" && s.input && typeof s.input.plan === "string" && s.input.plan.trim()) d.append(h("details", { class: "tio", open: "" }, h("summary", null, "Plan"), h("pre", { class: "tplan" }, h("code", null, s.input.plan))));
+  const diff = stepDiff(s.name, s.input);
+  if (diff) d.append(diffEl(diff));
   const hasInput = s.input && typeof s.input === "object" && Object.keys(s.input).length;
   if (hasInput) d.append(h("details", { class: "tio" }, h("summary", null, "Input" + (s.truncated ? " (shortened)" : "")), h("pre", null, h("code", null, JSON.stringify(s.input, null, 2)))));
   if (s.result) {
@@ -58,6 +88,7 @@ function build(e, old) {
       const g = h("details", { class: "tools tools--" + state },
         h("summary", null,
           h("span", { class: "tdot tdot--" + state, "aria-hidden": "true" }),
+          h("b", { class: "tcnt" }, (shown.length || e.steps.length) + ((shown.length || e.steps.length) === 1 ? " step" : " steps")),
           h("span", { class: "tnames" }, toolsActivity(e.steps)),
           cur && cur.label ? h("span", { class: "tnow" }, cur.label) : null,
           sm.failed ? h("span", { class: "tbad" }, sm.failed + " failed") : null,

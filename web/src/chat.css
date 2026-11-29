@@ -10,9 +10,9 @@
 .log > * { max-width: 760px; margin-left: auto; margin-right: auto; }
 .row { display: flex; margin: 18px auto; }
 .row.u { justify-content: flex-end; }
-.u .bub { max-width: 78%; padding: 10px 15px; border-radius: 18px 18px 6px 18px; background: color-mix(in srgb, var(--acc) 11%, var(--bg2)); border: 1px solid color-mix(in srgb, var(--acc) 18%, transparent); font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+.u .bub { max-width: 80%; padding: 9px 13px; border-radius: 12px 12px 4px 12px; background: var(--bg2); font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }      /* spec 6.3: the person's bubble on --bg2, right, 12 12 4 12 */
 .u .bub img { display: block; max-width: 100%; max-height: 240px; border-radius: 10px; margin: 6px 0; }
-.a .bub { width: 100%; font-size: 14.5px; line-height: 1.7; word-break: break-word; color: var(--tx); }
+.a .bub { width: 100%; font-size: 14.5px; line-height: 1.6; word-break: break-word; color: var(--tx); }
 .a p { margin: 0 0 .75em; white-space: pre-wrap; }
 .a .bub > :last-child { margin-bottom: 0; }
 .a .bub > :first-child { margin-top: 0; }
@@ -43,17 +43,16 @@ pre code { background: none; padding: 0; }
 .md-copy { border: 0; background: none; color: var(--tx3); font: 11.5px var(--font); padding: 3px 8px; border-radius: 6px; cursor: pointer; }
 .md-copy:hover { background: var(--bg3); color: var(--tx); }
 .md-code pre { margin: 0; border: 0; border-radius: 0; background: none; padding: 10px 14px; }
-/* tool groups: one quiet line each ("Ran 3 commands, edited 2 files"); open one to see the steps */
-.tools { margin: 6px auto; border: 1px solid transparent; border-radius: 12px; }
-.tools[open] { border-color: var(--line); background: var(--bg1); }
-.tools > summary { cursor: pointer; padding: 5px 10px; border-radius: 10px; font-size: 13px; color: var(--tx3); }
-.tools > summary:hover { color: var(--tx2); background: var(--bg1); }
-.tools[open] > summary:hover { background: none; }
+/* tool groups (spec 6.3): a bordered box, "N steps" and what they did ("Ran 3 commands, edited 2 files"); open it to see one line per tool */
+.tools { margin: 6px auto; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--bg1); }
+.tools > summary { cursor: pointer; padding: 6px 10px; border-radius: var(--r-s); font-size: 12.5px; color: var(--tx3); }
+.tools > summary:hover { color: var(--tx2); }
+.tcnt { flex: none; font-size: 12px; font-weight: 600; color: var(--tx2); }
 .tsteps { padding: 2px 6px 6px; }
 .tstep { padding: 0 6px; border-radius: 8px; }
 .tstep + .tstep { border-top: 1px solid var(--line); }
 .tstep > summary { cursor: pointer; padding: 6px 0; font-size: 12.5px; color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tstep .lbl { color: var(--tx); font-weight: 500; }
+.tstep .lbl { color: var(--tx2); font-weight: 600; }
 .tstep.bad .lbl { color: var(--err); }
 .tio { margin: 0 0 6px 24px; }
 .tio > summary { cursor: pointer; font-size: 12px; color: var(--tx3); padding: 2px 0; }
@@ -86,6 +85,33 @@ pre code { background: none; padding: 0; }
 .tchat .chat-head { flex-wrap: nowrap; }                                /* title block on the left (its sub line may wrap), the actions stay on the right */
 .tchat .chat-head > :not(.chat-title):not(.grow) { flex: none; }
 .tchat .chat-title { flex: 0 1 auto; }
+
+/* the desktop header (spec 6.3, termHead.js): project square, title, project name; then account, model, mode, status, Stop (Esc), Split, Details */
+.tchat .chat-head.chd { flex-wrap: wrap; row-gap: 8px; gap: 12px; min-height: 56px; padding: 10px 20px; }
+.chd-sq { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.tchat .chat-head.chd > .chat-title { flex: 1 1 180px; flex-direction: row; align-items: baseline; gap: 10px; min-width: 0; }
+.chd .chat-title > b { font-size: 16px; line-height: 1.2; min-width: 0; }
+.chd-sub { flex: 0 1 auto; min-width: 0; color: var(--tx3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chd > .grow { display: none; }
+.tchat .chat-head.chd > .chd-acts { flex: 0 1 auto; min-width: 0; margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.chd-acct { padding: 0 8px; gap: 4px; }
+.chd-acct .tag-v { color: var(--tx3); font-size: 11px; }
+.chd-kbd { font-size: 11px; font-weight: 500; color: var(--tx3); }
+/* a narrow chat column (under about 860 px: the details panel open below 1448 px, or a window under 1108 px): Split shows its icon only and the Esc hint goes, so the actions keep to one row under the title */
+@media (max-width: 1107px) { .chd-kbd, .chd-split .btn-t { display: none; } .chd-split { width: 30px; padding: 0; } }
+@media (max-width: 1447px) { .app--panel .chd-kbd, .app--panel .chd-split .btn-t { display: none; } .app--panel .chd-split { width: 30px; padding: 0; } }
+.chd .pill:is(.pill--running, .pill--idle, .pill--needs, .pill--failed, .pill--ok) { height: auto; padding: 2px 8px; gap: 5px; font-size: 11.5px; font-weight: 600; }
+.chd .pill .dot { width: 6px; height: 6px; }
+/* the Chat | Terminal tab list under the header */
+.ctabs { flex: none; padding: 6px 20px; border-bottom: 1px solid var(--line); }
+/* an edit in a tool step: the file and the changed lines in a mono box, added lines tinted */
+.tdiff { margin: 2px 0 8px 24px; border: 1px solid var(--line); border-radius: var(--r-s); overflow: hidden; font: 12px/1.6 var(--mono); }
+.tdiff > div { padding: 0 10px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.tdiff .tdiff-h { background: var(--bg2); color: var(--tx3); }
+.tdiff .tdiff-a { background: var(--accbg); color: var(--accl); }
+.tdiff .tdiff-d { background: var(--errbg); color: var(--err); }
+.tdiff .tdiff-c { color: var(--tx3); }
+.tdiff .tdiff-m { color: var(--tx3); font-family: var(--font); font-style: italic; }
 
 /* banners under the header */
 .tbanners { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 20px 0; }
