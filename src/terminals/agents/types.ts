@@ -6,7 +6,7 @@ import type { AgentKind, Core, Lazy, Term } from "../types.ts";
 export interface Stats { input: number; output: number; cacheWrite: number; cacheRead: number; tokens: number; text: string }
 
 /** One launch, as the core prepares it: whether it resumes, and the account's own folder (null: the default login). */
-export interface Launch { resume: boolean; dir: string | null; resumeFile?: string | null; browserEnv?: Record<string, string> | null }
+export interface Launch { resume: boolean; dir: string | null; resumeFile?: string | null; browserEnv?: Record<string, string> | null; remote?: boolean }
 
 export interface Agent {
   readonly kind: AgentKind;
@@ -26,6 +26,9 @@ export interface Agent {
   begin?(t: Term, l: Launch): void;
   /** the program's arguments */
   args(t: Term, l: Launch): string[];
+  /** the arguments of the CLI's own sign-in command, for a sign-in terminal (source "login"): it runs in the account's folder and exits when the sign-in is done.
+   *  l.remote: the person is not at this machine (a Server), so a sign-in that waits for a browser on this machine's own loopback address cannot finish: the device code one is used. */
+  loginArgs(l: Launch): string[];
   /** the environment from the core's cleaned one: what this CLI must not see is dropped */
   env(base: Record<string, string>): Record<string, string>;
   /** after the environment: the account's folder for the CLI, the CLI's own reading state. May throw. */

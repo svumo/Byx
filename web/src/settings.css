@@ -30,6 +30,12 @@
 .grp .li .acct:has(> .tag-l) { font-size: 13px; color: var(--tx); font-weight: 500; }
 .lg-acts { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
 .lg-row .field { height: 32px; max-width: 260px; }
+.lg-row .li-t small { display: block; }
+.lg-row .li-t small.lg-who { color: var(--tx2); white-space: normal; overflow-wrap: anywhere; }
+.lg-row .li-t small.lg-who--off { color: var(--warn); }
+.lg-row .li-t small.lg-same { color: var(--err); white-space: normal; line-height: 1.45; margin-top: 2px; }
+.lg-row--same { box-shadow: inset 3px 0 0 var(--err); }
+.lg-h4 { margin: 8px 0 0; font-size: 13px; font-weight: 600; }
 .set-err { color: var(--err); }
 .set-wait { color: var(--tx3); font-size: 12px; }
 

@@ -176,9 +176,18 @@
      "id": "string",
      "kind": "string",
      "label": "string",
+     "org": "string",
      "removable": "boolean",
-     "source": "string"
+     "sameAs": [
+      "empty array"
+     ],
+     "signedIn": "boolean",
+     "source": "string",
+     "who": "string"
     }
+   ],
+   "found": [
+    "empty array"
    ],
    "ok": "boolean",
    "tools": {

@@ -128,14 +128,15 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   if (clis) api.get("/api/v2/clis", async (req, res, url) => sendJson(res, 200, { ok: true, os: engineOs, ...(await clis.status({ fresh: url.searchParams.get("fresh") === "1" })) }));
   // Logins of Claude Code, Copilot and Codex (v2/account-store.js): the folder each one lives in is shown here (this is the settings page, behind the same gate), never a credential.
   if (accountStore) {
-    api.get("/api/v2/logins", (req, res) => sendJson(res, 200, { ok: true, accounts: accountStore.list(), tools: accountStore.tools() }));
+    api.get("/api/v2/logins", (req, res) => sendJson(res, 200, { ok: true, accounts: accountStore.list(), found: accountStore.found ? accountStore.found() : [], tools: accountStore.tools() }));
     api.post("/api/v2/logins", async (req, res) => {
       const m = await readJson(req, 8192) || {}, who = loginOf(req);
       try {
         if (m.op === "add") { const account = accountStore.add(m, who); if (sharedSetup) { try { sharedSetup.recheck(who); } catch { /* the account is added either way */ } } return sendJson(res, 200, { ok: true, account, accounts: accountStore.list() }); }
+        if (m.op === "adopt") { const account = accountStore.adopt(m, who); if (sharedSetup) { try { sharedSetup.recheck(who); } catch { /* the account is added either way */ } } return sendJson(res, 200, { ok: true, account, accounts: accountStore.list(), found: accountStore.found() }); }
         if (m.op === "rename") { const account = accountStore.rename(m.id, m.label, who); return sendJson(res, 200, { ok: true, account, accounts: accountStore.list() }); }
         if (m.op === "remove") return sendJson(res, 200, { ok: true, ...accountStore.remove(m.id, who), accounts: accountStore.list() });
-        return sendJson(res, 400, { ok: false, error: "bad op: must be add, rename or remove" });
+        return sendJson(res, 400, { ok: false, error: "bad op: must be add, adopt, rename or remove" });
       } catch (e) { return sendJson(res, e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not change the accounts" }); }
     });
   }

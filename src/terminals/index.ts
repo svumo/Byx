@@ -196,6 +196,7 @@ export function createTerminals(o: TerminalsOpts) {
     const o = { lazy };
     for (const t of T.values()) if (t.p && (slices <= 1 || slotOf(t.id, slices) === slice)) {
       status.syncPid(t);
+      if (t.source === "login") continue;      // a sign-in terminal has no session to read: only its process is watched
       pollEvents(t, o);
       status.permPoll(t, o);
       const a = agentOf(t); if (a.watch) a.watch(t, core);
@@ -296,11 +297,15 @@ export function createTerminals(o: TerminalsOpts) {
     try { fs.writeFileSync(t.eventsFile, ""); } catch {}
     if (permHook) { t.perm = PERM.createPermBroker({ dir: permDir(t), log } as Parameters<typeof PERM.createPermBroker>[0]) as unknown as Term["perm"]; t.perm!.prepare(); } t.permReq = null;
     t.events = createTail(t.eventsFile); t.sessionStarted = false; t.ready = false; t.killed = false; t.status = "starting"; t.needsInput = null; t.exitCode = null; t.lastError = null; t.trustTaps = 0; t.trustMark = 0; t.buf = ""; t.lastOutAt = Date.now(); t.needsLogin = false; t.needsChk = 0;
-    const l: Launch = { resume, dir: t.account ? accountDir(t.account) : null };
+    // A sign-in terminal (source "login", Settings > Accounts > Sign in): the CLI's own sign-in command in the account's folder instead of a chat, so the sign-in starts by
+    // itself and lands in that folder only. It exits when the sign-in is done; nothing of it is read but the screen the person watches.
+    const login = t.source === "login";
+    if (login && ACC.kindOf(t.account) === "api") throw fail("a provider added in Settings has no sign-in of its own: its key is its login", { noRetry: true });
+    const l: Launch = { resume, dir: t.account ? accountDir(t.account) : null, remote: !isDesktop(envOf()) };
     if (ag.begin) ag.begin(t, l);
-    const args = ag.args(t, l);
+    const args = login ? ag.loginArgs(l) : ag.args(t, l);
     // Settings > Accounts > "Share my setup": the MCP servers every account gets, as launch flags (v2/shared-setup.js). Nothing is written into a tool's folder.
-    if (typeof o.sharedArgs === "function") { try { const x = o.sharedArgs({ kind: ag.kind, account: t.account, id: t.id }); if (Array.isArray(x)) args.push(...x); } catch (e) { log("terminals: shared setup flags not added to " + t.id + ": " + (e as Error).message); } }
+    if (!login && typeof o.sharedArgs === "function") { try { const x = o.sharedArgs({ kind: ag.kind, account: t.account, id: t.id }); if (Array.isArray(x)) args.push(...x); } catch (e) { log("terminals: shared setup flags not added to " + t.id + ": " + (e as Error).message); } }
     const env = ag.env(baseEnv()); env.TERM = "xterm-256color";
     if (l.browserEnv) Object.assign(env, l.browserEnv);
     t.launchedAt = Date.now();
@@ -356,7 +361,7 @@ export function createTerminals(o: TerminalsOpts) {
     const tools = (Array.isArray(c.allowedTools) ? c.allowedTools : []).map(String).filter((x) => x && x.length < 200 && !/[\r\n,]/.test(x)).slice(0, 40);
     const addDirs = (Array.isArray(c.addDirs) ? c.addDirs : []).map((d) => path.resolve(String(d))).filter((d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } }).slice(0, 4);
     const resumeSid = c.resumeSid && /^[0-9a-f-]{36}$/i.test(String(c.resumeSid)) ? String(c.resumeSid) : null;      // continue an existing conversation (a take-over of one running outside Byx)
-    const t = blank({ id: store.nextId(), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account: c.account ? String(c.account).slice(0, 20) : "", allowedTools: tools, disallowedTools: denied, addDirs, source: "ui" });
+    const t = blank({ id: store.nextId(), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account: c.account ? String(c.account).slice(0, 20) : "", allowedTools: tools, disallowedTools: denied, addDirs, source: c.login === true ? "login" : "ui" });
     T.set(t.id, t);
     try { launch(t, { resume: !!resumeSid }); } catch (e) { T.delete(t.id); throw e; }
     return t;

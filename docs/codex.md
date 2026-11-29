@@ -7,7 +7,7 @@ New chat can start an **OpenAI Codex CLI** terminal next to the Claude Code and 
 ## Set up
 
 1. Install it yourself: `npm i -g @openai/codex`. Set `BYX_CODEX_BIN` to its full path if Byx cannot find it.
-2. Sign in once. Either in a terminal with `codex login`, or from Byx: **Settings → Accounts → Sign in** on the OpenAI Codex card opens a chat at its Terminal tab, on Codex's own sign-in screen. Byx never reads, stores or forwards the login.
+2. Sign in once. Either in a terminal with `codex login`, or from Byx: **Settings → Accounts → Sign in** on the OpenAI Codex card opens a terminal already running `codex login` in that account's folder (`codex login --device-auth` on a Server). Byx never reads, stores or forwards the login, and never opens `auth.json`.
 3. Restart Byx if it was running, then pick **OpenAI Codex** in New chat.
 
 Byx works with Codex 0.171 or newer. Older versions are unlikely to have the flags it uses.

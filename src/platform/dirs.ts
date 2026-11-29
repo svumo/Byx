@@ -9,7 +9,7 @@
 //   own        where Byx keeps its own things outside the data folder (the defaults below; each caller's BYX_* override still wins). On a Server they sit in the home folder
 //              under the names they always had (~/.byx-totp, ~/.byx/mcp.json, ~/byx-worktrees, ...; Chrome profiles in the platform's chromeProfileBase).
 //              On the Desktop profile (src/profile.ts) everything moves under <data>: nothing of a Server's on the same machine is read or shared.
-//              Not here, and shared by both on purpose: the library (~/byx-library), memory (~/byx-memory), the extra CLI logins (~/.byx/accounts, ~/.byx/providers)
+//              Not here, and shared by both on purpose: the library (~/byx-library), memory (~/byx-memory), the extra CLI logins (~/.claude-<name> and the like, older ones in ~/.byx/accounts; ~/.byx/providers)
 //              and the CLIs' own folders (~/.claude, ~/.codex, ~/.copilot).
 // Desktop profile: BYX_DATA is required and must be absolute (the shell passes the app-data folder; <repo>/data is the install folder, which updates replace), and there is
 // no move of an older install's terminals folder.

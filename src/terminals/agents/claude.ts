@@ -103,6 +103,8 @@ export function createClaude(d: ClaudeDeps): Agent {
       args.push(...g.args); l.browserEnv = g.env;      // the live browser: the byx-browser MCP server (alongside the person's own) and the environment it reads
       return args;
     },
+    // `claude auth login`: the URL to open (it also tries to open the browser here) and a box to paste the code into, so it works from another machine too
+    loginArgs: () => ["auth", "login"],
     env: (base) => base,
     // A chat tmux kept alive across a restart of Byx: nothing is started, but its live-browser grant is made again, so its key file holds this Byx's port and key (B13).
     reattach(t, l) { if (d.browser) { try { d.browser(t, false); } catch (e) { d.log("terminals: the live browser could not be renewed for " + t.id + ": " + (e as Error).message); } } this.finish(t, {}, l); },

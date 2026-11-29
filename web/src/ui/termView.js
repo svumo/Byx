@@ -129,7 +129,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   // The header, the banners, the chips under the composer, the question card and the queued follow-ups are their own modules (termHead.js,
   // termBanners.js, termChips.js, termNeeds.js, termFollowUps.js), each given this view's state and actions.
   const ctx = viewContext({ ws, getState, nav, narrow, compact, queue, who, summary, changed, flash, call, errText, setTab,
-    id: () => curId, doc: () => doc, lastErr: () => lastErr, redraw: () => draw(getState()), drawQueue: () => followUps.draw() });
+    id: () => curId, tab: () => tab, doc: () => doc, lastErr: () => lastErr, redraw: () => draw(getState()), drawQueue: () => followUps.draw() });
   const carry = createCarryOn(ctx); ctx.carry = carry;              // "Carry on in a new chat": the header's account chip (desktop) or the composer's (phone, split window)
   const header = createTermHead(ctx, { head, tabs, tabsBar, onTogglePanel, onSplit, compact, panelOpen });
   const bannerView = createTermBanners(ctx, { banners });

@@ -97,7 +97,7 @@ What else changes on the desktop profile:
 
 - **`BYX_DATA` is required** and must be an absolute path (the app passes its own app-data folder). The engine never uses `data/` next to `server.js`, and never moves an older install's terminals folder.
 - **Byx's own files move into that folder**, so nothing of a Server on the same computer is read or shared. Unless you set the variable, `BYX_SESSIONS_DIR` is `<data>/sessions`, `BYX_MCP` is `<data>/mcp.json`, `BYX_SHARED` is `<data>/shared`, `BYX_WT_ROOT` is `<data>/worktrees` and `BYX_CHROME_DIR` is `<data>/chrome-profiles`. It never reads `~/.byx-totp` or `~/.byx-passkeys.json`.
-- **Shared with a Server on purpose:** the library (`BYX_LIBRARY`, `~/byx-library`), memory (`BYX_MEMORY`, `~/byx-memory`), the extra logins in `~/.byx/accounts` and `~/.byx/providers`, and the CLIs' own login folders.
+- **Shared with a Server on purpose:** the library (`BYX_LIBRARY`, `~/byx-library`), memory (`BYX_MEMORY`, `~/byx-memory`), the extra logins (`~/.claude-<name>`, `~/.codex-<name>`, `~/.copilot-<name>`; older ones in `~/.byx/accounts`) and `~/.byx/providers`, and the CLIs' own login folders.
 - **`PORT`:** unset or `0` means a free port the operating system picks. Once listening, the engine prints one line, `BYX_READY <port>`, on stdout for the app. Anything that is not a port number refuses to start.
 - **The Server's tailnet settings refuse to start** if any of them has a value: `BYX_ALLOWED`, `BYX_DEVICES`, `BYX_HTTPS_ORIGIN`, `BYX_HOSTS`, `BYX_STEP_HOURS`.
 - **Logs** go to `<data>/logs/engine.log` (five files of 5 MB, owner-only), not to the console. When the app closes the engine's stdin (Quit, or the app going away), the engine stops.

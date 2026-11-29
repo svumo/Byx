@@ -96,6 +96,8 @@ export function createCodex(d: CodexDeps): Agent {
       if (resume) a.push(t.sid);
       return a;
     },
+    // `codex login` waits for the browser on this machine's port 1455; from another machine only the device code works (`--device-auth`)
+    loginArgs: (l) => (l.remote ? ["login", "--device-auth"] : ["login"]),
     env: (base) => codexEnv(base),
     reattach(t, l) { if (!l.dir) return; l.resumeFile = CS.findBySid(l.dir, t.sid); this.finish(t, {}, l); },
     finish(t, env, l) {

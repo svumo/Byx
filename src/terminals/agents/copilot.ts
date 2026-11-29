@@ -65,6 +65,8 @@ export function createCopilot(d: CopilotDeps): Agent {
       for (const x of [...(t.addDirs || []), imgs]) a.push("--add-dir", x);
       return a;
     },
+    // `copilot login` opens the browser with a loopback callback on this machine; from another machine the device code (`--device-code`)
+    loginArgs: (l) => (l.remote ? ["login", "--device-code"] : ["login"]),
     env: (base) => copilotEnv(base),
     finish(t, env, l) {
       if (!l.dir) throw d.fail("unknown account: " + t.account, { noRetry: true });

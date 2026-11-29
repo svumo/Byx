@@ -25,6 +25,8 @@ const FALLBACK_COLOR = "#8a8e9c";
 const ID = /^[A-Za-z0-9_-]{1,20}$/;
 const { ACCOUNT_RESERVED: RESERVED } = require("./src/lib/reserved.ts");   // the shared names plus "codex"; "default" is the one built-in Claude id
 const { createStore } = require("./src/accounts/store.ts");
+const DETECT = require("./src/accounts/detect.ts");
+const PLAT_HOME = () => require("./src/platform/index.ts").homeDir(process.env);
 
 /** A colour for an id: FNV-1a hash -> hue, fixed saturation and lightness, as #rrggbb. The same id always gets the same colour (web/src/lib/accounts.js has the same function). */
 function colorFor(id) {
@@ -178,14 +180,24 @@ function terminalEnv(id) {
   } };
 }
 
-/** What the web client may see: no folders, no keys. */
-const publicList = () => all().map((r) => (r.kind === "api"
-  ? { id: r.id, kind: r.kind, label: r.label, color: r.color, default: false, modelList: r.modelList, models: r.models }
-  : { id: r.id, kind: r.kind, label: r.label, color: r.color, default: !!r.default }));
+/** Which login an account's folder holds (src/accounts/detect.ts): { signedIn, who, org, key }. Only the email or user name and the ids that tell two logins apart are read,
+ *  never a token. A provider (kind "api") or an unknown id: nothing known. */
+function identity(id, home = PLAT_HOME(), env = process.env) {
+  const r = get(id);
+  if (!r || r.kind === "api") return DETECT.UNKNOWN;
+  return DETECT.identityOf(r.kind, terminalDir(id, home, env), { home });
+}
+
+/** What the web client may see: no folders, no keys. who: the email (Claude) or user name (Copilot) the login is signed in as, when the tool's own settings file says it. */
+const publicList = () => all().map((r) => {
+  if (r.kind === "api") return { id: r.id, kind: r.kind, label: r.label, color: r.color, default: false, modelList: r.modelList, models: r.models };
+  let who = ""; try { who = identity(r.id).who; } catch { /* not known */ }
+  return { id: r.id, kind: r.kind, label: r.label, color: r.color, default: !!r.default, ...(who ? { who } : {}) };
+});
 
 /** "work or play" for validation messages. */
 function sentence(list = claudeIds()) {
   return list.length <= 1 ? list.join("") : list.slice(0, -1).join(", ") + " or " + list[list.length - 1];
 }
 
-module.exports = { configure, snapshot, subscribe, parseAccounts, parseFile, defaultFile, ID, colorFor, FALLBACK_COLOR, KIND_LABEL, get, isKnown, isClaude, isCopilot, isCodex, kindOf, isTaken, ids, claudeIds, terminalIds, chatIds, defaultId, color, label, terminalDir, configDir, terminalEnv, setExtra, publicList, sentence };
+module.exports = { configure, snapshot, subscribe, parseAccounts, parseFile, defaultFile, ID, colorFor, FALLBACK_COLOR, KIND_LABEL, get, isKnown, isClaude, isCopilot, isCodex, kindOf, isTaken, ids, claudeIds, terminalIds, chatIds, defaultId, color, label, terminalDir, configDir, terminalEnv, identity, setExtra, publicList, sentence };

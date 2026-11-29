@@ -46,6 +46,8 @@ a.li.nc-pu:only-child { border-radius: 12px; }
 .fracc .tag { font-size: 12px; padding: 2px 9px; }
 .fracc-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: block; }
 .fracc .linkbtn { color: var(--accl); font-weight: 600; font-size: 12.5px; text-decoration: none; }
+.fracc-who { color: var(--tx3); margin-left: 6px; overflow-wrap: anywhere; }
+.fracc-found { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex-basis: 100%; }
 .fr-again { align-items: center; }
 
 /* ---- folder sheet ("Choose where to work") */

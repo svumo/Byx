@@ -4,7 +4,7 @@ Byx runs the real command line tools (`claude`, `copilot`, `codex`) in terminals
 
 That is how Byx handles more than one Claude subscription: you sign each one in once, with `claude` itself, in its own folder, and then pick one when you start a chat. The same goes for Copilot and Codex.
 
-> **What Byx never does.** It never reads, copies, stores, proxies or sends a login. It never switches a chat from one account to another, rotates between accounts when a limit is near, or pools them. A chat stays on the login it started with, for good (also when you resume it). Every login you list must be your own. See [COMPLIANCE.md](COMPLIANCE.md).
+> **What Byx never does.** It never reads, copies, stores, proxies or sends a login (no token, password or API key). To tell accounts apart it shows the email (Claude) or GitHub user name (Copilot) each folder is signed in to, read on the machine Byx runs on from the tool's own settings file (`oauthAccount` in `.claude.json`, `last_logged_in_user` in Copilot's `config.json`); every other field is dropped at once and nothing is stored or sent anywhere but your own console. Codex keeps its login only in `auth.json`, next to its tokens, so that file is never opened: Byx only sees whether it is there. It never switches a chat from one account to another, rotates between accounts when a limit is near, or pools them. A chat stays on the login it started with, for good (also when you resume it). Every login you list must be your own. See [COMPLIANCE.md](COMPLIANCE.md).
 
 ## The built-in accounts
 
@@ -18,14 +18,18 @@ With nothing configured you have these three. If a tool's program cannot be foun
 
 ## Adding more logins
 
+### Folders you already have
+
+If you already keep several logins in folders of your own (`~/.claude-work`, `~/.claude-personal`, `~/.codex-work`, `~/.copilot-work`; on Windows the same names under `%USERPROFILE%`), **Settings → Accounts** lists them under **Found on this computer**, and Byx Desktop's first run offers them next to its Accounts row. Each shows its folder and the email it is signed in to. Press **Add** and the folder becomes an account as it is, named after what follows the dash (change the name first if you like). Nothing inside the folder is copied, moved or changed. A folder counts when the tool made it: `.claude.json`, `.credentials.json`, or `settings.json` with `projects/` for Claude Code; `auth.json`, `config.toml` or `sessions/` for Codex; `config.json`, `settings.json` or `session-state/` for Copilot. A folder that only shares the name (a plugin's own folder, say) is not offered.
+
 ### The simple way: Settings → Accounts
 
 1. Open **Settings → Accounts** and press **Add an account**.
-2. Pick the tool (Claude, GitHub Copilot or OpenAI Codex) and give the account a name, for example *Work*. Byx makes an empty folder for its login and lists the account in New chat straight away. No restart.
-3. Press **Sign in**. Byx opens a chat on that account at its **Terminal** tab and you sign in inside the tool: Claude Code asks you to pick a text style and then to sign in (or type `/login`), Copilot asks you to trust the folder and then `/login`, Codex shows its own sign-in screen. The chat also shows a "not signed in" banner while the tool is on its sign-in screen.
-4. When the tool shows its prompt, you are done. Pick the account in New chat. Add as many as you like, also several of the same tool.
+2. Pick the tool (Claude, GitHub Copilot or OpenAI Codex) and give the account a profile name, for example *Work*. Byx makes a new, empty folder for it named after the profile (`~/.claude-work`, `~/.codex-work`, `~/.copilot-work`), so the tool and other programs find it the same way, and lists the account in New chat straight away. No other account's folder is touched. No restart.
+3. Press **Sign in**. Byx opens a terminal at its **Terminal** tab that is already running the tool's own sign-in in that folder only: `claude auth login`, `codex login` or `copilot login` (on a Server, where your browser is on another machine, Codex and Copilot use their device code: `codex login --device-auth`, `copilot login --device-code`). A banner above it says which profile you are signing in as: "Sign in as Work: pick the account you want for Work".
+4. When the tool says you are signed in, the terminal ends and the banner shows which login the folder now holds. If it is the same login another profile already has, it says so ("This is the same login as Personal") and offers **Sign in again**, so two profiles never end up as one account by mistake. Settings → Accounts shows each account's email the same way and marks two that share a login.
 
-The built-in accounts are on the same screen. Accounts added here can be renamed and removed. Removing one only forgets the name: the folder and the login in it are left alone, so adding the same name again brings the login back. "Use a folder I already have" points a new account at a login you already signed in somewhere else. Accounts added here are saved in `data/accounts.json`. Byx never reads what is in the folder.
+The built-in accounts are on the same screen. Accounts added here can be renamed and removed. Removing one only forgets the name: the folder and the login in it are left alone, so adding the same name again brings the login back. "Use a folder I already have" points a new account at any other folder you already signed in. Accounts added here are saved in `data/accounts.json`.
 
 ### By hand
 

@@ -5,6 +5,10 @@ const fs = require("fs"), os = require("os"), path = require("path");
 const { pathToFileURL } = require("url");
 const ACC = require("../accounts");
 const { createTerminals } = require("../terminals");
+// publicList says which email a login is signed in as (the tool's own settings file in the home folder): a home of its own, so this machine's real logins never show up here
+const OWN_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "acc-own-home-"));
+process.env.HOME = OWN_HOME; process.env.USERPROFILE = OWN_HOME; delete process.env.CLAUDE_CONFIG_DIR; delete process.env.CODEX_HOME; delete process.env.COPILOT_HOME;
+test.after(() => fs.rmSync(OWN_HOME, { recursive: true, force: true }));
 
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "acc-t-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 const HOME = path.join(os.tmpdir(), "acc-home");

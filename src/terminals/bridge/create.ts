@@ -60,7 +60,20 @@ export function createCreate(d: CreateDeps) {
     if (t) { try { if (typeof terms.remove === "function") terms.remove(t.id); else terms.kill(t.id); } catch (e) { log("terminal bridge: could not remove " + t.id + ": " + (e as Error).message); } if (attachments) { try { attachments.replaceScope("chat:" + t.id, []); } catch { /* nothing to undo */ } } }
     if (wt) { try { await git(["worktree", "remove", "--force", wt.dir], wt.top); } catch (e) { log("terminal bridge: could not remove the worktree " + wt.dir + ": " + String((e && ((e as Any).stderr || (e as Error).message)) || e).trim().slice(0, 150)); } try { await git(["branch", "-D", wt.branch], wt.top); } catch { /* the branch may not exist */ } }
   }
+  // Settings > Accounts > Sign in (signIn: true): a terminal that runs the account's CLI's own sign-in command in that account's folder (terminals: source "login"), in the
+  // home folder, with no first message. The person finishes the sign-in in its Terminal tab; Settings then reads which login the folder holds (v2/account-store.js).
+  function opSignIn(m: Any) {
+    const account = m.account ? String(m.account) : d.defaultAccount() || ""; if (!account || !d.creatable().includes(account)) throw bad("unknown account", "unknown_account");
+    if (ACC.kindOf(account) === "api") throw bad("a provider added in Settings has no sign-in of its own: its key is its login", "bad_request");
+    let t: Any;
+    try { t = terms.create({ cwd: home, name: String(m.name || "Sign in: " + ACC.label(account)).slice(0, 60), account, permissionMode: "default", login: true }); }
+    catch (e) { throw bad(String((e && (e as Error).message) || e).slice(0, 300), e && (e as Any).noRetry ? "bad_request" : "failed"); }
+    log("terminal bridge: sign-in terminal " + t.id + " for the account " + account);
+    const w = d.watcherFor(t.id); d.update(w);
+    return { type: "v2_term_created", terminal: JSON.parse(w.last), worktree: null };
+  }
   async function opCreate(m: Any) {
+    if (m.signIn === true) return opSignIn(m);
     const account = m.account ? String(m.account) : d.defaultAccount() || ""; if (account && !d.creatable().includes(account)) throw bad("unknown account", "unknown_account");
     const text = typeof m.text === "string" ? m.text.slice(0, 100000) : "";
     const checked = images.checkedImages(m.images);                         // refused before anything (a worktree, a terminal) exists
