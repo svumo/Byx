@@ -77,12 +77,13 @@ export function createStartTracker({ now = Date.now, timeoutMs = 20000 } = {}) {
  *   text, images: the first message
  *   project: the chosen folder path, "" for the default (home) folder; anything starting with "~" other than "~" itself is refused
  *   plan: "Plan first" (the terminal starts in plan mode)
+ *   permission: the permission mode to start in when not planning ("default" when not given; the split view's quick start form picks it)
  *   rid: the request id the answer will carry
  */
-export function newChatMessage({ text = "", images = [], name = "", account, kind, project = "", model, plan = false, rid } = {}) {
+export function newChatMessage({ text = "", images = [], name = "", account, kind, project = "", model, plan = false, permission = "", rid } = {}) {
   if (String(project).startsWith("~") && project !== "~") throw new Error("a folder starting with ~ cannot be sent");
   // A new chat asks before it edits or runs anything ("default"; the mode chip in the chat can change it). Plan first starts in plan mode.
-  const msg = { type: "v2_term_create", account, model: termModel(kind, model), permissionMode: plan ? "plan" : "default", name: String(name || "New chat").slice(0, 40) };
+  const msg = { type: "v2_term_create", account, model: termModel(kind, model), permissionMode: plan ? "plan" : permission || "default", name: String(name || "New chat").slice(0, 40) };
   if (rid !== undefined) msg.rid = rid;
   if (project && project !== "~") msg.cwd = project; else msg.project = "~";     // no folder chosen = the home folder
   if (text) msg.text = text;

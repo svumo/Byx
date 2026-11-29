@@ -7,11 +7,11 @@ import { migrateOldPush, navTarget } from "./lib/push.js";
 import { createBus } from "./lib/bus.js";
 import { createSocket, getJson, postJson } from "./lib/socket.js";
 import { loadAttach, loadTerminals } from "./lib/data.js";
-import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyOrder, statusOf, sessionTitle, relTime, accountColor } from "./lib/group.js";
-import { menu, trapTab } from "./components.js";
+import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyOrder } from "./lib/group.js";
+import { trapTab } from "./components.js";
 import { createMux } from "./ui/mux.js";
-import { openQuickNew } from "./ui/quickNew.js";
-import { readMux, saveMux, isMulti, allIds as muxAll, endSplit as muxEnd, open as muxOpen, addTab as muxAddTab, activate as muxActivate, close as muxClose, closeTab as muxCloseTab, moveWin as muxMoveWin, openAt as muxOpenAt, moveTab as muxMoveTab, splitTabAt as muxSplitTab, mergeWindow as muxMerge, follow as muxFollow, prune as muxPrune, setTab as muxSetTab, groupsOf as muxGroups } from "./lib/mux.js";
+import { openAttachPopover } from "./ui/quickNew.js";
+import { readMux, saveMux, isMulti, allIds as muxAll, endSplit as muxEnd, open as muxOpen, addTab as muxAddTab, activate as muxActivate, close as muxClose, closeTab as muxCloseTab, moveWin as muxMoveWin, openAt as muxOpenAt, moveTab as muxMoveTab, splitTabAt as muxSplitTab, mergeWindow as muxMerge, follow as muxFollow, prune as muxPrune, setTab as muxSetTab, groupsOf as muxGroups, openTab as muxOpenTab, popRecent } from "./lib/mux.js";
 import { cleanEarlierChats, EARLIER_ROUTE } from "./lib/earlierChats.js";
 import { loadAccent, saveAccent, applyAccent } from "./lib/accent.js";
 import * as Theme from "./lib/theme.js";
@@ -118,15 +118,15 @@ export function start(root) {
   const curChat = () => { const r = store.get().route; return r.dest === "sessions" && (isTermId(r.id) || (store.get().switching && isRemoteId(r.id))) ? r.id : ""; };
   // into: the chat of a window that takes the new chat as another of its tabs; without it the chat opens in a window of its own (a full view makes it a tab of the focused window).
   function openBeside(id, into) { const st = store.get(); go(hashOf(id), into ? muxAddTab(st.mux, id, into) : muxOpen(st.mux, id, curChat())); }
+  // Open: the chat as another tab of that window (from one chat on screen: one window holding both, lib/mux.js openTab)
+  function openHere(id, into) { const st = store.get(); go(hashOf(id), muxOpenTab(st.mux, id, curChat(), into)); }
+  // The "+" popover (ui/quickNew.js, spec 6.4): Create new chat (the quick start form), then Recent with Open (here) and Beside (a window of its own).
+  // into: the chat of the window it belongs to (a window's +, the split header's "+ Attach a chat"); none: the chat header's Split button on one chat.
   function besideMenu(anchor, into) {
     const st = store.get(), taken = isMulti(st.mux) ? muxAll(st.mux) : [curChat()];
-    const rank = (s) => { const k = statusOf(s); return k === "needs" ? 0 : k === "running" ? 1 : 2; };
-    const rows = chatRows(st).filter((s) => !taken.includes(s.id)).sort((a, b) => rank(a) - rank(b) || (b.lastAt || b.started || 0) - (a.lastAt || a.started || 0)).slice(0, 14);
-    // "New chat" at the top turns the list into the quick new-chat window (ui/quickNew.js); the chat it starts opens here like a picked one
     const near = (st.v2terms || []).find((t) => t.id === (into || curChat())), cwd = near ? near.cwd || "" : "";
-    menu(anchor, [{ label: [icon("plus", 14), "New chat"], value: "", cls: "menu-new" }, { title: into ? "Add as a tab in this window" : "Open beside" },
-      ...(rows.length ? rows.map((s) => ({ label: sessionTitle(s), value: s.id, hint: (s.loc ? s.loc.name + " · " : "") + (statusOf(s) === "running" ? "running" : statusOf(s) === "needs" ? "needs you" : relTime(s.lastAt || s.started)), dot: accountColor(s.account || s.acc || "") })) : [{ title: "No other chats to open" }])],
-      (it) => (it.value ? openBeside(it.value, into) : openQuickNew(anchor, { ws, bus, getState: () => store.get(), project: cwd, onStarted: (id) => openBeside(id, into) })));
+    openAttachPopover(anchor, { ws, bus, getState: () => store.get(), rows: popRecent(chatRows(st), taken), project: cwd, account: near ? near.account || "" : "",
+      onOpen: (id) => openHere(id, into), onBeside: (id) => openBeside(id), onStarted: (id, beside) => (beside ? openBeside(id) : openHere(id, into)) });
   }
   const muxCb = {
     onFocus: (id) => { const m = store.get().mux; if (isMulti(m) && m.focus !== id) go(hashOf(id), { ...m, focus: id }); },
@@ -301,7 +301,10 @@ export function start(root) {
 
   let shown = null, lastRouteId = null;
   syncInert();
-  if (phone.addEventListener) phone.addEventListener("change", () => { syncInert(); render(store.get()); });      // a phone shows one chat; a wide window brings the split back
+  if (phone.addEventListener) phone.addEventListener("change", () => { syncInert(); render(store.get()); });
+  // The split view shows from 600 px up (below 1100 px its windows stack, split.css); a phone shows the one chat the route names, a wider window brings the split back
+  const muxOff = window.matchMedia ? window.matchMedia("(max-width: 599px)") : { matches: false };
+  if (muxOff.addEventListener) muxOff.addEventListener("change", () => render(store.get()));
   function show(key) { if (shown !== key) { if (shown && views[shown].hide) views[shown].hide(); shown = key; main.replaceChildren(views[key].el); } }
 
   function render(st) {
@@ -314,10 +317,10 @@ export function start(root) {
       location.replace(pick ? "#/sessions/" + encodeURIComponent(pick.id) : "#/new"); return;
     }
     if (key === "term" && isTermId(r.id)) ls.set("byx.v2.last", r.id);
-    // Split view: two or more chats open side by side (not on a phone, which shows the one chat the route names). Opening another chat from the sidebar or a link
+    // Split view: two or more chats open side by side (not on a phone under 600 px, which shows the one chat the route names). Opening another chat from the sidebar or a link
     // puts it in the focused window; a chat that no longer exists closes its window. The windows change first, then this draws again.
     const routeChanged = lastRouteId !== r.id; lastRouteId = r.id;
-    if ((key === "term" || key === "remote") && isMulti(st.mux) && !phone.matches) {
+    if ((key === "term" || key === "remote") && isMulti(st.mux) && !muxOff.matches) {
       let next = routeChanged ? muxFollow(st.mux, r.id) : st.mux;
       // a Linked Server chat is closed when its Server lists it no more; one from a Server not listed yet waits, but only until the provider's first push
       // (machinesLoaded): after that a Server that is not listed is gone, and so are its windows

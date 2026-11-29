@@ -5,7 +5,7 @@
 // stacked above or below), and drag the lines between windows to size them. Windows are pooled: closing one keeps its pieces for the next.
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { sidebarToggle } from "../components.js";
+import { sidebarToggle, ptag, acct } from "../components.js";
 import { createTermView } from "./termView.js";
 import { projColor, projName, chatDot, chatProject } from "../lib/projColor.js";
 import { createTabContent } from "./tabContent.js";
@@ -13,7 +13,7 @@ import { terminalPanelData } from "../lib/termPanel.js";
 import { statusInfo } from "../lib/termData.js";
 import { seen } from "../lib/seen.js";
 import { atPath } from "../lib/filesView.js";
-import { WIN_TABS, MUX_MAX, tabOf, groupsOf, layoutOf, resize } from "../lib/mux.js";
+import { WIN_TABS, tabOf, groupsOf, layoutOf, resize, winMeta } from "../lib/mux.js";
 import { dragChat } from "../lib/dragChat.js";
 import { isRemoteId, findRemote, REMOTE_DIR } from "../lib/machines.js";
 import { createRemoteChat, locTag } from "./remoteChat.js";
@@ -44,7 +44,17 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     w.view = createTermView({ ws, bus, getState: () => scoped(w.id), nav, refreshTerms, compact: true, setStats: (id, stats) => { statsById.set(id, stats); } });
     w.tc = createTabContent({ openAttach, useFile: (rel) => { w.view.composer.insertText(atPath(rel)); cb.onTab(w.id, "chat"); }, web, onChange: () => { if (mux && w.tab === "web") drawTab(w); } });
     w.gap = h("span", { class: "grow mwin-gap", draggable: "true", title: "Drag to move this window and all its tabs" });
-    w.tabsEl = h("div", { class: "mwin-tabs", role: "tablist" });
+    w.tabList = h("div", { class: "mwin-tl", role: "tablist", "aria-label": "What this window shows" });
+    w.meta = h("span", { class: "mmeta" }); w.metaSig = "";      // the chat's project tag and account chip, at the end of the panel tab row (concept .mmeta)
+    w.tabsEl = h("div", { class: "mwin-tabs" }, w.tabList, w.meta);
+    // arrows, Home and End move between the panel tabs (spec 3): the next one shows and takes focus
+    w.tabsEl.addEventListener("keydown", (e) => {
+      const keys = { ArrowRight: 1, ArrowLeft: -1, Home: "first", End: "last" }; if (!(e.key in keys) || !e.target.closest || !e.target.closest(".mtab")) return;
+      e.preventDefault();
+      const ids = WIN_TABS.map((t) => t[0]), at = ids.indexOf(w.tab), k = keys[e.key];
+      const next = k === "first" ? ids[0] : k === "last" ? ids[ids.length - 1] : ids[(at + k + ids.length) % ids.length];
+      w.focusTab = next; cb.onTab(w.id, next);
+    });
     w.close = h("button", { class: "iconbtn mwin-x", type: "button", title: "Close this window", "aria-label": "Close this window", onClick: () => cb.onClose(w.id) }, icon("x", 16));
     w.ctabs = h("div", { class: "mwin-ctabs", role: "tablist", "aria-label": "Chats in this window" });
     w.plus = h("button", { class: "iconbtn ctab-add", type: "button", title: "Add a chat as a tab in this window", "aria-label": "Add a chat as a tab in this window", onClick: (e) => cb.onTabAdd(e.currentTarget, w.id) }, icon("plus", 15));
@@ -123,10 +133,12 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
   }
   function endDrag() { drag = null; el.classList.remove("mux--dragging", "mux--drag-tab", "mux--drag-win"); for (const w of all) unmark(w); }
 
-  // One slim line: the title and the window count on one baseline, Exit split right beside them (each window's own + adds a chat, so there is no Add button here)
-  const countEl = h("span", { class: "mux-bar-n" });
-  const bar = h("div", { class: "mux-bar" }, sidebarToggle(), h("div", { class: "mux-bar-h" }, h("b", { class: "mux-bar-t" }, "Split view"), h("span", { class: "mux-bar-sep", "aria-hidden": "true" }, "·"), countEl),
-    h("button", { class: "mux-exit", type: "button", title: "Back to one chat (the focused one)", onClick: () => cb.onExit() }, icon("x", 13), "Exit split"));
+  // The page header (concept #split): "Split view" and the hint line, then "+ Attach a chat" (the same popover as a window's +, for the focused window) and Exit split
+  const countEl = h("span", { class: "sub mux-bar-n" });
+  const attachBtn = h("button", { class: "btn mux-attach", type: "button", title: "Open another chat in the focused window, or beside it", "aria-haspopup": "dialog",
+    onClick: (e) => { if (mux) cb.onTabAdd(e.currentTarget, mux.focus); } }, icon("plus", 14), "Attach a chat");
+  const bar = h("div", { class: "mux-bar" }, sidebarToggle(), h("div", { class: "mux-bar-h" }, h("h2", { class: "mux-bar-t" }, "Split view"), countEl),
+    h("div", { class: "mux-acts" }, attachBtn, h("button", { class: "btn mux-exit", type: "button", title: "Back to one chat (the focused one)", onClick: () => cb.onExit() }, "Exit split")));
   const grid = h("div", { class: "mux-grid" });
   const el = h("section", { class: "mux", "aria-label": "Split view of chats" }, bar, grid);
 
@@ -224,18 +236,29 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     w.view.el.hidden = rem; w.remote.el.hidden = !rem; w.tabsEl.hidden = rem;      // a Linked Server's chat: its own view, and only the Chat tab
     if (rem) { if (w.tab !== "chat" || w.lastTab !== id + "|chat") { w.tab = "chat"; w.lastTab = id + "|chat"; w.chatHost.hidden = false; w.tabHost.hidden = true; clear(w.tabHost); } w.remote.show(id); return; }
     if (w.tab !== tab || w.lastTab !== id + "|" + tab) {
-      w.tab = tab; w.lastTab = id + "|" + tab; clear(w.tabsEl);
-      for (const [t, label] of WIN_TABS) w.tabsEl.append(h("button", { type: "button", role: "tab", class: "ptab mtab" + (t === tab ? " on" : ""), "aria-selected": String(t === tab), onClick: () => cb.onTab(id, t) }, label));
+      w.tab = tab; w.lastTab = id + "|" + tab; clear(w.tabList);
+      for (const [t, label] of WIN_TABS) w.tabList.append(h("button", { type: "button", role: "tab", class: "mtab" + (t === tab ? " on" : ""), "data-tab": t, "aria-selected": String(t === tab), tabindex: t === tab ? "0" : "-1", onClick: () => cb.onTab(id, t) }, label));
+      if (w.focusTab) { const b = w.tabList.querySelector('[data-tab="' + w.focusTab + '"]'); w.focusTab = ""; if (b) b.focus(); }
       w.chatHost.hidden = tab !== "chat"; w.tabHost.hidden = tab === "chat";
       if (tab === "chat") clear(w.tabHost);
     }
+    drawMeta(w, st);
     w.view.update(scoped(id));
     if (tab !== "chat") drawTab(w);
     if (tab !== "web" && w.tc.web) w.tc.web.hide();
     if (tab === "chat" && focused && w.askFocus) { w.askFocus = false; w.view.focus(); }
   }
 
-  function release(w) { wins.delete(w.u); w.view.hide(); w.remote.hide(); if (w.tc.web) w.tc.web.hide(); w.id = ""; w.u = ""; w.group = null; w.tab = "chat"; w.lastTab = ""; w.strip = ""; w.el.remove(); pool.push(w); }
+  // the project tag and account chip of the chat a window shows (redrawn only when they change)
+  function drawMeta(w, st) {
+    const m = winMeta((st.v2terms || []).find((t) => t.id === w.id)), sig = JSON.stringify(m);
+    if (sig === w.metaSig) return;
+    w.metaSig = sig; clear(w.meta);
+    if (m.project) w.meta.append(ptag(m.project.name, m.project.color, { title: "Project" }));
+    if (m.account) w.meta.append(acct(m.account.id, m.account.color));
+  }
+
+  function release(w) { wins.delete(w.u); w.view.hide(); w.remote.hide(); if (w.tc.web) w.tc.web.hide(); w.id = ""; w.u = ""; w.group = null; w.tab = "chat"; w.lastTab = ""; w.strip = ""; w.metaSig = ""; w.el.remove(); pool.push(w); }
   // The window shows another of its chats (a tab was picked): the chat view starts over for it, like a window taken from the pool.
   function retarget(w, id, focusIt) { w.view.hide(); w.remote.hide(); if (w.tc.web) w.tc.web.hide(); w.id = id; w.tab = "chat"; w.lastTab = ""; w.askFocus = focusIt; }
 
@@ -251,7 +274,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
         w.group = g;
       }
       drawLayout(layoutOf(m));
-      countEl.textContent = gs.length + " of " + MUX_MAX + " windows";
+      countEl.textContent = gs.length + (gs.length === 1 ? " window" : " windows") + " · drag a tab or a window onto any side of another to rearrange";
       for (const g of gs) drawWin(wins.get(g.u), st, g.active === m.focus);
     },
     hide() { for (const w of [...wins.values()]) release(w); mux = null; treeSig = ""; sized = []; grid.replaceChildren(); },

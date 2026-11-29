@@ -1,82 +1,150 @@
-// Quick new chat: the small window the split view's + list turns into ("New chat" at its top). Just the essentials: the first message, Agent or Plan,
-// the model and the project folder. Start sends the same v2_term_create as the new-chat screen (lib/newChatModels.js), on the account new chats start on,
-// and hands the new chat's id to onStarted (the split view opens it as a tab of that window).
+// The tab "+" popover of the split view (spec 6.4, concept #split): "Create new chat" on top, then Recent (the chats not open in a window, needs-you first)
+// with Open (a tab of this window) and Beside (a window of its own). Create new chat turns the same box into the quick start form: Agent | Plan, then the
+// Model, Permissions, Project and Account pickers, the first message (optional), and Start beside / Start. Start sends the same v2_term_create as the
+// New chat screen (lib/newChatModels.js) and hands the new chat's id to onStarted(id, beside). It keeps today's behaviour (the + list and its quick window) in the new look.
+// Keyboard: arrows, Home and End move between the rows, Enter (or Space) opens the row in this window, Tab stays inside the box, Escape closes it and
+// gives focus back to the "+" that opened it (a picker list open on top closes first).
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { menu, segmented } from "../components.js";
-import { accountOrDefault, baseName, projectOf } from "../lib/group.js";
+import { segmented, picker, ptag, placeBox, trapTab, focusables } from "../components.js";
+import { accountList, accountOrDefault, baseName, projectOf } from "../lib/group.js";
 import { modelKind } from "../lib/accounts.js";
-import { modelsFor, modelStorageKey, termModel, modelLabel, newChatMessage, folderIssue, createStartTracker } from "../lib/newChatModels.js";
-import { projColor } from "../lib/projColor.js";
+import { modelsFor, modelStorageKey, termModel, newChatMessage, folderIssue, createStartTracker } from "../lib/newChatModels.js";
+import { modeItems } from "../lib/termControls.js";
+import { projColor, chatDot } from "../lib/projColor.js";
+import { winMeta } from "../lib/mux.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 let open = null;
-export function closeQuickNew() { if (open) open.close(); }
+/** Close the popover if one is open (focus stays where it is). */
+export function closeQuickNew() { if (open) open.close(false); }
+/** The popover that is open, or null (tests, and the toggle on a second press of the same "+"). */
+export const quickNewOpen = () => open;
 
-/** anchor: the button it opens under. project: the folder to start in (the window's project, "" = home). onStarted(id): the chat was started. */
-export function openQuickNew(anchor, { ws, bus, getState, project = "", onStarted }) {
+/**
+ * anchor: the "+" (or "+ Attach a chat") it opens under. rows: lib/mux.js popRecent(). project: the folder a new chat starts in (the window's, "" = home).
+ * account: the window's account, the form's first choice (else the one new chats start on).
+ * onOpen(id): open in this window. onBeside(id): open in a window of its own. onStarted(id, beside): the quick start form started a chat.
+ * A second press on the same anchor closes it. Returns { el, close } (null when it only closed).
+ */
+export function openAttachPopover(anchor, { ws, bus, getState, rows = [], project = "", account: winAccount = "", onOpen, onBeside, onStarted }) {
+  if (open && open.anchor === anchor) { open.close(true); return null; }
   closeQuickNew();
-  const account = accountOrDefault(ls.get("byx.v2.accountPref", "")), kind = modelKind(account), mKey = modelStorageKey(kind);
-  let mode = "agent", folder = project, model = termModel(kind, ls.get(mKey, "")), busy = false, timer = 0;
-  const tracker = createStartTracker();
-  const projects = () => getState().projects || [];
-  if (projects().length && folderIssue(folder, projects())) folder = "";      // a window outside every project starts at home
+  const el = h("div", { class: "pop tpop", role: "dialog", "aria-label": "Attach a chat" });
+  let view = "list", stop = () => {};
 
-  const ta = h("textarea", { class: "qn-ta", rows: 3, placeholder: "Describe a task", "aria-label": "First message" });
-  const go = h("button", { class: "sendbtn qn-go", type: "button", "aria-label": "Start the chat", title: "Start (Enter)" }, icon("send", 16));
-  const row = h("div", { class: "qn-row" }), msg = h("div", { class: "qn-msg", role: "status" });
-  const el = h("div", { class: "qn", role: "dialog", "aria-label": "New chat" },
-    h("div", { class: "qn-h" }, h("b", null, "New chat"), h("span", { class: "grow" }), h("button", { class: "qn-x", type: "button", "aria-label": "Close", title: "Close", onClick: () => close() }, icon("x", 14))),
-    ta, row, msg);
-  const pill = (label, title, onClick, dot) => h("button", { class: "qn-pill", type: "button", title, onClick }, dot ? h("span", { class: "dot", style: { background: dot } }) : null, h("span", { class: "qn-pl" }, label), icon("chevron", 12));
-
-  function drawRow() {
-    const p = projectOf(folder, projects());
-    clear(row);
-    row.append(
-      segmented({ options: [{ value: "agent", label: "Agent" }, { value: "plan", label: "Plan" }], value: mode, onChange: (v) => { mode = v; ta.focus(); } }),
-      pill(modelLabel(kind, model), "Model", (e) => menu(e.currentTarget, modelsFor(kind).map((m) => ({ label: m[1], value: m[0], selected: m[0] === model })), (it) => { model = it.value; ls.set(mKey, model); drawRow(); ta.focus(); })),
-      pill(p ? p.name : folder ? baseName(folder) : "Home", folder || "Your home folder", (e) => menu(e.currentTarget, [{ title: "Project folder" },
-        ...projects().map((x) => ({ label: x.name, value: x.path, dot: projColor(x.path), selected: !!p && p.path === x.path })), { label: "Home", hint: "your home folder", value: "", selected: !folder }],
-      (it) => { folder = it.value; drawRow(); ta.focus(); }), p ? projColor(p.path) : null),
-      h("span", { class: "grow" }), go);
+  // ---- the list
+  function drawList() {
+    view = "list"; stop(); stop = () => {}; clear(el);
+    const mk = h("button", { class: "tp-new", type: "button", "data-row": "new", onClick: () => drawForm() },
+      h("span", { class: "tp-plus", "aria-hidden": "true" }, icon("plus", 15)), h("span", { class: "tp-nt" }, h("b", null, "Create new chat"), h("small", null, "Opens in this window")));
+    el.append(mk, h("div", { class: "sec-title tp-sec" }, "Recent"));
+    const list = h("div", { class: "tp-list", role: "list" });
+    if (!rows.length) list.append(h("div", { class: "tp-none" }, "No other chats to open"));
+    for (const r of rows) {
+      const m = winMeta(r.s), sub = h("small", null, m.project ? ptag(m.project.name, m.project.color) : null, r.s && r.s.loc ? h("span", null, r.s.loc.name) : null, r.when ? h("span", null, (m.project || (r.s && r.s.loc) ? "· " : "") + r.when) : null);
+      const row = h("div", { class: "tp-row", role: "listitem", tabindex: "-1", "data-row": r.id, "aria-label": r.title + (r.when ? ", " + r.when : "") },
+        chatDot(r.status, r.s), h("span", { class: "tp-t" }, h("b", null, r.title), sub),
+        h("span", { class: "tp-a" },
+          h("button", { class: "btn btn--ghost sm", type: "button", title: "Open here, as a tab of this window", onClick: () => pick(onOpen, r.id) }, "Open"),
+          h("button", { class: "btn btn--ghost sm", type: "button", title: "Open beside, in a window of its own", onClick: () => pick(onBeside, r.id) }, "Beside")));
+      list.append(row);
+    }
+    el.append(list);
+    place(); mk.focus({ preventScroll: true });
   }
-  const say = (k, t) => { msg.className = "qn-msg" + (k ? " " + k : ""); msg.textContent = t; };
-  function fail(t) { clearTimeout(timer); busy = false; go.disabled = false; ta.disabled = false; say("err", t); ta.focus(); }
-  function start() {
-    if (busy) return;
-    const text = ta.value.trim(); if (!text) { ta.focus(); return; }
-    const issue = projects().length ? folderIssue(folder, projects()) : ""; if (issue) { say("err", issue); return; }
-    let name = text.replace(/\s+/g, " "); if (name.length > 40) name = name.slice(0, 40).replace(/\s\S*$/, "") + "…";
-    const b = tracker.begin(); if (b.busy) return;
-    let out; try { out = newChatMessage({ text, name, account, kind, project: folder, model, plan: mode === "plan", rid: b.rid }); } catch (e) { tracker.abort(); say("err", e.message); return; }
-    busy = true; go.disabled = true; ta.disabled = true; say("", "Starting…");
-    timer = setTimeout(() => { if (tracker.expire()) fail("The server did not answer. Check the sidebar: the chat may have been started."); }, 20500);
-    if (!ws.send(out)) { tracker.abort(); fail("Not connected to the server. Try again in a moment."); }
-  }
-  const offOk = bus.on("v2_term_created", (m) => {
-    if (!tracker.claim(m)) return;
-    const id = m.terminal && m.terminal.id; if (!id) { fail("The server did not say which chat it started"); return; }
-    close(); onStarted(id);
-  });
-  const offErr = bus.on("v2_term_error", (m) => { if (tracker.failure(m)) fail(m.error || "Could not start the chat"); });
-  ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); start(); } });
-  ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 220) + "px"; });
-  go.addEventListener("click", start);
+  const pick = (fn, id) => { close(false); if (fn) fn(id); };
+  const items = () => [...el.querySelectorAll(".tp-new, .tp-row")];
 
-  const away = (e) => { if (el.contains(e.target) || anchor.contains(e.target) || (e.target.closest && e.target.closest(".menu"))) return; if (!busy) close(); };
-  const key = (e) => { if (e.key === "Escape" && !document.querySelector(".menu")) { e.stopPropagation(); close(); } };
-  function close() {
-    if (open !== api) return; open = null; clearTimeout(timer); offOk(); offErr(); el.remove();
+  // ---- the quick start form
+  function drawForm() {
+    view = "form"; clear(el);
+    const st = getState(), projects = st.projects || [];
+    let account = accountOrDefault(winAccount || ls.get("byx.v2.accountPref", "")), kind = modelKind(account), mode = "agent", perm = "default", busy = false, timer = 0;
+    let model = termModel(kind, ls.get(modelStorageKey(kind), ""));
+    let folder = projects.length && folderIssue(project, projects) ? "" : project;      // a window outside every project starts at home
+    const tracker = createStartTracker();
+    const modelOpts = () => modelsFor(kind).map((x) => ({ value: x[0], label: x[1] }));
+    const permOpts = () => modeItems(perm, st.termModes, kind).filter((x) => x.value !== "plan").map((x) => ({ value: x.value, label: x.label, hint: x.hint }));
+    const mPick = picker({ label: "Model", options: modelOpts(), value: model, onChange: (v) => { model = v; ls.set(modelStorageKey(kind), v); } });
+    const pPick = picker({ label: "Permissions", options: permOpts(), value: perm, onChange: (v) => { perm = v; } });
+    const fPick = picker({ label: "Project", value: folder, onChange: (v) => { folder = v; },
+      options: [{ value: "", label: "Home", hint: "your home folder" }, ...projects.map((x) => ({ value: x.path, label: x.name || baseName(x.path), dot: projColor(x.path) }))] });
+    const accts = accountList();
+    const aPick = picker({ label: "Account", value: account, disabled: accts.length < 2, options: (accts.length ? accts : [{ id: account, color: "" }]).map((a) => ({ value: a.id, label: a.id, dot: a.color || null })),
+      onChange: (v) => {      // another account can be another kind (Copilot, Codex, a provider): its own models and modes
+        account = v; kind = modelKind(account); model = termModel(kind, ls.get(modelStorageKey(kind), ""));
+        mPick.setOptions(modelOpts()); mPick.setValue(model);
+        if (!permOpts().some((x) => x.value === perm)) perm = "default";
+        pPick.setOptions(permOpts()); pPick.setValue(perm);
+      } });
+    const field = (label, p) => h("label", { class: "tp-pk" }, h("span", null, label), p);
+    const ta = h("textarea", { class: "tp-ta", rows: 3, placeholder: "First message (optional)", "aria-label": "First message (optional)" });
+    const msg = h("div", { class: "tp-msg", role: "status" });
+    const beside = h("button", { class: "btn", type: "button", onClick: () => start(true) }, "Start beside");
+    const go = h("button", { class: "btn btn--primary", type: "button", onClick: () => start(false) }, "Start");
+    el.append(
+      h("div", { class: "tp-h" },
+        h("button", { class: "iconbtn tp-back", type: "button", "aria-label": "Back to the list", title: "Back", onClick: () => { if (!busy) drawList(); } }, icon("chevron", 14)),
+        h("b", null, "New chat"),
+        h("button", { class: "iconbtn tp-x", type: "button", "aria-label": "Close", title: "Close", onClick: () => close(true) }, icon("x", 14))),
+      h("div", { class: "tp-form" },
+        segmented({ options: [{ value: "agent", label: "Agent" }, { value: "plan", label: "Plan" }], value: mode, full: true, label: "Agent or Plan", onChange: (v) => { mode = v; } }),
+        h("div", { class: "tp-pkg" }, field("Model", mPick), field("Permissions", pPick), field("Project", fPick), field("Account", aPick)),
+        ta, msg, h("div", { class: "tp-acts" }, beside, go)));
+    const say = (k, t) => { msg.className = "tp-msg" + (k ? " " + k : ""); msg.textContent = t; };
+    const lock = (on) => { busy = on; for (const b of [go, beside, ta]) b.disabled = on; };
+    function fail(t) { clearTimeout(timer); lock(false); say("err", t); ta.focus(); }
+    let wantBeside = false;
+    function start(b) {
+      if (busy) return;
+      const text = ta.value.trim();
+      const issue = projects.length ? folderIssue(folder, projects) : ""; if (issue) { say("err", issue); return; }
+      let name = text.replace(/\s+/g, " "); if (name.length > 40) name = name.slice(0, 40).replace(/\s\S*$/, "") + "…";
+      const t = tracker.begin(); if (t.busy) return;
+      let out; try { out = newChatMessage({ text, name: name || "New chat", account, kind, project: folder, model, plan: mode === "plan", permission: perm, rid: t.rid }); } catch (e) { tracker.abort(); say("err", e.message); return; }
+      wantBeside = b; lock(true); say("", "Starting…");
+      timer = setTimeout(() => { if (tracker.expire()) fail("The server did not answer. Check the sidebar: the chat may have been started."); }, 20500);
+      if (!ws.send(out)) { tracker.abort(); fail("Not connected to the server. Try again in a moment."); }
+    }
+    const offOk = bus.on("v2_term_created", (m) => {
+      if (!tracker.claim(m)) return;
+      const id = m.terminal && m.terminal.id; if (!id) { fail("The server did not say which chat it started"); return; }
+      close(false); onStarted(id, wantBeside);
+    });
+    const offErr = bus.on("v2_term_error", (m) => { if (tracker.failure(m)) fail(m.error || "Could not start the chat"); });
+    ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); start(false); } });
+    stop = () => { clearTimeout(timer); offOk(); offErr(); };
+    api.busy = () => busy;
+    place(); ta.focus();
+  }
+
+  function place() {
+    const r = anchor.getBoundingClientRect(), p = placeBox(r, el.offsetWidth || 340, el.scrollHeight || el.offsetHeight, innerWidth, innerHeight);
+    el.style.maxHeight = p.maxHeight + "px"; el.style.top = p.top + "px"; el.style.left = p.left + "px"; el.dataset.side = p.side;
+  }
+  const away = (e) => { if (el.contains(e.target) || anchor.contains(e.target) || (e.target.closest && e.target.closest(".menu"))) return; if (!api.busy()) close(false); };
+  const key = (e) => {
+    if (e.defaultPrevented || document.body.querySelector(".menu")) return;      // a picker's list is on top: it takes the key
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); return; }
+    if (e.key === "Tab") { trapTab(e, el); return; }
+    if (view !== "list") return;
+    const all = items(), i = all.indexOf(document.activeElement), to = (j) => { e.preventDefault(); const n = all[(j + all.length) % all.length]; if (n) n.focus({ preventScroll: false }); };
+    if (e.key === "ArrowDown") return to(i + 1);
+    if (e.key === "ArrowUp") return to(i < 0 ? all.length - 1 : i - 1);
+    if (e.key === "Home") return to(0);
+    if (e.key === "End") return to(all.length - 1);
+    if ((e.key === "Enter" || e.key === " ") && i > 0) { e.preventDefault(); pick(onOpen, all[i].dataset.row); }      // a row: Open (its Beside is the next Tab stop)
+  };
+  function close(back) {
+    if (open !== api) return; open = null; stop(); el.remove();
     document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key, true);
+    if (back && anchor.isConnected !== false && typeof anchor.focus === "function") anchor.focus({ preventScroll: true });
   }
-  const api = { close, el };
-  drawRow(); document.body.append(el);
-  const r = anchor.getBoundingClientRect(), eh = el.offsetHeight, ew = el.offsetWidth;
-  const above = r.bottom + eh + 8 > innerHeight && r.top > eh + 8;
-  el.style.top = Math.max(8, above ? r.top - eh - 6 : r.bottom + 6) + "px";
-  el.style.left = Math.max(8, Math.min(r.left, innerWidth - ew - 8)) + "px";
+  const api = { el, anchor, close, busy: () => false, focusables: () => focusables(el) };
+  document.body.append(el);
   document.addEventListener("pointerdown", away, true); document.addEventListener("keydown", key, true);
-  open = api; ta.focus();
+  open = api;
+  drawList();
   return api;
 }

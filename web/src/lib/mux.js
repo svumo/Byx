@@ -5,6 +5,9 @@
 // Saved per browser (localStorage). Two or more windows (or one window with two or more chats) = the split view; fewer = the normal single chat.
 import { isTermId } from "./termData.js";
 import { isRemoteId } from "./machines.js";
+import { statusOf, relTime, baseName } from "./group.js";
+import { chatProject, projName, projColor } from "./projColor.js";
+import { accountColor } from "./accounts.js";
 
 // A chat a window can hold: a terminal on this computer, or a chat on a Linked Server (lib/machines.js remoteId; only kept while Server switching is on: app.js prunes the rest).
 const isChatId = (id) => isTermId(id) || isRemoteId(id);
@@ -87,6 +90,17 @@ export function addTab(m, id, toId = m.focus) {
   if (g.chats.length >= TAB_MAX) g.chats[g.chats.indexOf(g.active)] = id; else g.chats.push(id);
   g.active = id;
   return build(m, gs, { focus: id });
+}
+
+/**
+ * The tab "+" popover's Open (spec 6.4): `id` as another tab of the window holding `into` (the focused one by default). From one chat on screen (no split yet,
+ * `current` is that chat) it makes one window holding both, `id` showing. An open chat just comes forward.
+ */
+export function openTab(m, id, current = "", into = "") {
+  if (!isChatId(id)) return m;
+  if (isMulti(m)) return addTab(m, id, into || m.focus);
+  if (!isChatId(current) || current === id) return m;
+  return build({ ...m, tree: null, tabs: {} }, [{ u: current, chats: [current, id], active: id }], { focus: id });
 }
 
 /** Bring an open chat's tab forward in its window. */
@@ -272,6 +286,33 @@ export function splitTabAt(m, id, nearId, side) {
   if (r === m) return m;
   const nu = uOf(r, id), tu = uOf(r, nearId);
   return { ...r, tree: placeBeside(layoutOf(r), nu, tu, side) };
+}
+
+// ---- what a window and the tab "+" popover show (spec 6.4, concept #split)
+
+/** The popover's Recent list: at most this many chats (build choice: 6, as the concept). */
+export const POP_RECENT = 6;
+const POP_RANK = { needs: 0, running: 1 };
+/**
+ * The chats the tab "+" popover offers under Recent: every chat row (lib/termData.js termRows, plus Linked Server rows) not open in a window yet,
+ * needs-you first, then working, then the rest, newest first in each; at most `max`. -> [{ id, s, title, status, when }].
+ */
+export function popRecent(rows, taken = [], { max = POP_RECENT, now = Date.now() } = {}) {
+  const at = (s) => s.lastAt || s.started || 0, rank = (st) => (st in POP_RANK ? POP_RANK[st] : 2);
+  return (rows || []).filter((s) => s && s.id && !taken.includes(s.id)).map((s) => ({ s, st: statusOf(s) }))
+    .sort((a, b) => rank(a.st) - rank(b.st) || at(b.s) - at(a.s)).slice(0, Math.max(0, max))
+    .map(({ s, st }) => ({ id: s.id, s, title: s.name || "Chat", status: st, when: st === "needs" ? "needs you" : st === "running" ? "working" : at(s) ? relTime(at(s), now) : "" }));
+}
+
+/**
+ * The end of a window's panel tab row (concept .mmeta): the chat's project tag and its account chip. s: the terminal summary (v2terms) or chat row.
+ * -> { project: { name, color } | null, account: { id, color } | null }. A chat outside every project shows its folder's name.
+ */
+export function winMeta(s) {
+  if (!s) return { project: null, account: null };
+  const cp = chatProject(s), name = cp ? cp.name : projName(s.cwd || "") || baseName(s.cwd || "");
+  const acc = s.account || s.acc || "";
+  return { project: name ? { name, color: projColor(cp ? cp.key : s.cwd || "") } : null, account: acc ? { id: acc, color: accountColor(acc) } : null };
 }
 
 /** Where a dropped window goes: `over` is the window under the pointer, `after` is true in its right half. -> the id to put it before (null = last). */
