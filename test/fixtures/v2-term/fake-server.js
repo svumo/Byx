@@ -62,6 +62,21 @@ if (CAP) {
 }
 // BYX_FAKE_STATES=1: extra chats for looking at every chat state (the redesign's #states figures): a failed turn, an account that is not signed in,
 // one Byx closed for memory, one near its memory limit, a question form and the review page of a longer form. Off by default (parity shots unchanged).
+const FAKE_LIB = {
+  "/api/v2/attachments": { ok: true, data: { everywhere: [{ type: "skill", id: "grilling", mode: "on" }, { type: "skill", id: "handoff", mode: "on" }], "project:byx": [{ type: "skill", id: "ui-check", mode: "on" }, { type: "skill", id: "release-notes", mode: "on" }] } },
+  "/api/v2/skills": { ok: true, skills: [
+    { id: "grilling", name: "grilling", description: "Interviews you about a plan, one round at a time.", sources: [{ kind: "user", root: ".claude" }, { kind: "user", root: ".claude-work" }] },
+    { id: "release-notes", name: "release-notes", description: "Writes the release notes from the merged PRs.", sources: [{ kind: "project", root: "byx" }] },
+    { id: "ui-check", name: "ui-check", description: "Checks a UI change at the project's widths.", sources: [{ kind: "user", root: ".claude-work" }] },
+    { id: "handoff", name: "handoff", description: "Writes a hand-off note for another chat.", sources: [{ kind: "user", root: ".claude" }] },
+    { id: "tdd", name: "tdd", description: "Test first: red, green, refactor.", sources: [{ kind: "user", root: ".claude" }] }] },
+  "/api/v2/mcp": { ok: true, file: "/home/demo/.byx/mcp.json", servers: [{ name: "files", transport: "command", hint: "node files-mcp.js", valid: true, needsEnv: [], missingEnv: [] }, { name: "tickets", transport: "http", hint: "https://tickets.example.test/mcp", valid: true, needsEnv: ["TICKETS_TOKEN"], missingEnv: ["TICKETS_TOKEN"] }] },
+  "/api/v2/prompts": { ok: true, prompts: [{ id: "p1", title: "Summarise this chat", body: "Summarise this chat in three short lines." }] },
+  "/api/library": { ok: true, exists: true, installed: false, counts: { agent: 2, command: 1 }, items: [
+    { type: "agent", id: "explore.md", name: "explore", description: "Read-only search across many files.", sources: ["work"] },
+    { type: "agent", id: "plan.md", name: "plan", description: "Designs an implementation plan.", sources: ["work"] },
+    { type: "command", id: "review.md", name: "review", description: "Review the current diff.", sources: ["work"] }] },
+};
 if (process.env.BYX_FAKE_STATES === "1") {
   const base = { cwd: "/home/demo/projects/demo-app", project: "demo-app", account: "default", model: "claude-sonnet-5-5", permissionMode: "default", source: "ui", needs: null, failure: null, live: true, turns: 1, createdAt: t0(30), lastActiveAt: t0(1) };
   const said = (p) => [user(p + "u", t0(3), "tidy the signup form copy, keep it short"), asst(p + "a", t0(2), [{ type: "text", text: "Done. Every field has a one-line hint now, and the long intro is gone." }])];
@@ -183,6 +198,8 @@ const server = http.createServer(async (req, res) => {
   if (p === "/api/v2/settings") return json(res, 200, { ok: true, settings: { accent: "#2bd373", ...(global.__notify ? { notify: global.__notify } : {}) } });
   if (p === "/api/projects") return json(res, 200, { projects: [{ name: "byx", path: "C:\\Users\\you\\byx", branch: "main" }] });
   if (p === "/api/servers") return json(res, 200, { servers: [] });
+  // BYX_FAKE_LIBRARY=1: a filled Library (R15 screenshots): skills, MCP servers, agents, commands and prompts with neutral names. Off by default (parity shots unchanged).
+  if (process.env.BYX_FAKE_LIBRARY === "1" && FAKE_LIB[p]) return json(res, 200, FAKE_LIB[p]);
   if (p === "/api/v2/attachments") return json(res, 200, { ok: true, data: {} });
   if (p === "/api/v2/skills") return json(res, 200, { ok: true, skills: [] });
   // The usage guard (terminal-guard.js): t1's account is at 94%, the chat is compacted, and the guard waits in phase `choose`.
