@@ -59,7 +59,7 @@
   document.addEventListener("click", async (ev) => {
     const b = ev.target.closest("[data-passkey]"); if (!b || b.disabled) return;
     ev.preventDefault(); const kind = b.dataset.passkey, label = b.textContent; b.disabled = true; say("");
-    try { if (kind === "login") { say("Waiting for your passkey..."); await login(); } else if (kind === "register") { say("Follow the prompt from your passkey app..."); await register(); } else if (kind === "remove") await remove(b); }
+    try { if (kind === "login") { b.textContent = "Waiting for your passkey..."; say("Follow the prompt from your passkey app..."); await login(); } else if (kind === "register") { say("Follow the prompt from your passkey app..."); await register(); } else if (kind === "remove") await remove(b); }
     catch (e) { say(friendly(e), true); } finally { b.disabled = false; if (kind !== "remove") b.textContent = label; }
   });
 })();

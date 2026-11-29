@@ -4,8 +4,9 @@
    The design tokens for Byx, with the @font-face blocks pointing at
    the bundled fonts in ./fonts/, so the preview cards and mocks open
    straight from disk. The v2 console's real tokens are
-   web/src/tokens.css; public/design/tokens.css (the unlock and 2fa
-   pages) still has the older values until the redesign's R20.
+   web/src/tokens.css; public/design/tokens.css (the unlock, 2fa and
+   setup pages) carries the same palette and maps these names onto it.
+   The values below are those names resolved, so the three stay in step.
 
    Calm warm surfaces, near-black ink, the Byx green as the accent:
    primary buttons are accent-filled (white text on the darker light
@@ -36,19 +37,19 @@
 :root,
 [data-theme="light"] {
   /* ── Surfaces ─────────────────────────────────────── */
-  --bg-base:        #ffffff;
+  --bg-base:        #fbfaf7;
   --bg-tinted:      #eeece6;   /* footer / sunken section bg (the console's --bg2) */
   --bg-canvas:      #f4f3ef;   /* the page behind the cards: the console's warm --bg0, so white cards and pills stand out */
-  --surface:        #ffffff;
-  --surface-raised: #ffffff;
+  --surface:        #fbfaf7;
+  --surface-raised: #fbfaf7;
   --surface-sunken: #eeece6;   /* code blocks, search bars */
-  --surface-elevated: #ffffff;
+  --surface-elevated: #eeece6;
 
-  --pill-neutral:      #f4f4f3;
-  --pill-neutral-hover:#ececeb;
+  --pill-neutral:      #eeece6;
+  --pill-neutral-hover:#e4e1d9;
 
   /* ── Borders ──────────────────────────────────────── */
-  --border-subtle: #ececec;
+  --border-subtle: #e3e0d8;
   --border:        #e3e0d8;
   --border-strong: #cfcbc1;
 
@@ -56,31 +57,31 @@
   --text-primary:   #1c1b19;
   --text-secondary: #55534d;
   --text-muted:     #64625c;
-  --text-faint:     #a8a8a5;
-  --text-inverse:   #ffffff;
-  --text-success:   #0a0a0a;   /* green lives in dots and ticks, not text */
-  --text-danger:    #b91c1c;
-  --text-warn:      #92590a;
+  --text-faint:     #64625c;
+  --text-inverse:   #fbfaf7;
+  --text-success:   #1c1b19;   /* green lives in dots and ticks, not text */
+  --text-danger:    #b83838;
+  --text-warn:      #8f5b00;
 
   /* ── Accent: the Byx green. On light the logo's darker green, white text on it (4.97:1). ── */
   --accent:        #1b8046;    /* primary button fill */
   --accent-strong: #187440;    /* links, accent text, the focus ring (4.5:1 on every light surface) */
   --accent-deep:   #ffffff;    /* text on a filled accent */
   --accent-tint:   #e3f8ea;    /* selected or running wash */
-  --accent-tint-2: #e5e5e3;
+  --accent-tint-2: #e4e1d9;
   --accent-glow:   rgba(0, 0, 0, 0.08);
 
   /* ── Status ───────────────────────────────────────── */
   --status-online:     #187440;
   --status-online-bg:  #e3f8ea;
-  --status-warning:    #d97706;
-  --status-warning-bg: #fef3c7;
-  --status-error:      #dc2626;
-  --status-error-bg:   #fee2e2;
-  --status-info:       #2563eb;
-  --status-info-bg:    #dbeafe;
-  --status-inactive:   #7d7d7a;
-  --status-inactive-bg:#f4f4f3;
+  --status-warning:    #8f5b00;
+  --status-warning-bg: #fcefd4;
+  --status-error:      #b83838;
+  --status-error-bg:   #fbe4e4;
+  --status-info:       #3a5bd0;
+  --status-info-bg:    #e7ecfc;
+  --status-inactive:   #64625c;
+  --status-inactive-bg:#eeece6;
 
   /* ── Avatar / category fills (used on quote card etc) ── */
   --avatar-orange: #d97757;
@@ -130,8 +131,8 @@
   /* ── Shadows (very subtle on white) ───────────────── */
   --shadow-card:   0 1px 2px rgba(0,0,0,0.04);
   --shadow-pop:    0 16px 40px -12px rgba(0,0,0,0.10), 0 4px 12px -2px rgba(0,0,0,0.04);
-  --shadow-button: 0 1px 2px rgba(0,0,0,0.10);
-  --ring-focus:    0 0 0 2px var(--bg-base), 0 0 0 4px var(--accent-strong);   /* a gap, then the accent's link colour */
+  --shadow-button: none;
+  --ring-focus:    0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--accent-strong);   /* a gap, then the accent's link colour */
 
   /* ── Motion ───────────────────────────────────────── */
   --ease-swift:    cubic-bezier(0.32, 0.72, 0, 1);
@@ -150,52 +151,52 @@
    theme so /docs in dark matches the dashboard in dark.
    ============================================================ */
 [data-theme="dark"] {
-  --bg-base:          #0a0a0a;
-  --bg-tinted:        #050505;
-  --bg-canvas:        #0a0a0a;
-  --surface:          #141414;
-  --surface-raised:   #1a1a1a;
-  --surface-sunken:   #050505;
-  --surface-elevated: #1f1f1f;
+  --bg-base:          #121317;
+  --bg-tinted:        #181a20;
+  --bg-canvas:        #0c0d10;
+  --surface:          #121317;
+  --surface-raised:   #121317;
+  --surface-sunken:   #181a20;
+  --surface-elevated: #181a20;
 
-  --pill-neutral:       #1f1f1f;
-  --pill-neutral-hover: #2a2a2a;
+  --pill-neutral:       #181a20;
+  --pill-neutral-hover: #20232b;
 
-  --border-subtle: #1f1f1f;
-  --border:        #2a2a2a;
-  --border-strong: #404040;
+  --border-subtle: #262932;
+  --border:        #262932;
+  --border-strong: #343844;
 
-  --text-primary:   #fafafa;
-  --text-secondary: #a3a3a3;
-  --text-muted:     #737373;
-  --text-faint:     #525252;
-  --text-inverse:   #0a0a0a;
-  --text-success:   #fafafa;
-  --text-danger:    #f87171;
-  --text-warn:      #f59e0b;
+  --text-primary:   #e8e9ee;
+  --text-secondary: #a6a9b5;
+  --text-muted:     #8a8e9c;
+  --text-faint:     #8a8e9c;
+  --text-inverse:   #121317;
+  --text-success:   #e8e9ee;
+  --text-danger:    #ff6b6b;
+  --text-warn:      #f5b94a;
 
   --accent:        #2bd373;
   --accent-strong: #2bd373;
   --accent-deep:   #0a0a0a;    /* ink text on the bright green */
   --accent-tint:   #16301f;
-  --accent-tint-2: #2a2a2a;
+  --accent-tint-2: #20232b;
   --accent-glow:   rgba(255, 255, 255, 0.15);
 
-  --status-online:      #2bd373;
-  --status-online-bg:   #1f1f1f;
-  --status-warning:     #f59e0b;
-  --status-warning-bg:  rgba(245, 158, 11, 0.14);
-  --status-error:       #ef4444;
-  --status-error-bg:    rgba(239, 68, 68, 0.14);
-  --status-info:        #3b82f6;
-  --status-info-bg:     rgba(59, 130, 246, 0.14);
-  --status-inactive:    #737373;
-  --status-inactive-bg: rgba(115, 115, 115, 0.14);
+  --status-online:      #3ddc97;
+  --status-online-bg:   #16301f;
+  --status-warning:     #f5b94a;
+  --status-warning-bg:  #382b12;
+  --status-error:       #ff6b6b;
+  --status-error-bg:    #3a1c1c;
+  --status-info:        #8ea6ff;
+  --status-info-bg:     #1c2440;
+  --status-inactive:    #8a8e9c;
+  --status-inactive-bg: #181a20;
 
   --shadow-card:   0 0 0 1px rgba(255, 255, 255, 0.04);
   --shadow-pop:    0 24px 48px -12px rgba(0, 0, 0, 0.60), 0 4px 12px -2px rgba(0, 0, 0, 0.40);
-  --shadow-button: 0 1px 2px rgba(0, 0, 0, 0.40);
-  --ring-focus:    0 0 0 2px var(--bg-base), 0 0 0 4px var(--accent-strong);
+  --shadow-button: none;
+  --ring-focus:    0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--accent-strong);
 }
 
 /* Light/dark switch: ThemeToggle.astro wraps it in a View Transition, so the browser crossfades a
