@@ -39,7 +39,7 @@ export function createStatus(d: StatusDeps) {
     else if (k === "SessionStart") { t.sessionStarted = true; t.idleSince = Date.now(); if (t.status === "starting") { t.status = "idle"; state(t); } }
     else if (k === "UserPromptSubmit") { t.status = "busy"; t.needsInput = null; t.promptId = ev.prompt_id || null; t.lastPrompt = String(ev.prompt || "").slice(0, 2000); t.turnStart = ev.t || Date.now(); }
     else if (k === "Stop") {
-      t.status = "idle"; t.idleSince = Date.now(); t.needsInput = null; t.turns++; t.lastText = typeof ev.last_assistant_message === "string" ? ev.last_assistant_message : t.lastText; touch(t);
+      t.status = "idle"; t.idleSince = Date.now(); t.needsInput = null; t.needsLogin = false; t.turns++; t.lastText = typeof ev.last_assistant_message === "string" ? ev.last_assistant_message : t.lastText; touch(t);
     }
     else if (k === "StopFailure") {
       t.status = "idle"; t.needsInput = null; const msg = failureMessage(ev), kind = failureKind(ev); t.lastError = msg.slice(0, 500);

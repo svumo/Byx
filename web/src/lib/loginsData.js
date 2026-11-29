@@ -49,18 +49,21 @@ export function sameAsText(a) {
 
 /**
  * The banner over a sign-in terminal once it has ended, from the account's row in GET /api/v2/logins (null while it is being read).
- * { key, kind, title, text, action } like lib/termData.js termBanners (kind "e" error, "need", "i" done, "n" waiting); action "signin" offers Sign in again.
+ * { key, kind, title, text, action } like lib/termData.js termBanners (kind "e" error, "need", "i" done, "n" waiting); action "signin" offers Sign in again (only when the
+ * folder really holds no login, or the same login as another account), "start" Start chat, "recheck" Check again.
+ * failed: the list could not be read or has no row for the account: not known, so it is checked again, never a reason to sign in again.
  */
-export function signInResult(row, label, { failed = false } = {}) {
+export function signInResult(row, label, { failed = false, retrying = false } = {}) {
   const who = String(label || (row && row.label) || "this account");
-  if (failed) return { key: "signin", kind: "need", title: "Could not check which login " + who + " has.", text: "Look at Settings › Accounts to see it.", action: "signin" };
+  if (failed) return retrying ? { key: "signin", kind: "n", title: "Checking which login " + who + " signed in to…", text: "", action: "" }
+    : { key: "signin", kind: "n", title: "Could not check which login " + who + " has yet.", text: "Check again, or see Settings › Accounts.", action: "recheck" };
   if (!row) return { key: "signin", kind: "n", title: "Checking which login " + who + " signed in to…", text: "", action: "" };
   const others = (Array.isArray(row.sameAs) ? row.sameAs : []).map((x) => x && (x.label || x.id)).filter(Boolean);
   if (others.length) return { key: "signin", kind: "e", title: "This is the same login as " + others.join(" and ") + ".",
     text: (row.who ? "Both are signed in as " + row.who + ", so they" : "They") + " share one account and its limits. Sign in again and pick a different account for " + who + ".", action: "signin" };
   if (row.signedIn === false) return { key: "signin", kind: "need", title: who + " is not signed in.", text: "The sign-in ended before it finished. Sign in again to try once more.", action: "signin" };
-  // a clean login: the engine is turning this chat into a normal chat on the account (src/terminals/index.ts loginDone); "You're set up" (signInReady) follows at once
-  return { key: "signin", kind: "n", title: (row.who ? who + " is signed in as " + row.who : who + " is signed in") + ". Starting the chat…", text: "", action: "" };
+  // a clean login: the engine turns this chat into a normal chat on the account (src/terminals/index.ts convertLogin; the page asks it with Resume); Start chat if it has not
+  return { ...signInReady(who, row.who), action: "start" };
 }
 
 /** The banner over a chat that began as a sign-in and went on as a normal chat once the login was found (info.signedInAt): short, with Hide and a quiet "Wrong account?" link. */
@@ -68,6 +71,8 @@ export function signInReady(label, who) {
   const name = String(label || "This account");
   return { key: "ready", kind: "i", title: "You're set up: " + name + " is signed in" + (who ? " as " + who : "") + ".", text: "", action: "hide" };
 }
+/** The same over a chat that is not running (turned into a chat at engine start, or its start failed): Start chat next to Hide. */
+export function signInReadyIdle(label, who) { return { ...signInReady(label, who), action: "start-hide" }; }
 
 // Hide on that banner, per chat, kept in this browser (localStorage) so it stays hidden after a reload. The last 200 chats are remembered.
 const READY_KEY = "byx.signin.readyHidden";

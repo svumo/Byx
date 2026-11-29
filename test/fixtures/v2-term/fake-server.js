@@ -89,6 +89,8 @@ if (process.env.BYX_FAKE_STATES === "1") {
     t41: { ...base, id: "t41", name: "Sign in: work", title: "Sign in: work", cwd: "/home/demo", project: "", account: "work", source: "login", status: "starting", pid: 4141, sid: "s41", turns: 0, items: [] },
     // ... and one whose login was found: it went on as a normal chat on that account ("You're set up" over it, with Hide)
     t43: { ...base, id: "t43", name: "work", title: null, cwd: "/home/demo", project: "", account: "work", status: "idle", pid: 4143, sid: "s43", turns: 0, signedInAt: t0(1), items: [] },
+    // ... and one turned into a chat while nothing ran (a sign-in that ended under an older build): "You're set up" with Start chat and Hide
+    t44: { ...base, id: "t44", name: "work", title: null, cwd: "/home/demo", project: "", account: "work", status: "stopped", live: false, pid: null, sid: "s44", exitCode: 0, turns: 0, signedInAt: t0(2), items: [] },
     t42: { ...base, id: "t42", name: "Sign in: spare", title: "Sign in: spare", cwd: "/home/demo", project: "", account: "spare", source: "login", status: "stopped", live: false, pid: null, sid: "s42", exitCode: 0, turns: 0, items: [] },
     t25: { ...base, id: "t25", name: "Inbox first look", title: "Inbox first look", status: "needs_you", pid: 4125, sid: "s25", items: said("q"),
       needs: { kind: "question", message: "Claude has a question", at: t0(0), question: "Which inbox should load first?", form: { questions: [

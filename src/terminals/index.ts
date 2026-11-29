@@ -173,7 +173,7 @@ export function createTerminals(o: TerminalsOpts) {
   };
 
   const info = (t: Term) => { const x = glue.runningOutside(t); return { id: t.id, name: t.name, cwd: t.cwd, status: t.status, needsInput: t.needsInput, model: t.model, permissionMode: t.permissionMode, account: t.account, pid: t.p ? (t.p.pid > 0 ? t.p.pid : t.pid) || null : null, source: t.source,
-    createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin, ...(t.signedInAt ? { signedInAt: t.signedInAt } : {}),
+    createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin && !signedInNow(t.account), ...(t.signedInAt ? { signedInAt: t.signedInAt } : {}),
     outside: x ? { pid: x.pid, account: x.account, since: x.startedAt } : null, ...(t.closedIdle ? { closedIdle: t.closedIdle } : {}), ...(t.memWarn && t.p ? { memWarn: t.memWarn } : {}), ...(t.browserRestart && t.p ? { browserRestart: true } : {}) }; };
   const notify = (t: Term, msg: Msg) => { for (const s of t.subs) { try { s(msg); } catch {} } };
 
@@ -200,15 +200,22 @@ export function createTerminals(o: TerminalsOpts) {
     if (!me.key) return true;      // Codex: no identity to compare (its auth.json is never opened)
     return !ACC.terminalIds().some((id: string) => { if (id === name) return false; try { return ACC.identity(id, envHome(), envOf()).key === me.key; } catch { return false; } });
   });
-  function loginDone(t: Term) {
-    if (stopped || t.p || T.get(t.id) !== t || t.source !== "login") return;
+  // start: also start the account's CLI in the chat (when the sign-in just ended, or the person opens or resumes it). At engine start an old sign-in chat that ended
+  // before this existed is only turned into a chat (named, "You're set up"), so a restart never starts CLIs nobody asked for: the web offers Start chat on it.
+  function convertLogin(t: Term, { start }: { start: boolean }): boolean {
+    if (stopped || t.p || T.get(t.id) !== t || t.source !== "login") return false;
     let ok = false; try { ok = !!loginReady(t.account); } catch (e) { log("terminals: could not check the login of " + t.id + ": " + (e as Error).message); }
-    if (!ok) return;
-    t.source = "ui"; t.signedInAt = Date.now();
+    if (!ok) return false;
+    t.source = "ui"; t.signedInAt = Date.now(); t.needsLogin = false;
     t.name = String(ACC.label(t.account) || t.account || "chat").slice(0, 60);
-    persist(); log("terminal " + t.id + " signed in: going on as a chat");
+    persist(); log("terminal " + t.id + " signed in: going on as a chat" + (start ? "" : " (not started)"));
+    if (!start) { notify(t, { type: "state", info: info(t) }); return true; }
     try { launch(t, { resume: false }); notify(t, { type: "state", info: info(t) }); } catch (e) { t.lastError = (e as Error).message; notify(t, { type: "exit", info: info(t) }); persist(); }
+    return true;
   }
+  const loginDone = (t: Term) => { convertLogin(t, { start: true }); };
+  // A chat whose CLI showed "Not logged in" (the screen, or a turn that failed on its login) while the account's folder does hold a login: that is stale, not shown.
+  const signedInNow = (account: string) => { try { return !!ACC.identity(account || ACC.defaultId(), envHome(), envOf()).signedIn; } catch { return false; } };
   if (runner.conpty) log("terminals: ConPTY " + (runner.conpty === "dll" ? "node-pty's conpty.dll" : "built into Windows") + " (" + os.release() + ", BYX_CONPTY=" + (envOf().BYX_CONPTY || "auto") + ")");
 
   // lazy: the timer's tick, whose reads skip the files the OS reported no change to (src/lib/file-changes.ts, at least one full read every 2 s); _poll() reads everything
@@ -390,7 +397,13 @@ export function createTerminals(o: TerminalsOpts) {
   const glue = createOutsideGlue({ OUT, T, get, env: envOf, log, killOutside: o.killOutside, takeOverPollMs: o.takeOverPollMs, launch, create });
 
   // opts.fresh: start the same terminal (same session id) as a new conversation: for a terminal that never got a first message, so there is nothing to resume.
-  function resume(id: unknown, opts: { fresh?: boolean } = {}) { const t = get(id); if (!t) throw fail("no such terminal"); if (t.p) return t; launch(t, { resume: !(opts && opts.fresh) }); return t; }
+  // A sign-in chat that ended on a good login (also one from before this existed): Resume turns it into a chat on that account and starts it. A chat that began as a
+  // sign-in and has had no turn yet has no conversation to resume: it starts fresh.
+  function resume(id: unknown, opts: { fresh?: boolean } = {}) {
+    const t = get(id); if (!t) throw fail("no such terminal"); if (t.p) return t;
+    if (t.source === "login" && convertLogin(t, { start: true })) return t;
+    launch(t, { resume: !(opts && opts.fresh) && !(t.signedInAt && !t.turns) }); return t;
+  }
   // What the next launch (a resume) starts with, and what the chips show. The running process is not touched here: a model change is typed into it
   // (typeLine "/model ..."), a permission-mode change is a restart (the mode is a launch flag), done by the caller (v2/terminal-bridge.js).
   function setModel(id: unknown, model: unknown) {
@@ -429,6 +442,7 @@ export function createTerminals(o: TerminalsOpts) {
   // Byx is going away (an exit or a restart): with tmux the terminals keep running and the next Byx re-attaches; without, they stop as before.
   function detach() { if (!tmux) return stopAll(true); if (timer) timer(); timer = null; for (const t of T.values()) if (t.p) runner.detach(t); if (instance) instance.release(); }
   store.load(); adopt(); if (T.size) ensureTimer();
+  for (const t of [...T.values()]) if (t.source === "login" && !t.p) convertLogin(t, { start: false });      // sign-in chats that ended under an older Byx
   const { liveOwn, outside, takeOver, closeOutside } = glue;
   const { typeLine, waitReady, submit } = input;
   const { interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted } = status;

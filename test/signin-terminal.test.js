@@ -123,6 +123,59 @@ test("the default check reads only which login each folder holds: a new login st
   assert.equal(off.spawned.length, 1, "not signed in: no chat"); assert.equal(off.m.info(z).source, "login");
 });
 
+// ---- sign-in chats that ended under an older build (no signedInAt, source "login", nothing running) on a folder that does hold a login
+function oldRow(dataDir, cwd, extra = {}) {
+  fs.mkdirSync(dataDir, { recursive: true });
+  const row = { id: "t7", name: "Sign in: Side", cwd, sid: "11111111-2222-4333-8444-555555555555", model: "", permissionMode: "default", account: "side", source: "login", createdAt: Date.now() - 3600000, turns: 0, lastActiveAt: null, pid: null, ...extra };
+  fs.writeFileSync(path.join(dataDir, "terminals.json"), JSON.stringify({ v: 1, terminals: [row] }));
+}
+
+test("an old ended sign-in chat on a good login is turned into a chat at engine start (not started), and Resume / Start chat starts it fresh in that folder", async (t) => {
+  const side = tmp(), base = tmp(), cwd = tmp();
+  fs.writeFileSync(path.join(side, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "acc-side", emailAddress: "side@example.com", organizationUuid: "org-1" } }));
+  ACC.configure("side:Side:" + side); t.after(() => { ACC.configure(""); for (const d of [side, base, cwd]) fs.rmSync(d, { recursive: true, force: true }); });
+  oldRow(path.join(base, "terms"), cwd);
+  const { m, spawned } = mk(t, { BYX_PROFILE: "desktop" }, { dataDir: path.join(base, "terms") });
+  const i = m.info(m.get("t7"));
+  assert.equal(i.source, "ui", "no longer a sign-in chat: nothing asks to sign in again"); assert.equal(i.name, "Side"); assert.equal(typeof i.signedInAt, "number");
+  assert.equal(i.live, false); assert.equal(spawned.length, 0, "a restart starts nothing by itself");
+  m.resume("t7");
+  assert.equal(spawned.length, 1); assert.notDeepEqual(spawned[0].args.slice(0, 2), ["auth", "login"]);
+  assert.ok(!spawned[0].args.includes("--resume"), "no turn yet: a new conversation, not a resume of one that does not exist");
+  assert.equal(spawned[0].opts.env.CLAUDE_CONFIG_DIR, path.resolve(side));
+});
+
+test("an old ended sign-in chat whose folder holds no login stays a sign-in chat; Resume runs the sign-in again", async (t) => {
+  const side = tmp(), base = tmp(), cwd = tmp();
+  ACC.configure("side:Side:" + side); t.after(() => { ACC.configure(""); for (const d of [side, base, cwd]) fs.rmSync(d, { recursive: true, force: true }); });
+  oldRow(path.join(base, "terms"), cwd);
+  const { m, spawned } = mk(t, { BYX_PROFILE: "desktop" }, { dataDir: path.join(base, "terms") });
+  assert.equal(m.info(m.get("t7")).source, "login");
+  m.resume("t7"); assert.deepEqual(spawned[0].args, ["auth", "login"]);
+});
+
+test("a sign-in chat that ended on a good login but was missed is turned into a chat by Resume (the page's Start chat), and started", async (t) => {
+  const side = tmp(), base = tmp(), cwd = tmp();
+  ACC.configure("side:Side:" + side); t.after(() => { ACC.configure(""); for (const d of [side, base, cwd]) fs.rmSync(d, { recursive: true, force: true }); });
+  oldRow(path.join(base, "terms"), cwd);
+  const { m, spawned } = mk(t, { BYX_PROFILE: "desktop" }, { dataDir: path.join(base, "terms") });
+  assert.equal(m.info(m.get("t7")).source, "login");
+  fs.writeFileSync(path.join(side, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "acc-side", emailAddress: "side@example.com", organizationUuid: "org-1" } }));      // signed in since
+  m.resume("t7");
+  const i = m.info(m.get("t7"));
+  assert.equal(i.source, "ui"); assert.equal(i.name, "Side"); assert.equal(i.live, true); assert.notDeepEqual(spawned[0].args.slice(0, 2), ["auth", "login"]);
+});
+
+test("\"not signed in\" is not shown on a chat whose account folder holds a login (a stale screen or failed turn); it is when the folder has none", (t) => {
+  const side = tmp(), empty = tmp(), cwd = tmp();
+  fs.writeFileSync(path.join(side, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "acc-side", emailAddress: "side@example.com", organizationUuid: "org-1" } }));
+  ACC.configure("side:Side:" + side + ",bare:Bare:" + empty); t.after(() => { ACC.configure(""); for (const d of [side, empty, cwd]) fs.rmSync(d, { recursive: true, force: true }); });
+  const { m } = mk(t, { BYX_PROFILE: "desktop" });
+  const a = m.create({ cwd, name: "a", account: "side" }), b = m.create({ cwd, name: "b", account: "bare" });
+  a.needsLogin = true; b.needsLogin = true;
+  assert.equal(m.info(a).needsLogin, false, "the folder holds a login"); assert.equal(m.info(b).needsLogin, true, "no login in the folder: still shown");
+});
+
 function bridge(t, over = {}) {
   const made = [];
   const terms = { create: (c) => { made.push(c); return { id: "t" + made.length }; }, remove() {}, waitReady: () => Promise.resolve(), submit() {} };
