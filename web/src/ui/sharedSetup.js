@@ -55,12 +55,26 @@ export function createSharedSetup() {
       s.length ? h("p", { class: "set-p" }, "A server with a secret in it (an environment value or a header) goes to Claude only, which fills the secret in itself. For Copilot and Codex, add that one inside the tool.") : null);
   }
 
+  // While it is off, the section leads with why to turn it on and one clear button (recommended); the safety words follow as a reason not to wait.
+  function pitch() {
+    return h("div", { class: "sh-pitch", role: "region", "aria-label": "Turn on shared setup" },
+      h("div", { class: "sh-pitch-h" }, h("b", null, "Set up once, use it on every account"), h("span", { class: "pill p-run" }, "Recommended")),
+      h("ul", { class: "sh-pitch-l" },
+        h("li", null, "Write your instructions once and every account follows them, Claude Code, Copilot and Codex alike."),
+        h("li", null, "Your skills and MCP servers are there on every login, so a second account is ready to work, not a blank install."),
+        h("li", null, "Change something in one place and every account has it on its next chat.")),
+      h("div", { class: "sh-pitch-acts" }, button("Turn on shared setup", { variant: "primary", disabled: busy, onClick: () => send({ op: "set", enabled: true }) })),
+      h("p", { class: "sh-pitch-safe" }, "Safe to try: it never touches a login, never replaces a file an account already has, and turning it off removes only the links it made."));
+  }
+
   function draw() {
     clear(el);
-    el.append(h("h3", null, "Share my setup between accounts"),
-      h("p", { class: "d" }, "Every account, whichever tool it is, starts with the same instructions, skills and MCP servers, so a second login is not a blank install. It never touches a login, never replaces a file an account already has, and turning it off removes only the links it made. Chat history is not shared: to bring a conversation across, use Carry on in a new chat."));
+    el.append(h("h3", null, "Share my setup between accounts"));
     if (!v) { el.append(h("p", { class: "d" }, "Loading…")); return; }
     if (v.failed) { el.append(h("p", { class: "prov-note prov-note--bad", role: "status" }, "Could not load the shared setup from the server.")); return; }
+    if (!v.enabled) el.append(pitch());
+    else el.append(h("p", { class: "d" }, "Every account, whichever tool it is, starts with the same instructions, skills and MCP servers. It never touches a login, never replaces a file an account already has, and turning it off removes only the links it made."));
+    el.append(h("p", { class: "d" }, "Chat history is not shared: to bring a conversation across, use Carry on in a new chat."));
     const rows = [tick("Same instructions, skills and MCP servers on every account", v.enabled, (on) => send({ op: "set", enabled: on }), summaryLine(v))];
     if (v.enabled) {
       rows.push(...ITEMS.map((i) => tick(i.label, !!v.items[i.key], (on) => send({ op: "set", items: { [i.key]: on } }), i.hint + (i.key !== "mcp" && v.sources[i.key] !== undefined ? "  (" + (typeof v.sources[i.key] === "number" ? v.sources[i.key] + " in the shared folder" : v.sources[i.key] ? "file found" : "no file yet") + ")" : ""))),

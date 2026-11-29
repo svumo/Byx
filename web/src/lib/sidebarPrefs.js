@@ -178,6 +178,19 @@ export const saveFolds = (folded) => JSON.stringify(Object.fromEntries(Object.ke
 /** The dashed "Link your Server" card: Byx Desktop only, while no Server is linked and the person has not dismissed it (spec 2, 6.1). */
 export const LINK_HIDE_KEY = "byx.v2.sidebar.linkHidden";
 export const showLinkCard = ({ mode, linked, dismissed } = {}) => mode === "desktop" && !linked && !dismissed;
+/** One dismissal for both places the card shows (the sidebar and Settings): the same key, and an event on window so the other place hides it at once. */
+export const LINK_HIDE_EVENT = "byx:link-hidden";
+export const linkDismissed = (storage = globalThis.localStorage) => { try { return !!storage && storage.getItem(LINK_HIDE_KEY) === "1"; } catch { return false; } };
+export function dismissLink(storage = globalThis.localStorage, win = globalThis) {
+  try { if (storage) storage.setItem(LINK_HIDE_KEY, "1"); } catch { /* no storage: hidden until the next start */ }
+  try { if (win && win.dispatchEvent && typeof Event === "function") win.dispatchEvent(new Event(LINK_HIDE_EVENT)); } catch { /* no window events */ }
+}
+/** The card's words (both places): why to link, and where it lives once hidden. */
+export const LINK_COPY = {
+  title: "Link your Server",
+  text: "Bring your Server's chats into this app and start new chats on it from here, next to the ones on this computer. It takes about a minute.",
+  later: "Hide this and you can still link one any time in Settings \u203a Connections \u203a Servers.",
+};
 
 /** The search box's shortcut as shown in its kbd: "⌘K" on macOS and iOS, "Ctrl K" elsewhere. */
 export const searchKeyLabel = (platform) => (/mac|iphone|ipad/i.test(String(platform || "")) ? "\u2318K" : "Ctrl K");

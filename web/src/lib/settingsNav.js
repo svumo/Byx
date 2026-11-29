@@ -7,7 +7,7 @@
 //   settingsSection(sub, mode)           the section a route shows: its own when this mode has it, else General
 //   settingsHash(sec)                    "#/settings/<sec>"
 //   MOVED                                old destinations that are now a Settings section: #/security is Approvals and audit
-//   showLinkCallout({ mode, linked, dismissed, sec })   Desktop, nothing linked, not dismissed, and not already on Servers
+//   showLinkCallout({ mode, linked, dismissed, sec })   Desktop, nothing linked, not dismissed, and on General
 //
 // Build choice (R18): Connections, Safety and About are built (Servers on Desktop, Server usage on the Web console, Sign-in and security, Approvals and audit,
 // Updates). Import waits for L1 and Privacy until it holds a real setting (the concept's two rows have no engine behind them), so neither is listed: a nav
@@ -58,5 +58,6 @@ export function settingsNav({ mode, linkedCount = 0, version = "" } = {}) {
   return out;
 }
 
-/** The "Link your Server" callout on top of a Settings section: the sidebar card's rule (Desktop, not linked, not dismissed), and never on Servers itself. */
-export const showLinkCallout = ({ mode, linked, dismissed, sec } = {}) => showLinkCard({ mode, linked, dismissed }) && sec !== "servers";
+/** The "Link your Server" card in Settings: the sidebar card's rule (Desktop, not linked, not dismissed), and only under General, so it does not crowd every
+ *  section (Servers has its own Link a Server; the sidebar card already asks everywhere). */
+export const showLinkCallout = ({ mode, linked, dismissed, sec } = {}) => showLinkCard({ mode, linked, dismissed }) && sec === "general";

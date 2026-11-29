@@ -1,6 +1,6 @@
 // Composer [.comp, spec 5.6 item 12]: one bordered box with the images strip (up to 4 pasted / attached pictures, shrunk to JPEG), the growing text box and
 // one row: "+ Attach", "@", "/", the context chips (Agent | Plan, model, permissions or account: drawn by the screen into chipsEl), the hint and Send.
-// Enter sends, Shift+Enter adds a line, Alt+Enter queues a follow-up while the agent is running (the server delivers it at the next pause); the hint says
+// Enter sends, Shift+Enter adds a line, Alt+Enter queues a follow-up while the agent is running (the server delivers it at the next pause); the hint (only while running) says
 // which applies now. The @ and / menus open above the box (mention.js, slash.js). On a phone and in a split window the mini form [.comp.mini] keeps
 // "+", the text, the chips and Send (composer.css).
 import { h } from "../lib/dom.js";
@@ -15,8 +15,8 @@ import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
 /** composer element -> its addFiles(list): a picture pasted on the page (outside any field) is handed to the chat on screen (app.js). */
 export const composerFiles = new WeakMap();
 
-/** The hint beside Send (concept): what Enter does now. */
-export const hintText = (running) => (running ? "Alt+Enter queues" : "Enter sends");
+/** The hint beside Send (concept). Build choice: "Enter sends" is what everyone expects, so it is not said; Alt+Enter queuing a follow-up is not obvious, so that one shows while the agent runs. */
+export const hintText = (running) => (running ? "Alt+Enter queues" : "");
 
 let attachOpener = null;          // (session, tab, project) => opens the Attach sheet (ui/attachPicker.js); set once by app.js
 export const setAttachOpener = (fn) => { attachOpener = fn; };
@@ -77,7 +77,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
   send.addEventListener("click", submit);
   previews.hidden = true;
   const mention = attachMention(ta);   // the @ menu (Projects, Skills, Workflows when the engine offers them, SSH hosts, Agents, Prompts)
-  const slash = slashTool ? attachSlash(ta, slashTool) : null;   // the / menu of a chat's commands (only a chat composer passes slashTool)
+  const slash = slashTool ? attachSlash(ta, slashTool) : null;   // the / menu of the commands and skills (a chat's composer and New chat's pass slashTool)
   composerFiles.set(el, addFiles);
 
   return {

@@ -18,6 +18,7 @@ import { transportMode } from "../lib/transport.js";
 import { firstRunOn, folderNeeded, noteFolderPicked, isFirstRun } from "../lib/firstRun.js";
 import { createFirstRun } from "./firstRun.js";
 import { termRows } from "../lib/termData.js";
+import { checkSlash, toolOfKind } from "../lib/slashData.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 const store = () => { try { return globalThis.localStorage || null; } catch { return null; } };
@@ -39,10 +40,12 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   const modelKey = () => modelStorageKey(kind());
   const modelId = () => termModel(kind(), ls.get(modelKey(), ""));
   const modelLabel = () => labelOf(kind(), modelId());
+  const slashTool = () => (where === LOCAL_ID ? toolOfKind(kind()) : "claude");      // a Linked Server starts its own default, a Claude Code terminal
 
   const title = h("h1", { class: "hero-title" });
   const composer = createComposer({
     hero: true, atButton: true, placeholder: "Describe a task. Paste screenshots. Type @ for a project or skill, / for commands.",
+    slashTool: () => slashTool(),      // the / button and menu, as in a chat: the commands and skills of the tool this chat will start (a picked one goes at the start of the first message)
     onFlash: (k, t) => flash(k, t),
     attachTo: () => (where === LOCAL_ID ? { project: project || null } : null),      // the Attach sheet: the picked project, or everywhere (a Linked Server's attachments are its own)
     onSend: (p) => start(p),
@@ -72,6 +75,8 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     const st = getState();
     let name = text.replace(/\s+/g, " ").trim();
     if (name.length > 40) name = name.slice(0, 40).replace(/\s\S*$/, "") + "…";
+    const sc = checkSlash(slashTool(), text, { images: (images || []).length });      // a first message that is a /command the chat cannot run (lib/slashData.js), as in a chat
+    if (!sc.ok) { flash("err", sc.why); return; }
     if (where !== LOCAL_ID) { startRemote(st, { text, images, name }); return; }
     if (folderNeeded(transportMode(), store())) { flash("err", "Pick the folder this chat works in first."); pickFolder(); return; }      // this computer's first chat needs a folder picked on purpose
     const issue = st.projects.length ? folderIssue(project, st.projects) : "";

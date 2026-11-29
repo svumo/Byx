@@ -153,6 +153,10 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 /* the redesign's page header [.hd] (spec 5.6.16): title 16/600, optional sub, actions at the end, sticky with a hairline below */
 .hd { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 20px; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; background: var(--bg0); }
 .hd-t { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.hd-back { margin: -4px -6px -4px -8px; color: var(--tx2); }
+.hd-back:hover { background: var(--bg2); color: var(--tx); }
+.hd-back svg { transform: rotate(90deg); }
+.hd-back + .hd-t { flex: 1 1 200px; }      /* the title stays on the back button's line; its note wraps under it on a phone */
 .hd h2 { margin: 0; font: var(--t-title); }
 .hd .sub { color: var(--tx3); font-size: 12.5px; }
 .hd .acts { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }

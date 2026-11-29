@@ -1,7 +1,7 @@
 // Settings (spec 6.9, concept #prefs): the shell and the "This app" sections.
 //   Shell: a left nav (180 px, sticky; the groups of lib/settingsNav.js with small notes such as "0 linked") and the section on the right. Each section has
 //   its own route, #/settings/<sec> (#/settings is General). At 899 px and below the nav is a horizontal row of tabs without the group labels (settings.css).
-//   Byx Desktop, nothing linked and the Link card not dismissed: the "Link your Server" callout on top of every section but Servers.
+//   Byx Desktop, nothing linked and the Link card not dismissed: the "Link your Server" card under General, with its own dismiss (the sidebar card's key).
 //   Sections: General (ui/settingsGeneral.js), Accounts (ui/logins.js), Shared setup (ui/sharedSetup.js), Other providers (ui/providers.js),
 //   Notifications (ui/notifyControl.js); Connections: Servers on Byx Desktop (ui/linkedServers.js), Server usage on the Web console (ui/usage.js, live only while open);
 //   Safety: Sign-in and security, Approvals and audit (ui/security.js: the old Security page's parts; #/security opens Approvals and audit); About: Updates.
@@ -12,7 +12,8 @@ import { transportMode } from "../lib/transport.js";
 import { desktopLinks } from "../lib/linkedServers.js";
 import { gateCtx, featureOn, privateSwitchOn } from "../lib/features.js";
 import { getJson } from "../lib/socket.js";
-import { LINK_HIDE_KEY } from "../lib/sidebarPrefs.js";
+import { linkDismissed, dismissLink, LINK_HIDE_EVENT, LINK_COPY } from "../lib/sidebarPrefs.js";
+import { icon } from "../lib/icons.js";
 import { settingsNav, settingsSection, showLinkCallout, settingsHash } from "../lib/settingsNav.js";
 import { createGeneral } from "./settingsGeneral.js";
 import { createLogins } from "./logins.js";
@@ -24,14 +25,13 @@ import { createSecurity } from "./security.js";
 import { createUsage } from "./usage.js";
 import { createUpdates } from "./settingsUpdates.js";
 
-const linkDismissed = () => { try { return localStorage.getItem(LINK_HIDE_KEY) === "1"; } catch { return false; } };
 
 // switching: { get(), set(on) } in Byx Desktop only (app.js), else null: the Linked Servers switch (Server switching, lib/machines.js), off by default.
 // serverRows: a private build's rows under each Linked Server (ui/linkedServers.js); public Byx passes none.
 export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined, serverRows = [] }) {
   const navEl = h("nav", { class: "snav", "aria-label": "Settings sections" });
-  const top = h("div", { class: "set-top" }), slot = h("div", { class: "set-slot" });
-  const main = h("div", { class: "set-main" }, top, slot);
+  const slot = h("div", { class: "set-slot" }), linkSlot = h("div", { class: "set-linkslot" });
+  const main = h("div", { class: "set-main" }, slot, linkSlot);
   const body = h("div", { class: "page-body settings" }, h("div", { class: "set" }, navEl, main));
   const el = h("section", { class: "page" }, topbar({ title: "Settings" }), body);
   let gate = gateCtx(null);
@@ -77,11 +77,19 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
     const on = navEl.querySelector("a.on");
     if (on && on.scrollIntoView && typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches) on.scrollIntoView({ block: "nearest", inline: "nearest" });      // the tab row keeps the open section in view
   }
+  // The Link card's Settings copy: on General only, under the section (the sidebar card already asks on every screen), with its own dismiss, which is the
+  // sidebar card's (one key, lib/sidebarPrefs.js dismissLink), so hiding it in either place hides both.
   let calloutShown = null;
+  const hideCallout = () => { dismissLink(); drawCallout(false); };
+  try { globalThis.addEventListener(LINK_HIDE_EVENT, () => drawCallout(false)); } catch { /* no window events */ }
   function drawCallout(show) {
     if (show === calloutShown) return;
     calloutShown = show;
-    top.replaceChildren(...(show ? [callout({ icon: "server", title: "Link your Server", text: "See its chats here and start chats on it. About a minute.", action: h("a", { class: "btn btn--primary", href: settingsHash("servers") }, "Link a Server") })] : []));
+    const card = show ? h("div", { class: "set-link", role: "region", "aria-label": LINK_COPY.title },
+      callout({ icon: "server", title: LINK_COPY.title, text: LINK_COPY.text, action: h("button", { class: "iconbtn set-link-x", type: "button", "aria-label": "Dismiss", title: LINK_COPY.later, onClick: hideCallout }, icon("x", 14)) }),
+      h("div", { class: "set-link-acts" }, h("a", { class: "btn btn--primary", href: settingsHash("servers") }, "Link a Server"), h("button", { class: "btn btn--ghost", type: "button", onClick: hideCallout }, "Not now")),
+      h("p", { class: "set-link-later" }, LINK_COPY.later)) : null;
+    linkSlot.replaceChildren(...(card ? [card] : []));
   }
 
   const api = {

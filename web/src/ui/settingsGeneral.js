@@ -1,4 +1,4 @@
-// Settings › General (spec 6.9, concept #prefs setSec=general): Theme (Light / Dark / System), Accent colour (the six presets of lib/accent.js and Custom),
+// Settings › General (spec 6.9, concept #prefs setSec=general): Theme (Light / Dark / System), Accent colour (the seven presets of lib/accent.js and Custom),
 // on Byx Desktop the window rows (ui/desktopApp.js), and "Terminals at once" read-only when the engine reports a cap (build choice).
 // Theme and accent are saved on the server for the login (app.js), so a phone and a desktop match.
 import { h } from "../lib/dom.js";

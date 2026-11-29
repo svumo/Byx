@@ -13,7 +13,13 @@
 .snav .g { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--tx3); padding: 10px 10px 2px; font-weight: 600; }
 .snav .g:first-child { padding-top: 0; }
 .set-main { display: grid; gap: 16px; min-width: 0; }
-.set-top:empty { display: none; }
+.set-linkslot:empty { display: none; }
+/* the "Link your Server" card under General: the callout, then its two buttons and where it lives once hidden, each block with room around it */
+.set-link { display: grid; gap: 12px; margin-top: 12px; padding: 16px; border: 1px dashed var(--line2); border-radius: var(--r-l, 12px); }
+.set-link .callout { padding: 0; background: none; }
+.set-link-x { align-self: start; color: var(--tx3); }
+.set-link-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.set-link-later { margin: 0; color: var(--tx3); font-size: 12px; line-height: 1.5; }
 .set-slot { min-width: 0; }
 .set-servers { display: grid; gap: 22px; min-width: 0; }
 
@@ -94,6 +100,13 @@
 
 /* Settings > Accounts > Share my setup */
 .sh { display: flex; flex-direction: column; gap: 10px; max-width: 760px; }
+/* Shared setup while off: why to turn it on, one primary button, then the safety line */
+.sh-pitch { display: grid; gap: 12px; padding: 16px 18px; border: 1px solid color-mix(in srgb, var(--acc) 40%, var(--line2)); border-radius: var(--r-l); background: color-mix(in srgb, var(--acc) 7%, var(--bg1)); }
+.sh-pitch-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.sh-pitch-h b { font-size: 15px; color: var(--tx); }
+.sh-pitch-l { display: grid; gap: 6px; margin: 0; padding-left: 18px; color: var(--tx2); font-size: 13px; line-height: 1.5; }
+.sh-pitch-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.sh-pitch-safe { margin: 0; color: var(--tx3); font-size: 12px; line-height: 1.5; }
 .sh-tick { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; font-size: 13.5px; min-height: 44px; }
 .sh-tick .switch { flex: none; margin-top: 2px; }
 .sh-tick > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

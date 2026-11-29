@@ -132,7 +132,33 @@ test("New chat reads the app's own state (the terminals, before any rows exist) 
   assert.deepEqual(rows.map((r) => r.getAttribute("href")), ["#/sessions/t1"]);
   assert.match(text(rows[0]), /Fix the header/);
   assert.ok(nc.el.querySelector(".composer .c-at"), "the @ button");
-  assert.ok(!nc.el.querySelector(".composer .c-sl"), "no / button: a chat that has not started has no commands yet (build choice)");
+  const sl = nc.el.querySelector(".composer .c-sl");
+  assert.ok(sl, "the / button, next to @, as in a chat");
+  const bar = [...sl.parentNode.childNodes]; assert.equal(bar.indexOf(sl), bar.indexOf(nc.el.querySelector(".composer .c-at")) + 1, "right after @");
+});
+
+test("New chat: / opens the commands and skills menu (button or typed), the pick goes at the start of the first message, and a /command it cannot run is refused", async (t) => {
+  withDom(t);
+  const state = { route: { dest: "sessions", id: null, draft: true, project: "" }, projects: PROJECTS, conn: "open", switching: false, machines: [], termsLoaded: true, v2terms: [] };
+  const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
+  const { createNewChat } = await imp("ui/newChat.js");
+  const sent = [];
+  const nc = createNewChat({ ws: { send: (m) => { sent.push(m); return true; } }, bus: { on: () => () => {} }, getState: () => state, nav: () => {} });
+  document.body.append(nc.el); nc.update(state);
+  const ta = nc.el.querySelector(".composer textarea");
+  nc.el.querySelector(".composer .c-sl").dispatchEvent(new Event("click"));
+  assert.equal(ta.value, "/", "the / button puts / at the start");
+  const menuEl = () => nc.el.querySelector(".composer .cmenu, .composer [role=listbox]");
+  assert.ok(menuEl(), "and opens the menu");
+  const first = menuEl().querySelector("[role=option]");
+  assert.ok(first, "with commands in it");
+  first.dispatchEvent(new Event("click"));
+  assert.match(ta.value, /^\/\S+ $/, "the picked command is in the box, ready for the rest of the message");
+  ta.value = "/config";
+  const before = sent.length;
+  nc.el.querySelector(".composer .send").dispatchEvent(new Event("click"));
+  assert.equal(sent.length, before, "a command that needs an argument (or opens a full-screen menu) is not sent as a first message");
+  assert.match(nc.el.querySelector(".hero-msg").textContent, /\/config needs an argument/);
 });
 
 test("New chat with nothing to pick up hides the section", async (t) => {

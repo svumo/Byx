@@ -144,6 +144,8 @@ test("the Link your Server card: Byx Desktop only, only while no Server is linke
     const card = r.el.querySelector(".sb-link");
     assert.ok(card, "Desktop, not linked: shown");
     assert.deepEqual(card.querySelectorAll("button").map((b) => b.getAttribute("aria-label") || b.textContent), ["Dismiss", "Link a Server", "I don't have one"]);
+    assert.match(card.textContent, /Settings \u203a Connections \u203a Servers/, "says where to find it once hidden");
+    assert.ok(card.querySelector(".sb-link-acts"), "the two buttons sit in their own block, apart from the words");
     r.set(baseState({ mode: "desktop", linked: true })); assert.equal(r.el.querySelector(".sb-link"), null, "linked: gone");
     r.set(baseState({ mode: "desktop" })); assert.ok(r.el.querySelector(".sb-link"));
     click(r.el.querySelector(".sb-link-x"));

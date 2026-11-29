@@ -93,6 +93,9 @@ test("What's new page: one card list of day rows; the live list's workflow and T
   await gate.assertNoTrace(pub, "What's new, public");
   assert.ok(pub.el.querySelector("header.hd h2"), "the redesign's page header");
   assert.equal(pub.el.querySelector("header.hd h2").textContent, "What's new");
+  const back = pub.el.querySelector("header.hd a.hd-back");
+  assert.ok(back, "a back button, as the other sub-pages have");
+  assert.equal(back.getAttribute("href"), "#/settings/updates"); assert.equal(back.getAttribute("aria-label"), "Back to Updates");
   assert.equal(pub.el.querySelectorAll(".card.list").length, 1, "one card list");
   const rows = pub.el.querySelectorAll(".card.list .li");
   assert.equal(rows.length, 2, "two days left once the private entries are gone");

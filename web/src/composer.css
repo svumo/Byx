@@ -12,6 +12,8 @@
 .cbar .chips .chip { height: 26px; padding: 0 9px; border-radius: var(--r-pill); background: var(--bg2); color: var(--tx2); font: 500 11.5px var(--font); }
 .cbar .chips button.chip:hover { background: var(--bg3); color: var(--tx); }
 .chint { margin-left: auto; font-size: 11px; color: var(--tx3); white-space: nowrap; }
+.chint:empty { display: none; }
+.chint:empty + .send { margin-left: auto; }      /* no hint while idle: Send keeps its place at the end */
 .cbar .c-plan { flex: none; }
 @container (max-width: 640px) { .c-attl { display: none; } .cbar > .c-att { min-width: 30px; padding: 0; } }      /* a narrow composer keeps "+" so the row fits on one line */
 .sendbtn:disabled { cursor: progress; filter: none; }

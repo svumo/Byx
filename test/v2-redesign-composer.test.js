@@ -88,12 +88,12 @@ test("composer: full form [.comp] with + Attach, @, /, the chips row, the hint a
   assert.ok(btn(/^Mention/), "@"); assert.ok(btn(/^Commands$/), "/");
   const { createComposer } = await imp("ui/composer.js");
   const plain = createComposer({ placeholder: "Describe a task", hero: true, onSend() {} });
-  assert.equal(plain.el.querySelector(".c-at"), null, "New chat's composer has no @ or / button (the concept's); typing @ still opens the menu");
+  assert.equal(plain.el.querySelector(".c-at"), null, "a composer without slashTool or atButton has no @ or / button; typing @ still opens the menu");
   assert.ok(c.el.querySelector(".chips") === c.chipsEl);
   const hint = c.el.querySelector(".chint"), send = c.el.querySelector(".send");
-  assert.equal(hint.textContent, "Enter sends"); assert.equal(send.getAttribute("aria-label"), "Send");
+  assert.equal(hint.textContent, "", "no \"Enter sends\": everyone expects it"); assert.equal(send.getAttribute("aria-label"), "Send");
   c.setRunning(true); assert.equal(hint.textContent, "Alt+Enter queues"); assert.equal(send.getAttribute("aria-label"), "Queue as a follow-up");
-  c.setRunning(false); assert.equal(hint.textContent, "Enter sends"); assert.equal(send.getAttribute("aria-label"), "Send");
+  c.setRunning(false); assert.equal(hint.textContent, ""); assert.equal(send.getAttribute("aria-label"), "Send");
   const { hintText } = await imp("ui/composer.js"); assert.equal(hintText(true), "Alt+Enter queues");
 });
 

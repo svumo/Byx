@@ -37,7 +37,7 @@ export { createSettings } from "./settings.js";
 const FIX_WORD = { fix: "Fixed: ", internal: "Under the hood: " };
 export function createChangelog() {
   const body = h("div", { class: "page-body" });
-  const el = h("section", { class: "page page--changelog" }, topbar({ title: "What's new", sub: "Every merged change, newest first" }), body);
+  const el = h("section", { class: "page page--changelog" }, topbar({ title: "What's new", sub: "Every merged change, newest first", back: { href: "#/settings/updates", label: "Back to Updates" } }), body);
   let shown = "", last = 0, generatedAt = null, live = null, gate = gateCtx(null);
   const summary = (items) => h("span", { class: "cl-sum" }, ...items.flatMap((e, i) => [i ? " · " : null, FIX_WORD[e.kind] || null, ...byxText(e.text), e.pr ? h("span", { class: "cl-pr" }, " #" + e.pr) : null]));
   function draw() {

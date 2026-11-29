@@ -14,7 +14,7 @@ import { isRemoteId } from "../lib/machines.js";
 import { visibleChats } from "../lib/archive.js";
 import { groupSessions, projectCut, recentChats, filterGroups, filterLive, projectItems, applyOrder, RECENT_MAX, PROJECT_MAX } from "../lib/group.js";
 import { projColor } from "../lib/projColor.js";
-import { LINK_HIDE_KEY, showLinkCard, searchKeyLabel, isSearchKey } from "../lib/sidebarPrefs.js";
+import { showLinkCard, linkDismissed, dismissLink, LINK_HIDE_EVENT, LINK_COPY, searchKeyLabel, isSearchKey } from "../lib/sidebarPrefs.js";
 import { button } from "../components.js";
 import { createSidebarNav } from "./sidebarNav.js";
 import { createSidebarToggles } from "./sidebarToggles.js";
@@ -34,7 +34,7 @@ export { CLOSED_KEY, LIVE_ONLY_KEY } from "./sidebarToggles.js";   // which sect
 export function createSidebar({ store, nav, newChat, refreshLists, setLayout, createProject, openBeside = () => {}, setChatProject = null, machines = null, extraNav = [] }) {
   let q = "";
   let showAll = false, recentAll = false; const unfolded = new Set();      // project keys whose other chats are shown; recentAll: Chats past the first 8
-  let linkHidden = false; try { linkHidden = localStorage.getItem(LINK_HIDE_KEY) === "1"; } catch { /* no storage: shown until dismissed here */ }
+  let linkHidden = linkDismissed();      // shared with Settings' copy of the card (lib/sidebarPrefs.js)
   let reorder = false, adding = false, addErr = "", addBusy = false, visibleSecs = [];
   const redraw = () => draw(store.get());
   const layout = () => store.get().sidebar || { collapsed: [], order: [] };       // saved per login on the server, cached in localStorage (app.js)
@@ -81,16 +81,19 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   const foot = h("div", { class: "sb-foot" });
   const linkBox = h("div", { class: "sb-linkwrap" });
   const el = h("aside", { class: "sidebar", "aria-label": "Sidebar" }, top, navEl, navGrip, scroll, linkBox, foot);
-  const hideLink = () => { linkHidden = true; try { localStorage.setItem(LINK_HIDE_KEY, "1"); } catch { /* ignore */ } draw(store.get()); };
+  const hideLink = () => { linkHidden = true; dismissLink(); draw(store.get()); };
+  try { globalThis.addEventListener(LINK_HIDE_EVENT, () => { if (!linkHidden) { linkHidden = true; draw(store.get()); } }); } catch { /* no window events */ }      // dismissed in Settings
   /** The dashed "Link your Server" card (spec 6.1): Byx Desktop, while no Server is linked and it was not dismissed. Link a Server opens Settings › Servers. */
   function drawLink(st) {
     clear(linkBox);
     if (!showLinkCard({ mode: st.mode, linked: !!st.linked, dismissed: linkHidden })) return;
-    linkBox.append(h("div", { class: "sb-link", role: "region", "aria-label": "Link your Server" },
-      h("div", { class: "sb-link-h" }, h("b", null, "Link your Server"), h("button", { class: "sb-link-x", type: "button", "aria-label": "Dismiss", title: "Hide this. You can link later in Settings \u203a Servers", onClick: hideLink }, icon("x", 13))),
-      h("span", null, "See its chats here and start chats on it. Optional: ", ...byxText("Byx"), " works fully on its own."),
-      button("Link a Server", { variant: "primary", onClick: () => (machines && machines.link ? machines.link() : nav("#/settings/servers")) }),
-      button("I don't have one", { variant: "ghost", onClick: hideLink })));
+    linkBox.append(h("div", { class: "sb-link", role: "region", "aria-label": LINK_COPY.title },
+      h("div", { class: "sb-link-h" }, h("b", null, LINK_COPY.title), h("button", { class: "sb-link-x", type: "button", "aria-label": "Dismiss", title: LINK_COPY.later, onClick: hideLink }, icon("x", 13))),
+      h("p", { class: "sb-link-t" }, LINK_COPY.text),
+      h("div", { class: "sb-link-acts" },
+        button("Link a Server", { variant: "primary", onClick: () => (machines && machines.link ? machines.link() : nav("#/settings/servers")) }),
+        button("I don't have one", { variant: "ghost", onClick: hideLink })),
+      h("p", { class: "sb-link-later" }, LINK_COPY.later)));
   }
 
   function draw(st) {

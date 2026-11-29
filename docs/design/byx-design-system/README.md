@@ -56,7 +56,7 @@ Plain CSS classes in the token file: `.ds-btn` (`--primary`, `--secondary`, `--o
 
 ## Logo
 
-The mark is a ring with a prompt chevron inside. `assets/byx-mark.svg` is the bare mark in the brand colour and `assets/byx-app-icon.svg` is the app icon (the mark in white on a brand-colour tile). Next to the mark, the name is set in Space Grotesk Bold (`public/fonts/SpaceGrotesk-variable.woff2`).
+The mark is a ring with a prompt chevron inside. `assets/byx-mark.svg` is the bare mark (a white ring and the green chevron) and `assets/byx-app-icon.svg` is the app icon: the same mark on a transparent background, cropped tighter. Byx Desktop's icons in `desktop/src-tauri/icons` are generated from it (`cd desktop && npx tauri icon src-tauri/icons/app-icon.svg`). Next to the mark, the name is set in Space Grotesk Bold (`public/fonts/SpaceGrotesk-variable.woff2`).
 
 ## Voice and copy
 

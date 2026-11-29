@@ -63,9 +63,12 @@
 .srv-n { width: 16px; text-align: right; font-size: 12px; color: var(--tx3); }
 .srv-cap { flex: none; font-size: 11px; color: var(--tx3); white-space: nowrap; }      /* "2 of 4 running" (the server's cap on terminals) */
 .srv-row { position: relative; }
-.srv-i { display: none; position: absolute; right: 4px; top: 50%; transform: translateY(-50%); align-items: center; justify-content: center; width: 22px; height: 22px; border: 0; border-radius: 7px; background: none; color: var(--tx3); cursor: pointer; padding: 0; }
+.srv-i { display: inline-flex; opacity: 0; pointer-events: none; transition: opacity .12s ease; position: absolute; right: 4px; top: 50%; transform: translateY(-50%); align-items: center; justify-content: center; width: 22px; height: 22px; border: 0; border-radius: 7px; background: none; color: var(--tx3); cursor: pointer; padding: 0; }
 .srv-i:hover { background: var(--bg3); color: var(--tx); }
-.srv-row:hover .srv-i, .srv-row:focus-within .srv-i { display: inline-flex; }
+.srv-row:hover .srv-i, .srv-row:focus-within .srv-i { opacity: 1; pointer-events: auto; }
+/* The chat rows' pattern: on hover the row's trailing label ("ssh", "unreachable", the counts) fades and the (i) takes its place, so the two never overlap */
+.srv-row > .srv > .srv-cap { transition: opacity .12s ease; }
+.srv-row:has(> .srv-i):hover > .srv > .srv-cap, .srv-row:has(> .srv-i):focus-within > .srv > .srv-cap { opacity: 0; }      /* the Linked Server rows keep an empty .srv-n at the end, so their dot already sits clear of the (i) */
 .ph { display: flex; align-items: center; height: 32px; margin-top: 4px; }
 .ph-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; height: 100%; padding: 0 6px; border: 0; background: none; color: var(--tx); font-weight: 600; font-size: 13.5px; text-align: left; cursor: pointer; border-radius: 8px; }
 .ph-name:hover { background: var(--bg2); }
@@ -102,7 +105,7 @@
   .pl { display: flex; width: 44px; height: 44px; } .pc { display: none; }
   .sb-add { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: flex-end; }
 }
-@media (hover: none) { .pl { display: flex; } .pc { display: none; } .srv-i { display: inline-flex; width: 36px; height: 36px; right: 0; } }      /* no hover on touch: the (i) is always there, and it is the only way in */
+@media (hover: none) { .pl { display: flex; } .pc { display: none; } .srv-i { opacity: 1; pointer-events: auto; width: 36px; height: 36px; right: 0; } .srv-row:has(> .srv-i) > .srv { padding-right: 40px; } }      /* no hover on touch: the (i) is always there, and it is the only way in */
 
 /* ---- sidebar: new project, reorder, collapse memory */
 .sb-sec-tools { display: inline-flex; align-items: center; gap: 4px; }
@@ -283,7 +286,10 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .sb-arch-proj small { margin-left: auto; font-weight: 500; font-size: 11.5px; color: var(--tx3); }
 /* the "Link your Server" card (Byx Desktop, not linked): dashed, above the footer */
 .sb-linkwrap:empty { display: none; }
-.sb-link { display: grid; gap: 6px; margin: 0 8px 8px; padding: 10px; border: 1px dashed var(--line2); border-radius: 10px; font-size: 12.5px; line-height: 1.45; color: var(--tx2); }
+.sb-link { display: grid; gap: 10px; margin: 0 8px 8px; padding: 12px; border: 1px dashed var(--line2); border-radius: 10px; font-size: 12.5px; line-height: 1.45; color: var(--tx2); }
+.sb-link-t, .sb-link-later { margin: 0; }
+.sb-link-later { font-size: 11.5px; color: var(--tx3); }
+.sb-link-acts { display: grid; gap: 6px; }
 .sb-link-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sb-link-h b { color: var(--tx); font-size: 13px; }
 .sb-link-x { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--tx3); cursor: pointer; }

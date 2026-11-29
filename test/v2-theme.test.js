@@ -64,6 +64,19 @@ test("the Byx green is used as chosen with ink text on dark, and on light it is 
   assert.equal(A.tok("#b4690e").onAcc, "#ffffff", "a mid colour such as amber keeps white text");
 });
 
+test("Black works as an accent in both themes: near-black with white text on light, graphite on dark (a black button would vanish there), readable links", async () => {
+  const A = await lib("accent.js");
+  const rgb = (hex) => [...Buffer.from(hex.slice(1), "hex")];
+  const L = (hex) => { const c = rgb(hex).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const ratio = (a, b) => { const x = L(a), y = L(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const l = A.tok("#18181b", "light"), d = A.tok("#18181b", "dark");
+  assert.equal(l.acc, "#18181b"); assert.equal(l.onAcc, "#ffffff"); assert.ok(A.whiteContrast(rgb(l.acc)) >= 7, "white on black, light: " + l.contrast);
+  assert.ok(A.whiteContrast(rgb(d.acc)) >= 7, "white on graphite, dark: " + d.contrast); assert.equal(d.onAcc, "#ffffff");
+  assert.ok(ratio(d.acc, "#0c0d10") >= 1.5 && ratio(d.acc, "#121317") >= 1.5, "the dark button stands off the dark page");
+  assert.ok(ratio(d.accl, "#121317") >= 4.5 && ratio(l.accl, "#fbfaf7") >= 4.5, "links read on both pages");
+  assert.ok(ratio(d.run, "#121317") >= 3 && ratio(l.run, "#fbfaf7") >= 3, "the focus ring shows on both pages");
+});
+
 // ---- the stylesheets
 const walk = (d, out = []) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p, out); else out.push(p); } return out; };
 const css = walk(SRC).filter((f) => f.endsWith(".css")), rel = (f) => path.relative(SRC, f).replace(/\\/g, "/");

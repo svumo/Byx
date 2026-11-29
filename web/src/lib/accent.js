@@ -9,7 +9,7 @@ import { setFavicon } from "./favicon.js";
 
 export const DEFAULT_ACCENT = "#2bd373";   // the Byx green
 
-// The six presets of Settings › General (the concept's swatches). A saved accent that is not one of them still applies and shows as "Custom".
+// The seven presets of Settings › General (the concept's swatches). A saved accent that is not one of them still applies and shows as "Custom".
 export const PRESETS = [
   { name: "Green", hex: "#2bd373" },
   { name: "Blue", hex: "#3a5bd0" },
@@ -17,7 +17,9 @@ export const PRESETS = [
   { name: "Orange", hex: "#d0703a" },
   { name: "Teal", hex: "#178f84" },
   { name: "Rose", hex: "#c23b7a" },
+  { name: "Black", hex: "#18181b" },
 ];
+export const BLACK = "#18181b";
 
 /** The preset's name for a hex, or "Custom" for any other saved colour. */
 export function presetName(hex) {
@@ -28,6 +30,12 @@ export function presetName(hex) {
 // The Byx green on light: the logo's darker green with white text (4.97:1), and a link / running green one step darker
 // so it has 4.5:1 on every light surface and on its own wash. Dark uses the green as chosen (the rule below).
 const GREEN_LIGHT = { acc: "#1b8046", accl: "#187440", run: "#187440", accbg: "#e3f8ea", onAcc: "#ffffff" };
+// Black (build choice): near-black with white text (17:1) on light. On dark a black button would vanish into the page, so it is drawn graphite (still white
+// text, 10:1, and lighter than every dark surface), with light grey links and focus ring so they read on the dark page.
+const BLACK_TOK = {
+  light: { acc: "#18181b", accl: "#18181b", run: "#3f3f46", accbg: "#e9e9eb", onAcc: "#ffffff" },
+  dark: { acc: "#3f3f46", accl: "#d4d4d8", run: "#a1a1aa", accbg: "#232328", onAcc: "#ffffff" },
+};
 
 const mix = (a, c, t) => a.map((v, i) => Math.round(v + (c[i] - v) * t));
 const hex = (a) => "#" + a.map((v) => v.toString(16).padStart(2, "0")).join("");
@@ -50,6 +58,7 @@ export function tok(input, theme = "dark") {
   let b = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
   const light = theme === "light";
   if (light && hex(b) === DEFAULT_ACCENT) return { ...GREEN_LIGHT, contrast: Math.round(whiteContrast([27, 128, 70]) * 10) / 10 };
+  if (hex(b) === BLACK) { const t = BLACK_TOK[light ? "light" : "dark"], n2 = parseInt(t.acc.slice(1), 16); return { ...t, contrast: Math.round(whiteContrast([(n2 >> 16) & 255, (n2 >> 8) & 255, n2 & 255]) * 10) / 10 }; }
   if (inkContrast(b) >= INK_MIN) {
     let d = b; for (let i = 0; i < 24 && whiteContrast(d) < 4.5; i++) d = mix(d, [0, 0, 0], 0.08);
     return {

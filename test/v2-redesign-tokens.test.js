@@ -35,9 +35,9 @@ test("the light palette's accent defaults are the Green preset's light value, th
   assert.equal(DARK["--acc"], "#2bd373"); assert.equal(DARK["--on-acc"], "#0a0a0a");
 });
 
-test("accent presets: the concept's six, in its order, each readable with its text in both themes; anything else is Custom", async () => {
+test("accent presets: the concept's six in its order, then Black (owner request), each readable with its text in both themes; anything else is Custom", async () => {
   const A = await lib("accent.js");
-  assert.deepEqual(A.PRESETS.map((p) => p.name), ["Green", "Blue", "Violet", "Orange", "Teal", "Rose"]);
+  assert.deepEqual(A.PRESETS.map((p) => p.name), ["Green", "Blue", "Violet", "Orange", "Teal", "Rose", "Black"]);
   assert.equal(A.PRESETS[0].hex, A.DEFAULT_ACCENT);
   for (const p of A.PRESETS) for (const th of ["dark", "light"]) {
     const t = A.tok(p.hex, th);
