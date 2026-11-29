@@ -2,13 +2,13 @@
 // (the protocol the current console uses: out / hello / state / exit / gone from the server, in / resize to it).
 // xterm.js is loaded the first time the tab is opened, from /vendor/xterm (served by the same gated static handler).
 import { h } from "../lib/dom.js";
+import { icon } from "../lib/icons.js";
 import { getCsrf, setCsrf } from "../lib/socket.js";
 import { openSocket } from "../lib/transport.js";
 import { createSwipe, wheelSeq } from "../lib/termTouch.js";
-import { keyHandler } from "../lib/termKeys.js";
+import { keyHandler, keyTap, miniWrites, TERM_KEYS } from "../lib/termKeys.js";
 import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
 
-const KEYS = [["Esc", "\x1b"], ["Tab", "\t"], ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["Enter", "\r"], ["Ctrl+C", "\x03"]];
 let loading = null;
 // On a phone or tablet, focusing xterm raises the on-screen keyboard. The key buttons and tab switches must not do that: the keyboard opens only when the person taps the screen themselves.
 const touchOnly = () => { try { return !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches && !window.matchMedia("(any-pointer: fine)").matches); } catch { return false; } };
@@ -29,8 +29,21 @@ export function createRawTerm({ attach } = {}) {
   const note = (t, ms) => { clearTimeout(noteT); if (!t) { msg.hidden = true; return; } msg.hidden = false; msg.textContent = t; if (ms) noteT = setTimeout(() => { msg.hidden = true; }, ms); };
   const screen = h("div", { class: "raw-screen" });
   const send = (o) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify(o.type === "in" ? { ...o, csrf: getCsrf() } : o)); };      // keystrokes carry the per-session CSRF token
-  const keys = h("div", { class: "raw-keys" }, ...KEYS.map(([label, seq]) => h("button", { type: "button", class: "btn raw-key", onMousedown: (e) => e.preventDefault(), onClick: () => { send({ type: "in", data: seq }); if (term && !touchOnly()) term.focus(); } }, label)));
-  const el = h("div", { class: "raw" }, msg, screen, keys);
+  // The 12 terminal keys (spec 6.14, the table in lib/termKeys.js): one write per tap, and the focus stays where it was (the terminal on a desktop; no keyboard pop-up on a phone).
+  const keepFocus = () => { if (term && !touchOnly() && !(mini && mini.contains(document.activeElement))) term.focus(); };
+  const keys = h("div", { class: "pkeys", role: "group", "aria-label": "Terminal keys" },
+    ...TERM_KEYS.map((k) => h("button", { type: "button", class: "pkey", "aria-label": k.aria, title: k.aria, ...keyTap(k.seq, (d) => send({ type: "in", data: d }), keepFocus) }, k.label)));
+  // The mini composer (phone): what is typed here goes into the terminal, then Enter. It keeps its focus, so the next line can be typed at once.
+  const miniIn = h("input", { class: "raw-mini-in", type: "text", placeholder: "Type into the terminal", "aria-label": "Type into the terminal", autocomplete: "off", autocapitalize: "off", spellcheck: "false", enterkeyhint: "send" });
+  let miniT = 0;
+  const miniSend = () => {
+    const w = miniWrites(miniIn.value); miniIn.value = "";
+    clearTimeout(miniT); send({ type: "in", data: w[0] });
+    if (w.length > 1) miniT = setTimeout(() => send({ type: "in", data: w[1] }), 60);      // Enter as its own write, a moment later
+  };
+  const mini = h("form", { class: "raw-mini", onSubmit: (e) => { e.preventDefault(); miniSend(); } }, miniIn,
+    h("button", { type: "submit", class: "send sendbtn", "aria-label": "Send to the terminal", title: "Send to the terminal", onMousedown: (e) => e.preventDefault() }, icon("send", 16)));
+  const el = h("div", { class: "raw" }, msg, screen, h("div", { class: "raw-dock" }, keys, mini));
   touchScroll();
 
   // A swipe scrolls. Claude's own screen (alternate buffer + mouse tracking): send it wheel events, as a mouse wheel does. Otherwise scroll xterm's scrollback.

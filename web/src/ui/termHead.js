@@ -43,7 +43,7 @@ export function createCarryOn(v) {
 
 /**
  * v: the chat view's shared state and actions (viewContext in termView.js). tabsBar: the strip under the header that holds the Chat | Terminal tab list on a
- * desktop (hidden in the other layouts, which keep the switch in the header row). panelOpen(): whether the details panel shows (the button says Hide details).
+ * desktop and on a phone (hidden in a split window, which keeps the switch in its header row). panelOpen(): whether the details panel shows (the button says Hide details).
  */
 export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, onSplit, compact, panelOpen = () => false }) {
   let since = null, runText = null, timer = 0;
@@ -64,7 +64,7 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
     const stopBtn = s.status === "running" ? h("button", { class: "btn btn--stop", type: "button", title: "Interrupt: stops " + v.who(s) + "'s current turn (Esc)", "aria-label": "Stop", "aria-keyshortcuts": "Escape", onClick: stop },
       icon("stop", 14), h("span", { class: "btn-t" }, "Stop"), wide ? h("span", { class: "chd-kbd mono", "aria-hidden": "true" }, "Esc") : null) : null;
     const menuBtn = sidebarToggle();
-    if (tabsBar) { clear(tabsBar); tabsBar.hidden = !wide; }
+    if (tabsBar) { clear(tabsBar); tabsBar.hidden = !!compact; }      // the strip under the header: desktop and phone (spec 6.14); a split window keeps the switch in its row
     if (compact) {
       // A multiplexer window: status, context and cost, Stop and the Chat/Terminal switch. Title, close and the window's tabs are the bar above.
       const usageBits = [];
@@ -72,10 +72,11 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
       if (stats && stats.usd != null) usageBits.push(h("span", { class: "hu hu--ctx mono", title: stats.aic.toFixed(2) + " AI credits this session" + (stats.estimated ? " (estimated)" : "") }, (stats.estimated ? "~$" : "$") + stats.usd.toFixed(2)));
       put(head, pill, ...usageBits, h("span", { class: "grow" }), stopBtn, tabs);
     } else if (v.narrow.matches) {
-      // Phone: the title with project + status under it, Stop, the details button and the Chat/Terminal switch. The model, mode and account are the chips under the composer.
+      // Phone: the title with project + status under it, Stop and the details button; the Chat | Terminal switch is the 44 px strip under the row (spec 6.14). The model, mode and account are the chips under the composer.
       const panelBtn = h("button", { class: "iconbtn", type: "button", "aria-label": "Details: files, context, processes", title: "Details and files", onClick: onTogglePanel }, icon("panel", 18));
       const projChip = chip({ label: proj || baseName(s.cwd) || "Home", dot: proj ? projColor(s.cwd) : "var(--tx3)", dotTitle: proj || null, title: s.cwd });
-      put(head, menuBtn, h("div", { class: "chat-title" }, h("b", null, title), h("div", { class: "chat-sub" }, projChip, pill)), h("span", { class: "grow" }), stopBtn, panelBtn, tabs);
+      put(head, menuBtn, h("div", { class: "chat-title" }, h("b", null, title), h("div", { class: "chat-sub" }, projChip, pill)), h("span", { class: "grow" }), stopBtn, panelBtn, tabsBar ? null : tabs);
+      if (tabsBar) put(tabsBar, tabs);
     } else {
       // Desktop (spec 6.3): who and where on the left, then what it runs on and what you act on.
       const kind = modelKind(acct);

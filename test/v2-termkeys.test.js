@@ -26,6 +26,12 @@ test("keySeq: Meta+Enter, an IME composing, other keys and no event are left alo
   assert.equal(keySeq(null), null);
 });
 
+test("TERM_KEYS (spec 6.14): the 12 terminal keys and their bytes, in the 6 x 2 grid's order", async () => {
+  const { TERM_KEYS } = await lib();
+  assert.deepStrictEqual(TERM_KEYS.map((k) => k.seq), ["\x1b", "\t", "\x1b[Z", "\x03", "1", "2", "\x1b[D", "\x1b[A", "\x1b[B", "\x1b[C", "3", "\r"]);
+  assert.deepStrictEqual(TERM_KEYS.map((k) => k.label), ["Esc", "Tab", "⇧Tab", "Ctrl C", "1", "2", "←", "↑", "↓", "→", "3", "⏎"]);
+});
+
 test("keyHandler: sends once on keydown, blocks xterm.js on keydown, keypress and keyup, passes other keys", async () => {
   const { keyHandler } = await lib();
   const sent = []; let prevented = 0;

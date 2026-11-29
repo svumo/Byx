@@ -306,8 +306,14 @@ pre code { background: none; padding: 0; }
 .raw { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .raw-msg { position: absolute; inset: 0 0 auto 0; z-index: 1; padding: 14px 20px; color: var(--tx3); font-size: 13px; background: var(--bg1); }
 .raw-screen { background: var(--term-bg); flex: 1; min-height: 0; min-width: 0; padding: 8px 10px; overflow: hidden; touch-action: none; overscroll-behavior: contain; }   /* a swipe is handled in termRaw.js (it sends wheel events) */
-.raw-keys { flex: none; display: flex; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); overflow-x: auto; }
-.raw-key { height: 32px; padding: 0 12px; font-size: 12.5px; }
+/* the 12 terminal keys and the mini composer under the screen (spec 6.14, termRaw.js): one row on a desktop, a 6 x 2 grid of 44 px keys on a phone */
+.raw-dock { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--bg0); }
+.pkeys { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.pkeys::-webkit-scrollbar { display: none; }
+.pkeys button { flex: none; min-width: 44px; height: 32px; box-sizing: border-box; padding: 0 10px; white-space: nowrap; border: 1px solid var(--line); border-radius: 7px; background: var(--bg2); color: var(--tx); font: 12.5px var(--mono); cursor: pointer; touch-action: manipulation; }
+.pkeys button:hover { background: var(--bg3); }
+.pkeys button:active { background: var(--bg3); border-color: var(--line2); }
+.raw-mini { display: none; }
 
 /* Claude's own questions on the card (termForm.js): question form, plan, review page */
 .qf { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -363,7 +369,6 @@ pre code { background: none; padding: 0; }
   .swap-foot .btn { min-height: 44px; flex: 1 1 auto; }
   .swtag { display: none; }
   .modal--swap { max-height: 100%; }
-  .raw-key { min-height: 44px; }
   .tswap { gap: 8px; }
   .tswap-pill { height: auto; min-height: 30px; padding: 4px 12px; flex-wrap: wrap; justify-content: center; white-space: normal; }
   .ttrail { order: 5; }
@@ -380,6 +385,19 @@ pre code { background: none; padding: 0; }
   .tchat .chat-head .btn--stop { flex: none; height: 44px; padding: 0 12px; }
   .tchat .chat-head .seg { flex: none; }
   .tchat .chat-head .seg button { padding: 0 11px; }
+  /* Chat | Terminal: two equal 44 px segments under the header row (spec 6.14; the concept's 36 px raised to the map's 44 px) */
+  .tchat .ctabs { padding: 6px 12px; }
+  .tchat .ctabs .seg { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); width: 100%; height: auto; }
+  .tchat .ctabs .seg button { min-height: 44px; font-size: 13px; }
+  .tchat .ctabs .seg button::after { content: none; }
+  /* the 12 keys: 6 x 2, each at least 44 px tall ((390 - 2 x 12 - 5 x 4) / 6 = 57 px wide at 390 px); the mini composer types into the terminal */
+  .raw-dock { padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .pkeys { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); overflow: visible; }
+  .pkeys button { min-width: 0; height: auto; min-height: 44px; padding: 0 2px; font-size: 13px; }
+  .raw-mini { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .raw-mini-in { flex: 1; min-width: 0; height: 44px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg1); color: var(--tx); font: 16px var(--mono); }      /* 16px: iOS does not zoom the page on focus */
+  .raw-mini-in::placeholder { color: var(--tx3); }
+  .raw-mini .send { flex: none; }
   .tchat .chat-sub .chip, .tchat .chat-sub .pill { min-height: 0; }      /* the phone's 44px minimum for chips is for tapping; these two are labels, and 44px opened a gap under the title */
 
   /* composer: attach, text and send share one line; model / mode / account sit on a single scrolling row under it */

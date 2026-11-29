@@ -1,7 +1,7 @@
 "use strict";
 // R7 (spec 6.3): the chat header, the Chat | Terminal tab list and the transcript look. The header's pieces per status (Stop with its Esc hint only while a
 // turn runs, the account chip's "Carry on in a new chat" menu, model and mode tags, Split, Details / Hide details), the tab list's keyboard, the phone and
-// split-window layouts keep the switch in the row, the edit diff box, the stylesheet rules from tokens, and no Move entry or limit meter without the
+// split-window layout keeps the switch in the row (a phone has it in the strip under the header since R13), the edit diff box, the stylesheet rules from tokens, and no Move entry or limit meter without the
 // capability (spec 4).
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -75,9 +75,9 @@ test("desktop header: Hide details while the panel shows; account unknown is a p
   assert.equal(head.querySelector(".chd-acct"), null); assert.ok(all(head, ".tag").some((x) => text(x) === "account unknown"));
 });
 
-test("a phone keeps the Chat | Terminal switch in the header row; the strip under it is hidden; the account chip is under the composer", async (t) => {
+test("a phone puts the Chat | Terminal switch in the strip under the header row (R13, spec 6.14); the account chip is under the composer", async (t) => {
   const phone = await header(t, { ...SUM, status: "running" }, { narrow: true });
-  assert.equal(phone.tabsBar.hidden, true); assert.equal(all(phone.head, "[role=tablist]").length, 1); assert.ok(!phone.head.classList.contains("chd"));
+  assert.equal(phone.tabsBar.hidden, false); assert.equal(all(phone.tabsBar, "[role=tablist]").length, 1); assert.equal(all(phone.head, "[role=tablist]").length, 0); assert.ok(!phone.head.classList.contains("chd"));
   assert.equal(phone.head.querySelector(".chd-acct"), null, "a phone has the account chip under the composer");
 });
 test("a split window keeps the Chat | Terminal switch in its slim header row", async (t) => {
