@@ -30,6 +30,8 @@ button, input, textarea { font-family: inherit; }
 .app--sb-off .sidebar, .app--sb-off .rz--sb { display: none; }
 .app--sb-off .only-narrow { display: inline-flex !important; }
 .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg0); }
+.conn-bar { flex: none; }      /* the socket-lost banner (ui/connBar.js, spec 6.16): above the screen, which keeps the rest of the column */
+.conn-bar[hidden] { display: none; }
 .chat, .page, .newchat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .sb-scrim { display: none; }
 

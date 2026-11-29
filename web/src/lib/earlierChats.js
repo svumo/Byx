@@ -26,7 +26,7 @@ export function filterEarlierChats(list, q) {
  */
 export function sidebarEmptyNote({ q = "", heads = 0, others = 0, earlier = 0 } = {}) {
   if (heads || others || earlier) return "";
-  return q ? "Nothing matches " + q : "No chats yet. Start one with New session.";
+  return q ? "Nothing matches " + q : "No chats yet. Start one with New chat.";
 }
 
 /** "12 Nov 2026, 10:21" without a locale surprise: the same text for the same time everywhere. */

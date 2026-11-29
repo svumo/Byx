@@ -193,7 +193,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
   }
   function drawAgents(st, all, mc) {
     if (!all.length) {
-      content.append(empty({ title: "No agents yet", text: "Start a chat or a terminal and it shows up here.", action: h("a", { class: "btn pri", href: "#/new", onClick: (e) => { e.preventDefault(); location.hash = "#/new?fresh=" + Date.now().toString(36); } }, "New session") }), ...machinesSection(st, mc));
+      content.append(empty({ title: "No agents yet", text: "Start a chat or a terminal and it shows up here.", action: h("a", { class: "btn pri", href: "#/new", onClick: (e) => { e.preventDefault(); location.hash = "#/new?fresh=" + Date.now().toString(36); } }, "New chat") }), ...machinesSection(st, mc));
       return;
     }
     const cards = fleetSummary(all, { capacity: st.terms.capacity, usageOn: featureOn("usage", st.gate || st), usage: st.terms.usage });

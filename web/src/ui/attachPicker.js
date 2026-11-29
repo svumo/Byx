@@ -94,7 +94,7 @@ export function openAttachPicker({ ws, getState, session, onApplied, tab: startT
       const needle = q.trim().toLowerCase();
       const shown = (items || []).filter((it) => !needle || (it.name + " " + (it.description || "")).toLowerCase().includes(needle));
       if (!items) box.append(h("div", { class: "empty-note" }, "Loading…"));
-      else if (!shown.length) box.append(h("div", { class: "empty-note" }, needle ? "Nothing matches " + q : { skill: "No skills found on this machine.", memory: "No memory notes yet.", project: "No projects found.", workflow: "No workflows yet." }[t]));
+      else if (!shown.length) box.append(h("div", { class: "empty-note" }, needle ? "Nothing matches " + q : { skill: "No skills found on this machine.", memory: "No memory notes yet.", project: "No projects found", workflow: "No workflows yet." }[t]));
       for (const it of shown) {
         const info = rowInfo(t, it), locked = info.cur.state === "inherited" && !info.pend;
         box.append(h("button", { type: "button", class: "pk-row" + (info.pend ? " pend" : "") + (locked ? " locked" : ""), "aria-pressed": String(info.state === "ticked"), title: locked ? "Already on from a broader level" : null,

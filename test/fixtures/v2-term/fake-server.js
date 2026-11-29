@@ -196,7 +196,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === "/api/v2/accounts") return json(res, 200, { ok: true, accounts: [{ id: "default", kind: "claude", color: "#8b7bff", default: true }, { id: "work", kind: "claude", color: "#5db8ff", default: false }, { id: "spare", kind: "claude", color: "#ff8fb1", default: false }, { id: "glm", kind: "glm", color: "#ff9d5c", default: false }, ...(global.__prov || []).map((r) => ({ id: r.id, kind: "api", color: r.color, default: false, label: r.label, models: r.models, modelList: r.modelList }))] });
   if (p === "/api/v2/settings") return json(res, 200, { ok: true, settings: { accent: "#2bd373", ...(global.__notify ? { notify: global.__notify } : {}) } });
-  if (p === "/api/projects") return json(res, 200, { projects: [{ name: "byx", path: "C:\\Users\\you\\byx", branch: "main" }] });
+  if (p === "/api/projects") return json(res, 200, EMPTY ? { projects: [] } : { projects: [{ name: "byx", path: "C:\\Users\\you\\byx", branch: "main" }] });
   if (p === "/api/servers") return json(res, 200, { servers: [] });
   // BYX_FAKE_LIBRARY=1: a filled Library (R15 screenshots): skills, MCP servers, agents, commands and prompts with neutral names. Off by default (parity shots unchanged).
   if (process.env.BYX_FAKE_LIBRARY === "1" && FAKE_LIB[p]) return json(res, 200, FAKE_LIB[p]);
@@ -207,7 +207,7 @@ const server = http.createServer(async (req, res) => {
   if (p === "/api/terminals" && req.method === "GET") {
     // t5 is an old stopped terminal whose conversation was reopened in an ordinary terminal; one more session runs outside with no row at all.
     const rows = Object.values(T_).map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, account: t.account, live: t.live, status: t.status, source: t.source, closedIdle: t.closedIdle || null, guard: GUARD[t.id] || null, outside: t.id === "t5" ? { pid: 5150, account: t.account, since: now - 3600e3 } : null }));
-    const outside = [{ sid: "9a0f0c1e-0000-4000-8000-000000000001", pid: 6240, account: "work", cwd: "C:\\Users\\you\\byx", name: "byx-11", startedAt: now - 1800e3, entrypoint: "cli" }];
+    const outside = EMPTY ? [] : [{ sid: "9a0f0c1e-0000-4000-8000-000000000001", pid: 6240, account: "work", cwd: "C:\\Users\\you\\byx", name: "byx-11", startedAt: now - 1800e3, entrypoint: "cli" }];
     const usage = [{ name: "default", percent: 94, ok: false, loggedIn: true }, { name: "work", percent: 31, ok: true, loggedIn: true }, { name: "spare", percent: 78, ok: true, loggedIn: true }];
     return json(res, 200, { ok: true, available: true, terminals: rows, outside, projects: ["byx"], accounts: ["default", "work", "spare"], accountStatus: [{ name: "default", loggedIn: true, email: "default@example.com", expiresAt: null }, { name: "work", loggedIn: true, email: "work@example.com", expiresAt: null }, { name: "spare", loggedIn: true, email: "spare@example.com", expiresAt: null }, { name: "glm", loggedIn: false, email: "", expiresAt: null }], usage: [...usage, { name: "glm", percent: null, ok: false, loggedIn: false }], stopAt: 93, modes: [], ...(CAP ? { orphans, capacity: capacity() } : {}) });      // glm: `claude auth status` has no login for an API key
   }
@@ -285,8 +285,13 @@ const server = http.createServer(async (req, res) => {
   }
   res.writeHead(404); res.end("not found");
 });
+// R21 (spec 6.16): BYX_FAKE_EMPTY=1 draws the empty states (no chats, no projects, nothing in Fleet); BYX_FAKE_NOWS=1 refuses the /ws socket, so the
+// "Not connected to the server" banner shows over every screen.
+const EMPTY = process.env.BYX_FAKE_EMPTY === "1";
+if (EMPTY) for (const k of Object.keys(T_)) delete T_[k];
 server.on("upgrade", (req, sock, head) => {
   const p = new URL(req.url, "http://x").pathname;
+  if (process.env.BYX_FAKE_NOWS === "1" && p === "/ws") { sock.destroy(); return; }
   if (p === "/ws") ws.handleUpgrade(req, sock, head, (c) => ws.emit("connection", c));
   else if (p === "/term-ws") ws.handleUpgrade(req, sock, head, (c) => { c.send(JSON.stringify({ type: "hello" })); c.send(JSON.stringify({ type: "out", data: "\x1b[2mfake terminal: no process behind this screen\x1b[0m\r\n$ " })); c.on("message", () => {}); });
   else sock.destroy();
