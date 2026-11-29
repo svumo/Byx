@@ -250,6 +250,24 @@ const server = http.createServer(async (req, res) => {
   if (p === "/api/v2/prompts") return json(res, 200, { ok: true, prompts: [] });
   if (p === "/api/v2/changelog") return json(res, 200, { ok: true, generatedAt: null, entries: [] });
   if (p === "/api/hello") return json(res, 200, { ok: true, level: 2, minLevel: 1, version: "1.3.0", features: ["pairing"] });      // the engine's hello (src/protocol.ts): Settings › Updates shows its version
+  // BYX_FAKE_MEMORY=1: a small memory store for looking at the Memory screen (R16, concept #memory): three hubs, a few notes, a history. Off by default.
+  if (process.env.BYX_FAKE_MEMORY === "1" && p.startsWith("/api/v2/claude-memory")) {
+    const qs = new URL(req.url, "http://x").searchParams;
+    const NOTES = {
+      "-home-you-projects-web-shop": [["MEMORY.md", "Index", "", "", 30, true], ["invoice-numbers.md", "Invoice numbers", "Invoice numbers never reuse; a refund gets its own credit note.", "project", 25], ["release-checklist.md", "Release checklist", "What to check before a release goes out.", "reference", 60 * 26], ["test-box.md", "Test box", "How to run the tests on Linux.", "reference", 60 * 72], ["tone.md", "Tone of the copy", "Short sentences, plain words, no jargon.", "feedback", 60 * 50]],
+      "-home-you-projects-docs-site": [["MEMORY.md", "Index", "", "", 300, true], ["link-checker.md", "Link checker", "Runs on every PR; external links are checked nightly.", "project", 300]],
+      "-home-you": [["MEMORY.md", "Index", "", "", 900, true], ["working-rules.md", "Working rules", "Finish one step at a time; verify before saying done.", "feedback", 900]],
+    };
+    const TITLE = { "-home-you-projects-web-shop": "web-shop", "-home-you-projects-docs-site": "docs-site", "-home-you": "Home folder (sessions started in your home folder)" };
+    const noteOf = (hub, f) => (NOTES[hub] || []).find((n) => n[0] === f);
+    const TEXT = "---\nname: Invoice numbers\ndescription: Invoice numbers never reuse; a refund gets its own credit note.\nmetadata:\n  type: project\n---\n\nInvoice numbers never reuse.\nA refund gets its own credit note number.\n\nWhy: the accountant matches every number once.\nHow to apply: never reset the counter, also not in tests against the real shop.\n";
+    if (p === "/api/v2/claude-memory") return json(res, 200, { ok: true, available: true, head: "a1b2c3d", hubs: Object.keys(NOTES).map((id) => ({ id, title: TITLE[id], notes: NOTES[id].length, updatedAt: t0(Math.min(...NOTES[id].map((n) => n[4]))) })) });
+    if (p === "/api/v2/claude-memory/notes") { const hub = qs.get("hub"); return json(res, 200, { ok: true, hub: { id: hub, title: TITLE[hub] }, notes: (NOTES[hub] || []).map(([file, name, description, type, ago, index]) => ({ file, name, description, type, size: 400, updatedAt: t0(ago), index: !!index })) }); }
+    if (p === "/api/v2/claude-memory/note" && req.method === "POST") { let b = ""; for await (const ch of req) b += ch; const o = JSON.parse(b || "{}"); return o.base === "STALE" ? json(res, 409, { ok: false, error: "this note changed since you opened it", current: "NEW" }) : json(res, 200, { ok: true, hash: "H2", committed: true }); }
+    if (p === "/api/v2/claude-memory/note") { const n = noteOf(qs.get("hub"), qs.get("file")) || ["x.md", "x", "", "", 1]; const text = n[0] === "invoice-numbers.md" ? (qs.get("commit") === "b2c3d4e" ? TEXT.replace("A refund gets its own credit note number.", "Gaps are fine after a refund.") : TEXT) : "---\nname: " + n[1] + "\ndescription: " + n[2] + "\n---\n\n" + n[2] + "\n"; return json(res, 200, { ok: true, file: n[0], text, hash: "H1", updatedAt: t0(n[4]) }); }
+    if (p === "/api/v2/claude-memory/history") return json(res, 200, { ok: true, history: [{ commit: "a1b2c3d", at: t0(25), who: "work", subject: "memory: edit web-shop/invoice-numbers.md" }, { commit: "b2c3d4e", at: t0(60 * 11), who: "you", subject: "memory: edit web-shop/invoice-numbers.md" }, { commit: "c3d4e5f", at: t0(60 * 72), who: "you", subject: "memory: add web-shop/invoice-numbers.md" }] });
+    if (p === "/api/v2/claude-memory/search") return json(res, 200, { ok: true, hits: [{ hub: "-home-you-projects-web-shop", title: "web-shop", file: "invoice-numbers.md", name: "Invoice numbers", description: "Invoice numbers never reuse." }] });
+  }
   if (p === "/api/v2/claude-memory") return json(res, 200, { ok: true, available: false, head: "", hubs: [] });
   if (p === "/api/library") return json(res, 200, { ok: true, root: HOME_ + "\\lib", exists: false, installed: false, counts: {}, items: [] });
   if (p === "/api/stepup") return json(res, 200, { ok: true, enabled: false, unlocked: true, csrf: "" });      // no second factor here
