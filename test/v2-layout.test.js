@@ -19,7 +19,7 @@ test("clampWidth: whole numbers inside the limits; junk falls back to the defaul
   const L = await lib("layout.js");
   assert.equal(L.clampWidth("sidebar", 300), 300); assert.equal(L.clampWidth("sidebar", 50), 200); assert.equal(L.clampWidth("sidebar", 9999), 420); assert.equal(L.clampWidth("sidebar", 300.6), 301);
   for (const v of [undefined, null, "300", NaN, Infinity, {}]) assert.equal(L.clampWidth("sidebar", v), 248, String(v));      // R6: the concept's 248 px default (was 264)
-  assert.equal(L.clampWidth("panel", undefined), 340); assert.equal(L.clampWidth("panel", 100), 280);
+  assert.equal(L.clampWidth("panel", undefined), 320); assert.equal(L.clampWidth("panel", 100), 280);
 });
 
 test("dragWidth: the sidebar's handle is on its right edge (drag right = wider), the panel's on its left edge (drag left = wider); always clamped", async () => {
@@ -32,16 +32,16 @@ test("keyWidth: arrows nudge the way the handle moves, Shift is a bigger step, H
   const L = await lib("layout.js");
   assert.equal(L.keyWidth("sidebar", 248, "ArrowRight", false), 264); assert.equal(L.keyWidth("sidebar", 248, "ArrowLeft", false), 232); assert.equal(L.keyWidth("sidebar", 248, "ArrowRight", true), 312);
   assert.equal(L.keyWidth("panel", 340, "ArrowLeft", false), 356, "the panel's handle is on its left edge: left is wider"); assert.equal(L.keyWidth("panel", 340, "ArrowRight", false), 324);
-  assert.equal(L.keyWidth("sidebar", 400, "Home", false), 248); assert.equal(L.keyWidth("panel", 400, "Home", false), 340);
+  assert.equal(L.keyWidth("sidebar", 400, "Home", false), 248); assert.equal(L.keyWidth("panel", 400, "Home", false), 320);
   assert.equal(L.keyWidth("sidebar", 420, "ArrowRight", false), 420, "stays at the limit"); assert.equal(L.keyWidth("sidebar", 248, "a", false), null);
 });
 
 test("readLayout: what the sidebar setting means for the shell, with defaults for anything missing or wrong", async () => {
   const L = await lib("layout.js");
-  assert.deepEqual(L.readLayout({}), { width: 248, panelWidth: 340, hidden: false });
+  assert.deepEqual(L.readLayout({}), { width: 248, panelWidth: 320, hidden: false });
   assert.deepEqual(L.readLayout({ width: 300, panelWidth: 400, hidden: true }), { width: 300, panelWidth: 400, hidden: true });
   assert.deepEqual(L.readLayout({ width: "x", panelWidth: 5, hidden: "yes" }), { width: 248, panelWidth: 280, hidden: false });
-  assert.deepEqual(L.readLayout(null), { width: 248, panelWidth: 340, hidden: false });
+  assert.deepEqual(L.readLayout(null), { width: 248, panelWidth: 320, hidden: false });
 });
 
 test("sections: the saved order is cleaned (unknown and repeated ids dropped, missing ones appended in the default order)", async () => {

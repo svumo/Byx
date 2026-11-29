@@ -1,7 +1,7 @@
 // Sizes of the sidebar and the details panel: clamping and drag maths. Pure, so it is tested without a browser (test/v2-layout.test.js).
 // The limits are the same as the server's validator (v2/settings.js SIDEBAR_WIDTHS): a saved width is never refused.
 // The sidebar's drag handle sits on its RIGHT edge (drag right = wider); the panel's on its LEFT edge (drag left = wider).
-export const LIMITS = { sidebar: { min: 200, max: 420, def: 248 }, panel: { min: 280, max: 1200, def: 340 } };
+export const LIMITS = { sidebar: { min: 200, max: 420, def: 248 }, panel: { min: 280, max: 1200, def: 320 } };      // the details panel's default is 320 (spec 6.3, R10)
 const STEP = 16, BIG = 64;
 
 export function clampWidth(kind, v) {

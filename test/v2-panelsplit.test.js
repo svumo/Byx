@@ -72,7 +72,8 @@ test("the panel wiring: tabs are draggable, four drop zones, a menu moves a tab 
   assert.ok(s.includes("byx:panel-min") && app.includes("byx:panel-min") && app.includes("setLayout({ panelWidth: want })"));
   assert.ok(s.includes('localStorage.setItem(KEY, JSON.stringify(split))') && s.includes('KEY = "byx.v2.panelSplit"'), "the saved key is unchanged, so an old split carries over");
   assert.match(css, /\.pane\[hidden\][^{]*\{ display: none/); assert.match(css, /\.pane-div \{[^}]*row-resize/); assert.match(css, /\.pane-vdiv \{[^}]*col-resize/); assert.match(css, /\.prow \{[^}]*flex-direction: row/);
-  assert.ok(css.includes(".app--sheet .pane--corner .pane-h { padding-right: 44px; }"), "the phone's close button sits over the top-right-most pane");
+  // R10: the drawer's close button moved from over the top-right pane into the drawer's own header row (panel.head), so the tab row keeps its full width
+  assert.ok(s.includes('h("div", { class: "panel-dh" }') && app.includes("panel.head.append(sheetClose)") && css.includes(".app--sheet .panel-dh { display: flex"), "the close button sits in the drawer's header");
 });
 
 test("clampPx: a divider never leaves a pane smaller than its minimum when there is room, and never fights a container that is too small", () => {

@@ -8,7 +8,7 @@ import { createBus } from "./lib/bus.js";
 import { createSocket, getJson, postJson } from "./lib/socket.js";
 import { loadAttach, loadTerminals } from "./lib/data.js";
 import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyOrder, statusOf, sessionTitle, relTime, accountColor } from "./lib/group.js";
-import { menu } from "./components.js";
+import { menu, trapTab } from "./components.js";
 import { createMux } from "./ui/mux.js";
 import { openQuickNew } from "./ui/quickNew.js";
 import { readMux, saveMux, isMulti, allIds as muxAll, endSplit as muxEnd, open as muxOpen, addTab as muxAddTab, activate as muxActivate, close as muxClose, closeTab as muxCloseTab, moveWin as muxMoveWin, openAt as muxOpenAt, moveTab as muxMoveTab, splitTabAt as muxSplitTab, mergeWindow as muxMerge, follow as muxFollow, prune as muxPrune, setTab as muxSetTab, groupsOf as muxGroups } from "./lib/mux.js";
@@ -190,7 +190,17 @@ export function start(root) {
   const togglePanel = () => { const v = !store.get().panel; ls.set("byx.v2.panel", v ? "1" : "0"); store.set({ panel: v }); };
   // Below 1100px the details panel is a slide-over (not remembered: a narrow window must not open with the chat covered): the same button opens it, the scrim, Esc or X close it.
   const narrowPanel = matchMedia("(max-width: 1099px)"); let sheet = false, sheetFor = null;
-  const setSheet = (v) => { if (sheet === v) return; sheet = v; render(store.get()); };
+  // R10: opening moves the focus into the drawer (its chosen tab); closing gives it back to the Details button that opened it (the header redraws it, so it is found again).
+  let sheetFrom = null;
+  const detailsButton = () => main.querySelector('.chd-acts button[aria-expanded], button[aria-label^="Details"]');
+  const setSheet = (v) => {
+    if (sheet === v) return;
+    if (v) sheetFrom = document.activeElement;
+    sheet = v; render(store.get());
+    if (v) { if (!panel.focusTabs()) panel.el.querySelector(".panel-x")?.focus(); return; }
+    const back = sheetFrom && sheetFrom.isConnected && !panel.el.contains(sheetFrom) ? sheetFrom : detailsButton(); sheetFrom = null;
+    if (back && back.focus) back.focus();
+  };
   const onTogglePanel = () => { if (narrowPanel.matches) setSheet(!sheet); else togglePanel(); };
   let lastStats = "";
   const views = {
@@ -248,9 +258,12 @@ export function start(root) {
   const scrim = h("div", { class: "sb-scrim", onClick: () => setDrawer(false) });
   const sheetScrim = h("div", { class: "pn-scrim", onClick: () => setSheet(false) });
   const sheetClose = h("button", { class: "iconbtn panel-x", type: "button", "aria-label": "Close details", title: "Close", onClick: () => setSheet(false) }, icon("x", 18));
-  panel.el.prepend(sheetClose);
+  panel.head.append(sheetClose);
   const app = h("div", { class: "app" }, sidebar.el, scrim, main, sheetScrim, panel.el, toasts.el);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && sheet) setSheet(false); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && sheet && !e.defaultPrevented) { setSheet(false); return; }
+    if (sheet && e.key === "Tab" && app.classList.contains("app--sheet") && panel.el.contains(document.activeElement)) trapTab(e, panel.el);      // the drawer covers the chat: Tab stays in it until it closes
+  });
   if (narrowPanel.addEventListener) narrowPanel.addEventListener("change", () => { if (sheet && !narrowPanel.matches) setSheet(false); });
   const setLayout = (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true);
   const rzSidebar = createResizer({ kind: "sidebar", app, getWidth: () => readLayout(store.get().sidebar).width, onCommit: (w) => setLayout({ width: w }), onHide: () => setLayout({ hidden: true }) });

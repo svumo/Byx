@@ -84,9 +84,12 @@ export function createFiles({ useFile } = {}) {
     return out;
   }
   function previewOf() {
-    const head = h("div", { class: "fprev-h" }, h("button", { type: "button", class: "iconbtn", "aria-label": "Back to the folder tree", title: "Back", onClick: () => { gen++; sel = null; file = null; error = ""; busy = false; draw(); } }, icon("undo", 16)),
-      h("b", { class: "fprev-n", title: sel.rel }, sel.name), h("span", { class: "grow" }), file ? h("span", { class: "frow-s" }, fmtSize(file.size)) : null,
-      h("button", { type: "button", class: "btn", onClick: () => use(sel.rel) }, "Use in chat"));
+    // R10 (spec 6.3): the file's name and size on top, the preview, then "Use in chat (@file)" and "Back to tree" under it (the concept's Files tab)
+    const back = () => { gen++; sel = null; file = null; error = ""; busy = false; draw(); };
+    const head = h("div", { class: "fprev-h" }, h("button", { type: "button", class: "iconbtn", "aria-label": "Back to the folder tree", title: "Back", onClick: back }, icon("undo", 16)),
+      h("b", { class: "fprev-n", title: sel.rel }, sel.name), h("span", { class: "grow" }), file ? h("span", { class: "frow-s" }, fmtSize(file.size)) : null);
+    const acts = h("div", { class: "fprev-acts" }, h("button", { type: "button", class: "btn", title: "Put " + atPath(sel.rel) + " in the message box", onClick: () => use(sel.rel) }, "Use in chat (" + atPath(sel.name) + ")"),
+      h("button", { type: "button", class: "btn ghost", onClick: back }, "Back to tree"));
     const out = [head];
     if (error) out.push(h("div", { class: "empty-note" }, error));
     else if (!file) out.push(h("div", { class: "empty-note" }, "Loading..."));
@@ -103,12 +106,13 @@ export function createFiles({ useFile } = {}) {
       else if (k === "text") out.push(h("pre", { class: "fprev-t mono" }, file.text || ""));
       if (file.truncated) out.push(h("div", { class: "empty-note" }, "Only the first 512 KB is shown."));
     }
+    out.push(acts);
     return out;
   }
   function draw() {
     clear(bar); clear(body);
     if (!id) { body.append(h("div", { class: "empty-note" }, "Open a chat to browse its folder.")); return; }
-    bar.append(h("b", { class: "fcrumb", title: root }, root || "Folder"), h("span", { class: "grow" }), h("button", { type: "button", class: "iconbtn", "aria-label": "Refresh", title: "Refresh", onClick: () => (sel ? preview(sel.rel, sel.name) : refresh()) }, icon("refresh", 15)));
+    bar.append(h("b", { class: "fcrumb sec-title", title: root }, root || "Folder"), h("span", { class: "grow" }), h("button", { type: "button", class: "iconbtn", "aria-label": "Refresh", title: "Refresh", onClick: () => (sel ? preview(sel.rel, sel.name) : refresh()) }, icon("refresh", 15)));
     if (sel) { body.append(...previewOf()); return; }
     const top = dirs.get("");
     if (top && top.broad && !top.error) body.append(h("div", { class: "empty-note" }, "A wide folder: names only. Open a chat in a project folder to read files."));

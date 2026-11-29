@@ -1,13 +1,15 @@
-// Right-hand panel of a terminal chat (340px, collapsible): real facts about the terminal and what is attached to the chat.
+// Right-hand panel of a terminal chat (320px by default, resizable, collapsible; below 1100px a drawer over the chat): real facts about the terminal and what is attached to the chat.
+// Spec 6.3: five tabs (Context, Files, Browser, Terminals, Process) as a full-width tab list per pane. Arrow keys, Home and End move between the tabs (roving tabindex).
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { createTabContent } from "./tabContent.js";
 import { readSplit, panesOf, moveTab, layoutOf, zonesOf, slotOf, dragRatio, keyRatio, clampPx, MIN_PANE, RATIO, SLOTS, SLOT_LABEL, SIDE_BY_SIDE_MIN } from "../lib/panelSplit.js";
 import { menu } from "../components.js";
 
-const TABS = [["context", "Context"], ["files", "Files"], ["web", "Browser"], ["process", "Process"], ["terminals", "Terminals"]];      // "Browser" is the live in-app browser
+const TABS = [["context", "Context"], ["files", "Files"], ["web", "Browser"], ["terminals", "Terminals"], ["process", "Process"]];      // "Browser" is the live in-app browser
 
 const ids = TABS.map((t) => t[0]), KEY = "byx.v2.panelSplit";          // saved per browser: which pane each tab sits in and where the dividers are
+const controlsIn = (root) => [...root.querySelectorAll("button, a[href], input, select, textarea, summary, [tabindex]")];
 const stored = () => { try { return localStorage.getItem(KEY) || ""; } catch { return ""; } };
 
 /** opts.web: { send, on }: the socket and message bus the Web tab talks to the live browser through. */
@@ -15,13 +17,20 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
   let last = null, split = readSplit(stored(), ids);
   const tc = createTabContent({ openAttach, useFile, web: webIO, onChange: () => redraw() }), web = tc.web, renderTab = tc.renderTab;
   const el = h("aside", { class: "panel", "aria-label": "Session details" });
+  // The drawer's own header (shown below 1100px only, details.css): the title, and app.js puts its close button here.
+  const head = h("div", { class: "panel-dh" }, h("b", { class: "panel-dh-t" }, "Details"));
+  el.append(head);
+  let uid = 0; const idBase = "pnl" + Math.random().toString(36).slice(2, 7);
 
   // ---- the grid: four panes (top left, top right, bottom left, bottom right), each with its own tabs. A tab is dragged between them, or moved from the button's menu (touch and keyboard).
   const pane = (slot) => {
-    const tabs = h("div", { class: "panel-tabs", role: "tablist" }), body = h("div", { class: "panel-body" });
+    const bodyId = idBase + "-" + slot + "-body";
+    const tabs = h("div", { class: "panel-tabs seg seg--full", role: "tablist", "aria-label": "Details tabs" }), body = h("div", { class: "panel-body", id: bodyId, role: "tabpanel" });
     const mv = h("button", { type: "button", class: "iconbtn pane-mv", "aria-haspopup": "menu", onClick: () => moveMenu(slot, mv) }, icon("layout", 14));
     const el = h("section", { class: "pane pane--" + slot, "aria-label": "Details, " + SLOT_LABEL[slot] }, h("div", { class: "pane-h" }, tabs, mv), body);
-    return { slot, tabs, body, mv, el, active: "" };
+    const p = { slot, tabs, body, bodyId, mv, el, active: "", sig: "", btns: new Map() };
+    tabs.addEventListener("keydown", (e) => tabKey(p, e));
+    return p;
   };
   const P = { tl: pane("tl"), tr: pane("tr"), bl: pane("bl"), br: pane("br") };
   const sep = (cls, orient, label) => h("div", { class: cls, role: "separator", "aria-orientation": orient, tabindex: "0", "aria-label": label, title: "Drag to resize, double click to reset", "aria-valuemin": "20", "aria-valuemax": "80" });
@@ -101,19 +110,45 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
     hdiv.setAttribute("aria-valuenow", String(Math.round(split.ratio * 100))); vdT.setAttribute("aria-valuenow", String(Math.round(split.cols.top * 100))); vdB.setAttribute("aria-valuenow", String(Math.round(split.cols.bottom * 100)));
   }
 
+  // The tab list's keys (spec 3): Left / Right (and Up / Down) step to the next tab and show it, Home and End jump to the ends. The focus moves with the choice.
+  function tabKey(p, e) {
+    const list = panesOf(split, ids)[p.slot], i = list.indexOf(p.active), n = list.length, k = e.key;
+    if (!n || e.altKey || e.ctrlKey || e.metaKey) return;
+    const j = k === "ArrowRight" || k === "ArrowDown" ? (i + 1) % n : k === "ArrowLeft" || k === "ArrowUp" ? (i - 1 + n) % n : k === "Home" ? 0 : k === "End" ? n - 1 : -1;
+    if (j < 0) return;
+    e.preventDefault(); p.active = list[j]; redraw();
+    const b = p.btns.get(list[j]); if (b) b.focus();
+  }
+  // The tab buttons are made once per set of tabs and updated in place, so a redraw (about once a second) never takes the focus away from the tab list.
+  function drawTabs(p, tabsOf, live) {
+    const sig = tabsOf.map((t) => t[0]).join(",");
+    if (sig !== p.sig) {
+      p.sig = sig; p.btns = new Map(); clear(p.tabs);
+      for (const [id, label] of tabsOf) {
+        const b = h("button", { type: "button", role: "tab", draggable: "true", id: idBase + "-" + p.slot + "-" + id + "-" + (++uid), class: "ptab", "aria-controls": p.bodyId, title: "Drag to another part of the panel to split it", onClick: () => { p.active = id; redraw(); } }, label);
+        b.addEventListener("dragstart", (e) => startDrag(id, e)); p.tabs.append(b); p.btns.set(id, b);
+      }
+    }
+    for (const [id, b] of p.btns) {
+      const on = p.active === id;
+      b.className = "ptab" + (on ? " on" : "") + (id === "web" && live.open ? " ptab--live" + (live.busy ? " ptab--busy" : "") : "");
+      b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
+      if (on) p.body.setAttribute("aria-labelledby", b.id);
+    }
+  }
   function drawPane(p, st, session, td) {
     const list = panesOf(split, ids)[p.slot], tabsOf = TABS.filter(([id]) => list.includes(id));
     if (!list.includes(p.active)) p.active = list[0] || "";
     // The Web tab keeps its element, address field and focus across redraws (the store changes every second): only its state is refreshed.
     const keepWeb = !!web && !!session && p.active === "web" && p.body.firstChild === web.el && p.body.childNodes.length === 1;
-    clear(p.tabs); if (!keepWeb) clear(p.body);
+    // A redraw rebuilds the tab's content: the scroll position and the focused control (by its place among the controls) are put back, so a keyboard user is not thrown out every second.
+    const fa = document.activeElement, focusAt = !keepWeb && fa && p.body.contains(fa) ? controlsIn(p.body).indexOf(fa) : -1, top = p.body.scrollTop;
+    if (!keepWeb) clear(p.body);
     const live = web && session ? web.liveFor(session.id) : { open: false };
-    for (const [id, label] of tabsOf) {
-      const b = h("button", { type: "button", role: "tab", draggable: "true", class: "ptab" + (p.active === id ? " on" : "") + (id === "web" && live.open ? " ptab--live" + (live.busy ? " ptab--busy" : "") : ""), "aria-selected": String(p.active === id), title: "Drag to another part of the panel to split it", onClick: () => { p.active = id; redraw(); } }, label);
-      b.addEventListener("dragstart", (e) => startDrag(id, e)); p.tabs.append(b);
-    }
+    drawTabs(p, tabsOf, live);
     p.mv.hidden = !list.length; p.mv.title = "Move this tab to another part of the panel"; p.mv.setAttribute("aria-label", "Move this tab to another part of the panel");
     if (keepWeb) web.show(session.id, st.conn); else if (p.active) renderTab(p.active, p.body, st, session, td);
+    if (!keepWeb) { p.body.scrollTop = top; if (focusAt >= 0) { const n = controlsIn(p.body)[focusAt]; if (n) n.focus({ preventScroll: true }); } }
   }
   // session: a terminal chat as termAsSession() makes it. td: { siblings } from termPanel.js terminalPanelData().
   function draw(st, session, td) {
@@ -126,10 +161,15 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
     el.classList.toggle("panel--split", two || rows[0].cells.length > 1);
     const corner = rows[0].cells[rows[0].cells.length - 1];      // the top-right-most pane: on a phone the close button sits over its tab row
     for (const s of SLOTS) P[s].el.classList.toggle("pane--corner", s === corner);
-    for (const s of SLOTS) { if (p[s].length) drawPane(P[s], st, session, td); else { clear(P[s].tabs); clear(P[s].body); } }
+    for (const s of SLOTS) { if (p[s].length) drawPane(P[s], st, session, td); else { clear(P[s].tabs); P[s].sig = ""; P[s].btns = new Map(); clear(P[s].body); } }
     applyRatios();
     if (web && !(session && SLOTS.some((s) => p[s].length && P[s].active === "web"))) web.hide();      // another tab is showing: stop the picture stream
   }
   function redraw() { if (last) draw(last.st, last.session, last.td); }
-  return { el, draw, redraw };
+  /** The drawer just opened (app.js): the focus goes to the chosen tab of the first pane that shows. */
+  function focusTabs() {
+    for (const s of SLOTS) { const p = P[s]; if (p.el.hidden || !p.active) continue; const b = p.btns.get(p.active); if (b) { b.focus(); return true; } }
+    return false;
+  }
+  return { el, head, draw, redraw, focusTabs };
 }
