@@ -45,14 +45,14 @@ export function createFollowUps(v, { queueHost }) {
     if (!v.changed("queue", [v.id(), items.map((i) => [i.qid, i.sending, i.error]), paused, hint, canNow])) return;
     clear(queueHost); queueHost.hidden = !items.length; if (!items.length) return;
     const id = v.id();
-    queueHost.append(h("div", { class: "tqueue", role: "group", "aria-label": "Queued messages" },
-      h("div", { class: "tqueue-h" }, h("b", null, "Queued (" + items.length + ")"), h("span", { class: "tqueue-t" }, hint), h("span", { class: "grow" }),
-        err ? h("button", { class: "btn", type: "button", onClick: () => { v.queue.resume(id); v.redraw(); } }, "Retry") : null,
-        h("button", { class: "btn tqueue-clr", type: "button", title: "Remove every queued message", onClick: () => { v.queue.clear(id); v.redraw(); } }, "Clear all")),
+    queueHost.append(h("div", { class: "tqueue queued", role: "group", "aria-label": "Queued messages" },
+      h("div", { class: "tqueue-h qh" }, h("b", null, "Queued (" + items.length + ")"), h("span", { class: "tqueue-t" }, hint), h("span", { class: "grow" }),
+        err ? h("button", { class: "btn btn--sm", type: "button", onClick: () => { v.queue.resume(id); v.redraw(); } }, "Retry") : null,
+        h("button", { class: "btn btn--ghost btn--sm tqueue-clr", type: "button", title: "Remove every queued message", onClick: () => { v.queue.clear(id); v.redraw(); } }, "Clear all")),
       ...items.map((it) => h("div", { class: "tqueue-i" + (it.error ? " err" : "") },
         h("span", { class: "tqueue-x" }, (it.images && it.images.length ? "[" + it.images.length + " image" + (it.images.length > 1 ? "s" : "") + "] " : "") + it.text),
-        h("button", { class: "btn tqueue-n", type: "button", disabled: !canNow || it.sending, title: s && s.status === "running" ? "Stop " + v.who(s) + "'s current turn and send this now" : "Send this now", onClick: () => sendNow(it.qid) }, "Send now"),
-        h("button", { class: "btn btn--danger tqueue-c", type: "button", disabled: it.sending, "aria-label": "Cancel this queued message", title: it.sending ? "Already being sent" : "Cancel this queued message", onClick: () => { v.queue.cancel(id, it.qid); v.redraw(); } }, it.sending ? "Sending…" : "Cancel")))));
+        h("button", { class: "btn btn--ghost btn--sm tqueue-n", type: "button", disabled: !canNow || it.sending, title: s && s.status === "running" ? "Stop " + v.who(s) + "'s current turn and send this now" : "Send this now", onClick: () => sendNow(it.qid) }, "Send now"),
+        h("button", { class: "btn btn--ghost btn--sm tqueue-c", type: "button", disabled: it.sending, "aria-label": "Cancel this queued message", title: it.sending ? "Already being sent" : "Cancel this queued message", onClick: () => { v.queue.cancel(id, it.qid); v.redraw(); } }, it.sending ? "Sending…" : "Cancel")))));
   }
   return { pump, draw: drawQueue };
 }

@@ -1,5 +1,6 @@
 // Pure logic for the Claude-terminal chat (no DOM, unit-tested in node): the terminal list, the normalised stream
 // (v2/terminal-bridge.README.md), and the permission dialog. Shapes follow that contract exactly.
+import { statusText, reachable } from "./machines.js";
 
 export const isTermId = (id) => /^t\d{1,8}$/.test(String(id || ""));
 
@@ -343,6 +344,57 @@ export function failureView(f) {
   if (!f) return null;
   const titles = { rate_limit: "Usage limit reached", auth: "Not signed in", billing: "Billing problem", error: "The last turn failed" };
   return { kind: f.kind || "error", title: titles[f.kind] || titles.error, message: String(f.message || "").slice(0, 300) };
+}
+
+// ---- banners (spec 5.6 item 11): one kind per reason, today's words. The chat view draws them with components.js banner(kind, title, text, actions).
+// Kinds: "e" error, "need" needs you (amber), "n" stopped. action: what the one button does ("signin", "terminal", "resume"), or "".
+
+/** Why Byx closed a stopped terminal (closedIdle.why), and the lead and text its banner shows. "" is a terminal that simply has no running process. */
+export const CLOSED_REASONS = ["", "idle", "recycled", "memory"];
+export function closedBanner(why, { closed = !!why, who = "Claude", account = "", byxText = (/** @type {string} */ x) => x } = {}) {
+  const w = String(why || "");
+  const title = w === "memory" ? "Closed (memory limit), resume to continue." : closed ? "Closed (idle), resume to continue." : "This terminal has no running process.";
+  const text = byxText((w === "memory" ? "Byx closed it because it used too much memory, or the machine ran short. " : w === "recycled" ? "Byx closed it to make room for a new chat. " : w ? "Byx closed it after it sat idle. " : "") + "The history below is read from its session file. Resume starts " + who + " again" + (account ? " on " + account : "") + ".");
+  return { key: "stopped", kind: "n", title, text, action: "resume" };
+}
+/** A failed turn: the failure's title and the CLI's own message. A usage limit or a lost login offers "Sign in again" (the account's sign-in chat, at its Terminal tab); never a move or a limit-triggered offer (spec 4). */
+export const FAILURE_KINDS = ["rate_limit", "auth", "billing", "error"];
+export function failureBanner(f) {
+  const v = failureView(f); if (!v) return null;
+  return { key: "failure", kind: "e", title: v.title + ".", text: v.message, action: v.kind === "rate_limit" || v.kind === "auth" ? "signin" : "" };
+}
+/** How the tool's own sign-in screen is reached, per account kind. */
+export const signInHow = (kind) => (kind === "codex" ? "choose how to sign in" : kind === "copilot" ? "type /login" : "sign in (or type /login)");
+/**
+ * Every banner over a terminal chat, in order, from its summary s. o: { who: the tool's name, mem: lib/fleet.js memWarnText(s), kind: the account's kind }.
+ * Reasons: a failed turn, the account not signed in, the memory watchdog, a tmux chat an older version started, and stopped (closed by the app or no process).
+ * byxText: brand.js byxText in the page (the words carry the name), the identity in tests; a text is then a string or its parts.
+ */
+export function termBanners(s, { who = "Claude", mem = "", kind = "", byxText = (/** @type {string} */ x) => x } = {}) {
+  if (!s) return [];
+  const out = [], acct = s.account || "";
+  const f = failureBanner(s.failure); if (f) out.push(f);
+  if (s.needsLogin && s.live && !(s.status === "needs_you" && s.needs && s.needs.kind === "startup"))       // the startup card says the same when the sign-in screen is what stopped the chat
+    out.push({ key: "login", kind: "need", title: "This account is not signed in.", text: "Open the Terminal tab and " + signInHow(kind) + ". The login stays in this account's own folder.", action: "terminal" });
+  if (mem && s.status !== "stopped") out.push({ key: "mem", kind: "need", title: "Near its memory limit.", text: mem, action: "" });
+  if (s.browserRestart && s.live) out.push({ key: "restart", kind: "need", title: "Restart this chat to use its browser.", text: byxText("It was started by an earlier Byx and kept running, so its built-in browser cannot reach this one. Stop it and press Resume: the conversation carries on."), action: "" });
+  if (s.status === "stopped") out.push(closedBanner(s.closedIdle ? s.closedIdle.why : "", { closed: !!s.closedIdle, who, account: acct, byxText }));
+  return out;
+}
+
+/**
+ * The connection banners of a chat on a Linked Server (ui/remoteChat.js), one kind per state: reconnecting (needs you, Retry now), offline (stopped, Try again),
+ * a version problem or a revoked device (error, Check again / Link again), and a Server's quiet note (info) while connected. Today's words.
+ */
+export function remoteBanners(m, now = Date.now()) {
+  if (!m) return [];
+  const out = [];
+  if (m.status === "reconnecting") out.push({ key: "wait", kind: "need", text: "Lost " + m.name + ". Reconnecting… The chat keeps running there; nothing is lost.", action: "retry" });
+  else if (m.status === "offline" && m.problem) out.push({ key: "bad", kind: "e", text: m.problem + " Showing the last copy, read only.", action: "check" });
+  else if (m.status === "offline") out.push({ key: "off", kind: "n", text: m.name + " is " + statusText(m, now).toLowerCase() + ". Showing the last copy, read only. It may still be running there.", action: "again" });
+  else if (m.status === "revoked") out.push({ key: "bad", kind: "e", text: "This Server removed this device. Link it again to see its chats here.", action: "link" });
+  if (reachable(m) && m.note) out.push({ key: "note", kind: "i", text: m.note, action: "" });
+  return out;
 }
 
 export const hhmm = (ms) => { if (!ms) return ""; const d = new Date(ms); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };

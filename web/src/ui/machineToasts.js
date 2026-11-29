@@ -1,8 +1,8 @@
-// "Needs you" from a Linked Server (Server switching): a small card at the bottom right with Open and Open beside, at most three at once, newest on top.
+// "Needs you" from a Linked Server (Server switching): a toast card (components.js toast(), spec 5.6 item 14) at the bottom right with Open and Open beside, at most three at once, newest on top.
 // A chat that is already on screen gets none. The same corner also says why something asked of a Server didn't happen (notice: a refused start), until dismissed. (When Byx Desktop is in the tray the shell's native notification is the way; how a Server's "needs you"
 // reaches the shell is not built yet.)
 import { h } from "../lib/dom.js";
-import { icon } from "../lib/icons.js";
+import { toast } from "../components.js";
 
 const MAX = 3, MAX_NOTES = 2;      // "needs you" cards and notices are counted apart, so a notice never pushes a waiting chat's card away
 
@@ -19,12 +19,9 @@ export function createMachineToasts({ open, beside }) {
       for (const { machine: m, chat: c } of arrivals) {
         if (onScreen.includes(c.id)) continue;
         drop(c.id);
-        const node = h("div", { class: "mtoast" },
-          h("div", { class: "mtoast-r1" }, icon("server", 13), h("span", { class: "grow" }, m.name), h("button", { class: "iconbtn mtoast-x", type: "button", "aria-label": "Dismiss", title: "Dismiss", onClick: () => drop(c.id) }, icon("x", 13))),
-          h("b", { class: "mtoast-t" }, c.name + " needs you"),
-          h("div", { class: "mtoast-row" },
-            h("button", { class: "btn btn--sm btn--primary", type: "button", onClick: () => { drop(c.id); open(c.id); } }, "Open"),
-            h("button", { class: "btn btn--sm", type: "button", onClick: () => { drop(c.id); beside(c.id); } }, "Open beside")));
+        const node = toast({ from: m.name, title: c.name + " needs you", onDismiss: () => drop(c.id), actions: [
+          h("button", { class: "btn btn--sm btn--primary", type: "button", onClick: () => { drop(c.id); open(c.id); } }, "Open"),
+          h("button", { class: "btn btn--sm", type: "button", onClick: () => { drop(c.id); beside(c.id); } }, "Open beside")] });
         el.prepend(node); shown.unshift({ id: c.id, node });
         keepMax(false);
       }
@@ -33,9 +30,7 @@ export function createMachineToasts({ open, beside }) {
     notice({ key, from, title, text }) {
       const id = "note:" + key;
       drop(id);
-      const node = h("div", { class: "mtoast mtoast--note", role: "status" },
-        h("div", { class: "mtoast-r1" }, icon("server", 13), h("span", { class: "grow" }, from), h("button", { class: "iconbtn mtoast-x", type: "button", "aria-label": "Dismiss", title: "Dismiss", onClick: () => drop(id) }, icon("x", 13))),
-        h("b", { class: "mtoast-t" }, title), h("p", { class: "mtoast-p" }, text));
+      const node = toast({ from, title, text, note: true, onDismiss: () => drop(id) });
       el.prepend(node); shown.unshift({ id, node, note: true });
       keepMax(true);
     },

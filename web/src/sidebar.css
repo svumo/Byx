@@ -215,19 +215,6 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .set-row { display: flex; align-items: center; gap: 12px; }
 .btn--sm { height: 30px; padding: 0 11px; font-size: 12.5px; border-radius: 8px; }
 .mwin-chat > [hidden], .mwin-bar > [hidden] { display: none; }
-.rchat--off .rchat-body, .rchat--off .dock { opacity: .6; }
-.rchat-banners:empty { display: none; }
-.rchat-banner { display: flex; align-items: center; gap: 10px; padding: 8px 20px; border-bottom: 1px solid var(--line); background: var(--bg2); color: var(--tx2); font-size: 13px; }
-.rchat-banner > svg { flex: none; color: var(--tx3); }
-.rchat-banner--wait > svg { color: var(--warn); }
-.rchat-banner--bad { color: var(--err); }
-.rchat-banner--bad > svg { color: var(--err); }
-.rchat-body { overflow: auto; }
-.rchat-note { max-width: 760px; width: 100%; margin: 0 auto; padding: 24px 20px; color: var(--tx2); line-height: 1.55; }
-.rchat-note p { margin: 0 0 10px; }
-.rchat-composer { min-height: 52px; justify-content: center; cursor: not-allowed; }
-.rchat-ph { color: var(--tx3); font-size: 13.5px; }
-.mwin .rchat .chat-head { min-height: 44px; padding: 6px 12px; }
 
 /* ---- R6 (spec 6.1, concept #new): the 248 px sidebar in the concept's look. Section heads [.sh .shb .chev .shc], recent rows [.rr2], project rows [.pn .cr],
    the quiet "Show N more" [.dism], the dashed Link card [.link], the footer [.s-foot]. Later rules here win over the older ones above. */

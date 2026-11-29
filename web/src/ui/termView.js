@@ -55,7 +55,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   // Chat | Terminal is a tab list (spec 5.6.5): arrows move and switch, Home/End jump. On a desktop it is the strip under the header (spec 6.3).
   const tabs = segmented({ options: [{ value: "chat", label: "Chat" }, { value: "term", label: "Terminal" }], value: "chat", tabs: true, label: "Chat or Terminal", controls: (v) => uid + "-" + v, onChange: (v) => setTab(v) });
   const tabsBar = h("div", { class: "ctabs", hidden: true });
-  const el = h("section", { class: "chat tchat", "aria-label": "Terminal chat" }, head, banners, tabsBar, body, dock);
+  const el = h("section", { class: "chat tchat", "aria-label": "Terminal chat" }, head, tabsBar, banners, body, dock);      // banners under the Chat | Terminal strip, over the transcript (spec 6.3)
 
   const runTail = createRunTail();
   const summary = () => (getState().v2terms || []).find((t) => t.id === curId) || null;

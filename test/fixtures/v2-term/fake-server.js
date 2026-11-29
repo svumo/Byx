@@ -60,6 +60,24 @@ if (CAP) {
   Object.assign(T_.t1, { status: "stopped", live: false, pid: null, closedIdle: { why: "recycled", at: t0(4) } });
   Object.assign(T_.t5, { closedIdle: { why: "idle", at: t0(1500) } });
 }
+// BYX_FAKE_STATES=1: extra chats for looking at every chat state (the redesign's #states figures): a failed turn, an account that is not signed in,
+// one Byx closed for memory, one near its memory limit, a question form and the review page of a longer form. Off by default (parity shots unchanged).
+if (process.env.BYX_FAKE_STATES === "1") {
+  const base = { cwd: "/home/demo/projects/demo-app", project: "demo-app", account: "default", model: "claude-sonnet-5-5", permissionMode: "default", source: "ui", needs: null, failure: null, live: true, turns: 1, createdAt: t0(30), lastActiveAt: t0(1) };
+  const said = (p) => [user(p + "u", t0(3), "tidy the signup form copy, keep it short"), asst(p + "a", t0(2), [{ type: "text", text: "Done. Every field has a one-line hint now, and the long intro is gone." }])];
+  Object.assign(T_, {
+    t21: { ...base, id: "t21", name: "Run the link checker", title: "Run the link checker", status: "failed", pid: 4121, sid: "s21", failure: { kind: "error", message: "API Error: 529 Overloaded. Try again in a moment." }, items: said("f") },
+    t22: { ...base, id: "t22", name: "First look at the project", title: "First look at the project", status: "idle", pid: 4122, sid: "s22", needsLogin: true, items: [] },
+    t23: { ...base, id: "t23", name: "Stats from the sample data", title: "Stats from the sample data", status: "stopped", live: false, pid: null, sid: "s23", exitCode: 0, closedIdle: { why: "memory", at: t0(4) }, items: said("m") },
+    t24: { ...base, id: "t24", name: "Chart the sample data", title: "Chart the sample data", status: "running", pid: 4124, sid: "s24", memWarn: { rss: 3.4 * 1024 ** 3, max: 4 * 1024 ** 3 }, items: said("w") },
+    t25: { ...base, id: "t25", name: "Inbox first look", title: "Inbox first look", status: "needs_you", pid: 4125, sid: "s25", items: said("q"),
+      needs: { kind: "question", message: "Claude has a question", at: t0(0), question: "Which inbox should load first?", form: { questions: [
+        { question: "Which inbox should load first?", header: "Inbox", multiSelect: false, options: [{ label: "The shared inbox", description: "Everyone on the team sees it" }, { label: "My own inbox", description: "Only messages sent to you" }] }] } } },
+    t26: { ...base, id: "t26", name: "Inbox settings", title: "Inbox settings", status: "needs_you", pid: 4126, sid: "s26", items: said("r"),
+      needs: { kind: "review", message: "Submit your answers?", at: t0(0), question: "Submit your answers?", options: [{ n: 1, label: "Submit answers" }, { n: 2, label: "Cancel" }],
+        review: { answers: [{ question: "Which inbox should load first?", answer: "The shared inbox" }, { question: "Show unread counts?", answer: "Per inbox" }, { question: "Who gets the daily summary?", answer: "" }], warning: "You have not answered all questions" } } },
+  });
+}
 const MAX = 4, capacity = () => ({ running: Object.values(T_).filter((t) => t.live).length, max: MAX, tmux: true });
 let orphans = CAP ? [{ name: "byx-t9", pid: 7001, id: "t9" }] : [];
 const GUARD = { t1: { phase: "choose", key: "five_hour@fake", kind: "five_hour", percent: 94, resetsAt: "", at: now, compacted: true, error: null } };
