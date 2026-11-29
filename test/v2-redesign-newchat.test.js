@@ -254,7 +254,7 @@ test("project picker (#states Pickers): arrows move, Enter picks, Esc closes; th
   await flush();
   dom.key(document.body.querySelector(".ppk input"), "Escape");
   assert.equal(document.body.querySelector(".ppk"), null, "Esc closes");
-  const css = src("newchat.css");
+  const css = src("components.css");      // R22 moved the picker surface into components.css
   assert.match(css, /\.ppk \{ background: var\(--bg1\); width: 236px;/);
   assert.match(css, /\.ppk-h \{[^}]*text-transform: uppercase/);
 });

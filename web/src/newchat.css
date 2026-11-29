@@ -62,8 +62,6 @@ a.li.nc-pu:only-child { border-radius: 12px; }
 .fp-note { margin: 0; font-size: 12px; color: var(--tx3); }
 
 /* ---- the project picker box (ui/projectPicker.js, concept #states Pickers): the concept's surface and heading. Base rules are in components.css (R22 moves these there) */
-.ppk { background: var(--bg1); width: 236px; gap: 5px; }
-.ppk-h { font-size: 11px; letter-spacing: var(--t-cap-ls); text-transform: uppercase; font-weight: 600; padding: 2px 4px 0; }
 
 @media (max-width: 1099px) { .frcards { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 899px) {

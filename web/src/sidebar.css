@@ -82,6 +82,7 @@
 .srow-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .srow-m { font-size: 12px; color: var(--tx3); white-space: nowrap; }
 .srow-m.run { color: var(--live); }
+.srow.on .srow-m.run { color: var(--tx); }      /* R22: --live on the open row's --bg3 is 4.45:1 in light, under AA; the open row says "running" in its own text colour (the dot stays green) */
 .sb-more { display: block; width: 100%; margin-top: 6px; padding: 6px; border: 0; background: none; color: var(--tx3); font-size: 12.5px; text-align: left; cursor: pointer; border-radius: 8px; }
 .sb-more:hover { color: var(--tx); background: var(--bg2); }
 .sb-fold { margin: 2px 0 4px; padding-left: 28px; }      /* lines up under the chat titles, not the project name */
@@ -181,8 +182,6 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .chat--earlier { display: flex; flex-direction: column; min-width: 0; }
 /* R19 (spec 6.10, 6.12; concepts #earlier, #synced): the read-only pages use the redesign's page header [.hd]; the synced one adds its banner card [.sbanner] */
 .earlier-hd .hd-t, .synced-hd .hd-t { align-items: center; }
-.hd-sq { width: 10px; height: 10px; flex: none; border-radius: 3px; background: var(--tx3); }
-.chipsrow { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .sbanner { flex: none; display: grid; gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--bg1); }
 .sbanner p { margin: 0; max-width: 84ch; color: var(--tx2); font-size: 12.5px; line-height: 1.5; }
 .sbanner button.tag { font-size: 12px; padding: 3px 9px; }
@@ -218,7 +217,6 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }      /* an ssh host under a Linked Server: a new chat there */
 .srvd-p { margin: 0 0 10px; color: var(--tx2); font-size: 13.5px; line-height: 1.5; }
 .msync { display: flex; align-items: center; gap: 12px; padding: 6px 0; font-size: 13px; }
-.set-row { display: flex; align-items: center; gap: 12px; }
 .btn--sm { height: 30px; padding: 0 11px; font-size: 12.5px; border-radius: 8px; }
 .mwin-chat > [hidden], .mwin-bar > [hidden] { display: none; }
 

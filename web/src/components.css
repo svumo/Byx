@@ -165,31 +165,6 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .menu .menu-l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu small { margin-left: auto; flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx3); font-size: 12px; }
 .menu .menu-note { padding: 0 10px 6px; font-size: 12px; line-height: 1.4; color: var(--tx3); }
-.menu button.menu-new { justify-content: center; gap: 6px; margin-bottom: 4px; border: 1px solid var(--line2); font-weight: 600; }
-.menu button.menu-new .menu-l { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 6px; }
-.menu button.menu-new svg { color: var(--acc); }
-.menu button.menu-new:hover { border-color: color-mix(in srgb, var(--acc) 55%, var(--line2)); }
-/* quick new chat (ui/quickNew.js): the + list turned into a small window */
-.qn { position: fixed; z-index: 50; width: 400px; max-width: calc(100vw - 16px); padding: 10px 12px 12px; border-radius: var(--r-l); background: var(--bg1); border: 1px solid var(--line2); box-shadow: 0 12px 32px color-mix(in srgb, var(--shade) calc(50% * var(--sh)), transparent); }
-.qn-h { display: flex; align-items: center; margin-bottom: 8px; }
-.qn-h b { font-size: 13.5px; font-weight: 600; }
-.qn-x { width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; background: none; color: var(--tx3); cursor: pointer; padding: 0; }
-.qn-x:hover { background: var(--bg3); color: var(--tx); }
-.qn-ta { display: block; width: 100%; min-height: 72px; resize: none; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg2); color: var(--tx); font: 14px/1.45 var(--font); outline: none; overflow-y: auto; scrollbar-width: none; }
-.qn-ta::-webkit-scrollbar { display: none; }
-.qn-ta:focus { border-color: var(--run); }
-.qn-row { display: flex; align-items: center; gap: 6px; margin-top: 10px; min-width: 0; }
-.qn-pill { display: inline-flex; align-items: center; gap: 6px; height: 30px; max-width: 130px; padding: 0 9px; border: 0; border-radius: 8px; background: var(--bg3); color: var(--tx2); font: 500 12.5px var(--font); cursor: pointer; flex: 0 1 auto; min-width: 0; }
-.qn-pill:hover { color: var(--tx); }
-.qn-pill .dot { width: 7px; height: 7px; }
-.qn-pl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qn-row .seg { flex: none; }
-.qn-go { width: 32px; height: 32px; }
-.qn-go[disabled] { opacity: .5; cursor: default; }
-.qn-msg { margin-top: 8px; font-size: 12.5px; color: var(--tx3); }
-.qn-msg:empty { display: none; }
-.qn-msg.err { color: var(--err); }
-@media (max-width: 899px) { .qn-pill, .qn-x { min-height: 44px; } .qn-go { width: 44px; height: 44px; } }
 .menu .menu-title { overflow-wrap: anywhere; padding: 8px 10px 4px; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; font-weight: 600; color: var(--tx3); }
 
 /* Overlays (spec 5.6 item 14, components.js): the scrim [.ovl] holds a sheet [.sheet] or a dialog [.ndlg]; 16px from every edge, so a sheet fits a phone with 16px margins */
@@ -284,30 +259,11 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .srow-m.ready { color: var(--accl); font-weight: 600; }
 .srow--ready .srow-t { color: var(--tx); font-weight: 600; }
 
-/* the / menu of a chat composer (ui/slash.js): a panel joined to the top of the composer, same width and one outline, one line per command; about eight rows show */
+/* the chat composer is the anchor of its @ and / menus [.cmenu] */
 .composer { position: relative; }
-.composer--sl { border-top-left-radius: 0; border-top-right-radius: 0; border-top-color: var(--line); }
-.tqueue-host:not([hidden]) + .composer > .sl { bottom: 100%; }
-.sl { position: absolute; left: -1.5px; right: -1.5px; bottom: calc(100% + 1.5px); z-index: 20; display: flex; flex-direction: column; max-height: min(300px, 45vh);
-  background: var(--bg2); border: 1.5px solid var(--line2); border-bottom: 0; border-radius: var(--r-l) var(--r-l) 0 0; overflow: hidden;
-  box-shadow: 0 -10px 24px color-mix(in srgb, var(--shade) calc(25% * var(--sh)), transparent); animation: sl-in .12s ease-out; }
-@keyframes sl-in { from { opacity: 0; transform: translateY(4px); } }
-@media (prefers-reduced-motion: reduce) { .sl { animation: none; } }
-.sl-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 2px; display: flex; flex-direction: column; scrollbar-width: thin; }
-.sl-row { flex: none; display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--tx); text-align: left; cursor: pointer; font: 13px var(--font); }
-.sl-row.on, .sl-row:hover { background: var(--bg3); }
-.sl-n { flex: none; font-family: var(--mono); font-size: 12.5px; font-weight: 600; }
-.sl-row.off .sl-n { color: var(--tx2); }
-.sl-w { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--tx3); }
-.sl-row.on .sl-w { color: var(--tx2); }
-.sl-b { flex: none; font-size: 10.5px; line-height: 17px; padding: 0 7px; border-radius: 999px; background: var(--bg1); color: var(--tx3); }
-.sl-b--warn { color: var(--warn); } .sl-b--acc { color: var(--accl); } .sl-b--skill { color: var(--skill); }
-.sl-empty { padding: 10px; font-size: 12px; color: var(--tx3); }
-.sl-foot { flex: none; display: flex; justify-content: space-between; padding: 4px 14px 6px; font-size: 11px; color: var(--tx3); }
-@media (pointer: coarse) { .sl-row { min-height: 44px; } }
 /* the "move to project" box (ui/projectPicker.js): small, a search field over four project rows that scroll */
-.ppk { position: fixed; z-index: 60; width: 220px; padding: 6px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg2); box-shadow: 0 10px 28px color-mix(in srgb, var(--shade) calc(50% * var(--sh)), transparent); display: flex; flex-direction: column; gap: 4px; }
-.ppk-h { padding: 2px 6px 2px; font-size: 11.5px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ppk { background: var(--bg1); width: 236px; position: fixed; z-index: 60; padding: 6px; border: 1px solid var(--line2); border-radius: 10px; box-shadow: 0 10px 28px color-mix(in srgb, var(--shade) calc(50% * var(--sh)), transparent); display: flex; flex-direction: column; gap: 5px; }      /* concept surface (R11) */
+.ppk-h { padding: 2px 4px 0; font-size: 11px; letter-spacing: var(--t-cap-ls); text-transform: uppercase; font-weight: 600; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ppk-q { height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg0); color: var(--tx); font: 12.5px var(--font); outline: none; }
 .ppk-q:focus { border-color: var(--acc); }
 .ppk-list { max-height: 120px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; scrollbar-width: thin; }      /* four 30px rows show, the rest scroll */
@@ -319,3 +275,31 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .ppk-cur { flex: none; color: var(--accl); font-size: 12px; }
 @media (hover: none) { .ppk-q { height: 44px; font-size: 16px; } .ppk-row { height: 44px; } .ppk-list { max-height: 176px; } .srow { -webkit-touch-callout: none; } }      /* touch: 44px rows, four of them show; 16px stops iOS zooming into the field; no link callout on a long press */
 .ppk-none { padding: 8px; font-size: 12px; color: var(--tx3); }
+
+/* ---- Shared pieces that started in an area stylesheet and were moved here (R22) */
+/* the @ and / menus of a composer (ui/composerMenu.js, from composer.css) */
+/* the menu [concept .menu .mh .mi]: one box above the composer (below it on a screen with no room above), grouped rows */
+.cmenu { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 6px); z-index: 30; display: grid; gap: 1px; align-content: start; max-height: 260px; overflow-y: auto; overscroll-behavior: contain; padding: 6px; background: var(--bg1); border: 1px solid var(--line2); border-radius: 10px; box-shadow: 0 10px 30px var(--shadow); scrollbar-width: thin; }
+.cmenu.down { bottom: auto; top: calc(100% + 6px); }
+.cmenu .mg { display: grid; gap: 1px; }
+.cmenu .mh { padding: 4px 8px 2px; font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--tx3); }
+.cmenu .mh small { font-size: 11px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.cmenu .mi { display: flex; align-items: center; gap: 10px; min-height: 28px; padding: 4px 8px; border-radius: 6px; font-size: 12.5px; color: var(--tx); cursor: pointer; }
+.cmenu .mi.on, .cmenu .mi:hover { background: var(--bg3); }
+.cmenu .mi b { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.cmenu .mi span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx3); }
+.cmenu .mi.on span { color: var(--tx2); }
+.cmenu .mi.off b { color: var(--tx2); }
+.cmenu .mi-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+.cmenu .mi-b { flex: none; padding: 0 7px; border-radius: var(--r-pill); background: var(--bg2); color: var(--tx2); font: normal 500 10.5px/17px var(--font); }
+.cmenu .mi-b.warn { background: var(--warnbg); color: var(--warn); }
+.cmenu .mempty, .cmenu .mfoot { padding: 8px; font-size: 12px; color: var(--tx3); }
+@media (max-width: 899px) {
+  .cmenu { left: 0; right: 0; max-height: min(320px, 50vh); }
+  .cmenu .mi { min-height: 44px; }
+}
+@media (pointer: coarse) { .cmenu .mi { min-height: 44px; } }
+/* a row of chips and buttons [concept .chipsrow] (from fleet.css and sidebar.css) */
+.chipsrow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
+/* the project square in a page header [.hd-sq] (from sidebar.css) */
+.hd-sq { width: 10px; height: 10px; flex: none; border-radius: 3px; background: var(--tx3); }

@@ -27,6 +27,15 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Changed
 
+- **A new look for the whole console.** Every screen is redrawn to one design: new colour tokens with a green accent and a light theme beside the dark one (six accent presets or your own colour in Settings › General), 8 px buttons, 12 px cards and 14 px sheets, and one set of pills, tags, cards, banners, sheets, menus, dialogs and toasts shared by every screen.
+  - **Sidebar**: Fleet, Library and Memory on top, then Machines, Chats (the newest 8) and Projects (3 chats each), every section folding; search with Ctrl/⌘K. Below 900 px it is a drawer.
+  - **A chat**: one header with the project, account, model, mode, status, Stop (or Esc), Split and Details, and a Chat | Terminal switch. Questions and permission prompts are cards joined to the composer, and each reason a chat stopped has its own banner. The composer's @, / and Attach buttons open grouped menus and an Attach sheet. `/btw <question>` asks Claude Code a side question while its turn runs: Byx types it into the chat's own terminal and shows Claude Code's answer.
+  - **Details** has five tabs (Context, Files, Browser, Terminals, Process) and is a drawer below 1100 px.
+  - **New chat** lists chats to pick up and the CLIs on this Server; the folder and project pickers are new. The split view's **+** opens a short list of chats or a quick new chat.
+  - **On a phone** the Chat | Terminal switch and the 12 terminal keys are 44 px, and a small composer types into the terminal.
+  - **Fleet**, **Library** and **Memory** are rewritten: counts on top, agents by state, project or account, two-step Stop all and Kill; Library tabs with counts and a tick tree for where an item applies; Memory in columns with a history and a save-conflict message.
+  - **Settings** is one page with sections: This app (General, Accounts, Shared setup, Other providers, Notifications), Connections (Servers or Server usage), Safety (Sign-in and security, Approvals and audit, with the panic switch) and About (Updates). The Security page and the Server usage page moved here; `#/security` opens Approvals and audit.
+  - The Earlier chat page, What's new (the bolt in the sidebar footer), the synced chat page and the sign-in pages (unlock, second factor, authenticator setup) match the console. Every list has an empty state, and a lost connection shows "Not connected to the server. Try again in a moment." over every screen.
 - On Linux, a new install keeps its data in `$XDG_STATE_HOME/byx` (`~/.local/state/byx`) instead of `data/` in the repo. An install that already has `data/`, or sets `BYX_DATA`, keeps it.
 - The terminals folder follows `BYX_DATA` (it stayed in the repo before). An older install with chats in `data/terminals` keeps using it until the new folder exists.
 - The default projects folder on Linux is `~/projects`, else `~/src`, else `~/Documents/github`, else your home folder.

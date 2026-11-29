@@ -23,23 +23,6 @@
 .pvx { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: var(--bg3); color: var(--tx); display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
 .composer--hero .ta { min-height: 54px; }
 
-/* ---- the @ and / menus [concept .menu .mh .mi]: one box above the composer (below it on a screen with no room above), grouped rows */
-.cmenu { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 6px); z-index: 30; display: grid; gap: 1px; align-content: start; max-height: 260px; overflow-y: auto; overscroll-behavior: contain; padding: 6px; background: var(--bg1); border: 1px solid var(--line2); border-radius: 10px; box-shadow: 0 10px 30px var(--shadow); scrollbar-width: thin; }
-.cmenu.down { bottom: auto; top: calc(100% + 6px); }
-.cmenu .mg { display: grid; gap: 1px; }
-.cmenu .mh { padding: 4px 8px 2px; font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--tx3); }
-.cmenu .mh small { font-size: 11px; font-weight: 500; letter-spacing: 0; text-transform: none; }
-.cmenu .mi { display: flex; align-items: center; gap: 10px; min-height: 28px; padding: 4px 8px; border-radius: 6px; font-size: 12.5px; color: var(--tx); cursor: pointer; }
-.cmenu .mi.on, .cmenu .mi:hover { background: var(--bg3); }
-.cmenu .mi b { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.cmenu .mi span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx3); }
-.cmenu .mi.on span { color: var(--tx2); }
-.cmenu .mi.off b { color: var(--tx2); }
-.cmenu .mi-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
-.cmenu .mi-b { flex: none; padding: 0 7px; border-radius: var(--r-pill); background: var(--bg2); color: var(--tx2); font: normal 500 10.5px/17px var(--font); }
-.cmenu .mi-b.warn { background: var(--warnbg); color: var(--warn); }
-.cmenu .mempty, .cmenu .mfoot { padding: 8px; font-size: 12px; color: var(--tx3); }
-
 /* ---- the mini form [.comp.mini]: a phone and a split window keep "+", the text, the chips and Send; @, / and the hint go (typing @ or / still opens the menus) */
 .mwin .composer .c-at, .mwin .composer .c-sl, .mwin .composer .chint, .mwin .composer .c-attl { display: none; }
 
@@ -53,10 +36,7 @@
   .cbar > .c-att { width: 44px; height: 44px; min-width: 44px; padding: 0; font-size: 18px; }
   .tchat .composer .cbar > .c-att { order: 1; }
   .ta { min-height: 44px; font-size: 16px; }
-  .cmenu { left: 0; right: 0; max-height: min(320px, 50vh); }
-  .cmenu .mi { min-height: 44px; }
 }
-@media (pointer: coarse) { .cmenu .mi { min-height: 44px; } }
 /* ---- attach picker (modal) */
 .modal--picker { width: min(520px, 100%); max-height: min(680px, 100%); }
 .pk { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 4px 0; }

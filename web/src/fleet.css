@@ -12,8 +12,6 @@
 .fl-msg { flex: none; margin: 10px 20px 0; padding: 8px 12px; border-radius: var(--r-s); background: var(--bg2); color: var(--warn); font-size: 13px; }
 .fl-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 20px 28px; display: grid; gap: 16px; align-content: start; }
 .fl-p { margin: 0; font-size: 12.5px; color: var(--tx3); }
-/* a row of chips and buttons (concept .chipsrow; a new primitive here, listed for R22 to move to components.css) */
-.chipsrow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
 .sec .chk { text-transform: none; letter-spacing: 0; font-weight: 500; }
 .chk { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; color: var(--tx2); cursor: pointer; }
 .fl-accept .switch { flex: none; }

@@ -189,9 +189,11 @@ test("stylesheet: the composer, its menus and the mini form come from tokens; 44
   const css = fs.readFileSync(path.join(ROOT, "web", "src", "composer.css"), "utf8");
   assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(/i.test(css), "no colour literals in composer.css");
   assert.match(css, /\.composer, \.comp \{ position: relative;[^}]*border-radius: 14px; background: var\(--bg1\)/);
-  assert.match(css, /\.cmenu \{ position: absolute;[^}]*bottom: calc\(100% \+ 6px\)/);
-  assert.match(css, /\.cmenu\.down \{ bottom: auto; top: calc\(100% \+ 6px\)/);
+  const menus = fs.readFileSync(path.join(ROOT, "web", "src", "components.css"), "utf8");      // R22 moved the @ and / menus [.cmenu] into components.css
+  assert.match(menus, /\.cmenu \{ position: absolute;[^}]*bottom: calc\(100% \+ 6px\)/);
+  assert.match(menus, /\.cmenu\.down \{ bottom: auto; top: calc\(100% \+ 6px\)/);
+  assert.match(menus.slice(menus.indexOf(".cmenu {")), /@media \(max-width: 899px\) \{\n  \.cmenu [^}]*\}\n  \.cmenu \.mi \{ min-height: 44px; \}/);
   const phone = css.slice(css.indexOf("@media (max-width: 899px)"));
-  assert.match(phone, /\.cmenu \.mi \{ min-height: 44px; \}/); assert.match(phone, /\.composer \.send \{ width: 44px; height: 44px; \}/); assert.match(phone, /\.cbar > \.c-att \{ width: 44px; height: 44px;/);
+  assert.match(phone, /\.composer \.send \{ width: 44px; height: 44px; \}/); assert.match(phone, /\.cbar > \.c-att \{ width: 44px; height: 44px;/);
   assert.match(phone, /\.composer \.c-at, \.composer \.c-sl, \.composer \.chint, \.composer \.c-attl \{ display: none; \}/, "the mini form drops @, / and the hint");
 });

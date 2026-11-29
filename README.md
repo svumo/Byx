@@ -21,7 +21,7 @@
 <p align="center"><sub>Windows 11 &nbsp;|&nbsp; Node.js 24 &nbsp;|&nbsp; MIT licence &nbsp;|&nbsp; Unofficial, not affiliated with Anthropic, GitHub or OpenAI</sub></p>
 
 <p align="center">
-  <img src="docs/images/split-view.png" alt="Byx split view: three chats side by side. One is running, one is waiting for a permission answer, one has finished." width="900">
+  <img src="docs/images/split-view.png" alt="Byx split view: three chats side by side. One is running, one is waiting for a permission answer, one is idle." width="900">
 </p>
 
 You start a big job with Claude Code at your desk, then you have to leave. Halfway through, it stops and asks whether it may run a command. Normally it would sit there until you got back.
@@ -52,13 +52,13 @@ All screenshots use made-up data.
 
 **Fleet.** Every agent on the machine, grouped by project or by account, with a Stop button on each card and **Stop all live** at the top. Sessions running outside Byx are marked, and you can take them over or stop them.
 
-<p align="center"><img src="docs/images/fleet.png" alt="The Fleet page: agent cards grouped by project, each with a Stop button, filters for live and needs-you, and Stop all live" width="900"></p>
+<p align="center"><img src="docs/images/fleet.png" alt="The Fleet page: counts of chats that need you, are working and are ready, the machines, and every agent by state with its project, account and an Open or Answer button" width="900"></p>
 
 **New chat and your phone.** Describe the task, pick Agent or Plan, the model, the account and the folder, and go. On a phone you get the same chats, with the approval right under your thumb. Add Byx to your home screen and it opens like an app.
 
 <table>
   <tr>
-    <td width="68%" valign="top"><img src="docs/images/new-chat.png" alt="The New chat screen: a task box with Agent and Plan, a model picker, an account picker and a folder picker"></td>
+    <td width="68%" valign="top"><img src="docs/images/new-chat.png" alt="The New chat screen: a task box with Agent and Plan, a model picker, an account picker, the folder, a list of chats to pick up and the CLIs on this Server"></td>
     <td width="32%" valign="top"><img src="docs/images/phone.png" alt="Byx on a phone: a chat with a permission card offering Allow once, Allow for this task and Deny"></td>
   </tr>
 </table>
