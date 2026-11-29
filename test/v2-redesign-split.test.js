@@ -192,7 +192,7 @@ test("window chrome: header with the hint, Attach a chat and Exit split; panel t
   assert.ok(mx.includes("cb.onTabAdd(e.currentTarget, mux.focus)"), "+ Attach a chat opens the popover for the focused window");
   assert.ok(mx.includes('role: "tablist", "aria-label": "What this window shows"') && mx.includes("ArrowRight: 1, ArrowLeft: -1, Home:") && mx.includes('tabindex: t === tab ? "0" : "-1"'), "the panel tabs are a tab list with arrow keys");
   assert.ok(mx.includes("winMeta(") && mx.includes("ptag(m.project.name") && mx.includes("acct(m.account.id"), "the project tag and account chip");
-  assert.match(css, /^\.mwin--focus \{ border-color: var\(--acc\); \}/m);
+  assert.match(css, /^\.mwin--focus \{ border-color: color-mix\(in srgb, var\(--acc\) 35%, var\(--line2\)\); \}/m, "the focused window: a faint accent tint, not the full accent");
   assert.match(css, /^\.mux-grid \{[^\n]*padding: 6px; background: var\(--bg2\)/m);
   assert.match(css, /^\.mwin \{[^\n]*border: 1px solid var\(--line\); border-radius: 10px/m);
   assert.match(css, /@media \(max-width: 1099px\) \{\n  \.mux-grid \{ display: block;/);

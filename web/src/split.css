@@ -23,7 +23,7 @@
 .mux--resizing { user-select: none; }
 .mux--resizing .mwin-body { pointer-events: none; }
 .mwin { position: relative; min-width: 280px; min-height: 220px; display: flex; flex-direction: column; box-sizing: border-box; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg0); }
-.mwin--focus { border-color: var(--acc); }      /* the focused window: the one the route, the sidebar highlight and the keyboard follow */
+.mwin--focus { border-color: color-mix(in srgb, var(--acc) 35%, var(--line2)); }      /* the focused window: the one the route, the sidebar highlight and the keyboard follow */
 .mwin-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; column-gap: 4px; padding: 0; border-bottom: 1px solid var(--line); background: var(--bg1); }
 /* the chats attached to a window: browser-style tabs, + to attach another */
 .mwin-ctabs { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 128px);      /* room for + and the close button on the same row, and at least 48px of empty bar to grab the window by: the tabs scroll instead */ box-sizing: border-box; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 5px 0 0 6px; cursor: grab; }
