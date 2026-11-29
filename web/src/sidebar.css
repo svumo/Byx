@@ -179,12 +179,18 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 .ph--earlier .ph-t { color: var(--tx2); }
 .srow--earlier .srow-t { color: var(--tx2); }
 .chat--earlier { display: flex; flex-direction: column; min-width: 0; }
-.earlier-banner { flex: none; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 10px 20px; border-bottom: 1px solid var(--line); background: var(--bg2); }
-.earlier-text { flex: 1 1 280px; margin: 0; color: var(--tx2); font-size: 13px; line-height: 1.5; }
-.earlier-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* R19 (spec 6.10, 6.12; concepts #earlier, #synced): the read-only pages use the redesign's page header [.hd]; the synced one adds its banner card [.sbanner] */
+.earlier-hd .hd-t, .synced-hd .hd-t { align-items: center; }
+.hd-sq { width: 10px; height: 10px; flex: none; border-radius: 3px; background: var(--tx3); }
+.chipsrow { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.sbanner { flex: none; display: grid; gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--bg1); }
+.sbanner p { margin: 0; max-width: 84ch; color: var(--tx2); font-size: 12.5px; line-height: 1.5; }
+.sbanner button.tag { font-size: 12px; padding: 3px 9px; }
+.earlier-close { margin: 16px auto 8px; color: var(--tx3); font-size: 12.5px; line-height: 1.5; }
+.log > .note.synced-cap, .log > .note.earlier-cap { margin: 0 auto 10px; padding: 0; background: none; color: var(--tx3); font-size: 12.5px; }
 .earlier-err { flex: none; padding: 8px 20px; color: var(--err); font-size: 13px; }
 .earlier-err--wait { color: var(--tx2); }
-@media (max-width: 899px) { .earlier-banner { padding: 10px 12px; } .earlier-actions { width: 100%; } .earlier-actions .btn { flex: 1 1 auto; } .earlier-err { padding: 8px 12px; } }
+@media (max-width: 899px) { .sbanner { padding: 10px 12px; } .sbanner-acts .btn { flex: 1 1 auto; } .earlier-err { padding: 8px 12px; } .earlier-hd .acts { margin-left: 0; } }
 /* calmer sidebar: the open chat is a soft fill */
 .sb-new { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }      /* a narrow sidebar never pushes the words past the edge */
 .srv--static { cursor: default; }

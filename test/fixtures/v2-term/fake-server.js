@@ -237,6 +237,12 @@ const server = http.createServer(async (req, res) => {
   if (p === "/api/library") return json(res, 200, { ok: true, root: HOME_ + "\\lib", exists: false, installed: false, counts: {}, items: [] });
   if (p === "/api/stepup") return json(res, 200, { ok: true, enabled: false, unlocked: true, csrf: "" });      // no second factor here
   if (p === "/api/v2/earlier-chats") return json(res, 200, { ok: true, chats: [] });
+  // R19: one earlier chat and one synced record, read by id only (the lists stay empty, so the sidebar and Fleet draw as before): #/earlier/demo-earlier, #/synced/<id>
+  const DEMO_MSGS = [{ role: "user", content: "how should the inbox decide which project a message belongs to" },
+    { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "Read", arguments: { file_path: "notes/routing.md" } }] }, { role: "toolResult", toolCallId: "c1", content: [{ type: "text", text: "(notes)" }] },
+    { role: "assistant", content: [{ type: "text", text: "Use a short description and a few keywords per project. A message that matches one project well goes there; anything unclear waits for you to pick." }] }];
+  if (p === "/api/v2/earlier-chats/demo-earlier") return json(res, 200, { ok: true, chat: { id: "demo-earlier", name: "Inbox routing rules", cwd: "/home/you/projects/notes", model: "claude-opus", at: t0(60 * 24 * 40), messages: DEMO_MSGS, truncated: false } });
+  if (p === "/api/v2/synced/record") return json(res, 200, { ok: true, chat: { deviceId: "desk-pc-01", deviceName: "Desk PC", paired: true, cli: "claude", sid: "4f2a0000-0000-4000-8000-000000000001", name: "Top bar and window buttons", title: "Top bar and window buttons", cwd: "/home/you/projects/demo-app", model: "claude-opus", lastActiveAt: t0(120), ended: false, messages: DEMO_MSGS, truncated: true } });
   if (p === "/fake/reset" && CAP) { orphans = [{ name: "byx-t9", pid: 7001, id: "t9" }]; return json(res, 200, { ok: true }); }      // a driver checking several widths puts the orphan back
   if (p.startsWith("/v2/") || p.startsWith("/vendor/") || p.startsWith("/fonts/") || /^\/(icon\.svg|icon-\d+\.png|apple-touch-icon\.png|brand\/[\w.-]+\.svg)$/.test(p)) {
     const file = path.normalize(path.join(ROOT, p === "/v2/" ? "v2/index.html" : p));

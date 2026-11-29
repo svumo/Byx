@@ -60,17 +60,15 @@
 .set-read { font-size: 12px; color: var(--tx3); }
 .set-prev { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg1); }
 
-/* ---- changelog */
-.changelog { max-width: 640px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 14px; }
-.cl-day { display: flex; flex-direction: column; gap: 8px; }
-.cl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.cl-item { display: grid; grid-template-columns: 96px 1fr auto; align-items: baseline; gap: 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg1); line-height: 1.45; }
-.cl-kind { font-size: 11.5px; font-weight: 600; color: var(--tx3); }
-.cl-kind--new { color: var(--live); }
-.cl-kind--fix { color: var(--warn); }
-.cl-text { color: var(--tx); overflow-wrap: anywhere; }
-.cl-pr { font-size: 11.5px; color: var(--tx3); }
-@media (max-width: 520px) { .cl-item { grid-template-columns: 1fr auto; } .cl-kind { grid-column: 1 / -1; } }
+/* ---- What's new (R19, spec 6.11, concept #changelog): one card list, one row per day */
+.changelog { max-width: 720px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 12px; }
+.cl-card .li { grid-template-columns: minmax(0, 1fr); }
+.cl-card .li b { font-weight: 600; }
+.cl-card .li .li-t small { overflow: visible; text-overflow: clip; white-space: normal; }      /* the day's line wraps (newchat.css clips other item rows to one line) */
+.cl-sum { display: block; margin-top: 2px; color: var(--tx2); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.cl-pr { color: var(--tx3); font-family: var(--mono); font-size: 11.5px; }
+.cl-gen { margin: 0; color: var(--tx3); font-size: 12px; }
+.page--changelog .page-body { padding: 18px 20px 28px; }
 
 /* Settings > Accounts > Other providers (ui/providers.js) */
 .prov { display: flex; flex-direction: column; gap: 10px; }
