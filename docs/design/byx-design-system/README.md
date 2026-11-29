@@ -1,8 +1,8 @@
 # Byx design system
 
-> **White surfaces, pure-black ink, one thin green.** A calm, capsule-shaped UI for a web remote control of your own Claude Code terminals.
+> **Calm warm surfaces, near-black ink, the Byx green as the accent.** A quiet UI for a web remote control of your own Claude Code terminals.
 
-This folder holds the design tokens, the bundled fonts, the Byx mark and a few static preview cards. The tokens the app really serves are in `public/design/tokens.css` (the same values, with font paths that point at `/fonts/`). The v2 console in `web/` keeps its own token file in `web/src/tokens.css`.
+This folder holds the design tokens, the bundled fonts, the Byx mark and a few static preview cards for mocks. The v2 console's real tokens are in `web/src/tokens.css` (the redesign concept's values); `public/design/tokens.css` (the unlock and 2fa pages) keeps its older values until the redesign's R20.
 
 ---
 
@@ -10,7 +10,7 @@ This folder holds the design tokens, the bundled fonts, the Byx mark and a few s
 
 | What | Path | Role |
 |---|---|---|
-| Tokens | [`colors_and_type.css`](colors_and_type.css) | Every token, light and dark, plus the `.ds-*` component classes. Same values as `public/design/tokens.css`; its `@font-face` blocks point at the bundled fonts. |
+| Tokens | [`colors_and_type.css`](colors_and_type.css) | Every token, light and dark, plus the `.ds-*` component classes, following `web/src/tokens.css`; its `@font-face` blocks point at the bundled fonts. |
 | Fonts | [`fonts/`](fonts/) | Inter and JetBrains Mono (woff2, SIL OFL 1.1), declared in `colors_and_type.css`. |
 | Logo files | [`assets/`](assets/) | The Byx mark and the app icon (copies of `public/brand/`). |
 | Preview cards | [`preview/`](preview/) | Static HTML, one idea per card: brand mark, light and dark theme, neutrals, the single green, status colours, type scale, mono and metrics, buttons, inputs and pills, radii and shadows. `_card.css` is shared chrome, not a card. |
@@ -21,10 +21,10 @@ The previews load `colors_and_type.css` and nothing else, so they open straight 
 
 ## Principles
 
-1. **Quiet by default.** White surfaces, near-black ink, hairline borders, very soft shadows. Colour is the exception.
-2. **One green: `#2bd373`.** Use it thin: ticks and status dots only. Buttons (including Approve), the focus ring, toggles and text are ink, never green. Chips, tints and fills are neutral. Do not add other greens, ramps or gradients.
-3. **Capsules.** Buttons, inputs and pills use a fully rounded (`999px`) radius. Cards use 14px (`--radius-lg`) and nav items 10px (`--radius`).
-4. **Primary actions are black.** `.ds-btn--primary` is a solid black capsule with white text (white on near-black in dark). `.ds-btn--accent` is the Approve button: an ink outline, not a green fill.
+1. **Quiet by default.** Warm off-white (or near-black) surfaces, near-black ink, hairline borders, soft shadows. Colour is the exception.
+2. **The accent is the Byx green.** It marks actions, selection and links: the bright `#2bd373` in dark (ink text on it), the logo's darker `#1b8046` in light (white text on it), links and the focus ring `#187440` on light. Status colours (running, idle, needs you, failed, ready) never come from the accent.
+3. **Radii.** Buttons and fields 8px (`--radius-sm`), cards 12px (`--radius`), sheets 14px (`--radius-lg`), pills and tags fully round (`--radius-pill`).
+4. **Primary actions are accent-filled.** `.ds-btn--primary` (and `.ds-btn--accent`, the Approve button) is the accent with its text colour (`--accent-deep`), 600 12.5px.
 5. **No background grids or gradient text.** Surfaces are plain.
 6. **Plain type.** Inter for text, JetBrains Mono for anything that names a thing (paths, ids, commands, model names, durations). The name "Byx" is always set in Space Grotesk Bold (the `.byx` class).
 
@@ -40,7 +40,7 @@ The previews load `colors_and_type.css` and nothing else, so they open straight 
 | Accent | `--accent`, `--accent-strong`, `--accent-deep`, `--accent-tint`, `--accent-tint-2`, `--accent-glow` |
 | Status | `--status-online` (the green), `--status-warning`, `--status-error`, `--status-info`, `--status-inactive`, each with a `-bg` tint |
 
-Success text is ink, not green: green lives in the dot or tick beside it. Set `data-theme="dark"` on `<html>` for the dark theme; the same names re-map to near-black surfaces and light ink.
+Success text is ink: the running green lives in the dot or pill beside it. Set `data-theme="dark"` on `<html>` for the dark theme; the same names re-map to near-black surfaces and light ink.
 
 ## Typography
 
@@ -48,7 +48,7 @@ Inter (100 to 900) for UI and body, JetBrains Mono (100 to 800) for code and met
 
 ## Space, shape, depth, motion
 
-Space is a 4px base (`--space-1` to `--space-32`). Radii: `--radius-xs` 4, `--radius-sm` 6, `--radius` 10, `--radius-lg` 14, `--radius-xl` 20, `--radius-pill` 999. Shadows: `--shadow-card`, `--shadow-pop`, `--shadow-button`; `--ring-focus` is the neutral focus ring. Motion: `--ease-swift`, `--ease-standard`, `--dur-fast`, `--dur-base`, `--dur-slow`.
+Space is a 4px base (`--space-1` to `--space-32`). Radii: `--radius-xs` 4, `--radius-sm` 8, `--radius` 12, `--radius-lg` 14, `--radius-xl` 20, `--radius-pill` 999. Shadows: `--shadow-card`, `--shadow-pop`, `--shadow-button`; `--ring-focus` is the focus ring (a gap, then the accent's link colour). Motion: `--ease-swift`, `--ease-standard`, `--dur-fast`, `--dur-base`, `--dur-slow`.
 
 ## Components
 

@@ -1,14 +1,14 @@
 ---
 name: byx-design
-description: Use this skill to generate interfaces and assets in the Byx look (white surfaces, pure-black ink, one thin green, capsule controls) for production code, throwaway prototypes or static design mocks.
+description: Use this skill to generate interfaces and assets in the Byx look (calm warm surfaces, near-black ink, the Byx green as the accent, 8px buttons) for production code, throwaway prototypes or static design mocks.
 user-invocable: true
 ---
 
 # Byx design skill
 
-Byx is a web remote control for your own Claude Code terminals. The look is **white surfaces, pure-black ink and one thin green (`#2bd373`)**, with capsule-shaped controls, plain surfaces (no background grid), Inter for text and JetBrains Mono for anything that names a thing (paths, ids, commands, model names). Light is the default; dark is opt-in via `data-theme="dark"`.
+Byx is a web remote control for your own Claude Code terminals. The look is **calm warm surfaces, near-black ink and the Byx green as the accent**: primary buttons are accent-filled (ink on `#2bd373` in dark, white on `#1b8046` in light), buttons and fields 8px, cards 12px, sheets 14px, pills fully round, plain surfaces (no background grid), Inter for text and JetBrains Mono for anything that names a thing (paths, ids, commands, model names). Dark and light both ship; `data-theme` picks one.
 
-The green is the only green. Use it thin (ticks and status dots only; the Approve button, focus ring, toggles and text are ink). Chips, tints and fills are neutral. Never add other greens, ramps or gradients.
+The accent marks actions, selection and links. Status colours (running green, idle grey, needs you amber, failed red, ready blue) are fixed and never come from the accent.
 
 ## Read before designing
 
@@ -24,11 +24,11 @@ For visual artifacts (mocks, throwaway prototypes):
 - Output static HTML for the person to view.
 
 For production code in this repository:
-- The served tokens are `public/design/tokens.css` (security pages) and `web/src/tokens.css` (the v2 console). Preserve existing props, element ids, event handlers and API calls: this is styling, not a rewrite.
+- The served tokens are `web/src/tokens.css` (the v2 console, the reference) and `public/design/tokens.css` (security pages, older values until the redesign's R20). Preserve existing props, element ids, event handlers and API calls: this is styling, not a rewrite.
 
 ## Rules to keep
 
 - The name "Byx" is always set in Space Grotesk Bold: `byxText()` in `web/src`, `byxHtml()` in the server-rendered pages.
 - No em dashes (U+2014) in user-facing text; use a comma, colon, full stop or brackets.
-- Primary buttons are solid black capsules; the Approve button is an ink outline, never a green fill.
+- Primary buttons (Approve too) are accent-filled with the accent's text colour; destructive actions use the warning tint and stay two-step.
 - Known issue: `.ds-btn` has no disabled style.

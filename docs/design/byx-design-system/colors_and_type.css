@@ -1,13 +1,17 @@
 /* ============================================================
    Byx design system (MIT)
 
-   The design tokens for Byx. public/design/tokens.css is the copy the
-   app serves; this file is the same tokens with the @font-face blocks
-   pointing at the bundled fonts in ./fonts/, so the preview cards and
-   mocks open straight from disk. Keep the two in step.
+   The design tokens for Byx, with the @font-face blocks pointing at
+   the bundled fonts in ./fonts/, so the preview cards and mocks open
+   straight from disk. The v2 console's real tokens are
+   web/src/tokens.css; public/design/tokens.css (the unlock and 2fa
+   pages) still has the older values until the redesign's R20.
 
-   White surfaces, pure-black ink, ONE green (#2bd373) used thin,
-   capsule UI. Dark theme is opt-in via <html data-theme="dark">.
+   Calm warm surfaces, near-black ink, the Byx green as the accent:
+   primary buttons are accent-filled (white text on the darker light
+   green #1b8046, ink text on #2bd373 in dark). Buttons and fields 8px,
+   cards 12px, sheets 14px, pills and tags fully round.
+   Dark theme via <html data-theme="dark">.
    ============================================================ */
 
 /* Bundled fonts (SIL OFL 1.1, see fonts/README.md). Relative paths
@@ -33,11 +37,11 @@
 [data-theme="light"] {
   /* ── Surfaces ─────────────────────────────────────── */
   --bg-base:        #ffffff;
-  --bg-tinted:      #fafaf9;   /* footer / sunken section bg */
-  --bg-canvas:      #fcfcfb;   /* the page behind the cards: a very soft off-white, so white cards and pills stand out */
+  --bg-tinted:      #eeece6;   /* footer / sunken section bg (the console's --bg2) */
+  --bg-canvas:      #f4f3ef;   /* the page behind the cards: the console's warm --bg0, so white cards and pills stand out */
   --surface:        #ffffff;
   --surface-raised: #ffffff;
-  --surface-sunken: #f6f6f5;   /* code blocks, search bars */
+  --surface-sunken: #eeece6;   /* code blocks, search bars */
   --surface-elevated: #ffffff;
 
   --pill-neutral:      #f4f4f3;
@@ -45,30 +49,30 @@
 
   /* ── Borders ──────────────────────────────────────── */
   --border-subtle: #ececec;
-  --border:        #e5e5e3;
-  --border-strong: #d4d4d2;
+  --border:        #e3e0d8;
+  --border-strong: #cfcbc1;
 
   /* ── Ink ──────────────────────────────────────────── */
-  --text-primary:   #0a0a0a;
-  --text-secondary: #525252;
-  --text-muted:     #7d7d7a;
+  --text-primary:   #1c1b19;
+  --text-secondary: #55534d;
+  --text-muted:     #64625c;
   --text-faint:     #a8a8a5;
   --text-inverse:   #ffffff;
   --text-success:   #0a0a0a;   /* green lives in dots and ticks, not text */
   --text-danger:    #b91c1c;
   --text-warn:      #92590a;
 
-  /* ── Accent: ONE green (#2bd373), used thin (ticks, dots, rings). Tints are neutral. ── */
-  --accent:        #2bd373;
-  --accent-strong: #2bd373;
-  --accent-deep:   #0a0a0a;    /* ink on top of the green */
-  --accent-tint:   #f4f4f3;
+  /* ── Accent: the Byx green. On light the logo's darker green, white text on it (4.97:1). ── */
+  --accent:        #1b8046;    /* primary button fill */
+  --accent-strong: #187440;    /* links, accent text, the focus ring (4.5:1 on every light surface) */
+  --accent-deep:   #ffffff;    /* text on a filled accent */
+  --accent-tint:   #e3f8ea;    /* selected or running wash */
   --accent-tint-2: #e5e5e3;
   --accent-glow:   rgba(0, 0, 0, 0.08);
 
   /* ── Status ───────────────────────────────────────── */
-  --status-online:     #2bd373;
-  --status-online-bg:  #f4f4f3;
+  --status-online:     #187440;
+  --status-online-bg:  #e3f8ea;
   --status-warning:    #d97706;
   --status-warning-bg: #fef3c7;
   --status-error:      #dc2626;
@@ -116,10 +120,10 @@
   --space-32: 128px;
 
   /* ── Radii ────────────────────────────────────────── */
-  --radius-xs:   4px;
-  --radius-sm:   6px;
-  --radius:      10px;
-  --radius-lg:   14px;
+  --radius-xs:   4px;    /* kbd, tiny tags */
+  --radius-sm:   8px;    /* buttons, fields, menus (menu items 6px) */
+  --radius:      12px;   /* cards, callouts */
+  --radius-lg:   14px;   /* sheets, the composer */
   --radius-xl:   20px;
   --radius-pill: 999px;
 
@@ -127,7 +131,7 @@
   --shadow-card:   0 1px 2px rgba(0,0,0,0.04);
   --shadow-pop:    0 16px 40px -12px rgba(0,0,0,0.10), 0 4px 12px -2px rgba(0,0,0,0.04);
   --shadow-button: 0 1px 2px rgba(0,0,0,0.10);
-  --ring-focus:    0 0 0 2px var(--bg-base), 0 0 0 4px var(--text-primary);   /* neutral: a gap, then ink; never a green glow */
+  --ring-focus:    0 0 0 2px var(--bg-base), 0 0 0 4px var(--accent-strong);   /* a gap, then the accent's link colour */
 
   /* ── Motion ───────────────────────────────────────── */
   --ease-swift:    cubic-bezier(0.32, 0.72, 0, 1);
@@ -172,8 +176,8 @@
 
   --accent:        #2bd373;
   --accent-strong: #2bd373;
-  --accent-deep:   #0a0a0a;
-  --accent-tint:   #1f1f1f;
+  --accent-deep:   #0a0a0a;    /* ink text on the bright green */
+  --accent-tint:   #16301f;
   --accent-tint-2: #2a2a2a;
   --accent-glow:   rgba(255, 255, 255, 0.15);
 
@@ -191,7 +195,7 @@
   --shadow-card:   0 0 0 1px rgba(255, 255, 255, 0.04);
   --shadow-pop:    0 24px 48px -12px rgba(0, 0, 0, 0.60), 0 4px 12px -2px rgba(0, 0, 0, 0.40);
   --shadow-button: 0 1px 2px rgba(0, 0, 0, 0.40);
-  --ring-focus:    0 0 0 2px var(--bg-base), 0 0 0 4px var(--text-primary);
+  --ring-focus:    0 0 0 2px var(--bg-base), 0 0 0 4px var(--accent-strong);
 }
 
 /* Light/dark switch: ThemeToggle.astro wraps it in a View Transition, so the browser crossfades a
@@ -221,7 +225,7 @@ code, pre, kbd { font: var(--type-mono); }
 .ds-card {
   background: var(--surface);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   box-shadow: var(--shadow-card);
 }
 
@@ -263,12 +267,12 @@ code, pre, kbd { font: var(--type-mono); }
   white-space: nowrap;
 }
 
-/* Buttons (capsule, black solid = primary on white) */
+/* Buttons (8px radius; primary = accent fill with its text colour) */
 .ds-btn {
   display: inline-flex; align-items: center; gap: 8px;
-  padding: 11px 20px;
-  font: 500 13.5px/1 var(--font-sans);
-  border-radius: var(--radius-pill);
+  padding: 9px 14px;
+  font: 600 12.5px/1 var(--font-sans);
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   cursor: pointer;
   transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast), transform 80ms;
@@ -278,11 +282,11 @@ code, pre, kbd { font: var(--type-mono); }
 .ds-btn:focus-visible { outline: none; box-shadow: var(--ring-focus); }
 
 .ds-btn--primary {
-  background: var(--text-primary);   /* ink fill, inverse text: black on white, white on near-black */
-  color: var(--text-inverse);
+  background: var(--accent);   /* accent fill: white on the darker green (light), ink on the bright green (dark) */
+  color: var(--accent-deep);
   box-shadow: var(--shadow-button);
 }
-.ds-btn--primary:hover { background: color-mix(in srgb, var(--text-primary) 90%, var(--bg-base)); }
+.ds-btn--primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--text-primary)); }
 
 .ds-btn--secondary {
   background: var(--pill-neutral);
@@ -303,15 +307,13 @@ code, pre, kbd { font: var(--type-mono); }
 }
 .ds-btn--ghost:hover { color: var(--text-primary); background: var(--pill-neutral); }
 
-/* .ds-btn.ds-btn--accent (two classes) so the outline beats globals.css's .ds-btn border reset. */
+/* The Approve button is a primary action: the same accent fill (two classes, so it beats the .ds-btn border reset). */
 .ds-btn.ds-btn--accent {
-  /* The Approve button: an ink outline. Not green. */
-  background: transparent;
-  color: var(--text-primary);
-  border-color: var(--text-primary);
-  font-weight: 600;
+  background: var(--accent);
+  color: var(--accent-deep);
+  border-color: transparent;
 }
-.ds-btn.ds-btn--accent:hover { background: var(--pill-neutral); }
+.ds-btn.ds-btn--accent:hover { background: color-mix(in srgb, var(--accent) 88%, var(--text-primary)); }
 
 /* Icon button, circular outline (like top-right avatar) */
 .ds-icon-btn {
@@ -330,7 +332,7 @@ code, pre, kbd { font: var(--type-mono); }
   padding: 11px 16px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   color: var(--text-primary);
   font: var(--type-body);
   transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
@@ -343,7 +345,7 @@ code, pre, kbd { font: var(--type-mono); }
 .ds-nav-item {
   display: flex; align-items: center; gap: 10px;
   padding: 8px 12px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   font: 500 13px var(--font-sans);
   color: var(--text-secondary);
   text-decoration: none;

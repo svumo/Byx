@@ -1,7 +1,7 @@
 // Destinations that are not built yet get an honest placeholder, and Settings has the accent colour picker.
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { PRESETS, tok, DEFAULT_ACCENT } from "../lib/accent.js";
+import { PRESETS, tok, DEFAULT_ACCENT, presetName } from "../lib/accent.js";
 import { createNotifyControl } from "./notifyControl.js";
 import { segmented, topbar, switchEl } from "../components.js";
 import { THEMES, LABELS } from "../lib/theme.js";
@@ -52,14 +52,17 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const providers = createProviders({});      // other providers (Settings): v2/custom-providers.js
   const provSec = h("div", { class: "set-sec" }, providers.el);
   function draw() {
-    const cur = getAccent(), t = tok(cur);
+    const mode = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";      // the swatches show the accent as this theme draws it
+    const cur = getAccent(), t = tok(cur, mode), custom = presetName(cur) === "Custom";
     appear.replaceChildren(
       h("h2", { class: "set-h" }, "Appearance"),
       h("p", { class: "set-p" }, "Theme. System follows your device and switches with it."),
       h("div", { class: "set-theme" }, segmented({ options: THEMES.map((v) => ({ value: v, label: LABELS[v] })), value: getTheme(), onChange: (v) => onTheme(v) })),
       h("p", { class: "set-p" }, "The accent colour is used for buttons, selection and links. Status colours never change: running is always green, idle grey, needs you amber, failed red."),
       h("div", { class: "swatches", role: "radiogroup", "aria-label": "Accent colour" },
-        ...PRESETS.map((p) => { const on = p.hex.toLowerCase() === cur.toLowerCase(); return h("button", { type: "button", class: "swatch" + (on ? " on" : ""), role: "radio", "aria-checked": String(on), title: p.name, onClick: () => { onAccent(p.hex); draw(); } }, h("span", { class: "sw", style: { background: tok(p.hex).acc } }), h("span", null, p.name)); })),
+        ...PRESETS.map((p) => { const on = p.hex.toLowerCase() === cur.toLowerCase(); return h("button", { type: "button", class: "swatch" + (on ? " on" : ""), role: "radio", "aria-checked": String(on), title: p.name, onClick: () => { onAccent(p.hex); draw(); } }, h("span", { class: "sw", style: { background: tok(p.hex, mode).acc } }), h("span", null, p.name)); }),
+        // a saved accent that is no longer a preset (one of the old nine, or set elsewhere) still applies and shows as Custom
+        ...(custom ? [h("button", { type: "button", class: "swatch on", role: "radio", "aria-checked": "true", title: "Custom " + cur }, h("span", { class: "sw", style: { background: t.acc } }), h("span", null, "Custom"))] : [])),
       h("div", { class: "set-read mono" }, "Using " + t.acc + " · " + (t.onAcc === "#ffffff" ? "white" : "ink") + " text contrast " + t.contrast + ":1" + (t.acc.toLowerCase() !== cur.toLowerCase() ? " (darkened from " + cur + " so text stays readable)" : "")),
       h("div", { class: "set-prev" }, h("button", { class: "btn btn--primary", type: "button" }, "Primary action"), h("span", { class: "pill pill--running" }, h("span", { class: "dot dot--running" }), "Running"), h("span", { class: "pill pill--idle" }, h("span", { class: "dot dot--idle" }), "Idle"),
         h("span", { class: "pill", style: { background: "var(--bg3)", color: "var(--warn)" } }, h("span", { class: "dot dot--needs" }), "Needs you"), h("span", { class: "pill", style: { background: "var(--bg3)", color: "var(--err)" } }, h("span", { class: "dot dot--failed" }), "Failed")),
