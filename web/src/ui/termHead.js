@@ -97,6 +97,7 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
   }
   function tick() {
     const s = v.summary(), running = !!s && s.status === "running";
+    if (running) { const rs = runningSince(v.doc().items); if (rs) since = rs; }      // the transcript may arrive after the header was drawn (a phone draws it first): use its start once known
     if (timer && (!running || !since)) { clearInterval(timer); timer = 0; }
     if (!runText || (timer && document.hidden)) return;       // a hidden page is not drawn: the next tick after it shows again catches up
     const t = running ? (since ? (v.narrow.matches ? "" : "Running · ") + duration(Date.now() - since) : "Running") : statusInfo(s && s.status).label;

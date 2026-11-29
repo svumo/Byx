@@ -36,7 +36,7 @@ function diffEl(d) {
     d.more ? h("div", { class: "tdiff-m" }, d.more + " more line" + (d.more > 1 ? "s" : "")) : null);
 }
 
-const dur = (ms) => (ms >= 60000 ? Math.floor(ms / 60000) + "m " + String(Math.round((ms % 60000) / 1000)).padStart(2, "0") + "s" : (ms / 1000).toFixed(ms >= 10000 ? 0 : 1) + "s");
+const dur = (ms) => (ms >= 3600000 ? Math.floor(ms / 3600000) + "h " + Math.floor((ms % 3600000) / 60000) + "m" : ms >= 60000 ? Math.floor(ms / 60000) + "m " + String(Math.round((ms % 60000) / 1000)).padStart(2, "0") + "s" : (ms / 1000).toFixed(ms >= 10000 ? 0 : 1) + "s");
 const glyph = (s) => (s.status === "error" ? "x" : s.status === "running" ? "…" : "✓");
 
 function stepEl(s, wasOpen) {

@@ -11,7 +11,6 @@ import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { relTime } from "../lib/group.js";
-import { byxText } from "../lib/brand.js";
 import { projColor } from "../lib/projColor.js";
 import { featureOn } from "../lib/features.js";
 import { typeLabel, filterNotes, noteCountText, sizeText, isDirty, slugFile, newNoteText, failText, TYPE_LABEL,
@@ -271,7 +270,7 @@ export function createClaudeMemory() {
     const status = [err ? h("div", { class: "lib-msg", role: "alert" }, err) : null, info ? h("div", { class: "lib-msg ok", role: "status" }, info) : null].filter(Boolean);
     if (tab === "wf") { put(body, wfBody()); return; }
     if (!hubs) { put(body, ...status, h("p", { class: "mm-empty" }, err ? "" : "Loading…")); return; }
-    if (!available) { put(body, ...status, empty({ title: "No memory store here", text: byxText("The memory store was not found on this host (expected ~/byx-memory, or the folder named by BYX_MEMORY).") })); return; }
+    if (!available) { put(body, ...status, empty({ title: "No memory store here", text: ["The memory store was not found on this host (expected ", h("code", null, "~/byx-memory"), ", or the folder named by ", h("code", null, "BYX_MEMORY"), ")."] })); return; }
     if (!hubs.length) { put(body, ...status, empty({ title: "No memory yet", text: "Notes appear here once a chat saves one." })); return; }
     put(body, ...status, h("div", { class: "mm-cols" + (note || adding ? " has-note" : "") }, hubsCol(), notesCol(), edCol()));
     const f = focusNext; focusNext = "";

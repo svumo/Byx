@@ -28,7 +28,7 @@
 .panel-tabs { display: flex; flex: 1; min-width: 0; gap: 0; padding: 10px 0 0 8px; overflow-x: auto; scrollbar-width: none; }      /* never overflows the page: a pane too narrow for its tabs scrolls them */
 /* R10 (spec 6.3): each pane's tabs are one full-width segmented tab list [.seg.seg--full]; the chosen tab is the raised one */
 .pane-h .panel-tabs.seg { flex: 1 1 auto; padding: 2px; gap: 2px; overflow: hidden; }
-.panel-tabs.seg .ptab { flex: 1 1 0; min-width: 0; padding: 0 2px; border: 0; font: 600 11.5px var(--font); color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel-tabs.seg .ptab { flex: 1 1 auto; min-width: 0; padding: 0 2px; border: 0; font: 600 11.5px var(--font); color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel-tabs.seg .ptab.on { color: var(--tx); }
 .panel-tabs.seg .ptab:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }      /* inset: the track clips anything outside it */
 .ptab[draggable="true"] { cursor: grab; }

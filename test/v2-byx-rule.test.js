@@ -15,7 +15,7 @@ const word = /\bbyx\b/i;
 const SLASH = String.fromCharCode(47), STAR = String.fromCharCode(42);
 const stripComments = (line) => line.split(SLASH + STAR).map((p, i) => (i === 0 ? p : p.slice(Math.max(0, p.indexOf(STAR + SLASH) + 2)))).join("").replace(new RegExp("(^|\\s)" + SLASH + SLASH + ".*$"), "$1");
 // a line may mention Byx when it goes through a helper, or the place cannot carry a font
-const OK = /byxText\(|byxHtml\(|class="byx"|<title>|document\.title|aria-label|title: "Byx"|alt="|alt=|["'`]byx[.:_]|x-byx|application\/x-byx/;       // the last three: storage keys, event names, the header and drag types are identifiers, never shown
+const OK = /byxText\(|byxHtml\(|class="byx"|<title>|document\.title|aria-label|title: "Byx"|alt="|alt=|["'`]byx[.:_]|x-byx|application\/x-byx|"~\/byx-/;       // the last four: storage keys, event names, the header and drag types, and a folder path ("~/byx-memory") are identifiers, never the name
 
 test("every visible Byx in the console and the server-rendered pages goes through byxText / byxHtml", () => {
   const bad = [];
