@@ -7,7 +7,7 @@ import { icon } from "../lib/icons.js";
 import { modal, button, switchEl } from "../components.js";
 import { reachable, needsCount, liveCount, statusText, statusDotClass, syncText, syncMark, machineOf, syncNeedsConfirm, syncConfirm } from "../lib/machines.js";
 
-export const LINKED_TITLE = "Servers";      // the section's title with Server switching on (ui/sidebarServers.js): This computer and the Linked Servers
+export const LINKED_TITLE = "Machines";      // the section's title (ui/sidebarServers.js, spec 6.1): This computer (This machine on a Server), its SSH hosts and, on Byx Desktop, the Linked Servers
 export const LINK_ITEM = { label: "Link a Server", value: "link", hint: "in Settings" };      // under + Add
 
 /** box: the Servers block. list: the Linked Servers (lib/machines.js). actions: { list(), retry(id), setSync(id, on, { backfill }), setImages(id, on), resumeSync(id), startChat(id, ssh), link() } (app.js). */

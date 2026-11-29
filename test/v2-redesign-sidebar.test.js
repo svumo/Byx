@@ -1,0 +1,231 @@
+// R6 (spec 6.1, concept #new / #phone / #states): the redesigned sidebar and app shell. The pure rules (lib/group.js, lib/sidebarPrefs.js, lib/layout.js) and the
+// sidebar itself built in the mini DOM (test/helpers/mini-dom.js): section order and fold, the cut-offs (8 recent, 3 per project), status words, the Link card rule,
+// Machines per mode, no private destination without the capability (test/helpers/private-gate.js), Ctrl/⌘K and Esc in the search box, the drawer wiring.
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs"), path = require("path");
+const { pathToFileURL } = require("url");
+const dom = require("./helpers/mini-dom.js");
+const gate = require("./helpers/private-gate.js");
+
+const ROOT = path.join(__dirname, "..");
+const lib = (f) => import(pathToFileURL(path.join(ROOT, "web", "src", f)).href);
+const rd = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
+
+// What the sidebar needs from a browser beyond the mini DOM: storage, window listeners, computed style and animation frames.
+function browserBits(saved = {}) {
+  const store = { ...saved }, listeners = {};
+  const prev = { localStorage: globalThis.localStorage, addEventListener: globalThis.addEventListener, getComputedStyle: globalThis.getComputedStyle, requestAnimationFrame: globalThis.requestAnimationFrame };
+  globalThis.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
+  globalThis.addEventListener = (t, f) => { (listeners[t] = listeners[t] || []).push(f); };
+  globalThis.getComputedStyle = () => ({ paddingTop: "0" });
+  globalThis.requestAnimationFrame = () => 0;
+  if (globalThis.document && !globalThis.document.__styleProp) {      // the mini DOM's style is a plain object: give it setProperty (a running chat's dot sets --pc)
+    const doc = globalThis.document, ce = doc.createElement.bind(doc);
+    doc.createElement = (t) => { const e = ce(t); if (!e.style.setProperty) e.style.setProperty = (k, v) => { e.style[k] = v; }; if (!e.select) e.select = () => {}; if (!e.blur) e.blur = () => {}; return e; };
+    doc.__styleProp = true;
+  }
+  return { store, listeners, restore() { for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; } } };
+}
+
+const NOW = Date.now(), MIN = 60000;
+const chat = (i, o = {}) => ({ id: "t" + i, name: "Chat " + i, cwd: "/w/demo-app", alive: true, cstatus: "idle", lastAt: NOW - i * MIN, started: NOW - i * MIN, ...o });
+const baseState = (o = {}) => ({ route: { dest: "sessions", id: "" }, sessions: [], projects: [{ name: "demo-app", path: "/w/demo-app" }, { name: "notes", path: "/w/notes" }], servers: [], earlierChats: [],
+  sidebar: { collapsed: [], order: [] }, account: "alice", mode: "server", linked: false, gate: { features: [], mode: "server" }, mux: null, termMax: 0, conn: "open", ...o });
+
+/** Build the sidebar on a state; returns its element, the state holder and the helpers. */
+async function build(st, saved) {
+  const bits = browserBits(saved);
+  const { createSidebar } = await lib("ui/sidebar.js");
+  let cur = st;
+  const layoutCalls = [];
+  const sb = createSidebar({ store: { get: () => cur }, nav() {}, newChat() {}, refreshLists() {}, setLayout: (p) => { layoutCalls.push(p); cur = { ...cur, sidebar: { ...cur.sidebar, ...p } }; sb.draw(cur); }, createProject() {}, extraNav: st.extraNav || [] });
+  sb.draw(cur);
+  return { sb, el: sb.el, bits, layoutCalls, set(next) { cur = next; sb.draw(cur); } };
+}
+const titles = (el) => el.querySelectorAll(".sec-title").map((n) => n.textContent);
+const rowsIn = (el, block) => el.querySelectorAll(".sb-block--" + block + " .srow");
+const click = (n) => n.dispatchEvent(dom.makeEvent("click"));
+
+test("section order: Machines, Chats (by recent), Projects, Earlier chats, Archived; a saved order from before Chats gets it above Projects", async () => {
+  const L = await lib("lib/layout.js");
+  assert.deepEqual(L.SECTIONS, ["servers", "recent", "projects", "earlier", "archive"]);
+  assert.deepEqual(L.sectionOrder(["servers", "projects", "earlier", "archive"]), L.SECTIONS);
+  const settings = require("../v2/settings");
+  assert.equal(settings.validate({ sidebar: { sectionOrder: L.SECTIONS } }).ok, true, "the server accepts the new id");
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1), chat(2, { cstatus: "stopped", alive: false, lastAt: NOW - 30 * 86400000 })], earlierChats: [{ id: "e1", name: "Old plan", at: NOW - 40 * 86400000, cwd: "/w/notes" }] }));
+  try {
+    assert.deepEqual(titles(r.el), ["Machines", "Chats", "Projects", "Earlier chats", "Archived"]);
+    const heads = r.el.querySelectorAll(".sb-sec");
+    assert.ok(heads.every((h) => h.querySelector(".sec-toggle")), "every head's label is the fold button");
+    assert.match(r.el.querySelector(".sb-sec--recent").textContent, /by recent/);
+    assert.match(r.el.querySelector(".sb-sec--earlier").textContent, /read only/);
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("fold: each section folds from its head (aria-expanded, a count bubble), the choice is kept per section, Earlier chats and Archived start folded", async () => {
+  const P = await lib("lib/sidebarPrefs.js");
+  assert.deepEqual([...P.readFolds(null)].sort(), ["archive", "earlier"]);
+  assert.deepEqual([...P.readFolds('["servers","projects","nope"]')].sort(), ["archive", "earlier", "projects", "servers"], "the older list of folded ids still reads");
+  assert.ok(!P.readFolds(null, "1").has("earlier"), "the old Earlier chats flag still opens it");
+  const round = P.readFolds(P.saveFolds(new Set(["recent"])));
+  assert.deepEqual([...round].sort(), ["recent"], "a kept choice wins over the default, also for Earlier chats and Archived");
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1), chat(2), chat(3)] }));
+  try {
+    const t = r.el.querySelector(".sb-sec--recent .sec-toggle");
+    assert.equal(t.getAttribute("aria-expanded"), "true"); assert.equal(rowsIn(r.el, "recent").length, 3);
+    click(t);
+    const t2 = r.el.querySelector(".sb-sec--recent .sec-toggle");
+    assert.equal(t2.getAttribute("aria-expanded"), "false"); assert.equal(rowsIn(r.el, "recent").length, 0, "folded: the rows go");
+    assert.equal(t2.querySelector(".shc").textContent, "3", "folded: the count shows in a bubble");
+    assert.equal(JSON.parse(r.bits.store["byx.v2.sidebar.closed"]).recent, true, "kept in this browser");
+    const saved = { ...r.bits.store };
+    r.bits.restore();
+    const again = await build(baseState({ sessions: [chat(1), chat(2), chat(3)] }), saved);
+    assert.equal(again.el.querySelector(".sb-sec--recent .sec-toggle").getAttribute("aria-expanded"), "false", "a new page keeps it folded");
+    again.bits.restore();
+  } finally { restore(); }
+});
+
+test("cut-offs: Chats shows the 8 newest with \"Show N more\", each project its first 3 with \"N more\" (the chat on screen and one that needs you never hide)", async () => {
+  const G = await lib("lib/group.js");
+  assert.equal(G.RECENT_MAX, 8); assert.equal(G.PROJECT_MAX, 3);
+  const list = Array.from({ length: 11 }, (_, i) => chat(i + 1));
+  const rc = G.recentChats([...list].reverse());
+  assert.deepEqual(rc.shown.map((s) => s.id), list.slice(0, 8).map((s) => s.id), "newest first"); assert.equal(rc.more, 3);
+  assert.deepEqual(G.projectCut(list).shown.map((s) => s.id), ["t1", "t2", "t3"]); assert.equal(G.projectCut(list).hidden, 8);
+  const kept = G.projectCut(list.map((s) => (s.id === "t9" ? { ...s, cstatus: "needs_you" } : s)), { openIds: ["t7"] });
+  assert.deepEqual(kept.shown.map((s) => s.id), ["t1", "t2", "t3", "t7", "t9"]); assert.equal(kept.hidden, 6);
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: list }));
+  try {
+    assert.equal(rowsIn(r.el, "recent").length, 8);
+    const more = r.el.querySelector(".sb-block--recent .sb-more");
+    assert.equal(more.textContent, "Show 3 more");
+    click(more); assert.equal(rowsIn(r.el, "recent").length, 11, "Show N more shows them all");
+    assert.equal(rowsIn(r.el, "projects").length, 3);
+    const pm = r.el.querySelector(".sb-block--projects .sb-fold");
+    assert.equal(pm.textContent, "8 more"); assert.equal(pm.getAttribute("aria-expanded"), "false");
+    assert.equal(r.el.querySelector(".sb-block--recent .srow .psq") ? "square" : "dot", "square", "recent rows carry their project's square");
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("status words: running (green), needs you (amber), ready (blue), else the time", async () => {
+  const G = await lib("lib/group.js");
+  assert.deepEqual(G.statusWord("running"), { word: "running", cls: "run" });
+  assert.deepEqual(G.statusWord("needs"), { word: "needs you", cls: "needs" });
+  assert.deepEqual(G.statusWord("ready"), { word: "ready", cls: "ready" });
+  assert.equal(G.statusWord("idle"), null); assert.equal(G.statusWord("stopped"), null);
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1, { cstatus: "running", running: true }), chat(2, { cstatus: "needs_you" }), chat(3)] }));
+  try {
+    const metas = rowsIn(r.el, "recent").map((row) => [row.querySelector(".srow-t").textContent, row.querySelector(".srow-m").textContent, row.querySelector(".srow-m").getAttribute("class")]);
+    assert.deepEqual(metas[0], ["Chat 1", "running", "srow-m run"]);
+    assert.deepEqual(metas[1], ["Chat 2", "needs you", "srow-m needs"]);
+    assert.equal(metas[2][2], "srow-m", "an idle chat shows its time"); assert.match(metas[2][1], /\d/);
+    const css = rd("web/src/sidebar.css");
+    assert.match(css, /\.srow-m\.run \{ color: var\(--live\); \}/); assert.match(css, /\.srow-m\.needs \{ color: var\(--warn\); font-weight: 600; \}/); assert.match(css, /\.srow-m\.ready \{ color: var\(--info\); \}/);
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("the Link your Server card: Byx Desktop only, only while no Server is linked, and gone for good once dismissed", async () => {
+  const P = await lib("lib/sidebarPrefs.js");
+  assert.equal(P.showLinkCard({ mode: "desktop", linked: false, dismissed: false }), true);
+  assert.equal(P.showLinkCard({ mode: "desktop", linked: true, dismissed: false }), false);
+  assert.equal(P.showLinkCard({ mode: "desktop", linked: false, dismissed: true }), false);
+  assert.equal(P.showLinkCard({ mode: "server", linked: false, dismissed: false }), false);
+  const restore = dom.install();
+  try {
+    const web = await build(baseState()); assert.equal(web.el.querySelector(".sb-link"), null, "never on the Web console"); web.bits.restore();
+    const r = await build(baseState({ mode: "desktop" }));
+    const card = r.el.querySelector(".sb-link");
+    assert.ok(card, "Desktop, not linked: shown");
+    assert.deepEqual(card.querySelectorAll("button").map((b) => b.getAttribute("aria-label") || b.textContent), ["Dismiss", "Link a Server", "I don't have one"]);
+    r.set(baseState({ mode: "desktop", linked: true })); assert.equal(r.el.querySelector(".sb-link"), null, "linked: gone");
+    r.set(baseState({ mode: "desktop" })); assert.ok(r.el.querySelector(".sb-link"));
+    click(r.el.querySelector(".sb-link-x"));
+    assert.equal(r.el.querySelector(".sb-link"), null, "dismissed"); assert.equal(r.bits.store["byx.v2.sidebar.linkHidden"], "1", "and remembered");
+    r.bits.restore();
+    const again = await build(baseState({ mode: "desktop" }), { "byx.v2.sidebar.linkHidden": "1" });
+    assert.equal(again.el.querySelector(".sb-link"), null, "still dismissed on the next start"); again.bits.restore();
+  } finally { restore(); }
+});
+
+test("Machines per mode: This computer on Byx Desktop, This machine on the Web console; the Server tag only on Desktop", async () => {
+  const P = await lib("lib/sidebarPrefs.js");
+  assert.equal(P.homeLabel("desktop"), "This computer"); assert.equal(P.homeLabel("server"), "This machine");
+  const restore = dom.install();
+  try {
+    const remote = chat(5, { id: "srv~t5", loc: { name: "studio", reach: true } });
+    const web = await build(baseState({ sessions: [chat(1), remote], servers: [{ alias: "build-box" }] }));
+    const home = web.el.querySelector(".srv--home .srv-t").textContent;
+    assert.equal(home, "This machine"); assert.ok(web.el.querySelectorAll(".srv-t").map((n) => n.textContent).includes("build-box"), "ssh hosts follow");
+    assert.equal(web.el.querySelector(".ph .tag"), null, "no Server tag on the Web console");
+    web.bits.restore();
+    const desk = await build(baseState({ mode: "desktop", linked: true, sessions: [chat(1), remote] }));
+    assert.equal(desk.el.querySelector(".srv--home .srv-t").textContent, "This computer");
+    assert.equal(desk.el.querySelector(".ph .tag").textContent, "Server", "a project with a Linked Server's chats is tagged");
+    desk.bits.restore();
+  } finally { restore(); }
+});
+
+test("private gate: no Tasks, Workflows, Automated or Security entry without the capability; a private destination shows only where featureOn allows it", async () => {
+  const extra = [{ dest: "tasks", label: "Tasks", icon: "chat", gate: "tasks", before: "fleet" }];
+  const results = await gate.matrix(async (ctx) => {
+    const bits = browserBits();
+    try {
+      const { createSidebar } = await lib("ui/sidebar.js");
+      const st = baseState({ mode: ctx.mode, linked: ctx.linked, gate: ctx, sessions: [chat(1)] });
+      const sb = createSidebar({ store: { get: () => st }, nav() {}, newChat() {}, refreshLists() {}, setLayout() {}, createProject() {}, extraNav: extra });
+      sb.draw(st); return sb.el;
+    } finally { bits.restore(); }
+  });
+  for (const r of results) {
+    await gate.assertNoTrace(r, "sidebar, " + r.name, r.ctx);
+    assert.ok(!r.nav.includes("Security"), r.name + ": Security left the nav (it is in Settings)");
+    assert.ok(!r.nav.some((n) => /workflow|automated/i.test(n)), r.name + ": no Workflows or Automated");
+    assert.equal(r.nav.includes("Tasks"), r.allowed.includes("tasks"), r.name + ": Tasks only through featureOn");
+  }
+  assert.ok(results.find((r) => r.name === "publicServer").nav.includes("Fleet"));
+  const src = rd("web/src/ui/sidebarNav.js") + rd("web/src/ui/sidebar.js");
+  assert.ok(!/"(Tasks|Workflows|Automated)"/.test(src), "public code names no private destination");
+});
+
+test("Ctrl/⌘K focuses the search from anywhere (the kbd says which), Esc clears it", async () => {
+  const P = await lib("lib/sidebarPrefs.js");
+  assert.equal(P.searchKeyLabel("MacIntel"), "\u2318K"); assert.equal(P.searchKeyLabel("macOS"), "\u2318K"); assert.equal(P.searchKeyLabel("Win32"), "Ctrl K"); assert.equal(P.searchKeyLabel(""), "Ctrl K");
+  assert.equal(P.isSearchKey({ ctrlKey: true, key: "k" }), true); assert.equal(P.isSearchKey({ metaKey: true, key: "K" }), true);
+  assert.equal(P.isSearchKey({ ctrlKey: true, shiftKey: true, key: "k" }), false); assert.equal(P.isSearchKey({ key: "k" }), false); assert.equal(P.isSearchKey({ ctrlKey: true, key: "j" }), false);
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1), chat(2)] }));
+  try {
+    const search = r.el.querySelector(".sb-search");
+    let asked = 0; document.addEventListener("byx:search-focus", () => { asked++; });
+    let prevented = false;
+    for (const f of r.bits.listeners.keydown || []) f({ ctrlKey: true, key: "k", preventDefault() { prevented = true; } });
+    assert.equal(document.activeElement, search, "focused"); assert.ok(prevented, "the browser's own Ctrl+K is held back"); assert.equal(asked, 1, "app.js is asked to open the drawer or a folded sidebar");
+    assert.match(r.el.querySelector(".sb-searchwrap kbd").textContent, /^(Ctrl K|\u2318K)$/);
+    search.value = "Chat 1"; search.dispatchEvent(dom.makeEvent("input"));
+    assert.equal(r.el.querySelector(".sb-block--recent"), null, "searching: the Projects section lists the matches");
+    dom.key(search, "Escape");
+    assert.equal(search.value, ""); assert.equal(rowsIn(r.el, "recent").length, 2, "Esc cleared the search");
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("shell: 248 px default sidebar, + New chat, the lockup starts a fresh chat, the drawer closes on Esc, navigation and the scrim, and Tab skips it while closed", async () => {
+  const L = await lib("lib/layout.js");
+  assert.equal(L.LIMITS.sidebar.def, 248);
+  const app = rd("web/src/app.js"), sb = rd("web/src/ui/sidebar.js");
+  assert.ok(sb.includes('"New chat")') && !sb.includes('"New session")'), "the button says New chat");
+  assert.match(sb, /class: "sb-brand", href: "#\/new"[^\n]*onClick: freshNew \}, mark\(26/, "the lockup (mark + name) starts a fresh New chat");
+  assert.ok(app.includes('if (e.key === "Escape" && app.classList.contains("app--drawer") && !e.defaultPrevented) setDrawer(false);'), "Esc closes the drawer");
+  assert.ok(app.includes('class: "sb-scrim", onClick: () => setDrawer(false)'), "the scrim closes it");
+  assert.match(app, /addEventListener\("hashchange", \(\) => \{ if \(app\.classList\.contains\("app--drawer"\)\) \{ app\.classList\.remove\("app--drawer"\)/, "navigation closes it");
+  assert.ok(app.includes("sidebar.el.inert = !!phone.matches && !app.classList.contains(\"app--drawer\")"), "a closed drawer is inert");
+  const css = rd("web/src/sidebar.css");
+  assert.match(css, /@media \(max-width: 899px\) \{\n  \.sb-brand \{ min-height: 44px;[^}]*\}\n[^\n]*\n  \.srow, \.srv, \.ph-name, \.sb-more, \.nav-item, \.sb-new, \.sb-searchwrap, \.sec-toggle \{ min-height: 44px; \}/, "44 px rows in the drawer");
+  assert.match(rd("web/src/shell.css"), /\.tb-brand \{[^}]*font: 700 13px\/1 var\(--brand\)/, "the title bar's lockup at 13 px");
+});

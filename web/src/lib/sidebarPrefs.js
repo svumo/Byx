@@ -154,3 +154,35 @@ export function colorFor(map, projects, pathOrName) {
   const byName = (projects || []).find((p) => p && p.name === v);
   return byName ? map.get(normPath(byName.path)) || null : null;
 }
+
+// ---- The redesign's sidebar rules (spec 6.1, 5.6.1): fold per section, the Link card, the search shortcut, the Machines home row.
+
+/** Which sections start folded when the person has not chosen: Earlier chats and Archived are folded until opened, the rest open. */
+export const FOLD_DEFAULT = Object.freeze({ servers: false, recent: false, projects: false, earlier: true, archive: true });
+/**
+ * The folded sections, from what this browser kept (CLOSED_KEY). Today's value is a map { id: true | false } of the person's choices; the older one was a list of
+ * folded ids (SSH hosts, Projects). legacyEarlierOpen: the old "byx.v2.earlierOpen" flag ("1" = open), used when Earlier chats has no choice in the map.
+ * @param {string | null | undefined} raw  @param {string | null | undefined} [legacyEarlierOpen]  @returns {Set<string>}
+ */
+export function readFolds(raw, legacyEarlierOpen) {
+  let v = null; try { v = JSON.parse(raw || "null"); } catch { v = null; }
+  const pick = Array.isArray(v) ? Object.fromEntries(v.filter((k) => k === "servers" || k === "projects").map((k) => [k, true])) : v && typeof v === "object" ? v : {};
+  if (!("earlier" in pick) && legacyEarlierOpen === "1") pick.earlier = false;
+  const out = new Set();
+  for (const id of Object.keys(FOLD_DEFAULT)) if (typeof pick[id] === "boolean" ? pick[id] : FOLD_DEFAULT[id]) out.add(id);
+  return out;
+}
+/** The value to keep for a set of folded sections: every section's state, so a default can change later without flipping a person's choice. */
+export const saveFolds = (folded) => JSON.stringify(Object.fromEntries(Object.keys(FOLD_DEFAULT).map((id) => [id, folded.has(id)])));
+
+/** The dashed "Link your Server" card: Byx Desktop only, while no Server is linked and the person has not dismissed it (spec 2, 6.1). */
+export const LINK_HIDE_KEY = "byx.v2.sidebar.linkHidden";
+export const showLinkCard = ({ mode, linked, dismissed } = {}) => mode === "desktop" && !linked && !dismissed;
+
+/** The search box's shortcut as shown in its kbd: "⌘K" on macOS and iOS, "Ctrl K" elsewhere. */
+export const searchKeyLabel = (platform) => (/mac|iphone|ipad/i.test(String(platform || "")) ? "\u2318K" : "Ctrl K");
+/** Ctrl+K or ⌘K (no Shift or Alt): focus the sidebar search from anywhere. */
+export const isSearchKey = (e) => !!(e && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && String(e.key || "").toLowerCase() === "k");
+
+/** The first row of Machines: "This computer" on Byx Desktop, "This machine" on a Server's Web console (spec 2). */
+export const homeLabel = (mode) => (mode === "desktop" ? "This computer" : "This machine");

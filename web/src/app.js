@@ -41,6 +41,7 @@ import { transportMode } from "./lib/transport.js";
 import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteIds, pendingRemoteIds, isRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
 import { createMockProvider } from "./lib/machinesMock.js";
 import { desktopLinks, engineSyncPrefs, OLD_SYNC_KEY } from "./lib/linkedServers.js";
+import { gateCtx } from "./lib/features.js";
 import { createRemoteChat } from "./ui/remoteChat.js";
 import { createMachineToasts } from "./ui/machineToasts.js";
 
@@ -67,6 +68,7 @@ export function start(root) {
     mux: readMux(ls.get("byx.v2.mux", "")),             // the split view: which chats are open side by side (lib/mux.js), kept per browser
     sidebar: readSidebar(ls.get("byx.v2.sidebar", "")),   // folded projects and their order: saved on the server per login, cached here so the first paint is right
     account: accountOrDefault(ls.get("byx.v2.account", "")), conn: "connecting", panel: ls.get("byx.v2.panel", "1") === "1",
+    mode: transportMode() === "desktop" ? "desktop" : "server", linked: false, features: [],      // Byx Desktop or a Server's Web console (spec 2); linked: Desktop has a Linked Server (the sidebar's Link card); features: the engine's private capabilities (spec 4, empty in public)
     switching: false, machines: [], machinesLoaded: false,      // machinesLoaded: the provider's first push has arrived (or there is no provider). Server switching (Byx Desktop, behind a setting): the Linked Servers and their chats (lib/machines.js); off = none of it shows
   });
   const bus = createBus();
@@ -172,7 +174,7 @@ export function start(root) {
   // The sidebar footer shows the account you are acting as: the open terminal chat's own, else the one new chats start on.
   const viewState = () => {
     const st = store.get();
-    return { ...st, sessions: chatRows(st), account: viewAccount({ routeId: st.route.id, terms: st.v2terms, own: null, fallback: accountOrDefault(ls.get("byx.v2.account", "")) }) };
+    return { ...st, gate: gateCtx({ features: st.features, mode: st.mode, linked: st.linked, switchOn: false }), sessions: chatRows(st), account: viewAccount({ routeId: st.route.id, terms: st.v2terms, own: null, fallback: accountOrDefault(ls.get("byx.v2.account", "")) }) };
   };
   // the sidebar's right-click "move to project": the server keeps it with the chat and tells every page (v2_term_state)
   const setChatProject = async (id, project) => {
@@ -241,7 +243,7 @@ export function start(root) {
   setMentionSource({ ws, getState: () => store.get() });
 
   const main = h("main", { class: "main", id: "main" });
-  const scrim = h("div", { class: "sb-scrim", onClick: () => app.classList.remove("app--drawer") });
+  const scrim = h("div", { class: "sb-scrim", onClick: () => setDrawer(false) });
   const sheetScrim = h("div", { class: "pn-scrim", onClick: () => setSheet(false) });
   const sheetClose = h("button", { class: "iconbtn panel-x", type: "button", "aria-label": "Close details", title: "Close", onClick: () => setSheet(false) }, icon("x", 18));
   panel.el.prepend(sheetClose);
@@ -268,10 +270,23 @@ export function start(root) {
   // The menu button: on a phone it opens the drawer; on a desktop it brings back a sidebar that was folded away.
   const phone = window.matchMedia ? window.matchMedia("(max-width: 899px)") : { matches: false };
   addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === "\\" && !(e.target.closest && e.target.closest(".raw-screen"))) { e.preventDefault(); document.dispatchEvent(new CustomEvent("byx:sidebar")); } });      // Ctrl+\ : more room, and back
-  document.addEventListener("byx:sidebar", () => { if (phone.matches) app.classList.toggle("app--drawer"); else setLayout({ hidden: !readLayout(store.get().sidebar).hidden }); });
+  // The drawer (899 px and below, spec 6.1): the menu button opens it with a scrim; navigation, the scrim and Esc close it, and focus goes back to the menu button.
+  let drawerFrom = null;
+  const syncInert = () => { sidebar.el.inert = !!phone.matches && !app.classList.contains("app--drawer"); };      // a closed drawer is off screen: Tab skips it
+  const setDrawer = (on) => {
+    if (on === app.classList.contains("app--drawer")) return;
+    app.classList.toggle("app--drawer", on); syncInert();
+    if (on) { drawerFrom = document.activeElement; const first = sidebar.el.querySelector(".sb-new"); if (first) first.focus(); }
+    else { const back = drawerFrom && drawerFrom.isConnected ? drawerFrom : main.querySelector(".only-narrow"); drawerFrom = null; if (back && back.focus) back.focus(); }
+  };
+  document.addEventListener("byx:sidebar", () => { if (phone.matches) setDrawer(!app.classList.contains("app--drawer")); else setLayout({ hidden: !readLayout(store.get().sidebar).hidden }); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && app.classList.contains("app--drawer") && !e.defaultPrevented) setDrawer(false); });
+  // Ctrl/⌘K from anywhere (ui/sidebar.js focuses the search): on a phone the drawer opens first, a folded sidebar comes back
+  document.addEventListener("byx:search-focus", () => { if (phone.matches) { if (!app.classList.contains("app--drawer")) drawerFrom = document.activeElement; app.classList.add("app--drawer"); syncInert(); } else if (readLayout(store.get().sidebar).hidden) setLayout({ hidden: false }); });
 
   let shown = null, lastRouteId = null;
-  if (phone.addEventListener) phone.addEventListener("change", () => render(store.get()));      // a phone shows one chat; a wide window brings the split back
+  syncInert();
+  if (phone.addEventListener) phone.addEventListener("change", () => { syncInert(); render(store.get()); });      // a phone shows one chat; a wide window brings the split back
   function show(key) { if (shown !== key) { if (shown && views[shown].hide) views[shown].hide(); shown = key; main.replaceChildren(views[key].el); } }
 
   function render(st) {
@@ -327,11 +342,18 @@ export function start(root) {
   store.subscribe((st) => { const lay = st.sidebar || {}; if (pcSig && pcSig[0] === lay.projectColors && pcSig[1] === st.projects) return; pcSig = [lay.projectColors, st.projects]; setProjectColors(lay, st.projects); });
   store.subscribe(render);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") render(store.get()); });      // coming back to the tab marks the chat on screen as viewed
-  addEventListener("hashchange", () => { app.classList.remove("app--drawer"); store.set({ route: parseRoute(location.hash) }); });
+  addEventListener("hashchange", () => { if (app.classList.contains("app--drawer")) { app.classList.remove("app--drawer"); drawerFrom = null; syncInert(); } store.set({ route: parseRoute(location.hash) }); refreshLinked(); });
 
   async function refreshAttach() { const d = await loadAttach(); if (d && JSON.stringify(d) !== JSON.stringify(store.get().attach)) store.set({ attach: d }); }
   async function refreshTerms() { const t = await loadTerminals(); if (t && JSON.stringify(t) !== JSON.stringify(store.get().terms)) { store.set({ terms: t }); return true; } return false; }   // unchanged answers do not redraw the whole app
+  // Byx Desktop: is a Server linked? (the sidebar's Link card shows only while none is). Asked with the lists and after each page change (linking happens in Settings).
+  async function refreshLinked() {
+    const links = store.get().mode === "desktop" ? desktopLinks() : null;
+    if (!links) return;
+    try { const r = await links.shell.links(); const on = !!(r && Array.isArray(r.servers) && r.servers.length); if (on !== store.get().linked) store.set({ linked: on }); } catch { /* the shell did not answer: leave it */ }
+  }
   async function loadLists() {
+    refreshLinked();
     const [p, s, e] = await Promise.all([getJson("/api/projects"), getJson("/api/servers"), getJson("/api/v2/earlier-chats")]);
     const earlierChats = e && e.ok ? cleanEarlierChats(e.chats) : store.get().earlierChats;
     store.set({ projects: (p && p.projects) || store.get().projects, servers: (s && s.servers) || store.get().servers, ...(JSON.stringify(earlierChats) !== JSON.stringify(store.get().earlierChats) ? { earlierChats } : {}) });

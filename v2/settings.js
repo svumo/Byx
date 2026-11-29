@@ -29,7 +29,7 @@ const SIDEBAR_MAX = { archived: 3000, archivedSkills: 3000 };
 const SIDEBAR_WIDTHS = { width: [200, 420], panelWidth: [280, 1200] };
 const SIDEBAR_FLAGS = ["hidden"];
 // The sidebar's movable sections, in the order the person chose (web/src/lib/layout.js SECTIONS has the same ids; a test keeps them equal).
-const SECTION_IDS = ["servers", "projects", "earlier", "archive"];
+const SECTION_IDS = ["servers", "recent", "projects", "earlier", "archive"];
 function validateSidebar(v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: "sidebar must be an object" };
   const out = {};

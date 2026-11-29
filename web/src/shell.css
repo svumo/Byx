@@ -50,7 +50,7 @@ button, input, textarea { font-family: inherit; }
 body.has-tb { --tb-h: 38px; }
 body.has-tb .app { height: calc(100dvh - var(--tb-h)); }
 .tb { height: var(--tb-h); display: flex; align-items: center; gap: 12px; padding: 0 12px; background: var(--bg1); border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; cursor: default; position: relative; z-index: 60; }
-.tb-brand { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; letter-spacing: -.01em; color: var(--tx); pointer-events: none; }
+.tb-brand { display: inline-flex; align-items: center; gap: 6px; font: 700 13px/1 var(--brand); letter-spacing: -.01em; color: var(--tx); pointer-events: none; }      /* the lockup at 13 px (spec 6.1) */
 .tb-sp { flex: 1; align-self: stretch; }
 .tb-dots { display: inline-flex; align-items: center; gap: 2px; }
 .tb-dot { position: relative; width: 22px; height: 26px; padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; }

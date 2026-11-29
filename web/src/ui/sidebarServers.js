@@ -7,7 +7,7 @@ import { icon } from "../lib/icons.js";
 import { menu } from "../components.js";
 import { serverState } from "../lib/servers.js";
 import { isLive } from "../lib/group.js";
-import { serverTree, dropServer, addFolder, removeFolder, moveTop, HOME, folderKey, folderNames, folderOf, firstFolderKey } from "../lib/sidebarPrefs.js";
+import { serverTree, dropServer, addFolder, removeFolder, moveTop, HOME, folderKey, folderNames, folderOf, firstFolderKey, homeLabel } from "../lib/sidebarPrefs.js";
 import { showServerDetail } from "./fleet.js";
 import { openAddServer } from "./addServer.js";
 import { drawLinked, LINKED_TITLE, LINK_ITEM } from "./sidebarMachines.js";
@@ -26,15 +26,17 @@ export function createServers(sb) {
 
   /** box: the SSH hosts block. */
   function draw(st, box) {
-    const { secToggle, closed } = sb.toggles, { dragSection, secMove } = sb.groups, refreshLists = sb.refreshLists, q = sb.q();
+    const { secToggle } = sb.toggles, { dragSection, secMove } = sb.groups, refreshLists = sb.refreshLists, q = sb.q();
     const alive = st.sessions.filter((s) => isLive(s) && !s.loc).length;      // this computer's own chats (a Linked Server's carry loc)
     // Server switching on (Byx Desktop, lib/machines.js): the section is "Servers", This computer and its SSH hosts first, then each Linked Server with its own SSH hosts
-    const linked = !!st.switching;
-    const toggle = linked ? secToggle("servers", LINKED_TITLE) : secToggle("servers", "SSH hosts"), move = () => (linked ? secMove("servers", LINKED_TITLE) : secMove("servers", "SSH hosts"));
+    // The section is "Machines" on both (spec 6.1; its key stays "servers", so saved layouts and folded sections carry over): the home row, then the ssh hosts, and on Byx Desktop the Linked Servers.
+    const linked = !!st.switching, home = homeLabel(st.mode);
+    const count = 1 + st.servers.length + (linked ? (st.machines || []).length : 0);
+    const toggle = secToggle("servers", LINKED_TITLE, count), move = () => secMove("servers", LINKED_TITLE);
     const addMenu = (e) => menu(e.currentTarget, [{ label: "Add SSH host", value: "server", hint: "a Host in ~/.ssh/config" }, { label: "New folder", value: "folder", hint: "drag SSH hosts into it" }, ...(linked ? [LINK_ITEM] : [])],
-      (it) => { if (it.value === "server") openAddServer({ refreshLists }); else if (it.value === "link") sb.machines.link(); else { adding = true; err = ""; closed.delete("servers"); sb.redraw(); input.focus(); } });
-    box.append(dragSection(h("div", { class: "sb-sec" }, toggle, sb.reorder() ? move() : h("button", { class: "sb-add", type: "button", title: "Add an SSH host or a folder", "aria-label": "Add an SSH host or a folder", "aria-haspopup": "menu", onClick: addMenu }, "+ Add")), "servers"));
-    if (!(q || !closed.has("servers"))) return;
+      (it) => { if (it.value === "server") openAddServer({ refreshLists }); else if (it.value === "link") sb.machines.link(); else { adding = true; err = ""; sb.toggles.unfold("servers"); sb.redraw(); input.focus(); } });
+    box.append(dragSection(h("div", { class: "sb-sec sb-sec--machines" }, toggle, sb.reorder() ? move() : h("button", { class: "sb-add", type: "button", title: "Add an SSH host or a folder", "aria-label": "Add an SSH host or a folder", "aria-haspopup": "menu", onClick: addMenu }, "+ Add")), "servers"));
+    if (!sb.toggles.open("servers")) return;
     const tree = serverTree(st.servers, sb.layout()), all = st.servers.map((s) => s.alias);
     const clearOver = () => sb.scroll.querySelectorAll(".ph--over").forEach((x) => x.classList.remove("ph--over"));
     // Drops. A server: on a server, before it (in its folder); on a folder head, last in that folder; on This computer, just above it.
@@ -54,10 +56,12 @@ export function createServers(sb) {
       return el;
     };
     const homeRow = () => {
-      const a = h("a", { class: "srv srv--home", href: "#/fleet" }, icon("desktop", 15), h("span", { class: "srv-t" }, "This computer"), st.termMax ? h("span", { class: "srv-cap", title: "Terminals running now, of the " + st.termMax + " that may run at once (BYX_MAX_TERMINALS). A new chat closes the one idle longest when all are taken." }, alive + " of " + st.termMax + " running") : null, h("span", { class: "dot", style: { background: st.conn === "open" ? "var(--live)" : "var(--rest)" }, title: st.conn }), st.termMax ? null : h("span", { class: "srv-n" + (alive ? " srv-n--live" : "") }, String(alive)));      // with the cap shown the count is in it: no second number, so "This computer" keeps its room
+      // the concept's machine row [.sb-srv .cr]: status dot, name, then a small "N of M running" (the terminal cap) or "N running" / "nothing running"
+      const a = h("a", { class: "srv srv--home", href: "#/fleet" }, h("span", { class: "dot", style: { background: st.conn === "open" ? "var(--live)" : "var(--rest)" }, title: st.conn }), h("span", { class: "srv-t" }, home),
+        h("span", { class: "srv-cap", title: st.termMax ? "Terminals running now, of the " + st.termMax + " that may run at once (BYX_MAX_TERMINALS). A new chat closes the one idle longest when all are taken." : alive + " live on this machine" }, st.termMax ? alive + " of " + st.termMax + " running" : alive ? alive + " running" : "nothing running"));
       if (!q) {
         a.draggable = true;
-        a.addEventListener("dragstart", (e) => { e.stopPropagation(); homeDrag = true; a.classList.add("ph--drag"); try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", "This computer"); } catch { /* ignore */ } });
+        a.addEventListener("dragstart", (e) => { e.stopPropagation(); homeDrag = true; a.classList.add("ph--drag"); try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", home); } catch { /* ignore */ } });
         a.addEventListener("dragend", () => { homeDrag = false; a.classList.remove("ph--drag"); clearOver(); });
       }
       return target(a, { home: true });
@@ -75,7 +79,7 @@ export function createServers(sb) {
       const hasFolders = () => folderNames(sb.layout()).length > 0;
       const open = (e) => { e.preventDefault(); showServerDetail(s, refreshLists, hasFolders() ? moveTo : null); };
       const r = h("div", { class: "srv-row" + (folder ? " srv-row--in" : "") },
-        h("div", { class: "srv srv--static", title: label }, icon("server", 15), h("span", { class: "srv-t" }, s.alias), "project" in s ? h("span", { class: "srv-tag", title: "ssh " + s.alias + (s.project ? " opens a folder on the host: " + s.project : " runs its own command on connect") }, s.project ? "folder" : "command") : null, h("span", { class: "dot", style: { background: ok ? "var(--live)" : tried ? "var(--err)" : "var(--rest)" }, title: label }), h("span", { class: "srv-n" })),
+        h("div", { class: "srv srv--static", title: label }, h("span", { class: "dot", style: { background: ok ? "var(--live)" : tried ? "var(--err)" : "var(--rest)" }, title: label }), h("span", { class: "srv-t" }, s.alias), "project" in s ? h("span", { class: "srv-tag", title: "ssh " + s.alias + (s.project ? " opens a folder on the host: " + s.project : " runs its own command on connect") }, s.project ? "folder" : "command") : null, h("span", { class: "srv-cap" }, tried && !ok ? "unreachable" : "ssh")),
         h("button", { class: "srv-i", type: "button", "aria-label": "Details for " + s.alias, title: "Details for " + s.alias, onClick: open }, icon("info", 14)));
       if (q) return r;
       r.addEventListener("contextmenu", (e) => { if (hasFolders()) { e.preventDefault(); moveTo(r); } });

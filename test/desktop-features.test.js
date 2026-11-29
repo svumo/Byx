@@ -122,7 +122,8 @@ test("SSH hosts: the API keeps its routes and stored keys, only the words change
   const srv = read("server.js"); for (const p of ["/api/servers", "/api/servers/detail", "/api/servers/add", "/api/servers/check"]) assert.ok(srv.includes('path: "' + p + '"'), p + " is still served");
   assert.ok(read("web/src/lib/data.js").includes("/api/servers"), "the console still calls /api/servers");
   const sb = read("web/src/ui/sidebarServers.js");
-  assert.ok(sb.includes('secToggle("servers", "SSH hosts")') && sb.includes('secMove("servers", "SSH hosts")'), "the section key stays \"servers\" (saved layouts and folded sections carry over)");
+  // R6 (spec 6.1): the section's title is now "Machines" (sidebarMachines.js LINKED_TITLE) on both profiles; its key stays "servers"
+  assert.ok(sb.includes('secToggle("servers", LINKED_TITLE, count)') && sb.includes('secMove("servers", LINKED_TITLE)') && read("web/src/ui/sidebarMachines.js").includes('LINKED_TITLE = "Machines"'), "the section key stays \"servers\" (saved layouts and folded sections carry over)");
   assert.ok(read("web/src/lib/sidebarPrefs.js").includes("serverOrder"), "the stored layout keys are unchanged");
 });
 

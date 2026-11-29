@@ -88,6 +88,24 @@ export function foldChats(sessions, { now = Date.now(), max = FOLD_MAX, recentMs
   return { shown, hidden: list.length - shown.length };
 }
 
+/** The sidebar's cut-offs (spec 6.1): the Chats section shows the 8 newest, each project its first 3, the rest behind one "Show N more" / "N more" button. */
+export const RECENT_MAX = 8, PROJECT_MAX = 3;
+const WORDS = { running: ["running", "run"], needs: ["needs you", "needs"], ready: ["ready", "ready"], failed: ["failed", "failed"] };
+/** The status word on a chat row's right side (spec 5.6.2): "running" (green), "needs you" (amber), "ready" (blue), "failed" (red), else null and the row shows its time. */
+export function statusWord(status) { const w = WORDS[status]; return w ? { word: w[0], cls: w[1] } : null; }
+const lastOf = (s) => (s && (s.lastAt || s.started)) || 0;
+/** Chats by recent: newest activity first; shown = the first `max`, more = how many are past it. */
+export function recentChats(sessions, max = RECENT_MAX) {
+  const all = [...(sessions || [])].sort((a, b) => lastOf(b) - lastOf(a));
+  return { all, shown: all.slice(0, max), more: Math.max(0, all.length - max) };
+}
+/** A project's rows: its first `max` chats, plus any chat further down that is open on screen or needs you (those never hide). hidden = the rest. */
+export function projectCut(sessions, { max = PROJECT_MAX, openIds = [] } = {}) {
+  const list = sessions || [], open = new Set(openIds.filter(Boolean));
+  const shown = list.filter((s, i) => i < max || open.has(s.id) || statusOf(s) === "needs");
+  return { shown, hidden: list.length - shown.length };
+}
+
 /** Project heads in sidebar order: chats-first groups, then projects with no chat yet, each as { key, name, path, project, sessions }. */
 export function projectItems(model) {
   return [...model.groups, ...model.empty.map((p) => ({ key: norm(p.path), name: p.name, path: p.path, project: true, sessions: [] }))];

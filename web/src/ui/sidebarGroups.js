@@ -2,7 +2,7 @@
 // and the two folders at the bottom: Earlier chats (read-only history) and Archived (with one-tap clean-up of old stopped chats).
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { statusDot, menu } from "../components.js";
+import { statusDot, menu, tag } from "../components.js";
 import { PROJECT_COLORS, setProjectColor, colorMap, normPath, customColors } from "../lib/sidebarPrefs.js";
 import { projColor } from "../lib/projColor.js";
 import { EARLIER_ROUTE, earlierHash, earlierTitle, filterEarlierChats } from "../lib/earlierChats.js";
@@ -25,9 +25,7 @@ function pickColor(anchor, start, onPick) {
 
 export function createSidebarGroups(sb) {
   let secDrag = null, dragKey = null;                                               // what is being dragged: a section, a project
-  let archOpen = false;                                                             // the "Archived" group at the bottom: folded until opened
-  let earlierOpen = false, earlierAll = false;                                              // the "Earlier chats" group: folded until opened (the choice is kept in this browser)
-  try { earlierOpen = localStorage.getItem("byx.v2.earlierOpen") === "1"; } catch { /* no storage: folded */ }
+  let earlierAll = false;                                                           // Earlier chats past the first 12. Earlier chats and Archived fold like every section (sidebarToggles.js), folded by default
 
   // Sections (Servers, Projects, Earlier chats, Archived): in Reorder mode each head shows up/down buttons and can be dragged onto another. The order is saved with the sidebar layout.
   const secOrder = () => sectionOrder(sb.layout().sectionOrder);
@@ -50,7 +48,8 @@ export function createSidebarGroups(sb) {
     const move = (keys) => sb.setLayout({ order: keys });
     const ph = h("div", { class: "ph" + (orderKeys ? " ph--movable" : "") },
       h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { const c = new Set(sb.layout().collapsed); if (c.has(g.key)) c.delete(g.key); else c.add(g.key); sb.setLayout({ collapsed: [...c] }); } },
-        h("span", { class: "dot dot--sq", title: g.name, style: { background: g.project ? projColor(g.path || g.name) : "var(--tx3)" } }), h("span", { class: "ph-t" }, g.name)),
+        h("span", { class: "dot dot--sq", title: g.name, style: { background: g.project ? projColor(g.path || g.name) : "var(--tx3)" } }), h("span", { class: "ph-t" }, g.name),
+        sb.store.get().mode === "desktop" && g.sessions.some((s) => s.loc) ? tag("Server", { title: "Has chats on a Linked Server" }) : null),      // Byx Desktop: this project has chats on a Linked Server
       sb.reorder() && orderKeys
         ? h("span", { class: "ph-move" },
           h("button", { class: "pm pm--up", type: "button", "aria-label": "Move " + g.name + " up", disabled: orderKeys[0] === g.key, onClick: () => move(shiftKey(orderKeys, g.key, -1)) }, icon("chevron", 15)),
@@ -81,11 +80,9 @@ export function createSidebarGroups(sb) {
   function drawEarlier(st, route, box) {
     const all = visibleEarlier(st.earlierChats || [], sb.layout().archived); if (!all.length) return 0;
     const found = filterEarlierChats(all, sb.q()); if (sb.q() && !found.length) return 0;
-    const open = sb.q() ? true : earlierOpen, FIRST = 12, shown = open ? (earlierAll || sb.q() ? found : found.slice(0, FIRST)) : [];
-    box.append(dragSection(h("div", { class: "ph ph--earlier" },
-      h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { earlierOpen = !earlierOpen; try { localStorage.setItem("byx.v2.earlierOpen", earlierOpen ? "1" : "0"); } catch { /* ignore */ } sb.redraw(); } },
-        h("span", { class: "dot dot--sq", style: { background: "var(--tx3)" } }), h("span", { class: "ph-t" }, "Earlier chats")),
-      sb.reorder() ? secMove("earlier", "Earlier chats") : h("span", { class: "pc" }, String(found.length))), "earlier"));
+    const open = sb.toggles.open("earlier"), FIRST = 12, shown = open ? (earlierAll || sb.q() ? found : found.slice(0, FIRST)) : [];
+    box.append(dragSection(h("div", { class: "sb-sec sb-sec--earlier" }, sb.toggles.secToggle("earlier", "Earlier chats", found.length),
+      sb.reorder() ? secMove("earlier", "Earlier chats") : h("span", { class: "sb-note" }, "read only")), "earlier"));
     for (const c of shown) {
       const on = route.dest === EARLIER_ROUTE && route.id === c.id;
       box.append(h("a", { class: "srow srow--earlier" + (on ? " on" : ""), href: earlierHash(c.id), "aria-current": on ? "page" : null, title: "Read-only. Open it to continue in Claude Code." },
@@ -102,11 +99,9 @@ export function createSidebarGroups(sb) {
     const sweepT = staleTermKeys(rows, arch), sweepP = staleEarlierKeys(st.earlierChats || [], arch);
     const n = aT.length + aP.length, sweep = sweepT.length + sweepP.length;
     if (!n && !sweep) return;
-    const open = archOpen;
-    box.append(dragSection(h("div", { class: "ph ph--archive" },
-      h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { archOpen = !archOpen; sb.redraw(); } },
-        h("span", { class: "dot dot--sq", style: { background: "var(--tx3)" } }), h("span", { class: "ph-t" }, "Archived")),
-      sb.reorder() ? secMove("archive", "Archived") : h("span", { class: "pc" }, String(n))), "archive"));
+    const open = !sb.toggles.closed.has("archive");      // a search does not open it: it filters nothing here
+    box.append(dragSection(h("div", { class: "sb-sec sb-sec--archive" }, sb.toggles.secToggle("archive", "Archived", n),
+      sb.reorder() ? secMove("archive", "Archived") : null), "archive"));
     if (!open) return;
     if (sweep) box.append(h("button", { class: "sb-more sb-sweep", type: "button", title: "Stopped chats nobody has touched for " + OLD_DAYS + " days. They are hidden, not deleted.", onClick: () => sb.setLayout({ archived: setArchived(sb.layout().archived || [], [...sweepT, ...sweepP], true) }) },
       "Archive " + sweep + " old chat" + (sweep === 1 ? "" : "s") + " (stopped, over " + OLD_DAYS + " days)"));
