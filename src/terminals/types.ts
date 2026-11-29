@@ -40,6 +40,8 @@ export interface Term {
   // ---- persisted (session-store.ts)
   id: string; name: string; cwd: string; sid: string; model: string; permissionMode: string; account: string;
   allowedTools: string[]; disallowedTools: string[]; addDirs: string[]; source: string; createdAt: number; lastActiveAt: number | null; turns: number;
+  /** when a sign-in terminal's login was found and the same chat went on as a normal chat on that account (index.ts loginDone): the web shows "You're set up" over it */
+  signedInAt?: number | null;
   // ---- the process (pty-runner.ts)
   p: Pty | null; pid: number | null; buf: string; subs: Set<(m: Msg) => unknown>; launchedAt: number; lastOutAt: number; outTotal?: number; killed: boolean; exitCode: number | null;
   screen?: Screen | null; cols?: number; rows?: number;

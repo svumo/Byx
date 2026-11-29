@@ -67,6 +67,8 @@ export interface TerminalsOpts {
   accountDir?: (name: string) => string | null;
   accountKnown?: (name: string) => boolean;
   accountEnv?: (name: string) => { env?: Record<string, string>; error?: string };
+  /** after a sign-in terminal ends: does the account's folder now hold a login that no other account has (accounts.js identity)? Then the same chat goes on as a normal chat */
+  loginReady?: (name: string) => boolean;
   pty?: PtyLib | null;
   claudeBin?: string | null; copilotBin?: string | null; codexBin?: string | null;
   killPtyGroup?: ((pid: number) => Promise<unknown>) | null;
@@ -114,7 +116,7 @@ export function createTerminals(o: TerminalsOpts) {
   const accountEnv = o.accountEnv || ((name: string) => ACC.terminalEnv(name) as { env?: Record<string, string>; error?: string });
   // The cap and idle closing (capacity.ts). queued: does the bridge have text waiting to be typed into this terminal (it says so through setQueued).
   const limits = readLimits(envOf(), { max: o.maxTerminals != null ? o.maxTerminals : o.maxLive, idleCloseMin: o.idleCloseMin });
-  let queued: (id: string) => boolean = () => false, idleCheckAt = 0;
+  let queued: (id: string) => boolean = () => false, idleCheckAt = 0, stopped = false;
   const audit = o.audit || (() => {});
   const bins: Record<string, string | null> = { claude: o.claudeBin || null, copilot: o.copilotBin || null, codex: o.codexBin || null };
 
@@ -171,7 +173,7 @@ export function createTerminals(o: TerminalsOpts) {
   };
 
   const info = (t: Term) => { const x = glue.runningOutside(t); return { id: t.id, name: t.name, cwd: t.cwd, status: t.status, needsInput: t.needsInput, model: t.model, permissionMode: t.permissionMode, account: t.account, pid: t.p ? (t.p.pid > 0 ? t.p.pid : t.pid) || null : null, source: t.source,
-    createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin,
+    createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin, ...(t.signedInAt ? { signedInAt: t.signedInAt } : {}),
     outside: x ? { pid: x.pid, account: x.account, since: x.startedAt } : null, ...(t.closedIdle ? { closedIdle: t.closedIdle } : {}), ...(t.memWarn && t.p ? { memWarn: t.memWarn } : {}), ...(t.browserRestart && t.p ? { browserRestart: true } : {}) }; };
   const notify = (t: Term, msg: Msg) => { for (const s of t.subs) { try { s(msg); } catch {} } };
 
@@ -187,7 +189,26 @@ export function createTerminals(o: TerminalsOpts) {
       try { fs.unlinkSync(path.join(dataDir, t.id + ".browser.key.json")); } catch {}      // its live-browser key goes with it (written again at the next start or re-attach)
       t.browserRestart = false; if (o.browserForget) { try { o.browserForget(t.id); } catch {} }
       notify(t, { type: "exit", info: info(t) }); persist(); log("terminal " + t.id + " exited code=" + t.exitCode);
+      if (t.source === "login" && !t.killed) setTimeout(() => loginDone(t), 0);
     } });
+
+  // A sign-in terminal whose login is now in the account's folder, and is not the login another account already has: the same chat goes on as a normal chat on that account
+  // (its CLI in its folder, a new conversation), named after the account, so the person can type straight away. A sign-in that did not finish, or the same login as another
+  // account, stays as it is: the web says so and offers Sign in again. Only which login it is (accounts.js identity: never a token) is read.
+  const loginReady = o.loginReady || ((name: string) => {
+    const me = ACC.identity(name, envHome(), envOf()); if (!me || !me.signedIn) return false;
+    if (!me.key) return true;      // Codex: no identity to compare (its auth.json is never opened)
+    return !ACC.terminalIds().some((id: string) => { if (id === name) return false; try { return ACC.identity(id, envHome(), envOf()).key === me.key; } catch { return false; } });
+  });
+  function loginDone(t: Term) {
+    if (stopped || t.p || T.get(t.id) !== t || t.source !== "login") return;
+    let ok = false; try { ok = !!loginReady(t.account); } catch (e) { log("terminals: could not check the login of " + t.id + ": " + (e as Error).message); }
+    if (!ok) return;
+    t.source = "ui"; t.signedInAt = Date.now();
+    t.name = String(ACC.label(t.account) || t.account || "chat").slice(0, 60);
+    persist(); log("terminal " + t.id + " signed in: going on as a chat");
+    try { launch(t, { resume: false }); notify(t, { type: "state", info: info(t) }); } catch (e) { t.lastError = (e as Error).message; notify(t, { type: "exit", info: info(t) }); persist(); }
+  }
   if (runner.conpty) log("terminals: ConPTY " + (runner.conpty === "dll" ? "node-pty's conpty.dll" : "built into Windows") + " (" + os.release() + ", BYX_CONPTY=" + (envOf().BYX_CONPTY || "auto") + ")");
 
   // lazy: the timer's tick, whose reads skip the files the OS reported no change to (src/lib/file-changes.ts, at least one full read every 2 s); _poll() reads everything
@@ -403,7 +424,7 @@ export function createTerminals(o: TerminalsOpts) {
   const capacity = () => ({ running: [...T.values()].filter(counts).length, max: limits.max, tmux: !!tmux, ...(memRefuse ? { memoryLow: true } : {}) });
   const statsOf = (t: Term, since: number, from: number) => agentOf(t).stats(t, since, from);
   // exiting: Byx's exit handler, where no promise runs any more, so runner.detach() also sends each group its signals synchronously (pty-runner.ts)
-  function stopAll(exiting: boolean) { if (timer) timer(); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } if (exiting) runner.detach(t); else runner.stop(t); } if (instance) instance.release(); }
+  function stopAll(exiting: boolean) { stopped = true; if (timer) timer(); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } if (exiting) runner.detach(t); else runner.stop(t); } if (instance) instance.release(); }
   function stop() { stopAll(false); }
   // Byx is going away (an exit or a restart): with tmux the terminals keep running and the next Byx re-attaches; without, they stop as before.
   function detach() { if (!tmux) return stopAll(true); if (timer) timer(); timer = null; for (const t of T.values()) if (t.p) runner.detach(t); if (instance) instance.release(); }

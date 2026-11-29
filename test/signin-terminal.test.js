@@ -61,6 +61,68 @@ test("sign-in terminal: nothing types into it, it raises no card, and its exit i
   assert.throws(() => m.create({ cwd, name: "p", account: "prov", login: true }), /no sign-in of its own/);
 });
 
+// ---- after the sign-in: a clean login turns the same chat into a normal chat on that account; anything else leaves the sign-in terminal as it is
+const tick = () => new Promise((r) => setTimeout(r, 20));
+
+test("after a clean login the same chat goes on as a normal chat: the CLI in that account's folder, named after the account, signedInAt kept", async (t) => {
+  const own = path.join(tmp(), "claude-side");
+  ACC.configure("side:Side:" + own); t.after(() => ACC.configure(""));
+  const asked = [];
+  const { m, cwd, spawned, dir } = mk(t, { BYX_PROFILE: "desktop" }, { loginReady: (a) => { asked.push(a); return true; } });
+  const term = m.create({ cwd, name: "Sign in: Side", account: "side", login: true });
+  const seen = []; term.subs.add((msg) => seen.push(msg.type));
+  spawned[0].exit({ exitCode: 0 }); await tick();
+  assert.deepEqual(asked, ["side"]);
+  assert.equal(spawned.length, 2, "started again as a chat");
+  assert.notDeepEqual(spawned[1].args.slice(0, 2), ["auth", "login"]); assert.ok(spawned[1].args.includes("--settings"), "a normal chat launch");
+  assert.equal(spawned[1].opts.env.CLAUDE_CONFIG_DIR, path.resolve(own), "in that account's folder");
+  const i = m.info(term);
+  assert.equal(i.source, "ui"); assert.equal(i.name, "Side"); assert.equal(i.live, true); assert.equal(typeof i.signedInAt, "number");
+  assert.ok(seen.includes("exit") && seen.includes("state"), "the open views hear it");
+  let row = null;      // the state file is written a moment later (session-store.ts)
+  for (let k = 0; k < 100 && !(row && row.signedInAt); k++) { await tick(); try { row = JSON.parse(fs.readFileSync(path.join(dir, "terms", "terminals.json"), "utf8")).terminals.find((r) => r.id === term.id); } catch { row = null; } }
+  assert.ok(row && row.signedInAt && row.source === "ui" && row.name === "Side", "kept across a restart");
+  spawned[1].exit({ exitCode: 0 }); await tick();
+  assert.equal(spawned.length, 2, "a normal chat that ends is not started again");
+});
+
+test("a sign-in that did not finish, the same login as another account, or a stopped sign-in: no chat is started", async (t) => {
+  ACC.configure("");
+  const no = mk(t, {}, { loginReady: () => false });
+  const a = no.m.create({ cwd: no.cwd, name: "s", account: "default", login: true });
+  no.spawned[0].exit({ exitCode: 1 }); await tick();
+  assert.equal(no.spawned.length, 1); assert.equal(no.m.info(a).source, "login"); assert.equal(no.m.info(a).signedInAt, undefined);
+  let asked = 0; const st = mk(t, {}, { loginReady: () => { asked++; return true; } });
+  const b = st.m.create({ cwd: st.cwd, name: "s", account: "default", login: true });
+  st.m.kill(b.id); await tick();
+  assert.equal(asked, 0, "stopped by the person: left alone"); assert.equal(st.spawned.length, 1);
+  const thr = mk(t, {}, { loginReady: () => { throw new Error("unreadable"); } });
+  const c = thr.m.create({ cwd: thr.cwd, name: "s", account: "default", login: true });
+  thr.spawned[0].exit({ exitCode: 0 }); await tick();
+  assert.equal(thr.spawned.length, 1); assert.equal(thr.m.info(c).source, "login");
+});
+
+test("the default check reads only which login each folder holds: a new login starts the chat, the same login as another account does not", async (t) => {
+  const fa = tmp(), fb = tmp(), oauth = (acc, email) => JSON.stringify({ oauthAccount: { accountUuid: acc, emailAddress: email, organizationUuid: "org-1" } });
+  ACC.configure("work:Work:" + fa + ",play:Play:" + fb); t.after(() => { ACC.configure(""); fs.rmSync(fa, { recursive: true, force: true }); fs.rmSync(fb, { recursive: true, force: true }); });
+  fs.writeFileSync(path.join(fa, ".claude.json"), oauth("acc-1", "a@example.com"));
+  fs.writeFileSync(path.join(fb, ".claude.json"), oauth("acc-1", "a@example.com"));
+  const dup = mk(t, { BYX_PROFILE: "desktop" });
+  const x = dup.m.create({ cwd: dup.cwd, name: "Sign in: Play", account: "play", login: true });
+  dup.spawned[0].exit({ exitCode: 0 }); await tick();
+  assert.equal(dup.spawned.length, 1, "the same login as Work: the warning stays, no chat"); assert.equal(dup.m.info(x).source, "login");
+  fs.writeFileSync(path.join(fb, ".claude.json"), oauth("acc-2222", "b@example.com"));
+  const ok = mk(t, { BYX_PROFILE: "desktop" });
+  const y = ok.m.create({ cwd: ok.cwd, name: "Sign in: Play", account: "play", login: true });
+  ok.spawned[0].exit({ exitCode: 0 }); await tick();
+  assert.equal(ok.spawned.length, 2); assert.equal(ok.m.info(y).name, "Play");
+  fs.rmSync(path.join(fb, ".claude.json"));
+  const off = mk(t, { BYX_PROFILE: "desktop" });
+  const z = off.m.create({ cwd: off.cwd, name: "Sign in: Play", account: "play", login: true });
+  off.spawned[0].exit({ exitCode: 0 }); await tick();
+  assert.equal(off.spawned.length, 1, "not signed in: no chat"); assert.equal(off.m.info(z).source, "login");
+});
+
 function bridge(t, over = {}) {
   const made = [];
   const terms = { create: (c) => { made.push(c); return { id: "t" + made.length }; }, remove() {}, waitReady: () => Promise.resolve(), submit() {} };

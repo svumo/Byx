@@ -59,7 +59,24 @@ export function signInResult(row, label, { failed = false } = {}) {
   if (others.length) return { key: "signin", kind: "e", title: "This is the same login as " + others.join(" and ") + ".",
     text: (row.who ? "Both are signed in as " + row.who + ", so they" : "They") + " share one account and its limits. Sign in again and pick a different account for " + who + ".", action: "signin" };
   if (row.signedIn === false) return { key: "signin", kind: "need", title: who + " is not signed in.", text: "The sign-in ended before it finished. Sign in again to try once more.", action: "signin" };
-  return { key: "signin", kind: "i", title: (row.who ? who + " is signed in as " + row.who : who + " is signed in") + ".", text: "Pick " + who + " in New chat to use it. Not the account you meant? Sign in again.", action: "signin" };
+  // a clean login: the engine is turning this chat into a normal chat on the account (src/terminals/index.ts loginDone); "You're set up" (signInReady) follows at once
+  return { key: "signin", kind: "n", title: (row.who ? who + " is signed in as " + row.who : who + " is signed in") + ". Starting the chat…", text: "", action: "" };
+}
+
+/** The banner over a chat that began as a sign-in and went on as a normal chat once the login was found (info.signedInAt): short, with Hide and a quiet "Wrong account?" link. */
+export function signInReady(label, who) {
+  const name = String(label || "This account");
+  return { key: "ready", kind: "i", title: "You're set up: " + name + " is signed in" + (who ? " as " + who : "") + ".", text: "", action: "hide" };
+}
+
+// Hide on that banner, per chat, kept in this browser (localStorage) so it stays hidden after a reload. The last 200 chats are remembered.
+const READY_KEY = "byx.signin.readyHidden";
+const defaultStore = () => { try { return globalThis.localStorage || null; } catch { return null; } };
+function hiddenIds(store) { try { const v = JSON.parse((store && store.getItem(READY_KEY)) || "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } }
+export const readyHidden = (id, store = defaultStore()) => hiddenIds(store).includes(String(id));
+export function hideReady(id, store = defaultStore()) {
+  const ids = hiddenIds(store).filter((x) => x !== String(id)); ids.push(String(id));
+  try { if (store) store.setItem(READY_KEY, JSON.stringify(ids.slice(-200))); } catch { /* storage full or off: hidden for this page only */ }
 }
 
 /** The body that adds a folder found on this computer as an account (POST /api/v2/logins). */

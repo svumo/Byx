@@ -276,6 +276,7 @@ pre code { background: none; padding: 0; }
 .swap-reauth { display: flex; flex-direction: column; gap: 8px; }
 .swap-ra { padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--err) 40%, transparent); border-radius: var(--r-m); background: color-mix(in srgb, var(--err) 5%, transparent); }
 .tbanner--reauth { flex-wrap: wrap; }
+.tbanner--ready .linkbtn { color: var(--tx3); font-weight: 400; white-space: nowrap; }   /* "Wrong account? Sign in again": quiet next to Hide */
 .tbanner--reauth .acc-ra { flex: 1 1 100%; margin-top: 0; }
 .pk-link { color: inherit; text-decoration: none; }
 .pk-link:hover .pk-line-t { text-decoration: underline; }
@@ -362,7 +363,7 @@ pre code { background: none; padding: 0; }
   .tqueue-h .btn, .tqueue-c, .tqueue-n { min-height: 44px; }
   .mtoast-row .btn { min-height: 44px; flex: 1 1 auto; }
   .tqueue-i { min-height: 52px; gap: 8px; }      /* 44px buttons with room between rows, so a tap lands on the row meant */
-  .swap-ra .btn, .tbanner--reauth .btn { min-height: 44px; }
+  .swap-ra .btn, .tbanner--reauth .btn, .tbanner--ready .linkbtn { min-height: 44px; }
   .swap-foot .btn { min-height: 44px; flex: 1 1 auto; }
   .swtag { display: none; }
   .modal--swap { max-height: 100%; }

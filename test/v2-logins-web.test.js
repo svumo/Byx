@@ -50,11 +50,26 @@ test("the sign-in result once the terminal ends: checking, signed in, not signed
   const { signInResult } = await import("../web/src/lib/loginsData.js");
   assert.deepEqual(signInResult(null, "Work"), { key: "signin", kind: "n", title: "Checking which login Work signed in to…", text: "", action: "" });
   const ok = signInResult({ id: "work", signedIn: true, who: "w@example.com", sameAs: [] }, "Work");
-  assert.equal(ok.kind, "i"); assert.equal(ok.title, "Work is signed in as w@example.com."); assert.equal(ok.action, "signin");
+  assert.equal(ok.kind, "n"); assert.equal(ok.title, "Work is signed in as w@example.com. Starting the chat…"); assert.equal(ok.action, "", "a clean login: no Sign in again, the engine starts the chat");
   const dup = signInResult({ id: "play", signedIn: true, who: "w@example.com", sameAs: [{ id: "work", label: "Work" }] }, "Play");
   assert.equal(dup.kind, "e"); assert.equal(dup.title, "This is the same login as Work."); assert.equal(dup.text, "Both are signed in as w@example.com, so they share one account and its limits. Sign in again and pick a different account for Play."); assert.equal(dup.action, "signin");
   const off = signInResult({ id: "work", signedIn: false, sameAs: [] }, "Work"); assert.equal(off.kind, "need"); assert.match(off.title, /Work is not signed in/);
   assert.equal(signInResult(null, "Work", { failed: true }).action, "signin");
+});
+
+test("after a clean sign-in: \"You're set up\" with Hide, and Hide is kept per chat across a reload (localStorage)", async () => {
+  const { signInReady, readyHidden, hideReady } = await import("../web/src/lib/loginsData.js");
+  assert.deepEqual(signInReady("Side", "side@example.com"), { key: "ready", kind: "i", title: "You're set up: Side is signed in as side@example.com.", text: "", action: "hide" });
+  assert.equal(signInReady("Side", "").title, "You're set up: Side is signed in.", "no email known (Codex): the profile alone");
+  const mem = new Map(), store = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)) };
+  assert.equal(readyHidden("t7", store), false);
+  hideReady("t7", store); hideReady("t7", store);
+  assert.equal(readyHidden("t7", store), true); assert.equal(readyHidden("t8", store), false);
+  assert.deepEqual(JSON.parse([...mem.values()][0]), ["t7"], "kept once");
+  for (let i = 0; i < 250; i++) hideReady("x" + i, store);
+  assert.equal(JSON.parse([...mem.values()][0]).length, 200, "only the last 200 chats are remembered");
+  const broken = { getItem() { throw new Error("off"); }, setItem() { throw new Error("off"); } };
+  assert.equal(readyHidden("t7", broken), false); hideReady("t7", broken);      // storage off: no throw
 });
 
 test("a found folder is added with its own folder and the name typed (else its suggested one); the add form's folder hint", async () => {
