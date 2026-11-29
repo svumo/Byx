@@ -3,7 +3,6 @@
 // inline card with one button per numbered line on the screen; the header carries Stop (Esc). Talks to the server over the shared /ws (v2_term_*)
 // and the transcript HTTP route. This file wires the parts together and keeps the transcript; the header, banners, chips, question card
 // and queued follow-ups are drawn by termHead.js, termBanners.js, termChips.js, termNeeds.js and termFollowUps.js.
-import "../term.css";
 import { h, clear } from "../lib/dom.js";
 import { segmented, menuButton } from "../components.js";
 import { createFollowQueue } from "../lib/termQueue.js";

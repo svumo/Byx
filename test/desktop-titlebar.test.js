@@ -30,7 +30,7 @@ test("window buttons: left on macOS, right elsewhere by default; a stored choice
 });
 
 test("title bar: drawn only in the desktop app, buttons call window_control with the four actions, Settings offers Left/Right, the CSS classes exist", () => {
-  const main = fs.readFileSync(web("main.js"), "utf8"), bar = fs.readFileSync(web("ui/titleBar.js"), "utf8"), css = fs.readFileSync(web("app.css"), "utf8");
+  const main = fs.readFileSync(web("main.js"), "utf8"), bar = fs.readFileSync(web("ui/titleBar.js"), "utf8"), css = fs.readFileSync(web("shell.css"), "utf8");
   assert.match(main, /if \(hasShell\(\)\) \{ document\.body\.classList\.add\("has-tb"\); document\.body\.prepend\(createTitleBar\(\)\.el\); \}/);
   for (const a of ['"minimize"', '"toggle_maximize"', '"close"', '"drag"']) assert.ok(bar.includes(a), a);
   assert.match(fs.readFileSync(web("lib/shell.js"), "utf8"), /call\("window_control", \{ action \}\)/);

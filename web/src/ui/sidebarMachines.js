@@ -17,7 +17,7 @@ export function drawLinked(box, list, actions) {
     const meta = !ok ? h("span", { class: "srv-cap", title: m.problem || statusText(m) }, m.status === "reconnecting" ? "retrying" : m.status === "revoked" ? "revoked" : m.problem ? "update" : "offline")
       : n ? h("span", { class: "srv-needs", title: n + (n === 1 ? " chat needs" : " chats need") + " you" }, String(n))
       : h("span", { class: "srv-n" + (live ? " srv-n--live" : ""), title: live + " live" }, String(live));
-    const sync = h("span", { class: "srv-sync srv-sync--" + syncMark(m) + (m.sync.on ? " on" : ""), title: syncText(m), "aria-label": syncText(m) }, icon("refresh", 12));      // the mark: synced, pending, paused or error (screens.css)
+    const sync = h("span", { class: "srv-sync srv-sync--" + syncMark(m) + (m.sync.on ? " on" : ""), title: syncText(m), "aria-label": syncText(m) }, icon("refresh", 12));      // the mark: synced, pending, paused or error (sidebar.css)
     box.append(h("div", { class: "srv-row srv-mrow" + (ok ? "" : " srv-mrow--off") },
       h("div", { class: "srv srv--static", title: m.name + " · " + statusText(m) + " · " + syncText(m) }, icon("server", 15), h("span", { class: "srv-t" }, m.name), sync, meta, h("span", { class: "dot " + statusDotClass(m), title: statusText(m) }), h("span", { class: "srv-n" })),      // the empty srv-n keeps the dot clear of the (i), as on the SSH host rows
       h("button", { class: "srv-i", type: "button", "aria-label": "Details for " + m.name, title: "Details, Sync and connection", onClick: (e) => { e.preventDefault(); showMachineDetail(m.id, actions); } }, icon("info", 14))));

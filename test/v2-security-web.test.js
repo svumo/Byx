@@ -57,6 +57,6 @@ test("the screen is wired and builds no markup from server text", () => {
   assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML|document\.write/.test(ui), "text nodes only");
   const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
   assert.match(app, /security: createSecurity\(/); assert.match(app, /r\.dest === "security" \? "security"/);
-  assert.match(fs.readFileSync(path.join(root, "main.js"), "utf8"), /security\.css/);
+  assert.match(fs.readFileSync(path.join(root, "main.js"), "utf8"), /settings\.css/);
   assert.match(ui, /\/api\/v2\/security\/panic/); assert.match(ui, /confirm: words/);
 });

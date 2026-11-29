@@ -4,7 +4,7 @@ const test = require("node:test"), assert = require("node:assert/strict"), fs = 
 const read = (p) => fs.readFileSync(path.join(__dirname, "..", p), "utf8");
 
 test("the split-view bar always keeps empty space to grab the window by", () => {
-  const css = read("web/src/app.css");
+  const css = read("web/src/split.css");
   assert.match(css, /\.mwin-ctabs \{[^}]*max-width: calc\(100% - 128px\)/);
   assert.match(css, /\.mwin-gap \{[^}]*min-width: 48px/);
 });

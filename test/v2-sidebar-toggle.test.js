@@ -12,7 +12,7 @@ test("the sidebar toggle is wired: the button, the chat header, the split toolba
 });
 
 test("the sidebar folds its SSH hosts and Projects, and the destinations list has a handle", () => {
-  const sb = viewSource("sidebar"), css = rd("web/src/app.css");
+  const sb = viewSource("sidebar"), css = rd("web/src/sidebar.css");
   assert.ok(sb.includes('secToggle("servers", "SSH hosts")') && sb.includes('secToggle("projects", "Projects")'), "both titles fold their section");
   assert.ok(sb.includes("top, navEl, navGrip, scroll, foot"), "the handle sits right under the destinations");
   assert.ok(css.includes(".sb-grip") && css.includes(".sec-toggle[aria-expanded=\"false\"]"), "both are styled");

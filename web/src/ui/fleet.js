@@ -127,7 +127,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
       h("div", { class: "page-title" }, h("b", null, "Fleet"), h("span", null, "This computer · " + c.all + " agent" + (c.all === 1 ? "" : "s") + " · " + (capacityText(st.terms.capacity) || c.running + " running") + (c.needs ? " · " + c.needs + " need you" : ""))),      // "2 of 4 running": the terminals' processes against the server's cap
       h("span", { class: "grow" }),
       liveSet(agents).total ? button("Stop all live (" + liveSet(agents).total + ")", { variant: "danger", title: "Stop every live agent, with a list to confirm", onClick: openStopAll }) : null,
-      h("a", { class: "btn btn--primary pg-new", href: "#/new", onClick: (e) => { e.preventDefault(); location.hash = "#/new?fresh=" + Date.now().toString(36); } }, icon("plus", 15), "New session"));      // hidden while the sidebar (which has its own) is on screen: app.css .pg-new
+      h("a", { class: "btn btn--primary pg-new", href: "#/new", onClick: (e) => { e.preventDefault(); location.hash = "#/new?fresh=" + Date.now().toString(36); } }, icon("plus", 15), "New session"));      // hidden while the sidebar (which has its own) is on screen: shell.css .pg-new
   }
 
   function drawTabs(st, agents) {

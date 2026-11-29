@@ -16,7 +16,7 @@ test("the in-console mark, the page mark and the shipped SVG files all draw the 
 
 test("the in-console mark takes its colours from the theme tokens, never from a fixed colour", () => {
   assert.doesNotMatch(rd("web/src/lib/brand.js"), /#[0-9a-fA-F]{3,8}\b|rgb\(/, "no raw colour in the script");
-  const css = rd("web/src/app.css");
+  const css = rd("web/src/sidebar.css");
   assert.match(css, /\.brand-mark \{[^}]*stroke: var\(--tx\)/);
   assert.match(css, /\.brand-mark \.brand-chev \{[^}]*stroke: var\(--accl\)/);
   assert.match(css, /\.brand-tile rect \{ fill: var\(--acc\)/);
@@ -62,6 +62,6 @@ test("the Byx name is set in Space Grotesk Bold, the font chosen in the logo can
   const tk = rd("web/src/tokens.css");
   assert.match(tk, /@font-face \{ font-family: "Space Grotesk"; src: url\("\/fonts\/SpaceGrotesk-variable\.woff2"\) format\("woff2"\); font-weight: 300 700/);
   assert.doesNotMatch(rd("web/index.html") + tk, /fonts\.googleapis|fonts\.gstatic/, "no third-party font host: the CSP allows fonts from this origin only");
-  assert.match(rd("web/src/app.css"), /\.brand-word, \.byx \{ font-family: "Space Grotesk"[^}]*font-weight: 700[^}]*letter-spacing: -\.027em/);
+  assert.match(rd("web/src/sidebar.css"), /\.brand-word, \.byx \{ font-family: "Space Grotesk"[^}]*font-weight: 700[^}]*letter-spacing: -\.027em/);
   assert.match(rd("web/src/lib/brand.js"), /class: "brand-word"/);
 });

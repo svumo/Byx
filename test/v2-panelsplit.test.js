@@ -63,7 +63,7 @@ test("the dividers: a drag gives the first part's share, clamped, in either dire
 });
 
 test("the panel wiring: tabs are draggable, four drop zones, a menu moves a tab for keyboard and touch, three focusable dividers, a narrow panel is widened for a side-by-side split", () => {
-  const rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8"), s = rd("web/src/ui/panel.js"), css = rd("web/src/app.css"), app = rd("web/src/app.js");
+  const rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8"), s = rd("web/src/ui/panel.js"), css = rd("web/src/details.css"), app = rd("web/src/app.js");
   assert.ok(s.includes('draggable: "true"') && s.includes("application/x-byx-tab") && s.includes('tabindex: "0"'));
   assert.equal((s.match(/role: "separator"/g) || []).length, 1, "one helper builds all three dividers"); assert.ok(s.includes('sep("pane-div", "horizontal"') && s.includes('sep("pane-vdiv", "vertical"'));
   assert.ok(s.includes("for (const s of SLOTS)") && s.includes("zonesOf(split, ids)"), "a drop zone per slot");

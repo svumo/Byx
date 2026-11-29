@@ -14,7 +14,7 @@ test("the header's details button is on every width (desktop header and phone he
 });
 
 test("below 1100px the panel opens as a fixed slide-over with a scrim and a close button; Esc, the scrim and the X close it; another chat closes it", () => {
-  const css = read("app.css"), app = read("app.js");
+  const css = read("details.css"), app = read("app.js");
   const m = /@media \(max-width: 1099px\) \{[^}]*\.app--sheet \.panel \{[^}]*position: fixed[^}]*\}/.exec(css);
   assert.ok(m, "a .app--sheet .panel rule inside the 1099px media query");
   assert.match(css, /\.app--sheet \.pn-scrim \{ display: block/); assert.match(css, /\.app--sheet \.panel-x \{ display: inline-flex/);
@@ -24,6 +24,6 @@ test("below 1100px the panel opens as a fixed slide-over with a scrim and a clos
 });
 
 test("the panel tabs fit the default 340px panel (a narrower one scrolls them): the tab row never overflows the page", () => {
-  const css = read("app.css");
+  const css = read("details.css");
   assert.match(css, /\.panel-tabs \{[^}]*overflow-x: auto/); assert.match(css, /\.ptab \{[^}]*flex: none/);
 });

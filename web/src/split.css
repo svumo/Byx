@@ -1,0 +1,85 @@
+/* Split view (ui/mux.js). Moved unchanged from app.css (R3). */
+/* ---- split view (ui/mux.js): several chats side by side, each window with its own tab strip */
+.mux { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mux-bar { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 14px; border-bottom: 1px solid var(--line); }
+.mux-bar-h { display: flex; align-items: baseline; gap: 8px; line-height: 20px; white-space: nowrap; }
+.mux-bar-t { font-size: 14px; font-weight: 600; }
+.mux-bar-sep { color: var(--tx3); }
+.mux-bar-n { color: var(--tx3); font-size: 13px; }
+.mux-exit { display: inline-flex; align-items: center; gap: 5px; height: 26px; margin-left: 4px; padding: 0 10px 0 8px; border: 1px solid var(--line2); border-radius: 7px; background: none; color: var(--tx2); font: 500 12.5px var(--font); cursor: pointer; white-space: nowrap; transition: background-color .12s ease, color .12s ease; }
+.mux-exit:hover { background: var(--bg3); color: var(--tx); }
+@media (max-width: 899px) { .mux-exit { min-height: 44px; } }
+.mux-grid { flex: 1; min-height: 0; display: flex; background: var(--line); overflow: auto; }
+/* the layout tree: rows (side by side) and stacks, each child sized by its flex weight; the line between two neighbours drags to size them */
+.msplit { display: flex; min-width: 0; min-height: 0; }
+.msplit--r { flex-direction: row; }
+.msplit--c { flex-direction: column; }
+.msplit-rz { flex: none; position: relative; z-index: 5; background: var(--line); touch-action: none; }
+.msplit-rz--r { width: 1px; cursor: col-resize; }
+.msplit-rz--c { height: 1px; cursor: row-resize; }
+.msplit-rz::after { content: ""; position: absolute; inset: -4px; transition: background .12s; }
+.msplit-rz--r::after { inset: 0 -4px; }
+.msplit-rz--c::after { inset: -4px 0; }
+.msplit-rz:hover::after, .msplit-rz.rz--drag::after { background: color-mix(in srgb, var(--acc) 55%, transparent); }
+.mux--resizing { user-select: none; }
+.mux--resizing .mwin-body { pointer-events: none; }
+.mwin { position: relative; min-width: 280px; min-height: 220px; display: flex; flex-direction: column; background: var(--bg0); }
+.mwin-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; column-gap: 4px; padding: 0; border-bottom: 1px solid var(--line); background: var(--bg2); box-shadow: inset 0 -2px 0 transparent; }
+.mwin--focus .mwin-bar, .mwin--focus .mwin-tabs { box-shadow: inset 0 -2px 0 var(--acc); }
+/* the chats attached to a window: browser-style tabs, + to attach another */
+.mwin-ctabs { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 128px);      /* room for + and the close button on the same row, and at least 48px of empty bar to grab the window by: the tabs scroll instead */ box-sizing: border-box; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 6px 0 0 6px; cursor: grab; }
+.mwin-ctabs::-webkit-scrollbar { display: none; }
+.ctab { position: relative; flex: 0 1 200px; min-width: 104px; max-width: 230px; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 12px; border: 1px solid color-mix(in srgb, var(--tc, var(--line2)) 45%, transparent); border-bottom: 0; border-radius: 10px 10px 0 0; color: var(--tx3); font: 500 13px var(--font); cursor: pointer; white-space: nowrap; user-select: none; transition: background-color .12s ease, color .12s ease; }
+.ctab:hover { background: color-mix(in srgb, var(--bg3) 55%, transparent); color: var(--tx); }
+.ctab:hover::before, .ctab:hover + .ctab::before { opacity: 0; }
+.ctab.on { z-index: 1; background: var(--bg1); border-color: var(--tc, var(--line2)); color: var(--tx); font-weight: 600; }      /* the open tab: the row's fill, a full project-colour outline, no accent line */
+.ctab.on + .ctab::before { opacity: 0; }
+.ctab:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.ctab .dot { flex: none; }
+.ctab-t { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ctab-x { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 0; border-radius: 6px; background: none; color: var(--tx3); cursor: pointer; padding: 0; transition: background-color .12s ease, color .12s ease, opacity .12s ease; }
+.ctab-x:hover { background: var(--bg3); color: var(--tx); }
+.ctab:not(.on) .ctab-x { opacity: 0; }
+.ctab:not(.on):hover .ctab-x, .ctab:not(.on) .ctab-x:focus-visible { opacity: 1; }
+.ctab-add { flex: none; width: 30px; height: 30px; margin-left: 2px; }      /* right after the last tab; when the tabs fill the row they scroll and + stays in view */
+.mwin-gap { flex: 1 1 0; min-width: 48px; align-self: stretch; cursor: grab; }      /* the empty bar: drag it to move the window */
+.mwin-gap:active, .mwin-ctabs:active { cursor: grabbing; }
+.mwin-tabs { order: 5; flex: 1 0 100%; min-width: 0; display: flex; align-items: center; gap: 2px; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; padding: 0 8px; background: var(--bg1); }      /* the same fill as the open chat tab above, so the two read as one piece */      /* the tabs get a row of their own: six words do not fit beside a title in a half-width window */
+.mwin-tabs .ptab { padding: 9px 10px 7px; color: var(--tx3); transition: color .12s ease, border-color .12s ease; }
+.mwin-tabs .ptab:hover { color: var(--tx); }
+.mwin-tabs .ptab.on { color: var(--tx); font-weight: 600; }
+.mwin-x { flex: none; width: 30px; height: 30px; margin-right: 6px; }
+.mwin-bar > .ctab-add, .mwin-bar > .mwin-x { align-self: center; }
+.mwin-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.mwin-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mwin-chat[hidden], .mwin-tab[hidden] { display: none; }
+.mwin-tab { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 16px 20px; }
+.mwin .tchat .chat-head { min-height: 44px; padding: 6px 12px; gap: 8px; flex-wrap: wrap; align-items: center; }
+/* every window's header is the same height, running or not: Stop and the Chat/Terminal switch are 28px here (36px would make a running window's row taller than an idle one's) */
+.mwin .tchat .chat-head .btn { height: 28px; padding: 0 10px; font-size: 12.5px; gap: 6px; }
+.mwin .tchat .chat-head .seg { height: 28px; padding: 2px; }
+.mwin .tchat .chat-head .pill { height: 26px; }
+.mwin .tchat .chat-head .hu--ctx { display: none; }
+.mwin .tchat .dock { padding-left: 10px; padding-right: 10px; }
+/* dragging a tab: the half it would split into is tinted, a tab strip it would join is outlined, and a line shows where in the strip it lands */
+.ctab[draggable="true"] { -webkit-user-drag: element; }
+.ctab--dragging { opacity: .45; }
+/* project groups in a window's tab row: a card in the project's colour, and its tabs carry a line in it */
+.tgrp { flex: none; align-self: center; display: inline-flex; align-items: center; gap: 5px; height: 24px; max-width: 140px; margin: 0 2px 4px 2px; padding: 0 9px; border: 0; border-radius: 7px; background: color-mix(in srgb, var(--pc) 22%, transparent); color: color-mix(in srgb, var(--pc) 75%, var(--tx)); font: 600 12px var(--font); cursor: pointer; white-space: nowrap; transition: background-color .12s ease; }
+.tgrp:hover { background: color-mix(in srgb, var(--pc) 34%, transparent); }
+.tgrp-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tgrp-n { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--pc); color: var(--bg0); font-size: 10.5px; line-height: 16px; text-align: center; }
+.ctab--drop-l { box-shadow: inset 3px 0 0 var(--acc) !important; }
+.ctab--drop-r { box-shadow: inset -3px 0 0 var(--acc) !important; }
+.mwin--over-strip .mwin-bar { background: color-mix(in srgb, var(--acc) 10%, var(--bg2)); }
+.mux--drag-win .mwin--over-strip .mwin-ctabs { outline: 2px dashed color-mix(in srgb, var(--acc) 70%, transparent); outline-offset: -3px; border-radius: 9px; }
+/* a drop on a side of a window: that half lights up (beside it for left and right, stacked for top and bottom) */
+.mwin--drop-l .mwin-body::after, .mwin--drop-r .mwin-body::after, .mwin--drop-t .mwin-body::after, .mwin--drop-b .mwin-body::after { content: ""; position: absolute; z-index: 9; pointer-events: none; background: color-mix(in srgb, var(--acc) 16%, transparent); border: 2px solid var(--acc); border-radius: 10px; margin: 6px; }
+.mwin--drop-l .mwin-body::after { inset: 0 50% 0 0; }
+.mwin--drop-r .mwin-body::after { inset: 0 0 0 50%; }
+.mwin--drop-t .mwin-body::after { inset: 0 0 50% 0; }
+.mwin--drop-b .mwin-body::after { inset: 50% 0 0 0; }
+.mux--dragging .mwin-body { pointer-events: none; }
+.app--rz-hide .sidebar { opacity: .35; }
+.srow--split { box-shadow: inset 2px 0 0 var(--acc); }
+@media (max-width: 899px) { .mux { display: none; } }

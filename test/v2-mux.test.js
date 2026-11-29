@@ -109,7 +109,7 @@ test("chat tabs: prune drops a chat behind a tab; follow opens a new chat as a t
 
 test("wiring: the split view's pieces are connected", async () => {
   const fs = require("fs"), rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
-  const tv = require("./helpers/web-src").viewSource("termView"), app = rd("web/src/app.js"), mx = rd("web/src/ui/mux.js"), sb = require("./helpers/web-src").viewSource("sidebar"), css = rd("web/src/app.css");
+  const tv = require("./helpers/web-src").viewSource("termView"), app = rd("web/src/app.js"), mx = rd("web/src/ui/mux.js"), sb = require("./helpers/web-src").viewSource("sidebar"), css = rd("web/src/split.css");
   assert.ok(app.includes('key = "mux"') && app.includes("views.mux.update(st, st.mux)") && app.includes("muxFollow(") && app.includes("muxPrune("));
   assert.ok(app.includes("onSplit: besideMenu") && app.includes("openBeside,") && sb.includes("openBeside(s.id)"), "the sidebar row and the chat header both open a chat beside");
   assert.ok(mx.includes("createTermView(") && mx.includes("createTabContent(") && mx.includes("onWinMove(") && mx.includes("onLayout(") && mx.includes('draggable: "true"'), "each window is a chat with its own tabs and can be dragged");
@@ -121,7 +121,7 @@ test("wiring: the split view's pieces are connected", async () => {
 
 test("window bar: the empty space moves the window, tabs are outlined in their project colour, no grip", async () => {
   const fs = require("fs"), rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
-  const mx = rd("web/src/ui/mux.js"), css = rd("web/src/app.css");
+  const mx = rd("web/src/ui/mux.js"), css = rd("web/src/split.css");
   assert.ok(!mx.includes("mwin-grip") && !css.includes(".mwin-grip"), "the window grip is gone");
   assert.ok(mx.includes("w.gap") && mx.includes('w.ctabs.setAttribute("draggable"') && mx.includes("fromEmpty"), "the empty bar and the empty tab strip start a window move; a press on a tab does not");
   assert.ok(mx.includes('t.style.setProperty("--tc", r.pc)') && mx.includes("r.pc = projColor(cp ? cp.key : r.cwd)"), "each tab carries its project colour as --tc");

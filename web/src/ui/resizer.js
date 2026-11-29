@@ -20,7 +20,7 @@ export function createResizer({ kind, app, getWidth, onCommit, onHide = () => {}
     if (e.button != null && e.button !== 0) return;
     e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch {}
     startX = e.clientX; startW = getWidth(); live = startW;
-    // A narrow window holds the panel back from its saved width (app.css --panel-eff): the drag starts from what is on screen, so the edge follows the pointer.
+    // A narrow window holds the panel back from its saved width (shell.css --panel-eff): the drag starts from what is on screen, so the edge follows the pointer.
     if (kind === "panel") { const pe = app.querySelector(".panel"), w = pe && pe.getBoundingClientRect().width; if (w > 0) { startW = clampWidth("panel", w); live = startW; } } app.classList.add("app--resizing"); el.classList.add("rz--drag");
   });
   el.addEventListener("pointermove", (e) => {

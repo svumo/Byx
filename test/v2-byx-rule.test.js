@@ -51,7 +51,7 @@ test("the server pages apply it (text, messages), keep titles plain, and carry t
 });
 
 test("the console styles .byx like the wordmark, and the heading uses it", () => {
-  const css = fs.readFileSync(path.join(root, "web/src/app.css"), "utf8");
+  const css = fs.readFileSync(path.join(root, "web/src/sidebar.css"), "utf8");
   assert.ok(/\.brand-word, \.byx \{ font-family: "Space Grotesk"/.test(css));
   assert.ok(fs.readFileSync(path.join(root, "web/src/ui/newChat.js"), "utf8").includes("title.replaceChildren(...byxText("));
 });

@@ -1,3 +1,84 @@
+/* Chat: transcript, markdown, tool groups, the terminal chat (rows, permission card, sheets, raw terminal, phone header). Moved unchanged from app.css and term.css (R3). */
+/* ---- chat */
+.chat-head { flex: none; min-height: 60px; display: flex; align-items: center; gap: 12px; padding: 8px 20px; border-bottom: 1px solid var(--line); }
+.chat-title { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.chat-title > b { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-sub { display: flex; gap: 6px; flex-wrap: wrap; }
+.hu { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--tx2); white-space: nowrap; }
+.chat-body { flex: 1; min-height: 0; display: flex; }
+.log { flex: 1; min-width: 0; overflow-y: auto; padding: 24px 20px 8px; overscroll-behavior: contain; }
+.log > * { max-width: 760px; margin-left: auto; margin-right: auto; }
+.row { display: flex; margin: 18px auto; }
+.row.u { justify-content: flex-end; }
+.u .bub { max-width: 78%; padding: 10px 15px; border-radius: 18px 18px 6px 18px; background: color-mix(in srgb, var(--acc) 11%, var(--bg2)); border: 1px solid color-mix(in srgb, var(--acc) 18%, transparent); font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+.u .bub img { display: block; max-width: 100%; max-height: 240px; border-radius: 10px; margin: 6px 0; }
+.a .bub { width: 100%; font-size: 14.5px; line-height: 1.7; word-break: break-word; color: var(--tx); }
+.a p { margin: 0 0 .75em; white-space: pre-wrap; }
+.a .bub > :last-child { margin-bottom: 0; }
+.a .bub > :first-child { margin-top: 0; }
+code { font: 12.5px var(--mono); background: var(--bg3); padding: 1px 6px; border-radius: 5px; }
+pre { background: var(--bg1); border: 1px solid var(--line); border-radius: var(--r-m); padding: 10px 12px; overflow-x: auto; margin: .6em 0; font: 12.5px/1.55 var(--mono); }
+pre code { background: none; padding: 0; }
+.tw { overflow-x: auto; margin: .4em 0 .9em; border: 1px solid var(--line2); border-radius: 10px; }
+.a table { border-collapse: collapse; font-size: 13.5px; min-width: 100%; }
+.a th, .a td { border-bottom: 1px solid var(--line2); padding: 7px 12px; text-align: left; vertical-align: top; }
+.a tr:last-child td { border-bottom: 0; }
+.a th { background: var(--bg2); font-weight: 600; font-size: 12.5px; color: var(--tx2); }
+/* markdown in a reply */
+.md-h { margin: 1.1em 0 .45em; line-height: 1.3; font-weight: 650; color: var(--tx); }
+.md-h1 { font-size: 19px; } .md-h2 { font-size: 17px; } .md-h3 { font-size: 15.5px; } .md-h4, .md-h5, .md-h6 { font-size: 14.5px; color: var(--tx2); }
+.a ul, .a ol { margin: .3em 0 .85em; padding-left: 1.45em; }
+.a li { margin: .28em 0; padding-left: .15em; white-space: pre-wrap; }
+.a li::marker { color: var(--tx3); }
+.a li.md-d1 { margin-left: 1.3em; } .a li.md-d2 { margin-left: 2.6em; } .a li.md-d3 { margin-left: 3.9em; }
+.a li.md-task { list-style: none; margin-left: -1.2em; }
+.md-box { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-right: 8px; vertical-align: -2px; border: 1.5px solid var(--ring); border-radius: 4px; font-size: 10px; color: var(--on-acc); }
+.md-box.on { background: var(--acc); border-color: var(--acc); }
+.a blockquote { margin: .5em 0 .9em; padding: 2px 0 2px 14px; border-left: 3px solid var(--line2); color: var(--tx2); }
+.a hr { border: 0; border-top: 1px solid var(--line2); margin: 1.2em 0; }
+.a a { color: var(--accl); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accl) 40%, transparent); text-underline-offset: 2px; overflow-wrap: anywhere; }
+.a a:hover { text-decoration-color: var(--accl); }
+.md-code { margin: .7em 0 .95em; border: 1px solid var(--line); border-radius: 10px; background: var(--bg1); overflow: hidden; }
+.md-code-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--line); background: var(--bg2); font: 11.5px var(--mono); color: var(--tx3); }
+.md-copy { border: 0; background: none; color: var(--tx3); font: 11.5px var(--font); padding: 3px 8px; border-radius: 6px; cursor: pointer; }
+.md-copy:hover { background: var(--bg3); color: var(--tx); }
+.md-code pre { margin: 0; border: 0; border-radius: 0; background: none; padding: 10px 14px; }
+/* tool groups: one quiet line each ("Ran 3 commands, edited 2 files"); open one to see the steps */
+.tools { margin: 6px auto; border: 1px solid transparent; border-radius: 12px; }
+.tools[open] { border-color: var(--line); background: var(--bg1); }
+.tools > summary { cursor: pointer; padding: 5px 10px; border-radius: 10px; font-size: 13px; color: var(--tx3); }
+.tools > summary:hover { color: var(--tx2); background: var(--bg1); }
+.tools[open] > summary:hover { background: none; }
+.tsteps { padding: 2px 6px 6px; }
+.tstep { padding: 0 6px; border-radius: 8px; }
+.tstep + .tstep { border-top: 1px solid var(--line); }
+.tstep > summary { cursor: pointer; padding: 6px 0; font-size: 12.5px; color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tstep .lbl { color: var(--tx); font-weight: 500; }
+.tstep.bad .lbl { color: var(--err); }
+.tio { margin: 0 0 6px 24px; }
+.tio > summary { cursor: pointer; font-size: 12px; color: var(--tx3); padding: 2px 0; }
+.tio.bad > summary { color: var(--err); }
+.tio pre { max-height: 260px; overflow: auto; margin: 4px 0; }
+.note { margin: 10px auto; padding: 6px 12px; text-align: center; font-size: 13px; color: var(--warn); background: var(--bg2); border-radius: var(--r-m); white-space: pre-wrap; }
+.note.err { color: var(--err); }
+.term-note { margin: auto; max-width: 440px; padding: 24px; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+.term-note p { margin: 0; color: var(--tx2); }
+.dock { flex: none; padding: 8px 20px 20px; }
+.dock-in { max-width: 760px; margin: 0 auto; }
+
+@media (max-width: 899px) {
+  .chat-head { padding: 8px 10px; gap: 8px; flex-wrap: wrap; }
+  .chat-head .hu { display: none; }
+  .log { padding: 16px 12px 8px; }
+  .row, .log > * { max-width: 100%; }
+  .tools > summary, .tstep > summary, .tio > summary { min-height: 44px; display: flex; align-items: center; }
+}
+/* a synced record's pictures (ui/chat.js imageSrc): thumbnails like a live chat's, and a tiny picture still gets a whole tap target */
+.chat--earlier .u .bub .tthumb { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
+.chat--earlier .u .bub .tthumb img { max-width: 160px; max-height: 120px; margin: 0; object-fit: cover; }
+@media (max-width: 899px) { .chat--earlier .md-copy { min-width: 44px; min-height: 44px; } }      /* touch-size screens, like components.css */
+.set-theme { margin-bottom: 4px; }
+
 /* Claude terminal chat: transcript rows, permission card, banners, account-swap sheet, raw terminal tab. Tokens only; status colours stay fixed. */
 .btn--stop { color: var(--err); }
 .srow-m.needs { color: var(--warn); }
@@ -235,16 +316,6 @@
 .task-a { font-size: 13px; color: var(--tx2); overflow-wrap: anywhere; }
 .tplan { margin: 0; max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* notification control (Settings) */
-.ntf-wrap { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
-.ntf { display: flex; flex-direction: column; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg1); }
-.ntf-row { display: flex; align-items: center; gap: 12px; }
-.ntf-row > span { flex: 1; min-width: 0; line-height: 1.4; }
-.ntf-row small { display: block; color: var(--tx3); font-size: 12px; }
-.ntf-msg { font-size: 12.5px; color: var(--tx3); line-height: 1.5; }
-.ntf-msg.err { color: var(--err); }
-.ntf-btns { display: flex; flex-wrap: wrap; gap: 8px; }
-
 @media (max-width: 899px) {
   .tbanners { padding: 8px 10px 0; }
   .tbanner { flex-wrap: wrap; }
@@ -315,32 +386,6 @@
   .trun { margin-top: 10px; }
   .u .bub { max-width: 88%; }
 }
-
-/* ---- the "needs you" card joined to the composer: one framed piece, the card on top (rounded top corners), a hairline, the composer below.
-   Tighter than before: a smaller header, slimmer options, the description in the same row's smaller text. The frame is amber while it waits for you. */
-.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .tneeds { margin-bottom: 0; border-width: 1.5px; border-bottom: 0; border-radius: var(--r-l) var(--r-l) 0 0; background: var(--bg2); }
-.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .composer { border-top-left-radius: 0; border-top-right-radius: 0; border-color: color-mix(in srgb, var(--warn) 50%, transparent); border-top: 1px solid var(--line); }
-.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))):has(.composer:focus-within) .tneeds { border-color: var(--run); }
-.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .composer:focus-within { border-color: var(--run); border-top-color: var(--line); }
-.tneeds { padding: 10px 12px; gap: 8px; max-height: 46vh; overflow-y: auto; scrollbar-width: none; }
-.tneeds::-webkit-scrollbar { display: none; }
-.tneeds-h { gap: 8px; }
-.tneeds-h b { font-size: 13.5px; }
-.tneeds-t { font-size: 12px; }
-.qf { gap: 10px; }
-.qf-q { gap: 6px; }
-.qf-chip { font-size: 11px; padding: 1px 8px; }
-.qf-text-q { font-size: 13.5px; line-height: 1.4; }
-.qf-opts { gap: 4px; }
-.qf-opt { min-height: 36px; padding: 6px 10px; gap: 9px; border-radius: 8px; align-items: center; }
-.qf-opt:has(small) { align-items: flex-start; }
-.qf-opt:hover { border-color: var(--line2); }
-.qf-opt input[type="checkbox"], .qf-opt input[type="radio"] { width: 16px; height: 16px; margin: 1px 0 0; }
-.qf-t { gap: 0; }
-.qf-t b { font-size: 13px; }
-.qf-t small { font-size: 12px; line-height: 1.35; }
-.qf-opt--other .qf-text { height: 30px; font-size: 13px; }
-@media (max-width: 899px) { .qf-opt { min-height: 44px; } .qf-opt--other .qf-text { height: 40px; font-size: 16px; } }
 
 /* events Claude Code wrote into the chat itself: an interrupt (muted red) and a slash command with its output (grey). One small centred line, no box. */
 .tevent { display: flex; justify-content: center; margin: 10px auto; }

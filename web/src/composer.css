@@ -1,0 +1,85 @@
+/* Composer: the dock, send button, option chips, the attach picker, the needs-you card. Moved unchanged from app.css, screens.css and term.css (R3). */
+/* ---- composer */
+.composer { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1.5px solid var(--line2); border-radius: var(--r-l); background: var(--bg2); }
+.composer:focus-within { border-color: var(--run); }
+.ta { width: 100%; border: 0; outline: 0; background: none; color: var(--tx); font: 15px/1.5 var(--font); resize: none; min-height: 24px; max-height: 320px; }
+.ta::placeholder { color: var(--tx3); }
+.cbar { display: flex; align-items: center; gap: 8px; }
+.chips { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.sendbtn { width: 36px; height: 36px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 9px; background: var(--acc); color: var(--on-acc); cursor: pointer; padding: 0; }
+.sendbtn:hover { filter: brightness(1.1); }
+.sendbtn:disabled { opacity: .5; cursor: progress; filter: none; }
+.previews { display: flex; flex-wrap: wrap; gap: 8px; }
+.pv { position: relative; }
+.pv img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; display: block; border: 1px solid var(--line2); }
+.pvx { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: var(--bg3); color: var(--tx); display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+.composer--hero { min-height: 190px; padding: 16px; border-radius: 20px; justify-content: space-between; }
+.composer--hero .ta { font-size: 16px; min-height: 96px; }
+
+@media (max-width: 899px) {
+  .dock { padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); }
+  .sendbtn { width: 44px; height: 44px; }
+  .cbar { flex-wrap: wrap; row-gap: 8px; }                  /* attach and send share the first line; the option chips get the full width below instead of squeezing into a column */
+  .cbar .sendbtn { margin-left: auto; }
+  .cbar .chips { order: 3; flex: 1 0 100%; }
+  .ta { min-height: 44px; }
+}
+/* ---- attach picker (modal) */
+.modal--picker { width: min(640px, 100%); height: min(680px, 100%); }
+.pk { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 4px 0; }
+.pk-sub { font-size: 12.5px; color: var(--tx3); }
+.pk-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.pk-tab { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 0; border-radius: var(--r-s); background: none; color: var(--tx2); font: 500 13px var(--font); cursor: pointer; }
+.pk-tab:hover { background: var(--bg2); }
+.pk-tab.on { background: var(--bg3); color: var(--tx); }
+.pk-n { font-size: 11.5px; color: var(--tx3); }
+.pk-apply { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pk-hint { font-size: 12.5px; color: var(--tx3); }
+.pk-rows { display: flex; flex-direction: column; gap: 2px; min-height: 180px; max-height: 340px; overflow-y: auto; }
+.pk-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; padding: 6px 10px; border: 1.5px solid transparent; border-radius: 10px; background: none; color: var(--tx2); text-align: left; cursor: pointer; font: 13.5px var(--font); }
+.pk-row:hover { background: var(--bg2); }
+.pk-row.pend { border-color: var(--run); background: var(--accbg); }
+.pk-row.locked { cursor: default; opacity: .75; }
+.pk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.pk-main b { color: var(--tx); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.pk-main small { font-size: 12px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; }
+.pk-note { font-size: 12px; color: var(--tx3); white-space: nowrap; }
+.pk-note.on { color: var(--tx2); }
+.pk-note.rm { color: var(--warn); }
+.pk-msg { min-height: 18px; font-size: 12.5px; color: var(--tx3); }
+.pk-msg.err { color: var(--err); }
+.pk-sum { margin-right: auto; min-width: 0; align-self: center; font-size: 12.5px; color: var(--tx2); line-height: 1.4; }
+.pk-sum b { color: var(--tx); font-weight: 500; }
+.modal-foot { flex-wrap: wrap; }
+.pk-line { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; }
+.pk-line-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-line small { color: var(--tx3); font-size: 12px; }
+.achip { display: flex; align-items: center; gap: 8px; margin: 8px auto; padding: 5px 12px; width: fit-content; max-width: 100%; border-radius: 999px; background: var(--bg2); color: var(--tx2); font-size: 12.5px; }
+.achip.pending { color: var(--warn); }
+.achip-s { color: var(--tx3); font-size: 12px; }
+
+/* ---- the "needs you" card joined to the composer: one framed piece, the card on top (rounded top corners), a hairline, the composer below.
+   Tighter than before: a smaller header, slimmer options, the description in the same row's smaller text. The frame is amber while it waits for you. */
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .tneeds { margin-bottom: 0; border-width: 1.5px; border-bottom: 0; border-radius: var(--r-l) var(--r-l) 0 0; background: var(--bg2); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .composer { border-top-left-radius: 0; border-top-right-radius: 0; border-color: color-mix(in srgb, var(--warn) 50%, transparent); border-top: 1px solid var(--line); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))):has(.composer:focus-within) .tneeds { border-color: var(--run); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .composer:focus-within { border-color: var(--run); border-top-color: var(--line); }
+.tneeds { padding: 10px 12px; gap: 8px; max-height: 46vh; overflow-y: auto; scrollbar-width: none; }
+.tneeds::-webkit-scrollbar { display: none; }
+.tneeds-h { gap: 8px; }
+.tneeds-h b { font-size: 13.5px; }
+.tneeds-t { font-size: 12px; }
+.qf { gap: 10px; }
+.qf-q { gap: 6px; }
+.qf-chip { font-size: 11px; padding: 1px 8px; }
+.qf-text-q { font-size: 13.5px; line-height: 1.4; }
+.qf-opts { gap: 4px; }
+.qf-opt { min-height: 36px; padding: 6px 10px; gap: 9px; border-radius: 8px; align-items: center; }
+.qf-opt:has(small) { align-items: flex-start; }
+.qf-opt:hover { border-color: var(--line2); }
+.qf-opt input[type="checkbox"], .qf-opt input[type="radio"] { width: 16px; height: 16px; margin: 1px 0 0; }
+.qf-t { gap: 0; }
+.qf-t b { font-size: 13px; }
+.qf-t small { font-size: 12px; line-height: 1.35; }
+.qf-opt--other .qf-text { height: 30px; font-size: 13px; }
+@media (max-width: 899px) { .qf-opt { min-height: 44px; } .qf-opt--other .qf-text { height: 40px; font-size: 16px; } }

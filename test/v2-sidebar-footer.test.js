@@ -9,7 +9,7 @@ test("sidebar footer: no usage meter, refresh or stale label; still reaches What
   const s = viewSource("sidebar");
   for (const gone of ["usageRefreshButton", "staleBadge", "acct-u", "usageRowOf", "usageStatus", "meter("]) assert.ok(!s.includes(gone), gone + " is still in the sidebar");
   assert.match(s, /href: "#\/settings"/); assert.match(s, /href: "#\/changelog"/);
-  assert.ok(!src("app.css").includes(".acct-u"), "its CSS went with it");
+  assert.ok(!src("sidebar.css").includes(".acct-u"), "its CSS went with it");
 });
 
 test("the chat header shows only the local transcript estimate (context and cost), no account usage meter or refresh button", () => {
@@ -35,5 +35,5 @@ test("sidebar: Live only toggle in the Projects header, persisted, with a Show a
   assert.match(s, /"aria-pressed": String\(liveOnly\)/); assert.ok(s.includes('"Live only"'));
   assert.ok(s.includes("filterLive("), "the model is filtered");
   assert.ok(s.includes("No chats are live right now.") && s.includes('"Show all"'));
-  assert.match(src("app.css"), /@media \(max-width: 899px\) \{ \.sb-live \{ min-height: 44px; min-width: 44px; \}/, "44px tap target on touch-size screens");
+  assert.match(src("sidebar.css"), /@media \(max-width: 899px\) \{ \.sb-live \{ min-height: 44px; min-width: 44px; \}/, "44px tap target on touch-size screens");
 });

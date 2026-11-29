@@ -309,6 +309,6 @@ test("Desktop idle: the caret stops blinking after a few idle seconds and blinks
   assert.equal(timers.size, 0, "no timer runs while idle: nothing wakes the window");
   stop(); assert.equal(cls.has("caret-idle"), false); assert.deepEqual(Object.keys(handlers), []);
   const fs = require("fs"), path = require("path");
-  assert.match(fs.readFileSync(path.join(__dirname, "..", "web", "src", "app.css"), "utf8"), /\.caret-idle textarea, \.caret-idle input, \.caret-idle \[contenteditable\] \{ caret-animation: manual; \}/);
+  assert.match(fs.readFileSync(path.join(__dirname, "..", "web", "src", "shell.css"), "utf8"), /\.caret-idle textarea, \.caret-idle input, \.caret-idle \[contenteditable\] \{ caret-animation: manual; \}/);
   assert.match(fs.readFileSync(path.join(__dirname, "..", "web", "src", "main.js"), "utf8"), /if \(transportMode\(\) === "desktop"\) caretIdle\(document, window\);/, "Desktop only");
 });
