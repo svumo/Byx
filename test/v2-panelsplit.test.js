@@ -66,7 +66,7 @@ test("the panel wiring: tabs are draggable, four drop zones, a menu moves a tab 
   const rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8"), s = rd("web/src/ui/panel.js"), css = rd("web/src/details.css"), app = rd("web/src/app.js");
   assert.ok(s.includes("dragSource(b, tabDrag(id, label))") && s.includes("dropZone(z, group, s)") && s.includes('tabindex: "0"'), "tabs are dragged by pointer (lib/pointerDrag.js; test/v2-drag.test.js drives it)");
   assert.equal((s.match(/role: "separator"/g) || []).length, 1, "one helper builds all three dividers"); assert.ok(s.includes('sep("pane-div", "horizontal"') && s.includes('sep("pane-vdiv", "vertical"'));
-  assert.ok(s.includes("for (const s of SLOTS)") && s.includes("zonesOf(split, ids)"), "a drop zone per slot");
+  assert.ok(s.includes("for (const s of SLOTS)") && s.includes("zonesOf(split, vis)"), "a drop zone per slot (vis: the tabs this chat shows, test/v2-panel-tabs-hide.test.js)");
   assert.ok(s.includes('"aria-haspopup": "menu"') && s.includes("menu(anchor,") && s.includes("Move this tab to"));
   assert.ok(s.includes("if (dragging) { pending = true; return; }"), "no redraw while a tab is mid-drag");
   assert.ok(s.includes("byx:panel-min") && app.includes("byx:panel-min") && app.includes("setLayout({ panelWidth: want })"));

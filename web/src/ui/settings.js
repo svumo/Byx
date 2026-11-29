@@ -24,11 +24,13 @@ import { createLinkedServers } from "./linkedServers.js";
 import { createSecurity } from "./security.js";
 import { createUsage } from "./usage.js";
 import { createUpdates } from "./settingsUpdates.js";
+import { createPanelTabsSettings } from "./settingsPanelTabs.js";
 
 
 // switching: { get(), set(on) } in Byx Desktop only (app.js), else null: the Linked Servers switch (Server switching, lib/machines.js), off by default.
 // serverRows: a private build's rows under each Linked Server (ui/linkedServers.js); public Byx passes none.
-export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined, serverRows = [] }) {
+// panelTabs: { tp, existing } (app.js): the Panel tabs card under General (ui/settingsPanelTabs.js), which tabs a new chat shows; none = no card.
+export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined, serverRows = [], panelTabs = null }) {
   const navEl = h("nav", { class: "snav", "aria-label": "Settings sections" });
   const slot = h("div", { class: "set-slot" }), linkSlot = h("div", { class: "set-linkslot" });
   const main = h("div", { class: "set-main" }, slot, linkSlot);
@@ -37,6 +39,8 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   let gate = gateCtx(null);
 
   const general = createGeneral({ getAccent, onAccent, getTheme, onTheme, ...(desktop === undefined ? {} : { desktop }) });
+  const ptabs = panelTabs ? createPanelTabsSettings(panelTabs) : null;
+  const generalEl = ptabs ? h("div", { class: "set-gen" }, general.el, ptabs.el) : general.el;
   const logins = createLogins({ ws, bus, nav, onChanged: onAccountsChanged });      // the logins of Claude Code, Copilot and Codex: v2/account-store.js
   const shared = createSharedSetup();                                               // one setup for all of the accounts: v2/shared-setup.js
   const providers = createProviders({ onChanged: onAccountsChanged });              // other providers: v2/custom-providers.js
@@ -55,7 +59,7 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
 
   let lastNotify = 0, lastApp = 0;
   const SECTIONS = {
-    general: { el: general.el, update(st) { general.update(st); if (Date.now() - lastApp > 4000) { lastApp = Date.now(); general.refresh(); } } },
+    general: { el: generalEl, update(st) { general.update(st); if (ptabs) ptabs.update(); if (Date.now() - lastApp > 4000) { lastApp = Date.now(); general.refresh(); } } },
     accounts: { el: logins.el, update() { logins.update(); } },
     shared: { el: shared.el, update() { shared.update(); } },
     providers: { el: providers.el, update() { providers.update(); } },

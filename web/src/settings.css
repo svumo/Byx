@@ -285,3 +285,8 @@
 .ntf-msg { font-size: 12.5px; color: var(--tx3); line-height: 1.5; }
 .ntf-msg.err { color: var(--err); }
 .ntf-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+/* General › Panel tabs (ui/settingsPanelTabs.js): Save and Cancel show once a switch changed */
+.set-gen { display: flex; flex-direction: column; gap: 24px; }
+.set-ptabs-acts { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.set-ptabs-acts[hidden] { display: none; }
+.set-ptabs .switch[disabled] { opacity: .55; cursor: default; }

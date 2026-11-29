@@ -18,6 +18,8 @@ import { dragChat } from "../lib/dragChat.js";
 import { dragSource, dropZone } from "../lib/pointerDrag.js";
 import { isRemoteId, findRemote, REMOTE_DIR } from "../lib/machines.js";
 import { createRemoteChat, locTag } from "./remoteChat.js";
+import { hiddenFor, visibleTabs, shownTab } from "../lib/panelTabs.js";
+import { openPanelTabsMenu, wireRowMenu } from "./panelTabsMenu.js";
 
 /**
  * deps: the same ones createTermView takes (ws, bus, getState, nav, refreshTerms), plus openAttach and web ({ send, on }) for the tabs.
@@ -27,8 +29,11 @@ import { createRemoteChat, locTag } from "./remoteChat.js";
  * The empty space of the tab bar moves the whole window (all its tabs): onto a side of another window to move it there, onto another window's tab strip to merge the two.
  * Windows are keyed by their group key (lib/mux.js groups[].u), not by chat: a window keeps its pieces when it shows another of its chats.
  * A chat on a Linked Server (Server switching, lib/machines.js) shows in its window as ui/remoteChat.js (its Chat tab only); retry(machine id) is its Retry now.
+ * tabPrefs: which panel tabs each chat shows (lib/panelTabs.js; app.js: { get(), toggle(id, tab, show), reset(id), openSettings() }). A right click or long press on
+ * the panel tab row, or its "⋯" button, opens ui/panelTabsMenu.js. A hidden tab that was showing gives way to Chat.
  */
-export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, web, cb, retry = () => {}, pairAgain = null }) {
+export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, web, cb, retry = () => {}, pairAgain = null, tabPrefs = null }) {
+  const hiddenOf = (id) => (tabPrefs ? hiddenFor(tabPrefs.get(), id) : []);
   const statsById = new Map();                  // each window's chat has its own context/cost numbers (the single chat's store.termStats holds one chat's)
   const scoped = (id) => {
     const st = getState(), s = statsById.get(id);
@@ -47,12 +52,16 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     w.gap = h("span", { class: "grow mwin-gap", title: "Drag to move this window and all its tabs" });
     w.tabList = h("div", { class: "mwin-tl", role: "tablist", "aria-label": "What this window shows" });
     w.meta = h("span", { class: "mmeta" }); w.metaSig = "";      // the chat's project tag and account chip, at the end of the panel tab row (concept .mmeta)
-    w.tabsEl = h("div", { class: "mwin-tabs" }, w.tabList, w.meta);
+    const tabsMenu = (anchor, at) => { if (tabPrefs && w.id && !isRemoteId(w.id)) openPanelTabsMenu(anchor, tabPrefs, w.id, { at, withChat: true }); };
+    w.tmore = h("button", { class: "iconbtn mwin-tmore", type: "button", "aria-haspopup": "menu", title: "Show or hide tabs in this chat", "aria-label": "Show or hide tabs in this chat", onClick: (e) => tabsMenu(e.currentTarget) }, icon("dots", 16));
+    w.tmore.hidden = !tabPrefs;
+    w.tabsEl = h("div", { class: "mwin-tabs" }, w.tabList, w.tmore, w.meta);
+    wireRowMenu(w.tabsEl, (at) => tabsMenu(w.tabsEl, at));      // the row's own menu in place of the WebView's (Back, Refresh, Print)
     // arrows, Home and End move between the panel tabs (spec 3): the next one shows and takes focus
     w.tabsEl.addEventListener("keydown", (e) => {
       const keys = { ArrowRight: 1, ArrowLeft: -1, Home: "first", End: "last" }; if (!(e.key in keys) || !e.target.closest || !e.target.closest(".mtab")) return;
       e.preventDefault();
-      const ids = WIN_TABS.map((t) => t[0]), at = ids.indexOf(w.tab), k = keys[e.key];
+      const ids = visibleTabs(WIN_TABS, hiddenOf(w.id)).map((t) => t[0]), at = ids.indexOf(w.tab), k = keys[e.key];
       const next = k === "first" ? ids[0] : k === "last" ? ids[ids.length - 1] : ids[(at + k + ids.length) % ids.length];
       w.focusTab = next; cb.onTab(w.id, next);
     });
@@ -233,14 +242,14 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
   function foldedGroups() { try { const v = JSON.parse(localStorage.getItem(FOLD_KEY) || "[]"); return new Set(Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, 200) : []); } catch { return new Set(); } }
   function toggleGroup(key) { const s = foldedGroups(); if (s.has(key)) s.delete(key); else s.add(key); try { localStorage.setItem(FOLD_KEY, JSON.stringify([...s])); } catch { /* ignore */ } }
   function drawWin(w, st, focused) {
-    const id = w.id, g = w.group, rem = isRemoteId(id), tab = rem ? "chat" : tabOf(mux, id);
+    const id = w.id, g = w.group, rem = isRemoteId(id), hidden = rem ? [] : hiddenOf(id), tab = rem ? "chat" : shownTab(tabOf(mux, id), hidden);      // a hidden tab gives way to Chat
     w.el.classList.toggle("mwin--focus", focused);
     drawStrip(w, st, g);
     w.view.el.hidden = rem; w.remote.el.hidden = !rem; w.tabsEl.hidden = rem;      // a Linked Server's chat: its own view, and only the Chat tab
     if (rem) { if (w.tab !== "chat" || w.lastTab !== id + "|chat") { w.tab = "chat"; w.lastTab = id + "|chat"; w.chatHost.hidden = false; w.tabHost.hidden = true; clear(w.tabHost); } w.remote.show(id); return; }
-    if (w.tab !== tab || w.lastTab !== id + "|" + tab) {
-      w.tab = tab; w.lastTab = id + "|" + tab; clear(w.tabList);
-      for (const [t, label] of WIN_TABS) w.tabList.append(h("button", { type: "button", role: "tab", class: "mtab" + (t === tab ? " on" : ""), "data-tab": t, "aria-selected": String(t === tab), tabindex: t === tab ? "0" : "-1", onClick: () => cb.onTab(id, t) }, label));
+    if (w.tab !== tab || w.lastTab !== id + "|" + tab + "|" + hidden.join()) {
+      w.tab = tab; w.lastTab = id + "|" + tab + "|" + hidden.join(); clear(w.tabList);
+      for (const [t, label] of visibleTabs(WIN_TABS, hidden)) w.tabList.append(h("button", { type: "button", role: "tab", class: "mtab" + (t === tab ? " on" : ""), "data-tab": t, "aria-selected": String(t === tab), tabindex: t === tab ? "0" : "-1", onClick: () => cb.onTab(id, t) }, label));
       if (w.focusTab) { const b = w.tabList.querySelector('[data-tab="' + w.focusTab + '"]'); w.focusTab = ""; if (b) b.focus(); }
       w.chatHost.hidden = tab !== "chat"; w.tabHost.hidden = tab === "chat";
       if (tab === "chat") clear(w.tabHost);

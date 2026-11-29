@@ -1,11 +1,14 @@
 // Right-hand panel of a terminal chat (320px by default, resizable, collapsible; below 1100px a drawer over the chat): real facts about the terminal and what is attached to the chat.
 // Spec 6.3: five tabs (Context, Files, Browser, Terminals, Process) as a full-width tab list per pane. Arrow keys, Home and End move between the tabs (roving tabindex).
+// A chat can hide tabs (lib/panelTabs.js): a right click or long press on a tab row, or the pane's "⋯" button, opens ui/panelTabsMenu.js. Every tab hidden: a note with "Show all tabs".
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { createTabContent } from "./tabContent.js";
 import { readSplit, panesOf, moveTab, layoutOf, zonesOf, slotOf, dragRatio, keyRatio, clampPx, MIN_PANE, RATIO, SLOTS, SLOT_LABEL, SIDE_BY_SIDE_MIN } from "../lib/panelSplit.js";
 import { menu } from "../components.js";
 import { dragSource, dropZone } from "../lib/pointerDrag.js";
+import { hiddenFor, showAll } from "../lib/panelTabs.js";
+import { openPanelTabsMenu, wireRowMenu } from "./panelTabsMenu.js";
 
 const TABS = [["context", "Context"], ["files", "Files"], ["web", "Browser"], ["terminals", "Terminals"], ["process", "Process"]];      // "Browser" is the live in-app browser
 
@@ -13,9 +16,12 @@ const ids = TABS.map((t) => t[0]), KEY = "byx.v2.panelSplit";          // saved 
 const controlsIn = (root) => [...root.querySelectorAll("button, a[href], input, select, textarea, summary, [tabindex]")];
 const stored = () => { try { return localStorage.getItem(KEY) || ""; } catch { return ""; } };
 
-/** opts.web: { send, on }: the socket and message bus the Web tab talks to the live browser through. */
-export function createPanel({ openAttach, useFile, web: webIO } = {}) {
-  let last = null, split = readSplit(stored(), ids);
+/**
+ * opts.web: { send, on }: the socket and message bus the Web tab talks to the live browser through.
+ * opts.tabPrefs: which tabs each chat shows (app.js: { get(), set(next), toggle(id, tab, show), reset(id), openSettings() }); none = every tab.
+ */
+export function createPanel({ openAttach, useFile, web: webIO, tabPrefs = null } = {}) {
+  let last = null, split = readSplit(stored(), ids), vis = ids, chatId = "";      // vis: the tabs the chat on screen shows (chatId), in the default order
   const tc = createTabContent({ openAttach, useFile, web: webIO, onChange: () => redraw() }), web = tc.web, renderTab = tc.renderTab;
   const el = h("aside", { class: "panel", "aria-label": "Session details" });
   // The drawer's own header (shown below 1100px only, details.css): the title, and app.js puts its close button here.
@@ -27,7 +33,8 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
   const pane = (slot) => {
     const bodyId = idBase + "-" + slot + "-body";
     const tabs = h("div", { class: "panel-tabs seg seg--full", role: "tablist", "aria-label": "Details tabs" }), body = h("div", { class: "panel-body", id: bodyId, role: "tabpanel" });
-    const mv = h("button", { type: "button", class: "iconbtn pane-mv", "aria-haspopup": "menu", onClick: () => moveMenu(slot, mv) }, icon("layout", 14));
+    const mv = h("button", { type: "button", class: "iconbtn pane-mv", "aria-haspopup": "menu", onClick: () => moveMenu(slot, mv) }, icon(tabPrefs ? "dots" : "layout", 14));
+    if (tabPrefs) wireRowMenu(tabs, (at) => moveMenu(slot, tabs, at));      // the row's own menu in place of the WebView's (Back, Refresh, Print)
     const el = h("section", { class: "pane pane--" + slot, "aria-label": "Details, " + SLOT_LABEL[slot] }, h("div", { class: "pane-h" }, tabs, mv), body);
     const p = { slot, tabs, body, bodyId, mv, el, active: "", sig: "", btns: new Map() };
     tabs.addEventListener("keydown", (e) => tabKey(p, e));
@@ -44,21 +51,26 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
     const z = zones[s] = h("div", { class: "pane-drop", hidden: true }, h("span", null));
     dropZone(z, group, s);
   }
-  el.append(rowT, hdiv, rowB, ...SLOTS.map((s) => zones[s]));
+  // every tab hidden in this chat (lib/panelTabs.js): say so, with the way back
+  const none = h("div", { class: "panel-none", hidden: true }, h("p", null, "Every tab is hidden in this chat."),
+    h("button", { type: "button", class: "btn", onClick: () => { if (tabPrefs && chatId) tabPrefs.set(showAll(tabPrefs.get(), chatId)); } }, "Show all tabs"));
+  el.append(rowT, hdiv, rowB, none, ...SLOTS.map((s) => zones[s]));
 
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(split)); } catch { /* the split is only a convenience */ } };
   const place = (id, to) => {
     const next = moveTab(split, id, to, ids); if (next === split) return;
     split = next; P[to].active = id; save(); redraw();
     // two panes side by side need room: a narrow panel is widened (app.js listens)
-    const row = layoutOf(split, ids).rows.find((r) => r.cells.includes(to)), w = el.getBoundingClientRect().width;
+    const row = layoutOf(split, vis).rows.find((r) => r.cells.includes(to)), w = el.getBoundingClientRect().width;
     if (row && row.cells.length === 2 && w && w < SIDE_BY_SIDE_MIN) document.dispatchEvent(new CustomEvent("byx:panel-min", { detail: { width: SIDE_BY_SIDE_MIN } }));
   };
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-  function moveMenu(slot, anchor) {
-    const id = P[slot].active; if (!id) return;
-    const now = panesOf(split, ids);
-    menu(anchor, [{ title: "Move this tab to" }, ...SLOTS.filter((s) => s !== slot).map((s) => ({ label: cap(SLOT_LABEL[s]), value: s, hint: now[s].length ? "joins its tabs" : "new pane" }))], (it) => place(id, it.value));
+  // The pane's button and a right click on its tab row: with tab prefs, which tabs this chat shows, then moving the chosen tab to another part of the panel.
+  function moveMenu(slot, anchor, at) {
+    const id = P[slot].active, now = panesOf(split, vis);
+    const moves = id ? [{ title: "Move this tab to" }, ...SLOTS.filter((s) => s !== slot).map((s) => ({ label: cap(SLOT_LABEL[s]), value: s, hint: now[s].length ? "joins its tabs" : "new pane", act: "move" }))] : [];
+    if (tabPrefs && chatId) { openPanelTabsMenu(anchor, tabPrefs, chatId, { at, after: moves, onOther: (it) => place(id, it.value) }); return; }
+    if (id) menu(anchor, moves, (it) => place(id, it.value), at ? { at } : {});
   }
   function endDrag() {
     dragging = false; el.classList.remove("panel--dragging"); for (const s of SLOTS) { zones[s].classList.remove("on"); zones[s].hidden = true; }
@@ -66,7 +78,7 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
   }
   function startDrag(id) {
     dragging = true; el.classList.add("panel--dragging");
-    const zs = zonesOf(split, ids), now = panesOf(split, ids), cur = slotOf(split, id);
+    const zs = zonesOf(split, vis), now = panesOf(split, vis), cur = slotOf(split, id);
     for (const s of SLOTS) {
       const z = zones[s], r = zs[s];
       z.style.cssText = "left:calc(" + r.left + "% + 4px);top:calc(" + r.top + "% + 4px);width:calc(" + r.width + "% - 8px);height:calc(" + r.height + "% - 8px)";      // inset 4px so neighbouring zones do not touch
@@ -101,7 +113,7 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
 
   // Sizes: the rows share the height, the two panes of a row share its width; anything not split fills its space.
   function applyRatios() {
-    const { rows, p } = layoutOf(split, ids), two = rows.length === 2, colT = p.tl.length && p.tr.length, colB = p.bl.length && p.br.length;
+    const { rows, p } = layoutOf(split, vis), two = rows.length === 2, colT = p.tl.length && p.tr.length, colB = p.bl.length && p.br.length;
     rowT.style.flex = two ? split.ratio + " 1 0" : "1 1 0"; rowB.style.flex = two ? 1 - split.ratio + " 1 0" : "1 1 0";
     P.tl.el.style.flex = colT ? split.cols.top + " 1 0" : "1 1 0"; P.tr.el.style.flex = colT ? 1 - split.cols.top + " 1 0" : "1 1 0";
     P.bl.el.style.flex = colB ? split.cols.bottom + " 1 0" : "1 1 0"; P.br.el.style.flex = colB ? 1 - split.cols.bottom + " 1 0" : "1 1 0";
@@ -110,7 +122,7 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
 
   // The tab list's keys (spec 3): Left / Right (and Up / Down) step to the next tab and show it, Home and End jump to the ends. The focus moves with the choice.
   function tabKey(p, e) {
-    const list = panesOf(split, ids)[p.slot], i = list.indexOf(p.active), n = list.length, k = e.key;
+    const list = panesOf(split, vis)[p.slot], i = list.indexOf(p.active), n = list.length, k = e.key;
     if (!n || e.altKey || e.ctrlKey || e.metaKey) return;
     const j = k === "ArrowRight" || k === "ArrowDown" ? (i + 1) % n : k === "ArrowLeft" || k === "ArrowUp" ? (i - 1 + n) % n : k === "Home" ? 0 : k === "End" ? n - 1 : -1;
     if (j < 0) return;
@@ -135,7 +147,7 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
     }
   }
   function drawPane(p, st, session, td) {
-    const list = panesOf(split, ids)[p.slot], tabsOf = TABS.filter(([id]) => list.includes(id));
+    const list = panesOf(split, vis)[p.slot], tabsOf = TABS.filter(([id]) => list.includes(id));
     if (!list.includes(p.active)) p.active = list[0] || "";
     // The Web tab keeps its element, address field and focus across redraws (the store changes every second): only its state is refreshed.
     const keepWeb = !!web && !!session && p.active === "web" && p.body.firstChild === web.el && p.body.childNodes.length === 1;
@@ -144,7 +156,8 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
     if (!keepWeb) clear(p.body);
     const live = web && session ? web.liveFor(session.id) : { open: false };
     drawTabs(p, tabsOf, live);
-    p.mv.hidden = !list.length; p.mv.title = "Move this tab to another part of the panel"; p.mv.setAttribute("aria-label", "Move this tab to another part of the panel");
+    const mvLabel = tabPrefs ? "Move this tab, or show and hide tabs in this chat" : "Move this tab to another part of the panel";
+    p.mv.hidden = !list.length; p.mv.title = mvLabel; p.mv.setAttribute("aria-label", mvLabel);
     if (keepWeb) web.show(session.id, st.conn); else if (p.active) renderTab(p.active, p.body, st, session, td);
     if (!keepWeb) { p.body.scrollTop = top; if (focusAt >= 0) { const n = controlsIn(p.body)[focusAt]; if (n) n.focus({ preventScroll: true }); } }
   }
@@ -152,7 +165,17 @@ export function createPanel({ openAttach, useFile, web: webIO } = {}) {
   function draw(st, session, td) {
     last = { st, session, td };
     if (dragging) { pending = true; return; }         // the tab being dragged must stay in the page until it is dropped
-    const { rows, p } = layoutOf(split, ids), two = rows.length === 2;
+    chatId = session && session.id ? String(session.id) : "";
+    const hidden = tabPrefs && chatId ? hiddenFor(tabPrefs.get(), chatId) : [];
+    vis = ids.filter((id) => !hidden.includes(id));
+    none.hidden = !!vis.length;
+    if (!vis.length) {      // every tab hidden in this chat: a note in place of the panes
+      for (const s of SLOTS) { P[s].el.hidden = true; clear(P[s].tabs); P[s].sig = ""; P[s].btns = new Map(); clear(P[s].body); }
+      rowT.hidden = rowB.hidden = hdiv.hidden = true;
+      if (web) web.hide();
+      return;
+    }
+    const { rows, p } = layoutOf(split, vis), two = rows.length === 2;
     for (const s of SLOTS) P[s].el.hidden = !p[s].length;
     rowT.hidden = !p.tl.length && !p.tr.length; rowB.hidden = !p.bl.length && !p.br.length; hdiv.hidden = !two;
     vdT.hidden = !(p.tl.length && p.tr.length); vdB.hidden = !(p.bl.length && p.br.length);

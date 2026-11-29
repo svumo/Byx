@@ -13,6 +13,10 @@
 .pane[hidden], .pane-div[hidden] { display: none; }
 .pane-h { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 8px; border-bottom: 1px solid var(--line); }
 .pane-mv { flex: none; width: 28px; height: 28px; }
+/* every tab hidden in this chat (ui/panel.js): the note and "Show all tabs" */
+.panel-none { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px; color: var(--tx2); font-size: 13px; }
+.panel-none p { margin: 0; }
+.panel-none[hidden] { display: none; }
 .pane-mv[hidden] { display: none; }
 .pane-div { flex: none; height: 9px; margin: -4px 0; position: relative; z-index: 6; cursor: row-resize; touch-action: none; }
 .pane-div::after { content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 1px; background: var(--line); transition: background .12s, height .12s; }

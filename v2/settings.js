@@ -1,5 +1,5 @@
 "use strict";
-// Per-person settings for the v2 console (accent colour, theme, density), kept on the server so phone and desktop match.
+// Per-person settings for the v2 console (accent colour, theme, density, the sidebar layout, which panel tabs chats show), kept on the server so phone and desktop match.
 // Keyed by the Tailscale login that reached the server ("local" when there is no header, e.g. a loopback probe).
 const fs = require("fs"), path = require("path");
 
@@ -46,6 +46,33 @@ function validateSidebar(v) {
   return { ok: true, value: out };
 }
 
+// Panel tabs (web/src/lib/panelTabs.js): which tabs a new chat hides (def) and the chats with their own choice (chats: { chat id: [hidden tab ids] }). Sent whole.
+const PANEL_TAB_IDS = ["context", "web", "terminals", "files", "process"];      // the hideable ones; Chat is never hidden (a test keeps this equal to lib/panelTabs.js HIDEABLE_IDS)
+const PANEL_CHATS_MAX = 500, CHAT_KEY = /^[A-Za-z0-9_.:+-]{1,80}$/;
+function validateTabList(v, where) {
+  if (!Array.isArray(v) || v.length > PANEL_TAB_IDS.length || v.some((x) => !PANEL_TAB_IDS.includes(x))) return { ok: false, error: where + " must list panel tabs from " + PANEL_TAB_IDS.join(", ") };
+  return { ok: true, value: PANEL_TAB_IDS.filter((id) => v.includes(id)) };
+}
+function validatePanelTabs(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: "panelTabs must be an object" };
+  const out = { def: [], chats: {} };
+  for (const k of Object.keys(v)) if (k !== "def" && k !== "chats") return { ok: false, error: "unknown panelTabs setting: " + String(k).slice(0, 40) };
+  if ("def" in v) { const r = validateTabList(v.def, "panelTabs.def"); if (!r.ok) return r; out.def = r.value; }
+  if ("chats" in v) {
+    const c = v.chats;
+    if (!c || typeof c !== "object" || Array.isArray(c)) return { ok: false, error: "panelTabs.chats must be an object" };
+    const keys = Object.keys(c);
+    if (keys.length > PANEL_CHATS_MAX) return { ok: false, error: "panelTabs.chats holds at most " + PANEL_CHATS_MAX + " chats" };
+    const chats = Object.create(null);
+    for (const k of keys) {
+      if (!CHAT_KEY.test(k) || k === "__proto__" || k === "constructor" || k === "prototype") return { ok: false, error: "panelTabs.chats: not a chat id: " + String(k).slice(0, 40) };
+      const r = validateTabList(c[k], "panelTabs.chats." + k); if (!r.ok) return r; chats[k] = r.value;
+    }
+    out.chats = { ...chats };
+  }
+  return { ok: true, value: out };
+}
+
 const loginKey = (login) => String(login || "").toLowerCase().replace(/[^\w.@+-]/g, "_").slice(0, 120) || "local";
 
 // Strict: only known keys, exact value shapes. -> { ok: true, value } | { ok: false, error }
@@ -55,6 +82,7 @@ function validate(patch) {
   for (const [k, v] of Object.entries(patch)) {
     if (k === "sidebar") { const r = validateSidebar(v); if (!r.ok) return r; value.sidebar = r.value; }
     else if (k === "notify") { const r = validateNotify(v); if (!r.ok) return r; value.notify = r.value; }
+    else if (k === "panelTabs") { const r = validatePanelTabs(v); if (!r.ok) return r; value.panelTabs = r.value; }
     else if (k === "accent") { if (typeof v !== "string" || !HEX.test(v)) return { ok: false, error: "accent must be a #rrggbb colour" }; value.accent = v.toLowerCase(); }
     else if (ENUMS[k]) { if (!ENUMS[k].includes(v)) return { ok: false, error: k + " must be one of " + ENUMS[k].join(", ") }; value[k] = v; }
     else return { ok: false, error: "unknown setting: " + String(k).slice(0, 40) };
@@ -71,7 +99,7 @@ function createSettings({ file, now = Date.now, log = () => {} }) {
   } catch (e) { if (e.code !== "ENOENT") log("settings: could not read " + file + ": " + e.message); }
   function pick(v) {            // keep only values that still validate, so a hand-edited file cannot inject anything
     const out = {}; if (!v || typeof v !== "object") return out;
-    for (const k of ["accent", "theme", "density", "notify", "sidebar"]) if (k in v) { const r = validate({ [k]: v[k] }); if (r.ok) Object.assign(out, r.value); }
+    for (const k of ["accent", "theme", "density", "notify", "sidebar", "panelTabs"]) if (k in v) { const r = validate({ [k]: v[k] }); if (r.ok) Object.assign(out, r.value); }
     if (Number.isFinite(v.updatedAt)) out.updatedAt = v.updatedAt;
     return out;
   }
@@ -92,4 +120,4 @@ function createSettings({ file, now = Date.now, log = () => {} }) {
   return { get, set, notifyPrefs, logins };
 }
 
-module.exports = { DEFAULTS, ENUMS, NOTIFY_DEFAULTS, validate, loginKey, createSettings };
+module.exports = { DEFAULTS, ENUMS, NOTIFY_DEFAULTS, PANEL_TAB_IDS, validate, loginKey, createSettings };

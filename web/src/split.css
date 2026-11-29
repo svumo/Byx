@@ -50,6 +50,10 @@
 .mwin-tabs .mtab:hover { color: var(--tx); }
 .mwin-tabs .mtab.on { background: var(--bg3); color: var(--tx); }
 .mwin-tabs .mtab:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
+/* "⋯": which panel tabs this chat shows (ui/panelTabsMenu.js); a right click or long press on the row opens the same menu */
+.mwin-tmore { flex: none; width: 26px; height: 26px; color: var(--tx3); }
+.mwin-tmore:hover { color: var(--tx); }
+.mwin-tmore[hidden] { display: none; }
 /* the end of the row: the chat's project tag and account chip (concept .mmeta) */
 .mmeta { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; padding-left: 8px; }
 .mmeta:empty { display: none; }
@@ -101,6 +105,7 @@
 @media (max-width: 899px) {
   .ctab { height: 44px; }
   .mwin-tabs .mtab { min-height: 44px; min-width: 44px; }
+  .mwin-tmore { width: 44px; height: 44px; }
   .ctab-x::after, .tgrp::after { content: ""; position: absolute; inset: -12px; }
   .tgrp { position: relative; }
   .tp-new { min-height: 44px; }

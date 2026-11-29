@@ -294,9 +294,10 @@ export function placeBox(r, w, full, innerWidth, innerHeight, gap = 6) {      //
   const end = r.left + w > innerWidth - 8 && r.right - w >= 8;
   return { top: Math.max(8, above ? r.top - mh - gap : r.bottom + gap), left: Math.max(8, Math.min(end ? r.right - w : r.left, innerWidth - w - 8)), maxHeight: mh, side: above ? "top" : "bottom", align: end ? "end" : "start" };
 }
-function place(anchor, el) {
+function place(anchor, el, at) {
   // the box is as tall as its rows and opens on the side with room for it (or the roomier side); only a very short screen shrinks it, and it then scrolls without a bar
-  const r = anchor.getBoundingClientRect(), full = el.offsetHeight, mw = el.offsetWidth;
+  // at: { x, y }: open at that point (a right click or a long press) instead of under the anchor
+  const r = at ? { left: at.x, right: at.x, top: at.y, bottom: at.y } : anchor.getBoundingClientRect(), full = el.offsetHeight, mw = el.offsetWidth;
   const p = placeBox(r, mw, full, innerWidth, innerHeight), mh = p.maxHeight;
   el.style.maxHeight = mh + "px";
   el.style.top = p.top + "px"; el.style.left = p.left + "px";
@@ -311,10 +312,10 @@ export function closeMenu(back = false) {
   if (f.onClose) f.onClose();
   if (back || (document.activeElement && (document.activeElement === document.body || !document.body.contains(document.activeElement)))) refocus(f.anchor);
 }
-function float(anchor, el, { onClose, keys } = {}) {
+function float(anchor, el, { onClose, keys, at } = {}) {
   closeMenu();
   document.body.append(el);
-  place(anchor, el);
+  place(anchor, el, at);
   const away = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) closeMenu(); };
   const layer = { key: (e) => { if (e.key === "Escape") { stopKey(e); closeMenu(true); } else if (keys) keys(e); } };
   document.addEventListener("pointerdown", away, true); pushLayer(layer);
@@ -326,7 +327,7 @@ const labelText = (l) => (Array.isArray(l) ? l.map(labelText).join("") : l && l.
 function listKeys(el, typeahead) {
   let buf = "", last = 0;
   return (e) => {
-    const items = [...el.querySelectorAll('[role="menuitem"], [role="option"]')].filter((n) => !n.disabled);
+    const items = [...el.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], [role="option"]')].filter((n) => !n.disabled);
     const i = items.indexOf(document.activeElement);
     const go = (j) => { e.preventDefault(); const n = items[(j + items.length) % items.length]; if (n) n.focus({ preventScroll: false }); };
     if (e.key === "Tab") return closeMenu();
@@ -343,19 +344,29 @@ function listKeys(el, typeahead) {
   };
 }
 /**
- * Popover menu anchored to an element. items: [{ label, value, hint, dot, selected }], { title } headings or { note } sentences (not focusable).
- * onPick(item) runs after the menu closes. Arrows, Home/End and Enter move and pick; Escape closes and gives focus back to the anchor.
+ * Popover menu anchored to an element. items: [{ label, value, hint, dot, selected, disabled }], { title } headings or { note } sentences (not focusable).
+ * A check item ({ check: true | false }) is a menuitemcheckbox with the picker's check mark (.menu-ck); with keep it stays open and flips in place (item.check
+ * is the new state when onPick runs), so several can be changed in one go.
+ * onPick(item) runs after the menu closes (or, for a keep item, after it flips). Arrows, Home/End and Enter move and pick; Escape closes and gives focus back to the anchor.
+ * opts.at: { x, y }: open at that point (a right click or a long press); focus still goes back to the anchor.
  */
-export function menu(anchor, items, onPick) {
+export function menu(anchor, items, onPick, { at } = {}) {
   const el = h("div", { class: "menu", role: "menu" });
   for (const it of items) {
     if (it.title) { el.append(h("div", { class: "menu-title" }, it.title)); continue; }
     if (it.note) { el.append(h("div", { class: "menu-note" }, it.note)); continue; }
-    el.append(h("button", { type: "button", role: "menuitem", class: it.cls || null, "aria-selected": it.selected ? "true" : null, onClick: () => { closeMenu(true); onPick(it); } },
-      it.dot ? h("span", { class: "dot", style: { background: it.dot } }) : null, h("span", { class: "menu-l" }, it.label), it.hint ? h("small", null, it.hint) : null));
+    const isCk = typeof it.check === "boolean", ck = isCk ? h("span", { class: "menu-ck", "aria-hidden": "true" }, it.check ? icon("check", 14) : null) : null;
+    const b = h("button", { type: "button", role: isCk ? "menuitemcheckbox" : "menuitem", class: it.cls || null, "aria-checked": isCk ? String(it.check) : null, "aria-selected": it.selected ? "true" : null, disabled: it.disabled ? true : null,
+      onClick: () => {
+        if (it.disabled) return;
+        if (isCk && it.keep) { it.check = !it.check; b.setAttribute("aria-checked", String(it.check)); ck.textContent = ""; if (it.check) ck.append(icon("check", 14)); onPick(it); return; }
+        closeMenu(true); onPick(it);
+      } },
+      ck, it.dot ? h("span", { class: "dot", style: { background: it.dot } }) : null, h("span", { class: "menu-l" }, it.label), it.hint ? h("small", null, it.hint) : null);
+    el.append(b);
   }
-  float(anchor, el, { keys: listKeys(el, false) });
-  const first = el.querySelector('[role="menuitem"][aria-selected="true"]') || el.querySelector('[role="menuitem"]');
+  float(anchor, el, { keys: listKeys(el, false), at });
+  const first = el.querySelector('[role="menuitem"][aria-selected="true"]') || [...el.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')].find((n) => !n.disabled);
   if (first) first.focus({ preventScroll: true });
   return el;
 }
