@@ -77,7 +77,7 @@
 .pr-new { align-self: flex-start; }
 
 @media (max-width: 899px) {
-  .tab, .linkbtn, .fchip, .pk-tab, .agent, .trow, .trow2, .pk-row { min-height: 44px; }
+  .tab, .linkbtn, .fchip, .agent, .trow, .trow2, .pk-row { min-height: 44px; }
   .lib-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); overflow-y: auto; }
   .lib-list { border-right: 0; border-bottom: 1px solid var(--line); max-height: 44vh; }
   .lib-detail { padding: 14px 12px 24px; }

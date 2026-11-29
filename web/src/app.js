@@ -36,7 +36,7 @@ import { terminalPanelData } from "./lib/termPanel.js";
 import { createSecurity } from "./ui/security.js";
 import { createUsage } from "./ui/usage.js";
 import { setMentionSource } from "./ui/mention.js";
-import { composerFiles } from "./ui/composer.js";
+import { composerFiles, setAttachOpener } from "./ui/composer.js";
 import { seen } from "./lib/seen.js";
 import { transportMode } from "./lib/transport.js";
 import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteIds, pendingRemoteIds, isRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
@@ -184,7 +184,8 @@ export function start(root) {
     ws.send({ type: "v2_term_list" });
   };
   const sidebar = createSidebar({ store: { get: viewState }, nav, newChat, openBeside, machines: machineActions, setChatProject, refreshLists: () => loadLists(), setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), createProject });
-  const openAttach = (session, tab) => openAttachPicker({ ws, getState: () => store.get(), session, tab, onApplied: refreshAttach });
+  const openAttach = (session, tab, project) => openAttachPicker({ ws, getState: () => store.get(), session, tab, project, onApplied: refreshAttach });
+  setAttachOpener(openAttach);      // the composer's "+ Attach" (R9)
   const panel = createPanel({ openAttach, useFile: (rel) => views.term.composer.insertText(atPath(rel)), web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) } });
   const togglePanel = () => { const v = !store.get().panel; ls.set("byx.v2.panel", v ? "1" : "0"); store.set({ panel: v }); };
   // Below 1100px the details panel is a slide-over (not remembered: a narrow window must not open with the chat covered): the same button opens it, the scrim, Esc or X close it.

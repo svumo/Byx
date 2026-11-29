@@ -38,6 +38,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   const composer = createComposer({
     hero: true, placeholder: "Describe a task",
     onFlash: (k, t) => flash(k, t),
+    attachTo: () => (where === LOCAL_ID ? { project: project || null } : null),      // the Attach sheet: the picked project, or everywhere (a Linked Server's attachments are its own)
     onSend: (p) => start(p),
   });
   const ctxRow = h("div", { class: "hero-ctx" });

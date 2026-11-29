@@ -14,10 +14,10 @@ import { createTermBanners } from "./termBanners.js";
 import { createTermChips } from "./termChips.js";
 import { createTermNeeds } from "./termNeeds.js";
 import { createFollowUps } from "./termFollowUps.js";
-import { checkSlash, toolOfKind } from "../lib/slashData.js";
+import { checkSlash, toolOfKind, isBtw } from "../lib/slashData.js";
 import { getJson } from "../lib/socket.js";
 import { accountKind, toolWord } from "../lib/accounts.js";
-import { isTermId, createNoteBox, upsertItems, buildTimeline, runningSince, pendingTool } from "../lib/termData.js";
+import { isTermId, createNoteBox, upsertItems, buildTimeline, runningSince, pendingTool, termAsSession } from "../lib/termData.js";
 
 /** The chat view's state and actions that its parts (termHead.js and the others) are given. Returned as it is: this only names the shape. */
 export const viewContext = (/** @type {any} */ c) => c;
@@ -41,7 +41,8 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     if (!r || r.type !== "v2_term_ack" || !Array.isArray(r.paths)) throw new Error(errText(r));
     return r.paths;
   } });
-  const composer = createComposer({ placeholder: "Message Claude", onFlash: (k, t) => flash(k, t), onSend: (x) => send(x), slashTool: () => { const s = summary(); return s ? toolOfKind(accountKind(s.account || "")) : ""; } });
+  const composer = createComposer({ placeholder: "Message Claude", onFlash: (k, t) => flash(k, t), onSend: (x) => send(x), slashTool: () => { const s = summary(); return s ? toolOfKind(accountKind(s.account || "")) : ""; },
+    attachTo: () => { const s = termAsSession(summary()); return s ? { session: s } : null; } });      // "+ Attach" opens the Attach sheet for this chat (spec 6.3)
   const head = h("header", { class: "chat-head" }), banners = h("div", { class: "tbanners" });
   const more = h("div", { class: "tmore", hidden: true });
   const empty = h("div", { class: "term-note tempty", hidden: true });
@@ -117,7 +118,8 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     };
     // Claude is working (or earlier messages are still queued, which go first): keep it and send it when the turn is over.
     // A paused queue (the person pressed Stop) does not hold a new message back: it goes out now and the pause ends.
-    if (s.status === "running" || (!paused && queue.size(id))) return keep("Queued. It is sent when " + who(s) + " finishes, while this chat is open.");
+    // /btw is a side question Claude Code answers while its turn runs (owner, 2026-11-29): it goes in now, never into the queue.
+    if (!isBtw(text) && (s.status === "running" || (!paused && queue.size(id)))) return keep("Queued. It is sent when " + who(s) + " finishes, while this chat is open.");
     const r = await ws.call({ type: "v2_term_send", id, text, images });
     if (r && r.type === "v2_term_ack" && r.ok !== false) { composer.clear(); drafts.delete(id); if (paused) { queue.resume(id); draw(getState()); } return; }
     if (r && r.type === "v2_term_error" && r.code === "busy") return keep("The terminal is busy for a moment (a restart or a question). Queued: it is sent as soon as that is over, while this chat is open.");   // the server knows better than the page's last poll

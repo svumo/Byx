@@ -1,41 +1,80 @@
-/* Composer: the dock, send button, option chips, the attach picker, the needs-you card. Moved unchanged from app.css, screens.css and term.css (R3). */
-/* ---- composer */
-.composer { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1.5px solid var(--line2); border-radius: var(--r-l); background: var(--bg2); }
+/* Composer: the dock, the composer box and its row, the @ and / menus, the Attach sheet, the needs-you card joined to the composer (R9 restyled the first four to the concept). */
+/* ---- composer [.comp] (spec 5.6 item 12): one bordered box, the images strip, the text, one row of + Attach, @, /, the chips, the hint and Send */
+.composer, .comp { position: relative; container-type: inline-size; display: flex; flex-direction: column; gap: 12px; padding: 12px 12px 10px; border: 1px solid var(--line2); border-radius: 14px; background: var(--bg1); }
 .composer:focus-within { border-color: var(--run); }
-.ta { width: 100%; border: 0; outline: 0; background: none; color: var(--tx); font: 15px/1.5 var(--font); resize: none; min-height: 24px; max-height: 320px; }
+.ta { width: 100%; border: 0; outline: 0; background: none; color: var(--tx); font: 14px/1.55 var(--font); resize: none; min-height: 22px; max-height: 320px; padding: 0 2px; }
 .ta::placeholder { color: var(--tx3); }
-.cbar { display: flex; align-items: center; gap: 8px; }
-.chips { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.sendbtn { width: 36px; height: 36px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 9px; background: var(--acc); color: var(--on-acc); cursor: pointer; padding: 0; }
-.sendbtn:hover { filter: brightness(1.1); }
-.sendbtn:disabled { opacity: .5; cursor: progress; filter: none; }
-.previews { display: flex; flex-wrap: wrap; gap: 8px; }
+.cbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cbar > .btn.ghost { min-width: 30px; padding: 0 8px; color: var(--tx2); }
+.c-at, .c-sl { font-family: var(--mono); font-size: 13px; }
+.chips { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.cbar .chips .grow { display: none; }                         /* the concept keeps the tags beside Agent | Plan; the hint and Send sit at the end */
+.cbar .chips .chip { height: 26px; padding: 0 9px; border-radius: var(--r-pill); background: var(--bg2); color: var(--tx2); font: 500 11.5px var(--font); }
+.cbar .chips button.chip:hover { background: var(--bg3); color: var(--tx); }
+.chint { margin-left: auto; font-size: 11px; color: var(--tx3); white-space: nowrap; }
+.cbar .c-plan { flex: none; }
+@container (max-width: 640px) { .c-attl { display: none; } .cbar > .c-att { min-width: 30px; padding: 0; } }      /* a narrow composer keeps "+" so the row fits on one line */
+.sendbtn:disabled { cursor: progress; filter: none; }
+.previews, .imgs { display: flex; flex-wrap: wrap; gap: 6px; }
+.previews[hidden] { display: none; }
 .pv { position: relative; }
-.pv img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; display: block; border: 1px solid var(--line2); }
-.pvx { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: var(--bg3); color: var(--tx); display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
-.composer--hero { min-height: 190px; padding: 16px; border-radius: 20px; justify-content: space-between; }
-.composer--hero .ta { font-size: 16px; min-height: 96px; }
+.pvo { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 6px; }
+.pv img { width: 44px; height: 34px; object-fit: cover; border-radius: 6px; display: block; border: 1px solid var(--line2); }
+.pvx { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: var(--bg3); color: var(--tx); display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+.composer--hero .ta { min-height: 54px; }
+
+/* ---- the @ and / menus [concept .menu .mh .mi]: one box above the composer (below it on a screen with no room above), grouped rows */
+.cmenu { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 6px); z-index: 30; display: grid; gap: 1px; align-content: start; max-height: 260px; overflow-y: auto; overscroll-behavior: contain; padding: 6px; background: var(--bg1); border: 1px solid var(--line2); border-radius: 10px; box-shadow: 0 10px 30px var(--shadow); scrollbar-width: thin; }
+.cmenu.down { bottom: auto; top: calc(100% + 6px); }
+.cmenu .mg { display: grid; gap: 1px; }
+.cmenu .mh { padding: 4px 8px 2px; font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--tx3); }
+.cmenu .mh small { font-size: 11px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.cmenu .mi { display: flex; align-items: center; gap: 10px; min-height: 28px; padding: 4px 8px; border-radius: 6px; font-size: 12.5px; color: var(--tx); cursor: pointer; }
+.cmenu .mi.on, .cmenu .mi:hover { background: var(--bg3); }
+.cmenu .mi b { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.cmenu .mi span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx3); }
+.cmenu .mi.on span { color: var(--tx2); }
+.cmenu .mi.off b { color: var(--tx2); }
+.cmenu .mi-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+.cmenu .mi-b { flex: none; padding: 0 7px; border-radius: var(--r-pill); background: var(--bg2); color: var(--tx2); font: normal 500 10.5px/17px var(--font); }
+.cmenu .mi-b.warn { background: var(--warnbg); color: var(--warn); }
+.cmenu .mempty, .cmenu .mfoot { padding: 8px; font-size: 12px; color: var(--tx3); }
+
+/* ---- the mini form [.comp.mini]: a phone and a split window keep "+", the text, the chips and Send; @, / and the hint go (typing @ or / still opens the menus) */
+.mwin .composer .c-at, .mwin .composer .c-sl, .mwin .composer .chint, .mwin .composer .c-attl { display: none; }
 
 @media (max-width: 899px) {
   .dock { padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); }
-  .sendbtn { width: 44px; height: 44px; }
-  .cbar { flex-wrap: wrap; row-gap: 8px; }                  /* attach and send share the first line; the option chips get the full width below instead of squeezing into a column */
-  .cbar .sendbtn { margin-left: auto; }
+  .composer .send { width: 44px; height: 44px; }
+  .composer .c-at, .composer .c-sl, .composer .chint, .composer .c-attl { display: none; }
+  .cbar { row-gap: 8px; }                  /* attach and send share the first line; the option chips get the full width below instead of squeezing into a column */
+  .cbar .send { margin-left: auto; }
   .cbar .chips { order: 3; flex: 1 0 100%; }
-  .ta { min-height: 44px; }
+  .cbar > .c-att { width: 44px; height: 44px; min-width: 44px; padding: 0; font-size: 18px; }
+  .tchat .composer .cbar > .c-att { order: 1; }
+  .ta { min-height: 44px; font-size: 16px; }
+  .cmenu { left: 0; right: 0; max-height: min(320px, 50vh); }
+  .cmenu .mi { min-height: 44px; }
 }
+@media (pointer: coarse) { .cmenu .mi { min-height: 44px; } }
 /* ---- attach picker (modal) */
-.modal--picker { width: min(640px, 100%); height: min(680px, 100%); }
+.modal--picker { width: min(520px, 100%); max-height: min(680px, 100%); }
 .pk { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 4px 0; }
 .pk-sub { font-size: 12.5px; color: var(--tx3); }
-.pk-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
-.pk-tab { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 0; border-radius: var(--r-s); background: none; color: var(--tx2); font: 500 13px var(--font); cursor: pointer; }
-.pk-tab:hover { background: var(--bg2); }
-.pk-tab.on { background: var(--bg3); color: var(--tx); }
-.pk-n { font-size: 11.5px; color: var(--tx3); }
-.pk-apply { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pk-hint { font-size: 12.5px; color: var(--tx3); }
-.pk-rows { display: flex; flex-direction: column; gap: 2px; min-height: 180px; max-height: 340px; overflow-y: auto; }
+.pk.att { gap: 12px; }
+.att-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.att-list { padding: 0; overflow: hidden; }
+.att-type { width: 100%; border: 0; border-top: 1px solid var(--line); background: none; color: var(--tx); text-align: left; cursor: pointer; grid-template-columns: minmax(0, 1fr) auto auto; }
+.att-type:first-child { border-top: 0; }
+.att-type:hover { background: var(--bg2); }
+.att-type small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx2); }
+.att-n { font-size: 12px; color: var(--tx3); font-variant-numeric: tabular-nums; }
+.att-chev { display: inline-flex; color: var(--tx3); transform: rotate(-90deg); transition: transform var(--dur, .15s); }
+.att-type.open .att-chev { transform: none; }
+.att-items { display: flex; flex-direction: column; gap: 2px; max-height: 300px; overflow-y: auto; padding: 4px 8px 8px; border-top: 1px solid var(--line); background: var(--bg0); }
+.att-items .field { margin: 4px 0; }
+.att-note { margin: 0; font-size: 12.5px; color: var(--tx3); }
 .pk-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; padding: 6px 10px; border: 1.5px solid transparent; border-radius: 10px; background: none; color: var(--tx2); text-align: left; cursor: pointer; font: 13.5px var(--font); }
 .pk-row:hover { background: var(--bg2); }
 .pk-row.pend { border-color: var(--run); background: var(--accbg); }
