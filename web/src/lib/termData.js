@@ -103,6 +103,8 @@ const textOf = (blocks) => (blocks || []).filter((b) => b.type === "text").map((
  * Items -> ordered timeline entries with stable keys, so the view can update one row at a time:
  *  user (text, images, notes), text (assistant markdown), thinking, tools (consecutive tool calls folded into one group),
  *  turn (duration), compact. Subagent (sidechain) messages are hidden and counted on the tool group that precedes them.
+ *  shots: the pictures a tool returned (result.images: file names, src/terminals/transcript/base.ts resultImages), right under the group with that call, so they show
+ *  without opening it; the calls after them start a new group.
  */
 export function buildTimeline(items, { sidechain = false } = {}) {
   const out = []; let last = null;
@@ -127,6 +129,8 @@ export function buildTimeline(items, { sidechain = false } = {}) {
         else if (b.type === "tool_use") {
           if (last && last.kind === "tools") { last.steps.push(b); last.src.push(b); }
           else push({ kind: "tools", key: "tools:" + b.id, steps: [b], src: [b] });
+          const pics = b.result && Array.isArray(b.result.images) ? b.result.images.filter((p) => p && typeof p.name === "string" && p.name) : [];
+          if (pics.length) push({ kind: "shots", key: "shots:" + b.id, tool: String(b.name || ""), names: pics.map((p) => p.name), left: Number(b.result.imagesLeft) || 0, src: [b] });
         } else if (b.type === "image") push({ kind: "note", key: it.id + "#img" + i, text: "[image]" });
       });
     } else if (it.type === "turn_end") push({ kind: "turn", key: it.id, ms: it.durationMs || 0 });

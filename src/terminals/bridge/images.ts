@@ -1,5 +1,6 @@
 // Chat images: checked by the one image rule (images.js), saved as <dataDir>/term-images/<id>-<ms>-<hex>.<ext>, named in the prompt as "[image: <path>]" lines (Claude reads
-// the files from disk), and served back to the page by exactly that name shape.
+// the files from disk), and served back to the page by exactly that name shape. A tool's pictures (a Read of a .png, an MCP screenshot: src/terminals/transcript/base.ts
+// resultImages) are saved into the same folder by saveToolImage and served by the same route, so the page never gets a data: URL.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -29,5 +30,20 @@ export function createImages(o: { dataDir: string; now: () => number; bad: (msg:
     const to = path.join(path.dirname(f), id + base.slice(3));
     try { fs.renameSync(f, to); return to; } catch { return f; }
   });
-  return { checkedImages, saveImages, withImages, adoptImages };
+  /**
+   * A picture a tool returned in chat `id`'s transcript (already checked by the reader: png, jpeg, gif or webp by its bytes, within images.js's size limit) -> the file name
+   * the page asks for, or null. Named by its content, in the shape the route and removeChatImages know (<id>-<digits>-<six hex>.<ext>, the digits and hex both from its
+   * SHA-256), so reading the transcript again (a reconnect, a restart) finds the file already there and writes nothing; it goes with the chat when the chat is removed.
+   * Written to a temporary name first and renamed, so the route never serves half a file.
+   */
+  function saveToolImage(id: string, buf: Buffer, mimeType: string): string | null {
+    const ext = IMAGE_TYPES[mimeType]; if (!ext || !dataDir || !/^t\d{1,8}$/.test(id)) return null;
+    const h = crypto.createHash("sha256").update(buf).digest("hex"), name = id + "-" + parseInt(h.slice(0, 12), 16) + "-" + h.slice(12, 18) + "." + ext;
+    const dir = imagesDirOf(dataDir), f = path.join(dir, name);
+    try { if (fs.statSync(f).size === buf.length) return name; } catch { /* not saved yet */ }
+    const tmp = f + ".part-" + crypto.randomBytes(3).toString("hex");
+    try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(tmp, buf); fs.renameSync(tmp, f); return name; }
+    catch { try { fs.unlinkSync(tmp); } catch { /* nothing written */ } return null; }
+  }
+  return { checkedImages, saveImages, withImages, adoptImages, saveToolImage };
 }

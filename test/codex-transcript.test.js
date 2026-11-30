@@ -141,3 +141,15 @@ test("codex screens: the sign-in screen is not a dialog the chat answers; an idl
   assert.equal(parseScreen(screen("idle.txt")), null); assert.equal(parseScreen(screen("working.txt")), null);
   const s = parseScreen(screen("signin.txt")); assert.ok(!s || s.kind !== "permission" || !s.options.some((o) => /^yes/i.test(o.label)), "nothing there to approve");
 });
+
+test("codex transcript: an input_image item in a tool's output (a data: URL) is saved through the image option and named on the result; the text stays the text", () => {
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(30, 1)]), saved = [];
+  const lines = [item("function_call", { name: "view_image", arguments: JSON.stringify({ path: "/w/shot.png" }), call_id: "v1" }),
+    item("function_call_output", { call_id: "v1", output: [{ type: "input_text", text: "here it is" }, { type: "input_image", image_url: "data:image/png;base64," + png.toString("base64") }] })];
+  const x = createNormalizer({ image: (buf, type) => { saved.push(type); return "t2-1-abcdef.png"; } }); for (const l of lines) x.push(l);
+  const b = x.items()[0].blocks[0];
+  assert.equal(b.status, "done"); assert.equal(b.result.text, "here it is"); assert.deepEqual(b.result.images, [{ name: "t2-1-abcdef.png", mediaType: "image/png" }]); assert.deepEqual(saved, ["image/png"]);
+  assert.ok(!JSON.stringify(x.items()).includes("base64"), "no picture bytes in the items");
+  const plain = createNormalizer(); for (const l of lines) plain.push(l);
+  assert.equal(plain.items()[0].blocks[0].result.images, undefined, "no image option: no pictures"); assert.equal(plain.items()[0].blocks[0].result.imagesLeft, 1);
+});

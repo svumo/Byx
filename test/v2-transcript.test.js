@@ -141,3 +141,33 @@ test("a prompt that names saved chat images becomes image blocks (by file name, 
   assert.deepEqual(a3.blocks, [{ type: "text", text: "[image: C:\\Users\\you\\secret.png]\nnot ours" }], "only files in a term-images folder are ours");
   assert.deepEqual(a4.blocks, [{ type: "image", name: "t1-1700000000003-112233.gif" }, { type: "text", text: "in an array" }]);
 });
+
+// A picture a tool returned (Claude Code's Read of a .png, an MCP screenshot): the result carries the file name the reader's image option saved it under, never the bytes.
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40, 3)]), JPG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40, 5)]);
+const pic = (buf, type) => ({ type: "image", source: { type: "base64", media_type: type, data: buf.toString("base64") } });
+const readWithPic = (content, opts) => { const n = T.createNormalizer(opts); n.push(a("mr", "ar", [{ type: "tool_use", id: "tr1", name: "Read", input: { file_path: "/w/shot.png" } }])); n.push(u("ur", [{ type: "tool_result", tool_use_id: "tr1", content }])); return n.items()[0].blocks[0]; };
+
+test("a tool_result picture: saved through the reader's image option and named on the result, its type read from its bytes; the bytes never reach the item", () => {
+  const saved = [];
+  const image = (buf, type) => { saved.push({ len: buf.length, type }); return "t1-" + saved.length + "-abcdef." + (type === "image/png" ? "png" : "jpg"); };
+  const b = readWithPic([pic(PNG, "image/png"), pic(JPG, "image/png"), { type: "text", text: "a picture" }], { image });
+  assert.equal(b.status, "done"); assert.equal(b.result.text, "[image]\n[image]\na picture", "the text still says where the pictures were");
+  assert.deepEqual(b.result.images, [{ name: "t1-1-abcdef.png", mediaType: "image/png" }, { name: "t1-2-abcdef.jpg", mediaType: "image/jpeg" }], "the JPEG labelled png is saved as what its bytes are");
+  assert.deepEqual(saved, [{ len: PNG.length, type: "image/png" }, { len: JPG.length, type: "image/jpeg" }]);
+  assert.equal(b.result.imagesLeft, undefined);
+  assert.ok(!JSON.stringify(b).includes(PNG.toString("base64")) && !JSON.stringify(b).includes("data:"), "no base64 and no data: URL in what the page gets");
+});
+
+test("a tool_result picture: no image option (a synced record, a test) shows none and counts it; not a real picture, too big, a save that fails, or over the cap of 4 is counted, never shown", () => {
+  const none = readWithPic([pic(PNG, "image/png")]);
+  assert.equal(none.result.images, undefined); assert.equal(none.result.imagesLeft, 1); assert.equal(none.result.text, "[image]");
+  let k = 0; const image = () => "t1-" + (++k) + "-abcdef.png";
+  const svg = { type: "image", source: { type: "base64", media_type: "image/svg+xml", data: Buffer.from("<svg onload=alert(1)>").toString("base64") } };
+  const huge = { type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(6e6 + 4) } };
+  const odd = readWithPic([svg, huge, { type: "image", source: { type: "url", url: "https://example.com/x.png" } }, { type: "image", source: { type: "byx-image", sha256: "a".repeat(64), media_type: "image/png" } }], { image });
+  assert.equal(odd.result.images, undefined); assert.equal(odd.result.imagesLeft, 2, "the SVG and the oversized one; a source with no bytes here is only text"); assert.equal(k, 0, "nothing was handed to the saver");
+  assert.equal(readWithPic([pic(PNG, "image/png")], { image: () => null }).result.imagesLeft, 1, "a save that fails is counted");
+  assert.equal(readWithPic([pic(PNG, "image/png")], { image: () => { throw new Error("disk full"); } }).result.imagesLeft, 1, "a save that throws is counted");
+  const six = readWithPic(Array.from({ length: 6 }, () => pic(PNG, "image/png")), { image });
+  assert.equal(six.result.images.length, 4); assert.equal(six.result.imagesLeft, 2);
+});

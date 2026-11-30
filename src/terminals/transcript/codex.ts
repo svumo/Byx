@@ -14,8 +14,8 @@
 // event_msg user_message / agent_message are mirrors of the response_item messages in some Codex versions and are ignored, so nothing shows twice.
 // Never forwarded: encrypted reasoning, turn_context, world_state, session_meta (base instructions are huge).
 // Shapes: public descriptions of the rollout files and the open-source codex-rs sources, codex-cli 0.171. Unknown record types are skipped, never an error.
-import { MAX_COMPACT, MAX_RESULT, strBase as base, clampInput, cleanStr as clean, clip, createNormalizer as makeNormalizer, first, str, textBlocks, toolLabel as claudeLabel, ts } from "./base.ts";
-import type { Block, Hooks, J, Normalizer, Store } from "./base.ts";
+import { MAX_COMPACT, MAX_RESULT, strBase as base, clampInput, cleanStr as clean, clip, createNormalizer as makeNormalizer, dataUrlPicture, first, str, textBlocks, toolLabel as claudeLabel, ts, withImages } from "./base.ts";
+import type { Block, Hooks, J, Normalizer, ReaderOptions, Store } from "./base.ts";
 
 // What Codex puts in the conversation as a "user" message that the person did not type.
 export const SYNTHETIC = /^\s*(?:<(?:user_instructions|environment_context|environments_instructions|apps_instructions|catalog_apps_instructions|skills_instructions|plugins_instructions|collaboration_mode|multi_agent_mode|realtime_conversation|context_window|context_window_guidance|tools|turn_aborted|subagent_notification|user_shell_command|permissions instructions)\b|# AGENTS\.md instructions|<INSTRUCTIONS>)/i;
@@ -55,7 +55,14 @@ function outputOf(o: unknown): { text: string; isError: boolean } {
   return { text: s, isError: false };
 }
 
-function codexHooks(s: Store): Hooks {
+// The pictures in a tool's output: a list of content items can hold { type: "input_image", image_url: "data:image/png;base64,..." } (codex-rs FunctionCallOutputContentItem,
+// an MCP tool's picture or view_image). Written from the open-source sources; no live capture had one.
+function outputPictures(o: unknown): { data: string; mediaType: string }[] {
+  const list = Array.isArray(o) ? o : o && typeof o === "object" && Array.isArray((o as J).content) ? (o as J).content : [];
+  return list.map((c: J) => (c && c.type === "input_image" ? dataUrlPicture(c.image_url) : null)).filter(Boolean) as { data: string; mediaType: string }[];
+}
+
+function codexHooks(s: Store, opts: ReaderOptions = {}): Hooks {
   let seq = 0, lastUserAt = 0, ctx: number | null = null, window = 0, model: string | null = null, total: J | null = null, limits: J[] = [];
   const touch = s.touch;
   const nid = (p: string): string => p + "-" + (++seq);
@@ -68,7 +75,7 @@ function codexHooks(s: Store): Hooks {
     touch({ type: "message", id, role: "assistant", at: ts(j), model: model || undefined, sidechain: false, blocks: [b] });
   }
   function toolDone(callId: string, output: unknown): void {
-    const o = outputOf(output), res: J = { text: clip(o.text, MAX_RESULT), isError: o.isError, decision: null };
+    const o = outputOf(output), res: J = withImages({ text: clip(o.text, MAX_RESULT), isError: o.isError, decision: null }, outputPictures(output), opts.image);      // its pictures by file name (base.ts resultImages)
     if (o.text.length > MAX_RESULT) res.truncated = true;
     s.setBlock(callId, (b) => ({ ...b, status: o.isError ? "error" : "done", result: res }));
   }
@@ -151,5 +158,5 @@ function codexHooks(s: Store): Hooks {
   };
 }
 
-/** A reader for one Codex rollout file: push(bytes) -> items that changed, flush, reset, items(), title (always null), errors, usage(). */
-export function createNormalizer(): Normalizer { return makeNormalizer(codexHooks); }
+/** A reader for one Codex rollout file: push(bytes) -> items that changed, flush, reset, items(), title (always null), errors, usage(). opts.image: where a tool's pictures are saved (base.ts resultImages). */
+export function createNormalizer(opts: ReaderOptions = {}): Normalizer { return makeNormalizer((s) => codexHooks(s, opts)); }

@@ -183,6 +183,7 @@ pre code { background: none; padding: 0; }
 @media (max-width: 899px) { .tthink > summary, .tcompact > summary, .tio > summary { min-height: 44px; padding-block: 12px; box-sizing: border-box; } .tthink { margin-block: 0; } .tcompact { padding-block: 0; } }   /* touch-size screens: the whole line is the tap target, and the padding takes the place of the margin */
 .timg { margin-top: 6px; font-size: 12px; color: var(--tx3); }
 .tthumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.tshots { margin: -4px auto 12px; }      /* the pictures a tool returned, right under its tool group */
 .tfiles { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }      /* files attached to the message: a chip per file with its name (never the path) */
 .tfile { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 9px; border: 1px solid var(--line2); border-radius: var(--r-pill); background: var(--bg1); color: var(--tx2); font-size: 12px; }
 .tfile-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

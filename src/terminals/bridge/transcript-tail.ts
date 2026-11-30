@@ -1,15 +1,15 @@
 // The bridge's read of a terminal's session file: tailed incrementally into the terminal's reader (src/terminals/transcript/*), only while someone has the chat open;
 // and the title of a chat nobody has open, from the start and the end of the file only.
 import fs from "node:fs";
-import type { Normalizer } from "../transcript/base.ts";
+import type { ImageSaver, Normalizer } from "../transcript/base.ts";
 import * as claude from "../transcript/claude.ts";
 import * as codex from "../transcript/codex.ts";
 import * as copilot from "../transcript/copilot.ts";
 
 export const MAX_INITIAL_BYTES = 12 << 20, READ_CHUNK = 8 << 20;
 
-/** The part of a watcher (terminal-bridge.js) this reads and keeps. cli: "codex" | "copilot" | null (Claude Code); cop: not Claude Code. */
-export interface TailState { cli: string | null; cop: boolean; norm: Normalizer | null; trFile: string | null; trOff: number; partialRead: boolean; title: string | null; titleAt: number; titleKey: string }
+/** The part of a watcher (terminal-bridge.js) this reads and keeps. cli: "codex" | "copilot" | null (Claude Code); cop: not Claude Code. image: where a tool's pictures are saved. */
+export interface TailState { cli: string | null; cop: boolean; image?: ImageSaver | null; norm: Normalizer | null; trFile: string | null; trOff: number; partialRead: boolean; title: string | null; titleAt: number; titleKey: string }
 
 /**
  * The newest entry of a chat's items made after `since` that shows the CLI has moved on: an assistant message (of the main thread), a prompt typed in, the end of a turn
@@ -29,8 +29,8 @@ export function movedOnAt(items: readonly any[], since: number, tool = "", look 
   return 0;
 }
 
-/** The reader for the terminal's CLI. */
-export const readerFor = (w: { cli: string | null; cop: boolean }): Normalizer => (w.cli === "codex" ? codex : w.cop ? copilot : claude).createNormalizer();
+/** The reader for the terminal's CLI, with the watcher's picture saver (bridge/images.ts saveToolImage) when it has one. */
+export const readerFor = (w: { cli: string | null; cop: boolean; image?: ImageSaver | null }): Normalizer => (w.cli === "codex" ? codex : w.cop ? copilot : claude).createNormalizer({ image: w.image || null });
 
 /** Read what was added to the file since the last call. reset: the reader started over (a new file, or the file got shorter). null: the file cannot be read. */
 export function readTail(w: TailState, file: string): { reset: boolean; changed: unknown[] } | null {

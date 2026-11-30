@@ -4,6 +4,7 @@
 // waits for the next push; flush() takes a complete last line), the JSON parse with its error count, and the blocks a tool call is drawn with.
 // What each CLI says differently is its hooks: line(record) for one parsed line, plus usage() and title() where that CLI has them.
 import { StringDecoder } from "node:string_decoder";
+import IMG from "../../../images.js";
 
 /** A parsed transcript line, or one of its parts: JSON as it came. */
 export type J = Record<string, any>;
@@ -82,6 +83,48 @@ export function textBlocks(text: unknown, cleanFn: (s: string) => string): Block
   if (!r && !f) return String(text || "").trim() && !INJECTED.test(text as string) ? [{ type: "text", text: cleanFn(text as string) }] : [];
   const rest = f ? f.rest : after;
   return [...(r ? r.imgs : []), ...(f ? f.files : []), ...(rest.trim() ? [{ type: "text", text: cleanFn(rest) }] : [])];
+}
+
+// Pictures a tool returned (Claude Code's Read of a .png, an MCP screenshot, Codex's and Copilot's image results). The transcript holds their bytes as base64; the page
+// never gets those bytes, and never a data: URL. The reader checks each picture with the one image rule's limits (images.js: png, jpeg, gif or webp by their magic bytes,
+// at most MAX_BASE64 characters of base64) and hands it to the reader's `image` option, which saves it next to the chat's pasted pictures and returns the file name it
+// was saved under (the bridge: bridge/images.ts saveToolImage, served by GET /api/v2/term-images/<name> exactly like a pasted picture). No `image` option (a synced
+// record, a test): nothing is saved and the result keeps only its "[image]" text. At most MAX_RESULT_IMAGES pictures a result; the rest are counted in imagesLeft.
+/** saves one checked picture, returns the file name the page asks for, or null when it could not be saved */
+export type ImageSaver = (buf: Buffer, mediaType: string) => string | null;
+/** What a reader can be given: image, where a tool's pictures go (no image: they are not shown). */
+export interface ReaderOptions { image?: ImageSaver | null }
+export const MAX_RESULT_IMAGES = 4;
+/** One picture of a tool result as the page gets it: the saved file's name and its type, never the bytes. */
+export interface ResultImage { name: string; mediaType: string }
+/**
+ * pics: the pictures of one tool result as the transcript gives them ({ data: base64, mediaType: what the CLI said }). -> { images, left }: the ones saved (in order, at
+ * most MAX_RESULT_IMAGES) and how many were not (over the cap, not a real png/jpeg/gif/webp, too big, or no saver). The type used is the one the bytes say, never the claim.
+ */
+export function resultImages(pics: { data: unknown; mediaType?: unknown }[], save?: ImageSaver | null): { images: ResultImage[]; left: number } {
+  const images: ResultImage[] = []; let left = 0;
+  for (const p of pics) {
+    if (!save || images.length >= MAX_RESULT_IMAGES) { left++; continue; }
+    const d = typeof p.data === "string" ? p.data.replace(/\s+/g, "") : "";
+    if (!d || d.length > IMG.MAX_BASE64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(d)) { left++; continue; }
+    const buf = Buffer.from(d, "base64"), type = IMG.sniff(buf) as string | null;
+    let name: string | null = null; if (type) { try { name = save(buf, type); } catch { name = null; } }
+    if (name) images.push({ name, mediaType: type! }); else left++;
+  }
+  return { images, left };
+}
+/** A tool result with its pictures, when it has any: { images } (and imagesLeft) are added to res; nothing changes when there are none. */
+export function withImages(res: J, pics: { data: unknown; mediaType?: unknown }[], save?: ImageSaver | null): J {
+  if (!pics.length) return res;
+  const r = resultImages(pics, save);
+  if (r.images.length) res.images = r.images;
+  if (r.left) res.imagesLeft = r.left;
+  return res;
+}
+/** "data:image/png;base64,...." -> { data, mediaType }, or null for anything else (Codex's input_image items carry their picture this way). */
+export function dataUrlPicture(u: unknown): { data: string; mediaType: string } | null {
+  const m = typeof u === "string" ? /^data:(image\/[a-z+.-]+);base64,([A-Za-z0-9+/=\s]+)$/i.exec(u) : null;
+  return m ? { data: m[2]!, mediaType: m[1]!.toLowerCase() } : null;
 }
 
 /** The items read so far, and what changed during the current push(). */

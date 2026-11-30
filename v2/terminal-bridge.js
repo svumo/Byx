@@ -73,6 +73,7 @@ function createBridge(o) {
     w = { id, cop: ACC.isCopilot(t.account) || ACC.isCodex(t.account), cli: ACC.isCodex(t.account) ? "codex" : ACC.isCopilot(t.account) ? "copilot" : null, subs: new Set(), events: null, failure: null, permMode: null, model: "", norm: null, trFile: null, trOff: 0, partialRead: false, hotUntil: 0,
       markers: [], title: null, titleAt: 0, titleKey: "", last: null, lastStatus: undefined, lastPushKey: "", lastNeedsOpts: null, needsKey: "",
       scr: sn.newState() };                                                                                                            // scr: what the screen shows (v2/screen-needs.js)
+    w.image = (buf, type) => images.saveToolImage(id, buf, type);      // a tool's pictures in its transcript: saved next to the pasted ones, served by name (bridge/images.ts)
     w.hook = (m) => { if (!m || m.type === "out") return; if (m.type === "gone") return dropWatcher(id); setImmediate(() => update(w)); };
     try { t.subs.add(w.hook); } catch {}
     W.set(id, w); return w;

@@ -63,3 +63,25 @@ test("terminals: a Copilot terminal gets the images folder it was given (--add-d
   if (m.stop) m.stop();
   fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(cwd, { recursive: true, force: true });
 });
+
+test("a tool's picture (bridge/images.ts saveToolImage): named by its content in the shape the route serves and removeChatImages knows, written once, gone with its chat", () => {
+  const { createImages } = require("../src/terminals/bridge/images.ts");
+  const { readerFor } = require("../src/terminals/bridge/transcript-tail.ts");
+  const data = tmp(), I = createImages({ dataDir: data, now: () => 1700000000000, bad: (m) => new Error(m) }), dir = D.imagesDirOf(data);
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(30, 9)]);
+  const name = I.saveToolImage("t7", png, "image/png");
+  assert.match(name, D.IMG_FILE); assert.match(name, /^t7-\d+-[0-9a-f]{6}\.png$/);
+  assert.match("/api/v2/term-images/" + name, /^\/api\/v2\/term-images\/([A-Za-z0-9]+-\d+-[0-9a-f]{6}\.(png|jpg|webp|gif))$/, "the route's own pattern (bridge/http.ts)");
+  assert.deepEqual(fs.readFileSync(path.join(dir, name)), png);
+  const at = fs.statSync(path.join(dir, name)).mtimeMs;
+  assert.equal(I.saveToolImage("t7", png, "image/png"), name, "the same picture again: the same name"); assert.equal(fs.statSync(path.join(dir, name)).mtimeMs, at, "and nothing written");
+  assert.deepEqual(fs.readdirSync(dir), [name], "no temporary file left behind");
+  assert.equal(I.saveToolImage("t7", png, "image/svg+xml"), null, "only the four picture types"); assert.equal(I.saveToolImage("../x", png, "image/png"), null, "only a terminal id");
+  assert.equal(createImages({ dataDir: "", now: Date.now, bad: (m) => new Error(m) }).saveToolImage("t7", png, "image/png"), null, "no data folder: nothing saved");
+  // the watcher's reader gets the saver: a Read of a picture in the transcript ends up as that file
+  const n = readerFor({ cli: null, cop: false, image: (buf, type) => I.saveToolImage("t7", buf, type) });
+  n.push(JSON.stringify({ type: "assistant", uuid: "a", message: { id: "m", role: "assistant", content: [{ type: "tool_use", id: "r1", name: "Read", input: { file_path: "/w/p.png" } }] } }) + "\n");
+  n.push(JSON.stringify({ type: "user", uuid: "u", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "r1", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } }] }] } }) + "\n");
+  assert.deepEqual(n.items()[0].blocks[0].result.images, [{ name, mediaType: "image/png" }]);
+  assert.equal(D.removeChatImages(dir, "t7"), 1); assert.deepEqual(fs.readdirSync(dir), []);
+});

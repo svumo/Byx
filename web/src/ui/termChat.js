@@ -65,15 +65,19 @@ function stepEl(s, wasOpen) {
   return d;
 }
 
+// One picture as a thumbnail that opens full size: by its file name on the Server (GET /api/v2/term-images/<name>), a data: URL fetched with the auth header in
+// Byx Desktop (lib/transport.js). A pasted picture and a picture a tool returned are drawn the same way.
+function thumbEl(media, name, alt) {
+  const img = h("img", { alt, loading: "lazy" }); media("/api/v2/term-images/" + encodeURIComponent(name), (u) => { img.src = u; });
+  return h("button", { type: "button", class: "pvo tthumb", "aria-label": "View " + alt + " full size", onClick: (e) => { const u = img.getAttribute("src"); if (u) lightboxClick(u, alt)(e); } }, img);
+}
+
 function build(e, old, media = mediaSrc) {
   switch (e.kind) {
     case "user": {
       const names = e.imageNames || [], other = (e.images || 0) - names.length;          // images whose file is ours show as thumbnails; the rest (pasted into the terminal) only as a count
       return h("div", { class: "row u" }, h("div", { class: "bub" },
-        names.length ? h("div", { class: "tthumbs" }, ...names.map((n, i) => {      // the picture: its path on a Server, a data: URL fetched with the auth header in Byx Desktop (lib/transport.js)
-          const alt = "attached image " + (i + 1), img = h("img", { alt, loading: "lazy" }); media("/api/v2/term-images/" + encodeURIComponent(n), (u) => { img.src = u; });
-          return h("button", { type: "button", class: "pvo tthumb", "aria-label": "View " + alt + " full size", onClick: (e) => { const u = img.getAttribute("src"); if (u) lightboxClick(u, alt)(e); } }, img);
-        })) : null,
+        names.length ? h("div", { class: "tthumbs" }, ...names.map((n, i) => thumbEl(media, n, "attached image " + (i + 1)))) : null,
         e.fileNames && e.fileNames.length ? h("div", { class: "tfiles", role: "list", "aria-label": "Attached files" }, ...e.fileNames.map((n) => h("span", { class: "tfile", role: "listitem", title: n }, icon("file", 12), h("span", { class: "tfile-n" }, n)))) : null,
         e.text,
         other > 0 ? h("div", { class: "timg" }, other + (other > 1 ? " images" : " image") + " attached") : null));
@@ -106,6 +110,11 @@ function build(e, old, media = mediaSrc) {
       h("span", { class: "tevent-pill" }, h("span", { class: "tevent-i", "aria-hidden": "true" }, e.tone === "stop" ? "■" : "›"), h("b", null, e.label), e.sub && e.tone !== "stop" ? h("span", { class: "tevent-s" }, e.sub) : null, e.at ? h("span", { class: "tevent-t" }, hhmm(e.at)) : null));
     case "turn": return h("div", { class: "tturn" }, h("span", null, dur(e.ms)));
     case "compact": return h("details", { class: "tcompact" }, h("summary", null, "Conversation compacted" + (e.at ? " · " + hhmm(e.at) : "")), e.text ? h("div", { class: "tthink-b" }, e.text) : null);
+    case "shots": {      // the pictures a tool returned, under its call (termData.js buildTimeline)
+      const who = (e.tool || "tool").replace(/^mcp__[^_]+__/, "");
+      return h("div", { class: "tshots", role: "group", "aria-label": "Pictures from " + who }, h("div", { class: "tthumbs" }, ...e.names.map((n, i) => thumbEl(media, n, who + " picture " + (i + 1)))),
+        e.left > 0 ? h("div", { class: "timg" }, e.left + (e.left > 1 ? " more pictures" : " more picture") + " not shown") : null);
+    }
     case "note": return h("div", { class: "note" + (e.bad ? " err" : "") }, e.text);
     default: return h("div");
   }

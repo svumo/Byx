@@ -68,7 +68,8 @@ answers nothing at all when the server's heartbeat file is stale. Verified live 
     { "type": "image", "mediaType": "image/png" },                       // pixels are never sent
     { "type": "tool_use", "id": "toolu_01...", "name": "Write", "label": "probe.txt", "input": { "file_path": "...", "content": "hi" },
       "status": "running" | "done" | "error",
-      "result": { "text": "File created successfully ...", "isError": false, "decision": "once" | "session" | "denied" | null } }
+      "result": { "text": "File created successfully ...", "isError": false, "decision": "once" | "session" | "denied" | null,
+                  "images": [{ "name": "t1-123456789012-a1b2c3.png", "mediaType": "image/png" }], "imagesLeft": 1 } }      // images/imagesLeft only when the tool returned pictures
   ],
   "usage": { "input": 2, "output": 152, "cacheWrite": 24639, "cacheRead": 38726 } }            // assistant only
 { "type": "message", "id": "68289cb3-...", "role": "user", "at": ..., "blocks": [{ "type": "text", "text": "Reply with exactly: hi" }] }
@@ -79,7 +80,9 @@ answers nothing at all when the server's heartbeat file is stale. Verified live 
 
 Rules: a `tool_result` is merged into the `tool_use` block it answers (`status`/`result`), so the stream has no separate tool-result
 messages; an unmatched result becomes a user message with a `{ "type":"tool_result", "toolUseId", "text", "isError" }` block. Long
-strings are clamped (`input` strings 4000 chars, results 8000) with `"truncated": true` on the block. Sidechain (subagent) messages are
+strings are clamped (`input` strings 4000 chars, results 8000) with `"truncated": true` on the block. A tool's pictures (a Read of a .png, an MCP screenshot) are
+never sent as bytes: the bridge saves each one into `<data>/term-images` (named by its content) and `result.images` names it, fetched from `GET /api/v2/term-images/<name>`
+like a pasted picture; at most 4 a result, the rest (or any that is not a real PNG, JPEG, GIF or WebP) counted in `imagesLeft`. Sidechain (subagent) messages are
 included with `sidechain: true`; fold them under the tool call that started them or hide them. Bookkeeping, hook attachments, `isMeta` lines
 and Claude's own system reminders are never sent.
 

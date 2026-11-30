@@ -296,3 +296,14 @@ test("userEvent: Claude Code's own user lines (interrupt, slash command, its out
   assert.deepEqual(cmd.map((e) => [e.kind, e.label]), [["event", "/compact"], ["event", "Done"]], "the caveat is not drawn");
   assert.equal(cmd[0].sub, "keep the plan");
 });
+
+test("buildTimeline: a tool's pictures (result.images) are a shots row right under its tool group; the calls after it start a new group", async () => {
+  const { buildTimeline, sameEntry } = await lib("termData.js");
+  const shot = { type: "tool_use", id: "s1", name: "mcp__byx-browser__screenshot", status: "done", result: { text: "[image]", isError: false, images: [{ name: "t1-123-abcdef.png", mediaType: "image/png" }, { name: 5 }], imagesLeft: 2 } };
+  const items = [{ type: "message", id: "a1", role: "assistant", at: 1, blocks: [{ type: "tool_use", id: "r0", name: "Bash", status: "done", result: { text: "ok" } }, shot, { type: "tool_use", id: "r2", name: "Read", status: "running", result: null }] }];
+  const rows = buildTimeline(items);
+  assert.deepEqual(rows.map((r) => r.kind + ":" + r.key), ["tools:tools:r0", "shots:shots:s1", "tools:tools:r2"]);
+  assert.deepEqual(rows[1].names, ["t1-123-abcdef.png"], "only a name that is a string"); assert.equal(rows[1].left, 2); assert.equal(rows[1].tool, "mcp__byx-browser__screenshot");
+  assert.ok(sameEntry(rows[1], buildTimeline(items)[1]), "the same stream object: the row is kept");
+  assert.equal(buildTimeline([{ ...items[0], blocks: [{ ...shot, result: { text: "[image]" } }] }]).length, 1, "no pictures: no shots row");
+});

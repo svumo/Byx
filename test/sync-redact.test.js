@@ -172,3 +172,12 @@ test("recheckLine (the Server): a clean line is stored byte for byte; a secret i
 test("known misses stay misses (the switch-on text says so): prose passwords, plain high-entropy strings, custom formats", () => {
   for (const s of ["the password is hunter2", "commit " + "0123456789abcdef".repeat(2) + "01234567", mix(64), "my custom token CUST-" + mix(30)]) assert.equal(red(s).text, s);
 });
+
+test("cleanLine: a picture inside a tool_result (Claude Code's Read of a .png, an MCP screenshot) goes by hash like a pasted one; its bytes never stay in the line", () => {
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(100, 4)]), b64 = png.toString("base64");
+  const line = JSON.stringify({ type: "user", uuid: "u9", message: { content: [{ type: "tool_result", tool_use_id: "t9", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: b64 } }, { type: "text", text: "shot" }] }] } });
+  const c = R.cleanLine(line, { image: (buf) => R.sha256(buf) }), out = JSON.parse(c.line).message.content[0].content;
+  assert.deepEqual(out[0].source, { type: "byx-image", sha256: R.sha256(png), media_type: "image/png", bytes: png.length }); assert.deepEqual(c.images, [R.sha256(png)]);
+  assert.ok(!c.line.includes(b64)); assert.ok(!R.cleanLine(line).line.includes(b64), "no image handler: left out, not sent");
+  const back = R.recheckLine(line); assert.ok(back.ok && !back.line.includes(b64), "the Server's re-check drops raw bytes an older Desktop sent");
+});
