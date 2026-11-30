@@ -1,8 +1,10 @@
 // A drag handle on the edge of the sidebar or the details panel. Pointer events (mouse, pen and touch), with pointer capture so the drag survives the
-// pointer leaving the 8px strip. The width is applied live as a CSS variable on the app element; it is saved once, when the drag ends.
+// pointer leaving the 8px strip. The width is applied live as a CSS variable on the app element,
+// at most once a frame (lib/frame.js); it is saved once, when the drag ends.
 // Keyboard: a focused handle takes the arrow keys (Shift = bigger step) and Home (reset). Double click resets. The maths is lib/layout.js (tested).
 import { h } from "../lib/dom.js";
 import { LIMITS, clampWidth, dragWidth, dragHides, keyWidth } from "../lib/layout.js";
+import { perFrame, layoutDrag } from "../lib/frame.js";
 
 const VAR = { sidebar: "--sidebar-w", panel: "--panel-w" };
 
@@ -21,19 +23,21 @@ export function createResizer({ kind, app, getWidth, onCommit, onHide = () => {}
     e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch {}
     startX = e.clientX; startW = getWidth(); live = startW;
     // A narrow window holds the panel back from its saved width (shell.css --panel-eff): the drag starts from what is on screen, so the edge follows the pointer.
-    if (kind === "panel") { const pe = app.querySelector(".panel"), w = pe && pe.getBoundingClientRect().width; if (w > 0) { startW = clampWidth("panel", w); live = startW; } } app.classList.add("app--resizing"); el.classList.add("rz--drag");
+    if (kind === "panel") { const pe = app.querySelector(".panel"), w = pe && pe.getBoundingClientRect().width; if (w > 0) { startW = clampWidth("panel", w); live = startW; } } app.classList.add("app--resizing"); el.classList.add("rz--drag"); layoutDrag.begin();
   });
-  el.addEventListener("pointermove", (e) => {
-    if (!el.classList.contains("rz--drag")) return;
-    apply(dragWidth(kind, startW, e.clientX - startX));
-    app.classList.toggle("app--rz-hide", dragHides(kind, startW, e.clientX - startX));      // past the limit: the sidebar dims, letting go folds it
+  const step = perFrame((x) => {
+    apply(dragWidth(kind, startW, x - startX));
+    app.classList.toggle("app--rz-hide", dragHides(kind, startW, x - startX));      // past the limit: the sidebar dims, letting go folds it
   });
+  el.addEventListener("pointermove", (e) => { if (el.classList.contains("rz--drag")) step.push(e.clientX); });
   const end = (e) => {
     if (!el.classList.contains("rz--drag")) return;
+    step.flush();      // the last move counts
     el.classList.remove("rz--drag"); app.classList.remove("app--resizing"); try { el.releasePointerCapture(e.pointerId); } catch {}
     const fold = app.classList.contains("app--rz-hide"); app.classList.remove("app--rz-hide");
-    if (fold) { apply(startW); onHide(); return; }      // the width it had stays saved; the sidebar comes back at it
+    if (fold) { apply(startW); onHide(); layoutDrag.end(); return; }      // the width it had stays saved; the sidebar comes back at it
     if (live !== startW) onCommit(live);
+    layoutDrag.end();
   };
   el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
   el.addEventListener("dblclick", () => { apply(L.def); onCommit(L.def); });

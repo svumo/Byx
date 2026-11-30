@@ -5,6 +5,7 @@ import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { getCsrf, setCsrf } from "../lib/socket.js";
 import { openSocket } from "../lib/transport.js";
+import { perFrame, layoutDrag } from "../lib/frame.js";
 import { createSwipe, wheelSeq } from "../lib/termTouch.js";
 import { keyHandler, keyTap, miniWrites, TERM_KEYS } from "../lib/termKeys.js";
 import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
@@ -115,7 +116,8 @@ export function createRawTerm({ attach } = {}) {
         }, true);
         term.attachCustomKeyEventHandler(keyHandler((d) => send({ type: "in", data: d })));      // Shift/Ctrl/Alt+Enter: a newline (ESC CR), not xterm's plain CR
         refit(); term.onData((d) => send({ type: "in", data: d })); term.onResize((s) => send({ type: "resize", cols: s.cols, rows: s.rows }));
-        ro = new ResizeObserver(refit); ro.observe(screen);
+        // a size change refits once a frame, and not at all while a layout drag lasts (lib/frame.js): one refit when it ends, so the server and claude redraw once
+        const onSize = perFrame(() => layoutDrag.after(refit)); ro = new ResizeObserver(() => onSize.push()); ro.observe(screen);
         msg.textContent = "Connecting..."; connect(id, g);
       }).catch((e) => { if (g === gen) { msg.hidden = false; msg.textContent = "Could not load the terminal viewer: " + e.message; } });
     },

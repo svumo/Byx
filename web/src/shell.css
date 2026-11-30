@@ -10,6 +10,12 @@ button, input, textarea { font-family: inherit; }
 .only-narrow { display: none !important; }
 .empty-note { color: var(--tx3); font-size: 13px; line-height: 1.5; padding: 6px 8px; }
 
+/* The layout widths do not inherit (owner report 2026-11-30, a laggy sidebar drag with four split windows): a drag changes them on .app every frame, and an
+   inherited custom property would restyle every element of every window each time. The handles and the slide-over panel take them from .app explicitly. */
+@property --sidebar-w { syntax: "<length>"; inherits: false; initial-value: 264px; }
+@property --panel-w { syntax: "<length>"; inherits: false; initial-value: 340px; }
+@property --panel-eff { syntax: "<length>"; inherits: false; initial-value: 340px; }
+.app > .rz, .app > .panel { --sidebar-w: inherit; --panel-w: inherit; --panel-eff: inherit; }
 .app { position: relative; display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); height: 100dvh; }
 /* The panel can be dragged very wide (a browser or a file preview wants room), but the chat keeps at least 380px: the width that is drawn is the saved one, held back on a small window. */
 .app { --panel-eff: max(280px, min(var(--panel-w), calc(100vw - var(--sidebar-w) - 380px))); }

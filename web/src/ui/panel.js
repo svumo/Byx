@@ -9,6 +9,7 @@ import { menu } from "../components.js";
 import { dragSource, dropZone } from "../lib/pointerDrag.js";
 import { hiddenFor, showAll } from "../lib/panelTabs.js";
 import { openPanelTabsMenu, wireRowMenu, moveItems } from "./panelTabsMenu.js";
+import { perFrame, layoutDrag } from "../lib/frame.js";
 
 const TABS = [["context", "Context"], ["files", "Files"], ["web", "Browser"], ["terminals", "Terminals"], ["process", "Process"]];      // "Browser" is the live in-app browser
 
@@ -92,16 +93,18 @@ export function createPanel({ openAttach, useFile, web: webIO, tabPrefs = null }
   // Each divider: a drag on the window while it lasts (not only through pointer capture), so it follows the pointer over the chat, an iframe or anything else.
   function wireDivider(div, vertical, rectOf, get, set) {
     const put = (r) => { const b = rectOf(); set(vertical ? clampPx(r, b.width, MIN_PANE.w) : clampPx(r, b.height, MIN_PANE.h)); };      // never a sliver
-    const onMove = (e) => { const b = rectOf(); put(vertical ? dragRatio(e.clientX, b.left, b.width) : dragRatio(e.clientY, b.top, b.height)); };
+    const step = perFrame((p) => { const b = rectOf(); put(vertical ? dragRatio(p, b.left, b.width) : dragRatio(p, b.top, b.height)); });      // read then write, once a frame
+    const onMove = (e) => step.push(vertical ? e.clientX : e.clientY);
     const end = (e) => {
       if (!div.classList.contains("rz--drag")) return;
+      step.flush(); layoutDrag.end();
       div.classList.remove("rz--drag"); el.classList.remove("panel--sizing", "panel--sizing-x"); removeEventListener("pointermove", onMove); removeEventListener("pointerup", end); removeEventListener("pointercancel", end);
       try { div.releasePointerCapture(e.pointerId); } catch { /* ignore */ } save();
     };
     div.addEventListener("pointerdown", (e) => {
       if (e.button != null && e.button !== 0) return;
       e.preventDefault(); try { div.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-      div.classList.add("rz--drag"); el.classList.add("panel--sizing"); if (vertical) el.classList.add("panel--sizing-x");
+      div.classList.add("rz--drag"); el.classList.add("panel--sizing"); layoutDrag.begin(); if (vertical) el.classList.add("panel--sizing-x");
       addEventListener("pointermove", onMove); addEventListener("pointerup", end); addEventListener("pointercancel", end);
     });
     div.addEventListener("dblclick", () => { set(RATIO.def); save(); });

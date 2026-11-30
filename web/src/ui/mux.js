@@ -20,6 +20,7 @@ import { isRemoteId, findRemote, REMOTE_DIR } from "../lib/machines.js";
 import { createRemoteChat, locTag } from "./remoteChat.js";
 import { hiddenFor, visibleTabs, shownTab } from "../lib/panelTabs.js";
 import { openPanelTabsMenu, wireRowMenu, moveItems } from "./panelTabsMenu.js";
+import { perFrame, layoutDrag } from "../lib/frame.js";
 
 /**
  * deps: the same ones createTermView takes (ws, bus, getState, nav, refreshTerms), plus openAttach and web ({ send, on }) for the tabs.
@@ -200,9 +201,11 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
       const a = rz.previousElementSibling, b = rz.nextElementSibling, ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
       const span = d === "r" ? ra.width + rb.width : ra.height + rb.height, start = d === "r" ? e.clientX : e.clientY, first = d === "r" ? ra.width : ra.height;
       const s = n.s.slice(), pair = s[i] + s[i + 1];
-      rz.setPointerCapture(e.pointerId); rz.classList.add("rz--drag"); el.classList.add("mux--resizing");
-      const moveTo = (ev) => { const f = Math.max(.15, Math.min(.85, (first + (d === "r" ? ev.clientX : ev.clientY) - start) / span)); s[i] = pair * f; s[i + 1] = pair * (1 - f); a.style.flex = flexOf(s[i]); b.style.flex = flexOf(s[i + 1]); };
-      const up = () => { rz.removeEventListener("pointermove", moveTo); rz.removeEventListener("pointerup", up); rz.removeEventListener("pointercancel", up); rz.classList.remove("rz--drag"); el.classList.remove("mux--resizing"); cb.onLayout(resize(t, path, s)); };
+      rz.setPointerCapture(e.pointerId); rz.classList.add("rz--drag"); el.classList.add("mux--resizing"); layoutDrag.begin();
+      // at most one write a frame (lib/frame.js); the windows' terminals refit once, when the drag ends
+      const step = perFrame((p) => { const f = Math.max(.15, Math.min(.85, (first + p - start) / span)); s[i] = pair * f; s[i + 1] = pair * (1 - f); a.style.flex = flexOf(s[i]); b.style.flex = flexOf(s[i + 1]); });
+      const moveTo = (ev) => step.push(d === "r" ? ev.clientX : ev.clientY);
+      const up = () => { step.flush(); rz.removeEventListener("pointermove", moveTo); rz.removeEventListener("pointerup", up); rz.removeEventListener("pointercancel", up); rz.classList.remove("rz--drag"); el.classList.remove("mux--resizing"); cb.onLayout(resize(t, path, s)); layoutDrag.end(); };
       rz.addEventListener("pointermove", moveTo); rz.addEventListener("pointerup", up); rz.addEventListener("pointercancel", up);
     });
     return rz;
