@@ -29,7 +29,7 @@ export function createDesktopApp() {
   }
   function draw() {
     sideRow.replaceChildren(title("Window buttons", "Which side of the title bar they sit on."),
-      segmented({ label: "Window buttons", options: [{ value: "left", label: "Left" }, { value: "right", label: "Right" }], value: buttonSide(), onChange: (v) => setButtonSide(v) }));
+      segmented({ label: "Window buttons", options: [{ value: "right", label: "Right (Windows)" }, { value: "left", label: "Left (macOS style)" }], value: buttonSide(), onChange: (v) => setButtonSide(v) }));
     startRow.replaceChildren(title("Start at login, in the tray", byxText("Byx starts when you sign in, without opening the window.")),
       on === null ? h("small", { class: "set-wait" }, "Checking…") : switchEl({ checked: on, label: "Start at login, in the tray", onChange: (x) => set(x) }));
     quitRow.replaceChildren(h("div", { class: "li-t" }, h("b", null, ...byxText("Quit Byx")), h("small", null, ...byxText("Stops Byx and every chat it runs. Closing the window keeps them running in the tray.")),

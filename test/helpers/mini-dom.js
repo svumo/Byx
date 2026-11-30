@@ -49,6 +49,7 @@ class Elem {
   _drop(n) { const i = this.childNodes.indexOf(n); if (i >= 0) this.childNodes.splice(i, 1); n.parentNode = null; }
   append(...kids) { for (const k of kids) this._add(k && k.nodeType ? k : new Text(k)); }
   appendChild(k) { this._add(k); return k; }
+  replaceChildren(...kids) { for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; this.append(...kids); }
   insertBefore(k, ref) { if (!ref) return this.appendChild(k); if (k.parentNode) k.parentNode._drop(k); const i = this.childNodes.indexOf(ref); k.parentNode = this; if (i < 0) this.childNodes.push(k); else this.childNodes.splice(i, 0, k); return k; }
   get nextSibling() { const p = this.parentNode; if (!p) return null; const i = p.childNodes.indexOf(this); return p.childNodes[i + 1] || null; }
   prepend(...kids) { const cur = this.childNodes.slice(); this.childNodes = []; this.append(...kids); for (const c of cur) this.childNodes.push(c); }

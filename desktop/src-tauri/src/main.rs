@@ -61,6 +61,8 @@ fn build_window(app: &AppHandle, focused: bool) -> Option<tauri::WebviewWindow> 
         .center()
         .focused(focused)
         .initialization_script(&policy::init_script(c.port, &c.secret))
+        // a debug build keeps the devtools keys (F12, Ctrl+Shift+I); a release build has no devtools and the console turns those keys off (web/src/lib/desktopGuard.js)
+        .initialization_script(if cfg!(debug_assertions) { "window.__BYX_DEVTOOLS__=true;" } else { "" })
         .on_navigation(|url| policy::is_app_url(url.scheme(), url.host_str()))
         // no second window, ever (window.open, target=_blank): the console sends external links to open_external instead (web/src/lib/firstRun.js)
         .on_new_window(|_, _| NewWindowResponse::Deny)
