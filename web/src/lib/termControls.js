@@ -40,6 +40,9 @@ export function changeBlocked(what, status, kind) {
   return who + " is working. Wait for it to finish (or stop it), then change the " + what + ".";
 }
 
+/** Same as v2/term-ops.js changeWaits: the change is taken now and applied as soon as it can (a mode live while Claude works, a model when the turn ends). */
+export const changeWaits = (status) => status === "running" || status === "needs_you" || status === "starting";
+
 /** The menu rows of the account chip: a new chat on any account. `accounts`: [{ id, label, color, kind }]; `current`: this chat's account id. */
 export const carryOnItems = (accounts, current) => [{ title: "Carry on in a new chat on" }, { note: "The last turns go in as a note. This chat stays as it is." },
   ...(accounts || []).map((a) => ({ value: a.id, label: a.label || a.id, dot: a.color, hint: a.id === current ? "same account" : toolWord(a.kind) }))];
@@ -51,6 +54,7 @@ export const modeMessage = (id, mode) => ({ type: "v2_term_mode", id, mode: Stri
 /** What to tell the person once the server has answered: the ack of v2_term_model / v2_term_mode. */
 export function changeNote(ack, wanted) {
   if (!ack) return "";
+  if (ack.queued) return ack.op === "model" ? "The model switches to " + wanted + " when this turn ends." : modeLabel(wanted) + " goes in as soon as it can (the turn carries on)" + (ack.answered ? "; the waiting request was allowed." : ".");
   if (ack.op === "model") return ack.changed === false ? "Already on " + wanted + "." : "Model set to " + wanted + ".";
   if (ack.op === "mode") return ack.restarted ? "Restarted in " + modeLabel(wanted) + " mode. The conversation carries on." : ack.mode === wanted ? "Mode set to " + modeLabel(wanted) + "." : "";
   return "";

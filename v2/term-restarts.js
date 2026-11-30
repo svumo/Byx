@@ -8,11 +8,17 @@
 //   restarts.model(t, w, m, status) -> { op: "model", model, changed }       status: the terminal's chat status (statusOf)
 //   restarts.mode(t, w, m, status)  -> { op: "mode", mode, restarted }
 //   restarts.busy(id)               true while a model or mode change is in flight for that terminal (nothing else may type into it)
+//   restarts.pending(id)            { mode?, model? } waiting to go in (asked for while the terminal worked, waited for an answer or started), or null
+// A change asked for while the terminal is busy (OPS.changeWaits) is not refused: it is queued and acked { queued: true }. A mode then goes in live with Shift+Tab as soon as
+// Claude is working without a question on the screen (the footer line says when the wanted mode is reached; no restart, the turn carries on). Whatever is still owed when
+// the terminal goes idle is applied the usual way (a mode restarts, a model is typed as /model).
 const OPS = require("./term-ops");
 const { screenText, parseDialog } = require("./raw-dialog");
 
-function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () => false, hasTranscript = () => false, update = () => {}, modelSettleMs = 1000, modelDialogMs = 6000, restartStopMs = 8000, restartReadyMs = 30000 }) {
+function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () => false, hasTranscript = () => false, update = () => {}, modelSettleMs = 1000, modelDialogMs = 6000, restartStopMs = 8000, restartReadyMs = 30000,
+  statusNow = null, watcher = null, footerMode = null, pendTickMs = 400, liveStepMs = 350, pendMaxMs = 60 * 60000 }) {
   const restarting = new Set();
+  const pend = new Map();               // terminal id -> { mode?, model?, at, timer, busy, triedLive }
   const settled = (id) => {
     if (restarting.has(id)) throw bad("the terminal is being restarted; try again in a moment", "busy");
   };
@@ -65,6 +71,7 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
   }
   async function model(t, w, m, status) {
     const c = OPS.checkModel(m.model, t.account); if (!c.ok) throw bad(c.error);
+    if (t.p && OPS.changeWaits(status) && statusNow) { queue(t, "model", c.model); return { op: "model", model: c.model, changed: true, queued: true }; }
     const why = OPS.changeBlocked("model", status, t.account); if (why) throw bad(why, "busy");
     settled(t.id);
     if ((t.model || (OPS.modelIsFlag(t.account) ? "auto" : "")) === c.model) return { op: "model", model: c.model, changed: false };
@@ -84,6 +91,7 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
   }
   async function mode(t, w, m, status) {
     const c = OPS.checkMode(m.mode, allowBypass(), t.account); if (!c.ok) throw bad(c.error);
+    if (t.p && OPS.changeWaits(status) && statusNow) { queue(t, "mode", c.mode); return { op: "mode", mode: c.mode, queued: true, ...(m.answered ? { answered: true } : {}) }; }
     const why = OPS.changeBlocked("mode", status, t.account); if (why) throw bad(why, "busy");
     settled(t.id);
     const old = t.permissionMode, shown = w.permMode || old;
@@ -124,7 +132,58 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
     setImmediate(() => update(w));
     return { op: "mode", mode: c.mode, restarted: true };
   }
-  return { model, mode, busy: (id) => restarting.has(id) };
+
+  // ---- changes asked for while the terminal was busy
+  function queue(t, what, value) {
+    const p = pend.get(t.id) || { at: Date.now(), timer: null, busy: false, triedLive: false };
+    p[what] = value; if (what === "mode") p.triedLive = false; p.at = Date.now();
+    if (!p.timer) { p.timer = setInterval(() => { tick(t.id).catch((e) => log("terminal bridge: queued change for " + t.id + ": " + String((e && e.message) || e).slice(0, 160))); }, pendTickMs); if (p.timer.unref) p.timer.unref(); }
+    pend.set(t.id, p);
+  }
+  const drop = (id) => { const p = pend.get(id); if (p && p.timer) clearInterval(p.timer); pend.delete(id); };
+  // The footer's mode, read twice in a row the same (a half-painted frame says nothing); null when there is no footer on the screen.
+  async function footer(t) { const a = footerMode(t); if (!a) return null; await sleep(120); return footerMode(t) === a ? a : null; }
+  // Shift+Tab cycles Claude Code's permission modes while it works (bypass is in the cycle only when it was launched with --allow-dangerously-skip-permissions).
+  // -> true once the footer shows the wanted mode. Copilot and Codex have no such key here: false.
+  async function liveMode(t, w, want) {
+    if (!footerMode || OPS.modelIsFlag(t.account)) return false;
+    lock(t);
+    try {
+      for (let i = 0; i < 7; i++) {
+        const now = await footer(t);
+        if (!now) return false;
+        if (now === want) { w.permMode = want; try { if (typeof terms.noteMode === "function") terms.noteMode(t.id, want); else terms.setPermissionMode(t.id, want); } catch { /* recorded by followMode later */ } return true; }
+        terms.write(t.id, "\x1b[Z");
+        await sleep(liveStepMs);
+      }
+      return false;
+    } finally { unlock(t); setImmediate(() => update(w)); }
+  }
+  async function tick(id) {
+    const p = pend.get(id); if (!p || p.busy) return;
+    const t = terms.get(id), w = t && watcher ? watcher(id) : null;
+    if (!t || !w || Date.now() - p.at > pendMaxMs) { if (t) log("terminal bridge: dropped a queued change for " + id); drop(id); return; }
+    if (restarting.has(id)) return;
+    const st = t.p ? statusNow(w, t) : "stopped";
+    p.busy = true;
+    try {
+      if (p.mode && st === "running" && !p.triedLive) {
+        p.triedLive = true;
+        if (await liveMode(t, w, p.mode)) { log("terminal bridge: " + id + " switched to " + p.mode + " mode while it works"); delete p.mode; }
+      }
+      if (st === "needs_you") p.triedLive = false;                         // answered later: try live again on the next working stretch
+      if (st === "idle" || st === "failed" || st === "stopped") {
+        if (p.mode) { const v = p.mode; delete p.mode; await mode(t, w, { mode: v }, st).catch((e) => log("terminal bridge: queued mode for " + id + " failed: " + String((e && e.message) || e).slice(0, 160))); }
+        if (p.model) {
+          const v = p.model, st2 = t.p ? statusNow(w, t) : "stopped"; delete p.model;
+          if (OPS.changeWaits(st2)) p.model = v;                            // the mode restart is still settling: next tick
+          else await model(t, w, { model: v }, st2).catch((e) => log("terminal bridge: queued model for " + id + " failed: " + String((e && e.message) || e).slice(0, 160)));
+        }
+      }
+    } finally { p.busy = false; if (!p.mode && !p.model) drop(id); setImmediate(() => update(w)); }
+  }
+
+  return { model, mode, busy: (id) => restarting.has(id), pending: (id) => { const p = pend.get(id); return p && (p.mode || p.model) ? { ...(p.mode ? { mode: p.mode } : {}), ...(p.model ? { model: p.model } : {}) } : null; } };
 }
 
 module.exports = { createRestarts };

@@ -5,6 +5,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ## [Unreleased]
 
 ### Added
+- **Mode and model while Claude works.** The chips no longer refuse a busy chat. A mode goes in live with Shift+Tab while Claude works (no restart, the turn carries on); picking Bypass while a permission request waits allows that request first. A model, and anything that cannot go in live, is applied as soon as the turn ends.
 
 - **A Linked Server's own features in Byx Desktop**: a Server that offers features beyond Byx's own gets a switch in Settings › Servers, **Show this Server's extra features** (one per Server, off by default). With it on, the pages that Server lists show in the sidebar's destinations under the Server's name (with its own badge), and each opens as that Server's own page inside the app, in a frame on the Server's address that gets only that Server's access token; a chat on that Server shows the actions it offers. The Server checks the device and its scope (Full control or Read only) on every request. With the switch off, or for a Server that offers none, nothing of them shows and nothing is asked. The window's CSP allows frames from `https://*.ts.net` only.
 

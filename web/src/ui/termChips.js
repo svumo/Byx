@@ -4,7 +4,7 @@
 import { clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { chip, menu, segmented } from "../components.js";
-import { modelItems, modeItems, modelChipLabel, modeLabel, changeBlocked, modelMessage, modeMessage, changeNote } from "../lib/termControls.js";
+import { modelItems, modeItems, modelChipLabel, modeLabel, changeBlocked, changeWaits, modelMessage, modeMessage, changeNote } from "../lib/termControls.js";
 import { modelKind } from "../lib/accounts.js";
 import { accountColor } from "../lib/group.js";
 
@@ -20,7 +20,7 @@ export function createTermChips(v, { composer }) {
       value: plan ? "plan" : "agent", label: "Agent or Plan", onChange: async (x) => {
         if (modeWhy) { seg.setValue(plan ? "plan" : "agent"); v.flash("err", modeWhy); return; }
         const want = x === "plan" ? "plan" : lastAgent.get(v.id()) || "default";
-        v.flash("", "Restarting in " + modeLabel(want) + " mode…");
+        v.flash("", (changeWaits(s.status) ? "Switching to " : "Restarting in ") + modeLabel(want) + " mode…");
         const r = await v.call(modeMessage(v.id(), want), "", 60000);
         if (r) v.flash("", changeNote(r, want)); else seg.setValue(plan ? "plan" : "agent");
       } });
@@ -32,7 +32,8 @@ export function createTermChips(v, { composer }) {
     if (!v.changed("chips", [v.narrow.matches, s.model, s.permissionMode, s.status, acct, s.cwd])) return;
     const c = composer.chipsEl; clear(c);
     const kind = modelKind(acct), flag = kind === "copilot" || kind === "codex";      // Copilot and Codex take the model as a launch flag: a change restarts the terminal
-    const modelWhy = changeBlocked("model", s.status, kind), modeWhy = changeBlocked("mode", s.status, kind);
+    const waits = changeWaits(s.status);      // working, waiting on an answer or starting: the change is taken now and goes in as soon as it can (v2/term-restarts.js queue)
+    const modelWhy = waits ? "" : changeBlocked("model", s.status, kind), modeWhy = waits ? "" : changeBlocked("mode", s.status, kind);
     put(c,
       v.narrow.matches || v.compact ? null : planSeg(s, kind, modeWhy),      // the mini form (phone, split window) keeps the mode chip only
       chip({ label: [modelChipLabel(s.model, kind), " ", icon("chevron", 12)], title: modelWhy || (flag ? "Change the model (the terminal restarts and the conversation carries on)" : "Change the model (typed into the terminal as /model)"), onClick: (e) => (modelWhy ? v.flash("err", modelWhy) : openModelMenu(e.currentTarget, s)) }),
@@ -47,7 +48,7 @@ export function createTermChips(v, { composer }) {
     const kind = modelKind(s.account || "");
     menu(anchor, [{ title: "Model" }, ...modelItems(s.model, kind)], async (it) => {
       if (it.value === s.model) return;
-      v.flash("", "Switching to " + it.label + "…");
+      v.flash("", changeWaits(s.status) ? "Queued: " + it.label + " after this turn…" : "Switching to " + it.label + "…");
       const r = await v.call(modelMessage(v.id(), it.value), "", kind === "copilot" || kind === "codex" ? 60000 : undefined);
       if (r) v.flash("", changeNote(r, it.label));
     });
@@ -55,7 +56,7 @@ export function createTermChips(v, { composer }) {
   function openModeMenu(anchor, s) {
     menu(anchor, [{ title: "Permission mode" }, ...modeItems(s.permissionMode, v.getState().termModes, modelKind(s.account || ""))], async (it) => {
       if (it.value === s.permissionMode) return;
-      v.flash("", "Restarting in " + it.label + " mode…");
+      v.flash("", (changeWaits(s.status) ? (it.value === "bypassPermissions" && s.status === "needs_you" ? "Allowing the request and switching to " : "Switching to ") : "Restarting in ") + it.label + " mode…");
       const r = await v.call(modeMessage(v.id(), it.value), "", 60000);                           // stop, resume, wait until Claude is ready again
       if (r) v.flash("", changeNote(r, it.value));
     });

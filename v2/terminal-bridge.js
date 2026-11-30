@@ -212,12 +212,21 @@ function createBridge(o) {
 
   // ---- the model and mode chips: v2/term-restarts.js. A model is typed into the idle TUI as /model, a mode restarts the terminal with a new launch flag.
   const hasTranscript = (t) => { try { return !!t.transcript && fs.existsSync(t.transcript); } catch { return false; } };
-  const restarts = createRestarts({ terms, bad, sleep, log, allowBypass: bypassOn, hasTranscript, update: (w) => update(w), modelSettleMs, modelDialogMs, restartStopMs, restartReadyMs });
+  const restarts = createRestarts({ terms, bad, sleep, log, allowBypass: bypassOn, hasTranscript, update: (w) => update(w), modelSettleMs, modelDialogMs, restartStopMs, restartReadyMs,
+    statusNow: (w, t) => statusOf(w, t), watcher: (id) => watcherFor(id), footerMode: (t) => { const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null; return rows ? modeOfRows(rows) : null; },
+    ...(o.pendTickMs != null ? { pendTickMs: o.pendTickMs } : {}), ...(o.liveStepMs != null ? { liveStepMs: o.liveStepMs } : {}) });
   // the cap and idle closing (src/terminals/capacity.ts) never close a terminal something here is about to type into
   if (typeof terms.setQueued === "function") terms.setQueued((id) => lockTail.has(id) || notes.owes(id) || restarts.busy(id));
   const capacity = () => (typeof terms.capacity === "function" ? terms.capacity() : undefined);      // "N of 4 running"
   async function opModel(m) { const { t, w } = need(m.id, { running: true }); return restarts.model(t, w, m, statusOf(w, t)); }
-  async function opMode(m) { const { t, w } = need(m.id); return restarts.mode(t, w, m, statusOf(w, t)); }
+  // Bypass picked while Claude waits on a permission request: the request is allowed first (that is what bypass would have done), then the mode goes in live.
+  async function opMode(m) {
+    const { t, w } = need(m.id); let answered = false;
+    if (m.mode === "bypassPermissions" && t.p && statusOf(w, t) === "needs_you" && OPS.checkMode(m.mode, bypassOn(), t.account).ok) {
+      try { await opAnswer({ id: m.id, choice: "allow_once" }); answered = true; } catch (e) { log("terminal bridge: bypass on " + t.id + " left the question open: " + String((e && e.message) || e).slice(0, 120)); }
+    }
+    return restarts.mode(t, w, { ...m, answered }, statusOf(w, t));
+  }
   // Put a chat in another project (the sidebar's right-click). The project is kept in the chat's attachment record (v2/term-attach.js), as when it was made, so the
   // lists, the panel and the project's attachments all follow it; what was already told stays, and the next turn hears about the new project's attachments.
   function opProject(m) {

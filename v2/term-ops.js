@@ -52,4 +52,8 @@ function changeBlocked(what, status, account) {
   return who + " is working. Wait for it to finish (or stop it), then change the " + what + ".";
 }
 
-module.exports = { MODES, COPILOT_MODELS, COPILOT_MODES, CODEX_MODELS, CODEX_MODES, modesFor, kindOf, modelIsFlag, checkModel, checkMode, changeBlocked };
+/** A change that cannot be applied now but is taken and applied as soon as it can (term-restarts.js queue): the terminal is working, waiting for an answer or starting.
+ *  A mode goes in live with Shift+Tab while Claude works (a Copilot or Codex mode, and every model, wait for the turn to end). The page's chips offer the menu then. */
+const changeWaits = (status) => status === "running" || status === "needs_you" || status === "starting";
+
+module.exports = { MODES, COPILOT_MODELS, COPILOT_MODES, CODEX_MODELS, CODEX_MODES, modesFor, kindOf, modelIsFlag, checkModel, checkMode, changeBlocked, changeWaits };

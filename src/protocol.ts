@@ -149,7 +149,7 @@ export type TermHandlers<X> = { [K in TermWsType]: (m: ClientMessageOf<K>, x: X)
 
 // ---------------------------------------------------------------------------------------------------- /ws: the server to the page
 type Answer = { rid?: Rid };
-export type TermAck = { type: "v2_term_ack"; id: string; op: TermOp; noted?: boolean; interrupted?: boolean; paths?: string[]; submitted?: boolean; n?: number; model?: string; mode?: string; changed?: boolean; restarted?: boolean } & Answer;
+export type TermAck = { type: "v2_term_ack"; id: string; op: TermOp; noted?: boolean; interrupted?: boolean; paths?: string[]; submitted?: boolean; n?: number; model?: string; mode?: string; changed?: boolean; restarted?: boolean; queued?: boolean; answered?: boolean } & Answer;
 export type TermCreated = { type: "v2_term_created"; terminal: TermSummary; worktree: { branch: string; dir: string } | null; handoff?: { from: string; turns: number; folderFellBack: boolean; cwd: string; compacted?: boolean } } & Answer;
 export type WsServerMessage =
   /** The first message on every /ws socket. ok: false (and the socket closes) answers a client hello whose level is too old. */
