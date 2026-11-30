@@ -169,7 +169,10 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
     try {
       if (p.mode && st === "running" && !p.triedLive) {
         p.triedLive = true;
-        if (await liveMode(t, w, p.mode)) { log("terminal bridge: " + id + " switched to " + p.mode + " mode while it works"); delete p.mode; }
+        // A newer mode can be queued while Shift+Tab is going in (queue() runs before the busy check): it is kept, and tried live on the next tick, instead of being dropped
+        // with the one that just went in.
+        const want = p.mode;
+        if (await liveMode(t, w, want)) { log("terminal bridge: " + id + " switched to " + want + " mode while it works"); if (p.mode === want) delete p.mode; }
       }
       if (st === "needs_you") p.triedLive = false;                         // answered later: try live again on the next working stretch
       if (st === "idle" || st === "failed" || st === "stopped") {
