@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Security
+- **Sync no longer sends Copilot and Codex pictures as raw text.** GitHub Copilot keeps a tool's picture as plain base64 on its `session.binary_asset` line, which Sync's cleaning step (`sync-redact.js`) did not recognise, so the bytes went to a Linked Server inside the record. That line's picture is now handled exactly like a Claude image block: replaced by a `byx-image` reference by its SHA-256 (the picture goes up on its own only when **Include images** is on and it is PNG, JPEG, GIF or WebP; otherwise it is `omitted`), and the Server's re-check drops raw bytes an older Desktop sent. The same goes for an MCP tool's image content (`{ type: "image", data, mimeType }`) wherever it sits, and Codex's `input_image` data: URLs are now caught for any image type and in any case, as is a data: URL picture inside a longer string (a tool's text output).
+
 ## [1.4.0] - 2026-11-30
 
 ### Fixed

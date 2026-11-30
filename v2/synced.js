@@ -18,7 +18,7 @@ const { sniff } = require("../images");
 const CLAUDE = require("./transcript"), CODEX = require("./codex-transcript"), COPILOT = require("./copilot-transcript");
 
 const READERS = { claude: CLAUDE, codex: CODEX, copilot: COPILOT };
-const PIC_NOTE = /\[image: sha256:[0-9a-f]{64}\]/g;        // sync-redact.js's note for a data: URL picture (Codex, Copilot): only Claude's image blocks are drawn as pictures
+const PIC_NOTE = /\[image: sha256:[0-9a-f]{64}\]/g;        // sync-redact.js's note for a data: URL picture (Codex, or one inside a tool's text): only Claude's image blocks are drawn as pictures (a Copilot binary_asset's byx-image is not read here)
 const SHA_RE = /^[0-9a-f]{64}$/, SHOWN_TYPES = Object.freeze(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const MAX_MESSAGES = 400, MAX_TEXT = 20000, MAX_TOOL_OUT = 4000, MAX_ARGS = 1500;
 const clip = (s, n) => { s = String(s == null ? "" : s); return s.length > n ? s.slice(0, n) + "\n[cut: " + (s.length - n) + " more characters]" : s; };

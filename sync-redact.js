@@ -11,6 +11,9 @@
 //   redactValue(v)                 -> { value, hits, changed }   a parsed JSON value, walked (structural ids are left alone), never mutated
 //   cleanLine(raw, { image })      the Desktop side: one source line (text) -> { line (JSON text, one line), hits, stub }; deterministic, so a resend makes the same bytes.
 //                                  image(buf, mediaType) is called for each inline base64 picture and returns its SHA-256 (the picture goes up separately, deduplicated) or null (left out).
+//                                  The inline pictures it knows (each replaced, the bytes never stay in the line): Claude Code's image source { type: "base64", media_type, data };
+//                                  GitHub Copilot's session.binary_asset data { assetId, type: "image", mimeType, data } (the same shape as an MCP tool's image content, so a raw
+//                                  MCP result is caught too); and a data:image/...;base64 URL (Codex's input_image image_url), whole or inside a longer string.
 //   recheckLine(line)              the Server side: one line as it arrived -> { ok, line, hits, code? }; the line is rewritten only when a rule hit (or an inline picture had to go),
 //                                  so a clean line is stored byte for byte. code: "bad_line" (not one JSON object) | "line_too_large".
 //   LINE_MAX, STRING_MAX           512 KiB per cleaned line, 64 KiB per string (a longer string keeps its head and a "[cut: N more characters]" marker)
@@ -74,17 +77,22 @@ function redactText(s, hits = {}) {
 }
 
 const clip = (s) => (s.length > STRING_MAX ? s.slice(0, STRING_MAX) + "\n[cut: " + (s.length - STRING_MAX) + " more characters]" : s);
-const DATA_URL = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=\s]+)$/;
+// A data: URL picture. Any image type and any case is caught (Codex's reader takes any image/*): one the Desktop does not send (not png, jpeg, gif or webp) is "omitted"
+// by the image handler rather than left in the line as text. DATA_URL_IN finds one inside a longer string (a tool's text output, a file that was read).
+const DATA_URL = /^data:(image\/[A-Za-z0-9+.-]+);base64,([A-Za-z0-9+/=\s]+)$/i;
+const DATA_URL_IN = /data:(image\/[A-Za-z0-9+.-]+);base64,([A-Za-z0-9+/=]{16,})/gi;
+const imageNote = (b64, type, opts, state) => "[image: " + imageRef(Buffer.from(b64, "base64"), type.toLowerCase(), opts, state).note + "]";
 
 // Walks a parsed JSON value. opts: { clipStrings, image(buf, type) -> sha | null | undefined (no image handling: base64 pictures are left out) }. Returns a NEW value.
 function walk(v, hits, opts, key, state) {
   if (typeof v === "string") {
     if (key && STRUCTURAL.has(key)) return v;
-    const du = v.startsWith("data:image/") ? DATA_URL.exec(v) : null;
-    if (du) { state.changed = true; return "[image: " + imageRef(Buffer.from(du[2], "base64"), du[1], opts, state).note + "]"; }
+    const du = /^data:image\//i.test(v) ? DATA_URL.exec(v) : null;
+    if (du) { state.changed = true; return imageNote(du[2], du[1], opts, state); }
     let out = v;
+    if (/data:image\//i.test(out)) out = out.replace(DATA_URL_IN, (m, type, b64) => imageNote(b64, type, opts, state));
     if (key && KEY_RULE.re.test(key) && v.length >= 8 && !keepValue(v)) { bump(hits, KEY_RULE.id); out = mark(KEY_RULE.id); }
-    else out = redactText(v, hits).text;
+    else out = redactText(out, hits).text;
     if (opts.clipStrings) out = clip(out);
     if (out !== v) state.changed = true;
     return out;
@@ -96,6 +104,17 @@ function walk(v, hits, opts, key, state) {
       state.changed = true;
       const r = imageRef(Buffer.from(v.data, "base64"), v.media_type, opts, state);
       return r.sha ? { type: "byx-image", sha256: r.sha, media_type: String(v.media_type).slice(0, 40), bytes: r.bytes } : { type: "omitted", media_type: String(v.media_type).slice(0, 40), bytes: r.bytes };
+    }
+    // an inline picture in GitHub Copilot's session.binary_asset line: data { assetId: "sha256:...", type: "image", mimeType, byteLength, data: base64, description? }
+    // (an MCP tool's image content { type: "image", data, mimeType } has the same shape). It becomes the same byx-image (or omitted) reference as a Claude image source;
+    // assetId is kept (it is the picture's own hash, which the tool result names in binaryResultsForLlm) and description goes through the text rules.
+    if (v.type === "image" && typeof v.data === "string" && typeof v.mimeType === "string") {
+      state.changed = true;
+      const media = String(v.mimeType).slice(0, 40), r = imageRef(Buffer.from(v.data, "base64"), v.mimeType, opts, state);
+      const out = r.sha ? { type: "byx-image", sha256: r.sha, media_type: media, bytes: r.bytes } : { type: "omitted", media_type: media, bytes: r.bytes };
+      if (typeof v.assetId === "string") out.assetId = v.assetId.slice(0, 80);
+      if (typeof v.description === "string") out.description = walk(v.description, hits, opts, "description", state);
+      return out;
     }
     const out = {};
     for (const [k, x] of Object.entries(v)) {

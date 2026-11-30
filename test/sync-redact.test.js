@@ -181,3 +181,37 @@ test("cleanLine: a picture inside a tool_result (Claude Code's Read of a .png, a
   assert.ok(!c.line.includes(b64)); assert.ok(!R.cleanLine(line).line.includes(b64), "no image handler: left out, not sent");
   const back = R.recheckLine(line); assert.ok(back.ok && !back.line.includes(b64), "the Server's re-check drops raw bytes an older Desktop sent");
 });
+
+test("cleanLine: GitHub Copilot's session.binary_asset (base64 picture bytes on their own line) goes by hash like a Claude image source; the Server re-check drops raw bytes an older Desktop sent", () => {
+  // a synthetic line in the shape copilot 1.0.114 writes (never a real session's bytes): the tool result after it names the asset in binaryResultsForLlm
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(100, 5)]), b64 = png.toString("base64"), asset = "sha256:" + R.sha256(png);
+  const line = JSON.stringify({ type: "session.binary_asset", data: { assetId: asset, type: "image", mimeType: "image/png", byteLength: png.length, data: b64, description: "Image file at path /w/shot.png, token ghp_" + mix(36) }, id: "07292b53-0000-4000-8000-000000000001", timestamp: "2026-11-30T00:00:00.000Z", parentId: "07292b53-0000-4000-8000-000000000000" });
+  const seen = [], c = R.cleanLine(line, { image: (buf, type) => { seen.push([buf.length, type]); return R.sha256(buf); } }), d = JSON.parse(c.line).data;
+  assert.deepEqual(d, { type: "byx-image", sha256: R.sha256(png), media_type: "image/png", bytes: png.length, assetId: asset, description: "Image file at path /w/shot.png, token " + M("github") });
+  assert.deepEqual(seen, [[png.length, "image/png"]]); assert.deepEqual(c.images, [R.sha256(png)]); assert.ok(!c.line.includes(b64));
+  assert.equal(JSON.parse(c.line).type, "session.binary_asset", "the event itself stays, so the record reads the same");
+  const off = JSON.parse(R.cleanLine(line).line).data;
+  assert.deepEqual([off.type, off.media_type, off.bytes, off.assetId], ["omitted", "image/png", png.length, asset], "no image handler (Include images off): left out, not sent");
+  const back = R.recheckLine(line); assert.ok(back.ok && back.changed && !back.line.includes(b64)); assert.equal(JSON.parse(back.line).data.type, "omitted");
+  assert.equal(R.recheckLine(c.line).changed, false, "what the Desktop cleaned passes the Server's check unchanged");
+  // an MCP tool's image content has the same shape: caught wherever it sits
+  const mcp = R.cleanLine(JSON.stringify({ type: "x", result: { content: [{ type: "image", data: b64, mimeType: "image/png" }, { type: "text", text: "ok" }] } }), { image: (buf) => R.sha256(buf) });
+  assert.deepEqual(JSON.parse(mcp.line).result.content[0], { type: "byx-image", sha256: R.sha256(png), media_type: "image/png", bytes: png.length });
+});
+
+test("cleanLine: Codex's input_image (a data: URL) in a tool output or a user message, any image type or case, and a data: URL inside a longer string, never stay as base64", () => {
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(100, 6)]), b64 = png.toString("base64"), h = R.sha256(png);
+  const handler = (buf, type) => (type === "image/png" ? R.sha256(buf) : null);      // like the Desktop's: only png, jpeg, gif and webp go up
+  const out = { type: "response_item", payload: { type: "function_call_output", call_id: "v1", output: [{ type: "input_text", text: "here it is" }, { type: "input_image", image_url: "data:image/png;base64," + b64 }] } };
+  const c1 = R.cleanLine(JSON.stringify(out), { image: handler });
+  assert.equal(JSON.parse(c1.line).payload.output[1].image_url, "[image: sha256:" + h + "]"); assert.deepEqual(c1.images, [h]); assert.ok(!c1.line.includes(b64));
+  const user = { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_image", image_url: "data:image/PNG;base64," + b64 }, { type: "input_image", image_url: "data:image/svg+xml;base64," + b64 }] } };
+  const c2 = JSON.parse(R.cleanLine(JSON.stringify(user), { image: handler }).line).payload.content;
+  assert.deepEqual(c2.map((x) => x.image_url), ["[image: sha256:" + h + "]", "[image: omitted]"], "upper-case type caught; a type the Desktop does not send is left out");
+  const text = { type: "x", output: "<img src=\"data:image/png;base64," + b64 + "\"> and done" };
+  const c3 = R.cleanLine(JSON.stringify(text), { image: handler });
+  assert.equal(JSON.parse(c3.line).output, "<img src=\"[image: sha256:" + h + "]\"> and done"); assert.ok(!c3.line.includes(b64));
+  const back = R.recheckLine(JSON.stringify(user)); assert.ok(back.ok && !back.line.includes(b64), "the Server's re-check drops them too");
+  assert.equal(R.recheckLine(R.cleanLine(JSON.stringify(text)).line).changed, false);
+  assert.equal(R.redactValue({ t: "the prefix data:image/png;base64,abc in prose" }).changed, false, "inside a longer string, a stub too short to be a picture is left alone");
+});
