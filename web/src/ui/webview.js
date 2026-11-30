@@ -26,9 +26,12 @@ export function createWebView({ send, on, onChange } = {}) {
   const closeBtn = h("button", { type: "button", class: "btn btn--ghost", title: "Close this chat's browser", onClick: () => send({ type: "v2_web_close", id }) }, "Close");
   const actions = h("div", { class: "web-actions" }, takeBtn, bigBtn, closeBtn);
   const hintEl = h("div", { class: "web-hint", role: "status", hidden: true });
+  // R10 (spec 6.3): the explanation line under the live view
+  const explain = h("p", { class: "empty-note web-explain" }, "Agents in this chat drive this browser. Take over hands you the mouse and keyboard; Hand back returns them.");
   const logEl = h("ul", { class: "web-log", "aria-label": "What has happened in the browser" });
   const empty = h("div", { class: "web-empty" });
   const el = h("div", { class: "web" }, empty, bar, status, actions, fit, hintEl, logEl);
+  el.insertBefore(explain, logEl);
   let outside = null;                                          // the pointerdown listener that closes the large view from outside
 
   function go() {
@@ -96,7 +99,7 @@ export function createWebView({ send, on, onChange } = {}) {
   function draw() {
     const s = statusOf(st), open = st.open && !st.starting;
     el.classList.toggle("web--open", st.open); el.classList.toggle("web--you", !!st.paused); el.classList.toggle("web--agent", !!st.busy);
-    bar.hidden = !st.open; status.hidden = !st.open; fit.hidden = !st.open; actions.hidden = !st.open; logEl.hidden = !st.open || !st.log.length; empty.hidden = st.open;
+    bar.hidden = !st.open; status.hidden = !st.open; fit.hidden = !st.open; actions.hidden = !st.open; explain.hidden = !st.open; logEl.hidden = !st.open || !st.log.length; empty.hidden = st.open;
     dot.className = "dot web-dot web-dot--" + s.kind; statusText.textContent = s.text;
     takeBtn.textContent = st.paused ? "Hand back to the agent" : "Take over"; takeBtn.className = "btn" + (st.paused ? " btn--primary" : ""); takeBtn.disabled = !open;
     bigBtn.textContent = big ? "Smaller" : "Large view";

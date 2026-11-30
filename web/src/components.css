@@ -1,4 +1,6 @@
-/* Small shared components: status dot, chip, switch, segmented, meter, buttons, pill, menu, modal. */
+/* Small shared components: status dot, chip, switch, segmented, meter, buttons, pills, tags, cards, item rows, kv, section dividers, callouts, banners, empty states,
+   the page header, menu, modal. The redesign's primitives (spec 5.6, R4) use the concept's class names; the older btn--* / pill--* names map onto the same rules
+   until each screen's ticket moves over. Colours come only from tokens.css. */
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }   /* opacity only: cheap to animate, never box-shadow */
 
 .dot { width: 8px; height: 8px; flex: none; border-radius: 50%; box-sizing: border-box; background: var(--rest); display: inline-block; }
@@ -25,9 +27,13 @@ button.chip:hover { color: var(--tx); }
 .chip .mono { font-family: var(--mono); font-size: 11.5px; color: var(--tx3); }
 .chip--on { color: var(--accl); background: var(--accbg); }
 
-.seg { display: inline-flex; height: 30px; box-sizing: border-box; padding: 3px; gap: 2px; border-radius: 9px; background: var(--bg3); }
-.seg button { border: 0; background: none; color: var(--tx2); padding: 0 10px; border-radius: 7px; font: 500 12.5px var(--font); cursor: pointer; white-space: nowrap; }
-.seg button[aria-pressed="true"] { background: var(--bg0); color: var(--tx); }
+/* segmented buttons [.seg] (spec 5.6.5): a --bg2 track, 2 px padding, the chosen one on --bg0 with a 1 px shadow. Group (aria-pressed) or tablist (aria-selected). */
+.seg { display: inline-flex; align-items: stretch; height: 28px; box-sizing: border-box; padding: 2px; gap: 2px; border-radius: var(--r-s); background: var(--bg2); }
+.seg button { border: 0; background: none; color: var(--tx2); padding: 0 10px; border-radius: 6px; font: 600 12px var(--font); cursor: pointer; white-space: nowrap; }
+.seg button:hover { color: var(--tx); }
+.seg button[aria-pressed="true"], .seg button[aria-selected="true"], .seg button.on { background: var(--bg0); color: var(--tx); box-shadow: 0 1px 2px var(--shadow); }
+.seg--full { display: flex; width: 100%; }
+.seg--full button { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* off: a grey track with a white knob on the left; on: the accent track with the knob on the right. Both read the same in light and dark. */
 .switch { position: relative; width: 34px; height: 20px; border-radius: 10px; border: 0; padding: 0; background: var(--ring); cursor: pointer; flex: none; transition: background .12s; }
@@ -37,7 +43,7 @@ button.chip:hover { color: var(--tx); }
 .switch:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
 
 .meter { display: inline-block; width: 56px; height: 5px; border-radius: 3px; background: var(--bg3); overflow: hidden; vertical-align: middle; flex: none; }
-.meter > i { display: block; height: 100%; background: var(--tx3); }
+.meter > i { display: block; height: 100%; background: var(--acc); }
 .meter--warn > i { background: var(--warn); }
 .meter--hot > i { background: var(--err); }
 .meter--sm { width: 34px; height: 4px; }
@@ -52,62 +58,167 @@ button.chip:hover { color: var(--tx); }
 .ubadge--stale { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); }
 .ubadge--signedout { background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--err); border: 1px solid color-mix(in srgb, var(--err) 50%, transparent); }
 
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--line2); background: none; color: var(--tx); font: 500 13.5px var(--font); cursor: pointer; white-space: nowrap; }
+/* buttons [.btn .pri .warn .ghost .sm .xs .send] (spec 5.6.6): 8 px radius, 600 12.5px, 1 px --line2 on --bg1. Older names: btn--primary = pri, btn--ghost = ghost, btn--sm = sm. */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; box-sizing: border-box; padding: 0 11px; border-radius: var(--r-s); border: 1px solid var(--line2); background: var(--bg1); color: var(--tx); font: 600 12.5px var(--font); cursor: pointer; white-space: nowrap; text-decoration: none; }
 .btn:hover { background: var(--bg2); }
-.btn--primary { background: var(--acc); border-color: transparent; color: var(--on-acc); }
-.btn--primary:hover { background: var(--acc); filter: brightness(1.1); }
-.btn--ghost { border-color: transparent; color: var(--tx2); }
+.btn.pri, .btn--primary { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
+.btn.pri:hover, .btn--primary:hover { background: var(--acc); filter: brightness(1.1); }
+.btn.warn { background: var(--warnbg); border-color: transparent; color: var(--warn); }
+.btn.warn:hover { background: var(--warnbg); filter: brightness(1.06); }
+.btn.ghost, .btn--ghost { border-color: transparent; background: none; color: var(--tx2); }
+.btn.ghost:hover, .btn--ghost:hover { background: var(--bg2); color: var(--tx); }
+.btn.sm, .btn--sm { height: 26px; padding: 0 9px; font-size: 12px; }
+.btn.xs { height: 22px; padding: 0 6px; font-size: 11px; gap: 4px; border-radius: 6px; }
 .btn--danger { border-color: color-mix(in srgb, var(--err) 50%, transparent); color: var(--err); }
 .btn--armed { background: var(--err); border-color: transparent; color: var(--on-err); }
-.btn[disabled] { opacity: .45; cursor: default; }
+.btn[disabled], .send[disabled] { opacity: .6; cursor: default; }
+.send { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex: none; padding: 0; border: 0; border-radius: var(--r-s); background: var(--acc); color: var(--on-acc); cursor: pointer; }
+.send:hover:not([disabled]) { filter: brightness(1.1); }
 .iconbtn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 0; border-radius: var(--r-s); background: none; color: var(--tx2); cursor: pointer; flex: none; padding: 0; }
 .iconbtn:hover { background: var(--bg3); color: var(--tx); }
 
-.pill { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; font-weight: 500; white-space: nowrap; }
-.pill--running { background: color-mix(in srgb, var(--live) 12%, transparent); color: var(--live); }
-.pill--idle { background: var(--bg3); color: var(--tx2); }
-.pill--count { height: 18px; padding: 0 7px; font-size: 11.5px; background: color-mix(in srgb, var(--live) 12%, transparent); color: var(--live); }
+/* status pills [.pill .p-run .p-need .p-err .p-idle .p-info] (spec 5.6.3): a 6 px dot and the word, 11.5px 600, the status colour on its tint.
+   Working sits on a green made from --live (not --accbg, which follows the chosen accent). The older pill--* names keep their size and take the same colours. */
+.pill { display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; padding: 2px 8px; border-radius: var(--r-pill); font-size: 11.5px; font-weight: 600; line-height: 1.4; white-space: nowrap; }
+.pill:is(.p-run, .p-need, .p-err, .p-idle, .p-info)::before { content: ""; width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
+.p-run, .pill--running, .pill--count { color: var(--live); background: color-mix(in srgb, var(--live) 14%, var(--bg1)); }
+.p-need, .pill--needs { color: var(--warn); background: var(--warnbg); }
+.p-err, .pill--failed { color: var(--err); background: var(--errbg); }
+.p-idle, .pill--idle { color: var(--tx3); background: var(--bg2); }
+.p-info, .pill--ok { color: var(--info); background: var(--infobg); }
+.pill:is(.pill--running, .pill--idle, .pill--needs, .pill--failed, .pill--ok) { gap: 7px; height: 28px; padding: 0 12px; font-size: 12.5px; font-weight: 500; }
+.pill--idle { color: var(--tx2); }
+.pill--count { height: 18px; padding: 0 7px; font-size: 11.5px; }
 
-.menu { position: fixed; z-index: 50; min-width: 200px; max-width: min(340px, calc(100vw - 16px)); box-sizing: border-box; overscroll-behavior: contain; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; padding: 4px; border-radius: var(--r-m); background: var(--bg1); border: 1px solid var(--line2); box-shadow: 0 12px 32px color-mix(in srgb, var(--shade) calc(50% * var(--sh)), transparent); }
+/* tags and chips [.tag .ptag .loc .acct] (spec 5.6.4): neutral --bg2 pills (.loc, .acct and dl.kv are scoped to the builders' markup: sidebar.css and details.css
+   still style their own older .loc / .acct / .kv until those screens move over); a picker tag is a button ending in a caret; .tag.pick is the amber "Pick a folder" */
+.tag, .ptag, .loc:has(> .tag-l) { display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; max-width: 100%; border: 0; border-radius: var(--r-pill); background: var(--bg2); color: var(--tx2); font: 500 11px/1.5 var(--font); white-space: nowrap; }
+.tag { padding: 1px 7px; }
+.ptag, .loc:has(> .tag-l) { padding: 1px 8px 1px 6px; font-size: 11.5px; }
+.loc:has(> .tag-l) { height: auto; max-width: 100%; border: 0; border-radius: var(--r-pill); }
+.ptag i { width: 8px; height: 8px; border-radius: 2px; display: block; flex: none; }
+.loc:has(> .tag-l) svg { flex: none; }
+.loc.off:has(> .tag-l) { color: var(--tx3); background: none; box-shadow: inset 0 0 0 1px var(--line2); }
+.tag .tag-l, .ptag .tag-l, .loc .tag-l, .acct .tag-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tag.pick { background: var(--warnbg); color: var(--warn); font-weight: 600; }
+button.tag, button.ptag { position: relative; cursor: pointer; font-family: var(--font); }
+button.tag:hover, button.ptag:hover { color: var(--tx); }
+.tag-v { flex: none; }
+.acct:has(> .tag-l) { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font-size: 12px; color: var(--tx2); }
+.acct:has(> .tag-l) i { width: 8px; height: 8px; border-radius: 50%; display: block; flex: none; }
+
+/* cards and item rows [.card .card.list .li .kv] (spec 5.6.7, 5.6.8) */
+.card { box-sizing: border-box; min-width: 0; background: var(--bg1); border: 1px solid var(--line); border-radius: var(--r-m); }
+.card.current { border-color: var(--acc); box-shadow: 0 0 0 3px var(--accbg); }
+.card.list { padding: 0; overflow: hidden; }
+.li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--line); font: var(--t-row); }
+.li:first-child { border-top: 0; }
+.li-t { min-width: 0; }
+.li b { font-weight: 500; overflow-wrap: anywhere; }
+.li small { display: block; color: var(--tx3); font-size: 12px; }
+dl.kv { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 5px 12px; margin: 0; padding: 0; font-size: 12.5px; color: var(--tx); }
+dl.kv dt { color: var(--tx3); }
+dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+/* section divider [.sec] (spec 5.6.9) */
+.sec { display: flex; align-items: center; gap: 10px; font-size: 11.5px; letter-spacing: var(--t-cap-ls); text-transform: uppercase; color: var(--tx3); font-weight: 600; }
+.sec .ln { flex: 1; height: 1px; background: var(--line); }
+.sec .tag, .sec .btn { text-transform: none; letter-spacing: 0; }
+
+/* callouts [.callout .callout.w] (spec 5.6.10): icon tile, title + text, an action at the end; info tint, warn tint */
+.callout { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 13px 15px; border-radius: var(--r-m); background: var(--infobg); color: var(--tx); }
+.callout.w { background: var(--warnbg); }
+.callout .ic { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: var(--r-s); background: var(--bg1); color: var(--info); }
+.callout.w .ic { color: var(--warn); }
+.callout b { display: block; font-weight: 600; }
+.callout-t span { color: var(--tx2); font-size: 12.5px; }
+
+/* banners [.banner .e .i .n] (spec 5.6.11): under the chat header (the builder marks them data-kind, so the older .banner of states.css is untouched); needs you (amber) by default, error, info, stopped */
+.banner[data-kind] { display: flex; flex-direction: row; gap: 10px; align-items: center; flex-wrap: wrap; margin: 0; border-radius: 0; padding: 8px 20px; background: var(--warnbg); color: var(--warn); font-size: 12.5px; border-bottom: 1px solid var(--line); }
+.banner[data-kind] b { color: var(--tx); font-weight: 600; }
+.banner[data-kind] .bt { flex: 1; min-width: 0; }
+.banner[data-kind] .bt span { color: var(--tx2); }
+.banner-ic { display: inline-flex; flex: none; }
+.banner[data-kind] .btn { flex: none; }
+.banner[data-kind].e { background: var(--errbg); color: var(--err); }
+.banner[data-kind].i { background: var(--infobg); color: var(--info); }
+.banner[data-kind].n { background: var(--bg2); color: var(--tx2); }
+
+/* empty states [.empt .sbe] (spec 5.6.15) */
+.empt { display: grid; justify-items: center; gap: 8px; text-align: center; padding: 24px 16px; }
+.empt b { font-weight: 600; }
+.empt p { margin: 0; color: var(--tx2); font-size: 12.5px; max-width: 42ch; }
+.sbe { margin: 0; padding: 4px 8px 6px; color: var(--tx3); font-size: 12.5px; }
+
+/* the redesign's page header [.hd] (spec 5.6.16): title 16/600, optional sub, actions at the end, sticky with a hairline below */
+.hd { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 20px; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; background: var(--bg0); }
+.hd-t { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.hd-back { margin: -4px -6px -4px -8px; color: var(--tx2); }
+.hd-back:hover { background: var(--bg2); color: var(--tx); }
+.hd-back svg { transform: rotate(90deg); }
+.hd-back + .hd-t { flex: 1 1 200px; }      /* the title stays on the back button's line; its note wraps under it on a phone */
+.hd h2 { margin: 0; font: var(--t-title); }
+.hd .sub { color: var(--tx3); font-size: 12.5px; }
+.hd .acts { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+.menu { position: fixed; z-index: 50; min-width: 200px; max-width: min(340px, calc(100vw - 16px)); box-sizing: border-box; overscroll-behavior: contain; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; padding: 4px; border-radius: var(--r-m); background: var(--bg1); border: 1px solid var(--line2); box-shadow: var(--sh-pop); }
 .menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 6px 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--tx); font: 13.5px var(--font); text-align: left; cursor: pointer; }
-.menu button:hover, .menu button[aria-selected="true"] { background: var(--bg3); }
+.menu button:hover, .menu button[aria-selected="true"], .menu button:focus-visible { background: var(--bg3); }
+.menu button:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 .menu::-webkit-scrollbar { display: none; }      /* it still scrolls with the wheel or a finger, with no bars */
+.menu .menu-ck { flex: none; width: 14px; height: 14px; display: inline-flex; color: var(--accl); }      /* a check item's mark (the picker's .pkm-ck) */
+.menu button[disabled] { color: var(--tx3); cursor: default; }
+.menu button[disabled]:hover { background: none; }
 .menu .menu-l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu small { margin-left: auto; flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx3); font-size: 12px; }
 .menu .menu-note { padding: 0 10px 6px; font-size: 12px; line-height: 1.4; color: var(--tx3); }
-.menu button.menu-new { justify-content: center; gap: 6px; margin-bottom: 4px; border: 1px solid var(--line2); font-weight: 600; }
-.menu button.menu-new .menu-l { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 6px; }
-.menu button.menu-new svg { color: var(--acc); }
-.menu button.menu-new:hover { border-color: color-mix(in srgb, var(--acc) 55%, var(--line2)); }
-/* quick new chat (ui/quickNew.js): the + list turned into a small window */
-.qn { position: fixed; z-index: 50; width: 400px; max-width: calc(100vw - 16px); padding: 10px 12px 12px; border-radius: var(--r-l); background: var(--bg1); border: 1px solid var(--line2); box-shadow: 0 12px 32px color-mix(in srgb, var(--shade) calc(50% * var(--sh)), transparent); }
-.qn-h { display: flex; align-items: center; margin-bottom: 8px; }
-.qn-h b { font-size: 13.5px; font-weight: 600; }
-.qn-x { width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; background: none; color: var(--tx3); cursor: pointer; padding: 0; }
-.qn-x:hover { background: var(--bg3); color: var(--tx); }
-.qn-ta { display: block; width: 100%; min-height: 72px; resize: none; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg2); color: var(--tx); font: 14px/1.45 var(--font); outline: none; overflow-y: auto; scrollbar-width: none; }
-.qn-ta::-webkit-scrollbar { display: none; }
-.qn-ta:focus { border-color: var(--run); }
-.qn-row { display: flex; align-items: center; gap: 6px; margin-top: 10px; min-width: 0; }
-.qn-pill { display: inline-flex; align-items: center; gap: 6px; height: 30px; max-width: 130px; padding: 0 9px; border: 0; border-radius: 8px; background: var(--bg3); color: var(--tx2); font: 500 12.5px var(--font); cursor: pointer; flex: 0 1 auto; min-width: 0; }
-.qn-pill:hover { color: var(--tx); }
-.qn-pill .dot { width: 7px; height: 7px; }
-.qn-pl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qn-row .seg { flex: none; }
-.qn-go { width: 32px; height: 32px; }
-.qn-go[disabled] { opacity: .5; cursor: default; }
-.qn-msg { margin-top: 8px; font-size: 12.5px; color: var(--tx3); }
-.qn-msg:empty { display: none; }
-.qn-msg.err { color: var(--err); }
-@media (max-width: 899px) { .qn-pill, .qn-x { min-height: 44px; } .qn-go { width: 44px; height: 44px; } }
 .menu .menu-title { overflow-wrap: anywhere; padding: 8px 10px 4px; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; font-weight: 600; color: var(--tx3); }
 
-.scrim { position: fixed; inset: 0; z-index: 40; background: var(--scrim); display: flex; align-items: center; justify-content: center; padding: 16px; }
-.modal { width: min(520px, 100%); max-height: min(660px, 100%); display: flex; flex-direction: column; border-radius: 18px; background: var(--bg1); border: 1px solid var(--line2); box-shadow: 0 24px 64px color-mix(in srgb, var(--shade) calc(60% * var(--sh)), transparent); overflow: hidden; }
-.modal-head { display: flex; align-items: center; gap: 10px; padding: 16px 20px 8px; }
-.modal-head h2 { margin: 0; font-size: 17px; font-weight: 600; flex: 1; }
-.modal-body { padding: 8px 20px; overflow: auto; flex: 1; min-height: 0; }
-.modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--line); }
+/* Overlays (spec 5.6 item 14, components.js): the scrim [.ovl] holds a sheet [.sheet] or a dialog [.ndlg]; 16px from every edge, so a sheet fits a phone with 16px margins */
+.scrim, .ovl { position: fixed; inset: 0; z-index: 40; background: var(--scrim); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+.modal, .sheet { width: min(460px, 100%); max-height: min(660px, 100%); box-sizing: border-box; display: flex; flex-direction: column; border-radius: var(--r-l); background: var(--bg1); border: 1px solid var(--line2); box-shadow: var(--sh-sheet); overflow: hidden; }
+.modal-head, .sheet-head { display: flex; align-items: center; gap: 10px; padding: 14px 12px 6px 16px; }
+.modal-head h2, .sheet-head h2 { margin: 0; font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sheet-x { flex: none; color: var(--tx3); }
+.sheet-x:hover { color: var(--tx); }
+.modal-body, .sheet-body { padding: 6px 16px 12px; overflow: auto; flex: 1; min-height: 0; }
+.modal-foot, .sheet-foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+/* in-app confirmation [.ndlg]: a title bar, an icon tile with the words, the buttons */
+.ndlg { width: min(400px, 100%); max-height: 100%; box-sizing: border-box; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--bg1); border: 1px solid var(--line2); border-radius: 10px; box-shadow: var(--sh-pop); overflow: hidden; }
+.ndt { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--line); background: var(--bg2); font-size: 12.5px; font-weight: 600; color: var(--tx2); }
+.ndt-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ndt-x { width: 28px; height: 28px; }
+.ndb { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 16px; overflow: auto; font-size: 13px; line-height: 1.5; }
+.ndb p { margin: 0 0 6px; overflow-wrap: anywhere; } .ndb p:last-child { margin: 0; }
+.ndi { width: 32px; height: 32px; border-radius: var(--r-s); display: inline-flex; align-items: center; justify-content: center; background: var(--accbg); color: var(--accl); }
+.ndi.w { background: var(--warnbg); color: var(--warn); }
+.ndi.e { background: var(--errbg); color: var(--err); }
+.ndi.ok { background: color-mix(in srgb, var(--run) 16%, transparent); color: var(--run); }
+.ndf { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 0 16px 14px; }
+/* popover [.pop]: anchored (components.js placeBox), 340px at most */
+.pop { position: fixed; z-index: 50; width: min(340px, calc(100vw - 24px)); box-sizing: border-box; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; display: grid; gap: 2px; padding: 6px; border-radius: var(--r-m); background: var(--bg1); border: 1px solid var(--line2); box-shadow: var(--sh-pop); font-size: 12.5px; }
+.pop::-webkit-scrollbar { display: none; }
+/* the menu picker [.pkb]: a field button, and its list [.pkm] with a check on the chosen row */
+.pkb { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 34px; box-sizing: border-box; padding: 6px 8px 6px 10px; border: 1px solid var(--line2); border-radius: var(--r-s); background: var(--bg0); color: var(--tx); font: 500 12.5px var(--font); text-align: left; white-space: nowrap; cursor: pointer; }
+.pkb:hover:not([disabled]) { border-color: color-mix(in srgb, var(--tx3) 60%, var(--line2)); }
+.pkb:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.pkb[disabled] { opacity: .6; cursor: default; }
+.pkb[aria-expanded="true"] { border-color: var(--acc); }
+.pkb-v { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; }
+.pkb-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pkb-ph { color: var(--tx3); }
+.pkb-c { flex: none; margin-left: auto; font-style: normal; color: var(--tx3); font-size: 10px; }
+.pkb .sq { width: 8px; height: 8px; border-radius: 2px; display: inline-block; flex: none; }
+.pkm .pkm-ck { flex: none; width: 14px; height: 14px; display: inline-flex; color: var(--accl); }
+/* toasts [.mtoasts > .mtoast]: bottom right, newest on top, at most three (components.js toastStack) */
+.mtoasts { position: fixed; right: 16px; bottom: 16px; z-index: 45; display: flex; flex-direction: column; gap: 8px; width: 320px; max-width: calc(100vw - 32px); pointer-events: none; }
+.mtoast { pointer-events: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; border-radius: 10px; background: var(--bg1); border: 1px solid var(--line2); box-shadow: var(--sh-pop); font-size: 12.5px; }
+.mtoast-r1 { display: flex; align-items: center; gap: 6px; color: var(--tx3); font-size: 12px; }
+.mtoast-x { width: 28px; height: 28px; }
+.mtoast-t { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.mtoast-row { display: flex; gap: 8px; }
+.mtoast--note .mtoast-t { font-weight: 600; }
+.mtoast-p { margin: 0; color: var(--tx2); font-size: 12px; line-height: 1.45; }
 
 .field { width: 100%; box-sizing: border-box; height: 38px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line2); background: var(--bg2); color: var(--tx); font: 14px var(--font); outline: none; }
 .field:focus { border-color: var(--run); }
@@ -116,6 +227,11 @@ button.chip:hover { color: var(--tx); }
 
 @media (max-width: 899px) {
   .btn, .iconbtn, .chip, .menu button, .field { min-height: 44px; }
+  .pkb { min-height: 44px; }
+  .mtoast-x, .ndt-x { min-height: 44px; min-width: 44px; margin: -8px -6px -8px 0; }
+  .send { width: 44px; height: 44px; }
+  /* tags that are buttons keep their look; the touch area reaches 44px tall from ::after */
+  button.tag::after, button.ptag::after { content: ""; position: absolute; inset: -12px -2px; }
   .iconbtn { min-width: 44px; }
   /* A switch is 36px tall with 2px of frame, so the highlighted button sits inside it; the touch area is still 44px (the ::after reaches 6px above and below). */
   .seg { height: 36px; padding: 2px; } .seg button { min-height: 32px; padding: 0 12px; position: relative; }
@@ -133,7 +249,9 @@ button.chip:hover { color: var(--tx); }
 .lb-stage.lb--zoomed { cursor: grab; }
 .lb-stage.lb--grab.lb--zoomed { cursor: grabbing; }
 .lb-img { max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center; will-change: transform; user-select: none; -webkit-user-drag: none; }
-.lb-bar { position: absolute; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: var(--r-m); background: var(--bg1); border: 1px solid var(--line2); box-shadow: 0 8px 28px color-mix(in srgb, var(--shade) calc(50% * var(--sh)), transparent); }
+/* the frame: the overlays' floating bar (popover radius and depth) */
+.lb-bar { position: absolute; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: var(--r-m); background: var(--bg1); border: 1px solid var(--line2); box-shadow: var(--sh-pop); }
+.lb-btn:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 .lb-btn { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
 .lb-pct { min-width: 52px; text-align: center; font-size: 12.5px; color: var(--tx2); font-variant-numeric: tabular-nums; }
 .pvo { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; }
@@ -148,30 +266,11 @@ button.chip:hover { color: var(--tx); }
 .srow-m.ready { color: var(--accl); font-weight: 600; }
 .srow--ready .srow-t { color: var(--tx); font-weight: 600; }
 
-/* the / menu of a chat composer (ui/slash.js): a panel joined to the top of the composer, same width and one outline, one line per command; about eight rows show */
+/* the chat composer is the anchor of its @ and / menus [.cmenu] */
 .composer { position: relative; }
-.composer--sl { border-top-left-radius: 0; border-top-right-radius: 0; border-top-color: var(--line); }
-.tqueue-host:not([hidden]) + .composer > .sl { bottom: 100%; }
-.sl { position: absolute; left: -1.5px; right: -1.5px; bottom: calc(100% + 1.5px); z-index: 20; display: flex; flex-direction: column; max-height: min(300px, 45vh);
-  background: var(--bg2); border: 1.5px solid var(--line2); border-bottom: 0; border-radius: var(--r-l) var(--r-l) 0 0; overflow: hidden;
-  box-shadow: 0 -10px 24px color-mix(in srgb, var(--shade) calc(25% * var(--sh)), transparent); animation: sl-in .12s ease-out; }
-@keyframes sl-in { from { opacity: 0; transform: translateY(4px); } }
-@media (prefers-reduced-motion: reduce) { .sl { animation: none; } }
-.sl-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 2px; display: flex; flex-direction: column; scrollbar-width: thin; }
-.sl-row { flex: none; display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--tx); text-align: left; cursor: pointer; font: 13px var(--font); }
-.sl-row.on, .sl-row:hover { background: var(--bg3); }
-.sl-n { flex: none; font-family: var(--mono); font-size: 12.5px; font-weight: 600; }
-.sl-row.off .sl-n { color: var(--tx2); }
-.sl-w { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--tx3); }
-.sl-row.on .sl-w { color: var(--tx2); }
-.sl-b { flex: none; font-size: 10.5px; line-height: 17px; padding: 0 7px; border-radius: 999px; background: var(--bg1); color: var(--tx3); }
-.sl-b--warn { color: var(--warn); } .sl-b--acc { color: var(--accl); } .sl-b--skill { color: var(--skill); }
-.sl-empty { padding: 10px; font-size: 12px; color: var(--tx3); }
-.sl-foot { flex: none; display: flex; justify-content: space-between; padding: 4px 14px 6px; font-size: 11px; color: var(--tx3); }
-@media (pointer: coarse) { .sl-row { min-height: 44px; } }
 /* the "move to project" box (ui/projectPicker.js): small, a search field over four project rows that scroll */
-.ppk { position: fixed; z-index: 60; width: 220px; padding: 6px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg2); box-shadow: 0 10px 28px color-mix(in srgb, var(--shade) calc(50% * var(--sh)), transparent); display: flex; flex-direction: column; gap: 4px; }
-.ppk-h { padding: 2px 6px 2px; font-size: 11.5px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ppk { background: var(--bg1); width: 236px; position: fixed; z-index: 60; padding: 6px; border: 1px solid var(--line2); border-radius: 10px; box-shadow: 0 10px 28px color-mix(in srgb, var(--shade) calc(50% * var(--sh)), transparent); display: flex; flex-direction: column; gap: 5px; }      /* concept surface (R11) */
+.ppk-h { padding: 2px 4px 0; font-size: 11px; letter-spacing: var(--t-cap-ls); text-transform: uppercase; font-weight: 600; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ppk-q { height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg0); color: var(--tx); font: 12.5px var(--font); outline: none; }
 .ppk-q:focus { border-color: var(--acc); }
 .ppk-list { max-height: 120px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; scrollbar-width: thin; }      /* four 30px rows show, the rest scroll */
@@ -183,3 +282,35 @@ button.chip:hover { color: var(--tx); }
 .ppk-cur { flex: none; color: var(--accl); font-size: 12px; }
 @media (hover: none) { .ppk-q { height: 44px; font-size: 16px; } .ppk-row { height: 44px; } .ppk-list { max-height: 176px; } .srow { -webkit-touch-callout: none; } }      /* touch: 44px rows, four of them show; 16px stops iOS zooming into the field; no link callout on a long press */
 .ppk-none { padding: 8px; font-size: 12px; color: var(--tx3); }
+
+/* ---- Shared pieces that started in an area stylesheet and were moved here (R22) */
+/* the @ and / menus of a composer (ui/composerMenu.js, from composer.css) */
+/* the menu [concept .menu .mh .mi]: one box above the composer (below it on a screen with no room above), grouped rows */
+.cmenu { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 6px); z-index: 30; display: grid; gap: 1px; align-content: start; max-height: 260px; overflow-y: auto; overscroll-behavior: contain; padding: 6px; background: var(--bg1); border: 1px solid var(--line2); border-radius: 10px; box-shadow: 0 10px 30px var(--shadow); scrollbar-width: thin; }
+.cmenu.down { bottom: auto; top: calc(100% + 6px); }
+.cmenu .mg { display: grid; gap: 1px; }
+.cmenu .mh { padding: 4px 8px 2px; font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--tx3); }
+.cmenu .mh small { font-size: 11px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.cmenu .mi { display: flex; align-items: center; gap: 10px; min-height: 28px; padding: 4px 8px; border-radius: 6px; font-size: 12.5px; color: var(--tx); cursor: pointer; }
+.cmenu .mi.on, .cmenu .mi:hover { background: var(--bg3); }
+.cmenu .mi b { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.cmenu .mi span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx3); }
+.cmenu .mi.on span { color: var(--tx2); }
+.cmenu .mi.off b { color: var(--tx2); }
+.cmenu .mi-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+.cmenu .mi-b { flex: none; padding: 0 7px; border-radius: var(--r-pill); background: var(--bg2); color: var(--tx2); font: normal 500 10.5px/17px var(--font); }
+.cmenu .mi-b.warn { background: var(--warnbg); color: var(--warn); }
+.cmenu .mempty, .cmenu .mfoot { padding: 8px; font-size: 12px; color: var(--tx3); }
+@media (max-width: 899px) {
+  .cmenu { left: 0; right: 0; max-height: min(320px, 50vh); }
+  .cmenu .mi { min-height: 44px; }
+}
+@media (pointer: coarse) { .cmenu .mi { min-height: 44px; } }
+/* a row of chips and buttons [concept .chipsrow] (from fleet.css and sidebar.css) */
+.chipsrow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
+/* the project square in a page header [.hd-sq] (from sidebar.css) */
+.hd-sq { width: 10px; height: 10px; flex: none; border-radius: 3px; background: var(--tx3); }
+/* drag and drop by pointer (lib/pointerDrag.js): while a drag is on, the whole page shows the grabbing hand and nothing gets text-selected; a small chip
+   with the name of what is moving follows the pointer (it never catches the pointer itself) */
+.dnd-on, .dnd-on * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+.dnd-ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; max-width: 220px; padding: 4px 10px; border-radius: 8px; background: var(--bg1); border: 1px solid var(--line2); box-shadow: var(--sh-pop); color: var(--tx); font: 600 12px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

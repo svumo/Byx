@@ -3,12 +3,41 @@
 // rebuilds that row only and keeps the scroll position and whatever the person had expanded.
 // Everything is built with DOM nodes, never innerHTML.
 import { h } from "../lib/dom.js";
+import { icon } from "../lib/icons.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import { toolsSummary, toolsActivity, isQuietStep, decisionLabel, hhmm, askView, sameEntry } from "../lib/termData.js";
 import { lightboxClick } from "./lightbox.js";
 import { mediaSrc } from "../lib/transport.js";
+import { diffLines } from "../lib/diff.js";
 
-const dur = (ms) => (ms >= 60000 ? Math.floor(ms / 60000) + "m " + String(Math.round((ms % 60000) / 1000)).padStart(2, "0") + "s" : (ms / 1000).toFixed(ms >= 10000 ? 0 : 1) + "s");
+const DIFF_MAX = 60;      // lines shown in a step's diff box; the rest is one "N more lines" line (the Input below has all of it)
+/**
+ * The diff box of an edit step (spec 6.3), pure: Edit (old_string -> new_string), MultiEdit (each edit) and Write (the new file, all added).
+ * -> { file, lines: [{ t: " " | "-" | "+", s }], more } or null for any other tool or an input without the strings.
+ */
+export function stepDiff(name, input) {
+  const i = input && typeof input === "object" ? input : null;
+  if (!i) return null;
+  const file = String(i.file_path || i.path || i.notebook_path || "");
+  let lines = null;
+  if (name === "Edit" && typeof i.old_string === "string" && typeof i.new_string === "string") lines = diffLines(i.old_string, i.new_string);
+  else if (name === "MultiEdit" && Array.isArray(i.edits)) lines = i.edits.filter((e) => e && typeof e.old_string === "string" && typeof e.new_string === "string").flatMap((e) => diffLines(e.old_string, e.new_string));
+  else if (name === "Write" && typeof i.content === "string") lines = diffLines("", i.content);
+  if (!lines || !lines.length) return null;
+  const changed = lines.filter((l) => l.t !== " ");
+  if (!changed.length) return null;
+  const shown = lines.length > DIFF_MAX ? changed.slice(0, DIFF_MAX) : lines;      // a long change shows only its changed lines
+  return { file, lines: shown, more: Math.max(0, (lines.length > DIFF_MAX ? changed.length : lines.length) - shown.length) };
+}
+const DIFF_CLS = { "+": "tdiff-a", "-": "tdiff-d", " ": "tdiff-c" };
+function diffEl(d) {
+  return h("div", { class: "tdiff", role: "group", "aria-label": "Changes" + (d.file ? " to " + d.file : "") },
+    d.file ? h("div", { class: "tdiff-h" }, d.file) : null,
+    ...d.lines.map((l) => h("div", { class: DIFF_CLS[l.t] || "tdiff-c" }, l.t + l.s)),
+    d.more ? h("div", { class: "tdiff-m" }, d.more + " more line" + (d.more > 1 ? "s" : "")) : null);
+}
+
+const dur = (ms) => (ms >= 3600000 ? Math.floor(ms / 3600000) + "h " + Math.floor((ms % 3600000) / 60000) + "m" : ms >= 60000 ? Math.floor(ms / 60000) + "m " + String(Math.round((ms % 60000) / 1000)).padStart(2, "0") + "s" : (ms / 1000).toFixed(ms >= 10000 ? 0 : 1) + "s");
 const glyph = (s) => (s.status === "error" ? "x" : s.status === "running" ? "…" : "✓");
 
 function stepEl(s, wasOpen) {
@@ -23,6 +52,8 @@ function stepEl(s, wasOpen) {
     h("div", { class: "task-o" }, ...q.options.map((o) => h("span", { class: "task-opt" + (q.answer != null && q.answer.toLowerCase().includes(o.toLowerCase()) ? " on" : "") }, o))),
     q.answer != null ? h("div", { class: "task-a" }, "→ ", h("b", null, q.answer)) : h("div", { class: "tpend" }, "Waiting for your answer")))));
   if (s.name === "ExitPlanMode" && s.input && typeof s.input.plan === "string" && s.input.plan.trim()) d.append(h("details", { class: "tio", open: "" }, h("summary", null, "Plan"), h("pre", { class: "tplan" }, h("code", null, s.input.plan))));
+  const diff = stepDiff(s.name, s.input);
+  if (diff) d.append(diffEl(diff));
   const hasInput = s.input && typeof s.input === "object" && Object.keys(s.input).length;
   if (hasInput) d.append(h("details", { class: "tio" }, h("summary", null, "Input" + (s.truncated ? " (shortened)" : "")), h("pre", null, h("code", null, JSON.stringify(s.input, null, 2)))));
   if (s.result) {
@@ -34,15 +65,20 @@ function stepEl(s, wasOpen) {
   return d;
 }
 
-function build(e, old) {
+// One picture as a thumbnail that opens full size: by its file name on the Server (GET /api/v2/term-images/<name>), a data: URL fetched with the auth header in
+// Byx Desktop (lib/transport.js). A pasted picture and a picture a tool returned are drawn the same way.
+function thumbEl(media, name, alt) {
+  const img = h("img", { alt, loading: "lazy" }); media("/api/v2/term-images/" + encodeURIComponent(name), (u) => { img.src = u; });
+  return h("button", { type: "button", class: "pvo tthumb", "aria-label": "View " + alt + " full size", onClick: (e) => { const u = img.getAttribute("src"); if (u) lightboxClick(u, alt)(e); } }, img);
+}
+
+function build(e, old, media = mediaSrc) {
   switch (e.kind) {
     case "user": {
       const names = e.imageNames || [], other = (e.images || 0) - names.length;          // images whose file is ours show as thumbnails; the rest (pasted into the terminal) only as a count
       return h("div", { class: "row u" }, h("div", { class: "bub" },
-        names.length ? h("div", { class: "tthumbs" }, ...names.map((n, i) => {      // the picture: its path on a Server, a data: URL fetched with the auth header in Byx Desktop (lib/transport.js)
-          const alt = "attached image " + (i + 1), img = h("img", { alt, loading: "lazy" }); mediaSrc("/api/v2/term-images/" + encodeURIComponent(n), (u) => { img.src = u; });
-          return h("button", { type: "button", class: "pvo tthumb", "aria-label": "View " + alt + " full size", onClick: (e) => { const u = img.getAttribute("src"); if (u) lightboxClick(u, alt)(e); } }, img);
-        })) : null,
+        names.length ? h("div", { class: "tthumbs" }, ...names.map((n, i) => thumbEl(media, n, "attached image " + (i + 1)))) : null,
+        e.fileNames && e.fileNames.length ? h("div", { class: "tfiles", role: "list", "aria-label": "Attached files" }, ...e.fileNames.map((n) => h("span", { class: "tfile", role: "listitem", title: n }, icon("file", 12), h("span", { class: "tfile-n" }, n)))) : null,
         e.text,
         other > 0 ? h("div", { class: "timg" }, other + (other > 1 ? " images" : " image") + " attached") : null));
     }
@@ -58,6 +94,7 @@ function build(e, old) {
       const g = h("details", { class: "tools tools--" + state },
         h("summary", null,
           h("span", { class: "tdot tdot--" + state, "aria-hidden": "true" }),
+          h("b", { class: "tcnt" }, (shown.length || e.steps.length) + ((shown.length || e.steps.length) === 1 ? " step" : " steps")),
           h("span", { class: "tnames" }, toolsActivity(e.steps)),
           cur && cur.label ? h("span", { class: "tnow" }, cur.label) : null,
           sm.failed ? h("span", { class: "tbad" }, sm.failed + " failed") : null,
@@ -73,12 +110,18 @@ function build(e, old) {
       h("span", { class: "tevent-pill" }, h("span", { class: "tevent-i", "aria-hidden": "true" }, e.tone === "stop" ? "■" : "›"), h("b", null, e.label), e.sub && e.tone !== "stop" ? h("span", { class: "tevent-s" }, e.sub) : null, e.at ? h("span", { class: "tevent-t" }, hhmm(e.at)) : null));
     case "turn": return h("div", { class: "tturn" }, h("span", null, dur(e.ms)));
     case "compact": return h("details", { class: "tcompact" }, h("summary", null, "Conversation compacted" + (e.at ? " · " + hhmm(e.at) : "")), e.text ? h("div", { class: "tthink-b" }, e.text) : null);
+    case "shots": {      // the pictures a tool returned, under its call (termData.js buildTimeline)
+      const who = (e.tool || "tool").replace(/^mcp__[^_]+__/, "");
+      return h("div", { class: "tshots", role: "group", "aria-label": "Pictures from " + who }, h("div", { class: "tthumbs" }, ...e.names.map((n, i) => thumbEl(media, n, who + " picture " + (i + 1)))),
+        e.left > 0 ? h("div", { class: "timg" }, e.left + (e.left > 1 ? " more pictures" : " more picture") + " not shown") : null);
+    }
     case "note": return h("div", { class: "note" + (e.bad ? " err" : "") }, e.text);
     default: return h("div");
   }
 }
 
-export function createTermLog() {
+/** opts.media: how a picture is fetched (lib/net.js mediaSrc: this computer's engine, or a Linked Server for a chat there). */
+export function createTermLog({ media = mediaSrc } = {}) {
   const el = h("div", { class: "log tlog", role: "log", "aria-label": "Transcript", "aria-live": "polite" });
   const rows = new Map();
   let tail = null, pinned = true;
@@ -93,7 +136,7 @@ export function createTermLog() {
         keep.add(e.key);
         let r = rows.get(e.key);
         if (!r || !sameEntry(r.e, e)) {                    // by identity of the stream objects: no JSON of every tool output on every update
-          const n = build(e, r && r.el);
+          const n = build(e, r && r.el, media);
           if (r && r.el.parentNode) r.el.replaceWith(n);
           r = { e, el: n }; rows.set(e.key, r); dirty = true;
         } else r.e = e;

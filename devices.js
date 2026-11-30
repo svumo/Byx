@@ -10,7 +10,7 @@
 //     start({ name, os, publicKey }, who)        a pending request (10 minutes) -> { ok, requestId, code, expiresAt } | { ok: false, code, error }
 //     status(requestId, who)                     -> { ok, state: "pending" | "approved" | "denied" | "expired", deviceId? }
 //     pending() / list()                         what the Security page shows (no key material in either)
-//     approve(requestId, by) / deny(requestId, by)   the console's answer (the fresh code was checked by the caller)
+//     approve(requestId, by, { scope }) / deny(requestId, by)   the console's answer (the fresh code was checked by the caller); scope "full" (the default) or "read" (SCOPES)
 //     revoke(deviceId, by)                       immediate: the record goes, every token of it stops working, onRevoke listeners (given the device as list() shows it) close its sockets
 //     challenge(deviceId, who) / prove({ deviceId, challenge, signature, purpose }, who)   the challenge-response
 //     removed(deviceId, who)                     for a machine the gate does not let in: device_removed about an unknown device id, else null
@@ -81,6 +81,11 @@ function windowLimit(max, windowMs, now, keys = 200) {
     },
   };
 }
+// What a paired device may do with its access token and sockets (gate.js enforces it on every request and socket message): "full" (Full control: send, Stop, Resume, type in the
+// Terminal, upload, start chats) or "read" (Read only: it sees the chats and their Terminal, and changes nothing). Chosen on the approval card; anything else, or none at all
+// (a device paired before scopes existed), is "full".
+const SCOPES = Object.freeze({ full: "Full control", read: "Read only" });
+const scopeOf = (d) => (d && d.scope === "read" ? "read" : "full");
 const proofText = (purpose, deviceId, challenge) => "byx-device-proof v1\n" + purpose + "\n" + deviceId + "\n" + challenge;      // the same as src/protocol.ts deviceProof (a test checks they agree)
 
 function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => {}, log = () => {}, maxDevices = MAX_DEVICES } = {}) {
@@ -92,7 +97,7 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
   let broken = false;
   try {
     const j = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (j && Array.isArray(j.devices)) devices = j.devices.filter((d) => d && ID_RE.test(String(d.id || "")) && publicKeyOf(d.publicKey)).map((d) => { const { autoAdded, ...rest } = d; return rest; });      // (an older file's stored autoAdded is ignored: it is worked out live)
+    if (j && Array.isArray(j.devices)) devices = j.devices.filter((d) => d && ID_RE.test(String(d.id || "")) && publicKeyOf(d.publicKey)).map((d) => { const { autoAdded, ...rest } = d; return { ...rest, scope: scopeOf(rest) }; });      // (an older file's stored autoAdded is ignored: it is worked out live; a device paired before scopes existed has none: Full control, so nobody re-pairs)
   } catch (e) { if (!(e && e.code === "ENOENT")) { broken = true; log("devices: " + file + " could not be read (" + String(e.code || e.message).slice(0, 80) + "): no device can sign in until it is fixed or removed"); } }
   let seenSavedAt = now();
   function save() {
@@ -103,7 +108,7 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
   // Not in the BYX_DEVICES list (when one is in use): the device's machine reaches its own routes through pairing (auth.js deviceIdentity), never the console.
   const isAuto = (d) => LISTED.size > 0 && !LISTED.has(String(d.tailnetDevice || "").toLowerCase());
   const byId = (id) => (typeof id === "string" && ID_RE.test(id) ? devices.find((d) => d.id === id) || null : null);
-  const view = (d) => ({ id: d.id, name: d.name, os: d.os, osName: OS_NAMES[d.os] || d.os, tailnetDevice: d.tailnetDevice, pairedAt: d.pairedAt, lastSeen: d.lastSeen || null, confirmedAt: d.confirmedAt, reconfirmBy: d.confirmedAt + RECONFIRM_MS, autoAdded: isAuto(d) });
+  const view = (d) => ({ id: d.id, name: d.name, os: d.os, scope: scopeOf(d), osName: OS_NAMES[d.os] || d.os, tailnetDevice: d.tailnetDevice, pairedAt: d.pairedAt, lastSeen: d.lastSeen || null, confirmedAt: d.confirmedAt, reconfirmBy: d.confirmedAt + RECONFIRM_MS, autoAdded: isAuto(d) });
   const whoText = (who) => (who ? who.login + " via " + who.device : "unknown");
 
   // ---- pairing requests (memory only: a restart drops them, the Desktop asks again)
@@ -156,7 +161,7 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
     return { ok: true, state: r.state, ...(r.state === "approved" ? { deviceId: r.deviceId } : {}), expiresAt: r.expiresAt };
   }
   const pending = () => { sweep(); return [...requests.values()].filter((r) => r.state === "pending").map((r) => ({ id: r.id, name: r.name, os: r.os, osName: OS_NAMES[r.os], code: r.code, tailnetDevice: r.tailnetDevice, createdAt: r.createdAt, expiresAt: r.expiresAt })); };
-  function approve(requestId, by = "you") {
+  function approve(requestId, by = "you", opts = {}) {
     sweep();
     const r = typeof requestId === "string" ? requests.get(requestId) : null;
     if (!r || r.state !== "pending") return { ok: false, code: "not_found", error: "that request is no longer waiting (it may have expired): ask the device to start again" };
@@ -164,12 +169,12 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
     if (devices.some((d) => d.publicKey === r.publicKey)) { r.state = "denied"; r.answeredAt = now(); return { ok: false, code: "already_paired", error: "that device is already paired" }; }
     const t = now();
     // BYX_DEVICES in use and this machine not in it: its device routes take that machine while the device stays paired (auth.js deviceIdentity); the console does not.
-    const d = { id: b64u(crypto.randomBytes(12)), name: r.name, os: r.os, publicKey: r.publicKey, login: r.login, tailnetDevice: r.tailnetDevice, pairedAt: t, confirmedAt: t, lastSeen: null };
+    const d = { id: b64u(crypto.randomBytes(12)), name: r.name, os: r.os, publicKey: r.publicKey, login: r.login, tailnetDevice: r.tailnetDevice, pairedAt: t, confirmedAt: t, lastSeen: null, scope: scopeOf(opts) };
     const autoAdded = isAuto(d);
     devices.push(d);
     try { save(); } catch (e) { devices.pop(); log("devices: could not save the device list: " + e.message); return { ok: false, code: "save_failed", error: "could not save the device list, so nothing was paired" }; }
     r.state = "approved"; r.deviceId = d.id; r.answeredAt = t;
-    emit({ action: "approved", name: d.name, os: d.os, who: by, tailnetDevice: d.tailnetDevice, autoAdded, res: "ok" });
+    emit({ action: "approved", name: d.name, os: d.os, scope: d.scope, who: by, tailnetDevice: d.tailnetDevice, autoAdded, res: "ok" });
     return { ok: true, device: view(d) };
   }
   function deny(requestId, by = "you") {
@@ -373,4 +378,4 @@ function createDeviceApi({ pairing, gate, readBody, sendJson, replyError, routes
   return { handle };
 }
 
-module.exports = { createDeviceApi, createPairing, windowLimit, publicKeyOf, proofText, shortCode, OS_NAMES, MAX_DEVICES, PENDING_MS, TOKEN_MS, RECONFIRM_MS, CHALLENGE_MS, TICKET_MS };
+module.exports = { SCOPES, scopeOf, createDeviceApi, createPairing, windowLimit, publicKeyOf, proofText, shortCode, OS_NAMES, MAX_DEVICES, PENDING_MS, TOKEN_MS, RECONFIRM_MS, CHALLENGE_MS, TICKET_MS };

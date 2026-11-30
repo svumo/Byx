@@ -1,8 +1,8 @@
-// Settings > Accounts > Share my setup between accounts. One tickbox: every account of Claude Code, GitHub Copilot and OpenAI Codex gets the same instructions, skills and MCP
+// Settings › Shared setup (spec 6.9, concept #prefs setSec=shared): Share my setup between accounts. One tickbox: every account of Claude Code, GitHub Copilot and OpenAI Codex gets the same instructions, skills and MCP
 // servers. Files are linked (never over something an account already has), MCP servers are passed when a chat starts, no login is ever opened. Server: v2/shared-setup.js.
 // Everything the server sends goes in as text.
 import { h, clear } from "../lib/dom.js";
-import { button, switchEl } from "../components.js";
+import { button, switchEl, card } from "../components.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { ITEMS, stateWord, summaryLine, resultLine, mcpTools, importable, itemName } from "../lib/sharedData.js";
 import { toolName } from "../lib/loginsData.js";
@@ -11,7 +11,7 @@ const URL_ = "/api/v2/shared";
 
 export function createSharedSetup() {
   let v = null, note = "", noteBad = false, busy = false, loadedAt = 0, draft = null;
-  const el = h("div", { class: "prov lg sh" });
+  const el = h("div", { class: "grp sh" });
 
   async function load(force) {
     if (busy || (!force && v && Date.now() - loadedAt < 15000)) return;
@@ -26,7 +26,8 @@ export function createSharedSetup() {
     say((r && r.error) || "That did not work.", true);
   }
 
-  const tick = (label, checked, onChange, hint) => h("label", { class: "sh-tick" }, switchEl({ checked, onChange, label }), h("span", null, h("b", null, label), hint ? h("span", { class: "sh-hint" }, hint) : null));
+  // A setting in an item row [.li]: the words on the left, the switch on the right.
+  const tick = (label, checked, onChange, hint) => h("div", { class: "li" }, h("div", { class: "li-t" }, h("b", null, label), hint ? h("small", null, hint) : null), switchEl({ checked, onChange, label }));
 
   function accountsTable() {
     if (!v.enabled || !v.accounts.length) return null;
@@ -54,20 +55,33 @@ export function createSharedSetup() {
       s.length ? h("p", { class: "set-p" }, "A server with a secret in it (an environment value or a header) goes to Claude only, which fills the secret in itself. For Copilot and Codex, add that one inside the tool.") : null);
   }
 
+  // While it is off, the section leads with why to turn it on and one clear button (recommended); the safety words follow as a reason not to wait.
+  function pitch() {
+    return h("div", { class: "sh-pitch", role: "region", "aria-label": "Turn on shared setup" },
+      h("div", { class: "sh-pitch-h" }, h("b", null, "Set up once, use it on every account"), h("span", { class: "pill p-run" }, "Recommended")),
+      h("ul", { class: "sh-pitch-l" },
+        h("li", null, "Write your instructions once and every account follows them, Claude Code, Copilot and Codex alike."),
+        h("li", null, "Your skills and MCP servers are there on every login, so a second account is ready to work, not a blank install."),
+        h("li", null, "Change something in one place and every account has it on its next chat.")),
+      h("div", { class: "sh-pitch-acts" }, button("Turn on shared setup", { variant: "primary", disabled: busy, onClick: () => send({ op: "set", enabled: true }) })),
+      h("p", { class: "sh-pitch-safe" }, "Safe to try: it never touches a login, never replaces a file an account already has, and turning it off removes only the links it made."));
+  }
+
   function draw() {
     clear(el);
-    if (!v) { return; }
+    el.append(h("h3", null, "Share my setup between accounts"));
+    if (!v) { el.append(h("p", { class: "d" }, "Loading…")); return; }
     if (v.failed) { el.append(h("p", { class: "prov-note prov-note--bad", role: "status" }, "Could not load the shared setup from the server.")); return; }
-    el.append(
-      h("h2", { class: "set-h" }, "Share my setup between accounts"),
-      h("p", { class: "set-p" }, "Tick this and every account, whichever tool it is, starts with the same instructions, skills and MCP servers, so a second login is not a blank install. It never touches a login, never replaces a file an account already has, and untick removes only the links it made. Chat history is not shared: each tool keeps its own. To bring a conversation across, use Carry on in a new chat."),
-      tick("Share my setup between accounts", v.enabled, (on) => send({ op: "set", enabled: on }), summaryLine(v)));
+    if (!v.enabled) el.append(pitch());
+    else el.append(h("p", { class: "d" }, "Every account, whichever tool it is, starts with the same instructions, skills and MCP servers. It never touches a login, never replaces a file an account already has, and turning it off removes only the links it made."));
+    el.append(h("p", { class: "d" }, "Chat history is not shared: to bring a conversation across, use Carry on in a new chat."));
+    const rows = [tick("Same instructions, skills and MCP servers on every account", v.enabled, (on) => send({ op: "set", enabled: on }), summaryLine(v))];
     if (v.enabled) {
-      el.append(h("div", { class: "sh-items" }, ...ITEMS.map((i) => tick(i.label, !!v.items[i.key], (on) => send({ op: "set", items: { [i.key]: on } }), i.hint + (i.key !== "mcp" && v.sources[i.key] !== undefined ? "  (" + (typeof v.sources[i.key] === "number" ? v.sources[i.key] + " in the shared folder" : v.sources[i.key] ? "file found" : "no file yet") + ")" : "")))),
-        h("div", { class: "kv" }, h("span", null, "Shared folder"), h("b", { class: "mono" }, v.dir)),
-        accountsTable(), v.items.instructions ? instructionsBox() : null, mcpBox(),
-        h("div", { class: "prov-btns" }, button("Check again", { variant: "ghost", disabled: busy, onClick: () => send({ op: "recheck" }) })));
+      rows.push(...ITEMS.map((i) => tick(i.label, !!v.items[i.key], (on) => send({ op: "set", items: { [i.key]: on } }), i.hint + (i.key !== "mcp" && v.sources[i.key] !== undefined ? "  (" + (typeof v.sources[i.key] === "number" ? v.sources[i.key] + " in the shared folder" : v.sources[i.key] ? "file found" : "no file yet") + ")" : ""))),
+        h("div", { class: "li" }, h("div", { class: "li-t" }, h("b", null, "Shared folder"), h("small", { class: "mono" }, v.dir)), button("Check again", { variant: "ghost", disabled: busy, onClick: () => send({ op: "recheck" }) })));
     }
+    el.append(card(rows, { list: true }));
+    if (v.enabled) el.append(...[accountsTable(), v.items.instructions ? instructionsBox() : null, mcpBox()].filter(Boolean));
     if (note) el.append(h("div", { class: "prov-note" + (noteBad ? " prov-note--bad" : ""), role: "status" }, note));
   }
   draw();

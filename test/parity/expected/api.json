@@ -69,7 +69,11 @@
    "projects": [
     "empty array"
    ],
-   "root": "string"
+   "root": "string",
+   "roots": [
+    "array of",
+    "string"
+   ]
   }
  },
  "/api/library": {
@@ -137,6 +141,7 @@
   "type": "application/json",
   "body": {
    "available": "boolean",
+   "folder": "string",
    "head": "string",
    "hubs": [
     "empty array"
@@ -174,13 +179,24 @@
      "default": "boolean",
      "folder": "string",
      "id": "string",
+     "installed": "boolean",
      "kind": "string",
      "label": "string",
+     "org": "string",
      "removable": "boolean",
-     "source": "string"
+     "sameAs": [
+      "empty array"
+     ],
+     "signedIn": "boolean",
+     "source": "string",
+     "who": "string"
     }
    ],
+   "found": [
+    "empty array"
+   ],
    "ok": "boolean",
+   "os": "string",
    "tools": {
     "claude": "found or not, with the error when not",
     "codex": "found or not, with the error when not",

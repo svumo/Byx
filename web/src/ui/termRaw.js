@@ -2,13 +2,13 @@
 // (the protocol the current console uses: out / hello / state / exit / gone from the server, in / resize to it).
 // xterm.js is loaded the first time the tab is opened, from /vendor/xterm (served by the same gated static handler).
 import { h } from "../lib/dom.js";
-import { getCsrf, setCsrf } from "../lib/socket.js";
-import { openSocket } from "../lib/transport.js";
+import { icon } from "../lib/icons.js";
+import { localNet } from "../lib/net.js";
+import { perFrame, layoutDrag } from "../lib/frame.js";
 import { createSwipe, wheelSeq } from "../lib/termTouch.js";
-import { keyHandler } from "../lib/termKeys.js";
+import { keyHandler, keyTap, miniWrites, TERM_KEYS } from "../lib/termKeys.js";
 import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
 
-const KEYS = [["Esc", "\x1b"], ["Tab", "\t"], ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["Enter", "\r"], ["Ctrl+C", "\x03"]];
 let loading = null;
 // On a phone or tablet, focusing xterm raises the on-screen keyboard. The key buttons and tab switches must not do that: the keyboard opens only when the person taps the screen themselves.
 const touchOnly = () => { try { return !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches && !window.matchMedia("(any-pointer: fine)").matches); } catch { return false; } };
@@ -22,15 +22,34 @@ function loadXterm() {
 }
 
 /** opts.attach(id, images) -> Promise<paths>: the page's way to have the server save pasted pictures (v2_term_attach_image). Without it, paste is text only. */
-export function createRawTerm({ attach } = {}) {
+/** opts.net: where the terminal's socket goes (lib/net.js: this computer's engine, or a Linked Server for a chat there). opts.readOnly() -> "" or why typing is off here
+ * (a device the Server made Read only: the stream shows, keystrokes and resizes are not sent; the Server refuses them anyway). */
+export function createRawTerm({ attach, net = localNet, readOnly = () => "" } = {}) {
+  let sockCsrf = "";      // the CSRF token this socket was given (a Linked Server gives each device socket its own)
   let sock = null, term = null, fit = null, ro = null, retry = 0, curId = null, gen = 0, cancelOpen = () => {}, misses = 0;
   const msg = h("div", { class: "raw-msg" }, "Opens when you choose this tab.");
   let noteT = 0;          // a short status line in the strip at the top (the chat's flash line is not visible on this tab)
   const note = (t, ms) => { clearTimeout(noteT); if (!t) { msg.hidden = true; return; } msg.hidden = false; msg.textContent = t; if (ms) noteT = setTimeout(() => { msg.hidden = true; }, ms); };
   const screen = h("div", { class: "raw-screen" });
-  const send = (o) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify(o.type === "in" ? { ...o, csrf: getCsrf() } : o)); };      // keystrokes carry the per-session CSRF token
-  const keys = h("div", { class: "raw-keys" }, ...KEYS.map(([label, seq]) => h("button", { type: "button", class: "btn raw-key", onMousedown: (e) => e.preventDefault(), onClick: () => { send({ type: "in", data: seq }); if (term && !touchOnly()) term.focus(); } }, label)));
-  const el = h("div", { class: "raw" }, msg, screen, keys);
+  const send = (o) => {
+    if ((o.type === "in" || o.type === "resize") && readOnly()) { if (o.type === "in") note(readOnly(), 4000); return; }
+    if (sock && sock.readyState === 1) sock.send(JSON.stringify(o.type === "in" ? { ...o, csrf: sockCsrf || net.getCsrf() } : o));      // keystrokes carry the CSRF token
+  };
+  // The 12 terminal keys (spec 6.14, the table in lib/termKeys.js): one write per tap, and the focus stays where it was (the terminal on a desktop; no keyboard pop-up on a phone).
+  const keepFocus = () => { if (term && !touchOnly() && !(mini && mini.contains(document.activeElement))) term.focus(); };
+  const keys = h("div", { class: "pkeys", role: "group", "aria-label": "Terminal keys" },
+    ...TERM_KEYS.map((k) => h("button", { type: "button", class: "pkey", "aria-label": k.aria, title: k.aria, ...keyTap(k.seq, (d) => send({ type: "in", data: d }), keepFocus) }, k.label)));
+  // The mini composer (phone): what is typed here goes into the terminal, then Enter. It keeps its focus, so the next line can be typed at once.
+  const miniIn = h("input", { class: "raw-mini-in", type: "text", placeholder: "Type into the terminal", "aria-label": "Type into the terminal", autocomplete: "off", autocapitalize: "off", spellcheck: "false", enterkeyhint: "send" });
+  let miniT = 0;
+  const miniSend = () => {
+    const w = miniWrites(miniIn.value); miniIn.value = "";
+    clearTimeout(miniT); send({ type: "in", data: w[0] });
+    if (w.length > 1) miniT = setTimeout(() => send({ type: "in", data: w[1] }), 60);      // Enter as its own write, a moment later
+  };
+  const mini = h("form", { class: "raw-mini", onSubmit: (e) => { e.preventDefault(); miniSend(); } }, miniIn,
+    h("button", { type: "submit", class: "send sendbtn", "aria-label": "Send to the terminal", title: "Send to the terminal", onMousedown: (e) => e.preventDefault() }, icon("send", 16)));
+  const el = h("div", { class: "raw" }, msg, screen, h("div", { class: "raw-dock" }, keys, mini));
   touchScroll();
 
   // A swipe scrolls. Claude's own screen (alternate buffer + mouse tracking): send it wheel events, as a mouse wheel does. Otherwise scroll xterm's scrollback.
@@ -61,15 +80,15 @@ export function createRawTerm({ attach } = {}) {
   function connect(id, g) {
     if (g !== gen || !term) return;
     // lib/transport.js: at once on a Server; after a one-time ticket in Byx Desktop, so a socket that arrives after the tab moved on is closed unused.
-    cancelOpen = openSocket("/term-ws?id=" + encodeURIComponent(id), (s) => { if (g !== gen || !term) { try { s.close(); } catch { /* ignore */ } return; } misses = 0; wire(s, id, g); },
-      () => { if (g === gen && term) { note("Cannot reach the engine. Trying again..."); retry = setTimeout(() => connect(id, g), Math.min(2000 + misses++ * 1000, 8000)); } });
+    cancelOpen = net.openSocket("/term-ws?id=" + encodeURIComponent(id), (s) => { if (g !== gen || !term) { try { s.close(); } catch { /* ignore */ } return; } misses = 0; wire(s, id, g); },
+      () => { if (g === gen && term) { note(net.remote ? "Cannot reach the Server. Trying again..." : "Cannot reach the engine. Trying again..."); retry = setTimeout(() => connect(id, g), Math.min(2000 + misses++ * 1000, 8000)); } });
   }
   function wire(s, id, g) {
     sock = s;
     sock.onopen = () => { msg.hidden = true; send({ type: "resize", cols: term.cols, rows: term.rows }); };
     sock.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch { return; }
-      if (m.type === "csrf") setCsrf(m.token);
+      if (m.type === "csrf") { sockCsrf = typeof m.token === "string" ? m.token : ""; net.setCsrf(m.token); }
       else if (m.type === "hello") { term.reset(); send({ type: "resize", cols: term.cols, rows: term.rows }); }
       else if (m.type === "out") term.write(m.data);
       else if (m.type === "exit") term.write("\r\n\x1b[2m[terminal ended]\x1b[0m\r\n");
@@ -102,7 +121,8 @@ export function createRawTerm({ attach } = {}) {
         }, true);
         term.attachCustomKeyEventHandler(keyHandler((d) => send({ type: "in", data: d })));      // Shift/Ctrl/Alt+Enter: a newline (ESC CR), not xterm's plain CR
         refit(); term.onData((d) => send({ type: "in", data: d })); term.onResize((s) => send({ type: "resize", cols: s.cols, rows: s.rows }));
-        ro = new ResizeObserver(refit); ro.observe(screen);
+        // a size change refits once a frame, and not at all while a layout drag lasts (lib/frame.js): one refit when it ends, so the server and claude redraw once
+        const onSize = perFrame(() => layoutDrag.after(refit)); ro = new ResizeObserver(() => onSize.push()); ro.observe(screen);
         msg.textContent = "Connecting..."; connect(id, g);
       }).catch((e) => { if (g === gen) { msg.hidden = false; msg.textContent = "Could not load the terminal viewer: " + e.message; } });
     },

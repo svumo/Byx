@@ -154,15 +154,17 @@ function createPasskeys({ file, now = Date.now, log = () => {}, onEvent = () => 
     d.credentials.push({ id, name, alg: v.alg, spki: v.spki.toString("base64"), signCount: v.signCount, createdAt: new Date(now()).toISOString() });
     save(d); log("passkey: registered \"" + name + "\" (" + d.credentials.length + " total)"); emit({ type: "passkey_registered", ident: who, name, count: d.credentials.length }); return { name };
   }
-  function authOptions(who, ctx) {
+  // kind: what the challenge is for. "get" is signing in at /unlock; stepup.js confirmPasskey mints "confirm:<purpose>" (approving one Byx Desktop's link), so an
+  // assertion made for one action can never be spent on another, nor on a sign-in.
+  function authOptions(who, ctx, kind = "get") {
     const l = list(); if (!l.length) throw new Error("no passkeys registered");
-    return { challenge: mint("get", who), rpId: ctx.rpId, timeout: 120000, userVerification: "required", allowCredentials: l.map((c) => ({ type: "public-key", id: c.id })) };
+    return { challenge: mint(kind, who), rpId: ctx.rpId, timeout: 120000, userVerification: "required", allowCredentials: l.map((c) => ({ type: "public-key", id: c.id })) };
   }
-  function authenticate(who, body, ctx) {
+  function authenticate(who, body, ctx, kind = "get") {
     const d = load(); if (!d) throw new Error("no passkeys registered");
     const r = body && body.response; if (!r || ["clientDataJSON", "authenticatorData", "signature"].some((k) => typeof r[k] !== "string") || typeof body.id !== "string") throw new Error("bad request");
     const cd = unb64u(r.clientDataJSON); let challenge; try { challenge = JSON.parse(cd.toString("utf8")).challenge; } catch { throw new Error("bad clientDataJSON"); }
-    take(challenge, "get", who);
+    take(challenge, kind, who);
     const cred = d.credentials.find((c) => c.id === body.id); if (!cred) throw new Error("unknown passkey");
     const v = verifyAssertion({ clientDataJSON: cd, authenticatorData: unb64u(r.authenticatorData), signature: unb64u(r.signature) }, cred, { challenge, origins: ctx.origins, rpId: ctx.rpId });
     cred.signCount = v.signCount; cred.lastUsed = new Date(now()).toISOString();

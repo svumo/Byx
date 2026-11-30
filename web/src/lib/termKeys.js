@@ -13,6 +13,41 @@ export function keySeq(e) {
 }
 
 /**
+ * The 12 terminal keys over the box on the Terminal tab (spec 6.14), in reading order of their 6 x 2 grid: label (what the key shows),
+ * seq (the bytes it types into the terminal) and aria (the name a screen reader says).
+ */
+export const TERM_KEYS = Object.freeze([
+  { label: "Esc", seq: "\x1b", aria: "Escape" },
+  { label: "Tab", seq: "\t", aria: "Tab" },
+  { label: "⇧Tab", seq: "\x1b[Z", aria: "Shift Tab" },
+  { label: "Ctrl C", seq: "\x03", aria: "Control C" },
+  { label: "1", seq: "1", aria: "1" },
+  { label: "2", seq: "2", aria: "2" },
+  { label: "←", seq: "\x1b[D", aria: "Left arrow" },
+  { label: "↑", seq: "\x1b[A", aria: "Up arrow" },
+  { label: "↓", seq: "\x1b[B", aria: "Down arrow" },
+  { label: "→", seq: "\x1b[C", aria: "Right arrow" },
+  { label: "3", seq: "3", aria: "3" },
+  { label: "⏎", seq: "\r", aria: "Enter" },
+].map((k) => Object.freeze(k)));
+
+/**
+ * The event handlers of one terminal key button. A tap fires pointerdown, mousedown and click: the presses only keep the focus where it is
+ * (preventDefault, so the tap neither moves the focus to the button nor raises the on-screen keyboard), and only click sends, once.
+ * Enter or Space on a focused key is a click too. keep() runs after the send (the view puts the focus back on the terminal there).
+ */
+export function keyTap(seq, send, keep = () => {}) {
+  const hold = (e) => { if (e && e.preventDefault) e.preventDefault(); };
+  return { onPointerdown: hold, onMousedown: hold, onClick: () => { send(seq); keep(); } };
+}
+
+/** What the mini composer of the Terminal tab types for its text: the text, then Enter as its own write (a CR in the same write would be read as part of a paste). Empty text is just Enter. */
+export function miniWrites(text) {
+  const t = String(text == null ? "" : text).replace(/\r?\n/g, NEWLINE_SEQ);
+  return t ? [t, "\r"] : ["\r"];
+}
+
+/**
  * A handler for xterm's attachCustomKeyEventHandler. A mapped key is sent once on keydown (send(seq)) and kept from xterm.js on every event type
  * (keydown, keypress, keyup), so xterm.js does not send its own CR as well. Returns false for a mapped key, true for every other key.
  */

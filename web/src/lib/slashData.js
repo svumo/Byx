@@ -1,5 +1,12 @@
 // The / menu and the / guard of the chat composer (DOM-free, unit-tested in node). The catalogue is lib/slashCatalog.js.
 import { ROWS } from "./slashCatalog.js";
+import { featureOn } from "./features.js";
+
+/** Claude Code's own /btw: a side question the running chat answers without stopping its turn (owner, 2026-11-29: public, done natively; it is typed into
+ * the chat's own terminal like any command). Not in the version-pinned catalogue: it is offered through lib/features.js featureOn("btw"). */
+export const BTW_ROW = Object.freeze({ tool: "claude", name: "/btw", aliases: [], args: "<question>", what: "Ask about this chat without interrupting it", kind: "turn", tr: "passArg", note: "Claude answers on the side; the turn carries on.", p: 1, argReq: true, btw: true });
+/** Is this message a /btw side question (it goes in at once, even while a turn runs)? */
+export const isBtw = (text) => /^\/btw\s+\S/.test(String(text || "").trim());
 
 const TOOL = { cl: "claude", co: "codex", cp: "copilot" };
 /** The tool a chat runs, from its account kind: "claude" | "codex" | "copilot" (glm and custom providers run in Claude Code). */
@@ -31,6 +38,7 @@ export function slashAt(text, caret) {
 export function slashRows(tool, skills = []) {
   const rows = catalogue(tool).filter((r) => r.tr !== "hide" && !/^Alias of /.test(r.what));      // an alias row is found through its command's aliases
   if (tool === "claude") {
+    if (featureOn("btw", null) && !rows.some((r) => r.name === BTW_ROW.name)) rows.push({ ...BTW_ROW });
     const have = new Set(rows.map((r) => r.name));
     for (const s of skills || []) {
       const name = "/" + String((s && (s.name || s.id)) || "").trim();
@@ -56,6 +64,13 @@ export function filterSlash(rows, query) {
   return rows.map((r) => ({ r, s: score(r) })).filter((x) => x.s >= 0).sort((a, b) => a.s - b.s || a.r.p - b.r.p || a.r.name.localeCompare(b.r.name)).map((x) => x.r);
 }
 
+/** The / menu's groups (spec 6.3): the tool's own commands, then the person's skills. rows: filterSlash's answer (its order is kept inside a group). */
+export function slashGroups(tool, rows) {
+  const label = { claude: "Claude Code", codex: "Codex", copilot: "Copilot CLI" }[tool] || String(tool || "Commands");
+  const cmds = (rows || []).filter((r) => !r.skill), skills = (rows || []).filter((r) => r.skill);
+  return [cmds.length && { key: "cmd", title: label, rows: cmds }, skills.length && { key: "skill", title: "Your skills", rows: skills }].filter(Boolean);
+}
+
 /** The label of a row's badge in the menu. */
 export function badgeOf(r) {
   if (r.skill) return { text: "Skill", tone: "skill" };
@@ -71,13 +86,14 @@ export function badgeOf(r) {
  *  with a command (they are written in front of the text, so the command would no longer start the message). An unknown /word (a custom command or skill) goes through.
  * -> { ok: true } | { ok: false, why, terminal?: true }
  */
-export function checkSlash(tool, text, { images = 0 } = {}) {
+export function checkSlash(tool, text, { images = 0, files = 0 } = {}) {
   const t = String(text || "").trim();
   const m = /^\/([\w:.\-]+)(?:\s+([\s\S]*))?$/.exec(t);
   if (!m) return { ok: true };
   const name = "/" + m[1], args = (m[2] || "").trim();
   if (images > 0) return { ok: false, why: "A " + name + " command cannot carry pictures. Send the pictures in a message of their own." };
-  const r = catalogue(tool).find((x) => x.name === name || x.aliases.includes(name));
+  if (files > 0) return { ok: false, why: "A " + name + " command cannot carry files. Send the files in a message of their own." };
+  const r = catalogue(tool).find((x) => x.name === name || x.aliases.includes(name)) || (tool === "claude" && name === BTW_ROW.name ? BTW_ROW : null);
   if (!r) return { ok: true };
   if (r.tr === "hide") return { ok: false, why: name + " is not sent from the chat" + (r.note ? ": " + r.note : ".") };
   if (r.tr === "block") return { ok: false, terminal: true, why: name + " opens a full-screen menu in the terminal. Use it in the Terminal tab." };

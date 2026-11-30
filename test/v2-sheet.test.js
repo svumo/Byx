@@ -9,12 +9,14 @@ test("the header's details button is on every width (desktop header and phone he
   const s = viewSource("termView");
   assert.ok(/const panelBtn = h\("button", \{ class: "iconbtn"/.test(s), "one button, no only-wide class");
   const uses = s.match(/\bpanelBtn\b/g) || [];
-  assert.ok(uses.length >= 3, "defined once, used in the phone header and the desktop header");
+  // R7 (spec 6.3): the desktop header's details button is the text button "Details" / "Hide details"; the phone header keeps the icon button
+  assert.ok(uses.length >= 2, "defined once, used in the phone header");
+  assert.match(s, /det \? "Hide details" : "Details"/, "the desktop header has Details / Hide details");
   assert.ok(!/only-wide/.test(s), "nothing in the chat header hides it on narrow screens");
 });
 
 test("below 1100px the panel opens as a fixed slide-over with a scrim and a close button; Esc, the scrim and the X close it; another chat closes it", () => {
-  const css = read("app.css"), app = read("app.js");
+  const css = read("details.css"), app = read("app.js");
   const m = /@media \(max-width: 1099px\) \{[^}]*\.app--sheet \.panel \{[^}]*position: fixed[^}]*\}/.exec(css);
   assert.ok(m, "a .app--sheet .panel rule inside the 1099px media query");
   assert.match(css, /\.app--sheet \.pn-scrim \{ display: block/); assert.match(css, /\.app--sheet \.panel-x \{ display: inline-flex/);
@@ -24,6 +26,6 @@ test("below 1100px the panel opens as a fixed slide-over with a scrim and a clos
 });
 
 test("the panel tabs fit the default 340px panel (a narrower one scrolls them): the tab row never overflows the page", () => {
-  const css = read("app.css");
+  const css = read("details.css");
   assert.match(css, /\.panel-tabs \{[^}]*overflow-x: auto/); assert.match(css, /\.ptab \{[^}]*flex: none/);
 });

@@ -1,4 +1,4 @@
-// The account table as the server sends it (GET /api/v2/accounts: id, kind, label, color, default; the table itself lives in accounts.js
+// The account table as the server sends it (GET /api/v2/accounts: id, kind, label, color, default, and who: the email a login is signed in as when its folder says so; the table itself lives in accounts.js
 // at the server root: the Claude config folders from BYX_ACCOUNTS or data/accounts.json, plus "default" for Claude's own default, Copilot CLI, Codex CLI, any further Copilot or Codex logins, and providers added in Settings).
 // Loaded once at boot, before the first screen is drawn, so every screen reads the same list.
 // If the server cannot be reached the last good copy (localStorage) or a built-in list is used, so the app always starts.
@@ -22,6 +22,8 @@ const clean = (rows) => (Array.isArray(rows) ? rows : []).filter((r) => r && typ
   .map((r) => {
     const kind = r.kind === "copilot" || r.kind === "codex" || r.kind === "api" ? r.kind : "claude";
     const out = { id: r.id, kind, label: typeof r.label === "string" && r.label ? r.label.slice(0, 40) : r.id, color: typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : FALLBACK_COLOR, default: !!r.default };
+    if (kind !== "api" && typeof r.who === "string" && r.who) out.who = r.who.slice(0, 200);      // the email (or user name) the login is signed in as, to tell two accounts of one tool apart
+    if ((kind === "copilot" || kind === "codex") && r.installed === false) out.installed = false;      // its CLI is not on the engine's machine (v2/account-store.js markInstalled): New chat leaves it out
     if (kind === "api") {      // a provider added in Settings: the model names it offers
       out.models = r.models && typeof r.models === "object" ? { haiku: String(r.models.haiku || ""), sonnet: String(r.models.sonnet || ""), opus: String(r.models.opus || "") } : {};
       out.modelList = (Array.isArray(r.modelList) ? r.modelList : []).filter((m) => typeof m === "string" && m).slice(0, 300);
@@ -32,9 +34,14 @@ const clean = (rows) => (Array.isArray(rows) ? rows : []).filter((r) => r && typ
 /** Replace the list (tests call this directly; boot calls it with the server's answer). */
 export function setAccounts(rows) { list = clean(rows); }
 
-/** [{ id, kind, label, color, default }] in the server's order. */
+/** [{ id, kind, label, color, default, who? }] in the server's order. */
+/** The email (or user name) an account is signed in as, "" when not known. */
+export const accountWho = (id) => (list.find((a) => a.id === id) || {}).who || "";
 export const accountList = () => list;
 export const accountIds = () => list.map((a) => a.id);
+/** The accounts New chat may offer: every one but a Copilot or Codex account whose CLI is not installed on the engine's machine (Settings › Accounts shows those as
+ *  "Not installed", with the install command). A chat already running on one keeps its name and colour from accountList(). */
+export const startableAccounts = () => list.filter((a) => a.installed !== false);
 export const accountColor = (id) => (list.find((a) => a.id === id) || { color: FALLBACK_COLOR }).color;
 /** "claude", "copilot", "codex" or "api"; "" for an id that is not in the table. */
 export const accountKind = (id) => (list.find((a) => a.id === id) || { kind: "" }).kind;
@@ -54,8 +61,8 @@ export const modelKind = (id) => { const k = accountKind(String(id || "")); retu
 export const isKnownAccount = (id) => list.some((a) => a.id === id);
 /** The account new chats start on: the one the server marks default, else the first. "" while the list is empty. */
 export const defaultAccountId = () => (list.find((a) => a.default) || list[0] || { id: "" }).id;
-/** A remembered choice (localStorage) if it is still an account, else the default. */
-export const accountOrDefault = (id) => (isKnownAccount(id) ? id : defaultAccountId());
+/** A remembered choice (localStorage) if it is still an account New chat can start on, else the default (a remembered Copilot account whose CLI is gone is not). */
+export const accountOrDefault = (id) => (startableAccounts().some((a) => a.id === id) ? id : defaultAccountId());
 
 // Last resort when the server cannot be asked and nothing was saved: the same default the server has (accounts.js at the server
 // root is the source of truth; test/accounts.test.js fails if this copy drifts from it).

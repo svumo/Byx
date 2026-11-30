@@ -1,5 +1,5 @@
 // Byx Desktop (B14): a text caret blinking in a focused box (New chat's composer) keeps the window repainting about twice a second, about 3.7% CPU
-// with nothing happening. After CARET_IDLE_MS with no key, click or focus change, the page gets the class "caret-idle", and app.css stops the blink
+// with nothing happening. After CARET_IDLE_MS with no key, click or focus change, the page gets the class "caret-idle", and shell.css stops the blink
 // (caret-animation: manual: the caret stays on screen, it just stops blinking). Any key, click or focus change takes the class off again. Webviews that
 // do not know caret-animation ignore it and blink as before.
 export const CARET_IDLE_MS = 5000;

@@ -2,8 +2,8 @@
 // so the chat page renders both CLIs with no Copilot-specific code. Plus usage(): context size, window and session cost.
 // Mapping and edge cases: research ticket #117 (branch research/copilot-items); cost fields: #115 (branch research/copilot-cost).
 // Observed with copilot 1.0.114. Never forwarded: model.*, instruction.*, system.message, session.usage_* bodies (up to ~17 KB a line).
-import { MAX_COMPACT, MAX_RESULT, strBase as base, clampInput, cleanStr as clean, clip, createNormalizer as makeNormalizer, first, str, textBlocks, toolLabel as claudeLabel, ts } from "./base.ts";
-import type { Block, Hooks, J, Normalizer, Store } from "./base.ts";
+import { MAX_COMPACT, MAX_RESULT, strBase as base, clampInput, cleanStr as clean, clip, createNormalizer as makeNormalizer, first, str, textBlocks, toolLabel as claudeLabel, ts, withImages } from "./base.ts";
+import type { Block, Hooks, J, Normalizer, ReaderOptions, Store } from "./base.ts";
 
 // A short label for a Copilot tool call. Copilot names its tools in lower case (view, create, edit, powershell, grep, glob, task ...).
 export function toolLabel(r: J): string {
@@ -28,10 +28,15 @@ function decisionFor(kind: unknown, allowAll: boolean): "once" | "session" | "de
   return null;
 }
 
-function copilotHooks(s: Store): Hooks {
+// A tool's pictures (copilot 1.0.114, a view of a .png): the bytes come first, on their own line, session.binary_asset { assetId: "sha256:...", type: "image", mimeType,
+// data: base64 }, and the tool.execution_complete right after names them in result.binaryResultsForLlm [{ type: "image", assetId }]. The newest few assets are kept
+// until a result names them (only when the reader has somewhere to save pictures); an asset no result names is never saved.
+const KEEP_ASSETS = 4;
+
+function copilotHooks(s: Store, opts: ReaderOptions = {}): Hooks {
   const seen = new Set<string>();
   let allowAll = false, lastMainHadTools = false, lastUserAt = 0, model: string | null = null;
-  const turns = new Map<string, string>(), reqs = new Map<string, string>(), decisions = new Map<string, string>();
+  const turns = new Map<string, string>(), reqs = new Map<string, string>(), decisions = new Map<string, string>(), assets = new Map<string, { data: unknown; mediaType: unknown }>();
   let ctx: { tokens: number; window: number; model: string | null } | null = null, nanoBase = 0, nanoSince = 0, premium = 0, priced = true;
   const touch = s.touch;
 
@@ -66,7 +71,9 @@ function copilotHooks(s: Store): Hooks {
   function toolComplete(d: J): void {
     const id = str(d.toolCallId), ok = d.success !== false;
     const text = ok ? str(d.result && d.result.content) : str((d.error && d.error.message) || (d.result && d.result.content) || "failed");
-    const res: J = { text: clip(text, MAX_RESULT), isError: !ok, decision: decisions.get(id) || null };
+    const named: J[] = d.result && Array.isArray(d.result.binaryResultsForLlm) ? d.result.binaryResultsForLlm.filter((b: J) => b && b.type === "image") : [];
+    const pics = named.map((b: J) => assets.get(str(b.assetId)) || { data: null, mediaType: b.mimeType });      // a picture whose bytes were not kept is counted, not shown
+    const res: J = withImages({ text: clip(text, MAX_RESULT), isError: !ok, decision: decisions.get(id) || null }, pics, opts.image);      // its pictures by file name (base.ts resultImages)
     if (text.length > MAX_RESULT) res.truncated = true;
     s.setBlock(id, (b) => ({ ...b, status: ok ? "done" : "error", result: res }));
   }
@@ -101,6 +108,9 @@ function copilotHooks(s: Store): Hooks {
           const mid = "tool-" + id; s.tools.set(id, mid);
           touch({ type: "message", id: mid, role: "assistant", at: ts(j), sidechain: !!turns.get(str(d.turnId)), blocks: [toolBlock({ toolCallId: id, name: d.toolName, arguments: d.arguments, toolTitle: d.toolTitle })] }); return;
         }
+        case "session.binary_asset":
+          if (opts.image && d.type === "image" && typeof d.data === "string" && d.assetId) { assets.delete(str(d.assetId)); assets.set(str(d.assetId), { data: d.data, mediaType: d.mimeType }); while (assets.size > KEEP_ASSETS) assets.delete(assets.keys().next().value!); }
+          return;
         case "tool.execution_complete": return toolComplete(d);
         case "permission.requested": if (d.requestId && d.permissionRequest && d.permissionRequest.toolCallId) reqs.set(str(d.requestId), str(d.permissionRequest.toolCallId)); return;
         case "permission.completed": {
@@ -128,5 +138,5 @@ function copilotHooks(s: Store): Hooks {
   };
 }
 
-/** A reader for one Copilot events.jsonl: push(bytes) -> items that changed, flush, reset, items(), title (always null), errors, usage(). */
-export function createNormalizer(): Normalizer { return makeNormalizer(copilotHooks); }
+/** A reader for one Copilot events.jsonl: push(bytes) -> items that changed, flush, reset, items(), title (always null), errors, usage(). opts.image: where a tool's pictures are saved (base.ts resultImages). */
+export function createNormalizer(opts: ReaderOptions = {}): Normalizer { return makeNormalizer((s) => copilotHooks(s, opts)); }

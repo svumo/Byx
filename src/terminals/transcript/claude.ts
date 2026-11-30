@@ -1,8 +1,8 @@
 // Claude Code transcript lines (the <session id>.jsonl a real terminal writes) -> the item stream (base.ts does the reading; this is what Claude Code's lines mean).
 // Built from one real capture (test/fixtures/v2-term/); compaction lines are handled from Claude Code's documented names and are not
 // covered by a live capture (their fixture is synthetic).
-import { MAX_COMPACT, MAX_RESULT, clampInput, clean, clip, createNormalizer as makeNormalizer, textBlocks, toolLabel, ts } from "./base.ts";
-import type { Block, Hooks, J, Normalizer, Store } from "./base.ts";
+import { MAX_COMPACT, MAX_RESULT, clampInput, clean, clip, createNormalizer as makeNormalizer, textBlocks, toolLabel, ts, withImages } from "./base.ts";
+import type { Block, Hooks, J, Normalizer, ReaderOptions, Store } from "./base.ts";
 
 export { mergeMarkers, snapshot, contextStats, contextWindowFor, toolLabel, clampInput, textBlocks } from "./base.ts";
 
@@ -10,6 +10,12 @@ function resultText(c: unknown): string {
   if (typeof c === "string") return c;
   if (!Array.isArray(c)) return "";
   return c.map((b: J) => (b && b.type === "text" ? String(b.text || "") : b && b.type === "image" ? "[image]" : "")).filter(Boolean).join("\n");
+}
+// The pictures in a tool_result's content: Claude Code writes an image block { type: "image", source: { type: "base64", media_type, data } } for a Read of a picture and for
+// an MCP tool's screenshot. A source of any other kind (a synced record's byx-image, sync-redact.js) has no bytes here and stays "[image]" in the text.
+function resultPictures(c: unknown): { data: unknown; mediaType: unknown }[] {
+  if (!Array.isArray(c)) return [];
+  return c.filter((b: J) => b && b.type === "image" && b.source && b.source.type === "base64").map((b: J) => ({ data: b.source.data, mediaType: b.source.media_type }));
 }
 // permissionDecision on the tool_result line: { decision:"accept", grantScope:"once" } -> "once" | "session" | "denied" | null
 export function decisionOf(d: unknown): "once" | "session" | "denied" | null {
@@ -21,7 +27,7 @@ export function decisionOf(d: unknown): "once" | "session" | "denied" | null {
 }
 const usageOf = (u: J | null | undefined) => (u && typeof u === "object" ? { input: u.input_tokens || 0, output: u.output_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0, cacheRead: u.cache_read_input_tokens || 0 } : null);
 
-function claudeHooks(s: Store): Hooks {
+function claudeHooks(s: Store, opts: ReaderOptions = {}): Hooks {
   const seen = new Set<string>();
   let title: string | null = null;
   const touch = s.touch;
@@ -41,7 +47,7 @@ function claudeHooks(s: Store): Hooks {
           blocks.push(blk);
         }
         else if (b.type === "tool_result") {
-          const res: J = { text: clip(resultText(b.content), MAX_RESULT), isError: !!b.is_error, decision: decisionOf(j.permissionDecision) };
+          const res: J = withImages({ text: clip(resultText(b.content), MAX_RESULT), isError: !!b.is_error, decision: decisionOf(j.permissionDecision) }, resultPictures(b.content), opts.image);      // its pictures by file name (base.ts resultImages)
           if (resultText(b.content).length > MAX_RESULT) res.truncated = true;
           const home = s.tools.get(b.tool_use_id), msg = home && s.byId.get(home);
           const blk = msg && msg.blocks && msg.blocks.find((x) => x.type === "tool_use" && x.id === b.tool_use_id);
@@ -98,5 +104,5 @@ function claudeHooks(s: Store): Hooks {
   };
 }
 
-/** A reader for one Claude Code transcript: push(bytes) -> items that changed, flush, reset, items(), title, errors. */
-export function createNormalizer(): Normalizer { return makeNormalizer(claudeHooks); }
+/** A reader for one Claude Code transcript: push(bytes) -> items that changed, flush, reset, items(), title, errors. opts.image: where a tool's pictures are saved (base.ts resultImages). */
+export function createNormalizer(opts: ReaderOptions = {}): Normalizer { return makeNormalizer((s) => claudeHooks(s, opts)); }

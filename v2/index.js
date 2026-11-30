@@ -12,20 +12,22 @@ const { isInside } = require("../paths");
 const { isDesktop } = require("../src/profile.ts");             // the desktop profile keeps its own things under the data folder (src/platform/dirs.ts)
 const PLAT_DIRS = () => require("../src/platform/index.ts").defaultDirs(process.env);
 const { discoverSkills } = require("./skills");
-const { createSettings } = require("./settings");
+const { createSettings, archivedTerms } = require("./settings");
 const { createPrompts } = require("./prompts");
 const { createPush } = require("./push");
 const { createBridge } = require("./terminal-bridge");
+const { imagesDirOf, moveStrayImages } = require("../src/terminals/imagesDir.ts");
 const { createFiles, protectedDirs } = require("./files");
 const { createChangelog } = require("./changelog");           // What's new page data (scripts/gen-changelog.js writes it)
 const { createSecurity } = require("./security");              // Security screen: audit log, lock now, panic switch
-const { createClaudeMemory } = require("./claude-memory");      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder), see v2/claude-memory.js
+const { createClaudeMemory } = require("./claude-memory");
+const { markInstalled } = require("./account-store");      // GET /api/v2/accounts: a Copilot or Codex account whose CLI is not on this machine is marked, so New chat leaves it out      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder), see v2/claude-memory.js
 const { createSynced } = require("./synced");                                // Fleet > Synced from devices: the read-only records paired Byx Desktops sent (sync-store.js)
 const { createSyncOutRoutes } = require("./sync-out");                       // Byx Desktop: the per-Server Sync choice and state (sync-desktop.js)
 const { createServerUsage } = require("./server-usage");                    // Settings > Server usage (src/sysstats): GET /api/v2/server-usage and the v2_server_usage_sub ws message
 const MCPS = require("../mcp");                                 // Library > MCP: the servers listed in one JSON file (read-only)
 
-function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below once readJson exists
   const bcast = bcastRaw;
@@ -38,6 +40,8 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   // Synced records (a Server only): read here for the console and for the bridge's "Continue here in a new chat"; its routes are made below, once readJson exists.
   let syncedView = null;
   const syncedChat = synced ? { read: (...a) => (syncedView ? syncedView.readChat(...a) : { ok: false, code: "not_found", error: "no such synced record" }) } : null;
+  // chat images live in <data>/term-images; an earlier build gave Copilot <terminals>/term-images: anything there moves over once (src/terminals/imagesDir.ts)
+  if (termsDir) moveStrayImages(imagesDirOf(termsDir), imagesDirOf(dataDir), log);
   const bridge = terminals ? createBridge({ terms: terminals, dataDir, projScan, bcast, push, log, home, worktreeRoot, accounts: termAccounts, createAccounts, defaultAccount, attachments: store, earlierHistory, synced: syncedChat }) : null;
   let skillCache = { at: 0, v: [] };
   const skills = () => { if (Date.now() - skillCache.at > 10000) skillCache = { at: Date.now(), v: discoverSkills({ home, projects: projScan() }) }; return skillCache.v; };
@@ -61,6 +65,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   const readJson = (req, max = 65536) => readBody(req, { limit: max });                  // rejects with code too_large (413) or bad_json (400); see http-kit.js
   const loginOf = (req) => String(req.headers["tailscale-user-login"] || "").toLowerCase();
   const needPost = (req, res) => needPostKit(req, res, writeAllowed, sendJson);              // POST only, and writeAllowed (http-kit.js); handed to every module below
+  const needUpload = (req, res) => needPostKit(req, res, (r) => writeAllowed(r, /^application\/octet-stream$/i), sendJson);      // the same, for a file's bytes (POST /api/v2/term-files)
 
   // The Files tab browses the folder the SERVER has on record for that terminal (terminals.js t.cwd); the page sends only a relative path.
   // SG-9: whole folders the explorer never opens, however they are reached (a link, a junction, a terminal started in or above them): see protectedDirs in v2/files.js. The one hole is
@@ -68,7 +73,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   const protectDirs = () => protectedDirs({ desktop: isDesktop(process.env), dataDir, worktreeRoot, termsDir, chromeBase: require("../chrome-profile").baseDir(), env: process.env, home });
   const files = createFiles({ rootOf: (id) => { const t = terminals && terminals.get ? terminals.get(id) : null; return t && typeof t.cwd === "string" ? t.cwd : null; }, protect: protectDirs, log });
 
-  security = createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf, panic, pairing, auditOnly: isDesktop(process.env), log });      // desktop: the audit log only (no lock, no panic: Quit stops everything)
+  security = createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf, panic, pairing, auditOnly: isDesktop(process.env), log, bcast, push });      // bcast, push: a link request's banner and notification      // desktop: the audit log only (no lock, no panic: Quit stops everything)
   const syncOutView = syncOut ? createSyncOutRoutes({ out: syncOut.out, recordOf: syncOut.recordOf, sendJson, needPost, readJson }) : null;
   if (synced) syncedView = createSynced({ store: synced, accept: syncAccept, pairing, sendJson, needPost, readJson, loginOf, bridge: () => bridge, log });
 
@@ -85,8 +90,9 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   // Server usage: the machine's load (src/sysstats/sampler.ts). With no sampler (or an OS without a reader) the page says it is not supported here.
   const usage = createServerUsage({ stats: sysStats, sendJson });
   usage.routes(api);
-  // The account table (accounts.js) for the web client: id, kind, label, colour and which one is the default. No folders.
-  api.get("/api/v2/accounts", (req, res) => sendJson(res, 200, { ok: true, accounts: ACC.publicList() }));
+  // The account table (accounts.js) for the web client: id, kind, label, colour and which one is the default. No folders. installed: false on a Copilot or Codex
+  // account whose CLI is not on this machine (v2/account-store.js markInstalled), so New chat leaves it out.
+  api.get("/api/v2/accounts", (req, res) => { let tools = {}; try { tools = accountStore ? accountStore.tools() : {}; } catch { tools = {}; } return sendJson(res, 200, { ok: true, accounts: markInstalled(ACC.publicList(), tools) }); });
   api.get("/api/v2/attachments", (req, res, url) => {
     const q = url.searchParams, project = q.get("project") || null, chat = q.get("chat") || null;
     const s = chat ? sessionFor(chat) : null;
@@ -121,19 +127,22 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
       } catch (e) { return sendJson(res, e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not save that provider" }); }
     });
   }
-  // Byx Desktop's first run (src/desktop/clis.ts, desktop profile only): which of claude, codex and copilot are on PATH and their versions. ?fresh=1 looks again ("Check again").
-  // Found or not and a version only: no path, no login folder, nothing installed.
-  if (clis) api.get("/api/v2/clis", async (req, res, url) => sendJson(res, 200, { ok: true, ...(await clis.status({ fresh: url.searchParams.get("fresh") === "1" })) }));
+  // Which of claude, codex and copilot are on this engine's PATH and their versions (src/desktop/clis.ts): Byx Desktop's first run, and the short "CLIs on this Server" list
+  // under a Server's New chat (owner, 2026-11-29). ?fresh=1 looks again ("Check again"). Found or not, a version, and the engine's OS family (so the install command shown
+  // is the one for the machine the CLI runs on, not the browser's): no path, no login folder, nothing installed.
+  const engineOs = process.platform === "win32" ? "win" : "unix";
+  if (clis) api.get("/api/v2/clis", async (req, res, url) => sendJson(res, 200, { ok: true, os: engineOs, ...(await clis.status({ fresh: url.searchParams.get("fresh") === "1" })) }));
   // Logins of Claude Code, Copilot and Codex (v2/account-store.js): the folder each one lives in is shown here (this is the settings page, behind the same gate), never a credential.
   if (accountStore) {
-    api.get("/api/v2/logins", (req, res) => sendJson(res, 200, { ok: true, accounts: accountStore.list(), tools: accountStore.tools() }));
+    api.get("/api/v2/logins", (req, res) => sendJson(res, 200, { ok: true, accounts: accountStore.list(), found: accountStore.found ? accountStore.found() : [], tools: accountStore.tools(), os: engineOs }));
     api.post("/api/v2/logins", async (req, res) => {
       const m = await readJson(req, 8192) || {}, who = loginOf(req);
       try {
         if (m.op === "add") { const account = accountStore.add(m, who); if (sharedSetup) { try { sharedSetup.recheck(who); } catch { /* the account is added either way */ } } return sendJson(res, 200, { ok: true, account, accounts: accountStore.list() }); }
+        if (m.op === "adopt") { const account = accountStore.adopt(m, who); if (sharedSetup) { try { sharedSetup.recheck(who); } catch { /* the account is added either way */ } } return sendJson(res, 200, { ok: true, account, accounts: accountStore.list(), found: accountStore.found() }); }
         if (m.op === "rename") { const account = accountStore.rename(m.id, m.label, who); return sendJson(res, 200, { ok: true, account, accounts: accountStore.list() }); }
         if (m.op === "remove") return sendJson(res, 200, { ok: true, ...accountStore.remove(m.id, who), accounts: accountStore.list() });
-        return sendJson(res, 400, { ok: false, error: "bad op: must be add, rename or remove" });
+        return sendJson(res, 400, { ok: false, error: "bad op: must be add, adopt, rename or remove" });
       } catch (e) { return sendJson(res, e && e.code === "missing" ? 404 : 400, { ok: false, error: e && e.code ? e.message : "could not change the accounts" }); }
     });
   }
@@ -159,7 +168,12 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   });
   api.get("/api/v2/changelog", (req, res) => sendJson(res, 200, { ok: true, ...changelog.get() }));
   api.get("/api/v2/settings", (req, res) => sendJson(res, 200, { ok: true, settings: settings.get(loginOf(req)) }));
-  api.post("/api/v2/settings", async (req, res) => { const r = settings.set(loginOf(req), await readJson(req, 65536)); return sendJson(res, r.ok ? 200 : 400, r); });
+  api.post("/api/v2/settings", async (req, res) => {
+    const patch = await readJson(req, 65536), r = settings.set(loginOf(req), patch);
+    // the archived chats changed: that login's other sockets are told at once (a Byx Desktop linked here mirrors this console's Chats, web/src/lib/linkedServers.js)
+    if (r.ok && patch && patch.sidebar && Array.isArray(patch.sidebar.archived)) bcastLogin(loginOf(req), { type: "v2_sidebar_archived", archived: archivedTerms(r.settings) });
+    return sendJson(res, r.ok ? 200 : 400, r);
+  });
   // Custom prompts (v2/prompts.js): per login, pasted into a chat from the @ menu.
   api.get("/api/v2/prompts", (req, res) => sendJson(res, 200, { ok: true, prompts: prompts.list(loginOf(req)) }));
   api.post("/api/v2/prompts", async (req, res) => {
@@ -180,7 +194,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     if (files.matches(p)) return files.handleApi(req, res, url, { sendJson });       // read-only file explorer: before the bridge, which would answer any /api/v2/term/ path
     try {
       if (p.startsWith("/api/v2/push/")) return await push.handleApi(req, res, url, { readJson, needPost, loginOf, sendJson });   // D2
-      if (bridge && (p === "/api/v2/term" || p.startsWith("/api/v2/term/") || p.startsWith("/api/v2/term-images/"))) return await bridge.handleApi(req, res, url, { readJson, needPost, sendJson });   // D2
+      if (bridge && (p === "/api/v2/term" || p.startsWith("/api/v2/term/") || p.startsWith("/api/v2/term-images/") || p === "/api/v2/term-files" || p.startsWith("/api/v2/term-files/"))) return await bridge.handleApi(req, res, url, { readJson, needPost, needUpload, sendJson });   // D2
       if (await api.handle(req, res, url)) return;
       return sendJson(res, 404, { ok: false, error: "not found" });
     } catch (e) {

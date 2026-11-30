@@ -1,5 +1,5 @@
 "use strict";
-// Per-person settings for the v2 console (accent colour, theme, density), kept on the server so phone and desktop match.
+// Per-person settings for the v2 console (accent colour, theme, density, the sidebar layout, which panel tabs chats show), kept on the server so phone and desktop match.
 // Keyed by the Tailscale login that reached the server ("local" when there is no header, e.g. a loopback probe).
 const fs = require("fs"), path = require("path");
 
@@ -8,7 +8,9 @@ const ENUMS = { theme: ["dark", "light", "system"], density: ["compact", "comfor
 const HEX = /^#[0-9a-f]{6}$/i;
 // Which push notifications this person wants (v2/push.js). Only present in get() once set; notifyPrefs() always has all four.
 const NOTIFY_DEFAULTS = Object.freeze({ needsYou: true, failed: true, review: true, anyFinish: false });
-const NOTIFY_KEYS = Object.keys(NOTIFY_DEFAULTS);
+// system: Byx Desktop's overall "System notifications" switch (web/src/ui/notifyControl.js), which turns every native notification off or on whatever the four
+// choices say (v2/push.js, local mode). Not one of the defaults: missing means on, so notifyPrefs() keeps its four keys until the person turns it off.
+const NOTIFY_KEYS = [...Object.keys(NOTIFY_DEFAULTS), "system"];
 function validateNotify(v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: "notify must be an object" };
   const out = {};
@@ -23,13 +25,13 @@ function validateNotify(v) {
 
 // Sidebar layout: which project groups are folded and the order the person dragged them into. Keys are normalised project paths.
 // archived / archivedSkills: chats and Library skills the person put away (hidden, never deleted), so they can run to the hundreds.
-const SIDEBAR_KEYS = ["collapsed", "order", "archived", "archivedSkills", "serverOrder", "serverFolders", "serverIn", "projectColors"];      // the last four: web/src/lib/sidebarPrefs.js
+const SIDEBAR_KEYS = ["collapsed", "order", "archived", "archivedSkills", "serverOrder", "serverFolders", "serverIn", "projectColors", "machineOrder"];      // serverOrder to projectColors: web/src/lib/sidebarPrefs.js; machineOrder: the Linked Servers' order (web/src/ui/sidebarMachines.js)
 const SIDEBAR_MAX = { archived: 3000, archivedSkills: 3000 };
 // Layout: how wide the sidebar and the details panel are (px, the same limits as web/src/lib/layout.js) and whether the sidebar is folded away.
 const SIDEBAR_WIDTHS = { width: [200, 420], panelWidth: [280, 1200] };
 const SIDEBAR_FLAGS = ["hidden"];
 // The sidebar's movable sections, in the order the person chose (web/src/lib/layout.js SECTIONS has the same ids; a test keeps them equal).
-const SECTION_IDS = ["servers", "projects", "earlier", "archive"];
+const SECTION_IDS = ["servers", "recent", "projects", "earlier", "archive"];
 function validateSidebar(v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: "sidebar must be an object" };
   const out = {};
@@ -46,6 +48,33 @@ function validateSidebar(v) {
   return { ok: true, value: out };
 }
 
+// Panel tabs (web/src/lib/panelTabs.js): which tabs a new chat hides (def) and the chats with their own choice (chats: { chat id: [hidden tab ids] }). Sent whole.
+const PANEL_TAB_IDS = ["context", "web", "terminals", "files", "process"];      // the hideable ones; Chat is never hidden (a test keeps this equal to lib/panelTabs.js HIDEABLE_IDS)
+const PANEL_CHATS_MAX = 500, CHAT_KEY = /^[A-Za-z0-9_.:+-]{1,80}$/;
+function validateTabList(v, where) {
+  if (!Array.isArray(v) || v.length > PANEL_TAB_IDS.length || v.some((x) => !PANEL_TAB_IDS.includes(x))) return { ok: false, error: where + " must list panel tabs from " + PANEL_TAB_IDS.join(", ") };
+  return { ok: true, value: PANEL_TAB_IDS.filter((id) => v.includes(id)) };
+}
+function validatePanelTabs(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: "panelTabs must be an object" };
+  const out = { def: [], chats: {} };
+  for (const k of Object.keys(v)) if (k !== "def" && k !== "chats") return { ok: false, error: "unknown panelTabs setting: " + String(k).slice(0, 40) };
+  if ("def" in v) { const r = validateTabList(v.def, "panelTabs.def"); if (!r.ok) return r; out.def = r.value; }
+  if ("chats" in v) {
+    const c = v.chats;
+    if (!c || typeof c !== "object" || Array.isArray(c)) return { ok: false, error: "panelTabs.chats must be an object" };
+    const keys = Object.keys(c);
+    if (keys.length > PANEL_CHATS_MAX) return { ok: false, error: "panelTabs.chats holds at most " + PANEL_CHATS_MAX + " chats" };
+    const chats = Object.create(null);
+    for (const k of keys) {
+      if (!CHAT_KEY.test(k) || k === "__proto__" || k === "constructor" || k === "prototype") return { ok: false, error: "panelTabs.chats: not a chat id: " + String(k).slice(0, 40) };
+      const r = validateTabList(c[k], "panelTabs.chats." + k); if (!r.ok) return r; chats[k] = r.value;
+    }
+    out.chats = { ...chats };
+  }
+  return { ok: true, value: out };
+}
+
 const loginKey = (login) => String(login || "").toLowerCase().replace(/[^\w.@+-]/g, "_").slice(0, 120) || "local";
 
 // Strict: only known keys, exact value shapes. -> { ok: true, value } | { ok: false, error }
@@ -55,6 +84,7 @@ function validate(patch) {
   for (const [k, v] of Object.entries(patch)) {
     if (k === "sidebar") { const r = validateSidebar(v); if (!r.ok) return r; value.sidebar = r.value; }
     else if (k === "notify") { const r = validateNotify(v); if (!r.ok) return r; value.notify = r.value; }
+    else if (k === "panelTabs") { const r = validatePanelTabs(v); if (!r.ok) return r; value.panelTabs = r.value; }
     else if (k === "accent") { if (typeof v !== "string" || !HEX.test(v)) return { ok: false, error: "accent must be a #rrggbb colour" }; value.accent = v.toLowerCase(); }
     else if (ENUMS[k]) { if (!ENUMS[k].includes(v)) return { ok: false, error: k + " must be one of " + ENUMS[k].join(", ") }; value[k] = v; }
     else return { ok: false, error: "unknown setting: " + String(k).slice(0, 40) };
@@ -71,7 +101,7 @@ function createSettings({ file, now = Date.now, log = () => {} }) {
   } catch (e) { if (e.code !== "ENOENT") log("settings: could not read " + file + ": " + e.message); }
   function pick(v) {            // keep only values that still validate, so a hand-edited file cannot inject anything
     const out = {}; if (!v || typeof v !== "object") return out;
-    for (const k of ["accent", "theme", "density", "notify", "sidebar"]) if (k in v) { const r = validate({ [k]: v[k] }); if (r.ok) Object.assign(out, r.value); }
+    for (const k of ["accent", "theme", "density", "notify", "sidebar", "panelTabs"]) if (k in v) { const r = validate({ [k]: v[k] }); if (r.ok) Object.assign(out, r.value); }
     if (Number.isFinite(v.updatedAt)) out.updatedAt = v.updatedAt;
     return out;
   }
@@ -92,4 +122,7 @@ function createSettings({ file, now = Date.now, log = () => {} }) {
   return { get, set, notifyPrefs, logins };
 }
 
-module.exports = { DEFAULTS, ENUMS, NOTIFY_DEFAULTS, validate, loginKey, createSettings };
+/** The terminal chats in a login's Archived list ("t:<id>" keys; earlier chats' "p:" keys stay out): what a linked Byx Desktop leaves out of its mirror of Chats. @param {any} settings */
+const archivedTerms = (settings) => ((settings && settings.sidebar && Array.isArray(settings.sidebar.archived)) ? settings.sidebar.archived : []).filter((k) => typeof k === "string" && /^t:t\d{1,8}$/.test(k));
+
+module.exports = { DEFAULTS, ENUMS, NOTIFY_DEFAULTS, PANEL_TAB_IDS, validate, loginKey, archivedTerms, createSettings };

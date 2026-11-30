@@ -1,46 +1,68 @@
-// Library: skills, MCP servers and prompts, and where each skill applies. The tick tree (Everywhere > project > chat) and
-// the "Live now" list are driven by GET/POST /api/v2/attachments; the lists come from /api/v2/skills, /api/v2/mcp (read-only) and /api/library.
-// Closest level wins; a change reaches running agents at their next pause, with no restart.
+// Library (spec 6.7, concept #library; R15 rewrite): what your chats can use, and where each applies.
+// Tabs All / Skills / MCP servers / Agents / Prompts and instructions with counts (the private kind only when featureOn allows it, spec 4); each section a
+// title, count tag, one-line explanation and rows (name and description, where it applies as project tags or "Everywhere", where it comes from on the
+// right). The right column: "Where X applies" (the tick tree: Everywhere, projects, chats; Space ticks, arrows move, Save sends), "Live now", and the item's
+// own view (its text, Edit and Delete for your prompts, Copy to my prompts for a command, Archive for a skill). Add opens a sheet.
+// Real sources only: GET /api/v2/skills, /api/v2/mcp (read-only), /api/library, /api/v2/prompts, GET/POST /api/v2/attachments. The closest level wins;
+// a saved change reaches running chats at their next pause, with no restart. Pure shaping lives in lib/libraryView.js and lib/ticks.js.
 import { h, clear, put } from "../lib/dom.js";
-import { icon } from "../lib/icons.js";
-import { switchEl, chip, menuButton } from "../components.js";
+import { topbar, segmented, button, armedButton, tag, ptag, card, kv, empty, sheet } from "../components.js";
 import { projectOf } from "../lib/group.js";
 import { termRows } from "../lib/termData.js";
-import { mcpView } from "../lib/mcpView.js";
 import { byxText } from "../lib/brand.js";
-import { treeRows, nextMode, scopeSummary, withMode, liveHolders, find, summarizeScope, resolveView, chatAliases, chatKey, scopeOf, tickOf } from "../lib/ticks.js";
-import { filterSkills, STATUS_LABEL } from "../lib/fleet.js";
-import { statusOf } from "../lib/group.js";
+import { projColor } from "../lib/projColor.js";
+import { featureOn } from "../lib/features.js";
+import { treeRows, nextMode, withMode, tickOf, treeMove, changedChats, TYPE_LABEL } from "../lib/ticks.js";
+import { librarySections, libraryTabs, filterRows, liveNow, liveText, EMPTY } from "../lib/libraryView.js";
 import { tickBox } from "./attachPicker.js";
 import { loadSkills, loadMcp, loadLibrary, loadLibraryItem, setAttach, loadPrompts, savePrompt, deletePrompt } from "../lib/data.js";
 import { dropPromptCache } from "./mention.js";
-import { setArchived, has, visibleSkills, archivedSkillRows, groupSkills, RULES } from "../lib/archive.js";
+import { setArchived, has, RULES } from "../lib/archive.js";
+import { createArms } from "../lib/armed.js";
+import { icon } from "../lib/icons.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
-const TABS = [["skill", "Skills"], ["mcp", "MCP"], ["prompt", "Prompts"]];
-const KIND_ICON = { skill: "bolt", prompt: "book", mcp: "server" };
-const KIND_COLOR = { skill: "var(--skill)", prompt: "var(--tx2)", mcp: "var(--proj)" };
+const TAB_KEY = "byx.v2.lib.tab";
+const OLD_TAB = { skill: "skills", prompt: "prompts", mcp: "mcp" };      // the tab names before the rewrite
+const KIND_LABEL = { skill: "Skill", plugin: "Plugin", marketplace: "Marketplace", mcp: "MCP server", agent: "Agent", prompt: "Your prompt", command: "Command" };
+const MAX_TITLE = 80, MAX_BODY = 20000;
+const SUB = "What your chats can use, and where each applies. The closest level wins; changes reach running chats at their next pause.";
 
-export function createLibrary({ getState, setState, openAttach, refreshAttach, setLayout }) {
-  const tabSet = TABS, tabKey = "byx.v2.lib.tab";
-  const savedTab = ls.get(tabKey, tabSet[0][0]);
-  let tab = tabSet.some(([id]) => id === savedTab) ? savedTab : tabSet[0][0], sel = {}, chipSel = { skill: "all", prompt: "all", mcp: "all" }, q = "", sub = "where";
-  const L = { skill: null, library: null, prompts: [], mcp: [], mcpFile: "" };      // null = not loaded yet; mcpFile: the file the server reads (the desktop profile's is under its data folder, not ~/.byx)
-  // The MCP list's file as the server names it, set apart (a path is not prose: a "Byx" folder in it is not the brand name); no default is guessed until the server has said (a Server's and the desktop profile's differ).
+/** A row's "where it applies" tags. */
+export function scopeEls(scope) {
+  return (scope || []).map((t) => t.kind === "every" ? tag("Everywhere") : t.kind === "proj" ? ptag(t.name, projColor(t.name)) : t.kind === "chats" ? tag(t.n + (t.n === 1 ? " chat" : " chats"))
+    : t.kind === "warn" ? tag(t.text, { warn: true }) : t.kind === "lib" ? tag(t.text) : h("span", { class: "tag lnone" }, "Not attached"));
+}
+
+export function createLibrary({ getState, setState, refreshAttach, setLayout }) {
+  const saved = ls.get(TAB_KEY, "all");
+  let tab = OLD_TAB[saved] || saved || "all", selKey = "", q = "", showArchived = false;
+  const L = { skill: null, library: null, prompts: [], mcp: [], mcpFile: "" };      // skill null = not loaded yet; mcpFile: the file the server reads the MCP list from
+  const text = new Map();                                                          // row key -> loaded text { ok, text, note } (null while loading)
+  let pending = null;                                                              // the tick tree's unsaved data for the selected item: { key, data }
+  const folds = new Map();                                                         // the tick tree's projects: "<item key>\0<project scope>" -> open (set the first time it is drawn)
+  const waiting = new Map();                                                       // chat key -> saved changes that wait for its next pause (only while it works)
+  const arms = createArms();                                                      // Delete is two presses; a redraw between them keeps it armed
+  let shownTab = "";
+  let treeFocus = 0, loadedAt = 0, loading = false, last = null, sections = [];
+
+  // The MCP list's file as the server names it, set apart (a path is not prose: a "Byx" folder in it is not the brand name).
   const mcpWhere = (lead, tail) => (L.mcpFile ? [...byxText(lead), h("span", { class: "mono" }, L.mcpFile), ...byxText(tail)] : byxText(lead + "the file named by BYX_MCP" + tail));
-  let edit = null, editEl = null;                                                          // the open new/edit prompt form: { id|null, title, body }; editEl is built once so a background redraw never eats what is being typed
-  const text = new Map();                                                                  // "type\0id" -> loaded text result
-  let loadedAt = 0, loading = false, last = null;
 
-  const head = h("header", { class: "page-head" });
-  const tabsEl = h("div", { class: "tabs", role: "tablist" });
-  const listEl = h("section", { class: "lib-list", "aria-label": "Items" });
-  const detail = h("section", { class: "lib-detail", "aria-label": "Details" });
-  const el = h("section", { class: "page library", "aria-label": "Library" }, head, tabsEl, h("div", { class: "lib-body" }, listEl, detail));
+  const headSlot = h("div", { class: "lib-head" });
+  const search = h("input", { class: "field lib-q", type: "search", name: "q", "aria-label": "Filter the Library", placeholder: "Filter" });
+  search.addEventListener("input", () => { q = search.value; render(); });
+  const tabsSlot = h("div", { class: "lib-tabs" });
+  const secs = h("div", { class: "lib-secs", id: "lib-panel", role: "tabpanel", "aria-label": "Library items" });
+  const side = h("aside", { class: "lib-side", "aria-label": "Details" });
+  const msg = h("div", { class: "lib-msg", role: "status" });
+  const el = h("section", { class: "page library", "aria-label": "Library" }, headSlot,
+    h("div", { class: "lib-main" }, h("div", { class: "lib-bar" }, tabsSlot, search), h("div", { class: "lib-two" }, secs, side)));
 
-  // Archived skills (hidden from the list, never deleted): saved per login with the sidebar layout.
   const archived = () => (getState().sidebar || {}).archivedSkills || [];
   const archiveSkills = (ids, on) => { if (setLayout && ids.length) setLayout({ archivedSkills: setArchived(archived(), ids, on) }); };
+  const fk = (node, key) => { node.setAttribute("data-fk", key); return node; };      // a focus key: render() puts the focus back on the rebuilt element
+  const say = (t, ok) => { msg.textContent = t || ""; msg.classList.toggle("ok", !!ok); };
 
   async function load(force) {
     if (loading || (!force && L.skill && Date.now() - loadedAt < 20000)) return;
@@ -51,249 +73,266 @@ export function createLibrary({ getState, setState, openAttach, refreshAttach, s
     loadedAt = Date.now(); loading = false; render();
   }
 
-  // ---- the items of the current tab, normalised: { id, name, desc, type }
-  const items = (t) => {
-    if (t === "skill") return (L.skill || []).map((s) => ({ id: s.id, name: s.name || s.id, desc: s.description || "", type: "skill", sources: s.sources || [] }));
-    if (t === "mcp") return (L.mcp || []).map(mcpView);
-    const mine = (L.prompts || []).map((p) => ({ id: "my:" + p.id, rawId: p.id, name: p.title, desc: (p.body.split(/\r?\n/).find((l) => l.trim()) || "").trim().slice(0, 140), type: "prompt", ptype: "custom", body: p.body, sources: [] }));
-    return [...mine, ...((L.library && L.library.items) || []).map((i) => ({ id: i.id, name: i.name, desc: i.description || "", type: "prompt", ptype: i.type, sources: i.sources || [] }))];
+  const gatedKind = (st) => {
+    if (!featureOn("workflows", st.gate || st)) return null;
+    const ids = new Set();
+    for (const items of Object.values(st.attach || {})) for (const i of items || []) if (i.type === "workflow") ids.add(i.id);
+    for (const w of st.workflows || []) if (w && (w.id || w.name)) ids.add(w.id || w.name);
+    return { key: "workflows", title: TYPE_LABEL.workflow, ids: [...ids].sort() };
   };
-  const attachable = (t) => t !== "prompt" && t !== "mcp";
+  const allRows = () => sections.flatMap((s) => s.rows);
+  const selected = () => allRows().find((r) => r.key === selKey) || null;
 
-  function counts() { return { skill: L.skill ? visibleSkills(L.skill, archived()).length : "", mcp: L.skill ? (L.mcp || []).length : "", prompt: L.library ? (L.library.items || []).length + (L.prompts || []).length : "" }; }
-
+  // ---- the header and the tabs
   function drawHead() {
-    clear(head);
-    put(head, menuButton(),
-      h("div", { class: "page-title" }, h("b", null, "Library"), h("span", null, "Skills, MCP servers and prompts, and where each skill applies")));
+    clear(headSlot);
+    put(headSlot, topbar({ title: "Library", sub: SUB }, fk(button("Add", { variant: "pri", onClick: () => openAdd(null) }), "add")));
   }
   function drawTabs() {
-    clear(tabsEl); const n = counts();
-    for (const [id, label] of tabSet) tabsEl.append(h("button", { type: "button", role: "tab", class: "tab" + (tab === id ? " on" : ""), "aria-selected": String(tab === id), onClick: () => { tab = id; q = ""; sub = "where"; ls.set(tabKey, id); render(); } }, label, n[id] !== "" ? h("span", { class: "tab-n" }, String(n[id])) : null));
+    clear(tabsSlot);
+    const opts = libraryTabs(sections);
+    if (!opts.some((o) => o.value === tab)) tab = "all";
+    const seg = segmented({ options: opts, value: tab, tabs: true, label: "Library sections", controls: () => "lib-panel", onChange: (v) => { tab = v; ls.set(TAB_KEY, v); render(); } });
+    for (const b of seg.children) fk(b, "tab:" + b.dataset.value);
+    tabsSlot.append(seg);
+    const on = seg.querySelector("[aria-selected=\"true\"]");      // a long tab row scrolls sideways on a phone: keep the chosen tab in view
+    if (on && on.scrollIntoView && tab !== shownTab) { shownTab = tab; try { on.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch { /* old engine */ } }
   }
 
-  // ---- left list
-  // The search box is built once so a background refresh never steals focus or the half-typed text.
-  const search = h("input", { class: "field", type: "search", name: "q", "aria-label": "Filter" });
-  search.addEventListener("input", () => { q = search.value; if (last) drawListBody(last); });
-  const chips = h("div", { class: "lib-chips" });
-  const rows = h("div", { class: "lib-rows", id: "lib-rows" });
-  const newBtn = h("button", { type: "button", class: "btn btn--primary pr-new", onClick: () => openEditor(null) }, icon("plus", 15), "New prompt");
-  listEl.append(h("div", { class: "lib-filter" }, newBtn, search, chips), rows);
-  function drawList(st) {
-    const keep = rows.scrollTop;
-    newBtn.hidden = tab !== "prompt";
-    search.placeholder = "Filter " + TABS.find((t) => t[0] === tab)[1].toLowerCase();
-    if (search.value !== q) search.value = q;
-    clear(chips); drawChips(chips, st); drawBulk(chips, st); drawListBody(st);
-    rows.scrollTop = keep;
+  // ---- the sections
+  function rowEl(r) {
+    const on = r.key === selKey;
+    const row = fk(h("div", { class: "lrow" + (on ? " sel" : ""), role: "button", tabindex: "0", "aria-pressed": String(on), "aria-label": r.name },
+      h("div", { class: "lmain" }, h("b", null, r.name), r.desc ? h("small", null, r.desc) : null),
+      h("div", { class: "lscope" }, ...scopeEls(r.scope)),
+      h("span", { class: "muted lsrc" }, r.source)), "row:" + r.key);
+    const pick = () => { if (selKey !== r.key) { selKey = r.key; pending = null; treeFocus = 0; say(""); } render(); };
+    row.addEventListener("click", pick);
+    row.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === row) { e.preventDefault(); pick(); } });
+    return row;
   }
-  function drawChips(box, st) {
-    const mk = (v, label, n) => h("button", { type: "button", class: "fchip" + (chipSel[tab] === v ? " on" : ""), onClick: () => { chipSel[tab] = v; render(); } }, label, n != null ? h("span", null, String(n)) : null);
-    if (tab === "skill") {
-      const all = visibleSkills(L.skill || [], archived()), gone = archivedSkillRows(L.skill || [], archived());
-      box.append(mk("all", "All", all.length), mk("active", "Active", filterSkills(all, st.attach, { chip: "active" }).length), mk("off", "Not attached", filterSkills(all, st.attach, { chip: "off" }).length), ...(gone.length || chipSel.skill === "archived" ? [mk("archived", "Archived", gone.length)] : []));
-    } else if (tab === "mcp") {
-      const all = (L.mcp || []).map(mcpView);
-      box.append(mk("all", "All", all.length), mk("ready", "Ready", all.filter((x) => x.ready).length), mk("setup", "Needs setup", all.filter((x) => !x.ready).length));
-    } else if (tab === "prompt") {
-      const c = (L.library && L.library.counts) || {};
-      box.append(mk("all", "All"), mk("mine", "My prompts", (L.prompts || []).length), ...Object.keys(c).sort().map((k) => mk("t:" + k, k, c[k])));
-    }
+  function emptyLine(s) {
+    if (q.trim()) return byxText("Nothing matches " + q.trim());
+    if (s.key === "mcp") return mcpWhere("No MCP servers are listed. The list is read from ", ".");
+    if (s.key === "skills" && showArchived) return ["No archived skills."];
+    return byxText(EMPTY[s.key] || "Nothing here yet.");
   }
-  // One tap to put the whole shown list away: "Not attached" or a search, then Archive N. On the Archived chip it is Restore.
-  function drawBulk(box, st) {
-    if (tab !== "skill" || L.skill === null || (chipSel.skill !== "off" && chipSel.skill !== "archived" && !q.trim())) return;
-    const shown = visible(st).map((i) => i.id), restore = chipSel.skill === "archived";
-    if (!shown.length) return;
-    box.append(h("button", { type: "button", class: "fchip fchip--act", title: restore ? "Bring these back" : "Hide these from the list. Nothing is deleted.", onClick: () => archiveSkills(shown, !restore) }, (restore ? "Restore " : "Archive ") + shown.length + (restore ? "" : " shown")));
-  }
-  function visible(st) {
-    let list = items(tab);
-    const f = chipSel[tab], needle = q.trim().toLowerCase();
-    if (tab === "skill") {
-      const inArch = (i) => has(archived(), i.id);
-      if (f === "archived") list = list.filter(inArch);
-      else { list = list.filter((i) => !inArch(i)); if (f !== "all") { const ok = new Set(filterSkills(L.skill || [], st.attach, { chip: f }).map((s) => s.id)); list = list.filter((i) => ok.has(i.id)); } }
-    }
-    if (tab === "mcp") { if (f === "ready") list = list.filter((i) => i.ready); else if (f === "setup") list = list.filter((i) => !i.ready); }
-    if (tab === "prompt" && f === "mine") list = list.filter((i) => i.ptype === "custom");
-    if (tab === "prompt" && f.startsWith("t:")) list = list.filter((i) => i.ptype === f.slice(2));
-    if (needle) list = list.filter((i) => (i.name + " " + i.desc).toLowerCase().includes(needle));
-    return list;
-  }
-  function drawListBody(st) {
-    const box = rows; clear(box);
-    if (L.skill === null) { box.append(h("div", { class: "empty-note" }, "Loading…")); return; }
-    const list = visible(st);
-    if (!list.length) box.append(h("div", { class: "empty-note" }, ...(!q && tab === "mcp" ? mcpWhere("No MCP servers are listed. The list is read from ", ".") : byxText(q ? "Nothing matches " + q : tab === "skill" ? "No skills found on this machine." : "The prompt library is empty or not installed."))));
-    if (tab === "skill" && list.length) box.append(h("p", { class: "lib-rule" }, RULES.skills));
-    const buckets = tab === "skill" ? groupSkills(list) : [{ label: "", items: list }], restoring = tab === "skill" && chipSel.skill === "archived";
-    for (const bucket of buckets) {
-      if (bucket.label) box.append(h("div", { class: "lib-group" }, h("span", { class: "lib-group-t" }, bucket.label), h("span", { class: "lib-group-n" }, bucket.items.length + (bucket.items.length === 1 ? " skill" : " skills")),
-        h("button", { type: "button", class: "linkbtn", title: (restoring ? "Bring back" : "Hide") + " every skill in " + bucket.label, onClick: () => archiveSkills(bucket.items.map((i) => i.id), !restoring) }, restoring ? "Restore all" : "Archive all")));
-    for (const it of bucket.items) {
-      const on = sel[tab] === it.id, sum = attachable(tab) ? scopeSummary(st.attach, tab, it.id) : null;
-      const row = h("div", { class: "lrow" + (on ? " on" : "") + ((sum ? sum.active : it.ready) ? "" : " dim"), role: "button", tabindex: "0", "aria-pressed": String(on) },
-        h("span", { class: "lrow-i", style: { color: KIND_COLOR[tab] } }, icon(KIND_ICON[tab], 16)),
-        h("span", { class: "lrow-m" }, h("b", null, it.name), h("small", null, it.desc), sum ? h("span", { class: "lrow-s" + (sum.active ? " act" : "") }, sum.text) : it.status ? h("span", { class: "lrow-s" + (it.ready ? " act" : "") }, it.status) : it.ptype ? h("span", { class: "lrow-s" + (it.ptype === "custom" ? " act" : "") }, it.ptype === "custom" ? "yours" : it.ptype) : null),
-        sum ? switchEl({ checked: sum.text === "Everywhere", label: "Attach " + it.name + " everywhere", onChange: (v) => setTick("everywhere", tab, it.id, v ? "on" : null) }) : null);
-      row.addEventListener("click", (e) => { if (e.target.closest(".switch")) return; sel[tab] = it.id; sub = "where"; edit = null; editEl = null; render(); });
-      row.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === row) { e.preventDefault(); sel[tab] = it.id; sub = "where"; edit = null; editEl = null; render(); } });
-      box.append(row);
-    }
+  function drawSections() {
+    clear(secs);
+    if (L.skill === null) { secs.append(h("p", { class: "empty-note" }, "Loading…")); return; }
+    const shown = tab === "all" ? sections : sections.filter((s) => s.key === tab);
+    for (const s of shown) {
+      const rows = filterRows(s.rows, q);
+      const extra = s.key === "skills" && (s.archivedCount || showArchived)
+        ? fk(button(showArchived ? "Back to the list" : "Archived · " + s.archivedCount, { variant: "ghost", size: "xs", title: RULES.skills, onClick: () => { showArchived = !showArchived; render(); } }), "archived") : null;
+      secs.append(h("section", { class: "lsec", "aria-label": s.title },
+        h("div", { class: "lsh" }, h("h3", null, s.title), h("span", { class: "tag" }, String(rows.length)), h("span", { class: "muted" }, s.about), extra),
+        rows.length ? card(rows.map(rowEl), { list: true }) : card(h("p", { class: "lempty" }, ...emptyLine(s)), { list: true })));
     }
   }
 
-  // ---- saving a tick: optimistic update of the shared attach data, then POST, then re-read (which also reverts a failure)
-  async function setTick(scope, type, id, mode) {
-    setState({ attach: withMode(getState().attach, scope, type, id, mode) });
-    const r = await setAttach(scope, type, id, mode); refreshAttach();
-    if (!r || !r.ok) { const f = detail.querySelector(".lib-msg"); if (f) f.textContent = "Could not save: " + ((r && r.error) || "no answer"); }
-  }
-  const clickRow = (type, id, r) => { if (r.kind === "h") return; setTick(r.scope, type, id, nextMode(r.state, r.level)); };
-
-  // ---- right detail
-  // ---- custom prompts: the form, saving, deleting and copying a library command into "yours"
-  const MAX_TITLE = 80, MAX_BODY = 20000;
-  function openEditor(p) {
-    tab = "prompt"; ls.set("byx.v2.lib.tab", "prompt");
-    edit = p ? { id: p.rawId, title: p.name, body: p.body } : { id: null, title: "", body: "" };
-    editEl = null; render();
-    const t = detail.querySelector(".pr-form input"); if (t) t.focus();
-  }
-  const closeEditor = () => { edit = null; editEl = null; render(); };
-  const say = (msg, ok) => { const f = detail.querySelector(".lib-msg"); if (f) { f.textContent = msg || ""; f.classList.toggle("ok", !!ok); } };
-  const afterSave = (r) => { L.prompts = r.prompts || L.prompts; dropPromptCache(); sel.prompt = "my:" + r.prompt.id; chipSel.prompt = "all"; q = ""; edit = null; editEl = null; render(); };
-
-  function buildEditor() {
-    const draft = edit;
-    const title = h("input", { class: "field", type: "text", name: "title", maxlength: String(MAX_TITLE), placeholder: "Short name, e.g. Review this diff", value: draft.title });
-    const body = h("textarea", { class: "field", name: "body", rows: "10", placeholder: "The text that gets pasted into the message", spellcheck: "true" }); body.value = draft.body;
-    const count = h("span", { class: "pr-count" });
-    const msg = h("div", { class: "lib-msg", role: "status" });
-    const sync = () => { draft.title = title.value; draft.body = body.value; count.textContent = body.value.length + " / " + MAX_BODY; };
-    title.addEventListener("input", sync); body.addEventListener("input", sync); sync();
-    const save = h("button", { type: "button", class: "btn btn--primary", onClick: async () => {
-      sync(); if (!draft.title.trim()) { msg.textContent = "Give it a name."; return; } if (!draft.body.trim()) { msg.textContent = "Write the prompt text."; return; }
-      save.disabled = true; msg.textContent = "";
-      const r = await savePrompt(draft.id, draft.title, draft.body); save.disabled = false;
-      if (!r || !r.ok) { msg.textContent = "Could not save: " + ((r && r.error) || "no answer"); return; }
-      afterSave(r);
-    } }, draft.id ? "Save changes" : "Save prompt");
-    return h("div", { class: "ld-body" }, h("form", { class: "pr-form", onSubmit: (e) => e.preventDefault() },
-      h("label", null, "Name", title), h("label", null, "Prompt text", body), count,
-      h("div", { class: "pr-acts" }, save, h("button", { type: "button", class: "btn", onClick: closeEditor }, "Cancel"))), msg);
+  // ---- the right column
+  function drawSide(st) {
+    clear(side);
+    const cur = selected();
+    if (cur && cur.attachable) side.append(whereCard(st, cur));
+    side.append(liveCard(st));
+    if (cur) side.append(itemCard(cur));
+    else if (L.skill !== null) side.append(card(empty({ title: "Pick one on the left", text: "See where it applies, what it says, and switch it on or off for a project or a single chat." }), { cls: "det" }));
   }
 
-  async function copyToMine(cur) {
-    say("Copying…", true);
-    const r = await loadLibraryItem(cur.ptype, cur.id);
-    if (!r || !r.ok || !String(r.text || "").trim()) { say("Could not read this command's text."); return; }
-    const text = String(r.text).replace(/^﻿?---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/, "").trim();      // the YAML header is not part of the prompt
-    if (!text) { say("This command has no text after its header."); return; }
-    const res = await savePrompt(null, String(cur.name || cur.id).slice(0, MAX_TITLE), text.slice(0, MAX_BODY));
-    if (!res || !res.ok) { say("Could not save: " + ((res && res.error) || "no answer")); return; }
-    afterSave(res);
-    say(text.length > MAX_BODY ? "Copied to your prompts (shortened to fit)." : "Copied to your prompts. Type @ in a chat to use it.", true);
-  }
-
-  function promptActions(cur) {
-    if (cur.ptype === "custom") {
-      let armed = false, timer = 0;
-      const del = h("button", { type: "button", class: "btn btn--danger", onClick: async () => {
-        if (!armed) { armed = true; del.textContent = "Really delete?"; del.classList.add("btn--armed"); timer = setTimeout(() => { armed = false; del.textContent = "Delete"; del.classList.remove("btn--armed"); }, 4000); return; }
-        clearTimeout(timer); del.disabled = true; const r = await deletePrompt(cur.rawId);
-        if (!r || !r.ok) { del.disabled = false; say("Could not delete: " + ((r && r.error) || "no answer")); return; }
-        L.prompts = r.prompts || []; dropPromptCache(); delete sel.prompt; render();
-      } }, "Delete");
-      return h("div", { class: "pr-acts" }, h("button", { type: "button", class: "btn", onClick: () => openEditor(cur) }, "Edit"), del);
+  // The tick tree: changes stay in pending until Save; Space or Enter ticks the focused row, the arrows, Home and End move, Left and Right fold a project.
+  // A project folds its chats away (a project can have dozens): folded at first, open when one of its chats has its own tick (or exclusion). Ticking a
+  // folded project still ticks its chats: the rows are only hidden, the data is the same.
+  function whereCard(st, cur) {
+    const base = st.attach || {}, data = pending && pending.key === cur.key ? pending.data : base;
+    const all = treeRows({ data, type: cur.type, id: cur.id, sessions: termRows(st.v2terms || []), projects: st.projects });
+    const kids = new Map();                                                        // project row -> its chat rows
+    let at = null;
+    for (const r of all) { if (r.kind === "p") { at = r; kids.set(r, []); } else if (r.kind === "c" && at) kids.get(at).push(r); else at = null; }
+    const foldKey = (p) => cur.key + "\0" + p.scope;
+    const isOpen = (p) => {
+      if (!folds.has(foldKey(p))) folds.set(foldKey(p), p.state === "partial" || kids.get(p).some((c) => c.state === "ticked" || c.state === "excluded"));
+      return folds.get(foldKey(p));
+    };
+    const rows = [];
+    at = null;
+    for (const r of all) { if (r.kind === "p") at = r; else if (r.kind !== "c") at = null; if (r.kind !== "c" || !at || isOpen(at)) rows.push(r); }
+    const items = rows.filter((r) => r.kind !== "h");
+    treeFocus = Math.min(treeFocus, Math.max(0, items.length - 1));
+    const tree = h("div", { class: "ltree", role: "tree", "aria-label": "Where " + cur.name + " applies" });
+    const tick = (r) => { const next = withMode(data, r.scope, cur.type, cur.id, nextMode(r.state, r.level)); pending = { key: cur.key, data: next }; say(""); render(); };
+    const fold = (p, i, open) => { treeFocus = i; folds.set(foldKey(p), open); render(); };
+    let n = 0;
+    for (const r of rows) {
+      if (r.kind === "h") { tree.append(h("div", { class: "lt-h", role: "presentation" }, h("b", null, r.label), h("span", null, r.meta))); continue; }
+      const i = n++;
+      const label = r.kind === "p" ? ptag(r.label, projColor(r.label)) : r.kind === "c" ? h("span", { class: "lt-l" }, "This chat: " + r.label) : h("span", { class: "lt-l" }, r.label);
+      const chats = r.kind === "p" ? kids.get(r) : null, open = chats ? isOpen(r) : false;
+      const ticked = chats ? chats.filter((c) => c.state === "ticked").length : 0;
+      const chev = !chats ? null : chats.length
+        ? h("button", { class: "lt-fold", type: "button", tabindex: "-1", "aria-label": (open ? "Fold away the chats in " : "Show the chats in ") + r.label, title: open ? "Fold away its chats" : "Show its chats",
+          "aria-expanded": String(open), onClick: (e) => { e.stopPropagation(); fold(r, i, !open); } }, icon("chevron", 13))
+        : h("span", { class: "lt-fold lt-fold--none", "aria-hidden": "true" });
+      const count = chats ? h("span", { class: "lt-n", "aria-label": ticked ? ticked + " of " + chats.length + " chats ticked" : chats.length + (chats.length === 1 ? " chat" : " chats") }, ticked ? ticked + "/" + chats.length : String(chats.length)) : null;
+      const item = fk(h("div", { class: "lt-r lt-" + r.kind + " is-" + r.state, role: "treeitem", "aria-level": String(r.kind === "g" ? 1 : r.kind === "p" ? 2 : r.pad ? 3 : 2),
+        "aria-checked": r.state === "ticked" || r.state === "inherited" ? "true" : r.state === "partial" ? "mixed" : "false", tabindex: i === treeFocus ? "0" : "-1", title: tickOf(r.state).label,
+        ...(chats && chats.length ? { "aria-expanded": String(open) } : {}) },
+        chev, tickBox(r.state), label, count, h("span", { class: "lt-m" }, r.meta)), "tree:" + i);
+      item.addEventListener("click", () => { treeFocus = i; tick(r); });
+      item.addEventListener("keydown", (e) => {
+        if (e.key === " " || e.key === "Enter") { e.preventDefault(); treeFocus = i; tick(r); return; }
+        if (chats && chats.length && (e.key === "ArrowRight" || e.key === "ArrowLeft")) { e.preventDefault(); if (open !== (e.key === "ArrowRight")) fold(r, i, e.key === "ArrowRight"); return; }
+        const j = treeMove(e.key, i, items.length);
+        if (j < 0) return;
+        e.preventDefault(); treeFocus = j;
+        for (const x of tree.querySelectorAll("[role=treeitem]")) x.setAttribute("tabindex", x.getAttribute("data-fk") === "tree:" + j ? "0" : "-1");
+        const to = tree.querySelector('[data-fk="tree:' + j + '"]'); if (to) to.focus();
+      });
+      tree.append(item);
     }
-    if (cur.ptype === "command") return h("div", { class: "pr-acts" }, h("button", { type: "button", class: "btn btn--primary", onClick: () => copyToMine(cur) }, "Copy to my prompts"));
+    const changes = pendingScopes(base, data, cur);
+    const save = fk(button(changes.length ? "Save" : "Saved", { variant: "pri", disabled: !changes.length, onClick: () => saveTicks(st, cur, base, data, changes) }), "save");
+    return card([h("b", null, "Where “" + cur.name + "” applies"), tree, h("div", { class: "chipsrow" }, save, changes.length ? button("Undo", { variant: "ghost", onClick: () => { pending = null; render(); } }) : null), msg], { cls: "det" });
+  }
+  const modeAt = (data, scope, cur) => { const e = ((data || {})[scope] || []).find((i) => i.type === cur.type && i.id === cur.id); return e ? e.mode : null; };
+  function pendingScopes(base, data, cur) {
+    const scopes = new Set([...Object.keys(base || {}), ...Object.keys(data || {})]);
+    return [...scopes].filter((s) => modeAt(base, s, cur) !== modeAt(data, s, cur)).map((s) => ({ scope: s, mode: modeAt(data, s, cur) }));
+  }
+  async function saveTicks(st, cur, base, data, changes) {
+    const sessions = termRows(st.v2terms || []);
+    for (const k of changedChats(base, data, cur.type, cur.id, sessions, st.projects, projectOf)) {
+      const s = sessions.find((x) => (x.file || x.id) === k);
+      if (s && s.running) waiting.set(k, (waiting.get(k) || 0) + 1);
+    }
+    setState({ attach: data }); pending = null;
+    const res = await Promise.all(changes.map((c) => setAttach(c.scope, cur.type, cur.id, c.mode)));
+    refreshAttach();
+    const bad = res.find((r) => !r || !r.ok);
+    say(bad ? "Could not save: " + ((bad && bad.error) || "no answer") : "Saved. Running chats pick it up at their next pause.", !bad);
+  }
+
+  function liveCard(st) {
+    const rows = liveNow({ data: st.attach, sessions: termRows(st.v2terms || []), projects: st.projects, projectOf, waiting });
+    const body = rows.length
+      ? kv(rows.map((r) => [h("span", { class: "lv-k" }, h("span", { class: "mono" }, r.id + (r.project ? " ·" : "")), r.project ? ptag(r.project, projColor(r.projectPath || r.project)) : null), liveText(r)]))
+      : h("p", { class: "lempty" }, "No chat is running right now.");
+    return card([h("b", null, "Live now"), body], { cls: "det live-now" });
+  }
+
+  // ---- an item's own view
+  function itemCard(cur) {
+    const kind = cur.kind === "gated" ? TYPE_LABEL.workflow : cur.kind === "lib" && cur.type === "skill" ? "Library skill" : cur.kind === "lib" && cur.type === "mcp" ? "Library MCP definition" : KIND_LABEL[cur.type] || cur.type;
+    const headRow = h("div", { class: "det-h" }, h("b", null, cur.name), h("span", { class: "tag" }, kind));
+    const facts = [["Where", h("span", { class: "lscope" }, ...scopeEls(cur.scope))], ["Source", cur.source]];
+    if (cur.kind === "mcp") return card([headRow, kv([...facts, ["Kind", cur.raw.transport === "http" ? "HTTP server" : "Command server"], ["Can start", cur.ready ? "Yes" : cur.status]]), mcpEnv(cur.raw),
+      h("p", { class: "lnote" }, ...mcpWhere("One JSON file with an mcpServers map, the same shape Claude Code's .mcp.json uses, read from ", ". Set BYX_MCP to use another file. Nothing here edits it."))], { cls: "det" });
+    if (cur.kind === "skill" && cur.sources.length) facts.push(["Folders", cur.sources.map((s) => (s.kind === "user" ? "~/" + s.root : s.root + "/.claude") + "/skills/" + cur.id).join(", ")]);
+    return card([headRow, kv(facts), textEl(cur), actions(cur)], { cls: "det" });
+  }
+  function mcpEnv(s) {
+    const need = (s && s.needsEnv) || [], missing = (s && s.missingEnv) || [];
+    if (!need.length) return h("p", { class: "lnote" }, "Needs no environment variables.");
+    return kv(need.map((n) => [h("span", { class: "mono" }, n), missing.includes(n) ? "Not set on this server" : "Set"]));
+  }
+  function textEl(cur) {
+    if (cur.kind === "mine") return h("pre", { class: "editor" }, cur.body);
+    const type = cur.type === "skill" ? "skill" : cur.type === "command" || cur.type === "agent" ? cur.type : null;
+    if (!type) return cur.desc ? h("p", { class: "lnote" }, cur.desc) : null;
+    const got = text.get(cur.key);
+    if (got === undefined) {
+      text.set(cur.key, null);
+      loadLibraryItem(type, cur.id).then((r) => { text.set(cur.key, r && r.ok ? { ok: true, text: r.text || "", note: r.truncated ? "Shortened" : "" } : { ok: false, text: cur.type === "skill" ? "The text of this skill is not in the prompt library, so it is not shown here." : cur.desc || "No text for this item." }); if (last) render(); });
+    }
+    if (!got) return h("p", { class: "empty-note" }, "Loading…");
+    return h("div", null, got.note ? h("p", { class: "lnote" }, got.note) : null, h("pre", { class: "editor" + (got.ok ? "" : " muted") }, got.text || "(empty)"));
+  }
+  function actions(cur) {
+    if (cur.kind === "mine") return h("div", { class: "chipsrow" }, fk(button("Edit", { variant: "pri", onClick: () => openAdd({ id: cur.id, title: cur.name, body: cur.body }) }), "edit"),
+      armedButton({ label: "Delete", confirmLabel: "Really delete?", arms, armKey: "delete:" + cur.id, onConfirm: async () => {
+        const r = await deletePrompt(cur.id);
+        if (!r || !r.ok) { say("Could not delete: " + ((r && r.error) || "no answer")); return; }
+        L.prompts = r.prompts || []; dropPromptCache(); selKey = ""; render();
+      } }));
+    if (cur.kind === "lib" && cur.type === "command") return h("div", { class: "chipsrow" }, button("Copy to my prompts", { variant: "pri", onClick: () => copyToMine(cur) }));
+    if (cur.kind === "skill") return h("div", { class: "chipsrow" }, button(has(archived(), cur.id) ? "Restore" : "Archive", { title: RULES.skills, onClick: () => archiveSkills([cur.id], !has(archived(), cur.id)) }));
     return null;
   }
-
-  function drawDetail(st) {
-    if (tab === "prompt" && edit) {      // the form stays as it is while the store redraws around it
-      if (!editEl) editEl = buildEditor();
-      if (detail.firstChild !== editEl) { clear(detail); detail.append(editEl); }
-      return;
-    }
-    clear(detail);
-    const list = visible(st), cur = list.find((i) => i.id === sel[tab]) || null;
-    if (!cur) { detail.append(h("div", { class: "empty" }, h("b", null, L.skill === null ? "Loading…" : "Pick one on the left"), h("p", null, tab === "prompt" ? "Read a prompt, command, agent or server definition." : "See where it applies and switch it on or off for a project or a single chat."))); return; }
-    const sum = attachable(tab) ? scopeSummary(st.attach, tab, cur.id) : null;
-    detail.append(h("div", { class: "ld-head" },
-      h("span", { class: "ld-i", style: { color: KIND_COLOR[tab] } }, icon(KIND_ICON[tab], 19)),
-      h("div", { class: "ld-title" }, h("b", null, cur.name), h("span", { class: "mono" }, tab === "skill" ? (cur.sources.length ? [...new Set(cur.sources.map((s) => (s.kind === "user" ? "user" : "project") + " skill"))].join(" · ") : "skill") : tab === "mcp" ? (cur.raw.transport === "http" ? "HTTP server" : "Command server") : cur.ptype === "custom" ? "Your prompt · type @ in a chat to paste it" : (cur.ptype || "") + " · " + cur.id)),
-      h("span", { class: "grow" }), tab === "skill" ? h("button", { type: "button", class: "btn", onClick: () => archiveSkills([cur.id], !has(archived(), cur.id)) }, has(archived(), cur.id) ? "Restore" : "Archive") : null, sum ? h("span", { class: "ld-active" }, sum.active ? "Active" : "Not attached", switchEl({ checked: sum.text === "Everywhere", label: "Attach everywhere", onChange: (v) => setTick("everywhere", tab, cur.id, v ? "on" : null) })) : null),
-      cur.desc ? h("p", { class: "ld-desc" }, cur.desc) : null);
-    if (tab === "mcp") { detail.append(drawMcp(cur)); return; }
-    const subs = attachable(tab) && tab === "skill" ? [["where", "Where it applies"], ["text", "SKILL.md"]] : attachable(tab) ? [["where", "Where it applies"]] : [["text", "Definition"]];
-    if (!attachable(tab)) sub = "text";
-    if (!subs.some((s) => s[0] === sub)) sub = subs[0][0];
-    detail.append(h("div", { class: "tabs tabs--sub", role: "tablist" }, ...subs.map(([id, label]) => h("button", { type: "button", role: "tab", class: "tab" + (sub === id ? " on" : ""), "aria-selected": String(sub === id), onClick: () => { sub = id; render(); } }, label))));
-    const body = h("div", { class: "ld-body" }); detail.append(body, tab === "prompt" ? promptActions(cur) : null, h("div", { class: "lib-msg", role: "status" }));
-    if (sub === "where") drawWhere(body, st, cur); else drawText(body, cur);
+  async function copyToMine(cur) {
+    say("Copying…", true);
+    const r = await loadLibraryItem("command", cur.id);
+    if (!r || !r.ok || !String(r.text || "").trim()) { say("Could not read this command's text."); return; }
+    const body = String(r.text).replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/, "").trim();      // the YAML header is not part of the prompt
+    if (!body) { say("This command has no text after its header."); return; }
+    const res = await savePrompt(null, String(cur.name || cur.id).slice(0, MAX_TITLE), body.slice(0, MAX_BODY));
+    if (!res || !res.ok) { say("Could not save: " + ((res && res.error) || "no answer")); return; }
+    L.prompts = res.prompts || L.prompts; dropPromptCache(); selKey = "my:" + res.prompt.id; render();
+    say(body.length > MAX_BODY ? "Copied to your prompts (shortened to fit)." : "Copied to your prompts. Type @ in a chat to use it.", true);
   }
 
-  // An MCP server (read-only): whether it can start and what it needs. Values of secrets are never here, only the ${NAME} references.
-  function drawMcp(cur) {
-    const s = cur.raw, ok = (v) => h("span", { class: "mcp-mark " + (v ? "ok" : "no") }, v ? "yes" : "no");
-    const env = (s.needsEnv || []).length ? s.needsEnv.map((n) => h("div", { class: "live-i" }, h("span", { class: "dot dot--" + ((s.missingEnv || []).includes(n) ? "failed" : "ok") }), h("span", { class: "live-m" }, h("b", { class: "mono" }, n), h("small", null, (s.missingEnv || []).includes(n) ? "Not set on this server" : "Set")))) : [h("div", { class: "empty-note" }, "Needs no environment variables.")];
-    return h("div", { class: "ld-body mcp" },
-      h("div", { class: "ld-cols" },
-        h("div", { class: "ld-tree" }, h("div", { class: "ld-th" }, h("b", null, "Can start"), h("span", null, "The definition has a command or address and every variable it needs is set")),
-          h("div", { class: "live-i" }, h("span", { class: "live-m" }, h("b", null, "Ready"), h("small", null, "This list is read-only here")), ok(s.valid !== false && !(s.missingEnv || []).length)),
-          h("div", { class: "ld-th", style: { marginTop: "14px" } }, h("b", null, "Environment"), h("span", null, "Secrets stay as ${NAME} references; values are never shown")), ...env),
-        h("div", { class: "ld-side" }, h("div", { class: "legend" }, h("b", null, "Where this list comes from"), h("p", null, ...mcpWhere("One JSON file with an mcpServers map, the same shape Claude Code's .mcp.json uses, read from ", ". Set BYX_MCP to use another file. Nothing here edits it."))))));
-  }
-
-  function drawWhere(body, st, cur) {
-    const rows = treeRows({ data: st.attach, type: tab, id: cur.id, sessions: termRows(st.v2terms || []), projects: st.projects });
-    const tree = h("div", { class: "tree", role: "tree" });
-    for (const r of rows) {
-      if (r.kind === "h") { tree.append(h("div", { class: "tree-h", style: { paddingLeft: "14px" } }, h("b", null, r.label), h("span", null, r.meta))); continue; }
-      const ic = r.kind === "g" ? icon("server", 16) : r.kind === "p" ? icon("folder", 16) : icon("chat", 15);
-      tree.append(h("button", { type: "button", class: "trow2 trow2--" + r.kind + " is-" + r.state, role: "treeitem", style: { paddingLeft: 14 + r.pad + "px" }, title: tickOf(r.state).label, "aria-checked": r.state === "ticked" || r.state === "inherited" ? "true" : r.state === "partial" ? "mixed" : "false", onClick: () => clickRow(tab, cur.id, r) },
-        tickBox(r.state), h("span", { class: "ticon", style: { color: r.kind === "p" ? "var(--proj)" : "var(--tx3)" } }, ic), h("span", { class: "tlabel" }, r.label), h("span", { class: "tmeta" }, r.meta)));
+  // ---- Add (and editing one of your prompts): a sheet. Prompts are saved here; skills, agents and MCP servers are files, so the sheet says where they go.
+  const KINDS = [{ value: "skill", label: "Skill" }, { value: "mcp", label: "MCP server" }, { value: "agent", label: "Agent" }, { value: "prompt", label: "Prompt" }];
+  function openAdd(editing) {
+    let kind = editing ? "prompt" : tab === "mcp" ? "mcp" : tab === "agents" ? "agent" : tab === "prompts" ? "prompt" : "skill";
+    const draft = { title: editing ? editing.title : "", body: editing ? editing.body : "" };
+    const inner = h("div", { class: "lib-add" });
+    const body = h("div", { class: "lib-addw" }, editing ? null : segmented({ options: KINDS, value: kind, label: "What to add", onChange: (v) => { kind = v; draw(); } }), inner);
+    const m = sheet({ title: editing ? "Edit your prompt" : "Add to the Library", body, label: "Add to the Library" });
+    const where = (lines, after) => [kv(lines.map(([k, v]) => [k, h("span", { class: "mono" }, v)])), h("p", { class: "lnote" }, after), h("div", { class: "popa" }, button("Close", { onClick: () => m.close() }))];
+    function draw() {
+      clear(inner);
+      if (kind === "skill") put(inner, h("p", { class: "lnote" }, "A skill is a folder with a SKILL.md in it. Put the folder in one of these places:"),
+        ...where([["One project", "<project>/.claude/skills/<name>/"], ["Every project", "~/.claude/skills/<name>/"]], "It shows up here within seconds. Then tick where it applies; running chats pick it up at their next pause."));
+      else if (kind === "agent") put(inner, h("p", { class: "lnote" }, "An agent is one Markdown file with a name and a description at the top. Put it in one of these places:"),
+        ...where([["One project", "<project>/.claude/agents/<name>.md"], ["Every project", "~/.claude/agents/<name>.md"]], "Claude Code finds it the next time a chat starts."));
+      else if (kind === "mcp") put(inner, h("p", { class: "lnote" }, ...mcpWhere("Add the server to ", ": one JSON file with an mcpServers map, the same shape Claude Code's .mcp.json uses. Nothing here edits it.")),
+        h("p", { class: "lnote" }, "Keep secrets as ${NAME} references; their values stay on the server."), h("div", { class: "popa" }, button("Close", { onClick: () => m.close() })));
+      else {
+        const t = h("input", { class: "field", type: "text", name: "title", maxlength: String(MAX_TITLE), placeholder: "Short name, e.g. Review this diff", value: draft.title });
+        const b = h("textarea", { class: "field", name: "body", rows: "8", placeholder: "The text that gets pasted into the message", spellcheck: "true" }); b.value = draft.body;
+        const count = h("span", { class: "lcount" }), note = h("p", { class: "lib-msg", role: "status" });
+        const sync = () => { draft.title = t.value; draft.body = b.value; count.textContent = b.value.length + " / " + MAX_BODY; };
+        t.addEventListener("input", sync); b.addEventListener("input", sync); sync();
+        const go = button(editing ? "Save changes" : "Save prompt", { variant: "pri", onClick: async () => {
+          sync(); if (!draft.title.trim()) { note.textContent = "Give it a name."; return; } if (!draft.body.trim()) { note.textContent = "Write the prompt text."; return; }
+          go.disabled = true; note.textContent = "";
+          const r = await savePrompt(editing ? editing.id : null, draft.title, draft.body); go.disabled = false;
+          if (!r || !r.ok) { note.textContent = "Could not save: " + ((r && r.error) || "no answer"); return; }
+          L.prompts = r.prompts || L.prompts; dropPromptCache(); selKey = "my:" + r.prompt.id; q = ""; search.value = ""; m.close(); render();
+        } });
+        put(inner, h("label", { class: "fl" }, "Name", t), h("label", { class: "fl" }, "Prompt text", b), count, h("p", { class: "lnote" }, "Your prompts work in every chat: type @ and pick one."), note,
+          h("div", { class: "popa" }, button("Cancel", { onClick: () => m.close() }), go));
+      }
     }
-    const holders = liveHolders(st.attach, tab, cur.id, termRows(st.v2terms || []), st.projects, projectOf);
-    const live = h("div", { class: "live" },
-      h("div", { class: "live-h" }, h("b", null, "Live now"), h("span", null, holders.length + " agent" + (holders.length === 1 ? "" : "s"))),
-      ...(holders.length ? holders.map((x) => {
-        const s = x.session, key = chatKey(s), scope = scopeOf.chat(key), mine = ((st.attach || {})[scope] || []).find((i) => i.type === tab && i.id === cur.id);
-        const via = x.state === "ticked" ? "this chat only" : "via " + (x.source === "everywhere" ? "everywhere" : x.source.replace(/^project:/, ""));
-        return h("div", { class: "live-i" }, h("span", { class: "dot dot--" + statusOf(s) }), h("span", { class: "live-m" }, h("b", null, s.name || "Chat"), h("small", null, (s.pid ? "PID " + s.pid + " · " : "") + via)),
-          h("button", { class: "linkbtn", type: "button", onClick: () => setTick(scope, tab, cur.id, mine ? null : "off") }, "Detach"));
-      }) : [h("div", { class: "empty-note" }, "No running agent has this right now.")]));
-    const legend = h("div", { class: "legend" }, h("b", null, "How ticks resolve"),
-      ...["ticked", "inherited", "partial", "excluded"].map((s) => h("div", { class: "legend-i" }, tickBox(s), tickOf(s).label)),
-      h("p", null, "The closest level wins: chat, then project, then everywhere. Changes reach running agents at their next pause, with no restart."));
-    body.append(h("div", { class: "ld-cols" }, h("div", { class: "ld-tree" }, h("div", { class: "ld-th" }, h("b", null, "Apply to"), h("span", null, "Tick a project to cover every chat in it")), tree), h("div", { class: "ld-side" }, live, legend)));
-  }
-
-  function drawText(body, cur) {
-    if (cur.ptype === "custom") { put(body, h("pre", { class: "ld-pre" }, h("code", null, cur.body))); return; }
-    const key = tab + "\0" + cur.id, got = text.get(key);
-    if (got === undefined) {
-      body.append(h("div", { class: "empty-note" }, "Loading…")); text.set(key, null);
-      const done = (v) => { text.set(key, v); if (last) render(); };
-      if (tab === "skill") loadLibraryItem("skill", cur.id).then((r) => done(r && r.ok ? { ok: true, text: r.text || "", note: r.truncated ? "Shortened" : "", files: r.files } : { ok: false, error: "The text of this skill is not in the prompt library, so it is not shown here." }));
-      else loadLibraryItem(cur.ptype === "skill" ? "skill" : cur.ptype, cur.id).then((r) => done(r && r.ok ? { ok: true, text: r.text || cur.desc || "", note: r.truncated ? "Shortened" : "", files: r.files } : { ok: true, text: cur.desc || "No text for this item.", note: "" }));
-      return;
-    }
-    if (got === null) { body.append(h("div", { class: "empty-note" }, "Loading…")); return; }
-    if (!got.ok) { body.append(h("div", { class: "empty-note" }, got.error)); return; }
-    put(body, got.note ?h("div", { class: "fd-p" }, got.note) : null, h("pre", { class: "ld-pre" }, h("code", null, got.text || "(empty)")));
+    draw();
+    return m;
   }
 
   function render() {
     if (!last) return;
-    drawHead(); drawTabs(); drawList(last); drawDetail(last);
+    const st = last;
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    const focusKey = active && el.contains(active) && active.getAttribute ? active.getAttribute("data-fk") : null;
+    sections = librarySections({ skills: L.skill, mcp: L.mcp, library: L.library, prompts: L.prompts, attach: st.attach, archived: archived(), showArchived, gated: gatedKind(st) });
+    if (!libraryTabs(sections).some((o) => o.value === tab)) tab = "all";
+    const shownRows = (tab === "all" ? sections : sections.filter((s) => s.key === tab)).flatMap((s) => s.rows);      // the selection follows the tab you are on
+    if (!shownRows.some((r) => r.key === selKey)) { const first = shownRows.find((r) => r.attachable) || shownRows[0]; selKey = first ? first.key : ""; pending = null; treeFocus = 0; }
+    drawHead(); drawTabs(); drawSections(); drawSide(st);
+    if (search.value !== q) search.value = q;
+    if (focusKey) { const to = el.querySelector('[data-fk="' + focusKey + '"]'); if (to) to.focus(); }
   }
   // The store changes constantly (usage, last-active times). Only what this screen shows is worth a redraw.
   let sig = "";
-  const signature = (st) => JSON.stringify([archived(), st.attach, (st.projects || []).map((p) => [p.name, p.path]), termRows(st.v2terms || []).map((s) => [s.id, s.name, s.cwd, s.alive, s.running, s.pid])]);
-  return { el, update(st) { last = st; load(false); const s = signature(st); if (s !== sig) { sig = s; render(); } }, reload() { load(true); } };
+  const signature = (st) => JSON.stringify([archived(), st.attach, (st.projects || []).map((p) => [p.name, p.path]), termRows(st.v2terms || []).map((s) => [s.id, s.name, s.cwd, s.alive, s.running, s.pid]), (st.gate || {}).features, st.workflows]);
+  return {
+    el,
+    update(st) {
+      last = st; load(false);
+      for (const s of termRows(st.v2terms || [])) if (!s.running) waiting.delete(s.file || s.id);      // a chat that paused has picked up what waited for it
+      const s = signature(st); if (s !== sig) { sig = s; render(); }
+    },
+    reload() { load(true); },
+    openAdd,
+  };
 }

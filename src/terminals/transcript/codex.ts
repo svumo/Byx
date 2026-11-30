@@ -7,13 +7,15 @@
 //   response_item / reasoning            a "thinking" block, only when Codex wrote a summary
 //   response_item / function_call, custom_tool_call, local_shell_call, web_search_call     -> a tool_use block, closed by the matching *_output
 //   event_msg / task_complete            -> turn_end        event_msg / turn_aborted -> tools still running are closed as interrupted
-//   event_msg / token_count              -> context size (last_token_usage) and window (model_context_window)
+//   event_msg / token_count              -> context size (last_token_usage) and window (model_context_window), and the account's rate-limit windows (rate_limits: primary and
+//                                           secondary, each { used_percent, window_minutes, resets_at (unix seconds) or, in older Codex, resets_in_seconds }). Read from the file
+//                                           on this machine, no network call: they are what OpenAI told Codex with its last reply, shown in the Context tab's "Usage and cost".
 //   compacted                            -> compact marker
 // event_msg user_message / agent_message are mirrors of the response_item messages in some Codex versions and are ignored, so nothing shows twice.
-// Never forwarded: encrypted reasoning, turn_context, world_state, session_meta (base instructions are huge), rate limits.
+// Never forwarded: encrypted reasoning, turn_context, world_state, session_meta (base instructions are huge).
 // Shapes: public descriptions of the rollout files and the open-source codex-rs sources, codex-cli 0.171. Unknown record types are skipped, never an error.
-import { MAX_COMPACT, MAX_RESULT, strBase as base, clampInput, cleanStr as clean, clip, createNormalizer as makeNormalizer, first, str, textBlocks, toolLabel as claudeLabel, ts } from "./base.ts";
-import type { Block, Hooks, J, Normalizer, Store } from "./base.ts";
+import { MAX_COMPACT, MAX_RESULT, strBase as base, clampInput, cleanStr as clean, clip, createNormalizer as makeNormalizer, dataUrlPicture, first, str, textBlocks, toolLabel as claudeLabel, ts, withImages } from "./base.ts";
+import type { Block, Hooks, J, Normalizer, ReaderOptions, Store } from "./base.ts";
 
 // What Codex puts in the conversation as a "user" message that the person did not type.
 export const SYNTHETIC = /^\s*(?:<(?:user_instructions|environment_context|environments_instructions|apps_instructions|catalog_apps_instructions|skills_instructions|plugins_instructions|collaboration_mode|multi_agent_mode|realtime_conversation|context_window|context_window_guidance|tools|turn_aborted|subagent_notification|user_shell_command|permissions instructions)\b|# AGENTS\.md instructions|<INSTRUCTIONS>)/i;
@@ -53,8 +55,15 @@ function outputOf(o: unknown): { text: string; isError: boolean } {
   return { text: s, isError: false };
 }
 
-function codexHooks(s: Store): Hooks {
-  let seq = 0, lastUserAt = 0, ctx: number | null = null, window = 0, model: string | null = null, total: J | null = null;
+// The pictures in a tool's output: a list of content items can hold { type: "input_image", image_url: "data:image/png;base64,..." } (codex-rs FunctionCallOutputContentItem,
+// an MCP tool's picture or view_image). Written from the open-source sources; no live capture had one.
+function outputPictures(o: unknown): { data: string; mediaType: string }[] {
+  const list = Array.isArray(o) ? o : o && typeof o === "object" && Array.isArray((o as J).content) ? (o as J).content : [];
+  return list.map((c: J) => (c && c.type === "input_image" ? dataUrlPicture(c.image_url) : null)).filter(Boolean) as { data: string; mediaType: string }[];
+}
+
+function codexHooks(s: Store, opts: ReaderOptions = {}): Hooks {
+  let seq = 0, lastUserAt = 0, ctx: number | null = null, window = 0, model: string | null = null, total: J | null = null, limits: J[] = [];
   const touch = s.touch;
   const nid = (p: string): string => p + "-" + (++seq);
 
@@ -66,7 +75,7 @@ function codexHooks(s: Store): Hooks {
     touch({ type: "message", id, role: "assistant", at: ts(j), model: model || undefined, sidechain: false, blocks: [b] });
   }
   function toolDone(callId: string, output: unknown): void {
-    const o = outputOf(output), res: J = { text: clip(o.text, MAX_RESULT), isError: o.isError, decision: null };
+    const o = outputOf(output), res: J = withImages({ text: clip(o.text, MAX_RESULT), isError: o.isError, decision: null }, outputPictures(output), opts.image);      // its pictures by file name (base.ts resultImages)
     if (o.text.length > MAX_RESULT) res.truncated = true;
     s.setBlock(callId, (b) => ({ ...b, status: o.isError ? "error" : "done", result: res }));
   }
@@ -95,6 +104,19 @@ function codexHooks(s: Store): Hooks {
     if (+info.model_context_window) window = +info.model_context_window;
     if (info.total_token_usage) total = info.total_token_usage;
   }
+  // The account's rate-limit windows as of this event: [{ key, minutes, pct, resetAt (ms) }]. A token_count with rate_limits null (or no usable window) keeps the last ones,
+  // so a reply that came without them does not wipe what an earlier one said. resets_in_seconds counts from the event's own time, so an old file still gives the right clock.
+  function rateLimits(j: J, p: J): void {
+    const r = p && p.rate_limits; if (!r || typeof r !== "object") return;
+    const at = ts(j), out: J[] = [];
+    for (const key of ["primary", "secondary"]) {
+      const w = r[key]; if (!w || typeof w !== "object" || w.used_percent == null || !Number.isFinite(+w.used_percent)) continue;
+      const abs = +w.resets_at, rel = w.resets_in_seconds == null ? NaN : +w.resets_in_seconds;
+      const resetAt = Number.isFinite(abs) && abs > 0 ? (abs > 1e12 ? abs : abs * 1000) : Number.isFinite(rel) && at ? at + Math.max(0, rel) * 1000 : null;
+      out.push({ key, minutes: +w.window_minutes > 0 ? +w.window_minutes : null, pct: Math.max(0, Math.min(100, Math.round(+w.used_percent))), resetAt, at: at || null });
+    }
+    if (out.length) limits = out;
+  }
 
   return {
     line(raw) {
@@ -119,7 +141,7 @@ function codexHooks(s: Store): Hooks {
           switch (p.type) {
             case "task_complete": touch({ type: "turn_end", id: nid("turn"), at: ts(j), durationMs: Number.isFinite(+p.duration_ms) && p.duration_ms != null ? Math.max(0, +p.duration_ms) : lastUserAt ? Math.max(0, ts(j) - lastUserAt) : 0 }); return;
             case "turn_aborted": s.closeRunning("Interrupted"); return;
-            case "token_count": return tokens(p);
+            case "token_count": rateLimits(j, p); return tokens(p);
             case "task_started": if (+p.model_context_window) window = +p.model_context_window; return;
             default: return;
           }
@@ -128,12 +150,13 @@ function codexHooks(s: Store): Hooks {
     },
     title: () => null,
     // Context: what the newest model call used (input + output). Codex bills a ChatGPT plan, not per token, so there is no price here.
+    // limits: the account's rate-limit windows from the newest token_count that had them (rateLimits), or null when the file has none yet.
     usage() {
       const w = window || 258400, tokens = ctx || 0;
-      return { tokens, window: w, pct: Math.min(100, Math.round((tokens / w) * 100)), model, session: total ? { input: +total.input_tokens || 0, cached: +total.cached_input_tokens || 0, output: +total.output_tokens || 0 } : null };
+      return { tokens, window: w, pct: Math.min(100, Math.round((tokens / w) * 100)), model, session: total ? { input: +total.input_tokens || 0, cached: +total.cached_input_tokens || 0, output: +total.output_tokens || 0 } : null, limits: limits.length ? limits.map((l) => ({ ...l })) : null };
     },
   };
 }
 
-/** A reader for one Codex rollout file: push(bytes) -> items that changed, flush, reset, items(), title (always null), errors, usage(). */
-export function createNormalizer(): Normalizer { return makeNormalizer(codexHooks); }
+/** A reader for one Codex rollout file: push(bytes) -> items that changed, flush, reset, items(), title (always null), errors, usage(). opts.image: where a tool's pictures are saved (base.ts resultImages). */
+export function createNormalizer(opts: ReaderOptions = {}): Normalizer { return makeNormalizer((s) => codexHooks(s, opts)); }

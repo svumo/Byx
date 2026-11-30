@@ -51,6 +51,8 @@ npm run build          # tauri.macos.conf.json: an ad-hoc signed .app (no Develo
 ditto -c -k --keepParent "src-tauri/target/release/bundle/macos/Byx Desktop.app" "Byx Desktop.zip"
 ```
 
+The Dock icon is `src-tauri/icons/macos/icon.icns` (a dark rounded square, made from `icons/macos/app-icon-macos.svg` with `npx tauri icon`): macOS puts a bare glyph on a light plate, where the white C disappears. The menu bar keeps the transparent PNGs. Linux (`tauri.linux.conf.json`) takes the same dark square at 128 px and up from `icons/linux/` (the dock and app menu); the 32 and 64 px icons stay transparent and first, for the tray.
+
 `assemble.js` ad-hoc signs node-pty's `pty.node` and `spawn-helper` before the bundle seals them. The app needs macOS 13.5 or newer (the
 bundled Node 24's own minimum). An unsigned or ad-hoc signed app downloaded from elsewhere is quarantined: open it with right-click, Open (or
 `xattr -dr com.apple.quarantine` on it). A copy built on the Mac is not quarantined.
@@ -119,6 +121,7 @@ The packages land in `src-tauri/target/release/bundle/deb/` and `.../rpm/`. The 
   `default-src`, which a `frame-src` overrides, so it has to be named there.
 - First run (desktop only): New chat shows which of claude, codex and copilot are installed (`GET /api/v2/clis`, `src/desktop/clis.ts`), with the
   official install command and link for a missing one and "Check again"; nothing is installed. The first chat needs a folder picked on purpose.
+  A Server answers the same route, and its Web console's New chat shows the short "CLIs on this Server" list (no first-run cards).
 - Updates: only when asked ("Check for updates" in the tray; the M3 posture, with a per-user NSIS install). The feed is the public releases-only repo
   `svumo/releases-repo` (the source repo stays private). The feed and the public key are in `tauri.conf.json` (`plugins.updater`); the key there
   now is a **TEST key** that must be replaced before any public release. Releases: `RELEASING.md` and `scripts/release/`.

@@ -55,13 +55,26 @@ test("accent tints follow the theme: dark tints are deep, light tints are pale, 
   for (const hex of A.PRESETS.map((p) => p.hex)) { const l = A.tok(hex, "light"); assert.ok(/^#[0-9a-f]{6}$/.test(l.accbg) && /^#[0-9a-f]{6}$/.test(l.accl) && /^#[0-9a-f]{6}$/.test(l.run), hex); }
 });
 
-test("the Byx green is used as chosen with ink text, and on light its links and focus ring are a darker green that reads on the pale page", async () => {
+test("the Byx green is used as chosen with ink text on dark, and on light it is the logo's darker green with white text and darker links", async () => {
   const A = await lib("accent.js");
   assert.equal(A.DEFAULT_ACCENT, "#2bd373");
   const d = A.tok("#2bd373", "dark"), l = A.tok("#2bd373", "light");
-  assert.equal(d.acc, "#2bd373"); assert.equal(l.acc, "#2bd373"); assert.equal(d.onAcc, "#0a0a0a"); assert.ok(d.contrast >= 7);
+  assert.equal(d.acc, "#2bd373"); assert.equal(l.acc, "#1b8046"); assert.equal(d.onAcc, "#0a0a0a"); assert.equal(l.onAcc, "#ffffff"); assert.ok(d.contrast >= 7 && l.contrast >= 4.5);
   assert.ok(A.whiteContrast([...Buffer.from(l.accl.slice(1), "hex")]) >= 4.5, "link text on light reads: " + l.accl);
   assert.equal(A.tok("#b4690e").onAcc, "#ffffff", "a mid colour such as amber keeps white text");
+});
+
+test("Black works as an accent in both themes: near-black with white text on light, graphite on dark (a black button would vanish there), readable links", async () => {
+  const A = await lib("accent.js");
+  const rgb = (hex) => [...Buffer.from(hex.slice(1), "hex")];
+  const L = (hex) => { const c = rgb(hex).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const ratio = (a, b) => { const x = L(a), y = L(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const l = A.tok("#18181b", "light"), d = A.tok("#18181b", "dark");
+  assert.equal(l.acc, "#18181b"); assert.equal(l.onAcc, "#ffffff"); assert.ok(A.whiteContrast(rgb(l.acc)) >= 7, "white on black, light: " + l.contrast);
+  assert.ok(A.whiteContrast(rgb(d.acc)) >= 7, "white on graphite, dark: " + d.contrast); assert.equal(d.onAcc, "#ffffff");
+  assert.ok(ratio(d.acc, "#0c0d10") >= 1.5 && ratio(d.acc, "#121317") >= 1.5, "the dark button stands off the dark page");
+  assert.ok(ratio(d.accl, "#121317") >= 4.5 && ratio(l.accl, "#fbfaf7") >= 4.5, "links read on both pages");
+  assert.ok(ratio(d.run, "#121317") >= 3 && ratio(l.run, "#fbfaf7") >= 3, "the focus ring shows on both pages");
 });
 
 // ---- the stylesheets
@@ -95,18 +108,22 @@ function block(text, selector) {
 const names = (b) => new Set([...b.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
 const tokens = strip(fs.readFileSync(path.join(SRC, "tokens.css"), "utf8"));
 // geometry, fonts and the runtime accent are not theme colours
-const NOT_COLOUR = new Set(["--r-s", "--r-m", "--r-l", "--font", "--mono", "--sidebar-w", "--panel-w", "--acc", "--accl", "--accbg", "--run"]);
+// (type --t-*, spacing --s1..--s10, radii --r-*, and the two shadows built on --shadow, which every palette sets)
+const NOT_COLOUR = new Set(["--font", "--mono", "--brand", "--sidebar-w", "--panel-w", "--acc", "--accl", "--accbg", "--run", "--sh-pop", "--sh-sheet"]);
+const notColour = (n) => NOT_COLOUR.has(n) || /^--(t|r)-/.test(n) || /^--s\d+$/.test(n);
 
 test("tokens.css: the light palette defines every colour token the dark one does, in both the explicit and the system form", () => {
   const dark = block(tokens, ":root {"), light = block(tokens, ':root[data-theme="light"]');
   assert.ok(dark && light, "a light block exists");
-  const want = [...names(dark)].filter((n) => !NOT_COLOUR.has(n));
+  const want = [...names(dark)].filter((n) => !notColour(n));
   assert.ok(want.length > 15, "sanity: " + want.length);
   assert.deepEqual(want.filter((n) => !names(light).has(n)), [], "missing from the light palette");
   assert.match(tokens, /color-scheme:\s*light/); assert.match(tokens, /color-scheme:\s*dark/);
   const sys = tokens.indexOf("prefers-color-scheme: light"); assert.ok(sys > 0, "system follows the OS");
   const sysBlock = block(tokens.slice(sys), ':root:not([data-theme="dark"])'); assert.ok(sysBlock, "system block applies unless dark is chosen");
   assert.deepEqual(want.filter((n) => !names(sysBlock).has(n)), [], "missing from the system-light palette");
+  for (const n of ["--warnbg", "--errbg", "--info", "--infobg", "--shadow", "--term-g", "--term-y", "--term-m", ...[1, 2, 3, 4, 5, 6, 7, 8].map((i) => "--pc" + i)]) assert.ok(want.includes(n), "new token " + n + " is in the dark palette");
+  assert.deepEqual(names(light).size, names(sysBlock).size, "the explicit and the system light palettes are the same size");
 });
 
 test("tokens.css: the light palette is readable (text on page and on cards, status colours on cards)", () => {

@@ -49,6 +49,26 @@ test("the Context tab's words: tokens and dollars are short and honest, an estim
   assert.ok(noPrice.notes.some((n) => /no price/.test(n))); assert.equal(V.usageView({ window: 1000, tokens: 0, pct: 0, spend: spendOf([], DEFAULTS) }).cost.text, "~$0.00");
 });
 
+test("the account's usage windows: one short meter row each (\"5h 42% · resets 14:00\"), shortest first; public shows only what the chat's transcript carries (Codex)", async () => {
+  const V = await import("../web/src/lib/termSpend.js");
+  const now = new Date(2026, 10, 30, 10, 0).getTime();          // local time: the reset clock is the reader's own
+  assert.equal(V.resetText(new Date(2026, 10, 30, 14, 0).getTime(), now), "14:00");
+  assert.equal(V.resetText(new Date(2026, 11, 2, 9, 5).getTime(), now), "Wed 09:05");
+  assert.equal(V.resetText(new Date(2026, 11, 12).getTime(), now), "12 Dec"); assert.equal(V.resetText(0, now), "");
+  assert.deepEqual([300, 10080, 1440, 90, 0, null].map((m) => V.windowLabel(m)), ["5h", "Weekly", "1d", "90m", "Limit", "Limit"]);
+  assert.equal(V.limitRow("5h", 41.6, new Date(2026, 10, 30, 14, 0).getTime(), { now }).text, "42% · resets 14:00");
+  assert.equal(V.limitRow("5h", 80, now - 1000, { now }).text, "80% · has reset since", "a number from before its reset says so");
+  assert.equal(V.limitRow("x", 150, null, { now }).text, "100%");
+  const limits = [{ key: "secondary", minutes: 10080, pct: 7, resetAt: new Date(2026, 11, 3, 8, 0).getTime() }, { key: "primary", minutes: 300, pct: 42, resetAt: new Date(2026, 10, 30, 14, 0).getTime() }];
+  const v = V.usageView({ tokens: 10, window: 100, pct: 10, limits }, { now });
+  assert.deepEqual(v.limits.map((l) => [l.label, l.pct, l.text]), [["5h", 42, "42% · resets 14:00"], ["Weekly", 7, "7% · resets Thu 08:00"]]);
+  assert.match(v.limits[0].title, /Codex rate limit/);
+  assert.deepEqual(V.usageView({ tokens: 10, window: 100, pct: 10 }, { now }).limits, [], "no transcript windows: nothing (public Byx polls no account, spec 4)");
+  assert.deepEqual(V.usageView(null).limits, []);
+  const tc = fs.readFileSync(path.join(__dirname, "..", "web/src/ui/tabContent.js"), "utf8");
+  assert.ok(tc.includes("for (const l of v.limits)"), "the Context tab draws a meter row per window");
+});
+
 test("the panel and the chat view are wired: the stats ride with every items update into the store, the Context tab reads them", () => {
   const rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
   const tv = require("./helpers/web-src").viewSource("termView"), app = rd("web/src/app.js"), pn = rd("web/src/ui/panel.js") + rd("web/src/ui/tabContent.js");

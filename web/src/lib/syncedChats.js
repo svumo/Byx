@@ -36,6 +36,15 @@ export const syncedTitle = (r) => (r && (r.title || r.name || baseName(r.cwd))) 
 const CLI_NAME = { claude: "Claude Code", codex: "OpenAI Codex", copilot: "GitHub Copilot" };
 export const cliName = (cli) => CLI_NAME[cli] || "Chat";
 
+/** "2h ago" for the header tag ("just now" under a minute; "" without a time). */
+export function agoText(ms, now = Date.now()) {
+  ms = num(ms); if (!ms) return "";
+  const s = Math.max(0, Math.round((now - ms) / 1000));
+  if (s < 60) return "just now";
+  const m = Math.round(s / 60); if (m < 60) return m + "m ago";
+  const hr = Math.round(m / 60); if (hr < 24) return hr + "h ago";
+  return Math.round(hr / 24) + "d ago";
+}
 /** "1.2 MB" (decimal, like the limits in Settings). */
 export function sizeText(n) {
   n = num(n);

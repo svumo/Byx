@@ -3,6 +3,7 @@
 // or a Claude Code terminal pointed at a provider added in Settings (which takes that provider's own model names, passed to `claude --model` as they are).
 
 import { accountModelList } from "./accounts.js";
+import { statusOf, sessionTitle, sessionProject, baseName, relTime } from "./group.js";
 
 export const MODELS = {
   claude: [["sonnet", "Sonnet 5.5"], ["fable", "Fable 5.1"], ["opus", "Opus 5.5"], ["haiku", "Haiku"]],
@@ -73,18 +74,58 @@ export function createStartTracker({ now = Date.now, timeoutMs = 20000 } = {}) {
 
 /**
  * The ws message that starts a new chat.
- *   text, images: the first message
+ *   text, images, files: the first message (files: the ids of New chat's uploads, lib/fileAttach.js)
  *   project: the chosen folder path, "" for the default (home) folder; anything starting with "~" other than "~" itself is refused
  *   plan: "Plan first" (the terminal starts in plan mode)
+ *   permission: the permission mode to start in when not planning ("default" when not given; the split view's quick start form picks it)
  *   rid: the request id the answer will carry
  */
-export function newChatMessage({ text = "", images = [], name = "", account, kind, project = "", model, plan = false, rid } = {}) {
+export function newChatMessage({ text = "", images = [], files = [], name = "", account, kind, project = "", model, plan = false, permission = "", rid } = {}) {
   if (String(project).startsWith("~") && project !== "~") throw new Error("a folder starting with ~ cannot be sent");
   // A new chat asks before it edits or runs anything ("default"; the mode chip in the chat can change it). Plan first starts in plan mode.
-  const msg = { type: "v2_term_create", account, model: termModel(kind, model), permissionMode: plan ? "plan" : "default", name: String(name || "New chat").slice(0, 40) };
+  const msg = { type: "v2_term_create", account, model: termModel(kind, model), permissionMode: plan ? "plan" : permission || "default", name: String(name || "New chat").slice(0, 40) };
   if (rid !== undefined) msg.rid = rid;
   if (project && project !== "~") msg.cwd = project; else msg.project = "~";     // no folder chosen = the home folder
   if (text) msg.text = text;
   if (images && images.length) msg.images = images;
+  if (files && files.length) msg.files = files;
   return msg;
+}
+
+// ---- what the New chat screen shows around the composer (spec 6.2)
+
+/** "Pick up where you left off": at most this many chats (build choice: 5). */
+export const PICKUP_MAX = 5;
+const PICKUP = { needs: [0, "need", "Needs you"], running: [1, "run", "Working"], ready: [2, "info", "Ready"] };
+const lastOf = (s) => (s && (s.lastAt || s.started)) || 0;
+/**
+ * The chats New chat offers to pick up: only those that are running, need you or are ready (finished while you were away), needs-you first, then
+ * working, then ready, each kind newest first; at most `max`. -> [{ id, title, sub, pill, word, status }] (pill: the components.pill state).
+ */
+export function pickUpChats(sessions, { projects = [], max = PICKUP_MAX, now = Date.now() } = {}) {
+  return (sessions || []).filter(Boolean).map((s) => ({ s, st: statusOf(s) })).filter((x) => PICKUP[x.st])
+    .sort((a, b) => PICKUP[a.st][0] - PICKUP[b.st][0] || lastOf(b.s) - lastOf(a.s))
+    .slice(0, Math.max(0, max))
+    .map(({ s, st }) => {
+      const p = sessionProject(s, projects), at = lastOf(s);
+      return { id: s.id, title: sessionTitle(s), sub: [p ? p.name : baseName(s.cwd) || "Default folder", s.acc || "", at ? relTime(at, now) : ""].filter(Boolean).join(" · "), pill: PICKUP[st][1], word: PICKUP[st][2], status: st };
+    });
+}
+
+/** The line under the chips while Desktop's first chat still needs its folder picked. */
+export const PICK_FIRST = "Pick the folder this chat works in first.";
+
+/**
+ * The chip row under the composer, per mode. mode: "desktop" for the desktop app, anything else for a Server's Web console.
+ * switching: Server switching is on (Desktop), so the machine chip is a menu. folderNeeded: Desktop's first chat has no folder yet. folder: the folder's name ("" = default).
+ * -> [{ key, label, menu, warn }]: machine, folder, worktree, permissions. Worktree and permissions are shown, not chosen, here (the chat's own mode chip changes them).
+ */
+export function contextChips({ mode, switching = false, folderNeeded = false, folder = "" } = {}) {
+  const desk = mode === "desktop";
+  return [
+    { key: "machine", label: desk ? "This computer" : "On the Server", menu: desk && !!switching, warn: false },
+    { key: "folder", label: desk && folderNeeded ? "Pick a folder" : "Folder: " + (folder || "Default folder"), menu: true, warn: desk && !!folderNeeded },
+    { key: "worktree", label: "Worktree off", menu: false, warn: false },
+    { key: "perm", label: "Permissions: Asks first", menu: true, warn: false },
+  ];
 }

@@ -95,3 +95,17 @@ export function openExternal(url, win = globalThis) {
   try { Promise.resolve(ipc.invoke("open_external", { url: ok })).catch(() => {}); } catch { return false; }
   return true;
 }
+
+/** The full first run (the three CLI cards) shows on Byx Desktop until the first chat exists; afterwards New chat keeps a short "CLIs on this computer" list. */
+export const isFirstRun = (mode, sessions) => firstRunOn(mode) && !(sessions || []).some(Boolean);
+
+/**
+ * One row of the short list (New chat after the first run): { title, sub, found }. accounts: [{ kind }] (the account table), counted for a found CLI.
+ * Found: "claude · 2.4.1 · 3 accounts"; not found: "codex · not found" (the row then offers How to install).
+ */
+export function cliLine(card, accounts = []) {
+  if (!card) return null;
+  const n = card.found ? (accounts || []).filter((a) => a && (a.kind === card.kind || (card.kind === "claude" && a.kind === "api"))).length : 0;
+  const parts = card.found ? [card.bin, card.version || "version not known", n ? n + (n === 1 ? " account" : " accounts") : ""] : [card.bin, "not found"];
+  return { title: card.name, sub: parts.filter(Boolean).join(" · "), found: card.found };
+}

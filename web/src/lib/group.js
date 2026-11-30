@@ -4,7 +4,7 @@
 import { seen } from "./seen.js";
 
 // The account table comes from the server (lib/accounts.js); these are re-exported because every screen already imports them from here.
-export { accountList, accountIds, accountColor, accountOrDefault, accountKind, modelKind, accountLabel, defaultAccountId, isKnownAccount } from "./accounts.js";
+export { accountList, startableAccounts, accountIds, accountColor, accountOrDefault, accountKind, modelKind, accountLabel, defaultAccountId, isKnownAccount } from "./accounts.js";
 
 export const norm = (p) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 export const baseName = (p) => String(p || "").split(/[\\/]/).filter(Boolean).pop() || "";
@@ -88,15 +88,49 @@ export function foldChats(sessions, { now = Date.now(), max = FOLD_MAX, recentMs
   return { shown, hidden: list.length - shown.length };
 }
 
+/** The sidebar's cut-offs (spec 6.1): the Chats section shows the 8 newest, each project its first 3, the rest behind one "Show N more" / "N more" button. */
+export const RECENT_MAX = 8, PROJECT_MAX = 3;
+const WORDS = { running: ["running", "run"], needs: ["needs you", "needs"], ready: ["ready", "ready"], failed: ["failed", "failed"] };
+/** The status word on a chat row's right side (spec 5.6.2): "running" (green), "needs you" (amber), "ready" (blue), "failed" (red), else null and the row shows its time. */
+export function statusWord(status) { const w = WORDS[status]; return w ? { word: w[0], cls: w[1] } : null; }
+const lastOf = (s) => (s && (s.lastAt || s.started)) || 0;
+const termNo = (s) => { const m = /t(\d+)$/.exec(String((s && s.id) || "")); return m ? +m[1] : 0; };      // "t12", or a Linked Server's "<machine>~t12"
+/** Chats by recent: newest activity first (a tie: the one made later first, the same on the Server and in its group on Byx Desktop); shown = the first `max`, more = how many are past it. */
+export function recentChats(sessions, max = RECENT_MAX) {
+  const all = [...(sessions || [])].sort((a, b) => lastOf(b) - lastOf(a) || termNo(b) - termNo(a));
+  return { all, shown: all.slice(0, max), more: Math.max(0, all.length - max) };
+}
+/**
+ * The Chats section's Server groups (the desktop app with Linked Servers): one group per Linked Server, in the order the Servers are listed, each with that Server's
+ * chats by recent (shown = the first `max`, more = the rest), the same rule as this computer's Chats. The rows are that Server's own Chats: lib/machines.js remoteRows
+ * leaves out what its console archived (lib/archive.js visibleChats), and each row's recency is its lastActiveAt there, so the group lists what that Server's Chats lists, in its order. Rows carry loc.id (lib/machines.js remoteRows).
+ * @param {any[]} sessions the chat rows (this computer's and the Servers') @param {{ id: string, name: string }[]} machines @param {number} [max]
+ * @returns {{ id: string, name: string, all: any[], shown: any[], more: number }[]}
+ */
+export function serverChatGroups(sessions, machines, max = RECENT_MAX) {
+  const by = new Map(); for (const s of sessions || []) if (s && s.loc && s.loc.id) { if (!by.has(s.loc.id)) by.set(s.loc.id, []); by.get(s.loc.id).push(s); }
+  return (machines || []).filter((m) => m && m.id).map((m) => ({ id: m.id, name: String(m.name || ""), ...recentChats(by.get(m.id) || [], max) }));
+}
+/** A project's rows: its first `max` chats, plus any chat further down that is open on screen or needs you (those never hide). hidden = the rest. */
+export function projectCut(sessions, { max = PROJECT_MAX, openIds = [] } = {}) {
+  const list = sessions || [], open = new Set(openIds.filter(Boolean));
+  const shown = list.filter((s, i) => i < max || open.has(s.id) || statusOf(s) === "needs");
+  return { shown, hidden: list.length - shown.length };
+}
+
 /** Project heads in sidebar order: chats-first groups, then projects with no chat yet, each as { key, name, path, project, sessions }. */
 export function projectItems(model) {
   return [...model.groups, ...model.empty.map((p) => ({ key: norm(p.path), name: p.name, path: p.path, project: true, sessions: [] }))];
 }
 
-/** Puts items in the person's saved order. Keys the list does not mention keep their default order, after the ones it does. */
+/**
+ * Puts items in the person's saved order. With no saved order the default order stays. Keys a saved order does not mention are new since the person last
+ * moved something (a project folder made on the Server, a repo cloned under the projects root): they go on top in their default order, where they are seen,
+ * not at the bottom where the empty ones fold away.
+ */
 export function applyOrder(items, order) {
   const idx = new Map((order || []).map((k, i) => [k, i]));
-  return [...items.filter((i) => idx.has(i.key)).sort((a, b) => idx.get(a.key) - idx.get(b.key)), ...items.filter((i) => !idx.has(i.key))];
+  return [...items.filter((i) => !idx.has(i.key)), ...items.filter((i) => idx.has(i.key)).sort((a, b) => idx.get(a.key) - idx.get(b.key))];
 }
 
 /** keys is the order on screen. Moves `key` one step (delta -1 up, +1 down); returns a new list, or the same keys when it cannot move. */
@@ -111,6 +145,13 @@ export function moveBefore(keys, key, beforeKey) {
   if (key === beforeKey || !keys.includes(key)) return keys.slice();
   const out = keys.filter((k) => k !== key), at = beforeKey == null ? out.length : out.indexOf(beforeKey);
   out.splice(at < 0 ? out.length : at, 0, key); return out;
+}
+
+/** Drag and drop by pointer (lib/pointerDrag.js): moves `key` next to `target`, after it when `after`, else before it. Same keys back when either is unknown. */
+export function placeKey(keys, key, target, after) {
+  if (key === target || !keys.includes(key) || !keys.includes(target)) return keys.slice();
+  const out = keys.filter((k) => k !== key), at = out.indexOf(target) + (after ? 1 : 0);
+  out.splice(at, 0, key); return out;
 }
 
 /** "Live only": keeps the live chats and the groups that still have one. Projects with no chat are dropped (they have nothing live). */
@@ -148,8 +189,10 @@ export function duration(ms) {
   return m >= 60 ? Math.floor(m / 60) + "h " + (m % 60) + "m" : m + "m " + String(s % 60).padStart(2, "0") + "s";
 }
 
-/** The sub-pages under Settings that have a route of their own: "#/settings/usage". */
-export const SETTINGS_SUBS = ["usage"];
+/** The sections under Settings that have a route of their own, "#/settings/<sec>" (lib/settingsNav.js SECTIONS). */
+export const SETTINGS_SUBS = ["general", "accounts", "projects", "shared", "providers", "notify", "servers", "usage", "security", "approvals", "updates"];
+/** Old destinations that moved into Settings (lib/settingsNav.js MOVED): the route is answered with that section and a redirect, so the address bar is replaced. */
+const MOVED_TO_SETTINGS = { security: "approvals" };
 
 /** "#/sessions/12", "#/new?project=C%3A%5Cx", "#/fleet", "#/settings/usage" -> { dest, id, project } (and sub for a Settings sub-page) */
 export function parseRoute(hash) {
@@ -157,10 +200,16 @@ export function parseRoute(hash) {
   const parts = pathPart.split("/").filter(Boolean), q = new URLSearchParams(query);
   const first = parts[0] || "sessions";
   if (first === "new") return { dest: "sessions", id: null, draft: true, project: q.get("project") || "", ...(q.get("fresh") ? { fresh: q.get("fresh") } : {}) };
-  const dests = ["sessions", "earlier", "synced", "fleet", "library", "memory", "security", "settings", "changelog"];
+  const sub = Object.prototype.hasOwnProperty.call(MOVED_TO_SETTINGS, first) ? /** @type {Record<string, string>} */ (MOVED_TO_SETTINGS)[first] : "";
+  if (sub) { return { dest: "settings", id: null, draft: false, project: "", sub, redirect: "#/settings/" + sub }; }      // #/security: Approvals and audit (spec 6.9)
+  if (first === "srv") {      // a Linked Server's own page in Byx Desktop (lib/serverPages.js): #/srv/<machine>/<page>, ?to=<that page's route> for its badge's target
+    let id = null, sub = ""; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; sub = parts[2] ? decodeURIComponent(parts[2]) : ""; } catch { /* a bad escape: no page */ }
+    return { dest: "srv", id, draft: false, project: "", sub, ...(q.get("to") ? { to: String(q.get("to")) } : {}) };
+  }
+  const dests = ["sessions", "earlier", "synced", "fleet", "library", "memory", "settings", "changelog"];
   const dest = dests.includes(first) ? first : "sessions";
   if (dest === "earlier" || dest === "synced") { let id = null; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; } catch { /* a bad escape: no chat */ } return { dest, id, draft: false, project: "" }; }   // an earlier chat, or a record a Byx Desktop synced (both read-only)
-  if (dest === "settings" && SETTINGS_SUBS.includes(parts[1])) return { dest, id: null, draft: false, project: "", sub: parts[1] };      // a sub-page of Settings (Server usage); an unknown one is plain Settings
+  if (dest === "settings" && SETTINGS_SUBS.includes(parts[1])) return { dest, id: null, draft: false, project: "", sub: parts[1] };      // a section of Settings (or the Server usage page); an unknown one is plain Settings
   return { dest, id: dest === "sessions" && parts[1] ? parts[1] : null, draft: false, project: "", ...(dest === "sessions" && parts[1] && q.get("tab") === "term" ? { tab: "term" } : {}) };      // tab: "term" opens a chat on its Terminal tab (the sign-in chat of Settings > Accounts)
 }
 export const routeHash = (r) => (r.draft ? "#/new" + (r.project ? "?project=" + encodeURIComponent(r.project) : "") : "#/" + r.dest + (r.id ? "/" + r.id : r.sub ? "/" + r.sub : ""));

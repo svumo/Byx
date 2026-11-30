@@ -2,8 +2,9 @@
 //   mark()   the bare prompt-in-ring: the ring in the ink colour (--tx, white in dark, near-black in light), the chevron in the accent (--accl)
 //   tile()   the app icon: a rounded square in the accent with the mark in white (--on-acc)
 //   lockup() the tile and the "Byx" name, for the places that introduce the app (Settings, the welcome screen)
-// The shapes are the ones in public/brand/byx-mark.svg and byx-app-icon.svg (the favicon and installed-app icons keep the fixed brand colour).
-// Colours live in app.css (.brand-mark, .brand-tile), not here, so a test can keep raw colours out of the scripts.
+// The shapes are the ones in public/brand/byx-mark.svg and byx-app-icon.svg (the app icon: the bare mark, white ring and green chevron on transparent,
+// the source of Byx Desktop's icons in desktop/src-tauri/icons; the favicon and installed-app icons use the same colours).
+// Colours live in sidebar.css (.brand-mark, .brand-tile), not here, so a test can keep raw colours out of the scripts.
 import { h, svgEl } from "./dom.js";
 
 const RING = "M43.57 48.11A19 19 0 1 1 43.57 15.89", CHEVRON = "M31 22L49 32L31 42";
@@ -27,7 +28,7 @@ export function mark(size = 24, { tight = false } = {}) {
   const el = svg(tight ? "brand-mark brand-mark--tight" : "brand-mark", size, `<path d="${RING}"/><path class="brand-chev" d="${CHEVRON}"/>`, tight ? "8 8 48 48" : "0 0 64 64");
   return el;
 }
-/** The app icon: the mark on an accent tile (the same artwork as public/brand/byx-app-icon.svg, with rounded corners).
+/** The mark on an accent tile, with rounded corners (an in-console badge; the app icon file itself is the bare mark on transparent).
  *  snug: the glyph fills more of the tile (for small sizes, where the app icon's padding makes the ring look small and thin). */
 export function tile(size = 40, { snug = false } = {}) {
   const s = snug ? 1.15 : 0.9;

@@ -23,7 +23,7 @@
 
 export const WS_MAX_PAYLOAD = 12 << 20;            // /ws: pictures go over it (v2_term_send, v2_term_create, v2_term_attach_image)
 export const TERM_WS_MAX_PAYLOAD = 128 << 10;      // /term-ws: keystrokes and resizes only
-export const PROTOCOL_LEVEL = 2;                  // 1: the first level (hello, device pairing); 2: Sync (Sync tokens, the sync routes)
+export const PROTOCOL_LEVEL = 5;                  // 1: the first level (hello, device pairing); 2: Sync (Sync tokens, the sync routes); 3: v2_term_create signIn (a sign-in terminal; an older engine ignores it and opens a plain chat) and files in chat messages (files on v2_term_send / v2_term_create; an older engine ignores them); 4: v2_sidebar_archived (an older engine sends none: a linked Byx Desktop reads the Archived list at each connection); 5: queued / answered on the v2_term_ack of a model or mode change (an older client ignores them)
 export const MIN_CLIENT_LEVEL = 1;                // the oldest client level this engine serves
 
 /** What GET /api/hello and the first /ws message carry. features: what this engine offers beyond the level ("pairing": the device routes below, Servers only; "sync": the sync routes, unless BYX_SYNC=0). */
@@ -118,8 +118,8 @@ export type WsClientMessage =
   | ({ type: "v2_term_list" } & Req)
   | ({ type: "v2_term_open"; id: string; limit?: number } & Req)
   | ({ type: "v2_term_close"; id: string } & Req)
-  | ({ type: "v2_term_create"; account?: string; model?: string | null; permissionMode?: string; name?: string; project?: string; cwd?: string; text?: string; images?: ImageIn[]; attach?: AttachItem[]; worktree?: boolean | { name?: string } } & Req)
-  | ({ type: "v2_term_send"; id: string; text?: string; images?: ImageIn[]; force?: boolean } & Req)
+  | ({ type: "v2_term_create"; account?: string; model?: string | null; permissionMode?: string; name?: string; project?: string; cwd?: string; text?: string; images?: ImageIn[]; files?: string[]; attach?: AttachItem[]; worktree?: boolean | { name?: string }; signIn?: boolean } & Req)
+  | ({ type: "v2_term_send"; id: string; text?: string; images?: ImageIn[]; files?: string[]; force?: boolean } & Req)
   | ({ type: "v2_term_answer"; id: string; choice: "allow_once" | "allow_task" | "deny" | "option" | "form"; n?: number; note?: string; answers?: FormAnswer[]; page?: boolean } & Req)
   | ({ type: "v2_term_attach_image"; id: string; images: ImageIn[] } & Req)
   | ({ type: "v2_term_carry_on"; id: string; account?: string } & Req)
@@ -149,7 +149,7 @@ export type TermHandlers<X> = { [K in TermWsType]: (m: ClientMessageOf<K>, x: X)
 
 // ---------------------------------------------------------------------------------------------------- /ws: the server to the page
 type Answer = { rid?: Rid };
-export type TermAck = { type: "v2_term_ack"; id: string; op: TermOp; noted?: boolean; interrupted?: boolean; paths?: string[]; submitted?: boolean; n?: number; model?: string; mode?: string; changed?: boolean; restarted?: boolean } & Answer;
+export type TermAck = { type: "v2_term_ack"; id: string; op: TermOp; noted?: boolean; interrupted?: boolean; paths?: string[]; submitted?: boolean; n?: number; model?: string; mode?: string; changed?: boolean; restarted?: boolean; queued?: boolean; answered?: boolean } & Answer;
 export type TermCreated = { type: "v2_term_created"; terminal: TermSummary; worktree: { branch: string; dir: string } | null; handoff?: { from: string; turns: number; folderFellBack: boolean; cwd: string; compacted?: boolean } } & Answer;
 export type WsServerMessage =
   /** The first message on every /ws socket. ok: false (and the socket closes) answers a client hello whose level is too old. */
@@ -158,6 +158,8 @@ export type WsServerMessage =
   | { type: "csrf"; token: string | null }
   | ({ type: "v2_denied"; ok: false; error: string } & Answer)
   | { type: "v2_settings"; settings: { accent: string; theme: string; density: string; [k: string]: unknown } }
+  /** This login's archived terminal chats ("t:<id>"), after its sidebar settings changed: to that login's sockets only (a linked Byx Desktop mirrors the Chats section). */
+  | { type: "v2_sidebar_archived"; archived: string[] }
   | { type: "attach_pending"; pending: AttachNote[] }
   | ({ type: "attach_note" } & AttachNote)
   | ({ type: "v2_term_list"; terminals: TermSummary[]; accounts: { name: string }[]; modes: string[]; capacity?: TermCapacity } & Answer)
@@ -201,8 +203,8 @@ const WS_CLIENT = {
   v2_term_list: { readOnly: true, fields: {} },
   v2_term_open: { readOnly: true, fields: { ...ID, limit: "number" } },
   v2_term_close: { readOnly: true, fields: ID },
-  v2_term_create: { readOnly: false, fields: { account: "string", model: "string", permissionMode: "string", name: "string", project: "string", cwd: "string", text: "string", images: "array", attach: "array" } },
-  v2_term_send: { readOnly: false, fields: { ...ID, text: "string", images: "array", force: "boolean" } },
+  v2_term_create: { readOnly: false, fields: { account: "string", model: "string", permissionMode: "string", name: "string", project: "string", cwd: "string", text: "string", images: "array", files: "array", attach: "array", signIn: "boolean" } },
+  v2_term_send: { readOnly: false, fields: { ...ID, text: "string", images: "array", files: "array", force: "boolean" } },
   v2_term_answer: { readOnly: false, fields: { ...ID, choice: "string", n: "number", note: "string", answers: "array", page: "boolean" } },
   v2_term_attach_image: { readOnly: false, fields: { ...ID, images: "array" } },
   v2_term_carry_on: { readOnly: false, fields: { ...ID, account: "string" } },

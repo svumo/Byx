@@ -6,7 +6,7 @@ import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { isMulti, allIds as muxAll } from "../lib/mux.js";
 import { termKey, setArchived } from "../lib/archive.js";
-import { statusOf, sessionTitle, relTime } from "../lib/group.js";
+import { statusOf, sessionTitle, relTime, statusWord } from "../lib/group.js";
 import { chatDot } from "../lib/projColor.js";
 import { isTermId } from "../lib/termData.js";
 import { setDragChat } from "../lib/dragChat.js";
@@ -19,16 +19,19 @@ export function createSidebarRows(sb) {
   const archBtn = (keys, on, what) => h("button", { class: "srow-x", type: "button", title: (on ? "Archive " : "Restore ") + what, "aria-label": (on ? "Archive " : "Restore ") + what,
     onClick: (e) => { e.preventDefault(); e.stopPropagation(); sb.setLayout({ archived: setArchived(sb.layout().archived || [], keys, on) }); } }, icon(on ? "archive" : "undo", 14));
 
-  function sessionRow(s, route) {
-    const on = route.dest === "sessions" && route.id === s.id, st = statusOf(s);
+  /** opts.square: draw the project square in that colour in place of the status dot (the Chats by recent rows, spec 5.6.2). opts.inServer: the row sits in its
+   *  Server's group in Chats, whose head names the Server, so the row has no location tag. */
+  function sessionRow(s, route, opts = {}) {
+    const on = route.dest === "sessions" && route.id === s.id, st = statusOf(s), w = statusWord(st);
     const loc = s.loc || null;
-    const meta = loc && !(loc.reach && st === "needs") ? "" : st === "running" ? "running" : st === "needs" ? "needs you" : st === "ready" ? "ready" : st === "failed" ? "failed" : relTime(s.lastAt || s.started);
+    // in its Server's group (Chats) a row says what that Server's own Chats says (running, needs you, else how long ago); elsewhere the location tag stands in for it
+    const meta = loc && !opts.inServer && !(loc.reach && st === "needs") ? "" : w ? w.word : relTime(s.lastAt || s.started);
     const mx = sb.store.get().mux, inSplit = isMulti(mx) && muxAll(mx).includes(s.id);
     // dragged into the split view: onto a window's tab row it becomes a tab there, onto a side of a window it opens there (ui/mux.js)
-    const row = h("a", { class: "srow" + (on ? " on" : "") + (inSplit ? " srow--split" : "") + (st === "ready" ? " srow--ready" : "") + (loc && !loc.reach ? " srow--dim" : ""), title: loc ? sessionTitle(s) + " · on " + loc.name + (loc.reach ? "" : " (last copy, read only)") : st === "ready" ? sessionTitle(s) + ": finished, waiting for you to view it" : null, href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null, draggable: "true",
+    const row = h("a", { class: "srow" + (opts.square ? " srow--rec" : "") + (on ? " on" : "") + (inSplit ? " srow--split" : "") + (st === "ready" ? " srow--ready" : "") + (loc && !loc.reach ? " srow--dim" : ""), title: loc ? sessionTitle(s) + " · on " + loc.name + (loc.reach ? "" : " (last copy, read only)") : st === "ready" ? sessionTitle(s) + ": finished, waiting for you to view it" : null, href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null, draggable: "true",
       onDragstart: (e) => { e.stopPropagation(); setDragChat(s.id); try { e.dataTransfer.setData("application/x-byx-chat", s.id); e.dataTransfer.effectAllowed = "copyMove"; } catch { /* ignore */ } },
       onDragend: () => setDragChat("") },
-      chatDot(st, s), h("span", { class: "srow-t" }, sessionTitle(s)), loc ? locTag(loc) : null, meta === "" ? null : h("span", { class: "srow-m" + (st === "running" ? " run" : st === "needs" ? " needs" : st === "ready" ? " ready" : st === "failed" ? " failed" : "") }, meta),
+      opts.square ? h("span", { class: "psq", "aria-hidden": "true", style: { background: opts.square } }) : chatDot(st, s), h("span", { class: "srow-t" }, sessionTitle(s)), loc && !opts.inServer ? locTag(loc) : null, meta === "" ? null : h("span", { class: "srow-m" + (w ? " " + w.cls : "") }, meta),
       inSplit ? null : h("button", { class: "srow-x srow-split", type: "button", title: "Open beside the current chat", "aria-label": "Open " + sessionTitle(s) + " beside the current chat", onClick: (e) => { e.preventDefault(); e.stopPropagation(); sb.openBeside(s.id); } }, icon("layout", 14)),
       st === "running" || st === "needs" || loc ? null : sb.archBtn([termKey(s.id)], true, sessionTitle(s)));
     // right click (or the context-menu key) on a terminal chat: put it in another project, from a small searchable list of projects with their colours

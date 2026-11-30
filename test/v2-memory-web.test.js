@@ -60,6 +60,15 @@ test("the Memory screen never writes server text as markup and never uses browse
   assert.doesNotMatch(src, /—|–/, "no em or en dashes in UI text");
 });
 
+// A fresh machine has no store yet: that is a plain empty state with one button, not an error (owner, macOS VM, 2026-11-30).
+test("the Memory screen with no store says what Memory is and offers Create the memory store (POST /create), not a not-found error", () => {
+  const src = fs.readFileSync(path.join(SRC, "ui", "claudeMemory.js"), "utf8");
+  assert.doesNotMatch(src, /was not found on this host|No memory store here/, "the old error is gone");
+  assert.match(src, /if \(!available\) \{ put\(body, \.\.\.status, setupBody\(\)\); return; \}/);
+  assert.match(src, /"Create the memory store"/); assert.match(src, /postJson\(url\("\/create"\), \{\}\)/);
+  assert.match(src, /BYX_MEMORY/, "the folder override is still named");
+});
+
 test("every CSS custom property memory.css uses exists in tokens.css (no undefined variables)", () => {
   const css = fs.readFileSync(path.join(SRC, "memory.css"), "utf8"), tokens = fs.readFileSync(path.join(SRC, "tokens.css"), "utf8");
   const used = [...new Set([...css.matchAll(/var\((--[a-z0-9-]+)/g)].map((m) => m[1]))], defined = new Set([...tokens.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));

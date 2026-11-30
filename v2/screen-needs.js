@@ -69,6 +69,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
   // Claude's own question forms and plan approval are found on the screen. Two reads in a row confirm a dialog and two misses end it, so a half-painted frame
   // never shows or hides a card. While a form is being filled in, or just after an answer, nothing is scanned.
   function scan(w, t) {
+    if (t.source === "login") return;      // a sign-in terminal (the CLI's own sign-in command): the person answers it in the Terminal tab, there is no chat to raise a card in
     const s = w.scr, rows = rowsOf(t);
     s.has = !!rows;
     if (s.stall) { if (t.needsInput) s.stallSeen = true; else if (s.stallSeen) { s.stall = null; s.stallSeen = false; } }      // someone else moved on (a key in the Terminal tab, a hook): the error is over

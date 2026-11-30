@@ -21,7 +21,7 @@ const until = async (cond, ms = 2000) => { const end = Date.now() + ms; while (D
 function rig(over = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-")), eventsFile = path.join(dir, "t1.events.jsonl"), transcript = path.join(dir, SID + ".jsonl");
   fs.copyFileSync(path.join(FX, "events-sample.jsonl"), eventsFile); fs.copyFileSync(path.join(FX, "transcript-sample.jsonl"), transcript);
-  const calls = { perm: [], write: [], submit: [], create: [], resume: [], kill: [], copy: [], ready: [], remove: [], typed: [], model: [], mode: [], note: [], resumeOpts: [] }, T = new Map();
+  const calls = { perm: [], settle: [], write: [], submit: [], create: [], resume: [], kill: [], copy: [], ready: [], remove: [], typed: [], model: [], mode: [], note: [], resumeOpts: [] }, T = new Map();
   const mk = (id, o = {}) => ({ id, name: "probe", cwd: at("projects", "example-app"), status: "idle", needsInput: null, p: { pid: 42 }, pid: 42, buf: "", outTotal: 0, subs: new Set(), eventsFile, transcript, account: "spare", model: "", permissionMode: "default",
     source: "ui", createdAt: 1000, lastActiveAt: null, turns: 2, sid: SID, exitCode: null, turnStart: 0, sessionStarted: true, lastPrompt: "", lastText: "", ...o });
   const t1 = mk("t1", { allowedTools: ["Bash(git:*)"], disallowedTools: ["WebFetch"] }); T.set("t1", t1);
@@ -40,6 +40,7 @@ function rig(over = {}) {
     flagNeeds: (id, flag) => { const t = T.get(id); if (!t || t.needsInput || !flag) return false; t.needsInput = flag; return true; },
     clearNeeds: (id, o = {}) => { const t = T.get(id); if (!t || !t.needsInput || (o.screenOnly && !/^screen_/.test(String(t.needsInput.type)))) return false; t.needsInput = null; return true; },
     permRequest: (id) => (T.get(id) || {}).permReq || null,      // a request the PermissionRequest hook is holding (terminal-perm.js)
+    settleNeeds: (id, at) => { calls.settle.push([id, at]); const t = T.get(id); if (!t || !t.needsInput) return false; const p = t.permReq; if (p ? p.at < at : t.needsInput.at < at) { t.permReq = null; t.needsInput = null; return true; } return false; },      // terminals.js: the transcript went past the request
     answerPermission: (id, o) => { calls.perm.push([id, o]); const t = T.get(id); if (!t || !t.permReq) return false; t.permReq = null; t.needsInput = null; return true; },
     setChanging: (id, on) => { const t = T.get(id); if (t) t.changing = !!on; },
     write: (id, d, opts = {}) => { calls.write.push([id, d]); const t = T.get(id); if (!t || !t.p) return false; if (!opts.keepNeeds) t.needsInput = null; if (d === "1" && t.dialogOpen) { t.dialogOpen = false; const s = "  ⎿  Set model to Sonnet 5.5 and saved as your default\r\n"; t.buf += s; t.outTotal += s.length; } return true; },
@@ -66,7 +67,7 @@ function rig(over = {}) {
   };
   const sent = [], pushed = [];
   const bridge = B.createBridge({ terms, dataDir: dir, projScan: () => [{ name: "probe", path: at("projects", "example-app") }, { name: "other", path: at("projects", "other") }], bcast: (o) => sent.push(o), push: { notify: (n) => { pushed.push(n); return Promise.resolve({}); } },
-    home: HOMEP, accounts: ["default", "work", "spare"], createAccounts: over.createAccounts, attachments: over.attachments, earlierHistory: over.earlierHistory, synced: over.synced, dirExists: over.dirExists, defaultAccount: () => "default", formOpts: over.formOpts, formHoldMs: over.formHoldMs, pollMs: 50, interruptMs: 30, forceWaitMs: 300, modelSettleMs: 0, modelDialogMs: 500, restartStopMs: 400, worktreeRoot: path.join(dir, "wt"), git: over.git, guard: over.guard, usage: over.usage, log: () => {} });
+    home: HOMEP, accounts: ["default", "work", "spare"], createAccounts: over.createAccounts, attachments: over.attachments, earlierHistory: over.earlierHistory, synced: over.synced, dirExists: over.dirExists, defaultAccount: () => "default", formOpts: over.formOpts, formHoldMs: over.formHoldMs, pollMs: 50, interruptMs: 30, forceWaitMs: 300, modelSettleMs: 0, modelDialogMs: 500, restartStopMs: 400, pendTickMs: 20, liveStepMs: 20, worktreeRoot: path.join(dir, "wt"), git: over.git, guard: over.guard, usage: over.usage, log: () => {} });
   const msgs = [], ws = new EventEmitter(), ctx = { reply: (o) => { msgs.push(o); }, login: "me@x", ws };
   const ask = async (m, expect) => { const n = msgs.length; assert.equal(bridge.handleWs(m, ctx), true); if (expect === null) { await new Promise((x) => setTimeout(x, 20)); return msgs.slice(n); } await until(() => msgs.length > n && (!expect || msgs.slice(n).some((x) => x.type === expect))); return msgs.slice(n); };
   const append = (file, ...lines) => fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + "\n").join(""));
@@ -267,7 +268,8 @@ test("create with images: they are saved under term-images and the first message
   await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "what is this?", images: [{ mimeType: "image/png", data: PNG }] }, "v2_term_created");
   assert.ok(await until(() => r.calls.submit.length === 1));
   const [id, sent] = r.calls.submit[0], m = /^\[image: (.+\.png)\]\nwhat is this\?$/.exec(sent); assert.equal(id, "t2"); assert.ok(m, sent);
-  assert.ok(m[1].startsWith(path.join(r.dir, "term-images")) && path.basename(m[1]).startsWith("new-"), "saved before the terminal has an id"); assert.ok(fs.statSync(m[1]).size > 0);
+  assert.ok(m[1].startsWith(path.join(r.dir, "term-images")) && path.basename(m[1]).startsWith("t2-"), "saved before the terminal had an id, then named for it (removed with the chat)"); assert.ok(fs.statSync(m[1]).size > 0);
+  assert.deepEqual(fs.readdirSync(path.join(r.dir, "term-images")).filter((n) => n.startsWith("new-")), [], "no new-... name left behind");
   await r.ask({ type: "v2_term_create", project: "probe", account: "work", images: [{ mimeType: "image/png", data: PNG }] }, "v2_term_created");
   assert.ok(await until(() => r.calls.submit.length === 2)); assert.match(r.calls.submit[1][1], /^\[image: .+\.png\]$/, "an image alone is still a first message");
   const [e] = await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "x", images: [{ mimeType: "image/svg+xml", data: PNG }] }, "v2_term_error");
@@ -353,10 +355,12 @@ test("model chip: /model <alias> is typed into an idle terminal (Claude aliases 
   m = await r.ask({ type: "v2_term_model", id: "t1", model: "haiku", rid: 2 }, "v2_term_ack"); assert.equal(m[0].changed, false); assert.equal(r.calls.typed.length, 1, "already on it: nothing typed");
   m = await r.ask({ type: "v2_term_model", id: "t1", model: "glm-5.3", rid: 3 }, "v2_term_error"); assert.match(m[0].error, /not a model a Claude terminal accepts/);
   m = await r.ask({ type: "v2_term_model", id: "t1", model: "haiku; rm -rf", rid: 4 }, "v2_term_error"); assert.equal(m[0].code, "bad_request");
-  r.t1.status = "busy"; r.sync(); m = await r.ask({ type: "v2_term_model", id: "t1", model: "opus", rid: 5 }, "v2_term_error"); assert.equal(m[0].code, "busy"); assert.match(m[0].error, /Claude is working/);
-  assert.equal(r.calls.typed.length, 1, "nothing typed into a busy terminal");
-  r.t1.status = "idle"; r.t1.needsInput = { at: 1, type: "permission_prompt", message: "x" }; r.sync(); m = await r.ask({ type: "v2_term_model", id: "t1", model: "opus", rid: 6 }, "v2_term_error"); assert.match(m[0].error, /waiting for your answer/);
-  r.t1.needsInput = null; r.t1.p = null; r.sync(); m = await r.ask({ type: "v2_term_model", id: "t1", model: "opus", rid: 7 }, "v2_term_error"); assert.equal(m[0].code, "not_running");
+  r.t1.status = "busy"; r.sync(); m = await r.ask({ type: "v2_term_model", id: "t1", model: "opus", rid: 5 }, "v2_term_ack"); assert.equal(m[0].queued, true, "a busy terminal takes the model for when the turn ends");
+  await new Promise((x) => setTimeout(x, 80)); assert.equal(r.calls.typed.length, 1, "nothing typed into a busy terminal");
+  r.t1.status = "idle"; r.sync(); assert.ok(await until(() => r.calls.typed.length === 2), "typed once the turn ended"); assert.deepEqual(r.calls.typed[1], ["t1", "/model opus"]);
+  r.t1.needsInput = { at: 1, type: "permission_prompt", message: "x" }; r.sync(); m = await r.ask({ type: "v2_term_model", id: "t1", model: "sonnet", rid: 6 }, "v2_term_ack"); assert.equal(m[0].queued, true, "waiting for an answer: queued too");
+  r.t1.needsInput = null; r.sync(); assert.ok(await until(() => r.calls.typed.length === 3), "typed once the question was answered and it is idle");
+  r.t1.p = null; r.sync(); m = await r.ask({ type: "v2_term_model", id: "t1", model: "opus", rid: 7 }, "v2_term_error"); assert.equal(m[0].code, "not_running");
 });
 
 test("model chip: Claude Code's 'Switch model?' question (a conversation with history) is answered Yes, because the person already chose; an old dialog left in the buffer is not pressed again", async () => {
@@ -373,8 +377,9 @@ test("mode chip: the same terminal is stopped and resumed with the new permissio
   assert.equal(r.T.size, 1, "no second terminal"); assert.ok(r.t1.p, "running again"); assert.equal(r.calls.create.length, 0);
   m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 2 }, "v2_term_ack"); assert.equal(m[0].restarted, false, "already in that mode: no restart"); assert.equal(r.calls.kill.length, 1);
   m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "auto", rid: 3 }, "v2_term_error"); assert.match(m[0].error, /mode must be one of/);
-  r.t1.status = "busy"; r.sync(); m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "default", rid: 4 }, "v2_term_error"); assert.equal(m[0].code, "busy"); assert.equal(r.calls.kill.length, 1, "a working terminal is never restarted");
-  r.t1.status = "idle"; r.sync();
+  r.t1.status = "busy"; r.sync(); m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "default", rid: 4 }, "v2_term_ack"); assert.equal(m[0].queued, true);
+  await new Promise((x) => setTimeout(x, 80)); assert.equal(r.calls.kill.length, 1, "a working terminal is never restarted (no footer to switch live here)");
+  r.t1.status = "idle"; r.sync(); assert.ok(await until(() => r.calls.kill.length === 2), "restarted into the queued mode once idle"); assert.equal(r.t1.permissionMode, "default");
   const bad = rig({ resumeExits: true }); bad.sync();                                         // the first resume exits at once (claude would not start in that mode)
   m = await bad.ask({ type: "v2_term_mode", id: "t1", mode: "acceptEdits", rid: 1 }, "v2_term_error"); assert.match(m[0].error, /could not restart in acceptEdits mode/); assert.match(m[0].error, /back in default mode/);
   assert.equal(bad.t1.permissionMode, "default"); assert.ok(bad.t1.p, "started again in the old mode"); assert.equal(bad.calls.resume.length, 2);
@@ -584,6 +589,23 @@ test("held permission (PermissionRequest hook): the card comes from the request,
   hold(false, 14); const none = (r.sync(), sumOf(r)).needs; assert.deepEqual(none.options.map((o) => o.choice), ["allow_once", "deny", null], "no 'for this session' when Claude offered nothing to remember");
   const [e] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "allow_task" }, "v2_term_error"); assert.equal(e.code, "not_offered");
   assert.deepEqual(r.calls.write, [], "nothing was typed into the terminal for any of it");
+});
+
+test("a held permission the transcript has gone past (answered in the terminal, or the CLI moved on): the bridge has terminals.js settle it, so every client loses the card", async () => {
+  const r = rig(); r.t1.status = "busy";
+  const at = Date.now(), iso = (ms) => new Date(ms).toISOString();
+  r.t1.permReq = { rid: "bbbbbb", at, tool: "Bash", label: "git checkout --theirs a.txt", preview: "", canAlways: false };
+  r.t1.needsInput = { type: "permission_hook", hook: true, message: "Allow Bash: git checkout --theirs a.txt?", at };
+  r.bridge.snapshot("t1"); r.sync();
+  assert.equal(sumOf(r).status, "needs_you", "nothing newer than the request in the transcript: the card stays"); assert.deepEqual(r.calls.settle, []);
+  // the call the request is about, still running, written just after the request: not a sign of anything
+  r.append(r.transcript, { type: "assistant", uuid: "u-call", timestamp: iso(at + 200), message: { id: "m-call", role: "assistant", content: [{ type: "tool_use", id: "tu-1", name: "Bash", input: { command: "git checkout --theirs a.txt" } }] } });
+  r.sync(); assert.equal(sumOf(r).status, "needs_you", "the pending call itself does not clear it");
+  // Claude wrote on (the person answered in the terminal): the card goes, on the server
+  r.append(r.transcript, { type: "assistant", uuid: "u-late", timestamp: iso(at + 1500), message: { id: "m-late", role: "assistant", content: [{ type: "text", text: "Resolved the conflict." }] } });
+  r.sync();
+  assert.equal(r.calls.settle.at(-1)[0], "t1"); assert.equal(r.calls.settle.at(-1)[1], Date.parse(iso(at + 1500)));
+  assert.notEqual(sumOf(r).status, "needs_you"); assert.equal(sumOf(r).needs, null); assert.equal(r.t1.permReq, null);
 });
 
 // ---- image paste in the raw Terminal tab: the page shrinks the picture, the bridge saves it, and the page types "[image: <path>] " into the terminal itself
@@ -830,4 +852,19 @@ test("continue a synced record: a new chat in the record's folder when this Serv
   await assert.rejects(r.bridge.continueSynced({ deviceId: chat.deviceId, cli: "claude", sid: "00000000-0000-4000-8000-00000000000f" }), /no such synced record/);
   await assert.rejects(rig({ dirExists: () => true }).bridge.continueSynced({ deviceId: "x", cli: "claude", sid: SID }), /not available/);
   assert.equal(r.calls.create.length, 1, "nothing started for a refused one");
+});
+
+test("mode chip while Claude works: Shift+Tab until the footer shows the wanted mode, no restart; Bypass on a waiting permission request allows it first", async () => {
+  const cycle = ["default", "acceptEdits", "plan", "bypassPermissions"], label = { default: "? for shortcuts", acceptEdits: "⏵⏵ accept edits on", plan: "⏸ plan mode on", bypassPermissions: "⏵⏵ bypass permissions on" };
+  let at = 0; const r = rig({ screen: () => ["", label[cycle[at]]] }); r.terms.allowBypass = true;      // BYX_ALLOW_BYPASS=1 on the host
+  const w0 = r.terms.write; r.terms.write = (id, d, o) => { if (d === "\x1b[Z") { at = (at + 1) % cycle.length; return true; } return w0(id, d, o); };
+  r.t1.status = "busy"; r.sync();
+  let m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_ack"); assert.equal(m[0].queued, true);
+  assert.ok(await until(() => cycle[at] === "plan"), "cycled to plan"); await new Promise((x) => setTimeout(x, 60)); assert.equal(cycle[at], "plan", "and stopped there"); assert.equal(r.calls.kill.length, 0, "no restart");
+  r.t1.status = "idle"; r.sync(); await new Promise((x) => setTimeout(x, 80)); assert.equal(r.calls.kill.length, 0, "nothing owed once idle");
+  // Claude asks to run Bash; the person picks Bypass instead of answering: the request is allowed, then the mode goes in live once Claude carries on
+  r.t1.status = "busy"; r.t1.permReq = { rid: "aaaaaa", at: Date.now(), tool: "Bash", label: "npm test", preview: '{"command":"npm test"}', canAlways: false }; r.t1.needsInput = { type: "permission_hook", hook: true, message: "Allow Bash: npm test?", at: Date.now() }; r.sync();
+  m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "bypassPermissions", rid: 2 }, "v2_term_ack"); assert.equal(m[0].queued, true); assert.equal(m[0].answered, true, "the waiting request was allowed");
+  assert.equal(r.calls.perm.length, 1); assert.equal(r.t1.permReq, null); r.sync();
+  assert.ok(await until(() => cycle[at] === "bypassPermissions"), "then switched to bypass while it works"); assert.equal(r.calls.kill.length, 0);
 });

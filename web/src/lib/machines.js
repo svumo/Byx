@@ -11,6 +11,8 @@
 // features: src/protocol.ts) and what that level means here (problem: nothing works from here; note: it works, and what differs). Chats from a Linked Server get an id of their own, "<machine id>~<terminal id>" (remoteId), which
 // never looks like a local terminal id (lib/termData.js isTermId), so nothing that talks to this computer's engine can be handed one by mistake.
 
+import { visibleChats, termKey } from "./archive.js";
+
 /** @typedef {"connected" | "reconnecting" | "offline" | "revoked"} MachineStatus */
 /** images: the per-Server "Include images" option (spec section 8: on unless switched off; images can't be checked for secrets). */
 /** ready: false where nothing copies (the made-up Servers, a test's memory prefs): the choice is kept only. */
@@ -24,20 +26,21 @@
  */
 /**
  * @typedef {{ id: string, name: string, baseUrl: string, status: MachineStatus, level: number, minLevel: number, version: string, features: string[], problem: string, note: string,
- *   lastSeen: number, sync: SyncState, sshHosts: string[], projects: string[], chats: RemoteChat[] }} Machine
+ *   lastSeen: number, sync: SyncState, sshHosts: string[], projects: string[], chats: RemoteChat[], archived: string[] }} Machine
+ * chats: newest activity first; archived: the terminal chats ("t:<terminal id>") the Server's own console has archived, which its Chats leaves out (remoteRows does too)
  */
 /**
  * Where the machines come from. start(push) hands over the whole list now and whenever it changes; stop() ends that. retry, setSync and setImages are asks,
  * answered by a push. startChat starts a chat on that Server (the made-up provider has none: see startRefusal) and answers with the Server's terminal id.
  * @typedef {{ text?: string, name?: string, project?: string, plan?: boolean, images?: unknown[] }} StartAsk
  * @typedef {{ start(push: (list: unknown[]) => void): void, stop(): void, retry?(id: string): void, setSync?(id: string, on: boolean, o?: { backfill?: boolean }): void, setImages?(id: string, on: boolean): void, resumeSync?(id: string): void,
- *   startChat?(id: string, o: StartAsk): Promise<{ ok: true, term: string } | { ok: false, error: string }> }} MachineProvider
+ *   startChat?(id: string, o: StartAsk): Promise<{ ok: true, term: string } | { ok: false, error: string }>, session?(id: string): any }} MachineProvider
  */
 
 export const LOCAL_ID = "local";                          // This computer: never a Linked Server's id
 export const SETTING_KEY = "byx.v2.serverSwitching";      // "1": the setting is on (Settings, desktop only), kept in this browser
 export const MOCK_KEY = "byx.dev.mockServers";            // "1": the made-up Linked Servers (lib/machinesMock.js), for building the UI before M4
-export const MAX_MACHINES = 20, MAX_CHATS = 200, MAX_SSH = 50, MAX_PROJECTS = 200;
+export const MAX_MACHINES = 20, MAX_CHATS = 2000, MAX_SSH = 50, MAX_PROJECTS = 200, MAX_ARCHIVED = 3000;      // MAX_CHATS: a Server keeps every chat it ran (and archived), so the newest are kept, never the first listed
 
 const STATUSES = ["connected", "reconnecting", "offline", "revoked"];
 const SYNC_MARKS = ["off", "pending", "synced", "paused", "error"];
@@ -45,6 +48,7 @@ const CHAT_STATUSES = ["running", "needs_you", "idle", "failed", "stopped"];
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const TERM_RE = /^t\d{1,8}$/;
 const REMOTE_RE = /^([a-z0-9][a-z0-9-]{0,39})~(t\d{1,8})$/;
+const ARCHIVED_RE = /^t:t\d{1,8}$/;
 const BASE_RE = /^https:\/\/[a-z0-9.-]+(:\d{1,5})?$/i;
 
 // ---- the gate
@@ -89,13 +93,15 @@ export function normalizeMachine(m) {
   if (!name) return null;
   const s = m.sync && typeof m.sync === "object" ? m.sync : {}, seen = new Set();
   /** @type {RemoteChat[]} */ const chats = [];
-  for (const c of Array.isArray(m.chats) ? m.chats : []) { const x = normalizeChat(m.id, c); if (x && !seen.has(x.id) && chats.length < MAX_CHATS) { seen.add(x.id); chats.push(x); } }
+  for (const c of Array.isArray(m.chats) ? m.chats : []) { const x = normalizeChat(m.id, c); if (x && !seen.has(x.id)) { seen.add(x.id); chats.push(x); } }
+  chats.sort((a, b) => (b.lastAt || b.started) - (a.lastAt || a.started)); chats.length = Math.min(chats.length, MAX_CHATS);      // the Server lists them oldest first
   const names = (/** @type {unknown} */ v, /** @type {number} */ max, /** @type {number} */ len) => (Array.isArray(v) ? [...new Set(v.filter((/** @type {unknown} */ a) => typeof a === "string" && a && a.length <= len))].slice(0, max) : []);
   const ssh = names(m.sshHosts, MAX_SSH, 80);
   return {
     id: m.id, name, baseUrl: typeof m.baseUrl === "string" && BASE_RE.test(m.baseUrl) ? m.baseUrl : "", status: STATUSES.includes(m.status) ? m.status : "offline",
     level: num(m.level), minLevel: num(m.minLevel), version: str(m.version, 40), features: names(m.features, 20, 40), problem: str(m.problem, 400), note: str(m.note, 400), lastSeen: num(m.lastSeen),
     sync: { on: s.on === true, images: s.images !== false, backfill: s.backfill === true, ready: s.ready !== false, state: s.on !== true ? "off" : SYNC_MARKS.includes(s.state) && s.state !== "off" ? s.state : "synced", reason: str(s.reason, 400), waiting: num(s.waiting), records: num(s.records), lastAt: num(s.lastAt) }, sshHosts: ssh, projects: names(m.projects, MAX_PROJECTS, 80), chats,
+    archived: Array.isArray(m.archived) ? m.archived.filter((/** @type {unknown} */ k) => typeof k === "string" && ARCHIVED_RE.test(k)).slice(-MAX_ARCHIVED) : [],
   };
 }
 
@@ -173,11 +179,12 @@ export const REMOTE_DIR = "~remote/";
  * @param {Machine[]} list
  */
 export function remoteRows(list) {
-  return (list || []).flatMap((m) => m.chats.map((c) => ({
+  // the Server's own Chats rule (lib/archive.js visibleChats, the code its console runs): what it archived stays out, unless it runs or waits on you there
+  return (list || []).flatMap((m) => visibleChats(m.chats.map((c) => ({
     id: c.id, name: c.name, cwd: REMOTE_DIR + (c.cwd || "Home"), running: reachable(m) && c.status === "running", alive: reachable(m) && c.status !== "stopped",
     cstatus: reachable(m) ? c.status : "stopped", lastAt: c.lastAt || c.started, started: c.started, acc: c.account, kind: "claude", pid: null,
     project: c.project || null, loc: { id: m.id, name: m.name, status: m.status, reach: reachable(m) },
-  })));
+  })), (m.archived || []).map((k) => termKey(remoteId(m.id, k.slice(2))))));      // its "t:<terminal>" keys, in this app's ids
 }
 
 /**
@@ -226,20 +233,24 @@ export function syncMark(m) {
 }
 
 /**
- * The words of the Sync switch-on dialog: what gets copied to the Server, one way, and whether images go too (only with "Include images" on).
- * @param {Machine} m @returns {{ title: string, lines: string[], ok: string }}
+ * The words of the Sync switch-on dialog: three short lines (what is copied and why, one way and read-only, keys and tokens scrubbed), and the details behind
+ * "More" (images, what the scrubbing can miss, from now on unless the last 30 days go too, switching off). The dialog has the 30-day and Include images switches.
+ * @param {Machine} m @returns {{ title: string, lines: string[], more: string[], ok: string }}
  */
 export function syncConfirm(m) {
   return {
     title: "Sync to " + m.name + "?",
     lines: [
-      "This computer's session records (the conversations of the chats you run here) are copied to " + m.name + ", from now on and automatically.",
-      "One way: " + m.name + " can read the copies, never run them, change them or send anything back. Nothing on " + m.name + " is copied here.",
+      "This computer's chats are copied to " + m.name + ", so you can read them there.",
+      "One way and read-only: " + m.name + " can't run or change them, and nothing comes back.",
+      "Keys, tokens and passwords are scrubbed before anything leaves this computer.",
+    ],
+    more: [
       ...(m.sync.ready ? [] : ["This version keeps your choice; copying starts once Sync arrives in a later update."]),
-      m.sync.images ? "Images in those chats are included, because Include images is on. Images can't be checked for secrets: a screenshot can show one."
-        : "Images are not included: Include images is off.",
-      "Text that looks like a key, token or password is replaced before it leaves this computer. Passwords written as plain words and unusual formats can slip through.",
-      "Only chats you use from now on are copied, unless you choose to send the last 30 days too.",
+      "What is copied: the session records (the conversations) of the chats you run here, automatically, from now on. Nothing on " + m.name + " is copied here.",
+      "Images go too only with Include images on. Images can't be checked for secrets: a screenshot can show one.",
+      "The scrubbing replaces text that looks like a key, token or password. Passwords written as plain words and unusual formats can slip through.",
+      "Only chats you use from now on are copied, unless you also send the last 30 days.",
       "Switching Sync off later stops new copies and leaves the ones already on " + m.name + ".",
     ],
     ok: "Start syncing",
@@ -263,6 +274,8 @@ export function createMachines({ provider, onChange }) {
       provider.start((raw) => { if (!on) return; const next = normalizeMachines(raw), arrivals = needsArrivals(prev, next); prev = next; list = next; onChange(list, arrivals); });
     },
     stop() { if (!on) return; on = false; if (provider) provider.stop(); list = []; prev = null; onChange(list, []); },
+    /** One connected Server's chats for a chat view on it (lib/linkedServers.js session); null: none, or a provider without it (the dev flag's made-up Servers). @param {string} id */
+    session(id) { return on && provider && typeof provider.session === "function" && machineOf(list, id) ? provider.session(id) : null; },
     /** @param {string} id */
     retry(id) { if (on && provider && provider.retry && machineOf(list, id)) provider.retry(id); },
     /** @param {string} id @param {boolean} v @param {{ backfill?: boolean }} [o] */

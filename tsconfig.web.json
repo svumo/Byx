@@ -3,5 +3,5 @@
   // (test/web-types). The rest of web/ is not checked yet: the views build on components.js and lib/*.js, which have no JSDoc types, and give hundreds of errors under checkJs.
   "extends": "./tsconfig.json",
   "compilerOptions": { "lib": ["es2023", "dom"], "types": [], "checkJs": true },
-  "include": ["web/src/lib/socket.js", "web/src/lib/transport.js", "web/src/lib/bus.js", "web/src/lib/machines.js", "web/src/lib/machinesMock.js", "test/web-types/*.js"]
+  "include": ["web/src/lib/socket.js", "web/src/lib/transport.js", "web/src/lib/bus.js", "web/src/lib/machines.js", "web/src/lib/machinesMock.js", "web/src/lib/features.js", "test/web-types/*.js"]
 }

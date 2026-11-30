@@ -21,16 +21,80 @@ test("the add call carries a folder only when one was typed", async () => {
   assert.deepEqual(addBody({ kind: "codex", label: "Me", dir: " D:\\codex-me " }), { op: "add", kind: "codex", label: "Me", dir: "D:\\codex-me" });
 });
 
-test("every tool has sign-in steps that end with the account being used in New chat", async () => {
-  const { TOOLS, signInSteps } = await import("../web/src/lib/loginsData.js");
-  for (const t of TOOLS) { const s = signInSteps(t.kind); assert.equal(s.length, 3); assert.match(s[s.length - 1], /New chat/); assert.match(s[0], /Terminal tab/); }
-  assert.match(signInSteps("copilot").join(" "), /\/login/); assert.match(signInSteps("codex").join(" "), /Sign in with ChatGPT/);
+test("every tool has sign-in steps: its own sign-in command already running, the profile to pick, then New chat", async () => {
+  const { TOOLS, signInSteps, signInCommand } = await import("../web/src/lib/loginsData.js");
+  for (const t of TOOLS) { const s = signInSteps(t.kind, "Work"); assert.equal(s.length, 3); assert.match(s[s.length - 1], /pick Work in New chat/); assert.match(s[0], /Terminal tab opens with .* sign-in already running/); assert.match(s[1], /the account you want for Work/); assert.ok(s[0].includes(signInCommand(t.kind))); }
+  assert.equal(signInCommand("claude"), "claude auth login"); assert.equal(signInCommand("codex"), "codex login"); assert.equal(signInCommand("copilot"), "copilot login");
+  assert.match(signInSteps("claude").join(" "), /paste the code back/); assert.match(signInSteps("copilot").join(" "), /github\.com/);
 });
 
-test("the sign-in chat: the home folder, the account, a name, a request id; and it opens on the Terminal tab", async () => {
+test("the banner over a sign-in terminal names the profile to sign in as", async () => {
+  const { signInBanner } = await import("../web/src/lib/loginsData.js");
+  const b = signInBanner("Work", "claude");
+  assert.equal(b.title, "Sign in as Work: pick the account you want for Work.");
+  assert.match(b.text, /claude auth login in Work's own folder/); assert.match(b.text, /more than one Claude login, choose the one for Work/); assert.match(b.text, /never passes through this app/);
+  assert.match(signInBanner("Me", "codex").text, /codex login/);
+});
+
+test("identity in words, and the warning when two profiles hold the same login", async () => {
+  const { identityText, sameAsText } = await import("../web/src/lib/loginsData.js");
+  assert.equal(identityText({ kind: "claude", signedIn: true, who: "a@example.com", org: "Org A" }), "Signed in as a@example.com (Org A)");
+  assert.equal(identityText({ kind: "claude", signedIn: false }), "Not signed in yet");
+  assert.match(identityText({ kind: "codex", signedIn: true, who: "" }), /^Signed in \(Codex does not say to whom/);
+  assert.equal(identityText({ kind: "copilot", signedIn: null, who: "" }), "", "not known: nothing said");
+  assert.equal(sameAsText({ label: "Play", who: "a@example.com", sameAs: [{ id: "work", label: "Work" }] }), "This is the same login as Work (a@example.com). They share one account and its limits: sign in again and pick a different account for Play.");
+  assert.equal(sameAsText({ sameAs: [] }), ""); assert.equal(sameAsText(null), "");
+});
+
+test("the sign-in result once the terminal ends: checking, signed in, not signed in, the same login as another profile", async () => {
+  const { signInResult } = await import("../web/src/lib/loginsData.js");
+  assert.deepEqual(signInResult(null, "Work"), { key: "signin", kind: "n", title: "Checking which login Work signed in to…", text: "", action: "" });
+  const ok = signInResult({ id: "work", signedIn: true, who: "w@example.com", sameAs: [] }, "Work");
+  assert.equal(ok.kind, "i"); assert.equal(ok.title, "You're set up: Work is signed in as w@example.com."); assert.equal(ok.action, "start", "a clean login: Start chat (asked by itself once), never Sign in again");
+  const dup = signInResult({ id: "play", signedIn: true, who: "w@example.com", sameAs: [{ id: "work", label: "Work" }] }, "Play");
+  assert.equal(dup.kind, "e"); assert.equal(dup.title, "This is the same login as Work."); assert.equal(dup.text, "Both are signed in as w@example.com, so they share one account and its limits. Sign in again and pick a different account for Play."); assert.equal(dup.action, "signin");
+  const off = signInResult({ id: "work", signedIn: false, sameAs: [] }, "Work"); assert.equal(off.kind, "need"); assert.match(off.title, /Work is not signed in/);
+  const unknown = signInResult(null, "Work", { failed: true });
+  assert.equal(unknown.action, "recheck", "a list that could not be read (or no row) is not known: Check again, not Sign in again"); assert.equal(unknown.kind, "n");
+  assert.equal(signInResult(null, "Work", { failed: true, retrying: true }).title, "Checking which login Work signed in to…", "while it is read again");
+});
+
+test("after a clean sign-in: \"You're set up\" with Hide, and Hide is kept per chat across a reload (localStorage)", async () => {
+  const { signInReady, readyHidden, hideReady } = await import("../web/src/lib/loginsData.js");
+  assert.deepEqual(signInReady("Side", "side@example.com"), { key: "ready", kind: "i", title: "You're set up: Side is signed in as side@example.com.", text: "", action: "hide" });
+  assert.equal(signInReady("Side", "").title, "You're set up: Side is signed in.", "no email known (Codex): the profile alone");
+  const { signInReadyIdle } = await import("../web/src/lib/loginsData.js");
+  assert.deepEqual(signInReadyIdle("Side", "side@example.com"), { key: "ready", kind: "i", title: "You're set up: Side is signed in as side@example.com.", text: "", action: "start-hide" }, "not running: Start chat next to Hide");
+  const mem = new Map(), store = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)) };
+  assert.equal(readyHidden("t7", store), false);
+  hideReady("t7", store); hideReady("t7", store);
+  assert.equal(readyHidden("t7", store), true); assert.equal(readyHidden("t8", store), false);
+  assert.deepEqual(JSON.parse([...mem.values()][0]), ["t7"], "kept once");
+  for (let i = 0; i < 250; i++) hideReady("x" + i, store);
+  assert.equal(JSON.parse([...mem.values()][0]).length, 200, "only the last 200 chats are remembered");
+  const broken = { getItem() { throw new Error("off"); }, setItem() { throw new Error("off"); } };
+  assert.equal(readyHidden("t7", broken), false); hideReady("t7", broken);      // storage off: no throw
+});
+
+test("a found folder is added with its own folder and the name typed (else its suggested one); the add form's folder hint", async () => {
+  const { adoptBody, newFolderHint } = await import("../web/src/lib/loginsData.js");
+  const f = { kind: "claude", folder: "C:\\Users\\you\\.claude-work", label: "work" };
+  assert.deepEqual(adoptBody(f, " Work job "), { op: "adopt", kind: "claude", folder: "C:\\Users\\you\\.claude-work", label: "Work job" });
+  assert.equal(adoptBody(f).label, "work");
+  assert.equal(newFolderHint("claude", "Work Max"), "~/.claude-work-max"); assert.equal(newFolderHint("codex", ""), "~/.codex-name"); assert.equal(newFolderHint("copilot", "Me"), "~/.copilot-me");
+});
+
+test("the account list keeps the email a login is signed in as (never for a provider), for the chips and menus", async () => {
+  const A = await import("../web/src/lib/accounts.js");
+  A.setAccounts([{ id: "default", kind: "claude", label: "Claude", color: "#112233", default: true, who: "a@example.com" }, { id: "p", kind: "api", label: "P", who: "x" }, { id: "w", kind: "claude", label: "W" }]);
+  assert.equal(A.accountWho("default"), "a@example.com"); assert.equal(A.accountWho("p"), ""); assert.equal(A.accountWho("w"), ""); assert.equal(A.accountWho("nope"), "");
+  A.setAccounts([]);
+});
+
+test("the sign-in terminal: the home folder, the account, a name, a request id; and it opens on the Terminal tab", async () => {
   const { signInMessage, signInHash } = await import("../web/src/lib/loginsData.js");
   const m = signInMessage({ id: "work", kind: "claude", label: "Work", rid: "r1" });
-  assert.equal(m.type, "v2_term_create"); assert.equal(m.account, "work"); assert.equal(m.project, "~"); assert.equal(m.rid, "r1"); assert.equal(m.name, "Sign in: Work"); assert.equal(m.model, "sonnet");
+  assert.equal(m.type, "v2_term_create"); assert.equal(m.signIn, true, "a sign-in terminal, not a chat"); assert.equal(m.account, "work"); assert.equal(m.project, "~"); assert.equal(m.rid, "r1"); assert.equal(m.name, "Sign in: Work"); assert.equal(m.model, "sonnet");
   assert.equal(signInMessage({ id: "cx", kind: "codex", label: "Me", rid: "r" }).model, "auto");
   assert.equal(signInHash("t7"), "#/sessions/t7?tab=term");
 });
@@ -41,4 +105,35 @@ test("parseRoute: ?tab=term is read on a chat only; every other route keeps its 
   assert.deepEqual(parseRoute("#/sessions/t7"), { dest: "sessions", id: "t7", draft: false, project: "" });
   assert.deepEqual(parseRoute("#/sessions/t7?tab=other"), { dest: "sessions", id: "t7", draft: false, project: "" });
   assert.deepEqual(parseRoute("#/settings?tab=term"), { dest: "settings", id: null, draft: false, project: "" });
+});
+
+// A tool that is not installed on the engine's machine (owner, macOS VM, 2026-11-30): one "Not installed" row with its install command and Check again, no Sign in;
+// New chat does not offer its accounts, and a remembered choice of one falls back to the default.
+test("not installed: the built-in Copilot and Codex rows give way to a Not installed row with the official install command; added accounts stay", async () => {
+  const D = await import("../web/src/lib/loginsData.js");
+  const accounts = [{ id: "default", kind: "claude", source: "builtin", installed: true }, { id: "copilot", kind: "copilot", source: "builtin", installed: false },
+    { id: "codex", kind: "codex", source: "builtin", installed: false }, { id: "cx2", kind: "codex", source: "file", installed: false }];
+  const tools = { claude: { found: true }, copilot: { found: false }, codex: { found: false } };
+  const s = D.splitAccounts(accounts, tools);
+  assert.deepEqual(s.missing, ["copilot", "codex"]); assert.deepEqual(s.rows.map((a) => a.id), ["default", "cx2"], "the person's own Codex account stays, to rename or remove");
+  assert.deepEqual(D.splitAccounts(accounts.map((a) => ({ ...a, installed: true })), { claude: { found: true }, copilot: { found: true }, codex: { found: true } }).missing, []);
+  const noClaude = D.splitAccounts(accounts, { claude: { found: false } }); assert.deepEqual(noClaude.missing, ["claude"]); assert.ok(noClaude.rows.some((a) => a.id === "default"), "the default Claude account is never hidden");
+  assert.equal(D.installCommand("copilot", "unix"), "npm install -g @github/copilot"); assert.equal(D.installCommand("codex", "win"), "npm install -g @openai/codex");
+  assert.equal(D.installCommand("claude", "unix"), "curl -fsSL https://claude.ai/install.sh | bash"); assert.equal(D.installCommand("nope", "unix"), "");
+  assert.match(D.notInstalledText("copilot", "unix"), /^GitHub Copilot CLI is not installed on this computer\. Install it in a terminal \(needs Node\.js\), then press Check again:$/);
+  const ui = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "ui", "logins.js"), "utf8");
+  assert.match(ui, /a\.installed === false \? null : button\(a\.signedIn === false \? "Sign in" : "Sign in again"/, "no Sign in for a tool that is not installed");
+  assert.match(ui, /button\("Check again", \{ onClick: checkAgain/); assert.match(ui, /navigator\.clipboard\.writeText\(text\)/);
+});
+
+test("New chat offers only accounts whose tool is installed; a remembered one that is not falls back to the default", async () => {
+  const A = await import("../web/src/lib/accounts.js");
+  A.setAccounts([{ id: "default", kind: "claude", default: true, installed: false }, { id: "copilot", kind: "copilot", installed: false }, { id: "codex", kind: "codex" }, { id: "cx2", kind: "codex", installed: false }]);
+  assert.deepEqual(A.accountList().map((a) => a.id), ["default", "copilot", "codex", "cx2"], "the whole table stays, for the names and colours of chats already running");
+  assert.deepEqual(A.startableAccounts().map((a) => a.id), ["default", "codex"], "a Claude account is never left out");
+  assert.equal(A.accountOrDefault("copilot"), "default"); assert.equal(A.accountOrDefault("codex"), "codex"); assert.equal(A.accountOrDefault("gone"), "default");
+  A.setAccounts([]);
+  const fs = require("fs"), path = require("path"), src = (f) => fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", f), "utf8");
+  assert.match(src("newChat.js"), /const accounts = startableAccounts\(\);/); assert.doesNotMatch(src("newChat.js"), /accountList\(\)/);
+  assert.match(src("quickNew.js"), /const accts = startableAccounts\(\);/);
 });

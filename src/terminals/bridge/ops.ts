@@ -18,10 +18,11 @@ export interface OpsDeps {
   update: (w: Any) => void;
   serial: (id: string, fn: () => Promise<unknown>) => Promise<unknown>;
   images: { checkedImages(images: unknown): Any[]; saveImages(id: string, images: unknown, already?: Any): string[]; withImages(files: string[], text: string): string };
+  files: { resolve(chat: string, ids: unknown): string[]; withFiles(files: string[], body: string): string };
 }
 
 export function createOps(d: OpsDeps) {
-  const { terms, sn, notes, restarts, formOpts, now, sleep, bad, need, update, serial, images } = d;
+  const { terms, sn, notes, restarts, formOpts, now, sleep, bad, need, update, serial, images, files: attached } = d;
   async function opSend(m: Any) {
     const { t, w } = need(m.id, { running: true });
     if (restarts.busy(t.id)) throw bad("the terminal is changing its model or mode; try again in a moment", "busy");
@@ -32,8 +33,10 @@ export function createOps(d: OpsDeps) {
     const cname = cmd ? String(cmd[1]).toLowerCase() : "", cargs = cmd ? String(cmd[2] || "").trim() : "";
     if (cmd && (NEVER.has(cname) || (cname === "resume" && !cargs))) throw bad("/" + cname + " is not sent from the chat (it signs out, exits or opens a menu the chat cannot answer); use the Terminal tab");
     if (cmd && Array.isArray(m.images) && m.images.length) throw bad("a /" + cname + " command cannot carry pictures; send them in a message of their own");
+    if (cmd && Array.isArray(m.files) && m.files.length) throw bad("a /" + cname + " command cannot carry files; send them in a message of their own");
+    const fpaths = attached.resolve(t.id, m.files);                      // the chat's own uploads (bridge/files.ts): refused before anything is saved or typed
     const files = images.saveImages(t.id, m.images);
-    const body = images.withImages(files, text);
+    const body = images.withImages(files, attached.withFiles(fpaths, text));      // image lines, then file lines, then the text (the transcript reads them back in that order)
     if (!body) throw bad("empty message");
     w.quiet = null;                                                      // a message of the person's own: the next finished turn is theirs to hear about
     const out = notes.forSend(t, text, body);                            // what the chat is owed goes in front (v2/attach-notes.js)

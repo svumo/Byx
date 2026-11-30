@@ -172,3 +172,43 @@ export function liveHolders(data, type, id, sessions, projects, projectOfFn) {
   }
   return out;
 }
+
+/**
+ * Where an item applies, as the tags a Library row shows: [{ kind: "every" }] when it is on everywhere, else one { kind: "proj", name } per project it is
+ * ticked in, then { kind: "chats", n } for single chats; [{ kind: "none" }] when it is attached nowhere.
+ */
+export function scopeTags(data, type, id) {
+  const ev = ((data && data.everywhere) || []).find((i) => i.type === type && i.id === id && i.mode === "on");
+  if (ev) return [{ kind: "every" }];
+  const projects = [], hit = (items) => (items || []).some((i) => i.type === type && i.id === id && i.mode === "on");
+  let chats = 0;
+  for (const [scope, items] of Object.entries(data || {})) {
+    if (!hit(items)) continue;
+    if (scope.startsWith("project:")) projects.push(scope.slice(8)); else if (scope.startsWith("chat:")) chats++;
+  }
+  const out = projects.sort((a, b) => a.localeCompare(b)).map((name) => ({ kind: "proj", name }));
+  if (chats) out.push({ kind: "chats", n: chats });
+  return out.length ? out : [{ kind: "none" }];
+}
+
+/** The tick tree's keys (role=tree): the row to move to from row i of n, or -1 when the key does not move. Arrows move, Home and End jump. */
+export function treeMove(key, i, n) {
+  if (!n) return -1;
+  if (key === "ArrowDown") return Math.min(n - 1, i + 1);
+  if (key === "ArrowUp") return Math.max(0, i - 1);
+  if (key === "Home") return 0;
+  if (key === "End") return n - 1;
+  return -1;
+}
+
+/** The live chats a change between two attach data sets reaches (their effective state for the item differs), as chat keys. */
+export function changedChats(before, after, type, id, sessions, projects, projectOfFn) {
+  const out = [];
+  for (const s of sessions || []) {
+    if (s.alive === false) continue;
+    const p = projectOfFn ? projectOfFn(s.cwd, projects) : null, view = { project: p ? p.name : null, chats: chatAliases(s) };
+    const on = (d) => { const r = find(resolveView(d, view), type, id); return !!r && r.state !== "excluded"; };
+    if (on(before) !== on(after)) out.push(chatKey(s));
+  }
+  return out;
+}

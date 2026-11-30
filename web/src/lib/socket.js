@@ -12,6 +12,8 @@ import { request, openSocket } from "./transport.js";
 let csrf = "";
 export const getCsrf = () => csrf;
 export const setCsrf = (/** @type {unknown} */ t) => { csrf = typeof t === "string" ? t : ""; };
+/** Ask the server for the CSRF token again (an upload that was refused with 403 tries once more with it). */
+export const refreshCsrf = () => freshCsrf();
 async function freshCsrf() {
   try { const r = await request("/api/stepup", { cache: "no-store" }); const j = await r.json(); if (j && j.csrf) csrf = j.csrf; } catch { /* the POST will fail and say so */ }
   return csrf;

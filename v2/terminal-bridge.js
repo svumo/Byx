@@ -27,11 +27,12 @@ const { loadPrices } = require("../prices");
 const { createScreenNeeds } = require("./screen-needs");      // what a terminal is waiting for, read off its screen
 const { modeOfRows } = require("./screen-mode");              // the permission mode Claude Code's footer line shows
 const { createTermWs } = require("./term-ws");                // the v2_term_* ws messages: a handler per type
-const { readTail, scanTitle } = require("../src/terminals/bridge/transcript-tail.ts");     // the session file, tailed into the chat's items
+const { readTail, scanTitle, movedOnAt } = require("../src/terminals/bridge/transcript-tail.ts");     // the session file, tailed into the chat's items
 const { statusOf, createSummaries } = require("../src/terminals/bridge/status.ts");         // the status and summary the page shows, and web push
 const { createOps } = require("../src/terminals/bridge/ops.ts");                            // send, attach a picture, stop a turn, answer, resume, stop
 const { createCreate, allowedFolder } = require("../src/terminals/bridge/create.ts");       // a new chat, Continue in Claude Code, Carry on in a new chat
 const { createImages } = require("../src/terminals/bridge/images.ts");                      // chat images
+const { createFiles } = require("../src/terminals/bridge/files.ts");                        // files attached to a message (any type), uploaded first
 const { createHttp } = require("../src/terminals/bridge/http.ts");                          // /api/v2/term*
 
 const ID = /^t\d{1,8}$/;
@@ -64,6 +65,7 @@ function createBridge(o) {
 
   const { summaryOf, pushFor } = createSummaries({ terms, told, sn, projectOf, push, now, log });      // the summary every list shows, and when a change is worth a notification
   const images = createImages({ dataDir, now, bad });
+  const files = createFiles({ dataDir: dataDir || "", now, bad, log });
   // ---- watchers: one per terminal terminals.js knows about
   function watcherFor(id) {
     let w = W.get(id); if (w) return w;
@@ -71,6 +73,7 @@ function createBridge(o) {
     w = { id, cop: ACC.isCopilot(t.account) || ACC.isCodex(t.account), cli: ACC.isCodex(t.account) ? "codex" : ACC.isCopilot(t.account) ? "copilot" : null, subs: new Set(), events: null, failure: null, permMode: null, model: "", norm: null, trFile: null, trOff: 0, partialRead: false, hotUntil: 0,
       markers: [], title: null, titleAt: 0, titleKey: "", last: null, lastStatus: undefined, lastPushKey: "", lastNeedsOpts: null, needsKey: "",
       scr: sn.newState() };                                                                                                            // scr: what the screen shows (v2/screen-needs.js)
+    w.image = (buf, type) => images.saveToolImage(id, buf, type);      // a tool's pictures in its transcript: saved next to the pasted ones, served by name (bridge/images.ts)
     w.hook = (m) => { if (!m || m.type === "out") return; if (m.type === "gone") return dropWatcher(id); setImmediate(() => update(w)); };
     try { t.subs.add(w.hook); } catch {}
     W.set(id, w); return w;
@@ -118,6 +121,14 @@ function createBridge(o) {
     if (w.norm && w.norm.title) w.title = w.norm.title;
     return r;
   }
+  // A "needs you" card the transcript has gone past (Claude wrote more after it was asked, a prompt went in, the turn ended) is over: the person answered in the
+  // terminal, or the CLI moved on by itself. terminals.js hands a held request back and drops the flag (status.ts settleNeeds), so every client agrees.
+  function settleFromTranscript(w, t) {
+    if (!t.needsInput || !w.norm || typeof terms.settleNeeds !== "function") return;
+    const held = typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null;
+    const since = Number(held ? held.at : t.needsInput.at) || 0, at = movedOnAt(w.norm.items(), since, held ? String(held.tool || "") : "");
+    if (at) terms.settleNeeds(t.id, at);
+  }
   // Recompute one terminal; tell whoever needs to know (subscribers, everyone for the compact state, web push).
   function update(w, lazy = false) {
     const t = terms.get(w.id); if (!t) return dropWatcher(w.id);
@@ -127,6 +138,7 @@ function createBridge(o) {
     let items = [];
     if (hot(w)) {
       const r = syncTranscript(w, t, lazy);
+      settleFromTranscript(w, t);
       if (r && w.subs.size) { if (r.reset) { const snap = snapshotOf(w, 300); toSubs(w, { type: "v2_term_snapshot", id: w.id, summary: summaryOf(w, t), ...snap }); } else items = r.changed; }
     } else { if (w.norm) { w.norm = null; w.trFile = null; w.trOff = 0; } scanTitle(w, t.transcript, now()); }
     if (items.length && w.subs.size) toSubs(w, { type: "v2_term_items", id: w.id, upserts: items, stats: statsOf(w) });
@@ -201,12 +213,21 @@ function createBridge(o) {
 
   // ---- the model and mode chips: v2/term-restarts.js. A model is typed into the idle TUI as /model, a mode restarts the terminal with a new launch flag.
   const hasTranscript = (t) => { try { return !!t.transcript && fs.existsSync(t.transcript); } catch { return false; } };
-  const restarts = createRestarts({ terms, bad, sleep, log, allowBypass: bypassOn, hasTranscript, update: (w) => update(w), modelSettleMs, modelDialogMs, restartStopMs, restartReadyMs });
+  const restarts = createRestarts({ terms, bad, sleep, log, allowBypass: bypassOn, hasTranscript, update: (w) => update(w), modelSettleMs, modelDialogMs, restartStopMs, restartReadyMs,
+    statusNow: (w, t) => statusOf(w, t), watcher: (id) => watcherFor(id), footerMode: (t) => { const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null; return rows ? modeOfRows(rows) : null; },
+    ...(o.pendTickMs != null ? { pendTickMs: o.pendTickMs } : {}), ...(o.liveStepMs != null ? { liveStepMs: o.liveStepMs } : {}) });
   // the cap and idle closing (src/terminals/capacity.ts) never close a terminal something here is about to type into
   if (typeof terms.setQueued === "function") terms.setQueued((id) => lockTail.has(id) || notes.owes(id) || restarts.busy(id));
   const capacity = () => (typeof terms.capacity === "function" ? terms.capacity() : undefined);      // "N of 4 running"
   async function opModel(m) { const { t, w } = need(m.id, { running: true }); return restarts.model(t, w, m, statusOf(w, t)); }
-  async function opMode(m) { const { t, w } = need(m.id); return restarts.mode(t, w, m, statusOf(w, t)); }
+  // Bypass picked while Claude waits on a permission request: the request is allowed first (that is what bypass would have done), then the mode goes in live.
+  async function opMode(m) {
+    const { t, w } = need(m.id); let answered = false;
+    if (m.mode === "bypassPermissions" && t.p && statusOf(w, t) === "needs_you" && OPS.checkMode(m.mode, bypassOn(), t.account).ok) {
+      try { await opAnswer({ id: m.id, choice: "allow_once" }); answered = true; } catch (e) { log("terminal bridge: bypass on " + t.id + " left the question open: " + String((e && e.message) || e).slice(0, 120)); }
+    }
+    return restarts.mode(t, w, { ...m, answered }, statusOf(w, t));
+  }
   // Put a chat in another project (the sidebar's right-click). The project is kept in the chat's attachment record (v2/term-attach.js), as when it was made, so the
   // lists, the panel and the project's attachments all follow it; what was already told stays, and the next turn hears about the new project's attachments.
   function opProject(m) {
@@ -220,14 +241,14 @@ function createBridge(o) {
   }
 
   // ---- the operations on a running chat (src/terminals/bridge/ops.ts) and starting one (create.ts). Each returns the ws reply (without rid) or throws a BridgeError.
-  const { opSend, opAttachImage, opInterrupt, opAnswer, opResume, opStop } = createOps({ terms, sn, notes, restarts, formOpts, now, sleep, interruptMs, forceWaitMs, bad, need, update, serial, images });
-  const { opCreate, continueOnce, carryOnce, syncedOnce } = createCreate({ terms, home, projScan, projectOf, attachments, notes, earlierHistory, synced, log, now, bad, git, wtRoot, dirExists, creatable, defaultAccount, accountRows, images, serial, watcherFor, update, need, snapshotOf });
+  const { opSend, opAttachImage, opInterrupt, opAnswer, opResume, opStop } = createOps({ terms, sn, notes, restarts, formOpts, now, sleep, interruptMs, forceWaitMs, bad, need, update, serial, images, files });
+  const { opCreate, continueOnce, carryOnce, syncedOnce } = createCreate({ terms, home, projScan, projectOf, attachments, notes, earlierHistory, synced, log, now, bad, git, wtRoot, dirExists, creatable, defaultAccount, accountRows, images, files, serial, watcherFor, update, need, snapshotOf });
 
   // ---- ws: the v2_term_* messages, one handler per type (v2/term-ws.js, typed against src/protocol.ts). ctx = { reply, login, ws? }; a request's rid is echoed on every direct reply.
   const { handleWs } = createTermWs({ W, terms, need, snapshot, summaries, capacity, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opModel, opMode, opProject, bad, BridgeError, CODES, log });
 
   // ---- HTTP (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed): src/terminals/bridge/http.ts
-  const { handleApi } = createHttp({ dataDir, summaries, capacity, accountRows, modeList, snapshot, BridgeError });
+  const { handleApi } = createHttp({ dataDir, files, hasChat: (id) => !!terms.get(id), summaries, capacity, accountRows, modeList, snapshot, BridgeError });
 
   return { start, stop, tick, chats, attachmentsChanged, pendingNotes, handleWs, handleApi, snapshot, summaries, continueSynced: syncedOnce, _W: W, _told: told, _parseDialog: parseDialog };
 }

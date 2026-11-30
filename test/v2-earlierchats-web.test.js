@@ -55,7 +55,7 @@ test("sidebarEmptyNote: the earlier chats count after the search, so a search th
   assert.equal(sidebarEmptyNote({ q: "zzz", heads: 0, others: 0, earlier: filterEarlierChats(earlier, "zzz").length }), "Nothing matches zzz");
   assert.equal(sidebarEmptyNote({ q: "gar", heads: 0, others: 0, earlier: filterEarlierChats(earlier, "gar").length }), "", "an earlier chat that matches is on screen");
   assert.equal(sidebarEmptyNote({ q: "", heads: 0, others: 0, earlier: earlier.length }), "");
-  assert.equal(sidebarEmptyNote({ q: "", heads: 0, others: 0, earlier: 0 }), "No chats yet. Start one with New session.");
+  assert.equal(sidebarEmptyNote({ q: "", heads: 0, others: 0, earlier: 0 }), "No chats yet. Start one with New chat.");
   assert.equal(sidebarEmptyNote({ q: "x", heads: 1 }), "");
 });
 

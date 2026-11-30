@@ -74,6 +74,22 @@ test("codex transcript: context comes from token_count; an interrupted turn clos
   assert.equal(x.usage().pct, 50);
 });
 
+test("codex transcript: rate_limits in token_count become the account's usage windows (read locally, no network); a reply without them keeps the last ones", () => {
+  const x = createNormalizer();
+  x.push(SESSION); assert.equal(x.usage().limits, null, "rate_limits null: no windows yet");
+  // newer Codex: resets_at in unix seconds
+  x.push(L("event_msg", { type: "token_count", info: null, rate_limits: { primary: { used_percent: 42.4, window_minutes: 300, resets_at: 1795010400 }, secondary: { used_percent: 7, window_minutes: 10080, resets_at: 1795500000 }, plan_type: "plus" } }, "2026-11-22T10:01:00.000Z"));
+  assert.deepEqual(x.usage().limits, [
+    { key: "primary", minutes: 300, pct: 42, resetAt: 1795010400000, at: Date.parse("2026-11-22T10:01:00.000Z") },
+    { key: "secondary", minutes: 10080, pct: 7, resetAt: 1795500000000, at: Date.parse("2026-11-22T10:01:00.000Z") },
+  ]);
+  x.push(ev("token_count", { info: { last_token_usage: { total_tokens: 10 } }, rate_limits: null }));
+  assert.equal(x.usage().limits.length, 2, "a reply without rate limits keeps the last ones");
+  // older Codex: resets_in_seconds, counted from the event's own time
+  x.push(L("event_msg", { type: "token_count", rate_limits: { primary: { used_percent: 90, window_minutes: 300, resets_in_seconds: 600 }, secondary: { used_percent: "x" } } }, "2026-11-22T11:00:00.000Z"));
+  assert.deepEqual(x.usage().limits, [{ key: "primary", minutes: 300, pct: 90, resetAt: Date.parse("2026-11-22T11:10:00.000Z"), at: Date.parse("2026-11-22T11:00:00.000Z") }], "a window with no number is left out");
+});
+
 test("codex transcript: chunks may split a line or a multibyte character; push returns only what changed; reset starts over", () => {
   const x = createNormalizer(), body = Buffer.from(msg("assistant", "héllo wörld ✓")), out = [];
   for (let i = 0; i < body.length; i += 7) out.push(...x.push(body.subarray(i, i + 7)));
@@ -124,4 +140,16 @@ test("codex screens: the approval overlay reads as a permission dialog, with the
 test("codex screens: the sign-in screen is not a dialog the chat answers; an idle or working screen is not a dialog either", () => {
   assert.equal(parseScreen(screen("idle.txt")), null); assert.equal(parseScreen(screen("working.txt")), null);
   const s = parseScreen(screen("signin.txt")); assert.ok(!s || s.kind !== "permission" || !s.options.some((o) => /^yes/i.test(o.label)), "nothing there to approve");
+});
+
+test("codex transcript: an input_image item in a tool's output (a data: URL) is saved through the image option and named on the result; the text stays the text", () => {
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(30, 1)]), saved = [];
+  const lines = [item("function_call", { name: "view_image", arguments: JSON.stringify({ path: "/w/shot.png" }), call_id: "v1" }),
+    item("function_call_output", { call_id: "v1", output: [{ type: "input_text", text: "here it is" }, { type: "input_image", image_url: "data:image/png;base64," + png.toString("base64") }] })];
+  const x = createNormalizer({ image: (buf, type) => { saved.push(type); return "t2-1-abcdef.png"; } }); for (const l of lines) x.push(l);
+  const b = x.items()[0].blocks[0];
+  assert.equal(b.status, "done"); assert.equal(b.result.text, "here it is"); assert.deepEqual(b.result.images, [{ name: "t2-1-abcdef.png", mediaType: "image/png" }]); assert.deepEqual(saved, ["image/png"]);
+  assert.ok(!JSON.stringify(x.items()).includes("base64"), "no picture bytes in the items");
+  const plain = createNormalizer(); for (const l of lines) plain.push(l);
+  assert.equal(plain.items()[0].blocks[0].result.images, undefined, "no image option: no pictures"); assert.equal(plain.items()[0].blocks[0].result.imagesLeft, 1);
 });

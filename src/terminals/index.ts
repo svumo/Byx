@@ -38,6 +38,7 @@ import { isDesktop } from "../profile.ts";
 import { createScheduler, slotOf } from "./scheduler.ts";
 import type { Pane, Tmux } from "./tmux.ts";
 import { fail } from "./text.ts";
+import { imagesDirOf, removeChatImages } from "./imagesDir.ts";
 import type { Core, Lazy, Msg, PtyLib, Screen, Term } from "./types.ts";
 
 const { createTail } = jsonlTail;
@@ -46,6 +47,8 @@ export const MODES = ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypa
 
 export interface TerminalsOpts {
   dataDir: string;
+  /** where chat images are saved (the bridge's <data>/term-images, src/terminals/imagesDir.ts); none: <dataDir>/term-images (a test's own folder) */
+  imagesDir?: string;
   stateFile?: string;
   log?: (s: string) => void;
   env?: Env;
@@ -67,6 +70,8 @@ export interface TerminalsOpts {
   accountDir?: (name: string) => string | null;
   accountKnown?: (name: string) => boolean;
   accountEnv?: (name: string) => { env?: Record<string, string>; error?: string };
+  /** after a sign-in terminal ends: does the account's folder now hold a login that no other account has (accounts.js identity)? Then the same chat goes on as a normal chat */
+  loginReady?: (name: string) => boolean;
   pty?: PtyLib | null;
   claudeBin?: string | null; copilotBin?: string | null; codexBin?: string | null;
   killPtyGroup?: ((pid: number) => Promise<unknown>) | null;
@@ -114,7 +119,7 @@ export function createTerminals(o: TerminalsOpts) {
   const accountEnv = o.accountEnv || ((name: string) => ACC.terminalEnv(name) as { env?: Record<string, string>; error?: string });
   // The cap and idle closing (capacity.ts). queued: does the bridge have text waiting to be typed into this terminal (it says so through setQueued).
   const limits = readLimits(envOf(), { max: o.maxTerminals != null ? o.maxTerminals : o.maxLive, idleCloseMin: o.idleCloseMin });
-  let queued: (id: string) => boolean = () => false, idleCheckAt = 0;
+  let queued: (id: string) => boolean = () => false, idleCheckAt = 0, stopped = false;
   const audit = o.audit || (() => {});
   const bins: Record<string, string | null> = { claude: o.claudeBin || null, copilot: o.copilotBin || null, codex: o.codexBin || null };
 
@@ -155,9 +160,10 @@ export function createTerminals(o: TerminalsOpts) {
   let timer: (() => void) | null = null;
 
   const permDir = (t: Term) => path.join(dataDir, t.id + ".perm");
+  const imagesDir = o.imagesDir || imagesDirOf(dataDir);
   const agents: Record<string, Agent> = {
     claude: createClaude({ nodeBin, hookScript, permScript, permHook, permDir, modes, allowBypass, accountEnv, browser: o.browserGrant ? (t: Term, ext: boolean) => o.browserGrant!(t, ext, { keyFile: !!tmux }) : null, log, fail }),
-    copilot: createCopilot({ dataDir, modes, fail }),
+    copilot: createCopilot({ imagesDir, modes, fail }),
     codex: createCodex({ modes, bin: () => bins.codex!, fail }),
   };
   const agentFor = (account: string): Agent => (account && ACC.isCodex(account) ? agents.codex! : account && ACC.isCopilot(account) ? agents.copilot! : agents.claude!);
@@ -171,7 +177,7 @@ export function createTerminals(o: TerminalsOpts) {
   };
 
   const info = (t: Term) => { const x = glue.runningOutside(t); return { id: t.id, name: t.name, cwd: t.cwd, status: t.status, needsInput: t.needsInput, model: t.model, permissionMode: t.permissionMode, account: t.account, pid: t.p ? (t.p.pid > 0 ? t.p.pid : t.pid) || null : null, source: t.source,
-    createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin,
+    createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin && !signedInNow(t.account), ...(t.signedInAt ? { signedInAt: t.signedInAt } : {}),
     outside: x ? { pid: x.pid, account: x.account, since: x.startedAt } : null, ...(t.closedIdle ? { closedIdle: t.closedIdle } : {}), ...(t.memWarn && t.p ? { memWarn: t.memWarn } : {}), ...(t.browserRestart && t.p ? { browserRestart: true } : {}) }; };
   const notify = (t: Term, msg: Msg) => { for (const s of t.subs) { try { s(msg); } catch {} } };
 
@@ -187,7 +193,33 @@ export function createTerminals(o: TerminalsOpts) {
       try { fs.unlinkSync(path.join(dataDir, t.id + ".browser.key.json")); } catch {}      // its live-browser key goes with it (written again at the next start or re-attach)
       t.browserRestart = false; if (o.browserForget) { try { o.browserForget(t.id); } catch {} }
       notify(t, { type: "exit", info: info(t) }); persist(); log("terminal " + t.id + " exited code=" + t.exitCode);
+      if (t.source === "login" && !t.killed) setTimeout(() => loginDone(t), 0);
     } });
+
+  // A sign-in terminal whose login is now in the account's folder, and is not the login another account already has: the same chat goes on as a normal chat on that account
+  // (its CLI in its folder, a new conversation), named after the account, so the person can type straight away. A sign-in that did not finish, or the same login as another
+  // account, stays as it is: the web says so and offers Sign in again. Only which login it is (accounts.js identity: never a token) is read.
+  const loginReady = o.loginReady || ((name: string) => {
+    const me = ACC.identity(name, envHome(), envOf()); if (!me || !me.signedIn) return false;
+    if (!me.key) return true;      // Codex: no identity to compare (its auth.json is never opened)
+    return !ACC.terminalIds().some((id: string) => { if (id === name) return false; try { return ACC.identity(id, envHome(), envOf()).key === me.key; } catch { return false; } });
+  });
+  // start: also start the account's CLI in the chat (when the sign-in just ended, or the person opens or resumes it). At engine start an old sign-in chat that ended
+  // before this existed is only turned into a chat (named, "You're set up"), so a restart never starts CLIs nobody asked for: the web offers Start chat on it.
+  function convertLogin(t: Term, { start }: { start: boolean }): boolean {
+    if (stopped || t.p || T.get(t.id) !== t || t.source !== "login") return false;
+    let ok = false; try { ok = !!loginReady(t.account); } catch (e) { log("terminals: could not check the login of " + t.id + ": " + (e as Error).message); }
+    if (!ok) return false;
+    t.source = "ui"; t.signedInAt = Date.now(); t.needsLogin = false;
+    t.name = String(ACC.label(t.account) || t.account || "chat").slice(0, 60);
+    persist(); log("terminal " + t.id + " signed in: going on as a chat" + (start ? "" : " (not started)"));
+    if (!start) { notify(t, { type: "state", info: info(t) }); return true; }
+    try { launch(t, { resume: false }); notify(t, { type: "state", info: info(t) }); } catch (e) { t.lastError = (e as Error).message; notify(t, { type: "exit", info: info(t) }); persist(); }
+    return true;
+  }
+  const loginDone = (t: Term) => { convertLogin(t, { start: true }); };
+  // A chat whose CLI showed "Not logged in" (the screen, or a turn that failed on its login) while the account's folder does hold a login: that is stale, not shown.
+  const signedInNow = (account: string) => { try { return !!ACC.identity(account || ACC.defaultId(), envHome(), envOf()).signedIn; } catch { return false; } };
   if (runner.conpty) log("terminals: ConPTY " + (runner.conpty === "dll" ? "node-pty's conpty.dll" : "built into Windows") + " (" + os.release() + ", BYX_CONPTY=" + (envOf().BYX_CONPTY || "auto") + ")");
 
   // lazy: the timer's tick, whose reads skip the files the OS reported no change to (src/lib/file-changes.ts, at least one full read every 2 s); _poll() reads everything
@@ -196,6 +228,7 @@ export function createTerminals(o: TerminalsOpts) {
     const o = { lazy };
     for (const t of T.values()) if (t.p && (slices <= 1 || slotOf(t.id, slices) === slice)) {
       status.syncPid(t);
+      if (t.source === "login") continue;      // a sign-in terminal has no session to read: only its process is watched
       pollEvents(t, o);
       status.permPoll(t, o);
       const a = agentOf(t); if (a.watch) a.watch(t, core);
@@ -296,11 +329,15 @@ export function createTerminals(o: TerminalsOpts) {
     try { fs.writeFileSync(t.eventsFile, ""); } catch {}
     if (permHook) { t.perm = PERM.createPermBroker({ dir: permDir(t), log } as Parameters<typeof PERM.createPermBroker>[0]) as unknown as Term["perm"]; t.perm!.prepare(); } t.permReq = null;
     t.events = createTail(t.eventsFile); t.sessionStarted = false; t.ready = false; t.killed = false; t.status = "starting"; t.needsInput = null; t.exitCode = null; t.lastError = null; t.trustTaps = 0; t.trustMark = 0; t.buf = ""; t.lastOutAt = Date.now(); t.needsLogin = false; t.needsChk = 0;
-    const l: Launch = { resume, dir: t.account ? accountDir(t.account) : null };
+    // A sign-in terminal (source "login", Settings > Accounts > Sign in): the CLI's own sign-in command in the account's folder instead of a chat, so the sign-in starts by
+    // itself and lands in that folder only. It exits when the sign-in is done; nothing of it is read but the screen the person watches.
+    const login = t.source === "login";
+    if (login && ACC.kindOf(t.account) === "api") throw fail("a provider added in Settings has no sign-in of its own: its key is its login", { noRetry: true });
+    const l: Launch = { resume, dir: t.account ? accountDir(t.account) : null, remote: !isDesktop(envOf()) };
     if (ag.begin) ag.begin(t, l);
-    const args = ag.args(t, l);
+    const args = login ? ag.loginArgs(l) : ag.args(t, l);
     // Settings > Accounts > "Share my setup": the MCP servers every account gets, as launch flags (v2/shared-setup.js). Nothing is written into a tool's folder.
-    if (typeof o.sharedArgs === "function") { try { const x = o.sharedArgs({ kind: ag.kind, account: t.account, id: t.id }); if (Array.isArray(x)) args.push(...x); } catch (e) { log("terminals: shared setup flags not added to " + t.id + ": " + (e as Error).message); } }
+    if (!login && typeof o.sharedArgs === "function") { try { const x = o.sharedArgs({ kind: ag.kind, account: t.account, id: t.id }); if (Array.isArray(x)) args.push(...x); } catch (e) { log("terminals: shared setup flags not added to " + t.id + ": " + (e as Error).message); } }
     const env = ag.env(baseEnv()); env.TERM = "xterm-256color";
     if (l.browserEnv) Object.assign(env, l.browserEnv);
     t.launchedAt = Date.now();
@@ -356,7 +393,7 @@ export function createTerminals(o: TerminalsOpts) {
     const tools = (Array.isArray(c.allowedTools) ? c.allowedTools : []).map(String).filter((x) => x && x.length < 200 && !/[\r\n,]/.test(x)).slice(0, 40);
     const addDirs = (Array.isArray(c.addDirs) ? c.addDirs : []).map((d) => path.resolve(String(d))).filter((d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } }).slice(0, 4);
     const resumeSid = c.resumeSid && /^[0-9a-f-]{36}$/i.test(String(c.resumeSid)) ? String(c.resumeSid) : null;      // continue an existing conversation (a take-over of one running outside Byx)
-    const t = blank({ id: store.nextId(), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account: c.account ? String(c.account).slice(0, 20) : "", allowedTools: tools, disallowedTools: denied, addDirs, source: "ui" });
+    const t = blank({ id: store.nextId(), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account: c.account ? String(c.account).slice(0, 20) : "", allowedTools: tools, disallowedTools: denied, addDirs, source: c.login === true ? "login" : "ui" });
     T.set(t.id, t);
     try { launch(t, { resume: !!resumeSid }); } catch (e) { T.delete(t.id); throw e; }
     return t;
@@ -364,7 +401,13 @@ export function createTerminals(o: TerminalsOpts) {
   const glue = createOutsideGlue({ OUT, T, get, env: envOf, log, killOutside: o.killOutside, takeOverPollMs: o.takeOverPollMs, launch, create });
 
   // opts.fresh: start the same terminal (same session id) as a new conversation: for a terminal that never got a first message, so there is nothing to resume.
-  function resume(id: unknown, opts: { fresh?: boolean } = {}) { const t = get(id); if (!t) throw fail("no such terminal"); if (t.p) return t; launch(t, { resume: !(opts && opts.fresh) }); return t; }
+  // A sign-in chat that ended on a good login (also one from before this existed): Resume turns it into a chat on that account and starts it. A chat that began as a
+  // sign-in and has had no turn yet has no conversation to resume: it starts fresh.
+  function resume(id: unknown, opts: { fresh?: boolean } = {}) {
+    const t = get(id); if (!t) throw fail("no such terminal"); if (t.p) return t;
+    if (t.source === "login" && convertLogin(t, { start: true })) return t;
+    launch(t, { resume: !(opts && opts.fresh) && !(t.signedInAt && !t.turns) }); return t;
+  }
   // What the next launch (a resume) starts with, and what the chips show. The running process is not touched here: a model change is typed into it
   // (typeLine "/model ..."), a permission-mode change is a restart (the mode is a launch flag), done by the caller (v2/terminal-bridge.js).
   function setModel(id: unknown, model: unknown) {
@@ -384,7 +427,7 @@ export function createTerminals(o: TerminalsOpts) {
     t.permissionMode = mode; notify(t, { type: "state", info: info(t) }); persist(); return true;
   }
   function kill(id: unknown) { const t = get(id); if (!t) return false; if (t.p) runner.stop(t); return true; }
-  function remove(id: unknown) { const t = get(id); if (!t) return false; if (t.p) runner.stop(t); for (const s of t.subs) { try { s({ type: "gone" }); } catch {} } T.delete(t.id); try { fs.unlinkSync(t.eventsFile); } catch {} for (const x of [".browser.key.json", ".browser.mcp.json"]) { try { fs.unlinkSync(path.join(dataDir, t.id + x)); } catch {} } if (o.browserForget) { try { o.browserForget(t.id); } catch {} } try { fs.rmSync(permDir(t), { recursive: true, force: true }); } catch {} persist(); return true; }
+  function remove(id: unknown) { const t = get(id); if (!t) return false; if (t.p) runner.stop(t); for (const s of t.subs) { try { s({ type: "gone" }); } catch {} } T.delete(t.id); try { fs.unlinkSync(t.eventsFile); } catch {} for (const x of [".browser.key.json", ".browser.mcp.json"]) { try { fs.unlinkSync(path.join(dataDir, t.id + x)); } catch {} } if (o.browserForget) { try { o.browserForget(t.id); } catch {} } try { fs.rmSync(permDir(t), { recursive: true, force: true }); } catch {} removeChatImages(imagesDir, t.id); persist(); return true; }
   // Keystrokes to the TUI. A write clears the needs-input flag (typing is an answer), unless keepNeeds: the bridge pressing keys inside a form it is
   // still filling in. person: it is the human typing in the raw Terminal tab, so the bridge never pastes an attachment note over a half-typed draft.
   const write = (id: unknown, data: unknown, { keepNeeds = false, person = false } = {}) => { const t = get(id); if (!t || !t.p) return false; if (!keepNeeds) t.needsInput = null; if (person) t.lastInputAt = Date.now(); t.p.write(String(data).slice(0, 65536)); return true; };
@@ -398,13 +441,14 @@ export function createTerminals(o: TerminalsOpts) {
   const capacity = () => ({ running: [...T.values()].filter(counts).length, max: limits.max, tmux: !!tmux, ...(memRefuse ? { memoryLow: true } : {}) });
   const statsOf = (t: Term, since: number, from: number) => agentOf(t).stats(t, since, from);
   // exiting: Byx's exit handler, where no promise runs any more, so runner.detach() also sends each group its signals synchronously (pty-runner.ts)
-  function stopAll(exiting: boolean) { if (timer) timer(); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } if (exiting) runner.detach(t); else runner.stop(t); } if (instance) instance.release(); }
+  function stopAll(exiting: boolean) { stopped = true; if (timer) timer(); timer = null; for (const t of T.values()) if (t.p) { if (t.perm) { try { t.perm.releaseAll(); } catch {} } if (exiting) runner.detach(t); else runner.stop(t); } if (instance) instance.release(); }
   function stop() { stopAll(false); }
   // Byx is going away (an exit or a restart): with tmux the terminals keep running and the next Byx re-attaches; without, they stop as before.
   function detach() { if (!tmux) return stopAll(true); if (timer) timer(); timer = null; for (const t of T.values()) if (t.p) runner.detach(t); if (instance) instance.release(); }
   store.load(); adopt(); if (T.size) ensureTimer();
+  for (const t of [...T.values()]) if (t.source === "login" && !t.p) convertLogin(t, { start: false });      // sign-in chats that ended under an older Byx
   const { liveOwn, outside, takeOver, closeOutside } = glue;
   const { typeLine, waitReady, submit } = input;
-  const { interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted } = status;
-  return { detach, orphans, stopOrphan, capacity, viewed, setQueued: (fn: (id: string) => boolean) => { queued = typeof fn === "function" ? fn : () => false; }, limits, modes, allowBypass, liveOwn, outside, takeOver, closeOutside, available, create, setModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, scheduler, _poll: () => tick(false), _T: T };
+  const { interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, settleNeeds, setChanging, takeInterrupted } = status;
+  return { detach, orphans, stopOrphan, capacity, viewed, setQueued: (fn: (id: string) => boolean) => { queued = typeof fn === "function" ? fn : () => false; }, limits, modes, allowBypass, liveOwn, outside, takeOver, closeOutside, available, create, setModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, settleNeeds, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, scheduler, _poll: () => tick(false), _T: T };
 }

@@ -1,0 +1,130 @@
+/* Composer: the dock, the composer box and its row, the @ and / menus, the Attach sheet, the needs-you card joined to the composer (R9 restyled the first four to the concept). */
+/* ---- composer [.comp] (spec 5.6 item 12): one bordered box, the images strip, the text, one row of + Attach, @, /, the chips, the hint and Send */
+.composer, .comp { position: relative; container-type: inline-size; display: flex; flex-direction: column; gap: 12px; padding: 12px 12px 10px; border: 1px solid var(--line2); border-radius: 14px; background: var(--bg1); }
+.composer:focus-within { border-color: var(--run); }
+.ta { width: 100%; border: 0; outline: 0; background: none; color: var(--tx); font: 14px/1.55 var(--font); resize: none; min-height: 22px; max-height: 320px; padding: 0 2px; }
+.ta::placeholder { color: var(--tx3); }
+.cbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cbar > .btn.ghost { min-width: 30px; padding: 0 8px; color: var(--tx2); }
+.c-at, .c-sl { font-family: var(--mono); font-size: 13px; }
+.chips { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.cbar .chips .grow { display: none; }                         /* the concept keeps the tags beside Agent | Plan; the hint and Send sit at the end */
+.cbar .chips .chip { height: 26px; padding: 0 9px; border-radius: var(--r-pill); background: var(--bg2); color: var(--tx2); font: 500 11.5px var(--font); }
+.cbar .chips button.chip:hover { background: var(--bg3); color: var(--tx); }
+.chint { margin-left: auto; font-size: 11px; color: var(--tx3); white-space: nowrap; }
+.chint:empty { display: none; }
+.chint:empty + .send { margin-left: auto; }      /* no hint while idle: Send keeps its place at the end */
+.cbar .c-plan { flex: none; }
+@container (max-width: 640px) { .c-attl { display: none; } .cbar > .c-att { min-width: 30px; padding: 0; } }      /* a narrow composer keeps "+" so the row fits on one line */
+.sendbtn:disabled { cursor: progress; filter: none; }
+.previews, .imgs { display: flex; flex-wrap: wrap; gap: 6px; }
+.previews[hidden] { display: none; }
+.pv { position: relative; }
+.pvo { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 6px; }
+.pv img { width: 44px; height: 34px; object-fit: cover; border-radius: 6px; display: block; border: 1px solid var(--line2); }
+.pvx { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: var(--bg3); color: var(--tx); display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+.composer--hero .ta { min-height: 54px; }
+/* file chips [.fchip]: one per attached file (any type), with its size, the upload's progress (a thin bar along the bottom) or why it failed (red), and ✕ */
+.fchips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fchips[hidden] { display: none; }
+.fchip { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: min(100%, 280px); height: 40px; padding: 0 2px 0 10px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg2); color: var(--tx); }
+.fchip-ic { display: inline-flex; flex: none; color: var(--tx3); }
+.fchip-t { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.fchip-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12.5px var(--font); }
+.fchip-m { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--tx3); font-variant-numeric: tabular-nums; }
+.fchip-bar { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: var(--run); opacity: 0; transition: width .2s ease, opacity .2s ease; }
+.fchip.is-up .fchip-bar { opacity: 1; }
+.fchip.is-err { border-color: color-mix(in srgb, var(--err) 55%, transparent); background: color-mix(in srgb, var(--err) 8%, var(--bg2)); }
+.fchip.is-err .fchip-m, .fchip.is-err .fchip-ic { color: var(--err); }
+.fchip-x { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--tx2); cursor: pointer; }
+.fchip-x:hover { background: var(--bg3); color: var(--tx); }
+.fchips-note { font-size: 11px; color: var(--tx3); }
+/* files dragged over the box (or over the chat around it): a dashed accent frame and "Drop to attach" over the box */
+.cdrop { display: none; }
+.composer.is-drop { border-color: var(--run); border-style: dashed; background: var(--accbg, var(--bg2)); }
+.composer.is-drop .cdrop { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: inherit; background: color-mix(in srgb, var(--bg1) 82%, transparent); color: var(--tx); font: 500 13px var(--font); pointer-events: none; }
+.cdrop small { color: var(--tx3); font-size: 11.5px; font-weight: 400; }
+
+/* ---- the mini form [.comp.mini]: a phone and a split window keep "+", the text, the chips and Send; @, / and the hint go (typing @ or / still opens the menus) */
+.mwin .composer .c-at, .mwin .composer .c-sl, .mwin .composer .chint, .mwin .composer .c-attl { display: none; }
+
+@media (max-width: 899px) {
+  .dock { padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); }
+  .composer .send { width: 44px; height: 44px; }
+  .composer .c-at, .composer .c-sl, .composer .chint, .composer .c-attl { display: none; }
+  .cbar { row-gap: 8px; }                  /* attach and send share the first line; the option chips get the full width below instead of squeezing into a column */
+  .cbar .send { margin-left: auto; }
+  .cbar .chips { order: 3; flex: 1 0 100%; }
+  .cbar > .c-att { width: 44px; height: 44px; min-width: 44px; padding: 0; font-size: 18px; }
+  .tchat .composer .cbar > .c-att { order: 1; }
+  .ta { min-height: 44px; font-size: 16px; }
+  .fchip { height: 44px; max-width: 100%; }
+  .fchip-x { width: 44px; height: 44px; }
+}
+/* ---- attach picker (modal) */
+.modal--picker { width: min(520px, 100%); max-height: min(680px, 100%); }
+.pk { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 4px 0; }
+.pk-sub { font-size: 12.5px; color: var(--tx3); }
+.pk-hint { font-size: 12.5px; color: var(--tx3); }
+.pk.att { gap: 12px; }
+.att-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.att-list { padding: 0; overflow: hidden; }
+.att-type { width: 100%; border: 0; border-top: 1px solid var(--line); background: none; color: var(--tx); text-align: left; cursor: pointer; grid-template-columns: minmax(0, 1fr) auto auto; }
+.att-type:first-child { border-top: 0; }
+.att-type:hover { background: var(--bg2); }
+.att-type small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx2); }
+.att-n { font-size: 12px; color: var(--tx3); font-variant-numeric: tabular-nums; }
+.att-chev { display: inline-flex; color: var(--tx3); transform: rotate(-90deg); transition: transform var(--dur, .15s); }
+.att-type.open .att-chev { transform: none; }
+.att-items { display: flex; flex-direction: column; gap: 2px; max-height: 300px; overflow-y: auto; padding: 4px 8px 8px; border-top: 1px solid var(--line); background: var(--bg0); }
+.att-items .field { margin: 4px 0; }
+.att-note { margin: 0; font-size: 12.5px; color: var(--tx3); }
+.pk-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; padding: 6px 10px; border: 1.5px solid transparent; border-radius: 10px; background: none; color: var(--tx2); text-align: left; cursor: pointer; font: 13.5px var(--font); }
+.pk-row:hover { background: var(--bg2); }
+.pk-row.pend { border-color: var(--run); background: var(--accbg); }
+.pk-row.locked { cursor: default; opacity: .75; }
+.pk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.pk-main b { color: var(--tx); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.pk-main small { font-size: 12px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; }
+.pk-note { font-size: 12px; color: var(--tx3); white-space: nowrap; }
+.pk-note.on { color: var(--tx2); }
+.pk-note.rm { color: var(--warn); }
+.pk-msg { min-height: 18px; font-size: 12.5px; color: var(--tx3); }
+.pk-msg.err { color: var(--err); }
+.pk-sum { margin-right: auto; min-width: 0; align-self: center; font-size: 12.5px; color: var(--tx2); line-height: 1.4; }
+.pk-sum b { color: var(--tx); font-weight: 500; }
+.modal-foot { flex-wrap: wrap; }
+.pk-line { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; }
+.pk-line-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-line small { color: var(--tx3); font-size: 12px; }
+.achip { display: flex; align-items: center; gap: 8px; margin: 8px auto; padding: 5px 12px; width: fit-content; max-width: 100%; border-radius: 999px; background: var(--bg2); color: var(--tx2); font-size: 12.5px; }
+.achip.pending { color: var(--warn); }
+.achip-s { color: var(--tx3); font-size: 12px; }
+
+/* ---- the "needs you" card joined to the composer: one framed piece, the card on top (rounded top corners), a hairline, the composer below.
+   Tighter than before: a smaller header, slimmer options, the description in the same row's smaller text. The frame is amber while it waits for you. */
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .tneeds { margin-bottom: 0; border-width: 1.5px; border-bottom: 0; border-radius: var(--r-l) var(--r-l) 0 0; background: var(--warnbg); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .tneeds.qform { background: var(--infobg); }      /* a joined question form keeps its info tint (R8) */
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))):has(.qform) .composer { border-color: color-mix(in srgb, var(--info) 50%, transparent); border-top-color: var(--line); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .composer { border-top-left-radius: 0; border-top-right-radius: 0; border-color: color-mix(in srgb, var(--warn) 50%, transparent); border-top: 1px solid var(--line); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))):has(.composer:focus-within) .tneeds { border-color: var(--run); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .composer:focus-within { border-color: var(--run); border-top-color: var(--line); }
+.tneeds { padding: 10px 12px; gap: 8px; max-height: 46vh; overflow-y: auto; scrollbar-width: none; }
+.tneeds::-webkit-scrollbar { display: none; }
+.tneeds-h { gap: 8px; }
+.tneeds-h b { font-size: 13.5px; }
+.tneeds-t { font-size: 12px; }
+.qf { gap: 10px; }
+.qf-q { gap: 6px; }
+.qf-chip { font-size: 11px; padding: 1px 8px; }
+.qf-text-q { font-size: 13.5px; line-height: 1.4; }
+.qf-opts { gap: 4px; }
+.qf-opt { min-height: 36px; padding: 6px 10px; gap: 9px; border-radius: 8px; align-items: center; }
+.qf-opt:has(small) { align-items: flex-start; }
+.qf-opt:hover { border-color: var(--line2); }
+.qf-opt input[type="checkbox"], .qf-opt input[type="radio"] { width: 16px; height: 16px; margin: 1px 0 0; }
+.qf-t { gap: 0; }
+.qf-t b { font-size: 13px; }
+.qf-t small { font-size: 12px; line-height: 1.35; }
+.qf-opt--other .qf-text { height: 30px; font-size: 13px; }
+@media (max-width: 899px) { .qf-opt { min-height: 44px; } .qf-opt--other .qf-text { height: 40px; font-size: 16px; } }

@@ -51,6 +51,41 @@ test("push, local mode: no VAPID keys or subscriptions, one hand-off per notific
   assert.deepEqual(await bad.notify({ kind: "failed", title: "x", tag: "q" }), { sent: 0, failed: 1 }); assert.match(lines[0], /local notify failed: socket gone/);
 });
 
+// Byx Desktop's "System notifications" switch (owner, macOS VM, 2026-11-30: it was a fixed "On" tag): a real on/off kept in settings as notify.system, which stops every
+// native notification while it is off, whatever the four choices say. Missing = on, so a computer that never touched it keeps getting them.
+test("System notifications switch: settings keep notify.system (true or false only), and off stops every local notification until it is on again", async (t) => {
+  const S = require("../v2/settings");
+  const st = S.createSettings({ file: path.join(tmp(t), "settings.json") });
+  assert.equal(st.set("", { notify: { system: false } }).ok, true); assert.equal(st.notifyPrefs("").system, false);
+  assert.equal(st.set("", { notify: { system: "off" } }).ok, false, "a boolean only");
+  assert.deepEqual(S.NOTIFY_DEFAULTS, { needsYou: true, failed: true, review: true, anyFinish: false }, "not one of the four defaults: missing means on");
+  let prefs = { system: false }; const got = [];
+  const push = P.createPush({ dataDir: tmp(t), local: true, sender: async (_s, payload) => { got.push(JSON.parse(payload)); }, getPrefs: () => prefs });
+  assert.deepEqual(await push.notify({ kind: "needs_you", title: "probe", tag: "s1" }), { sent: 0, failed: 0, skipped: "system notifications off" });
+  assert.equal((await push.notify({ kind: "failed", title: "probe", tag: "s2" })).skipped, "system notifications off", "every kind");
+  prefs = { system: true }; assert.equal((await push.notify({ kind: "needs_you", title: "probe", tag: "s1" })).sent, 1, "on again: sent (the one held back was never counted as sent)");
+  prefs = {}; assert.equal((await push.notify({ kind: "failed", title: "probe", tag: "s3" })).sent, 1, "never set: on");
+  assert.equal(got.length, 2);
+});
+
+test("System notifications switch on the page: a switch bound to notify.system (no fixed On tag), the choices only while it is on, and the OS note with its settings button", async () => {
+  const nc = read("web/src/ui/notifyControl.js");
+  assert.doesNotMatch(nc, /tag\("On"\)/, "no more fixed On");
+  assert.match(nc, /switchEl\(\{ checked: sysOn, label: "System notifications", onChange: \(x\) => setPref\("system", x\) \}\)/);
+  assert.match(nc, /on = v\.state === "on" \|\| sysOn/, "the choices hide while it is off");
+  assert.match(nc, /n\.canOpen && hasShell\(\) \? h\("button"[^)]*onClick: openOsSettings \}, "Open notification settings"\)/);
+  const V = await import(pathToFileURL(path.join(ROOT, "web", "src", "lib", "pushView.js")).href);
+  assert.equal(V.systemOn(null), true); assert.equal(V.systemOn({}), true); assert.equal(V.systemOn({ system: true }), true); assert.equal(V.systemOn({ system: false }), false);
+  assert.deepEqual(V.systemNote("mac"), { where: "System Settings › Notifications", canOpen: true });
+  assert.deepEqual(V.systemNote("win"), { where: "Settings › System › Notifications", canOpen: true });
+  assert.deepEqual(V.systemNote("other"), { where: "your system's notification settings", canOpen: false }, "Linux: no page to open, so no button");
+  assert.match(nc, /no notifications on this computer while this is off/); assert.match(nc, /allow Byx in " \+ n\.where/);
+  assert.equal(V.deskOs({ platform: "MacIntel" }), "mac"); assert.equal(V.deskOs({ platform: "Win32" }), "win"); assert.equal(V.deskOs({ platform: "Linux x86_64" }), "other");
+  const sh = read("web/src/lib/shell.js"); assert.match(sh, /export const openNotifySettings = \(\) => call\("open_notify_settings"\)/);
+  const main = fs.readFileSync(path.join(ROOT, "desktop", "src-tauri", "src", "main.rs"), "utf8");
+  assert.match(main, /fn open_notify_settings\(\) -> Result<\(\), String> \{\s*let Some\(page\) = policy::notify_settings_url\(std::env::consts::OS\)/, "a fixed page per OS, nothing from the window");
+});
+
 test("createV2 on the desktop profile: every /api/v2/push/* path is a 404, and a terminal's notification goes through pushSender once", async (t) => {
   withProfile(t, "desktop");
   const r = v2rig(t);
@@ -122,7 +157,8 @@ test("SSH hosts: the API keeps its routes and stored keys, only the words change
   const srv = read("server.js"); for (const p of ["/api/servers", "/api/servers/detail", "/api/servers/add", "/api/servers/check"]) assert.ok(srv.includes('path: "' + p + '"'), p + " is still served");
   assert.ok(read("web/src/lib/data.js").includes("/api/servers"), "the console still calls /api/servers");
   const sb = read("web/src/ui/sidebarServers.js");
-  assert.ok(sb.includes('secToggle("servers", "SSH hosts")') && sb.includes('secMove("servers", "SSH hosts")'), "the section key stays \"servers\" (saved layouts and folded sections carry over)");
+  // R6 (spec 6.1): the section's title is now "Machines" (sidebarMachines.js LINKED_TITLE) on both profiles; its key stays "servers"
+  assert.ok(sb.includes('secToggle("servers", LINKED_TITLE, count)') && sb.includes('secMove("servers", LINKED_TITLE)') && read("web/src/ui/sidebarMachines.js").includes('LINKED_TITLE = "Machines"'), "the section key stays \"servers\" (saved layouts and folded sections carry over)");
   assert.ok(read("web/src/lib/sidebarPrefs.js").includes("serverOrder"), "the stored layout keys are unchanged");
 });
 
@@ -132,7 +168,7 @@ test("SSH hosts: no screen still calls the ssh host list \"Servers\" (a Server n
     const strings = (read(f).match(/"[^"\n]*"/g) || []).filter((s) => /\bservers?\b/i.test(s) && !/^"[\w./-]*"$/.test(s));
     assert.deepEqual(strings, [], f + ": no visible text says server");
   }
-  const pages = read("web/src/ui/pages.js"); assert.ok(pages.includes("terminals and SSH hosts in one place") && pages.includes("terminals and SSH hosts.\"") && !/terminals and servers/.test(pages));
+  const pages = read("web/src/ui/pages.js") + read("web/src/ui/settings.js") + read("web/src/ui/settingsGeneral.js"); assert.ok(pages.includes("terminals and SSH hosts.\"") && !/terminals and servers/.test(pages));      // R17: Settings' brand line went with the concept's #prefs
   const M = await import(pathToFileURL(path.join(ROOT, "web", "src", "lib", "mentionData.js")).href);
   assert.deepEqual(M.KINDS.find((k) => k[0] === "server"), ["server", "SSH hosts"]); assert.equal(M.GROUP_TITLE.server, "SSH hosts"); assert.match(M.EMPTY_TEXT.server, /^No SSH hosts in/);
   assert.match(read("README.md"), /\*\*SSH hosts\.\*\*/); assert.doesNotMatch(read("README.md"), /ssh servers/i);
@@ -140,7 +176,8 @@ test("SSH hosts: no screen still calls the ssh host list \"Servers\" (a Server n
 
 test("the console: Security hides unlock, panic and the authenticator link on the desktop profile, and the notification control knows Byx Desktop shows them itself", async () => {
   const ui = read("web/src/ui/security.js");
-  assert.match(ui, /data\.profile === "desktop"/); assert.match(ui, /const right = auditOnly\(\) \? null :/);
+  // R18 moved the page into Settings › Safety: on the desktop profile Sign-in and security has no second-factor rows and Approvals and audit no panic switch
+  assert.match(ui, /data\.profile === "desktop"/); assert.match(ui, /const rows = auditOnly\(\) \? \[\] :/); assert.match(ui, /if \(auditOnly\(\) \|\| !data\) return null;/);
   const nc = read("web/src/ui/notifyControl.js"); assert.match(nc, /r\.status === 404/); assert.match(nc, /server = "local"/);
   const { pushView, NOTIFY_DEFAULTS } = await import(pathToFileURL(path.join(ROOT, "web", "src", "lib", "pushView.js")).href);
   const v = pushView({ supported: false, server: "local" }); assert.deepEqual([v.state, v.canEnable, v.canDisable, v.canTest], ["local", false, false, false]); assert.match(v.text, /desktop app/);

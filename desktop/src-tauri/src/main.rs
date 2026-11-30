@@ -61,9 +61,14 @@ fn build_window(app: &AppHandle, focused: bool) -> Option<tauri::WebviewWindow> 
         .center()
         .focused(focused)
         .initialization_script(&policy::init_script(c.port, &c.secret))
+        // a debug build keeps the devtools keys (F12, Ctrl+Shift+I); a release build has no devtools and the console turns those keys off (web/src/lib/desktopGuard.js)
+        .initialization_script(if cfg!(debug_assertions) { "window.__BYX_DEVTOOLS__=true;" } else { "" })
         .on_navigation(|url| policy::is_app_url(url.scheme(), url.host_str()))
         // no second window, ever (window.open, target=_blank): the console sends external links to open_external instead (web/src/lib/firstRun.js)
         .on_new_window(|_, _| NewWindowResponse::Deny)
+        // the page handles drag and drop itself (a chat row dragged into the split view, files dragged from Explorer / Finder onto the composer). Tauri's own drop handler
+        // would take those drags from the page on Windows; the console never asks for Tauri's drop events.
+        .disable_drag_drop_handler()
         .build()
         .ok()
 }
@@ -167,6 +172,15 @@ fn on_second_launch(app: &AppHandle, args: &[String]) {
 fn open_external(url: String) -> Result<(), String> {
     let Some(u) = policy::external_url(&url) else { return Err("Byx opens only https links to a web site in your browser.".into()) };
     std::thread::spawn(move || open_in_browser(&u));
+    Ok(())
+}
+
+/// Settings › Notifications' "Open notification settings" (policy::COMMANDS): the OS's own page where Byx's notifications are allowed or not (policy::notify_settings_url,
+/// a fixed address per OS; the window passes nothing). The app cannot read that permission itself, so the console says where it is and this opens it.
+#[tauri::command]
+fn open_notify_settings() -> Result<(), String> {
+    let Some(page) = policy::notify_settings_url(std::env::consts::OS) else { return Err("Open your system's notification settings yourself: Byx has no page to open here.".into()) };
+    std::thread::spawn(move || open_in_browser(page));
     Ok(())
 }
 
@@ -293,9 +307,9 @@ fn on_engine_event(app: &AppHandle, ev: engine::Event, tray_only: bool) {
     }
 }
 
-/// The app's context with the window CSP's frame-src narrowed to the isolation frame's own origin (policy::csp_with_frame_src). tauri.conf.json says
-/// frame-src 'none'; the frame's schema is made at build time and is known only here, so this swaps in exactly that origin and nothing else. If the
-/// schema cannot be read, frame-src stays 'none' (the isolation frame, and so every command, then fails closed).
+/// The app's context with the window CSP's frame-src narrowed to the isolation frame's own origin and the Linked Servers' pages (policy::frame_sources,
+/// policy::csp_with_frame_src). tauri.conf.json says frame-src 'none'; the frame's schema is made at build time and is known only here, so this swaps in exactly
+/// that origin and https://*.ts.net:* and nothing else. If the schema cannot be read, frame-src stays 'none' (the isolation frame, and so every command, then fails closed).
 fn context() -> tauri::Context<tauri::Wry> {
     let mut ctx = tauri::generate_context!();
     let src = match ctx.pattern() {
@@ -304,7 +318,7 @@ fn context() -> tauri::Context<tauri::Wry> {
     };
     if let Some(src) = src {
         let sec = &mut ctx.config_mut().app.security;
-        if let Some(tauri::utils::config::Csp::Policy(p)) = sec.csp.as_mut() { *p = policy::csp_with_frame_src(p, &src); }
+        if let Some(tauri::utils::config::Csp::Policy(p)) = sec.csp.as_mut() { *p = policy::csp_with_frame_src(p, &policy::frame_sources(&src)); }
     }
     ctx
 }
@@ -350,6 +364,7 @@ fn main() {
             set_start_at_login,
             quit_app,
             window_control,
+            open_notify_settings,
             linked::server_links,
             linked::server_link_start,
             linked::server_link_status,

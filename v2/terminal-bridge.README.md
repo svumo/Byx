@@ -68,7 +68,8 @@ answers nothing at all when the server's heartbeat file is stale. Verified live 
     { "type": "image", "mediaType": "image/png" },                       // pixels are never sent
     { "type": "tool_use", "id": "toolu_01...", "name": "Write", "label": "probe.txt", "input": { "file_path": "...", "content": "hi" },
       "status": "running" | "done" | "error",
-      "result": { "text": "File created successfully ...", "isError": false, "decision": "once" | "session" | "denied" | null } }
+      "result": { "text": "File created successfully ...", "isError": false, "decision": "once" | "session" | "denied" | null,
+                  "images": [{ "name": "t1-123456789012-a1b2c3.png", "mediaType": "image/png" }], "imagesLeft": 1 } }      // images/imagesLeft only when the tool returned pictures
   ],
   "usage": { "input": 2, "output": 152, "cacheWrite": 24639, "cacheRead": 38726 } }            // assistant only
 { "type": "message", "id": "68289cb3-...", "role": "user", "at": ..., "blocks": [{ "type": "text", "text": "Reply with exactly: hi" }] }
@@ -79,7 +80,9 @@ answers nothing at all when the server's heartbeat file is stale. Verified live 
 
 Rules: a `tool_result` is merged into the `tool_use` block it answers (`status`/`result`), so the stream has no separate tool-result
 messages; an unmatched result becomes a user message with a `{ "type":"tool_result", "toolUseId", "text", "isError" }` block. Long
-strings are clamped (`input` strings 4000 chars, results 8000) with `"truncated": true` on the block. Sidechain (subagent) messages are
+strings are clamped (`input` strings 4000 chars, results 8000) with `"truncated": true` on the block. A tool's pictures (a Read of a .png, an MCP screenshot) are
+never sent as bytes: the bridge saves each one into `<data>/term-images` (named by its content) and `result.images` names it, fetched from `GET /api/v2/term-images/<name>`
+like a pasted picture; at most 4 a result, the rest (or any that is not a real PNG, JPEG, GIF or WebP) counted in `imagesLeft`. Sidechain (subagent) messages are
 included with `sidechain: true`; fold them under the tool call that started them or hide them. Bookkeeping, hook attachments, `isMeta` lines
 and Claude's own system reminders are never sent.
 
@@ -120,8 +123,8 @@ Dialogs are read from the PTY screen (`v2/screen.js` + `v2/dialog.js`, `@xterm/h
 | `{ type:"v2_term_answer", id, choice:"form", answers:[{ picks:[option index], other? }], page? }` | fills in an AskUserQuestion form key by key (`v2/form-answer.js`), checks the review page against the picks, then submits. The questions are the server's own; the page only sends picks. `page:true` answers just the one question on screen. Errors: `bad_request` (answer does not fit), `no_prompt` (screen no longer matches; nothing more is sent, finish in the Terminal tab). |
 | `{ type:"v2_term_create", cwd?, project?, account, model?, permissionMode?, name?, worktree?, text? }` | `{ type:"v2_term_created", terminal: summary, worktree: { branch, dir } \| null }`. The folder is `project` (a registered project name, or `"~"` for home) or a `cwd` that is home or inside a registered project: never an arbitrary path. `account` empty means the server's active account. `worktree: true` or `{ name }` makes a git worktree `<home>\byx-worktrees\<short>` (`BYX_WT_ROOT` overrides the root) on a new branch `byx/<short>` and starts the terminal there (the same sub-folder if `cwd` was inside the repo). `text` is sent as the first message once Claude is ready. |
 | `{ type:"v2_term_resume", id }` / `{ type:"v2_term_stop", id }` | ack + `v2_term_status` |
-| `{ type:"v2_term_model", id, model }` | ack with `changed`. Types `/model <alias>` into an idle terminal (Claude aliases for Claude accounts, `glm-*` ids for glm), answers Claude Code's "Switch model?" question with Yes, then records the model. Refused with `busy` while the terminal is working, waiting for an answer, moving or restarting. Note: Claude Code itself saves the choice as that account's default model. |
-| `{ type:"v2_term_mode", id, mode:"plan"\|"acceptEdits"\|"default" }` | ack with `changed`. The mode is a launch flag, so the terminal is stopped and resumed with the new `--permission-mode` (same terminal id, same session; a terminal with no conversation yet restarts fresh). A failed restart goes back to the old mode. A stopped terminal only records the mode for its next start. Same `busy` rules as the model. |
+| `{ type:"v2_term_model", id, model }` | ack with `changed`. Types `/model <alias>` into an idle terminal (Claude aliases for Claude accounts, `glm-*` ids for glm), answers Claude Code's "Switch model?" question with Yes, then records the model. Asked while the terminal is working, waiting for an answer or starting, it is queued (ack `queued: true`) and typed once the turn ends. Refused with `busy` while it is moving or restarting. Note: Claude Code itself saves the choice as that account's default model. |
+| `{ type:"v2_term_mode", id, mode:"plan"\|"acceptEdits"\|"default" }` | ack with `changed`. The mode is a launch flag, so the terminal is stopped and resumed with the new `--permission-mode` (same terminal id, same session; a terminal with no conversation yet restarts fresh). A failed restart goes back to the old mode. A stopped terminal only records the mode for its next start. Asked while the terminal is working, waiting for an answer or starting, it is queued (ack `queued: true`): while Claude works with no question on the screen it goes in live with Shift+Tab until the footer shows it (no restart); whatever is still owed at idle restarts as above. `bypassPermissions` asked while a permission request waits allows that request first (ack `answered: true`). |
 
 `v2_term_model` is only acked (and the model only recorded) once Claude Code printed "Set model to ..."; otherwise it answers `failed`. While a model or mode change is running, and while the usage guard is `pausing`, `compacting` or `moving` the terminal, `v2_term_send`, `v2_term_answer` and (for a change in flight) `v2_term_interrupt` are refused with `busy`; the page keeps a queued message and tries again. A failed `v2_term_mode` says what is really running: the old mode when the old process would not stop, the new mode when the new process is up but its account is signed out.
 

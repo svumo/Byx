@@ -1,0 +1,205 @@
+"use strict";
+// R12 (spec 6.4, concept #split): the split view and the tab "+" popover. Pure rules in web/src/lib/mux.js (Recent list, Open in this window, window meta,
+// each window keeping its own panel tab), the popover in ui/quickNew.js (list, keyboard, focus return, the quick start form and what Start sends), the
+// window chrome in ui/mux.js and split.css (header, focus border, panel tab keyboard, windows stacked below 1100 px), and the private gate on the popover.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs"), path = require("path");
+const { pathToFileURL } = require("url");
+const dom = require("./helpers/mini-dom.js");
+const gate = require("./helpers/private-gate.js");
+
+const ROOT = path.join(__dirname, "..");
+const imp = (f) => import(pathToFileURL(path.join(ROOT, "web", "src", f)).href);
+const src = (f) => fs.readFileSync(path.join(ROOT, "web", "src", f), "utf8");
+const NOW = 1795600000000;
+const row = (id, cstatus, ago, extra = {}) => ({ id, name: "Chat " + id, cwd: "/home/demo/projects/demo-app", cstatus, lastAt: NOW - ago * 60000, started: NOW - 3600000, acc: "work", project: "demo-app", alive: cstatus !== "stopped", running: cstatus === "running", ...extra });
+const PROJECTS = [{ name: "demo-app", path: "/home/demo/projects/demo-app" }, { name: "notes", path: "/home/demo/projects/notes" }];
+
+function withDom(t) {
+  const restore = dom.install();
+  const P = Object.getPrototypeOf(document.createElement("div")), added = [];
+  const def = (k, v) => { if (!(k in P)) { P[k] = v; added.push(k); } };
+  def("closest", function (sel) { for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (n.matches(sel)) return n; return null; });
+  def("contains", function (x) { for (let n = x; n; n = n.parentNode) if (n === this) return true; return false; });
+  def("replaceChildren", function (...k) { this.textContent = ""; this.append(...k); });
+  def("value", "");
+  const ce = document.createElement;
+  document.createElement = (tag) => { const e = ce(tag); e.style.setProperty = function (k, v) { this[k] = v; }; return e; };      // custom properties (a dot's --pc)
+  const prev = globalThis.localStorage, store = {};
+  globalThis.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
+  t.after(() => { for (const k of added) delete P[k]; globalThis.localStorage = prev; restore(); });
+}
+const press = (k, init) => dom.key(document.activeElement, k, init);
+function fakeBus() { const ls = {}; return { on: (type, f) => { (ls[type] = ls[type] || []).push(f); return () => { ls[type] = ls[type].filter((x) => x !== f); }; }, emit: (type, m) => (ls[type] || []).slice().forEach((f) => f(m)) }; }
+
+test("popRecent: chats not open in a window, needs-you first, then working, then the rest newest first; at most 6, with the word or time", async () => {
+  const M = await imp("lib/mux.js");
+  const list = [row("t1", "idle", 1), row("t2", "running", 9), row("t3", "needs_you", 30), row("t4", "idle", 5), row("t5", "stopped", 2), row("t6", "running", 3)];
+  const out = M.popRecent(list, ["t1"], { now: NOW });
+  assert.deepEqual(out.map((r) => r.id), ["t3", "t6", "t2", "t5", "t4"], "t1 is open already; needs you, then working (newest first), then the rest by time");
+  assert.deepEqual(out.slice(0, 2).map((r) => r.when), ["needs you", "working"]);
+  assert.equal(out[0].title, "Chat t3"); assert.equal(out[0].s.id, "t3");
+  assert.equal(M.POP_RECENT, 6);
+  const many = Array.from({ length: 11 }, (_, i) => row("t" + (20 + i), "idle", i));
+  assert.equal(M.popRecent(many, [], { now: NOW }).length, 6, "the concept's six");
+  assert.deepEqual(M.popRecent(null), []); assert.deepEqual(M.popRecent([null, { name: "no id" }]), []);
+});
+
+test("openTab: Open puts the chat in this window as a tab; from one chat on screen it makes one window holding both", async () => {
+  const M = await imp("lib/mux.js");
+  const one = M.openTab(M.emptyMux(), "t2", "t1");
+  assert.deepEqual(M.groupsOf(one).map((g) => [g.chats, g.active]), [[["t1", "t2"], "t2"]]); assert.equal(one.focus, "t2"); assert.equal(M.isMulti(one), true);
+  let m = M.open(M.emptyMux(), "t4", "t1");
+  m = M.openTab(m, "t7", "t4", "t1");
+  assert.deepEqual(M.groupsOf(m).map((g) => g.chats), [["t1", "t7"], ["t4"]], "into the window holding t1, not the focused one");
+  assert.deepEqual(M.groupsOf(M.openTab(m, "t8", "t1")).map((g) => g.chats), [["t1", "t7", "t8"], ["t4"]], "no window named: the focused one (t7's)");
+  assert.equal(M.openTab(M.emptyMux(), "t1", "t1").ids.length, 0, "the chat on screen itself: nothing to do");
+  assert.equal(M.openTab(M.emptyMux(), "nope", "t1").ids.length, 0);
+});
+
+test("each window keeps its own panel tab: a tab chosen in one window leaves the others alone, survives a tab switch, a close elsewhere and a reload", async () => {
+  const M = await imp("lib/mux.js");
+  let m = M.open(M.emptyMux(), "t2", "t1"); m = M.addTab(m, "t3", "t1");      // windows: [t1, t3 (showing)] and [t2]
+  m = M.setTab(m, "t3", "files"); m = M.setTab(m, "t2", "web");
+  assert.equal(M.tabOf(m, "t3"), "files"); assert.equal(M.tabOf(m, "t2"), "web"); assert.equal(M.tabOf(m, "t1"), "chat");
+  m = M.activate(m, "t1"); assert.equal(M.tabOf(m, "t1"), "chat", "the other chat of that window has its own tab");
+  m = M.activate(m, "t3"); assert.equal(M.tabOf(m, "t3"), "files", "and t3's comes back with it");
+  assert.equal(M.tabOf(m, "t2"), "web", "the other window was not touched");
+  const back = M.readMux(M.saveMux(m)); assert.deepEqual(back.tabs, { t3: "files", t2: "web" }, "saved per browser");
+  const r = M.closeTab(m, "t1").mux; assert.equal(M.tabOf(r, "t2"), "web"); assert.equal(M.tabOf(r, "t3"), "files");
+  assert.equal(M.setTab(m, "t2", "nonsense"), m, "only the six tabs");
+  assert.deepEqual(M.WIN_TABS.map((t) => t[1]), ["Chat", "Context", "Browser", "Terminals", "Files", "Process"]);
+});
+
+test("winMeta: the window's project tag and account chip (a chat outside every project shows its folder)", async () => {
+  const M = await imp("lib/mux.js"), A = await imp("lib/accounts.js"), P = await imp("lib/projColor.js");
+  A.setAccounts([{ id: "work", kind: "claude", color: "#5db8ff" }, { id: "alice", kind: "claude", color: "#ff8fb1", default: true }]);
+  P.setProjectColors({}, PROJECTS);
+  const m = M.winMeta({ id: "t1", cwd: "/home/demo/projects/demo-app", project: "demo-app", account: "work" });
+  assert.equal(m.project.name, "demo-app"); assert.ok(m.project.color); assert.deepEqual(m.account, { id: "work", color: "#5db8ff" });
+  assert.equal(M.winMeta({ id: "t2", cwd: "/tmp/scratch", acc: "alice" }).project.name, "scratch");
+  assert.equal(M.winMeta({ id: "t3", cwd: "/x", account: "alice" }).account.id, "alice");
+  assert.deepEqual(M.winMeta(null), { project: null, account: null });
+  assert.equal(M.winMeta({ id: "t4", cwd: "" }).account, null);
+});
+
+test("newChatMessage: the quick start form's permission mode (plan wins; default when none)", async () => {
+  const N = await imp("lib/newChatModels.js");
+  assert.equal(N.newChatMessage({ account: "work", kind: "claude", model: "opus", permission: "acceptEdits" }).permissionMode, "acceptEdits");
+  assert.equal(N.newChatMessage({ account: "work", kind: "claude", model: "opus", permission: "acceptEdits", plan: true }).permissionMode, "plan");
+  assert.equal(N.newChatMessage({ account: "work", kind: "claude", model: "opus" }).permissionMode, "default");
+  assert.equal(N.newChatMessage({ account: "work", kind: "claude", model: "opus" }).text, undefined, "the first message is optional");
+});
+
+async function openPop(t, { rows, sent = [], ok = true, winAccount = "" } = {}) {
+  const Q0 = await imp("ui/quickNew.js"); t.after(() => Q0.closeQuickNew());      // before the DOM goes (hooks run in order)
+  withDom(t);
+  const A = await imp("lib/accounts.js"); A.setAccounts([{ id: "work", kind: "claude", color: "#5db8ff", default: true }, { id: "alice", kind: "claude", color: "#ff8fb1" }]);
+  const M = await imp("lib/mux.js"), Q = await imp("ui/quickNew.js");
+  const anchor = document.createElement("button"); anchor.textContent = "+"; document.body.append(anchor); anchor.focus();
+  const calls = [], bus = fakeBus();
+  const state = { projects: PROJECTS, termModes: ["plan", "acceptEdits", "default"] };
+  const list = rows || M.popRecent([row("t2", "needs_you", 3), row("t3", "running", 1), row("t4", "idle", 9)], ["t1"], { now: NOW });
+  const opts = { ws: { send: (m) => { sent.push(m); return ok; } }, bus, getState: () => state, rows: list, project: "/home/demo/projects/demo-app", account: winAccount,
+    onOpen: (id) => calls.push(["open", id]), onBeside: (id) => calls.push(["beside", id]), onStarted: (id, b) => calls.push(["started", id, b]) };
+  const pop = Q.openAttachPopover(anchor, opts);
+  return { pop, anchor, calls, bus, sent, Q, opts };
+}
+
+test("popover list: Create new chat first, Recent rows with Open and Beside; arrows move, Enter opens here, Esc closes and focus goes back to +", async (t) => {
+  const { pop, anchor, calls, Q, opts } = await openPop(t);
+  const el = pop.el;
+  assert.ok(el.classList.contains("pop") && el.classList.contains("tpop")); assert.equal(el.getAttribute("role"), "dialog");
+  const txt = gate.visibleText(el);
+  assert.ok(txt.includes("Create new chat") && txt.includes("Opens in this window") && txt.includes("Recent"), txt);
+  const rowsEl = el.querySelectorAll(".tp-row");
+  assert.deepEqual(rowsEl.map((r) => r.dataset.row), ["t2", "t3", "t4"]);
+  assert.ok(gate.visibleText(rowsEl[0]).includes("demo-app") && gate.visibleText(rowsEl[0]).includes("needs you"), "project tag and the word");
+  assert.equal(document.activeElement, el.querySelector(".tp-new"), "focus starts on Create new chat");
+  press("ArrowDown"); assert.equal(document.activeElement, rowsEl[0]);
+  press("ArrowDown"); assert.equal(document.activeElement, rowsEl[1]);
+  press("ArrowUp"); press("ArrowUp"); assert.equal(document.activeElement, el.querySelector(".tp-new"));
+  press("ArrowUp"); assert.equal(document.activeElement, rowsEl[2], "wraps to the last row");
+  press("Home"); assert.equal(document.activeElement, el.querySelector(".tp-new")); press("End"); assert.equal(document.activeElement, rowsEl[2]);
+  press("Enter"); assert.deepEqual(calls, [["open", "t4"]], "Enter on a row opens it in this window"); assert.equal(Q.quickNewOpen(), null, "and closes the popover");
+  // Beside, then Escape and the focus return
+  const p2 = Q.openAttachPopover(anchor, opts);
+  p2.el.querySelectorAll(".tp-row")[1].querySelectorAll("button")[1].click();
+  assert.deepEqual(calls[1], ["beside", "t3"]);
+  const p3 = Q.openAttachPopover(anchor, opts); assert.ok(p3);
+  press("Escape"); assert.equal(Q.quickNewOpen(), null); assert.equal(document.activeElement, anchor, "Escape gives focus back to the +");
+  assert.equal(document.body.querySelectorAll(".tpop").length, 0);
+  Q.openAttachPopover(anchor, opts); assert.equal(Q.openAttachPopover(anchor, opts), null, "a second press on the same + closes it"); assert.equal(Q.quickNewOpen(), null);
+});
+
+test("popover with nothing to open says so; the popover carries no private trace (spec 4)", async (t) => {
+  const { pop } = await openPop(t, { rows: [] });
+  assert.ok(gate.visibleText(pop.el).includes("No other chats to open"));
+  for (const w of ["Workflow", "Tasks", "Move to another account", "/btw", "5h", "usage"]) assert.ok(!gate.visibleText(pop.el).includes(w), "no " + w);
+  pop.el.querySelector(".tp-new").click();
+  const txt = gate.visibleText(pop.el);
+  for (const w of ["Workflow", "Tasks", "Move to another account", "/btw", "5h", "usage"]) assert.ok(!txt.includes(w), "form: no " + w);
+});
+
+test("quick start form: Agent | Plan, Model, Permissions, Project and Account pickers, an optional first message; Start opens here, Start beside in a window of its own", async (t) => {
+  const sent = [];
+  const { pop, calls, bus, Q } = await openPop(t, { sent });
+  pop.el.querySelector(".tp-new").click();
+  const el = pop.el, txt = gate.visibleText(el);
+  for (const w of ["New chat", "Agent", "Plan", "Model", "Permissions", "Project", "Account", "Start beside", "Start"]) assert.ok(txt.includes(w), w + " in " + txt);
+  assert.equal(document.activeElement, el.querySelector(".tp-ta"), "focus goes to the first message");
+  assert.equal(el.querySelector(".tp-ta").getAttribute("placeholder"), "First message (optional)");
+  const pk = el.querySelectorAll(".pkb");
+  assert.deepEqual(pk.map((b) => b.getAttribute("aria-label").split(":")[0]), ["Model", "Permissions", "Project", "Account"]);
+  assert.ok(pk[2].getAttribute("aria-label").includes("demo-app"), "the window's project is the default");
+  assert.ok(!gate.visibleText(el).includes("Bypass"), "bypass only when the server offers it");
+  // Start (no first message): the same v2_term_create as New chat, in this window
+  const go = el.querySelectorAll(".tp-acts button");
+  assert.deepEqual(go.map((b) => b.textContent), ["Start beside", "Start"]);
+  go[1].click();
+  assert.equal(sent.length, 1); assert.equal(sent[0].type, "v2_term_create"); assert.equal(sent[0].cwd, "/home/demo/projects/demo-app"); assert.equal(sent[0].account, "work");
+  assert.equal(sent[0].permissionMode, "default"); assert.equal(sent[0].name, "New chat"); assert.equal(sent[0].text, undefined);
+  bus.emit("v2_term_created", { type: "v2_term_created", rid: sent[0].rid, terminal: { id: "t9" } });
+  assert.deepEqual(calls, [["started", "t9", false]]); assert.equal(Q.quickNewOpen(), null);
+});
+
+test("quick start form: Start beside, Plan, Back to the list, and a failure said in the box", async (t) => {
+  const sent = [];
+  const { pop, calls, bus, anchor, Q, opts } = await openPop(t, { sent, winAccount: "alice" });
+  pop.el.querySelector(".tp-new").click();
+  pop.el.querySelector(".tp-back").click();
+  assert.ok(pop.el.querySelector(".tp-new"), "Back shows the list again"); assert.equal(document.activeElement, pop.el.querySelector(".tp-new"));
+  pop.el.querySelector(".tp-new").click();
+  const seg = pop.el.querySelectorAll(".seg button"); seg[1].click();      // Plan
+  const ta = pop.el.querySelector(".tp-ta"); ta.value = "Check the layout at 1280";
+  pop.el.querySelectorAll(".tp-acts button")[0].click();
+  assert.equal(sent[0].permissionMode, "plan"); assert.equal(sent[0].text, "Check the layout at 1280"); assert.equal(sent[0].account, "alice", "the window's account is the first choice");
+  bus.emit("v2_term_error", { type: "v2_term_error", rid: sent[0].rid, error: "No room for another terminal" });
+  assert.ok(gate.visibleText(pop.el).includes("No room for another terminal")); assert.equal(Q.quickNewOpen() !== null, true, "the box stays to try again");
+  pop.el.querySelectorAll(".tp-acts button")[0].click();
+  bus.emit("v2_term_created", { type: "v2_term_created", rid: sent[1].rid, terminal: { id: "t8" } });
+  assert.deepEqual(calls, [["started", "t8", true]]);
+  // not connected
+  const p2 = Q.openAttachPopover(anchor, { ...opts, ws: { send: () => false } }); p2.el.querySelector(".tp-new").click();
+  p2.el.querySelectorAll(".tp-acts button")[1].click();
+  assert.ok(gate.visibleText(p2.el).includes("Not connected"));
+});
+
+test("window chrome: header with the hint, Attach a chat and Exit split; panel tabs with arrow keys and the project tag and account chip; focus border; stacked below 1100 px", () => {
+  const mx = src("ui/mux.js"), css = src("split.css"), app = src("app.js");
+  assert.ok(mx.includes('"Split view"') && mx.includes("drag a tab or a window onto any side of another to rearrange") && mx.includes('"Attach a chat"') && mx.includes('"Exit split"'));
+  assert.ok(mx.includes("cb.onTabAdd(e.currentTarget, mux.focus)"), "+ Attach a chat opens the popover for the focused window");
+  assert.ok(mx.includes('role: "tablist", "aria-label": "What this window shows"') && mx.includes("ArrowRight: 1, ArrowLeft: -1, Home:") && mx.includes('tabindex: t === tab ? "0" : "-1"'), "the panel tabs are a tab list with arrow keys");
+  assert.ok(mx.includes("winMeta(") && mx.includes("ptag(m.project.name") && mx.includes("acct(m.account.id"), "the project tag and account chip");
+  assert.match(css, /^\.mwin--focus \{ border-color: color-mix\(in srgb, var\(--acc\) 35%, var\(--line2\)\); \}/m, "the focused window: a faint accent tint, not the full accent");
+  assert.match(css, /^\.mux-grid \{[^\n]*padding: 6px; background: var\(--bg2\)/m);
+  assert.match(css, /^\.mwin \{[^\n]*border: 1px solid var\(--line\); border-radius: 10px/m);
+  assert.match(css, /@media \(max-width: 1099px\) \{\n  \.mux-grid \{ display: block;/);
+  assert.match(css, /@media \(max-width: 599px\) \{ \.mux \{ display: none; \} \}/);
+  assert.ok(app.includes('matchMedia("(max-width: 599px)")') && app.includes("isMulti(st.mux) && !muxOff.matches"), "the split shows from 600 px up");
+  assert.ok(app.includes("openAttachPopover(anchor,") && app.includes("popRecent(chatRows(st), taken)") && app.includes("muxOpenTab("), "the + is the new popover");
+  for (const sel of [".tp-new", ".tp-row", ".tp-pkg", ".tp-pk", ".tp-ta", ".tp-acts", ".mmeta", ".mwin-tl", ".mux-acts"]) assert.ok(css.includes(sel + " {"), "rule for " + sel);
+  assert.match(css, /@media \(max-width: 899px\) \{\n  \.ctab \{ height: 44px; \}\n  \.mwin-tabs \.mtab \{ min-height: 44px; min-width: 44px; \}/, "44 px tabs on touch widths");
+  assert.ok(!/#[0-9a-f]{3,8}\b/i.test(css), "no colour outside tokens.css");
+});

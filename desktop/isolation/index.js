@@ -1,6 +1,6 @@
 // Byx Desktop's isolation hook (spec 6). Every IPC message from the window passes here first, in a frame of its own the console's scripts cannot reach.
 // Only the allow-listed commands (src-tauri/src/policy.rs COMMANDS) go on, each with exactly its own arguments: open_external { url } with an https link,
-// set_start_at_login { on } with a boolean, start_at_login {}, quit_app {} and window_control { action } with one of the title bar's four actions,
+// set_start_at_login { on } with a boolean, start_at_login {}, quit_app {}, window_control { action } with one of the title bar's four actions, open_notify_settings {},
 // and the Linked Servers' six (src-tauri/src/linked.rs): server_links {}, server_link_start { address, name }, server_link_status / server_unlink { origin },
 // server_access_token { origin, fresh } (fresh a boolean) and server_reconfirm { origin, code }, every one of those a short string.
 // Anything else is sent on renamed, so the shell refuses it as an unknown command (the caller's promise rejects instead of hanging). The shell checks
@@ -23,6 +23,7 @@
     start_at_login: function (p) { return plainObject(p) && onlyKeys(p, []); },
     set_start_at_login: function (p) { return plainObject(p) && onlyKeys(p, ["on"]) && typeof p.on === "boolean"; },
     quit_app: function (p) { return plainObject(p) && onlyKeys(p, []); },
+    open_notify_settings: function (p) { return plainObject(p) && onlyKeys(p, []); },
     window_control: function (p) { return plainObject(p) && onlyKeys(p, ["action"]) && ["minimize", "toggle_maximize", "close", "drag"].indexOf(p.action) !== -1; },
     server_links: function (p) { return plainObject(p) && onlyKeys(p, []); },
     server_link_start: function (p) { return plainObject(p) && onlyKeys(p, ["address", "name"]) && text(p.address) && text(p.name); },

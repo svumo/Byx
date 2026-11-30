@@ -6,7 +6,7 @@ const fs = require("fs"), path = require("path");
 const rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
 
 test("phone switch: 36px frame, 32px buttons inside it, and a 44px touch area from the ::after", () => {
-  const c = rd("web/src/components.css"), t = rd("web/src/term.css");
+  const c = rd("web/src/components.css"), t = rd("web/src/chat.css");
   assert.match(c, /\.seg \{ height: 36px; padding: 2px; \} \.seg button \{ min-height: 32px;/);
   assert.match(c, /\.seg button::after \{ content: ""; position: absolute; inset: -6px -1px; \}/);
   assert.ok(!/\.btn, \.iconbtn, \.chip, \.seg button/.test(c), "the generic 44px minimum no longer applies to the switch's buttons");

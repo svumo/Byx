@@ -2,13 +2,14 @@
 // and the two folders at the bottom: Earlier chats (read-only history) and Archived (with one-tap clean-up of old stopped chats).
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { statusDot, menu } from "../components.js";
+import { statusDot, menu, tag } from "../components.js";
 import { PROJECT_COLORS, setProjectColor, colorMap, normPath, customColors } from "../lib/sidebarPrefs.js";
 import { projColor } from "../lib/projColor.js";
 import { EARLIER_ROUTE, earlierHash, earlierTitle, filterEarlierChats } from "../lib/earlierChats.js";
 import { RULES, termKey, earlierKey, setArchived, archivedChats, visibleEarlier, archivedEarlier, staleTermKeys, staleEarlierKeys, OLD_DAYS } from "../lib/archive.js";
 import { sectionOrder, moveSection, dropSection } from "../lib/layout.js";
-import { baseName, sessionTitle, relTime, shiftKey, moveBefore, startsHere } from "../lib/group.js";
+import { baseName, sessionTitle, relTime, shiftKey, placeKey, startsHere } from "../lib/group.js";
+import { dragSource, dropZone } from "../lib/pointerDrag.js";
 
 /** sb: the sidebar's state and actions (createSidebar in sidebar.js). */
 // "Custom colour…": the browser's own colour picker, opened beside the project's row. The colour is kept when the picker closes on a choice.
@@ -24,33 +25,31 @@ function pickColor(anchor, start, onPick) {
 }
 
 export function createSidebarGroups(sb) {
-  let secDrag = null, dragKey = null;                                               // what is being dragged: a section, a project
-  let archOpen = false;                                                             // the "Archived" group at the bottom: folded until opened
-  let earlierOpen = false, earlierAll = false;                                              // the "Earlier chats" group: folded until opened (the choice is kept in this browser)
-  try { earlierOpen = localStorage.getItem("byx.v2.earlierOpen") === "1"; } catch { /* no storage: folded */ }
+  let earlierAll = false;                                                           // Earlier chats past the first 12. Earlier chats and Archived fold like every section (sidebarToggles.js), folded by default
 
-  // Sections (Servers, Projects, Earlier chats, Archived): in Reorder mode each head shows up/down buttons and can be dragged onto another. The order is saved with the sidebar layout.
+  // Sections (Machines, Chats, Projects, Earlier chats, Archived): a section's head is dragged (mouse) onto another head to move the section there; in
+  // Reorder mode (touch, ui/sidebar.js) each head shows up/down buttons instead. The order is saved with the sidebar layout.
   const secOrder = () => sectionOrder(sb.layout().sectionOrder);
   const secMove = (id, label) => h("span", { class: "ph-move sec-move" },
     h("button", { class: "pm pm--up sec-up", type: "button", "aria-label": "Move the " + label + " section up", title: "Move the " + label + " section up", onClick: () => sb.setLayout({ sectionOrder: moveSection(secOrder(), sb.visibleSecs(), id, -1) }) }, icon("chevron", 15)),
     h("button", { class: "pm sec-dn", type: "button", "aria-label": "Move the " + label + " section down", title: "Move the " + label + " section down", onClick: () => sb.setLayout({ sectionOrder: moveSection(secOrder(), sb.visibleSecs(), id, 1) }) }, icon("chevron", 15)));
+  // The parts of the sidebar that move by drag share these: the drag holds the sidebar's redraws (sidebar.js) and draws it once at the end; the
+  // list scrolls when the pointer nears its edge.
+  const scrollerOf = (el) => () => { for (let x = el.parentNode; x && x.nodeType === 1; x = x.parentNode) if (x.classList.contains("sb-body") || x.classList.contains("sb-scroll")) return x; return null; };
   function dragSection(head, id) {
-    if (!sb.reorder() || sb.q()) return head;
-    head.draggable = true; head.classList.add("sec--movable");
-    head.addEventListener("dragstart", (e) => { secDrag = id; head.classList.add("ph--drag"); try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", id); } catch { /* ignore */ } });
-    head.addEventListener("dragend", () => { secDrag = null; head.classList.remove("ph--drag"); sb.scroll.querySelectorAll(".ph--over").forEach((x) => x.classList.remove("ph--over")); });
-    head.addEventListener("dragover", (e) => { if (secDrag && secDrag !== id) { e.preventDefault(); head.classList.add("ph--over"); } });
-    head.addEventListener("dragleave", () => head.classList.remove("ph--over"));
-    head.addEventListener("drop", (e) => { e.preventDefault(); head.classList.remove("ph--over"); if (secDrag && secDrag !== id) sb.setLayout({ sectionOrder: dropSection(secOrder(), secDrag, id) }); secDrag = null; });
-    return head;
+    if (sb.q()) return head;
+    dropZone(head, "section", id);    return dragSource(head, { group: "section", scope: "sidebar", payload: id, not: ".sb-sec-tools, .sb-add, .sec-move", label: () => (head.querySelector(".sec-title") || head).textContent, scroller: () => sb.scroll,
+      drop: (target, key, at) => sb.setLayout({ sectionOrder: placeKey(secOrder(), key, target, at.after) }), end: () => sb.redraw() });
   }
 
   // orderKeys: the project keys in screen order when this head can be moved (null for the non-project folders at the bottom).
-  function projectHead(g, count, open, orderKeys) {
+  /** opts.inMachine: the head sits in a machine's group (ui/sidebarMachineGroups.js), whose head already says where, so it has no Server tag. */
+  function projectHead(g, count, open, orderKeys, opts = {}) {
     const move = (keys) => sb.setLayout({ order: keys });
     const ph = h("div", { class: "ph" + (orderKeys ? " ph--movable" : "") },
       h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { const c = new Set(sb.layout().collapsed); if (c.has(g.key)) c.delete(g.key); else c.add(g.key); sb.setLayout({ collapsed: [...c] }); } },
-        h("span", { class: "dot dot--sq", title: g.name, style: { background: g.project ? projColor(g.path || g.name) : "var(--tx3)" } }), h("span", { class: "ph-t" }, g.name)),
+        h("span", { class: "dot dot--sq", title: g.name, style: { background: g.project ? projColor(g.path || g.name) : "var(--tx3)" } }), h("span", { class: "ph-t" }, g.name),
+        sb.store.get().mode === "desktop" && !opts.inMachine && g.sessions.some((s) => s.loc) ? tag("Server", { title: "Has chats on a Linked Server" }) : null),      // Byx Desktop: this project has chats on a Linked Server
       sb.reorder() && orderKeys
         ? h("span", { class: "ph-move" },
           h("button", { class: "pm pm--up", type: "button", "aria-label": "Move " + g.name + " up", disabled: orderKeys[0] === g.key, onClick: () => move(shiftKey(orderKeys, g.key, -1)) }, icon("chevron", 15)),
@@ -66,13 +65,10 @@ export function createSidebarGroups(sb) {
         { label: "Custom colour…", value: "?", hint: "any colour" }, { label: "Default", value: "", hint: "the theme colour", selected: !cur }],
         (it) => (it.value === "?" ? pickColor(ph, cur || "#46d6c8", set) : set(it.value)));
     });
-    if (orderKeys && !sb.q()) {       // mouse: drag a project onto another to put it there
-      ph.draggable = true;
-      ph.addEventListener("dragstart", (e) => { dragKey = g.key; ph.classList.add("ph--drag"); try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", g.name); } catch { /* ignore */ } });
-      ph.addEventListener("dragend", () => { dragKey = null; ph.classList.remove("ph--drag"); sb.scroll.querySelectorAll(".ph--over").forEach((x) => x.classList.remove("ph--over")); });
-      ph.addEventListener("dragover", (e) => { if (dragKey && dragKey !== g.key) { e.preventDefault(); ph.classList.add("ph--over"); } });
-      ph.addEventListener("dragleave", () => ph.classList.remove("ph--over"));
-      ph.addEventListener("drop", (e) => { e.preventDefault(); ph.classList.remove("ph--over"); if (dragKey && dragKey !== g.key) move(moveBefore(orderKeys, dragKey, g.key)); dragKey = null; });
+    if (orderKeys && !sb.q()) {       // mouse: drag a project onto another to put it there (above it from its top half, below it from its bottom half); touch uses Reorder
+      dropZone(ph, "project", g.key);
+      dragSource(ph, { group: "project", scope: "sidebar", payload: g.key, not: ".pl, .ph-move", label: () => g.name, scroller: scrollerOf(ph),
+        drop: (target, key, at) => move(placeKey(orderKeys, key, target, at.after)), end: () => sb.redraw() });
     }
     return ph;
   }
@@ -81,11 +77,9 @@ export function createSidebarGroups(sb) {
   function drawEarlier(st, route, box) {
     const all = visibleEarlier(st.earlierChats || [], sb.layout().archived); if (!all.length) return 0;
     const found = filterEarlierChats(all, sb.q()); if (sb.q() && !found.length) return 0;
-    const open = sb.q() ? true : earlierOpen, FIRST = 12, shown = open ? (earlierAll || sb.q() ? found : found.slice(0, FIRST)) : [];
-    box.append(dragSection(h("div", { class: "ph ph--earlier" },
-      h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { earlierOpen = !earlierOpen; try { localStorage.setItem("byx.v2.earlierOpen", earlierOpen ? "1" : "0"); } catch { /* ignore */ } sb.redraw(); } },
-        h("span", { class: "dot dot--sq", style: { background: "var(--tx3)" } }), h("span", { class: "ph-t" }, "Earlier chats")),
-      sb.reorder() ? secMove("earlier", "Earlier chats") : h("span", { class: "pc" }, String(found.length))), "earlier"));
+    const open = sb.toggles.open("earlier"), FIRST = 12, shown = open ? (earlierAll || sb.q() ? found : found.slice(0, FIRST)) : [];
+    box.append(dragSection(h("div", { class: "sb-sec sb-sec--earlier" }, sb.toggles.secToggle("earlier", "Earlier chats", found.length),
+      sb.reorder() ? secMove("earlier", "Earlier chats") : h("span", { class: "sb-note" }, "read only")), "earlier"));
     for (const c of shown) {
       const on = route.dest === EARLIER_ROUTE && route.id === c.id;
       box.append(h("a", { class: "srow srow--earlier" + (on ? " on" : ""), href: earlierHash(c.id), "aria-current": on ? "page" : null, title: "Read-only. Open it to continue in Claude Code." },
@@ -102,11 +96,9 @@ export function createSidebarGroups(sb) {
     const sweepT = staleTermKeys(rows, arch), sweepP = staleEarlierKeys(st.earlierChats || [], arch);
     const n = aT.length + aP.length, sweep = sweepT.length + sweepP.length;
     if (!n && !sweep) return;
-    const open = archOpen;
-    box.append(dragSection(h("div", { class: "ph ph--archive" },
-      h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { archOpen = !archOpen; sb.redraw(); } },
-        h("span", { class: "dot dot--sq", style: { background: "var(--tx3)" } }), h("span", { class: "ph-t" }, "Archived")),
-      sb.reorder() ? secMove("archive", "Archived") : h("span", { class: "pc" }, String(n))), "archive"));
+    const open = !sb.toggles.closed.has("archive");      // a search does not open it: it filters nothing here
+    box.append(dragSection(h("div", { class: "sb-sec sb-sec--archive" }, sb.toggles.secToggle("archive", "Archived", n),
+      sb.reorder() ? secMove("archive", "Archived") : null), "archive"));
     if (!open) return;
     if (sweep) box.append(h("button", { class: "sb-more sb-sweep", type: "button", title: "Stopped chats nobody has touched for " + OLD_DAYS + " days. They are hidden, not deleted.", onClick: () => sb.setLayout({ archived: setArchived(sb.layout().archived || [], [...sweepT, ...sweepP], true) }) },
       "Archive " + sweep + " old chat" + (sweep === 1 ? "" : "s") + " (stopped, over " + OLD_DAYS + " days)"));

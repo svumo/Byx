@@ -19,7 +19,7 @@ test("the gate: first run is on for Byx Desktop's console only; a Server's conso
   assert.equal(F.firstRunOn("desktop"), true);
   const nc = src("ui/newChat.js");
   assert.match(nc, /const desktop = firstRunOn\(transportMode\(\)\);/);
-  assert.match(nc, /const firstRun = desktop \? createFirstRun\(/, "the cards are built only on Desktop");
+  assert.match(nc, /compact: \(\) => !desktop \|\| !firstRunNow\(getState\(\)\)/, "the cards are built only on Desktop (a Server always gets the short list)");
   assert.match(nc, /folderNeeded\(transportMode\(\), store\(\)\)/);
   assert.match(src("main.js"), /if \(transportMode\(\) === "desktop"\) linksOutside\(document, window\);/);
   assert.ok(!/firstRun|clis/.test(src("ui/pages.js")), "nothing in Settings asks for the CLI check (a Server has no such route)");
@@ -102,7 +102,8 @@ test("cliCards: found with the version, or not found with the official install c
 
 test("the first-run screen installs nothing and never handles a login: no write call, no credential words, text only", () => {
   const ui = src("ui/firstRun.js");
-  assert.ok(!/postJson|ws\.send|v2_term_create|innerHTML/.test(ui), "it only reads /api/v2/clis");
+  assert.ok(!/ws\.send|v2_term_create|innerHTML/.test(ui), "no terminal is started from here");
+  assert.deepEqual([...ui.matchAll(/postJson\(([^)]*\))/g)].map((m) => m[1]), ['"/api/v2/logins", adoptBody(f)'], "its one write: Add on a login folder found on this computer (an account name for it, nothing inside it is touched)");
   assert.match(ui, /getJson\(URL_ \+ \(fresh \? "\?fresh=1" : ""\)\)/);
   assert.ok(!/password|token|api key|apikey|credential|localStorage/i.test(ui), "no credential handling, nothing kept in the page's storage");
 });

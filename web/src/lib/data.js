@@ -8,6 +8,7 @@ export const loadSkills = async () => { const j = await getJson("/api/v2/skills"
 export const loadAttach = async () => { const j = await getJson("/api/v2/attachments"); return j && j.ok ? j.data || {} : null; };
 export const setAttach = (scope, type, id, mode) => postJson("/api/v2/attachments", { scope, type, id, mode });
 export const loadTerminals = async () => { const j = await getJson("/api/terminals"); return j && j.ok ? j : null; };
+export const loadMemoryHubs = async () => { const j = await getJson("/api/v2/claude-memory"); return j && j.ok ? j.hubs || [] : null; };      // the Attach sheet's Memory row (one per memory folder)
 export const loadPrompts = async () => { const j = await getJson("/api/v2/prompts"); return j && j.ok ? j.prompts || [] : null; };
 export const savePrompt = (id, title, body) => postJson("/api/v2/prompts", id ? { op: "update", id, title, body } : { op: "create", title, body });
 export const deletePrompt = (id) => postJson("/api/v2/prompts", { op: "delete", id });

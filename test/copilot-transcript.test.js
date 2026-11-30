@@ -48,3 +48,17 @@ test("copilot dialog: the boxed permission menu is read as a permission dialog",
   const d = parseScreen(f.rows || f.screens || f);
   assert.strictEqual(d.kind, "permission"); assert.match(d.question, /run this command/i); assert.ok(d.options.length >= 2);
 });
+
+test("copilot transcript: a tool's picture (session.binary_asset, then the result naming it in binaryResultsForLlm) is saved through the image option and named on the result", () => {
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(30, 2)]), asset = "sha256:" + "a".repeat(64), saved = [];
+  const lines = [L("tool.execution_start", { toolCallId: "c1", toolName: "view", arguments: { path: "C:\\w\\test.png" } }),
+    L("session.binary_asset", { assetId: asset, type: "image", mimeType: "image/png", byteLength: png.length, data: png.toString("base64"), description: "Image file at path C:\\w\\test.png" }),
+    L("tool.execution_complete", { toolCallId: "c1", success: true, result: { content: "Viewed image file successfully.", binaryResultsForLlm: [{ type: "image", assetId: asset, mimeType: "image/png", byteLength: png.length }] } })];
+  const x = createNormalizer({ image: (buf, type) => { saved.push([buf.length, type]); return "t3-1-abcdef.png"; } }); for (const l of lines) x.push(l);
+  const b = x.items()[0].blocks[0];
+  assert.strictEqual(b.status, "done"); assert.strictEqual(b.result.text, "Viewed image file successfully.");
+  assert.deepStrictEqual(b.result.images, [{ name: "t3-1-abcdef.png", mediaType: "image/png" }]); assert.deepStrictEqual(saved, [[png.length, "image/png"]]);
+  assert.ok(!JSON.stringify(x.items()).includes(png.toString("base64")), "no picture bytes in the items");
+  const plain = createNormalizer(); for (const l of lines) plain.push(l);
+  assert.strictEqual(plain.items()[0].blocks[0].result.images, undefined); assert.strictEqual(plain.items()[0].blocks[0].result.imagesLeft, 1, "no image option: counted, not shown");
+});

@@ -5,7 +5,7 @@ New chat can start a **GitHub Copilot CLI** terminal next to the Claude Code and
 ## Set up
 
 1. Install it yourself: `npm i -g @github/copilot`. Set `BYX_COPILOT_BIN` to its full path if Byx cannot find it.
-2. Sign in once, in a terminal: `copilot login` (or `/login` inside a Copilot chat). Byx never reads, stores or forwards a GitHub token.
+2. Sign in once, in a terminal: `copilot login` (or `/login` inside a Copilot chat), or from Byx: **Settings → Accounts → Sign in** opens a terminal already running `copilot login` in that account's folder (`--device-code` on a Server). Byx never reads, stores or forwards a GitHub token; it shows the GitHub user name from Copilot's `config.json` so you can tell two logins apart.
 3. Pick **GitHub Copilot** in New chat.
 
 ## Several Copilot logins

@@ -7,7 +7,7 @@ const { createRoutes } = require("../http-kit");
 const { writeSecretFile } = require("../secure-file");
 const { loginKey, NOTIFY_DEFAULTS } = require("./settings");
 
-const KIND_PREF = { needs_you: "needsYou", failed: "failed", review: "review", finished: "anyFinish" };
+const KIND_PREF = { needs_you: "needsYou", failed: "failed", review: "review", finished: "anyFinish", link: "needsYou" };      // link: a Byx Desktop asks to link (v2/security.js); it waits on you, so the "needs you" choice covers it (build choice)
 const DEDUPE_MS = 60000, MAX_SUBS_PER_LOGIN = 10;
 const b64url = (buf) => Buffer.from(buf).toString("base64url");
 const B64U = /^[A-Za-z0-9_-]{8,200}$/;
@@ -88,6 +88,10 @@ function createPush({ dataDir, getPrefs = () => ({ ...NOTIFY_DEFAULTS }), sender
     for (const [k, at] of recent) if (t - at >= DEDUPE_MS) recent.delete(k);
     const wants = (l) => { try { return !!{ ...NOTIFY_DEFAULTS, ...getPrefs(l) }[pref]; } catch { return !!NOTIFY_DEFAULTS[pref]; } };
     if (local) {
+      // the overall switch (Settings › Notifications › System notifications, notify.system): off means no native notification at all, whatever the choices say.
+      // It is the person's own on/off, kept in settings; whether the OS lets Byx show notifications is a separate thing the OS decides (and the page says so).
+      const systemOn = (() => { try { return (getPrefs("") || {}).system !== false; } catch { return true; } })();
+      if (!systemOn) return { sent: 0, failed: 0, skipped: "system notifications off" };
       if (!wants("")) return { sent: 0, failed: 0, skipped: "turned off" };
       try { await sender(null, JSON.stringify({ title: String(title).slice(0, 100), body: String(body).slice(0, 200), url, tag: key, kind }), { local: true }); recent.set(key, t); return { sent: 1, failed: 0 }; }      // only a delivered one holds back its repeats
       catch (e) { if (!e || e.code !== "no_window") log("push: local notify failed: " + String((e && e.message) || e).slice(0, 80)); return { sent: 0, failed: 1 }; }

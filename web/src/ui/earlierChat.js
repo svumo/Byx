@@ -4,11 +4,11 @@
 import { h, clear, put } from "../lib/dom.js";
 import { projColor } from "../lib/projColor.js";
 import { icon } from "../lib/icons.js";
-import { chip, menu, menuButton } from "../components.js";
+import { menu, menuButton, tag, ptag } from "../components.js";
 import { getJson } from "../lib/socket.js";
 import { createChatLog } from "./chat.js";
-import { accountList, accountColor, baseName, projectOf } from "../lib/group.js";
-import { earlierTitle, earlierWhen, continueNote } from "../lib/earlierChats.js";
+import { accountList, baseName, projectOf } from "../lib/group.js";
+import { earlierTitle, earlierWhen, earlierSub, continueNote } from "../lib/earlierChats.js";
 import { createContinueTracker } from "../lib/earlierContinue.js";
 
 export function createEarlierChatView({ ws, bus, getState, nav, noteFor }) {
@@ -17,36 +17,35 @@ export function createEarlierChatView({ ws, bus, getState, nav, noteFor }) {
   // answer comes (even a late one) or the new terminal shows in the terminal list, so a second click can never start a second terminal.
   const flights = createContinueTracker({});
   const log = createChatLog();
-  const head = h("header", { class: "chat-head" });
-  const banner = h("div", { class: "earlier-banner", role: "note" });
+  // Spec 6.10 (concept #earlier): the page header (title, "Earlier chat · read only · <month>", the project tag; the account picker and "Continue in Claude Code"
+  // at the end), the transcript in the chat style, then the closing note.
+  const head = h("header", { class: "hd earlier-hd" });
+  const acts = h("div", { class: "acts" });
   const err = h("div", { class: "earlier-err", role: "alert", hidden: true });
+  const closing = h("p", { class: "earlier-close" }, "Nothing is running this chat any more. Continue in Claude Code starts a new Claude Code terminal with a hand-off note made from the last turns.");
   const body = h("div", { class: "chat-body" }, log.el);
-  const el = h("section", { class: "chat chat--earlier", "aria-label": "Earlier chat (read-only)" }, head, banner, err, body);
+  const el = h("section", { class: "chat chat--earlier", "aria-label": "Earlier chat (read-only)" }, head, err, body);
 
   const rawList = () => (getState().earlierChats || []).find((c) => c.id === curId) || null;
 
   function drawHead() {
-    const row = chat || rawList(), st = getState(), proj = row ? projectOf(row.cwd, st.projects) : null;
+    const row = chat || rawList(), st = getState(), proj = row && row.cwd ? projectOf(row.cwd, st.projects) : null;
     clear(head);
     put(head,
       menuButton(),
-      h("div", { class: "chat-title" }, h("b", null, row ? earlierTitle(row) : "Earlier chat"), h("div", { class: "chat-sub" },
-        row && row.cwd ? chip({ label: proj ? proj.name : baseName(row.cwd) || "Home", dot: proj ? projColor(row.cwd) : "var(--tx3)", dotTitle: proj ? proj.name : null, title: row.cwd }) : null,
-        row && row.model ? chip({ label: row.model, title: "The model used last", disabled: true }) : null,
-        row && row.at ? chip({ label: earlierWhen(row.at), title: "Last written", disabled: true }) : null)),
-      h("span", { class: "grow" }),
-      h("span", { class: "pill pill--idle" }, h("span", { class: "dot dot--stopped" }), "Read-only"));
+      h("div", { class: "hd-t" }, h("h2", null, row ? earlierTitle(row) : "Earlier chat"),
+        h("span", { class: "sub", title: row && row.at ? "Last written " + earlierWhen(row.at) + (row.model ? " · " + row.model : "") : null }, earlierSub(row)),
+        row && row.cwd ? ptag(proj ? proj.name : baseName(row.cwd) || "Home", proj ? projColor(row.cwd) : "var(--tx3)", { title: row.cwd }) : null),
+      acts);
   }
 
   function drawBanner() {
-    clear(banner);
+    clear(acts);
     const accLabel = account || "auto", busy = flights.busy(curId), slow = flights.slow(curId);
-    put(banner,
-      h("p", { class: "earlier-text" }, "This is an earlier chat. It is kept for reading. To go on with it, start a Claude Code terminal: it is given the last few turns as a hand-off note."),
-      h("div", { class: "earlier-actions" },
-        chip({ label: ["Account: ", accLabel, " ", icon("chevron", 12)], dot: account ? accountColor(account) : null, title: "Auto uses the account this chat last ran on if it is signed in, else your default account",
+    put(acts,
+        tag("Account: " + accLabel, { title: "Auto uses the account this chat last ran on if it is signed in, else your default account",
           onClick: (e) => menu(e.currentTarget, [{ label: "Auto", hint: "last used, else default", value: "", selected: !account }, ...accountList().map((a) => ({ label: a.id, dot: a.color, value: a.id, selected: a.id === account }))], (it) => { account = it.value; drawBanner(); }) }),
-        h("button", { class: "btn btn--primary", type: "button", disabled: busy || !chat ? true : null, onClick: start }, busy ? "Starting…" : [icon("send", 15), "Continue in Claude Code"])));
+        h("button", { class: "btn btn--primary", type: "button", disabled: busy || !chat ? true : null, onClick: start }, busy ? "Starting…" : [icon("send", 15), "Continue in Claude Code"]));
     const text = startErr || (slow ? "Still waiting for the server. The terminal may already be starting: this page opens it as soon as it shows up in the sidebar. Continue stays off until then." : "");
     err.hidden = !text; err.textContent = text; err.className = "earlier-err" + (startErr ? "" : " earlier-err--wait");
   }
@@ -86,7 +85,8 @@ export function createEarlierChatView({ ws, bus, getState, nav, noteFor }) {
     chat = r.chat; drawHead(); drawBanner();
     if (!chat.messages.length) log.note("", "There are no messages to show in this chat.");
     else log.show(chat.messages);
-    if (chat.truncated) { const first = log.el.firstChild; log.el.insertBefore(h("div", { class: "note" }, "Only the last " + chat.messages.length + " messages are shown."), first); }
+    log.el.append(closing);                                          // the closing note ends the transcript
+    if (chat.truncated) log.el.prepend(h("p", { class: "note earlier-cap" }, "Only the last " + chat.messages.length + " messages are shown."));
   }
 
   return {

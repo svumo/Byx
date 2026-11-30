@@ -64,7 +64,7 @@ const clearCookie = (secure) => COOKIE + "=; Path=/; HttpOnly; SameSite=Strict; 
 // is bound to `bind` (login + device + ip), and a request with no verified identity can neither get a cookie nor pass one. Without `identOf` (this module on its own, in unit tests) the old
 // header-derived identity is used.
 // SG-3: csrfToken(req) is a per-session token derived from the unlock cookie (HMAC with the same key family); it is handed only to the unlocked page and has to come back on every state-changing call.
-function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = () => {}, onEvent = () => {}, maxFails = 5, lockMs = 5 * 60 * 1000, globalFails = 20, globalLockMs = 15 * 60 * 1000, passkeys = { enabled: () => false, material: () => "" }, identOf = null, allowOff = false }) {
+function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = () => {}, onEvent = () => {}, maxFails = 5, lockMs = 5 * 60 * 1000, globalFails = 20, globalLockMs = 15 * 60 * 1000, passkeys = { enabled: () => false, material: () => "" }, identOf = null, allowOff = false, pkCtx = () => null }) {
   const pendingFile = file + ".pending";
   const emit = (e) => { try { onEvent(e); } catch { /* the audit tap must never break sign-in */ } };
   let cache = { at: -1e12, active: null, pending: null };
@@ -153,6 +153,24 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
     if (c <= last.a) return { ok: false, reason: "replay" };
     last.a = c; fails.delete(ident(req)); return { ok: true };
   }
+  // A FRESH passkey for a dangerous action, the equal of confirm()'s fresh code (approving a Byx Desktop's link: v2/security.js), so an owner with passkeys only can do it too.
+  // purpose binds the ceremony to that one action: the challenge is minted for "confirm:" + purpose and only that purpose takes it (passkeys.js), it works once and for two
+  // minutes, and the assertion must be user-verified (biometric or PIN: passkeys.js checkAuthData). A refused passkey counts in the same lockout as a wrong code.
+  // pkCtx(req): the passkey's site (rpId and origins; gate.js), or null off the https tailnet name. Returns { ok, options } / { ok, name } or { ok:false, reason: "no_passkey"|"no_https"|"locked"|"bad", retryMs?, error? }.
+  function confirmPasskeyOptions(req, purpose) {
+    if (typeof passkeys.authOptions !== "function" || !passkeys.enabled() || (passkeys.broken && passkeys.broken())) return { ok: false, reason: "no_passkey" };
+    const lk = lockedFor(req); if (lk > 0) return { ok: false, reason: "locked", retryMs: lk };
+    const ctx = pkCtx(req); if (!ctx) return { ok: false, reason: "no_https" };
+    try { return { ok: true, options: passkeys.authOptions(ident(req), ctx, "confirm:" + purpose) }; } catch { return { ok: false, reason: "no_passkey" }; }
+  }
+  function confirmPasskey(req, body, purpose) {
+    if (typeof passkeys.authenticate !== "function" || !passkeys.enabled() || (passkeys.broken && passkeys.broken())) return { ok: false, reason: "no_passkey" };
+    const lk = lockedFor(req); if (lk > 0) return { ok: false, reason: "locked", retryMs: lk };
+    const ctx = pkCtx(req); if (!ctx) return { ok: false, reason: "no_https" };
+    const id = ident(req);
+    try { const r = passkeys.authenticate(id, body, ctx, "confirm:" + purpose); fails.delete(id); return { ok: true, name: r.name }; }
+    catch (e) { noteFailure(req); log("step-up: passkey confirmation refused for " + id + ": " + String((e && e.message) || e).slice(0, 120)); return { ok: false, reason: "bad", error: String((e && e.message) || e).slice(0, 120) }; }
+  }
   // The per-session CSRF token (SG-3): an HMAC of the unlock cookie itself, so it exists only while the cookie is valid and changes with every new unlock. Not stored anywhere.
   const csrfKey = (mat) => crypto.createHmac("sha256", mat).update("byx csrf token v1").digest();
   function csrfToken(req) {
@@ -176,7 +194,7 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
   const refresh = () => { cache.at = -1e12; };
   // Does shipping need a fresh authenticator code (a TOTP secret is active)? With a passkey only there is no code to type, so the unlocked session is what counts.
   const needsFreshCode = () => !!load().active;
-  return { enabled, broken, ident, lockedFor, noteFailure, noteSuccess, methods, pending: () => !!load().pending && load().active === undefined, hasPending: () => !!load().pending, createPending, cancelPending, pendingSeed, issue, valid, attempt, revokeAll, expiryOf, refresh, needsFreshCode, clearCookie, confirm, csrfToken, csrfOk };
+  return { enabled, broken, ident, lockedFor, noteFailure, noteSuccess, methods, pending: () => !!load().pending && load().active === undefined, hasPending: () => !!load().pending, createPending, cancelPending, pendingSeed, issue, valid, attempt, revokeAll, expiryOf, refresh, needsFreshCode, clearCookie, confirm, confirmPasskeyOptions, confirmPasskey, csrfToken, csrfOk };
 }
 
 module.exports = { createStepUp, clearCookie, COOKIE, b32encode, b32decode, hotp, totpMatch };

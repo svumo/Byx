@@ -21,7 +21,7 @@ export function openProjectPicker({ at, projects, current, title, onPick }) {
     if (!rows.length) { list.append(h("div", { class: "ppk-none" }, "No project matches")); return; }
     rows.forEach((p, i) => {
       const r = h("button", { type: "button", class: "ppk-row" + (i === at0 ? " on" : "") + (p.name === current ? " cur" : ""), role: "option", "aria-selected": String(p.name === current), title: p.path || p.name,
-        onClick: () => pick(p) }, h("span", { class: "ppk-dot", style: { background: projColor(p.path) } }), h("span", { class: "ppk-n" }, p.name), p.name === current ? h("span", { class: "ppk-cur" }, "✓") : null);
+        onClick: () => pick(p) }, h("span", { class: "ppk-dot", style: { background: projColor(p.path) } }), h("span", { class: "ppk-n" }, p.name), p.name === current ? h("span", { class: "ppk-cur", "aria-hidden": "true" }, "✓") : null);
       r.addEventListener("mousemove", () => { if (at0 !== i) { at0 = i; mark(); } });
       list.append(r);
     });

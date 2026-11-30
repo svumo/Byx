@@ -1,0 +1,316 @@
+"use strict";
+// R11 (spec 6.2, concept #new / #firstrun / ov=folder / #states Pickers): New chat's pick-up list (filter and cap), the chip row per mode, Desktop's
+// "Pick a folder" rule, the CLI list after the first run, the folder sheet (projects only in New chat, keyboard: arrows move, Enter picks, Esc closes),
+// the project picker's keyboard, and the private gate on the New chat screen in both modes.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs"), path = require("path");
+const { pathToFileURL } = require("url");
+const dom = require("./helpers/mini-dom.js");
+const gate = require("./helpers/private-gate.js");
+
+const ROOT = path.join(__dirname, "..");
+const imp = (f) => import(pathToFileURL(path.join(ROOT, "web", "src", f)).href);
+const src = (f) => fs.readFileSync(path.join(ROOT, "web", "src", f), "utf8");
+const text = (el) => gate.visibleText(el);
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+const PROJECTS = [{ name: "demo-app", path: "/home/demo/projects/demo-app", branch: "main" }, { name: "notes", path: "/home/demo/projects/notes", branch: "dev" }];
+const NOW = 1795600000000;
+const row = (id, cstatus, ago, extra = {}) => ({ id, name: "Chat " + id, cwd: "/home/demo/projects/demo-app", cstatus, lastAt: NOW - ago * 60000, started: NOW - 3600000, acc: "work", project: "demo-app", alive: cstatus !== "stopped", running: cstatus === "running", ...extra });
+const CLIS_SOME = { ok: true, clis: [{ kind: "claude", found: true, version: "2.4.1" }, { kind: "codex", found: false }, { kind: "copilot", found: false }] };
+const CLIS_NONE = { ok: true, clis: [{ kind: "claude", found: false }, { kind: "codex", found: false }, { kind: "copilot", found: false }] };
+
+function withDom(t, { clis = CLIS_SOME } = {}) {
+  const restore = dom.install();
+  const P = Object.getPrototypeOf(document.createElement("div")), added = [];
+  const def = (k, v) => { if (!(k in P)) { P[k] = v; added.push(k); } };
+  def("closest", function (sel) { for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (n.matches(sel)) return n; return null; });
+  def("replaceChildren", function (...k) { this.textContent = ""; this.append(...k); });
+  def("setSelectionRange", function (a, b) { this.selectionStart = a; this.selectionEnd = b; });
+  def("value", "");      // mini-dom has no value property of its own: a field starts empty
+  const prev = { Event: globalThis.Event, fetch: globalThis.fetch }, asked = [];
+  globalThis.Event = class { constructor(type, o = {}) { Object.assign(this, dom.makeEvent(type, o)); } };
+  globalThis.fetch = async (url) => { asked.push(String(url)); const body = /\/api\/v2\/clis/.test(String(url)) ? clis : { ok: true, skills: [], prompts: [], hubs: [], data: {} }; return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => JSON.stringify(body) }; };
+  t.after(() => { for (const k of added) delete P[k]; globalThis.Event = prev.Event; globalThis.fetch = prev.fetch; restore(); });
+  return asked;
+}
+
+async function renderNewChat(t, { desktop = false, sessions = [], clis = CLIS_SOME, route = {} } = {}) {
+  const asked = withDom(t, { clis });
+  const T = await imp("lib/transport.js");
+  if (desktop) { T.configure({ baseUrl: "http://127.0.0.1:4321", headers: { "X-Byx-Launch": "k".repeat(40) } }); t.after(() => T.configure(null)); }
+  const F = await imp("lib/firstRun.js"); F.forgetFolderPickedHere(); t.after(() => F.forgetFolderPickedHere());
+  const state = { route: { dest: "sessions", id: null, draft: true, project: "", ...route }, projects: PROJECTS, sessions, conn: "open", switching: false, machines: [], v2terms: [] };
+  const { setMentionSource } = await imp("ui/mention.js");
+  setMentionSource({ ws: null, getState: () => state });
+  const { createNewChat } = await imp("ui/newChat.js");
+  const nc = createNewChat({ ws: { send: () => true }, bus: { on: () => () => {} }, getState: () => state, nav: () => {} });
+  document.body.append(nc.el); nc.update(state); await flush(); await flush(); nc.update(state);
+  return { nc, state, asked, el: nc.el };
+}
+
+test("pickUpChats: only running, needs you and ready chats; needs you first, then working, then ready, newest first in each; at most 5", async () => {
+  const { pickUpChats, PICKUP_MAX } = await imp("lib/newChatModels.js");
+  const { seen } = await imp("lib/seen.js");
+  seen.observe([{ id: "r1", status: "running" }], [], true); seen.observe([{ id: "r1", status: "idle", lastActiveAt: NOW }], [], true);      // r1 finished off screen: ready
+  const list = [row("i1", "idle", 1), row("s1", "stopped", 2), row("r1", "idle", 3), row("w1", "running", 9), row("w2", "running", 4), row("n1", "needs_you", 30), row("f1", "failed", 0)];
+  const out = pickUpChats(list, { projects: PROJECTS, now: NOW });
+  assert.deepEqual(out.map((r) => [r.id, r.status, r.pill, r.word]), [["n1", "needs", "need", "Needs you"], ["w2", "running", "run", "Working"], ["w1", "running", "run", "Working"], ["r1", "ready", "info", "Ready"]]);
+  assert.equal(out[1].sub, "demo-app · work · 4m", "project, account, how long ago");
+  assert.equal(out[0].title, "Chat n1");
+  assert.equal(PICKUP_MAX, 5);
+  const many = Array.from({ length: 9 }, (_, i) => row("m" + i, "running", i));
+  assert.deepEqual(pickUpChats(many, { now: NOW }).map((r) => r.id), ["m0", "m1", "m2", "m3", "m4"], "capped at 5, newest first");
+  assert.equal(pickUpChats(many, { now: NOW, max: 2 }).length, 2);
+  assert.deepEqual(pickUpChats(null), []); assert.deepEqual(pickUpChats([null, row("x", "idle", 1)]), []);
+  assert.equal(pickUpChats([row("o", "running", 1, { project: null, cwd: "/tmp/scratch" })], { now: NOW })[0].sub.split(" · ")[0], "scratch", "a folder that is not a project shows its name");
+});
+
+test("contextChips: the machine, folder, worktree and permission chips per mode; Pick a folder only on Desktop", async () => {
+  const { contextChips } = await imp("lib/newChatModels.js");
+  const srv = contextChips({ mode: "browser", folder: "demo-app" });
+  assert.deepEqual(srv.map((c) => c.label), ["On the Server", "Folder: demo-app", "Worktree off", "Permissions: Asks first"]);
+  assert.equal(srv[0].menu, false, "a Server's console has nowhere else to run");
+  assert.deepEqual(contextChips({ mode: "browser", folderNeeded: true }).map((c) => [c.label, c.warn]).slice(1, 2), [["Folder: Default folder", false]], "a Server never asks for a folder first");
+  const desk = contextChips({ mode: "desktop", folderNeeded: true });
+  assert.deepEqual(desk.map((c) => c.label), ["This computer", "Pick a folder", "Worktree off", "Permissions: Asks first"]);
+  assert.equal(desk[1].warn, true); assert.equal(desk[1].menu, true);
+  assert.equal(contextChips({ mode: "desktop", switching: true })[0].menu, true, "with Server switching the machine chip is a menu");
+  assert.equal(contextChips({ mode: "desktop" })[1].label, "Folder: Default folder");
+});
+
+test("isFirstRun and cliLine: the cards only on Desktop with no chats; the short list says version and accounts, or not found", async () => {
+  const F = await imp("lib/firstRun.js");
+  assert.equal(F.isFirstRun("desktop", []), true); assert.equal(F.isFirstRun("desktop", null), true);
+  assert.equal(F.isFirstRun("desktop", [row("a", "idle", 1)]), false);
+  assert.equal(F.isFirstRun("browser", []), false, "never on a Server's console");
+  const cards = F.cliCards(CLIS_SOME, "unix");
+  const accts = [{ kind: "claude" }, { kind: "claude" }, { kind: "api" }, { kind: "codex" }];
+  assert.deepEqual(F.cliLine(cards[0], accts), { title: "Claude Code", sub: "claude · 2.4.1 · 3 accounts", found: true });
+  assert.deepEqual(F.cliLine(cards[1], accts), { title: "OpenAI Codex CLI", sub: "codex · not found", found: false });
+  assert.equal(F.cliLine(F.cliCards({ ok: true, clis: [{ kind: "copilot", found: true }] })[0], []).sub, "copilot · version not known");
+  assert.equal(F.cliLine(null), null);
+});
+
+test("New chat on a Server's console: header, hero, On the Server, folder chip, pick-up list capped at 5, no CLI list and no first run", async (t) => {
+  const sessions = [row("a", "running", 1), row("b", "needs_you", 2), row("c", "idle", 3), ...Array.from({ length: 6 }, (_, i) => row("w" + i, "running", 10 + i))];
+  const { el, asked } = await renderNewChat(t, { sessions });
+  assert.equal(el.querySelector(".hd h2").textContent, "New chat", "the page header");
+  assert.ok(el.querySelector(".hero .brand-lockup"), "the lockup in the hero");
+  assert.match(text(el.querySelector(".hero-title")), /What should Byx work on\?/);
+  const chips = el.querySelectorAll(".hero-ctx .tag").map((c) => text(c).replace(/\s*▾$/, ""));
+  assert.deepEqual(chips, ["On the Server", "Folder: Default folder", "Worktree off", "Permissions: Asks first"]);
+  assert.ok(!el.querySelector(".tag.pick"), "a Server keeps its default folder");
+  assert.equal(el.querySelector(".nc-pick").hidden, true);
+  const pu = el.querySelector(".nc-pickup");
+  assert.equal(pu.hidden, false);
+  assert.match(text(pu.querySelector(".sec")), /Pick up where you left off/);
+  const rows = pu.querySelectorAll("a.li");
+  assert.equal(rows.length, 5, "at most 5");
+  assert.equal(rows[0].getAttribute("href"), "#/sessions/b", "needs you first");
+  assert.ok(rows.every((r) => r.querySelector(".pill")), "each with its pill");
+  assert.ok(!rows.some((r) => r.getAttribute("href") === "#/sessions/c"), "an idle chat is not offered");
+  const fr = el.querySelector(".fr-short");
+  assert.ok(fr && !el.querySelector(".frcards"), "a Server shows only the short CLI list, never the first-run cards");
+  assert.equal(fr.getAttribute("aria-label"), "CLIs on this Server");
+  assert.match(text(fr.querySelector(".sec")), /CLIs on this Server/);
+  assert.ok(asked.some((u) => /\/api\/v2\/clis/.test(u)), "the Server's own CLIs are asked for");
+  gate.assertNoTrace({ el, text: text(el), labels: [], nav: [], traces: [] }, "New chat, public Server");
+  assert.doesNotMatch(text(el), /Workflow|Tasks|usage/i);
+});
+
+test("New chat reads the app's own state (the terminals, before any rows exist) and has the @ button the concept draws", async (t) => {
+  const asked = withDom(t); void asked;
+  const state = { route: { dest: "sessions", id: null, draft: true, project: "" }, projects: PROJECTS, conn: "open", switching: false, machines: [], termsLoaded: true,
+    v2terms: [{ id: "t1", title: "Fix the header", status: "needs_you", cwd: PROJECTS[0].path, project: "demo-app", account: "work", lastActiveAt: NOW, createdAt: NOW - 1000 }, { id: "t2", title: "Idle one", status: "idle", cwd: PROJECTS[0].path, lastActiveAt: NOW, createdAt: NOW }] };
+  const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
+  const { createNewChat } = await imp("ui/newChat.js");
+  const nc = createNewChat({ ws: { send: () => true }, bus: { on: () => () => {} }, getState: () => state, nav: () => {} });
+  document.body.append(nc.el); nc.update(state);
+  const rows = nc.el.querySelectorAll(".nc-pickup a.li");
+  assert.deepEqual(rows.map((r) => r.getAttribute("href")), ["#/sessions/t1"]);
+  assert.match(text(rows[0]), /Fix the header/);
+  assert.ok(nc.el.querySelector(".composer .c-at"), "the @ button");
+  const sl = nc.el.querySelector(".composer .c-sl");
+  assert.ok(sl, "the / button, next to @, as in a chat");
+  const bar = [...sl.parentNode.childNodes]; assert.equal(bar.indexOf(sl), bar.indexOf(nc.el.querySelector(".composer .c-at")) + 1, "right after @");
+});
+
+test("New chat: / opens the commands and skills menu (button or typed), the pick goes at the start of the first message, and a /command it cannot run is refused", async (t) => {
+  withDom(t);
+  const state = { route: { dest: "sessions", id: null, draft: true, project: "" }, projects: PROJECTS, conn: "open", switching: false, machines: [], termsLoaded: true, v2terms: [] };
+  const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
+  const { createNewChat } = await imp("ui/newChat.js");
+  const sent = [];
+  const nc = createNewChat({ ws: { send: (m) => { sent.push(m); return true; } }, bus: { on: () => () => {} }, getState: () => state, nav: () => {} });
+  document.body.append(nc.el); nc.update(state);
+  const ta = nc.el.querySelector(".composer textarea");
+  nc.el.querySelector(".composer .c-sl").dispatchEvent(new Event("click"));
+  assert.equal(ta.value, "/", "the / button puts / at the start");
+  const menuEl = () => nc.el.querySelector(".composer .cmenu, .composer [role=listbox]");
+  assert.ok(menuEl(), "and opens the menu");
+  const first = menuEl().querySelector("[role=option]");
+  assert.ok(first, "with commands in it");
+  first.dispatchEvent(new Event("click"));
+  assert.match(ta.value, /^\/\S+ $/, "the picked command is in the box, ready for the rest of the message");
+  ta.value = "/config";
+  const before = sent.length;
+  nc.el.querySelector(".composer .send").dispatchEvent(new Event("click"));
+  assert.equal(sent.length, before, "a command that needs an argument (or opens a full-screen menu) is not sent as a first message");
+  assert.match(nc.el.querySelector(".hero-msg").textContent, /\/config needs an argument/);
+});
+
+test("New chat with nothing to pick up hides the section", async (t) => {
+  const { el } = await renderNewChat(t, { sessions: [row("c", "idle", 3), row("s", "stopped", 9)] });
+  assert.equal(el.querySelector(".nc-pickup").hidden, true);
+});
+
+test("Desktop first run: Pick a folder (warning tag) and its line until a folder is picked; the three CLI cards; then the short list once there are chats", async (t) => {
+  const { el, nc, state } = await renderNewChat(t, { desktop: true, sessions: [] });
+  const chips = el.querySelectorAll(".hero-ctx .tag");
+  assert.equal(text(chips[0]).trim(), "This computer");
+  assert.ok(chips[1].classList.contains("pick"), "the folder chip is the amber Pick a folder tag");
+  assert.match(text(chips[1]), /^Pick a folder/);
+  assert.equal(el.querySelector(".nc-pick").hidden, false);
+  assert.equal(el.querySelector(".nc-pick").textContent, "Pick the folder this chat works in first.");
+  const fr = el.querySelector(".frw");
+  assert.ok(fr, "the first-run block");
+  assert.equal(fr.querySelectorAll(".frc").length, 3, "three cards");
+  assert.equal(fr.querySelectorAll(".frc.miss").length, 2, "two not found");
+  assert.match(text(fr), /That sign-in belongs to the CLI/);
+  assert.ok(fr.querySelectorAll("button").some((b) => text(b) === "Check again"));
+  assert.ok(fr.querySelectorAll("code.frcmd").length === 2, "the install command on each missing card");
+  // the folder sheet from the chip: projects only (no typed path), Enter picks, and the rule is satisfied
+  chips[1].click();
+  const sheet = document.body.querySelector(".fp-sheet");
+  assert.ok(sheet, "Choose where to work opens");
+  assert.match(text(sheet), /New chat offers your home folder and the projects/);
+  assert.equal(sheet.querySelector("input").getAttribute("placeholder"), "Search projects, or type a repo's path to add it");
+  dom.key(sheet.querySelector("input"), "ArrowDown");      // from Default folder to the first project
+  dom.key(sheet.querySelector("input"), "Enter");
+  assert.equal(document.body.querySelector(".fp-sheet"), null, "Enter used it and closed the sheet");
+  nc.update(state);
+  assert.equal(el.querySelector(".nc-pick").hidden, true, "the line goes once a folder is picked");
+  assert.match(text(el.querySelectorAll(".hero-ctx .tag")[1]), /^Folder: demo-app/);
+  assert.ok(!el.querySelector(".hero-ctx .tag.pick"));
+  // a chat now exists: the short list replaces the cards
+  state.sessions = [row("a", "running", 1)]; nc.update(state);
+  assert.ok(!el.querySelector(".frc"), "no cards after the first run");
+  const short = el.querySelector(".fr-short");
+  assert.ok(short, "CLIs on this computer, short list");
+  assert.match(text(short), /claude · 2\.4\.1/); assert.match(text(short), /codex · not found/);
+  const how = short.querySelectorAll("button").find((b) => text(b) === "How to install");
+  assert.equal(how.getAttribute("aria-expanded"), "false");
+  how.click();
+  assert.ok(el.querySelector(".fr-hows code.frcmd"), "How to install opens the command in place");
+  assert.equal(el.querySelector('[data-cli="codex"]').getAttribute("aria-expanded"), "true");
+});
+
+test("Desktop first run with no CLI found says so and keeps Check again", async (t) => {
+  const { el } = await renderNewChat(t, { desktop: true, clis: CLIS_NONE });
+  assert.match(text(el.querySelector(".frw")), /None of the three CLIs is installed yet/);
+  assert.equal(el.querySelectorAll(".frc.miss").length, 3);
+});
+
+test("folder sheet: projects only in New chat, a typed path elsewhere; arrows move, Home/End jump, Enter picks, Esc closes", async (t) => {
+  withDom(t);
+  const { openFolderPicker, folderRows, moveChoice } = await imp("ui/folderPicker.js");
+  assert.deepEqual(folderRows({ projects: PROJECTS, recent: ["/tmp/x", PROJECTS[0].path], projectsOnly: true }).map((r) => r.name), ["Default folder", "demo-app", "notes"], "New chat: home and projects only");
+  const all = folderRows({ projects: PROJECTS, recent: ["/tmp/x", PROJECTS[0].path], q: "" });
+  assert.deepEqual(all.map((r) => [r.section, r.name]), [["", "Default folder"], ["Projects", "demo-app"], ["", "notes"], ["Recent folders", "x"]], "a recent folder that is a project is listed once");
+  assert.deepEqual(folderRows({ projects: PROJECTS, q: "~/work/old" }).map((r) => r.section), ["Other"], "a typed path is offered when it is not New chat");
+  assert.deepEqual(folderRows({ projects: PROJECTS, q: "~/work/old", projectsOnly: true }), [], "never in New chat");
+  assert.equal(moveChoice(-1, 3, "ArrowDown"), 0); assert.equal(moveChoice(2, 3, "ArrowDown"), 2); assert.equal(moveChoice(0, 3, "ArrowUp"), 0);
+  assert.equal(moveChoice(1, 3, "End"), 2); assert.equal(moveChoice(2, 3, "Home"), 0); assert.equal(moveChoice(0, 0, "ArrowDown"), -1);
+
+  let got = null;
+  openFolderPicker({ projects: PROJECTS, projectsOnly: true, current: "", onPick: (p) => { got = p; } });
+  let s = document.body.querySelector(".fp-sheet");
+  assert.equal(document.activeElement, s.querySelector("input"), "focus starts in the search box");
+  assert.equal(s.querySelector(".fpl").getAttribute("role"), "listbox");
+  const on = () => text(s.querySelector(".fpr.on .fpm b"));
+  assert.equal(on(), "Default folder");
+  dom.key(s.querySelector("input"), "ArrowDown"); assert.equal(on(), "demo-app");
+  dom.key(s.querySelector("input"), "ArrowDown"); assert.equal(on(), "notes");
+  dom.key(s.querySelector("input"), "ArrowDown"); assert.equal(on(), "notes", "stops at the end");
+  dom.key(s.querySelector(".fpr.on"), "Home"); assert.equal(on(), "Default folder");
+  assert.equal(document.activeElement, s.querySelector(".fpr.on"), "arrows on a row move focus with the choice");
+  assert.equal(s.querySelector(".fpr.on").getAttribute("aria-selected"), "true");
+  dom.key(s.querySelector(".fpr.on"), "ArrowDown");
+  assert.match(text(s.querySelector(".sheet-foot")), /Use demo-app/);
+  dom.key(s.querySelector(".fpr.on"), "Enter");
+  assert.equal(got, PROJECTS[0].path, "Enter picks the chosen row");
+  assert.equal(document.body.querySelector(".fp-sheet"), null);
+
+  got = "untouched";
+  openFolderPicker({ projects: PROJECTS, projectsOnly: true, current: PROJECTS[1].path, onPick: (p) => { got = p; } });
+  s = document.body.querySelector(".fp-sheet");
+  assert.equal(on(), "notes", "the current folder starts chosen");
+  dom.key(s.querySelector("input"), "Escape");
+  assert.equal(document.body.querySelector(".fp-sheet"), null, "Esc closes");
+  assert.equal(got, "untouched", "and picks nothing");
+
+  openFolderPicker({ projects: PROJECTS, recent: [], current: "", onPick: (p) => { got = p; } });
+  s = document.body.querySelector(".fp-sheet"); const q = s.querySelector("input");
+  q.value = "/srv/data"; q.dispatchEvent(new Event("input"));
+  assert.ok(s.querySelectorAll(".fph").some((x) => text(x) === "Other"));
+  dom.key(q, "Enter");
+  assert.equal(got, "/srv/data", "outside New chat Enter takes a typed path");
+});
+
+test("folder sheet in New chat with onAdd: a typed repo path is offered as Add as a project; picked only once the server took it, a refusal keeps the sheet open", async (t) => {
+  withDom(t);
+  const { openFolderPicker, folderRows } = await imp("ui/folderPicker.js");
+  const rows = folderRows({ projects: PROJECTS, q: "~/elsewhere/tool", projectsOnly: true, addable: true });
+  assert.deepEqual(rows.map((r) => [r.section, r.kind, r.name]), [["Other", "add", "Add tool as a project"]]);
+  assert.deepEqual(folderRows({ projects: PROJECTS, q: PROJECTS[0].path, projectsOnly: true, addable: true }).map((r) => r.kind), ["project"], "a listed project is not offered again");
+  let got = null; const asked = [];
+  let answer = { ok: false, error: "/srv/plain is not a git repo (it has no .git): only a repo can be a project" };
+  openFolderPicker({ projects: PROJECTS, projectsOnly: true, current: "", onPick: (p) => { got = p; }, onAdd: async (p) => { asked.push(p); return answer; } });
+  const s = document.body.querySelector(".fp-sheet"), q = s.querySelector("input");
+  q.value = "/srv/plain"; q.dispatchEvent(new Event("input"));
+  assert.match(text(s.querySelector(".sheet-foot")), /Add and use/);
+  dom.key(q, "Enter"); await flush();
+  assert.deepEqual(asked, ["/srv/plain"]); assert.equal(got, null);
+  assert.ok(document.body.querySelector(".fp-sheet"), "a refusal keeps the sheet open");
+  assert.match(text(s.querySelector(".fp-err")), /not a git repo/);
+  answer = { ok: true, path: "/srv/repo" };
+  q.value = "/srv/repo"; q.dispatchEvent(new Event("input")); dom.key(q, "Enter"); await flush();
+  assert.equal(got, "/srv/repo", "the server's path is picked"); assert.equal(document.body.querySelector(".fp-sheet"), null);
+});
+
+test("project picker (#states Pickers): arrows move, Enter picks, Esc closes; the concept's surface and heading", async (t) => {
+  withDom(t);
+  const win = { add: globalThis.addEventListener, remove: globalThis.removeEventListener };      // the box closes on a window resize or blur
+  globalThis.addEventListener = () => {}; globalThis.removeEventListener = () => {};
+  t.after(() => { globalThis.addEventListener = win.add; globalThis.removeEventListener = win.remove; });
+  const { openProjectPicker } = await imp("ui/projectPicker.js");
+  let got = null;
+  openProjectPicker({ at: { x: 10, y: 10 }, projects: PROJECTS.concat([{ name: "docs-site", path: "/home/demo/projects/docs-site" }]), current: "notes", title: "Move to project", onPick: (n) => { got = n; } });
+  await flush();      // its outside-click and key listeners go on in a timeout
+  const box = document.body.querySelector(".ppk"), input = box.querySelector("input");
+  const on = () => text(box.querySelector(".ppk-row.on .ppk-n"));
+  assert.equal(on(), "notes", "the current project first");
+  dom.key(input, "ArrowDown"); assert.equal(on(), "demo-app");
+  dom.key(input, "ArrowUp"); dom.key(input, "ArrowUp"); assert.equal(on(), "notes");
+  dom.key(input, "ArrowDown"); dom.key(input, "Enter");
+  assert.equal(got, "demo-app");
+  assert.equal(document.body.querySelector(".ppk"), null);
+  openProjectPicker({ at: { x: 10, y: 10 }, projects: PROJECTS, current: "notes", onPick: (n) => { got = n; } });
+  await flush();
+  dom.key(document.body.querySelector(".ppk input"), "Escape");
+  assert.equal(document.body.querySelector(".ppk"), null, "Esc closes");
+  const css = src("components.css");      // R22 moved the picker surface into components.css
+  assert.match(css, /\.ppk \{ background: var\(--bg1\); width: 236px;/);
+  assert.match(css, /\.ppk-h \{[^}]*text-transform: uppercase/);
+});
+
+test("the New chat sources: lockup 46, the hero type token, no colour outside tokens.css, the chips through components.tag", () => {
+  const nc = src("ui/newChat.js"), css = src("newchat.css");
+  assert.match(nc, /class: "hero" \}, lockup\(46\)/);
+  assert.match(css, /\.hero-title \{[^}]*font: var\(--t-hero\)/);
+  assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(|hsl\(/i, "colours only from tokens");
+  assert.match(nc, /tag\(fc\.label, \{ warn: fc\.warn/);
+  assert.match(src("ui/folderPicker.js"), /projectsOnly \? h\("p", \{ class: "fp-note" \}/);
+});

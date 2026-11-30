@@ -124,7 +124,7 @@ test("pair, use, revoke: a Desktop end to end against a Server with BYX_DEVICES 
   assert.equal((await desk("GET", "/api/servers")).status, 403, "the auto-added tailnet name is gone");
   const st2 = await desk("POST", R.pairStart, J, JSON.stringify({ name: "Laptop", os: "windows", publicKey: dev.publicKey })); assert.equal(st2.status, 200, "Link again works (a new approval)");
   const audit = (await s.req("GET", "/api/v2/security")).json.audit.map((e) => e.what);
-  for (const re of [/Pairing asked by 'Laptop' \(Windows\)/, /Device paired: 'Laptop' \(Windows\); its tailnet machine d-100-3-3-3 is not in BYX_DEVICES, so it may use this device's own routes only/, /Pairing approval refused/, /Device removed: 'Laptop'/, /Device (refused|sign-in refused)/]) assert.ok(audit.some((w) => re.test(w)), re + " in " + JSON.stringify(audit));
+  for (const re of [/Pairing asked by 'Laptop' \(Windows\)/, /Device paired \(Full control\): 'Laptop' \(Windows\); its tailnet machine d-100-3-3-3 is not in BYX_DEVICES, so it may use this device's own/, /Pairing approval refused/, /Device removed: 'Laptop'/, /Device (refused|sign-in refused)/]) assert.ok(audit.some((w) => re.test(w)), re + " in " + JSON.stringify(audit));
   assert.ok(!audit.some((w) => w.includes(st.json.code)), "the pairing code is never in the audit log");
 });
 

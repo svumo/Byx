@@ -1,6 +1,7 @@
 // Byx Desktop's own title bar: the window has no OS frame (desktop/src-tauri/src/main.rs, decorations off), so this bar is where it is dragged from
-// and where its three buttons are: green maximises or restores, yellow minimises, red closes the window (Byx and its chats stay in the tray).
-// The buttons sit on the right or the left (Settings > This app, lib/windowButtons.js); on the left they take the macOS order (red, yellow, green).
+// and where its three buttons are: orange minimises, green maximises or restores, red closes the window (Byx and its chats stay in the tray).
+// On the right (Windows) they read orange, green, red, left to right, so close is in the corner as on Windows; on the left (macOS style, Settings >
+// General, lib/windowButtons.js) they take the macOS order: red, orange, green.
 // Double-click the bar to maximise or restore. Only drawn inside Byx Desktop (lib/shell.js hasShell).
 import { h, svgEl } from "../lib/dom.js";
 import { mark, byxText } from "../lib/brand.js";
@@ -22,7 +23,7 @@ export function createTitleBar(deps = {}) {
   };
   const brand = h("span", { class: "tb-brand" }, mark(16, { tight: true }), h("span", null, byxText("Byx")));
   function draw(/** @type {"left" | "right"} */ side) {
-    const dots = h("div", { class: "tb-dots", role: "group", "aria-label": "Window" }, ...(side === "left" ? [dot("close"), dot("min"), dot("max")] : [dot("max"), dot("min"), dot("close")]));
+    const dots = h("div", { class: "tb-dots", role: "group", "aria-label": "Window" }, ...(side === "left" ? [dot("close"), dot("min"), dot("max")] : [dot("min"), dot("max"), dot("close")]));
     el.dataset.side = side;
     el.replaceChildren(...(side === "left" ? [dots, brand, h("span", { class: "tb-sp" })] : [brand, h("span", { class: "tb-sp" }), dots]));
   }

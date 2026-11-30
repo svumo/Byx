@@ -3,20 +3,22 @@
 // There is no composer, no chips and no running state: nothing here runs that chat, and Sync carries no live state.
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { chip, menu, menuButton, armedButton } from "../components.js";
+import { menu, menuButton, armedButton, tag, pill } from "../components.js";
 import { createArms } from "../lib/armed.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { createChatLog } from "./chat.js";
-import { accountList, accountColor, relTime } from "../lib/group.js";
+import { accountList } from "../lib/group.js";
 import { earlierWhen } from "../lib/earlierChats.js";
-import { parseSyncedId, syncedTitle, cliName, syncedImageSrc } from "../lib/syncedChats.js";
+import { parseSyncedId, syncedTitle, cliName, syncedImageSrc, agoText } from "../lib/syncedChats.js";
 
 export function createSyncedChatView({ getState, nav, refreshSynced = () => {}, noteFor = () => {} }) {
   let curId = null, chat = null, account = "", err = "", busy = false;
   const arms = createArms();
   const log = createChatLog({ imageSrc: (b) => { const p = parseSyncedId(curId); return p ? syncedImageSrc(p.deviceId, b.sha256) : ""; } });
-  const head = h("header", { class: "chat-head" });
-  const banner = h("div", { class: "earlier-banner", role: "note" });
+  // Spec 6.12 (concept #synced): the page header (the device square, the title, device / kind / model / "2h ago" tags, the Read-only pill), the banner card
+  // (why it cannot be resumed, the account picker tag, "Continue here in a new chat", Delete in two steps), then the transcript in the chat style.
+  const head = h("header", { class: "hd synced-hd" });
+  const banner = h("div", { class: "sbanner", role: "note" });
   const errEl = h("div", { class: "earlier-err", role: "alert", hidden: true });
   const el = h("section", { class: "chat chat--earlier", "aria-label": "Synced chat (read-only)" }, head, banner, errEl, h("div", { class: "chat-body" }, log.el));
   const listRow = () => { const p = parseSyncedId(curId); return p ? ((getState().synced || {}).records || []).find((r) => r.deviceId === p.deviceId && r.cli === p.cli && r.sid === p.sid) || null : null; };
@@ -25,21 +27,21 @@ export function createSyncedChatView({ getState, nav, refreshSynced = () => {}, 
     const row = chat || listRow();
     clear(head);
     put(head, menuButton(),
-      h("div", { class: "chat-title" }, h("b", null, row ? syncedTitle(row) : "Synced chat"), h("div", { class: "chat-sub" },
-        row ? chip({ label: row.deviceName || "a device", dot: "var(--tx3)", title: "The device this chat ran on", disabled: true }) : null,
-        row ? chip({ label: cliName(row.cli), disabled: true }) : null,
-        row && row.model ? chip({ label: row.model, title: "The model used last", disabled: true }) : null,
-        row && row.lastActiveAt ? chip({ label: earlierWhen(row.lastActiveAt), title: "Last active on the device", disabled: true }) : null)),
-      h("span", { class: "grow" }),
-      h("span", { class: "pill pill--idle" }, h("span", { class: "dot dot--stopped" }), "Read-only"));
+      h("div", { class: "hd-t" }, h("span", { class: "hd-sq", "aria-hidden": "true" }), h("h2", null, row ? syncedTitle(row) : "Synced chat"),
+        row ? h("span", { class: "chipsrow" },
+          tag(row.deviceName || "a device", { title: "The device this chat ran on" }),
+          tag(cliName(row.cli)),
+          row.model ? tag(row.model, { title: "The model used last" }) : null,
+          row.lastActiveAt ? tag(agoText(row.lastActiveAt), { title: "Last active on the device: " + earlierWhen(row.lastActiveAt) }) : null) : null),
+      h("div", { class: "acts" }, pill("idle", "Read-only")));
   }
   function drawBanner() {
     clear(banner);
-    const row = chat || listRow(), when = row && row.syncedAt ? relTime(row.syncedAt) : "";
+    const row = chat || listRow(), when = row && row.syncedAt ? agoText(row.syncedAt) : "";
     put(banner,
-      h("p", { class: "earlier-text" }, "Synced from " + ((row && row.deviceName) || "a device") + (when ? ", last update " + when : "") + ", read-only. It cannot be resumed here. To go on with it, start a new chat on this Server: it is given the last few turns as a hand-off note." + (chat && !chat.paired ? " That device was removed from this Server." : "")),
-      h("div", { class: "earlier-actions" },
-        chip({ label: ["Account: ", account || "default", " ", icon("chevron", 12)], dot: account ? accountColor(account) : null, title: "The account the new chat runs on",
+      h("p", null, "Synced from " + ((row && row.deviceName) || "a device") + (when ? ", last update " + when : "") + ", read-only. It cannot be resumed here. To go on with it, start a new chat on this Server: it is given the last few turns as a hand-off note." + (chat && !chat.paired ? " That device was removed from this Server." : "")),
+      h("div", { class: "chipsrow sbanner-acts" },
+        tag("Account: " + (account || "default"), { title: "The account the new chat runs on",
           onClick: (e) => menu(e.currentTarget, [{ label: "Default", value: "", selected: !account }, ...accountList().map((a) => ({ label: a.id, dot: a.color, value: a.id, selected: a.id === account }))], (it) => { account = it.value; drawBanner(); }) }),
         h("button", { class: "btn btn--primary", type: "button", disabled: busy || !chat ? true : null, onClick: start }, busy ? "Starting…" : [icon("send", 15), "Continue here in a new chat"]),
         chat ? armedButton({ label: "Delete", confirmLabel: "Confirm delete", variant: "ghost", arms, armKey: "synced:" + curId, onConfirm: remove }) : null));
@@ -71,7 +73,7 @@ export function createSyncedChatView({ getState, nav, refreshSynced = () => {}, 
     chat = { ...r.chat, syncedAt: (listRow() || {}).syncedAt || 0 }; drawHead(); drawBanner();
     if (!chat.messages.length) log.note("", "There are no messages to show in this chat yet.");
     else log.show(chat.messages);
-    if (chat.truncated) log.el.insertBefore(h("div", { class: "note" }, "Only the last " + chat.messages.length + " messages are shown."), log.el.firstChild);
+    if (chat.truncated) log.el.prepend(h("p", { class: "note synced-cap" }, "Only the last " + chat.messages.length + " messages are shown."));
   }
   return {
     el,

@@ -29,14 +29,15 @@ export interface CreateDeps {
   bad: (msg: string, code?: string) => Error;
   git: (args: string[], cwd: string) => Promise<string>; wtRoot: string; dirExists: (p: string) => boolean;
   creatable: () => string[]; defaultAccount: () => string; accountRows: () => { name: string; loggedIn?: boolean }[];
-  images: { checkedImages(images: unknown): Any[]; saveImages(id: string, images: unknown, already?: Any): string[]; withImages(files: string[], text: string): string };
+  images: { checkedImages(images: unknown): Any[]; saveImages(id: string, images: unknown, already?: Any): string[]; withImages(files: string[], text: string): string; adoptImages(id: string, files: string[]): string[] };
+  files: { resolve(chat: string, ids: unknown): string[]; adopt(tid: string, ids: unknown): string[]; withFiles(files: string[], body: string): string };
   serial: (id: string, fn: () => Promise<unknown>) => Promise<unknown>;
   watcherFor: (id: string) => Any; update: (w: Any) => void; need: (id: unknown, o?: { running?: boolean }) => { t: Any; w: Any };
   snapshotOf: (w: Any, limit: number) => { items: Any[] };
 }
 
 export function createCreate(d: CreateDeps) {
-  const { terms, home, projScan, projectOf, attachments, notes, earlierHistory, synced, log, now, bad, git, wtRoot, dirExists, images, serial } = d;
+  const { terms, home, projScan, projectOf, attachments, notes, earlierHistory, synced, log, now, bad, git, wtRoot, dirExists, images, serial, files: attached } = d;
   function cwdFor(m: Any): string {
     if (m.project != null && m.project !== "") { if (m.project === "~") return home; const p = projScan().find((x) => x.name === m.project); if (!p) throw bad("unknown project"); return p.path; }
     if (typeof m.cwd === "string" && m.cwd) {                         // never an arbitrary path: the home folder or inside a project Byx itself lists
@@ -60,12 +61,26 @@ export function createCreate(d: CreateDeps) {
     if (t) { try { if (typeof terms.remove === "function") terms.remove(t.id); else terms.kill(t.id); } catch (e) { log("terminal bridge: could not remove " + t.id + ": " + (e as Error).message); } if (attachments) { try { attachments.replaceScope("chat:" + t.id, []); } catch { /* nothing to undo */ } } }
     if (wt) { try { await git(["worktree", "remove", "--force", wt.dir], wt.top); } catch (e) { log("terminal bridge: could not remove the worktree " + wt.dir + ": " + String((e && ((e as Any).stderr || (e as Error).message)) || e).trim().slice(0, 150)); } try { await git(["branch", "-D", wt.branch], wt.top); } catch { /* the branch may not exist */ } }
   }
+  // Settings > Accounts > Sign in (signIn: true): a terminal that runs the account's CLI's own sign-in command in that account's folder (terminals: source "login"), in the
+  // home folder, with no first message. The person finishes the sign-in in its Terminal tab; Settings then reads which login the folder holds (v2/account-store.js).
+  function opSignIn(m: Any) {
+    const account = m.account ? String(m.account) : d.defaultAccount() || ""; if (!account || !d.creatable().includes(account)) throw bad("unknown account", "unknown_account");
+    if (ACC.kindOf(account) === "api") throw bad("a provider added in Settings has no sign-in of its own: its key is its login", "bad_request");
+    let t: Any;
+    try { t = terms.create({ cwd: home, name: String(m.name || "Sign in: " + ACC.label(account)).slice(0, 60), account, permissionMode: "default", login: true }); }
+    catch (e) { throw bad(String((e && (e as Error).message) || e).slice(0, 300), e && (e as Any).noRetry ? "bad_request" : "failed"); }
+    log("terminal bridge: sign-in terminal " + t.id + " for the account " + account);
+    const w = d.watcherFor(t.id); d.update(w);
+    return { type: "v2_term_created", terminal: JSON.parse(w.last), worktree: null };
+  }
   async function opCreate(m: Any) {
+    if (m.signIn === true) return opSignIn(m);
     const account = m.account ? String(m.account) : d.defaultAccount() || ""; if (account && !d.creatable().includes(account)) throw bad("unknown account", "unknown_account");
     const text = typeof m.text === "string" ? m.text.slice(0, 100000) : "";
     const checked = images.checkedImages(m.images);                         // refused before anything (a worktree, a terminal) exists
+    attached.resolve("new", m.files);                                       // New chat's uploads (bridge/files.ts): all there, or nothing is made
     const attach = Array.isArray(m.attach) ? m.attach.filter(A.validItem).slice(0, 200).map((i: Any) => ({ type: i.type, id: i.id, mode: i.mode })) : [];
-    let cwd = cwdFor(m), wt: Any = null, t: Any = null, files: string[] = []; const project = projectOf(cwd);
+    let cwd = cwdFor(m), wt: Any = null, t: Any = null, files: string[] = [], fpaths: string[] = []; const project = projectOf(cwd);
     // The images go to disk first (named "new-..." as the terminal has no id yet): a disk failure then costs nothing but the files.
     files = images.saveImages("new", null, checked);
     try {
@@ -75,10 +90,12 @@ export function createCreate(d: CreateDeps) {
       log("terminal bridge: new " + t.id + " " + cwd + (wt ? " (worktree " + wt.branch + ")" : ""));
       // This chat's own ticks, always written (an empty list too): a terminal id that is reused after a removal must not inherit the old chat's ticks.
       if (attachments) { try { attachments.replaceScope("chat:" + t.id, attach); } catch (e) { throw bad("could not save the attachments: " + String((e && (e as Error).message) || e).slice(0, 200), "failed"); } }
+      fpaths = attached.adopt(t.id, m.files);                               // last: the uploads move into the chat's own folder (all or nothing; a failure leaves them in New chat's)
+      files = images.adoptImages(t.id, files);                              // and the "new-..." images take the chat's id (removed with the chat, src/terminals/imagesDir.ts)
     } catch (e) { await undoCreate({ t, wt, files }); throw e; }
     // The first message: what is attached in front, then the image paths, then the text (v2/attach-notes.js decides what goes in front and what the chat is recorded as told).
-    const nc = notes.forNewChat(t, { project, text, files }), pre = nc.pre;
-    const body = images.withImages(files, text), first = body && pre ? pre + "\n\n" + body : body;
+    const nc = notes.forNewChat(t, { project, text, files: [...files, ...fpaths] }), pre = nc.pre;
+    const body = images.withImages(files, attached.withFiles(fpaths, text)), first = body && pre ? pre + "\n\n" + body : body;
     if (first.trim()) serial(t.id, () => terms.waitReady(t).then(() => terms.submit(t.id, first))).catch((e) => { nc.failed(); log("terminal bridge: " + t.id + ": first message not sent: " + String((e && e.message) || e).slice(0, 200)); });
     const w = d.watcherFor(t.id); d.update(w);
     return { type: "v2_term_created", terminal: JSON.parse(w.last), worktree: wt ? { branch: wt.branch, dir: wt.dir } : null };

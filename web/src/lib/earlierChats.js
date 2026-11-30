@@ -26,7 +26,7 @@ export function filterEarlierChats(list, q) {
  */
 export function sidebarEmptyNote({ q = "", heads = 0, others = 0, earlier = 0 } = {}) {
   if (heads || others || earlier) return "";
-  return q ? "Nothing matches " + q : "No chats yet. Start one with New session.";
+  return q ? "Nothing matches " + q : "No chats yet. Start one with New chat.";
 }
 
 /** "12 Nov 2026, 10:21" without a locale surprise: the same text for the same time everywhere. */
@@ -35,6 +35,16 @@ export function earlierWhen(ms) {
   const d = new Date(ms), mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()], p = (n) => String(n).padStart(2, "0");
   return d.getDate() + " " + mon + " " + d.getFullYear() + ", " + p(d.getHours()) + ":" + p(d.getMinutes());
 }
+
+/** The page header's month: "November" in the current year, "October 2025" for another year ("" without a time). */
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+export function earlierMonth(ms, now = Date.now()) {
+  if (!ms) return "";
+  const d = new Date(ms);
+  return MONTHS[d.getMonth()] + (d.getFullYear() === new Date(now).getFullYear() ? "" : " " + d.getFullYear());
+}
+/** The page header's sub line (spec 6.10): "Earlier chat · read only · November". */
+export const earlierSub = (row, now = Date.now()) => ["Earlier chat", "read only", earlierMonth(row && row.at, now)].filter(Boolean).join(" · ");
 
 /**
  * A tool call's arguments as the log shows them: { label, text }. The server sends a small object as it is, and a big one as a clipped JSON string

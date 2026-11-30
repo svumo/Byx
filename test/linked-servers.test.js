@@ -161,7 +161,7 @@ test("the machines provider: linked Servers as machines (connected, offline, rev
   const pr = L.createLinkedProvider({ shell, now: () => 42 });
   pr.start((l) => pushes.push(l)); await pr.refresh();
   const last = pushes.at(-1);
-  assert.deepEqual(last.map((m) => [m.id, m.status, m.level, m.version, m.lastSeen, m.baseUrl]), [["byx", "connected", 2, "1.3.0", 42, O], ["old", "revoked", 0, "", 0, "https://old.example.ts.net"]]);
+  assert.deepEqual(last.map((m) => [m.id, m.status, m.level, m.version, m.lastSeen, m.baseUrl]), [["byx", "connected", P.PROTOCOL_LEVEL, "1.3.0", 42, O], ["old", "revoked", 0, "", 0, "https://old.example.ts.net"]]);
   assert.deepEqual(last[0].chats, []); assert.equal(pr.entries().length, 3, "the waiting one is in entries, not in the machines");
   assert.equal(L.linkText({ ...pr.entries()[1] }), "Waiting for approval on pi · code AAA-BBB");
   assert.equal(L.linkText(last[1]), "This Server removed this device");
@@ -178,18 +178,32 @@ test("the machines provider: linked Servers as machines (connected, offline, rev
   pr.stop();
 });
 
-test("protocol levels and a dropped socket: a Server too new or too old says what to update (nothing works from here), a newer one that still serves this level works with a note; reconnecting, then offline until Retry", async () => {
-  const L = await load("linkedServers.js"), M = await load("machines.js");
-  const hello = (o) => ({ level: 2, minLevel: 1, version: "1.3.0", features: ["pairing", "sync"], ...o });
-  assert.deepEqual(L.levelWords(hello({}), "byx"), { problem: "", note: "" });
-  assert.match(L.levelWords(hello({ level: 4, minLevel: 3 }), "byx").problem, /^byx runs a newer version \(protocol level 4\) that no longer serves this app's level 2\. Update this app.*Local sessions are not affected/);
-  const older = L.levelWords(hello({ level: 1, features: ["pairing"] }), "byx"); assert.equal(older.problem, ""); assert.match(older.note, /older version \(protocol level 1, this app speaks 2\)/, "a Server from before Sync: it works, without what level 2 adds");
-  assert.match(L.levelWords(hello({ level: 0, minLevel: 0 }), "byx").problem, /too old to serve a linked device.*its own Web console still works/);
-  assert.match(L.levelWords(hello({ features: [] }), "byx").problem, /too old/, "no pairing: too old");
-  const newer = L.levelWords(hello({ level: 3 }), "byx"); assert.equal(newer.problem, ""); assert.match(newer.note, /newer version \(protocol level 3, this app speaks 2\)\. Its chats, status and New chat work from here/);
+test("a Linked Server is labelled with the name its hello gives (its host name), over the address label the link was stored under; a hello without one keeps that", async () => {
+  const L = await load("linkedServers.js");
   const { w, shell } = world();
   w.servers = [{ origin: O, name: "byx", state: "linked", since: 1, code: null }];
-  let answer = hello({ level: 4, minLevel: 3 });
+  w.hello = { ...P.hello({ version: "1.3.0", features: ["pairing"] }), name: "home-box" };
+  const pr = L.createLinkedProvider({ shell, now: () => 42 });
+  await pr.refresh(); assert.equal(pr.machines()[0].name, "home-box", "the Server's own name, as its hello gives it");
+  w.hello = P.hello({ version: "1.3.0", features: ["pairing"] }); await pr.refresh(O); assert.equal(pr.machines()[0].name, "home-box", "an older hello with no name: the last name it gave stays");
+  assert.equal(L.helloName({ name: "a\u0007b " + "x".repeat(80) }).length, 60); assert.equal(L.helloName({ name: 5 }), ""); assert.equal(L.helloName(null), "");
+  const fresh = L.createLinkedProvider({ shell, now: () => 42 }); await fresh.refresh(); assert.equal(fresh.machines()[0].name, "byx", "never named by the Server: the address label");
+  pr.stop(); fresh.stop();
+});
+
+test("protocol levels and a dropped socket: a Server too new or too old says what to update (nothing works from here), a newer one that still serves this level works with a note; reconnecting, then offline until Retry", async () => {
+  const L = await load("linkedServers.js"), M = await load("machines.js");
+  const C = L.CLIENT_LEVEL;      // the levels below are this app's own and the ones around it, so the test holds when the protocol level is raised
+  const hello = (o) => ({ level: C, minLevel: 1, version: "1.3.0", features: ["pairing", "sync"], ...o });
+  assert.deepEqual(L.levelWords(hello({}), "byx"), { problem: "", note: "" });
+  assert.match(L.levelWords(hello({ level: C + 2, minLevel: C + 1 }), "byx").problem, new RegExp("^byx runs a newer version \\(protocol level " + (C + 2) + "\\) that no longer serves this app's level " + C + "\\. Update this app.*Local sessions are not affected"));
+  const older = L.levelWords(hello({ level: 1, features: ["pairing"] }), "byx"); assert.equal(older.problem, ""); assert.match(older.note, new RegExp("older version \\(protocol level 1, this app speaks " + C + "\\)"), "a Server from before Sync: it works, without what the later levels add");
+  assert.match(L.levelWords(hello({ level: 0, minLevel: 0 }), "byx").problem, /too old to serve a linked device.*its own Web console still works/);
+  assert.match(L.levelWords(hello({ features: [] }), "byx").problem, /too old/, "no pairing: too old");
+  const newer = L.levelWords(hello({ level: C + 1 }), "byx"); assert.equal(newer.problem, ""); assert.match(newer.note, new RegExp("newer version \\(protocol level " + (C + 1) + ", this app speaks " + C + "\\)\\. Its chats, status and New chat work from here"));
+  const { w, shell } = world();
+  w.servers = [{ origin: O, name: "byx", state: "linked", since: 1, code: null }];
+  let answer = hello({ level: C + 2, minLevel: C + 1 });
   global.fetch = async (url) => (String(url).endsWith("/api/hello") ? json(200, answer) : String(url).endsWith("/ws-ticket") ? json(200, { ok: true, ticket: "ticket-0002" }) : json(200, { ok: true, servers: [], projects: [] }));
   const socks = [];
   global.WebSocket = class { constructor(u) { this.url = u; this.l = {}; socks.push(this); setImmediate(() => this.emit("open")); }
@@ -202,7 +216,7 @@ test("protocol levels and a dropped socket: a Server too new or too old says wha
   assert.deepEqual([list[0].status, M.statusText(list[0])], ["offline", "Version mismatch"]); assert.match(list[0].problem, /Update this app/);
   assert.match(M.startRefusal(list[0]), /Update this app/, "New chat there says the same");
   assert.equal(socks.length, 0, "no socket to a Server this app can't use, and its token is not asked for");
-  answer = hello({ level: 3 }); store.retry("byx"); await new Promise((r) => setTimeout(r, 20));
+  answer = hello({ level: C + 1 }); store.retry("byx"); await new Promise((r) => setTimeout(r, 20));
   assert.equal(list[0].status, "connected"); assert.match(list[0].note, /newer version/); assert.equal(list[0].chats.length, 1);
   // the socket drops: reconnecting (the last copies kept), tried again after each wait, then offline until Retry
   socks.at(-1).emit("close", { code: 1006 }); await new Promise((r) => setTimeout(r, 5));

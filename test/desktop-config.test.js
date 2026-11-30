@@ -22,8 +22,8 @@ test("the window loads the bundled Web console, never a dev server or a remote p
 });
 
 test("a CSP is set: own origin only, the engine on loopback, Linked Servers on *.ts.net only (spec 6), nothing else remote", () => {
-  // frame-src 'none' here; at start the shell swaps in the isolation frame's own origin and nothing else (main.rs context(), policy::csp_with_frame_src),
-  // because Tauri adds that origin only to default-src, which a frame-src overrides
+  // frame-src 'none' here; at start the shell swaps in the isolation frame's own origin and a Linked Server's pages on https://*.ts.net:* (ui/serverPage.js), nothing
+  // else (main.rs context(), policy::frame_sources, policy::csp_with_frame_src), because Tauri adds that origin only to default-src, which a frame-src overrides
   const csp = conf.app.security.csp;
   assert.equal(typeof csp, "string");
   const dir = Object.fromEntries(csp.split(";").map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
@@ -35,6 +35,8 @@ test("a CSP is set: own origin only, the engine on loopback, Linked Servers on *
   const main = rust("main.rs");
   assert.match(main, /\.build\(context\(\)\)/, "the app is built from the context whose frame-src names the isolation origin");
   assert.match(main, /tauri::Pattern::Isolation \{ schema, \.\. \} => policy::isolation_frame_src\(schema, cfg!\(windows\)\)/);
+  assert.match(main, /policy::csp_with_frame_src\(p, &policy::frame_sources\(&src\)\)/, "frame-src: the isolation frame and the Linked Servers' pages");
+  assert.match(rust("policy.rs"), /pub const LINKED_FRAME_SRC: &str = "https:\/\/\*\.ts\.net:\*";/, "a Server page frame is https on the tailnet only");
   for (const [k, v] of Object.entries(dir)) for (const src of v) {
     if (/^(https?|wss?):/.test(src)) assert.match(src, k === "connect-src" ? /^((https?|wss?):\/\/(127\.0\.0\.1|ipc\.localhost)(:\*)?|(https|wss):\/\/\*\.ts\.net:\*)$/ : /^(https?|wss?):\/\/(127\.0\.0\.1|ipc\.localhost)(:\*)?$/, k + " allows " + src);
     assert.notEqual(src, "*", k + " allows everything");
@@ -50,7 +52,7 @@ test("a CSP is set: own origin only, the engine on loopback, Linked Servers on *
 test("the main window's capability grants no Tauri or plugin API, only Byx's own allow-listed commands", () => {
   assert.deepEqual(conf.app.security.capabilities, ["default"]);
   assert.deepEqual(cap.windows, ["main"]);
-  assert.deepEqual(cap.permissions, ["allow-open-external", "allow-start-at-login", "allow-set-start-at-login", "allow-quit-app", "allow-window-control",
+  assert.deepEqual(cap.permissions, ["allow-open-external", "allow-start-at-login", "allow-set-start-at-login", "allow-quit-app", "allow-window-control", "allow-open-notify-settings",
     "allow-server-links", "allow-server-link-start", "allow-server-link-status", "allow-server-access-token", "allow-server-reconfirm", "allow-server-unlink"], "no plugin permission (autostart:*, dialog:*, ...) and nothing else");
   for (const p of cap.permissions) assert.ok(!/^(core|shell|fs|updater|http|dialog|notification|opener|process|os|clipboard|autostart)/.test(p), p);
   assert.equal(cap.remote, undefined, "no remote origin may call into the shell");
@@ -60,7 +62,7 @@ test("the main window's capability grants no Tauri or plugin API, only Byx's own
 test("the command allow-list is one list everywhere: policy.rs, build.rs, main.rs, the capability and the isolation hook", () => {
   const listOf = (src, re, what) => { const m = re.exec(src); assert.ok(m, what); return m[1].split(",").map((s) => s.trim().replace(/^"|"$/g, "")).filter(Boolean).sort(); };
   const policy = listOf(rust("policy.rs"), /pub const COMMANDS: \[&str; \d+\] = \[([^\]]*)\]/, "policy.rs COMMANDS");
-  assert.deepEqual(policy, ["open_external", "quit_app", "server_access_token", "server_link_start", "server_link_status", "server_links", "server_reconfirm", "server_unlink", "set_start_at_login", "start_at_login", "window_control"]);
+  assert.deepEqual(policy, ["open_external", "open_notify_settings", "quit_app", "server_access_token", "server_link_start", "server_link_status", "server_links", "server_reconfirm", "server_unlink", "set_start_at_login", "start_at_login", "window_control"]);
   assert.deepEqual(listOf(fs.readFileSync(path.join(tauri, "build.rs"), "utf8"), /\.commands\(&\[([^\]]*)\]\)/, "build.rs commands"), policy);
   assert.deepEqual(listOf(rust("main.rs"), /generate_handler!\[([^\]]*)\]/, "main.rs generate_handler!").map((c) => c.replace(/^linked::/, "")).sort(), policy, "the server_* commands are linked.rs's");
   assert.deepEqual(listOf(rust("linked.rs"), /pub const COMMANDS: \[&str; \d+\] = \[([^\]]*)\]/, "linked.rs COMMANDS"), policy.filter((c) => c.startsWith("server_")));
@@ -114,12 +116,12 @@ test("the isolation hook passes the allow-listed commands with their exact argum
   const msg = (cmd, payload) => ({ cmd, callback: 1, error: 2, payload, options: undefined });
   const ok = msg("open_external", { url: "https://github.com/openai/codex" });
   assert.equal(hook(ok), ok, "passed on unchanged");
-  for (const good of [msg("start_at_login", {}), msg("set_start_at_login", { on: true }), msg("set_start_at_login", { on: false }), msg("quit_app", {}), msg("window_control", { action: "minimize" }), msg("window_control", { action: "toggle_maximize" }), msg("window_control", { action: "close" }), msg("window_control", { action: "drag" }),
+  for (const good of [msg("start_at_login", {}), msg("set_start_at_login", { on: true }), msg("set_start_at_login", { on: false }), msg("quit_app", {}), msg("window_control", { action: "minimize" }), msg("window_control", { action: "toggle_maximize" }), msg("window_control", { action: "close" }), msg("window_control", { action: "drag" }), msg("open_notify_settings", {}),
     msg("server_links", {}), msg("server_link_start", { address: "box.example.ts.net", name: "Laptop" }), msg("server_link_status", { origin: "https://box.example.ts.net" }), msg("server_access_token", { origin: "https://box.example.ts.net", fresh: false }),
     msg("server_reconfirm", { origin: "https://box.example.ts.net", code: "123456" }), msg("server_unlink", { origin: "https://box.example.ts.net" })]) assert.equal(hook(good), good, good.cmd);
   for (const bad of [msg("open_external", { url: "http://example.com/" }), msg("open_external", { url: "file:///etc/passwd" }), msg("open_external", { url: "https://u:p@example.com/" }),
     msg("open_external", { url: "https://example.com/", extra: 1 }), msg("open_external", { url: ["https://example.com/"] }), msg("open_external", null), msg("open_external", { url: "https://localhost/" }), msg("open_external", { url: "https://127.0.0.1/" }), msg("open_external", { url: "https://tauri.localhost/" }),
-    msg("set_start_at_login", { on: "yes" }), msg("set_start_at_login", {}), msg("set_start_at_login", { on: true, x: 1 }), msg("quit_app", { now: true }), msg("start_at_login", null),
+    msg("set_start_at_login", { on: "yes" }), msg("set_start_at_login", {}), msg("set_start_at_login", { on: true, x: 1 }), msg("quit_app", { now: true }), msg("start_at_login", null), msg("open_notify_settings", { url: "x-apple.systempreferences:" }), msg("open_notify_settings", null),
     msg("window_control", { action: "fullscreen" }), msg("window_control", { action: "close", x: 1 }), msg("window_control", {}), msg("window_control", { action: ["close"] }), msg("plugin:window|start_dragging", {}), msg("plugin:window|close", {}),
     msg("server_links", { x: 1 }), msg("server_link_start", { address: "a" }), msg("server_link_status", { origin: 1 }), msg("server_access_token", { origin: "https://box.example.ts.net", fresh: "yes" }), msg("server_access_token", { origin: "https://box.example.ts.net" }),
     msg("server_reconfirm", { origin: "https://box.example.ts.net", code: 123456 }), msg("server_unlink", { origin: "x".repeat(5000) }), msg("server_unlink", null),
@@ -136,6 +138,12 @@ test("the Tauri CLI is pinned and the bundle carries the engine and node", () =>
   assert.deepEqual(conf.bundle.resources, { "../engine-dist/": "engine/", "../node/": "node/", "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md" });
   assert.equal(conf.version, "../../package.json", "one shared Byx version (spec 11)");
   for (const i of conf.bundle.icon) assert.ok(fs.existsSync(path.join(tauri, i)), i);
+  const mac = JSON.parse(fs.readFileSync(path.join(tauri, "tauri.macos.conf.json"), "utf8"));      // the Dock's own icon: a dark rounded square (macOS puts a bare glyph on a light plate, and the white C vanished); the PNGs, which the menu bar uses, stay transparent
+  for (const i of mac.bundle.icon) assert.ok(fs.existsSync(path.join(tauri, i)), "macos " + i);
+  assert.ok(mac.bundle.icon.includes("icons/macos/icon.icns") && !mac.bundle.icon.includes("icons/icon.icns"), "the Mac bundle takes the Dock icon");
+  const lin = JSON.parse(fs.readFileSync(path.join(tauri, "tauri.linux.conf.json"), "utf8"));      // Linux: the dark rounded square for the dock and app menu (128 px and up, the sizes a .desktop entry uses); 32 and 64 px stay transparent and come first (the window's own and the tray icon)
+  for (const i of lin.bundle.icon) assert.ok(fs.existsSync(path.join(tauri, i)), "linux " + i);
+  assert.equal(lin.bundle.icon[0], "icons/32x32.png", "the transparent icon stays first (tray)"); assert.ok(lin.bundle.icon.includes("icons/linux/icon.png"));
 });
 
 test("the bundled console has its static files: /v2 and /vendor/xterm come with the app, not from the engine", () => {

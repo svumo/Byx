@@ -25,9 +25,38 @@ export function siblingTerminals(terms, session) {
  */
 export const attachOffered = (session) => !!session && (!session.term || isTermId(session.id));
 
-/** Everything the panel needs for the open terminal in one call: { session, siblings }. `st` is the app state; null when the terminal is not in the list. */
+/**
+ * Every other terminal in the same folder as `session` for the Terminals tab (R10): the running ones first (newest first), then the stopped ones (newest first), at most `cap`.
+ * [{ id, name, pid, status, account }]; a stopped one has status "stopped" (the tab offers Resume for it).
+ */
+export function folderTerminals(terms, session, cap = 20) {
+  const cwd = session && slash(session.cwd); if (!cwd) return [];
+  const same = (terms || []).filter((t) => t && t.id !== session.id && isTermId(t.id) && slash(t.cwd) === cwd);
+  const newest = (a, b) => (b.createdAt || 0) - (a.createdAt || 0);
+  return [...same.filter(isLive).sort(newest), ...same.filter((t) => !isLive(t)).sort(newest)].slice(0, cap)
+    .map((t) => ({ id: t.id, name: t.title || t.name || "Claude terminal", pid: isLive(t) ? t.pid || null : null, status: isLive(t) ? t.status || "idle" : "stopped", account: t.account || "" }));
+}
+
+/** What the Process tab says about the account's sign-in, from what the terminal itself reports (needsLogin when the CLI shows its sign-in screen). */
+export const loginText = (t) => !t || !isLive(t) ? "" : t.needsLogin ? "Not signed in (open the Terminal tab)" : "Signed in";
+
+/** "Today 13:02 · up 7h 12m" (or the date for an older start). now: 0 leaves the "up" part out (a stopped terminal). "" when the start is not known. */
+export function startedText(started, now = 0) {
+  if (!started) return "";
+  const d = new Date(started), today = new Date(now || Date.now());
+  const hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const day = d.toDateString() === today.toDateString() ? "Today " + hm : d.toLocaleDateString([], { day: "numeric", month: "short" }) + " " + hm;
+  return now && now >= started ? day + " · up " + upFor(now - started) : day;
+}
+/** 45 s -> "45s", 7 min -> "7m", 7 h 12 min -> "7h 12m", 2 days 3 h -> "2d 3h". */
+export function upFor(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  return d ? d + "d " + (h % 24) + "h" : h ? h + "h " + (m % 60) + "m" : m ? m + "m" : s + "s";
+}
+
+/** Everything the panel needs for the open terminal in one call: { session, siblings, folder, login }. `st` is the app state; null when the terminal is not in the list. */
 export function terminalPanelData(st, id) {
   const t = ((st && st.v2terms) || []).find((x) => x && x.id === id), session = termAsSession(t);
   if (!session) return null;
-  return { session, siblings: siblingTerminals(st.v2terms, session) };
+  return { session, siblings: siblingTerminals(st.v2terms, session), folder: folderTerminals(st.v2terms, session), login: loginText(t) };
 }

@@ -12,7 +12,8 @@ const { createGate } = require("./gate");
 const { createEarlierHistory } = require("./earlier-history");
 const { createLibrary } = require("./library");
 const { createChatStarter } = require("./chat-start");
-const { scanProjects, createProject } = require("./projects");
+const { scanRoots, createProject } = require("./projects");
+const { isInside } = require("./paths");
 const { createServers } = require("./servers");
 const { readBody, sendJson, replyError, needPost } = require("./http-kit");
 const { createRouter } = require("./src/http/router.ts");      // the route table (src/http/router.ts)
@@ -50,6 +51,7 @@ const clients = new Set();
 const shellClients = new Set();
 const bcastTo = (set, o) => { const s = JSON.stringify(o); let n = 0; for (const c of set) if (c.readyState === 1) { c.send(s); n++; } return n; };      // -> how many sockets it reached
 const bcast = (o) => bcastTo(clients, o);
+const bcastLogin = (login, o) => bcastTo([...clients].filter((c) => c.byxLogin === String(login || "").toLowerCase()), o);      // only that login's sockets (a paired device's are its owner's): v2_sidebar_archived
 const ACC = require("./accounts");                       // the accounts a terminal can be started on (accounts.js): BYX_ACCOUNTS, data/accounts.json, or one default account on ~/.claude
 // Where Byx keeps its own state (terminals.json, settings.json, push subscriptions, the audit log). BYX_DATA overrides it, for tests and for a second copy.
 const DATA = DIRS.data;
@@ -117,15 +119,20 @@ const SERVERS = createServers({
 const LIBRARY = createLibrary(process.env.BYX_LIBRARY || path.join(HOME, "byx-library"));
 let libCache = { at: 0, v: null };
 const libScan = () => { if (Date.now() - libCache.at > 10000) libCache = { at: Date.now(), v: LIBRARY.scan() }; return libCache.v; };
-// Git repos under the projects root, offered as projects in the new-chat picker and the Projects tab. BYX_PROJECTS overrides the root (default ~/Documents/github).
-const PROJECTS_ROOT = DIRS.projects;
+// Git repos under the project folders (Settings › Project folders, project-folders.js), offered as projects in the new-chat picker and the Projects tab.
+// The list starts as the old single root: BYX_PROJECTS (then locked as the first folder), else the per-OS guess (src/platform/dirs.ts). Extra projects (repos picked
+// for a new chat outside every folder) are listed with them. "+" on Projects makes its new folder in the first folder (the guess when the list is empty).
+const FOLDERS = require("./project-folders").createProjectFolders({ file: path.join(DATA, "project-folders.json"), envRoot: process.env.BYX_PROJECTS || "",
+  guess: (() => { try { return PLAT.defaultDirs({ ...process.env, BYX_PROJECTS: "" }, { root: __dirname }).projects; } catch { return DIRS.projects; } })(), home: HOME, log: LOG.scoped("projects") });
+const projectsRoot = () => FOLDERS.roots()[0] || DIRS.projects;
 const WT_ROOT = process.env.BYX_WT_ROOT || OWN.worktrees;      // Byx's own worktrees for chats (v2/terminal-bridge.js): its worktrees are never listed as projects, even inside the projects root
 const MCP_FILE = process.env.BYX_MCP || OWN.mcp;      // the MCP servers list (mcp.js): ~/.byx/mcp.json on a Server, <data>/mcp.json on the desktop profile
 let projCache = { at: 0, v: [] };
-const projScan = () => { if (Date.now() - projCache.at > 5000) projCache = { at: Date.now(), v: scanProjects(PROJECTS_ROOT, { skip: [WT_ROOT] }) }; return projCache.v; };
+const projScan = () => { if (Date.now() - projCache.at > 5000) projCache = { at: Date.now(), v: scanRoots(FOLDERS.roots(), { skip: [WT_ROOT], home: HOME, extras: FOLDERS.extras() }) }; return projCache.v; };
 // ---- Terminals: real interactive `claude` sessions in pseudo-terminals Byx owns (terminals.js; the v2 console is web/src/ui/termView.js).
 // Done-detection and replies come from Claude Code hooks, not screen scraping. New chats are made through the console's own v2_term_create message (v2/terminal-bridge.js).
 const { createTerminals } = require("./terminals");
+const { imagesDirOf } = require("./src/terminals/imagesDir.ts");      // chat images: <data>/term-images, the folder the bridge saves to (not the terminals' store folder)
 // The account table (accounts.js over src/accounts/store.ts) is one snapshot that Settings swaps whole. Nothing here keeps a copy of its lists: each user below
 // asks for them when it needs them (ACC.claudeIds(): the Claude config folders outside sessions are looked for on; ACC.chatIds(): the accounts a chat can be started on).
 ACC.subscribe((next, prev) => log("accounts: " + prev.ids.length + " -> " + next.ids.length + " (table " + next.version + ")"));
@@ -142,7 +149,7 @@ const LIVEBROWSER = require("./v2/livebrowser").createLiveBrowser({
   audit, log: LOG.scoped("browser"),
 });
 // A chat's address and key for it are in an owner-only file (file), rewritten once listening: a chat tmux kept alive across a restart then reaches this Byx (B13). Port 0 is no address yet.
-const TERMS = createTerminals({ browserMcp: (id, file) => LIVEBROWSER.mcpFor(id, { url: () => boundPort ? "http://127.0.0.1:" + boundPort : "", file, script: path.join(__dirname, "scripts", "browser-mcp.js") }), browserForget: (id) => LIVEBROWSER.forget(id), dataDir: TERMS_DIR, env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
+const TERMS = createTerminals({ browserMcp: (id, file) => LIVEBROWSER.mcpFor(id, { url: () => boundPort ? "http://127.0.0.1:" + boundPort : "", file, script: path.join(__dirname, "scripts", "browser-mcp.js") }), browserForget: (id) => LIVEBROWSER.forget(id), dataDir: TERMS_DIR, imagesDir: imagesDirOf(DATA), env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
   sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; return r && r.kind === "api" ? [] : later("shared").mcpFlags(c.kind, c.id); } });
 built.terms = TERMS;
 // Settings > Accounts (v2/account-store.js): add, rename and remove the logins of Claude Code, Copilot and Codex. Writes data/accounts.json, then rebuilds the table.
@@ -258,13 +265,13 @@ const bcastV2 = SYNC_OUT ? (o) => { if (o && (o.type === "v2_term_state" || o.ty
 const syncRecordOf = (id) => { const t = /^t\d{1,8}$/.test(id) ? TERMS.get(id) : null; return t && t.sid ? { cli: syncKind(t.account), sid: t.sid } : null; };      // "Also delete the copy on my Servers" (v2/sync-out.js)
 // ---- v2 console server pieces (v2/): attach model, skill discovery, per-person settings, push, files. Additive: nothing above depends on it.
 const V2 = require("./v2").createV2({
-  dataDir: DATA, termsDir: TERMS_DIR, home: HOME, projScan, bcast: bcastV2, sendJson, writeAllowed, earlierHistory: EARLIERHIST,
+  dataDir: DATA, termsDir: TERMS_DIR, home: HOME, projScan, bcast: bcastV2, bcastLogin, sendJson, writeAllowed, earlierHistory: EARLIERHIST,
   termAccounts: () => ACC.claudeIds(), createAccounts: () => ACC.chatIds(), defaultAccount: () => ACC.defaultId(),      // terminal bridge (uses `terminals` below) and web push
   terminals: TERMS, changelogFile: process.env.BYX_CHANGELOG || undefined,
   customProviders: CUSTOM,                                                               // Settings: providers added by the person (/api/v2/custom-providers)
   sharedSetup: SHARED,
   accountStore: ACCOUNT_STORE,                                                           // Settings: the logins of Claude Code, Copilot and Codex (/api/v2/logins)
-  clis: DESKTOP ? require("./src/desktop/clis.ts").createCliCheck() : null,              // Byx Desktop's first run: which CLIs are on PATH (/api/v2/clis); a Server has none
+  clis: require("./src/desktop/clis.ts").createCliCheck(),              // which CLIs are on PATH (/api/v2/clis): Byx Desktop's first run, and New chat's "CLIs on this Server" list
   liveBrowser: LIVEBROWSER,                                                              // the Browser tab (v2_web_* ws messages)
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state
   panic: PROFILE === "desktop" ? null : (o) => panicNow(o),                              // Security screen: "Cut off access" (v2/security.js); the desktop profile shows the audit log only
@@ -290,17 +297,31 @@ built.v2 = V2;
 const VERSION = frontVersion(PUB);      // the front-end's version, once at startup (src/http/version.ts); a deploy restarts the server and so changes it
 const sendList = (res, status, o) => { res.statusCode = status; res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("X-Content-Type-Options", "nosniff"); return res.end(JSON.stringify(o)); };
 // The protocol hello (src/protocol.ts): this engine's protocol level, the oldest client level it serves, the Byx version and its features. The same on /ws (its first message).
-const HELLO = PROTOCOL_HELLO({ version: require("./package.json").version, features: PAIRED ? ["pairing", ...(SYNC_ENV_OFF ? [] : ["sync"])] : [] });
+// name (a Server only): its own name, the host name's first label, so a linked Byx Desktop labels it as the Server calls itself (lib/linkedServers.js helloName). An extra field, so no new level.
+const HELLO = { ...PROTOCOL_HELLO({ version: require("./package.json").version, features: PAIRED ? ["pairing", ...(SYNC_ENV_OFF ? [] : ["sync"])] : [] }), ...(PAIRED && String(PLAT.hostname() || "").split(".")[0] ? { name: String(PLAT.hostname()).split(".")[0].slice(0, 60) } : {}) };
 const ROUTES = createRouter([
   { path: "/ver", handler: (req, res) => { res.setHeader("Cache-Control", "no-store"); res.end(VERSION); } },
   { path: "/api/hello", handler: (req, res) => sendJson(res, 200, { ok: true, ...HELLO }) },     // a Server: the allowed login only (a Desktop asks before it is paired; gate.js); desktop: the local gate
   { prefix: "/api/v2/", handler: (req, res, url) => V2.handleApi(req, res, url) },                 // after the identity and step-up gates above
-  { path: "/api/projects", methods: ["GET"], wrongMethod: "empty", handler: (req, res) => sendList(res, 200, { ok: true, root: PROJECTS_ROOT, projects: projScan() }) },
+  { path: "/api/projects", methods: ["GET"], wrongMethod: "empty", handler: (req, res) => sendList(res, 200, { ok: true, root: projectsRoot(), roots: FOLDERS.roots(), projects: projScan() }) },
   { path: "/api/projects/new", write: true, handler: (req, res) => {      // "+" on Projects in the sidebar: a new folder under the projects root, git-initialised
     readBody(req, { limit: 2000 }).then((m) => {
-      const r = createProject(PROJECTS_ROOT, m && m.name);
+      const r = createProject(projectsRoot(), m && m.name);
       if (r.ok) projCache = { at: 0, v: [] };
       sendJson(res, r.ok ? 200 : 400, r);
+    }, (e) => replyError(res, e));
+  } },
+  // Settings › Project folders: GET the folders and extra projects; POST { op, path } with op add-root, remove-root, add-extra (New chat's "Add as a project" too:
+  // a git repo outside every folder) or remove-extra. The folder check (exists, a folder, not the disk's root, not ~/Library) is projects.js checkFolder.
+  { path: "/api/projects/folders", methods: ["GET"], wrongMethod: "next", handler: (req, res) => sendJson(res, 200, { ok: true, ...FOLDERS.view(), projects: projScan() }) },
+  { path: "/api/projects/folders", write: true, handler: (req, res) => {
+    readBody(req, { limit: 4000 }).then((m) => {
+      const op = m && m.op, p = m && m.path;
+      const r = op === "add-root" ? FOLDERS.addRoot(p) : op === "remove-root" ? FOLDERS.removeRoot(p) : op === "remove-extra" ? FOLDERS.removeExtra(p)
+        : op === "add-extra" ? FOLDERS.addExtra(p, { listed: (dir) => projScan().some((x) => isInside(dir, x.path)) }) : { ok: false, error: "unknown op" };
+      if (r.ok) projCache = { at: 0, v: [] };
+      const projects = r.ok ? projScan() : undefined, picked = r.ok && r.path ? projects.find((x) => isInside(r.path, x.path)) || null : undefined;
+      sendJson(res, r.ok ? 200 : 400, r.ok ? { ...r, ...FOLDERS.view(), projects, ...(picked !== undefined ? { project: picked } : {}) } : r);
     }, (e) => replyError(res, e));
   } },
   { path: "/api/library", methods: ["GET"], wrongMethod: "empty", handler: (req, res) => { const out = libScan(); sendList(res, out.ok === false ? 404 : 200, out); } },
@@ -409,6 +430,7 @@ tws.on("connection", (ws, req) => {
   ws.on("message", (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (!GATE.wsAllowed(req, m, "term-ws")) return;           // keystrokes need the per-session CSRF token (SG-3); resize and the like do not
+    if (GATE.deviceWs(req, m, "term-ws")) return;             // a Read only device: no keystroke, no resize (gate.js audits it); Full control: audited, then on
     if (!PROTOCOL.checkClient(m, "term-ws").ok) return;       // not an object, an unknown type, or a field of the wrong kind: dropped, as an unknown type always was
     if (m.type === "in" && typeof m.data === "string") TERMS.write(id, m.data, { person: true });     // the person typing in the raw Terminal tab: the bridge never pastes an attachment note over a half-typed draft
     else if (m.type === "resize") TERMS.resize(id, m.cols, m.rows);
@@ -418,6 +440,7 @@ tws.on("connection", (ws, req) => {
 
 wss.on("connection", (ws, req) => {
   const login = String((req && req.headers["tailscale-user-login"]) || "").toLowerCase();
+  ws.byxLogin = login;
   clients.add(ws);
   if (DESKTOP && GATE.fromShell(req)) { shellClients.add(ws); ws.on("close", () => shellClients.delete(ws)); if (SYNC_OUT) SYNC_OUT.kick("shell"); }      // the shell is there again: Sync can get its tokens
   holdDeviceSocket(ws, req);
@@ -431,6 +454,7 @@ wss.on("connection", (ws, req) => {
     if (SHELL_TOKENS && m && m.type === "desktop_sync_token") { if (shellClients.has(ws)) SHELL_TOKENS.onMessage(m); return; }      // a Sync token from the shell (sync-desktop.js), only from the shell's own socket
     if (m && m.type === "hello") { if (clientTooOld(m.level)) { reply({ type: "hello", ok: false, error: "this client's protocol level is too old for this Server: update it", ...HELLO }); ws.close(4426, "client too old"); } return; }
     if (!GATE.wsAllowed(req, m, "ws")) return reply({ type: "v2_denied", ...(m.rid !== undefined ? { rid: m.rid } : {}), ok: false, error: "forbidden: reload the page and try again" });   // SG-3: no valid token, nothing happens
+    { const no = GATE.deviceWs(req, m, "ws"); if (no) return reply({ type: "v2_denied", ...(m.rid !== undefined ? { rid: m.rid } : {}), ok: false, code: no.code, error: no.error }); }      // a paired device's scope (gate.js): Read only changes nothing; Full control is audited with its name
     const chk = PROTOCOL.checkClient(m, "ws");                 // after the token (SG-3): a forged message is refused before its shape is looked at
     if (!chk.ok && chk.why !== "unknown_type") { const no = PROTOCOL.refusal(m, chk); if (no) reply(no); return; }     // a known type with a field of the wrong kind gets its family's error; not an object: nothing
     delete m.csrf;     // an unknown type goes on as before (the bridge answers an unknown v2_term_* with its error)

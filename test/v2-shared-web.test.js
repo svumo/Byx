@@ -27,3 +27,29 @@ test("MCP lines name the tools that get a server; importing is offered only for 
   assert.deepEqual(importable({ enabled: true, sources: { instructions: true }, accounts: acc }), []);
   assert.deepEqual(importable({ enabled: false, sources: {}, accounts: acc }), []);
 });
+
+test("while off, Shared setup leads with why to turn it on and one Turn on button (recommended); on, it says what it does", async () => {
+  const path = require("path"), { pathToFileURL } = require("url"), dom = require("./helpers/mini-dom.js");
+  const restore = dom.install(), prevFetch = globalThis.fetch, posted = [];
+  let view = { ok: true, enabled: false, accounts: [], sources: {}, mcp: { servers: [], file: "mcp.json" }, items: {}, dir: "/tmp/shared" };
+  globalThis.fetch = async (url, o = {}) => {
+    if (o.method === "POST") { if (String(url).includes("csrf")) return { ok: true, status: 200, json: async () => ({ token: "t" }) }; posted.push(JSON.parse(o.body)); view = { ...view, enabled: true }; return { ok: true, status: 200, json: async () => view }; }
+    return { ok: true, status: 200, json: async () => (String(url).includes("csrf") ? { token: "t" } : view) };
+  };
+  try {
+    const { createSharedSetup } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "sharedSetup.js")).href);
+    const s = createSharedSetup(); s.update();
+    for (let i = 0; i < 20 && !s.el.querySelector(".sh-pitch"); i++) await new Promise((r) => setTimeout(r, 5));
+    const pitch = s.el.querySelector(".sh-pitch");
+    assert.ok(pitch, "the pitch shows while off");
+    assert.match(pitch.textContent, /Recommended/);
+    assert.match(pitch.textContent, /never touches a login/, "the safety words stay, as a reason to try it");
+    const on = pitch.querySelector(".btn--primary, .btn.pri");
+    assert.ok(on, "one primary button"); assert.equal(on.textContent, "Turn on shared setup");
+    on.dispatchEvent(dom.makeEvent("click"));
+    for (let i = 0; i < 40 && !posted.length; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(posted.find((b) => b.op === "set"), { op: "set", enabled: true });
+    for (let i = 0; i < 40 && s.el.querySelector(".sh-pitch"); i++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(s.el.querySelector(".sh-pitch"), null, "on: the pitch is gone");
+  } finally { globalThis.fetch = prevFetch; restore(); }
+});

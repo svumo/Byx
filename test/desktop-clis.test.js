@@ -1,6 +1,6 @@
 // Byx Desktop's first run, the engine side (src/desktop/clis.ts, GET /api/v2/clis): which of claude, codex and copilot are on this computer and their versions. It only looks:
 // a batch shim is never run, a binary is run as `<bin> --version` without a shell in a scrubbed environment, nothing is installed, and no path leaves the engine.
-// The route exists on the desktop profile only; a Server answers 404.
+// The route exists on both profiles: Desktop's first run, and a Server's "CLIs on this Server" list (behind the Server's sign-in like every route).
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
@@ -89,7 +89,13 @@ test("GET /api/v2/clis on the desktop profile: found with the version, not found
   assert.ok(!r.body.includes(d) && !r.body.includes(desk.home), "no path leaves the engine");
   assert.equal((await request(desk.port, "GET", "/api/v2/clis?fresh=1", app)).status, 200);
   assert.equal((await request(desk.port, "GET", "/api/v2/clis", { origin: "tauri://localhost" })).status, 403, "behind the launch secret like every route");
+  assert.ok(r.json.os === "win" || r.json.os === "unix", "the engine says its own OS family, for the install command");
   const srv = await startServer(t, { prefix: "byx-clis-s-" });
-  assert.equal((await request(srv.port, "GET", "/api/v2/clis", ID)).status, 404, "a Server has no first run");
+  const s = await request(srv.port, "GET", "/api/v2/clis", ID);
+  assert.equal(s.status, 200, "a Server lists its own CLIs too");
+  assert.deepEqual(s.json.clis.map((c) => c.kind), ["claude", "codex", "copilot"]);
+  assert.equal(s.json.os, process.platform === "win32" ? "win" : "unix");
+  assert.ok(!s.body.includes(srv.home || "/nonexistent-home"), "no path leaves the Server either");
+  assert.notEqual((await request(srv.port, "GET", "/api/v2/clis", {})).status, 200, "not without the Server's sign-in");
   assert.equal((await request(srv.port, "GET", "/api/v2/logins", ID)).status, 200, "(the same caller reaches the Server's other routes)");
 });

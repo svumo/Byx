@@ -5,9 +5,24 @@
 // Saved per browser (localStorage). Two or more windows (or one window with two or more chats) = the split view; fewer = the normal single chat.
 import { isTermId } from "./termData.js";
 import { isRemoteId } from "./machines.js";
+import { statusOf, relTime, baseName } from "./group.js";
+import { chatProject, projName, projColor } from "./projColor.js";
+import { accountColor } from "./accounts.js";
 
 // A chat a window can hold: a terminal on this computer, or a chat on a Linked Server (lib/machines.js remoteId; only kept while Server switching is on: app.js prunes the rest).
-const isChatId = (id) => isTermId(id) || isRemoteId(id);
+const isChatId = (id) => isTermId(id) || isRemoteId(id) || !!panelOf(id);
+
+// ---- Panel windows (owner feedback 2026-11-29): a panel tab (Context, Browser, Terminals, Files, Process) dragged out of a split window's tab row opens as a window
+// of its own, the way a details panel tab opens as its own pane in one chat. Such a window holds a panel ref "<chat id>:<tab>" in place of a chat: it moves, merges,
+// closes and saves like any chat tab (every rule below takes it), shows only that panel of its chat, and goes when its chat goes or the chat hides that tab (prune).
+// Only a terminal chat on this computer has panels (a Linked Server's chat shows its Chat tab only).
+const PANEL_RE = /^(t\d{1,8}):(context|web|terminals|files|process)$/;
+/** The ref of chat `id`'s panel `tab` as a window holds it, or "" when that chat has no such panel. */
+export const panelRef = (id, tab) => (PANEL_RE.test(id + ":" + tab) ? id + ":" + tab : "");
+/** A panel ref -> { id: its chat, tab }; anything else -> null. */
+export function panelOf(ref) { const x = typeof ref === "string" ? PANEL_RE.exec(ref) : null; return x ? { id: x[1], tab: x[2] } : null; }
+/** The chat a window entry stands for: a panel ref's chat, else the id itself (what the page's route names). */
+export const chatOf = (id) => { const p = panelOf(id); return p ? p.id : id; };
 
 export const MUX_MAX = 4;          // windows
 export const TAB_MAX = 8;          // chats in one window
@@ -59,8 +74,8 @@ export const saveMux = (m) => JSON.stringify({ ids: m.ids, groups: groupsOf(m).m
 
 /** The split view is showing: two or more windows, or one window with two or more chats behind tabs. */
 export function isMulti(m) { if (!m) return false; const gs = groupsOf(m); return gs.length >= 2 || (gs.length === 1 && gs[0].chats.length >= 2); }
-export const tabOf = (m, id) => (m.tabs && TAB_IDS.includes(m.tabs[id]) ? m.tabs[id] : "chat");
-export const setTab = (m, id, tab) => (!allIds(m).includes(id) || !TAB_IDS.includes(tab) || tabOf(m, id) === tab ? m : { ...m, tabs: { ...m.tabs, [id]: tab } });
+export const tabOf = (m, id) => { const p = panelOf(id); if (p) return p.tab; return m.tabs && TAB_IDS.includes(m.tabs[id]) ? m.tabs[id] : "chat"; };      // a panel window always shows its panel
+export const setTab = (m, id, tab) => (!allIds(m).includes(id) || panelOf(id) || !TAB_IDS.includes(tab) || tabOf(m, id) === tab ? m : { ...m, tabs: { ...m.tabs, [id]: tab } });
 
 /**
  * Open `id` in a window of its own beside what is open. `current` is the chat the page shows now (it becomes the first window when nothing is split yet).
@@ -87,6 +102,17 @@ export function addTab(m, id, toId = m.focus) {
   if (g.chats.length >= TAB_MAX) g.chats[g.chats.indexOf(g.active)] = id; else g.chats.push(id);
   g.active = id;
   return build(m, gs, { focus: id });
+}
+
+/**
+ * The tab "+" popover's Open (spec 6.4): `id` as another tab of the window holding `into` (the focused one by default). From one chat on screen (no split yet,
+ * `current` is that chat) it makes one window holding both, `id` showing. An open chat just comes forward.
+ */
+export function openTab(m, id, current = "", into = "") {
+  if (!isChatId(id)) return m;
+  if (isMulti(m)) return addTab(m, id, into || m.focus);
+  if (!isChatId(current) || current === id) return m;
+  return build({ ...m, tree: null, tabs: {} }, [{ u: current, chats: [current, id], active: id }], { focus: id });
 }
 
 /** Bring an open chat's tab forward in its window. */
@@ -119,10 +145,14 @@ export function closeTab(m, id) {
   return { mux: next, last: next.focus };
 }
 
-/** Chats whose terminal no longer exists are closed. -> { mux, last } like close(). */
-export function prune(m, live) {
+/**
+ * Chats whose terminal no longer exists are closed, and so are their panel windows. hiddenOf(chat id): the panel tabs that chat hides (lib/panelTabs.js); a panel
+ * window of a hidden tab closes too. -> { mux, last } like close().
+ */
+export function prune(m, live, hiddenOf = () => []) {
+  const gone = (id) => { const p = panelOf(id); return p ? !live.includes(p.id) || hiddenOf(p.id).includes(p.tab) : !live.includes(id); };
   let cur = m, last = "";
-  for (const id of allIds(m)) if (!live.includes(id) && allIds(cur).includes(id)) { const r = closeTab(cur, id); cur = r.mux; last = r.last; if (!isMulti(cur)) break; }
+  for (const id of allIds(m)) if (gone(id) && allIds(cur).includes(id)) { const r = closeTab(cur, id); cur = r.mux; last = r.last; if (!isMulti(cur)) break; }
   return { mux: cur, last };
 }
 
@@ -178,7 +208,8 @@ export function mergeWindow(m, id, toId) {
 
 /** The page's route now points at `routeId`. An open chat (showing or behind a tab): it comes forward and takes focus. Another chat while split: it opens as a new tab of the focused window. */
 export function follow(m, routeId) {
-  if (!isMulti(m) || !isChatId(routeId)) return m;
+  if (!isMulti(m) || !isChatId(routeId) || panelOf(routeId)) return m;
+  if (panelOf(m.focus) && chatOf(m.focus) === routeId) return m;      // a panel window took focus: the route names its chat, which stays where it is
   return addTab(m, routeId, m.focus);
 }
 
@@ -263,6 +294,21 @@ export function openAt(m, id, toId, side) {
   const r = build(m, gs, { focus: id });
   return { ...r, tree: placeBeside(layoutOf(r), g.u, uOf(r, toId), side) };
 }
+/**
+ * A panel tab dragged out of a window's tab row (or picked in its "Move this tab to" menu): chat `id`'s panel `tab` opens as a window of its own on `side` of the
+ * window holding `toId` (side "": a tab of that window, before the chat `before`). The same rules as a chat dropped there (openAt, addTab, moveTab): open
+ * already, it moves; all windows taken, it becomes a tab of that window. hidden: the tabs this chat hides (a hidden tab never opens). A window of that chat that
+ * was showing the tab goes back to Chat (the tab now has its own window). Refused: the same state.
+ */
+export function openPanel(m, id, tab, toId, side = "", { hidden = [], before = null } = {}) {
+  const ref = panelRef(id, tab);
+  if (!ref || hidden.includes(tab) || !isMulti(m) || !uOf(m, toId) || ref === toId) return m;
+  const r = side ? openAt(m, ref, toId, side) : uOf(m, ref) ? moveTab(m, ref, toId, before) : addTab(m, ref, toId);
+  if (r === m) return m;
+  if (r.tabs && r.tabs[id] === tab) { const tabs = { ...r.tabs }; delete tabs[id]; return { ...r, tabs }; }
+  return r;
+}
+
 /** Drag a chat tab onto a side of a window: it opens in a window of its own there (a lone tab moves its whole window). All windows taken: refused. */
 export function splitTabAt(m, id, nearId, side) {
   const gs = groupsOf(m), from = gs.find((g) => g.chats.includes(id));
@@ -272,6 +318,33 @@ export function splitTabAt(m, id, nearId, side) {
   if (r === m) return m;
   const nu = uOf(r, id), tu = uOf(r, nearId);
   return { ...r, tree: placeBeside(layoutOf(r), nu, tu, side) };
+}
+
+// ---- what a window and the tab "+" popover show (spec 6.4, concept #split)
+
+/** The popover's Recent list: at most this many chats (build choice: 6, as the concept). */
+export const POP_RECENT = 6;
+const POP_RANK = { needs: 0, running: 1 };
+/**
+ * The chats the tab "+" popover offers under Recent: every chat row (lib/termData.js termRows, plus Linked Server rows) not open in a window yet,
+ * needs-you first, then working, then the rest, newest first in each; at most `max`. -> [{ id, s, title, status, when }].
+ */
+export function popRecent(rows, taken = [], { max = POP_RECENT, now = Date.now() } = {}) {
+  const at = (s) => s.lastAt || s.started || 0, rank = (st) => (st in POP_RANK ? POP_RANK[st] : 2);
+  return (rows || []).filter((s) => s && s.id && !taken.includes(s.id)).map((s) => ({ s, st: statusOf(s) }))
+    .sort((a, b) => rank(a.st) - rank(b.st) || at(b.s) - at(a.s)).slice(0, Math.max(0, max))
+    .map(({ s, st }) => ({ id: s.id, s, title: s.name || "Chat", status: st, when: st === "needs" ? "needs you" : st === "running" ? "working" : at(s) ? relTime(at(s), now) : "" }));
+}
+
+/**
+ * The end of a window's panel tab row (concept .mmeta): the chat's project tag and its account chip. s: the terminal summary (v2terms) or chat row.
+ * -> { project: { name, color } | null, account: { id, color } | null }. A chat outside every project shows its folder's name.
+ */
+export function winMeta(s) {
+  if (!s) return { project: null, account: null };
+  const cp = chatProject(s), name = cp ? cp.name : projName(s.cwd || "") || baseName(s.cwd || "");
+  const acc = s.account || s.acc || "";
+  return { project: name ? { name, color: projColor(cp ? cp.key : s.cwd || "") } : null, account: acc ? { id: acc, color: accountColor(acc) } : null };
 }
 
 /** Where a dropped window goes: `over` is the window under the pointer, `after` is true in its right half. -> the id to put it before (null = last). */
