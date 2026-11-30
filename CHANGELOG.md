@@ -4,6 +4,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-11-30
+
 ### Fixed
 - **A fresh computer, three rough edges (found on a new macOS VM).** Settings › Accounts no longer offers **Sign in** for GitHub Copilot or OpenAI Codex when its CLI is not installed (it could only fail with "copilot executable not found"): the tool shows as **Not installed** with its official install command (with **Copy**) and **Check again**, which looks again without a restart; an account you added for it stays, without Sign in until the tool is there. New chat (and the split window's quick new chat) no longer offers a Copilot or Codex account whose CLI is missing (`installed: false` in `/api/v2/accounts`). Byx Desktop's **System notifications** is now a real on/off switch, kept in settings (`notify.system`): off, the app shows no notifications at all; the choices of what notifies show while it is on. A note under it says the system has its own say and where to allow Byx, with **Open notification settings** on macOS and Windows (a new shell command, `open_notify_settings`, that opens a fixed page per OS). The **Memory** page on a computer with no memory store says what Memory is and offers **Create the memory store**, which makes the folder (`~/byx-memory`, or `BYX_MEMORY`) with a git repo in it (`POST /api/v2/claude-memory/create`), instead of "the memory store was not found on this host".
 
@@ -170,6 +172,7 @@ First release of Byx, a web remote control for your own Claude Code terminals. W
 - Left out on purpose: workflows, scheduled or headless runs, account pooling or switching, usage and sign-in polling, and deploy scripts. See [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
 - No CI is shipped. Run `npm test` locally.
 
+[1.4.0]: https://github.com/svumo/Byx/releases/tag/v1.4.0
 [1.3.0]: https://github.com/svumo/Byx/releases/tag/v1.3.0
 [1.2.0]: https://github.com/svumo/Byx/releases/tag/v1.2.0
 [1.1.1]: https://github.com/svumo/Byx/releases/tag/v1.1.1
