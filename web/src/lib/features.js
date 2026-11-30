@@ -17,6 +17,30 @@ export const SWITCH_ON_KEY = "byx.v2.servers.privateOn";
 /** The switch's state from a storage (localStorage): on only when it was switched on. @param {{ getItem(k: string): string | null } | null | undefined} storage */
 export function privateSwitchOn(storage) { try { return !!storage && storage.getItem(SWITCH_ON_KEY) === "1"; } catch { return false; } }
 
+/**
+ * Settings › Servers, in the desktop app: the per-Server switch "Show this Server's extra features" (off by default, kept in this browser by the Server's address).
+ * Drawn only for a Linked Server whose hello names a private capability (offersPrivate); with it off nothing of those features shows for that Server.
+ */
+export const SERVER_SWITCH_KEY = "byx.v2.servers.extrasOn";
+/** @param {{ getItem(k: string): string | null } | null | undefined} storage @returns {string[]} */
+function switchedOn(storage) { try { const v = storage ? JSON.parse(storage.getItem(SERVER_SWITCH_KEY) || "[]") : []; return Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, 50) : []; } catch { return []; } }
+/** Is this Server's switch on? @param {{ getItem(k: string): string | null } | null | undefined} storage @param {string} origin */
+export const serverSwitchOn = (storage, origin) => typeof origin === "string" && !!origin && switchedOn(storage).includes(origin);
+/** Turn one Server's switch on or off. @param {{ getItem(k: string): string | null, setItem(k: string, v: string): void } | null | undefined} storage @param {string} origin @param {boolean} on */
+export function setServerSwitch(storage, origin, on) {
+  if (!storage || typeof origin !== "string" || !origin) return;
+  const rest = switchedOn(storage).filter((o) => o !== origin);
+  try { storage.setItem(SERVER_SWITCH_KEY, JSON.stringify(on ? [...rest, origin] : rest)); } catch { /* no storage: it stays off */ }
+}
+/** Does a Server whose hello names these features offer any private one (so its switch is drawn)? @param {unknown} features */
+export const offersPrivate = (features) => PRIVATE_FEATURES.some((n) => featureOn(n, { features, mode: "server" }));
+/** A Linked Server's address: the provider's origin, or a lib/machines.js machine's baseUrl. @param {{ origin?: string, baseUrl?: string } | null | undefined} m */
+export const serverOrigin = (m) => (m ? String(m.origin || m.baseUrl || "") : "");
+/** Still linked (not removed by its Server, not a request waiting): the provider's state, or a lib/machines.js machine's status. @param {{ state?: string, status?: string } | null | undefined} m */
+export const serverLinked = (m) => !!m && (m.state ? m.state === "linked" && m.status !== "revoked" : m.status !== "revoked");
+/** The gate ctx of one Linked Server on Byx Desktop: its own capabilities, linked, and its own switch. @param {any} m @param {any} storage */
+export const serverGate = (m, storage) => gateCtx({ features: m ? m.features : [], mode: "desktop", linked: serverLinked(m), switchOn: serverLinked(m) && serverSwitchOn(storage, serverOrigin(m)) });
+
 /** Feature names that only a private engine reports. */
 export const PRIVATE_FEATURES = Object.freeze(["workflows", "tasks", "move", "usage"]);
 /** Feature names that public Byx has natively. */

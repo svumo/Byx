@@ -29,8 +29,9 @@ import { createPanelTabsSettings } from "./settingsPanelTabs.js";
 
 // switching: { get(), set(on) } in Byx Desktop only (app.js), else null: the Linked Servers switch (Server switching, lib/machines.js), off by default.
 // serverRows: a private build's rows under each Linked Server (ui/linkedServers.js); public Byx passes none.
+// extras: Byx Desktop's per-Server switch for a Server's extra features (ui/linkedServers.js extras; app.js), else null.
 // panelTabs: { tp, existing } (app.js): the Panel tabs card under General (ui/settingsPanelTabs.js), which tabs a new chat shows; none = no card.
-export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined, serverRows = [], panelTabs = null }) {
+export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined, serverRows = [], panelTabs = null, extras = null }) {
   const navEl = h("nav", { class: "snav", "aria-label": "Settings sections" });
   const slot = h("div", { class: "set-slot" }), linkSlot = h("div", { class: "set-linkslot" });
   const main = h("div", { class: "set-main" }, slot, linkSlot);
@@ -48,7 +49,7 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   // Byx Desktop only: Link a Server and the Linked Servers (ui/linkedServers.js, R18 redraws it); a Server's own console has none
   const modeAtStart = (fixedMode || transportMode()) === "desktop" ? "desktop" : "server";
   let lastSt = /** @type {any} */ (null);
-  const links = modeAtStart === "desktop" ? desktopLinks() : null, linked = links ? createLinkedServers({ ...links, serverRows, onChange: () => { if (lastSt) api.update(lastSt); } }) : null;
+  const links = modeAtStart === "desktop" ? desktopLinks() : null, linked = links ? createLinkedServers({ ...links, serverRows, extras, onChange: () => { if (lastSt) api.update(lastSt); } }) : null;
   const security = createSecurity({ mode: modeAtStart, links: () => (links ? links.provider.entries().map((e) => ({ name: e.name || "", origin: e.origin, state: e.state })) : []), workflows: () => featureOn("workflows", gate) });
   const usage = modeAtStart === "server" && ws && bus ? createUsage({ ws, bus, ...(nav ? { nav } : {}) }) : null;      // Server usage: the Web console only (spec 2)
   let version = "", helloAsked = false;

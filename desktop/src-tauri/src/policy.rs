@@ -107,6 +107,14 @@ pub fn isolation_frame_src(schema: &str, windows: bool) -> Option<String> {
     Some(if windows { format!("http://{schema}.localhost") } else { format!("{schema}:") })
 }
 
+/// The frames the window may show besides the isolation frame: a Linked Server's own pages (the console's ui/serverPage.js), on that Server's https tailnet
+/// address only. They are cross-origin to the app, so they get no command (the capability names no remote origin), and the navigation lock still keeps the
+/// window itself on the app's own origin.
+pub const LINKED_FRAME_SRC: &str = "https://*.ts.net:*";
+
+/// The window's frame-src sources: the isolation frame's origin, then the Linked Servers' pages.
+pub fn frame_sources(isolation: &str) -> String { format!("{isolation} {LINKED_FRAME_SRC}") }
+
 /// The window's CSP with its frame-src set to `src` alone: tauri.conf.json's frame-src (`'none'`) is replaced, every other directive kept. Tauri
 /// itself adds the isolation origin only to default-src, which a frame-src overrides, so without this the isolation frame cannot load.
 pub fn csp_with_frame_src(csp: &str, src: &str) -> String {
@@ -438,6 +446,7 @@ mod tests {
         assert_eq!(out, "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; frame-src http://isolation-x.localhost");
         assert_eq!(out.matches("frame-src").count(), 1, "frame-ancestors is a different directive and stays");
         assert_eq!(csp_with_frame_src("default-src 'self'", "a:"), "default-src 'self'; frame-src a:");
+        assert_eq!(frame_sources("http://isolation-x.localhost"), "http://isolation-x.localhost https://*.ts.net:*", "a Linked Server's pages, https on the tailnet only");
     }
 
     #[test]

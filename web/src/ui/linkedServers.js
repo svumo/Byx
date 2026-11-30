@@ -5,6 +5,8 @@
 //   Linked: one row per Server (address, version, its state), the "Sync Local chats to it" switch (asks to confirm before it goes on, today's rule:
 //   ui/sidebarMachines.js confirmSync), and a private build's own rows (serverRows: its switch for the Server's private features), each only when that Server reports the
 //   capability (lib/features.js featureOn with the Server's features, spec 4). Public Byx passes none, so its bundle carries no trace of them.
+//   Byx Desktop's own row for a Server whose hello names a private capability (lib/features.js offersPrivate): "Show this Server's extra features", off by default,
+//   one switch per Server (extras). Its words never name a feature: once it is on, the names are the Server's own (lib/serverPages.js), as the sidebar shows them.
 //   A Linked Server reads Connected, Can't reach it now, the 30-day re-confirm (a code box: a fresh code from THAT Server's authenticator), or
 //   "This Server removed this device" with Link again. Unlink forgets it here only (the Server's own list is changed in its Sign-in and security).
 // Everything from a Server (names, codes, words) goes in as text nodes. No token or key ever reaches this page's storage.
@@ -13,7 +15,7 @@ import { byxText } from "../lib/brand.js";
 import { card, item, switchEl, pill } from "../components.js";
 import { createLinkFlow, linkText } from "../lib/linkedServers.js";
 import { syncNeedsConfirm, syncText } from "../lib/machines.js";
-import { featureOn } from "../lib/features.js";
+import { featureOn, offersPrivate, serverSwitchOn, setServerSwitch } from "../lib/features.js";
 import { confirmSync } from "./sidebarMachines.js";
 
 /** The words of the time left on a pairing request: "4:12 left". @param {number} ms */
@@ -25,9 +27,12 @@ export const linkStepNo = (s) => (!s || !s.step || s.step === "error" || s.step 
 /**
  * serverRows: [{ gate, row(m, redraw) }] rows a private build adds under a Linked Server; each is drawn only when featureOn(gate) holds for that Server's own capabilities.
  * @param {{ shell: import("../lib/linkedServers.js").Shell, provider: ReturnType<typeof import("../lib/linkedServers.js").createLinkedProvider>, onChange?: () => void, now?: () => number,
- *   serverRows?: { gate: string, row: (m: any, redraw: () => void) => Node | null }[] }} o
+ * extras: the desktop app's per-Server switch for a Server's extra features: storage (localStorage), changed(origin, on), shown(origin) -> the names of the pages that Server
+ * shows here now (lib/serverPages.js), sidebarOn() -> is "Show Servers in the sidebar" on (where they show). null: no such row.
+ *   serverRows?: { gate: string, row: (m: any, redraw: () => void) => Node | null }[],
+ *   extras?: { storage: any, changed: (origin: string, on: boolean) => void, shown?: (origin: string) => string[], sidebarOn?: () => boolean } | null }} o
  */
-export function createLinkedServers({ shell, provider, onChange = () => {}, now = () => Date.now(), serverRows = [] }) {
+export function createLinkedServers({ shell, provider, onChange = () => {}, now = () => Date.now(), serverRows = [], extras = null }) {
   const el = h("div", { class: "set-sec ls" });
   let deviceName = "", address = "", name = "", nameTouched = false, err = "", busy = "", adding = false, codeAt = 0, tick = 0;
   /** @type {import("../lib/linkedServers.js").LinkStep | null} */ let step = null;
@@ -85,6 +90,14 @@ export function createLinkedServers({ shell, provider, onChange = () => {}, now 
         confirmSync(m, (o) => { if (o.images !== !!m.sync.images && provider.setImages) provider.setImages(m.id, o.images); provider.setSync(m.id, true, o); });
       } });
       out.push(item("Sync Local chats to it", m.sync.on ? syncText(m) : "Copies this computer's chats to " + m.name + ", one way.", sw));
+    }
+    // the Server's extra features (its hello names a private capability): one switch for that Server, off by default
+    if (extras && m.state === "linked" && !revoked && offersPrivate(m.features)) {
+      const on = serverSwitchOn(extras.storage, m.origin), names = on && extras.shown ? extras.shown(m.origin) : [];
+      const sw = switchEl({ checked: on, label: "Show " + m.name + "'s extra features in this app", onChange: (v) => { setServerSwitch(extras.storage, m.origin, v); extras.changed(m.origin, v); draw(); onChange(); } });
+      const hint = !on ? m.name + " offers extra features of its own. On: they show in this app's sidebar under " + m.name + "'s name, and open as " + m.name + "'s own pages. Off (the default): nothing of them shows here."
+        : extras.sidebarOn && !extras.sidebarOn() ? "On. They show once Show Servers in the sidebar (below) is on." : names.length ? "On. Showing " + names.join(", ") + " from " + m.name + "." : "On. Waiting for " + m.name + " to list them.";
+      out.push(item("Show this Server's extra features", hint, sw));
     }
     // a private build's rows: the Server's own capability decides (as on its own Web console), never this app's engine
     if (m.state === "linked" && !revoked) for (const x of serverRows) if (featureOn(x.gate, { features: m.features, mode: "server" })) { const r = x.row(m, () => { draw(); onChange(); }); if (r) out.push(r); }

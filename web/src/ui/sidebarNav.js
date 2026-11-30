@@ -1,6 +1,8 @@
 // The sidebar's destinations (ui/sidebar.js): Fleet with its badge ("N live · M working", or amber "N need you"), Library and Memory, and the handle
 // under them that tucks the list away (its height is kept in this browser). Security moved to Settings (spec 6.9). Entries that only a private engine has
 // come in through `extra` and each shows only when lib/features.js featureOn() says so (spec 4): public Byx passes none.
+// Byx Desktop: a Linked Server's own pages (st.serverNav, lib/serverPages.js serverNav: already through featureOn for that Server and its switch) come after them,
+// each with the Server's own name for it and its badge (amber for "need").
 import { h, clear } from "../lib/dom.js";
 import { isLive, statusOf } from "../lib/group.js";
 import { navHeight, dragNav } from "../lib/layout.js";
@@ -60,6 +62,16 @@ export function createSidebarNav({ extra = [] } = {}) {
     return badge ? h("div", { class: "nav-wrap" }, link, badge) : link;
   }
 
+  // A Linked Server's page: its name, which Server when pages of several show, and its badge (its own link, to the badge's page).
+  function serverItem(x, route) {
+    const on = route.dest === "srv" && route.id === x.machine && route.sub === x.page;
+    const link = h("a", { class: "nav-item nav-item--srv" + (on ? " on" : ""), href: x.href, title: x.title, "aria-current": on ? "page" : null }, h("span", { class: "nav-label" }, x.label), x.sub ? h("span", { class: "nav-sub" }, x.sub) : null);
+    const b = x.badge;
+    if (!b) return link;
+    return h("div", { class: "nav-wrap" }, link, h("a", { class: "nbadge" + (b.kind ? " nbadge--live" : ""), href: x.badgeHref || x.href, "data-kind": b.kind || null, title: b.text + " · " + x.title, "aria-label": b.text + ". Open " + x.title },
+      b.kind ? h("span", { class: "dot", style: { background: b.kind === "need" ? "var(--warn)" : "var(--live)" } }) : null, b.text));
+  }
+
   /** The destinations on screen: the public ones, with each private one the gate allows put before the one it names (or first). */
   const entries = (st) => {
     const list = NAV.slice();
@@ -68,7 +80,7 @@ export function createSidebarNav({ extra = [] } = {}) {
   };
   // Rebuilt on every draw: the badge counts the live chats. The saved height is applied against what the list holds now (it can be more or fewer rows than when it was saved).
   function draw(st, route) {
-    const keepTop = navEl.scrollTop; clear(navEl); entries(st).forEach((n) => navEl.append(navItem(n, st, route)));
+    const keepTop = navEl.scrollTop; clear(navEl); entries(st).forEach((n) => navEl.append(navItem(n, st, route))); (st.serverNav || []).forEach((x) => navEl.append(serverItem(x, route)));
     if (!gdrag) { const m = navMetrics(); paintNav(m.full ? navHeight(navSaved, m.min, m.full) : navSaved); navEl.scrollTop = keepTop; }
   }
   return { navEl, navGrip, draw };

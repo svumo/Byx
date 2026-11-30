@@ -202,6 +202,10 @@ export function parseRoute(hash) {
   if (first === "new") return { dest: "sessions", id: null, draft: true, project: q.get("project") || "", ...(q.get("fresh") ? { fresh: q.get("fresh") } : {}) };
   const sub = Object.prototype.hasOwnProperty.call(MOVED_TO_SETTINGS, first) ? /** @type {Record<string, string>} */ (MOVED_TO_SETTINGS)[first] : "";
   if (sub) { return { dest: "settings", id: null, draft: false, project: "", sub, redirect: "#/settings/" + sub }; }      // #/security: Approvals and audit (spec 6.9)
+  if (first === "srv") {      // a Linked Server's own page in Byx Desktop (lib/serverPages.js): #/srv/<machine>/<page>, ?to=<that page's route> for its badge's target
+    let id = null, sub = ""; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; sub = parts[2] ? decodeURIComponent(parts[2]) : ""; } catch { /* a bad escape: no page */ }
+    return { dest: "srv", id, draft: false, project: "", sub, ...(q.get("to") ? { to: String(q.get("to")) } : {}) };
+  }
   const dests = ["sessions", "earlier", "synced", "fleet", "library", "memory", "settings", "changelog"];
   const dest = dests.includes(first) ? first : "sessions";
   if (dest === "earlier" || dest === "synced") { let id = null; try { id = parts[1] ? decodeURIComponent(parts[1]) : null; } catch { /* a bad escape: no chat */ } return { dest, id, draft: false, project: "" }; }   // an earlier chat, or a record a Byx Desktop synced (both read-only)

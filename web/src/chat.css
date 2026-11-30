@@ -452,3 +452,13 @@ pre code { background: none; padding: 0; }
 .tevent-t { flex: none; font-size: 11px; opacity: .7; font-variant-numeric: tabular-nums; }
 .tevent--stop .tevent-pill { color: color-mix(in srgb, var(--err) 75%, var(--tx3)); }
 .tevent--cmd .tevent-pill b { font-family: var(--mono); }
+
+/* A Linked Server's own page in Byx Desktop (ui/serverPage.js): its header, then that Server's page in a frame filling the rest; a chat action's sheet (openServerSheet) */
+.srvpage { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.srvpage-body { flex: 1 1 auto; min-height: 0; display: flex; }
+.srvpage-frame { flex: 1 1 auto; width: 100%; min-height: 0; border: 0; background: var(--bg0); }
+.srvpage-none { margin: 24px auto; max-width: 420px; }
+.modal--srvsheet { width: min(720px, 100%); height: min(640px, 100%); }
+.modal--srvsheet .sheet-body { flex: 1 1 auto; padding: 0; display: flex; min-height: 0; }
+.srvsheet { flex: 1 1 auto; display: flex; min-height: 0; }
+.rchat-act { margin-left: auto; }

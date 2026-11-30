@@ -41,7 +41,9 @@ import { transportMode } from "./lib/transport.js";
 import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteIds, pendingRemoteIds, isRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
 import { createMockProvider } from "./lib/machinesMock.js";
 import { desktopLinks, engineSyncPrefs, OLD_SYNC_KEY } from "./lib/linkedServers.js";
-import { gateCtx, privateSwitchOn } from "./lib/features.js";
+import { gateCtx, privateSwitchOn, serverOrigin } from "./lib/features.js";
+import { createServerPages, serverNav, chatActions, ROUTE as SERVER_PAGE } from "./lib/serverPages.js";
+import { createServerPage, openServerSheet } from "./ui/serverPage.js";
 import { createRemoteChat } from "./ui/remoteChat.js";
 import { createMachineToasts } from "./ui/machineToasts.js";
 import { createConnBar } from "./ui/connBar.js";
@@ -69,6 +71,7 @@ export function start(root) {
 
   const store = createStore({
     route: parseRoute(location.hash), earlierChats: [], synced: { devices: [], records: [] }, projects: [], servers: [], attach: {}, terms: {},
+    serverPages: {},      // Byx Desktop: each switched-on Linked Server's own pages, by its address (lib/serverPages.js)
     v2terms: [], termAccounts: [], termModes: [], termMax: 0, termsLoaded: false,   // Claude terminals from the terminal bridge (v2_term_*); `terms` above is Fleet's GET /api/terminals. Chats are exactly these terminals (termRows(v2terms) where a screen wants chat rows); earlierChats is the read-only history
     mux: readMux(ls.get("byx.v2.mux", "")),             // the split view: which chats are open side by side (lib/mux.js), kept per browser
     panelTabs: readPanelTabs(ls.get(PANEL_TABS_KEY, "")),   // which panel tabs each chat shows (lib/panelTabs.js): saved on the server per login like the sidebar, cached here for the first paint
@@ -188,6 +191,13 @@ export function start(root) {
   // New session's "where" chip on a Linked Server (ui/newChat.js): the chat starts there
   // One connected Server's chats for a chat view on it (lib/linkedServers.js session); null while switching is off or for the dev flag's made-up Servers
   const sessionOf = (id) => (machines && machines.session ? machines.session(id) : null);
+  // A Linked Server's own pages (lib/serverPages.js): asked of each Server whose switch is on in Settings › Servers; they open as that Server's page in a frame (ui/serverPage.js),
+  // which gets the device's access token for that Server from the shell (tokenFor) and nothing else.
+  const tokenFor = (origin, fresh) => { const l = desktopLinks(); return l ? l.shell.accessToken(origin, !!fresh) : Promise.reject(new Error("not in the desktop app")); };
+  const srvPages = createServerPages({ sessionOf, storage: localStorage, onChange: (got) => store.set({ serverPages: got }) });
+  let pagesFor = null;
+  store.subscribe((st) => { const list = st.switching ? st.machines : []; if (list !== pagesFor) { pagesFor = list; srvPages.update(list); } });
+  const serverSheet = (m, a) => (term) => openServerSheet({ machine: m, action: a, term, tokenFor, nav, onChanged: (o) => srvPages.refresh(o), theme: resolved });
   const remoteStart = (id, ask) => (machines ? machines.startChat(id, ask) : Promise.resolve({ ok: false, error: "Server switching is off." }));
   // Open beside from a toast: beside the chat on screen, else beside the last chat you had open (else it just opens)
   const besideLast = (id) => { const last = ls.get("byx.v2.last", ""), cur = curChat() || (isTermId(last) && store.get().v2terms.some((t) => t.id === last) ? last : ""); if (!cur) nav(hashOf(id)); else go(hashOf(id), muxOpen(store.get().mux, id, cur)); };
@@ -208,7 +218,7 @@ export function start(root) {
   // The sidebar footer shows the account you are acting as: the open terminal chat's own, else the one new chats start on.
   const viewState = () => {
     const st = store.get();
-    return { ...st, gate: gateCtx({ features: st.features, mode: st.mode, linked: st.linked, switchOn: privateSwitchOn(localStorage) }), sessions: chatRows(st), account: viewAccount({ routeId: st.route.id, terms: st.v2terms, own: null, fallback: accountOrDefault(ls.get("byx.v2.account", "")) }) };
+    return { ...st, gate: gateCtx({ features: st.features, mode: st.mode, linked: st.linked, switchOn: privateSwitchOn(localStorage) }), sessions: chatRows(st), serverNav: st.switching ? serverNav(st.machines, st.serverPages, localStorage) : [], account: viewAccount({ routeId: st.route.id, terms: st.v2terms, own: null, fallback: accountOrDefault(ls.get("byx.v2.account", "")) }) };
   };
   // the sidebar's right-click "move to project": the server keeps it with the chat and tells every page (v2_term_state)
   const setChatProject = async (id, project) => {
@@ -247,12 +257,17 @@ export function start(root) {
     memory: createClaudeMemory(),
     changelog: createChangelog(),
     soon: createPlaceholder(),
+    srv: createServerPage({ getState: () => store.get(), tokenFor, storage: localStorage, onChanged: (o) => srvPages.refresh(o), nav, theme: resolved }),      // a Linked Server's own page (Byx Desktop)
     // a chat on a Linked Server (Server switching): connected, the same chat view as a chat here, pointed at that Server through the paired device's token and tickets
     remote: createRemoteChat({ getState: () => store.get(), onSplit: besideMenu, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, nav, onTogglePanel, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel),
-      setStats: (id, stats) => { const k = "remote|" + id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ remoteStatsAt: Date.now() }); } } }),
+      setStats: (id, stats) => { const k = "remote|" + id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ remoteStatsAt: Date.now() }); } },
+      chatActions: (mid) => { const st = store.get(), m = machineOf(st.machines, mid); return m ? chatActions(m, st.serverPages, localStorage).map((a) => ({ id: a.id, label: a.label, run: serverSheet(m, a) })) : []; } }),
     settings: createSettings({ getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }),
       panelTabs: { tp: tabPrefs, existing: () => store.get().v2terms.map((t) => t.id) },
-      switching: switchingAvailable(transportMode()) ? { get: () => ls.get(SWITCH_KEY, "") === "1", set: (v) => { ls.set(SWITCH_KEY, v ? "1" : "0"); applySwitching(); } } : null }),
+      switching: switchingAvailable(transportMode()) ? { get: () => ls.get(SWITCH_KEY, "") === "1", set: (v) => { ls.set(SWITCH_KEY, v ? "1" : "0"); applySwitching(); } } : null,
+      extras: switchingAvailable(transportMode()) ? { storage: localStorage, sidebarOn: () => ls.get(SWITCH_KEY, "") === "1",
+        changed: () => { pagesFor = null; store.set({ serverPagesAt: Date.now() }); },      // the store's subscriber asks (or drops) that Server's pages again
+        shown: (origin) => { const st = store.get(); return serverNav((st.machines || []).filter((m) => serverOrigin(m) === origin), st.serverPages, localStorage).map((x) => x.label); } } : null }),
   };
   // The accent lives on the server per login (so phone and desktop match); localStorage stays as the first-paint fallback.
   function setSidebar(next, save) {
@@ -352,7 +367,7 @@ export function start(root) {
     connBar.update(st); linkBar.update(st);
     const r = st.route;
     if (r.redirect) { location.replace(r.redirect); return; }      // a destination that moved (#/security is Settings › Approvals and audit): the address bar follows, then this draws again
-    let key = r.dest === "sessions" ? (r.draft ? "fresh" : "term") : r.dest === EARLIER_ROUTE ? "earlier" : r.dest === SYNCED_ROUTE ? "synced" : r.dest === "settings" ? "settings" : r.dest === "changelog" ? "changelog" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "memory" ? "memory" : "soon";      // Server usage and Security are Settings sections (spec 6.9)
+    let key = r.dest === SERVER_PAGE ? "srv" : r.dest === "sessions" ? (r.draft ? "fresh" : "term") : r.dest === EARLIER_ROUTE ? "earlier" : r.dest === SYNCED_ROUTE ? "synced" : r.dest === "settings" ? "settings" : r.dest === "changelog" ? "changelog" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "memory" ? "memory" : "soon";      // Server usage and Security are Settings sections (spec 6.9)
     // Sessions with no terminal chosen (or an id that is not a terminal, such as an old bookmark): open the one you had last, else the first live one, else the new-chat screen.
     if (key === "term" && st.switching && isRemoteId(r.id)) key = "remote";      // a chat on a Linked Server
     if (key === "term" && !isTermId(r.id) && st.termsLoaded) {

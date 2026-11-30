@@ -22,8 +22,8 @@ test("the window loads the bundled Web console, never a dev server or a remote p
 });
 
 test("a CSP is set: own origin only, the engine on loopback, Linked Servers on *.ts.net only (spec 6), nothing else remote", () => {
-  // frame-src 'none' here; at start the shell swaps in the isolation frame's own origin and nothing else (main.rs context(), policy::csp_with_frame_src),
-  // because Tauri adds that origin only to default-src, which a frame-src overrides
+  // frame-src 'none' here; at start the shell swaps in the isolation frame's own origin and a Linked Server's pages on https://*.ts.net:* (ui/serverPage.js), nothing
+  // else (main.rs context(), policy::frame_sources, policy::csp_with_frame_src), because Tauri adds that origin only to default-src, which a frame-src overrides
   const csp = conf.app.security.csp;
   assert.equal(typeof csp, "string");
   const dir = Object.fromEntries(csp.split(";").map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
@@ -35,6 +35,8 @@ test("a CSP is set: own origin only, the engine on loopback, Linked Servers on *
   const main = rust("main.rs");
   assert.match(main, /\.build\(context\(\)\)/, "the app is built from the context whose frame-src names the isolation origin");
   assert.match(main, /tauri::Pattern::Isolation \{ schema, \.\. \} => policy::isolation_frame_src\(schema, cfg!\(windows\)\)/);
+  assert.match(main, /policy::csp_with_frame_src\(p, &policy::frame_sources\(&src\)\)/, "frame-src: the isolation frame and the Linked Servers' pages");
+  assert.match(rust("policy.rs"), /pub const LINKED_FRAME_SRC: &str = "https:\/\/\*\.ts\.net:\*";/, "a Server page frame is https on the tailnet only");
   for (const [k, v] of Object.entries(dir)) for (const src of v) {
     if (/^(https?|wss?):/.test(src)) assert.match(src, k === "connect-src" ? /^((https?|wss?):\/\/(127\.0\.0\.1|ipc\.localhost)(:\*)?|(https|wss):\/\/\*\.ts\.net:\*)$/ : /^(https?|wss?):\/\/(127\.0\.0\.1|ipc\.localhost)(:\*)?$/, k + " allows " + src);
     assert.notEqual(src, "*", k + " allows everything");

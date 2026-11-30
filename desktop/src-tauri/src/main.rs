@@ -296,9 +296,9 @@ fn on_engine_event(app: &AppHandle, ev: engine::Event, tray_only: bool) {
     }
 }
 
-/// The app's context with the window CSP's frame-src narrowed to the isolation frame's own origin (policy::csp_with_frame_src). tauri.conf.json says
-/// frame-src 'none'; the frame's schema is made at build time and is known only here, so this swaps in exactly that origin and nothing else. If the
-/// schema cannot be read, frame-src stays 'none' (the isolation frame, and so every command, then fails closed).
+/// The app's context with the window CSP's frame-src narrowed to the isolation frame's own origin and the Linked Servers' pages (policy::frame_sources,
+/// policy::csp_with_frame_src). tauri.conf.json says frame-src 'none'; the frame's schema is made at build time and is known only here, so this swaps in exactly
+/// that origin and https://*.ts.net:* and nothing else. If the schema cannot be read, frame-src stays 'none' (the isolation frame, and so every command, then fails closed).
 fn context() -> tauri::Context<tauri::Wry> {
     let mut ctx = tauri::generate_context!();
     let src = match ctx.pattern() {
@@ -307,7 +307,7 @@ fn context() -> tauri::Context<tauri::Wry> {
     };
     if let Some(src) = src {
         let sec = &mut ctx.config_mut().app.security;
-        if let Some(tauri::utils::config::Csp::Policy(p)) = sec.csp.as_mut() { *p = policy::csp_with_frame_src(p, &src); }
+        if let Some(tauri::utils::config::Csp::Policy(p)) = sec.csp.as_mut() { *p = policy::csp_with_frame_src(p, &policy::frame_sources(&src)); }
     }
     ctx
 }

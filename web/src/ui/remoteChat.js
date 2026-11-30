@@ -33,8 +33,10 @@ export const readOnlyText = (s) => (s && s.access() === "read" ? "Read only: " +
  * retry(id): ask the machine's provider to reconnect now. pairAgain(): open Link a Server (Settings); null leaves the button out.
  * sessionOf(machine id): that Server's chats (lib/machines.js session); without one (the dev flag's made-up Servers) a connected chat shows where it runs, as before.
  * nav, onTogglePanel, panelOpen, setStats: as ui/termView.js takes them (a chat id it navigates to is that Server's: it becomes "<machine>~<id>").
+ * chatActions(machine id): the actions that Server offers on its chats and may show here (lib/serverPages.js chatActions: its own words), each [{ id, label, run(term) }],
+ * drawn in the strip over the banners. The desktop app only; none by default.
  */
-export function createRemoteChat({ getState, compact = false, onSplit = null, retry = () => {}, pairAgain = null, sessionOf = null, nav = (hash) => { location.hash = hash; }, onTogglePanel = () => {}, panelOpen = () => false, setStats = () => {} }) {
+export function createRemoteChat({ getState, compact = false, onSplit = null, retry = () => {}, pairAgain = null, sessionOf = null, nav = (hash) => { location.hash = hash; }, onTogglePanel = () => {}, panelOpen = () => false, setStats = () => {}, chatActions = () => [] }) {
   const head = h("header", { class: "chat-head" }), banner_ = h("div", { class: "rchat-banners tbanners" }), body = h("div", { class: "chat-body rchat-body" }), dock = h("div", { class: "dock" });
   const placeholder = h("section", { class: "chat rchat", "aria-label": "Chat on a Linked Server" }, head, banner_, body, dock);
   const el = h("div", { class: "rchat-host" }, placeholder);
@@ -66,12 +68,14 @@ export function createRemoteChat({ getState, compact = false, onSplit = null, re
   const viewOf = () => view_ || (view_ = mkView());
 
   function drawLead(m) {
-    const ro = readOnlyText(sess), notes = remoteBanners(m).filter((b) => !b.action);
-    const k = [m.name, ro, notes.map((b) => b.text).join("|")].join("#");
+    const ro = readOnlyText(sess), notes = remoteBanners(m).filter((b) => !b.action), acts = chatActions(m.id) || [];
+    const k = [m.name, ro, notes.map((b) => b.text).join("|"), acts.map((a) => a.id + ":" + a.label).join("|"), termOfCur()].join("#");
     if (k === leadSig) return; leadSig = k; clear(lead);
     lead.append(locTag({ name: m.name, status: m.status, reach: true }, true), h("span", { class: "rchat-lead-t" }, ro ? "Read only on " + m.name : "Runs on " + m.name + ": its terminal, files and CLI login are there"));
     if (ro) lead.append(h("span", { class: "rchat-ro", title: ro }, "Read only"));
     for (const b of notes) lead.append(h("span", { class: "rchat-lead-n" }, b.text));
+    const term = termOfCur();
+    for (const a of acts) lead.append(h("button", { class: "btn btn--sm rchat-act", type: "button", title: a.label + " (on " + m.name + ")", onClick: () => a.run(term) }, a.label));      // the Server's own words
   }
 
   function drawPlaceholder(id) {
