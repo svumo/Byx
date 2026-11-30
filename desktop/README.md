@@ -4,7 +4,7 @@ The Tauri v2 shell of Byx Desktop: a tray app whose window shows the bundled Web
 computer with the official Node binary bundled next to it. Design: process architecture and lifecycle (the shell spawns and supervises the
 engine, closing the window goes to the tray, Quit stops the engine).
 
-Status: internal Windows and macOS (Intel) builds, unsigned (Windows) and ad-hoc signed (macOS); Linux `.deb` and `.rpm` build and run (milestone M7). The shell starts the engine on its desktop profile (`BYX_PROFILE=desktop`) and hands the window's
+Status: internal Windows and macOS (Intel; Apple Silicon built and run by hand, see "Tested on Apple Silicon") builds, unsigned (Windows) and ad-hoc signed (macOS); Linux `.deb` and `.rpm` build and run (milestone M7). The shell starts the engine on its desktop profile (`BYX_PROFILE=desktop`) and hands the window's
 console the engine's address and per-launch secret; the shell keeps a connection of its own for native notifications.
 
 ## What is here
@@ -56,6 +56,28 @@ The Dock icon is `src-tauri/icons/macos/icon.icns` (a dark rounded square, made 
 `assemble.js` ad-hoc signs node-pty's `pty.node` and `spawn-helper` before the bundle seals them. The app needs macOS 13.5 or newer (the
 bundled Node 24's own minimum). An unsigned or ad-hoc signed app downloaded from elsewhere is quarantined: open it with right-click, Open (or
 `xattr -dr com.apple.quarantine` on it). A copy built on the Mac is not quarantined.
+
+### Tested on Apple Silicon
+
+Built and run by hand on 2026-11-30 from `feat/redesign`: an arm64 Mac on macOS 26.6, the Command Line Tools only (no Xcode), Rust 1.100 stable from rustup,
+Node 24.22.3 from the official `darwin-arm64` tarball in `~/opt/node`, both put on PATH just for the build.
+
+- `npm ci` and `npm run build` work as written. The first build takes about 3 minutes; the `.app` is about 128 MB and arm64 only (no universal binary).
+  `codesign --verify --deep --strict` passes on the ad-hoc signed bundle. The build prints 13 `dead_code` warnings for Linux-only code in
+  `policy.rs` (harmless) and skips notarization (no Apple ID set, expected).
+- `assemble.js` needs a git checkout (`git ls-files`): a copy of the tree without `.git` fails, so clone it.
+- The app starts, the engine is ready in about 300 ms (`BYX_READY` in `engine-console.log`) and the window connects. Data is under
+  `~/Library/Application Support/Byx Desktop/data` (logs in `data/logs/`).
+- First run with `claude` not installed: New chat says it is missing; after installing it (the official script puts it in `~/.local/bin`),
+  "Check again" finds it.
+- **First chat on a Mac where Claude Code had never run:** the CLI stops at its own first-run setup before any session starts: "Choose the text
+  style" (an unnumbered menu with no footer), then "Select login method", then the sign-in link and "Paste code here". Byx did not recognise
+  either screen, so the chat sat on "Starting" with no card and the first message waited silently. Now `v2/startup-prompt.js` reports them as
+  the `setup` and `login` startup cards, the login screen marks the account as not signed in (`claudeNeedsSignIn` in
+  `src/terminals/agents/claude.ts`: the "not signed in" card and the Log in button), and the first message waits on that screen until the sign-in
+  is done in the Terminal tab instead of failing. The captured screens are `test/fixtures/v2-term/screens/firstrun-*.txt`.
+
+Not checked yet on Apple Silicon: Cmd+Q and Dock Quit, start at login, updates, and a second account.
 
 ## Build (Linux)
 

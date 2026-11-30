@@ -1,9 +1,10 @@
 // Claude Code (the official, unmodified `claude` binary, interactive TUI). Output and done detection come from Claude Code's own hooks, not the screen: every terminal is
 // started with a --settings overlay that registers them, terminal-hook.js appends each event as a JSON line to <dataDir>/<id>.events.jsonl, and poll() feeds that file to the
-// status machine. The screen is read for two things only: the "Not logged in" line (watch) and the one-time folder-trust dialog (trust, only with BYX_AUTO_TRUST=1).
+// status machine. The screen is read for three things only: the "Not logged in" line and the first-run sign-in screen (watch), and the one-time folder-trust dialog (trust, only with BYX_AUTO_TRUST=1).
 import fs from "node:fs";
 import path from "node:path";
 import ACC from "../../../accounts.js";
+import SP from "../../../v2/startup-prompt.js";
 import * as PLAT from "../../platform/index.ts";
 import type { Env } from "../../platform/types.ts";
 import { fwd, nows, sleep, stripAnsi } from "../text.ts";
@@ -58,6 +59,15 @@ export interface ClaudeDeps {
   fail: (msg: string, extra?: { code?: string; noRetry?: boolean }) => Error;
 }
 
+/** Whether Claude Code is asking for a sign-in: the "Not logged in · Run /login" line at the end of its output, or the sign-in screen of its first-run setup
+ *  on the screen as it is drawn now (the rendered rows when there are any, so the screen being gone after the sign-in clears it at once). The sign-in screen
+ *  is only looked for before the session has started (started false): after that, "Select login method" or "Paste code here" on the screen is Claude's own
+ *  output (a reply, a diff, v2/startup-prompt.js itself), and reading it would mark a working chat signed out and fail its next message with not_logged_in. */
+export function claudeNeedsSignIn(tail: string, rows?: readonly string[] | null, started = false): boolean {
+  if (/Notloggedin[·.\-•]*Run\/login/i.test(String(tail).replace(/\s+/g, ""))) return true;
+  return !started && SP.isLoginScreen(rows ? [...rows] : tail);
+}
+
 export function createClaude(d: ClaudeDeps): Agent {
   const { log } = d;
   function settingsJson(t: Term): string {
@@ -88,7 +98,7 @@ export function createClaude(d: ClaudeDeps): Agent {
     notFound: "claude executable not found (set BYX_CLAUDE_BIN)",
     adoptsSid: true,
     interruptKey: "\x1b",
-    notLoggedMsg: (t) => "account " + (t.account || "default") + " is not logged in on this machine. Open this terminal's Terminal tab, type /login, finish the sign-in there, then carry on",
+    notLoggedMsg: (t) => "account " + (t.account || "default") + " is not logged in on this machine. Open this terminal's Terminal tab, finish the sign-in there (type /login if it is not already asking you to sign in), then carry on",
     args(t, l) {
       const args = [l.resume ? "--resume" : "--session-id", t.sid, "--settings", settingsJson(t)];
       if (t.model) args.push("--model", t.model);
@@ -113,13 +123,14 @@ export function createClaude(d: ClaudeDeps): Agent {
       if (t.account) { const ae = d.accountEnv(t.account); if (ae.error) throw d.fail(ae.error, { noRetry: true }); Object.assign(env, ae.env); prepareDir(t.account, l.dir); }
     },
     poll(t, core, o) { for (const l of t.events.read(o).lines) { let ev; try { ev = JSON.parse(l); } catch { continue; } core.onEvent(t, ev); } },
-    // A terminal whose Claude says "Not logged in · Run /login" gets a Log in button.
+    // A terminal whose Claude says "Not logged in · Run /login", or shows its first-run sign-in screen ("Select login method", "Paste code here"), gets a Log in button.
     // While output streams (a busy turn) it looks at most once a second; once the output stops, at once.
     watch(t, core) {
       if (t.needsChk === t.lastOutAt) return;
       const now0 = Date.now(); if (now0 - (t.needsChkAt || 0) < 1000 && now0 - t.lastOutAt < 300) return;
       t.needsChk = t.lastOutAt; t.needsChkAt = now0;
-      const now = /Notloggedin[·.\-•]*Run\/login/i.test(stripAnsi(t.buf.slice(-3000)).replace(/\s+/g, ""));
+      let rows: readonly string[] | null = null; try { rows = t.screen ? t.screen.lines() : null; } catch { rows = null; }
+      const now = claudeNeedsSignIn(stripAnsi(t.buf.slice(-3000)), rows, !!t.sessionStarted);
       if (now !== t.needsLogin) { t.needsLogin = now; core.notify(t, { type: "state", info: core.info(t) }); }
     },
     // The one-time folder-trust dialog (only before the session starts; the folder is one Byx itself listed, never a client path).

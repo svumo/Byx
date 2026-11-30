@@ -98,3 +98,77 @@ test("a hook's own flag is left alone", () => {
   const r = rig(TRUST); r.t.needsInput = { type: "permission_prompt", message: "x", at: 1 };
   r.tick(); r.tick(); assert.equal(r.t.needsInput.type, "permission_prompt");
 });
+
+// ---- Claude Code's first-run setup on a config folder never used before: the text-style picker, then the sign-in screen (captured from 2.1.332 on macOS)
+const fs = require("node:fs");
+const path = require("node:path");
+const { isLoginScreen } = require("../v2/startup-prompt");
+const screen = (name) => fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", "screens", name), "utf8").split("\n");
+const THEME = screen("firstrun-theme.txt"), LOGIN = screen("firstrun-login.txt");
+const PASTE = ["", " Browser didn't open? Use the url below to sign in (c to copy)", "", " https://claude.ai/oauth/authorize?code=true", "", " Paste code here if prompted >"];
+
+test("the first-run text-style picker (no numbers, no footer) is the setup card", () => {
+  const r = startupPrompt(THEME);
+  assert.equal(r.id, "setup");
+  assert.match(r.title, /first-time setup/i);
+  assert.match(r.message, /Terminal tab/); assert.match(r.message, /sign in/);
+  assert.equal(isLoginScreen(THEME), false, "picking a text style is not the sign-in yet");
+});
+
+test("the first-run sign-in screens are the login card, and count as signed out", () => {
+  for (const rows of [LOGIN, PASTE]) {
+    const r = startupPrompt(rows);
+    assert.equal(r.id, "login");
+    assert.match(r.title, /sign in/i);
+    assert.equal(isLoginScreen(rows), true);
+  }
+  assert.ok(startupPrompt(LOGIN).screen.some((l) => /Select login method/.test(l)), "the card shows what is asked");
+  assert.equal(isLoginScreen(LOGIN.join("\n")), true, "screen text works as well as rows");
+  assert.equal(isLoginScreen(BANNER), false);
+  assert.equal(isLoginScreen(TRUST), false);
+  assert.equal(isLoginScreen(null), false);
+});
+
+test("a chat stuck on first-run setup gets the setup card, then the login card once a text style is picked", () => {
+  const r = rig(THEME);
+  r.tick(); r.tick();
+  assert.equal(r.t.needsInput.type, "screen_startup");
+  assert.equal(r.sn.needsOf(r.w, r.t).prompt, "setup");
+  r.set(LOGIN); r.tick(); r.tick();
+  assert.equal(r.sn.needsOf(r.w, r.t).prompt, "login");
+  assert.match(r.sn.needsOf(r.w, r.t).question, /sign in/i, "the card says what is asked now");
+});
+
+test("ordinary Claude output that names the setup or sign-in screens is not taken for them", () => {
+  // a reply or a diff that talks about the screens, in words: no heading followed by its numbered option
+  const REPLY = ["● The first-run screen says Select login method, then lists the Claude account with subscription and the Anthropic Console account.",
+    "  Before that it asks you to choose the text style; let's get started on the /theme fix.", "", "> "];
+  assert.equal(isLoginScreen(REPLY), false);
+  assert.equal(startupPrompt(REPLY), null);
+  // v2/startup-prompt.js itself on the screen (a chat reading or reviewing it): its own LOGIN_SCREEN line does not match itself
+  const SRC = fs.readFileSync(path.join(__dirname, "..", "v2", "startup-prompt.js"), "utf8").split("\n").filter((l) => /LOGIN_SCREEN = /.test(l));
+  assert.equal(SRC.length, 1); assert.equal(isLoginScreen(SRC), false);
+  const SRC2 = fs.readFileSync(path.join(__dirname, "..", "v2", "startup-prompt.js"), "utf8").split("\n").filter((l) => /SETUP_SCREEN = /.test(l));
+  assert.equal(SRC2.length, 1); assert.equal(startupPrompt(SRC2), null);
+});
+
+test("once the session has started, the setup and sign-in screens are not looked for (a live menu under such words still is)", () => {
+  assert.equal(startupPrompt(THEME, { started: true }), null);
+  assert.notEqual((startupPrompt(LOGIN, { started: true }) || {}).id, "login");
+  assert.equal(startupPrompt(PASTE, { started: true }), null);
+  for (const rows of [THEME, LOGIN]) {
+    const r = rig(rows, { sessionStarted: true, status: "idle" });
+    r.tick(); r.tick(); r.tick();
+    assert.equal(r.t.needsInput, null, "a started chat gets no setup or login card");
+  }
+});
+
+test("a normal start is unaffected: the banner, then the prompt, is never the setup or login card", () => {
+  const PROMPT = [...BANNER, "\u2500".repeat(40), "> ", "\u2500".repeat(40), "  ? for shortcuts"];
+  for (const rows of [BANNER, PROMPT]) {
+    assert.equal(startupPrompt(rows), null); assert.equal(startupPrompt(rows, { quietMs: 60000 }), null);
+    assert.equal(isLoginScreen(rows), false);
+    const r = rig(rows); r.tick(); r.tick(); r.tick();
+    assert.equal(r.t.needsInput, null);
+  }
+});

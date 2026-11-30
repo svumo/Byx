@@ -91,12 +91,19 @@ export function createInput(d: InputDeps) {
     log("terminal " + t.id + ": the prompt is still in the input box " + d.enterCheckMs + " ms after Enter (swallowed), pressing Enter once more");
     t.p.write("\r");
   }
+  // Claude Code's first-run sign-in screen ("Select login method", the link and "Paste code here") before any session: signed out, but a startup question to wait on
+  function firstRunSignIn(t: Term): boolean {
+    if (t.sessionStarted || d.agentOf(t).kind !== "claude") return false;
+    const rows = rowsOf(t); if (!rows) return false;
+    const sp = SP.startupPrompt(rows as string[]);
+    return !!sp && sp.id === "login";
+  }
   // What the program is waiting on the person for, or null: a needs-you flag the chat already shows, or a question of its own on the screen (Claude Code's first-run
   // screens on a fresh config: the theme, the notes, the folder trust, the Code Mode question). Byx never answers these; the person does, in the Terminal tab.
   function heldBy(t: Term): string | null {
     if (t.needsInput) return String(t.needsInput.message || t.needsInput.type || "a question");
     const rows = rowsOf(t); if (!rows) return null;
-    const sp = SP.startupPrompt(rows as string[], { quietMs: Date.now() - (t.lastOutAt || Date.now()) });
+    const sp = SP.startupPrompt(rows as string[], { quietMs: Date.now() - (t.lastOutAt || Date.now()), started: !!t.sessionStarted });
     // once the session has started, only a live menu or prompt counts (a cursor on a numbered menu, or an interactive footer on a quiet screen), not words left on the screen
     return sp && (!t.sessionStarted || sp.id === "menu" || sp.id === "waiting") ? sp.title : null;
   }
@@ -114,7 +121,9 @@ export function createInput(d: InputDeps) {
       if (t.killed) throw fail("terminal is not running");      // stopped (Fleet, a restart, Byx going away) while it waited
       if (!t.p) throw fail(t.status === "stopped" ? "terminal is not running" : a.label + " exited while starting (code " + t.exitCode + ")", { code: "exited" });
       d.pollEvents(t);
-      if (t.needsLogin) throw fail(a.notLoggedMsg(t), { code: "not_logged_in", noRetry: true });
+      // signed out: fail now, except on Claude Code's first-run sign-in screen (a startup prompt, before any session), where the message waits like it does for
+      // any other startup question and is typed once the person has signed in in the Terminal tab
+      if (t.needsLogin && !firstRunSignIn(t)) throw fail(a.notLoggedMsg(t), { code: "not_logged_in", noRetry: true });
       const held = heldBy(t);
       if (held !== wasHeld) { log("terminal " + t.id + (held ? ": waiting for the person to answer \"" + held.slice(0, 120) + "\" in the terminal before typing the message" : ": the question is gone, carrying on")); wasHeld = held; }
       if (held) {

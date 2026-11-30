@@ -87,3 +87,33 @@ test("a fresh config's first-run questions: the first message waits for the pers
   assert.equal(err, null); assert.equal(sent, true, "the first message went once the questions were gone");
   assert.ok(S.h.written[0].startsWith("\x1b[200~") && S.h.written[0].includes("build the thing")); assert.equal(enters(S.h), 1);
 });
+
+
+test("Claude Code's first-run sign-in screen: the chat is marked signed out, but the first message waits (no not_logged_in) and is typed once the sign-in is done", async (t) => {
+  const S = setup(t, {}, { pasteWaitMs: 300 });
+  const LOGIN = fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", "screens", "firstrun-login.txt"), "utf8").split("\n").join("\r\n");
+  S.h.screen = LOGIN; S.h.draw();
+  let sent = false, err = null;
+  S.m.waitReady(S.term, { timeoutMs: 500 }).then(() => S.m.submit(S.term.id, "build the thing")).then(() => { sent = true; }, (e) => { err = e; });
+  for (let i = 0; i < 40 && !S.m.info(S.term).needsLogin; i++) await sleep(50);
+  assert.equal(S.m.info(S.term).needsLogin, true, "the sign-in screen marks the chat signed out (the Log in button)");
+  await sleep(1000);
+  assert.equal(err, null, "not failed with not_logged_in, not dropped after the timeout"); assert.equal(sent, false);
+  assert.equal(S.h.written.length, 0, "nothing typed or pressed on the sign-in screen");
+  // the person signs in in the Terminal tab: the screen moves on, the session starts, the input box is back
+  S.h.screen = null; S.h.draw(); S.ev({ hook_event_name: "SessionStart" });
+  for (let i = 0; i < 60 && !sent && !err; i++) await sleep(50);
+  assert.equal(err, null); assert.equal(sent, true, "the first message went once the sign-in was done");
+  assert.equal(S.m.info(S.term).needsLogin, false, "no longer signed out");
+  assert.ok(S.h.written[0].startsWith("\x1b[200~") && S.h.written[0].includes("build the thing"));
+});
+
+test("a started chat whose screen shows the sign-in screen's words (Claude's own output) is not marked signed out, and a message still goes", async (t) => {
+  const S = setup(t); S.h.draw(); S.ev({ hook_event_name: "SessionStart" }); await sleep(200);
+  const LOGIN = fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", "screens", "firstrun-login.txt"), "utf8").split("\n").join("\r\n");
+  S.h.screen = "\u25cf Here is the fixture:\r\n" + LOGIN; S.h.draw(); await sleep(1500);      // (watch looks once the output has been still for 300 ms)
+  assert.equal(S.m.info(S.term).needsLogin, false);
+  S.h.screen = null; S.h.draw(); await sleep(100);
+  await S.m.submit(S.term.id, "thanks, carry on");
+  assert.equal(enters(S.h), 1); assert.equal(S.m.info(S.term).needsLogin, false);
+});
