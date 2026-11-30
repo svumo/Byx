@@ -81,3 +81,32 @@ test("sameLogin: each id with the other ids on the very same login; an unknown l
   assert.deepEqual(m.get("work"), ["play"]); assert.deepEqual(m.get("play"), ["work"]); assert.deepEqual(m.get("default"), []); assert.deepEqual(m.get("codex"), []); assert.deepEqual(m.get("cx2"), []);
   assert.notEqual(D.identityOf("claude", null, { home: "/nowhere" }).key, "x");
 });
+
+// A folder that routes Claude Code to Z.ai's GLM models (owner, Windows, ~/.claude-zai, 2026-11-30): its settings.json sets env.ANTHROPIC_BASE_URL to Z.ai and a token, and its
+// .claude.json still carries the oauthAccount copied from the main folder. It must read as that provider with its models, never as the copied login, and the token never comes out.
+test("routeOf: a folder whose settings.json points Claude Code at another host is that provider, with its models and only whether a key is set; identityOf gives no login for it", (t) => {
+  const home = fakeHome(t);
+  const put = (rel, body) => { const f = path.join(home, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(body)); };
+  put(".claude-zai/.claude.json", oauth("me@example.com", "acc-1", "org-1", "Personal"));      // copied from the main folder
+  put(".claude-zai/settings.json", { model: "glm-5.1", modelPicker: ["glm-5.1", { model: "glm-4.7-air" }, "bad model; x"], env: { ANTHROPIC_BASE_URL: "https://api.z.ai/api/anthropic", ANTHROPIC_AUTH_TOKEN: TOKEN, API_TIMEOUT_MS: "3000000" } });
+  put(".claude-cn/.claude.json", oauth("me@example.com", "acc-1", "org-1", "Personal"));
+  put(".claude-cn/settings.json", { env: { ANTHROPIC_BASE_URL: "https://open.bigmodel.cn/api/anthropic", ANTHROPIC_DEFAULT_SONNET_MODEL: "glm-5.1" } });
+  put(".claude-proxy/settings.json", { env: { ANTHROPIC_BASE_URL: "http://llm.example.test:8080/v1", ANTHROPIC_API_KEY: HIDDEN } }); fs.mkdirSync(path.join(home, ".claude-proxy", "projects"));
+  put(".claude-anth/.claude.json", oauth("work@example.com", "acc-2", "org-2", "Work Org"));
+  put(".claude-anth/settings.json", { env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } });      // Anthropic's own host: a normal login
+  const zai = path.join(home, ".claude-zai");
+  assert.deepEqual(D.routeOf(zai, { home }), { provider: "Z.ai GLM", host: "api.z.ai", models: ["glm-5.1", "glm-4.7-air"], keySet: true });
+  assert.deepEqual(D.identityOf("claude", zai, { home }), { signedIn: true, who: "", org: "", key: "" }, "not the copied login: no email, no key to match another folder with");
+  assert.deepEqual(D.routeOf(path.join(home, ".claude-cn"), { home }), { provider: "Z.ai GLM", host: "open.bigmodel.cn", models: ["glm-5.1"], keySet: false }, "bigmodel.cn is Z.ai's address in mainland China");
+  assert.equal(D.identityOf("claude", path.join(home, ".claude-cn"), { home }).signedIn, null, "no key in its settings: not known (it may come from elsewhere)");
+  assert.deepEqual(D.routeOf(path.join(home, ".claude-proxy"), { home }), { provider: "Custom endpoint llm.example.test", host: "llm.example.test", models: [], keySet: true });
+  assert.equal(D.routeOf(path.join(home, ".claude-anth"), { home }), null); assert.equal(D.identityOf("claude", path.join(home, ".claude-anth"), { home }).key, "claude:acc-2/org-2");
+  assert.equal(D.routeOf(path.join(home, ".claude-api"), { home }), null, "env with no endpoint: not routed"); assert.equal(D.routeOf(path.join(home, ".claude-new"), { home }), null, "no settings.json");
+  assert.equal(D.routeOf(null, { home }), null, "the default login reads ~/.claude/settings.json");
+  const rows = D.scanFolders(home).filter((f) => f.kind === "claude").map((f) => ({ id: f.name, key: D.identityOf("claude", f.dir, { home }).key }));
+  assert.deepEqual(D.sameLogin(rows).get(".claude-zai"), [], "never the same login as the folder it was copied from"); assert.deepEqual(D.sameLogin(rows).get(".claude-cn"), []);
+  assert.deepEqual(D.sameLogin(rows).get(".claude-play"), [".claude-anth", ".claude-work"], "a real duplicate still is");
+  const all = JSON.stringify(D.scanFolders(home).map((f) => [D.identityOf(f.kind, f.dir, { home }), f.kind === "claude" ? D.routeOf(f.dir, { home }) : null]));
+  assert.ok(!all.includes(TOKEN) && !all.includes(HIDDEN), "the key never leaves the module");
+  assert.equal(D.providerName("z.ai"), "Z.ai GLM"); assert.equal(D.providerName("notz.ai"), "Custom endpoint notz.ai"); assert.equal(D.providerName(""), "Custom endpoint");
+});

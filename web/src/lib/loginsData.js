@@ -52,16 +52,29 @@ export function signInBanner(label, kind) {
     text: "This terminal runs " + signInCommand(kind) + " in " + who + "'s own folder. If you have more than one " + toolName(kind) + " login, choose the one for " + who + " in the browser, not one another profile already uses. The login itself stays in that folder and never passes through this app." };
 }
 
-/** Which login an account holds, in words (Settings › Accounts rows, the found folders). a: { kind, signedIn, who, org }. */
+/** Which login an account holds, in words (Settings › Accounts rows, the found folders). a: { kind, signedIn, who, org, route }. */
 export function identityText(a) {
   if (!a) return "";
+  if (a.route) return a.route.keySet ? "API key set in this folder" : "No API key in this folder's settings";      // a routed folder (routeText): a key, never a login, and never the key itself
   if (a.signedIn === false) return "Not signed in yet";
   if (a.who) return "Signed in as " + a.who + (a.org ? " (" + a.org + ")" : "");
   if (a.signedIn === true) return a.kind === "codex" ? "Signed in (Codex does not say to whom without opening its token file, so it is not shown)" : "Signed in";
   return "";
 }
-/** The warning when two profiles hold the very same login (sameAs: [{ id, label }]), else "". */
+/**
+ * A Claude folder whose own settings.json sends Claude Code to another endpoint (route: { provider, host, models, keySet } from GET /api/v2/logins, src/accounts/detect.ts
+ * routeOf): { tool, models } for its row, tool the provider's name in place of "Claude Code" ("Z.ai GLM", "Custom endpoint <host>"), models the names its settings list, as one
+ * line ("" when none). null for any other account.
+ */
+export function routeText(a) {
+  const r = a && a.route; if (!r) return null;
+  const models = (Array.isArray(r.models) ? r.models : []).filter((m) => typeof m === "string" && m);
+  return { tool: String(r.provider || "Custom endpoint") + " (through Claude Code)", models: models.length ? "Models: " + models.join(", ") : "" };
+}
+
+/** The warning when two profiles hold the very same login (sameAs: [{ id, label }]), else "". A routed folder never is (it holds a key, not a login). */
 export function sameAsText(a) {
+  if (a && a.route) return "";
   const others = (a && Array.isArray(a.sameAs) ? a.sameAs : []).map((x) => x && (x.label || x.id)).filter(Boolean);
   if (!others.length) return "";
   return "This is the same login as " + others.join(" and ") + (a.who ? " (" + a.who + ")" : "") + ". They share one account and its limits: sign in again and pick a different account for " + (a.label || "this one") + ".";

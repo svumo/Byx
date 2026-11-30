@@ -195,3 +195,32 @@ test("HTTP: GET /api/v2/logins lists the found folders; adopt adds one; the acco
   assert.equal(acc.who, "side@example.com"); assert.ok(!("folder" in acc) && !JSON.stringify(acc).includes("org-"), "no folder, no ids");
   assert.equal((await s.req("POST", "/api/v2/logins", J, JSON.stringify({ op: "adopt", kind: "claude", folder: path.join(s.home, ".byx") }))).status, 400);
 });
+
+// A Claude folder that routes Claude Code to Z.ai's GLM models (owner, Windows, ~/.claude-zai, 2026-11-30): its .claude.json still had the main folder's oauthAccount, so it was
+// offered and listed as "same login" as the main account. Now it is that provider with its models, a normal duplicate still says same login, and its key never leaves the server.
+test("a routed folder (settings.json env.ANTHROPIC_BASE_URL on Z.ai) is found and listed as its provider, never as the same login; the key is never in any answer", (t) => {
+  const { store, home } = mk(t);
+  const KEY = ["fake", "zai", "key", "never", "shown"].join("-");      // built at run time: no key-shaped text in the tree
+  const put = (rel, body) => { const f = path.join(home, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(body)); };
+  const login = { oauthAccount: { accountUuid: "acc-1", emailAddress: "me@example.com", organizationUuid: "org-1", organizationName: "Personal" } };
+  put(".claude/.claude.json", login); put(".claude.json", login);
+  put(".claude-zai/.claude.json", login);
+  put(".claude-zai/settings.json", { model: "glm-5.1", modelPicker: ["glm-5.1", "glm-4.7-air"], env: { ANTHROPIC_BASE_URL: "https://api.z.ai/api/anthropic", ANTHROPIC_AUTH_TOKEN: KEY } });
+  put(".claude-copy/.claude.json", login);                                                     // a plain copy of the same login
+  const f = Object.fromEntries(store.found().map((x) => [x.name, x]));
+  assert.deepEqual(f[".claude-zai"].route, { provider: "Z.ai GLM", host: "api.z.ai", models: ["glm-5.1", "glm-4.7-air"], keySet: true });
+  assert.deepEqual(f[".claude-zai"].sameAs, [], "not the same login as Claude"); assert.equal(f[".claude-zai"].who, "", "the copied email is not shown");
+  assert.deepEqual(f[".claude-copy"].sameAs.map((x) => x.id), ["default"], "a real duplicate still says so"); assert.equal(f[".claude-copy"].route, undefined);
+  const z = store.adopt({ kind: "claude", folder: f[".claude-zai"].folder, label: "GLM" }), c = store.adopt({ kind: "claude", folder: f[".claude-copy"].folder, label: "Copy" });
+  const rows = Object.fromEntries(store.list().map((a) => [a.id, a]));
+  assert.equal(rows[z.id].route.provider, "Z.ai GLM"); assert.deepEqual(rows[z.id].sameAs, []); assert.equal(rows[z.id].signedIn, true);
+  assert.deepEqual(rows[c.id].sameAs.map((x) => x.id), ["default"]); assert.deepEqual(rows.default.sameAs.map((x) => x.id), [c.id], "the main account names the copy, not the routed folder");
+  const pub = ACC.publicList().find((a) => a.id === z.id);
+  assert.deepEqual(pub.route, { provider: "Z.ai GLM", models: ["glm-5.1", "glm-4.7-air"] }, "New chat's table: the provider and its models"); assert.equal(pub.who, undefined);
+  assert.equal(ACC.publicList().find((a) => a.id === c.id).route, undefined);
+  const OPS = require("../v2/term-ops");
+  assert.equal(OPS.checkModel("glm-5.1", z.id).ok, true, "the model chip may switch a routed chat to its glm models"); assert.equal(OPS.checkModel("glm-5.1", c.id).ok, false, "a Claude login still takes Claude's names only");
+  assert.equal(OPS.modelIsFlag(z.id), false, "typed as /model into Claude Code, like any Claude chat");
+  const all = JSON.stringify([store.list(), store.found(), ACC.publicList()]);
+  assert.ok(!all.includes(KEY), "the key is never in an answer");
+});

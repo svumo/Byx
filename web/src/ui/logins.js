@@ -8,7 +8,7 @@ import { button, armedButton, segmented, card, item, acct } from "../components.
 import { getJson, postJson } from "../lib/socket.js";
 import { loadAccounts, modelKind } from "../lib/accounts.js";
 import { byxText } from "../lib/brand.js";
-import { TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, sameAsText, adoptBody, newFolderHint, splitAccounts, installCommand, notInstalledText } from "../lib/loginsData.js";
+import { TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, sameAsText, routeText, adoptBody, newFolderHint, splitAccounts, installCommand, notInstalledText } from "../lib/loginsData.js";
 
 const URL_ = "/api/v2/logins";
 
@@ -98,14 +98,16 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
   function row(a) {
     const edit = renaming === a.id;
     const name = edit ? (() => { const i = h("input", { class: "field", type: "text", maxlength: "40", "aria-label": "New name" }); i.value = a.label; i.addEventListener("keydown", (e) => { if (e.key === "Enter") rename(a, i.value); if (e.key === "Escape") { renaming = null; draw(); } }); setTimeout(() => i.focus(), 0); return i; })() : acct(a.label, a.color);
-    const who = identityText(a), same = sameAsText(a);
+    // A routed folder (its settings.json sends Claude Code to Z.ai's GLM or another endpoint): named as that provider, with its models, and no Sign in (there is no Claude login to make)
+    const who = identityText(a), same = sameAsText(a), via = routeText(a);
     return h("div", { class: "li lg-row" + (same ? " lg-row--same" : "") },
-      h("div", { class: "li-t" }, name, h("small", null, (a.kind === "claude" || !a.kind ? "Claude Code" : toolName(a.kind)) + " · ", h("span", { class: "mono" }, a.folder || "the tool's own folder"), a.source && SOURCE[a.source] ? " · " + SOURCE[a.source] : ""),
+      h("div", { class: "li-t" }, name, h("small", null, (via ? via.tool : a.kind === "claude" || !a.kind ? "Claude Code" : toolName(a.kind)) + " · ", h("span", { class: "mono" }, a.folder || "the tool's own folder"), a.source && SOURCE[a.source] ? " · " + SOURCE[a.source] : ""),
         who ? h("small", { class: "lg-who" + (a.signedIn === false ? " lg-who--off" : "") }, who) : null,
+        via && via.models ? h("small", { class: "lg-who" }, via.models) : null,
         same ? h("small", { class: "lg-same", role: "status" }, same) : null,
         a.installed === false ? h("small", { class: "lg-who lg-who--off" }, toolName(a.kind) + " is not installed on this computer: install it (its row below), then sign in.") : null),
       h("div", { class: "lg-acts" },
-        a.installed === false ? null : button(a.signedIn === false ? "Sign in" : "Sign in again", { variant: a.signedIn === false || same ? "primary" : undefined, onClick: () => signIn(a), disabled: !!waiting, title: "Opens a terminal that runs this account's own sign-in, in its own folder" }),
+        via ? null : a.installed === false ? null : button(a.signedIn === false ? "Sign in" : "Sign in again", { variant: a.signedIn === false || same ? "primary" : undefined, onClick: () => signIn(a), disabled: !!waiting, title: "Opens a terminal that runs this account's own sign-in, in its own folder" }),
         a.removable ? (edit ? button("Save name", { variant: "primary", onClick: (e) => rename(a, e.currentTarget.closest(".lg-row").querySelector("input").value) }) : button("Rename", { variant: "ghost", onClick: () => { renaming = a.id; draw(); } })) : null,
         a.removable ? armedButton({ label: "Remove", confirmLabel: "Remove it", onConfirm: () => remove(a) }) : null));
   }
@@ -141,10 +143,11 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
     nm.value = names.has(f.folder) ? names.get(f.folder) : f.label;
     nm.addEventListener("input", () => names.set(f.folder, nm.value));
     nm.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); adopt(f); } });
-    const who = identityText(f), same = f.sameAs && f.sameAs.length ? "Same login as " + f.sameAs.map((x) => x.label || x.id).join(" and ") + ": adding it gives you that account twice." : "";
+    const who = identityText(f), via = routeText(f), same = !via && f.sameAs && f.sameAs.length ? "Same login as " + f.sameAs.map((x) => x.label || x.id).join(" and ") + ": adding it gives you that account twice." : "";
     return h("div", { class: "li lg-row" },
-      h("div", { class: "li-t" }, nm, h("small", null, toolName(f.kind) + " · ", h("span", { class: "mono" }, f.folder)),
+      h("div", { class: "li-t" }, nm, h("small", null, (via ? via.tool : toolName(f.kind)) + " · ", h("span", { class: "mono" }, f.folder)),
         who ? h("small", { class: "lg-who" + (f.signedIn === false ? " lg-who--off" : "") }, who) : null,
+        via && via.models ? h("small", { class: "lg-who" }, via.models) : null,
         same ? h("small", { class: "lg-same", role: "status" }, same) : null),
       h("div", { class: "lg-acts" }, button("Add", { variant: "primary", onClick: () => adopt(f), disabled: busy, title: "Adds this folder as an account, as it is: nothing in it is changed" })));
   }

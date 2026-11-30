@@ -8,6 +8,11 @@
 //                                        other field of that file is dropped at once). Copilot: the GitHub user name in config.json. Codex keeps its login only in auth.json,
 //                                        which holds the tokens themselves, so it is never opened: signed in is "auth.json is there", and who it is stays unknown.
 //   sameLogin(rows)                      for rows [{ id, key }], id -> the other ids that hold the same login (an empty key never matches)
+//   routeOf(dir, o)                      { provider, host, models, keySet } when a Claude folder's settings.json points Claude Code at another endpoint (env.ANTHROPIC_BASE_URL on a
+//                                        host that is not Anthropic's: Z.ai's GLM models, say), else null. Such a "routed" folder is not a Claude login at all, even when its
+//                                        .claude.json still carries an oauthAccount copied from the main folder (owner, Windows, ~/.claude-zai, 2026-11-30): identityOf then
+//                                        gives no email and no key, so it is never shown as "same login" as the folder it was copied from. Only the endpoint's host, the model
+//                                        names and whether a key is there are kept: the token itself (ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY) is dropped the moment the file is read.
 // Windows paths work the same (path.join, the home folder from the caller).
 import fs from "node:fs";
 import path from "node:path";
@@ -60,9 +65,58 @@ const str = (v: unknown, n = 200): string => (typeof v === "string" ? v.replace(
 /** Claude Code's settings file for a folder. With no folder (the default login with CLAUDE_CONFIG_DIR unset) Claude Code uses ~/.claude.json. */
 export const claudeFile = (dir: string | null, home: string): string => (dir ? path.join(dir, ".claude.json") : path.join(home, ".claude.json"));
 
+export interface Route { provider: string; host: string; models: string[]; keySet: boolean }
+
+// The routed folders, read once per settings.json while it does not change (like cached above, its own map: a different file and a different answer).
+const routes = new Map<string, { size: number; mtime: number; v: Route | null }>();
+const MODEL = /^[\w.:/@\-]{1,100}$/;                                     // the same model names a provider terminal accepts (v2/term-ops.js API_MODEL)
+const isAnthropic = (host: string): boolean => host === "anthropic.com" || host.endsWith(".anthropic.com");
+/** The name to show for an endpoint's host: Z.ai's GLM (z.ai, and bigmodel.cn, its address in mainland China), else "Custom endpoint <host>". */
+export function providerName(host: string): string {
+  const h = String(host || "").toLowerCase();
+  if (/(^|\.)z\.ai$/.test(h) || /(^|\.)bigmodel\.cn$/.test(h)) return "Z.ai GLM";
+  return h ? "Custom endpoint " + h : "Custom endpoint";
+}
+// The model names a settings.json lists: "model", then modelPicker and availableModels (a list of names, or of { model | id | value | name }), then the alias models in env.
+function modelsOf(j: Record<string, unknown>, env: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  const add = (v: unknown): void => {
+    if (Array.isArray(v)) { for (const x of v.slice(0, 100)) add(x); return; }
+    if (v && typeof v === "object") { const o = v as Record<string, unknown>; if (Array.isArray(o.models) || Array.isArray(o.options)) { add(o.models); add(o.options); return; } add(o.model ?? o.id ?? o.value ?? o.name); return; }
+    const m = str(v, 101); if (m && MODEL.test(m) && !out.includes(m)) out.push(m);
+  };
+  add(j.model); add(j.modelPicker); add(j.availableModels);
+  for (const k of ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL"]) add(env[k]);
+  return out.slice(0, 50);
+}
+/**
+ * Whether a Claude folder sends Claude Code to another endpoint (see the top of the file). dir null: the default login, whose settings are in ~/.claude/settings.json.
+ * Claude Code itself applies that env when it starts in the folder, so a chat on it keeps working without Byx passing anything: this only tells the page what it is.
+ */
+export function routeOf(dir: string | null, { home = "" }: { home?: string } = {}): Route | null {
+  const base = dir || (home ? path.join(home, ".claude") : ""); if (!base) return null;
+  const f = path.join(base, "settings.json");
+  let st: fs.Stats; try { st = fs.statSync(f); } catch { routes.delete(f); return null; }
+  const hit = routes.get(f); if (hit && hit.size === st.size && hit.mtime === st.mtimeMs) return hit.v;
+  let v: Route | null = null;
+  try {
+    if (st.isFile() && st.size <= MAX_JSON) {
+      const j = JSON.parse(fs.readFileSync(f, "utf8").replace(/^\uFEFF/, "")), env = j && typeof j === "object" && j.env && typeof j.env === "object" ? j.env : null;
+      const url = env ? str(env.ANTHROPIC_BASE_URL, 300) : "";
+      if (url) {
+        let host = ""; try { const u = new URL(url); if (/^https?:$/.test(u.protocol)) host = u.hostname.toLowerCase(); } catch { /* not a URL: still not Anthropic's own */ }
+        if (!isAnthropic(host)) v = { provider: providerName(host), host, models: modelsOf(j, env), keySet: !!(str(env.ANTHROPIC_AUTH_TOKEN) || str(env.ANTHROPIC_API_KEY) || str(j.apiKeyHelper)) };
+      }
+    }
+  } catch { v = null; }
+  routes.set(f, { size: st.size, mtime: st.mtimeMs, v }); return v;
+}
+
 /** Which login a folder holds (see the top of the file). dir null: the tool's default with no folder set (Claude: ~/.claude.json). */
 export function identityOf(kind: LoginKind, dir: string | null, { home = "" }: { home?: string } = {}): Identity {
   if (kind === "claude") {
+    // A routed folder (routeOf) holds an API key for another endpoint, not a Claude login: no email and no key, so it never matches another folder as "same login".
+    const r = routeOf(dir, { home }); if (r) return { signedIn: r.keySet ? true : null, who: "", org: "", key: "" };
     const f = claudeFile(dir, home);
     return cached(f, () => {
       const j = JSON.parse(fs.readFileSync(f, "utf8").replace(/^\uFEFF/, "")), o = j && typeof j === "object" ? j.oauthAccount : null;
@@ -96,4 +150,4 @@ export function sameLogin(rows: readonly { id: string; key: string }[]): Map<str
 }
 
 /** Tests: forget the cached reads. */
-export const _forget = (): void => cache.clear();
+export const _forget = (): void => { cache.clear(); routes.clear(); };

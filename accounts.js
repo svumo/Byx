@@ -188,11 +188,20 @@ function identity(id, home = PLAT_HOME(), env = process.env) {
   return DETECT.identityOf(r.kind, terminalDir(id, home, env), { home });
 }
 
-/** What the web client may see: no folders, no keys. who: the email (Claude) or user name (Copilot) the login is signed in as, when the tool's own settings file says it. */
+/** Whether a Claude account's folder sends Claude Code to another endpoint (src/accounts/detect.ts routeOf: Z.ai's GLM models, say): { provider, host, models, keySet }, else null.
+ *  Never the key: only whether one is set in that folder. Claude Code reads that folder's settings.json itself when a chat starts there, so nothing else changes for the chat. */
+function route(id, home = PLAT_HOME(), env = process.env) {
+  const r = get(id);
+  if (!r || r.kind !== "claude") return null;
+  try { return DETECT.routeOf(terminalDir(id, home, env), { home }); } catch { return null; }
+}
+
+/** What the web client may see: no folders, no keys. who: the email (Claude) or user name (Copilot) the login is signed in as, when the tool's own settings file says it.
+ *  route: a Claude account whose folder is routed to another endpoint (route above), with the model names its settings list, so the model chip offers those. */
 const publicList = () => all().map((r) => {
   if (r.kind === "api") return { id: r.id, kind: r.kind, label: r.label, color: r.color, default: false, modelList: r.modelList, models: r.models };
-  let who = ""; try { who = identity(r.id).who; } catch { /* not known */ }
-  return { id: r.id, kind: r.kind, label: r.label, color: r.color, default: !!r.default, ...(who ? { who } : {}) };
+  let who = "", via = null; try { who = identity(r.id).who; via = route(r.id); } catch { /* not known */ }
+  return { id: r.id, kind: r.kind, label: r.label, color: r.color, default: !!r.default, ...(who ? { who } : {}), ...(via ? { route: { provider: via.provider, models: via.models } } : {}) };
 });
 
 /** "work or play" for validation messages. */
@@ -200,4 +209,4 @@ function sentence(list = claudeIds()) {
   return list.length <= 1 ? list.join("") : list.slice(0, -1).join(", ") + " or " + list[list.length - 1];
 }
 
-module.exports = { configure, snapshot, subscribe, parseAccounts, parseFile, defaultFile, ID, colorFor, FALLBACK_COLOR, KIND_LABEL, get, isKnown, isClaude, isCopilot, isCodex, kindOf, isTaken, ids, claudeIds, terminalIds, chatIds, defaultId, color, label, terminalDir, configDir, terminalEnv, identity, setExtra, publicList, sentence };
+module.exports = { configure, snapshot, subscribe, parseAccounts, parseFile, defaultFile, ID, colorFor, FALLBACK_COLOR, KIND_LABEL, get, isKnown, isClaude, isCopilot, isCodex, kindOf, isTaken, ids, claudeIds, terminalIds, chatIds, defaultId, color, label, terminalDir, configDir, terminalEnv, identity, route, setExtra, publicList, sentence };

@@ -137,3 +137,25 @@ test("New chat offers only accounts whose tool is installed; a remembered one th
   assert.match(src("newChat.js"), /const accounts = startableAccounts\(\);/); assert.doesNotMatch(src("newChat.js"), /accountList\(\)/);
   assert.match(src("quickNew.js"), /const accts = startableAccounts\(\);/);
 });
+
+// A Claude folder routed to Z.ai's GLM models (settings.json env.ANTHROPIC_BASE_URL, owner, Windows, 2026-11-30): named as that provider, its models listed, "API key set in this
+// folder" in place of a login, never the same-login warning, and New chat's model chip offers its glm models (keyed like a provider, "api:<id>").
+test("a routed folder: its provider in place of Claude Code, its models, a key in place of a login, and never the same-login warning", async () => {
+  const D = await import("../web/src/lib/loginsData.js");
+  const zai = { kind: "claude", label: "zai", signedIn: true, who: "", route: { provider: "Z.ai GLM", host: "api.z.ai", models: ["glm-5.1", "glm-4.7-air"], keySet: true }, sameAs: [{ id: "default", label: "Claude" }] };
+  assert.deepEqual(D.routeText(zai), { tool: "Z.ai GLM (through Claude Code)", models: "Models: glm-5.1, glm-4.7-air" });
+  assert.equal(D.identityText(zai), "API key set in this folder");
+  assert.equal(D.identityText({ ...zai, route: { ...zai.route, keySet: false } }), "No API key in this folder's settings");
+  assert.equal(D.sameAsText(zai), "", "even if a stale sameAs came along");
+  assert.deepEqual(D.routeText({ route: { provider: "Custom endpoint llm.example.test", models: [] } }), { tool: "Custom endpoint llm.example.test (through Claude Code)", models: "" });
+  assert.equal(D.routeText({ kind: "claude", who: "me@example.com" }), null);
+  assert.match(D.sameAsText({ label: "Copy", who: "me@example.com", sameAs: [{ id: "default", label: "Claude" }] }), /same login as Claude/, "a real duplicate still warns");
+  const A = await import("../web/src/lib/accounts.js"), M = await import("../web/src/lib/newChatModels.js");
+  A.setAccounts([{ id: "default", kind: "claude", label: "Claude", default: true }, { id: "zai", kind: "claude", label: "GLM", route: { provider: "Z.ai GLM", models: ["glm-5.1", "glm-4.7-air", 5] } }, { id: "bare", kind: "claude", label: "Bare", route: { provider: "Z.ai GLM", models: [] } }]);
+  assert.equal(A.modelKind("zai"), "api:zai"); assert.equal(A.modelKind("default"), "claude"); assert.equal(A.accountRoute("zai"), "Z.ai GLM"); assert.equal(A.accountRoute("default"), "");
+  assert.deepEqual(M.modelsFor(A.modelKind("zai")).map((m) => m[0]), ["glm-5.1", "glm-4.7-air"], "the folder's glm models");
+  assert.equal(M.termModel(A.modelKind("zai"), "sonnet"), "glm-5.1", "a Claude alias saved elsewhere never leaks in");
+  assert.deepEqual(M.modelsFor(A.modelKind("bare")).map((m) => m[0]), ["default"], "no models in its settings: Claude Code's own default for that folder");
+  assert.deepEqual(M.modelsFor(A.modelKind("default")).map((m) => m[0]), ["sonnet", "fable", "opus", "haiku"]);
+  A.setAccounts([]);
+});

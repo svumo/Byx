@@ -24,6 +24,8 @@ const clean = (rows) => (Array.isArray(rows) ? rows : []).filter((r) => r && typ
     const out = { id: r.id, kind, label: typeof r.label === "string" && r.label ? r.label.slice(0, 40) : r.id, color: typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : FALLBACK_COLOR, default: !!r.default };
     if (kind !== "api" && typeof r.who === "string" && r.who) out.who = r.who.slice(0, 200);      // the email (or user name) the login is signed in as, to tell two accounts of one tool apart
     if ((kind === "copilot" || kind === "codex") && r.installed === false) out.installed = false;      // its CLI is not on the engine's machine (v2/account-store.js markInstalled): New chat leaves it out
+    // a Claude folder whose own settings.json sends Claude Code to another endpoint (accounts.js route: Z.ai's GLM, say): its provider's name and the model names it lists
+    if (kind === "claude" && r.route && typeof r.route === "object") out.route = { provider: String(r.route.provider || "Custom endpoint").slice(0, 80), models: (Array.isArray(r.route.models) ? r.route.models : []).filter((m) => typeof m === "string" && m).slice(0, 50) };
     if (kind === "api") {      // a provider added in Settings: the model names it offers
       out.models = r.models && typeof r.models === "object" ? { haiku: String(r.models.haiku || ""), sonnet: String(r.models.sonnet || ""), opus: String(r.models.opus || "") } : {};
       out.modelList = (Array.isArray(r.modelList) ? r.modelList : []).filter((m) => typeof m === "string" && m).slice(0, 300);
@@ -50,14 +52,19 @@ export const accountKind = (id) => (list.find((a) => a.id === id) || { kind: "" 
 export const toolWord = (kind) => (kind === "copilot" || String(kind).startsWith("copilot") ? "Copilot" : kind === "codex" || String(kind).startsWith("codex") ? "Codex" : "Claude");
 export const toolFull = (kind) => ({ Claude: "Claude Code", Copilot: "GitHub Copilot CLI", Codex: "OpenAI Codex CLI" }[toolWord(kind)]);
 export const accountLabel = (id) => (list.find((a) => a.id === id) || {}).label || id;
-/** The model names a provider added in Settings offers, its three aliases first (main, best, fast), then whatever its endpoint listed: [[id, id]]. */
+/** The model names a provider added in Settings offers, its three aliases first (main, best, fast), then whatever its endpoint listed: [[id, id]].
+ *  A routed Claude folder (route): the model names its settings.json lists (model, modelPicker), in that order. */
 export function accountModelList(id) {
+  const r = list.find((x) => x.id === id && x.kind === "claude" && x.route); if (r) return r.route.models.map((m) => [m, m]);
   const a = list.find((x) => x.id === id && x.kind === "api"); if (!a) return [];
   const ids = [...new Set([a.models.sonnet, a.models.opus, a.models.haiku, ...a.modelList].filter(Boolean))];
   return ids.map((m) => [m, m]);
 }
-/** What the model lists are keyed by: the account's kind, and for a provider added in Settings "api:<id>" (each has its own models). */
-export const modelKind = (id) => { const k = accountKind(String(id || "")); return k === "api" ? "api:" + id : k === "copilot" || k === "codex" ? k : "claude"; };
+/** The provider a routed Claude folder is sent to ("Z.ai GLM", "Custom endpoint <host>"), "" for any other account. */
+export const accountRoute = (id) => ((list.find((a) => a.id === id) || {}).route || { provider: "" }).provider;
+/** What the model lists are keyed by: the account's kind, and for a provider added in Settings "api:<id>" (each has its own models). A routed Claude folder is keyed like
+ *  a provider ("api:<id>"): it takes its endpoint's model names (glm-…), not Claude's aliases, and the server checks it the same way (v2/term-ops.js kindOf). */
+export const modelKind = (id) => { const k = accountKind(String(id || "")); return k === "api" || (k === "claude" && accountRoute(String(id || ""))) ? "api:" + id : k === "copilot" || k === "codex" ? k : "claude"; };
 export const isKnownAccount = (id) => list.some((a) => a.id === id);
 /** The account new chats start on: the one the server marks default, else the first. "" while the list is empty. */
 export const defaultAccountId = () => (list.find((a) => a.default) || list[0] || { id: "" }).id;

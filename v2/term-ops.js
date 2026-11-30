@@ -12,8 +12,14 @@ const CODEX_MODELS = ["auto"];                                              // "
 const CODEX_MODEL = /^[\w.:/@\-]{1,60}$/;
 const CODEX_MODES = COPILOT_MODES;                                          // plan = read-only sandbox, default = workspace-write, bypass = no sandbox (terminals.js codexArgs); no acceptEdits
 const API_MODEL = /^[\w.:/@\-]{1,100}$/;                                      // a provider added in Settings: whatever model name that service uses
-/** "claude", "copilot", "codex" or "api" (a provider added in Settings): the model family a terminal on `account` speaks ("" = the default Claude account). */
-const kindOf = (account) => { if (account && ACC.isCopilot(account)) return "copilot"; if (account && ACC.isCodex(account)) return "codex"; const r = account ? ACC.get(account) : null; return r && r.kind === "api" ? "api" : "claude"; };
+/** "claude", "copilot", "codex" or "api" (a provider added in Settings): the model family a terminal on `account` speaks ("" = the default Claude account).
+ *  A Claude account whose folder is routed to another endpoint in its own settings.json (accounts.js route: Z.ai's glm-* models, say) speaks that endpoint's model
+ *  names, so it is checked like a provider: Claude Code takes them with --model or /model just the same. */
+const kindOf = (account) => {
+  if (account && ACC.isCopilot(account)) return "copilot"; if (account && ACC.isCodex(account)) return "codex";
+  const r = ACC.get(account || ACC.defaultId()); if (r && r.kind === "api") return "api";
+  return r && r.kind === "claude" && ACC.route(r.id) ? "api" : "claude";
+};
 const CLAUDE_MODEL = /^(?:(?:sonnet|opus|haiku|fable|opusplan|default)(?:\[1m\])?|claude-[\w.\-]{1,50}(?:\[1m\])?)$/;
 
 /** -> { ok: true, model } or { ok: false, error }. `account` (optional): the terminal's account; a Copilot or provider terminal has its own model names. */

@@ -1,7 +1,7 @@
 "use strict";
 // Settings > Accounts: the logins of the tools Byx runs (Claude Code, GitHub Copilot, OpenAI Codex). An account is a name for the folder one tool keeps its login in
 // (accounts.js). This is the only place the web console can add one: it writes data/accounts.json, the same file accounts.js reads at start-up, and rebuilds the table.
-//   GET  /api/v2/logins   { ok, accounts: [{ id, kind, label, color, source, folder, removable, signedIn, who, org, sameAs, installed }], found: [{ kind, folder, label, signedIn, who, sameAs }],
+//   GET  /api/v2/logins   { ok, accounts: [{ id, kind, label, color, source, folder, removable, signedIn, who, org, sameAs, route, installed }], found: [{ kind, folder, label, signedIn, who, sameAs, route }],
 //                           tools: { claude, copilot, codex: { found, error? } }, os: "win" | "unix" }
 // installed: false when the account's tool is not found on this machine (tools(): the same lookup a chat start makes, src/terminals/agents/*.ts find). The page then shows
 // that tool as "Not installed" with its install command and Check again, never Sign in (which could only fail with "executable not found"); a fresh computer with
@@ -12,6 +12,9 @@
 // themselves and other programs see it too.
 // signedIn / who / org / sameAs: whether the folder holds a login, the email (Claude) or user name (Copilot) it is signed in as, and the other accounts signed in to the very same
 // login (so two profiles that are really one account are easy to see). Read from the tool's own settings file, the email and ids only: never a token.
+// route: { provider, host, models, keySet } on a Claude folder whose settings.json sends Claude Code to another endpoint (env.ANTHROPIC_BASE_URL on a host that is not
+// Anthropic's, src/accounts/detect.ts routeOf); left out for every other folder. Such a folder (~/.claude-zai for Z.ai's GLM models, owner, Windows, 2026-11-30) is shown as that provider with its
+// models: never as "same login" as the folder its .claude.json was copied from, and its key is never read out (keySet only says one is there).
 // What this never does: read, copy or write a credential (it makes the folder and nothing in it), change anything inside a tool's folder, or move a chat from one account to another.
 // An account that is not in the file (the built-in ones, or BYX_ACCOUNTS in the environment) is listed but cannot be changed or removed here. Removing an account forgets its name only:
 // its folder, and the login in it, stay where they are, so adding the same name again gets the same login back.
@@ -38,12 +41,13 @@ function createAccountStore({ file = ACC.defaultFile(), accounts = ACC, home, en
   // { claude, copilot, codex: false when that tool is not found }; a tools() that throws or says nothing counts as found (never hide an account on a guess).
   const toolsFound = () => { let t = {}; try { t = tools() || {}; } catch { t = {}; } return Object.fromEntries(KINDS.map((k) => [k, !(t[k] && t[k].found === false)])); };
   const idOf = (id) => { try { return accounts.identity(id, home, env); } catch { return DETECT.UNKNOWN; } };
+  const routeOf = (id) => { try { const r = accounts.route(id, home, env); return r ? { route: r } : {}; } catch { return {}; } };      // { route } on a routed folder only, else nothing
   /** Every account that is a login of one of the three tools (not the providers added under "Other providers"), with where it came from and which login it holds. */
   function list() {
     const inFile = fileIds(), found = toolsFound();
     const rows = accounts.publicList().filter((a) => KINDS.includes(a.kind)).map((a) => {
       const source = inFile.has(a.id) ? "file" : a.id === "default" || a.id === "copilot" || a.id === "codex" ? "builtin" : "env", who = idOf(a.id);
-      return { id: a.id, kind: a.kind, label: a.label, color: a.color, default: !!a.default, source, folder: folderOf(a.id), removable: source === "file", signedIn: who.signedIn, who: who.who, org: who.org, key: who.key, installed: found[a.kind] !== false };
+      return { id: a.id, kind: a.kind, label: a.label, color: a.color, default: !!a.default, source, folder: folderOf(a.id), removable: source === "file", signedIn: who.signedIn, who: who.who, org: who.org, key: who.key, installed: found[a.kind] !== false, ...routeOf(a.id) };
     });
     const same = DETECT.sameLogin(rows);
     return rows.map(({ key, ...r }) => ({ ...r, sameAs: (same.get(r.id) || []).map((id) => ({ id, label: accounts.label(id) })) }));
@@ -54,7 +58,8 @@ function createAccountStore({ file = ACC.defaultFile(), accounts = ACC, home, en
     const keys = new Map(); for (const id of accounts.ids()) { const k = idOf(id).key; if (k) keys.set(k, [...(keys.get(k) || []), id]); }
     return DETECT.scanFolders(home).filter((f) => !used.some((d) => same(d, f.dir))).map((f) => {
       const who = DETECT.identityOf(f.kind, f.dir, { home });
-      return { kind: f.kind, folder: f.dir, name: f.name, label: f.suffix || KIND_NAME[f.kind], signedIn: who.signedIn, who: who.who, org: who.org, sameAs: (keys.get(who.key) || []).map((id) => ({ id, label: accounts.label(id) })) };
+      const route = f.kind === "claude" ? DETECT.routeOf(f.dir, { home }) : null;
+      return { kind: f.kind, folder: f.dir, name: f.name, label: f.suffix || KIND_NAME[f.kind], signedIn: who.signedIn, who: who.who, org: who.org, ...(route ? { route } : {}), sameAs: who.key ? (keys.get(who.key) || []).map((id) => ({ id, label: accounts.label(id) })) : [] };
     });
   }
 
