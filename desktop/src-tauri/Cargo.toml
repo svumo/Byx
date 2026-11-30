@@ -1,6 +1,6 @@
 [package]
 name = "byx-desktop"
-version = "1.4.0"
+version = "1.5.0"
 description = "Byx Desktop: the shell that runs the Byx engine on this computer"
 license = "MIT"
 edition = "2021"

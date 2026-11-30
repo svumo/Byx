@@ -4,6 +4,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-11-30
+
 ### Added
 - **Credentials in the Library.** Library › Credentials lists the secrets a chat may use as references into your password manager, never values: a name, the manager (1Password `op://vault/item/field`, Dashlane, Bitwarden, Doppler `doppler://project/config/SECRET`, an environment variable, or Other), the reference, an optional note, and the usual "Where it applies" ticks (everywhere, a project, a chat). Kept per machine in `~/byx-library/credentials.json` (owner-only). Each manager shows as signed in, not signed in or not installed; Byx never asks for a manager's own login (on a headless server set `OP_SERVICE_ACCOUNT_TOKEN`, `DOPPLER_TOKEN` or `BW_SESSION` in Byx's environment). Chats (Claude, Copilot, Codex) get a short note with the names, references and the read command, and the rule to use values only inside commands and never print one. With **Load into the chat's environment** on (off by default) Byx reads the value with the manager's CLI when such a chat starts or resumes and puts it only into that chat's process environment (with tmux over a one-time local socket, never tmux's environment or a file); if it cannot be read, the chat starts anyway and says why. Every loaded value shows as `[credential <name>]` in the chat, the Terminal tab, Sync, logs and notifications. A linked Byx Desktop shows a Server's list read only under that Server. In Memory, `credential: <name>` links to the entry, and a note that looks like it holds a value gets a warning with **Turn this into a credential**. Protocol level 6 (`credentialNotes` on a chat's summary). See [docs/SETTINGS.md](docs/SETTINGS.md#credentials) and [SECURITY.md](SECURITY.md#credentials-library--credentials).
 
@@ -182,6 +184,7 @@ First release of Byx, a web remote control for your own Claude Code terminals. W
 - Left out on purpose: workflows, scheduled or headless runs, account pooling or switching, usage and sign-in polling, and deploy scripts. See [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
 - No CI is shipped. Run `npm test` locally.
 
+[1.5.0]: https://github.com/svumo/Byx/releases/tag/v1.5.0
 [1.4.0]: https://github.com/svumo/Byx/releases/tag/v1.4.0
 [1.3.0]: https://github.com/svumo/Byx/releases/tag/v1.3.0
 [1.2.0]: https://github.com/svumo/Byx/releases/tag/v1.2.0
