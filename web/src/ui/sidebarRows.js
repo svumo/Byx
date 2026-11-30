@@ -24,7 +24,8 @@ export function createSidebarRows(sb) {
   function sessionRow(s, route, opts = {}) {
     const on = route.dest === "sessions" && route.id === s.id, st = statusOf(s), w = statusWord(st);
     const loc = s.loc || null;
-    const meta = loc && !(loc.reach && st === "needs") ? "" : w ? w.word : relTime(s.lastAt || s.started);
+    // in its Server's group (Chats) a row says what that Server's own Chats says (running, needs you, else how long ago); elsewhere the location tag stands in for it
+    const meta = loc && !opts.inServer && !(loc.reach && st === "needs") ? "" : w ? w.word : relTime(s.lastAt || s.started);
     const mx = sb.store.get().mux, inSplit = isMulti(mx) && muxAll(mx).includes(s.id);
     // dragged into the split view: onto a window's tab row it becomes a tab there, onto a side of a window it opens there (ui/mux.js)
     const row = h("a", { class: "srow" + (opts.square ? " srow--rec" : "") + (on ? " on" : "") + (inSplit ? " srow--split" : "") + (st === "ready" ? " srow--ready" : "") + (loc && !loc.reach ? " srow--dim" : ""), title: loc ? sessionTitle(s) + " · on " + loc.name + (loc.reach ? "" : " (last copy, read only)") : st === "ready" ? sessionTitle(s) + ": finished, waiting for you to view it" : null, href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null, draggable: "true",

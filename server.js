@@ -50,6 +50,7 @@ const clients = new Set();
 const shellClients = new Set();
 const bcastTo = (set, o) => { const s = JSON.stringify(o); let n = 0; for (const c of set) if (c.readyState === 1) { c.send(s); n++; } return n; };      // -> how many sockets it reached
 const bcast = (o) => bcastTo(clients, o);
+const bcastLogin = (login, o) => bcastTo([...clients].filter((c) => c.byxLogin === String(login || "").toLowerCase()), o);      // only that login's sockets (a paired device's are its owner's): v2_sidebar_archived
 const ACC = require("./accounts");                       // the accounts a terminal can be started on (accounts.js): BYX_ACCOUNTS, data/accounts.json, or one default account on ~/.claude
 // Where Byx keeps its own state (terminals.json, settings.json, push subscriptions, the audit log). BYX_DATA overrides it, for tests and for a second copy.
 const DATA = DIRS.data;
@@ -259,7 +260,7 @@ const bcastV2 = SYNC_OUT ? (o) => { if (o && (o.type === "v2_term_state" || o.ty
 const syncRecordOf = (id) => { const t = /^t\d{1,8}$/.test(id) ? TERMS.get(id) : null; return t && t.sid ? { cli: syncKind(t.account), sid: t.sid } : null; };      // "Also delete the copy on my Servers" (v2/sync-out.js)
 // ---- v2 console server pieces (v2/): attach model, skill discovery, per-person settings, push, files. Additive: nothing above depends on it.
 const V2 = require("./v2").createV2({
-  dataDir: DATA, termsDir: TERMS_DIR, home: HOME, projScan, bcast: bcastV2, sendJson, writeAllowed, earlierHistory: EARLIERHIST,
+  dataDir: DATA, termsDir: TERMS_DIR, home: HOME, projScan, bcast: bcastV2, bcastLogin, sendJson, writeAllowed, earlierHistory: EARLIERHIST,
   termAccounts: () => ACC.claudeIds(), createAccounts: () => ACC.chatIds(), defaultAccount: () => ACC.defaultId(),      // terminal bridge (uses `terminals` below) and web push
   terminals: TERMS, changelogFile: process.env.BYX_CHANGELOG || undefined,
   customProviders: CUSTOM,                                                               // Settings: providers added by the person (/api/v2/custom-providers)
@@ -420,6 +421,7 @@ tws.on("connection", (ws, req) => {
 
 wss.on("connection", (ws, req) => {
   const login = String((req && req.headers["tailscale-user-login"]) || "").toLowerCase();
+  ws.byxLogin = login;
   clients.add(ws);
   if (DESKTOP && GATE.fromShell(req)) { shellClients.add(ws); ws.on("close", () => shellClients.delete(ws)); if (SYNC_OUT) SYNC_OUT.kick("shell"); }      // the shell is there again: Sync can get its tokens
   holdDeviceSocket(ws, req);

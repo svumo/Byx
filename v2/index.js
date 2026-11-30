@@ -12,7 +12,7 @@ const { isInside } = require("../paths");
 const { isDesktop } = require("../src/profile.ts");             // the desktop profile keeps its own things under the data folder (src/platform/dirs.ts)
 const PLAT_DIRS = () => require("../src/platform/index.ts").defaultDirs(process.env);
 const { discoverSkills } = require("./skills");
-const { createSettings } = require("./settings");
+const { createSettings, archivedTerms } = require("./settings");
 const { createPrompts } = require("./prompts");
 const { createPush } = require("./push");
 const { createBridge } = require("./terminal-bridge");
@@ -26,7 +26,7 @@ const { createSyncOutRoutes } = require("./sync-out");                       // 
 const { createServerUsage } = require("./server-usage");                    // Settings > Server usage (src/sysstats): GET /api/v2/server-usage and the v2_server_usage_sub ws message
 const MCPS = require("../mcp");                                 // Library > MCP: the servers listed in one JSON file (read-only)
 
-function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below once readJson exists
   const bcast = bcastRaw;
@@ -166,7 +166,12 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   });
   api.get("/api/v2/changelog", (req, res) => sendJson(res, 200, { ok: true, ...changelog.get() }));
   api.get("/api/v2/settings", (req, res) => sendJson(res, 200, { ok: true, settings: settings.get(loginOf(req)) }));
-  api.post("/api/v2/settings", async (req, res) => { const r = settings.set(loginOf(req), await readJson(req, 65536)); return sendJson(res, r.ok ? 200 : 400, r); });
+  api.post("/api/v2/settings", async (req, res) => {
+    const patch = await readJson(req, 65536), r = settings.set(loginOf(req), patch);
+    // the archived chats changed: that login's other sockets are told at once (a Byx Desktop linked here mirrors this console's Chats, web/src/lib/linkedServers.js)
+    if (r.ok && patch && patch.sidebar && Array.isArray(patch.sidebar.archived)) bcastLogin(loginOf(req), { type: "v2_sidebar_archived", archived: archivedTerms(r.settings) });
+    return sendJson(res, r.ok ? 200 : 400, r);
+  });
   // Custom prompts (v2/prompts.js): per login, pasted into a chat from the @ menu.
   api.get("/api/v2/prompts", (req, res) => sendJson(res, 200, { ok: true, prompts: prompts.list(loginOf(req)) }));
   api.post("/api/v2/prompts", async (req, res) => {

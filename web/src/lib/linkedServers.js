@@ -21,7 +21,7 @@
 import { serverRequest, serverHello, serverSocket, serverUpload, isServerOrigin } from "./transport.js";
 import { reduceTerms } from "./termData.js";
 
-export const CLIENT_LEVEL = 3;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
+export const CLIENT_LEVEL = 4;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
 export const MIN_SERVER_LEVEL = 1;      // the oldest Server level it can link to: the one that brought pairing
 export const POLL_MS = 2000;            // how often "waiting for approval" asks the Server
 export const WAIT_MS = 11 * 60 * 1000;  // and for how long: the Server's request lasts 10 minutes (devices.js PENDING_MS), so a Server unreachable past that has let it expire
@@ -350,6 +350,15 @@ export function chatOf(t) {
     status: t.status === "starting" ? "running" : t.status, lastAt: t.lastActiveAt || 0, started: t.createdAt || 0, account: t.account };
 }
 
+/** A Server's terminal summaries (its console's l.terms) as the chats by id. @param {any[]} terms @returns {Map<string, any>} */
+export function chatsOf(terms) {
+  /** @type {Map<string, any>} */ const out = new Map();
+  for (const t of terms || []) { const c = chatOf(t); if (c) out.set(c.id, c); }
+  return out;
+}
+/** The terminal chats a Server's console has archived: "t:<id>" keys only, at most 3000 (v2/settings.js keeps no longer list). @param {unknown} list @returns {string[]} */
+export const archivedTerms = (list) => (Array.isArray(list) ? list.filter((k) => typeof k === "string" && /^t:t\d{1,8}$/.test(k)).slice(-3000) : []);
+
 /**
  * The Linked Servers as lib/machines.js machines (its MachineProvider). A machine is checked when the provider starts, on retry(id) and on refresh(): its hello
  * (reachable, its level, version and features) and an access token (still paired, not due for the re-confirm). Settings uses only that.
@@ -370,8 +379,9 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
    * The socket to each connected Server and what it told: chats by terminal id, ssh hosts, projects. Kept while the Server is offline (the last copies).
    * @typedef {{ sock: WebSocket | null, open: boolean, connecting: Promise<void> | null, csrf: string, chats: Map<string, any>, ssh: string[], projects: string[],
    *   tries: number, gaveUp: boolean, timer: any, rid: number, waits: Map<string, { done: (m: any) => void }>, problem: string,
-   *   terms: any[], accounts: any[], modes: string[], access: string, calls: Map<string, (m: any) => void> }} Live
-   * (problem: the socket's own hello refused this app's level; kept until Retry, so a refresh does not open a socket the Server refuses again)
+   *   terms: any[], accounts: any[], modes: string[], access: string, calls: Map<string, (m: any) => void>, archived: string[] }} Live
+   * (problem: the socket's own hello refused this app's level; kept until Retry, so a refresh does not open a socket the Server refuses again;
+   *  archived: the chats its own console has archived, "t:<id>" (its settings' sidebar.archived, kept live by v2_sidebar_archived), which its Chats leaves out, and so does this app)
    */
   /** @type {Map<string, Live>} */ const lives = new Map();
   /** @type {Set<(entries: LinkEntry[]) => void>} */ const watchers = new Set();
@@ -381,7 +391,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   const idOf = (/** @type {string} */ origin) => { let id = ids.get(origin); if (!id) { id = machineId(origin, new Set(ids.values())); ids.set(origin, id); } return id; };
   const liveOf = (/** @type {string} */ origin) => {
     let l = lives.get(origin);
-    if (!l) { l = { sock: null, open: false, connecting: null, csrf: "", chats: new Map(), ssh: [], projects: [], tries: 0, gaveUp: false, timer: null, rid: 0, waits: new Map(), problem: "", terms: [], accounts: [], modes: [], access: "full", calls: new Map() }; lives.set(origin, l); }
+    if (!l) { l = { sock: null, open: false, connecting: null, csrf: "", chats: new Map(), ssh: [], projects: [], tries: 0, gaveUp: false, timer: null, rid: 0, waits: new Map(), problem: "", terms: [], accounts: [], modes: [], access: "full", calls: new Map(), archived: [] }; lives.set(origin, l); }
     return l;
   };
   const machines = () => {
@@ -395,7 +405,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       return { id: idOf(e.origin), name: e.name || serverName(e.origin), baseUrl: e.origin, origin: e.origin, state: e.state, status, level: s.level, minLevel: s.minLevel, version: s.version,
         features: s.features, lastSeen: s.lastSeen, reconfirm: status !== "revoked" && s.reconfirm, problem: status === "revoked" ? "" : s.problem, note: s.note,
         sync: { on: p.on, images: p.images, backfill: !!p.backfill, ready: p.ready !== false, state: p.state || (p.on ? "pending" : "off"), reason: p.reason || "", waiting: p.waiting || 0, records: p.records || 0, lastAt: p.lastAt || 0 },      // the engine's Sync (sync-desktop.js) through prefs
-        sshHosts: l ? l.ssh : [], projects: l ? l.projects : [], chats: l ? [...l.chats.values()] : [] };
+        sshHosts: l ? l.ssh : [], projects: l ? l.projects : [], chats: l ? [...l.chats.values()] : [], archived: l ? l.archived : [] };
     });
   };
   const send = () => { if (push) push(machines()); for (const w of watchers) w(entries); };
@@ -442,19 +452,18 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       l.gaveUp = true; return;
     }
     if (m.type === "csrf") { l.csrf = typeof m.token === "string" ? m.token : ""; return; }
+    if (m.type === "v2_sidebar_archived") { l.archived = archivedTerms(m.archived); send(); return; }      // archived (or restored) in its own console: gone from (back in) the group at once
+    // The chats are the Server's terminal summaries as its own console keeps them (l.terms, termData.js reduceTerms: the same reducer over the same messages), so
+    // each row's status, name and recency (lastActiveAt) are the ones its own sidebar draws. A state change does not touch the recency there, nor here.
     if (m.type === "v2_term_list" && Array.isArray(m.terminals)) {
-      l.chats = new Map(); for (const t of m.terminals) { const c = chatOf(t); if (c) l.chats.set(c.id, c); }
+      l.chats = chatsOf(l.terms);
       if (!l.open) { l.open = true; l.tries = 0; l.gaveUp = false; }
       send(); return;
     }
-    if (m.type === "v2_term_status" || m.type === "v2_term_created") {      // one chat's whole summary: a status answer, or a chat started (by this app or anywhere else)
-      const c = chatOf(m.type === "v2_term_created" ? m.terminal : m.summary); if (c) { l.chats.set(c.id, c); send(); } return;
-    }
+    if (m.type === "v2_term_status" || m.type === "v2_term_created" || m.type === "v2_term_snapshot") { l.chats = chatsOf(l.terms); send(); return; }      // one chat's whole summary
     if (m.type === "v2_term_state" && typeof m.id === "string") {
-      const c = l.chats.get(m.id);
-      if (!c) { if (l.sock && l.open) l.sock.send(JSON.stringify({ type: "v2_term_list" })); return; }      // a chat this list does not have yet: ask for the list
-      l.chats.set(m.id, { ...c, status: m.status === "starting" ? "running" : m.status, name: c.title || (typeof m.name === "string" && m.name ? m.name : c.name), project: typeof m.project === "string" ? m.project : "", lastAt: now() });
-      send();
+      if (!l.chats.has(m.id) && l.sock && l.open) l.sock.send(JSON.stringify({ type: "v2_term_list" }));      // a chat this list does not have yet: ask for the whole list
+      l.chats = chatsOf(l.terms); send();
     }
   }
   // What a chat view on that Server listens to (ui/remoteChat.js session(id).on): every message of its socket, except the answers to its own calls.
@@ -471,6 +480,9 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     if (l.open || l.connecting) return l.connecting || Promise.resolve();
     const c = client(e.origin);
     l.connecting = (async () => {
+      // the chats its own console has archived (its sidebar settings, per login: the device's login is its owner's), read before its chats come so none shows and goes;
+      // read again at every connection, and kept live by its v2_sidebar_archived. A Server too old to answer: none.
+      try { const st = await c.json("/api/v2/settings"); if (lives.get(e.origin) === l && st.status === 200) l.archived = archivedTerms(st.json && st.json.settings && st.json.settings.sidebar && st.json.settings.sidebar.archived); } catch { /* none read: the last copy stays */ }
       /** @type {WebSocket | null} */ let sock = null;
       try { sock = await c.socket("/ws"); } catch { sock = null; }      // no ticket, or no network: tried again below
       if (sock && (!push || lives.get(e.origin) !== l)) { try { sock.close(); } catch { /* not open yet */ } return; }
@@ -636,7 +648,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
         try { sock.send(JSON.stringify(msg)); } catch { l.waits.delete(rid); clearTimer(t); done({ type: "v2_term_error", error: "Not connected to " + m.name + ". Try again in a moment.", code: "failed" }); }
       });
       if (answer.type === "v2_term_created" && answer.terminal && typeof answer.terminal.id === "string") {
-        const c = chatOf(answer.terminal); if (c && lives.get(m.origin) === l) { l.chats.set(c.id, c); send(); }
+        if (lives.get(m.origin) === l && !l.chats.has(answer.terminal.id)) { l.terms = reduceTerms(l.terms, answer); l.chats = chatsOf(l.terms); send(); }      // (its socket's copy of the answer did this already)
         return { ok: true, term: answer.terminal.id };
       }
       return { ok: false, error: (m.name + ": ") + (typeof answer.error === "string" && answer.error ? answer.error : "the chat could not start") };

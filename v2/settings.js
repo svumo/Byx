@@ -120,4 +120,7 @@ function createSettings({ file, now = Date.now, log = () => {} }) {
   return { get, set, notifyPrefs, logins };
 }
 
-module.exports = { DEFAULTS, ENUMS, NOTIFY_DEFAULTS, PANEL_TAB_IDS, validate, loginKey, createSettings };
+/** The terminal chats in a login's Archived list ("t:<id>" keys; earlier chats' "p:" keys stay out): what a linked Byx Desktop leaves out of its mirror of Chats. @param {any} settings */
+const archivedTerms = (settings) => ((settings && settings.sidebar && Array.isArray(settings.sidebar.archived)) ? settings.sidebar.archived : []).filter((k) => typeof k === "string" && /^t:t\d{1,8}$/.test(k));
+
+module.exports = { DEFAULTS, ENUMS, NOTIFY_DEFAULTS, PANEL_TAB_IDS, validate, loginKey, archivedTerms, createSettings };

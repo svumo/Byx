@@ -94,14 +94,16 @@ const WORDS = { running: ["running", "run"], needs: ["needs you", "needs"], read
 /** The status word on a chat row's right side (spec 5.6.2): "running" (green), "needs you" (amber), "ready" (blue), "failed" (red), else null and the row shows its time. */
 export function statusWord(status) { const w = WORDS[status]; return w ? { word: w[0], cls: w[1] } : null; }
 const lastOf = (s) => (s && (s.lastAt || s.started)) || 0;
-/** Chats by recent: newest activity first; shown = the first `max`, more = how many are past it. */
+const termNo = (s) => { const m = /t(\d+)$/.exec(String((s && s.id) || "")); return m ? +m[1] : 0; };      // "t12", or a Linked Server's "<machine>~t12"
+/** Chats by recent: newest activity first (a tie: the one made later first, the same on the Server and in its group on Byx Desktop); shown = the first `max`, more = how many are past it. */
 export function recentChats(sessions, max = RECENT_MAX) {
-  const all = [...(sessions || [])].sort((a, b) => lastOf(b) - lastOf(a));
+  const all = [...(sessions || [])].sort((a, b) => lastOf(b) - lastOf(a) || termNo(b) - termNo(a));
   return { all, shown: all.slice(0, max), more: Math.max(0, all.length - max) };
 }
 /**
  * The Chats section's Server groups (the desktop app with Linked Servers): one group per Linked Server, in the order the Servers are listed, each with that Server's
- * chats by recent (shown = the first `max`, more = the rest), the same rule as this computer's Chats. Rows carry loc.id (lib/machines.js remoteRows).
+ * chats by recent (shown = the first `max`, more = the rest), the same rule as this computer's Chats. The rows are that Server's own Chats: lib/machines.js remoteRows
+ * leaves out what its console archived (lib/archive.js visibleChats), and each row's recency is its lastActiveAt there, so the group lists what that Server's Chats lists, in its order. Rows carry loc.id (lib/machines.js remoteRows).
  * @param {any[]} sessions the chat rows (this computer's and the Servers') @param {{ id: string, name: string }[]} machines @param {number} [max]
  * @returns {{ id: string, name: string, all: any[], shown: any[], more: number }[]}
  */
