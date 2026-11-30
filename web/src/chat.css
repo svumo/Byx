@@ -72,6 +72,13 @@ pre code { background: none; padding: 0; }
    the last copy is dimmed (the composer's reason is not, so it stays readable), and the composer is off [.comp.mini.off] */
 .rchat--off .rchat-body { opacity: .6; }
 .rchat-banners:empty { display: none; }
+/* a chat on a Linked Server: the host is only a slot for the chat view (ui/termView.js) or the not-connected card, so either lays out as a chat does */
+.rchat-host:not([hidden]) { display: contents; }
+.rchat-lead { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 16px; border-bottom: 1px solid var(--line); color: var(--tx2); font-size: 12px; min-height: 32px; box-sizing: border-box; }
+.rchat-lead:empty { display: none; }
+.rchat-lead-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
+.rchat-lead-n { flex-basis: 100%; color: var(--tx3); }
+.rchat-ro { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--warn); color: var(--warn); font-weight: 600; font-size: 11px; }
 .rchat-body { overflow: auto; }
 .rchat-note { max-width: 760px; width: 100%; margin: 0 auto; padding: 24px 20px; color: var(--tx2); font-size: 12.5px; line-height: 1.55; box-sizing: border-box; }
 .rchat-note p { margin: 0 0 10px; }

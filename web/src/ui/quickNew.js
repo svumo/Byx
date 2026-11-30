@@ -12,6 +12,7 @@ import { modelKind } from "../lib/accounts.js";
 import { modelsFor, modelStorageKey, termModel, newChatMessage, folderIssue, createStartTracker } from "../lib/newChatModels.js";
 import { modeItems } from "../lib/termControls.js";
 import { projColor, chatDot } from "../lib/projColor.js";
+import { LOCAL_ID, whereOptions } from "../lib/machines.js";
 import { winMeta } from "../lib/mux.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
@@ -25,9 +26,11 @@ export const quickNewOpen = () => open;
  * anchor: the "+" (or "+ Attach a chat") it opens under. rows: lib/mux.js popRecent(). project: the folder a new chat starts in (the window's, "" = home).
  * account: the window's account, the form's first choice (else the one new chats start on).
  * onOpen(id): open in this window. onBeside(id): open in a window of its own. onStarted(id, beside): the quick start form started a chat.
+ * remoteStart(machine id, ask) (Server switching on): the form gets a Where picker, This computer or a connected Linked Server; a chat there starts there
+ * (app.js, lib/machines.js startChat: its own project by name, Agent or Plan, the first message) and its id is "<machine>~<id>".
  * A second press on the same anchor closes it. Returns { el, close } (null when it only closed).
  */
-export function openAttachPopover(anchor, { ws, bus, getState, rows = [], project = "", account: winAccount = "", onOpen, onBeside, onStarted }) {
+export function openAttachPopover(anchor, { ws, bus, getState, rows = [], project = "", account: winAccount = "", onOpen, onBeside, onStarted, remoteStart = null }) {
   if (open && open.anchor === anchor) { open.close(true); return null; }
   closeQuickNew();
   const el = h("div", { class: "pop tpop", role: "dialog", "aria-label": "Attach a chat" });
@@ -78,6 +81,14 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
         if (!permOpts().some((x) => x.value === perm)) perm = "default";
         pPick.setOptions(permOpts()); pPick.setValue(perm);
       } });
+    // Where it runs (Server switching): This computer, or a connected Linked Server. On a Server the folder is one of its projects (by name) and the model, permissions
+    // and account are that Server's defaults, so those three pickers are off.
+    const wopts = st.switching && remoteStart ? whereOptions(st.machines || []) : [];
+    let where = LOCAL_ID;
+    const remoteM = () => (where === LOCAL_ID ? null : (st.machines || []).find((m) => m.id === where) || null);
+    const folderOpts = () => { const m = remoteM(); return m ? [{ value: "", label: "Home", hint: "its home folder" }, ...(m.projects || []).map((n) => ({ value: n, label: n }))] : [{ value: "", label: "Home", hint: "your home folder" }, ...projects.map((x) => ({ value: x.path, label: x.name || baseName(x.path), dot: projColor(x.path) }))]; };
+    const wPick = wopts.length > 1 ? picker({ label: "Where", value: where, options: wopts.map((o) => ({ value: o.id, label: o.name, hint: o.hint, disabled: !o.ok })),
+      onChange: (v) => { where = v; folder = ""; fPick.setOptions(folderOpts()); fPick.setValue(""); for (const p of [mPick, pPick, aPick]) p.disabled = where !== LOCAL_ID || (p === aPick && accts.length < 2); } }) : null;
     const field = (label, p) => h("label", { class: "tp-pk" }, h("span", null, label), p);
     const ta = h("textarea", { class: "tp-ta", rows: 3, placeholder: "First message (optional)", "aria-label": "First message (optional)" });
     const msg = h("div", { class: "tp-msg", role: "status" });
@@ -90,7 +101,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
         h("button", { class: "iconbtn tp-x", type: "button", "aria-label": "Close", title: "Close", onClick: () => close(true) }, icon("x", 14))),
       h("div", { class: "tp-form" },
         segmented({ options: [{ value: "agent", label: "Agent" }, { value: "plan", label: "Plan" }], value: mode, full: true, label: "Agent or Plan", onChange: (v) => { mode = v; } }),
-        h("div", { class: "tp-pkg" }, field("Model", mPick), field("Permissions", pPick), field("Project", fPick), field("Account", aPick)),
+        h("div", { class: "tp-pkg" }, wPick ? field("Where", wPick) : null, field("Model", mPick), field("Permissions", pPick), field("Project", fPick), field("Account", aPick)),
         ta, msg, h("div", { class: "tp-acts" }, beside, go)));
     const say = (k, t) => { msg.className = "tp-msg" + (k ? " " + k : ""); msg.textContent = t; };
     const lock = (on) => { busy = on; for (const b of [go, beside, ta]) b.disabled = on; };
@@ -99,8 +110,13 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     function start(b) {
       if (busy) return;
       const text = ta.value.trim();
-      const issue = projects.length ? folderIssue(folder, projects) : ""; if (issue) { say("err", issue); return; }
       let name = text.replace(/\s+/g, " "); if (name.length > 40) name = name.slice(0, 40).replace(/\s\S*$/, "") + "…";
+      if (remoteM()) {      // on a Linked Server: it starts there, and it opens like a chat here
+        const m = remoteM(); wantBeside = b; lock(true); say("", "Starting on " + m.name + "…");
+        remoteStart(m.id, { text, name: name || "New chat", project: folder || "~", plan: mode === "plan" }).then((r) => { if (r && r.ok) { close(false); onStarted(r.id, b); } else fail((r && r.error) || "Could not start the chat on " + m.name + "."); });
+        return;
+      }
+      const issue = projects.length ? folderIssue(folder, projects) : ""; if (issue) { say("err", issue); return; }
       const t = tracker.begin(); if (t.busy) return;
       let out; try { out = newChatMessage({ text, name: name || "New chat", account, kind, project: folder, model, plan: mode === "plan", permission: perm, rid: t.rid }); } catch (e) { tracker.abort(); say("err", e.message); return; }
       wantBeside = b; lock(true); say("", "Starting…");

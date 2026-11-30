@@ -26,7 +26,7 @@ export function createCarryOn(v) {
     if (!v.ws.send(carryOnMessage(v.id(), account, rid))) { carrying = null; v.flash("err", "Not connected to the server. Try again in a moment."); }
   }
   return {
-    open(anchor, s) { menu(anchor, carryOnItems(accountList(), s.account), (it) => go(it.value)); },
+    open(anchor, s) { menu(anchor, carryOnItems(v.accounts ? v.accounts() : accountList(), s.account), (it) => go(it.value)); },      // a chat on a Linked Server: that Server's accounts
     created(m) {
       if (!carrying || !m || m.rid !== carrying.rid) return false;
       carrying = null; const id = m.terminal && m.terminal.id;

@@ -1,14 +1,20 @@
-// A chat on a Linked Server (Server switching, lib/machines.js), as one chat on the page or inside a split window (ui/mux.js): where the chat runs, its
-// state and the connection banners. Reading and answering its conversation from here is not built yet, so the composer is switched off: nothing here sends anything.
-// Connected: "this chat runs there". Reconnecting: a banner with Retry now. Offline: the last copy, dimmed and read only, with Try again. Revoked: Link again
-// (Settings). A protocol level this app can't use: what to update. A level that differs but works: a quiet note.
+// A chat on a Linked Server (Server switching, lib/machines.js), as one chat on the page or inside a split window (ui/mux.js).
+// Connected: the very chat view this computer's chats use (ui/termView.js: transcript, send and follow-ups, Stop, Resume, the chips, the Terminal tab, uploads), pointed at
+// that Server: its socket (lib/linkedServers.js session: the paired device's ticketed /ws) and a net (lib/net.js) that carries the device's access token. A strip over the
+// banners says where it runs, and "Read only" when the Server made this device Read only (the composer and the Terminal's keys are off; the Server refuses changes anyway).
+// Not connected: where it runs and the connection banners. Reconnecting: Retry now. Offline: the last copy, dimmed, with Try again. Revoked: Link again (Settings).
+// A protocol level this app can't use: what to update. A level that differs but works: a quiet note.
 import { h, clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { chip, sidebarToggle, banner } from "../components.js";
 import { projColor } from "../lib/projColor.js";
-import { baseName } from "../lib/group.js";
-import { findRemote, reachable } from "../lib/machines.js";
+import { baseName, accountColor } from "../lib/group.js";
+import { findRemote, reachable, parseRemoteId, remoteId } from "../lib/machines.js";
 import { remoteBanners } from "../lib/termData.js";
+import { createBus } from "../lib/bus.js";
+import { proxyNet } from "../lib/net.js";
+import { createTermView } from "./termView.js";
+import { terminalPanelData } from "../lib/termPanel.js";
 
 /** The neutral location tag (a server icon and the machine's name) on rows, tabs and chat headers. loc: { name, status, reach }. lg: the chat header's larger one. */
 export function locTag(loc, lg) {
@@ -19,23 +25,63 @@ export function locTag(loc, lg) {
 
 const PILL = { running: ["running", "Running"], needs_you: ["needs", "Needs you"], failed: ["failed", "Failed"], stopped: ["idle", "Stopped"], idle: ["idle", "Idle"] };
 
+/** Why nothing can be changed from here, or "": a device the Server approved as Read only (devices.js SCOPES). @param {{ name: string, access(): string } | null} s */
+export const readOnlyText = (s) => (s && s.access() === "read" ? "Read only: " + s.name + " lets this device watch its chats, not change them. To answer from here, link it again and pick Full control when approving it on " + s.name + "." : "");
+
 /**
  * getState: the app's state (st.machines, st.route). compact: inside a split window (the window's bar has the title). onSplit(anchor, id): "Open beside".
  * retry(id): ask the machine's provider to reconnect now. pairAgain(): open Link a Server (Settings); null leaves the button out.
+ * sessionOf(machine id): that Server's chats (lib/machines.js session); without one (the dev flag's made-up Servers) a connected chat shows where it runs, as before.
+ * nav, onTogglePanel, panelOpen, setStats: as ui/termView.js takes them (a chat id it navigates to is that Server's: it becomes "<machine>~<id>").
  */
-export function createRemoteChat({ getState, compact = false, onSplit = null, retry = () => {}, pairAgain = null }) {
+export function createRemoteChat({ getState, compact = false, onSplit = null, retry = () => {}, pairAgain = null, sessionOf = null, nav = (hash) => { location.hash = hash; }, onTogglePanel = () => {}, panelOpen = () => false, setStats = () => {} }) {
   const head = h("header", { class: "chat-head" }), banner_ = h("div", { class: "rchat-banners tbanners" }), body = h("div", { class: "chat-body rchat-body" }), dock = h("div", { class: "dock" });
-  const el = h("section", { class: "chat rchat", "aria-label": "Chat on a Linked Server" }, head, banner_, body, dock);
-  let sig = "", forId = "";
+  const placeholder = h("section", { class: "chat rchat", "aria-label": "Chat on a Linked Server" }, head, banner_, body, dock);
+  const el = h("div", { class: "rchat-host" }, placeholder);
+  let sig = "", forId = "", curId = "", sessFor = "", live = false, leadSig = "";
+  /** @type {any} */ let sess = null;
+  /** @type {(() => void) | null} */ let off = null;
+  /** @type {{ id: string, stats: any } | null} */ let stats = null;
 
-  function draw(id) {
+  // ---- the chat view, pointed at the Server this chat runs on
+  const bus = createBus();
+  const ws = { send: (/** @type {any} */ o) => !!sess && sess.ws.send(o), call: (/** @type {any} */ m, /** @type {number} */ ms) => (sess ? sess.ws.call(m, ms) : Promise.resolve({ ok: false, error: "not connected" })) };
+  const net = proxyNet(() => (sess ? sess.net : null));
+  const machineOfCur = () => { const p = parseRemoteId(curId); return p ? p.machine : ""; };
+  const termOfCur = () => { const p = parseRemoteId(curId); return p ? p.term : ""; };
+  const tState = () => {
+    const st = getState(), open = !!sess && sess.open();
+    return { ...st, route: { ...st.route, id: termOfCur() }, v2terms: sess ? sess.terms() : [], termAccounts: sess ? sess.accounts() : [], termModes: sess ? sess.modes() : [], termsLoaded: open, conn: open ? "open" : "closed", termStats: stats };
+  };
+  // a chat the view moves to (Carry on in a new chat) is on the same Server
+  const navR = (/** @type {string} */ hash) => { const m = /^#\/sessions\/(t\d{1,8})$/.exec(String(hash || "")); nav(m && machineOfCur() ? "#/sessions/" + encodeURIComponent(remoteId(machineOfCur(), m[1])) : hash); };
+  const lead = h("div", { class: "rchat-lead", role: "status" });
+  // made the first time a chat opens here (a window that only ever shows a not-connected card never builds one)
+  /** @type {any} */ let view_ = null;
+  const mkView = () => createTermView({ ws, bus, net, getState: tState, nav: navR, compact, onTogglePanel, panelOpen, attachSheet: false, lead,
+    setStats: (id, s) => { stats = { id, stats: s }; setStats(id, s); },
+    onSplit: onSplit ? (a) => onSplit(a, curId) : null,
+    readOnly: () => readOnlyText(sess),
+    accounts: () => (sess ? sess.accounts() : []).filter((a) => a && typeof a.name === "string").map((a) => ({ id: a.name, label: a.name, color: accountColor(a.name), kind: "" })) });
+  const viewOf = () => view_ || (view_ = mkView());
+
+  function drawLead(m) {
+    const ro = readOnlyText(sess), notes = remoteBanners(m).filter((b) => !b.action);
+    const k = [m.name, ro, notes.map((b) => b.text).join("|")].join("#");
+    if (k === leadSig) return; leadSig = k; clear(lead);
+    lead.append(locTag({ name: m.name, status: m.status, reach: true }, true), h("span", { class: "rchat-lead-t" }, ro ? "Read only on " + m.name : "Runs on " + m.name + ": its terminal, files and CLI login are there"));
+    if (ro) lead.append(h("span", { class: "rchat-ro", title: ro }, "Read only"));
+    for (const b of notes) lead.append(h("span", { class: "rchat-lead-n" }, b.text));
+  }
+
+  function drawPlaceholder(id) {
     const st = getState(), r = findRemote(st.machines || [], id);
     const k = r ? [id, r.machine.status, r.machine.name, r.machine.lastSeen, r.machine.problem, r.machine.note, r.chat.name, r.chat.status, r.chat.cwd, r.chat.project].join("|") : id + "|gone";
     if (k === sig && forId === id) return;
-    sig = k; forId = id; clear(head); clear(banner_); clear(body); clear(dock); el.classList.remove("rchat--off");
+    sig = k; forId = id; clear(head); clear(banner_); clear(body); clear(dock); placeholder.classList.remove("rchat--off");
     if (!r) { put(head, compact ? null : sidebarToggle(), h("div", { class: "chat-title" }, h("b", null, "Chat on a Linked Server"))); body.append(h("div", { class: "empty-note rchat-note" }, "This chat is no longer listed by its Server.")); return; }
     const { machine: m, chat: c } = r, ok = reachable(m), loc = { name: m.name, status: m.status, reach: ok };
-    el.classList.toggle("rchat--off", !ok);
+    placeholder.classList.toggle("rchat--off", !ok);
     const [pc, label] = ok ? PILL[c.status] || PILL.idle : ["idle", m.status === "reconnecting" ? "Reconnecting" : "Last copy"];
     const pill = h("span", { class: "pill pill--" + pc }, h("span", { class: "dot " + (ok ? "dot--" + (pc === "needs" ? "needs" : pc) : "dot--stopped") }), label);
     const proj = c.project || baseName(c.cwd) || "Home";
@@ -53,15 +99,40 @@ export function createRemoteChat({ getState, compact = false, onSplit = null, re
       banner_.append(el2);
     }
     body.append(h("div", { class: "rchat-note" },
-      h("p", null, "This chat runs on " + m.name + ": its terminal, files and CLI login are all there. This window only shows it."),
-      h("p", { class: "empty-note" }, ok ? "Reading and answering it from here comes in a later update. Until then, open it in " + m.name + "'s own Web console." : "This is the last copy this app saw.")));
+      h("p", null, "This chat runs on " + m.name + ": its terminal, files and CLI login are all there."),
+      h("p", { class: "empty-note" }, !ok ? "This is the last copy this app saw. It opens here again once " + m.name + " is connected." : !sessionOf ? "This Server is a preview: its chats open in its own Web console." : m.status === "connected" ? "Opening it…" : "Connecting to " + m.name + "…")));
     dock.append(h("div", { class: "dock-in" }, h("div", { class: "composer rchat-composer off", "aria-disabled": "true" },
-      h("span", { class: "rchat-ph" }, ok ? "Answering from here is not available yet: no messages, pictures or files" : "Can't send: " + m.name + " is not connected"))));
+      h("span", { class: "rchat-ph" }, !ok ? "Can't send: " + m.name + " is not connected" : !sessionOf ? "Can't answer a preview Server from here" : "Connecting to " + m.name + "…"))));
+  }
+
+  const showEl = (/** @type {HTMLElement} */ x) => { if (el.firstChild !== x || el.childNodes.length !== 1) { clear(el); el.append(x); } };
+  function drop() { if (live && view_) view_.hide(); live = false; if (off) off(); off = null; sess = null; sessFor = ""; leadSig = ""; stats = null; }
+  function update(st) {
+    const id = String(st.route.id || "");
+    if (id !== curId) { if (live && view_) view_.hide(); live = false; curId = id; stats = null; }
+    const mId = machineOfCur();
+    if (mId !== sessFor) { drop(); sessFor = mId; }
+    if (!sess && sessionOf && mId) { sess = sessionOf(mId); if (sess) off = sess.on((/** @type {any} */ m) => { if (m && typeof m.type === "string") bus.emit(m.type, m); }); }
+    const r = findRemote(st.machines || [], id);
+    const usable = !!(r && sess && r.machine.status === "connected" && reachable(r.machine) && sess.open());
+    if (usable) { const v = viewOf(); showEl(v.el); drawLead(r.machine); live = true; v.update(tState()); return; }
+    if (live && view_) { view_.hide(); live = false; }
+    showEl(placeholder); drawPlaceholder(id);
   }
   return {
     el,
-    update(st) { draw(st.route.id); },
-    show(id) { draw(id); },
-    hide() { sig = ""; forId = ""; },
+    net,
+    get composer() { return viewOf().composer; },
+    update,
+    show(id) { const st = getState(); update({ ...st, route: { ...st.route, id } }); },
+    hide() { drop(); curId = ""; sig = ""; forId = ""; },
+    focus: () => { if (live && view_) view_.focus(); },
+    /** The details panel's data for the chat on screen (app.js draws a panel pointed at this Server): null when it is not open here. */
+    panel() {
+      if (!live || !sess) return null;
+      const st = tState(), td = terminalPanelData(st, termOfCur());
+      return td ? { st, session: td.session, td, net } : null;
+    },
+    flashFor: (/** @type {string} */ id, /** @type {string} */ kind, /** @type {string} */ text) => { const p = parseRemoteId(id); if (p && p.machine === machineOfCur() && view_) view_.flashFor(p.term, kind, text); },
   };
 }

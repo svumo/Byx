@@ -410,6 +410,7 @@ tws.on("connection", (ws, req) => {
   ws.on("message", (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (!GATE.wsAllowed(req, m, "term-ws")) return;           // keystrokes need the per-session CSRF token (SG-3); resize and the like do not
+    if (GATE.deviceWs(req, m, "term-ws")) return;             // a Read only device: no keystroke, no resize (gate.js audits it); Full control: audited, then on
     if (!PROTOCOL.checkClient(m, "term-ws").ok) return;       // not an object, an unknown type, or a field of the wrong kind: dropped, as an unknown type always was
     if (m.type === "in" && typeof m.data === "string") TERMS.write(id, m.data, { person: true });     // the person typing in the raw Terminal tab: the bridge never pastes an attachment note over a half-typed draft
     else if (m.type === "resize") TERMS.resize(id, m.cols, m.rows);
@@ -432,6 +433,7 @@ wss.on("connection", (ws, req) => {
     if (SHELL_TOKENS && m && m.type === "desktop_sync_token") { if (shellClients.has(ws)) SHELL_TOKENS.onMessage(m); return; }      // a Sync token from the shell (sync-desktop.js), only from the shell's own socket
     if (m && m.type === "hello") { if (clientTooOld(m.level)) { reply({ type: "hello", ok: false, error: "this client's protocol level is too old for this Server: update it", ...HELLO }); ws.close(4426, "client too old"); } return; }
     if (!GATE.wsAllowed(req, m, "ws")) return reply({ type: "v2_denied", ...(m.rid !== undefined ? { rid: m.rid } : {}), ok: false, error: "forbidden: reload the page and try again" });   // SG-3: no valid token, nothing happens
+    { const no = GATE.deviceWs(req, m, "ws"); if (no) return reply({ type: "v2_denied", ...(m.rid !== undefined ? { rid: m.rid } : {}), ok: false, code: no.code, error: no.error }); }      // a paired device's scope (gate.js): Read only changes nothing; Full control is audited with its name
     const chk = PROTOCOL.checkClient(m, "ws");                 // after the token (SG-3): a forged message is refused before its shape is looked at
     if (!chk.ok && chk.why !== "unknown_type") { const no = PROTOCOL.refusal(m, chk); if (no) reply(no); return; }     // a known type with a field of the wrong kind gets its family's error; not an object: nothing
     delete m.csrf;     // an unknown type goes on as before (the bridge answers an unknown v2_term_* with its error)

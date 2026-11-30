@@ -8,18 +8,18 @@ import { icon } from "../lib/icons.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import { lightboxClick } from "./lightbox.js";
 import { FILE_MIME, joinPath, listUrl, fileUrl, fmtSize, previewKind, atPath, errorText } from "../lib/filesView.js";
-import { request, mediaSrc } from "../lib/transport.js";
+import { localNet } from "../lib/net.js";
 
 // A GET that keeps the server's error body (lib/socket.js getJson turns every failure into null, which would lose the reason).
-async function fetchJson(url) {
-  try { const r = await request(url, { cache: "no-store" }); let j = null; try { j = await r.json(); } catch { /* not JSON */ } return j || { ok: false, error: "The server sent something unexpected." }; }
+async function fetchJson(url, net = localNet) {
+  try { const r = await net.request(url, { cache: "no-store" }); let j = null; try { j = await r.json(); } catch { /* not JSON */ } return j || { ok: false, error: "The server sent something unexpected." }; }
   catch { return null; }
 }
 
 const INDENT = 14;                                   // px per level
 
-/** opts.useFile(relPath): the composer takes `@relPath`. */
-export function createFiles({ useFile } = {}) {
+/** opts.useFile(relPath): the composer takes `@relPath`. opts.net: where the chat runs (lib/net.js: this computer, or a Linked Server for a chat there). */
+export function createFiles({ useFile, net = localNet } = {}) {
   let id = null, root = "", sel = null, error = "", busy = false, gen = 0, file = null;
   let dirs = new Map(), open = new Set();            // dirs: relative folder -> { entries, truncated, broad, busy, error }; open: the folders that are expanded
   const bar = h("div", { class: "fbar" }), body = h("div", { class: "fbody" });
@@ -27,7 +27,7 @@ export function createFiles({ useFile } = {}) {
 
   async function load(rel) {
     const tid = id, d = dirs.get(rel) || {}; d.busy = true; d.error = ""; dirs.set(rel, d); draw();
-    const j = await fetchJson(listUrl(tid, rel));
+    const j = await fetchJson(listUrl(tid, rel), net);
     if (tid !== id) return;                          // another terminal came on screen meanwhile
     d.busy = false;
     if (j && j.ok) { d.entries = j.entries || []; d.truncated = !!j.truncated; d.broad = !!j.broad; if (!rel) root = j.root || root; }
@@ -41,7 +41,7 @@ export function createFiles({ useFile } = {}) {
   }
   async function preview(rel, name) {
     const g = ++gen; sel = { name, rel }; file = null; busy = true; error = ""; draw();
-    const j = await fetchJson(fileUrl(id, rel));
+    const j = await fetchJson(fileUrl(id, rel), net);
     if (g !== gen) return;
     busy = false;
     if (j && j.ok) file = j; else error = errorText(j);
@@ -98,7 +98,7 @@ export function createFiles({ useFile } = {}) {
       if (k === "image") {      // the picture: its path on a Server, a data: URL fetched with the auth header in Byx Desktop (lib/transport.js); fetched once per preview (the file can change), kept on sel across redraws
         const s = sel, img = h("img", { alt: s.name });
         if (s.src) img.src = s.src;
-        else if (!s.loading) { s.loading = true; let now = true; mediaSrc(fileUrl(id, s.rel, true), (u) => { s.src = u; if (now) img.src = u; else if (sel === s) draw(); }, { keep: false }); now = false; }
+        else if (!s.loading) { s.loading = true; let now = true; net.mediaSrc(fileUrl(id, s.rel, true), (u) => { s.src = u; if (now) img.src = u; else if (sel === s) draw(); }, { keep: false }); now = false; }
         out.push(h("button", { type: "button", class: "pvo fprev-img", "aria-label": "View " + sel.name + " full size", onClick: (e) => { const u = img.getAttribute("src"); if (u) lightboxClick(u, sel.name)(e); } }, img));
       }
       else if (k === "binary") out.push(h("div", { class: "empty-note" }, "A binary file (" + fmtSize(file.size) + "). It cannot be shown as text."));

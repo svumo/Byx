@@ -155,7 +155,7 @@ export function start(root) {
     const st = store.get(), taken = isMulti(st.mux) ? muxAll(st.mux) : [curChat()];
     const near = (st.v2terms || []).find((t) => t.id === (into || curChat())), cwd = near ? near.cwd || "" : "";
     openAttachPopover(anchor, { ws, bus, getState: () => store.get(), rows: popRecent(chatRows(st), taken), project: cwd, account: near ? near.account || "" : "",
-      onOpen: (id) => openHere(id, into), onBeside: (id) => openBeside(id), onStarted: (id, beside) => (beside ? openBeside(id) : openHere(id, into)) });
+      onOpen: (id) => openHere(id, into), onBeside: (id) => openBeside(id), onStarted: (id, beside) => (beside ? openBeside(id) : openHere(id, into)), remoteStart: store.get().switching ? remoteStart : null });
   }
   const muxCb = {
     onFocus: (id) => { const m = store.get().mux; if (isMulti(m) && m.focus !== id) go(hashOf(id), { ...m, focus: id }); },
@@ -186,6 +186,8 @@ export function start(root) {
     startChat: (id, ssh) => { if (!machines) return; const m = machineOf(store.get().machines, id); machines.startChat(id, { ssh }).then((r) => { if (r.ok) nav(hashOf(r.id)); else toasts.notice({ key: "start:" + id + ":" + ssh, from: m ? m.name : "Server", title: "Can't start a chat on " + ssh, text: r.error }); }); },
     link: () => nav("#/settings/servers") };      // Link a Server lives in Settings (ui/linkedServers.js)
   // New session's "where" chip on a Linked Server (ui/newChat.js): the chat starts there
+  // One connected Server's chats for a chat view on it (lib/linkedServers.js session); null while switching is off or for the dev flag's made-up Servers
+  const sessionOf = (id) => (machines && machines.session ? machines.session(id) : null);
   const remoteStart = (id, ask) => (machines ? machines.startChat(id, ask) : Promise.resolve({ ok: false, error: "Server switching is off." }));
   // Open beside from a toast: beside the chat on screen, else beside the last chat you had open (else it just opens)
   const besideLast = (id) => { const last = ls.get("byx.v2.last", ""), cur = curChat() || (isTermId(last) && store.get().v2terms.some((t) => t.id === last) ? last : ""); if (!cur) nav(hashOf(id)); else go(hashOf(id), muxOpen(store.get().mux, id, cur)); };
@@ -228,8 +230,8 @@ export function start(root) {
     if (sheet === v) return;
     if (v) sheetFrom = document.activeElement;
     sheet = v; render(store.get());
-    if (v) { if (!panel.focusTabs()) panel.el.querySelector(".panel-x")?.focus(); return; }
-    const back = sheetFrom && sheetFrom.isConnected && !panel.el.contains(sheetFrom) ? sheetFrom : detailsButton(); sheetFrom = null;
+    if (v) { if (!shownPanel.focusTabs()) shownPanel.el.querySelector(".panel-x")?.focus(); return; }
+    const back = sheetFrom && sheetFrom.isConnected && !shownPanel.el.contains(sheetFrom) ? sheetFrom : detailsButton(); sheetFrom = null;
     if (back && back.focus) back.focus();
   };
   const onTogglePanel = () => { if (narrowPanel.matches) setSheet(!sheet); else togglePanel(); };
@@ -239,13 +241,15 @@ export function start(root) {
     synced: createSyncedChatView({ getState: () => store.get(), nav, refreshSynced: () => loadSynced(), noteFor(id, kind, text) { flashAny(id, kind, text); } }),      // a record a Byx Desktop synced here (read-only)
     fresh: createNewChat({ ws, bus, getState: () => store.get(), nav, remoteStart }),
     term: createTermView({ ws, bus, getState: () => store.get(), nav, refreshTerms, onTogglePanel, onSplit: besideMenu, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel), setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
-    mux: createMux({ ws, bus, getState: () => store.get(), nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link, tabPrefs }),      // the Context tab reads these; an update that changed nothing does not redraw the app
+    mux: createMux({ ws, bus, getState: () => store.get(), nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, tabPrefs }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists(), refreshSynced: () => loadSynced() }),
     library: createLibrary({ getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true) }),
     memory: createClaudeMemory(),
     changelog: createChangelog(),
     soon: createPlaceholder(),
-    remote: createRemoteChat({ getState: () => store.get(), onSplit: besideMenu, retry: machineActions.retry, pairAgain: machineActions.link }),      // a chat on a Linked Server (Server switching)
+    // a chat on a Linked Server (Server switching): connected, the same chat view as a chat here, pointed at that Server through the paired device's token and tickets
+    remote: createRemoteChat({ getState: () => store.get(), onSplit: besideMenu, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, nav, onTogglePanel, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel),
+      setStats: (id, stats) => { const k = "remote|" + id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ remoteStatsAt: Date.now() }); } } }),
     settings: createSettings({ getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }),
       panelTabs: { tp: tabPrefs, existing: () => store.get().v2terms.map((t) => t.id) },
       switching: switchingAvailable(transportMode()) ? { get: () => ls.get(SWITCH_KEY, "") === "1", set: (v) => { ls.set(SWITCH_KEY, v ? "1" : "0"); applySwitching(); } } : null }),
@@ -291,10 +295,15 @@ export function start(root) {
   const sheetScrim = h("div", { class: "pn-scrim", onClick: () => setSheet(false) });
   const sheetClose = h("button", { class: "iconbtn panel-x", type: "button", "aria-label": "Close details", title: "Close", onClick: () => setSheet(false) }, icon("x", 18));
   panel.head.append(sheetClose);
+  // A chat on a Linked Server gets its own details panel, pointed at that Server (its Files and Terminate go there; no Browser tab: that is this computer's live browser).
+  // One panel shows at a time, in the same place; the drawer's close button moves with it.
+  const rpanel = createPanel({ useFile: (rel) => views.remote.composer.insertText(atPath(rel)), net: views.remote.net, omit: ["web"] });
+  let shownPanel = panel;
+  const usePanel = (p) => { if (shownPanel === p) return; shownPanel.el.replaceWith(p.el); p.head.append(sheetClose); shownPanel = p; };
   const app = h("div", { class: "app" }, sidebar.el, scrim, main, sheetScrim, panel.el, toasts.el);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && sheet && !e.defaultPrevented) { setSheet(false); return; }
-    if (sheet && e.key === "Tab" && app.classList.contains("app--sheet") && panel.el.contains(document.activeElement)) trapTab(e, panel.el);      // the drawer covers the chat: Tab stays in it until it closes
+    if (sheet && e.key === "Tab" && app.classList.contains("app--sheet") && shownPanel.el.contains(document.activeElement)) trapTab(e, shownPanel.el);      // the drawer covers the chat: Tab stays in it until it closes
   });
   if (narrowPanel.addEventListener) narrowPanel.addEventListener("change", () => { if (sheet && !narrowPanel.matches) setSheet(false); });
   const setLayout = (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true);
@@ -371,7 +380,9 @@ export function start(root) {
     if (key === "mux") views.mux.update(st, st.mux); else views[key].update(st);
     sidebar.draw(viewState());
     // The right panel is the terminal chat's: drawn from its summary (termAsSession) and the server's terminal and browser status.
-    const tpanel = key === "term" ? terminalPanelData(st, r.id) : null;
+    const rp = key === "remote" ? views.remote.panel() : null;      // a chat on a Linked Server, open here: its panel is drawn from that Server's summaries
+    const tpanel = key === "term" ? terminalPanelData(st, r.id) : rp ? rp.td : null;
+    usePanel(rp ? rpanel : panel);
     const showPanel = !!tpanel && st.panel;
     if (sheet && sheetFor == null) sheetFor = r.id;                             // opened on this chat
     if (sheet && (!tpanel || sheetFor !== r.id)) sheet = false;                  // another chat or another page: the slide-over closes
@@ -381,7 +392,7 @@ export function start(root) {
     const lay = readLayout(st.sidebar);
     app.style.setProperty("--sidebar-w", lay.width + "px"); app.style.setProperty("--panel-w", lay.panelWidth + "px");
     app.classList.toggle("app--sb-off", lay.hidden); rzSidebar.set(lay.width); rzPanel.set(lay.panelWidth);
-    if (showPanel || sheetOn) panel.draw(st, tpanel.session, tpanel);
+    if (showPanel || sheetOn) { if (rp) rpanel.draw(rp.st, rp.session, rp.td); else panel.draw(st, tpanel.session, tpanel); }
     const tsum = key === "term" || key === "mux" ? st.v2terms.find((t) => t.id === r.id) : null;
     const rsum = key === "remote" || key === "mux" ? findRemote(st.machines, r.id) : null;
     const earlier = key === "earlier" ? (st.earlierChats || []).find((c) => c.id === r.id) : null;

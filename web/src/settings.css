@@ -151,6 +151,7 @@
    amber = needs you (the count, the panic callout); the accent is only for actions. */
 .sc-req .sc-btns { justify-content: flex-end; }
 .sc-code { width: 110px; }
+.sc-scope { min-width: 130px; }
 .sc-sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .sc-sum .card { padding: 11px 14px; display: grid; gap: 1px; }
 .sc-sum .n { font: 600 21px/1.15 var(--font); font-variant-numeric: tabular-nums; }

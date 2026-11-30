@@ -8,7 +8,7 @@
 // Approving a Byx Desktop needs a fresh authenticator code or a passkey (the server checks either; the page never knows the answer, so Approve is always enabled); Revoke needs none. Byx Desktop's engine answers { profile: "desktop", audit, about }.
 // Text from the server (logins, device names, audit lines) goes in as text nodes only.
 import { byxText } from "../lib/brand.js";
-import { card, item, callout } from "../components.js";
+import { card, item, callout, picker } from "../components.js";
 import { h, clear, put } from "../lib/dom.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { openExternal } from "../lib/firstRun.js";
@@ -23,6 +23,7 @@ export function createSecurity({ mode = "server", links = () => [], workflows = 
   const desktop = mode === "desktop";
   let data = null, err = "", loading = false, timer = 0, asking = false, showList = false, done = null, busy = false, typed = "", typedCode = "", lastSt = null;
   const approveCode = new Map();      // request id -> the code typed so far (a refresh must not wipe it)
+  const approveScope = new Map();     // request id -> "full" | "read" picked on its card (the same)
   let revoking = "", devErr = "";
   const open = new Set();             // which of the two sections is on screen: the data is loaded (and refreshed every 30 s) only while one is
 
@@ -57,7 +58,7 @@ export function createSecurity({ mode = "server", links = () => [], workflows = 
     if (busy) return; busy = true; devErr = ""; draw();
     const r = await postJson("/api/v2/security/devices/" + what, body);
     busy = false;
-    if (r && r.ok) { if (body.id) approveCode.delete(body.id); revoking = ""; await load(); return; }
+    if (r && r.ok) { if (body.id) { approveCode.delete(body.id); approveScope.delete(body.id); } revoking = ""; await load(); return; }
     devErr = (r && r.error) || "That did not work."; draw();
   }
 
@@ -72,7 +73,7 @@ export function createSecurity({ mode = "server", links = () => [], workflows = 
 
   // ---- Sign-in and security
   // A passkey instead of a code: the server mints a challenge for this one request (approve-options), the browser asks for the passkey (user-verified), the answer approves.
-  async function approveWithPasskey(id) {
+  async function approveWithPasskey(id, scope = "full") {
     if (busy) return; busy = true; devErr = ""; draw();
     let cred = null;
     try {
@@ -81,7 +82,7 @@ export function createSecurity({ mode = "server", links = () => [], workflows = 
       cred = await navigator.credentials.get({ publicKey: getOptions(o) });
     } catch (e) { busy = false; devErr = passkeyError(e); draw(); return; }
     busy = false;
-    await deviceCall("approve", { id, passkey: assertionJson(cred) });
+    await deviceCall("approve", { id, passkey: assertionJson(cred), scope });
   }
   function drawPending() {
     const dv = data && data.devices; if (!dv) return [];
@@ -89,17 +90,20 @@ export function createSecurity({ mode = "server", links = () => [], workflows = 
     return dv.pending.map((p) => {
       const codeInp = h("input", { class: "field mono sc-code", type: "text", name: "approve-code", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "9", placeholder: "123456", "aria-label": "Fresh code from your authenticator app" });
       codeInp.value = approveCode.get(p.id) || "";
-      const send = () => deviceCall("approve", { id: p.id, code: codeInp.value.replace(/\s/g, "") });
+      // What the device may do (devices.js SCOPES): Full control (the default: the same as using this console) or Read only (it sees chats and their Terminal, changes nothing)
+      const scopeSel = picker({ label: "What this device may do", name: "approve-scope", cls: "sc-scope", value: approveScope.get(p.id) || "full", onChange: (v) => { approveScope.set(p.id, v === "read" ? "read" : "full"); },
+        options: [{ value: "full", label: "Full control", hint: "send, Stop, Resume, type in terminals, upload, start chats" }, { value: "read", label: "Read only", hint: "sees the chats and their Terminal, changes nothing" }] });
+      const send = () => deviceCall("approve", { id: p.id, code: codeInp.value.replace(/\s/g, ""), scope: scopeSel.value === "read" ? "read" : "full" });
       // Always enabled (no client-side check of the code: the server checks it, with its rate limits)
       const go = h("button", { class: "btn btn--primary sc-approve", type: "button", disabled: busy || null, onClick: send }, "Approve");
       codeInp.addEventListener("input", () => { approveCode.set(p.id, codeInp.value); });
       codeInp.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
-      const keyBtn = byKey ? h("button", { class: byCode ? "btn sc-passkey" : "btn btn--primary sc-passkey", type: "button", disabled: busy || null, onClick: () => approveWithPasskey(p.id) }, byCode ? "Use a passkey" : "Approve with a passkey") : null;
+      const keyBtn = byKey ? h("button", { class: byCode ? "btn sc-passkey" : "btn btn--primary sc-passkey", type: "button", disabled: busy || null, onClick: () => approveWithPasskey(p.id, scopeSel.value === "read" ? "read" : "full") }, byCode ? "Use a passkey" : "Approve with a passkey") : null;
       const how = byCode && byKey ? "enter a fresh code from your authenticator app, or use a passkey (Windows Hello, your phone)." : byKey ? "approve with your passkey (Windows Hello, your phone)." : "enter a fresh code from your authenticator app.";
       return h("div", { class: "callout w sc-req" },
         h("span", { class: "ic", "aria-hidden": "true" }, "⇄"),
         h("div", { class: "callout-t" }, h("b", null, h("span", null, ...byxText("A Byx Desktop wants to link"))), h("span", null, approveText(p) + " Check that the app shows the same code, then " + how + " It asked from the tailnet machine " + p.tailnetDevice + ".")),
-        h("div", { class: "sc-btns" }, byCode ? codeInp : null, h("button", { class: "btn", type: "button", disabled: busy || null, onClick: () => deviceCall("deny", { id: p.id }) }, "Deny"), byCode ? go : null, keyBtn),
+        h("div", { class: "sc-btns" }, scopeSel, byCode ? codeInp : null, h("button", { class: "btn", type: "button", disabled: busy || null, onClick: () => deviceCall("deny", { id: p.id }) }, "Deny"), byCode ? go : null, keyBtn),
         devErr ? h("p", { class: "set-p set-err sc-req-err", role: "alert" }, devErr) : null);
     });
   }
@@ -109,7 +113,7 @@ export function createSecurity({ mode = "server", links = () => [], workflows = 
       const ask = revoking === d.id;
       const right = ask ? h("div", { class: "sc-btns" }, h("button", { class: "btn btn--ghost", type: "button", onClick: () => { revoking = ""; draw(); } }, "Cancel"), h("button", { class: "btn sc-danger", type: "button", disabled: busy || null, onClick: () => deviceCall("revoke", { id: d.id }) }, "Revoke now"))
         : h("button", { class: "btn", type: "button", disabled: busy || null, onClick: () => { revoking = d.id; draw(); } }, "Revoke");
-      return item(d.name, deviceText(d) + (needsReconfirm(d) ? " · needs a fresh code" : ""), right);
+      return item(d.name, deviceText(d) + (d.scope === "read" ? " · Read only" : " · Full control") + (needsReconfirm(d) ? " · needs a fresh code" : ""), right);
     });
     return h("div", { class: "grp" }, h("h3", null, "Linked desktop apps"),
       h("p", { class: "d" }, ...byxText("They see this Server's chats and can start chats on it. " + dv.list.length + " of " + dv.max + ".")),

@@ -15,7 +15,7 @@ import { createTermChips } from "./termChips.js";
 import { createTermNeeds } from "./termNeeds.js";
 import { createFollowUps } from "./termFollowUps.js";
 import { checkSlash, toolOfKind, isBtw } from "../lib/slashData.js";
-import { getJson } from "../lib/socket.js";
+import { localNet } from "../lib/net.js";
 import { accountKind, toolWord } from "../lib/accounts.js";
 import { isTermId, createNoteBox, upsertItems, buildTimeline, runningSince, pendingTool, termAsSession } from "../lib/termData.js";
 
@@ -27,8 +27,12 @@ export const viewContext = (/** @type {any} */ c) => c;
  * compact: a multiplexer window (ui/mux.js): the window bar above carries the title and the panel buttons, so the header is one slim row of status, Stop and usage.
  * onSplit(anchor, id): the "open another chat beside this one" button of the full-size header.
  * panelOpen(): whether the details panel shows now (the header's button then reads "Hide details").
+ * A chat on a Linked Server (ui/remoteChat.js) is this same view with: net (lib/net.js: that Server, through the paired device's token and tickets), its own ws and bus (that
+ * Server's socket), readOnly() ("" or why nothing can be changed from here: a device the Server made Read only), accounts() (that Server's accounts, for Carry on), lead
+ * (a strip over the banners: where the chat runs) and attachSheet false (the Attach sheet's skills and memory are this computer's).
  */
-export function createTermView({ ws, bus, getState, nav = (hash) => { location.hash = hash; }, onTogglePanel = () => {}, setStats = () => {}, compact = false, onSplit = null, panelOpen = () => false }) {
+export function createTermView({ ws, bus, getState, nav = (hash) => { location.hash = hash; }, onTogglePanel = () => {}, setStats = () => {}, compact = false, onSplit = null, panelOpen = () => false,
+  net = localNet, readOnly = () => "", accounts = null, lead = null, attachSheet = true }) {
   let wantTerm = false, curId = null, tab = "chat", opened = false, flashTimer = 0, moreBusy = false, wantLimit = 300;      // wantLimit: how far back the person has paged (kept across a reconnect)
   const narrow = window.matchMedia ? window.matchMedia("(max-width: 899px)") : { matches: false };    // phone layout: one slim header row, the Chat/Terminal switch inside it, one row of chips under the composer
   const who = (s) => toolWord(accountKind((s && s.account) || ""));      // "Claude", "Copilot" or "Codex": the tool this chat runs, for every sentence that names it
@@ -36,13 +40,13 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   let doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" };
   const drafts = new Map();
 
-  const log = createTermLog(), raw = createRawTerm({ attach: async (id, images) => {      // a picture pasted on the Terminal tab: the server saves it, the tab types the path
+  const log = createTermLog({ media: net.mediaSrc }), raw = createRawTerm({ net, readOnly, attach: async (id, images) => {      // a picture pasted on the Terminal tab: the server saves it, the tab types the path
     const r = await ws.call({ type: "v2_term_attach_image", id, images }, 20000);
     if (!r || r.type !== "v2_term_ack" || !Array.isArray(r.paths)) throw new Error(errText(r));
     return r.paths;
   } });
   const composer = createComposer({ placeholder: "Message Claude", onFlash: (k, t) => flash(k, t), onSend: (x) => send(x), slashTool: () => { const s = summary(); return s ? toolOfKind(accountKind(s.account || "")) : ""; },
-    attachTo: () => { const s = termAsSession(summary()); return s ? { session: s } : null; },      // "+ Attach" opens the Attach sheet for this chat (spec 6.3)
+    net, attachTo: attachSheet ? () => { const s = termAsSession(summary()); return s ? { session: s } : null; } : null,      // "+ Attach" opens the Attach sheet for this chat (spec 6.3)
     uploadTo: () => (curId && isTermId(curId) ? curId : null) });      // files go to this chat's own folder on the engine (lib/fileAttach.js)
   const head = h("header", { class: "chat-head" }), banners = h("div", { class: "tbanners" });
   const more = h("div", { class: "tmore", hidden: true });
@@ -57,7 +61,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   // Chat | Terminal is a tab list (spec 5.6.5): arrows move and switch, Home/End jump. On a desktop it is the strip under the header (spec 6.3).
   const tabs = segmented({ options: [{ value: "chat", label: "Chat" }, { value: "term", label: "Terminal" }], value: "chat", tabs: true, label: "Chat or Terminal", controls: (v) => uid + "-" + v, onChange: (v) => setTab(v) });
   const tabsBar = h("div", { class: "ctabs", hidden: true });
-  const el = h("section", { class: "chat tchat", "aria-label": "Terminal chat" }, head, tabsBar, banners, body, dock);      // banners under the Chat | Terminal strip, over the transcript (spec 6.3)
+  const el = h("section", { class: "chat tchat", "aria-label": "Terminal chat" }, head, tabsBar, lead, banners, body, dock);      // banners under the Chat | Terminal strip, over the transcript (spec 6.3)
   composer.dropOn(chatPane);      // files dropped anywhere on the conversation are attached to the message (the box lights up)
 
   const runTail = createRunTail();
@@ -107,6 +111,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
 
   async function send({ text, images, files = [] }) {
     const s = summary(); if (!s) return;
+    if (readOnly()) return flash("err", readOnly());
     // a /command the chat cannot run well: hidden ones (sign-in, exit, ...), ones that open a full-screen menu, ones that need an argument, or one with pictures (lib/slashData.js)
     const sc = checkSlash(toolOfKind(accountKind(s.account || "")), text, { images: (images || []).length, files: (files || []).length });
     if (!sc.ok) return flash("err", sc.why);
@@ -130,7 +135,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
 
   // The header, the banners, the chips under the composer, the question card and the queued follow-ups are their own modules (termHead.js,
   // termBanners.js, termChips.js, termNeeds.js, termFollowUps.js), each given this view's state and actions.
-  const ctx = viewContext({ ws, getState, nav, narrow, compact, queue, who, summary, changed, flash, call, errText, setTab,
+  const ctx = viewContext({ ws, getState, nav, narrow, readOnly, accounts, compact, queue, who, summary, changed, flash, call, errText, setTab,
     id: () => curId, tab: () => tab, doc: () => doc, lastErr: () => lastErr, redraw: () => draw(getState()), drawQueue: () => followUps.draw() });
   const carry = createCarryOn(ctx); ctx.carry = carry;              // "Carry on in a new chat": the header's account chip (desktop) or the composer's (phone, split window)
   const header = createTermHead(ctx, { head, tabs, tabsBar, onTogglePanel, onSplit, compact, panelOpen });
@@ -165,7 +170,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   async function loadMore() {
     moreBusy = true; draw(getState());
     const id = curId, n = Math.min(20000, doc.items.length + Math.min(500, doc.truncatedBefore)); wantLimit = Math.max(wantLimit, n);      // 500 more each time
-    const r = await getJson("/api/v2/term/" + encodeURIComponent(id) + "/transcript?limit=" + n);
+    const r = await net.getJson("/api/v2/term/" + encodeURIComponent(id) + "/transcript?limit=" + n);
     moreBusy = false;
     if (id !== curId) return;
     if (r && r.ok) doc = { ...doc, items: r.items, truncatedBefore: r.truncatedBefore || 0, stats: r.stats || doc.stats };
@@ -188,7 +193,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     replayParked();
     header.draw(s); bannerView.draw(s); chips.draw(s); needs.draw(s); drawLog(st, s);
     composer.setRunning(s.status === "running");        // a message sent now is queued (follow-up) and goes in when the turn is over
-    composer.setPlaceholder(s.status === "needs_you" ? "Answer the question above first" : s.status === "stopped" ? "Resume the terminal to message it" : s.status === "running" ? (narrow.matches || compact ? "Follow up (sent when done)" : who(s) + " is working. Type a follow-up: it is sent when " + who(s) + " finishes") : "Message " + who(s));
+    composer.setPlaceholder(readOnly() ? readOnly() : s.status === "needs_you" ? "Answer the question above first" : s.status === "stopped" ? "Resume the terminal to message it" : s.status === "running" ? (narrow.matches || compact ? "Follow up (sent when done)" : who(s) + " is working. Type a follow-up: it is sent when " + who(s) + " finishes") : "Message " + who(s));
     followUps.pump(); followUps.draw(); drawNotes();
   }
 

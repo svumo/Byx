@@ -33,11 +33,12 @@ import { perFrame, layoutDrag } from "../lib/frame.js";
  * Dragging: a chat tab onto a tab strip moves it there (or reorders it); onto a side of a window it splits off into a window of its own on that side.
  * The empty space of the tab bar moves the whole window (all its tabs): onto a side of another window to move it there, onto another window's tab strip to merge the two.
  * Windows are keyed by their group key (lib/mux.js groups[].u), not by chat: a window keeps its pieces when it shows another of its chats.
- * A chat on a Linked Server (Server switching, lib/machines.js) shows in its window as ui/remoteChat.js (its Chat tab only); retry(machine id) is its Retry now.
+ * A chat on a Linked Server (Server switching, lib/machines.js) shows in its window as ui/remoteChat.js (its Chat tab: the chat view pointed at that Server, with its own
+ * Chat | Terminal switch; sessionOf(machine id) is lib/machines.js session); retry(machine id) is its Retry now.
  * tabPrefs: which panel tabs each chat shows (lib/panelTabs.js; app.js: { get(), toggle(id, tab, show), reset(id), openSettings() }). A right click or long press on
  * the panel tab row, or its "⋯" button, opens ui/panelTabsMenu.js. A hidden tab that was showing gives way to Chat.
  */
-export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, web, cb, retry = () => {}, pairAgain = null, tabPrefs = null }) {
+export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, web, cb, retry = () => {}, pairAgain = null, tabPrefs = null, sessionOf = null }) {
   const hiddenOf = (id) => (tabPrefs ? hiddenFor(tabPrefs.get(), id) : []);
   const statsById = new Map();                  // each window's chat has its own context/cost numbers (the single chat's store.termStats holds one chat's)
   const scoped = (wid) => {
@@ -85,7 +86,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     w.ctabs = h("div", { class: "mwin-ctabs", role: "tablist", "aria-label": "Chats in this window" });
     w.plus = h("button", { class: "iconbtn ctab-add", type: "button", title: "Add a chat as a tab in this window", "aria-label": "Add a chat as a tab in this window", onClick: (e) => cb.onTabAdd(e.currentTarget, w.id) }, icon("plus", 15));
     w.bar = h("div", { class: "mwin-bar" }, w.ctabs, w.plus, w.gap, w.close, w.tabsEl);      // tabs from the left edge, + right after the last one, like a browser
-    w.remote = createRemoteChat({ getState: () => scoped(w.id), compact: true, retry, pairAgain });
+    w.remote = createRemoteChat({ getState: () => scoped(w.id), compact: true, retry, pairAgain, sessionOf, nav });      // connected: the same chat view as a chat here, pointed at that Server
     w.remote.el.hidden = true;
     w.chatHost = h("div", { class: "mwin-chat" }, w.view.el, w.remote.el);
     w.tabHost = h("div", { class: "mwin-tab panel-body", hidden: true });

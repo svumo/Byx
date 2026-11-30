@@ -31,7 +31,7 @@
  * answered by a push. startChat starts a chat on that Server (the made-up provider has none: see startRefusal) and answers with the Server's terminal id.
  * @typedef {{ text?: string, name?: string, project?: string, plan?: boolean, images?: unknown[] }} StartAsk
  * @typedef {{ start(push: (list: unknown[]) => void): void, stop(): void, retry?(id: string): void, setSync?(id: string, on: boolean, o?: { backfill?: boolean }): void, setImages?(id: string, on: boolean): void, resumeSync?(id: string): void,
- *   startChat?(id: string, o: StartAsk): Promise<{ ok: true, term: string } | { ok: false, error: string }> }} MachineProvider
+ *   startChat?(id: string, o: StartAsk): Promise<{ ok: true, term: string } | { ok: false, error: string }>, session?(id: string): any }} MachineProvider
  */
 
 export const LOCAL_ID = "local";                          // This computer: never a Linked Server's id
@@ -267,6 +267,8 @@ export function createMachines({ provider, onChange }) {
       provider.start((raw) => { if (!on) return; const next = normalizeMachines(raw), arrivals = needsArrivals(prev, next); prev = next; list = next; onChange(list, arrivals); });
     },
     stop() { if (!on) return; on = false; if (provider) provider.stop(); list = []; prev = null; onChange(list, []); },
+    /** One connected Server's chats for a chat view on it (lib/linkedServers.js session); null: none, or a provider without it (the dev flag's made-up Servers). @param {string} id */
+    session(id) { return on && provider && typeof provider.session === "function" && machineOf(list, id) ? provider.session(id) : null; },
     /** @param {string} id */
     retry(id) { if (on && provider && provider.retry && machineOf(list, id)) provider.retry(id); },
     /** @param {string} id @param {boolean} v @param {{ backfill?: boolean }} [o] */

@@ -12,13 +12,14 @@ import { featureOn, gateCtx } from "../lib/features.js";
 import { terminalAction, forgetSynced } from "../lib/data.js";
 import { transportMode } from "../lib/transport.js";
 import { createFiles } from "./files.js";
+import { localNet } from "../lib/net.js";
 import { createWebView } from "./webview.js";
 import { accountKind, toolFull } from "../lib/accounts.js";
 
-/** opts.web: { send, on } (the live browser's socket); opts.onChange: called when the browser tab's own state changes. */
-export function createTabContent({ openAttach, useFile, web: webIO, onChange = () => {} } = {}) {
+/** opts.web: { send, on } (the live browser's socket); opts.onChange: called when the browser tab's own state changes. opts.net: where the chat runs (lib/net.js; a chat on a Linked Server: its Files and Terminate go there). */
+export function createTabContent({ openAttach, useFile, web: webIO, onChange = () => {}, net = localNet } = {}) {
   const web = webIO ? createWebView({ ...webIO, onChange }) : null;          // the live browser's tab: one persistent element, like the Files tab
-  const files = createFiles({ useFile });          // one persistent element: it keeps its folder and preview while its host redraws
+  const files = createFiles({ useFile, net });          // one persistent element: it keeps its folder and preview while its host redraws
   // Terminate: ONE persistent section. The panel redraws every second and clears its panes, so a fresh button each time would lose its armed state before the second click.
   const killNote = h("div", { class: "empty-note" }), killBox = h("div", { class: "kill-box" }), killSec = h("section", { class: "psec psec--kill" }, killBox, killNote);
   let killFor = "", killAlive = null, moreOpen = false;
@@ -28,11 +29,11 @@ export function createTabContent({ openAttach, useFile, web: webIO, onChange = (
       killFor = session.id; killAlive = alive; clear(killBox);
       killNote.textContent = alive ? "Press twice to confirm. Ends the terminal process for this chat; the chat stays in the sidebar and can be resumed." : "This session is not running.";
       if (alive) killBox.append(armedButton({ label: "Terminate session", confirmLabel: "Click again to terminate", onConfirm: async () => {
-        const id = session.id, r = await terminalAction("kill", id);
+        const id = session.id, r = net.remote ? await net.postJson("/api/terminals/kill", { id }) : await terminalAction("kill", id);
         if (killFor === id && !(r && r.ok)) killNote.textContent = (r && r.error) || "Could not terminate this session.";
       } }));
       // Byx Desktop with Sync: the copy of this chat on the Linked Servers goes too (a tombstone on each; sync-desktop.js forget). Asked, never automatic.
-      if (transportMode() === "desktop") killBox.append(armedButton({ label: "Delete synced copies", confirmLabel: "Click again to delete them on your Servers", onConfirm: async () => {
+      if (transportMode() === "desktop" && !net.remote) killBox.append(armedButton({ label: "Delete synced copies", confirmLabel: "Click again to delete them on your Servers", onConfirm: async () => {
         const id = session.id, r = await forgetSynced(id);
         if (killFor === id) killNote.textContent = r && r.ok ? (r.deleting ? "Deleting the copy on " + r.deleting + " Server" + (r.deleting === 1 ? "" : "s") + ". This chat is not synced again." : "No Server has a copy. This chat is not synced again.") : (r && r.error) || "Could not delete the synced copies.";
       } }));

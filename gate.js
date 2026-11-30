@@ -58,8 +58,8 @@ const SYNC_PATH = /^\/api\/v2\/sync(\/|$)/;
 // What an access token never opens: the second-factor pages, the Security page (and with it pairing, revoke, lock and panic). Those need the Server's own console and a fresh code.
 // The console's own view of synced records (v2/synced.js: delete, Continue here) is console-only too: one device never reads or deletes what another sent.
 const DEVICE_NEVER = /^\/(setup|unlock|2fa)$|^\/api\/passkey\/|^\/api\/v2\/security(\/|$)|^\/api\/v2\/synced(\/|$)/;
-const DEVICE_STATUS = { token_expired: 401, broken: 503, device_removed: 401, reconfirm_required: 403, wrong_machine: 403, console_only: 403, locked: 401, plain_http: 403, wrong_scope: 403 };
-const DEVICE_WORDS = { token_expired: "the access token is not valid or has expired: fetch a new one", broken: "the device list file on the Server is unreadable", device_removed: "This Server removed this device", reconfirm_required: "30 days have passed: give a fresh code from this Server's authenticator", wrong_machine: "this device was paired from another tailnet machine", console_only: "this needs the Server's own console", locked: "this Server is locked: its second factor is not set up or is unusable", plain_http: "use this Server's https address", wrong_scope: "this access token cannot do that (Sync needs a Sync token, and a Sync token does nothing else)" };
+const DEVICE_STATUS = { read_only: 403, token_expired: 401, broken: 503, device_removed: 401, reconfirm_required: 403, wrong_machine: 403, console_only: 403, locked: 401, plain_http: 403, wrong_scope: 403 };
+const DEVICE_WORDS = { read_only: "this device is Read only on this Server: it can watch its chats, not change them (the owner chose this when approving it)", token_expired: "the access token is not valid or has expired: fetch a new one", broken: "the device list file on the Server is unreadable", device_removed: "This Server removed this device", reconfirm_required: "30 days have passed: give a fresh code from this Server's authenticator", wrong_machine: "this device was paired from another tailnet machine", console_only: "this needs the Server's own console", locked: "this Server is locked: its second factor is not set up or is unusable", plain_http: "use this Server's https address", wrong_scope: "this access token cannot do that (Sync needs a Sync token, and a Sync token does nothing else)" };
 const DEVICE_CORS_HEADERS = "Authorization, X-Byx, X-Csrf-Token, Content-Type, Byx-Sync";      // Byx-Sync, PUT and DELETE: the Sync routes (meta, pictures, Delete synced copy)
 const DEVICE_CORS_METHODS = "GET, POST, PUT, DELETE";
 // The token of an Authorization: Bearer header: null when there is none, "" when it is malformed (then refused like a bad token).
@@ -192,7 +192,13 @@ function createGate(o) {
     if (!v.ok) return deviceRefused(req, v.code, cors);
     if (DEVICE_NEVER.test(p)) return deviceRefused(req, "console_only", cors);
     if (sync !== (v.scope === "sync")) return deviceRefused(req, "wrong_scope", cors);      // a Sync token only appends to its own device's records; the app's token never does
-    deviceOf.set(req, { id: v.device.id, exp: v.expiresAt });
+    deviceOf.set(req, { id: v.device.id, exp: v.expiresAt, name: v.device.name, scope: v.device.scope === "read" ? "read" : "full" });
+    // A device's scope (devices.js SCOPES), on every request that could change something: Read only is refused, Full control goes on and is written to the audit log with the
+    // device's name. Reads (GET, HEAD), Sync (its own token and checks) and the device API itself (tickets) are not "changes" here.
+    if (!sync && !route && !/^(GET|HEAD|OPTIONS)$/i.test(req.method || "GET")) {
+      if (v.device.scope === "read") { audit.emit({ type: "device", action: "refused", why: "read_only", name: v.device.name, who: ident(req), res: "blocked" }); return { type: "device_refused", status: DEVICE_STATUS.read_only, code: "read_only", cors }; }
+      audit.emit({ type: "device", action: "op", name: v.device.name, scope: "full", what: String(req.method).toUpperCase() + " " + p, who: ident(req), res: "ok" });
+    }
     if (sync) return { type: "allow", route: "sync", via: "device", url, cors, device: v.device.id };
     if (p === "/api/stepup") return { type: "allow", route: "stepup", via: "device", url, cors };
     return { type: "allow", route: route ? "device" : "app", via: "device", url, cors, device: v.device.id };
@@ -242,7 +248,7 @@ function createGate(o) {
       if (!DEVICE_ORIGINS.has(String(req.headers.origin || ""))) return deny(req, "origin");
       if (!dev || dev.login !== id.login || dev.tailnetDevice !== id.device || paired.needsReconfirm(dev) || !(r.tokenExp > now())) return sockRefused(req, "ticket");
       if (p !== "/ws" && p !== "/term-ws") return deny(req, "path");
-      deviceOf.set(req, { id: dev.id, exp: r.tokenExp, csrf: crypto.randomBytes(24).toString("base64url") });
+      deviceOf.set(req, { id: dev.id, exp: r.tokenExp, csrf: crypto.randomBytes(24).toString("base64url"), name: dev.name, scope: dev.scope === "read" ? "read" : "full", typedAt: 0 });
       return { type: "allow", route: p === "/ws" ? "ws" : "term-ws", via: "device", url, device: dev.id };
     }
     if (!authorized(req)) return deny(req, "identity");
@@ -388,18 +394,41 @@ function createGate(o) {
     blocked(req, "csrf"); return false;
   }
 
+  // A paired device's socket message that would change something (a /ws v2_ message outside WS_READ_ONLY; on /term-ws a keystroke or a resize), after wsAllowed let it through:
+  // Read only -> { code: "read_only", error } (the caller refuses it; audited, the audit log keeps one line a minute per device); Full control -> null, and it is audited with
+  // the device's name: every /ws change, and the Terminal tab's typing once a minute per socket (one line per keystroke would bury the log). Not a device: null.
+  // The scope is looked up live, so a socket opened before a change of scope follows it.
+  function deviceWs(req, m, kind) {
+    const dv = deviceOf.get(req); if (!dv || !m || typeof m.type !== "string") return null;
+    const change = kind === "term-ws" ? m.type === "in" || m.type === "resize" : !WS_READ_ONLY.has(m.type);
+    if (!change) return null;
+    const d = paired && paired.has(dv.id) ? paired.get(dv.id) : null, scope = d && d.scope === "read" ? "read" : "full", name = (d && d.name) || dv.name || "a device";
+    if (scope === "read") { audit.emit({ type: "device", action: "refused", why: "read_only", name, who: ident(req), res: "blocked" }); return { code: "read_only", error: DEVICE_WORDS.read_only }; }
+    if (kind === "term-ws") {
+      if (m.type !== "in" || now() - (dv.typedAt || 0) < 60000) return null;
+      dv.typedAt = now();
+      let term = ""; try { term = String(new URL(req.url, "http://x").searchParams.get("id") || "").slice(0, 12); } catch { /* no id: the socket is refused anyway */ }
+      audit.emit({ type: "device", action: "op", name, scope, what: "typed in the Terminal of " + (term || "a chat"), who: ident(req), res: "ok" });
+      return null;
+    }
+    audit.emit({ type: "device", action: "op", name, scope, what: m.type + (typeof m.id === "string" ? " " + m.id.slice(0, 12) : ""), who: ident(req), res: "ok" });
+    return null;
+  }
+  /** A device request's scope ("full" | "read"), or "" for a caller that is not a paired device. */
+  const deviceScope = (req) => { const dv = deviceOf.get(req); if (!dv) return ""; const d = paired && paired.has(dv.id) ? paired.get(dv.id) : null; return d && d.scope === "read" ? "read" : "full"; };
+
   // Serves what the gate owns, for a request checkHttp allowed. Returns true when it did (the caller stops), false when the route is the app's.
   function serve(req, res, d) {
     if (d.route === "unlock") { handleUnlock(req, res); return true; }
     if (d.route === "setup") { handleSetup(req, res, d.url); return true; }
-    if (d.route === "stepup" && d.via === "device") { sendJson(res, 200, { ok: true, enabled: true, unlocked: true, device: true, setup: false, pending: false, methods: step.methods() }); return true; }      // a paired device: its token is its unlock; it needs no CSRF token over HTTP
+    if (d.route === "stepup" && d.via === "device") { sendJson(res, 200, { ok: true, enabled: true, unlocked: true, device: true, access: deviceScope(req) || "full", setup: false, pending: false, methods: step.methods() }); return true; }      // access: the device's scope, so its app can say Read only before anything is refused      // a paired device: its token is its unlock; it needs no CSRF token over HTTP
     if (d.route === "stepup") { const unlocked = step.valid(req); sendJson(res, 200, { ok: true, enabled: step.enabled(), unlocked, setup: setup.needed(), pending: step.pending(), methods: step.methods(), ...(unlocked ? { csrf: csrfToken(req) } : {}) }); return true; }
     if (d.route === "2fa") { handle2fa(req, res); return true; }
     if (d.route === "passkey") { handlePasskeyApi(req, res, d.url.pathname); return true; }
     return false;
   }
 
-  return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, wsAllowed, csrfToken, formSameOrigin, isHttps, isLoopback, authorized, step, passkeys, audit, setup, devicePostOk, deviceOf: (req) => (deviceOf.get(req) || {}).id || null, deviceExpiry: (req) => (deviceOf.get(req) || {}).exp || 0 };
+  return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, wsAllowed, deviceWs, deviceScope, csrfToken, formSameOrigin, isHttps, isLoopback, authorized, step, passkeys, audit, setup, devicePostOk, deviceOf: (req) => (deviceOf.get(req) || {}).id || null, deviceExpiry: (req) => (deviceOf.get(req) || {}).exp || 0 };
 }
 
 // ---- Byx Desktop's engine. The same interface as createGate's, over local-auth.js instead of Tailscale identity and a second factor.
@@ -511,7 +540,7 @@ function createLocalGate(o) {
   // authorized: what a Server's identity check answers; here the same question is the local checks (used by nothing on the desktop path, kept so the shape matches).
   const authorized = (req) => !local.refuse(req);
   authorized.identity = () => null;
-  return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, wsAllowed, csrfToken: () => local.csrfToken(), formSameOrigin, isHttps, isLoopback, authorized, step: NULL_STEP, passkeys: NULL_PASSKEYS, audit, setup: NULL_SETUP, profile: "desktop", devicePostOk: () => false, deviceOf: () => null, deviceExpiry: () => 0, fromShell };
+  return { checkHttp, checkUpgrade, reply, refuseSocket, serve, writeAllowed, wsAllowed, csrfToken: () => local.csrfToken(), formSameOrigin, isHttps, isLoopback, authorized, step: NULL_STEP, passkeys: NULL_PASSKEYS, audit, setup: NULL_SETUP, profile: "desktop", deviceWs: () => null, deviceScope: () => "", devicePostOk: () => false, deviceOf: () => null, deviceExpiry: () => 0, fromShell };
 }
 
 module.exports = { createGate, createAuditBuffer, isHttps, isLoopback, OPEN_BEFORE_UNLOCK, PAGE_CSP, DEVICE_ORIGINS, DEVICE_NEVER };

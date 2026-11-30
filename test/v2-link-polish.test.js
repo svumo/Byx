@@ -261,7 +261,7 @@ test("the approval card: Approve is always enabled and sends what was typed (the
     code.value = "12"; code.dispatchEvent(dom.makeEvent("input"));
     assert.equal(approve.disabled, false, "typing never changes it");
     click(approve); await new Promise((r) => setTimeout(r, 20));
-    assert.deepEqual(c.posts.find((p) => p[0] === "/api/v2/security/devices/approve")[1], { id: "p1", code: "12" });
+    assert.deepEqual(c.posts.find((p) => p[0] === "/api/v2/security/devices/approve")[1], { id: "p1", code: "12", scope: "full" });      // the approval card's scope: Full control unless Read only was picked
     assert.ok(!fs.readFileSync(path.join(ROOT, "web", "src", "ui", "security.js"), "utf8").includes("codeOk("), "no client-side code check left");
     c.posts.length = 0;
     click(btn("Use a passkey")); await new Promise((r) => setTimeout(r, 30));

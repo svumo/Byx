@@ -2,8 +2,7 @@
 // A picture the composer can shrink (PNG, JPEG, WebP, GIF, up to 4) still goes inline as before (lib/imageShrink.js); everything else is uploaded first to
 // POST /api/v2/term-files (the engine keeps it in the chat's own folder, src/terminals/bridge/files.ts) and the message carries its id. The CLI is told the path.
 // Limits (build choice, the server's own numbers): 25 MB a file, 10 files a message.
-import { upload } from "./transport.js";
-import { getCsrf, refreshCsrf, postJson } from "./socket.js";
+import { localNet } from "./net.js";
 
 export const MAX_FILE_BYTES = 25 * 1024 * 1024, MAX_FILES = 10;
 /** The line the composer shows under its file chips and in the Attach menu. */
@@ -40,9 +39,11 @@ export const dragHasFiles = (dt) => !!dt && [...(dt.types || [])].includes("File
 /**
  * Upload one file for a chat ("t<N>", or "new" from New chat). onProgress(0..1). Returns { done, abort }: done resolves { ok: true, file: { id, name, size } }
  * or { ok: false, error } in plain words, never rejects.
- * @param {string} chat @param {File} file @param {(f: number) => void} [onProgress]
+ * net: where the chat runs (lib/net.js: this computer's engine, or a Linked Server for a chat there).
+ * @param {string} chat @param {File} file @param {(f: number) => void} [onProgress] @param {import("./net.js").Net} [net]
  */
-export function uploadFile(chat, file, onProgress) {
+export function uploadFile(chat, file, onProgress, net = localNet) {
+  const { upload, getCsrf, refreshCsrf } = net;
   let stopped = false, abort = () => {};
   const once = () => {
     const u = upload("/api/v2/term-files?chat=" + encodeURIComponent(chat) + "&name=" + encodeURIComponent(file.name || "file"), file, {
@@ -66,4 +67,4 @@ export function uploadFile(chat, file, onProgress) {
   return { done, abort: () => { stopped = true; abort(); } };
 }
 /** The chip's ✕ on a file that was uploaded but not sent: the server deletes its copy (best effort). @param {string} id */
-export const removeUpload = (id) => postJson("/api/v2/term-files/remove", { id }).catch(() => null);
+export const removeUpload = (/** @type {string} */ id, net = localNet) => net.postJson("/api/v2/term-files/remove", { id }).catch(() => null);

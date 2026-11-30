@@ -18,7 +18,8 @@
 // Refusals from a Server (src/protocol.ts DeviceRefusal): "token_expired" asks the shell for a fresh token once; "device_removed" (revoked on the Server)
 // is believed by the shell only from its own signed request, which then deletes the key: the console shows "This Server removed this device" and
 // Link again; "reconfirm_required" (30 days) asks for a fresh code from that Server's authenticator, which the shell sends with a signed proof.
-import { serverRequest, serverHello, serverSocket, isServerOrigin } from "./transport.js";
+import { serverRequest, serverHello, serverSocket, serverUpload, isServerOrigin } from "./transport.js";
+import { reduceTerms } from "./termData.js";
 
 export const CLIENT_LEVEL = 3;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
 export const MIN_SERVER_LEVEL = 1;      // the oldest Server level it can link to: the one that brought pairing
@@ -182,9 +183,23 @@ export function createServerClient({ shell, origin, onRefusal = () => {} }) {
     if (no.code === "reconfirm_required") onRefusal(no.code);
     return r;
   }
+  /** An upload (a chat's file) with the access token, a fresh one once after a 401. Returns { done, abort } like lib/transport.js upload. @param {string} path @param {Blob} body @param {any} [o] */
+  function upload(path, body, o = {}) {
+    let inner = { abort: () => {} }, stopped = false;
+    const done = (async () => {
+      const none = { status: 0, json: null };
+      let t; try { t = await token(false); } catch { return none; }
+      if (stopped) return none;
+      inner = serverUpload(origin, path, t, body, o); let r = await inner.done;
+      if (r.status === 401 && !stopped) { try { t = await token(true); } catch { return r; } inner = serverUpload(origin, path, t, body, o); r = await inner.done; }
+      return r;
+    })();
+    return { done, abort: () => { stopped = true; inner.abort(); } };
+  }
   return {
     origin,
     request,
+    upload,
     /** @param {string} path */
     async json(path, init = {}) { const r = await request(path, init); let j = null; try { j = await r.json(); } catch { j = null; } return { status: r.status, json: j }; },
     /** A WebSocket to /ws or /term-ws on the Server, with a one-time ticket. @param {string} path @returns {Promise<WebSocket>} */
@@ -194,6 +209,46 @@ export function createServerClient({ shell, origin, onRefusal = () => {} }) {
       if (!j || typeof j.ticket !== "string") throw new LinkError("no_ticket", "The Server gave no socket ticket.");
       return serverSocket(origin, path, j.ticket);
     },
+  };
+}
+
+// ---- a Linked Server as a net (lib/net.js): the very views of a chat here (ui/termView.js, the Terminal tab, Files, uploads) pointed at that Server
+
+const RASTER = /^image\/(png|jpe?g|gif|webp)$/i;
+/** @param {Blob} b @returns {Promise<string>} */
+const dataUrl = (b) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result)); fr.onerror = () => rej(fr.error); fr.readAsDataURL(b); });
+/**
+ * One Linked Server as a net: requests with the device's access token, sockets with one-time tickets, pictures fetched with the token and shown as data: URLs (an <img>
+ * cannot send the token), uploads with progress. Each socket's CSRF token is that socket's own (the Server gives every device socket one); refreshCsrf has nothing to ask.
+ * @param {ReturnType<typeof createServerClient>} client @returns {import("./net.js").Net & { origin: string }}
+ */
+export function remoteNet(client) {
+  let csrf = "";
+  /** @type {Map<string, Promise<string>>} */ const media = new Map();
+  const getJson = async (/** @type {string} */ p) => { try { const r = await client.request(p, { cache: "no-store" }); return r.ok ? await r.json() : null; } catch { return null; } };
+  const postJson = async (/** @type {string} */ p, /** @type {unknown} */ body) => {
+    try {
+      const r = await client.request(p, { method: "POST", headers: { "content-type": "application/json", "x-byx": "1" }, body: JSON.stringify(body) });
+      try { return await r.json(); } catch { return { ok: false, error: "The Server answered " + r.status + "." }; }
+    } catch (/** @type {any} */ e) { return { ok: false, error: String((e && e.message) || e) }; }
+  };
+  return {
+    remote: true, origin: client.origin, request: client.request, getJson, postJson,
+    upload: (p, b, o) => client.upload(p, /** @type {Blob} */ (b), o),
+    openSocket(p, ready, failed) {
+      let off = false;
+      client.socket(p).then((ws) => { if (off) { try { ws.close(); } catch { /* not open yet */ } } else ready(ws); }, () => { if (!off) failed(); });
+      return () => { off = true; };
+    },
+    mediaSrc(p, set, { keep = true } = {}) {
+      let pr = keep ? media.get(p) : undefined;
+      if (!pr) {
+        pr = client.request(p, { cache: "no-store" }).then((r) => (r.ok ? r.blob() : null)).then((b) => (b && RASTER.test(b.type) ? dataUrl(b) : ""));
+        if (keep) { const mine = pr; media.set(p, mine); while (media.size > 100) media.delete(/** @type {string} */ (media.keys().next().value)); mine.then((u) => { if (!u) media.delete(p); }, () => media.delete(p)); }
+      }
+      pr.then((u) => { if (u) set(u); }, () => {});
+    },
+    getCsrf: () => csrf, setCsrf: (t) => { csrf = typeof t === "string" ? t : ""; }, refreshCsrf: async () => csrf,
   };
 }
 
@@ -314,7 +369,8 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   /**
    * The socket to each connected Server and what it told: chats by terminal id, ssh hosts, projects. Kept while the Server is offline (the last copies).
    * @typedef {{ sock: WebSocket | null, open: boolean, connecting: Promise<void> | null, csrf: string, chats: Map<string, any>, ssh: string[], projects: string[],
-   *   tries: number, gaveUp: boolean, timer: any, rid: number, waits: Map<string, { done: (m: any) => void }>, problem: string }} Live
+   *   tries: number, gaveUp: boolean, timer: any, rid: number, waits: Map<string, { done: (m: any) => void }>, problem: string,
+   *   terms: any[], accounts: any[], modes: string[], access: string, calls: Map<string, (m: any) => void> }} Live
    * (problem: the socket's own hello refused this app's level; kept until Retry, so a refresh does not open a socket the Server refuses again)
    */
   /** @type {Map<string, Live>} */ const lives = new Map();
@@ -325,7 +381,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   const idOf = (/** @type {string} */ origin) => { let id = ids.get(origin); if (!id) { id = machineId(origin, new Set(ids.values())); ids.set(origin, id); } return id; };
   const liveOf = (/** @type {string} */ origin) => {
     let l = lives.get(origin);
-    if (!l) { l = { sock: null, open: false, connecting: null, csrf: "", chats: new Map(), ssh: [], projects: [], tries: 0, gaveUp: false, timer: null, rid: 0, waits: new Map(), problem: "" }; lives.set(origin, l); }
+    if (!l) { l = { sock: null, open: false, connecting: null, csrf: "", chats: new Map(), ssh: [], projects: [], tries: 0, gaveUp: false, timer: null, rid: 0, waits: new Map(), problem: "", terms: [], accounts: [], modes: [], access: "full", calls: new Map() }; lives.set(origin, l); }
     return l;
   };
   const machines = () => {
@@ -353,6 +409,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     if (sock && l.sock !== sock) return;
     l.sock = null; l.open = false; l.csrf = "";
     failWaits(l, "Lost the connection to that Server before it answered. Check its chats before trying again: the chat may have been started.");
+    for (const f of [...l.calls.values()]) f({ ok: false, error: "Lost the connection to that Server before it answered." }); l.calls.clear();
     if (sock) { try { sock.close(); } catch { /* already closed */ } }
   }
   /** @param {string} origin */
@@ -360,7 +417,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     const l = lives.get(origin);
     if (!l) return;
     if (l.timer) clearTimer(l.timer);
-    closeLive(origin, l, l.sock); lives.delete(origin);
+    closeLive(origin, l, l.sock); lives.delete(origin); nets.delete(origin);
   }
   /** Try the socket again after the next wait, or give up (offline) once the waits are used up. @param {string} origin */
   function later(origin) {
@@ -372,6 +429,8 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   /** @param {string} origin @param {Live} l @param {any} m */
   function onMessage(origin, l, m) {
     if (!m || typeof m !== "object") return;
+    // the whole summaries too (the chat view reads them as it reads this computer's: termData.js reduceTerms), the Server's accounts and modes
+    if (typeof m.type === "string" && m.type.startsWith("v2_term_")) { l.terms = reduceTerms(l.terms, m); if (m.type === "v2_term_list") { l.accounts = Array.isArray(m.accounts) ? m.accounts : []; l.modes = Array.isArray(m.modes) ? m.modes : []; } }
     const s = seen.get(origin);
     if (s) s.lastSeen = now();
     if (m.rid !== undefined && l.waits.has(String(m.rid)) && (m.type === "v2_term_created" || m.type === "v2_term_error" || m.type === "v2_denied")) {
@@ -398,6 +457,14 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       send();
     }
   }
+  // What a chat view on that Server listens to (ui/remoteChat.js session(id).on): every message of its socket, except the answers to its own calls.
+  /** @type {Map<string, Set<(m: any) => void>>} */ const subs = new Map();
+  /** @param {string} origin @param {Live} l @param {any} m */
+  function tap(origin, l, m) {
+    if (!m || typeof m !== "object") return;
+    if (m.rid !== undefined && l.calls.has(String(m.rid))) { const f = l.calls.get(String(m.rid)); l.calls.delete(String(m.rid)); if (f) f(m); return; }
+    for (const fn of [...(subs.get(origin) || [])]) { try { fn(m); } catch { /* one view must not stop the others */ } }
+  }
   /** Open the socket to a connected Server (one at a time per Server); resolves once its chat list came, or the try failed. @param {LinkEntry} e */
   function connect(e) {
     const l = liveOf(e.origin);
@@ -417,7 +484,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
         ws.addEventListener("message", (/** @type {MessageEvent} */ ev) => {
           let m = null; try { m = JSON.parse(String(ev.data)); } catch { return; }
           if (lives.get(e.origin) !== l || l.sock !== ws) return;
-          onMessage(e.origin, l, m);
+          onMessage(e.origin, l, m); tap(e.origin, l, m);
           if (l.open || l.gaveUp) { clearTimer(t); fin(); }
         });
         ws.addEventListener("close", (/** @type {CloseEvent} */ ev) => {
@@ -437,8 +504,9 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       }
       // what the socket does not carry: the Server's SSH hosts and its projects (names only), read once per connection
       {
-        const [sv, pj] = await Promise.all([c.json("/api/servers").catch(() => null), c.json("/api/projects").catch(() => null)]);
+        const [sv, pj, su] = await Promise.all([c.json("/api/servers").catch(() => null), c.json("/api/projects").catch(() => null), c.json("/api/stepup").catch(() => null)]);
         if (lives.get(e.origin) === l) {
+          l.access = su && su.json && su.json.access === "read" ? "read" : "full";      // the device's scope on that Server (gate.js): Read only says so before anything is refused
           const aliases = (/** @type {any} */ j, /** @type {string} */ k, /** @type {string} */ f) => (j && j.status === 200 && j.json && Array.isArray(j.json[k]) ? j.json[k].map((x) => x && x[f]).filter((x) => typeof x === "string" && x) : []);
           l.ssh = aliases(sv, "servers", "alias"); l.projects = aliases(pj, "projects", "name"); send();
         }
@@ -498,6 +566,43 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   /** @param {string} origin */
   function client(origin) { return createServerClient({ shell, origin, onRefusal: () => { refresh(origin); } }); }
   const byId = (/** @type {string} */ id) => machines().find((x) => x.id === id) || null;
+  /** @type {Map<string, ReturnType<typeof remoteNet>>} */ const nets = new Map();
+  const netOf = (/** @type {string} */ origin) => { let n = nets.get(origin); if (!n) { n = remoteNet(client(origin)); nets.set(origin, n); } return n; };
+  /**
+   * One Server's chats, for a chat view on it (ui/remoteChat.js): the same messages a chat here reads, over that Server's socket. ws.send / ws.call as lib/socket.js
+   * (call: the answer that echoes its rid, or { ok: false, error } when not connected or no answer came); on(fn): every other message; terms(), accounts(), modes(): what
+   * its v2_term_list and events said; access(): "full" or "read" (the device's scope there); net: that Server as a lib/net.js net. null: no such machine.
+   * @param {string} id
+   */
+  function session(id) {
+    const m = byId(id); if (!m || m.state !== "linked") return null;
+    const origin = m.origin, cur = () => { const l = lives.get(origin); return l && l.open && l.sock ? l : null; };
+    const send = (/** @type {Record<string, unknown>} */ obj) => { const l = cur(); if (!l || !l.sock) return false; try { l.sock.send(JSON.stringify(l.csrf ? { ...obj, csrf: l.csrf } : obj)); return true; } catch { return false; } };
+    return {
+      id, origin, name: m.name,
+      open: () => !!cur(),
+      ws: {
+        send,
+        /** @param {Record<string, unknown>} msg @param {number} [ms] @returns {Promise<any>} */
+        call(msg, ms = 15000) {
+          const l = cur(); if (!l) return Promise.resolve({ ok: false, error: "not connected" });
+          const rid = "rs" + ++l.rid + "-" + now().toString(36);
+          return new Promise((resolve) => {
+            const t = setTimer(() => { if (l.calls.delete(rid)) resolve({ ok: false, error: m.name + " did not answer", timeout: true }); }, ms);
+            l.calls.set(rid, (a) => { clearTimer(t); resolve(a); });
+            if (!send({ ...msg, rid })) { l.calls.delete(rid); clearTimer(t); resolve({ ok: false, error: "not connected" }); }
+          });
+        },
+      },
+      /** @param {(m: any) => void} fn */
+      on(fn) { if (!subs.has(origin)) subs.set(origin, new Set()); /** @type {Set<(m: any) => void>} */ (subs.get(origin)).add(fn); return () => { const s = subs.get(origin); if (s) { s.delete(fn); if (!s.size) subs.delete(origin); } }; },
+      terms: () => { const l = lives.get(origin); return l ? l.terms : []; },
+      accounts: () => { const l = lives.get(origin); return l ? l.accounts : []; },
+      modes: () => { const l = lives.get(origin); return l ? l.modes : []; },
+      access: () => { const l = lives.get(origin); return l && l.access === "read" ? "read" : "full"; },
+      net: netOf(origin),
+    };
+  }
   return {
     /** @param {(list: unknown[]) => void} p */
     start(p) { push = p; refresh(); },
@@ -549,5 +654,6 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     async unlink(origin) { await shell.unlink(origin); seen.delete(origin); forget(origin); prefs.drop(origin); await refresh(); },
     /** A client for one Linked Server's API. @param {string} origin */
     client,
+    session,
   };
 }

@@ -36,7 +36,7 @@ const touch = () => !!(globalThis.matchMedia && globalThis.matchMedia("(pointer:
  * onSend's files: the ids of the uploaded files (lib/fileAttach.js), in the order they were added.
  * Returns { el, chipsEl, focus, setRunning, setBusy, getText, setText, clear, dropFiles, dropOn, hasContent, insertText, menus }.
  */
-export function createComposer({ placeholder, hero, onSend, onFlash, slashTool = null, attachTo = null, atButton = false, uploadTo = null, noFilesWhy = null }) {
+export function createComposer({ placeholder, hero, onSend, onFlash, slashTool = null, attachTo = null, atButton = false, uploadTo = null, noFilesWhy = null, net = undefined }) {      // net: where files upload (lib/net.js; a chat on a Linked Server uploads there)
   /** @type {{ key: number, name: string, size: number, state: "up" | "ok" | "err", pct: number, id: string, error: string, abort: () => void, el?: any, bar?: any, meta?: any }[]} */
   let files = [];
   let images = [], running = false, seq = 0;
@@ -110,7 +110,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
   function removeFile(f) {
     const i = files.indexOf(f); if (i < 0) return;
     files.splice(i, 1);
-    if (f.state === "up") f.abort(); else if (f.state === "ok" && f.id) removeUpload(f.id);
+    if (f.state === "up") f.abort(); else if (f.state === "ok" && f.id) removeUpload(f.id, net);
     drawFiles(); ta.focus();
   }
   function addFile(f) {
@@ -121,10 +121,10 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
     const why = fileProblem(f);
     files.push(it);
     if (why) { it.state = "err"; it.error = why.startsWith(it.name + " is ") ? why.slice(it.name.length + 4) : why; flash("err", why); return; }      // the chip already names the file: "30 MB. Files can be up to 25 MB."
-    const u = uploadFile(chat, f, (p) => { it.pct = p; paint(it); });
+    const u = uploadFile(chat, f, (p) => { it.pct = p; paint(it); }, net);
     it.abort = u.abort;
     u.done.then((r) => {
-      if (!files.includes(it)) { if (r.ok) removeUpload(r.file.id); return; }      // removed while it was uploading: the copy that arrived anyway is deleted
+      if (!files.includes(it)) { if (r.ok) removeUpload(r.file.id, net); return; }      // removed while it was uploading: the copy that arrived anyway is deleted
       if (r.ok) { it.state = "ok"; it.id = r.file.id; it.size = r.file.size || it.size; } else { it.state = "err"; it.error = r.error; flash("err", r.error); }
       paint(it);
     });

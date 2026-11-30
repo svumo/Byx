@@ -3,8 +3,7 @@
 // xterm.js is loaded the first time the tab is opened, from /vendor/xterm (served by the same gated static handler).
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { getCsrf, setCsrf } from "../lib/socket.js";
-import { openSocket } from "../lib/transport.js";
+import { localNet } from "../lib/net.js";
 import { perFrame, layoutDrag } from "../lib/frame.js";
 import { createSwipe, wheelSeq } from "../lib/termTouch.js";
 import { keyHandler, keyTap, miniWrites, TERM_KEYS } from "../lib/termKeys.js";
@@ -23,13 +22,19 @@ function loadXterm() {
 }
 
 /** opts.attach(id, images) -> Promise<paths>: the page's way to have the server save pasted pictures (v2_term_attach_image). Without it, paste is text only. */
-export function createRawTerm({ attach } = {}) {
+/** opts.net: where the terminal's socket goes (lib/net.js: this computer's engine, or a Linked Server for a chat there). opts.readOnly() -> "" or why typing is off here
+ * (a device the Server made Read only: the stream shows, keystrokes and resizes are not sent; the Server refuses them anyway). */
+export function createRawTerm({ attach, net = localNet, readOnly = () => "" } = {}) {
+  let sockCsrf = "";      // the CSRF token this socket was given (a Linked Server gives each device socket its own)
   let sock = null, term = null, fit = null, ro = null, retry = 0, curId = null, gen = 0, cancelOpen = () => {}, misses = 0;
   const msg = h("div", { class: "raw-msg" }, "Opens when you choose this tab.");
   let noteT = 0;          // a short status line in the strip at the top (the chat's flash line is not visible on this tab)
   const note = (t, ms) => { clearTimeout(noteT); if (!t) { msg.hidden = true; return; } msg.hidden = false; msg.textContent = t; if (ms) noteT = setTimeout(() => { msg.hidden = true; }, ms); };
   const screen = h("div", { class: "raw-screen" });
-  const send = (o) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify(o.type === "in" ? { ...o, csrf: getCsrf() } : o)); };      // keystrokes carry the per-session CSRF token
+  const send = (o) => {
+    if ((o.type === "in" || o.type === "resize") && readOnly()) { if (o.type === "in") note(readOnly(), 4000); return; }
+    if (sock && sock.readyState === 1) sock.send(JSON.stringify(o.type === "in" ? { ...o, csrf: sockCsrf || net.getCsrf() } : o));      // keystrokes carry the CSRF token
+  };
   // The 12 terminal keys (spec 6.14, the table in lib/termKeys.js): one write per tap, and the focus stays where it was (the terminal on a desktop; no keyboard pop-up on a phone).
   const keepFocus = () => { if (term && !touchOnly() && !(mini && mini.contains(document.activeElement))) term.focus(); };
   const keys = h("div", { class: "pkeys", role: "group", "aria-label": "Terminal keys" },
@@ -75,15 +80,15 @@ export function createRawTerm({ attach } = {}) {
   function connect(id, g) {
     if (g !== gen || !term) return;
     // lib/transport.js: at once on a Server; after a one-time ticket in Byx Desktop, so a socket that arrives after the tab moved on is closed unused.
-    cancelOpen = openSocket("/term-ws?id=" + encodeURIComponent(id), (s) => { if (g !== gen || !term) { try { s.close(); } catch { /* ignore */ } return; } misses = 0; wire(s, id, g); },
-      () => { if (g === gen && term) { note("Cannot reach the engine. Trying again..."); retry = setTimeout(() => connect(id, g), Math.min(2000 + misses++ * 1000, 8000)); } });
+    cancelOpen = net.openSocket("/term-ws?id=" + encodeURIComponent(id), (s) => { if (g !== gen || !term) { try { s.close(); } catch { /* ignore */ } return; } misses = 0; wire(s, id, g); },
+      () => { if (g === gen && term) { note(net.remote ? "Cannot reach the Server. Trying again..." : "Cannot reach the engine. Trying again..."); retry = setTimeout(() => connect(id, g), Math.min(2000 + misses++ * 1000, 8000)); } });
   }
   function wire(s, id, g) {
     sock = s;
     sock.onopen = () => { msg.hidden = true; send({ type: "resize", cols: term.cols, rows: term.rows }); };
     sock.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch { return; }
-      if (m.type === "csrf") setCsrf(m.token);
+      if (m.type === "csrf") { sockCsrf = typeof m.token === "string" ? m.token : ""; net.setCsrf(m.token); }
       else if (m.type === "hello") { term.reset(); send({ type: "resize", cols: term.cols, rows: term.rows }); }
       else if (m.type === "out") term.write(m.data);
       else if (m.type === "exit") term.write("\r\n\x1b[2m[terminal ended]\x1b[0m\r\n");

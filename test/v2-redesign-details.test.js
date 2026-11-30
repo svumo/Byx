@@ -134,9 +134,9 @@ test("the drawer below 1100 px: Details opens it, Esc (not one a menu took), the
   assert.match(app, /const narrowPanel = matchMedia\("\(max-width: 1099px\)"\)/);
   assert.match(app, /onTogglePanel = \(\) => \{ if \(narrowPanel\.matches\) setSheet\(!sheet\); else togglePanel\(\); \}/, "the header's Details button opens and closes it");
   assert.match(app, /e\.key === "Escape" && sheet && !e\.defaultPrevented\) \{ setSheet\(false\)/, "Esc closes it unless a menu or sheet on top took the key");
-  assert.match(app, /if \(v\) \{ if \(!panel\.focusTabs\(\)\)/, "opening moves the focus to the chosen tab");
+  assert.match(app, /if \(v\) \{ if \(!shownPanel\.focusTabs\(\)\)/, "opening moves the focus to the chosen tab (the panel on screen: this computer's chat, or a Linked Server's)");
   assert.match(app, /const back = sheetFrom && sheetFrom\.isConnected[^;]*: detailsButton\(\)/, "closing gives the focus back to the Details button");
-  assert.match(app, /trapTab\(e, panel\.el\)/);
+  assert.match(app, /trapTab\(e, shownPanel\.el\)/);
   assert.match(app, /class: "pn-scrim", onClick: \(\) => setSheet\(false\)/); assert.match(app, /panel\.head\.append\(sheetClose\)/);
   assert.match(css, /@media \(max-width: 1099px\) \{[^@]*\.app--sheet \.panel-dh \{ display: flex/, "the drawer's header row shows only as a drawer");
   assert.match(css, /\.panel-x, \.pn-scrim, \.panel-dh \{ display: none; \}/);

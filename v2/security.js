@@ -3,7 +3,7 @@
 //   GET  /api/v2/security        who is unlocked until when, the audit log, the panic checklist
 //   POST /api/v2/security/lock   lock THIS browser now (clears its step-up cookie)
 //   POST /api/v2/security/panic  { confirm: "cut off access" }: lock every device, stop every terminal, close every connection (see server.js panicNow)
-//   POST /api/v2/security/devices/approve  { id, code } or { id, passkey }: pair the Byx Desktop that asked (devices.js), with a FRESH authenticator code or a fresh passkey
+//   POST /api/v2/security/devices/approve  { id, code } or { id, passkey }, and scope "full" (default) or "read" (devices.js SCOPES): pair the Byx Desktop that asked (devices.js), with a FRESH authenticator code or a fresh passkey
 //        assertion (POST /devices/approve-options { id } first: a challenge bound to that request); /deny { id }; /revoke { id }: at once
 //   GET  /api/v2/security/link-requests  the waiting link requests for the console's banner and Settings badge (no codes); pushed as v2_link_requests when one comes or goes
 //   (a Server only, and never through a device's access token: gate.js DEVICE_NEVER. GET above lists the paired devices and the waiting requests.)
@@ -143,7 +143,7 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
   }
   // Paired devices (devices.js). A refusal (a bad proof, a revoked device's token, a wrong machine) is written at most once a minute per caller and reason, like "blocked".
   const lastDevice = new Map();
-  const DEVICE_REFUSED = { bad_proof: "Device sign-in refused: the key's proof did not match", device_removed: "Device refused: it was removed from this Server (or never paired)", wrong_machine: "Device refused: it is paired from another tailnet machine", token_expired: "Device refused: its access token is not valid or has expired", reconfirm_required: "Device refused: its 30 days are up, it must give a fresh code", reconfirm_code: "Device re-confirm refused: no fresh code", console_only: "Device refused: that needs this Server's own console", device_limit: "Pairing refused: the device limit is reached", already_paired: "Pairing refused: that device is already paired", rate_limited: "Device refused: too many tries", challenge_limit: "Device refused: too many challenges asked from one machine", locked: "Device refused: the second factor is not set up or is unusable, so the Server is closed", plain_http: "Device refused: it came over plain http", wrong_scope: "Device refused: that access token cannot do that (a Sync token only syncs)", bad_request: "Pairing refused: this machine has no tailnet name", broken: "Device refused: the device list file on this Server is unreadable", ticket: "Device socket refused: no valid ticket (unknown, used, expired, another machine, or its access token ran out)" };
+  const DEVICE_REFUSED = { read_only: "Device refused: it is Read only on this Server, so it cannot change anything", bad_proof: "Device sign-in refused: the key's proof did not match", device_removed: "Device refused: it was removed from this Server (or never paired)", wrong_machine: "Device refused: it is paired from another tailnet machine", token_expired: "Device refused: its access token is not valid or has expired", reconfirm_required: "Device refused: its 30 days are up, it must give a fresh code", reconfirm_code: "Device re-confirm refused: no fresh code", console_only: "Device refused: that needs this Server's own console", device_limit: "Pairing refused: the device limit is reached", already_paired: "Pairing refused: that device is already paired", rate_limited: "Device refused: too many tries", challenge_limit: "Device refused: too many challenges asked from one machine", locked: "Device refused: the second factor is not set up or is unusable, so the Server is closed", plain_http: "Device refused: it came over plain http", wrong_scope: "Device refused: that access token cannot do that (a Sync token only syncs)", bad_request: "Pairing refused: this machine has no tailnet name", broken: "Device refused: the device list file on this Server is unreadable", ticket: "Device socket refused: no valid ticket (unknown, used, expired, another machine, or its access token ran out)" };
   const OS_NAME = { windows: "Windows", macos: "macOS", linux: "Linux" };
   const named = (e) => "'" + ONE(e.name, 40) + "'" + (OS_NAME[e.os] ? " (" + OS_NAME[e.os] + ")" : "");
   // A link request came or went: every open console hears the waiting list (its banner and Settings badge), and a new one is also a push notification (the "needs you"
@@ -162,10 +162,11 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
     if (e.action === "requested" || e.action === "approved" || e.action === "denied" || e.action === "expired") linkChanged(e);
     switch (e.action) {
       case "requested": return record({ kind: "device", what: "Pairing asked by " + named(e), who, res: "info" });
-      case "approved": return record({ kind: "device", what: "Device paired: " + named(e) + (e.autoAdded ? "; its tailnet machine " + ONE(e.tailnetDevice, 40) + " is not in BYX_DEVICES, so it may use this device's own routes only, never the browser console" : ""), who, res: "ok" });
+      case "approved": return record({ kind: "device", what: "Device paired (" + (e.scope === "read" ? "Read only" : "Full control") + "): " + named(e) + (e.autoAdded ? "; its tailnet machine " + ONE(e.tailnetDevice, 40) + " is not in BYX_DEVICES, so it may use this device's own routes only, never the browser console" : ""), who, res: "ok" });
       case "denied": return record({ kind: "device", what: "Pairing turned down: " + named(e), who, res: "ok" });
       case "expired": return record({ kind: "device", what: "Pairing request ran out (10 minutes): " + named(e), who, res: "info" });
       case "revoked": return record({ kind: "device", what: "Device removed: " + named(e) + "; its access ended at once", who, res: "ok" });
+      case "op": return record({ kind: "device", what: named(e) + (e.scope === "read" ? " (Read only): " : " (Full control): ") + ONE(e.what, 120), who, res: "ok" });      // a change a paired device made (gate.js deviceWs and its HTTP check)
       case "reconfirmed": return record({ kind: "device", what: "Device re-confirmed with a fresh code: " + named(e), who, res: "ok" });
       case "refused": {
         const k = who + "|" + String(e.why || ""), t = now(); if (lastDevice.has(k) && t - lastDevice.get(k) < 60000) return null;
@@ -236,7 +237,7 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
         : fresh.reason === "replay" ? "That code was already used. Wait for the next one." : "Enter a fresh code from your authenticator app" + (stepUp && stepUp.methods && stepUp.methods().passkey ? ", or use a passkey." : ".");
       return sendJson(res, fresh.reason === "locked" ? 429 : 403, { ok: false, error, code: byKey ? "fresh_passkey_required" : "fresh_code_required" });
     }
-    const r = pairing.approve(String(b.id || ""), loginOf(req) || "you");
+    const r = pairing.approve(String(b.id || ""), loginOf(req) || "you", { scope: b.scope === "read" ? "read" : "full" });      // the approval card's choice: Full control unless Read only was picked
     return sendJson(res, r.ok ? 200 : r.code === "not_found" ? 404 : r.code === "device_limit" || r.code === "already_paired" ? 409 : 500, r);
   });
   api.post("/api/v2/security/devices/deny", async (req, res) => {

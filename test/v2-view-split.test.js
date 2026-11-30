@@ -15,7 +15,7 @@ for (const [view, files] of Object.entries(VIEWS)) {
       const part = fs.readFileSync(path.join(UI, f), "utf8");
       assert.ok(!part.includes('from "./' + view + '.js"'), f + " does not import " + view + ".js (no cycle)");
     }
-    const listed = new Set(files), strays = fs.readdirSync(UI).filter((n) => !listed.has(n) && fs.readFileSync(path.join(UI, n), "utf8").includes('from "./' + view + '.js"') && n !== "mux.js");
+    const listed = new Set(files), strays = fs.readdirSync(UI).filter((n) => !listed.has(n) && fs.readFileSync(path.join(UI, n), "utf8").includes('from "./' + view + '.js"') && n !== "mux.js" && n !== "remoteChat.js");      // the hosts: a split window, and a chat on a Linked Server (the same view pointed at that Server)
     assert.deepEqual(strays, [], "no other module reaches into " + view + ".js");
   });
 }

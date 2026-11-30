@@ -20,10 +20,11 @@ const stored = () => { try { return localStorage.getItem(KEY) || ""; } catch { r
 /**
  * opts.web: { send, on }: the socket and message bus the Web tab talks to the live browser through.
  * opts.tabPrefs: which tabs each chat shows (app.js: { get(), set(next), toggle(id, tab, show), reset(id), openSettings() }); none = every tab.
+ * opts.net: where the chat runs (lib/net.js); opts.omit: tabs this panel never shows (a chat on a Linked Server: the Browser tab is this computer's live browser).
  */
-export function createPanel({ openAttach, useFile, web: webIO, tabPrefs = null } = {}) {
+export function createPanel({ openAttach, useFile, web: webIO, tabPrefs = null, net = undefined, omit = [] } = {}) {
   let last = null, split = readSplit(stored(), ids), vis = ids, chatId = "";      // vis: the tabs the chat on screen shows (chatId), in the default order
-  const tc = createTabContent({ openAttach, useFile, web: webIO, onChange: () => redraw() }), web = tc.web, renderTab = tc.renderTab;
+  const tc = createTabContent({ openAttach, useFile, web: webIO, net, onChange: () => redraw() }), web = tc.web, renderTab = tc.renderTab;
   const el = h("aside", { class: "panel", "aria-label": "Session details" });
   // The drawer's own header (shown below 1100px only, details.css): the title, and app.js puts its close button here.
   const head = h("div", { class: "panel-dh" }, h("b", { class: "panel-dh-t" }, "Details"));
@@ -170,7 +171,7 @@ export function createPanel({ openAttach, useFile, web: webIO, tabPrefs = null }
     if (dragging) { pending = true; return; }         // the tab being dragged must stay in the page until it is dropped
     chatId = session && session.id ? String(session.id) : "";
     const hidden = tabPrefs && chatId ? hiddenFor(tabPrefs.get(), chatId) : [];
-    vis = ids.filter((id) => !hidden.includes(id));
+    vis = ids.filter((id) => !hidden.includes(id) && !omit.includes(id));
     none.hidden = !!vis.length;
     if (!vis.length) {      // every tab hidden in this chat: a note in place of the panes
       for (const s of SLOTS) { P[s].el.hidden = true; clear(P[s].tabs); P[s].sig = ""; P[s].btns = new Map(); clear(P[s].body); }

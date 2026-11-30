@@ -186,6 +186,25 @@ export function serverRequest(origin, path, token, init = {}) {
   return fetch(url, { ...init, credentials: "omit", redirect: "error", headers });
 }
 
+/**
+ * An upload to a Linked Server (a chat's file, POST /api/v2/term-files), with its access token: XMLHttpRequest for the progress, no cookie, no launch secret.
+ * Resolves { status, json } like upload() above (status 0: it did not get there). @param {string} origin @param {string} path @param {string} token @param {Blob} body
+ * @param {{ headers?: Record<string, string>, onProgress?: (sent: number, total: number) => void }} [o]
+ */
+export function serverUpload(origin, path, token, body, { headers = {}, onProgress } = {}) {
+  /** @type {XMLHttpRequest | null} */ let x = null;
+  const done = new Promise((resolve) => {
+    let url, hs; try { url = serverUrl(origin, path); hs = serverHeaders(headers, token); } catch { resolve({ status: 0, json: null }); return; }
+    x = new XMLHttpRequest(); x.open("POST", url); x.withCredentials = false;
+    for (const [k, v] of Object.entries(hs)) x.setRequestHeader(k, v);
+    if (onProgress && x.upload) x.upload.onprogress = (e) => onProgress(e.loaded, e.lengthComputable ? e.total : body.size);
+    const end = () => { const r = /** @type {XMLHttpRequest} */ (x); let j = null; try { j = JSON.parse(r.responseText); } catch { /* not JSON */ } resolve({ status: r.status, json: j }); };
+    x.onload = end; x.onerror = () => resolve({ status: 0, json: null }); x.onabort = () => resolve({ status: 0, json: null });
+    x.send(body);
+  });
+  return { done, abort: () => { if (x) x.abort(); } };
+}
+
 /** A Linked Server's hello (GET /api/hello: its protocol level, version and features), before any token exists. @param {string} origin */
 export const serverHello = (origin) => serverRequest(origin, "/api/hello", "", { cache: "no-store" });
 

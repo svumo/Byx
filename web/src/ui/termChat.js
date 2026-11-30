@@ -65,13 +65,13 @@ function stepEl(s, wasOpen) {
   return d;
 }
 
-function build(e, old) {
+function build(e, old, media = mediaSrc) {
   switch (e.kind) {
     case "user": {
       const names = e.imageNames || [], other = (e.images || 0) - names.length;          // images whose file is ours show as thumbnails; the rest (pasted into the terminal) only as a count
       return h("div", { class: "row u" }, h("div", { class: "bub" },
         names.length ? h("div", { class: "tthumbs" }, ...names.map((n, i) => {      // the picture: its path on a Server, a data: URL fetched with the auth header in Byx Desktop (lib/transport.js)
-          const alt = "attached image " + (i + 1), img = h("img", { alt, loading: "lazy" }); mediaSrc("/api/v2/term-images/" + encodeURIComponent(n), (u) => { img.src = u; });
+          const alt = "attached image " + (i + 1), img = h("img", { alt, loading: "lazy" }); media("/api/v2/term-images/" + encodeURIComponent(n), (u) => { img.src = u; });
           return h("button", { type: "button", class: "pvo tthumb", "aria-label": "View " + alt + " full size", onClick: (e) => { const u = img.getAttribute("src"); if (u) lightboxClick(u, alt)(e); } }, img);
         })) : null,
         e.fileNames && e.fileNames.length ? h("div", { class: "tfiles", role: "list", "aria-label": "Attached files" }, ...e.fileNames.map((n) => h("span", { class: "tfile", role: "listitem", title: n }, icon("file", 12), h("span", { class: "tfile-n" }, n)))) : null,
@@ -111,7 +111,8 @@ function build(e, old) {
   }
 }
 
-export function createTermLog() {
+/** opts.media: how a picture is fetched (lib/net.js mediaSrc: this computer's engine, or a Linked Server for a chat there). */
+export function createTermLog({ media = mediaSrc } = {}) {
   const el = h("div", { class: "log tlog", role: "log", "aria-label": "Transcript", "aria-live": "polite" });
   const rows = new Map();
   let tail = null, pinned = true;
@@ -126,7 +127,7 @@ export function createTermLog() {
         keep.add(e.key);
         let r = rows.get(e.key);
         if (!r || !sameEntry(r.e, e)) {                    // by identity of the stream objects: no JSON of every tool output on every update
-          const n = build(e, r && r.el);
+          const n = build(e, r && r.el, media);
           if (r && r.el.parentNode) r.el.replaceWith(n);
           r = { e, el: n }; rows.set(e.key, r); dirty = true;
         } else r.e = e;
