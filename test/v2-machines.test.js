@@ -187,21 +187,21 @@ test("Sync: switching it on asks first and says what is copied, one way, and whe
   assert.equal(M.syncNeedsConfirm(off, true), true, "on: asks");
   assert.equal(M.syncNeedsConfirm(on, false), false, "off: no question");
   assert.equal(M.syncNeedsConfirm(on, true), false, "already on: nothing to ask");
-  const c = M.syncConfirm(off), all = c.lines.join(" ");
+  const c = M.syncConfirm(off), all = c.lines.join(" "), more = c.more.join(" ");
   assert.equal(c.title, "Sync to Studio?"); assert.equal(c.ok, "Start syncing");
-  assert.match(all, /session records/); assert.match(all, /One way: Studio can read the copies, never run them/);
-  assert.match(all, /Images in those chats are included, because Include images is on/); assert.match(all, /can't be checked for secrets/);
-  assert.match(all, /can slip through/, "the known misses of the secret filter are said before it goes on");
-  assert.match(M.syncConfirm(noImg).lines.join(" "), /Images are not included: Include images is off/);
-  assert.doesNotMatch(M.syncConfirm(noImg).lines.join(" "), /are included/);
+  assert.equal(c.lines.length, 3, "three short lines; the details are behind More");
+  assert.match(all, /copied to Studio/); assert.match(all, /One way and read-only: Studio can't run or change them/); assert.match(all, /scrubbed/);
+  assert.match(more, /session records/); assert.match(more, /Images go too only with Include images on/); assert.match(more, /can't be checked for secrets/);
+  assert.match(more, /can slip through/, "the known misses of the secret filter are said before it goes on (behind More)");
+  assert.equal(noImg.sync.images, false, "the dialog's Include images switch starts as the Server has it (ui/sidebarMachines.js confirmSync)");
 });
 
 test("Sync on asks in the UI: the switch stays off until the dialog's button, and off goes straight through", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", "sidebarMachines.js"), "utf8");
   assert.ok(src.includes("if (!syncNeedsConfirm(x, v)) { actions.setSync(m.id, v);"), "off (or already on): set at once");
   assert.ok(src.includes("setSw(syncSw, false);      // stays off until the dialog is answered"), "on: the switch flips back while the dialog asks");
-  assert.ok(/confirmSync\(x, \(o\) => \{ actions\.setSync\(m\.id, true, o\)/.test(src), "only the dialog's yes switches it on (with its 30-day choice)");
-  assert.ok(src.includes('button("Cancel", { onClick: () => dlg.close() }), button(c.ok, { variant: "primary", onClick: () => { dlg.close(); yes({ backfill }); } })'), "Cancel (or Esc, or a click outside) leaves it off");
+  assert.ok(/confirmSync\(x, \(o\) => \{ if \(o\.images !== !!x\.sync\.images\) actions\.setImages\(m\.id, o\.images\); actions\.setSync\(m\.id, true, o\)/.test(src), "only the dialog's yes switches it on (with its 30-day and images choices)");
+  assert.ok(src.includes('button("Cancel", { onClick: () => dlg.close() }), button(c.ok, { variant: "primary", onClick: () => { dlg.close(); yes({ backfill, images }); } })'), "Cancel (or Esc, or a click outside) leaves it off");
   assert.ok(src.includes('switchEl({ checked: false, label: "Also send the last 30 days"'), "the 30-day backfill is offered, off unless ticked");
   assert.ok(src.includes('"Include images"') && src.includes("actions.setImages(m.id, v)"), "the Include images option is in the Server's details");
 });

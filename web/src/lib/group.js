@@ -99,6 +99,16 @@ export function recentChats(sessions, max = RECENT_MAX) {
   const all = [...(sessions || [])].sort((a, b) => lastOf(b) - lastOf(a));
   return { all, shown: all.slice(0, max), more: Math.max(0, all.length - max) };
 }
+/**
+ * The Chats section's Server groups (the desktop app with Linked Servers): one group per Linked Server, in the order the Servers are listed, each with that Server's
+ * chats by recent (shown = the first `max`, more = the rest), the same rule as this computer's Chats. Rows carry loc.id (lib/machines.js remoteRows).
+ * @param {any[]} sessions the chat rows (this computer's and the Servers') @param {{ id: string, name: string }[]} machines @param {number} [max]
+ * @returns {{ id: string, name: string, all: any[], shown: any[], more: number }[]}
+ */
+export function serverChatGroups(sessions, machines, max = RECENT_MAX) {
+  const by = new Map(); for (const s of sessions || []) if (s && s.loc && s.loc.id) { if (!by.has(s.loc.id)) by.set(s.loc.id, []); by.get(s.loc.id).push(s); }
+  return (machines || []).filter((m) => m && m.id).map((m) => ({ id: m.id, name: String(m.name || ""), ...recentChats(by.get(m.id) || [], max) }));
+}
 /** A project's rows: its first `max` chats, plus any chat further down that is open on screen or needs you (those never hide). hidden = the rest. */
 export function projectCut(sessions, { max = PROJECT_MAX, openIds = [] } = {}) {
   const list = sessions || [], open = new Set(openIds.filter(Boolean));

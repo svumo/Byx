@@ -127,7 +127,7 @@ test("socket lost: the error banner over every screen, an alert drawn once; it g
   for (const r of await gate.matrix(() => { const x = createConnBar(); x.update({ connLost: true }); return x.el; })) await gate.assertNoTrace(r, "socket-lost banner (" + r.name + ")", r.ctx);
   const app = src("app.js");
   assert.match(app, /connLost: nextConnLost\(store\.get\(\)\.connLost, conn\)/, "app.js sets the flag from the socket state");
-  assert.ok(app.includes("main.replaceChildren(connBar.el, views[key].el)"), "the bar stays above whichever screen is shown");
+  assert.ok(app.includes("main.replaceChildren(connBar.el, linkBar.el, views[key].el)"), "the bar stays above whichever screen is shown (with the link-request banner under it, ui/linkBar.js)");
   assert.match(app, /function render\(st\) \{\s*connBar\.update\(st\);/, "every render updates it");
   assert.match(src("shell.css"), /\.conn-bar \{ flex: none; \}/, "it takes its own height; the screen keeps the rest of the column");
 });

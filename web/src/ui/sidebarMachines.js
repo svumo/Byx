@@ -63,7 +63,7 @@ export function showMachineDetail(id, actions) {
     if (!x) return;
     if (!syncNeedsConfirm(x, v)) { actions.setSync(m.id, v); fresh(); return; }
     setSw(syncSw, false);      // stays off until the dialog is answered
-    confirmSync(x, (o) => { actions.setSync(m.id, true, o); const y = fresh(); setSw(syncSw, !!y && y.sync.on); });
+    confirmSync(x, (o) => { if (o.images !== !!x.sync.images) actions.setImages(m.id, o.images); actions.setSync(m.id, true, o); const y = fresh(); setSw(syncSw, !!y && y.sync.on); setSw(imgSw, y ? y.sync.images : o.images); });
   } });
   const imgSw = switchEl({ checked: m.sync.images, label: "Include images in what syncs to " + m.name, onChange: (v) => { actions.setImages(m.id, v); fresh(); } });
   put(body, h("p", { class: "srvd-head" }, h("span", { class: "dot " + statusDotClass(m) }), h("b", null, statusText(m))),
@@ -80,13 +80,16 @@ export function showMachineDetail(id, actions) {
   const dlg = modal({ title: m.name, body, foot: [ok || m.status === "revoked" ? null : button("Reconnect", { variant: "primary", onClick: () => { actions.retry(m.id); dlg.close(); } }), button("Close", { onClick: () => dlg.close() })] });
 }
 
-/** The dialog before Sync goes on: what is copied to the Server, one way, whether images go too (lib/machines.js syncConfirm), and the 30-day backfill
- *  (off unless ticked here). yes({ backfill }) runs only on its button. */
+/** The dialog before Sync goes on: three short lines and the details behind More (lib/machines.js syncConfirm), the 30-day backfill (off unless ticked here)
+ *  and Include images (as the Server has it now). yes({ backfill, images }) runs only on its button; the caller applies images when it changed. */
 export function confirmSync(m, yes) {
   const c = syncConfirm(m);
-  let backfill = false;
+  let backfill = false, images = !!m.sync.images;
   const back = switchEl({ checked: false, label: "Also send the last 30 days", onChange: (v) => { backfill = !!v; } });
-  const dlg = modal({ title: c.title, body: h("div", { class: "srvd" }, ...c.lines.map((t) => h("p", { class: "srvd-p" }, t)), h("div", { class: "msync" }, h("span", { class: "grow" }, "Also send the last 30 days"), back)),
-    foot: [button("Cancel", { onClick: () => dlg.close() }), button(c.ok, { variant: "primary", onClick: () => { dlg.close(); yes({ backfill }); } })] });
+  const img = switchEl({ checked: images, label: "Include images", onChange: (v) => { images = !!v; } });
+  const more = h("details", { class: "use-more srvd-more" }, h("summary", null, "More"), ...c.more.map((t) => h("p", { class: "srvd-p" }, t)));
+  const dlg = modal({ title: c.title, body: h("div", { class: "srvd" }, ...c.lines.map((t) => h("p", { class: "srvd-p" }, t)), more,
+      h("div", { class: "msync" }, h("span", { class: "grow" }, "Also send the last 30 days"), back), h("div", { class: "msync" }, h("span", { class: "grow" }, "Include images"), img)),
+    foot: [button("Cancel", { onClick: () => dlg.close() }), button(c.ok, { variant: "primary", onClick: () => { dlg.close(); yes({ backfill, images }); } })] });
   return dlg;
 }

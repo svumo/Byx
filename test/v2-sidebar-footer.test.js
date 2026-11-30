@@ -8,7 +8,7 @@ const { viewSource } = require("./helpers/web-src");
 test("sidebar footer: no usage meter, refresh or stale label; still reaches What's new and Settings", () => {
   const s = viewSource("sidebar");
   for (const gone of ["usageRefreshButton", "staleBadge", "acct-u", "usageRowOf", "usageStatus", "meter("]) assert.ok(!s.includes(gone), gone + " is still in the sidebar");
-  assert.match(s, /href: "#\/settings"/); assert.match(s, /href: "#\/changelog"/);
+  assert.match(s, /href: n \? "#\/settings\/security" : "#\/settings"/, "Settings (the approval card while a link request waits)"); assert.match(s, /href: "#\/changelog"/);
   assert.ok(!src("sidebar.css").includes(".acct-u"), "its CSS went with it");
 });
 

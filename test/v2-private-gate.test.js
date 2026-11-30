@@ -104,6 +104,7 @@ const SCREENS = {
   pages: ["v2-redesign-pages.test.js"], earlierChat: ["v2-redesign-pages.test.js"], syncedChat: ["v2-redesign-pages.test.js"],      // What's new hides private entries
   remoteChat: ["v2-redesign-states.test.js"], machineToasts: ["v2-redesign-states.test.js"],
   connBar: ["v2-redesign-empty.test.js"],            // the socket-lost banner
+  linkBar: ["v2-link-polish.test.js"],               // a Byx Desktop waits to link (the Web console's banner)
 };
 const NO_TEXT = ["resizer"];      // a drag handle with no words
 

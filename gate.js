@@ -101,7 +101,7 @@ function createGate(o) {
   const identOf = (req) => { const i = authorized.identity(req); if (i) return { key: i.login + "|" + i.device, bind: i.login + "|" + i.device + "|" + i.ip }; return isLoopback(req) ? { key: "local-setup", bind: null } : null; };
   // Second factor (TOTP and/or passkeys) on top of the Tailscale identity. Off until ~/.byx-totp exists or a passkey is registered; see stepup.js and totp-setup.js.
   const passkeys = createPasskeys({ file: passkeysFile, log, onEvent: (e) => { if (e.type === "passkey_registered" || e.type === "passkey_removed") step.refresh(); audit.emit(e); } });
-  const step = createStepUp({ file: totpFile, ttlMs: stepHours * 3600 * 1000, log, onEvent: audit.emit, passkeys, now, identOf });
+  const step = createStepUp({ file: totpFile, ttlMs: stepHours * 3600 * 1000, log, onEvent: audit.emit, passkeys, now, identOf, pkCtx: (req) => pkCtx(req) });      // pkCtx: a passkey as a fresh confirmation (approving a link)
   // SG-2: first-run setup. While no second factor exists, the console is closed to everyone and the ONLY door is /setup on loopback with this one-time token (printed to the server console at start, kept only in memory).
   const setupToken = o.setupToken || crypto.randomBytes(24).toString("base64url");
   let setupSpent = false; const setupFails = { n: 0, until: 0 };

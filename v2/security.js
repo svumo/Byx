@@ -3,7 +3,9 @@
 //   GET  /api/v2/security        who is unlocked until when, the audit log, the panic checklist
 //   POST /api/v2/security/lock   lock THIS browser now (clears its step-up cookie)
 //   POST /api/v2/security/panic  { confirm: "cut off access" }: lock every device, stop every terminal, close every connection (see server.js panicNow)
-//   POST /api/v2/security/devices/approve  { id, code }: pair the Byx Desktop that asked (devices.js), with a FRESH authenticator code; /deny { id }; /revoke { id }: at once
+//   POST /api/v2/security/devices/approve  { id, code } or { id, passkey }: pair the Byx Desktop that asked (devices.js), with a FRESH authenticator code or a fresh passkey
+//        assertion (POST /devices/approve-options { id } first: a challenge bound to that request); /deny { id }; /revoke { id }: at once
+//   GET  /api/v2/security/link-requests  the waiting link requests for the console's banner and Settings badge (no codes); pushed as v2_link_requests when one comes or goes
 //   (a Server only, and never through a device's access token: gate.js DEVICE_NEVER. GET above lists the paired devices and the waiting requests.)
 // The audit log is an append-only JSON-lines file (data/audit.jsonl) of things that matter: unlock/lock, refused access, setup changes, panic.
 // Entries are { at, kind, what, who, res }. Text from outside is cut to one short line and never rendered as markup by the UI.
@@ -87,7 +89,7 @@ function createRefusalLimiter({ windowMs = 60000, maxCallers = 20, now = Date.no
   return { admit, flush, open: () => windows.size };
 }
 
-function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf = () => "", panic = null, pairing = null, auditOnly = false, log = () => {}, now = Date.now, bcast = () => {}, uptime = () => process.uptime(), setTimer = unrefTimer, clearTimer = clearTimeout }) {
+function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf = () => "", panic = null, pairing = null, auditOnly = false, log = () => {}, now = Date.now, bcast = () => {}, push = null, uptime = () => process.uptime(), setTimer = unrefTimer, clearTimer = clearTimeout }) {
   const file = path.join(dataDir, "audit.jsonl");
   // When THIS process started (the Security screen says "restarted 3 min ago").
   const aboutInfo = () => ({ startedAt: Math.round(now() - uptime() * 1000) });
@@ -144,8 +146,20 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
   const DEVICE_REFUSED = { bad_proof: "Device sign-in refused: the key's proof did not match", device_removed: "Device refused: it was removed from this Server (or never paired)", wrong_machine: "Device refused: it is paired from another tailnet machine", token_expired: "Device refused: its access token is not valid or has expired", reconfirm_required: "Device refused: its 30 days are up, it must give a fresh code", reconfirm_code: "Device re-confirm refused: no fresh code", console_only: "Device refused: that needs this Server's own console", device_limit: "Pairing refused: the device limit is reached", already_paired: "Pairing refused: that device is already paired", rate_limited: "Device refused: too many tries", challenge_limit: "Device refused: too many challenges asked from one machine", locked: "Device refused: the second factor is not set up or is unusable, so the Server is closed", plain_http: "Device refused: it came over plain http", wrong_scope: "Device refused: that access token cannot do that (a Sync token only syncs)", bad_request: "Pairing refused: this machine has no tailnet name", broken: "Device refused: the device list file on this Server is unreadable", ticket: "Device socket refused: no valid ticket (unknown, used, expired, another machine, or its access token ran out)" };
   const OS_NAME = { windows: "Windows", macos: "macOS", linux: "Linux" };
   const named = (e) => "'" + ONE(e.name, 40) + "'" + (OS_NAME[e.os] ? " (" + OS_NAME[e.os] + ")" : "");
+  // A link request came or went: every open console hears the waiting list (its banner and Settings badge), and a new one is also a push notification (the "needs you"
+  // preference, v2/push.js) to the browsers that have push on. Expiry is noticed lazily by devices.js, so the console also hides a request once its expiresAt passes.
+  const linkRequests = () => { try { return pairing ? pairing.pending().map((p) => ({ id: p.id, name: p.name, os: p.os, osName: p.osName, expiresAt: p.expiresAt })) : []; } catch { return []; } };
+  function linkChanged(e) {
+    if (!pairing) return;
+    try { bcast({ type: "v2_link_requests", pending: linkRequests() }); } catch { /* a broadcast must never break the audit log */ }
+    if (e.action === "requested" && push && typeof push.notify === "function") {
+      const os = ({ windows: "Windows", macos: "macOS", linux: "Linux" })[e.os] || "";
+      Promise.resolve().then(() => push.notify({ kind: "link", title: "A desktop app wants to link", body: ONE(e.name, 40) + (os ? " (" + os + ")" : "") + " · Review it in Settings", tag: "link:" + ONE(e.name, 40), url: "/#/settings/security" })).catch(() => { /* push is best effort */ });
+    }
+  }
   function deviceEvent(e) {
     const who = ONE(e.who, 80) || "unknown";
+    if (e.action === "requested" || e.action === "approved" || e.action === "denied" || e.action === "expired") linkChanged(e);
     switch (e.action) {
       case "requested": return record({ kind: "device", what: "Pairing asked by " + named(e), who, res: "info" });
       case "approved": return record({ kind: "device", what: "Device paired: " + named(e) + (e.autoAdded ? "; its tailnet machine " + ONE(e.tailnetDevice, 40) + " is not in BYX_DEVICES, so it may use this device's own routes only, never the browser console" : ""), who, res: "ok" });
@@ -193,16 +207,34 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
     if (auditOnly) return sendJson(res, 200, { ok: true, profile: "desktop", audit: all.slice(-60).reverse(), about: aboutInfo() });
     return sendJson(res, 200, { ok: true, unlock: unlockInfo(req), audit: all.slice(-60).reverse(), checklist: CHECKLIST, panicReady: typeof panic === "function", about: aboutInfo(), devices: devicesInfo() });
   });
-  // Approving a device needs a FRESH code (stepUp.confirm: the active authenticator, not a replay, the same lockout), as the panic switch does: a stolen unlocked browser cannot pair a device of its own.
+  api.get("/api/v2/security/link-requests", (req, res) => sendJson(res, 200, { ok: true, pending: linkRequests() }));
+  // Approving a device needs a FRESH second factor, as the panic switch does: a stolen unlocked browser cannot pair a device of its own. Either one, as equals:
+  //   a code: stepUp.confirm (the active authenticator, not a replay, the same lockout);
+  //   a passkey: stepUp.confirmPasskey with a challenge minted for this one request ("pair:<id>", POST approve-options), user-verified, used once, the same lockout.
+  // The code is checked here only: the page never knows the answer, so its Approve button is always enabled.
+  const purposeOf = (id) => "pair:" + id;
+  const REFUSED_WHY = { bad: "wrong code", replay: "that code was already used", locked: "too many wrong tries", no_totp: "no authenticator code available", broken: "the secret file is unusable", no_passkey: "no passkey available", no_https: "passkeys need the https tailnet address" };
+  api.post("/api/v2/security/devices/approve-options", async (req, res) => {
+    if (!pairing) return sendJson(res, 404, { ok: false, error: "not found" });
+    const b = await readJson(req, 2048), id = String(b.id || "");
+    if (!pairing.isPending(id)) return sendJson(res, 404, { ok: false, code: "not_found", error: "that request is no longer waiting (it may have expired): ask the device to start again" });
+    const o = stepUp && stepUp.confirmPasskeyOptions ? stepUp.confirmPasskeyOptions(req, purposeOf(id)) : { ok: false, reason: "no_passkey" };
+    if (!o.ok) return sendJson(res, o.reason === "locked" ? 429 : 400, { ok: false, code: o.reason, error: o.reason === "locked" ? "Too many wrong tries. Try again in a few minutes." : o.reason === "no_https" ? "Passkeys only work on the secure https address of this Server (the one ending in .ts.net)." : "No passkey is set up on this Server." });
+    return sendJson(res, 200, { ok: true, ...o.options });
+  });
   api.post("/api/v2/security/devices/approve", async (req, res) => {
     if (!pairing) return sendJson(res, 404, { ok: false, error: "not found" });
-    const b = await readJson(req, 2048);
+    const b = await readJson(req, 20000), id = String(b.id || "");
     // the request first, so a code is not spent on one that ran out a moment ago
-    if (!pairing.isPending(String(b.id || ""))) return sendJson(res, 404, { ok: false, code: "not_found", error: "that request is no longer waiting (it may have expired): ask the device to start again" });
-    const fresh = stepUp && stepUp.confirm ? stepUp.confirm(req, b.code) : { ok: false, reason: "no_totp" };
+    if (!pairing.isPending(id)) return sendJson(res, 404, { ok: false, code: "not_found", error: "that request is no longer waiting (it may have expired): ask the device to start again" });
+    const byKey = !!(b.passkey && typeof b.passkey === "object");
+    const fresh = byKey ? (stepUp && stepUp.confirmPasskey ? stepUp.confirmPasskey(req, b.passkey, purposeOf(id)) : { ok: false, reason: "no_passkey" })
+      : stepUp && stepUp.confirm ? stepUp.confirm(req, b.code) : { ok: false, reason: "no_totp" };
     if (!fresh.ok) {
-      record({ kind: "device", what: "Pairing approval refused: " + ({ bad: "wrong code", replay: "that code was already used", locked: "too many wrong codes", no_totp: "no authenticator code available", broken: "the secret file is unusable" }[fresh.reason] || "no fresh code"), who: loginOf(req) || "you", res: "blocked" });
-      return sendJson(res, fresh.reason === "locked" ? 429 : 403, { ok: false, error: fresh.reason === "replay" ? "That code was already used. Wait for the next one." : fresh.reason === "locked" ? "Too many wrong codes. Try again in a few minutes." : "Enter a fresh code from your authenticator app.", code: "fresh_code_required" });
+      record({ kind: "device", what: "Pairing approval refused: " + (byKey && fresh.reason === "bad" ? "passkey not accepted" : REFUSED_WHY[fresh.reason] || "no fresh code or passkey"), who: loginOf(req) || "you", res: "blocked" });
+      const error = fresh.reason === "locked" ? "Too many wrong tries. Try again in a few minutes." : byKey ? (fresh.reason === "no_https" ? "Passkeys only work on the secure https address of this Server." : "The passkey was not accepted. Try again.")
+        : fresh.reason === "replay" ? "That code was already used. Wait for the next one." : "Enter a fresh code from your authenticator app" + (stepUp && stepUp.methods && stepUp.methods().passkey ? ", or use a passkey." : ".");
+      return sendJson(res, fresh.reason === "locked" ? 429 : 403, { ok: false, error, code: byKey ? "fresh_passkey_required" : "fresh_code_required" });
     }
     const r = pairing.approve(String(b.id || ""), loginOf(req) || "you");
     return sendJson(res, r.ok ? 200 : r.code === "not_found" ? 404 : r.code === "device_limit" || r.code === "already_paired" ? 409 : 500, r);

@@ -82,7 +82,7 @@ export function createLinkedServers({ shell, provider, onChange = () => {}, now 
       const sw = switchEl({ checked: !!m.sync.on, label: "Sync Local chats to " + m.name, onChange: (v) => {
         if (!syncNeedsConfirm(m, v)) { provider.setSync(m.id, v); return; }
         sw.setAttribute("aria-checked", "false");      // stays off until the dialog is answered
-        confirmSync(m, (o) => { provider.setSync(m.id, true, o); });
+        confirmSync(m, (o) => { if (o.images !== !!m.sync.images && provider.setImages) provider.setImages(m.id, o.images); provider.setSync(m.id, true, o); });
       } });
       out.push(item("Sync Local chats to it", m.sync.on ? syncText(m) : "Copies this computer's chats to " + m.name + ", one way.", sw));
     }

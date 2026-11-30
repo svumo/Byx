@@ -38,6 +38,10 @@ button, input, textarea { font-family: inherit; }
 .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg0); }
 .conn-bar { flex: none; }      /* the socket-lost banner (ui/connBar.js, spec 6.16): above the screen, which keeps the rest of the column */
 .conn-bar[hidden] { display: none; }
+.link-bar { flex: none; }      /* a Byx Desktop waits to link (ui/linkBar.js): above the screen, under the socket-lost banner */
+.link-bar[hidden] { display: none; }
+.link-banner .link-review { flex: none; }
+@media (max-width: 899px) { .link-banner .link-review { min-height: 44px; } }
 .chat, .page, .newchat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .sb-scrim { display: none; }
 

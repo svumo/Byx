@@ -5,14 +5,15 @@
 //   Approvals and audit: the counts (Waiting for you, Decided today, Running here), the audit log, and on the Web console the panic switch: "Cut off access…" asks
 //     for the words and a fresh authenticator code (step two), then the result block "Access cut off." with what was done and the checklist.
 // Real sources only: GET /api/v2/security (unlock, audit, checklist, devices), POST /api/v2/security/lock and /panic, and /devices/approve, /deny and /revoke.
-// Approving a Byx Desktop needs a fresh authenticator code (the server checks it); Revoke needs none. Byx Desktop's engine answers { profile: "desktop", audit, about }.
+// Approving a Byx Desktop needs a fresh authenticator code or a passkey (the server checks either; the page never knows the answer, so Approve is always enabled); Revoke needs none. Byx Desktop's engine answers { profile: "desktop", audit, about }.
 // Text from the server (logins, device names, audit lines) goes in as text nodes only.
 import { byxText } from "../lib/brand.js";
 import { card, item, callout } from "../components.js";
 import { h, clear, put } from "../lib/dom.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { openExternal } from "../lib/firstRun.js";
-import { clock, unlockText, aboutText, confirmOk, headState, approveText, deviceText, needsReconfirm, codeOk, approvalCounts, auditLines, factorRows, CONFIRM_WORDS, RES_COLOR, RES_TEXT } from "../lib/securityData.js";
+import { getOptions, assertionJson, passkeySupported, passkeyError } from "../lib/passkeyConfirm.js";
+import { clock, unlockText, aboutText, confirmOk, headState, approveText, deviceText, needsReconfirm, approvalCounts, auditLines, factorRows, CONFIRM_WORDS, RES_COLOR, RES_TEXT } from "../lib/securityData.js";
 
 /**
  * mode: "server" (the Web console) | "desktop". links(): the desktop app's Linked Servers ({ name, origin, state }), for "Manage on the Server".
@@ -70,18 +71,36 @@ export function createSecurity({ mode = "server", links = () => [], workflows = 
   const errLine = (text) => (text ? h("p", { class: "set-p set-err", role: "alert" }, text) : null);
 
   // ---- Sign-in and security
+  // A passkey instead of a code: the server mints a challenge for this one request (approve-options), the browser asks for the passkey (user-verified), the answer approves.
+  async function approveWithPasskey(id) {
+    if (busy) return; busy = true; devErr = ""; draw();
+    let cred = null;
+    try {
+      const o = await postJson("/api/v2/security/devices/approve-options", { id });
+      if (!o || !o.ok) throw new Error((o && o.error) || "Could not start the passkey.");
+      cred = await navigator.credentials.get({ publicKey: getOptions(o) });
+    } catch (e) { busy = false; devErr = passkeyError(e); draw(); return; }
+    busy = false;
+    await deviceCall("approve", { id, passkey: assertionJson(cred) });
+  }
   function drawPending() {
     const dv = data && data.devices; if (!dv) return [];
+    const m = (data.unlock && data.unlock.methods) || {}, byKey = !!m.passkey && passkeySupported(), byCode = !!m.totp || !byKey;      // no factor the page can use: the code box shows, and the server says why
     return dv.pending.map((p) => {
       const codeInp = h("input", { class: "field mono sc-code", type: "text", name: "approve-code", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "9", placeholder: "123456", "aria-label": "Fresh code from your authenticator app" });
       codeInp.value = approveCode.get(p.id) || "";
-      const go = h("button", { class: "btn btn--primary", type: "button", disabled: busy || !codeOk(codeInp.value) || null, onClick: () => deviceCall("approve", { id: p.id, code: codeInp.value.replace(/\s/g, "") }) }, "Approve");
-      codeInp.addEventListener("input", () => { approveCode.set(p.id, codeInp.value); go.disabled = busy || !codeOk(codeInp.value); });
-      codeInp.addEventListener("keydown", (e) => { if (e.key === "Enter" && codeOk(codeInp.value)) deviceCall("approve", { id: p.id, code: codeInp.value.replace(/\s/g, "") }); });
+      const send = () => deviceCall("approve", { id: p.id, code: codeInp.value.replace(/\s/g, "") });
+      // Always enabled (no client-side check of the code: the server checks it, with its rate limits)
+      const go = h("button", { class: "btn btn--primary sc-approve", type: "button", disabled: busy || null, onClick: send }, "Approve");
+      codeInp.addEventListener("input", () => { approveCode.set(p.id, codeInp.value); });
+      codeInp.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
+      const keyBtn = byKey ? h("button", { class: byCode ? "btn sc-passkey" : "btn btn--primary sc-passkey", type: "button", disabled: busy || null, onClick: () => approveWithPasskey(p.id) }, byCode ? "Use a passkey" : "Approve with a passkey") : null;
+      const how = byCode && byKey ? "enter a fresh code from your authenticator app, or use a passkey (Windows Hello, your phone)." : byKey ? "approve with your passkey (Windows Hello, your phone)." : "enter a fresh code from your authenticator app.";
       return h("div", { class: "callout w sc-req" },
         h("span", { class: "ic", "aria-hidden": "true" }, "⇄"),
-        h("div", { class: "callout-t" }, h("b", null, h("span", null, ...byxText("A Byx Desktop wants to link"))), h("span", null, approveText(p) + " Check that the app shows the same code, then enter a fresh code from your authenticator app. It asked from the tailnet machine " + p.tailnetDevice + ".")),
-        h("div", { class: "sc-btns" }, codeInp, h("button", { class: "btn", type: "button", disabled: busy || null, onClick: () => deviceCall("deny", { id: p.id }) }, "Deny"), go));
+        h("div", { class: "callout-t" }, h("b", null, h("span", null, ...byxText("A Byx Desktop wants to link"))), h("span", null, approveText(p) + " Check that the app shows the same code, then " + how + " It asked from the tailnet machine " + p.tailnetDevice + ".")),
+        h("div", { class: "sc-btns" }, byCode ? codeInp : null, h("button", { class: "btn", type: "button", disabled: busy || null, onClick: () => deviceCall("deny", { id: p.id }) }, "Deny"), byCode ? go : null, keyBtn),
+        devErr ? h("p", { class: "set-p set-err sc-req-err", role: "alert" }, devErr) : null);
     });
   }
   function drawDevices() {
@@ -95,7 +114,7 @@ export function createSecurity({ mode = "server", links = () => [], workflows = 
     return h("div", { class: "grp" }, h("h3", null, "Linked desktop apps"),
       h("p", { class: "d" }, ...byxText("They see this Server's chats and can start chats on it. " + dv.list.length + " of " + dv.max + ".")),
       rows.length ? card(rows, { list: true }) : h("p", { class: "set-p" }, ...byxText("No device is linked. On a Byx Desktop, open Settings › Servers and enter this Server's address.")),
-      errLine(devErr));
+      errLine(dv.pending.length ? "" : devErr));      // with a request waiting the error shows on its card
   }
   function drawSignIn() {
     clear(signEl);

@@ -45,6 +45,7 @@ import { gateCtx, privateSwitchOn } from "./lib/features.js";
 import { createRemoteChat } from "./ui/remoteChat.js";
 import { createMachineToasts } from "./ui/machineToasts.js";
 import { createConnBar } from "./ui/connBar.js";
+import { createLinkBar } from "./ui/linkBar.js";
 import { nextConnLost } from "./lib/connState.js";
 import { readPanelTabs, savePanelTabs, setChatTab, resetChat, setDefault as setTabsDefault, hiddenFor, CACHE_KEY as PANEL_TABS_KEY } from "./lib/panelTabs.js";
 import { settingsHash } from "./lib/settingsNav.js";
@@ -74,6 +75,7 @@ export function start(root) {
     sidebar: readSidebar(ls.get("byx.v2.sidebar", "")),   // folded projects and their order: saved on the server per login, cached here so the first paint is right
     account: accountOrDefault(ls.get("byx.v2.account", "")), conn: "connecting", connLost: false, panel: ls.get("byx.v2.panel", "1") === "1",
     mode: transportMode() === "desktop" ? "desktop" : "server", linked: false, features: [],      // Byx Desktop or a Server's Web console (spec 2); linked: Desktop has a Linked Server (the sidebar's Link card); features: the engine's private capabilities (spec 4, empty in public)
+    linkRequests: [],      // a Server's Web console: Byx Desktops waiting to link (lib/linkRequests.js: the banner, the Settings badge)
     switching: false, machines: [], machinesLoaded: false,      // machinesLoaded: the provider's first push has arrived (or there is no provider). Server switching (Byx Desktop, behind a setting): the Linked Servers and their chats (lib/machines.js); off = none of it shows
   });
   const bus = createBus();
@@ -85,7 +87,7 @@ export function start(root) {
 
   const ws = createSocket({
     onState: (conn) => { store.set({ conn, connLost: nextConnLost(store.get().connLost, conn) });      // connLost: the socket-lost banner over every screen (ui/connBar.js, spec 6.16)
-      if (conn === "open") { ws.send({ type: "v2_term_list" }); if (syncPrefs) syncPrefs.load(); } },
+      if (conn === "open") { ws.send({ type: "v2_term_list" }); if (syncPrefs) syncPrefs.load(); loadLinkRequests(); } },
     onMessage(m) {
       if (typeof m.type === "string" && m.type.startsWith("v2_term_")) {
         const prev = store.get().v2terms, next = reduceTerms(prev, m);
@@ -95,6 +97,7 @@ export function start(root) {
         if (m.type === "v2_term_state" && !prev.some((t) => t.id === m.id)) ws.send({ type: "v2_term_list" });   // a terminal we have not heard of: fetch the full list
         bus.emit(m.type, m); return;
       }
+      if (m.type === "v2_link_requests") { if (Array.isArray(m.pending)) store.set({ linkRequests: m.pending }); return; }      // a Byx Desktop asked to link, or a request was answered (v2/security.js)
       if (m.type === "v2_sync_out") { if (syncPrefs) syncPrefs.apply(m.servers); return; }      // the engine's Sync state for each Linked Server
       if (m.type === "ver") { if (ver === null) ver = m.v; else if (m.v !== ver) { if (!views.fresh.composer.hasContent() && !views.term.composer.hasContent() && !views.mux.hasContent()) location.reload(); } return; }
       if (m.type === "v2_settings") {
@@ -282,7 +285,8 @@ export function start(root) {
   setMentionSource({ ws, getState: () => store.get() });
 
   const main = h("main", { class: "main", id: "main" });
-  const connBar = createConnBar();      // "Not connected to the server. Try again in a moment." over whichever screen is shown
+  const connBar = createConnBar();
+  const linkBar = createLinkBar({ nav });      // "A Byx Desktop wants to link: … · Review" over every screen of the Web console (ui/linkBar.js)      // "Not connected to the server. Try again in a moment." over whichever screen is shown
   const scrim = h("div", { class: "sb-scrim", onClick: () => setDrawer(false) });
   const sheetScrim = h("div", { class: "pn-scrim", onClick: () => setSheet(false) });
   const sheetClose = h("button", { class: "iconbtn panel-x", type: "button", "aria-label": "Close details", title: "Close", onClick: () => setSheet(false) }, icon("x", 18));
@@ -333,10 +337,10 @@ export function start(root) {
   // The split view shows from 600 px up (below 1100 px its windows stack, split.css); a phone shows the one chat the route names, a wider window brings the split back
   const muxOff = window.matchMedia ? window.matchMedia("(max-width: 599px)") : { matches: false };
   if (muxOff.addEventListener) muxOff.addEventListener("change", () => render(store.get()));
-  function show(key) { if (shown !== key) { if (shown && views[shown].hide) views[shown].hide(); shown = key; main.replaceChildren(connBar.el, views[key].el); } }
+  function show(key) { if (shown !== key) { if (shown && views[shown].hide) views[shown].hide(); shown = key; main.replaceChildren(connBar.el, linkBar.el, views[key].el); } }
 
   function render(st) {
-    connBar.update(st);
+    connBar.update(st); linkBar.update(st);
     const r = st.route;
     if (r.redirect) { location.replace(r.redirect); return; }      // a destination that moved (#/security is Settings › Approvals and audit): the address bar follows, then this draws again
     let key = r.dest === "sessions" ? (r.draft ? "fresh" : "term") : r.dest === EARLIER_ROUTE ? "earlier" : r.dest === SYNCED_ROUTE ? "synced" : r.dest === "settings" ? "settings" : r.dest === "changelog" ? "changelog" : r.dest === "fleet" ? "fleet" : r.dest === "library" ? "library" : r.dest === "memory" ? "memory" : "soon";      // Server usage and Security are Settings sections (spec 6.9)
@@ -407,6 +411,12 @@ export function start(root) {
     store.set({ projects: (p && p.projects) || store.get().projects, servers: (s && s.servers) || store.get().servers, ...(JSON.stringify(earlierChats) !== JSON.stringify(store.get().earlierChats) ? { earlierChats } : {}) });
   }
   // Synced from devices (a Server only: the desktop profile answers 404 and the list stays empty). Asked with the other lists, and again after a delete.
+  // A Server's Web console: the waiting link requests (the desktop profile has none to show). Asked at the start, when the socket opens and with the lists; pushed in between.
+  async function loadLinkRequests() {
+    if (store.get().mode === "desktop") return;
+    const j = await getJson("/api/v2/security/link-requests");
+    if (j && j.ok && Array.isArray(j.pending) && JSON.stringify(j.pending) !== JSON.stringify(store.get().linkRequests)) store.set({ linkRequests: j.pending });
+  }
   async function loadSynced() { const j = await getJson("/api/v2/synced"); const next = cleanSynced(j); if (JSON.stringify(next) !== JSON.stringify(store.get().synced)) store.set({ synced: next }); }
   loadLists(); loadSynced();
   // Web push: the worker (scope /) asks an open window to go to the notification's screen when it cannot navigate it itself; a device that
@@ -421,7 +431,7 @@ export function start(root) {
   let missed = false;
   const poll = (/** @type {() => unknown} */ fn) => () => { if (document.visibilityState === "hidden") missed = true; else fn(); };
   const termList = () => ws.send({ type: "v2_term_list" });
-  setInterval(poll(() => { loadLists(); loadSynced(); }), 60000);
+  setInterval(poll(() => { loadLists(); loadSynced(); loadLinkRequests(); }), 60000);
   setInterval(poll(refreshAttach), 30000);
   setInterval(poll(termList), 20000);
   setInterval(poll(() => { if (store.get().route.dest === "fleet") refreshTerms().then((drawn) => { if (!drawn) render(store.get()); }); }), 10000);     // Fleet's "up" times and "last active" keep moving while it is open

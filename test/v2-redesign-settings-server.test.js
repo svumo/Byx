@@ -109,7 +109,7 @@ test("per-mode sections: Sign-in and security (Web console: factors, Lock now, l
   for (const w of ["Passkeys", "Authenticator app", "Lock now", "Linked desktop apps", "Desk PC", "wants to link"]) assert.ok(t.includes(w), w);
   assert.ok(el.querySelectorAll(".set-slot a").some((a) => a.getAttribute("href") === "/2fa"), "passkeys and the authenticator are managed on /2fa");
   const approve = el.querySelectorAll(".set-slot button").find((b) => b.textContent === "Approve");
-  assert.equal(approve.disabled, true, "Approve waits for a fresh code");
+  assert.equal(approve.disabled, false, "Approve is always enabled: the server checks the code, the page never knows it");
   const revoke = el.querySelectorAll(".set-slot button").find((b) => b.textContent === "Revoke");
   click(revoke);
   assert.ok(el.querySelectorAll(".set-slot button").some((b) => b.textContent === "Revoke now"), "Revoke asks a second time");

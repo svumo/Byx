@@ -7,7 +7,7 @@ const { createRoutes } = require("../http-kit");
 const { writeSecretFile } = require("../secure-file");
 const { loginKey, NOTIFY_DEFAULTS } = require("./settings");
 
-const KIND_PREF = { needs_you: "needsYou", failed: "failed", review: "review", finished: "anyFinish" };
+const KIND_PREF = { needs_you: "needsYou", failed: "failed", review: "review", finished: "anyFinish", link: "needsYou" };      // link: a Byx Desktop asks to link (v2/security.js); it waits on you, so the "needs you" choice covers it (build choice)
 const DEDUPE_MS = 60000, MAX_SUBS_PER_LOGIN = 10;
 const b64url = (buf) => Buffer.from(buf).toString("base64url");
 const B64U = /^[A-Za-z0-9_-]{8,200}$/;

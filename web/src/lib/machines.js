@@ -226,20 +226,24 @@ export function syncMark(m) {
 }
 
 /**
- * The words of the Sync switch-on dialog: what gets copied to the Server, one way, and whether images go too (only with "Include images" on).
- * @param {Machine} m @returns {{ title: string, lines: string[], ok: string }}
+ * The words of the Sync switch-on dialog: three short lines (what is copied and why, one way and read-only, keys and tokens scrubbed), and the details behind
+ * "More" (images, what the scrubbing can miss, from now on unless the last 30 days go too, switching off). The dialog has the 30-day and Include images switches.
+ * @param {Machine} m @returns {{ title: string, lines: string[], more: string[], ok: string }}
  */
 export function syncConfirm(m) {
   return {
     title: "Sync to " + m.name + "?",
     lines: [
-      "This computer's session records (the conversations of the chats you run here) are copied to " + m.name + ", from now on and automatically.",
-      "One way: " + m.name + " can read the copies, never run them, change them or send anything back. Nothing on " + m.name + " is copied here.",
+      "This computer's chats are copied to " + m.name + ", so you can read them there.",
+      "One way and read-only: " + m.name + " can't run or change them, and nothing comes back.",
+      "Keys, tokens and passwords are scrubbed before anything leaves this computer.",
+    ],
+    more: [
       ...(m.sync.ready ? [] : ["This version keeps your choice; copying starts once Sync arrives in a later update."]),
-      m.sync.images ? "Images in those chats are included, because Include images is on. Images can't be checked for secrets: a screenshot can show one."
-        : "Images are not included: Include images is off.",
-      "Text that looks like a key, token or password is replaced before it leaves this computer. Passwords written as plain words and unusual formats can slip through.",
-      "Only chats you use from now on are copied, unless you choose to send the last 30 days too.",
+      "What is copied: the session records (the conversations) of the chats you run here, automatically, from now on. Nothing on " + m.name + " is copied here.",
+      "Images go too only with Include images on. Images can't be checked for secrets: a screenshot can show one.",
+      "The scrubbing replaces text that looks like a key, token or password. Passwords written as plain words and unusual formats can slip through.",
+      "Only chats you use from now on are copied, unless you also send the last 30 days.",
       "Switching Sync off later stops new copies and leaves the ones already on " + m.name + ".",
     ],
     ok: "Start syncing",
