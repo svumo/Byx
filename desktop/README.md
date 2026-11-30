@@ -51,7 +51,7 @@ npm run build          # tauri.macos.conf.json: an ad-hoc signed .app (no Develo
 ditto -c -k --keepParent "src-tauri/target/release/bundle/macos/Byx Desktop.app" "Byx Desktop.zip"
 ```
 
-The Dock icon is `src-tauri/icons/macos/icon.icns` (a dark rounded square, made from `icons/macos/app-icon-macos.svg` with `npx tauri icon`): macOS puts a bare glyph on a light plate, where the white C disappears. The menu bar keeps the transparent PNGs.
+The Dock icon is `src-tauri/icons/macos/icon.icns` (a dark rounded square, made from `icons/macos/app-icon-macos.svg` with `npx tauri icon`): macOS puts a bare glyph on a light plate, where the white C disappears. The menu bar keeps the transparent PNGs. Linux (`tauri.linux.conf.json`) takes the same dark square at 128 px and up from `icons/linux/` (the dock and app menu); the 32 and 64 px icons stay transparent and first, for the tray.
 
 `assemble.js` ad-hoc signs node-pty's `pty.node` and `spawn-helper` before the bundle seals them. The app needs macOS 13.5 or newer (the
 bundled Node 24's own minimum). An unsigned or ad-hoc signed app downloaded from elsewhere is quarantined: open it with right-click, Open (or

@@ -141,6 +141,9 @@ test("the Tauri CLI is pinned and the bundle carries the engine and node", () =>
   const mac = JSON.parse(fs.readFileSync(path.join(tauri, "tauri.macos.conf.json"), "utf8"));      // the Dock's own icon: a dark rounded square (macOS puts a bare glyph on a light plate, and the white C vanished); the PNGs, which the menu bar uses, stay transparent
   for (const i of mac.bundle.icon) assert.ok(fs.existsSync(path.join(tauri, i)), "macos " + i);
   assert.ok(mac.bundle.icon.includes("icons/macos/icon.icns") && !mac.bundle.icon.includes("icons/icon.icns"), "the Mac bundle takes the Dock icon");
+  const lin = JSON.parse(fs.readFileSync(path.join(tauri, "tauri.linux.conf.json"), "utf8"));      // Linux: the dark rounded square for the dock and app menu (128 px and up, the sizes a .desktop entry uses); 32 and 64 px stay transparent and come first (the window's own and the tray icon)
+  for (const i of lin.bundle.icon) assert.ok(fs.existsSync(path.join(tauri, i)), "linux " + i);
+  assert.equal(lin.bundle.icon[0], "icons/32x32.png", "the transparent icon stays first (tray)"); assert.ok(lin.bundle.icon.includes("icons/linux/icon.png"));
 });
 
 test("the bundled console has its static files: /v2 and /vendor/xterm come with the app, not from the engine", () => {
