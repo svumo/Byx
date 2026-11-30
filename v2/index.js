@@ -16,6 +16,7 @@ const { createSettings } = require("./settings");
 const { createPrompts } = require("./prompts");
 const { createPush } = require("./push");
 const { createBridge } = require("./terminal-bridge");
+const { imagesDirOf, moveStrayImages } = require("../src/terminals/imagesDir.ts");
 const { createFiles, protectedDirs } = require("./files");
 const { createChangelog } = require("./changelog");           // What's new page data (scripts/gen-changelog.js writes it)
 const { createSecurity } = require("./security");              // Security screen: audit log, lock now, panic switch
@@ -38,6 +39,8 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   // Synced records (a Server only): read here for the console and for the bridge's "Continue here in a new chat"; its routes are made below, once readJson exists.
   let syncedView = null;
   const syncedChat = synced ? { read: (...a) => (syncedView ? syncedView.readChat(...a) : { ok: false, code: "not_found", error: "no such synced record" }) } : null;
+  // chat images live in <data>/term-images; an earlier build gave Copilot <terminals>/term-images: anything there moves over once (src/terminals/imagesDir.ts)
+  if (termsDir) moveStrayImages(imagesDirOf(termsDir), imagesDirOf(dataDir), log);
   const bridge = terminals ? createBridge({ terms: terminals, dataDir, projScan, bcast, push, log, home, worktreeRoot, accounts: termAccounts, createAccounts, defaultAccount, attachments: store, earlierHistory, synced: syncedChat }) : null;
   let skillCache = { at: 0, v: [] };
   const skills = () => { if (Date.now() - skillCache.at > 10000) skillCache = { at: Date.now(), v: discoverSkills({ home, projects: projScan() }) }; return skillCache.v; };

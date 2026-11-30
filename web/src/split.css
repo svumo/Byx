@@ -73,7 +73,7 @@
 .mwin .tchat .chat-head .hu--ctx { display: none; }
 .mwin .tchat .dock { padding-left: 10px; padding-right: 10px; }
 /* dragging a tab: the half it would split into is tinted, a tab strip it would join is outlined, and a line shows where in the strip it lands */
-.ctab.dnd-src { opacity: .45; }
+.ctab.dnd-src, .mwin-tabs .mtab.dnd-src { opacity: .45; }
 /* project groups in a window's tab row: a card in the project's colour, and its tabs carry a line in it */
 .tgrp { flex: none; align-self: center; display: inline-flex; align-items: center; gap: 5px; height: 24px; max-width: 140px; margin: 0 2px 4px 2px; padding: 0 9px; border: 0; border-radius: 7px; background: color-mix(in srgb, var(--pc) 22%, transparent); color: color-mix(in srgb, var(--pc) 60%, var(--tx)); font: 600 12px var(--font); cursor: pointer; white-space: nowrap; transition: background-color .12s ease; }
 .tgrp:hover { background: color-mix(in srgb, var(--pc) 34%, transparent); }

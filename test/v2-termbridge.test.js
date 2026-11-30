@@ -267,7 +267,8 @@ test("create with images: they are saved under term-images and the first message
   await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "what is this?", images: [{ mimeType: "image/png", data: PNG }] }, "v2_term_created");
   assert.ok(await until(() => r.calls.submit.length === 1));
   const [id, sent] = r.calls.submit[0], m = /^\[image: (.+\.png)\]\nwhat is this\?$/.exec(sent); assert.equal(id, "t2"); assert.ok(m, sent);
-  assert.ok(m[1].startsWith(path.join(r.dir, "term-images")) && path.basename(m[1]).startsWith("new-"), "saved before the terminal has an id"); assert.ok(fs.statSync(m[1]).size > 0);
+  assert.ok(m[1].startsWith(path.join(r.dir, "term-images")) && path.basename(m[1]).startsWith("t2-"), "saved before the terminal had an id, then named for it (removed with the chat)"); assert.ok(fs.statSync(m[1]).size > 0);
+  assert.deepEqual(fs.readdirSync(path.join(r.dir, "term-images")).filter((n) => n.startsWith("new-")), [], "no new-... name left behind");
   await r.ask({ type: "v2_term_create", project: "probe", account: "work", images: [{ mimeType: "image/png", data: PNG }] }, "v2_term_created");
   assert.ok(await until(() => r.calls.submit.length === 2)); assert.match(r.calls.submit[1][1], /^\[image: .+\.png\]$/, "an image alone is still a first message");
   const [e] = await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "x", images: [{ mimeType: "image/svg+xml", data: PNG }] }, "v2_term_error");

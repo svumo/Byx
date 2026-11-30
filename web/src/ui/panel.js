@@ -8,7 +8,7 @@ import { readSplit, panesOf, moveTab, layoutOf, zonesOf, slotOf, dragRatio, keyR
 import { menu } from "../components.js";
 import { dragSource, dropZone } from "../lib/pointerDrag.js";
 import { hiddenFor, showAll } from "../lib/panelTabs.js";
-import { openPanelTabsMenu, wireRowMenu } from "./panelTabsMenu.js";
+import { openPanelTabsMenu, wireRowMenu, moveItems } from "./panelTabsMenu.js";
 
 const TABS = [["context", "Context"], ["files", "Files"], ["web", "Browser"], ["terminals", "Terminals"], ["process", "Process"]];      // "Browser" is the live in-app browser
 
@@ -68,7 +68,7 @@ export function createPanel({ openAttach, useFile, web: webIO, tabPrefs = null }
   // The pane's button and a right click on its tab row: with tab prefs, which tabs this chat shows, then moving the chosen tab to another part of the panel.
   function moveMenu(slot, anchor, at) {
     const id = P[slot].active, now = panesOf(split, vis);
-    const moves = id ? [{ title: "Move this tab to" }, ...SLOTS.filter((s) => s !== slot).map((s) => ({ label: cap(SLOT_LABEL[s]), value: s, hint: now[s].length ? "joins its tabs" : "new pane", act: "move" }))] : [];
+    const moves = id ? moveItems(SLOTS.filter((s) => s !== slot).map((s) => ({ label: cap(SLOT_LABEL[s]), value: s, hint: now[s].length ? "joins its tabs" : "new pane" }))) : [];
     if (tabPrefs && chatId) { openPanelTabsMenu(anchor, tabPrefs, chatId, { at, after: moves, onOther: (it) => place(id, it.value) }); return; }
     if (id) menu(anchor, moves, (it) => place(id, it.value), at ? { at } : {});
   }

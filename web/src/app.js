@@ -11,7 +11,7 @@ import { parseRoute, accountOrDefault, norm, groupSessions, projectItems, applyO
 import { trapTab } from "./components.js";
 import { createMux } from "./ui/mux.js";
 import { openAttachPopover } from "./ui/quickNew.js";
-import { tabOf as muxTabOf, readMux, saveMux, isMulti, allIds as muxAll, endSplit as muxEnd, open as muxOpen, addTab as muxAddTab, activate as muxActivate, close as muxClose, closeTab as muxCloseTab, moveWin as muxMoveWin, openAt as muxOpenAt, moveTab as muxMoveTab, splitTabAt as muxSplitTab, mergeWindow as muxMerge, follow as muxFollow, prune as muxPrune, setTab as muxSetTab, groupsOf as muxGroups, openTab as muxOpenTab, popRecent } from "./lib/mux.js";
+import { tabOf as muxTabOf, readMux, saveMux, isMulti, allIds as muxAll, endSplit as muxEnd, open as muxOpen, addTab as muxAddTab, activate as muxActivate, close as muxClose, closeTab as muxCloseTab, moveWin as muxMoveWin, openAt as muxOpenAt, moveTab as muxMoveTab, splitTabAt as muxSplitTab, mergeWindow as muxMerge, follow as muxFollow, prune as muxPrune, setTab as muxSetTab, groupsOf as muxGroups, openTab as muxOpenTab, openPanel as muxOpenPanel, chatOf as muxChatOf, popRecent } from "./lib/mux.js";
 import { cleanEarlierChats, EARLIER_ROUTE } from "./lib/earlierChats.js";
 import { loadAccent, saveAccent, applyAccent } from "./lib/accent.js";
 import * as Theme from "./lib/theme.js";
@@ -117,7 +117,7 @@ export function start(root) {
   const newChat = (projectPath) => nav("#/new" + (projectPath ? "?project=" + encodeURIComponent(projectPath) : "?fresh=" + Date.now().toString(36)));
 
   // ---- the multiplexer: several chats open at once, one window each. State and rules in lib/mux.js (saved per browser); the windows are drawn by ui/mux.js.
-  const hashOf = (id) => "#/sessions/" + encodeURIComponent(id);
+  const hashOf = (id) => "#/sessions/" + encodeURIComponent(muxChatOf(id));      // a panel window (lib/mux.js panelRef) routes to its chat
   const setMux = (next, extra) => { if (next === store.get().mux && !extra) return; ls.set("byx.v2.mux", saveMux(next)); store.set({ mux: next, ...(extra || {}) }); };
   // Moves the page to a chat and changes the windows in one step (the route is set with them, so nothing draws a half-changed state while the hash event is on its way).
   const go = (hash, next) => { location.hash = hash; setMux(next, { route: parseRoute(hash) }); };
@@ -159,6 +159,8 @@ export function start(root) {
     onClose: (id) => { const r = muxClose(store.get().mux, id); if (r.last) go(hashOf(r.last), r.mux); else setMux(r.mux); },
     onWinMove: (id, toId, side) => { const m = muxMoveWin(store.get().mux, id, toId, side); if (m !== store.get().mux) go(hashOf(m.focus), m); },
     onLayout: (tree) => setMux({ ...store.get().mux, tree }),
+    // a panel tab dragged out of a window's tab row, or moved from its menu: that panel in a window of its own (lib/mux.js openPanel; the chat's hidden tabs never open)
+    onPanel: (id, tab, toId, side, before) => { const cur = store.get().mux, m = muxOpenPanel(cur, id, tab, toId, side, { hidden: hiddenFor(store.get().panelTabs, id), before }); if (m !== cur) go(hashOf(m.focus), m); },
     onChatDrop: (id, toId, side) => { const cur = store.get().mux, m = side ? muxOpenAt(cur, id, toId, side) : muxAddTab(cur, id, toId); if (m !== cur) go(hashOf(id), m); },
     // dragged tabs and windows: the moved chat takes focus, so the route follows it (an unchanged state is a refused drop: nothing happens)
     onTabMove: (id, toId, before) => { const m = muxMoveTab(store.get().mux, id, toId, before); if (m !== store.get().mux) go(hashOf(m.focus), m); },
@@ -353,7 +355,7 @@ export function start(root) {
       // a Linked Server chat is closed when its Server lists it no more; one from a Server not listed yet waits, but only until the provider's first push
       // (machinesLoaded): after that a Server that is not listed is gone, and so are its windows
       const pending = st.switching ? pendingRemoteIds(muxAll(next), st.machines, st.machinesLoaded) : [];
-      if (st.termsLoaded) { const p = muxPrune(next, [...st.v2terms.map((t) => t.id), ...(st.switching ? remoteIds(st.machines) : []), ...pending]); if (p.mux !== next) { next = p.mux; if (p.last) { go(hashOf(p.last), next); return; } } }
+      if (st.termsLoaded) { const p = muxPrune(next, [...st.v2terms.map((t) => t.id), ...(st.switching ? remoteIds(st.machines) : []), ...pending], (id) => hiddenFor(st.panelTabs, id)); if (p.mux !== next) { next = p.mux; if (p.last) { go(hashOf(p.last), next); return; } } }
       if (next !== st.mux) { setMux(next); return; }
       key = "mux";
     }

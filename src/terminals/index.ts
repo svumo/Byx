@@ -38,6 +38,7 @@ import { isDesktop } from "../profile.ts";
 import { createScheduler, slotOf } from "./scheduler.ts";
 import type { Pane, Tmux } from "./tmux.ts";
 import { fail } from "./text.ts";
+import { imagesDirOf, removeChatImages } from "./imagesDir.ts";
 import type { Core, Lazy, Msg, PtyLib, Screen, Term } from "./types.ts";
 
 const { createTail } = jsonlTail;
@@ -46,6 +47,8 @@ export const MODES = ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypa
 
 export interface TerminalsOpts {
   dataDir: string;
+  /** where chat images are saved (the bridge's <data>/term-images, src/terminals/imagesDir.ts); none: <dataDir>/term-images (a test's own folder) */
+  imagesDir?: string;
   stateFile?: string;
   log?: (s: string) => void;
   env?: Env;
@@ -157,9 +160,10 @@ export function createTerminals(o: TerminalsOpts) {
   let timer: (() => void) | null = null;
 
   const permDir = (t: Term) => path.join(dataDir, t.id + ".perm");
+  const imagesDir = o.imagesDir || imagesDirOf(dataDir);
   const agents: Record<string, Agent> = {
     claude: createClaude({ nodeBin, hookScript, permScript, permHook, permDir, modes, allowBypass, accountEnv, browser: o.browserGrant ? (t: Term, ext: boolean) => o.browserGrant!(t, ext, { keyFile: !!tmux }) : null, log, fail }),
-    copilot: createCopilot({ dataDir, modes, fail }),
+    copilot: createCopilot({ imagesDir, modes, fail }),
     codex: createCodex({ modes, bin: () => bins.codex!, fail }),
   };
   const agentFor = (account: string): Agent => (account && ACC.isCodex(account) ? agents.codex! : account && ACC.isCopilot(account) ? agents.copilot! : agents.claude!);
@@ -423,7 +427,7 @@ export function createTerminals(o: TerminalsOpts) {
     t.permissionMode = mode; notify(t, { type: "state", info: info(t) }); persist(); return true;
   }
   function kill(id: unknown) { const t = get(id); if (!t) return false; if (t.p) runner.stop(t); return true; }
-  function remove(id: unknown) { const t = get(id); if (!t) return false; if (t.p) runner.stop(t); for (const s of t.subs) { try { s({ type: "gone" }); } catch {} } T.delete(t.id); try { fs.unlinkSync(t.eventsFile); } catch {} for (const x of [".browser.key.json", ".browser.mcp.json"]) { try { fs.unlinkSync(path.join(dataDir, t.id + x)); } catch {} } if (o.browserForget) { try { o.browserForget(t.id); } catch {} } try { fs.rmSync(permDir(t), { recursive: true, force: true }); } catch {} persist(); return true; }
+  function remove(id: unknown) { const t = get(id); if (!t) return false; if (t.p) runner.stop(t); for (const s of t.subs) { try { s({ type: "gone" }); } catch {} } T.delete(t.id); try { fs.unlinkSync(t.eventsFile); } catch {} for (const x of [".browser.key.json", ".browser.mcp.json"]) { try { fs.unlinkSync(path.join(dataDir, t.id + x)); } catch {} } if (o.browserForget) { try { o.browserForget(t.id); } catch {} } try { fs.rmSync(permDir(t), { recursive: true, force: true }); } catch {} removeChatImages(imagesDir, t.id); persist(); return true; }
   // Keystrokes to the TUI. A write clears the needs-input flag (typing is an answer), unless keepNeeds: the bridge pressing keys inside a form it is
   // still filling in. person: it is the human typing in the raw Terminal tab, so the bridge never pastes an attachment note over a half-typed draft.
   const write = (id: unknown, data: unknown, { keepNeeds = false, person = false } = {}) => { const t = get(id); if (!t || !t.p) return false; if (!keepNeeds) t.needsInput = null; if (person) t.lastInputAt = Date.now(); t.p.write(String(data).slice(0, 65536)); return true; };

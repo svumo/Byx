@@ -5,7 +5,7 @@
 // stacked above or below), and drag the lines between windows to size them. Windows are pooled: closing one keeps its pieces for the next.
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { sidebarToggle, ptag, acct } from "../components.js";
+import { sidebarToggle, ptag, acct, menu } from "../components.js";
 import { createTermView } from "./termView.js";
 import { projColor, projName, chatDot, chatProject } from "../lib/projColor.js";
 import { createTabContent } from "./tabContent.js";
@@ -13,18 +13,22 @@ import { terminalPanelData } from "../lib/termPanel.js";
 import { statusInfo } from "../lib/termData.js";
 import { seen } from "../lib/seen.js";
 import { atPath } from "../lib/filesView.js";
-import { WIN_TABS, tabOf, groupsOf, layoutOf, resize, winMeta } from "../lib/mux.js";
+import { WIN_TABS, MUX_MAX, tabOf, groupsOf, layoutOf, resize, winMeta, panelRef, panelOf, chatOf } from "../lib/mux.js";
 import { dragChat } from "../lib/dragChat.js";
 import { dragSource, dropZone } from "../lib/pointerDrag.js";
 import { isRemoteId, findRemote, REMOTE_DIR } from "../lib/machines.js";
 import { createRemoteChat, locTag } from "./remoteChat.js";
 import { hiddenFor, visibleTabs, shownTab } from "../lib/panelTabs.js";
-import { openPanelTabsMenu, wireRowMenu } from "./panelTabsMenu.js";
+import { openPanelTabsMenu, wireRowMenu, moveItems } from "./panelTabsMenu.js";
 
 /**
  * deps: the same ones createTermView takes (ws, bus, getState, nav, refreshTerms), plus openAttach and web ({ send, on }) for the tabs.
  * cb: { onFocus(id), onClose(id), onWinMove(id, toId, side), onTab(id, tab), onExit(), onTabSelect(id), onTabClose(id), onTabAdd(anchor, id),
- *       onTabMove(id, toId, beforeId), onTabSplit(id, nearId, side), onMerge(id, toId), onLayout(tree), onChatDrop(id, toId, side | "" for the tab row) }.   side: "l" | "r" | "t" | "b"
+ *       onTabMove(id, toId, beforeId), onTabSplit(id, nearId, side), onMerge(id, toId), onLayout(tree), onChatDrop(id, toId, side | "" for the tab row),
+ *       onPanel(id, tab, toId, side | "" for the tab row, beforeId) }.   side: "l" | "r" | "t" | "b"
+ * A panel tab (Context, Browser, Terminals, Files, Process) of the panel tab row drags too: onto a side of any window it opens in a window of its own there (a
+ * panel window, lib/mux.js panelRef), onto a tab strip it joins that window as a tab; the row's menu has the same as "Move this tab to" for the keyboard and touch.
+ * A panel window shows only that panel of its chat, under a chat tab named for it, and drags, merges and closes like any chat tab.
  * Dragging: a chat tab onto a tab strip moves it there (or reorders it); onto a side of a window it splits off into a window of its own on that side.
  * The empty space of the tab bar moves the whole window (all its tabs): onto a side of another window to move it there, onto another window's tab strip to merge the two.
  * Windows are keyed by their group key (lib/mux.js groups[].u), not by chat: a window keeps its pieces when it shows another of its chats.
@@ -35,8 +39,8 @@ import { openPanelTabsMenu, wireRowMenu } from "./panelTabsMenu.js";
 export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, web, cb, retry = () => {}, pairAgain = null, tabPrefs = null }) {
   const hiddenOf = (id) => (tabPrefs ? hiddenFor(tabPrefs.get(), id) : []);
   const statsById = new Map();                  // each window's chat has its own context/cost numbers (the single chat's store.termStats holds one chat's)
-  const scoped = (id) => {
-    const st = getState(), s = statsById.get(id);
+  const scoped = (wid) => {
+    const id = chatOf(wid), st = getState(), s = statsById.get(id);      // a panel window draws its chat's state
     const route = { ...st.route, dest: "sessions", id };
     if (id !== st.route.id) route.tab = "";      // a ?tab=term link is for the chat it names, not for every window of the split
     return { ...st, route, termStats: s ? { id, stats: s } : null };
@@ -48,15 +52,26 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
   function makeWin() {
     const w = { id: "", u: "", tab: "chat", lastTab: "", strip: "" };
     w.view = createTermView({ ws, bus, getState: () => scoped(w.id), nav, refreshTerms, compact: true, setStats: (id, stats) => { statsById.set(id, stats); } });
-    w.tc = createTabContent({ openAttach, useFile: (rel) => { w.view.composer.insertText(atPath(rel)); cb.onTab(w.id, "chat"); }, web, onChange: () => { if (mux && w.tab === "web") drawTab(w); } });
+    // Files' "use in chat": the chat's own window (a panel window has no composer: the window showing its chat takes it, if there is one)
+    const useFile = (rel) => { const to = panelOf(w.id) ? winOf(chatOf(w.id)) : w; if (!to) return; to.view.composer.insertText(atPath(rel)); cb.onTab(to.id, "chat"); };
+    w.tc = createTabContent({ openAttach, useFile, web, onChange: () => { if (mux && w.tab === "web") drawTab(w); } });
     w.gap = h("span", { class: "grow mwin-gap", title: "Drag to move this window and all its tabs" });
     w.tabList = h("div", { class: "mwin-tl", role: "tablist", "aria-label": "What this window shows" });
     w.meta = h("span", { class: "mmeta" }); w.metaSig = "";      // the chat's project tag and account chip, at the end of the panel tab row (concept .mmeta)
-    const tabsMenu = (anchor, at) => { if (tabPrefs && w.id && !isRemoteId(w.id)) openPanelTabsMenu(anchor, tabPrefs, w.id, { at, withChat: true }); };
-    w.tmore = h("button", { class: "iconbtn mwin-tmore", type: "button", "aria-haspopup": "menu", title: "Show or hide tabs in this chat", "aria-label": "Show or hide tabs in this chat", onClick: (e) => tabsMenu(e.currentTarget) }, icon("dots", 16));
-    w.tmore.hidden = !tabPrefs;
+    // the row's menu: which tabs this chat shows, then "Move this tab to" a window of its own on a side of this one (the drag's keyboard and touch way).
+    // The tab it moves: the one right clicked or long pressed, else the one showing.
+    const tabsMenu = (anchor, at, which) => {
+      if (!w.id || isRemoteId(w.id) || panelOf(w.id)) return;
+      const tab = which || w.tab, moves = moveItems(tab && tab !== "chat" ? moveRows(w, tab) : []), go = (it) => cb.onPanel(w.id, tab, w.id, it.value, null);
+      if (tabPrefs) openPanelTabsMenu(anchor, tabPrefs, w.id, { at, withChat: true, after: moves, onOther: go });
+      else if (moves.length) menu(anchor, moves, go, at ? { at } : {});
+    };
+    const tmLabel = tabPrefs ? "Show or hide tabs in this chat, or move the tab that shows" : "Move the tab that shows to a window of its own";
+    w.tmore = h("button", { class: "iconbtn mwin-tmore", type: "button", "aria-haspopup": "menu", title: tmLabel, "aria-label": tmLabel, onClick: (e) => tabsMenu(e.currentTarget) }, icon("dots", 16));
     w.tabsEl = h("div", { class: "mwin-tabs" }, w.tabList, w.tmore, w.meta);
-    wireRowMenu(w.tabsEl, (at) => tabsMenu(w.tabsEl, at));      // the row's own menu in place of the WebView's (Back, Refresh, Print)
+    let pressed = "";      // the panel tab a right click or long press started on: the menu moves that one
+    for (const t of ["contextmenu", "touchstart"]) w.tabsEl.addEventListener(t, (e) => { const b = e.target && e.target.closest ? e.target.closest(".mtab") : null; pressed = b ? b.dataset.tab || "" : ""; }, { capture: true, passive: true });
+    wireRowMenu(w.tabsEl, (at) => tabsMenu(w.tabsEl, at, pressed));      // the row's own menu in place of the WebView's (Back, Refresh, Print)
     // arrows, Home and End move between the panel tabs (spec 3): the next one shows and takes focus
     w.tabsEl.addEventListener("keydown", (e) => {
       const keys = { ArrowRight: 1, ArrowLeft: -1, Home: "first", End: "last" }; if (!(e.key in keys) || !e.target.closest || !e.target.closest(".mtab")) return;
@@ -100,6 +115,12 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
   // the side of the window the pointer is nearest to (as a share of its width and height, so a tall window still offers left and right)
   const sideOf = (w, e) => { const r = w.el.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height; const d = { l: x, r: 1 - x, t: y, b: 1 - y }; return Object.keys(d).reduce((a, b) => (d[b] < d[a] ? b : a)); };
   const groupOf = (id) => (mux ? groupsOf(mux).find((g) => g.chats.includes(id)) : null);
+  const SIDE_LABEL = { l: "A window on the left", r: "A window on the right", t: "A window above", b: "A window below" };
+  // "Move this tab to" in a window's tab row menu: a window of its own on each side of this window (the drop a drag onto that side makes)
+  function moveRows(w, tab) {
+    const ref = panelRef(w.id, tab), open = !!groupOf(ref), full = !!mux && groupsOf(mux).length >= MUX_MAX;
+    return ["l", "r", "t", "b"].map((s) => ({ label: SIDE_LABEL[s], value: s, hint: open ? "moves its window" : full ? "a tab here (" + MUX_MAX + " windows open)" : "new window" }));
+  }
   // A tab or a window moved with the mouse. The same rules as a chat row's drop (dropAt, the cb calls); the windows are the zones.
   function pdrag(payload, label, from) {
     return { group: "mux", scope: "mux", payload, label, from,
@@ -111,6 +132,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
   }
   function dropped(w, d, dr) {
     if (dr.kind === "chat") { cb.onChatDrop(dr.id, w.id, d.kind === "strip" ? "" : d.side); return; }
+    if (dr.kind === "panel") { cb.onPanel(dr.chat, dr.tab, w.id, d.kind === "strip" ? "" : d.side, d.kind === "strip" ? d.before : null); return; }
     if (d.kind === "strip") { if (dr.kind === "tab") cb.onTabMove(dr.id, w.id, d.before); else cb.onMerge(dr.id, w.id); }
     else if (dr.kind === "tab") cb.onTabSplit(dr.id, w.id, d.side);
     else cb.onWinMove(dr.id, w.id, d.side);
@@ -121,8 +143,9 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
    */
   function dropAt(w, e) {
     if (!drag || !mux) return null;
-    if (drag.kind === "chat" && groupOf(drag.id) === w.group && w.group.chats.length < 2) return null;      // a chat already alone in this window: nothing to do
-    const own = drag.kind !== "chat" && groupOf(drag.id) === w.group, onStrip = !!(e.target && e.target.closest && e.target.closest(".mwin-bar"));
+    const loose = drag.kind === "chat" || drag.kind === "panel";      // a chat row from the sidebar, or a panel tab: they go wherever they are dropped
+    if (loose && groupOf(drag.id) === w.group && w.group.chats.length < 2) return null;      // already alone in this window: nothing to do
+    const own = !loose && groupOf(drag.id) === w.group, onStrip = !!(e.target && e.target.closest && e.target.closest(".mwin-bar"));
     if (onStrip) {
       if (drag.kind === "win" && own) return null;
       const tab = e.target.closest(".ctab"); let before = null;
@@ -144,7 +167,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
       if (t && drag.kind !== "win") t.classList.add(d.tab && d.left ? "ctab--drop-l" : "ctab--drop-r");
     } else w.el.classList.add("mwin--drop-" + d.side);
   }
-  function endDrag() { drag = null; el.classList.remove("mux--dragging", "mux--drag-tab", "mux--drag-win"); for (const w of all) unmark(w); }
+  function endDrag() { drag = null; el.classList.remove("mux--dragging", "mux--drag-tab", "mux--drag-win", "mux--drag-panel"); for (const w of all) unmark(w); }
 
   // The page header (concept #split): "Split view" and the hint line, then "+ Attach a chat" (the same popover as a window's +, for the focused window) and Exit split
   const countEl = h("span", { class: "sub mux-bar-n" });
@@ -192,7 +215,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
   }
 
   function drawTab(w) {
-    const id = w.id, sc = scoped(id), td = terminalPanelData(sc, id), s = td && td.session, wv = w.tc.web;
+    const id = chatOf(w.id), sc = scoped(id), td = terminalPanelData(sc, id), s = td && td.session, wv = w.tc.web;
     const keepWeb = !!wv && !!s && w.tab === "web" && w.tabHost.firstChild === wv.el && w.tabHost.childNodes.length === 1;      // the browser tab keeps its element, address field and focus across redraws
     if (!keepWeb) clear(w.tabHost);
     if (keepWeb) wv.show(id, sc.conn); else w.tc.renderTab(w.tab, w.tabHost, sc, s, td);
@@ -202,8 +225,8 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     const rows = g.chats.map((cid) => {
       const rm = isRemoteId(cid) ? findRemote(st.machines || [], cid) : null;
       if (rm) { const ok = rm.machine.status === "connected"; return { id: cid, title: rm.chat.name, sub: rm.machine.name, dot: ok ? statusInfo(rm.chat.status).dot : "stopped", cwd: REMOTE_DIR + rm.chat.cwd, rproj: rm.chat.project, loc: { name: rm.machine.name, status: rm.machine.status, reach: ok } }; }
-      const s = (st.v2terms || []).find((t) => t.id === cid);
-      return { s, id: cid, title: (s && (s.title || s.name)) || "Claude terminal", sub: s ? (s.project || (s.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "") : "", dot: s && s.status === "idle" && seen.isReady(cid) ? "ready" : statusInfo(s && s.status).dot, cwd: s ? s.cwd || "" : "" };
+      const pr = panelOf(cid), s = (st.v2terms || []).find((t) => t.id === chatOf(cid)), name = (s && (s.title || s.name)) || "Claude terminal";
+      return { s, id: cid, title: pr ? panelLabel(pr.tab) + " \u00b7 " + name : name, sub: s ? (s.project || (s.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "") : "", dot: s && s.status === "idle" && seen.isReady(cid) ? "ready" : statusInfo(s && s.status).dot, cwd: s ? s.cwd || "" : "" };
     });
     // project groups: two or more neighbouring tabs of one project get a card in its colour in front of them; the card folds the group (the open tab stays)
     for (const r of rows) {
@@ -236,12 +259,22 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     }
     const on = w.ctabs.querySelector(".ctab.on"); if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
+  const panelLabel = (tab) => (WIN_TABS.find((t) => t[0] === tab) || [tab, tab])[1];
   const withPc = (node, c) => { node.style.setProperty("--pc", c); return node; };      // a custom property cannot go in through the style object
   // folded project groups, per window and project ("<window key>|<project>"), kept in this browser
   const FOLD_KEY = "byx.v2.tabGroupsFolded";
   function foldedGroups() { try { const v = JSON.parse(localStorage.getItem(FOLD_KEY) || "[]"); return new Set(Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, 200) : []); } catch { return new Set(); } }
   function toggleGroup(key) { const s = foldedGroups(); if (s.has(key)) s.delete(key); else s.add(key); try { localStorage.setItem(FOLD_KEY, JSON.stringify([...s])); } catch { /* ignore */ } }
+  // A panel window: only that panel of its chat, no Chat view and no panel tab row (its chat tab names the panel)
+  function drawPanelWin(w, st, pr) {
+    w.view.el.hidden = true; w.remote.el.hidden = true; w.tabsEl.hidden = true;
+    if (w.tab !== pr.tab || w.lastTab !== w.id) { w.tab = pr.tab; w.lastTab = w.id; w.chatHost.hidden = true; w.tabHost.hidden = false; clear(w.tabHost); }
+    drawMeta(w, st); drawTab(w);
+    if (pr.tab !== "web" && w.tc.web) w.tc.web.hide();
+  }
   function drawWin(w, st, focused) {
+    const pr = panelOf(w.id);
+    if (pr) { w.el.classList.toggle("mwin--focus", focused); drawStrip(w, st, w.group); drawPanelWin(w, st, pr); return; }
     const id = w.id, g = w.group, rem = isRemoteId(id), hidden = rem ? [] : hiddenOf(id), tab = rem ? "chat" : shownTab(tabOf(mux, id), hidden);      // a hidden tab gives way to Chat
     w.el.classList.toggle("mwin--focus", focused);
     drawStrip(w, st, g);
@@ -249,7 +282,12 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
     if (rem) { if (w.tab !== "chat" || w.lastTab !== id + "|chat") { w.tab = "chat"; w.lastTab = id + "|chat"; w.chatHost.hidden = false; w.tabHost.hidden = true; clear(w.tabHost); } w.remote.show(id); return; }
     if (w.tab !== tab || w.lastTab !== id + "|" + tab + "|" + hidden.join()) {
       w.tab = tab; w.lastTab = id + "|" + tab + "|" + hidden.join(); clear(w.tabList);
-      for (const [t, label] of visibleTabs(WIN_TABS, hidden)) w.tabList.append(h("button", { type: "button", role: "tab", class: "mtab" + (t === tab ? " on" : ""), "data-tab": t, "aria-selected": String(t === tab), tabindex: t === tab ? "0" : "-1", onClick: () => cb.onTab(id, t) }, label));
+      for (const [t, label] of visibleTabs(WIN_TABS, hidden)) {
+        const b = h("button", { type: "button", role: "tab", class: "mtab" + (t === tab ? " on" : ""), "data-tab": t, "aria-selected": String(t === tab), tabindex: t === tab ? "0" : "-1", onClick: () => cb.onTab(id, t) }, label);
+        // a panel tab drags out into a window of its own (the details panel's tabs drag between its panes the same way, ui/panel.js); Chat is the chat itself and stays
+        if (t !== "chat") { b.title = "Drag onto a side of any window to open it in a window of its own"; dragSource(b, pdrag(() => ({ kind: "panel", id: panelRef(id, t), chat: id, tab: t }), () => label, null)); }
+        w.tabList.append(b);
+      }
       if (w.focusTab) { const b = w.tabList.querySelector('[data-tab="' + w.focusTab + '"]'); w.focusTab = ""; if (b) b.focus(); }
       w.chatHost.hidden = tab !== "chat"; w.tabHost.hidden = tab === "chat";
       if (tab === "chat") clear(w.tabHost);
@@ -263,7 +301,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
 
   // the project tag and account chip of the chat a window shows (redrawn only when they change)
   function drawMeta(w, st) {
-    const m = winMeta((st.v2terms || []).find((t) => t.id === w.id)), sig = JSON.stringify(m);
+    const m = winMeta((st.v2terms || []).find((t) => t.id === chatOf(w.id))), sig = JSON.stringify(m);
     if (sig === w.metaSig) return;
     w.metaSig = sig; clear(w.meta);
     if (m.project) w.meta.append(ptag(m.project.name, m.project.color, { title: "Project" }));

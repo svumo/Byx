@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import httpKit from "../../../http-kit.js";
 import { IMAGE_TYPES } from "./images.ts";
+import { imagesDirOf } from "../imagesDir.ts";
 import { MAX_FILE_BYTES, CHAT_RE, sizeWords } from "./files.ts";
 
 type Any = any;      // req, res and the helpers arrive from http-kit, which is JavaScript
@@ -16,7 +17,7 @@ export function createHttp(d: { dataDir: string; files?: Files; hasChat?: (id: s
   api.get("/api/v2/term", async (req: Any, res: Any, url: Any, m: Any, { sendJson }: Any) => sendJson(res, 200, { ok: true, terminals: d.summaries(), accounts: d.accountRows(), modes: d.modeList(), ...(d.capacity && d.capacity() ? { capacity: d.capacity() } : {}) }));
   // A chat image the person attached: only a name saveImages could have made (the id, a time, six hex digits, an image extension), read from the one term-images folder.
   api.get(/^\/api\/v2\/term-images\/([A-Za-z0-9]+-\d+-[0-9a-f]{6}\.(png|jpg|webp|gif))$/, (req: Any, res: Any, url: Any, m: Any, { sendJson }: Any) => {
-    const f = path.join(dataDir, "term-images", m[1]), type = Object.keys(IMAGE_TYPES).find((k) => IMAGE_TYPES[k] === m[2]);
+    const f = path.join(imagesDirOf(dataDir), m[1]), type = Object.keys(IMAGE_TYPES).find((k) => IMAGE_TYPES[k] === m[2]);
     let buf; try { buf = fs.readFileSync(f); } catch { return sendJson(res, 404, { ok: false, error: "no such image" }); }
     res.statusCode = 200; res.setHeader("Content-Type", type); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Content-Security-Policy", "sandbox"); res.setHeader("Cache-Control", "private, max-age=3600");
     return res.end(buf);

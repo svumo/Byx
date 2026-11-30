@@ -29,7 +29,7 @@ export interface CreateDeps {
   bad: (msg: string, code?: string) => Error;
   git: (args: string[], cwd: string) => Promise<string>; wtRoot: string; dirExists: (p: string) => boolean;
   creatable: () => string[]; defaultAccount: () => string; accountRows: () => { name: string; loggedIn?: boolean }[];
-  images: { checkedImages(images: unknown): Any[]; saveImages(id: string, images: unknown, already?: Any): string[]; withImages(files: string[], text: string): string };
+  images: { checkedImages(images: unknown): Any[]; saveImages(id: string, images: unknown, already?: Any): string[]; withImages(files: string[], text: string): string; adoptImages(id: string, files: string[]): string[] };
   files: { resolve(chat: string, ids: unknown): string[]; adopt(tid: string, ids: unknown): string[]; withFiles(files: string[], body: string): string };
   serial: (id: string, fn: () => Promise<unknown>) => Promise<unknown>;
   watcherFor: (id: string) => Any; update: (w: Any) => void; need: (id: unknown, o?: { running?: boolean }) => { t: Any; w: Any };
@@ -91,6 +91,7 @@ export function createCreate(d: CreateDeps) {
       // This chat's own ticks, always written (an empty list too): a terminal id that is reused after a removal must not inherit the old chat's ticks.
       if (attachments) { try { attachments.replaceScope("chat:" + t.id, attach); } catch (e) { throw bad("could not save the attachments: " + String((e && (e as Error).message) || e).slice(0, 200), "failed"); } }
       fpaths = attached.adopt(t.id, m.files);                               // last: the uploads move into the chat's own folder (all or nothing; a failure leaves them in New chat's)
+      files = images.adoptImages(t.id, files);                              // and the "new-..." images take the chat's id (removed with the chat, src/terminals/imagesDir.ts)
     } catch (e) { await undoCreate({ t, wt, files }); throw e; }
     // The first message: what is attached in front, then the image paths, then the text (v2/attach-notes.js decides what goes in front and what the chat is recorded as told).
     const nc = notes.forNewChat(t, { project, text, files: [...files, ...fpaths] }), pre = nc.pre;

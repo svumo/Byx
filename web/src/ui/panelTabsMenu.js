@@ -22,6 +22,12 @@ export function panelTabsItems(prefs, id, { withChat = false, after = [] } = {})
 }
 
 /**
+ * The "Move this tab to" rows at the end of the menu, the same for the details panel (its panes) and a split window (a window of its own on a side).
+ * places: [{ label, value, hint }]; a picked row comes back through openPanelTabsMenu's onOther (act "move").
+ */
+export const moveItems = (places) => (places.length ? [{ title: "Move this tab to" }, ...places.map((p) => ({ ...p, act: "move" }))] : []);
+
+/**
  * Open the menu. tp: the app's panel tab prefs ({ get(), toggle(id, tab, show), reset(id), openSettings() }, app.js). at: { x, y } for a right click or long press.
  * onOther(item): a picked item from after.
  */
