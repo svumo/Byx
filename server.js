@@ -292,7 +292,8 @@ built.v2 = V2;
 const VERSION = frontVersion(PUB);      // the front-end's version, once at startup (src/http/version.ts); a deploy restarts the server and so changes it
 const sendList = (res, status, o) => { res.statusCode = status; res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("X-Content-Type-Options", "nosniff"); return res.end(JSON.stringify(o)); };
 // The protocol hello (src/protocol.ts): this engine's protocol level, the oldest client level it serves, the Byx version and its features. The same on /ws (its first message).
-const HELLO = PROTOCOL_HELLO({ version: require("./package.json").version, features: PAIRED ? ["pairing", ...(SYNC_ENV_OFF ? [] : ["sync"])] : [] });
+// name (a Server only): its own name, the host name's first label, so a linked Byx Desktop labels it as the Server calls itself (lib/linkedServers.js helloName). An extra field, so no new level.
+const HELLO = { ...PROTOCOL_HELLO({ version: require("./package.json").version, features: PAIRED ? ["pairing", ...(SYNC_ENV_OFF ? [] : ["sync"])] : [] }), ...(PAIRED && String(PLAT.hostname() || "").split(".")[0] ? { name: String(PLAT.hostname()).split(".")[0].slice(0, 60) } : {}) };
 const ROUTES = createRouter([
   { path: "/ver", handler: (req, res) => { res.setHeader("Cache-Control", "no-store"); res.end(VERSION); } },
   { path: "/api/hello", handler: (req, res) => sendJson(res, 200, { ok: true, ...HELLO }) },     // a Server: the allowed login only (a Desktop asks before it is paired; gate.js); desktop: the local gate

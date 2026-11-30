@@ -17,7 +17,7 @@ import { createFollowUps } from "./termFollowUps.js";
 import { checkSlash, toolOfKind, isBtw } from "../lib/slashData.js";
 import { localNet } from "../lib/net.js";
 import { accountKind, toolWord } from "../lib/accounts.js";
-import { isTermId, createNoteBox, upsertItems, buildTimeline, runningSince, pendingTool, termAsSession } from "../lib/termData.js";
+import { isTermId, createNoteBox, upsertItems, buildTimeline, runningSince, pendingTool, termAsSession, withoutStaleNeeds } from "../lib/termData.js";
 
 /** The chat view's state and actions that its parts (termHead.js and the others) are given. Returned as it is: this only names the shape. */
 export const viewContext = (/** @type {any} */ c) => c;
@@ -65,7 +65,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   composer.dropOn(chatPane);      // files dropped anywhere on the conversation are attached to the message (the box lights up)
 
   const runTail = createRunTail();
-  const summary = () => (getState().v2terms || []).find((t) => t.id === curId) || null;
+  const summary = () => withoutStaleNeeds((getState().v2terms || []).find((t) => t.id === curId) || null, doc.items);      // a permission card the transcript has gone past is dropped here too (lib/termData.js)
   // Rebuild a region only when what it shows changed: while Claude streams, items arrive every half second, and rebuilding a button
   // between a press and its release would eat the click.
   const sigs = {};

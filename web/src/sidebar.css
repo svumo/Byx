@@ -264,6 +264,10 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .sb-sec .sb-add, .sb-sec button.sb-add { font-size: 11px; letter-spacing: 0; text-transform: none; font-weight: 500; color: var(--tx3); }
 .sb-sec .sb-add:hover { color: var(--tx); }
 .sb-sec .sb-live { height: 18px; }
+.sb-sec { gap: 6px; min-width: 0; }                                              /* a narrow sidebar: the title gives way (…), the actions keep the right edge */
+.sb-sec > .sec-toggle { min-width: 0; }
+.sb-sec .sec-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-sec > .sb-sec-tools, .sb-sec > .sb-add, .sb-sec > .sb-note, .sec-toggle > .shc { flex: none; white-space: nowrap; }
 /* chat rows (5.6.2): status dot or project square, title, status word or time */
 .srow { min-height: 30px; gap: 8px; padding: 5px 6px 5px 10px; border-radius: 7px; font: var(--t-row); color: var(--tx2); }
 .srow.on { background: var(--bg3); color: var(--tx); }
@@ -323,12 +327,16 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 }
 
 /* Chats: a Linked Server's group at the top (ui/sidebar.js drawServerGroup): the fold head with the server icon, its name, a Server tag and the count, then its chats */
-.sb-mgroup { display: flex; align-items: center; min-width: 0; margin-top: 2px; }
-.sb-mgroup-h { flex: 1; min-width: 0; color: var(--tx2); font-weight: 600; }
-.sb-mgroup-h .srv-hid-t { flex: 0 1 auto; }      /* the name keeps its room: the tag gives way first (it shrinks ten times faster) */
-.sb-mgroup-h .sb-mgroup-n { margin-right: auto; }
-.sb-mgroup-h .tag { flex: 0 10 auto; min-width: 28px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.sb-mgroup-n { flex: none; color: var(--tx3); font-weight: 500; font-size: 11.5px; }
+/* One layout for every machine group head, in Chats and Projects: [chevron][icon][name: the room left, ends in …][count: the section heads' badge][tag: a slot of fixed
+   width at the right edge, the same right edge as the section heads' actions]. So counts and tags line up across rows. A narrow sidebar (the drag, a split) hides the
+   tag first (the name's title keeps its words), then the name gives way; the count never wraps or overlaps. */
+.sb-mgroup { display: flex; align-items: center; min-width: 0; margin-top: 2px; container-type: inline-size; }
+.sb-mgroup-h { flex: 1; min-width: 0; color: var(--tx2); font-weight: 600; padding-right: 6px; }
+.sb-mgroup-h .srv-hid-t { flex: 1 1 auto; }
+.sb-mgroup-n { flex: none; min-width: 26px; box-sizing: border-box; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sb-mgroup-tag { flex: none; width: clamp(64px, 30cqw, 104px); display: flex; justify-content: flex-end; }
+.sb-mgroup-tag .tag { width: 100%; min-width: 0; justify-content: center; overflow: hidden; font-weight: 500; }
+@container (max-width: 280px) { .sb-mgroup-tag { display: none; } }      /* below the width "This computer", its count and a tag need: the tag goes first */
 .sb-mgroup-h svg + svg { color: var(--acc); }
 .sb-mgroup-none { margin: 2px 0 4px 28px; }
 @media (max-width: 899px) { .sb-mgroup-h { height: 44px; } }

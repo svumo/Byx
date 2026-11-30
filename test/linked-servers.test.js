@@ -178,6 +178,19 @@ test("the machines provider: linked Servers as machines (connected, offline, rev
   pr.stop();
 });
 
+test("a Linked Server is labelled with the name its hello gives (its host name), over the address label the link was stored under; a hello without one keeps that", async () => {
+  const L = await load("linkedServers.js");
+  const { w, shell } = world();
+  w.servers = [{ origin: O, name: "byx", state: "linked", since: 1, code: null }];
+  w.hello = { ...P.hello({ version: "1.3.0", features: ["pairing"] }), name: "home-box" };
+  const pr = L.createLinkedProvider({ shell, now: () => 42 });
+  await pr.refresh(); assert.equal(pr.machines()[0].name, "home-box", "the Server's own name, as its hello gives it");
+  w.hello = P.hello({ version: "1.3.0", features: ["pairing"] }); await pr.refresh(O); assert.equal(pr.machines()[0].name, "home-box", "an older hello with no name: the last name it gave stays");
+  assert.equal(L.helloName({ name: "a\u0007b " + "x".repeat(80) }).length, 60); assert.equal(L.helloName({ name: 5 }), ""); assert.equal(L.helloName(null), "");
+  const fresh = L.createLinkedProvider({ shell, now: () => 42 }); await fresh.refresh(); assert.equal(fresh.machines()[0].name, "byx", "never named by the Server: the address label");
+  pr.stop(); fresh.stop();
+});
+
 test("protocol levels and a dropped socket: a Server too new or too old says what to update (nothing works from here), a newer one that still serves this level works with a note; reconnecting, then offline until Retry", async () => {
   const L = await load("linkedServers.js"), M = await load("machines.js");
   const C = L.CLIENT_LEVEL;      // the levels below are this app's own and the ones around it, so the test holds when the protocol level is raised

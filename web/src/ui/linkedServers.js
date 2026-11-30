@@ -82,7 +82,7 @@ export function createLinkedServers({ shell, provider, onChange = () => {}, now 
       un.title = "Forgets it on this computer. Remove this device in the Server's Sign-in and security too.";
       btns.push(un);
     }
-    const out = [h("div", { class: "li ls-row" + (revoked ? " ls-row--bad" : "") }, h("div", { class: "li-t" }, h("b", null, m.name), h("small", { class: "ls-sub" }, ...sub)), h("div", { class: "ls-btns" }, ...btns))];
+    const out = [h("div", { class: "li ls-row" + (revoked ? " ls-row--bad" : "") }, h("div", { class: "li-t" }, h("b", { title: m.name }, m.name), h("small", { class: "ls-sub" }, ...sub)), h("div", { class: "ls-btns" }, ...btns))];
     if (m.state === "linked" && !revoked && m.sync) {
       const sw = switchEl({ checked: !!m.sync.on, label: "Sync Local chats to " + m.name, onChange: (v) => {
         if (!syncNeedsConfirm(m, v)) { provider.setSync(m.id, v); return; }

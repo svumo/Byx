@@ -371,6 +371,49 @@ test("permission hook: a request whose dialog never shows on the screen is kept 
   S.m.stop();
 });
 
+test("permission hook: the turn moving on (Stop, StopFailure, a new prompt, Esc) ends a request held from before it: the hook is handed back and the card does not come back", async () => {
+  for (const k of ["Stop", "StopFailure", "UserPromptSubmit", "Abort"]) {
+    const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "perm-" + k }); await ready(S, t);
+    const dir = path.join(S.dir, t.id + ".perm"), at = Date.now() - 50;
+    fs.writeFileSync(path.join(dir, "hhhhhh.req.json"), JSON.stringify({ rid: "hhhhhh", pid: process.pid, at, tool: "Bash", label: "git checkout --theirs a.txt", preview: "", canAlways: false })); await sleep(120);
+    assert.equal(S.m.get(t.id).needsInput.type, "permission_hook", k + ": held");
+    S.ev(t, { hook_event_name: k }); await sleep(150);
+    assert.equal(S.m.get(t.id).needsInput, null, k + ": the card is gone"); assert.equal(S.m.permRequest(t.id), null, k);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "hhhhhh.res.json"), "utf8")).behavior, "defer", k + ": the hook prints nothing (Claude Code's own dialog, if it were still asking)");
+    await sleep(120); assert.equal(S.m.get(t.id).needsInput, null, k + ": the still-running hook does not bring the card back");
+    // a request made after that is a new question, shown as usual
+    fs.writeFileSync(path.join(dir, "iiiiii.req.json"), JSON.stringify({ rid: "iiiiii", pid: process.pid, at: Date.now() + 1000, tool: "Write", label: "b.txt", preview: "", canAlways: false })); await sleep(120);
+    assert.equal(S.m.get(t.id).needsInput.type, "permission_hook", k + ": a later request shows"); assert.equal(S.m.permRequest(t.id).rid, "iiiiii");
+    S.m.stop();
+  }
+});
+test("permission hook: a subagent's request (agent_id) is kept when the main thread's turn ends: a background agent may still be waiting on it", async () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "perm-agent" }); await ready(S, t);
+  const dir = path.join(S.dir, t.id + ".perm");
+  fs.writeFileSync(path.join(dir, "jjjjjj.req.json"), JSON.stringify({ rid: "jjjjjj", pid: process.pid, at: Date.now() - 50, tool: "Bash", label: "x", preview: "", canAlways: false, agent: "agent-1" })); await sleep(120);
+  S.ev(t, { hook_event_name: "Stop" }); await sleep(150);
+  assert.equal(S.m.get(t.id).needsInput.type, "permission_hook", "still held for the chat"); assert.equal(S.m.permRequest(t.id).agent, "agent-1");
+  assert.equal(S.m.settleNeeds(t.id, Date.now() + 5000), false, "nor does a later transcript entry settle it");
+  assert.equal(fs.existsSync(path.join(dir, "jjjjjj.res.json")), false);
+  S.m.stop();
+});
+test("settleNeeds: a transcript entry newer than the request hands a held request back and drops the card; a hook's Notification flag goes too; the screen's own flags and older entries are left", async () => {
+  const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "perm-settle" }); await ready(S, t);
+  const dir = path.join(S.dir, t.id + ".perm"), at = Date.now();
+  fs.writeFileSync(path.join(dir, "kkkkkk.req.json"), JSON.stringify({ rid: "kkkkkk", pid: process.pid, at, tool: "Bash", label: "x", preview: "", canAlways: false })); await sleep(120);
+  assert.equal(S.m.settleNeeds(t.id, at - 1000), false, "an entry from before the request: nothing"); assert.ok(S.m.permRequest(t.id));
+  assert.equal(S.m.settleNeeds(t.id, at + 1000), true);
+  assert.equal(S.m.get(t.id).needsInput, null); assert.equal(S.m.permRequest(t.id), null);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "kkkkkk.res.json"), "utf8")).behavior, "defer");
+  await sleep(120); assert.equal(S.m.get(t.id).needsInput, null, "not raised again while the hook winds down");
+  S.ev(t, { hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission to use Bash" }); await sleep(100);
+  const nAt = S.m.get(t.id).needsInput.at; assert.equal(S.m.settleNeeds(t.id, nAt + 1), true); assert.equal(S.m.get(t.id).needsInput, null, "the hook's flag is over");
+  assert.equal(S.m.flagNeeds(t.id, { type: "screen_question", message: "Pick one", at: 1 }), true);
+  assert.equal(S.m.settleNeeds(t.id, Date.now() + 1000), false, "a question on the screen is the screen's to end"); assert.equal(S.m.get(t.id).needsInput.type, "screen_question");
+  assert.equal(S.m.settleNeeds("nope", 5), false);
+  S.m.stop();
+});
+
 test("noteMode: records the mode a running terminal is really in, no restart; bypass is recorded as true but never launched unless allowed; a stopped terminal takes nothing", () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd, permissionMode: "plan" }), seen = []; t.subs.add((m) => { if (m.type === "state") seen.push(m.info.permissionMode); });
   assert.equal(S.m.noteMode(t.id, "acceptEdits"), true); assert.equal(t.permissionMode, "acceptEdits"); assert.deepEqual(seen, ["acceptEdits"], "state is pushed"); assert.equal(S.pty.spawned.length, 1, "no restart"); assert.equal(S.h().killed, false);

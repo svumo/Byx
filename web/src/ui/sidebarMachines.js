@@ -32,7 +32,7 @@ export function drawLinked(box, list, actions, drag = {}) {
       : h("span", { class: "srv-n" + (live ? " srv-n--live" : ""), title: live + " live" }, String(live));
     const sync = h("span", { class: "srv-sync srv-sync--" + syncMark(m) + (m.sync.on ? " on" : ""), title: syncText(m), "aria-label": syncText(m) }, icon("refresh", 12));      // the mark: synced, pending, paused or error (sidebar.css)
     const row = h("div", { class: "srv-row srv-mrow" + (ok ? "" : " srv-mrow--off") },
-      h("div", { class: "srv srv--static", title: m.name + " · " + statusText(m) + " · " + syncText(m) }, icon("server", 15), h("span", { class: "srv-t" }, m.name), sync, meta, h("span", { class: "dot " + statusDotClass(m), title: statusText(m) }), h("span", { class: "srv-n" })),      // the empty srv-n keeps the dot clear of the (i), as on the SSH host rows
+      h("div", { class: "srv srv--static", title: m.name + " · " + statusText(m) + " · " + syncText(m) }, icon("server", 15), h("span", { class: "srv-t", title: m.name }, m.name), sync, meta, h("span", { class: "dot " + statusDotClass(m), title: statusText(m) }), h("span", { class: "srv-n" })),      // the empty srv-n keeps the dot clear of the (i), as on the SSH host rows
       h("button", { class: "srv-i", type: "button", "aria-label": "Details for " + m.name, title: "Details, Sync and connection", onClick: (e) => { e.preventDefault(); showMachineDetail(m.id, actions); } }, icon("info", 14)));
     if (drag.move) {
       dropZone(row, "linked", m.id);

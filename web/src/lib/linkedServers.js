@@ -45,6 +45,9 @@ export function normalizeAddress(text) {
 /** The Server's short name: the first label of its address. @param {string} origin */
 export const serverName = (origin) => String(origin || "").replace(/^https:\/\//, "").split(/[.:]/)[0] || "";
 
+/** The name a Server's hello gives for itself (its host name), cleaned: one line of at most 60 printable characters, or "". @param {any} h */
+export const helloName = (h) => (h && typeof h.name === "string" ? h.name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 60) : "");
+
 /** What stops linking to a Server whose hello is this (null: it did not answer like a Byx Server). "" = nothing. @param {any} h */
 export function helloProblem(h) {
   if (!h || typeof h !== "object" || !Number.isInteger(h.level)) return "That address did not answer like a Server.";
@@ -373,7 +376,8 @@ export const archivedTerms = (list) => (Array.isArray(list) ? list.filter((k) =>
 export function createLinkedProvider({ shell, hello = serverHello, now = () => Date.now(), prefs = memorySyncPrefs(), setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (t) => clearTimeout(t) }) {
   /** @type {((list: unknown[]) => void) | null} */ let push = null;
   /** @type {LinkEntry[]} */ let entries = [];
-  /** @typedef {{ status: string, level: number, minLevel: number, version: string, features: string[], lastSeen: number, reconfirm: boolean, problem: string, note: string }} Seen */
+  /** @typedef {{ status: string, level: number, minLevel: number, version: string, features: string[], lastSeen: number, reconfirm: boolean, problem: string, note: string, name?: string }} Seen */
+  // name: the Server's own name from its hello (its host name), which wins over the address's first label the link was stored under: the label is what the Server calls itself
   /** @type {Map<string, Seen>} */ const seen = new Map();
   /**
    * The socket to each connected Server and what it told: chats by terminal id, ssh hosts, projects. Kept while the Server is offline (the last copies).
@@ -396,13 +400,13 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   };
   const machines = () => {
     return entries.filter((e) => e.state !== "pending").map((e) => {
-      const s = seen.get(e.origin) || { status: e.state === "revoked" ? "revoked" : "reconnecting", level: 0, minLevel: 0, version: "", features: [], lastSeen: 0, reconfirm: false, problem: "", note: "" };
+      const s = seen.get(e.origin) || { status: e.state === "revoked" ? "revoked" : "reconnecting", level: 0, minLevel: 0, version: "", features: [], lastSeen: 0, reconfirm: false, problem: "", note: "", name: "" };
       const l = e.state === "revoked" ? null : lives.get(e.origin) || null;
       // the token says connected; with the switching UI on, "connected" also needs the socket that carries its chats
       let status = e.state === "revoked" ? "revoked" : s.status;
       if (status === "connected" && push) status = l && l.open ? "connected" : l && l.gaveUp ? "offline" : "reconnecting";
       const p = prefs.get(e.origin);
-      return { id: idOf(e.origin), name: e.name || serverName(e.origin), baseUrl: e.origin, origin: e.origin, state: e.state, status, level: s.level, minLevel: s.minLevel, version: s.version,
+      return { id: idOf(e.origin), name: s.name || e.name || serverName(e.origin), baseUrl: e.origin, origin: e.origin, state: e.state, status, level: s.level, minLevel: s.minLevel, version: s.version,
         features: s.features, lastSeen: s.lastSeen, reconfirm: status !== "revoked" && s.reconfirm, problem: status === "revoked" ? "" : s.problem, note: s.note,
         sync: { on: p.on, images: p.images, backfill: !!p.backfill, ready: p.ready !== false, state: p.state || (p.on ? "pending" : "off"), reason: p.reason || "", waiting: p.waiting || 0, records: p.records || 0, lastAt: p.lastAt || 0 },      // the engine's Sync (sync-desktop.js) through prefs
         sshHosts: l ? l.ssh : [], projects: l ? l.projects : [], chats: l ? [...l.chats.values()] : [], archived: l ? l.archived : [] };
@@ -529,12 +533,14 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
 
   /** @param {LinkEntry} e */
   async function check(e) {
-    const prev = seen.get(e.origin), name = e.name || serverName(e.origin);
-    /** @type {Seen} */ const s = { status: "offline", level: prev ? prev.level : 0, minLevel: prev ? prev.minLevel : 0, version: prev ? prev.version : "", features: prev ? prev.features : [], lastSeen: prev ? prev.lastSeen : 0, reconfirm: false, problem: "", note: prev ? prev.note : "" };
+    const prev = seen.get(e.origin);
+    /** @type {Seen} */ const s = { status: "offline", level: prev ? prev.level : 0, minLevel: prev ? prev.minLevel : 0, version: prev ? prev.version : "", features: prev ? prev.features : [], lastSeen: prev ? prev.lastSeen : 0, reconfirm: false, problem: "", note: prev ? prev.note : "", name: prev ? prev.name || "" : "" };
     const l = lives.get(e.origin), up = !!(l && l.open);      // a socket that is open and bringing its chats outweighs one failed hello
     let h = null;
     try { const r = await hello(e.origin); h = r.ok ? await r.json() : null; } catch { h = null; }
     if (!h && !up) { seen.set(e.origin, s); return; }      // no answer like a Server's (a proxy's error page, a restart, no network): offline, try again later
+    if (h) s.name = helloName(h) || s.name;
+    const name = s.name || e.name || serverName(e.origin);
     if (h) {
       const w = levelWords(h, name);
       s.level = Number.isInteger(h.level) ? h.level : 0; s.minLevel = Number.isInteger(h.minLevel) ? h.minLevel : 0; s.version = typeof h.version === "string" ? h.version.slice(0, 40) : "";

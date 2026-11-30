@@ -29,7 +29,7 @@ function sessionSuggestions(list) {
 function describe(input) {
   const j = input && typeof input === "object" ? input : {}, ti = j.tool_input && typeof j.tool_input === "object" ? j.tool_input : {};
   const first = ti.command || ti.file_path || ti.url || ti.path || ti.pattern || ti.query || "";
-  return { tool: trim(j.tool_name, 80), label: trim(first, 300), preview: trim(pretty(ti), PREVIEW_MAX), canAlways: sessionSuggestions(j.permission_suggestions).length > 0 };
+  return { tool: trim(j.tool_name, 80), label: trim(first, 300), preview: trim(pretty(ti), PREVIEW_MAX), canAlways: sessionSuggestions(j.permission_suggestions).length > 0, agent: trim(j.agent_id, 80) };
 }
 /** The hook's stdout for an answer, or null when nothing should be printed (defer, or an answer that does not make sense). */
 function decisionOutput(res, suggestions) {
@@ -87,7 +87,7 @@ function createPermBroker({ dir, now = Date.now, alive = isAlive, log = () => {}
       if (fs.existsSync(path.join(dir, m[1] + ".res.json"))) continue;      // already answered: the hook is about to pick the answer up and remove both files
       if (!best || r.at < best.at) best = r;
     }
-    return best ? { rid: best.rid, at: Number(best.at) || now(), tool: trim(best.tool, 80), label: trim(best.label, 300), preview: trim(best.preview, PREVIEW_MAX), canAlways: !!best.canAlways } : null;
+    return best ? { rid: best.rid, at: Number(best.at) || now(), tool: trim(best.tool, 80), label: trim(best.label, 300), preview: trim(best.preview, PREVIEW_MAX), canAlways: !!best.canAlways, agent: trim(best.agent, 80) } : null;
   }
   /** Answer one request: behavior "allow" ("always": for this session), "deny" (with a message for Claude) or "defer" (let Claude Code ask). false when it is not pending. */
   function answer(rid, { behavior, message, always } = {}) {

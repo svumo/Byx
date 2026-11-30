@@ -27,7 +27,7 @@ const { loadPrices } = require("../prices");
 const { createScreenNeeds } = require("./screen-needs");      // what a terminal is waiting for, read off its screen
 const { modeOfRows } = require("./screen-mode");              // the permission mode Claude Code's footer line shows
 const { createTermWs } = require("./term-ws");                // the v2_term_* ws messages: a handler per type
-const { readTail, scanTitle } = require("../src/terminals/bridge/transcript-tail.ts");     // the session file, tailed into the chat's items
+const { readTail, scanTitle, movedOnAt } = require("../src/terminals/bridge/transcript-tail.ts");     // the session file, tailed into the chat's items
 const { statusOf, createSummaries } = require("../src/terminals/bridge/status.ts");         // the status and summary the page shows, and web push
 const { createOps } = require("../src/terminals/bridge/ops.ts");                            // send, attach a picture, stop a turn, answer, resume, stop
 const { createCreate, allowedFolder } = require("../src/terminals/bridge/create.ts");       // a new chat, Continue in Claude Code, Carry on in a new chat
@@ -120,6 +120,14 @@ function createBridge(o) {
     if (w.norm && w.norm.title) w.title = w.norm.title;
     return r;
   }
+  // A "needs you" card the transcript has gone past (Claude wrote more after it was asked, a prompt went in, the turn ended) is over: the person answered in the
+  // terminal, or the CLI moved on by itself. terminals.js hands a held request back and drops the flag (status.ts settleNeeds), so every client agrees.
+  function settleFromTranscript(w, t) {
+    if (!t.needsInput || !w.norm || typeof terms.settleNeeds !== "function") return;
+    const held = typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null;
+    const since = Number(held ? held.at : t.needsInput.at) || 0, at = movedOnAt(w.norm.items(), since, held ? String(held.tool || "") : "");
+    if (at) terms.settleNeeds(t.id, at);
+  }
   // Recompute one terminal; tell whoever needs to know (subscribers, everyone for the compact state, web push).
   function update(w, lazy = false) {
     const t = terms.get(w.id); if (!t) return dropWatcher(w.id);
@@ -129,6 +137,7 @@ function createBridge(o) {
     let items = [];
     if (hot(w)) {
       const r = syncTranscript(w, t, lazy);
+      settleFromTranscript(w, t);
       if (r && w.subs.size) { if (r.reset) { const snap = snapshotOf(w, 300); toSubs(w, { type: "v2_term_snapshot", id: w.id, summary: summaryOf(w, t), ...snap }); } else items = r.changed; }
     } else { if (w.norm) { w.norm = null; w.trFile = null; w.trOff = 0; } scanTitle(w, t.transcript, now()); }
     if (items.length && w.subs.size) toSubs(w, { type: "v2_term_items", id: w.id, upserts: items, stats: statsOf(w) });

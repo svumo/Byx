@@ -25,6 +25,7 @@ test("describe: tool, a one-line label, a trimmed preview, and whether 'allow fo
   assert.equal(P.describe({ tool_name: "Write", tool_input: { file_path: "C:\\a\\b.txt", content: "x".repeat(50000) } }).preview.length, 4000, "a huge Write is cut");
   assert.equal(P.describe({ tool_name: "Bash", tool_input: { command: "x" }, permission_suggestions: [{ destination: "localSettings" }, { destination: "userSettings" }] }).canAlways, false, "never offered when it would be written to a settings file");
   assert.equal(P.describe({}).tool, ""); assert.equal(P.describe(null).canAlways, false);
+  assert.equal(P.describe({ ...bash(), agent_id: "agent-7" }).agent, "agent-7", "a subagent's request says which (status.ts leaves it alone when the main turn moves on)"); assert.equal(P.describe(bash()).agent, "");
 });
 
 test("decisionOutput: allow, allow for the session (only the session suggestions go back), deny with a message; anything else prints nothing", () => {

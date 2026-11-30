@@ -207,6 +207,31 @@ test("needsView for a prompt held by the hook: via and the request's tool and pr
   assert.deepEqual(answerMessage("t1", 2, "use the dev db"), { type: "v2_term_answer", id: "t1", choice: "option", n: 2, note: "use the dev db" });
 });
 
+test("withoutStaleNeeds: a permission card older than the chat's latest activity is dropped (no card, the composer free); the pending call itself, older entries and Claude's own questions keep it", async () => {
+  const { withoutStaleNeeds } = await lib("termData.js");
+  const at = 1000, s = { id: "t1", status: "needs_you", needs: { kind: "permission", via: "hook", tool: "Bash", at } };
+  const call = { type: "message", id: "a1", role: "assistant", at: at - 50, blocks: [{ type: "tool_use", id: "tu", name: "Bash", status: "running" }] };
+  assert.ok(withoutStaleNeeds(s, [call]) === s, "only the pending call: kept");
+  assert.ok(withoutStaleNeeds(s, [{ ...call, at: at + 10 }]) === s, "the pending call written just after the request: kept");
+  assert.ok(withoutStaleNeeds(s, [{ type: "message", id: "a0", role: "assistant", at: at - 5000, blocks: [{ type: "text", text: "earlier" }] }]) === s, "an older entry: kept");
+  const later = withoutStaleNeeds(s, [call, { type: "message", id: "a2", role: "assistant", at: at + 2000, blocks: [{ type: "text", text: "Done." }] }]);
+  assert.equal(later.needs, null); assert.equal(later.status, "running", "Claude wrote on: no card, the composer is free");
+  const ended = withoutStaleNeeds(s, [call, { type: "turn_end", id: "e1", at: at + 3000 }]); assert.equal(ended.status, "idle", "the turn ended");
+  const prompt = withoutStaleNeeds(s, [{ type: "message", id: "u1", role: "user", at: at + 100, blocks: [{ type: "text", text: "go on" }] }]); assert.equal(prompt.needs, null, "a prompt went in");
+  assert.ok(withoutStaleNeeds(s, [{ type: "message", id: "s1", role: "assistant", sidechain: true, at: at + 100, blocks: [{ type: "text", text: "sub" }] }]) === s, "a subagent's line does not count");
+  const q = { ...s, needs: { kind: "question", at } }; assert.ok(withoutStaleNeeds(q, [{ type: "turn_end", id: "e", at: at + 1 }]) === q, "a question is the screen's to end");
+  const idle = { id: "t1", status: "idle", needs: null }; assert.ok(withoutStaleNeeds(idle, []) === idle); assert.equal(withoutStaleNeeds(null, []), null);
+});
+
+test("movedOnAt (the server's rule, src/terminals/bridge/transcript-tail.ts): the newest main-thread entry after the request, not the pending call", () => {
+  const { movedOnAt } = require("../src/terminals/bridge/transcript-tail.ts");
+  const call = { type: "message", role: "assistant", at: 1010, blocks: [{ type: "tool_use", name: "Bash", status: "running" }] };
+  assert.equal(movedOnAt([call], 1000, "Bash"), 0); assert.equal(movedOnAt([call], 1000, "Write"), 1010, "a call of another tool: Claude went on past the request");
+  assert.equal(movedOnAt([call, { type: "turn_end", at: 1500 }], 1000, "Bash"), 1500); assert.equal(movedOnAt([{ type: "message", role: "user", at: 1200, blocks: [{ type: "text", text: "hi" }] }], 1000), 1200);
+  assert.equal(movedOnAt([{ type: "message", role: "user", at: 1200, blocks: [{ type: "tool_result", text: "x" }] }], 1000), 0, "a lone tool result is not counted (a parallel call may finish meanwhile)");
+  assert.equal(movedOnAt([{ type: "turn_end", at: 900 }], 1000), 0); assert.equal(movedOnAt([], 0), 0);
+});
+
 test("needsView: a stalled answer (typing it into the terminal did not get through) carries the server's reason, on any kind of card", async () => {
   const { needsView } = await lib("termData.js");
   assert.equal(needsView({ kind: "review", question: "q", stalled: "  the answers were not accepted  ", review: { answers: [], warning: "" }, options: [{ n: 1, label: "Submit answers", choice: "allow_once" }, { n: 2, label: "Cancel", choice: "deny" }] }).stalled, "the answers were not accepted");

@@ -5,9 +5,10 @@ import fs from "node:fs";
 import DIALOG from "../../v2/dialog.js";
 import turnFailure from "../../turn-failure.js";
 import type { Agent } from "./agents/types.ts";
-import type { HookEvent, Lazy, Msg, Term } from "./types.ts";
+import type { HookEvent, Lazy, Msg, PermReq, Term } from "./types.ts";
 
 const { failureKind, failureMessage } = turnFailure;
+const TURN_MOVES = new Set(["Stop", "StopFailure", "UserPromptSubmit", "Abort", "PermissionResolved"]);
 
 export interface StatusDeps {
   get: (id: unknown) => Term | null;
@@ -33,6 +34,8 @@ export function createStatus(d: StatusDeps) {
     if (ev.session_id && ev.session_id !== t.sid && /^[0-9a-f-]{36}$/i.test(ev.session_id) && d.agentOf(t).adoptsSid) { t.sid = ev.session_id; persist(); }
     if (ev.transcript_path && ev.transcript_path !== t.transcript && !staleTranscript(t, ev.transcript_path)) t.transcript = ev.transcript_path;
     const k = ev.hook_event_name;
+    // The turn moved on (it ended, failed, was stopped, or a new prompt went in): a permission request held from before that is no longer what Claude Code waits on (permPoll hands it back).
+    if (TURN_MOVES.has(k)) t.permMarkAt = Math.max(t.permMarkAt || 0, Number(ev.t) || Date.now());
     if (k === "Abort") { if (t.status === "busy") { t.status = "idle"; t.idleSince = Date.now(); } t.needsInput = null; }
     else if (k === "PermissionResolved") { if (t.needsInput && !/^screen_/.test(String(t.needsInput.type))) t.needsInput = null; }
     else if (k === "ModelChange" || k === "ModeChange") { /* read from the events file by the bridge */ }
@@ -67,7 +70,8 @@ export function createStatus(d: StatusDeps) {
   function permPoll(t: Term, o: Lazy = {}): void {
     if (!t.perm) return;
     t.perm.touch(o);
-    const r = t.perm.poll(o);
+    let r = t.perm.poll(o);
+    if (r && !r.agent && (Number(r.at) || 0) <= (t.permMarkAt || 0)) { settleHeld(t, r); r = null; }      // asked before the turn moved on: answered in the terminal, or the turn is over
     if (r && (!t.permReq || t.permReq.rid !== r.rid || !t.needsInput)) {      // (!needsInput: a keystroke in the raw tab cleared it, but nothing is on that screen to answer: the hook is still holding)
       t.permReq = t.permReq && t.permReq.rid === r.rid ? Object.assign(t.permReq, r) : r;      // (same request: keep what the screen watch has learned about it)
       if (!t.needsInput || !t.needsInput.hook) { t.needsInput = { type: "permission_hook", hook: true, message: "Allow " + (r.tool || "this tool") + (r.label ? ": " + r.label : "") + "?", at: r.at }; state(t); }
@@ -82,6 +86,22 @@ export function createStatus(d: StatusDeps) {
       if (shown) { p.seen = true; p.gone = 0; }
       else if (p.seen && (p.gone = (p.gone || 0) + 1) >= 4) { t.perm.answer(p.rid, { behavior: "defer" }); t.permReq = null; t.needsInput = null; state(t); }
     }
+  }
+  // A held request that is over (the turn moved on, or the transcript went past it): hand the hook back (it prints nothing, so if Claude Code were somehow still waiting
+  // its own dialog shows) and drop the card. A request from a subagent (agent set) is left alone: the main thread goes on while a background agent waits.
+  function settleHeld(t: Term, r: PermReq): void {
+    try { t.perm!.answer(r.rid, { behavior: "defer" }); } catch { /* the hook is gone */ }
+    if (t.permReq && t.permReq.rid === r.rid) t.permReq = null;
+    if (t.needsInput && t.needsInput.hook) { t.needsInput = null; state(t); }
+  }
+  /** The chat's transcript has an entry newer than `at` (an assistant message, a prompt, the end of a turn): whatever "needs you" flag a hook raised before that is over.
+   *  The screen's own flags are the screen's to clear (v2/screen-needs.js). true when something was cleared. */
+  function settleNeeds(id: unknown, at: number): boolean {
+    const t = get(id); if (!t || !(at > 0)) return false;
+    const p = t.permReq;
+    if (p && !p.agent && (Number(p.at) || 0) < at) { settleHeld(t, p); return true; }
+    if (!p && t.needsInput && !t.needsInput.hook && !/^screen_/.test(String(t.needsInput.type)) && (Number(t.needsInput.at) || 0) < at) { t.needsInput = null; state(t); return true; }
+    return false;
   }
   /** Answer the held permission request: via "allow" | "always" | "deny" | "defer". false when nothing is held. */
   function answerPermission(id: unknown, { via, message }: { via?: string; message?: string } = {}): boolean {
@@ -114,5 +134,5 @@ export function createStatus(d: StatusDeps) {
   }
   function interrupt(id: unknown, opts: { person?: boolean; settleMs?: number; onSettled?: () => void } = {}): boolean { const t = get(id); if (!t || !t.p) return false; pressEsc(t, opts); return true; }
 
-  return { onEvent, syncPid, permPoll, answerPermission, permRequest, flagNeeds, clearNeeds, setChanging, takeInterrupted, interrupt };
+  return { onEvent, syncPid, permPoll, answerPermission, permRequest, settleNeeds, flagNeeds, clearNeeds, setChanging, takeInterrupted, interrupt };
 }

@@ -230,6 +230,25 @@ export function runningSince(items) {
   return since;
 }
 
+/**
+ * The client's guard against a stale permission card (the server drops it too: src/terminals/status.ts settleNeeds): a "needs you" permission whose request is older
+ * than the chat's latest activity (an assistant message, a prompt, the end of a turn) is over, so the summary is shown without it: no card, and the composer is free.
+ * Claude's own questions, plans and startup screens are left as they are (the screen says when those end). Returns s itself when nothing changes.
+ */
+export function withoutStaleNeeds(s, items) {
+  if (!s || s.status !== "needs_you" || !s.needs || (s.needs.kind && s.needs.kind !== "permission")) return s;
+  const since = Number(s.needs.at) || 0, tool = s.needs.via === "hook" ? String(s.needs.tool || "") : "", list = items || [];
+  if (!(since > 0)) return s;
+  let moved = 0, ended = false;
+  for (let i = list.length - 1, n = 0; i >= 0 && n < 60 && !moved; i--, n++) {
+    const it = list[i]; if (!it || it.sidechain || !((Number(it.at) || 0) > since)) continue;
+    if (it.type === "turn_end" || it.type === "compact") { moved = it.at; ended = it.type === "turn_end"; }
+    else if (it.type === "message" && it.role === "user" && textOf(it.blocks)) moved = it.at;
+    else if (it.type === "message" && it.role === "assistant" && !(it.blocks || []).some((b) => b.type === "tool_use" && b.status === "running" && (!tool || b.name === tool))) moved = it.at;
+  }
+  return moved ? { ...s, status: ended ? "idle" : "running", needs: null } : s;
+}
+
 /** The newest tool call that has no result yet: what a permission dialog is most likely about. */
 export function pendingTool(items) {
   for (let i = (items || []).length - 1; i >= 0; i--) {

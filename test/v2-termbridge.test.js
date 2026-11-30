@@ -21,7 +21,7 @@ const until = async (cond, ms = 2000) => { const end = Date.now() + ms; while (D
 function rig(over = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-")), eventsFile = path.join(dir, "t1.events.jsonl"), transcript = path.join(dir, SID + ".jsonl");
   fs.copyFileSync(path.join(FX, "events-sample.jsonl"), eventsFile); fs.copyFileSync(path.join(FX, "transcript-sample.jsonl"), transcript);
-  const calls = { perm: [], write: [], submit: [], create: [], resume: [], kill: [], copy: [], ready: [], remove: [], typed: [], model: [], mode: [], note: [], resumeOpts: [] }, T = new Map();
+  const calls = { perm: [], settle: [], write: [], submit: [], create: [], resume: [], kill: [], copy: [], ready: [], remove: [], typed: [], model: [], mode: [], note: [], resumeOpts: [] }, T = new Map();
   const mk = (id, o = {}) => ({ id, name: "probe", cwd: at("projects", "example-app"), status: "idle", needsInput: null, p: { pid: 42 }, pid: 42, buf: "", outTotal: 0, subs: new Set(), eventsFile, transcript, account: "spare", model: "", permissionMode: "default",
     source: "ui", createdAt: 1000, lastActiveAt: null, turns: 2, sid: SID, exitCode: null, turnStart: 0, sessionStarted: true, lastPrompt: "", lastText: "", ...o });
   const t1 = mk("t1", { allowedTools: ["Bash(git:*)"], disallowedTools: ["WebFetch"] }); T.set("t1", t1);
@@ -40,6 +40,7 @@ function rig(over = {}) {
     flagNeeds: (id, flag) => { const t = T.get(id); if (!t || t.needsInput || !flag) return false; t.needsInput = flag; return true; },
     clearNeeds: (id, o = {}) => { const t = T.get(id); if (!t || !t.needsInput || (o.screenOnly && !/^screen_/.test(String(t.needsInput.type)))) return false; t.needsInput = null; return true; },
     permRequest: (id) => (T.get(id) || {}).permReq || null,      // a request the PermissionRequest hook is holding (terminal-perm.js)
+    settleNeeds: (id, at) => { calls.settle.push([id, at]); const t = T.get(id); if (!t || !t.needsInput) return false; const p = t.permReq; if (p ? p.at < at : t.needsInput.at < at) { t.permReq = null; t.needsInput = null; return true; } return false; },      // terminals.js: the transcript went past the request
     answerPermission: (id, o) => { calls.perm.push([id, o]); const t = T.get(id); if (!t || !t.permReq) return false; t.permReq = null; t.needsInput = null; return true; },
     setChanging: (id, on) => { const t = T.get(id); if (t) t.changing = !!on; },
     write: (id, d, opts = {}) => { calls.write.push([id, d]); const t = T.get(id); if (!t || !t.p) return false; if (!opts.keepNeeds) t.needsInput = null; if (d === "1" && t.dialogOpen) { t.dialogOpen = false; const s = "  ⎿  Set model to Sonnet 5.5 and saved as your default\r\n"; t.buf += s; t.outTotal += s.length; } return true; },
@@ -585,6 +586,23 @@ test("held permission (PermissionRequest hook): the card comes from the request,
   hold(false, 14); const none = (r.sync(), sumOf(r)).needs; assert.deepEqual(none.options.map((o) => o.choice), ["allow_once", "deny", null], "no 'for this session' when Claude offered nothing to remember");
   const [e] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "allow_task" }, "v2_term_error"); assert.equal(e.code, "not_offered");
   assert.deepEqual(r.calls.write, [], "nothing was typed into the terminal for any of it");
+});
+
+test("a held permission the transcript has gone past (answered in the terminal, or the CLI moved on): the bridge has terminals.js settle it, so every client loses the card", async () => {
+  const r = rig(); r.t1.status = "busy";
+  const at = Date.now(), iso = (ms) => new Date(ms).toISOString();
+  r.t1.permReq = { rid: "bbbbbb", at, tool: "Bash", label: "git checkout --theirs a.txt", preview: "", canAlways: false };
+  r.t1.needsInput = { type: "permission_hook", hook: true, message: "Allow Bash: git checkout --theirs a.txt?", at };
+  r.bridge.snapshot("t1"); r.sync();
+  assert.equal(sumOf(r).status, "needs_you", "nothing newer than the request in the transcript: the card stays"); assert.deepEqual(r.calls.settle, []);
+  // the call the request is about, still running, written just after the request: not a sign of anything
+  r.append(r.transcript, { type: "assistant", uuid: "u-call", timestamp: iso(at + 200), message: { id: "m-call", role: "assistant", content: [{ type: "tool_use", id: "tu-1", name: "Bash", input: { command: "git checkout --theirs a.txt" } }] } });
+  r.sync(); assert.equal(sumOf(r).status, "needs_you", "the pending call itself does not clear it");
+  // Claude wrote on (the person answered in the terminal): the card goes, on the server
+  r.append(r.transcript, { type: "assistant", uuid: "u-late", timestamp: iso(at + 1500), message: { id: "m-late", role: "assistant", content: [{ type: "text", text: "Resolved the conflict." }] } });
+  r.sync();
+  assert.equal(r.calls.settle.at(-1)[0], "t1"); assert.equal(r.calls.settle.at(-1)[1], Date.parse(iso(at + 1500)));
+  assert.notEqual(sumOf(r).status, "needs_you"); assert.equal(sumOf(r).needs, null); assert.equal(r.t1.permReq, null);
 });
 
 // ---- image paste in the raw Terminal tab: the page shrinks the picture, the bridge saves it, and the page types "[image: <path>] " into the terminal itself

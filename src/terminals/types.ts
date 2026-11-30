@@ -27,7 +27,7 @@ export interface Lazy { lazy?: boolean }
 export interface Tail { file?: string; read(o?: Lazy): { lines: string[]; reset?: boolean } }
 
 /** A held permission request (terminal-perm.js), plus what the screen watch has learned about it. */
-export interface PermReq { rid: string; tool?: string; label?: string; at?: number; canAlways?: boolean; seen?: boolean; gone?: number; [k: string]: unknown }
+export interface PermReq { rid: string; tool?: string; label?: string; at?: number; canAlways?: boolean; /** the subagent that asked (Claude Code's agent_id), empty for the main thread */ agent?: string; seen?: boolean; gone?: number; [k: string]: unknown }
 export interface PermBroker { prepare(): void; touch(o?: Lazy): void; poll(o?: Lazy): PermReq | null; answer(rid: string, a: { behavior: string; message?: string; always?: boolean }): boolean; releaseAll(): void }
 
 export interface NeedsInput { type: string; message?: string; at?: number; hook?: boolean; [k: string]: unknown }
@@ -48,7 +48,7 @@ export interface Term {
   // ---- status (status.ts)
   status: Status; needsInput: NeedsInput | null; sessionStarted: boolean; ready: boolean; idleSince?: number; bgActiveAt?: number; turnStart?: number; lastEventAt: number;
   promptId: string | null; lastPrompt: string; lastText: string; lastError: string | null; needsLogin: boolean; needsChk: number; needsChkAt?: number;
-  perm?: PermBroker | null; permReq?: PermReq | null; interruptedAt?: number; changing?: boolean; lastInputAt?: number;
+  perm?: PermBroker | null; permReq?: PermReq | null; /** when the turn last moved on (Stop, a new prompt, ...): a held request older than this is over (status.ts) */ permMarkAt?: number; interruptedAt?: number; changing?: boolean; lastInputAt?: number;
   // ---- the cap and idle closing (capacity.ts): prompts being typed now, who has it open, and why it was last closed by Byx
   typing?: number; waitingReady?: number; viewers?: number; viewedAt?: number; closedIdle?: { at: number; why: "idle" | "recycled" | "memory" } | null;
   /** re-attached after a restart, but started by a Byx from before the live browser's key file: the browser works again once the chat is restarted (B13) */

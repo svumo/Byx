@@ -92,6 +92,12 @@ test("with a Linked Server: This computer's group comes first and holds exactly 
     const named = make(S, state({ deviceName: "Desk-7" }));
     assert.ok(named.el.querySelector(".sb-mgroup--local .tag").textContent === "Desk-7");
     assert.ok(named.el.querySelector(".sb-mgroup--server .tag").textContent === "Server");
+    // a long name: the name and the tag carry their whole text in a title (the CSS ends them in …: test/v2-sidebar-layout-browser.test.js measures it), the count is the section heads' badge
+    const long = "a-very-long-server-name-on-the-tailnet", wide = make(S, state({ deviceName: "DESKTOP-WITH-A-VERY-LONG-NAME", machines: [{ ...machine("s1"), name: long }, machine("s2")] }));
+    const sh = wide.el.querySelectorAll(".sb-mgroup--server").find((g) => g.dataset.machine === "s1"), lh = wide.el.querySelector(".sb-mgroup--local");
+    assert.ok(sh.querySelector(".srv-hid-t").textContent === long && sh.querySelector(".srv-hid-t").getAttribute("title") === long + " · Server");
+    assert.ok(lh.querySelector(".tag-l").textContent === "DESKTOP-WITH-A-VERY-LONG-NAME" && /^DESKTOP-WITH-A-VERY-LONG-NAME \(this computer\)/.test(lh.querySelector(".tag").getAttribute("title")));
+    for (const g of [sh, lh]) { const kids = g.querySelector(".sb-mgroup-h").childNodes; assert.ok(/\bshc\b/.test(cls(kids[3])) && /sb-mgroup-tag/.test(cls(kids[4])), "name, then the count badge, then the tag slot"); }
     const fallback = make(S, state({ deviceName: "Byx Desktop" })).el.querySelector(".sb-mgroup--local .tag");
     assert.ok(fallback.textContent === "Byx Desktop" && fallback.querySelector(".byx").textContent === "Byx", "a name with Byx in it goes through byxText");
   } finally { bits.restore(); restore(); }

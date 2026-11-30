@@ -32,15 +32,17 @@ export function foldMemory(key) {
 
 /**
  * One group's head (both sections use it). g: { id, name, local }; count: what the group holds; what: "chats" or "projects"; open; flip(); pcName: this
- * computer's name as the desktop shell reports it (empty while unknown: no tag then, as the name already says This computer; build choice).
+ * computer's name as the desktop shell reports it (empty while unknown: no tag then, as the name already says This computer; build choice). A long name or tag ends in an
+ * ellipsis (sidebar.css .sb-mgroup-h) and its title carries the whole of it; the count never gives way. One layout for every head: the name takes the room left, then
+ * the count (the section heads' badge, .shc) and the tag in a slot of fixed width at the right edge, so counts and tags line up across rows and sections.
  */
 export function machineHead(g, { count, what, open, flip, pcName = "" }) {
   const label = g.local ? pcName : "Server";
   return h("div", { class: "sb-mgroup sb-mgroup--" + (g.local ? "local" : "server") + " sb-mgroup--" + what, dataset: { machine: g.id } },
     h("button", { class: "srv-hid sb-mgroup-h", type: "button", "aria-expanded": String(open), title: (open ? "Fold away the " + what + " on " : "Show the " + what + " on ") + g.name, onClick: flip },
-      icon("chevron", 13), icon(g.local ? "desktop" : "server", 14), h("span", { class: "srv-hid-t" }, g.name),
-      h("span", { class: "sb-mgroup-n", "aria-label": count + " " + what }, String(count)),
-      label ? tag(g.local ? byxText(label) : label, { title: g.local ? "This computer: these " + what + " are here" : "A Linked Server: these " + what + " are there" }) : null));
+      icon("chevron", 13), icon(g.local ? "desktop" : "server", 14), h("span", { class: "srv-hid-t", title: g.name + (label ? " · " + label : "") }, g.name),      // (the title keeps the tag's words when a narrow sidebar hides it)
+      h("span", { class: "sb-mgroup-n shc", "aria-label": count + " " + what }, String(count)),
+      h("span", { class: "sb-mgroup-tag" }, label ? tag(h("span", { class: "tag-l" }, g.local ? byxText(label) : label), { title: g.local ? label + " (this computer): these " + what + " are here" : "A Linked Server: these " + what + " are there" }) : null)));      // the slot is there even with no tag, so every row's count sits at the same x
 }
 
 /** The line under an open group that holds nothing. */

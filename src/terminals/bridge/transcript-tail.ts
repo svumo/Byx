@@ -11,6 +11,24 @@ export const MAX_INITIAL_BYTES = 12 << 20, READ_CHUNK = 8 << 20;
 /** The part of a watcher (terminal-bridge.js) this reads and keeps. cli: "codex" | "copilot" | null (Claude Code); cop: not Claude Code. */
 export interface TailState { cli: string | null; cop: boolean; norm: Normalizer | null; trFile: string | null; trOff: number; partialRead: boolean; title: string | null; titleAt: number; titleKey: string }
 
+/**
+ * The newest entry of a chat's items made after `since` that shows the CLI has moved on: an assistant message (of the main thread), a prompt typed in, the end of a turn
+ * or a compaction. 0 when there is none. Used to drop a "needs you" card the transcript has gone past (terminal-bridge.js). An assistant message that still has a call
+ * of `tool` running is not counted (the request may be about that very call); with no tool named, no message with a running call counts. Only the last `look` items are read.
+ */
+export function movedOnAt(items: readonly any[], since: number, tool = "", look = 60): number {
+  if (!(since > 0) || !Array.isArray(items)) return 0;
+  for (let i = items.length - 1, n = 0; i >= 0 && n < look; i--, n++) {
+    const it = items[i]; if (!it || it.sidechain) continue;
+    const at = Number(it.at) || 0; if (at <= since) continue;
+    if (it.type === "turn_end" || it.type === "compact") return at;
+    if (it.type !== "message" || !Array.isArray(it.blocks)) continue;
+    if (it.role === "user" && it.blocks.some((b: any) => b && b.type === "text" && String(b.text || "").trim())) return at;
+    if (it.role === "assistant" && !it.blocks.some((b: any) => b && b.type === "tool_use" && b.status === "running" && (!tool || b.name === tool))) return at;
+  }
+  return 0;
+}
+
 /** The reader for the terminal's CLI. */
 export const readerFor = (w: { cli: string | null; cop: boolean }): Normalizer => (w.cli === "codex" ? codex : w.cop ? copilot : claude).createNormalizer();
 

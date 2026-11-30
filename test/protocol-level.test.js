@@ -21,8 +21,7 @@ if (require.main === module && process.argv.includes("--write")) { process.stdou
 test("the levels: whole numbers, the minimum is not above the level", () => {
   assert.ok(Number.isInteger(P.PROTOCOL_LEVEL) && P.PROTOCOL_LEVEL >= 1);
   assert.ok(Number.isInteger(P.MIN_CLIENT_LEVEL) && P.MIN_CLIENT_LEVEL >= 1 && P.MIN_CLIENT_LEVEL <= P.PROTOCOL_LEVEL);
-  assert.deepEqual(P.hello({ version: "1.2.3", features: ["pairing"] }), { level: P.PROTOCOL_LEVEL, minLevel: P.MIN_CLIENT_LEVEL, version: "1.2.3", features: ["pairing"] });
-  assert.deepEqual(P.hello({ version: "1.2.3" }).features, []);
+  assert.deepEqual(P.hello({ version: "1.2.3", features: ["pairing"] }), { level: P.PROTOCOL_LEVEL, minLevel: P.MIN_CLIENT_LEVEL, version: "1.2.3", features: ["pairing"] });  assert.deepEqual(P.hello({ version: "1.2.3" }).features, []);
   assert.equal(P.clientTooOld(P.MIN_CLIENT_LEVEL - 1), true); assert.equal(P.clientTooOld(P.MIN_CLIENT_LEVEL), false); assert.equal(P.clientTooOld(P.PROTOCOL_LEVEL + 5), false, "a newer client is served: changes are additive");
   for (const x of [undefined, null, "0", 0.5, NaN]) assert.equal(P.clientTooOld(x), false, "no level said: not refused (" + String(x) + ")");
 });
@@ -44,8 +43,8 @@ test("the snapshot ignores comments and spacing but sees a changed field", () =>
 test("GET /api/hello and the first /ws message on a Server: the level, the minimum, the version, pairing and sync; a too-old client is told and closed", async (t) => {
   const s = await startServer(t, { prefix: "byx-hello-" });
   const r = await s.req("GET", "/api/hello", {}); assert.equal(r.status, 200);
-  const version = require("../package.json").version;
-  assert.deepEqual(r.json, { ok: true, level: P.PROTOCOL_LEVEL, minLevel: P.MIN_CLIENT_LEVEL, version, features: ["pairing", "sync"] });
+  const version = require("../package.json").version, name = require("os").hostname().replace(/\.local$/i, "").split(".")[0].slice(0, 60);      // a Server says its own name (a linked Desktop's label)
+  assert.deepEqual(r.json, { ok: true, level: P.PROTOCOL_LEVEL, minLevel: P.MIN_CLIENT_LEVEL, version, features: ["pairing", "sync"], name });
   // no second factor needed (a Desktop asks before it is paired), but the allowed login is
   assert.equal((await request(s.port, "GET", "/api/hello", { ...ID, cookie: "" })).status, 200);
   assert.equal((await request(s.port, "GET", "/api/hello", { "tailscale-user-login": "evil@example.com", "x-forwarded-for": "100.9.9.9" })).status, 403);
@@ -54,7 +53,7 @@ test("GET /api/hello and the first /ws message on a Server: the level, the minim
   ws.on("message", (d) => got.push(JSON.parse(String(d))));
   await new Promise((ok, no) => { ws.on("open", ok); ws.on("error", no); });
   await new Promise((ok) => setTimeout(ok, 300));
-  assert.deepEqual(got[0], { type: "hello", level: P.PROTOCOL_LEVEL, minLevel: P.MIN_CLIENT_LEVEL, version, features: ["pairing", "sync"] }, "the first message");
+  assert.deepEqual(got[0], { type: "hello", level: P.PROTOCOL_LEVEL, minLevel: P.MIN_CLIENT_LEVEL, version, features: ["pairing", "sync"], name }, "the first message");
   ws.send(JSON.stringify({ type: "hello", level: P.PROTOCOL_LEVEL }));      // a current client: nothing happens
   await new Promise((ok) => setTimeout(ok, 200)); assert.equal(ws.readyState, 1);
   const closed = new Promise((ok) => ws.on("close", (code) => ok(code)));
