@@ -56,7 +56,7 @@ function copilotHooks(s: Store, opts: ReaderOptions = {}): Hooks {
   function assistantMessage(j: J, d: J): void {
     const side = turns.get(str(d.turnId)), blocks: Block[] = [];
     if (str(d.reasoningText).trim()) blocks.push({ type: "thinking", text: clean(d.reasoningText) });
-    else if (d.reasoningOpaque) blocks.push({ type: "thinking", text: "", redacted: true });
+    else if (d.reasoningOpaque) blocks.push({ type: "thinking", text: "", redacted: true });      // a synced copy holds sync-redact.js's marker here instead of the blob: the same
     if (str(d.content).trim()) blocks.push({ type: "text", text: clean(d.content) });
     const calls: J[] = Array.isArray(d.toolRequests) ? d.toolRequests : [];
     const id = str(d.messageId) || "assistant-" + s.order.length;

@@ -62,3 +62,16 @@ test("copilot transcript: a tool's picture (session.binary_asset, then the resul
   const plain = createNormalizer(); for (const l of lines) plain.push(l);
   assert.strictEqual(plain.items()[0].blocks[0].result.images, undefined); assert.strictEqual(plain.items()[0].blocks[0].result.imagesLeft, 1, "no image option: counted, not shown");
 });
+
+test("copilot transcript: a Synced copy (sync-redact.js) of an assistant message with encrypted reasoning still shows redacted thinking, with no blob in it", () => {
+  const { cleanLine, REASONING_MARK } = require("../sync-redact");
+  const blob = Buffer.from("synthetic-reasoning-".repeat(40)).toString("base64");      // made up: never a real session's reasoning
+  const line = L("assistant.message", { messageId: "a1", content: "Done.", reasoningOpaque: blob, encryptedContent: blob, toolRequests: [] }).trim();
+  const synced = cleanLine(line).line;
+  assert.ok(!synced.includes(blob)); assert.strictEqual(JSON.parse(synced).data.reasoningOpaque, REASONING_MARK);
+  for (const src of [line, synced]) {
+    const x = createNormalizer(); x.push(src + "\n");
+    const [a] = x.items();
+    assert.deepStrictEqual(a.blocks.map((b) => [b.type, b.redacted || false, b.text]), [["thinking", true, ""], ["text", false, "Done."]]);
+  }
+});

@@ -215,3 +215,23 @@ test("cleanLine: Codex's input_image (a data: URL) in a tool output or a user me
   assert.equal(R.recheckLine(R.cleanLine(JSON.stringify(text)).line).changed, false);
   assert.equal(R.redactValue({ t: "the prefix data:image/png;base64,abc in prose" }).changed, false, "inside a longer string, a stub too short to be a picture is left alone");
 });
+
+test("cleanLine: GitHub Copilot's encrypted reasoning (reasoningOpaque, encryptedContent, reasoning_opaque) becomes a short marker, never raw base64; the Server re-check does the same for an older Desktop", () => {
+  // synthetic lines in the shapes copilot 1.0.114 writes (field names and nesting only; the blobs here are made up): assistant.message keeps reasoningOpaque and
+  // encryptedContent, its reasoningBlocks hold encrypted_content or a signature, and the model.* lines carry reasoning_opaque and encrypted_content
+  const blob = Buffer.from(mix(900)).toString("base64"), MK = R.REASONING_MARK;
+  assert.equal(MK, "[encrypted reasoning: omitted]");
+  const am = JSON.stringify({ type: "assistant.message", data: { messageId: "m1", content: "Done.", reasoningOpaque: blob, encryptedContent: blob, reasoningBlocks: { blocks: [{ type: "reasoning", encrypted_content: blob }, { type: "thinking", thinking: "", signature: blob }] }, toolRequests: [] }, id: "07292b53-0000-4000-8000-000000000010", timestamp: "2026-11-30T00:00:00.000Z" });
+  const c = R.cleanLine(am), d = JSON.parse(c.line).data;
+  assert.ok(!c.line.includes(blob), "no blob in the cleaned line");
+  assert.equal(d.reasoningOpaque, MK, "kept as a marker, so the reader still shows redacted thinking"); assert.equal(d.encryptedContent, MK);
+  assert.equal(d.reasoningBlocks.blocks[0].encrypted_content, undefined); assert.equal(d.reasoningBlocks.blocks[1].signature, undefined);
+  assert.equal(d.content, "Done."); assert.deepEqual(c.hits, {}, "not a secret: no redaction count");
+  const mm = JSON.stringify({ type: "model.message", data: { message: { role: "assistant", reasoning_opaque: blob, encrypted_content: blob } } });
+  const m = JSON.parse(R.cleanLine(mm).line).data.message;
+  assert.equal(m.reasoning_opaque, MK); assert.equal(m.encrypted_content, undefined);
+  const back = R.recheckLine(am); assert.ok(back.ok && back.changed && !back.line.includes(blob), "the Server's re-check replaces a blob an older Desktop sent");
+  assert.equal(JSON.parse(back.line).data.reasoningOpaque, MK);
+  assert.equal(R.recheckLine(c.line).changed, false, "what the Desktop cleaned passes the Server's check unchanged");
+  assert.equal(JSON.parse(R.cleanLine(JSON.stringify({ type: "x", reasoningOpaque: "" })).line).reasoningOpaque, "", "an empty value is left as it is");
+});

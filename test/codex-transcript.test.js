@@ -153,3 +153,12 @@ test("codex transcript: an input_image item in a tool's output (a data: URL) is 
   const plain = createNormalizer(); for (const l of lines) plain.push(l);
   assert.equal(plain.items()[0].blocks[0].result.images, undefined, "no image option: no pictures"); assert.equal(plain.items()[0].blocks[0].result.imagesLeft, 1);
 });
+
+test("codex transcript: a Synced copy (sync-redact.js) drops the encrypted reasoning and reads the same", () => {
+  const { cleanLine } = require("../sync-redact");
+  const synced = SESSION.trim().split("\n").map((l) => cleanLine(l).line).join("\n") + "\n";
+  assert.ok(!/encrypted_content/.test(synced), "encrypted_content is not sent");
+  const a = createNormalizer(), b = createNormalizer(); a.push(SESSION); b.push(synced);
+  assert.deepEqual(b.items().map(proj), a.items().map(proj));
+  assert.equal(b.items()[1].blocks[0].text, "Need a directory listing.");
+});

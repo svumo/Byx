@@ -14,6 +14,8 @@
 //                                  The inline pictures it knows (each replaced, the bytes never stay in the line): Claude Code's image source { type: "base64", media_type, data };
 //                                  GitHub Copilot's session.binary_asset data { assetId, type: "image", mimeType, data } (the same shape as an MCP tool's image content, so a raw
 //                                  MCP result is caught too); and a data:image/...;base64 URL (Codex's input_image image_url), whole or inside a longer string.
+//                                  Encrypted reasoning goes too: signature and encrypted_content are dropped, Copilot's reasoningOpaque, encryptedContent and
+//                                  reasoning_opaque become REASONING_MARK (so "redacted thinking" still shows on the Server).
 //   recheckLine(line)              the Server side: one line as it arrived -> { ok, line, hits, code? }; the line is rewritten only when a rule hit (or an inline picture had to go),
 //                                  so a clean line is stored byte for byte. code: "bad_line" (not one JSON object) | "line_too_large".
 //   LINE_MAX, STRING_MAX           512 KiB per cleaned line, 64 KiB per string (a longer string keeps its head and a "[cut: N more characters]" marker)
@@ -57,8 +59,15 @@ const RULES = Object.freeze([
 const KEY_RULE = Object.freeze({ id: "key-name", re: /(?:^|[_-])(?:api[_-]?key|apikey|secret|client[_-]?secret|token|access[_-]?token|refresh[_-]?token|auth[_-]?token|password|passwd|private[_-]?key|access[_-]?key)$/i });
 // Keys whose values are ids the readers need as they are (uuids, tool call ids): never redacted, never clipped.
 const STRUCTURAL = new Set(["uuid", "parentUuid", "sessionId", "requestId", "id", "tool_use_id", "promptId", "messageId", "leafUuid", "call_id"]);
-// Opaque values that are of no use to a reader on a Server: dropped.
+// Opaque values that are of no use to a reader on a Server: dropped. (Claude's thinking signature; Codex's reasoning and compaction items, and the blocks of
+// Copilot's reasoningBlocks, keep their encrypted reasoning in encrypted_content.)
 const OPAQUE = new Set(["signature", "encrypted_content"]);
+// GitHub Copilot's encrypted reasoning, kept as a raw base64 blob of up to tens of KB on every assistant.message (data.reasoningOpaque, data.encryptedContent) and on
+// its model.* lines (reasoning_opaque). Only the provider can read it, so it never goes to a Server as it is: the value becomes this short marker. The field is kept,
+// not dropped, because Copilot's transcript reader (src/terminals/transcript/copilot.ts) shows "redacted thinking" when an assistant message has reasoningOpaque
+// and no reasoningText, and the Server's read-only view of a synced chat should read the same. The marker is left as it is, so a cleaned line re-checks unchanged.
+const REASONING_MARK = "[encrypted reasoning: omitted]";
+const OPAQUE_REASONING = new Set(["reasoningOpaque", "encryptedContent", "reasoning_opaque"]);
 
 const bump = (hits, kind, n = 1) => { hits[kind] = (hits[kind] || 0) + n; };
 function redactText(s, hits = {}) {
@@ -121,6 +130,7 @@ function walk(v, hits, opts, key, state) {
     const out = {};
     for (const [k, x] of Object.entries(v)) {
       if (OPAQUE.has(k) && typeof x === "string") { if (x) state.changed = true; continue; }
+      if (OPAQUE_REASONING.has(k) && typeof x === "string" && x) { if (x !== REASONING_MARK) state.changed = true; out[k] = REASONING_MARK; continue; }
       out[k] = walk(x, hits, opts, k, state);
     }
     return out;
@@ -173,4 +183,4 @@ function recheckLine(line) {
 const countHits = (hits) => Object.values(hits || {}).reduce((a, b) => a + b, 0);
 const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
 
-module.exports = { RULES, KEY_RULE, RULES_VERSION, LINE_MAX, STRING_MAX, STRUCTURAL, redactText, redactValue, cleanLine, recheckLine, countHits, sha256, mark };
+module.exports = { RULES, KEY_RULE, RULES_VERSION, LINE_MAX, STRING_MAX, STRUCTURAL, REASONING_MARK, redactText, redactValue, cleanLine, recheckLine, countHits, sha256, mark };
