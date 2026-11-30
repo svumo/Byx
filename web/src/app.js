@@ -249,7 +249,7 @@ export function start(root) {
   const views = {
     earlier: createEarlierChatView({ ws, bus, getState: () => store.get(), nav, noteFor(id, kind, text) { flashAny(id, kind, text); } }),
     synced: createSyncedChatView({ getState: () => store.get(), nav, refreshSynced: () => loadSynced(), noteFor(id, kind, text) { flashAny(id, kind, text); } }),      // a record a Byx Desktop synced here (read-only)
-    fresh: createNewChat({ ws, bus, getState: () => store.get(), nav, remoteStart }),
+    fresh: createNewChat({ ws, bus, getState: () => store.get(), nav, remoteStart, onProjects: (list) => store.set({ projects: list }) }),
     term: createTermView({ ws, bus, getState: () => store.get(), nav, refreshTerms, onTogglePanel, onSplit: besideMenu, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel), setStats: (id, stats) => { const k = id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ termStats: { id, stats } }); } } }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     mux: createMux({ ws, bus, getState: () => store.get(), nav, refreshTerms, openAttach, web: { send: (m) => ws.send(m), on: (t, fn) => bus.on(t, fn) }, cb: muxCb, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, tabPrefs }),      // the Context tab reads these; an update that changed nothing does not redraw the app
     fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists(), refreshSynced: () => loadSynced() }),
@@ -262,7 +262,7 @@ export function start(root) {
     remote: createRemoteChat({ getState: () => store.get(), onSplit: besideMenu, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, nav, onTogglePanel, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel),
       setStats: (id, stats) => { const k = "remote|" + id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ remoteStatsAt: Date.now() }); } },
       chatActions: (mid) => { const st = store.get(), m = machineOf(st.machines, mid); return m ? chatActions(m, st.serverPages, localStorage).map((a) => ({ id: a.id, label: a.label, run: serverSheet(m, a) })) : []; } }),
-    settings: createSettings({ getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }),
+    settings: createSettings({ getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }), onProjects: (list) => store.set({ projects: list }),
       panelTabs: { tp: tabPrefs, existing: () => store.get().v2terms.map((t) => t.id) },
       switching: switchingAvailable(transportMode()) ? { get: () => ls.get(SWITCH_KEY, "") === "1", set: (v) => { ls.set(SWITCH_KEY, v ? "1" : "0"); applySwitching(); } } : null,
       extras: switchingAvailable(transportMode()) ? { storage: localStorage, sidebarOn: () => ls.get(SWITCH_KEY, "") === "1",

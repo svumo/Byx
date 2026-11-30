@@ -2,7 +2,7 @@
 //   Shell: a left nav (180 px, sticky; the groups of lib/settingsNav.js with small notes such as "0 linked") and the section on the right. Each section has
 //   its own route, #/settings/<sec> (#/settings is General). At 899 px and below the nav is a horizontal row of tabs without the group labels (settings.css).
 //   Byx Desktop, nothing linked and the Link card not dismissed: the "Link your Server" card under General, with its own dismiss (the sidebar card's key).
-//   Sections: General (ui/settingsGeneral.js), Accounts (ui/logins.js), Shared setup (ui/sharedSetup.js), Other providers (ui/providers.js),
+//   Sections: General (ui/settingsGeneral.js), Accounts (ui/logins.js), Project folders (ui/settingsProjects.js), Shared setup (ui/sharedSetup.js), Other providers (ui/providers.js),
 //   Notifications (ui/notifyControl.js); Connections: Servers on Byx Desktop (ui/linkedServers.js), Server usage on the Web console (ui/usage.js, live only while open);
 //   Safety: Sign-in and security, Approvals and audit (ui/security.js: the old Security page's parts; #/security opens Approvals and audit); About: Updates.
 // Each section is one persistent element (a half-typed form survives a redraw); only the one on screen is updated, so a section loads its data when it is opened.
@@ -25,13 +25,15 @@ import { createSecurity } from "./security.js";
 import { createUsage } from "./usage.js";
 import { createUpdates } from "./settingsUpdates.js";
 import { createPanelTabsSettings } from "./settingsPanelTabs.js";
+import { createProjectFolders } from "./settingsProjects.js";
 
 
 // switching: { get(), set(on) } in Byx Desktop only (app.js), else null: the Linked Servers switch (Server switching, lib/machines.js), off by default.
 // serverRows: a private build's rows under each Linked Server (ui/linkedServers.js); public Byx passes none.
 // extras: Byx Desktop's per-Server switch for a Server's extra features (ui/linkedServers.js extras; app.js), else null.
+// onProjects(list): the project list after Settings › Project folders changed it (app.js puts it in the store).
 // panelTabs: { tp, existing } (app.js): the Panel tabs card under General (ui/settingsPanelTabs.js), which tabs a new chat shows; none = no card.
-export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined, serverRows = [], panelTabs = null, extras = null }) {
+export function createSettings({ getAccent, onAccent, getTheme = () => "dark", onTheme = () => {}, ws = null, bus = null, nav = undefined, onAccountsChanged = () => {}, switching = null, mode: fixedMode = null, desktop = undefined, serverRows = [], panelTabs = null, extras = null, onProjects = () => {} }) {
   const navEl = h("nav", { class: "snav", "aria-label": "Settings sections" });
   const slot = h("div", { class: "set-slot" }), linkSlot = h("div", { class: "set-linkslot" });
   const main = h("div", { class: "set-main" }, slot, linkSlot);
@@ -43,6 +45,7 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const ptabs = panelTabs ? createPanelTabsSettings(panelTabs) : null;
   const generalEl = ptabs ? h("div", { class: "set-gen" }, general.el, ptabs.el) : general.el;
   const logins = createLogins({ ws, bus, nav, onChanged: onAccountsChanged });      // the logins of Claude Code, Copilot and Codex: v2/account-store.js
+  const folders = createProjectFolders({ onProjects });                            // where projects are looked for: project-folders.js
   const shared = createSharedSetup();                                               // one setup for all of the accounts: v2/shared-setup.js
   const providers = createProviders({ onChanged: onAccountsChanged });              // other providers: v2/custom-providers.js
   const notify = createNotifyControl({ getGate: () => gate });
@@ -62,6 +65,7 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const SECTIONS = {
     general: { el: generalEl, update(st) { general.update(st); if (ptabs) ptabs.update(); if (Date.now() - lastApp > 4000) { lastApp = Date.now(); general.refresh(); } } },
     accounts: { el: logins.el, update() { logins.update(); } },
+    projects: { el: folders.el, update() { folders.update(); } },
     shared: { el: shared.el, update() { shared.update(); } },
     providers: { el: providers.el, update() { providers.update(); } },
     notify: { el: notify.el, update() { if (Date.now() - lastNotify > 4000) { lastNotify = Date.now(); notify.refresh(true); } } },      // checked at most every 4 s

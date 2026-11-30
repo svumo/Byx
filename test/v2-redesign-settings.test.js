@@ -47,12 +47,12 @@ test("section list per mode: This app on both, Servers only on Byx Desktop, Serv
   const N = await lib("lib/settingsNav.js");
   const web = N.settingsNav({ mode: "server" }), desk = N.settingsNav({ mode: "desktop", linkedCount: 0 });
   assert.deepEqual(web.map((g) => g.group), ["This app", "Connections", "Safety", "About"], "R18 added Safety and About");
-  assert.deepEqual(web[0].items.map((i) => i.label), ["General", "Accounts", "Shared setup", "Other providers", "Notifications"]);
+  assert.deepEqual(web[0].items.map((i) => i.label), ["General", "Accounts", "Project folders", "Shared setup", "Other providers", "Notifications"]);
   assert.deepEqual(web[1].items.map((i) => i.sec), ["usage"]);
   assert.deepEqual(desk[1].items.map((i) => [i.sec, i.note]), [["servers", "0 linked"]], "Desktop: Servers with the 0 linked note");
   assert.equal(N.settingsNav({ mode: "desktop", linkedCount: 1 })[1].items[0].note, "", "linked: no note (concept)");
-  assert.deepEqual(N.sectionsFor("server"), ["general", "accounts", "shared", "providers", "notify", "usage", "security", "approvals", "updates"]);
-  assert.deepEqual(N.sectionsFor("desktop"), ["general", "accounts", "shared", "providers", "notify", "servers", "security", "approvals", "updates"]);
+  assert.deepEqual(N.sectionsFor("server"), ["general", "accounts", "projects", "shared", "providers", "notify", "usage", "security", "approvals", "updates"]);
+  assert.deepEqual(N.sectionsFor("desktop"), ["general", "accounts", "projects", "shared", "providers", "notify", "servers", "security", "approvals", "updates"]);
   assert.deepEqual(N.sectionsFor("anything"), N.sectionsFor("server"), "an unknown mode is the Web console");
   for (const g of [...web, ...desk]) for (const i of g.items) assert.equal(i.href, "#/settings/" + i.sec);
 });
@@ -121,14 +121,14 @@ test("the shell: the nav marks the open section (aria-current), group labels, th
   const restore = dom.install();
   try {
     const web = await settingsOn("providers", gate.CTX.publicServer);
-    assert.deepEqual(navText(web), ["General", "Accounts", "Shared setup", "Other providers", "Notifications", "Server usage", "Sign-in and security", "Approvals and audit", "Updates"]);
+    assert.deepEqual(navText(web), ["General", "Accounts", "Project folders", "Shared setup", "Other providers", "Notifications", "Server usage", "Sign-in and security", "Approvals and audit", "Updates"]);
     assert.deepEqual(web.querySelectorAll(".snav .g").map((g) => g.textContent), ["This app", "Connections", "Safety", "About"]);
     const on = web.querySelectorAll(".snav a.on");
     assert.equal(on.length, 1); assert.equal(on[0].getAttribute("aria-current"), "page"); assert.equal(on[0].dataset.sec, "providers");
     assert.equal(web.querySelector(".set-slot").dataset.sec, "providers");
     assert.equal(web.querySelector(".set-slot h3").textContent, "Other providers");
     const desk = await settingsOn("general", gate.CTX.publicDesktop);
-    assert.deepEqual(navText(desk), ["General", "Accounts", "Shared setup", "Other providers", "Notifications", "Servers", "Sign-in and security", "Approvals and audit", "Updates"]);
+    assert.deepEqual(navText(desk), ["General", "Accounts", "Project folders", "Shared setup", "Other providers", "Notifications", "Servers", "Sign-in and security", "Approvals and audit", "Updates"]);
     const plain = await settingsOn(undefined, gate.CTX.publicServer);
     assert.equal(plain.querySelector(".snav a.on").dataset.sec, "general", "#/settings is General");
     assert.match(rd("web/src/settings.css"), /@media \(max-width: 899px\)[^@]*\.snav \{[^}]*grid-auto-flow: column[^}]*overflow-x: auto/, "899 px and below: a horizontal row of tabs");
@@ -170,12 +170,12 @@ test("General: Theme, the seven accent presets (Black last) and Custom, the Desk
 test("no <select> left in Settings: no section builds one, and none of their modules makes one", async () => {
   const restore = dom.install();
   try {
-    for (const ctx of [gate.CTX.publicServer, gate.CTX.publicDesktop]) for (const sec of ["general", "accounts", "shared", "providers", "notify", "servers"]) {
+    for (const ctx of [gate.CTX.publicServer, gate.CTX.publicDesktop]) for (const sec of ["general", "accounts", "projects", "shared", "providers", "notify", "servers"]) {
       const el = await settingsOn(sec, ctx);
       assert.equal(el.querySelectorAll("select").length, 0, ctx.mode + " " + sec);
     }
   } finally { restore(); }
-  for (const f of ["settings.js", "settingsGeneral.js", "logins.js", "sharedSetup.js", "providers.js", "notifyControl.js", "desktopApp.js", "linkedServers.js"])
+  for (const f of ["settings.js", "settingsGeneral.js", "settingsProjects.js", "logins.js", "sharedSetup.js", "providers.js", "notifyControl.js", "desktopApp.js", "linkedServers.js"])
     assert.doesNotMatch(rd("web/src/ui/" + f), /h\(\s*["']select["']|createElement\(\s*["']select/, f);
   assert.match(rd("web/src/ui/providers.js"), /picker\(\{/, "the provider choice is the menu picker (components.js)");
 });
@@ -193,7 +193,7 @@ test("Notifications: the concept's words; 'A task is ready for review' only with
 });
 
 test("private gate: no Settings section shows Workflows, Tasks, Move or usage meters without the capability", async () => {
-  for (const sec of ["general", "accounts", "shared", "providers", "notify", "servers"]) {
+  for (const sec of ["general", "accounts", "projects", "shared", "providers", "notify", "servers"]) {
     for (const c of await gate.matrix((ctx) => settingsOn(sec, ctx))) await gate.assertNoTrace(c, "Settings › " + sec + " (" + c.name + ")", c.ctx);
   }
   for (const f of ["settings.js", "settingsGeneral.js", "logins.js"]) assert.doesNotMatch(rd("web/src/ui/" + f), /meter\(|5 ?h|7 ?d/, f + ": no usage meters in public (spec 1.1)");

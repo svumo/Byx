@@ -186,7 +186,7 @@ test("Desktop first run: Pick a folder (warning tag) and its line until a folder
   const sheet = document.body.querySelector(".fp-sheet");
   assert.ok(sheet, "Choose where to work opens");
   assert.match(text(sheet), /New chat offers your home folder and the projects/);
-  assert.equal(sheet.querySelector("input").getAttribute("placeholder"), "Search projects");
+  assert.equal(sheet.querySelector("input").getAttribute("placeholder"), "Search projects, or type a repo's path to add it");
   dom.key(sheet.querySelector("input"), "ArrowDown");      // from Default folder to the first project
   dom.key(sheet.querySelector("input"), "Enter");
   assert.equal(document.body.querySelector(".fp-sheet"), null, "Enter used it and closed the sheet");
@@ -257,6 +257,27 @@ test("folder sheet: projects only in New chat, a typed path elsewhere; arrows mo
   assert.ok(s.querySelectorAll(".fph").some((x) => text(x) === "Other"));
   dom.key(q, "Enter");
   assert.equal(got, "/srv/data", "outside New chat Enter takes a typed path");
+});
+
+test("folder sheet in New chat with onAdd: a typed repo path is offered as Add as a project; picked only once the server took it, a refusal keeps the sheet open", async (t) => {
+  withDom(t);
+  const { openFolderPicker, folderRows } = await imp("ui/folderPicker.js");
+  const rows = folderRows({ projects: PROJECTS, q: "~/elsewhere/tool", projectsOnly: true, addable: true });
+  assert.deepEqual(rows.map((r) => [r.section, r.kind, r.name]), [["Other", "add", "Add tool as a project"]]);
+  assert.deepEqual(folderRows({ projects: PROJECTS, q: PROJECTS[0].path, projectsOnly: true, addable: true }).map((r) => r.kind), ["project"], "a listed project is not offered again");
+  let got = null; const asked = [];
+  let answer = { ok: false, error: "/srv/plain is not a git repo (it has no .git): only a repo can be a project" };
+  openFolderPicker({ projects: PROJECTS, projectsOnly: true, current: "", onPick: (p) => { got = p; }, onAdd: async (p) => { asked.push(p); return answer; } });
+  const s = document.body.querySelector(".fp-sheet"), q = s.querySelector("input");
+  q.value = "/srv/plain"; q.dispatchEvent(new Event("input"));
+  assert.match(text(s.querySelector(".sheet-foot")), /Add and use/);
+  dom.key(q, "Enter"); await flush();
+  assert.deepEqual(asked, ["/srv/plain"]); assert.equal(got, null);
+  assert.ok(document.body.querySelector(".fp-sheet"), "a refusal keeps the sheet open");
+  assert.match(text(s.querySelector(".fp-err")), /not a git repo/);
+  answer = { ok: true, path: "/srv/repo" };
+  q.value = "/srv/repo"; q.dispatchEvent(new Event("input")); dom.key(q, "Enter"); await flush();
+  assert.equal(got, "/srv/repo", "the server's path is picked"); assert.equal(document.body.querySelector(".fp-sheet"), null);
 });
 
 test("project picker (#states Pickers): arrows move, Enter picks, Esc closes; the concept's surface and heading", async (t) => {

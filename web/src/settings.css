@@ -94,6 +94,10 @@
 .prov-btns { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .prov-note { font-size: 12.5px; color: var(--tx2); }
 .prov-note--bad { color: var(--err); }
+/* Settings › Project folders: the path field grows, the button keeps its size */
+.pfs-add { flex-wrap: nowrap; }
+.pfs-add .field { flex: 1 1 auto; min-width: 0; }
+.pfs .li b.mono { font-size: 13px; }
 @media (max-width: 899px) { .prov .acc-grid { grid-template-columns: minmax(0, 1fr); } }
 .prov-form .prov-btns { margin-top: 4px; }
 .lg .acc-h .st { font-size: 12px; }

@@ -15,6 +15,7 @@ import { modelKind } from "../lib/accounts.js";
 import { LOCAL_ID, whereOptions, machineOf, startRefusal } from "../lib/machines.js";
 import { modelsFor, modelStorageKey, termModel, modelLabel as labelOf, newChatMessage, folderIssue, createStartTracker, pickUpChats, contextChips, PICK_FIRST } from "../lib/newChatModels.js";
 import { transportMode } from "../lib/transport.js";
+import { postJson } from "../lib/socket.js";
 import { firstRunOn, folderNeeded, noteFolderPicked, isFirstRun } from "../lib/firstRun.js";
 import { createFirstRun } from "./firstRun.js";
 import { termRows } from "../lib/termData.js";
@@ -28,7 +29,8 @@ const chatsOf = (st) => (st && Array.isArray(st.sessions) ? st.sessions : termRo
 const firstRunNow = (st) => !!st && st.termsLoaded !== false && isFirstRun(transportMode(), chatsOf(st));
 
 // remoteStart(machine id, ask) -> Promise<{ ok, id } | { ok: false, error }>: a chat on a Linked Server (app.js, lib/machines.js createMachines startChat).
-export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = null }) {
+// onProjects(list): the project list after "Add as a project" in the folder sheet made a repo outside the project folders a project (app.js puts it in the store).
+export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = null, onProjects = () => {} }) {
   // The account is one of the person's own Claude config folders (accounts.js); the choice is theirs and stays fixed for the whole chat.
   let mode = "agent", pref = ls.get("byx.v2.accountPref", ""), project = ls.get("byx.v2.project", "");
   const pick = () => accountOrDefault(pref);
@@ -177,7 +179,14 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   }
   function pickFolder() {
     const st = getState();
-    openFolderPicker({ projects: st.projects, projectsOnly: true, current: folderIssue(project, st.projects) ? "" : project, onPick: (p) => { project = p; ls.set("byx.v2.project", p); noteFolderPicked(store()); flash("", ""); redraw(); composer.focus(); } });
+    // A repo outside every project folder typed in the sheet: remembered on the server as an extra project (Settings › Project folders), then picked as its path
+    const onAdd = async (p) => {
+      const r = await postJson("/api/projects/folders", { op: "add-extra", path: p });
+      if (!r || !r.ok) return { ok: false, error: (r && r.error) || "Could not add that folder." };
+      if (Array.isArray(r.projects)) onProjects(r.projects);
+      return { ok: true, path: (r.project && r.project.path) || r.path || p };
+    };
+    openFolderPicker({ projects: st.projects, projectsOnly: true, onAdd, current: folderIssue(project, st.projects) ? "" : project, onPick: (p) => { project = p; ls.set("byx.v2.project", p); noteFolderPicked(store()); flash("", ""); redraw(); composer.focus(); } });
   }
   function redraw() { lastSig = ""; const st = getState(); drawTitle(st); drawChips(); drawCtx(st); drawPickUp(pickUpChats(chatsOf(st), { projects: st.projects })); }
   function drawTitle(st) {

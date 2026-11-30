@@ -12,7 +12,8 @@ const { createGate } = require("./gate");
 const { createEarlierHistory } = require("./earlier-history");
 const { createLibrary } = require("./library");
 const { createChatStarter } = require("./chat-start");
-const { scanProjects, createProject } = require("./projects");
+const { scanRoots, createProject } = require("./projects");
+const { isInside } = require("./paths");
 const { createServers } = require("./servers");
 const { readBody, sendJson, replyError, needPost } = require("./http-kit");
 const { createRouter } = require("./src/http/router.ts");      // the route table (src/http/router.ts)
@@ -118,12 +119,16 @@ const SERVERS = createServers({
 const LIBRARY = createLibrary(process.env.BYX_LIBRARY || path.join(HOME, "byx-library"));
 let libCache = { at: 0, v: null };
 const libScan = () => { if (Date.now() - libCache.at > 10000) libCache = { at: Date.now(), v: LIBRARY.scan() }; return libCache.v; };
-// Git repos under the projects root, offered as projects in the new-chat picker and the Projects tab. BYX_PROJECTS overrides the root (default ~/Documents/github).
-const PROJECTS_ROOT = DIRS.projects;
+// Git repos under the project folders (Settings › Project folders, project-folders.js), offered as projects in the new-chat picker and the Projects tab.
+// The list starts as the old single root: BYX_PROJECTS (then locked as the first folder), else the per-OS guess (src/platform/dirs.ts). Extra projects (repos picked
+// for a new chat outside every folder) are listed with them. "+" on Projects makes its new folder in the first folder (the guess when the list is empty).
+const FOLDERS = require("./project-folders").createProjectFolders({ file: path.join(DATA, "project-folders.json"), envRoot: process.env.BYX_PROJECTS || "",
+  guess: (() => { try { return PLAT.defaultDirs({ ...process.env, BYX_PROJECTS: "" }, { root: __dirname }).projects; } catch { return DIRS.projects; } })(), home: HOME, log: LOG.scoped("projects") });
+const projectsRoot = () => FOLDERS.roots()[0] || DIRS.projects;
 const WT_ROOT = process.env.BYX_WT_ROOT || OWN.worktrees;      // Byx's own worktrees for chats (v2/terminal-bridge.js): its worktrees are never listed as projects, even inside the projects root
 const MCP_FILE = process.env.BYX_MCP || OWN.mcp;      // the MCP servers list (mcp.js): ~/.byx/mcp.json on a Server, <data>/mcp.json on the desktop profile
 let projCache = { at: 0, v: [] };
-const projScan = () => { if (Date.now() - projCache.at > 5000) projCache = { at: Date.now(), v: scanProjects(PROJECTS_ROOT, { skip: [WT_ROOT] }) }; return projCache.v; };
+const projScan = () => { if (Date.now() - projCache.at > 5000) projCache = { at: Date.now(), v: scanRoots(FOLDERS.roots(), { skip: [WT_ROOT], home: HOME, extras: FOLDERS.extras() }) }; return projCache.v; };
 // ---- Terminals: real interactive `claude` sessions in pseudo-terminals Byx owns (terminals.js; the v2 console is web/src/ui/termView.js).
 // Done-detection and replies come from Claude Code hooks, not screen scraping. New chats are made through the console's own v2_term_create message (v2/terminal-bridge.js).
 const { createTerminals } = require("./terminals");
@@ -298,12 +303,25 @@ const ROUTES = createRouter([
   { path: "/ver", handler: (req, res) => { res.setHeader("Cache-Control", "no-store"); res.end(VERSION); } },
   { path: "/api/hello", handler: (req, res) => sendJson(res, 200, { ok: true, ...HELLO }) },     // a Server: the allowed login only (a Desktop asks before it is paired; gate.js); desktop: the local gate
   { prefix: "/api/v2/", handler: (req, res, url) => V2.handleApi(req, res, url) },                 // after the identity and step-up gates above
-  { path: "/api/projects", methods: ["GET"], wrongMethod: "empty", handler: (req, res) => sendList(res, 200, { ok: true, root: PROJECTS_ROOT, projects: projScan() }) },
+  { path: "/api/projects", methods: ["GET"], wrongMethod: "empty", handler: (req, res) => sendList(res, 200, { ok: true, root: projectsRoot(), roots: FOLDERS.roots(), projects: projScan() }) },
   { path: "/api/projects/new", write: true, handler: (req, res) => {      // "+" on Projects in the sidebar: a new folder under the projects root, git-initialised
     readBody(req, { limit: 2000 }).then((m) => {
-      const r = createProject(PROJECTS_ROOT, m && m.name);
+      const r = createProject(projectsRoot(), m && m.name);
       if (r.ok) projCache = { at: 0, v: [] };
       sendJson(res, r.ok ? 200 : 400, r);
+    }, (e) => replyError(res, e));
+  } },
+  // Settings › Project folders: GET the folders and extra projects; POST { op, path } with op add-root, remove-root, add-extra (New chat's "Add as a project" too:
+  // a git repo outside every folder) or remove-extra. The folder check (exists, a folder, not the disk's root, not ~/Library) is projects.js checkFolder.
+  { path: "/api/projects/folders", methods: ["GET"], wrongMethod: "next", handler: (req, res) => sendJson(res, 200, { ok: true, ...FOLDERS.view(), projects: projScan() }) },
+  { path: "/api/projects/folders", write: true, handler: (req, res) => {
+    readBody(req, { limit: 4000 }).then((m) => {
+      const op = m && m.op, p = m && m.path;
+      const r = op === "add-root" ? FOLDERS.addRoot(p) : op === "remove-root" ? FOLDERS.removeRoot(p) : op === "remove-extra" ? FOLDERS.removeExtra(p)
+        : op === "add-extra" ? FOLDERS.addExtra(p, { listed: (dir) => projScan().some((x) => isInside(dir, x.path)) }) : { ok: false, error: "unknown op" };
+      if (r.ok) projCache = { at: 0, v: [] };
+      const projects = r.ok ? projScan() : undefined, picked = r.ok && r.path ? projects.find((x) => isInside(r.path, x.path)) || null : undefined;
+      sendJson(res, r.ok ? 200 : 400, r.ok ? { ...r, ...FOLDERS.view(), projects, ...(picked !== undefined ? { project: picked } : {}) } : r);
     }, (e) => replyError(res, e));
   } },
   { path: "/api/library", methods: ["GET"], wrongMethod: "empty", handler: (req, res) => { const out = libScan(); sendList(res, out.ok === false ? 404 : 200, out); } },
