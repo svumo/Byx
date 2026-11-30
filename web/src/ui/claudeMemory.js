@@ -23,7 +23,7 @@ const wide = () => { try { return typeof matchMedia === "function" && matchMedia
 export function createClaudeMemory() {
   let hubs = null, available = true, hub = null, notes = null, note = null, q = "", hits = null, err = "", info = "", busy = false, adding = false,
     newForm = { name: "", description: "", type: "reference" }, hist = null, histOpen = false, viewing = null, confirmDel = false, loading = false, warned = false,
-    stale = false, conflict = null, comparing = false, tab = "notes", gate = null, focusNext = "";
+    stale = false, conflict = null, comparing = false, tab = "notes", gate = null, focusNext = "", folder = "", creating = false;
   const ago = (ms) => relTime(ms);
   const url = (p, params) => "/api/v2/claude-memory" + p + (params ? "?" + new URLSearchParams(params) : "");
 
@@ -41,7 +41,7 @@ export function createClaudeMemory() {
     if (loading) return; loading = true;
     const r = await getJson(url(""));
     loading = false;
-    if (r && r.ok) { hubs = r.hubs || []; available = r.available !== false; err = ""; } else err = hubs ? "Could not refresh. Showing what was loaded." : "Could not load memory from the server.";
+    if (r && r.ok) { hubs = r.hubs || []; available = r.available !== false; folder = typeof r.folder === "string" ? r.folder : ""; err = ""; } else err = hubs ? "Could not refresh. Showing what was loaded." : "Could not load memory from the server.";
     if (hubs && !hub && hubs.length) { await openHub(orderHubs(hubs)[0]); return; }
     if (hub && hubs) hub = hubs.find((x) => x.id === hub.id) || hub;
     draw();
@@ -253,6 +253,23 @@ export function createClaudeMemory() {
     return h("div", { class: "mm-wf" }, empty({ title: "Workflow memory", text: "What this Server's workflows have learned lives with each workflow. Open a workflow to read or change it." }));
   }
 
+  // ---- a host with no memory store yet (a fresh machine): what this page is, and one button that makes the store (POST /create: the folder and a git repo in it).
+  // Not an error: nothing is wrong, the store simply has not been made. The folder is the server's (~/byx-memory, or BYX_MEMORY when that is set).
+  async function createStore() {
+    if (creating) return; creating = true; err = ""; info = ""; draw();
+    const r = await postJson(url("/create"), {});
+    creating = false;
+    if (r && r.ok) { info = "The memory store is ready" + (r.folder ? " (" + r.folder + ")" : "") + "."; hubs = null; await loadHubs(); return; }
+    err = failText(r); draw();
+  }
+  function setupBody() {
+    const where = folder ? [" It lives in ", h("code", null, folder), " on this computer"] : [" It lives in a folder on this computer"];
+    return empty({ title: "Memory",
+      text: ["The notes Claude keeps about your projects, one folder per project and one note per fact, with an index Claude reads at the start of every chat. Here you can read, edit and restore them.",
+        ...where, " (set BYX_MEMORY to use another folder), kept in git so every change has a history. It has not been made yet."],
+      action: h("button", { class: "btn pri", type: "button", disabled: creating || null, onClick: createStore }, creating ? "Creating…" : "Create the memory store") });
+  }
+
   function draw() {
     if (tab === "wf" && !wfOn()) tab = "notes";
     // A redraw replaces every element, so whatever had focus (the editor, a note's row) would be lost when a late answer redraws (History loading after
@@ -270,8 +287,8 @@ export function createClaudeMemory() {
     const status = [err ? h("div", { class: "lib-msg", role: "alert" }, err) : null, info ? h("div", { class: "lib-msg ok", role: "status" }, info) : null].filter(Boolean);
     if (tab === "wf") { put(body, wfBody()); return; }
     if (!hubs) { put(body, ...status, h("p", { class: "mm-empty" }, err ? "" : "Loading…")); return; }
-    if (!available) { put(body, ...status, empty({ title: "No memory store here", text: ["The memory store was not found on this host (expected ", h("code", null, "~/byx-memory"), ", or the folder named by ", h("code", null, "BYX_MEMORY"), ")."] })); return; }
-    if (!hubs.length) { put(body, ...status, empty({ title: "No memory yet", text: "Notes appear here once a chat saves one." })); return; }
+    if (!available) { put(body, ...status, setupBody()); return; }
+    if (!hubs.length) { put(body, ...status, empty({ title: "No memory yet", text: "Notes appear here once a chat saves one, one folder per project." })); return; }
     put(body, ...status, h("div", { class: "mm-cols" + (note || adding ? " has-note" : "") }, hubsCol(), notesCol(), edCol()));
     const f = focusNext; focusNext = "";
     if (f === "editor") { const a = body.querySelector(".mm-text"); if (a && a.focus) { a.focus(); if (caret && typeof caret[0] === "number" && a.setSelectionRange) { try { a.setSelectionRange(caret[0], caret[1]); } catch { /* not a text field here */ } } } }

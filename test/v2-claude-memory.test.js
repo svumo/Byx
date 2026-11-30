@@ -293,4 +293,33 @@ test("HTTP POST: save/delete/restore need the write guard, report conflicts as 4
 test("HTTP: a missing store is reported as unavailable, not an error", async (t) => {
   const r = rig(t, { dir: path.join(os.tmpdir(), "cmem-does-not-exist-" + process.pid) });
   const l = await r.call("GET", "/api/v2/claude-memory"); assert.equal(l.code, 200); assert.equal(l.body.available, false); assert.deepEqual(l.body.hubs, []);
+  assert.equal(l.body.folder, path.resolve(r.dir), "while there is no store the page is told where Create would make it");
+});
+
+// A fresh machine (the owner's new macOS VM, 2026-11-30): the Memory page offers "Create the memory store" instead of an error. It makes the folder and a git repo in it.
+test("HTTP POST /create: makes the store folder and a git repo (write guard, audit line); a folder already there keeps its notes; a file in the way is refused", async (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "cmem-new-")); t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const dir = path.join(base, "nested", "byx-memory"), r = rig(t, { dir });
+  assert.equal((await r.call("POST", "/api/v2/claude-memory/create", {}, {})).code, 403, "no x-byx header: refused");
+  assert.equal(fs.existsSync(dir), false, "and nothing was made");
+  const c = await r.call("POST", "/api/v2/claude-memory/create", {}); assert.equal(c.code, 200, JSON.stringify(c.body));
+  assert.deepEqual([c.body.ok, c.body.created, c.body.git, c.body.folder], [true, true, true, path.resolve(dir)]);
+  assert.ok(fs.statSync(path.join(dir, ".git")).isDirectory(), "a git repo of its own");
+  assert.deepEqual(r.audit.map((e) => [e.kind, e.what, e.who]), [["memory", "Created the memory store at " + path.resolve(dir), "me@example.com"]]);
+  const l = await r.call("GET", "/api/v2/claude-memory"); assert.equal(l.body.available, true); assert.deepEqual(l.body.hubs, []); assert.equal("folder" in l.body, false);
+  // the new repo takes commits: a hub (made by whatever syncs Claude's memory in) and a first note
+  fs.mkdirSync(path.join(dir, HUB));
+  const saved = await r.call("POST", "/api/v2/claude-memory/note", { op: "save", hub: HUB, file: "first.md", text: note("First", "the first note") }); assert.equal(saved.code, 200); assert.equal(saved.body.committed, true);
+  assert.equal(g(dir, "log", "--pretty=%s").split(/\n/).length, 1);
+  // again: nothing is made, the notes stay
+  const again = await r.call("POST", "/api/v2/claude-memory/create", {}); assert.deepEqual([again.code, again.body.created, again.body.git], [200, false, true]);
+  assert.ok(fs.existsSync(path.join(dir, HUB, "first.md")));
+  // a folder with notes but no git: kept, a repo is added
+  const plain = path.join(base, "plain"); fs.mkdirSync(path.join(plain, HUB), { recursive: true }); fs.writeFileSync(path.join(plain, HUB, "keep.md"), note("Keep", "x"));
+  const p = await createClaudeMemoryStore({ dir: plain }).create(); assert.deepEqual([p.created, p.git], [false, true]); assert.ok(fs.existsSync(path.join(plain, ".git")) && fs.existsSync(path.join(plain, HUB, "keep.md")));
+  // without git: only the folder
+  const nogit = path.join(base, "nogit"), ng = await createClaudeMemoryStore({ dir: nogit, git: false }).create(); assert.deepEqual([ng.created, ng.git], [true, false]); assert.equal(fs.existsSync(path.join(nogit, ".git")), false);
+  // a file where the folder would go: refused, the file left alone
+  const file = path.join(base, "a-file"); fs.writeFileSync(file, "x");
+  const bad = await rig(t, { dir: file }).call("POST", "/api/v2/claude-memory/create", {}); assert.equal(bad.code, 409); assert.match(bad.body.error, /not a folder/); assert.equal(fs.readFileSync(file, "utf8"), "x");
 });

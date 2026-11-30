@@ -8,7 +8,9 @@ const ENUMS = { theme: ["dark", "light", "system"], density: ["compact", "comfor
 const HEX = /^#[0-9a-f]{6}$/i;
 // Which push notifications this person wants (v2/push.js). Only present in get() once set; notifyPrefs() always has all four.
 const NOTIFY_DEFAULTS = Object.freeze({ needsYou: true, failed: true, review: true, anyFinish: false });
-const NOTIFY_KEYS = Object.keys(NOTIFY_DEFAULTS);
+// system: Byx Desktop's overall "System notifications" switch (web/src/ui/notifyControl.js), which turns every native notification off or on whatever the four
+// choices say (v2/push.js, local mode). Not one of the defaults: missing means on, so notifyPrefs() keeps its four keys until the person turns it off.
+const NOTIFY_KEYS = [...Object.keys(NOTIFY_DEFAULTS), "system"];
 function validateNotify(v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: "notify must be an object" };
   const out = {};

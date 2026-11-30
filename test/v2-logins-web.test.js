@@ -106,3 +106,34 @@ test("parseRoute: ?tab=term is read on a chat only; every other route keeps its 
   assert.deepEqual(parseRoute("#/sessions/t7?tab=other"), { dest: "sessions", id: "t7", draft: false, project: "" });
   assert.deepEqual(parseRoute("#/settings?tab=term"), { dest: "settings", id: null, draft: false, project: "" });
 });
+
+// A tool that is not installed on the engine's machine (owner, macOS VM, 2026-11-30): one "Not installed" row with its install command and Check again, no Sign in;
+// New chat does not offer its accounts, and a remembered choice of one falls back to the default.
+test("not installed: the built-in Copilot and Codex rows give way to a Not installed row with the official install command; added accounts stay", async () => {
+  const D = await import("../web/src/lib/loginsData.js");
+  const accounts = [{ id: "default", kind: "claude", source: "builtin", installed: true }, { id: "copilot", kind: "copilot", source: "builtin", installed: false },
+    { id: "codex", kind: "codex", source: "builtin", installed: false }, { id: "cx2", kind: "codex", source: "file", installed: false }];
+  const tools = { claude: { found: true }, copilot: { found: false }, codex: { found: false } };
+  const s = D.splitAccounts(accounts, tools);
+  assert.deepEqual(s.missing, ["copilot", "codex"]); assert.deepEqual(s.rows.map((a) => a.id), ["default", "cx2"], "the person's own Codex account stays, to rename or remove");
+  assert.deepEqual(D.splitAccounts(accounts.map((a) => ({ ...a, installed: true })), { claude: { found: true }, copilot: { found: true }, codex: { found: true } }).missing, []);
+  const noClaude = D.splitAccounts(accounts, { claude: { found: false } }); assert.deepEqual(noClaude.missing, ["claude"]); assert.ok(noClaude.rows.some((a) => a.id === "default"), "the default Claude account is never hidden");
+  assert.equal(D.installCommand("copilot", "unix"), "npm install -g @github/copilot"); assert.equal(D.installCommand("codex", "win"), "npm install -g @openai/codex");
+  assert.equal(D.installCommand("claude", "unix"), "curl -fsSL https://claude.ai/install.sh | bash"); assert.equal(D.installCommand("nope", "unix"), "");
+  assert.match(D.notInstalledText("copilot", "unix"), /^GitHub Copilot CLI is not installed on this computer\. Install it in a terminal \(needs Node\.js\), then press Check again:$/);
+  const ui = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "ui", "logins.js"), "utf8");
+  assert.match(ui, /a\.installed === false \? null : button\(a\.signedIn === false \? "Sign in" : "Sign in again"/, "no Sign in for a tool that is not installed");
+  assert.match(ui, /button\("Check again", \{ onClick: checkAgain/); assert.match(ui, /navigator\.clipboard\.writeText\(text\)/);
+});
+
+test("New chat offers only accounts whose tool is installed; a remembered one that is not falls back to the default", async () => {
+  const A = await import("../web/src/lib/accounts.js");
+  A.setAccounts([{ id: "default", kind: "claude", default: true, installed: false }, { id: "copilot", kind: "copilot", installed: false }, { id: "codex", kind: "codex" }, { id: "cx2", kind: "codex", installed: false }]);
+  assert.deepEqual(A.accountList().map((a) => a.id), ["default", "copilot", "codex", "cx2"], "the whole table stays, for the names and colours of chats already running");
+  assert.deepEqual(A.startableAccounts().map((a) => a.id), ["default", "codex"], "a Claude account is never left out");
+  assert.equal(A.accountOrDefault("copilot"), "default"); assert.equal(A.accountOrDefault("codex"), "codex"); assert.equal(A.accountOrDefault("gone"), "default");
+  A.setAccounts([]);
+  const fs = require("fs"), path = require("path"), src = (f) => fs.readFileSync(path.join(__dirname, "..", "web", "src", "ui", f), "utf8");
+  assert.match(src("newChat.js"), /const accounts = startableAccounts\(\);/); assert.doesNotMatch(src("newChat.js"), /accountList\(\)/);
+  assert.match(src("quickNew.js"), /const accts = startableAccounts\(\);/);
+});

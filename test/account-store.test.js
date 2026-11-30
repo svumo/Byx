@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
 const ACC = require("../accounts");
-const { createAccountStore } = require("../v2/account-store");
+const { createAccountStore, markInstalled } = require("../v2/account-store");
 const { startServer } = require("./helpers/server");
 
 const J = { "content-type": "application/json", "x-byx": "1", "sec-fetch-site": "same-origin" };
@@ -17,7 +17,7 @@ function mk(t, o = {}) {
   ACC.configure();
   const log = [], changes = [];
   t.after(() => { for (const [k, v] of [["BYX_ACCOUNTS", before[0]], ["BYX_ACCOUNTS_FILE", before[1]]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } ACC.configure(""); fs.rmSync(home, { recursive: true, force: true }); });
-  const store = createAccountStore({ file, home, env, busy: o.busy, audit: (e) => log.push(e), onChange: () => changes.push(ACC.ids().join(",")) });
+  const store = createAccountStore({ file, home, env, busy: o.busy, tools: o.tools, audit: (e) => log.push(e), onChange: () => changes.push(ACC.ids().join(",")) });
   return { store, home, file, log, changes };
 }
 
@@ -35,6 +35,23 @@ test("a new account gets a short name from its label, a folder of its own that i
   assert.equal(c.folder, path.join(home, ".codex-" + c.id)); assert.equal(p.folder, path.join(home, ".copilot-" + p.id));
   assert.deepEqual(store.list().map((x) => x.id).sort(), ["default", "copilot", "codex", "work-max", c.id, p.id].sort());
   assert.deepEqual(store.list().filter((x) => x.source === "builtin").map((x) => x.id), ["default", "copilot", "codex"]);
+});
+
+// A fresh computer with no Copilot or Codex CLI (owner, macOS VM, 2026-11-30): their accounts said "Sign in", which could only fail with "executable not found".
+test("installed: each row says whether its tool is found here; New chat's table marks the Copilot and Codex accounts whose CLI is missing (never Claude)", (t) => {
+  let tools = { claude: { found: true }, copilot: { found: false, error: "copilot executable not found" }, codex: { found: false } };
+  const { store } = mk(t, { tools: () => tools });
+  const mine = store.add({ kind: "codex", label: "Codex work" });
+  const inst = () => Object.fromEntries(store.list().map((a) => [a.id, a.installed]));
+  assert.deepEqual(inst(), { default: true, copilot: false, codex: false, [mine.id]: false });
+  tools = { ...tools, codex: { found: true } }; assert.deepEqual(inst(), { default: true, copilot: false, codex: true, [mine.id]: true }, "looked up on every list: installing it is enough, no restart");
+  const { store: s2 } = mk(t, { tools: () => { throw new Error("boom"); } }); assert.ok(s2.list().every((a) => a.installed === true), "a lookup that fails hides nothing");
+  const rows = [{ id: "default", kind: "claude" }, { id: "copilot", kind: "copilot" }, { id: "codex", kind: "codex" }, { id: "cx2", kind: "codex" }, { id: "prov", kind: "api" }];
+  const off = { claude: { found: false }, copilot: { found: false }, codex: { found: true } };
+  assert.deepEqual(markInstalled(rows, off).map((r) => [r.id, r.installed]), [["default", undefined], ["copilot", false], ["codex", undefined], ["cx2", undefined], ["prov", undefined]], "only Copilot and Codex are ever marked");
+  assert.deepEqual(markInstalled(rows, { codex: { found: false } }).filter((r) => r.installed === false).map((r) => r.id), ["codex", "cx2"], "every account of that tool");
+  assert.deepEqual(markInstalled(rows, {}), rows); assert.deepEqual(markInstalled(null, off), []);
+  assert.match(fs.readFileSync(path.join(__dirname, "..", "v2", "index.js"), "utf8"), /accounts: markInstalled\(ACC\.publicList\(\), tools\)/, "GET /api/v2/accounts sends the marks");
 });
 
 test("names that are taken or reserved get another short name; the same label twice is two accounts", (t) => {

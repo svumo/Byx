@@ -92,11 +92,22 @@ pub fn is_app_url(scheme: &str, host: Option<&str>) -> bool {
 
 /// The commands the window may call (spec 6: one allow-list). build.rs generates a permission for each (AppManifest::commands), the main capability grants
 /// exactly these, and the isolation app (desktop/isolation) passes no other command name on. main.rs registers the same set.
+/// open_notify_settings: Settings › Notifications' button that opens the OS's own notification settings (notify_settings_url; a fixed address, no argument).
 /// The last six are the Linked Servers' (linked.rs): the list, pairing, its status, a 15-minute token, the 30-day re-confirm, unlink.
-pub const COMMANDS: [&str; 11] = ["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control", "server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink"];
+pub const COMMANDS: [&str; 12] = ["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control", "open_notify_settings", "server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink"];
 
 /// What the window's own title bar may ask of its window (window_control; the window has no OS frame): the three buttons and dragging. Nothing else.
 pub const WINDOW_ACTIONS: [&str; 4] = ["minimize", "toggle_maximize", "close", "drag"];
+
+/// The OS's own page for an app's notifications, for open_notify_settings: macOS System Settings › Notifications, Windows Settings › Notifications. Fixed addresses
+/// only (the window names no target); None where there is no such page to open (Linux desktops differ), and the console then shows no button.
+pub fn notify_settings_url(os: &str) -> Option<&'static str> {
+    match os {
+        "macos" => Some("x-apple.systempreferences:com.apple.preference.notifications"),
+        "windows" => Some("ms-settings:notifications"),
+        _ => None,
+    }
+}
 
 /// The origin Tauri serves the isolation frame from (tauri's protocol/isolation.rs): `http://<schema>.localhost` on Windows (no https scheme is
 /// asked for), `<schema>:` on macOS and Linux. The schema is `isolation-<uuid>`, made at build time, so it is read from the app's context at start
@@ -681,8 +692,15 @@ mod tests {
     }
 
     #[test]
+    fn notify_settings_pages() {
+        assert_eq!(notify_settings_url("macos"), Some("x-apple.systempreferences:com.apple.preference.notifications"));
+        assert_eq!(notify_settings_url("windows"), Some("ms-settings:notifications"));
+        assert_eq!(notify_settings_url("linux"), None);
+    }
+
+    #[test]
     fn the_allow_list() {
-        assert_eq!(COMMANDS, ["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control", "server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink"]);
+        assert_eq!(COMMANDS, ["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control", "open_notify_settings", "server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink"]);
         assert_eq!(WINDOW_ACTIONS, ["minimize", "toggle_maximize", "close", "drag"]);
     }
 

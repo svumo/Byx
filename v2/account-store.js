@@ -1,8 +1,11 @@
 "use strict";
 // Settings > Accounts: the logins of the tools Byx runs (Claude Code, GitHub Copilot, OpenAI Codex). An account is a name for the folder one tool keeps its login in
 // (accounts.js). This is the only place the web console can add one: it writes data/accounts.json, the same file accounts.js reads at start-up, and rebuilds the table.
-//   GET  /api/v2/logins   { ok, accounts: [{ id, kind, label, color, source, folder, removable, signedIn, who, org, sameAs }], found: [{ kind, folder, label, signedIn, who, sameAs }],
-//                           tools: { claude, copilot, codex: { found, error? } } }
+//   GET  /api/v2/logins   { ok, accounts: [{ id, kind, label, color, source, folder, removable, signedIn, who, org, sameAs, installed }], found: [{ kind, folder, label, signedIn, who, sameAs }],
+//                           tools: { claude, copilot, codex: { found, error? } }, os: "win" | "unix" }
+// installed: false when the account's tool is not found on this machine (tools(): the same lookup a chat start makes, src/terminals/agents/*.ts find). The page then shows
+// that tool as "Not installed" with its install command and Check again, never Sign in (which could only fail with "executable not found"); a fresh computer with
+// the gh CLI but no Copilot CLI used to list Copilot and Codex as accounts to sign in to (owner, macOS VM, 2026-11-30). New chat leaves them out (markInstalled).
 //   POST /api/v2/logins   { op: "add", kind, label, dir? } | { op: "adopt", kind, folder, label } | { op: "rename", id, label } | { op: "remove", id }   (needPost: CSRF + write allowed; audited)
 // found: the tool folders already in the home folder (~/.claude-<name>, ~/.codex-<name>, ~/.copilot-<name>, src/accounts/detect.ts) that no account uses yet; "adopt" adds one of
 // them as it is (only a folder from that list: the body cannot name any other). A new account gets a new folder named after it the same way (~/.claude-<name>), so the tools
@@ -32,13 +35,15 @@ function createAccountStore({ file = ACC.defaultFile(), accounts = ACC, home, en
   const fileIds = () => new Set(readFile().map((r) => r.id));
   const folderOf = (id) => { const d = accounts.terminalDir(id, home, env); return d || (accounts.kindOf(id) === "claude" ? path.join(home, ".claude") : ""); };
 
+  // { claude, copilot, codex: false when that tool is not found }; a tools() that throws or says nothing counts as found (never hide an account on a guess).
+  const toolsFound = () => { let t = {}; try { t = tools() || {}; } catch { t = {}; } return Object.fromEntries(KINDS.map((k) => [k, !(t[k] && t[k].found === false)])); };
   const idOf = (id) => { try { return accounts.identity(id, home, env); } catch { return DETECT.UNKNOWN; } };
   /** Every account that is a login of one of the three tools (not the providers added under "Other providers"), with where it came from and which login it holds. */
   function list() {
-    const inFile = fileIds();
+    const inFile = fileIds(), found = toolsFound();
     const rows = accounts.publicList().filter((a) => KINDS.includes(a.kind)).map((a) => {
       const source = inFile.has(a.id) ? "file" : a.id === "default" || a.id === "copilot" || a.id === "codex" ? "builtin" : "env", who = idOf(a.id);
-      return { id: a.id, kind: a.kind, label: a.label, color: a.color, default: !!a.default, source, folder: folderOf(a.id), removable: source === "file", signedIn: who.signedIn, who: who.who, org: who.org, key: who.key };
+      return { id: a.id, kind: a.kind, label: a.label, color: a.color, default: !!a.default, source, folder: folderOf(a.id), removable: source === "file", signedIn: who.signedIn, who: who.who, org: who.org, key: who.key, installed: found[a.kind] !== false };
     });
     const same = DETECT.sameLogin(rows);
     return rows.map(({ key, ...r }) => ({ ...r, sameAs: (same.get(r.id) || []).map((id) => ({ id, label: accounts.label(id) })) }));
@@ -117,4 +122,15 @@ function createAccountStore({ file = ACC.defaultFile(), accounts = ACC, home, en
   return { list, found, add, adopt, rename, remove, tools, kinds: () => KINDS.slice() };
 }
 
-module.exports = { createAccountStore, KINDS, KIND_NAME };
+/**
+ * The account table for the web client (GET /api/v2/accounts, accounts.js publicList) with installed: false on the Copilot and Codex accounts whose CLI is not found
+ * on this machine (tools: the account store's tools()), so New chat does not offer them (web/src/lib/accounts.js startableAccounts). The rows stay in the list: a chat
+ * that already runs on such an account still needs its name and colour. Claude accounts are never marked (build choice): New chat would be left with nothing to pick, and a
+ * missing claude already has its own message there.
+ */
+function markInstalled(rows, tools = {}) {
+  const off = new Set(["copilot", "codex"].filter((k) => tools && tools[k] && tools[k].found === false));
+  return (Array.isArray(rows) ? rows : []).map((r) => (r && off.has(r.kind) ? { ...r, installed: false } : r));
+}
+
+module.exports = { createAccountStore, markInstalled, KINDS, KIND_NAME };

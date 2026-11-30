@@ -10,7 +10,7 @@ import { chip, segmented, menu, topbar, tag, sec, card, pill } from "../componen
 import { createComposer } from "./composer.js";
 import { openFolderPicker } from "./folderPicker.js";
 import { lockup, byxText } from "../lib/brand.js";
-import { accountList, accountColor, accountOrDefault, baseName, projectOf } from "../lib/group.js";
+import { startableAccounts, accountColor, accountOrDefault, baseName, projectOf } from "../lib/group.js";
 import { modelKind } from "../lib/accounts.js";
 import { LOCAL_ID, whereOptions, machineOf, startRefusal } from "../lib/machines.js";
 import { modelsFor, modelStorageKey, termModel, modelLabel as labelOf, newChatMessage, folderIssue, createStartTracker, pickUpChats, contextChips, PICK_FIRST } from "../lib/newChatModels.js";
@@ -123,7 +123,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   function drawChips() {
     const c = composer.chipsEl; clear(c);
     account = pick();
-    const accounts = accountList();
+    const accounts = startableAccounts();      // not a Copilot or Codex account whose CLI is not installed (Settings › Accounts says how to install it)
     if (where !== LOCAL_ID) {      // a Linked Server: its own default account and model (this computer's are not that Server's)
       c.append(segmented({ options: [{ value: "agent", label: "Agent" }, { value: "plan", label: "Plan" }], value: mode, onChange: (v) => { mode = v; } }), h("span", { class: "grow" }),
         chip({ label: ["Server's default model and account"], title: "A chat on a Linked Server uses that Server's own default login and model.", disabled: true }));
@@ -201,7 +201,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
       if (key !== routeKey) { routeKey = key; if (st.route.project) { project = st.route.project; ls.set("byx.v2.project", project); noteFolderPicked(store()); } else if (st.route.fresh && !desktop) { project = ""; ls.set("byx.v2.project", ""); } where = LOCAL_ID; remoteProject = ""; composer.focus(); }      // New session starts in the default folder (Byx Desktop: in the last folder used, spec 9)
       if (st.conn !== "open" && tracker.abort()) ended("Lost the connection before the server answered. Check the sidebar before trying again: the chat may have been started.");
       const rows = pickUpChats(chatsOf(st), { projects: st.projects });
-      const sig = [key, project, account, mode, modelId(), accountList().length, st.projects.length, folderNeeded(transportMode(), store()), where, remoteProject, st.switching ? (st.machines || []).map((m) => m.id + ":" + m.name + ":" + m.status + ":" + m.projects.length).join(",") : "",
+      const sig = [key, project, account, mode, modelId(), startableAccounts().length, st.projects.length, folderNeeded(transportMode(), store()), where, remoteProject, st.switching ? (st.machines || []).map((m) => m.id + ":" + m.name + ":" + m.status + ":" + m.projects.length).join(",") : "",
         firstRunNow(st), rows.map((r) => r.id + ":" + r.status + ":" + r.title + ":" + r.sub).join(",")].join("|");
       if (firstRun && sig !== lastSig) firstRun.redraw();      // the accounts row follows the account table; the cards turn into the short list once there is a chat
       if (sig === lastSig) return;               // nothing this screen shows changed: don't rebuild (keeps open menus anchored)

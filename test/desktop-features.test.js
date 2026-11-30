@@ -51,6 +51,41 @@ test("push, local mode: no VAPID keys or subscriptions, one hand-off per notific
   assert.deepEqual(await bad.notify({ kind: "failed", title: "x", tag: "q" }), { sent: 0, failed: 1 }); assert.match(lines[0], /local notify failed: socket gone/);
 });
 
+// Byx Desktop's "System notifications" switch (owner, macOS VM, 2026-11-30: it was a fixed "On" tag): a real on/off kept in settings as notify.system, which stops every
+// native notification while it is off, whatever the four choices say. Missing = on, so a computer that never touched it keeps getting them.
+test("System notifications switch: settings keep notify.system (true or false only), and off stops every local notification until it is on again", async (t) => {
+  const S = require("../v2/settings");
+  const st = S.createSettings({ file: path.join(tmp(t), "settings.json") });
+  assert.equal(st.set("", { notify: { system: false } }).ok, true); assert.equal(st.notifyPrefs("").system, false);
+  assert.equal(st.set("", { notify: { system: "off" } }).ok, false, "a boolean only");
+  assert.deepEqual(S.NOTIFY_DEFAULTS, { needsYou: true, failed: true, review: true, anyFinish: false }, "not one of the four defaults: missing means on");
+  let prefs = { system: false }; const got = [];
+  const push = P.createPush({ dataDir: tmp(t), local: true, sender: async (_s, payload) => { got.push(JSON.parse(payload)); }, getPrefs: () => prefs });
+  assert.deepEqual(await push.notify({ kind: "needs_you", title: "probe", tag: "s1" }), { sent: 0, failed: 0, skipped: "system notifications off" });
+  assert.equal((await push.notify({ kind: "failed", title: "probe", tag: "s2" })).skipped, "system notifications off", "every kind");
+  prefs = { system: true }; assert.equal((await push.notify({ kind: "needs_you", title: "probe", tag: "s1" })).sent, 1, "on again: sent (the one held back was never counted as sent)");
+  prefs = {}; assert.equal((await push.notify({ kind: "failed", title: "probe", tag: "s3" })).sent, 1, "never set: on");
+  assert.equal(got.length, 2);
+});
+
+test("System notifications switch on the page: a switch bound to notify.system (no fixed On tag), the choices only while it is on, and the OS note with its settings button", async () => {
+  const nc = read("web/src/ui/notifyControl.js");
+  assert.doesNotMatch(nc, /tag\("On"\)/, "no more fixed On");
+  assert.match(nc, /switchEl\(\{ checked: sysOn, label: "System notifications", onChange: \(x\) => setPref\("system", x\) \}\)/);
+  assert.match(nc, /on = v\.state === "on" \|\| sysOn/, "the choices hide while it is off");
+  assert.match(nc, /n\.canOpen && hasShell\(\) \? h\("button"[^)]*onClick: openOsSettings \}, "Open notification settings"\)/);
+  const V = await import(pathToFileURL(path.join(ROOT, "web", "src", "lib", "pushView.js")).href);
+  assert.equal(V.systemOn(null), true); assert.equal(V.systemOn({}), true); assert.equal(V.systemOn({ system: true }), true); assert.equal(V.systemOn({ system: false }), false);
+  assert.deepEqual(V.systemNote("mac"), { where: "System Settings › Notifications", canOpen: true });
+  assert.deepEqual(V.systemNote("win"), { where: "Settings › System › Notifications", canOpen: true });
+  assert.deepEqual(V.systemNote("other"), { where: "your system's notification settings", canOpen: false }, "Linux: no page to open, so no button");
+  assert.match(nc, /no notifications on this computer while this is off/); assert.match(nc, /allow Byx in " \+ n\.where/);
+  assert.equal(V.deskOs({ platform: "MacIntel" }), "mac"); assert.equal(V.deskOs({ platform: "Win32" }), "win"); assert.equal(V.deskOs({ platform: "Linux x86_64" }), "other");
+  const sh = read("web/src/lib/shell.js"); assert.match(sh, /export const openNotifySettings = \(\) => call\("open_notify_settings"\)/);
+  const main = fs.readFileSync(path.join(ROOT, "desktop", "src-tauri", "src", "main.rs"), "utf8");
+  assert.match(main, /fn open_notify_settings\(\) -> Result<\(\), String> \{\s*let Some\(page\) = policy::notify_settings_url\(std::env::consts::OS\)/, "a fixed page per OS, nothing from the window");
+});
+
 test("createV2 on the desktop profile: every /api/v2/push/* path is a 404, and a terminal's notification goes through pushSender once", async (t) => {
   withProfile(t, "desktop");
   const r = v2rig(t);

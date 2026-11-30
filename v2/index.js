@@ -20,7 +20,8 @@ const { imagesDirOf, moveStrayImages } = require("../src/terminals/imagesDir.ts"
 const { createFiles, protectedDirs } = require("./files");
 const { createChangelog } = require("./changelog");           // What's new page data (scripts/gen-changelog.js writes it)
 const { createSecurity } = require("./security");              // Security screen: audit log, lock now, panic switch
-const { createClaudeMemory } = require("./claude-memory");      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder), see v2/claude-memory.js
+const { createClaudeMemory } = require("./claude-memory");
+const { markInstalled } = require("./account-store");      // GET /api/v2/accounts: a Copilot or Codex account whose CLI is not on this machine is marked, so New chat leaves it out      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder), see v2/claude-memory.js
 const { createSynced } = require("./synced");                                // Fleet > Synced from devices: the read-only records paired Byx Desktops sent (sync-store.js)
 const { createSyncOutRoutes } = require("./sync-out");                       // Byx Desktop: the per-Server Sync choice and state (sync-desktop.js)
 const { createServerUsage } = require("./server-usage");                    // Settings > Server usage (src/sysstats): GET /api/v2/server-usage and the v2_server_usage_sub ws message
@@ -89,8 +90,9 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   // Server usage: the machine's load (src/sysstats/sampler.ts). With no sampler (or an OS without a reader) the page says it is not supported here.
   const usage = createServerUsage({ stats: sysStats, sendJson });
   usage.routes(api);
-  // The account table (accounts.js) for the web client: id, kind, label, colour and which one is the default. No folders.
-  api.get("/api/v2/accounts", (req, res) => sendJson(res, 200, { ok: true, accounts: ACC.publicList() }));
+  // The account table (accounts.js) for the web client: id, kind, label, colour and which one is the default. No folders. installed: false on a Copilot or Codex
+  // account whose CLI is not on this machine (v2/account-store.js markInstalled), so New chat leaves it out.
+  api.get("/api/v2/accounts", (req, res) => { let tools = {}; try { tools = accountStore ? accountStore.tools() : {}; } catch { tools = {}; } return sendJson(res, 200, { ok: true, accounts: markInstalled(ACC.publicList(), tools) }); });
   api.get("/api/v2/attachments", (req, res, url) => {
     const q = url.searchParams, project = q.get("project") || null, chat = q.get("chat") || null;
     const s = chat ? sessionFor(chat) : null;
@@ -132,7 +134,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   if (clis) api.get("/api/v2/clis", async (req, res, url) => sendJson(res, 200, { ok: true, os: engineOs, ...(await clis.status({ fresh: url.searchParams.get("fresh") === "1" })) }));
   // Logins of Claude Code, Copilot and Codex (v2/account-store.js): the folder each one lives in is shown here (this is the settings page, behind the same gate), never a credential.
   if (accountStore) {
-    api.get("/api/v2/logins", (req, res) => sendJson(res, 200, { ok: true, accounts: accountStore.list(), found: accountStore.found ? accountStore.found() : [], tools: accountStore.tools() }));
+    api.get("/api/v2/logins", (req, res) => sendJson(res, 200, { ok: true, accounts: accountStore.list(), found: accountStore.found ? accountStore.found() : [], tools: accountStore.tools(), os: engineOs }));
     api.post("/api/v2/logins", async (req, res) => {
       const m = await readJson(req, 8192) || {}, who = loginOf(req);
       try {

@@ -35,6 +35,9 @@
 .lg-row .li-t small.lg-who--off { color: var(--warn); }
 .lg-row .li-t small.lg-same { color: var(--err); white-space: normal; line-height: 1.45; margin-top: 2px; }
 .lg-row--same { box-shadow: inset 3px 0 0 var(--err); }
+/* a tool that is not installed (ui/logins.js missingRow): its install command, selectable, with Copy next to it */
+.lg-cmd { display: flex; align-items: center; gap: 6px; margin-top: 6px; min-width: 0; }
+.lg-cmd code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; user-select: all; padding: 4px 8px; border-radius: 6px; background: var(--bg2); font-size: 12px; }
 .lg-h4 { margin: 8px 0 0; font-size: 13px; font-weight: 600; }
 .set-err { color: var(--err); }
 .set-wait { color: var(--tx3); font-size: 12px; }

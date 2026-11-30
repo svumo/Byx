@@ -3,12 +3,13 @@
 // (default ~/byx-memory, override with BYX_MEMORY): one folder per project ("hub"), one .md note per fact,
 // plus MEMORY.md, the index Claude reads at the start of a session. Whatever links or copies a hub's folder into a Claude config folder is up to
 // the person; this module only reads and edits the store.
-//   GET  /api/v2/claude-memory                       { ok, available, head, hubs: [{ id, title, notes, updatedAt }] }
+//   GET  /api/v2/claude-memory                       { ok, available, head, hubs: [{ id, title, notes, updatedAt }], folder? }   (folder: where the store would go, only while there is none)
 //   GET  /api/v2/claude-memory/notes?hub=            { ok, hub, notes: [{ file, name, description, type, size, updatedAt, index }] }
 //   GET  /api/v2/claude-memory/note?hub=&file=[&commit=]   { ok, hub, file, text, hash, updatedAt }   (commit = an older version, read only)
 //   GET  /api/v2/claude-memory/history?hub=&file=    { ok, history: [{ commit, at, who, subject }] }
 //   GET  /api/v2/claude-memory/search?q=             { ok, hits: [{ hub, title, file, name, description }] }   (2+ characters, 40 at most)
 //   POST /api/v2/claude-memory/note                  { op: "save"|"delete"|"restore", hub, file, text?, base?, commit? }
+//   POST /api/v2/claude-memory/create                {}  ->  { ok, created, git, folder }   the Memory page's "Create the memory store" on a host that has none yet
 // `base` is the hash the editor loaded. A save or delete whose base is not the file's current hash is refused with 409 and
 // { current }, so two people (or a PC sync and this screen) can never silently overwrite each other. The hash is the SHA-256 of the
 // file bytes in upper-case hex. Notes are plain text: this module never renders markup.
@@ -203,7 +204,24 @@ function createClaudeMemoryStore({ dir, git = true, log = () => {}, now = Date.n
     return save(hub, file, old.text, { base, who, message: "memory: restore " + rel(hub, file) + " to " + commitId.slice(0, 7) + (who ? " by " + one(who, 60) : "") });
   };
 
-  return { available, hubs, notes, read, search, head, save, remove, history, at, restore, root, titleOf };
+  // create: the store on a host that has none yet (a fresh machine; the Memory page's "Create the memory store"). Makes the folder and a git repo in it, so every
+  // edit has a history from the first note on (git: false, or no git on the host: just the folder; saves then work without history, as they always did there).
+  // A folder that is already there is kept as it is: only the git repo is added when it has none (its own .git, not a repo of a parent folder such as a home
+  // folder kept in git). Something that is not a folder at that path is refused, never replaced. Nothing outside root is touched.
+  const create = () => locked(async () => {
+    let st = null; try { st = fs.statSync(root); } catch { /* not there yet: made below */ }
+    if (st && !st.isDirectory()) throw fail(409, "there is a file, not a folder, at " + root + ": move it away or set BYX_MEMORY to another folder");
+    let created = false;
+    if (!st) { try { fs.mkdirSync(root, { recursive: true }); created = true; } catch (e) { throw fail(409, "could not make the folder " + root + " (" + String((e && e.code) || "error") + ")"); } }
+    let repo = false;
+    if (git) {
+      repo = !!stat(path.join(root, ".git"));
+      if (!repo) { const r = await runGit(["init", "-q"]); repo = r.ok; if (!r.ok) log("claude-memory: git init failed (notes are kept without history): " + String(r.err && r.err.message).slice(0, 200)); }
+    }
+    return { created, git: repo, folder: root };
+  });
+
+  return { available, hubs, notes, read, search, head, save, remove, history, at, restore, create, root, titleOf };
 }
 
 function createClaudeMemory({ dir, sendJson, needPost, readJson, loginOf = () => "", audit = () => {}, log = () => {}, git = true }) {
@@ -215,7 +233,7 @@ function createClaudeMemory({ dir, sendJson, needPost, readJson, loginOf = () =>
   } });
   const q = (url, k) => url.searchParams.get(k) || "";
   const A = "/api/v2/claude-memory";
-  api.get(A, async (req, res) => sendJson(res, 200, { ok: true, available: store.available(), head: await store.head(), hubs: store.hubs() }));
+  api.get(A, async (req, res) => { const available = store.available(); return sendJson(res, 200, { ok: true, available, head: await store.head(), hubs: store.hubs(), ...(available ? {} : { folder: store.root }) }); });
   api.get(A + "/notes", (req, res, url) => { const hub = q(url, "hub"); return sendJson(res, 200, { ok: true, hub: { id: hub, title: store.titleOf(hub) }, notes: store.notes(hub) }); });
   api.get(A + "/note", async (req, res, url) => {
     const hub = q(url, "hub"), file = q(url, "file"), commit = q(url, "commit");
@@ -231,6 +249,12 @@ function createClaudeMemory({ dir, sendJson, needPost, readJson, loginOf = () =>
     else if (op === "restore") r = await store.restore(String(b.hub || ""), String(b.file || ""), String(b.commit || ""), { base: b.base || null, who });
     else throw fail(400, "bad op: must be save, delete or restore");
     audit({ kind: "memory", what: (op === "save" ? (r.created ? "Added" : "Edited") : op === "delete" ? "Deleted" : "Restored") + " memory note " + one(b.hub, 40) + "/" + one(b.file, 60), who, res: "ok" });
+    return sendJson(res, 200, { ok: true, ...r });
+  });
+  // The store itself, on a host that has none yet (the empty Memory page's button). The same write guard and audit line as a note.
+  api.post(A + "/create", async (req, res) => {
+    const who = loginOf(req), r = await store.create();
+    audit({ kind: "memory", what: (r.created ? "Created the memory store at " : "Set up the memory store in the folder already at ") + r.folder + (r.git ? "" : " (without git history)"), who, res: "ok" });
     return sendJson(res, 200, { ok: true, ...r });
   });
   const matches = (p) => p === A || p.startsWith(A + "/");

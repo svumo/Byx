@@ -175,6 +175,15 @@ fn open_external(url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Settings › Notifications' "Open notification settings" (policy::COMMANDS): the OS's own page where Byx's notifications are allowed or not (policy::notify_settings_url,
+/// a fixed address per OS; the window passes nothing). The app cannot read that permission itself, so the console says where it is and this opens it.
+#[tauri::command]
+fn open_notify_settings() -> Result<(), String> {
+    let Some(page) = policy::notify_settings_url(std::env::consts::OS) else { return Err("Open your system's notification settings yourself: Byx has no page to open here.".into()) };
+    std::thread::spawn(move || open_in_browser(page));
+    Ok(())
+}
+
 /// The OS's own way to open a link in the default browser; the URL is one argument (never a shell line).
 #[cfg(windows)]
 fn open_in_browser(url: &str) {
@@ -355,6 +364,7 @@ fn main() {
             set_start_at_login,
             quit_app,
             window_control,
+            open_notify_settings,
             linked::server_links,
             linked::server_link_start,
             linked::server_link_status,

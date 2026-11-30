@@ -8,7 +8,7 @@ import { button, armedButton, segmented, card, item, acct } from "../components.
 import { getJson, postJson } from "../lib/socket.js";
 import { loadAccounts, modelKind } from "../lib/accounts.js";
 import { byxText } from "../lib/brand.js";
-import { TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, sameAsText, adoptBody, newFolderHint } from "../lib/loginsData.js";
+import { TOOLS, toolOf, toolName, SOURCE, signInSteps, addIssue, addBody, signInMessage, signInHash, identityText, sameAsText, adoptBody, newFolderHint, splitAccounts, installCommand, notInstalledText } from "../lib/loginsData.js";
 
 const URL_ = "/api/v2/logins";
 
@@ -102,15 +102,38 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
     return h("div", { class: "li lg-row" + (same ? " lg-row--same" : "") },
       h("div", { class: "li-t" }, name, h("small", null, (a.kind === "claude" || !a.kind ? "Claude Code" : toolName(a.kind)) + " · ", h("span", { class: "mono" }, a.folder || "the tool's own folder"), a.source && SOURCE[a.source] ? " · " + SOURCE[a.source] : ""),
         who ? h("small", { class: "lg-who" + (a.signedIn === false ? " lg-who--off" : "") }, who) : null,
-        same ? h("small", { class: "lg-same", role: "status" }, same) : null),
+        same ? h("small", { class: "lg-same", role: "status" }, same) : null,
+        a.installed === false ? h("small", { class: "lg-who lg-who--off" }, toolName(a.kind) + " is not installed on this computer: install it (its row below), then sign in.") : null),
       h("div", { class: "lg-acts" },
-        button(a.signedIn === false ? "Sign in" : "Sign in again", { variant: a.signedIn === false || same ? "primary" : undefined, onClick: () => signIn(a), disabled: !!waiting, title: "Opens a terminal that runs this account's own sign-in, in its own folder" }),
+        a.installed === false ? null : button(a.signedIn === false ? "Sign in" : "Sign in again", { variant: a.signedIn === false || same ? "primary" : undefined, onClick: () => signIn(a), disabled: !!waiting, title: "Opens a terminal that runs this account's own sign-in, in its own folder" }),
         a.removable ? (edit ? button("Save name", { variant: "primary", onClick: (e) => rename(a, e.currentTarget.closest(".lg-row").querySelector("input").value) }) : button("Rename", { variant: "ghost", onClick: () => { renaming = a.id; draw(); } })) : null,
         a.removable ? armedButton({ label: "Remove", confirmLabel: "Remove it", onConfirm: () => remove(a) }) : null));
   }
   const openForm = (kind) => { form = { kind, label: "", dir: "" }; fresh = null; note = ""; draw(); };
   // Copilot and Codex have a row even before an account of theirs is added (concept): "Not added" with Add, which opens the form on that tool.
   const toolRow = (t) => item(t.name, "Not added yet", button("Add", { onClick: () => openForm(t.kind) }));
+  // A tool whose CLI is not on this computer (the engine's lookup, tools[kind].found === false): "Not installed", its install command to copy, and Check again (the
+  // engine looks again on every load, so no restart is needed once it is installed). No Sign in: it could only fail with "executable not found".
+  async function copyCmd(text, btn) {
+    try { await navigator.clipboard.writeText(text); btn.textContent = "Copied"; } catch { btn.textContent = "Select and copy it"; }
+    setTimeout(() => { btn.textContent = "Copy"; }, 2000);
+  }
+  async function checkAgain() {
+    say("Checking…"); loadedAt = 0; await load(true);
+    await loadAccounts().catch(() => {}); onChanged();
+    const still = splitAccounts(data.accounts, data.tools).missing;
+    say(still.length ? "Still not found: " + still.map(toolName).join(" and ") + "." : "Found. You can sign in now.");
+  }
+  function missingRow(kind) {
+    const cmd = installCommand(kind, data.os), t = toolOf(kind);
+    const copy = h("button", { class: "btn sm", type: "button", "aria-label": "Copy the install command for " + t.full }, "Copy");
+    copy.addEventListener("click", () => copyCmd(cmd, copy));
+    return h("div", { class: "li lg-row lg-row--missing" },
+      h("div", { class: "li-t" }, h("b", null, t.name), h("small", null, "Not installed"),
+        h("small", null, notInstalledText(kind, data.os)),
+        cmd ? h("span", { class: "lg-cmd" }, h("code", { class: "mono" }, cmd), copy) : null),
+      h("div", { class: "lg-acts" }, button("Check again", { onClick: checkAgain, disabled: busy, title: "Looks for " + t.full + " on this computer again" })));
+  }
 
   // A tool folder already on this computer that no account uses yet (~/.claude-<name> and the like): its name (editable), the login it holds, and Add.
   function foundRow(f) {
@@ -132,8 +155,9 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
       h("p", { class: "d" }, ...byxText("Each account is one login of Claude Code, GitHub Copilot or OpenAI Codex, kept in a folder of its own. A chat stays on the account it started on, and Byx never switches it to another. Byx never sees, stores or sends your login: to tell the accounts apart it shows the email each folder is signed in to, read on this machine from the tool's own settings file and kept nowhere.")));
     if (!data) { el.append(h("p", { class: "d" }, "Loading…")); return; }
     if (data.failed) el.append(h("p", { class: "prov-note prov-note--bad", role: "status" }, "Could not load the accounts from the server."));
-    const kinds = new Set(data.accounts.map((a) => a.kind)), missing = TOOLS.filter((t) => t.kind !== "claude" && !kinds.has(t.kind));
-    if (data.accounts.length || missing.length) el.append(card([...data.accounts.map(row), ...missing.map(toolRow)], { list: true }));
+    const split = splitAccounts(data.accounts, data.tools), kinds = new Set(data.accounts.map((a) => a.kind));
+    const notAdded = TOOLS.filter((t) => t.kind !== "claude" && !kinds.has(t.kind) && !split.missing.includes(t.kind));
+    if (split.rows.length || notAdded.length || split.missing.length) el.append(card([...split.rows.map(row), ...split.missing.map(missingRow), ...notAdded.map(toolRow)], { list: true }));
     const found = Array.isArray(data.found) ? data.found : [];
     if (found.length) el.append(h("h4", { class: "lg-h4" }, "Found on this computer"),
       h("p", { class: "d" }, "Login folders of these tools that are already here and not added yet. Add one to use it as it is: nothing inside it is copied, moved or changed."),

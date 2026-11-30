@@ -141,6 +141,7 @@
   "type": "application/json",
   "body": {
    "available": "boolean",
+   "folder": "string",
    "head": "string",
    "hubs": [
     "empty array"
@@ -178,6 +179,7 @@
      "default": "boolean",
      "folder": "string",
      "id": "string",
+     "installed": "boolean",
      "kind": "string",
      "label": "string",
      "org": "string",
@@ -194,6 +196,7 @@
     "empty array"
    ],
    "ok": "boolean",
+   "os": "string",
    "tools": {
     "claude": "found or not, with the error when not",
     "codex": "found or not, with the error when not",

@@ -7,7 +7,7 @@
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { segmented, picker, ptag, placeBox, trapTab, focusables } from "../components.js";
-import { accountList, accountOrDefault, baseName, projectOf } from "../lib/group.js";
+import { startableAccounts, accountOrDefault, baseName, projectOf } from "../lib/group.js";
 import { modelKind } from "../lib/accounts.js";
 import { modelsFor, modelStorageKey, termModel, newChatMessage, folderIssue, createStartTracker } from "../lib/newChatModels.js";
 import { modeItems } from "../lib/termControls.js";
@@ -73,7 +73,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     const pPick = picker({ label: "Permissions", options: permOpts(), value: perm, onChange: (v) => { perm = v; } });
     const fPick = picker({ label: "Project", value: folder, onChange: (v) => { folder = v; },
       options: [{ value: "", label: "Home", hint: "your home folder" }, ...projects.map((x) => ({ value: x.path, label: x.name || baseName(x.path), dot: projColor(x.path) }))] });
-    const accts = accountList();
+    const accts = startableAccounts();      // a Copilot or Codex account whose CLI is not installed is not offered
     const aPick = picker({ label: "Account", value: account, disabled: accts.length < 2, options: (accts.length ? accts : [{ id: account, color: "" }]).map((a) => ({ value: a.id, label: a.id, dot: a.color || null, hint: a.who || "" })),
       onChange: (v) => {      // another account can be another kind (Copilot, Codex, a provider): its own models and modes
         account = v; kind = modelKind(account); model = termModel(kind, ls.get(modelStorageKey(kind), ""));

@@ -1,5 +1,6 @@
 // Settings > Accounts: the words and the small pure helpers behind the screen (tested in node, test/v2-logins-web.test.js). The server checks everything again (v2/account-store.js).
 import { termModel } from "./newChatModels.js";
+import { cliOf } from "./firstRun.js";
 
 /** The three tools an account can be a login of, in the order the add form offers them. */
 export const TOOLS = [
@@ -9,6 +10,25 @@ export const TOOLS = [
 ];
 export const toolOf = (kind) => TOOLS.find((t) => t.kind === kind) || TOOLS[0];
 export const toolName = (kind) => toolOf(kind).name;
+
+/**
+ * Settings › Accounts when a tool is not installed on the engine's machine (GET /api/v2/logins tools[kind].found === false; each row's installed says the same).
+ * missing: the kinds to show as one "Not installed" row each (the install command, Copy, Check again; never Sign in). rows: the account rows to list, without the
+ * built-in Copilot and Codex rows of a tool that is not installed (they are only that tool's own default login, so the Not installed row stands for them). An
+ * account the person added for such a tool stays (it can be renamed or removed), with no Sign in until the tool is there.
+ */
+export function splitAccounts(accounts, tools = {}) {
+  const off = (k) => !!(tools && tools[k] && tools[k].found === false);
+  const missing = TOOLS.map((t) => t.kind).filter(off);
+  const rows = (Array.isArray(accounts) ? accounts : []).filter((a) => !(a && a.source === "builtin" && a.kind !== "claude" && (a.installed === false || off(a.kind))));
+  return { rows, missing };
+}
+/** The install command of a tool on the engine's machine (os: "win" | "unix", from GET /api/v2/logins), the CLIs' own official ones (lib/firstRun.js CLIS). */
+export function installCommand(kind, os) {
+  const c = cliOf(kind); return c ? c.install[os === "win" ? "win" : "unix"] : "";
+}
+/** The second line of a tool's Not installed row. */
+export const notInstalledText = (kind, os) => toolOf(kind).full + " is not installed on this computer. Install it in " + ((cliOf(kind) || { where: { win: "a terminal", unix: "a terminal" } }).where[os === "win" ? "win" : "unix"]) + ", then press Check again:";
 
 /** Where an account came from, in words. */
 export const SOURCE = { builtin: "Built in", env: "Set in BYX_ACCOUNTS", file: "Added here" };
