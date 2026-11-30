@@ -15,15 +15,53 @@ export function fmtUsd(x) {
   if (v < 0.01) return "<$0.01";
   return "$" + (v >= 100 ? String(Math.round(v)) : v.toFixed(2));
 }
+// ---- the account's usage windows (one meter row each: "5h 42% · resets 14:00")
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const hhmm = (d) => String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+/** When a window resets, short and in local time: "14:00" within a day, "Tue 14:00" within a week, "3 Dec" after that; "" when not known. */
+export function resetText(ms, now = Date.now()) {
+  if (!ms || !Number.isFinite(+ms)) return "";
+  const d = new Date(+ms), left = +ms - now;
+  if (left < 24 * 3600e3) return hhmm(d);
+  if (left < 7 * 24 * 3600e3) return DAYS[d.getDay()] + " " + hhmm(d);
+  return d.getDate() + " " + MONTHS[d.getMonth()];
+}
+/** A window's length as a short label: 300 min -> "5h", 10080 -> "Weekly", 1440 -> "1d", 90 -> "90m"; not known -> the fallback. */
+export function windowLabel(minutes, fallback = "Limit") {
+  const m = Math.round(+minutes || 0);
+  if (!m) return fallback;
+  if (m === 10080) return "Weekly";
+  if (m % 1440 === 0) return m / 1440 + "d";
+  if (m % 60 === 0) return m / 60 + "h";
+  return m + "m";
+}
+/**
+ * One meter row: { label, pct, text, title }. text is "42% · resets 14:00"; a window whose reset time has already passed says so instead of a clock, because the number
+ * is from before it reset (a Codex chat's numbers are from its last reply, which can be hours old).
+ */
+export function limitRow(label, pct, resetAt, { now = Date.now(), title = "" } = {}) {
+  const p = Math.max(0, Math.min(100, Math.round(+pct || 0)));
+  const passed = resetAt && +resetAt <= now, when = passed ? "" : resetText(resetAt, now);
+  return { label, pct: p, text: p + "%" + (passed ? " · has reset since" : when ? " · resets " + when : ""), title };
+}
+/** A Codex chat's rate-limit windows from its own transcript (stats.limits, src/terminals/transcript/codex.ts): shortest window first. */
+export function codexLimits(limits, now = Date.now()) {
+  if (!Array.isArray(limits)) return [];
+  return limits.filter((l) => l && Number.isFinite(+l.pct)).sort((a, b) => (+a.minutes || Infinity) - (+b.minutes || Infinity))
+    .map((l) => limitRow(windowLabel(l.minutes, l.key === "secondary" ? "Long" : "Short"), l.pct, l.resetAt, { now, title: "Codex rate limit, as OpenAI reported it with this chat's last reply" + (l.at ? " (as of " + hhmm(new Date(+l.at)) + ")" : "") }));
+}
+
 const shortModel = (m) => String(m || "").replace(/^claude-/, "").replace(/-(\d)-(\d)$/, " $1.$2").replace(/-/g, " ") || "unknown";
 
 /**
- * stats: doc.stats of the open chat (or null before it has loaded). id: the chat the stats belong to.
- * -> { state: "loading" | "ready", context, tokens, rows, cost, models, notes }
+ * stats: doc.stats of the open chat (or null before it has loaded). id: the chat the stats belong to. now: the clock, for the reset times (tests pass it).
+ * -> { state: "loading" | "ready", context, limits, tokens, rows, cost, models, notes }
+ * limits: the account's usage windows as meter rows ([{ label, pct, text, title }]). Public Byx polls no account (spec 4), so only what the chat's own transcript carries
+ * is here: a Codex chat's rate limits. Everything else has none.
  */
-export function usageView(stats, { id = "", statsFor = "" } = {}) {
-  if (!stats || (id && statsFor && statsFor !== id)) return { state: "loading", context: null, tokens: null, rows: [], cost: null, models: [], notes: [] };
-  const out = { state: "ready", context: null, tokens: null, rows: [], cost: null, models: [], notes: [] };
+export function usageView(stats, { id = "", statsFor = "", now = Date.now() } = {}) {
+  if (!stats || (id && statsFor && statsFor !== id)) return { state: "loading", context: null, limits: [], tokens: null, rows: [], cost: null, models: [], notes: [] };
+  const out = { state: "ready", context: null, limits: codexLimits(stats.limits, now), tokens: null, rows: [], cost: null, models: [], notes: [] };
   if (stats.window) out.context = { pct: stats.pct || 0, text: (stats.pct || 0) + "% · " + fmtTokens(stats.tokens) + " of " + fmtTokens(stats.window) };
   const s = stats.spend;
   if (s && s.messages) {

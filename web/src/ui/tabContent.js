@@ -42,12 +42,14 @@ export function createTabContent({ openAttach, useFile, web: webIO, onChange = (
   }
 
   // Usage and cost of this chat: the context window, the tokens the whole session used, and what they would cost at API list prices (local estimate from the chat's own transcript; the numbers come with the chat: v2/term-spend.js).
-  // No account limit meter here in public Byx (spec 4, 6.3): Byx does not poll usage.
-  function usageSection(st, session, _acc) {      // _acc: the chat's account, kept for callers; no per-account meter is drawn (spec 4)
+  // No polled account limit meter here in public Byx (spec 4, 6.3): Byx does not poll usage. What a chat's own transcript carries is shown, with no network call:
+  // a Codex chat's rate-limit windows (OpenAI sends them with every reply; src/terminals/transcript/codex.ts), one meter row each under the context row.
+  function usageSection(st, session, _acc) {      // _acc: the chat's account, kept for callers; no polled per-account meter is drawn (spec 4)
     const ts = st.termStats, v = usageView(ts ? ts.stats : null, { id: session.id, statsFor: ts ? ts.id : "" });
     const sec = h("section", { class: "psec psec-use" }, h("div", { class: "sec-title" }, "Usage and cost"));
     if (v.state === "loading") { sec.append(h("div", { class: "empty-note" }, "Loading this chat's usage…")); return sec; }
     if (v.context) sec.append(h("div", { class: "meterrow", title: v.context.text }, h("span", null, "Context"), meter(v.context.pct, { label: "Context" }), h("span", { class: "use-ctx" }, v.context.pct + "%")));
+    for (const l of v.limits) sec.append(h("div", { class: "meterrow", title: l.title || null }, h("span", null, l.label), meter(l.pct, { label: l.label + " limit" }), h("span", { class: "use-ctx" }, l.text)));
     const pairs = [];
     if (v.context) pairs.push(["In context", v.context.text.replace(/^\d+% · /, "")]);
     if (v.tokens != null) pairs.push(["Tokens used", v.tokens]);
