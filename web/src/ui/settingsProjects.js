@@ -6,6 +6,7 @@
 import { h, clear } from "../lib/dom.js";
 import { button, armedButton, card } from "../components.js";
 import { getJson, postJson } from "../lib/socket.js";
+import { byxText } from "../lib/brand.js";
 
 const URL_ = "/api/projects/folders";
 
@@ -32,7 +33,7 @@ export function createProjectFolders({ onProjects = () => {} } = {}) {
   function draw() {
     clear(el);
     el.append(h("h3", null, "Project folders"),
-      h("p", { class: "d" }, "Byx lists the git repos in these folders as projects: each repo directly in a folder, and the repos one folder further down (a folder per client or per GitHub owner). Chats start only in your home folder or in a project."));
+      h("p", { class: "d" }, ...byxText("Byx lists the git repos in these folders as projects: each repo directly in a folder, and the repos one folder further down (a folder per client or per GitHub owner). Chats start only in your home folder or in a project.")));
     if (!v) { el.append(h("p", { class: "d" }, "Loading…")); return; }
     if (v.failed) el.append(h("p", { class: "prov-note prov-note--bad", role: "status" }, "Could not load the folders from the server."));
     const projects = Array.isArray(v.projects) ? v.projects : null;
@@ -40,7 +41,7 @@ export function createProjectFolders({ onProjects = () => {} } = {}) {
     el.append(card(v.roots.length ? v.roots.map((r) => {
       const n = inFolder(r.path);
       return h("div", { class: "li" },
-        h("div", { class: "li-t" }, h("b", { class: "mono" }, r.path), h("small", null, [r.locked ? "Set by BYX_PROJECTS, so it stays first. Change it where Byx's settings are kept." : "", n >= 0 ? count(n) : ""].filter(Boolean).join(" · ") || null)),
+        h("div", { class: "li-t" }, h("b", { class: "mono" }, r.path), h("small", null, ...byxText([r.locked ? "Set by BYX_PROJECTS, so it stays first. Change it where Byx's settings are kept." : "", n >= 0 ? count(n) : ""].filter(Boolean).join(" · ")))),
         r.locked ? h("span", { class: "set-note" }, "Locked") : h("div", { class: "lg-acts" }, armedButton({ label: "Remove", confirmLabel: "Remove it", onConfirm: () => send("remove-root", r.path, "Removed. Its repos are no longer projects; nothing on disk was touched.") })));
     }) : [h("div", { class: "li" }, h("div", { class: "li-t" }, h("b", null, "No folders"), h("small", null, "Only the extra projects below are listed.")))], { list: true }));
     const input = h("input", { class: "field mono", type: "text", name: "project-folder", autocomplete: "off", spellcheck: "false", "aria-label": "Folder path", placeholder: "Full path, like ~/code or C:\\Users\\you\\repos" });

@@ -69,7 +69,11 @@
    "projects": [
     "empty array"
    ],
-   "root": "string"
+   "root": "string",
+   "roots": [
+    "array of",
+    "string"
+   ]
   }
  },
  "/api/library": {
