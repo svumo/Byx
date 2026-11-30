@@ -21,6 +21,7 @@
 // Known misses (the switch-on text says so): no entropy detector (it would flood on commit hashes, UUIDs and base64), passwords written as prose ("the password is
 // hunter2"), custom token formats, a secret split across two strings. Paths, host names and user names are not stripped. Over-redacting is the safe direction.
 const crypto = require("crypto");
+const MASK = require("./credential-mask");      // Library > Credentials: a value Byx loaded for a chat, exactly (kind "credential"), before every other rule
 
 const RULES_VERSION = 1;
 const LINE_MAX = 512 * 1024, STRING_MAX = 64 * 1024;
@@ -63,6 +64,7 @@ const bump = (hits, kind, n = 1) => { hits[kind] = (hits[kind] || 0) + n; };
 function redactText(s, hits = {}) {
   let text = String(s == null ? "" : s);
   if (!text) return { text, hits };
+  if (MASK.active()) { const m = MASK.mask(text); if (m !== text) { bump(hits, "credential"); text = m; } }
   for (const r of RULES) {
     r.re.lastIndex = 0;
     if (!r.re.test(text)) continue;

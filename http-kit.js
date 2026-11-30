@@ -9,6 +9,7 @@
 //       "form"          a URLSearchParams
 //       "raw"           a Buffer
 //   sendJson(res, status, obj), replyError(res, err).
+const MASK = require("./credential-mask");
 const STATUS = { too_large: 413, bad_json: 400, bad_request: 400, bad_image: 400, aborted: 400 };
 const DRAIN = 1 << 20;                                                   // how far past the limit an oversize upload is read and discarded before the socket is destroyed
 const fail = (code, message) => Object.assign(new Error(message), { code });
@@ -49,7 +50,8 @@ function readBody(req, { limit = 65536, as = "json" } = {}) {
   });
 }
 
-const sendJson = (res, code, o) => { res.statusCode = code; res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("Cache-Control", "no-store"); res.setHeader("X-Content-Type-Options", "nosniff"); return res.end(JSON.stringify(o)); };
+// (every JSON answer goes through Library > Credentials' masking: a value Byx loaded for a chat reads "[credential <name>]", credential-mask.js)
+const sendJson = (res, code, o) => { res.statusCode = code; res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("Cache-Control", "no-store"); res.setHeader("X-Content-Type-Options", "nosniff"); return res.end(MASK.mask(JSON.stringify(o))); };
 
 // The method and write-permission checks every route used to spell out for itself. `send` is the caller's sendJson (a test passes one that records the answer).
 //   onlyMethod(req, res, "GET", send)         true when the method is right; otherwise answers 405 { ok:false, error:"GET only" } and returns false

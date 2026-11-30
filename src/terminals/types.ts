@@ -55,6 +55,8 @@ export interface Term {
   browserRestart?: boolean;
   /** the memory watchdog: it uses 80 % of its limit or more (bytes), while it runs */
   memWarn?: { rss: number; max: number } | null;
+  /** Library > Credentials: the credentials that should have been loaded at the last start and were not, one line each (names and why, never a value) */
+  credNotes?: string[];
   // ---- files
   eventsFile: string; events: Tail; transcript: string | null;
   // ---- Claude Code's folder-trust dialog (agents/claude.ts)

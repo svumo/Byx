@@ -1,6 +1,7 @@
 // Library (spec 6.7, concept #library): what the screen shows, shaped from the real lists. Pure and DOM-free (unit-tested in node).
 //
-//   librarySections(input)   the sections in order: Skills, MCP servers, Agents, Prompts and instructions, then the gated one (only when the caller says it is on)
+//   librarySections(input)   the sections in order: Skills, MCP servers, Credentials, Agents, Prompts and instructions, then the gated one (only when the caller says it is on);
+//                            in Byx Desktop each connected Linked Server's credentials follow as a read-only section of their own (group "credentials": no tab of their own)
 //   libraryTabs(sections)    All, then one tab per section with its count ("Skills · 5")
 //   rootLabel(root)          a Claude profile folder as a short name: ".claude" is "default", ".claude-work" is "work"
 //   filterRows(rows, q)      rows whose name or description has the words of q
@@ -10,6 +11,7 @@
 // library: commands, agents, skills, MCP definitions and plugins), GET /api/v2/prompts (your own prompts), GET /api/v2/attachments (where each applies).
 import { scopeTags, resolveView, chatAliases, chatKey } from "./ticks.js";
 import { mcpView } from "./mcpView.js";
+import { credentialRows } from "./credentialsView.js";
 
 /** A Claude profile folder as the account name people know it by. */
 export function rootLabel(root) {
@@ -36,16 +38,18 @@ const provenance = (i) => { const s = (i && i.sources) || []; return s.length > 
 const firstLine = (t) => (String(t || "").split(/\r?\n/).find((l) => l.trim()) || "").trim().slice(0, 140);
 
 /** The section keys in the order the page shows them; the last one only shows when the gate allows it. */
-export const SECTION_KEYS = Object.freeze(["skills", "mcp", "agents", "prompts", "workflows"]);
+export const SECTION_KEYS = Object.freeze(["skills", "mcp", "credentials", "agents", "prompts", "workflows"]);
 const ABOUT = {
   skills: "What a chat can be asked to do. Type / or @ in a chat to use one.",
   mcp: "Tools a chat can call. Started with the chat; none of them sees a login.",
+  credentials: "Secrets a chat may use, as references into your password manager. Never a value.",
   agents: "Helpers a chat can hand a job to.",
   prompts: "Text a chat can start with: your prompts and the library's commands. Type @ in a chat to paste one.",
   workflows: "Runs on your Server. Attach one to a chat to start it from there.",
 };
 export const EMPTY = {
   skills: "No skills found on this machine.",
+  credentials: "No credentials on this machine yet. Add one: a name and where it lives in your password manager.",
   agents: "No agents in the prompt library.",
   prompts: "The prompt library is empty or not installed.",
   workflows: "Nothing to attach yet.",
@@ -53,7 +57,8 @@ export const EMPTY = {
 
 /**
  * @param {{ skills?: any[] | null, mcp?: any[], library?: { items?: any[], exists?: boolean } | null, prompts?: any[], attach?: object, archived?: string[],
- *           showArchived?: boolean, gated?: { key: string, title: string, ids: string[] } | null }} input
+ *           showArchived?: boolean, gated?: { key: string, title: string, ids: string[] } | null, credentials?: any[] | null,
+ *           remoteCredentials?: { id: string, name: string, rows: any[], problem?: string }[] }} input
  */
 export function librarySections(input) {
   const o = input || {}, attach = o.attach || {}, archived = new Set(o.archived || []);
@@ -76,6 +81,8 @@ export function librarySections(input) {
   const out = [
     { key: "skills", title: "Skills", about: ABOUT.skills, rows: shownSkills, archivedCount: skillRows.filter((r) => r.archived).length },
     { key: "mcp", title: "MCP servers", about: ABOUT.mcp, rows: mcpRows },
+    { key: "credentials", title: "Credentials", about: ABOUT.credentials, rows: credentialRows(o.credentials || [], attach) },
+    ...(o.remoteCredentials || []).map((r) => ({ key: "credentials@" + r.id, group: "credentials", title: "Credentials on " + r.name, about: r.problem || "Read only here: chats on " + r.name + " use this list.", rows: r.rows || [] })),
     { key: "agents", title: "Agents", about: ABOUT.agents, rows: agentRows },
     { key: "prompts", title: "Prompts and instructions", about: ABOUT.prompts, rows: promptRows },
   ];
@@ -84,9 +91,10 @@ export function librarySections(input) {
   return out;
 }
 
-/** All first, then each section with its count. */
+/** All first, then each section with its count (a grouped section, a Linked Server's credentials, shows under its group's tab). */
+export const inTab = (s, tab) => tab === "all" || s.key === tab || s.group === tab;
 export function libraryTabs(sections) {
-  return [{ value: "all", label: "All" }, ...(sections || []).map((s) => ({ value: s.key, label: s.title + " · " + s.rows.length }))];
+  return [{ value: "all", label: "All" }, ...(sections || []).filter((s) => !s.group).map((s) => ({ value: s.key, label: s.title + " · " + s.rows.length }))];
 }
 
 /** Rows whose name or description holds every word of q. */

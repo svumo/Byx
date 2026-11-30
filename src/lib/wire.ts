@@ -2,11 +2,13 @@
 // subscriber, as the same object: the first send stringifies it and the rest reuse the string. The cache lives until the end of the current task (a microtask clears it),
 // so an object changed and sent again later is serialised afresh.
 //   const { wire } = require("./src/lib/wire.ts");      ws.send(wire(o))
+// Every message is masked on the way (Library > Credentials, credential-mask.js): a value Byx loaded for a chat goes out as "[credential <name>]".
+import MASK from "../../credential-mask.js";
 let cache: WeakMap<object, string> | null = null;
 
 export function wire(o: unknown): string {
-  if (!o || typeof o !== "object") return JSON.stringify(o);
+  if (!o || typeof o !== "object") return MASK.mask(JSON.stringify(o));
   if (!cache) { cache = new WeakMap(); queueMicrotask(() => { cache = null; }); }
-  let s = cache.get(o); if (s === undefined) { s = JSON.stringify(o); cache.set(o, s); }
+  let s = cache.get(o); if (s === undefined) { s = MASK.mask(JSON.stringify(o)); cache.set(o, s); }
   return s;
 }

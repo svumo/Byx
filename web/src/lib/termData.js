@@ -391,7 +391,7 @@ export function failureBanner(f) {
 export const signInHow = (kind) => (kind === "codex" ? "choose how to sign in" : kind === "copilot" ? "type /login" : "sign in (or type /login)");
 /**
  * Every banner over a terminal chat, in order, from its summary s. o: { who: the tool's name, mem: lib/fleet.js memWarnText(s), kind: the account's kind }.
- * Reasons: a failed turn, the account not signed in, the memory watchdog, a tmux chat an older version started, and stopped (closed by the app or no process).
+ * Reasons: a failed turn, the account not signed in, the memory watchdog, a tmux chat an older version started, a credential not loaded, and stopped (closed by the app or no process).
  * byxText: brand.js byxText in the page (the words carry the name), the identity in tests; a text is then a string or its parts.
  */
 export function termBanners(s, { who = "Claude", mem = "", kind = "", byxText = (/** @type {string} */ x) => x } = {}) {
@@ -402,6 +402,9 @@ export function termBanners(s, { who = "Claude", mem = "", kind = "", byxText = 
     out.push({ key: "login", kind: "need", title: "This account is not signed in.", text: "Open the Terminal tab and " + signInHow(kind) + ". The login stays in this account's own folder.", action: "terminal" });
   if (mem && s.status !== "stopped") out.push({ key: "mem", kind: "need", title: "Near its memory limit.", text: mem, action: "" });
   if (s.browserRestart && s.live) out.push({ key: "restart", kind: "need", title: "Restart this chat to use its browser.", text: byxText("It was started by an earlier Byx and kept running, so its built-in browser cannot reach this one. Stop it and press Resume: the conversation carries on."), action: "" });
+  // Library > Credentials: a credential that should have been loaded into this chat's environment at its start and was not (names and why, never a value). It started anyway.
+  if (Array.isArray(s.credentialNotes) && s.credentialNotes.length && s.status !== "stopped") out.push({ key: "creds", kind: "need", title: s.credentialNotes.length === 1 ? String(s.credentialNotes[0]) : s.credentialNotes.length + " credentials were not loaded.",
+    text: (s.credentialNotes.length > 1 ? s.credentialNotes.join(" ") + " " : "") + "The chat started without " + (s.credentialNotes.length === 1 ? "it" : "them") + ". Fix it in Library > Credentials, then stop and resume the chat.", action: "" });
   if (s.status === "stopped") out.push(closedBanner(s.closedIdle ? s.closedIdle.why : "", { closed: !!s.closedIdle, who, account: acct, byxText }));
   return out;
 }

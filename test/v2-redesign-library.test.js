@@ -31,8 +31,8 @@ const TERMS = [{ id: "t1", title: "Checkout copy", cwd: "/w/web-shop", status: "
 test("sections and tab counts come from the lists: All first, then Skills, MCP servers, Agents, Prompts and instructions with their counts", async () => {
   const V = await lib("lib/libraryView.js");
   const s = V.librarySections({ skills: SKILLS, mcp: MCP, library: LIBRARY, prompts: PROMPTS, attach: ATTACH });
-  assert.deepEqual(s.map((x) => [x.key, x.title, x.rows.length]), [["skills", "Skills", 3], ["mcp", "MCP servers", 2], ["agents", "Agents", 1], ["prompts", "Prompts and instructions", 2]]);
-  assert.deepEqual(V.libraryTabs(s).map((t) => t.label), ["All", "Skills · 3", "MCP servers · 2", "Agents · 1", "Prompts and instructions · 2"]);
+  assert.deepEqual(s.map((x) => [x.key, x.title, x.rows.length]), [["skills", "Skills", 3], ["mcp", "MCP servers", 2], ["credentials", "Credentials", 0], ["agents", "Agents", 1], ["prompts", "Prompts and instructions", 2]]);
+  assert.deepEqual(V.libraryTabs(s).map((t) => t.label), ["All", "Skills · 3", "MCP servers · 2", "Credentials · 0", "Agents · 1", "Prompts and instructions · 2"]);
   const arch = V.librarySections({ skills: SKILLS, archived: ["ui-check"] });
   assert.equal(arch[0].rows.length, 2, "an archived skill leaves the list"); assert.equal(arch[0].archivedCount, 1);
   assert.deepEqual(V.librarySections({ skills: SKILLS, archived: ["ui-check"], showArchived: true })[0].rows.map((r) => r.id), ["ui-check"]);
@@ -51,7 +51,7 @@ test("where each applies: Everywhere, project tags, single chats, Not attached; 
   assert.deepEqual(SKILLS.map(V.skillSource), ["2 accounts", "work", "project"]);
   const s = V.librarySections({ mcp: MCP, prompts: PROMPTS, library: LIBRARY });
   assert.deepEqual(s[1].rows.map((r) => r.scope[0]), [{ kind: "every" }, { kind: "warn", text: "Missing TICKETS_TOKEN" }], "an MCP server that cannot start says why");
-  assert.deepEqual(s[3].rows.map((r) => [r.name, r.source, r.scope[0].kind]), [["Summarise", "yours", "every"], ["review", "work", "lib"]]);
+  assert.deepEqual(s.find((x) => x.key === "prompts").rows.map((r) => [r.name, r.source, r.scope[0].kind]), [["Summarise", "yours", "every"], ["review", "work", "lib"]]);
 });
 
 test("the tick tree's keys and which chats a change reaches; Live now says what each has and what waits", async () => {
@@ -100,8 +100,8 @@ test("the page: header with Add, the tabs with counts, each section's rows with 
     const el = p.lib.el;
     assert.match(el.querySelector(".hd h2").textContent, /^Library$/); assert.match(el.querySelector(".hd .sub").textContent, /closest level wins/);
     assert.ok(el.querySelectorAll(".hd .acts button").some((b) => b.textContent === "Add"));
-    assert.deepEqual(el.querySelectorAll(".lib-tabs [role=tab]").map((b) => b.textContent), ["All", "Skills · 3", "MCP servers · 2", "Agents · 1", "Prompts and instructions · 2"]);
-    assert.deepEqual(el.querySelectorAll(".lsh h3").map((n) => n.textContent), ["Skills", "MCP servers", "Agents", "Prompts and instructions"]);
+    assert.deepEqual(el.querySelectorAll(".lib-tabs [role=tab]").map((b) => b.textContent), ["All", "Skills · 3", "MCP servers · 2", "Credentials · 0", "Agents · 1", "Prompts and instructions · 2"]);
+    assert.deepEqual(el.querySelectorAll(".lsh h3").map((n) => n.textContent), ["Skills", "MCP servers", "Credentials", "Agents", "Prompts and instructions"]);
     const row = (name) => el.querySelectorAll(".lrow").find((r) => r.querySelector(".lmain b").textContent === name);
     assert.equal(row("grilling").querySelector(".lscope").textContent, "Everywhere");
     assert.deepEqual(row("ui-check").querySelectorAll(".lscope .ptag .tag-l").map((n) => n.textContent), ["docs-site", "web-shop"]);
@@ -159,7 +159,7 @@ test("an item's own view: your prompt has Edit and a two-step Delete, a command 
     click(el.querySelectorAll(".hd .acts button").find((b) => b.textContent === "Add"));
     const sh = document.body.querySelector(".sheet");
     assert.ok(sh, "Add opens a sheet"); assert.match(sh.textContent, /Add to the Library/);
-    assert.deepEqual(sh.querySelectorAll(".seg button").map((b) => b.textContent), ["Skill", "MCP server", "Agent", "Prompt"]);
+    assert.deepEqual(sh.querySelectorAll(".seg button").map((b) => b.textContent), ["Skill", "MCP server", "Credential", "Agent", "Prompt"]);
     assert.match(sh.textContent, /\.claude\/skills/, "from All it opens on Skill: where the folder goes");
     click(sh.querySelectorAll(".seg button").find((b) => b.textContent === "Prompt"));
     assert.ok(sh.querySelector('input[name="title"]'), "Prompt: the name and text form");
@@ -173,7 +173,7 @@ test("the empty Library says so in today's words", async () => {
     const t = p.lib.el.textContent;
     assert.match(t, /No skills found on this machine\./); assert.match(t, /The prompt library is empty or not installed\./);
     assert.match(t, /No MCP servers are listed\. The list is read from \/home\/u\/mcp\.json\./);
-    assert.deepEqual(p.lib.el.querySelectorAll(".lib-tabs [role=tab]").map((b) => b.textContent), ["All", "Skills · 0", "MCP servers · 0", "Agents · 0", "Prompts and instructions · 0"]);
+    assert.deepEqual(p.lib.el.querySelectorAll(".lib-tabs [role=tab]").map((b) => b.textContent), ["All", "Skills · 0", "MCP servers · 0", "Credentials · 0", "Agents · 0", "Prompts and instructions · 0"]);
   } finally { p.bits.restore(); }
 });
 
@@ -263,4 +263,36 @@ test("the tick tree: a project with a partly ticked set of chats starts open; a 
     key(none, "ArrowRight");
     assert.equal(el.querySelector('[data-fk="tree:' + items.indexOf(none) + '"]'), none, "Right on a project with no chats does nothing (no redraw)");
   } finally { p.bits.restore(); }
+});
+
+test("Credentials: the section, an entry's card (reference, read command, status, the transcript caveat), Add on its tab opens the credential sheet; a Linked Server's list is a read-only group", async () => {
+  const CREDS = { ok: true, entries: [{ name: "gh", manager: "1password", ref: "op://Dev/GitHub/token", envVar: "GH_TOKEN", load: true, read: "op read op://Dev/GitHub/token" }], managers: [] };
+  const p = await page(state({ attach: { ...ATTACH, "project:web-shop": [...(ATTACH["project:web-shop"] || []), { type: "credential", id: "gh", mode: "on" }] } }),
+    { "/api/v2/credentials": CREDS, "/api/v2/credentials/status": { ok: true, status: { "1password": { state: "signed_in", text: "Signed in" }, doppler: { state: "missing", text: "Not installed" } } } });
+  try {
+    const el = p.lib.el;
+    click(el.querySelectorAll(".lib-tabs [role=tab]").find((b) => /^Credentials/.test(b.textContent))); await settle();
+    assert.deepEqual(el.querySelectorAll(".lsh h3").map((n) => n.textContent), ["Credentials"]);
+    const row = el.querySelectorAll(".lrow").find((r) => r.querySelector(".lmain b").textContent === "gh");
+    assert.ok(row, "the entry is a row"); assert.match(row.textContent, /1Password · op:\/\/Dev\/GitHub\/token · loaded as GH_TOKEN/);
+    click(row); await settle();
+    const side = el.querySelector(".lib-side").textContent;
+    assert.match(side, /Where “gh” applies/, "ticked like a skill");
+    assert.match(side, /op read op:\/\/Dev\/GitHub\/token/); assert.match(side, /Signed in/); assert.match(side, /transcript file on this machine's disk may still hold a value/);
+    assert.match(side, /Password managers on this machine/); assert.match(side, /OP_SERVICE_ACCOUNT_TOKEN/);
+    click(el.querySelectorAll(".hd .acts button").find((b) => b.textContent === "Add"));
+    const sh = document.body.querySelector(".sheet");
+    assert.match(sh.textContent, /Add a credential/);
+    assert.deepEqual(sh.querySelectorAll("input").map((i) => i.getAttribute("name")), ["cred-name", "cred-ref", "cred-note", "cred-env", "cred-load"], "no field for a value");
+    assert.ok(!sh.querySelector('input[name="cred-load"]').checked, "loading is off by default");
+    sh.querySelector(".sheet-x").dispatchEvent(dom.makeEvent("click"));
+  } finally { p.bits.restore(); }
+  const V = await lib("lib/libraryView.js"), CV = await lib("lib/credentialsView.js");
+  const rows = CV.remoteRows({ id: "m1", name: "box" }, { ok: true, access: "read", entries: [{ name: "gh", manager: "1password" }, { name: "Bad Name" }] });
+  assert.deepEqual(rows.map((r) => [r.name, r.attachable, r.access, r.source]), [["gh", false, "read", "box"]]);
+  const s = V.librarySections({ skills: [], credentials: [], remoteCredentials: [{ id: "m1", name: "box", rows }] });
+  const grp = s.find((x) => x.key === "credentials@m1");
+  assert.equal(grp.title, "Credentials on box"); assert.equal(grp.group, "credentials");
+  assert.ok(!V.libraryTabs(s).some((t) => t.value === "credentials@m1"), "no tab of its own: it shows under Credentials");
+  assert.equal(V.inTab(grp, "credentials"), true);
 });

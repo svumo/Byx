@@ -74,3 +74,7 @@
   .hd .acts:has(.mm-q) { width: 100%; flex-wrap: nowrap; }
   .mm-q { flex: 1 1 auto; width: auto; min-width: 0; }
 }
+
+/* Library > Credentials in a note (ui/claudeMemory.js): its "credential: <name>" links, and the warning when a line looks like it holds a value */
+.mm-creds { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.mm-secret { margin-top: 6px; }

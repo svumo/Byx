@@ -6,9 +6,9 @@
 // every level at once from one GET, and the unit tests pin the two together.
 import { groupSessions } from "./group.js";
 
-export const TYPES = ["skill", "workflow", "memory", "project"];
-export const TYPE_LABEL = { skill: "Skills", workflow: "Workflows", memory: "Memory", project: "Projects" };
-export const TYPE_ONE = { skill: "skill", workflow: "workflow", memory: "memory", project: "project" };
+export const TYPES = ["skill", "workflow", "memory", "project", "credential"];      // credential: Library > Credentials (references only; v2/attachments.js)
+export const TYPE_LABEL = { skill: "Skills", workflow: "Workflows", memory: "Memory", project: "Projects", credential: "Credentials" };
+export const TYPE_ONE = { skill: "skill", workflow: "workflow", memory: "memory", project: "project", credential: "credential" };
 
 export const scopeOf = {
   everywhere: "everywhere",

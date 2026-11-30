@@ -6,6 +6,7 @@ const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const { createRoutes } = require("../http-kit");
 const { writeSecretFile } = require("../secure-file");
 const { loginKey, NOTIFY_DEFAULTS } = require("./settings");
+const MASK = require("../credential-mask");      // Library > Credentials: a value Byx loaded never goes into a notification as it is
 
 const KIND_PREF = { needs_you: "needsYou", failed: "failed", review: "review", finished: "anyFinish", link: "needsYou" };      // link: a Byx Desktop asks to link (v2/security.js); it waits on you, so the "needs you" choice covers it (build choice)
 const DEDUPE_MS = 60000, MAX_SUBS_PER_LOGIN = 10;
@@ -83,6 +84,7 @@ function createPush({ dataDir, getPrefs = () => ({ ...NOTIFY_DEFAULTS }), sender
   // Sends to every login whose prefs allow this kind. The same tag is not sent twice within a minute. -> { sent, failed, skipped? }
   async function notify({ kind, title, body = "", tag = "", url = "/v2/#/tasks/needs-you" } = {}) {
     const pref = KIND_PREF[kind]; if (!pref || !title) return { sent: 0, failed: 0, skipped: "bad notification" };
+    title = MASK.mask(String(title)); body = MASK.mask(String(body));
     const key = tag || kind + ":" + title, t = now();
     if (recent.has(key) && t - recent.get(key) < DEDUPE_MS) return { sent: 0, failed: 0, skipped: "duplicate" };
     for (const [k, at] of recent) if (t - at >= DEDUPE_MS) recent.delete(k);

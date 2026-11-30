@@ -8,6 +8,7 @@
 // session and the agent's process group, detach() only lets go of it (Byx stopping or restarting), and reattach() picks a running one up again after a restart.
 // Windows: the ConPTY (src/platform conptyMode) is Windows' own from build 26100, else node-pty's conpty.dll, whose start-up query the engine answers (conpty.ts).
 import { createRequire } from "node:module";
+import MASK from "../../credential-mask.js";
 import * as PLAT from "../platform/index.ts";
 import SCREEN from "../../v2/screen.js";
 import { fail } from "./text.ts";
@@ -56,12 +57,15 @@ export function createPtyRunner(o: PtyRunnerOpts) {
   const tmux = o.tmux || null;
   const conpty = o.conpty !== undefined ? o.conpty : (o.pty ? null : PLAT.conptyMode());
   const win = (o.platform || PLAT.name) === "win32";
-  function start(t: Term, file: string, args: string[], { cwd, env, label }: { cwd: string; env: Record<string, string>; label: string }): Pty {
+  // secretEnv: Library > Credentials' values for this one process (src/terminals/index.ts launch). With node-pty they are merged into the spawn's environment only here;
+  // with tmux they go to the pane over a one-time local socket (tmux.ts start), never into the launch file, the tmux command line or tmux's environment.
+  function start(t: Term, file: string, args: string[], { cwd, env, label, secretEnv }: { cwd: string; env: Record<string, string>; label: string; secretEnv?: Record<string, string> }): Pty {
     let p: Pty, dll = !tmux && conpty === "dll";
+    const secret = secretEnv && Object.keys(secretEnv).length ? secretEnv : null;
     try {
-      if (tmux) { const pane = tmux.start(t.id, t.sid, file, args, { cwd, env, cols: 120, rows: 36 }); p = tmux.attach(ptyLib!, pane, { cols: 120, rows: 36 }); }
+      if (tmux) { const pane = tmux.start(t.id, t.sid, file, args, { cwd, env, cols: 120, rows: 36, ...(secret ? { secretEnv: secret } : {}) }); p = tmux.attach(ptyLib!, pane, { cols: 120, rows: 36 }); }
       else {
-        const spawn = (dll: boolean | null) => ptyLib!.spawn(file, args, { name: "xterm-256color", cols: 120, rows: 36, cwd, env, ...(dll === null ? {} : { useConptyDll: dll }) });
+        const spawn = (dll: boolean | null) => ptyLib!.spawn(file, args, { name: "xterm-256color", cols: 120, rows: 36, cwd, env: secret ? { ...env, ...secret } : env, ...(dll === null ? {} : { useConptyDll: dll }) });
         // the DLL starts OpenConsole.exe from node-pty's folder; where that is blocked (a policy, an antivirus) the inbox ConPTY still runs the terminal
         try { p = spawn(conpty ? conpty === "dll" : null); }
         catch (e) { if (conpty !== "dll") throw e; o.log?.("terminal " + t.id + ": conpty.dll could not start it (" + (e as Error).message + "), using the ConPTY built into Windows"); p = spawn(false); dll = false; }
@@ -80,10 +84,20 @@ export function createPtyRunner(o: PtyRunnerOpts) {
     t.p = p; t.pid = p.pid > 0 ? p.pid : null;      // Windows: 0 at first, resolved by syncPid() in the next ticks
     if (!t.pid) { let n = 0; const retry = () => { if (t.p !== p) return; if (o.syncPid(t) || p.pid > 0 || ++n > 50) return; setTimeout(retry, 50); }; setTimeout(retry, 50); }
     if (t.screen) t.screen.dispose(); t.screen = (o.screen || SCREEN.createScreen)(cols, rows); t.cols = cols; t.rows = rows;      // same size as the PTY; resize() keeps them equal
-    if (seed) { t.buf = seed.length > MAX_BUF ? seed.slice(seed.length - MAX_BUF) : seed; t.screen!.write(seed); t.outTotal = (t.outTotal || 0) + seed.length; }
+    if (seed) { seed = MASK.mask(seed); t.buf = seed.length > MAX_BUF ? seed.slice(seed.length - MAX_BUF) : seed; t.screen!.write(seed); t.outTotal = (t.outTotal || 0) + seed.length; }
     const out = (d: string) => { if (t.screen) t.screen.write(d); t.lastOutAt = Date.now(); t.outTotal = (t.outTotal || 0) + d.length; t.buf += d; if (t.buf.length > MAX_BUF + BUF_SLACK) t.buf = t.buf.slice(t.buf.length - MAX_BUF); o.notify(t, { type: "out", data: d }); };
-    const da = answerDa ? createDaAnswer({ write: (d) => p.write(d), emit: out }) : null;
-    p.onData(da ? da.feed : out);
+    // Library > Credentials: a value Byx loaded is shown as "[credential <name>]" in the stream, the ring buffer and the screen alike (credential-mask.js). The end of a chunk
+    // that could be the start of a value waits for the next chunk (at most 300 ms when 4 or more characters of a value are held, else 40 ms), so a value cut in two by the
+    // PTY is still caught. No value known: the chunk goes straight on.
+    const sm = MASK.streamMasker(); let held: ReturnType<typeof setTimeout> | null = null;
+    const shown = (d: string) => {
+      if (!MASK.active() && !sm.pending()) { out(d); return; }
+      if (held) { clearTimeout(held); held = null; }
+      const now = sm.push(d); if (now) out(now);
+      if (sm.pending()) held = setTimeout(() => { held = null; const rest = sm.flush(); if (rest && t.p === p) out(rest); }, sm.heldLength() >= 4 ? 300 : 40);
+    };
+    const da = answerDa ? createDaAnswer({ write: (d) => p.write(d), emit: shown }) : null;
+    p.onData(da ? da.feed : shown);
     let ended = false;
     p.onExit((e) => {
       if (ended) return; ended = true;      // once per PTY: the Windows release below must not run the cleanup a second time

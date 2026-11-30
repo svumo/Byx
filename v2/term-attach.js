@@ -11,7 +11,8 @@
 const fs = require("fs"), path = require("path");
 
 const ID = /^t\d{1,8}$/;
-const KEY = /^(skill|workflow|memory|project)\0[^\x00-\x1f]{1,120}$/;
+const KEY = /^(skill|workflow|memory|project|credential)\0[^\x00-\x1f]{1,120}$/;
+const CV = /^[0-9a-f]{1,40}$/;      // cv: a short hash of the credential note the chat was last given (v2/attach-notes.js), so an edit to an entry it uses is told once
 // What applies to a chat is the union of its own scope, its project's and everywhere's, and attachments.js keeps up to 500 items in each: 3 x 500, so the
 // baseline can hold all of it. A cap below that would cut the baseline short and make every restart announce the cut items as newly attached.
 const MAX_KEYS = 1500;
@@ -20,7 +21,8 @@ const cleanRec = (r) => {
   if (!r || typeof r !== "object" || !Array.isArray(r.keys)) return null;
   const keys = [...new Set(r.keys.filter((k) => typeof k === "string" && KEY.test(k)))].slice(0, MAX_KEYS);
   const project = typeof r.project === "string" && r.project && r.project.length <= 80 && !/[\x00-\x1f]/.test(r.project) ? r.project : null;
-  return r.fresh === true ? { project, keys: [], fresh: true } : { project, keys };     // fresh: nothing has been told to this chat yet; the record only remembers its project
+  const cv = typeof r.cv === "string" && CV.test(r.cv) ? { cv: r.cv } : {};
+  return r.fresh === true ? { project, keys: [], fresh: true } : { project, keys, ...cv };     // fresh: nothing has been told to this chat yet; the record only remembers its project
 };
 
 function createTold({ file, log = () => {} }) {
@@ -37,7 +39,7 @@ function createTold({ file, log = () => {} }) {
     try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(tmp, JSON.stringify(data, null, 2)); fs.renameSync(tmp, file); }
     catch (e) { log("term attach: could not save " + file + ": " + e.message); try { fs.unlinkSync(tmp); } catch { /* nothing to clean */ } }
   };
-  const copy = (r) => (r.fresh ? { project: r.project, keys: [], fresh: true } : { project: r.project, keys: r.keys.slice() });
+  const copy = (r) => (r.fresh ? { project: r.project, keys: [], fresh: true } : { project: r.project, keys: r.keys.slice(), ...(r.cv ? { cv: r.cv } : {}) });
   return {
     get: (id) => (data[id] ? copy(data[id]) : null),
     has: (id) => !!data[id],

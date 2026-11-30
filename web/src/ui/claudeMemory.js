@@ -16,7 +16,14 @@ import { featureOn } from "../lib/features.js";
 import { typeLabel, filterNotes, noteCountText, sizeText, isDirty, slugFile, newNoteText, failText, TYPE_LABEL,
   orderHubs, hubLabel, isEverywhere, noteTitle, savedLine, agoText, lineDiff, diffChanged, conflictText, isConflict, whenText, STACK_BELOW } from "../lib/memoryData.js";
 
+import { credentialLinks, secretHints, prefillFrom } from "../lib/credentialsView.js";
+import { byxText } from "../lib/brand.js";
+
 const SUB = "What every chat reads, per project. Saving never overwrites a note that changed underneath you.";
+// Library > Credentials from a note: "credential: <name>" opens that entry in the Library; a line that looks like it holds a value gets a warning and "Turn this into a
+// credential", which opens a new entry with a name and a note (never the value). The note itself is never changed automatically. (ui/library.js reads the hand-off.)
+const LIB_HANDOFF = "byx.v2.lib.handoff";
+const toLibrary = (what) => { try { sessionStorage.setItem(LIB_HANDOFF, JSON.stringify(what)); } catch { /* no storage: the Library opens on its own tab */ } location.hash = "#/library"; };
 const norm = (t) => String(t).replace(/\r\n/g, "\n").replace(/\n?$/, "\n");
 const wide = () => { try { return typeof matchMedia === "function" && matchMedia("(min-width: " + STACK_BELOW + "px)").matches; } catch { return false; } };
 
@@ -214,6 +221,19 @@ export function createClaudeMemory() {
     return h("div", { class: "card det mm-edcard" }, ...kids);
   }
 
+  // Under the note: its credential links, and the warning when a line looks like it holds a value (Library > Credentials).
+  function credentialBits(title) {
+    const out = [], links = credentialLinks(note.text), hints = secretHints(note.text);
+    if (links.length) out.push(h("div", { class: "mm-creds" }, h("span", { class: "muted mm-small" }, "Credentials:"),
+      ...links.map((n) => h("button", { class: "linkbtn mm-small", type: "button", title: "Open " + n + " in Library > Credentials", onClick: () => toLibrary({ select: n }) }, "credential: " + n))));
+    if (hints.length) {
+      const first = hints[0], where = hints.map((x) => "line " + x.line).slice(0, 4).join(", ") + (hints.length > 4 ? " and more" : "");
+      out.push(h("div", { class: "mm-secret" }, banner("need", "This note may hold a secret value (" + first.kind + ", " + where + ").",
+        byxText("Notes are read by every chat and kept in git. Keep the value in your password manager and write credential: <name> here instead. Byx never edits the note for you."),
+        [h("button", { class: "btn sm", type: "button", onClick: () => toLibrary({ prefill: prefillFrom(first, title) }) }, "Turn this into a credential")])));
+    }
+    return out;
+  }
   function editorCard() {
     const n = (notes || []).find((x) => x.file === note.file);
     const title = note.isNew ? noteTitle({ name: newForm.name, file: note.file }) : noteTitle(n || { file: note.file });
@@ -233,6 +253,7 @@ export function createClaudeMemory() {
       if (comparing && conflict.theirs) { kids.push(h("span", { class: "muted mm-small" }, "From the saved text (-) to yours (+)")); kids.push(diffView(lineDiff(conflict.theirs.text, note.text))); }
     }
     kids.push(area);
+    kids.push(...credentialBits(title));
     const meta = note.isNew ? "New note, not saved yet" : hist && hist.length ? savedLine(hist, ago) : note.updatedAt ? "Saved " + agoText(ago, note.updatedAt) : "";
     kids.push(h("div", { class: "mm-meta" }, h("span", { class: "muted mm-small" }, meta + (note.isNew ? "" : (meta ? " · " : "") + sizeText(new Blob([note.text]).size))),
       hist && hist.length > 1 ? h("button", { class: "linkbtn mm-small", type: "button", onClick: () => { histOpen = true; viewing = null; draw(); } }, "Restore") : null));

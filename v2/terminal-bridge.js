@@ -207,7 +207,7 @@ function createBridge(o) {
   const lockTail = new Map();           // terminal id -> the last queued submit
   const serial = (id, fn) => { const run = (lockTail.get(id) || Promise.resolve()).catch(() => {}).then(fn); const tail = run.catch(() => {}); lockTail.set(id, tail); tail.then(() => { if (lockTail.get(id) === tail) lockTail.delete(id); }); return run; };
   const hasConversation = (t) => (t.turns || 0) > 0 || hasTranscript(t);
-  const notes = createAttachNotes({ terms, attachments, told, bcast, log, now, projectOf, hasConversation, typingQuietMs, noteDelayMs,
+  const notes = createAttachNotes({ terms, attachments, told, bcast, log, now, projectOf, hasConversation, typingQuietMs, noteDelayMs, credentialNote: o.credentialNote || null,      // credentialNote(names): Library > Credentials' note (credentials.js chatNote over this machine's list)
     blocked: (t) => restarts.busy(t.id) || lockTail.has(t.id) });     // something else is typing into the terminal
   const { isChat, chats, attachmentsChanged, pendingNotes } = notes;
 
@@ -250,7 +250,7 @@ function createBridge(o) {
   // ---- HTTP (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed): src/terminals/bridge/http.ts
   const { handleApi } = createHttp({ dataDir, files, hasChat: (id) => !!terms.get(id), summaries, capacity, accountRows, modeList, snapshot, BridgeError });
 
-  return { start, stop, tick, chats, attachmentsChanged, pendingNotes, handleWs, handleApi, snapshot, summaries, continueSynced: syncedOnce, _W: W, _told: told, _parseDialog: parseDialog };
+  return { start, stop, tick, chats, attachmentsChanged, credentialsChanged: notes.credentialsChanged, projectFor: notes.projectFor, pendingNotes, handleWs, handleApi, snapshot, summaries, continueSynced: syncedOnce, _W: W, _told: told, _parseDialog: parseDialog };
 }
 
 module.exports = { createBridge, allowedFolder, parseDialog, pickOption, screenText, failureOf, classify };

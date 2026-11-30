@@ -85,7 +85,8 @@ export function createCreate(d: CreateDeps) {
     files = images.saveImages("new", null, checked);
     try {
       if (m.worktree) { wt = await makeWorktree(cwd, m.worktree); cwd = wt.cwd; }
-      try { t = terms.create({ cwd, name: m.name ? String(m.name).slice(0, 60) : m.project && m.project !== "~" ? String(m.project) : undefined, model: m.model, permissionMode: m.permissionMode || "default", account, source: "ui" }); }
+      // credHint: the project and this chat's own ticks, which are saved only once it has an id, so Library > Credentials can load what applies at its very first start
+      try { t = terms.create({ cwd, name: m.name ? String(m.name).slice(0, 60) : m.project && m.project !== "~" ? String(m.project) : undefined, model: m.model, permissionMode: m.permissionMode || "default", account, source: "ui", credHint: { project, attach } }); }
       catch (e) { throw bad(String((e && (e as Error).message) || e).slice(0, 300), e && (e as Any).noRetry ? "bad_request" : "failed"); }
       log("terminal bridge: new " + t.id + " " + cwd + (wt ? " (worktree " + wt.branch + ")" : ""));
       // This chat's own ticks, always written (an empty list too): a terminal id that is reused after a removal must not inherit the old chat's ticks.

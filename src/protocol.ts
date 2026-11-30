@@ -23,7 +23,7 @@
 
 export const WS_MAX_PAYLOAD = 12 << 20;            // /ws: pictures go over it (v2_term_send, v2_term_create, v2_term_attach_image)
 export const TERM_WS_MAX_PAYLOAD = 128 << 10;      // /term-ws: keystrokes and resizes only
-export const PROTOCOL_LEVEL = 5;                  // 1: the first level (hello, device pairing); 2: Sync (Sync tokens, the sync routes); 3: v2_term_create signIn (a sign-in terminal; an older engine ignores it and opens a plain chat) and files in chat messages (files on v2_term_send / v2_term_create; an older engine ignores them); 4: v2_sidebar_archived (an older engine sends none: a linked Byx Desktop reads the Archived list at each connection); 5: queued / answered on the v2_term_ack of a model or mode change (an older client ignores them)
+export const PROTOCOL_LEVEL = 6;                  // 1: the first level (hello, device pairing); 2: Sync (Sync tokens, the sync routes); 3: v2_term_create signIn (a sign-in terminal; an older engine ignores it and opens a plain chat) and files in chat messages (files on v2_term_send / v2_term_create; an older engine ignores them); 4: v2_sidebar_archived (an older engine sends none: a linked Byx Desktop reads the Archived list at each connection); 5: queued / answered on the v2_term_ack of a model or mode change (an older client ignores them); 6: credentialNotes on a chat's summary (Library > Credentials; an older client shows none)
 export const MIN_CLIENT_LEVEL = 1;                // the oldest client level this engine serves
 
 /** What GET /api/hello and the first /ws message carry. features: what this engine offers beyond the level ("pairing": the device routes below, Servers only; "sync": the sync routes, unless BYX_SYNC=0). */
@@ -85,6 +85,8 @@ export interface TermSummary {
   browserRestart?: boolean;
   /** The memory watchdog: it uses 80 % of its limit (BYX_WATCHDOG_RSS_MAX) or more, in bytes. Only while it runs. */
   memWarn?: { rss: number; max: number } | null;
+  /** Library > Credentials: a credential that should have been loaded into its environment at its last start and was not, one line each ("Credential x was not loaded: why"). Never a value. */
+  credentialNotes?: string[];
 }
 /** How many terminals run now, of how many may (BYX_MAX_TERMINALS), whether they run under tmux, and whether new chats are refused for critical memory pressure. */
 export interface TermCapacity { running: number; max: number; tmux?: boolean; memoryLow?: boolean }

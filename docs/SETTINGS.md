@@ -29,7 +29,7 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 |---|---|---|
 | `BYX_DATA` | Where Byx keeps its own state (config, terminals, settings, push keys, audit log, provider keys). Setting it on an install that already has data starts empty from the new folder; copy the old files first | `data/` next to `server.js`. On Linux, when that folder does not exist: `$XDG_STATE_HOME/byx` (`~/.local/state/byx`). On macOS: `~/Library/Application Support/byx` |
 | `BYX_PROJECTS` | The first project folder: its git repos are offered as projects. More folders, and single repos kept elsewhere, are added in Settings › Project folders (kept in `<data>/project-folders.json`); when this variable is set it stays first there and cannot be removed. Each folder is looked into two levels deep (`<folder>/<repo>`, and `<folder>/<group>/<repo>` when the group is not a repo itself), never into `node_modules`, dot folders or the home folder's `Library`, `Music`, `Pictures` and `Movies`. Without this variable, the guess below is the first folder until you change the list | `~/Documents/github`. On Linux: `~/projects`, else `~/src`, else `~/Documents/github`, else the home folder. On macOS: `~/Developer`, else `~/projects`, `~/src`, `~/code`, `~/github`, `~/Documents/github` (protected by macOS, see [macos.md](macos.md#1-where-your-repos-should-live)), else the home folder |
-| `BYX_LIBRARY` | Library folder (skills, commands, agents, MCP definitions, plugins), read-only | `~/byx-library` |
+| `BYX_LIBRARY` | Library folder (skills, commands, agents, MCP definitions, plugins), read-only. Library › Credentials keeps this machine's credential list in `<library>/credentials.json` (references only, owner-only; see [Credentials](#credentials)) | `~/byx-library` |
 | `BYX_MEMORY` | Memory notes folder (one folder per project, one `.md` per note) | `~/byx-memory` |
 | `BYX_SHARED` | Folder for Settings → Accounts → Share my setup (`instructions.md`, `skills/`, `commands/`, `agents/`) | `~/.byx/shared` |
 | `BYX_MCP` | MCP servers file (an `mcpServers` map, same shape as Claude Code's `.mcp.json`) | `~/.byx/mcp.json` |
@@ -38,6 +38,25 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 | `BYX_SESSIONS_DIR` | A folder of earlier chat transcripts (`.jsonl`) to list read-only. Nothing in Byx writes there | `~/.byx/sessions` |
 | `BYX_WT_ROOT` | Where git worktrees made for a chat would go (the Worktree option on the new-chat screen is switched off in this release) | `~/byx-worktrees` |
 | `BYX_CHANGELOG` | A `changelog.json` for the What's new page (written by `scripts/gen-changelog.js`); without one the page uses its built-in list | none |
+
+## Credentials
+
+Library › Credentials lists the secrets a chat may use as **references** into a password manager, never values. One entry: a name (a slug, unique on this machine), the manager, the reference, an optional note, where it applies (the Library's usual ticks: everywhere, a project, a chat), and optionally an environment variable name with **Load into the chat's environment** (off by default).
+
+| Manager | Reference | How Byx reads it (only with loading on) | Signed in? |
+|---|---|---|---|
+| 1Password | `op://vault/item/field` | `op read <ref>` | `op whoami` |
+| Dashlane | the item's title, or `dl://<id>/<field>` | `dcli password <title> --output console`, or `dcli read <ref>` | `dcli accounts whoami` |
+| Bitwarden | the item's name or id | `bw get password <item>` (needs `BW_SESSION` in Byx's environment) | `bw status` (unlocked) |
+| Doppler | `doppler://<project>/<config>/<SECRET>` (one secret, never a whole config) | `doppler secrets get <SECRET> --plain -p <project> -c <config>` | `doppler me` |
+| Environment variable | a variable name | its value in Byx's own environment (never one of Byx's own `BYX_*` settings) | n/a |
+| Other | a free-text hint | never read | n/a |
+
+- **Where:** `<library>/credentials.json` (`BYX_LIBRARY`, default `~/byx-library`), owner-only. Each machine has its own list; nothing is copied between machines. A Byx Desktop linked to a Server shows that Server's list read only under the Server's group (a Read only device sees the names and managers only); chats on that Server use the Server's list, and the Desktop never sends its own.
+- **Signing the managers in:** Byx never stores or asks for a manager's own login. Sign the CLI in on the machine, or on a headless server put its token in Byx's environment yourself (the systemd unit or the launchd plist): `OP_SERVICE_ACCOUNT_TOKEN` (1Password service account), `DOPPLER_TOKEN` (a Doppler service token), `BW_SESSION` (Bitwarden), `DASHLANE_SERVICE_DEVICE_KEYS` (Dashlane). The page shows each manager as signed in, not signed in or not installed (cheap checks, kept 30 s, **Check again**).
+- **What a chat gets:** a short note when it starts and whenever the list or the ticks change: the names, references and the one-line read command, and the rule "use values only inside commands (`op run --`, `$(op read …)` piped into the tool); never print a value". Never a value.
+- **Load into the chat's environment:** with it on, when a chat the credential applies to starts or resumes, Byx reads the value with the manager's CLI on the machine the chat runs on (no cache, 10 s limit each; Byx waits for it) and puts it only into that chat process's environment as the variable you named. Not into tmux's environment, the launch file, `terminals.json`, a log, Sync or any other machine. A value shorter than 4 characters is refused (too short to hide). The variable may not be one the chat itself relies on (`PATH`, `HOME`, `LD_*`, `NODE_OPTIONS`, `ANTHROPIC_*`, `CLAUDE_*`, `BYX_*` and the like), and two entries may not fill the same variable. If a value cannot be read (not signed in, no such item, the CLI missing), the chat starts anyway with a one-line note naming the credential and why.
+- **Masking:** every value Byx loaded is shown as `[credential <name>]` wherever Byx shows or sends text: the chat's items, the Terminal tab's stream, Sync records, the log, push and native notifications. Claude Code's own transcript file on disk may still hold a value Claude printed.
 
 ## Programs
 

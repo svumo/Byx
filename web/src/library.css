@@ -100,3 +100,10 @@
   .lt-p { padding-left: 0; }
   .lt-fold { width: 44px; height: 44px; margin-right: -8px; }
 }
+
+/* Library > Credentials (ui/credentials.js): a manager's state, and the "Load into the chat's environment" switch on one line with its box */
+.cred-st { font-size: 12px; }
+.cred-st.ok { color: var(--live); }
+.cred-st.warn { color: var(--warn); }
+.cred-st.muted { color: var(--tx3); }
+.fl.cred-load { display: flex; align-items: center; gap: 8px; }

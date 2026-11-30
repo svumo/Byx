@@ -14,6 +14,8 @@
 import cp from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import childEnv from "../../child-env.js";
 import SF from "../../secure-file.js";
@@ -225,13 +227,47 @@ export function createTmux(o: TmuxOpts) {
     run(args);
   }
 
-  /** Start the agent in a new session (or find the one already there). The launch file is owner-only and the pane removes it before anything else runs. */
-  function start(id: string, sid: string, file: string, args: string[], s: { cwd: string; env: Record<string, string>; cols: number; rows: number }): Pane {
+  /**
+   * Library > Credentials: the values a chat starts with never touch the disk, the tmux command line or tmux's environment. Byx opens a one-time local socket (owner-only folder,
+   * a random name) and writes only its address and a random token into the launch file; the pane (tmux-exec.js) connects, sends the token, gets the values once and adds them to
+   * the agent's own environment. A wrong token gets nothing; after one hand-over, or 30 s, the socket is closed and removed. Byx cannot answer before start() returns (it runs
+   * synchronously): the pane waits for the answer, then starts the agent with or without them.
+   */
+  function handOver(id: string, values: Record<string, string>): { sock: string; token: string } | null {
+    const rand = crypto.randomBytes(9).toString("hex"), token = crypto.randomBytes(32).toString("hex");
+    let sock = path.join(o.dataDir, id + ".cred." + rand + ".sock");
+    if (Buffer.byteLength(sock) >= sunPathMax(o.platform) - 1) sock = path.join(os.tmpdir(), "byx-cred-" + rand + ".sock");      // the token still guards it there
+    const want = Buffer.from(token);
+    let done = false;
+    const srv = net.createServer((c) => {
+      let got = "";
+      c.setTimeout(10000, () => c.destroy());
+      c.on("error", () => { /* the pane went away */ });
+      c.on("data", (d) => {
+        got += String(d); if (got.length > 200) { c.destroy(); return; }
+        const nl = got.indexOf("\n"); if (nl < 0) return;
+        const have = Buffer.from(got.slice(0, nl));
+        if (done || have.length !== want.length || !crypto.timingSafeEqual(have, want)) { c.destroy(); return; }
+        done = true; c.end(JSON.stringify(values) + "\n"); close();
+      });
+    });
+    const timer = setTimeout(() => { if (!done) log("terminals: " + id + ": its credentials were not collected within 30 s (the agent started without them)"); close(); }, 30000);
+    if (timer.unref) timer.unref();
+    function close() { clearTimeout(timer); try { srv.close(); } catch { /* closed */ } try { fs.unlinkSync(sock); } catch { /* gone */ } }
+    srv.on("error", (e) => { log("terminals: " + id + ": the credential hand-over socket failed (" + (e as Error).message + "); the agent starts without them"); close(); });
+    try { srv.listen(sock); } catch (e) { log("terminals: " + id + ": no credential hand-over socket (" + (e as Error).message + ")"); close(); return null; }
+    srv.unref();
+    return { sock, token };
+  }
+
+  /** Start the agent in a new session (or find the one already there). The launch file is owner-only and the pane removes it before anything else runs. secretEnv: handOver above. */
+  function start(id: string, sid: string, file: string, args: string[], s: { cwd: string; env: Record<string, string>; cols: number; rows: number; secretEnv?: Record<string, string> }): Pane {
     const name = "byx-" + id;
     if (alive(name)) { const p = pane(name); if (p) { log("terminals: " + name + " is already running in tmux; attaching to it instead of starting it again"); return p; } }
     const spec = path.join(o.dataDir, id + ".launch." + process.pid + "." + Date.now().toString(36) + ".json");
     const scope = o.scope ? { unit: "byx-agent-" + socket + "-" + id + "-" + Date.now().toString(36) + ".scope", slice: "byx-terminals.slice", memoryMax: memMax(o.agentMemoryMax) } : null;
-    SF.writeSecretFile(spec, JSON.stringify({ file, args, cwd: s.cwd, env: s.env, scope }));
+    const secrets = s.secretEnv && Object.keys(s.secretEnv).length ? handOver(id, s.secretEnv) : null;
+    SF.writeSecretFile(spec, JSON.stringify({ file, args, cwd: s.cwd, env: s.env, scope, ...(secrets ? { secrets } : {}) }));
     try { newSession(["new-session", "-d", "-s", name, "-x", String(s.cols), "-y", String(s.rows), "-c", s.cwd, "--", process.execPath, "--no-warnings", EXEC, spec]); }
     catch (e) { try { fs.unlinkSync(spec); } catch { /* the pane took it */ } throw new Error("tmux could not start the session: " + String((e as { stderr?: string }).stderr || (e as Error).message).trim().split("\n")[0]); }
     const p = pane(name); if (!p) { try { fs.unlinkSync(spec); } catch { /* gone */ } throw new Error("the tmux session ended at once (the program could not start)"); }

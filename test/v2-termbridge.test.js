@@ -245,7 +245,7 @@ test("create: account checked, folder only from a registered project or home, wo
   await err({ project: "probe", account: "root" }, "unknown_account"); await err({ project: "nope", account: "spare" }, "bad_request"); await err({ cwd: OUTSIDE, account: "spare" }, "bad_request"); await err({ account: "spare" }, "bad_request");
   const [c1] = await r.ask({ type: "v2_term_create", project: "probe", account: "work", model: "sonnet", permissionMode: "acceptEdits", name: "Fix it", text: "start here", rid: 4 }, "v2_term_created");
   assert.equal(c1.rid, 4); assert.equal(c1.terminal.id, "t2"); assert.equal(c1.terminal.account, "work"); assert.equal(c1.worktree, null);
-  assert.deepEqual(r.calls.create[0], { cwd: at("projects", "example-app"), name: "Fix it", model: "sonnet", permissionMode: "acceptEdits", account: "work", source: "ui" });
+  assert.deepEqual(r.calls.create[0], { cwd: at("projects", "example-app"), name: "Fix it", model: "sonnet", permissionMode: "acceptEdits", account: "work", source: "ui", credHint: { project: "probe", attach: [] } });      // credHint: the launch reads its credentials from it (Library > Credentials)
   assert.ok(await until(() => r.calls.submit.length === 1)); assert.deepEqual(r.calls.submit[0], ["t2", "start here"]); assert.deepEqual(r.calls.ready, ["t2"]);
   await r.ask({ type: "v2_term_create", cwd: at("projects", "example-app", "sub", "dir"), account: "spare" }, "v2_term_created"); assert.equal(r.calls.create[1].cwd, path.resolve(at("projects", "example-app", "sub", "dir")));
   await r.ask({ type: "v2_term_create", project: "~", account: "" }, "v2_term_created"); assert.equal(r.calls.create[2].cwd, HOMEP); assert.equal(r.calls.create[2].account, "default", "default account when none is given");

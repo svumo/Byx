@@ -49,7 +49,8 @@ const HOME = DIRS.home;
 const clients = new Set();
 // The desktop profile: the shell's own sockets (desktop/src-tauri/src/notify.rs, gate fromShell), the ones that turn a v2_notify into a native notification. The webview ignores v2_notify.
 const shellClients = new Set();
-const bcastTo = (set, o) => { const s = JSON.stringify(o); let n = 0; for (const c of set) if (c.readyState === 1) { c.send(s); n++; } return n; };      // -> how many sockets it reached
+const MASK = require("./credential-mask");      // Library > Credentials: a value Byx loaded for a chat leaves this process as "[credential <name>]" (credential-mask.js)
+const bcastTo = (set, o) => { const s = MASK.mask(JSON.stringify(o)); let n = 0; for (const c of set) if (c.readyState === 1) { c.send(s); n++; } return n; };      // -> how many sockets it reached
 const bcast = (o) => bcastTo(clients, o);
 const bcastLogin = (login, o) => bcastTo([...clients].filter((c) => c.byxLogin === String(login || "").toLowerCase()), o);      // only that login's sockets (a paired device's are its owner's): v2_sidebar_archived
 const ACC = require("./accounts");                       // the accounts a terminal can be started on (accounts.js): BYX_ACCOUNTS, data/accounts.json, or one default account on ~/.claude
@@ -117,6 +118,8 @@ const SERVERS = createServers({
 });
 // Read-only list of skills, prompts and other items kept in a library folder (library.js): BYX_LIBRARY, default ~/byx-library. Shown in the Library page.
 const LIBRARY = createLibrary(process.env.BYX_LIBRARY || path.join(HOME, "byx-library"));
+// Library > Credentials (credentials.js): references into a password manager, never values, in <library>/credentials.json (owner-only). Each machine has its own list.
+const CREDS = require("./credentials").createCredentialStore({ file: path.join(LIBRARY.root, "credentials.json"), log: LOG.scoped("credentials") });
 let libCache = { at: 0, v: null };
 const libScan = () => { if (Date.now() - libCache.at > 10000) libCache = { at: Date.now(), v: LIBRARY.scan() }; return libCache.v; };
 // Git repos under the project folders (Settings › Project folders, project-folders.js), offered as projects in the new-chat picker and the Projects tab.
@@ -150,7 +153,9 @@ const LIVEBROWSER = require("./v2/livebrowser").createLiveBrowser({
 });
 // A chat's address and key for it are in an owner-only file (file), rewritten once listening: a chat tmux kept alive across a restart then reaches this Byx (B13). Port 0 is no address yet.
 const TERMS = createTerminals({ browserMcp: (id, file) => LIVEBROWSER.mcpFor(id, { url: () => boundPort ? "http://127.0.0.1:" + boundPort : "", file, script: path.join(__dirname, "scripts", "browser-mcp.js") }), browserForget: (id) => LIVEBROWSER.forget(id), dataDir: TERMS_DIR, imagesDir: imagesDirOf(DATA), env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
-  sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; return r && r.kind === "api" ? [] : later("shared").mcpFlags(c.kind, c.id); } });
+  sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; return r && r.kind === "api" ? [] : later("shared").mcpFlags(c.kind, c.id); },
+  // Library > Credentials: at a chat's start and resume, the values of the credentials that apply to it with "Load into the chat's environment" on (v2/index.js credentialEnv)
+  credentials: (t, x) => (built.v2 ? built.v2.credentialEnv(t, x) : null) });
 built.terms = TERMS;
 // Settings > Accounts (v2/account-store.js): add, rename and remove the logins of Claude Code, Copilot and Codex. Writes data/accounts.json, then rebuilds the table.
 const ACCOUNT_STORE = require("./v2/account-store").createAccountStore({ home: HOME, env: process.env, busy: (id) => TERMS.list().some((t) => t.account === id && t.live),
@@ -283,7 +288,8 @@ const V2 = require("./v2").createV2({
   // only the shell shows it: with no shell socket open (it is reconnecting) it was not delivered, so push.js does not hold back its repeat
   pushSender: PROFILE === "desktop" ? (_sub, payload) => { if (!bcastTo(shellClients, { type: "v2_notify", ...JSON.parse(payload) })) throw Object.assign(new Error("the app's notification connection is not open"), { code: "no_window" }); } : null,
   sysStats: SYS,                                                                         // Settings > Server usage (/api/v2/server-usage, v2_server_usage_sub)
-  mcpFile: MCP_FILE, worktreeRoot: WT_ROOT,                                               // Library > MCP and the chats' worktrees: DIRS.own unless BYX_MCP / BYX_WT_ROOT say otherwise
+  mcpFile: MCP_FILE, worktreeRoot: WT_ROOT,
+  credentials: CREDS, deviceScope: (req) => GATE.deviceScope(req),                        // Library > Credentials (/api/v2/credentials): this machine's list, references only; a Read only device sees the names                                               // Library > MCP and the chats' worktrees: DIRS.own unless BYX_MCP / BYX_WT_ROOT say otherwise
   log: LOG.scoped("v2"),
 });
 built.v2 = V2;
@@ -295,7 +301,7 @@ built.v2 = V2;
 //   5. ROUTES below, top to bottom: the first entry whose path matches answers (src/http/router.ts). The last entry takes every path.
 // Body limits are set where each body is read; a wrong method is answered as the entry says (a JSON 405, an empty 405, or the next entry).
 const VERSION = frontVersion(PUB);      // the front-end's version, once at startup (src/http/version.ts); a deploy restarts the server and so changes it
-const sendList = (res, status, o) => { res.statusCode = status; res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("X-Content-Type-Options", "nosniff"); return res.end(JSON.stringify(o)); };
+const sendList = (res, status, o) => { res.statusCode = status; res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("X-Content-Type-Options", "nosniff"); return res.end(MASK.mask(JSON.stringify(o))); };
 // The protocol hello (src/protocol.ts): this engine's protocol level, the oldest client level it serves, the Byx version and its features. The same on /ws (its first message).
 // name (a Server only): its own name, the host name's first label, so a linked Byx Desktop labels it as the Server calls itself (lib/linkedServers.js helloName). An extra field, so no new level.
 const HELLO = { ...PROTOCOL_HELLO({ version: require("./package.json").version, features: PAIRED ? ["pairing", ...(SYNC_ENV_OFF ? [] : ["sync"])] : [] }), ...(PAIRED && String(PLAT.hostname() || "").split(".")[0] ? { name: String(PLAT.hostname()).split(".")[0].slice(0, 60) } : {}) };

@@ -3,12 +3,12 @@
 //
 // Stored as one JSON object  { "<scope>": [ { type, id, mode } ] }  where
 //   scope = "everywhere" | "project:<project name>" | "chat:<session file path, or the live id until the file is known>"
-//   type  = "skill" | "workflow" | "memory" | "project"
+//   type  = "skill" | "workflow" | "memory" | "project" | "credential"      (credential: a Library > Credentials entry by name, credentials.js; references only)
 //   mode  = "on" | "off"      ("off" excludes something a broader scope switched on)
 // The CLOSEST scope wins: chat > project > everywhere. Everything in here is pure except the Store (one small file, written atomically).
 const fs = require("fs"), path = require("path");
 
-const TYPES = ["skill", "workflow", "memory", "project"];
+const TYPES = ["skill", "workflow", "memory", "project", "credential"];
 const MODES = ["on", "off"];
 const SCOPE_RE = /^(everywhere|project:[^\x00-\x1f]{1,80}|chat:[^\x00-\x1f]{1,300})$/;
 const ID_RE = /^[^\x00-\x1f]{1,120}$/;
@@ -116,7 +116,7 @@ function preamble(resolved, catalog = {}) {
   if (!on.length) return "";
   const by = {};
   for (const r of on) (by[r.type] = by[r.type] || []).push(catalog[r.type + "\0" + r.id] || r.id);
-  const label = { skill: "skills", workflow: "workflows", memory: "memory", project: "projects" };
+  const label = { skill: "skills", workflow: "workflows", memory: "memory", project: "projects", credential: "credentials" };
   const bits = TYPES.filter((t) => by[t]).map((t) => label[t] + ": " + by[t].join(", "));
   return ("[Byx] Attached to this chat. " + bits.join("; ") + ". Use the attached skills when they fit the task.").slice(0, 700);
 }

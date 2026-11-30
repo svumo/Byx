@@ -84,6 +84,12 @@ export interface TerminalsOpts {
   tmux?: boolean;
   /** the live browser's grant for one terminal (terminals.js) */
   browserGrant?: BrowserGrant | null;
+  /**
+   * Library > Credentials (credentials.js through v2/index.js credentialEnv): at a chat's start and resume only, the values of the credentials that apply to it with
+   * "Load into the chat's environment" on, read now with the manager's CLI. They go into that one process's environment (pty-runner.ts secretEnv) and nowhere else: not the
+   * launch file, not terminals.json, not a log. notes: one line for each that could not be read (the chat starts anyway). hint: what a new chat brings with it (create()).
+   */
+  credentials?: ((t: Term, x: { resume: boolean; hint: { project?: string | null; attach?: unknown[] } | null }) => { env?: Record<string, string>; notes?: string[] } | null) | null;
   /** the live browser forgets a chat's key file (v2/livebrowser.js forget): called when the chat exits or is removed */
   browserForget?: ((id: string) => void) | null;
   /** the memory watchdog (capacity.ts memoryVerdict): the process table and the kernel's pressure level (default the platform's; a test with its own pty gets
@@ -134,6 +140,7 @@ export function createTerminals(o: TerminalsOpts) {
     try { return fs.statSync(f).isFile() ? f : null; } catch { return null; }
   }
   const store = createSessionStore({ dataDir, stateFile, log, transcriptOf: claudeTranscript });
+  const credHints = new Map<string, { project?: string | null; attach?: unknown[] }>();      // a new chat's project and own ticks until its first launch has read them (Library > Credentials); memory only
   // ---- the tmux backend (tmux.ts): Linux and macOS, never with a test's own pty, and only for the one Byx that holds the instance lock of this data folder
   let tmux: Tmux | null = null, instance: { release(): void } | null = null, inSlice = false;
   if (!o.pty && o.tmux !== false) {
@@ -178,7 +185,7 @@ export function createTerminals(o: TerminalsOpts) {
 
   const info = (t: Term) => { const x = glue.runningOutside(t); return { id: t.id, name: t.name, cwd: t.cwd, status: t.status, needsInput: t.needsInput, model: t.model, permissionMode: t.permissionMode, account: t.account, pid: t.p ? (t.p.pid > 0 ? t.p.pid : t.pid) || null : null, source: t.source,
     createdAt: t.createdAt, lastActiveAt: t.lastActiveAt, turns: t.turns, sid: t.sid, exitCode: t.exitCode, error: t.lastError, live: !!t.p, needsLogin: !!t.needsLogin && !signedInNow(t.account), ...(t.signedInAt ? { signedInAt: t.signedInAt } : {}),
-    outside: x ? { pid: x.pid, account: x.account, since: x.startedAt } : null, ...(t.closedIdle ? { closedIdle: t.closedIdle } : {}), ...(t.memWarn && t.p ? { memWarn: t.memWarn } : {}), ...(t.browserRestart && t.p ? { browserRestart: true } : {}) }; };
+    outside: x ? { pid: x.pid, account: x.account, since: x.startedAt } : null, ...(t.closedIdle ? { closedIdle: t.closedIdle } : {}), ...(t.memWarn && t.p ? { memWarn: t.memWarn } : {}), ...(t.browserRestart && t.p ? { browserRestart: true } : {}), ...(t.credNotes && t.credNotes.length ? { credentialNotes: t.credNotes.slice() } : {}) }; };
   const notify = (t: Term, msg: Msg) => { for (const s of t.subs) { try { s(msg); } catch {} } };
 
   const status = createStatus({ get, agentOf, notify, info, persist, log });
@@ -342,7 +349,14 @@ export function createTerminals(o: TerminalsOpts) {
     if (l.browserEnv) Object.assign(env, l.browserEnv);
     t.launchedAt = Date.now();
     ag.finish(t, env, l);
-    runner.start(t, bins[ag.kind]!, args, { cwd: t.cwd, env, label: ag.label });
+    // Library > Credentials: the values are read now (no cache) and handed to the runner apart from env, so only the process itself ever holds them (pty-runner.ts).
+    const hint = credHints.get(t.id) || null; credHints.delete(t.id);
+    let secretEnv: Record<string, string> = {}; t.credNotes = [];
+    if (!login && typeof o.credentials === "function") {
+      try { const r = o.credentials(t, { resume, hint }); if (r && r.env) secretEnv = r.env; t.credNotes = (r && Array.isArray(r.notes) ? r.notes : []).map((x) => String(x).slice(0, 300)).slice(0, 10); }
+      catch (e) { t.credNotes = ["Credentials were not loaded: " + String((e as Error).message || e).slice(0, 160)]; log("terminals: " + t.id + ": credentials were not loaded: " + String((e as Error).message || e).slice(0, 160)); }
+    }
+    runner.start(t, bins[ag.kind]!, args, { cwd: t.cwd, env, label: ag.label, secretEnv });
     ensureTimer();
     persist(); log("terminal " + t.id + " started" + (t.pid ? " pid=" + t.pid : " (pid follows)") + " cwd=" + t.cwd + " model=" + (t.model || "default") + " mode=" + t.permissionMode + (t.account ? " account=" + t.account : ""));
   }
@@ -395,7 +409,8 @@ export function createTerminals(o: TerminalsOpts) {
     const resumeSid = c.resumeSid && /^[0-9a-f-]{36}$/i.test(String(c.resumeSid)) ? String(c.resumeSid) : null;      // continue an existing conversation (a take-over of one running outside Byx)
     const t = blank({ id: store.nextId(), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account: c.account ? String(c.account).slice(0, 20) : "", allowedTools: tools, disallowedTools: denied, addDirs, source: c.login === true ? "login" : "ui" });
     T.set(t.id, t);
-    try { launch(t, { resume: !!resumeSid }); } catch (e) { T.delete(t.id); throw e; }
+    if (c.credHint && typeof c.credHint === "object") credHints.set(t.id, c.credHint as { project?: string | null; attach?: unknown[] });      // the project and own ticks of a new chat, before they are saved (Library > Credentials)
+    try { launch(t, { resume: !!resumeSid }); } catch (e) { T.delete(t.id); credHints.delete(t.id); throw e; }
     return t;
   }
   const glue = createOutsideGlue({ OUT, T, get, env: envOf, log, killOutside: o.killOutside, takeOverPollMs: o.takeOverPollMs, launch, create });

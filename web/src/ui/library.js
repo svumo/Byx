@@ -13,7 +13,9 @@ import { byxText } from "../lib/brand.js";
 import { projColor } from "../lib/projColor.js";
 import { featureOn } from "../lib/features.js";
 import { treeRows, nextMode, withMode, tickOf, treeMove, changedChats, TYPE_LABEL } from "../lib/ticks.js";
-import { librarySections, libraryTabs, filterRows, liveNow, liveText, EMPTY } from "../lib/libraryView.js";
+import { librarySections, libraryTabs, filterRows, liveNow, liveText, EMPTY, inTab } from "../lib/libraryView.js";
+import { remoteRows } from "../lib/credentialsView.js";
+import { credentialCard, statusCard, openCredentialSheet, loadCredentials, loadCredentialStatus } from "./credentials.js";
 import { tickBox } from "./attachPicker.js";
 import { loadSkills, loadMcp, loadLibrary, loadLibraryItem, setAttach, loadPrompts, savePrompt, deletePrompt } from "../lib/data.js";
 import { dropPromptCache } from "./mention.js";
@@ -34,10 +36,13 @@ export function scopeEls(scope) {
     : t.kind === "warn" ? tag(t.text, { warn: true }) : t.kind === "lib" ? tag(t.text) : h("span", { class: "tag lnone" }, "Not attached"));
 }
 
-export function createLibrary({ getState, setState, refreshAttach, setLayout }) {
+/** Memory's way in (ui/claudeMemory.js): open the Library on one credential, or on a new one prefilled. Kept in sessionStorage until the Library reads it. */
+export const HANDOFF_KEY = "byx.v2.lib.handoff";
+
+export function createLibrary({ getState, setState, refreshAttach, setLayout, sessionOf = null }) {
   const saved = ls.get(TAB_KEY, "all");
   let tab = OLD_TAB[saved] || saved || "all", selKey = "", q = "", showArchived = false;
-  const L = { skill: null, library: null, prompts: [], mcp: [], mcpFile: "" };      // skill null = not loaded yet; mcpFile: the file the server reads the MCP list from
+  const L = { skill: null, library: null, prompts: [], mcp: [], mcpFile: "", creds: null, credStatus: null, remote: [] };      // creds: this machine's credentials (null: not loaded); remote: each Linked Server's (Byx Desktop)      // skill null = not loaded yet; mcpFile: the file the server reads the MCP list from
   const text = new Map();                                                          // row key -> loaded text { ok, text, note } (null while loading)
   let pending = null;                                                              // the tick tree's unsaved data for the selected item: { key, data }
   const folds = new Map();                                                         // the tick tree's projects: "<item key>\0<project scope>" -> open (set the first time it is drawn)
@@ -67,12 +72,29 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout }) 
   async function load(force) {
     if (loading || (!force && L.skill && Date.now() - loadedAt < 20000)) return;
     loading = true;
-    const [sk, mcp, lib, pr] = await Promise.all([loadSkills(), loadMcp(), loadLibrary(), loadPrompts()]);
+    const [sk, mcp, lib, pr, cr] = await Promise.all([loadSkills(), loadMcp(), loadLibrary(), loadPrompts(), loadCredentials()]);
     if (pr) L.prompts = pr;
+    L.creds = cr ? cr.entries || [] : L.creds || [];
+    loadCredentialStatus(false).then((s) => { if (s) { L.credStatus = s; render(); } });
+    loadRemote();
     L.skill = sk || []; L.mcp = (mcp && mcp.servers) || []; L.mcpFile = (mcp && mcp.file) || ""; L.library = lib || { items: [], counts: {}, exists: false };
     loadedAt = Date.now(); loading = false; render();
   }
 
+  // Byx Desktop with Server switching on: each connected Linked Server's own list, read only, under that Server's group. Nothing of this computer's list is sent.
+  async function loadRemote() {
+    const st = last || getState();
+    const ms = st && st.switching && typeof sessionOf === "function" ? (st.machines || []).filter((m) => m && m.status === "connected") : [];
+    const got = await Promise.all(ms.map(async (m) => {
+      const s = sessionOf(m.id), j = s && s.net ? await s.net.getJson("/api/v2/credentials") : null;
+      return { id: m.id, name: m.name, rows: remoteRows(m, j), problem: j && j.ok ? "" : "Could not read the list on " + m.name + " (an older version answers nothing here)." };
+    }));
+    L.remote = got; render();
+  }
+  function credSaved(r, name) { if (r && Array.isArray(r.entries)) L.creds = r.entries; if (name) selKey = "cred:" + name; q = ""; search.value = ""; refreshAttach(); render(); }
+  const credCtx = () => ({ status: L.credStatus, arms, say, onEdit: (e) => openCredentialSheet({ editing: e, onSaved: (r) => credSaved(r, e.name) }),
+    onRemoved: (r) => { selKey = ""; credSaved(r, ""); say("Deleted. The chats it applied to are told it is gone.", true); } });
+  const recheck = () => { L.credStatus = null; render(); loadCredentialStatus(true).then((s) => { L.credStatus = s || {}; render(); }); };
   const gatedKind = (st) => {
     if (!featureOn("workflows", st.gate || st)) return null;
     const ids = new Set();
@@ -120,7 +142,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout }) 
   function drawSections() {
     clear(secs);
     if (L.skill === null) { secs.append(h("p", { class: "empty-note" }, "Loading…")); return; }
-    const shown = tab === "all" ? sections : sections.filter((s) => s.key === tab);
+    const shown = sections.filter((s) => inTab(s, tab));
     for (const s of shown) {
       const rows = filterRows(s.rows, q);
       const extra = s.key === "skills" && (s.archivedCount || showArchived)
@@ -137,8 +159,10 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout }) 
     const cur = selected();
     if (cur && cur.attachable) side.append(whereCard(st, cur));
     side.append(liveCard(st));
-    if (cur) side.append(itemCard(cur));
-    else if (L.skill !== null) side.append(card(empty({ title: "Pick one on the left", text: "See where it applies, what it says, and switch it on or off for a project or a single chat." }), { cls: "det" }));
+    if (cur && (cur.kind === "cred" || cur.kind === "rcred")) side.append(credentialCard(cur, credCtx()));
+    else if (cur) side.append(itemCard(cur));
+    if (tab === "credentials" || (cur && cur.kind === "cred")) side.append(statusCard(L.credStatus, recheck));
+    if (!cur && L.skill !== null) side.append(card(empty({ title: "Pick one on the left", text: "See where it applies, what it says, and switch it on or off for a project or a single chat." }), { cls: "det" }));
   }
 
   // The tick tree: changes stay in pending until Save; Space or Enter ticks the focused row, the arrows, Home and End move, Left and Right fold a project.
@@ -272,8 +296,10 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout }) 
   }
 
   // ---- Add (and editing one of your prompts): a sheet. Prompts are saved here; skills, agents and MCP servers are files, so the sheet says where they go.
-  const KINDS = [{ value: "skill", label: "Skill" }, { value: "mcp", label: "MCP server" }, { value: "agent", label: "Agent" }, { value: "prompt", label: "Prompt" }];
+  const KINDS = [{ value: "skill", label: "Skill" }, { value: "mcp", label: "MCP server" }, { value: "credential", label: "Credential" }, { value: "agent", label: "Agent" }, { value: "prompt", label: "Prompt" }];
+  const addCredential = (prefill) => openCredentialSheet({ prefill, onSaved: (r) => credSaved(r, r.entry && r.entry.name) });
   function openAdd(editing) {
+    if (!editing && tab === "credentials") return addCredential(null);
     let kind = editing ? "prompt" : tab === "mcp" ? "mcp" : tab === "agents" ? "agent" : tab === "prompts" ? "prompt" : "skill";
     const draft = { title: editing ? editing.title : "", body: editing ? editing.body : "" };
     const inner = h("div", { class: "lib-add" });
@@ -282,6 +308,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout }) 
     const where = (lines, after) => [kv(lines.map(([k, v]) => [k, h("span", { class: "mono" }, v)])), h("p", { class: "lnote" }, after), h("div", { class: "popa" }, button("Close", { onClick: () => m.close() }))];
     function draw() {
       clear(inner);
+      if (kind === "credential") { m.close(); addCredential(null); return; }
       if (kind === "skill") put(inner, h("p", { class: "lnote" }, "A skill is a folder with a SKILL.md in it. Put the folder in one of these places:"),
         ...where([["One project", "<project>/.claude/skills/<name>/"], ["Every project", "~/.claude/skills/<name>/"]], "It shows up here within seconds. Then tick where it applies; running chats pick it up at their next pause."));
       else if (kind === "agent") put(inner, h("p", { class: "lnote" }, "An agent is one Markdown file with a name and a description at the top. Put it in one of these places:"),
@@ -309,26 +336,37 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout }) 
     return m;
   }
 
+  // Memory sent the person here: a "credential: <name>" link (select it) or "Turn this into a credential" (a new entry, prefilled with a name and a note, never a value).
+  function handoff() {
+    let h0 = null; try { h0 = JSON.parse(sessionStorage.getItem(HANDOFF_KEY) || "null"); sessionStorage.removeItem(HANDOFF_KEY); } catch { h0 = null; }
+    if (!h0 || typeof h0 !== "object") return;
+    tab = "credentials"; ls.set(TAB_KEY, tab);
+    if (typeof h0.select === "string") { selKey = "cred:" + h0.select; pending = null; render(); }
+    if (h0.prefill && typeof h0.prefill === "object") addCredential({ name: String(h0.prefill.name || ""), manager: "1password", ref: "", note: String(h0.prefill.note || "") });
+  }
   function render() {
     if (!last) return;
     const st = last;
     const active = typeof document !== "undefined" ? document.activeElement : null;
     const focusKey = active && el.contains(active) && active.getAttribute ? active.getAttribute("data-fk") : null;
-    sections = librarySections({ skills: L.skill, mcp: L.mcp, library: L.library, prompts: L.prompts, attach: st.attach, archived: archived(), showArchived, gated: gatedKind(st) });
+    sections = librarySections({ skills: L.skill, mcp: L.mcp, library: L.library, prompts: L.prompts, attach: st.attach, archived: archived(), showArchived, gated: gatedKind(st), credentials: L.creds, remoteCredentials: L.remote });
     if (!libraryTabs(sections).some((o) => o.value === tab)) tab = "all";
-    const shownRows = (tab === "all" ? sections : sections.filter((s) => s.key === tab)).flatMap((s) => s.rows);      // the selection follows the tab you are on
+    const shownRows = sections.filter((s) => inTab(s, tab)).flatMap((s) => s.rows);      // the selection follows the tab you are on
     if (!shownRows.some((r) => r.key === selKey)) { const first = shownRows.find((r) => r.attachable) || shownRows[0]; selKey = first ? first.key : ""; pending = null; treeFocus = 0; }
     drawHead(); drawTabs(); drawSections(); drawSide(st);
     if (search.value !== q) search.value = q;
     if (focusKey) { const to = el.querySelector('[data-fk="' + focusKey + '"]'); if (to) to.focus(); }
   }
   // The store changes constantly (usage, last-active times). Only what this screen shows is worth a redraw.
-  let sig = "";
+  let sig = "", machinesKey = "";
   const signature = (st) => JSON.stringify([archived(), st.attach, (st.projects || []).map((p) => [p.name, p.path]), termRows(st.v2terms || []).map((s) => [s.id, s.name, s.cwd, s.alive, s.running, s.pid]), (st.gate || {}).features, st.workflows]);
   return {
     el,
     update(st) {
       last = st; load(false);
+      handoff();
+      const mk = st.switching ? JSON.stringify((st.machines || []).map((m) => [m.id, m.status])) : "";
+      if (mk !== machinesKey) { machinesKey = mk; if (L.skill !== null) loadRemote(); }
       for (const s of termRows(st.v2terms || [])) if (!s.running) waiting.delete(s.file || s.id);      // a chat that paused has picked up what waited for it
       const s = signature(st); if (s !== sig) { sig = s; render(); }
     },

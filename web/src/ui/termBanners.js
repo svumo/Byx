@@ -68,7 +68,7 @@ export function createTermBanners(v, { banners }) {
     last = s;
     const acct = s.account || "";
     const mem = memWarnText(s), login = s.source === "login", ready = readyBanner(s);
-    if (!v.changed("banners", [s.status, s.failure, acct, !!s.needsLogin, s.live, mem, s.closedIdle ? s.closedIdle.why : "", !!s.browserRestart, s.needs ? s.needs.kind : "", login, ready ? ready.title : "", login ? result.key + (result.row ? JSON.stringify(result.row) : "") + result.failed + result.retrying + (typeof v.tab === "function" ? v.tab() : "") : ""]) && !force) return;
+    if (!v.changed("banners", [s.status, s.failure, acct, !!s.needsLogin, s.live, mem, s.closedIdle ? s.closedIdle.why : "", !!s.browserRestart, (s.credentialNotes || []).join("|"), s.needs ? s.needs.kind : "", login, ready ? ready.title : "", login ? result.key + (result.row ? JSON.stringify(result.row) : "") + result.failed + result.retrying + (typeof v.tab === "function" ? v.tab() : "") : ""]) && !force) return;
     clear(banners);
     const rest = login ? [] : termBanners(s, { who: v.who(s), mem, kind: accountKind(acct), byxText }).filter((b) => !(ready && ready.action === "start-hide" && b.action === "resume"));      // Start chat says it
     for (const b of login ? loginBanners(s) : [...(ready ? [ready] : []), ...rest]) {

@@ -7,6 +7,7 @@
 // through util.inspect, so an Error shows its stack.
 import fs from "node:fs";
 import util from "node:util";
+import MASK from "../../credential-mask.js";      // Library > Credentials: a value Byx loaded never reaches the log as it is ("[credential <name>]")
 
 export type Level = "debug" | "info" | "warn" | "error";
 export interface Sink { write(s: string): unknown }
@@ -53,7 +54,7 @@ export function createLogger(o: LoggerOptions = {}): Logger {
   };
   function write(level: Level, scope: string, args: unknown[]): void {
     if (level === "debug" && env().BYX_LOG_LEVEL !== "debug") return;
-    const text = new Date(now()).toISOString() + " " + level + " " + String(scope) + ": " + args.map((a) => (typeof a === "string" ? a : util.inspect(a))).join(" ");
+    const text = MASK.mask(new Date(now()).toISOString() + " " + level + " " + String(scope) + ": " + args.map((a) => (typeof a === "string" ? a : util.inspect(a))).join(" "));
     const line = toJournal(level) ? text.split("\n").map((l) => "<" + PRIORITY[level] + ">" + l).join("\n") : text;
     try { outOf(level).write(line + "\n"); } catch { /* a closed stream must never break the caller */ }
   }

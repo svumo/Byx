@@ -26,8 +26,9 @@ const { createSynced } = require("./synced");                                // 
 const { createSyncOutRoutes } = require("./sync-out");                       // Byx Desktop: the per-Server Sync choice and state (sync-desktop.js)
 const { createServerUsage } = require("./server-usage");                    // Settings > Server usage (src/sysstats): GET /api/v2/server-usage and the v2_server_usage_sub ws message
 const MCPS = require("../mcp");                                 // Library > MCP: the servers listed in one JSON file (read-only)
+const CRED = require("../credentials");                         // Library > Credentials: references into a password manager, never values (credentials.js)
 
-function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, credentials = null, deviceScope = () => "", changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below once readJson exists
   const bcast = bcastRaw;
@@ -42,7 +43,9 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   const syncedChat = synced ? { read: (...a) => (syncedView ? syncedView.readChat(...a) : { ok: false, code: "not_found", error: "no such synced record" }) } : null;
   // chat images live in <data>/term-images; an earlier build gave Copilot <terminals>/term-images: anything there moves over once (src/terminals/imagesDir.ts)
   if (termsDir) moveStrayImages(imagesDirOf(termsDir), imagesDirOf(dataDir), log);
-  const bridge = terminals ? createBridge({ terms: terminals, dataDir, projScan, bcast, push, log, home, worktreeRoot, accounts: termAccounts, createAccounts, defaultAccount, attachments: store, earlierHistory, synced: syncedChat }) : null;
+  // credentialNote: the note a chat gets about the credentials that apply to it (credentials.js chatNote over this machine's list; names and references, never values)
+  const credentialNote = credentials ? (names) => CRED.chatNote(credentials.list(), names) : null;
+  const bridge = terminals ? createBridge({ terms: terminals, dataDir, projScan, bcast, push, log, home, worktreeRoot, accounts: termAccounts, createAccounts, defaultAccount, attachments: store, earlierHistory, synced: syncedChat, credentialNote }) : null;
   let skillCache = { at: 0, v: [] };
   const skills = () => { if (Date.now() - skillCache.at > 10000) skillCache = { at: Date.now(), v: discoverSkills({ home, projects: projScan() }) }; return skillCache.v; };
 
@@ -112,6 +115,55 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     const notified = onAttachmentsChanged(r.before, r.after);
     return sendJson(res, 200, { ok: true, scope, items: r.after[scope] || [], notified });
   });
+  // ---- Library > Credentials (credentials.js). GET: this machine's list (references, never values) and the managers; a Read only paired device gets the names and managers
+  // only. GET /status: each manager's sign-in state (cheap checks, kept 30 s; ?fresh=1 looks again). POST { op: add | edit | remove }: needs writeAllowed (api.post), audited.
+  // Removing an entry also takes its ticks away (the chats it applied to are told it is gone); an edit tells the chats it applies to the new reference.
+  if (credentials) {
+    let statusCache = { at: 0, v: null };
+    const managers = () => CRED.MANAGER_IDS.map((id) => ({ id, label: CRED.MANAGERS[id].label, hint: CRED.MANAGERS[id].hint, headless: CRED.MANAGERS[id].headless || "", reads: !!CRED.MANAGERS[id].bin || id === "env" }));
+    const view = (req) => {
+      const scope = deviceScope(req), list = credentials.list();
+      if (scope === "read") return { ok: true, device: true, access: "read", entries: list.map((e) => ({ name: e.name, manager: e.manager })), managers: managers() };
+      return { ok: true, ...(scope ? { device: true, access: scope } : {}), entries: list.map((e) => ({ ...e, read: CRED.readCommand(e) })), managers: managers() };
+    };
+    api.get("/api/v2/credentials", (req, res) => sendJson(res, 200, view(req)));
+    api.get("/api/v2/credentials/status", async (req, res, url) => {
+      if (url.searchParams.get("fresh") === "1" || !statusCache.v || Date.now() - statusCache.at > 30000) statusCache = { at: Date.now(), v: await CRED.managerStatus({ env: process.env }) };
+      return sendJson(res, 200, { ok: true, status: statusCache.v });
+    });
+    api.post("/api/v2/credentials", async (req, res) => {
+      const m = await readJson(req, 8192) || {}, who = loginOf(req), op = m.op;
+      if (op === "add" || op === "edit") {
+        const r = credentials.save(m.entry, { create: op === "add" });
+        if (!r.ok) return sendJson(res, r.code === "exists" ? 409 : r.code === "missing" ? 404 : 400, { ok: false, error: r.error, code: r.code });
+        if (security) security.record({ kind: "credentials", what: (op === "add" ? "Added" : "Changed") + " the credential " + r.entry.name + " (" + CRED.MANAGERS[r.entry.manager].label + (r.entry.load ? ", loaded into chats as " + r.entry.envVar : "") + ")", who });
+        const notified = op === "edit" && bridge ? bridge.credentialsChanged() : 0;
+        return sendJson(res, 200, { ok: true, entry: r.entry, notified, ...view(req) });
+      }
+      if (op === "remove") {
+        const name = String(m.name || ""), r = credentials.remove(name);
+        if (!r.ok) return sendJson(res, 404, { ok: false, error: r.error, code: r.code });
+        const before = store.get(); let after = before;
+        for (const [scope, items] of Object.entries(before)) if (items.some((i) => i.type === "credential" && i.id === name)) after = store.setItem(scope, "credential", name, null).after;
+        const notified = after !== before ? onAttachmentsChanged(before, after) : (bridge ? bridge.credentialsChanged() : 0);
+        if (security) security.record({ kind: "credentials", what: "Removed the credential " + name, who });
+        return sendJson(res, 200, { ok: true, notified, ...view(req) });
+      }
+      return sendJson(res, 400, { ok: false, error: "bad op: must be add, edit or remove" });
+    });
+  }
+  // The values a chat starts with (src/terminals/index.ts launch, at a start or resume only): of the credentials that apply to it (its own ticks, its project's, everywhere's),
+  // those with "Load into the chat's environment" on, read now with the manager's CLI on this machine. A new chat brings its project and own ticks (hint), which are not saved yet.
+  function credentialEnv(t, { hint } = {}) {
+    if (!credentials || !t || t.source === "login" || t.source === "workflow") return { env: {}, notes: [] };
+    const list = credentials.list(); if (!list.some((e) => e.load)) return { env: {}, notes: [] };
+    const project = hint && hint.project !== undefined ? hint.project : bridge ? bridge.projectFor(t) : null;
+    let data = store.get();
+    if (hint && Array.isArray(hint.attach)) data = { ...data, ["chat:" + t.id]: hint.attach.filter(A.validItem) };
+    const names = A.resolve(data, { project: project || null, chats: [t.id] }).filter((r) => r.type === "credential" && r.state !== "excluded").map((r) => r.id);
+    if (!names.length) return { env: {}, notes: [] };
+    return CRED.resolveForChat(list, names, { env: process.env, log });
+  }
   // MCP servers: names, transport, the environment variable names each needs and which of them this server lacks. Never a value.
   api.get("/api/v2/mcp", (req, res) => { const f = mcpPath(), all = MCPS.readServers(f); return sendJson(res, 200, { ok: true, file: f, servers: Object.entries(all).map(([name, def]) => MCPS.describe(name, def, process.env)) }); });
   // Providers added from Settings (v2/custom-providers.js): the list never has a key in it; every change needs writeAllowed (api.post does that) and is audited.
@@ -216,7 +268,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     return true;
   }
 
-  return { record: (e) => security.record(e), handleApi, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); security.stop(); }, push, bridge, _store: store };
+  return { credentialEnv, record: (e) => security.record(e), handleApi, handleWs, observeEvent: (e) => security.observeEvent(e), start: () => { if (liveBrowser) liveBrowser.start(); if (bridge) bridge.start(); usage.start(); }, stop: () => { if (liveBrowser) liveBrowser.stop(); if (bridge) bridge.stop(); usage.stop(); security.stop(); }, push, bridge, _store: store };
 }
 
 module.exports = { createV2 };

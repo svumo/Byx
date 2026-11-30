@@ -16,12 +16,16 @@
 //   notes.forSend(t, text, body) -> { full, noted, sent(), failed() }   a message typed by the person: what goes in front of it
 //   notes.forNewChat(t, { project, text, files }) -> { pre, failed() }   the first message of a new chat
 //   notes.hold(id, ms) / handedOff(from, to)                     keep notes out for a while / carry the ticks of an old terminal over to its hand-off terminal
+//   notes.credentialsChanged() -> how many chats now owe a note    an entry of Library > Credentials was edited (its ticks did not change, its reference did)
+// Credentials (credentials.js): credentialNote(names) is the short note for the credentials that apply (names, references, the read command, the rule; never a value).
+// It goes after the preamble of a first message, and after a change note whenever what it says changed; the record keeps a short hash of the last one told (cv).
+const crypto = require("crypto");
 const A = require("./attachments");
 
 const NOTE_RETRY_MS = 5000, MAX_NOTE_FAILS = 3, COMMAND_HOLD_MS = 60000, QUIET_MS = 90000;
 const sameKeys = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
 
-function createAttachNotes({ terms, attachments = null, told, bcast = () => {}, log = () => {}, now = Date.now, projectOf = () => null, hasConversation = () => false, blocked = () => false, typingQuietMs = 8000, noteDelayMs = 1500 }) {
+function createAttachNotes({ terms, attachments = null, told, bcast = () => {}, log = () => {}, now = Date.now, projectOf = () => null, hasConversation = () => false, blocked = () => false, typingQuietMs = 8000, noteDelayMs = 1500, credentialNote = null }) {
   const needTurn = new Set();           // hand-off terminals: no settled note until their first turn has finished
   const NS = new Map();                 // terminal id -> { at: the chip's key (one per batch of changes), fails, retryAt, holdUntil }
   const owed = new Set();               // terminals that may be owed a note (a change was made, or the server just started); checked on every update
@@ -34,21 +38,28 @@ function createAttachNotes({ terms, attachments = null, told, bcast = () => {}, 
   const toldRec = (id) => { const r = told.get(id); return r && !r.fresh ? r : null; };          // a "fresh" record only remembers the project: nothing has been said to the chat yet
   const viewOfTerm = (t, rec) => ({ project: rec ? rec.project : projectOf(t.cwd), chats: [t.id] });
   const effectiveKeys = (t, rec) => [...A.effectiveSet(attachments.get(), viewOfTerm(t, rec))];
+  // ---- credentials: the note for the credential keys in a set, and a short hash of it ("" when none apply)
+  const credText = (keys) => { if (typeof credentialNote !== "function") return ""; try { return String(credentialNote(keys.filter((k) => k.startsWith("credential\0")).map((k) => k.slice(11))) || ""); } catch (e) { log("terminal bridge: credential note: " + String((e && e.message) || e).slice(0, 160)); return ""; } };
+  const fp = (text) => (text ? crypto.createHash("sha256").update(text).digest("hex").slice(0, 16) : "");
+  const withCv = (rec, keys) => { const cv = fp(credText(keys)); return cv ? { ...rec, cv } : rec; };
   const chip = (t, extra, at) => { const s = nstate(t.id); if (at) s.at = at; else if (!s.at) s.at = now(); bcast({ type: "attach_note", chat: t.id, file: null, at: s.at, ...extra }); };
   const dropChip = (t, at) => bcast({ type: "attach_note", chat: t.id, file: null, at, text: "", changes: [], pending: false, cancelled: true });
-  function pendingOf(t) {                                            // { d, rec } when the chat is owed a note
+  function pendingOf(t) {                                            // { d, rec, keys, cred } when the chat is owed a note (cred: the credential note, when what it says changed)
     if (!attachments || !isChat(t)) return null;
     const rec = toldRec(t.id); if (!rec) return null;
-    const d = A.diffNotes(new Set(rec.keys), new Set(effectiveKeys(t, rec)));
-    return d.text ? { d, rec } : null;
+    const keys = effectiveKeys(t, rec), ct = credText(keys), credChanged = fp(ct) !== (rec.cv || "");
+    let d = A.diffNotes(new Set(rec.keys), new Set(keys));
+    if (!d.text && credChanged) d = { changes: [{ op: "update", type: "credential", id: "list" }], text: "Updated the credentials this chat may use" };
+    return d.text ? { d, rec, keys, cred: credChanged ? ct : "" } : null;
   }
+  const msgOf = (tk) => noteMessage(tk.d) + (tk.cred ? "\n" + tk.cred : "");
   // The note is on its way: the baseline moves now, so a second caller finds nothing owed. The page is told "Claude told" only once the paste went through (delivered()).
   function takeNote(t) {
     const p = pendingOf(t); if (!p) return null;
-    const keys = effectiveKeys(t, p.rec), s = nstate(t.id), at = s.at || now();
-    told.set(t.id, { project: p.rec.project, keys });
+    const keys = p.keys, s = nstate(t.id), at = s.at || now();
+    told.set(t.id, withCv({ project: p.rec.project, keys }, keys));
     s.at = 0;                                                        // a tick made while this paste is in flight starts a new chip
-    return { d: p.d, prev: p.rec, keys, at };
+    return { d: p.d, prev: p.rec, keys, at, cred: p.cred };
   }
   function delivered(t, tk) { bcast({ type: "attach_note", chat: t.id, file: null, at: tk.at, text: tk.d.text, changes: tk.d.changes, pending: false, delivered: true }); }
   function giveBack(t, tk) {                                         // it was not sent: owe it again (unless something else has already moved the baseline), and make the page say so
@@ -94,7 +105,7 @@ function createAttachNotes({ terms, attachments = null, told, bcast = () => {}, 
     if (t.lastInputAt && now() - t.lastInputAt < typingQuietMs) return;        // the person is typing in the Terminal tab: never paste over a half-typed draft
     if (t.needsInput || t.changing || t.interruptedAt || blocked(t)) return;
     const tk = takeNote(t); if (!tk) return;
-    send(noteMessage(tk.d)).then(() => { s.fails = 0; delivered(t, tk); onSent(); },
+    send(msgOf(tk)).then(() => { s.fails = 0; delivered(t, tk); onSent(); },
       (e) => { s.fails++; s.retryAt = now() + NOTE_RETRY_MS; log("terminal bridge: " + t.id + ": attachment note not sent: " + String((e && e.message) || e).slice(0, 160)); giveBack(t, tk); });
   }
 
@@ -104,12 +115,13 @@ function createAttachNotes({ terms, attachments = null, told, bcast = () => {}, 
     let full = body, tk = null, firstRec = false; const prevRec = told.get(t.id);
     if (attachments && isChat(t) && text.startsWith("/")) nstate(t.id).holdUntil = now() + COMMAND_HOLD_MS;     // a command (/compact ...) may keep the terminal busy without a turn: no note is typed in behind it
     if (attachments && isChat(t) && !text.startsWith("/")) {
-      if (toldRec(t.id)) { tk = takeNote(t); if (tk) full = noteMessage(tk.d) + "\n\n" + body; }
+      if (toldRec(t.id)) { tk = takeNote(t); if (tk) full = msgOf(tk) + "\n\n" + body; }
       else {
         const project = projectFor(t), view = { project, chats: [t.id] };
         let pre = ""; const fresh = !hasConversation(t);
-        if (fresh) { try { pre = A.preamble(A.resolve(attachments.get(), view)); } catch (e) { log("terminal bridge: attachments for " + t.id + ": " + e.message); } }
-        told.set(t.id, { project, keys: [...A.effectiveSet(attachments.get(), view)] }); firstRec = fresh;
+        const keys = [...A.effectiveSet(attachments.get(), view)];
+        if (fresh) { try { pre = [A.preamble(A.resolve(attachments.get(), view)), credText(keys)].filter(Boolean).join("\n"); } catch (e) { log("terminal bridge: attachments for " + t.id + ": " + e.message); } }
+        told.set(t.id, fresh ? withCv({ project, keys }, keys) : { project, keys }); firstRec = fresh;
         if (pre) full = pre + "\n\n" + body;
       }
     }
@@ -127,8 +139,8 @@ function createAttachNotes({ terms, attachments = null, told, bcast = () => {}, 
     let pre = "", recorded = false;
     if (attachments) {
       const view = { project, chats: [t.id] };
-      if (text.trim() || files.length) { try { pre = A.preamble(A.resolve(attachments.get(), view)); } catch (e) { log("terminal bridge: attachments for " + t.id + ": " + e.message); } }
-      try { if (text.trim() || files.length) { told.set(t.id, { project, keys: [...A.effectiveSet(attachments.get(), view)] }); recorded = true; } else told.set(t.id, { project, keys: [], fresh: true }); } catch (e) { log("terminal bridge: attachments for " + t.id + ": " + e.message); }
+      if (text.trim() || files.length) { try { pre = [A.preamble(A.resolve(attachments.get(), view)), credText([...A.effectiveSet(attachments.get(), view)])].filter(Boolean).join("\n"); } catch (e) { log("terminal bridge: attachments for " + t.id + ": " + e.message); } }
+      try { if (text.trim() || files.length) { const keys = [...A.effectiveSet(attachments.get(), view)]; told.set(t.id, withCv({ project, keys }, keys)); recorded = true; } else told.set(t.id, { project, keys: [], fresh: true }); } catch (e) { log("terminal bridge: attachments for " + t.id + ": " + e.message); }
     }
     return { pre, failed() { if (recorded) told.set(t.id, { project, keys: [], fresh: true }); } };
   }
@@ -147,12 +159,18 @@ function createAttachNotes({ terms, attachments = null, told, bcast = () => {}, 
     } catch (e) { log("terminal bridge: could not carry the attachments of " + from + " over to " + to + ": " + String((e && e.message) || e).slice(0, 160)); }
   }
 
+  // An entry of Library > Credentials was edited or removed: every chat it applies to (and that has been told) owes the new note. -> how many
+  function credentialsChanged() {
+    let n = 0;
+    for (const t of chatTerms()) { const p = pendingOf(t); if (!p) continue; const s = nstate(t.id); n++; s.fails = 0; s.retryAt = 0; chip(t, { text: p.d.text, changes: p.d.changes, pending: true }); owed.add(t.id); }
+    return n;
+  }
   const owes = (id) => owed.has(id);
   const hold = (id, ms) => { nstate(id).holdUntil = now() + ms; };                     // no note is typed in for a while (the carry-on prompt goes in right after a move)
   function forget(ids) { told.prune(ids); for (const id of [...owed]) if (!ids.has(id)) owed.delete(id); for (const id of [...NS.keys()]) if (!ids.has(id)) NS.delete(id); }     // a removed terminal takes its record with it
   function seed() { try { for (const t of chatTerms()) if (pendingOf(t)) owed.add(t.id); } catch (e) { log("terminal bridge: attachment notes: " + e.message); } }     // at start: a change made while the server was down
 
-  return { isChat, chatTerms, chats, projectFor, attachmentsChanged, pendingNotes, owes, forget, seed, deliver, forSend, forNewChat, hold, handedOff, QUIET_MS };
+  return { isChat, chatTerms, chats, projectFor, attachmentsChanged, credentialsChanged, pendingNotes, owes, forget, seed, deliver, forSend, forNewChat, hold, handedOff, QUIET_MS };
 }
 
 module.exports = { createAttachNotes };
