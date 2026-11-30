@@ -79,7 +79,6 @@
 .ph:hover .pl, .ph:focus-within .pl { display: flex; }
 .ph:hover .pc, .ph:focus-within .pc { display: none; }
 .srow { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 8px 0 14px; border-radius: 8px; color: var(--tx2); text-decoration: none; }
-.srow:hover { background: var(--bg2); color: var(--tx); }
 .srow.on { background: var(--bg3); color: var(--tx); }
 .srow-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .srow-m { font-size: 12px; color: var(--tx3); white-space: nowrap; }
@@ -145,9 +144,8 @@ button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; bo
 @media (hover: none) { .sb-sec--projects .sb-plus { opacity: 1; } }
 
 /* Archive: the little button on a chat row, and the Archived group */
-.srow-x { flex: none; display: none; align-items: center; justify-content: center; width: 26px; height: 26px; margin-right: -4px; border: 0; border-radius: 6px; background: none; color: var(--tx3); cursor: pointer; }
-.srow:hover .srow-x, .srow:focus-within .srow-x { display: inline-flex; }
-.srow:hover .srow-m:has(+ .srow-x), .srow:focus-within .srow-m:has(+ .srow-x) { display: none; }
+.srow-x { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin-right: -4px; border: 0; border-radius: 6px; background: none; color: var(--tx3); cursor: pointer; }
+/* chat rows have no hover effect (owner): the row's buttons are always shown, so nothing swaps or reflows under the pointer */
 .srow-x:hover { background: var(--bg3); color: var(--tx); }
 /* the name opposite the mark in the top row */
 .sb-word { font-size: 22px; line-height: 1; color: var(--tx); text-decoration: none; letter-spacing: -.01em; padding-right: 4px; user-select: none; }
