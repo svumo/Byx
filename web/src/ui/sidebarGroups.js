@@ -43,12 +43,13 @@ export function createSidebarGroups(sb) {
   }
 
   // orderKeys: the project keys in screen order when this head can be moved (null for the non-project folders at the bottom).
-  function projectHead(g, count, open, orderKeys) {
+  /** opts.inMachine: the head sits in a machine's group (ui/sidebarMachineGroups.js), whose head already says where, so it has no Server tag. */
+  function projectHead(g, count, open, orderKeys, opts = {}) {
     const move = (keys) => sb.setLayout({ order: keys });
     const ph = h("div", { class: "ph" + (orderKeys ? " ph--movable" : "") },
       h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { const c = new Set(sb.layout().collapsed); if (c.has(g.key)) c.delete(g.key); else c.add(g.key); sb.setLayout({ collapsed: [...c] }); } },
         h("span", { class: "dot dot--sq", title: g.name, style: { background: g.project ? projColor(g.path || g.name) : "var(--tx3)" } }), h("span", { class: "ph-t" }, g.name),
-        sb.store.get().mode === "desktop" && g.sessions.some((s) => s.loc) ? tag("Server", { title: "Has chats on a Linked Server" }) : null),      // Byx Desktop: this project has chats on a Linked Server
+        sb.store.get().mode === "desktop" && !opts.inMachine && g.sessions.some((s) => s.loc) ? tag("Server", { title: "Has chats on a Linked Server" }) : null),      // Byx Desktop: this project has chats on a Linked Server
       sb.reorder() && orderKeys
         ? h("span", { class: "ph-move" },
           h("button", { class: "pm pm--up", type: "button", "aria-label": "Move " + g.name + " up", disabled: orderKeys[0] === g.key, onClick: () => move(shiftKey(orderKeys, g.key, -1)) }, icon("chevron", 15)),

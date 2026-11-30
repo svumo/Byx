@@ -321,14 +321,15 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 }
 
 /* Chats: a Linked Server's group at the top (ui/sidebar.js drawServerGroup): the fold head with the server icon, its name, a Server tag and the count, then its chats */
-.sb-srvchats { display: flex; align-items: center; min-width: 0; margin-top: 2px; }
-.sb-srvchats-h { flex: 1; min-width: 0; color: var(--tx2); font-weight: 600; }
-.sb-srvchats-h .tag { flex: none; font-weight: 500; }
-.sb-srvchats-n { flex: none; color: var(--tx3); font-weight: 500; font-size: 11.5px; }
-.sb-srvchats-h svg + svg { color: var(--acc); }
-.sb-srvchats-none { margin: 2px 0 4px 28px; }
-.sb-srvchats-here { margin: 8px 0 2px; padding: 0 8px; font-size: 11.5px; color: var(--tx3); }
-@media (max-width: 899px) { .sb-srvchats-h { height: 44px; } }
+.sb-mgroup { display: flex; align-items: center; min-width: 0; margin-top: 2px; }
+.sb-mgroup-h { flex: 1; min-width: 0; color: var(--tx2); font-weight: 600; }
+.sb-mgroup-h .srv-hid-t { flex: 0 1 auto; }      /* the name keeps its room: the tag gives way first (it shrinks ten times faster) */
+.sb-mgroup-h .sb-mgroup-n { margin-right: auto; }
+.sb-mgroup-h .tag { flex: 0 10 auto; min-width: 28px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.sb-mgroup-n { flex: none; color: var(--tx3); font-weight: 500; font-size: 11.5px; }
+.sb-mgroup-h svg + svg { color: var(--acc); }
+.sb-mgroup-none { margin: 2px 0 4px 28px; }
+@media (max-width: 899px) { .sb-mgroup-h { height: 44px; } }
 /* Settings in the footer with a badge while a Byx Desktop waits to link (ui/sidebarFoot.js) */
 .sb-set { position: relative; }
 .sb-set-n { position: absolute; top: 2px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--warn); color: var(--on-acc); font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center; }

@@ -187,7 +187,7 @@ const deskState = (sessions) => ({ route: { dest: "sessions", id: "" }, sessions
   mode: "desktop", linked: true, switching: true, machines: [{ id: "s1", name: "Studio", status: "connected", chats: [], sshHosts: [], sync: { on: false, images: true } }, { id: "s2", name: "Build box", status: "connected", chats: [], sshHosts: [], sync: { on: false, images: true } }],
   gate: { features: [], mode: "desktop" }, mux: null, termMax: 0, conn: "open" });
 
-test("Desktop sidebar: each Linked Server is a group at the top of Chats (server icon, name, Server tag), its chats by recent with Show N more; this computer's below", async () => {
+test("Desktop sidebar: each Linked Server is a group at the top of Chats (server icon, name, Server tag), its chats by recent with Show N more; This computer's group first", async () => {
   const G = await lib("lib/group.js");
   const gs = G.serverChatGroups([local(1), remote("s1", 2), remote("s1", 1), remote("s2", 3)], [{ id: "s1", name: "Studio" }, { id: "s2", name: "Build box" }, { id: "s3", name: "Empty" }], 8);
   assert.deepEqual(gs.map((g) => [g.id, g.all.map((s) => s.id)]), [["s1", ["r:s1:1", "r:s1:2"]], ["s2", ["r:s2:3"]], ["s3", []]], "one per Server, in the Servers' order, by recent");
@@ -200,27 +200,27 @@ test("Desktop sidebar: each Linked Server is a group at the top of Chats (server
     sb.draw(cur);
     const rec = sb.el.querySelector(".sb-block--recent");
     const kids = rec.querySelector(".sb-body").childNodes.map((n) => (n.getAttribute && n.getAttribute("class")) || "");
-    const heads = rec.querySelectorAll(".sb-srvchats");
+    const heads = rec.querySelectorAll(".sb-mgroup--server");
     assert.equal(heads.length, 2, "one group per Linked Server");
-    assert.ok(kids.indexOf("sb-srvchats") < kids.indexOf("sb-srvchats-here"), "the Server groups come first, This computer under them");
+    assert.ok(kids.indexOf("sb-mgroup sb-mgroup--local sb-mgroup--chats") === 0 && kids.indexOf("sb-mgroup sb-mgroup--server sb-mgroup--chats") > 0, "This computer's group first, the Server groups under it (build choice)");
     const h1 = heads[0].querySelector("button");
     assert.equal(h1.getAttribute("aria-expanded"), "true");
     assert.match(h1.textContent, /Studio/); assert.ok(h1.querySelector(".tag").textContent === "Server", "the Server tag"); assert.ok(h1.querySelector("svg"), "icons");
-    assert.equal(h1.querySelector(".sb-srvchats-n").textContent, "10");
+    assert.equal(h1.querySelector(".sb-mgroup-n").textContent, "10");
     const rowsOf = () => sb.el.querySelector(".sb-block--recent").querySelectorAll(".srow");      // each draw builds the block anew
     const studioRows = () => rowsOf().filter((r) => /s1/.test(r.getAttribute("href")));
     assert.equal(studioRows().length, 8, "the first 8, like Chats");
     assert.ok(studioRows().every((r) => !r.querySelector(".loc")), "no location tag inside its own group");
-    const more = rec.querySelector(".sb-srvchats-more"); assert.equal(more.textContent, "Show 2 more"); click(more);
+    const more = heads[0].parentNode.querySelectorAll(".sb-mgroup-more").find((b) => /Studio/.test(b.getAttribute("aria-label"))); assert.equal(more.textContent, "Show 2 more"); click(more);
     assert.equal(studioRows().length, 10);
     assert.equal(rowsOf().filter((r) => /t[12]$/.test(r.getAttribute("href"))).length, 2, "this computer's chats stay in the list below");
-    click(sb.el.querySelector(".sb-srvchats button"));
+    click(sb.el.querySelector(".sb-mgroup--server button"));
     assert.equal(studioRows().length, 0, "folded");
     assert.deepEqual(JSON.parse(bits.store[SERVER_CHATS_CLOSED_KEY]), ["s1"], "the fold is kept");
     const again = createSidebar({ store: { get: () => cur }, nav() {}, newChat() {}, refreshLists() {}, setLayout() {}, createProject() {} }); again.draw(cur);
-    assert.equal(again.el.querySelector(".sb-srvchats button").getAttribute("aria-expanded"), "false", "remembered across a reload");
+    assert.equal(again.el.querySelector(".sb-mgroup--server button").getAttribute("aria-expanded"), "false", "remembered across a reload");
     cur = { ...cur, switching: false, machines: [] }; sb.draw(cur);
-    assert.equal(sb.el.querySelectorAll(".sb-srvchats").length, 0, "no Server linked (or switching off): no groups");
+    assert.equal(sb.el.querySelectorAll(".sb-mgroup").length, 0, "no Server linked (or switching off): no groups");
   } finally { bits.restore(); restore(); }
 });
 

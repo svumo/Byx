@@ -141,8 +141,8 @@ async function drawBoth(serverTermsNow, archived, machines) {
     const a = make(srv), b = make(desk);
     const rowsOf = (sb, sel) => sb.el.querySelector(".sb-block--recent").querySelectorAll(".srow").filter(sel).map((r) => [termOf(decodeURIComponent(r.getAttribute("href").replace("#/sessions/", ""))), r.querySelector(".srow-t").textContent, (r.querySelector(".srow-m") || { textContent: "" }).textContent]);
     const firstA = rowsOf(a, () => true), firstB = rowsOf(b, (r) => r.getAttribute("href").includes("byx~"));
-    const countB = b.el.querySelector(".sb-srvchats-n").textContent, countA = a.el.querySelector(".sb-sec--recent").textContent;
-    const moreA = a.el.querySelector(".sb-block--recent .sb-more"), moreB = b.el.querySelector(".sb-srvchats-more");
+    const countB = b.el.querySelector('.sb-mgroup--chats[data-machine="byx"] .sb-mgroup-n').textContent, countA = a.el.querySelector(".sb-sec--recent").textContent;
+    const moreA = a.el.querySelector(".sb-block--recent .sb-more"), moreB = b.el.querySelectorAll(".sb-mgroup-more").find((x) => /on byx$/.test(x.getAttribute("aria-label")));
     const moreText = [moreA && moreA.textContent, moreB && moreB.textContent];
     if (moreA) moreA.dispatchEvent(dom.makeEvent("click")); if (moreB) moreB.dispatchEvent(dom.makeEvent("click"));
     return { firstA, firstB, allA: rowsOf(a, () => true), allB: rowsOf(b, (r) => r.getAttribute("href").includes("byx~")), countA, countB, moreText };

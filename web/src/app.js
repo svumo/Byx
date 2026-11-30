@@ -74,7 +74,7 @@ export function start(root) {
     panelTabs: readPanelTabs(ls.get(PANEL_TABS_KEY, "")),   // which panel tabs each chat shows (lib/panelTabs.js): saved on the server per login like the sidebar, cached here for the first paint
     sidebar: readSidebar(ls.get("byx.v2.sidebar", "")),   // folded projects and their order: saved on the server per login, cached here so the first paint is right
     account: accountOrDefault(ls.get("byx.v2.account", "")), conn: "connecting", connLost: false, panel: ls.get("byx.v2.panel", "1") === "1",
-    mode: transportMode() === "desktop" ? "desktop" : "server", linked: false, features: [],      // Byx Desktop or a Server's Web console (spec 2); linked: Desktop has a Linked Server (the sidebar's Link card); features: the engine's private capabilities (spec 4, empty in public)
+    mode: transportMode() === "desktop" ? "desktop" : "server", linked: false, deviceName: "", features: [],      // Byx Desktop or a Server's Web console (spec 2); linked: Desktop has a Linked Server (the sidebar's Link card); features: the engine's private capabilities (spec 4, empty in public)
     linkRequests: [],      // a Server's Web console: Byx Desktops waiting to link (lib/linkRequests.js: the banner, the Settings badge)
     switching: false, machines: [], machinesLoaded: false,      // machinesLoaded: the provider's first push has arrived (or there is no provider). Server switching (Byx Desktop, behind a setting): the Linked Servers and their chats (lib/machines.js); off = none of it shows
   });
@@ -410,10 +410,12 @@ export function start(root) {
   async function refreshAttach() { const d = await loadAttach(); if (d && JSON.stringify(d) !== JSON.stringify(store.get().attach)) store.set({ attach: d }); }
   async function refreshTerms() { const t = await loadTerminals(); if (t && JSON.stringify(t) !== JSON.stringify(store.get().terms)) { store.set({ terms: t }); return true; } return false; }   // unchanged answers do not redraw the whole app
   // Byx Desktop: is a Server linked? (the sidebar's Link card shows only while none is). Asked with the lists and after each page change (linking happens in Settings).
+  // this computer's name as the shell reports it: the machine groups' tag in the sidebar
+  const pcNameOf = (r) => (r && typeof r.deviceName === "string" ? r.deviceName.trim().slice(0, 40) : "");
   async function refreshLinked() {
     const links = store.get().mode === "desktop" ? desktopLinks() : null;
     if (!links) return;
-    try { const r = await links.shell.links(); const on = !!(r && Array.isArray(r.servers) && r.servers.length); if (on !== store.get().linked) store.set({ linked: on }); } catch { /* the shell did not answer: leave it */ }
+    try { const r = await links.shell.links(); const on = !!(r && Array.isArray(r.servers) && r.servers.length), dn = pcNameOf(r); if (on !== store.get().linked || dn !== store.get().deviceName) store.set({ linked: on, deviceName: dn }); } catch { /* the shell did not answer: leave it */ }
   }
   async function loadLists() {
     refreshLinked();
