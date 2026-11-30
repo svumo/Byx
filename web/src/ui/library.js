@@ -19,6 +19,7 @@ import { loadSkills, loadMcp, loadLibrary, loadLibraryItem, setAttach, loadPromp
 import { dropPromptCache } from "./mention.js";
 import { setArchived, has, RULES } from "../lib/archive.js";
 import { createArms } from "../lib/armed.js";
+import { icon } from "../lib/icons.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 const TAB_KEY = "byx.v2.lib.tab";
@@ -39,6 +40,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout }) 
   const L = { skill: null, library: null, prompts: [], mcp: [], mcpFile: "" };      // skill null = not loaded yet; mcpFile: the file the server reads the MCP list from
   const text = new Map();                                                          // row key -> loaded text { ok, text, note } (null while loading)
   let pending = null;                                                              // the tick tree's unsaved data for the selected item: { key, data }
+  const folds = new Map();                                                         // the tick tree's projects: "<item key>\0<project scope>" -> open (set the first time it is drawn)
   const waiting = new Map();                                                       // chat key -> saved changes that wait for its next pause (only while it works)
   const arms = createArms();                                                      // Delete is two presses; a redraw between them keeps it armed
   let shownTab = "";
@@ -139,25 +141,48 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout }) 
     else if (L.skill !== null) side.append(card(empty({ title: "Pick one on the left", text: "See where it applies, what it says, and switch it on or off for a project or a single chat." }), { cls: "det" }));
   }
 
-  // The tick tree: changes stay in pending until Save; Space or Enter ticks the focused row, the arrows, Home and End move.
+  // The tick tree: changes stay in pending until Save; Space or Enter ticks the focused row, the arrows, Home and End move, Left and Right fold a project.
+  // A project folds its chats away (a project can have dozens): folded at first, open when one of its chats has its own tick (or exclusion). Ticking a
+  // folded project still ticks its chats: the rows are only hidden, the data is the same.
   function whereCard(st, cur) {
     const base = st.attach || {}, data = pending && pending.key === cur.key ? pending.data : base;
-    const rows = treeRows({ data, type: cur.type, id: cur.id, sessions: termRows(st.v2terms || []), projects: st.projects });
+    const all = treeRows({ data, type: cur.type, id: cur.id, sessions: termRows(st.v2terms || []), projects: st.projects });
+    const kids = new Map();                                                        // project row -> its chat rows
+    let at = null;
+    for (const r of all) { if (r.kind === "p") { at = r; kids.set(r, []); } else if (r.kind === "c" && at) kids.get(at).push(r); else at = null; }
+    const foldKey = (p) => cur.key + "\0" + p.scope;
+    const isOpen = (p) => {
+      if (!folds.has(foldKey(p))) folds.set(foldKey(p), p.state === "partial" || kids.get(p).some((c) => c.state === "ticked" || c.state === "excluded"));
+      return folds.get(foldKey(p));
+    };
+    const rows = [];
+    at = null;
+    for (const r of all) { if (r.kind === "p") at = r; else if (r.kind !== "c") at = null; if (r.kind !== "c" || !at || isOpen(at)) rows.push(r); }
     const items = rows.filter((r) => r.kind !== "h");
     treeFocus = Math.min(treeFocus, Math.max(0, items.length - 1));
     const tree = h("div", { class: "ltree", role: "tree", "aria-label": "Where " + cur.name + " applies" });
     const tick = (r) => { const next = withMode(data, r.scope, cur.type, cur.id, nextMode(r.state, r.level)); pending = { key: cur.key, data: next }; say(""); render(); };
+    const fold = (p, i, open) => { treeFocus = i; folds.set(foldKey(p), open); render(); };
     let n = 0;
     for (const r of rows) {
       if (r.kind === "h") { tree.append(h("div", { class: "lt-h", role: "presentation" }, h("b", null, r.label), h("span", null, r.meta))); continue; }
       const i = n++;
       const label = r.kind === "p" ? ptag(r.label, projColor(r.label)) : r.kind === "c" ? h("span", { class: "lt-l" }, "This chat: " + r.label) : h("span", { class: "lt-l" }, r.label);
+      const chats = r.kind === "p" ? kids.get(r) : null, open = chats ? isOpen(r) : false;
+      const ticked = chats ? chats.filter((c) => c.state === "ticked").length : 0;
+      const chev = !chats ? null : chats.length
+        ? h("button", { class: "lt-fold", type: "button", tabindex: "-1", "aria-label": (open ? "Fold away the chats in " : "Show the chats in ") + r.label, title: open ? "Fold away its chats" : "Show its chats",
+          "aria-expanded": String(open), onClick: (e) => { e.stopPropagation(); fold(r, i, !open); } }, icon("chevron", 13))
+        : h("span", { class: "lt-fold lt-fold--none", "aria-hidden": "true" });
+      const count = chats ? h("span", { class: "lt-n", "aria-label": ticked ? ticked + " of " + chats.length + " chats ticked" : chats.length + (chats.length === 1 ? " chat" : " chats") }, ticked ? ticked + "/" + chats.length : String(chats.length)) : null;
       const item = fk(h("div", { class: "lt-r lt-" + r.kind + " is-" + r.state, role: "treeitem", "aria-level": String(r.kind === "g" ? 1 : r.kind === "p" ? 2 : r.pad ? 3 : 2),
-        "aria-checked": r.state === "ticked" || r.state === "inherited" ? "true" : r.state === "partial" ? "mixed" : "false", tabindex: i === treeFocus ? "0" : "-1", title: tickOf(r.state).label },
-        tickBox(r.state), label, h("span", { class: "lt-m" }, r.meta)), "tree:" + i);
+        "aria-checked": r.state === "ticked" || r.state === "inherited" ? "true" : r.state === "partial" ? "mixed" : "false", tabindex: i === treeFocus ? "0" : "-1", title: tickOf(r.state).label,
+        ...(chats && chats.length ? { "aria-expanded": String(open) } : {}) },
+        chev, tickBox(r.state), label, count, h("span", { class: "lt-m" }, r.meta)), "tree:" + i);
       item.addEventListener("click", () => { treeFocus = i; tick(r); });
       item.addEventListener("keydown", (e) => {
         if (e.key === " " || e.key === "Enter") { e.preventDefault(); treeFocus = i; tick(r); return; }
+        if (chats && chats.length && (e.key === "ArrowRight" || e.key === "ArrowLeft")) { e.preventDefault(); if (open !== (e.key === "ArrowRight")) fold(r, i, e.key === "ArrowRight"); return; }
         const j = treeMove(e.key, i, items.length);
         if (j < 0) return;
         e.preventDefault(); treeFocus = j;

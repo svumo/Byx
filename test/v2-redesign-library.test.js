@@ -191,3 +191,76 @@ test("the private kind's tab shows only when featureOn allows it", async () => {
     } finally { p.bits.restore(); }
   }
 });
+
+test("the tick tree folds each project's chats: folded at first, open when a chat has its own tick; chevron, Left/Right, counts; a folded project still ticks its chats", async () => {
+  const terms = [...TERMS, { id: "t3", title: "Cart totals", cwd: "/w/web-shop", status: "idle", pid: 13 }, { id: "t4", title: "Search box", cwd: "/w/web-shop", status: "idle", pid: 14 }];
+  const p = await page(state({ v2terms: terms }));
+  try {
+    const el = p.lib.el;
+    const items = () => el.querySelectorAll(".ltree [role=treeitem]");
+    const proj = (name) => items().find((i) => i.classList.contains("lt-p") && i.querySelector(".tag-l").textContent === name);
+    const chatsShown = () => items().filter((i) => i.classList.contains("lt-c")).map((i) => i.querySelector(".lt-l").textContent);
+    click(el.querySelectorAll(".lrow").find((r) => r.querySelector(".lmain b").textContent === "release-notes"));
+    assert.deepEqual(chatsShown(), ["This chat: Fix links"], "docs-site has a ticked chat so it starts open; web-shop starts folded");
+    assert.equal(proj("web-shop").getAttribute("aria-expanded"), "false"); assert.equal(proj("docs-site").getAttribute("aria-expanded"), "true");
+    assert.equal(proj("web-shop").querySelector(".lt-n").textContent, "3", "the count of its chats");
+    assert.equal(proj("docs-site").querySelector(".lt-n").textContent, "1/1", "how many are ticked when some are");
+    assert.equal(proj("docs-site").querySelector(".lt-n").getAttribute("aria-label"), "1 of 1 chats ticked");
+    // the chevron folds and unfolds without ticking
+    const chev = proj("web-shop").querySelector(".lt-fold");
+    assert.equal(chev.getAttribute("aria-expanded"), "false");
+    click(chev);
+    assert.deepEqual(chatsShown(), ["This chat: Checkout copy", "This chat: Cart totals", "This chat: Search box", "This chat: Fix links"]);
+    assert.equal(proj("web-shop").getAttribute("aria-checked"), "false", "the chevron does not tick the project");
+    assert.ok(el.querySelectorAll(".lib-side button").some((b) => b.textContent === "Saved"), "nothing changed");
+    click(proj("web-shop").querySelector(".lt-fold"));
+    assert.deepEqual(chatsShown(), ["This chat: Fix links"]);
+    // keyboard: Right unfolds, Left folds, on the focused project row; the focus stays on it
+    key(items()[0], "ArrowDown");
+    let ws = proj("web-shop");
+    assert.equal(document.activeElement, ws, "arrows still move to the next row");
+    key(ws, "ArrowRight");
+    ws = proj("web-shop");
+    assert.equal(ws.getAttribute("aria-expanded"), "true"); assert.equal(chatsShown().length, 4);
+    assert.equal(document.activeElement, ws, "the focus stays on the project row");
+    assert.equal(ws.getAttribute("tabindex"), "0");
+    key(ws, "ArrowLeft");
+    ws = proj("web-shop");
+    assert.equal(ws.getAttribute("aria-expanded"), "false"); assert.equal(chatsShown().length, 1);
+    assert.equal(document.activeElement, ws);
+    // Space on the folded project ticks it, and its chats with it
+    key(ws, " ");
+    ws = proj("web-shop");
+    assert.equal(ws.getAttribute("aria-checked"), "true"); assert.equal(ws.getAttribute("aria-expanded"), "false", "ticking does not unfold");
+    click(ws.querySelector(".lt-fold"));
+    const shop = items().filter((i) => i.classList.contains("lt-c") && /Checkout copy|Cart totals|Search box/.test(i.textContent));
+    assert.equal(shop.length, 3); assert.ok(shop.every((i) => i.getAttribute("aria-checked") === "true"), "its chats are ticked through the project");
+    click(el.querySelectorAll(".lib-side button").find((b) => b.textContent === "Save")); await settle();
+    assert.deepEqual(p.bits.posts.map((x) => x.body), [{ scope: "project:web-shop", type: "skill", id: "release-notes", mode: "on" }]);
+  } finally { p.bits.restore(); }
+});
+
+test("the tick tree: a project with a partly ticked set of chats starts open; a project with no chats has no chevron", async () => {
+  const attach = { "chat:t3": [{ type: "skill", id: "ui-check", mode: "on" }] };
+  const terms = [...TERMS, { id: "t3", title: "Cart totals", cwd: "/w/web-shop", status: "idle", pid: 13 }];
+  const p = await page(state({ attach, v2terms: terms, projects: [...PROJECTS, { name: "empty-one", path: "/w/empty-one" }] }));
+  try {
+    const el = p.lib.el;
+    click(el.querySelectorAll(".lrow").find((r) => r.querySelector(".lmain b").textContent === "ui-check"));
+    const items = el.querySelectorAll(".ltree [role=treeitem]");
+    const ws = items.find((i) => i.classList.contains("lt-p") && /web-shop/.test(i.textContent));
+    assert.equal(ws.getAttribute("aria-checked"), "mixed"); assert.equal(ws.getAttribute("aria-expanded"), "true");
+    assert.equal(ws.querySelector(".lt-n").textContent, "1/2");
+    const ds = items.find((i) => i.classList.contains("lt-p") && /docs-site/.test(i.textContent));
+    assert.equal(ds.getAttribute("aria-expanded"), "false");
+    const next = items[items.indexOf(ds) + 1];
+    assert.ok(!next || !next.classList.contains("lt-c"), "docs-site's chat is folded away");
+    const none = items.find((i) => i.classList.contains("lt-p") && /empty-one/.test(i.textContent));
+    assert.equal(none.getAttribute("aria-expanded"), null); assert.equal(none.querySelector("button.lt-fold"), null);
+    assert.equal(none.querySelector(".lt-n").textContent, "0");
+    const before = el.querySelector('[data-fk="tree:' + items.indexOf(none) + '"]');
+    assert.equal(before, none);
+    key(none, "ArrowRight");
+    assert.equal(el.querySelector('[data-fk="tree:' + items.indexOf(none) + '"]'), none, "Right on a project with no chats does nothing (no redraw)");
+  } finally { p.bits.restore(); }
+});

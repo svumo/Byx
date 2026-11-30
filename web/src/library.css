@@ -51,7 +51,14 @@
 .lt-r { display: flex; gap: 8px; align-items: center; min-width: 0; min-height: 28px; padding: 3px 6px; border-radius: var(--r-s); cursor: pointer; }
 .lt-r:hover { background: var(--bg2); }
 .lt-r:focus-visible { outline: 2px solid var(--accl); outline-offset: 2px; }
-.lt-p { padding-left: 28px; }
+.lt-p { padding-left: 4px; }
+/* a project's fold chevron (as the sidebar's fold heads: turned while folded) and the count of its chats ("ticked/all" when some are ticked) */
+.lt-fold { flex: none; width: 18px; height: 22px; display: inline-flex; align-items: center; justify-content: center; margin-right: -2px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--tx3); cursor: pointer; }
+.lt-fold:hover { background: var(--bg3); color: var(--tx); }
+.lt-fold svg { flex: none; transition: transform .12s; }
+.lt-fold[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.lt-fold--none { cursor: default; }
+.lt-n { flex: none; background: var(--bg2); color: var(--tx2); border-radius: 999px; padding: 0 6px; font-size: 10.5px; font-weight: 500; line-height: 16px; font-variant-numeric: tabular-nums; }
 .lt-c { padding-left: 50px; }
 .lt-r .ptag { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .lt-l { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -90,4 +97,6 @@
   .lib-main { padding: 14px 12px 24px; }
   .lib-q { width: 100%; margin-left: 0; height: 44px; }
   .lib-tabs .seg button, .lt-r, .lrow, .lib-main .btn, .lib-add .btn, .popa .btn { min-height: 44px; }
+  .lt-p { padding-left: 0; }
+  .lt-fold { width: 44px; height: 44px; margin-right: -8px; }
 }
