@@ -70,11 +70,11 @@ test("pickUpChats: only running, needs you and ready chats; needs you first, the
 test("contextChips: the machine, folder, worktree and permission chips per mode; Pick a folder only on Desktop", async () => {
   const { contextChips } = await imp("lib/newChatModels.js");
   const srv = contextChips({ mode: "browser", folder: "demo-app" });
-  assert.deepEqual(srv.map((c) => c.label), ["On the Server", "Folder: demo-app", "Worktree off", "Permissions: ask"]);
+  assert.deepEqual(srv.map((c) => c.label), ["On the Server", "Folder: demo-app", "Worktree off", "Permissions: Asks first"]);
   assert.equal(srv[0].menu, false, "a Server's console has nowhere else to run");
   assert.deepEqual(contextChips({ mode: "browser", folderNeeded: true }).map((c) => [c.label, c.warn]).slice(1, 2), [["Folder: Default folder", false]], "a Server never asks for a folder first");
   const desk = contextChips({ mode: "desktop", folderNeeded: true });
-  assert.deepEqual(desk.map((c) => c.label), ["This computer", "Pick a folder", "Worktree off", "Permissions: ask"]);
+  assert.deepEqual(desk.map((c) => c.label), ["This computer", "Pick a folder", "Worktree off", "Permissions: Asks first"]);
   assert.equal(desk[1].warn, true); assert.equal(desk[1].menu, true);
   assert.equal(contextChips({ mode: "desktop", switching: true })[0].menu, true, "with Server switching the machine chip is a menu");
   assert.equal(contextChips({ mode: "desktop" })[1].label, "Folder: Default folder");
@@ -100,7 +100,7 @@ test("New chat on a Server's console: header, hero, On the Server, folder chip, 
   assert.ok(el.querySelector(".hero .brand-lockup"), "the lockup in the hero");
   assert.match(text(el.querySelector(".hero-title")), /What should Byx work on\?/);
   const chips = el.querySelectorAll(".hero-ctx .tag").map((c) => text(c).replace(/\s*▾$/, ""));
-  assert.deepEqual(chips, ["On the Server", "Folder: Default folder", "Worktree off", "Permissions: ask"]);
+  assert.deepEqual(chips, ["On the Server", "Folder: Default folder", "Worktree off", "Permissions: Asks first"]);
   assert.ok(!el.querySelector(".tag.pick"), "a Server keeps its default folder");
   assert.equal(el.querySelector(".nc-pick").hidden, true);
   const pu = el.querySelector(".nc-pickup");

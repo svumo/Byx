@@ -20,6 +20,7 @@ import { firstRunOn, folderNeeded, noteFolderPicked, isFirstRun } from "../lib/f
 import { createFirstRun } from "./firstRun.js";
 import { termRows } from "../lib/termData.js";
 import { checkSlash, toolOfKind } from "../lib/slashData.js";
+import { modeItems, modeLabel } from "../lib/termControls.js";      // the Permissions chip: the same choices as a chat's mode chip
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 const store = () => { try { return globalThis.localStorage || null; } catch { return null; } };
@@ -92,7 +93,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     account = pick();
     const b = tracker.begin({ text, images });
     if (b.busy) { flash("", "Still starting your chat, one moment…"); return; }
-    let out; try { out = newChatMessage({ text, images, files, name, account, kind: kind(), project, model: modelId(), plan: mode === "plan", rid: b.rid }); } catch (e) { tracker.abort(); flash("err", e.message); return; }
+    let out; try { out = newChatMessage({ text, images, files, name, account, kind: kind(), project, model: modelId(), plan: mode === "plan", permission: startPerm(), rid: b.rid }); } catch (e) { tracker.abort(); flash("err", e.message); return; }
     composer.setBusy(true); flash("", "Starting…");
     giveUp = setTimeout(() => { if (tracker.expire()) ended("The server did not answer. Check the sidebar before trying again: the chat may have been started."); }, 20500);
     if (!ws.send(out)) { tracker.abort(); ended("Not connected to the server. Try again in a moment."); }
@@ -129,7 +130,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
         chip({ label: ["Server's default model and account"], title: "A chat on a Linked Server uses that Server's own default login and model.", disabled: true }));
       return;
     }
-    c.append(
+    put(c,      // put, not append: append writes a null slot as the text "null"
       segmented({ options: [{ value: "agent", label: "Agent" }, { value: "plan", label: "Plan" }], value: mode, onChange: (v) => { mode = v; } }),
       h("span", { class: "grow" }),
       chip({ label: [modelLabel(), " ", icon("chevron", 12)], onClick: (e) => menu(e.currentTarget, modelsFor(kind()).map((m) => ({ label: m[1], value: m[0], selected: m[0] === modelId() })), (it) => { ls.set(modelKey(), it.value); redraw(); }), title: "Model" }),
@@ -139,20 +140,25 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
         : null);
   }
 
+  // The permission mode a new chat starts in: remembered on this device; Asks first unless changed. Only modes the server offers (bypass needs BYX_ALLOW_BYPASS=1).
+  function startPerm() { const offered = getState().termModes || []; const p = ls.get("byx.v2.newChatPerm", "default"); return !offered.length || offered.includes(p) ? p : "default"; }
+  function permMenu(anchor, st) {
+    menu(anchor, [{ title: "Start new chats in" }, ...modeItems(startPerm(), st.termModes, kind()).filter((m) => m.value !== "plan")], (it) => { ls.set("byx.v2.newChatPerm", it.value); redraw(); });
+  }
   function drawCtx(st) {
     clear(ctxRow);
     const need = folderNeeded(transportMode(), store());
     pickLine.textContent = need ? PICK_FIRST : ""; pickLine.hidden = !need;
     const away = st.switching && where !== LOCAL_ID ? machineOf(st.machines, where) : null;
     const proj = projectOf(project, st.projects), issue = st.projects.length ? folderIssue(project, st.projects) : "";     // a folder from an older visit that is not a project: said here, not at the first failed Start
-    const [mc, fc, wc, pc] = contextChips({ mode: transportMode(), switching: st.switching, folderNeeded: need, folder: proj ? proj.name : project ? baseName(project) : "" });
+    const [mc, fc, wc] = contextChips({ mode: transportMode(), switching: st.switching, folderNeeded: need, folder: proj ? proj.name : project ? baseName(project) : "" });
     if (away) { put(ctxRow, whereChip(st, mc), remoteFolderChip(away)); return; }      // a Linked Server: its own folders
     put(ctxRow,
       whereChip(st, mc),
       tag(fc.label, { warn: fc.warn, title: project || "Your home folder", onClick: () => pickFolder() }),
       issue ? h("span", { class: "hero-msg err", role: "alert" }, issue) : null,
       tag(wc.label, { title: "Run in a separate git worktree. Not available from this screen yet." }),
-      tag(pc.label, { title: "A new chat asks before it edits or runs anything. The mode chip in the chat changes it." }));
+      tag("Permissions: " + modeLabel(startPerm()), { title: "The permission mode a new chat starts in (Plan starts in plan mode). The mode chip in the chat changes it later.", onClick: (e) => permMenu(e.currentTarget, st) }));
   }
   // Where the chat runs: "On the Server" on a Server's console; on Desktop This computer, a menu of This computer and the Linked Servers when Server switching is on.
   function whereChip(st, mc) {

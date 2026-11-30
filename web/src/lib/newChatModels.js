@@ -126,6 +126,6 @@ export function contextChips({ mode, switching = false, folderNeeded = false, fo
     { key: "machine", label: desk ? "This computer" : "On the Server", menu: desk && !!switching, warn: false },
     { key: "folder", label: desk && folderNeeded ? "Pick a folder" : "Folder: " + (folder || "Default folder"), menu: true, warn: desk && !!folderNeeded },
     { key: "worktree", label: "Worktree off", menu: false, warn: false },
-    { key: "perm", label: "Permissions: ask", menu: false, warn: false },
+    { key: "perm", label: "Permissions: Asks first", menu: true, warn: false },
   ];
 }
