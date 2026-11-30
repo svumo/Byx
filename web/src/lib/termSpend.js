@@ -56,7 +56,7 @@ const shortModel = (m) => String(m || "").replace(/^claude-/, "").replace(/-(\d)
 /**
  * stats: doc.stats of the open chat (or null before it has loaded). id: the chat the stats belong to. now: the clock, for the reset times (tests pass it).
  * -> { state: "loading" | "ready", context, limits, tokens, rows, cost, models, notes }
- * limits: the account's usage windows as meter rows ([{ label, pct, text, title }]). Public Byx polls no account (spec 4), so only what the chat's own transcript carries
+ * limits: the account's usage windows as meter rows ([{ label, pct, text, title }]). The public build polls no account (spec 4), so only what the chat's own transcript carries
  * is here: a Codex chat's rate limits. Everything else has none.
  */
 export function usageView(stats, { id = "", statsFor = "", now = Date.now() } = {}) {
