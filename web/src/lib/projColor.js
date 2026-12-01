@@ -27,11 +27,13 @@ const WORD = { running: "running", needs: "needs you", failed: "failed", stopped
  * A chat's status dot in its project's colour. Running: the colour inside a flashing green ring. Idle and ready: filled with the colour.
  * Ended (stopped): only an outline in the colour. Needs you and failed keep their amber and red (they ask for the person). No colour picked:
  * the plain status dot (a running chat still gets the ring around the theme's project colour). Hovering it names the project.
- * who: the chat (so a chat recorded under a project is found by it) or just its folder.
+ * who: the chat (so a chat recorded under a project is found by it) or just its folder. A Linked Server's row (loc set, lib/machines.js remoteRows) goes by
+ * its Server's colour (pcolor) and project name, never by this computer's projects: no colour there, the plain dot.
  */
 export function chatDot(status, who) {
-  const cp = who && typeof who === "object" ? chatProject(who) : null, cwd = who && typeof who === "object" ? who.cwd : who;
-  const st = WORD[status] ? status : "idle", c = projColorSet(cp ? cp.key : cwd), name = cp ? cp.name : projName(cwd), label = name ? name + " · " + WORD[st] : WORD[st];
+  const obj = !!who && typeof who === "object", remote = obj && !!who.loc;
+  const cp = obj && !remote ? chatProject(who) : null, cwd = obj ? who.cwd : who;
+  const st = WORD[status] ? status : "idle", c = remote ? who.pcolor || null : projColorSet(cp ? cp.key : cwd), name = remote ? who.project || "" : cp ? cp.name : projName(cwd), label = name ? name + " · " + WORD[st] : WORD[st];
   let cls = "dot dot--" + st;
   if (st === "running") cls += " dot--ring";
   else if (c && (st === "idle" || st === "ready")) cls += " dot--pfill";

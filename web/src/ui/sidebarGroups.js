@@ -42,13 +42,20 @@ export function createSidebarGroups(sb) {
       drop: (target, key, at) => sb.setLayout({ sectionOrder: placeKey(secOrder(), key, target, at.after) }), end: () => sb.redraw() });
   }
 
+  // The project head's square: this computer's colour for the project. A head with only a Linked Server's chats (its Server's group) takes that Server's colour
+  // (the rows' pcolor, lib/machines.js remoteRows), else the theme's; a head that also has chats here keeps this computer's colour.
+  const headColour = (g) => {
+    if (!g.project) return "var(--tx3)";
+    const rem = g.sessions.length && g.sessions.every((s) => s.loc);
+    return rem ? (g.sessions.find((s) => s.pcolor) || {}).pcolor || "var(--proj)" : projColor(g.path || g.name);
+  };
   // orderKeys: the project keys in screen order when this head can be moved (null for the non-project folders at the bottom).
   /** opts.inMachine: the head sits in a machine's group (ui/sidebarMachineGroups.js), whose head already says where, so it has no Server tag. */
   function projectHead(g, count, open, orderKeys, opts = {}) {
     const move = (keys) => sb.setLayout({ order: keys });
     const ph = h("div", { class: "ph" + (orderKeys ? " ph--movable" : "") },
       h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { const c = new Set(sb.layout().collapsed); if (c.has(g.key)) c.delete(g.key); else c.add(g.key); sb.setLayout({ collapsed: [...c] }); } },
-        h("span", { class: "dot dot--sq", title: g.name, style: { background: g.project ? projColor(g.path || g.name) : "var(--tx3)" } }), h("span", { class: "ph-t" }, g.name),
+        h("span", { class: "dot dot--sq", title: g.name, style: { background: headColour(g) } }), h("span", { class: "ph-t" }, g.name),
         sb.store.get().mode === "desktop" && !opts.inMachine && g.sessions.some((s) => s.loc) ? tag("Server", { title: "Has chats on a Linked Server" }) : null),      // Byx Desktop: this project has chats on a Linked Server
       sb.reorder() && orderKeys
         ? h("span", { class: "ph-move" },

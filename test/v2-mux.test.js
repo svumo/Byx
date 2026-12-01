@@ -132,6 +132,24 @@ test("window bar: the empty space moves the window, tabs are outlined in their p
   assert.ok(rule(".ctab").includes("var(--tc"), "a tab's outline is its project colour");
 });
 
+test("a Linked Server's tab takes its Server's colour for the project (pc, and the dot's who); with none it keeps the local lookup; the chip in the chat header uses it too", async () => {
+  const fs = require("fs"), rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+  const saved = { document: globalThis.document, localStorage: globalThis.localStorage };
+  globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  try {
+    const CR = await lib("chatRow.js"), PC = await lib("projColor.js"), MA = await lib("machines.js");
+    PC.setProjectColors({ projectColors: ["/srv/app=#123456"] }, [{ name: "app", path: "/srv/app" }]);
+    const machines = MA.normalizeMachines([{ id: "a", name: "A", status: "connected", colors: { app: "#EF5B5B" }, chats: [{ id: "t1", project: "app", cwd: "/srv/app" }, { id: "t2", project: "plain", cwd: "/srv/plain" }, { id: "t3" }] }]);
+    const row = (t) => CR.chatRow({ machines, v2terms: [] }, "a~" + t);
+    assert.equal(row("t1").pc, "#ef5b5b", "the Server's colour, not this computer's #123456 for a project of the same name");
+    assert.deepEqual([row("t1").who.pcolor, row("t1").who.project, !!row("t1").who.loc], ["#ef5b5b", "app", true]);
+    assert.equal(row("t2").pc, PC.projColor("plain"), "no colour on the Server: today's behaviour"); assert.equal(row("t2").who.pcolor, null);
+    assert.equal(row("t3").who.pcolor, null);
+  } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; } }
+  assert.ok(rd("web/src/ui/mux.js").includes("chatDot(r.dot, r.who || r.s || r.cwd)") && rd("web/src/ui/phoneTabs.js").includes("chatDot(r.dot, r.who || r.s || r.cwd)"), "the tab dot goes by the Server's row");
+  assert.ok(rd("web/src/ui/remoteChat.js").includes("dot: projectColorOn(m, c.project) || projColor(c.cwd)"), "the header chip's dot: the Server's colour, else projColor(c.cwd)");
+});
+
 test("layout: up to three side by side and four as 2x2 at first, then shaped by drops on any side, sized by the dividers", async () => {
   const M = await lib("mux.js");
   assert.deepEqual(M.defaultTree(["a"]), "a"); assert.deepEqual(M.defaultTree(["a", "b", "c"]), { d: "r", k: ["a", "b", "c"], s: [1, 1, 1] });

@@ -228,6 +228,40 @@ test("protocol levels and a dropped socket: a Server too new or too old says wha
   store.stop();
 });
 
+test("carries the Server project colours by name", async () => {
+  const L = await load("linkedServers.js"), M = await load("machines.js");
+  const { w, shell } = world();
+  w.servers = [{ origin: O, name: "byx", state: "linked", since: 1, code: null }];
+  const seenPaths = []; let settings = { ok: true, settings: { sidebar: { archived: [], projectColors: ["/srv/app=#EF5B5B", "c:/work/web=#3b82f6", "/srv/app/x=red"], secret: "no" }, other: "no" } };
+  const projects = { ok: true, projects: [{ name: "app", path: "/srv/app" }, { name: "web", path: "C:\\Work\\Web" }, { name: "bare", path: "/srv/bare" }] };
+  global.fetch = async (url, init = {}) => {
+    const u = new URL(url); if (u.pathname === "/api/hello") return json(200, w.hello);
+    seenPaths.push(u.pathname + " " + ((init.headers || {}).authorization || ""));
+    if (u.pathname === "/api/devices/ws-ticket") return json(200, { ok: true, ticket: "ticket-0009" });
+    if (u.pathname === "/api/v2/settings") return settings instanceof Error ? json(500, { ok: false }) : json(200, settings);
+    if (u.pathname === "/api/projects") return json(200, projects);
+    return json(200, { ok: true, servers: [] });
+  };
+  global.WebSocket = class { constructor() { this.l = {}; setImmediate(() => this.emit("open")); } addEventListener(t, fn) { (this.l[t] = this.l[t] || []).push(fn); } emit(t, ev = {}) { for (const fn of this.l[t] || []) fn(ev); }
+    send(d) { if (JSON.parse(d).type === "v2_term_list") this.emit("message", { data: JSON.stringify({ type: "v2_term_list", terminals: [{ id: "t1", name: "x", cwd: "/srv/app", project: "app", status: "idle" }] }) }); } close() {} };
+  const pr = L.createLinkedProvider({ shell, now: () => 42 });
+  let list = []; const store = M.createMachines({ provider: pr, onChange: (l) => { list = l; } });
+  store.start(); await pr.refresh();
+  assert.deepEqual(list[0].colors, { app: "#ef5b5b", web: "#3b82f6" }, "the Server's colours by project name; a malformed entry and an uncoloured project are left out");
+  assert.deepEqual(M.remoteRows(list).map((r) => r.pcolor), ["#ef5b5b"]);
+  assert.deepEqual([...new Set(seenPaths.map((p) => p.split(" ")[0]))].sort(), ["/api/devices/ws-ticket", "/api/projects", "/api/servers", "/api/stepup", "/api/v2/settings"], "only the paths read today");
+  assert.ok(seenPaths.every((p) => /Bearer byxd1\.t/.test(p)), "the same device token as every other read");
+  store.stop(); pr.stop();
+  // a settings reply with no projectColors, a malformed one, or one that fails: {} and the link still connects with its projects and chats
+  for (const bad of [{ ok: true, settings: { sidebar: { archived: [] } } }, { ok: true, settings: { sidebar: { projectColors: "nope" } } }, { ok: true }, new Error("down")]) {
+    settings = bad;
+    const p2 = L.createLinkedProvider({ shell, now: () => 42 }); const s2 = M.createMachines({ provider: p2, onChange: (l) => { list = l; } });
+    s2.start(); await p2.refresh();
+    assert.deepEqual([list[0].status, list[0].colors, list[0].projects, list[0].chats.length], ["connected", {}, ["app", "web", "bare"], 1], JSON.stringify(bad));
+    s2.stop(); p2.stop();
+  }
+});
+
 test("review fixes: machine ids never move to another Server; Sync is off again after a revoke or unlink; a socket try that fails waits for the next one", async () => {
   const L = await load("linkedServers.js"), M = await load("machines.js");
   const { w, shell } = world(), A = "https://byx.example.ts.net", B = "https://byx.other.example.ts.net";

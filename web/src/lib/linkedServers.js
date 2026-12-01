@@ -20,6 +20,8 @@
 // Link again; "reconfirm_required" (30 days) asks for a fresh code from that Server's authenticator, which the shell sends with a signed proof.
 import { serverRequest, serverHello, serverSocket, serverUpload, isServerOrigin } from "./transport.js";
 import { reduceTerms } from "./termData.js";
+import { colorMap, colorFor } from "./sidebarPrefs.js";
+import { MAX_PROJECTS } from "./machines.js";
 
 export const CLIENT_LEVEL = 6;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
 export const MIN_SERVER_LEVEL = 1;      // the oldest Server level it can link to: the one that brought pairing
@@ -363,6 +365,21 @@ export function chatsOf(terms) {
 export const archivedTerms = (list) => (Array.isArray(list) ? list.filter((k) => typeof k === "string" && /^t:t\d{1,8}$/.test(k)).slice(-3000) : []);
 
 /**
+ * A Server's project colours by project name, worked out with the code its own page uses (lib/sidebarPrefs.js colorMap, colorFor): prefs is its settings'
+ * sidebar.projectColors ("<folder>=#rrggbb"), projects its /api/projects ([{ name, path }]). Only valid hex, names of at most 80 characters, at most MAX_PROJECTS;
+ * anything malformed gives {}. A project with no colour is left out. @param {unknown} prefs @param {unknown} projects @returns {Record<string, string>}
+ */
+export function serverColors(prefs, projects) {
+  /** @type {Record<string, string>} */ const out = {};
+  if (!Array.isArray(prefs) || !Array.isArray(projects)) return out;
+  const map = colorMap({ projectColors: prefs.filter((s) => typeof s === "string" && s.length <= 600).slice(0, 2000) });
+  if (!map.size) return out;
+  const list = projects.filter((p) => p && typeof p.name === "string" && typeof p.path === "string").slice(0, MAX_PROJECTS);
+  for (const p of list) { if (!p.name || p.name.length > 80) continue; const hex = colorFor(map, list, p.path); if (hex) out[p.name] = hex; }
+  return out;
+}
+
+/**
  * The Linked Servers as lib/machines.js machines (its MachineProvider). A machine is checked when the provider starts, on retry(id) and on refresh(): its hello
  * (reachable, its level, version and features) and an access token (still paired, not due for the re-confirm). Settings uses only that.
  * Once started (the Server switching UI, createMachines), each connected Server also gets one /ws socket (a one-time ticket): its chats (v2_term_list, kept up to
@@ -383,9 +400,11 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
    * The socket to each connected Server and what it told: chats by terminal id, ssh hosts, projects. Kept while the Server is offline (the last copies).
    * @typedef {{ sock: WebSocket | null, open: boolean, connecting: Promise<void> | null, csrf: string, chats: Map<string, any>, ssh: string[], projects: string[],
    *   tries: number, gaveUp: boolean, timer: any, rid: number, waits: Map<string, { done: (m: any) => void }>, problem: string,
-   *   terms: any[], accounts: any[], modes: string[], access: string, calls: Map<string, (m: any) => void>, archived: string[] }} Live
+   *   terms: any[], accounts: any[], modes: string[], access: string, calls: Map<string, (m: any) => void>, archived: string[],
+   *   pcolors: unknown[], pprojects: { name: string, path: string }[], colors: Record<string, string> }} Live
    * (problem: the socket's own hello refused this app's level; kept until Retry, so a refresh does not open a socket the Server refuses again;
-   *  archived: the chats its own console has archived, "t:<id>" (its settings' sidebar.archived, kept live by v2_sidebar_archived), which its Chats leaves out, and so does this app)
+   *  archived: the chats its own console has archived, "t:<id>" (its settings' sidebar.archived, kept live by v2_sidebar_archived), which its Chats leaves out, and so does this app;
+   *  colors: its project colours by project name (serverColors), from its settings' sidebar.projectColors (pcolors) and its projects' folders (pprojects), read once per connection: a colour changed there shows after the link reconnects)
    */
   /** @type {Map<string, Live>} */ const lives = new Map();
   /** @type {Set<(entries: LinkEntry[]) => void>} */ const watchers = new Set();
@@ -395,7 +414,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   const idOf = (/** @type {string} */ origin) => { let id = ids.get(origin); if (!id) { id = machineId(origin, new Set(ids.values())); ids.set(origin, id); } return id; };
   const liveOf = (/** @type {string} */ origin) => {
     let l = lives.get(origin);
-    if (!l) { l = { sock: null, open: false, connecting: null, csrf: "", chats: new Map(), ssh: [], projects: [], tries: 0, gaveUp: false, timer: null, rid: 0, waits: new Map(), problem: "", terms: [], accounts: [], modes: [], access: "full", calls: new Map(), archived: [] }; lives.set(origin, l); }
+    if (!l) { l = { sock: null, open: false, connecting: null, csrf: "", chats: new Map(), ssh: [], projects: [], tries: 0, gaveUp: false, timer: null, rid: 0, waits: new Map(), problem: "", terms: [], accounts: [], modes: [], access: "full", calls: new Map(), archived: [], pcolors: [], pprojects: [], colors: {} }; lives.set(origin, l); }
     return l;
   };
   const machines = () => {
@@ -409,7 +428,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       return { id: idOf(e.origin), name: s.name || e.name || serverName(e.origin), baseUrl: e.origin, origin: e.origin, state: e.state, status, level: s.level, minLevel: s.minLevel, version: s.version,
         features: s.features, lastSeen: s.lastSeen, reconfirm: status !== "revoked" && s.reconfirm, problem: status === "revoked" ? "" : s.problem, note: s.note,
         sync: { on: p.on, images: p.images, backfill: !!p.backfill, ready: p.ready !== false, state: p.state || (p.on ? "pending" : "off"), reason: p.reason || "", waiting: p.waiting || 0, records: p.records || 0, lastAt: p.lastAt || 0 },      // the engine's Sync (sync-desktop.js) through prefs
-        sshHosts: l ? l.ssh : [], projects: l ? l.projects : [], chats: l ? [...l.chats.values()] : [], archived: l ? l.archived : [] };
+        sshHosts: l ? l.ssh : [], projects: l ? l.projects : [], colors: l ? l.colors : {}, chats: l ? [...l.chats.values()] : [], archived: l ? l.archived : [] };
     });
   };
   const send = () => { if (push) push(machines()); for (const w of watchers) w(entries); };
@@ -486,7 +505,14 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     l.connecting = (async () => {
       // the chats its own console has archived (its sidebar settings, per login: the device's login is its owner's), read before its chats come so none shows and goes;
       // read again at every connection, and kept live by its v2_sidebar_archived. A Server too old to answer: none.
-      try { const st = await c.json("/api/v2/settings"); if (lives.get(e.origin) === l && st.status === 200) l.archived = archivedTerms(st.json && st.json.settings && st.json.settings.sidebar && st.json.settings.sidebar.archived); } catch { /* none read: the last copy stays */ }
+      // The same reply carries the Server's project colours (sidebar.projectColors), kept for the colours below once its projects are read: only those two, nothing else of the settings.
+      try {
+        const st = await c.json("/api/v2/settings");
+        if (lives.get(e.origin) === l && st.status === 200) {
+          const sb = st.json && st.json.settings && st.json.settings.sidebar;
+          l.archived = archivedTerms(sb && sb.archived); l.pcolors = sb && Array.isArray(sb.projectColors) ? sb.projectColors : [];
+        }
+      } catch { /* none read: the last copy stays */ }
       /** @type {WebSocket | null} */ let sock = null;
       try { sock = await c.socket("/ws"); } catch { sock = null; }      // no ticket, or no network: tried again below
       if (sock && (!push || lives.get(e.origin) !== l)) { try { sock.close(); } catch { /* not open yet */ } return; }
@@ -524,7 +550,9 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
         if (lives.get(e.origin) === l) {
           l.access = su && su.json && su.json.access === "read" ? "read" : "full";      // the device's scope on that Server (gate.js): Read only says so before anything is refused
           const aliases = (/** @type {any} */ j, /** @type {string} */ k, /** @type {string} */ f) => (j && j.status === 200 && j.json && Array.isArray(j.json[k]) ? j.json[k].map((x) => x && x[f]).filter((x) => typeof x === "string" && x) : []);
-          l.ssh = aliases(sv, "servers", "alias"); l.projects = aliases(pj, "projects", "name"); send();
+          l.ssh = aliases(sv, "servers", "alias"); l.projects = aliases(pj, "projects", "name");
+          if (pj && pj.status === 200 && pj.json && Array.isArray(pj.json.projects)) l.pprojects = pj.json.projects.filter((/** @type {any} */ x) => x && typeof x.name === "string" && typeof x.path === "string").map((/** @type {any} */ x) => ({ name: x.name, path: x.path }));
+          l.colors = serverColors(l.pcolors, l.pprojects); send();
         }
       }
     })().finally(() => { l.connecting = null; });

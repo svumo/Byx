@@ -122,5 +122,16 @@ test("chatProject: a chat's project (by folder, or the one recorded for it) or n
     for (const st of ["needs", "failed"]) assert.ok(!/dot--(pfill|pout)/.test(PC.chatDot(st, inApp)._a.class), st + " keeps its status colour");
     assert.ok(!/dot--(pfill|pout)/.test(PC.chatDot("idle", inSite)._a.class), "no colour picked: the plain dot");
     assert.ok(PC.chatDot("idle", inSite)._a.title.startsWith("site · "), "still names the project");
+    // a Linked Server's row (loc set) takes the colour its Server gave, never a local one, even when a local project has its name
+    const remote = (pcolor, project = "app") => ({ cwd: "~remote//srv/app", project, loc: { id: "a", name: "A", status: "connected", reach: true }, pcolor });
+    const idle = PC.chatDot("idle", remote("#ef5b5b")), stopped = PC.chatDot("stopped", remote("#ef5b5b"));
+    assert.ok(/dot--pfill/.test(idle._a.class) && idle._a["--pc"] === "#ef5b5b", "remote idle: filled in the Server's colour, not the local #123456");
+    assert.ok(/dot--pout/.test(stopped._a.class) && stopped._a["--pc"] === "#ef5b5b", "remote stopped: outline");
+    assert.ok(idle._a.title.startsWith("app · "), "hover names the Server's project");
+    const none = PC.chatDot("idle", remote(null));
+    assert.ok(!/dot--(pfill|pout)/.test(none._a.class) && none._a["--pc"] === undefined, "no Server colour: the plain dot, even though a local project has that name");
+    assert.equal(PC.chatDot("running", remote(null))._a["--pc"], "var(--proj)", "running still gets its ring in the theme colour");
+    assert.equal(PC.chatDot("running", remote("#ef5b5b"))._a["--pc"], "#ef5b5b");
+    assert.equal(PC.chatDot("idle", { ...remote(null, ""), project: null })._a.title, "idle", "no project: nothing to name");
   } finally { if (saved === undefined) delete globalThis.document; else globalThis.document = saved; }
 });
