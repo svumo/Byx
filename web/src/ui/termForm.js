@@ -64,9 +64,9 @@ export function stalledBlock(message, { onTerminal }) {
 export function planBlock(nv, { sent, fb = 0, folded = false, onPick, onFeedback = onPick, onBack = () => {}, onFold = () => {} }) {
   let det = null;
   if (nv.plan) {
-    det = h("details", { class: "qf-plan-d" }, h("summary", null, folded ? "Show the plan" : "Hide the plan"), h("pre", { class: "qf-plan-text" }, h("code", null, nv.plan)));
+    det = h("details", { class: "qf-plan-d" }, h("summary", null, folded ? "Read the plan" : "Hide the plan"), h("pre", { class: "qf-plan-text" }, h("code", null, nv.plan)));
     det.open = !folded;
-    det.addEventListener("toggle", () => { det.firstChild.textContent = det.open ? "Hide the plan" : "Show the plan"; onFold(!det.open); });
+    det.addEventListener("toggle", () => { det.firstChild.textContent = det.open ? "Hide the plan" : "Read the plan"; onFold(!det.open); });
   }
   const choice = (b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : ""), title: b.title || b.label, disabled: !!sent, onClick: () => (b.feedback ? onFeedback(b.n) : onPick(b.n)) }, b.label);
   return h("div", { class: "qf-plan" },

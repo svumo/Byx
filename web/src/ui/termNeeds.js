@@ -66,7 +66,7 @@ export function createTermNeeds(v, { needsHost }) {
     }
     else body = h("div", { class: "tneeds-b" }, h("span", { class: "tneeds-m" }, "The options could not be read from the screen. Answer it in the Terminal tab."), h("button", { class: "btn", type: "button", onClick: () => v.setTab("term") }, "Open Terminal"));
     if (why) body = h("div", { class: "tneeds-w" }, stalledBlock(why, { onTerminal: isForm ? null : () => v.setTab("term") }), nv.onScreen ? body : null);       // the reason first (the question card has its own Terminal button), then the options if there are any
-    const card = h("div", { class: "tneeds " + (isForm ? "qform" : nv.kind === "plan" ? "plan" : "ask"), role: "group", "aria-label": v.who(s) + " needs you", dataset: { kind: nv.kind } },      // [.ask] warn for a permission, plan, review or startup; [.qform] info for a question form (spec 6.3)
+    const card = h("div", { class: "tneeds " + (isForm ? "qform" : "ask") + (nv.kind === "plan" ? " plan" : ""), role: "group", "aria-label": v.who(s) + " needs you", dataset: { kind: nv.kind } },      // [.ask] warn for a permission, plan, review or startup; [.qform] info for a question form (spec 6.3)
       h("div", { class: "tneeds-h askh" }, h("span", { class: "dot dot--needs" }), h("b", null, nv.title), h("span", { class: "grow" }), h("span", { class: "tneeds-t" }, at ? relTime(at) === "now" ? "just now" : relTime(at) + " ago" : "")),
       nv.message && !isForm ? h("div", { class: "tneeds-m askm" }, nv.message) : null,
       tool ? h("div", { class: "tneeds-tool" }, h("span", { class: "lbl" }, tool.name), tool.label ? h("span", { class: "tlab" }, tool.label) : null) : null,

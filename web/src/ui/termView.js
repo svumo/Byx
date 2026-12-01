@@ -217,11 +217,6 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
 
   // Esc stops a running turn (the hint on Stop), on the Chat tab of the full-size chat only: the Terminal tab sends Esc to Claude Code itself, and an open
   // menu, sheet, popover, slide-over or drawer takes Esc first (those either stop the key or are checked here).
-  // Esc on the plan card's feedback step goes back to the three buttons.
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || e.defaultPrevented || !planFb || !curId || tab !== "chat" || !el.isConnected || openLayers() || el.closest("[hidden]")) return;
-    e.preventDefault(); planFb = null; draw(getState());
-  });
   if (!compact) document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || e.defaultPrevented || e.repeat || !curId || tab !== "chat" || !el.isConnected || openLayers()) return;
     if (el.closest("[hidden]") || document.querySelector(".app--sheet, .app--drawer")) return;
@@ -229,6 +224,11 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     e.preventDefault();
     if (queue.size(curId)) queue.pause(curId);
     call({ type: "v2_term_interrupt", id: curId });
+  });
+  // Esc on the plan card's feedback step goes back to the three buttons.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || !planFb || !curId || tab !== "chat" || !el.isConnected || openLayers() || el.closest("[hidden]")) return;
+    e.preventDefault(); planFb = null; draw(getState());
   });
 
   function close() { if (curId && opened) ws.send({ type: "v2_term_close", id: curId }); opened = false; raw.hide(); }
