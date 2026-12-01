@@ -194,4 +194,7 @@ function createFiles({ rootOf, protect = [], log = () => {} }) {
   return { matches, handleApi };
 }
 
-module.exports = { createFiles, cleanRel, denied, isProtected, protectedDirs, tooBroad, browse, readFile, readImage, MAX_TEXT, MAX_IMAGE, MAX_ENTRIES };
+// Whether a folder is the home folder, by real path (a short 8.3 spelling or a link to it counts; on Windows the case does not matter; a subfolder of home does not).
+const isHomeFolder = (p, home = os.homedir()) => { if (!p) return false; const a = real(p), b = real(home), fold = (x) => (process.platform === "win32" ? x.toLowerCase() : x); return fold(a) === fold(b); };
+
+module.exports = { createFiles, real, isHomeFolder, cleanRel, denied, isProtected, protectedDirs, tooBroad, browse, readFile, readImage, MAX_TEXT, MAX_IMAGE, MAX_ENTRIES };

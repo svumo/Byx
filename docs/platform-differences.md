@@ -41,6 +41,10 @@ To refresh an expected file after an intended change: `BYX_PARITY_WRITE=1 node -
 | `usage.supported` | Settings > Server usage has numbers (the platform has a system reader) | `false` | `true` | `false` | Linux reads /proc, /sys/fs/cgroup and statfs; the macOS and Windows readers come later behind the same SysReader interface (src/sysstats/types.ts) |
 | `look.textRaster` | how glyph edges are rasterised in screenshots | `"DirectWrite"` | `"FreeType"` | `"CoreText"` | each OS's own font rasteriser; the fonts (Inter, JetBrains Mono, Space Grotesk) are bundled, so only anti-aliasing differs |
 
+## Notes outside the table
+
+- **Home folder on the folder-trust card.** The card warns when the folder Claude Code asks about is your home folder. Byx compares real paths (`v2/files.js` `isHomeFolder`), so on Windows a short 8.3 spelling of the home folder, a junction to it and a different letter case all count as home, because NTFS and the Windows API ignore case. On Linux the comparison is case-sensitive (`/home/you` and `/home/You` are different folders), and macOS (APFS, case-insensitive by default) resolves the real path first, so a link or different case of home still counts. A subfolder of home never counts.
+
 ## The look
 
 `scripts/parity/shots.js` renders the console from the fake server's data (`test/fixtures/v2-term/fake-server.js`, with the clock frozen) in headless Chrome at

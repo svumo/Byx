@@ -62,9 +62,22 @@ export function planBlock(nv, { sent, onPick }) {
     h("div", { class: "tneeds-b qf-plan-b" }, ...nv.buttons.map((b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : "") + (b.danger ? " btn--danger" : ""), title: b.title || b.label, disabled: !!sent, onClick: () => onPick(b.n) }, planLabel(b.title || b.label)))));
 }
 
-/** Claude Code stopped at a question of its own before this chat started (trust this folder, the fullscreen display ...). Byx does not answer it: what the terminal shows, and a button to the Terminal tab. */
+export const HOME_WARNING = "This is your home folder. Trusting it lets Claude read and run things across all your files. Pick a project folder instead unless you mean it.";
+
+/** Claude Code stopped at a question of its own before this chat started (trust this folder, the fullscreen display ...). Nothing here answers it for the person: what the terminal shows, and a button to the Terminal tab.
+ *  The folder-trust question alone (nv.answerable) has two buttons that answer it, and only a click does: the folder, a warning when it is the home folder, "Trust this folder" (primary),
+ *  "No, exit", and the Terminal tab as a small link. Both buttons lock as soon as one is clicked. sent: an answer is already on its way. */
 const NL = String.fromCharCode(10);
-export function startupBlock(nv, { onTerminal }) {
+export function startupBlock(nv, { onTerminal, onTrust, sent }) {
+  if (nv.answerable && onTrust) {
+    const yes = h("button", { class: "btn btn--primary", type: "button", disabled: !!sent }, "Trust this folder"), no = h("button", { class: "btn", type: "button", disabled: !!sent }, "No, exit");
+    const pick = (answer) => { if (yes.disabled || no.disabled) return; yes.disabled = true; no.disabled = true; onTrust(answer); };
+    yes.addEventListener("click", () => pick("yes")); no.addEventListener("click", () => pick("no"));
+    return h("div", { class: "qf-startup qf-trust" },
+      nv.cwd ? h("div", { class: "tneeds-m" }, "Folder: ", h("code", { class: "mono qf-trust-path" }, nv.cwd)) : null,
+      nv.home ? h("div", { class: "tneeds-m tneeds-err qf-trust-home", role: "note" }, HOME_WARNING) : null,
+      h("div", { class: "tneeds-b" }, yes, no, h("button", { class: "btn btn--ghost btn--sm", type: "button", onClick: onTerminal }, "Open Terminal")));
+  }
   return h("div", { class: "qf-startup" },
     nv.screen && nv.screen.length ? h("pre", { class: "tneeds-pre" }, h("code", null, nv.screen.join(NL))) : null,
     h("div", { class: "tneeds-b" }, h("button", { class: "btn btn--primary", type: "button", onClick: onTerminal }, "Open Terminal"), h("span", { class: "tneeds-m" }, "This chat carries on by itself once you have answered it there.")));

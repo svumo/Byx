@@ -3,7 +3,7 @@
 import { h, clear } from "../lib/dom.js";
 import { questionCard, planBlock, reviewBlock, startupBlock, stalledBlock } from "./termForm.js";
 import { relTime } from "../lib/group.js";
-import { pendingTool, inputPreview, needsView, answerMessage, formMessage } from "../lib/termData.js";
+import { pendingTool, inputPreview, needsView, answerMessage, formMessage, trustMessage } from "../lib/termData.js";
 
 const STALL_MS = 20000;                            // an answer the server took but Claude has not reacted to: the card stops spinning and offers the Terminal tab
 
@@ -52,7 +52,11 @@ export function createTermNeeds(v, { needsHost }) {
       } });
       if (sent) fc.lock("Sent. Waiting for " + v.who(s) + " to carry on.");
       body = fc.el;
-    } else if (nv.kind === "startup") body = startupBlock(nv, { onTerminal: () => v.setTab("term") });
+    } else if (nv.kind === "startup") {
+      // the folder-trust question: a click on one of its two buttons types the answer into the terminal (the server re-checks the screen first); a refusal shows the reason and the Terminal tab
+      const onTrust = async (answer) => { stalls.delete(at); answering.set(at, answer === "yes" ? "Trust this folder" : "No, exit"); redraw(); const r = await v.call(trustMessage(v.id(), answer), "", 20000); if (!r) failed(v.lastErr() || "the answer was not sent"); else armStall(); };
+      body = startupBlock(nv, { onTerminal: () => v.setTab("term"), onTrust, sent });
+    }
     else if (nv.kind === "plan" && nv.onScreen) body = planBlock(nv, { sent, onPick: pickDigit });
     else if (nv.kind === "review" && nv.onScreen) body = reviewBlock(nv, { sent, onPick: pickDigit });
     else if (nv.onScreen) {

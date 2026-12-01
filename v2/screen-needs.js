@@ -20,6 +20,7 @@ const { surveyForm, submitReview, FormError } = require("./form-answer");
 const { classify, parseDialog } = require("./raw-dialog");
 const PERM = require("../terminal-perm");
 const { startupPrompt } = require("./startup-prompt");
+const { isHomeFolder } = require("./files");
 
 const SCREEN_KINDS = new Set(["question", "review", "plan"]);
 // Codex writes no approval request to its session log, so for a Codex terminal the permission menu itself is read off the screen (Claude's come from its hooks, and a numbered list in
@@ -77,7 +78,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     const d = !rows ? null : rows === s.rows ? s.last : DIALOG.parseScreen(rows); s.last = d; s.rows = rows;      // the same rows (v2/screen.js: unchanged screen) read the same: no parse
     // A terminal that has not started its session yet can be stopped at a question of Claude Code's own (trust this folder, try the fullscreen display, ...); so can one
     // whose first message is still waiting to be typed (terminals.js waitReady: t.waitingReady), when the question comes after the session started (the Code Mode question).
-    // Two reads in a row confirm it and two misses end it, like the dialogs below. Byx never answers these: the card tells the person to use the Terminal tab.
+    // Two reads in a row confirm it and two misses end it, like the dialogs below. Byx never answers these by itself: the card tells the person to use the Terminal tab, except the trust question, which has two buttons that answer it on a click (bridge/ops.ts).
     const starting = !!rows && ((t.status === "starting" && !t.sessionStarted) || !!t.waitingReady);
     const sp0 = starting ? startupPrompt(rows, { quietMs: now() - (t.lastOutAt || now()), started: !!t.sessionStarted }) : null;
     const sp = sp0 && (!t.sessionStarted || sp0.id === "menu" || sp0.id === "waiting") ? sp0 : null;      // after SessionStart only a live menu or prompt, not words left on the screen
@@ -123,7 +124,9 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     }
     if (w.scr.has && w.scr.st && String(t.needsInput.type) === "screen_startup") {      // Claude Code is stopped at its own question before the chat started: say so, in words, and point at the Terminal tab
       const st = w.scr.st;
-      return { ...base, kind: "startup", prompt: st.id, question: st.title, message: st.message, screen: st.screen, options: [], choices: [] };
+      const out = { ...base, kind: "startup", prompt: st.id, question: st.title, message: st.message, screen: st.screen, options: [], choices: [] };
+      if (st.id === "trust") { out.cwd = String(t.cwd || ""); out.home = isHomeFolder(t.cwd); }      // the folder the question is about, and whether it is the home folder (the card warns before a click)
+      return out;
     }
     if (w.scr.has) {                                                    // read from the screen
       const d = w.scr.d || w.scr.last;

@@ -71,7 +71,7 @@ test("a chat stuck on the trust dialog gets a card after two reads, and loses it
   r.tick(); assert.equal(r.t.needsInput.type, "screen_startup");
   const n = r.sn.needsOf(r.w, r.t);
   assert.equal(n.kind, "startup"); assert.equal(n.prompt, "trust"); assert.deepEqual(n.options, []);
-  assert.match(n.question, /trust this folder/i); assert.match(n.message, /Terminal tab/);
+  assert.match(n.question, /trust this folder/i); assert.match(n.message, /Pick an answer below, or answer it in the Terminal tab/); assert.match(n.message, /only answers when you click/);
   r.set(BANNER); r.tick(); assert.ok(r.t.needsInput, "one miss does not end it");
   r.tick(); assert.equal(r.t.needsInput, null, "two misses do");
 });
@@ -171,4 +171,19 @@ test("a normal start is unaffected: the banner, then the prompt, is never the se
     const r = rig(rows); r.tick(); r.tick(); r.tick();
     assert.equal(r.t.needsInput, null);
   }
+});
+
+// ---- the trust need carries the folder and whether it is the home folder (real paths: a link to home, which stands in for a Windows 8.3 short name, still counts)
+test("the trust need carries cwd and home: the home folder and a link to it are home, a subfolder or another folder is not; other startup needs carry neither", () => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "trust-home-")), home = path.join(base, "me"), sub = path.join(home, "app"), other = path.join(base, "other"), link = path.join(base, "me-short");
+  fs.mkdirSync(sub, { recursive: true }); fs.mkdirSync(other); try { fs.symlinkSync(home, link, "junction"); } catch { /* no links here: that case is skipped */ }
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE }; process.env.HOME = home; process.env.USERPROFILE = home;
+  try {
+    const need = (cwd, rows = TRUST) => { const r = rig(rows, { cwd }); r.tick(); r.tick(); return r.sn.needsOf(r.w, r.t); };
+    for (const [cwd, want] of [[home, true], [sub, false], [other, false], [path.join(home, "nope"), false]]) { const n = need(cwd); assert.equal(n.cwd, cwd); assert.equal(n.home, want, cwd); }
+    if (fs.existsSync(link)) assert.equal(need(link).home, true, "a short or linked spelling of home is still home");
+    if (process.platform === "win32") assert.equal(need(home.toUpperCase()).home, true, "case does not matter on Windows");
+    const m = need(home, MENU); assert.equal(m.prompt, "menu"); assert.equal(m.cwd, undefined); assert.equal(m.home, undefined);
+  } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } fs.rmSync(base, { recursive: true, force: true }); }
 });

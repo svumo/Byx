@@ -304,7 +304,8 @@ export function needsView(needs, tool = "Claude") {      // tool: "Claude", "Cop
       : pageForm(needs);
     out.onScreen = !!out.form; out.title = out.form && out.form.questions.length > 1 ? "Claude has " + out.form.questions.length + " questions for you" : out.form ? "Claude has a question for you" : out.title;
   }
-  if (kind === "startup") { out.onScreen = false; out.prompt = String(needs.prompt || ""); out.screen = Array.isArray(needs.screen) ? needs.screen.map((l) => String(l).slice(0, 160)).slice(0, 10) : []; }      // Claude Code stopped at its own question before the chat started: no buttons, the person answers in the Terminal tab
+  if (kind === "startup") { out.onScreen = false; out.prompt = String(needs.prompt || ""); out.screen = Array.isArray(needs.screen) ? needs.screen.map((l) => String(l).slice(0, 160)).slice(0, 10) : [];      // Claude Code stopped at its own question before the chat started: the person answers in the Terminal tab ...
+    out.cwd = String(needs.cwd || "").slice(0, 400); out.home = needs.home === true; out.answerable = out.prompt === "trust"; }      // ... or, for the folder-trust question only, with the card's two buttons (a click is the only thing that answers it)
   if (kind === "plan") out.plan = typeof needs.plan === "string" ? needs.plan : "";
   if (kind === "review") { out.review = needs.review && Array.isArray(needs.review.answers) ? needs.review : { answers: [], warning: "" }; }
   return out;
@@ -358,6 +359,7 @@ export function askView(step) {
   });
 }
 
+export const trustMessage = (id, answer) => ({ type: "v2_term_answer", id, choice: "trust", answer: answer === "yes" ? "yes" : "no" });      // the folder-trust question's two buttons: "Trust this folder" is yes, "No, exit" is no
 export const answerMessage = (id, n, note) => ({ type: "v2_term_answer", id, choice: "option", n, ...(note ? { note } : {}) });      // note: a denial's reason, passed to Claude with it (only a prompt held by the hook takes one)
 /** The whole question form in one answer. page: true when only the screen's current page was shown (the server then answers that page alone). */
 export const formMessage = (id, answers, page) => ({ type: "v2_term_answer", id, choice: "form", answers, page: !!page });

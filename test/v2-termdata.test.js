@@ -307,3 +307,15 @@ test("buildTimeline: a tool's pictures (result.images) are a shots row right und
   assert.ok(sameEntry(rows[1], buildTimeline(items)[1]), "the same stream object: the row is kept");
   assert.equal(buildTimeline([{ ...items[0], blocks: [{ ...shot, result: { text: "[image]" } }] }]).length, 1, "no pictures: no shots row");
 });
+
+test("needsView: the folder-trust startup question carries its folder, whether it is the home folder, and is the only startup question that is answerable", async () => {
+  const { needsView, trustMessage } = await lib("termData.js");
+  const trust = needsView({ kind: "startup", prompt: "trust", question: "Claude Code is asking whether you trust this folder", message: "m", screen: ["x"], cwd: "/home/you/app", home: false, options: [] });
+  assert.equal(trust.kind, "startup"); assert.equal(trust.answerable, true); assert.equal(trust.cwd, "/home/you/app"); assert.equal(trust.home, false); assert.equal(trust.onScreen, false, "no numbered buttons");
+  assert.equal(needsView({ kind: "startup", prompt: "trust", cwd: "/home/you", home: true, options: [] }).home, true);
+  assert.equal(needsView({ kind: "startup", prompt: "trust", cwd: "/x", home: "yes", options: [] }).home, false, "only a real true counts");
+  assert.equal(needsView({ kind: "startup", prompt: "trust", cwd: "x".repeat(900), options: [] }).cwd.length, 400, "the path is cut to 400 characters");
+  for (const prompt of ["menu", "setup", "login", "renderer", "waiting", ""]) assert.equal(needsView({ kind: "startup", prompt, cwd: "/x", home: true, options: [] }).answerable, false, prompt);
+  assert.deepEqual(trustMessage("t1", "yes"), { type: "v2_term_answer", id: "t1", choice: "trust", answer: "yes" });
+  assert.equal(trustMessage("t1", "no").answer, "no"); assert.equal(trustMessage("t1", "anything").answer, "no", "anything but yes is no, never a trust");
+});

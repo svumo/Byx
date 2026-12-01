@@ -64,3 +64,40 @@ test("an unarmed review page (the person got there in the Terminal tab) and an a
   const b = reviewRun(rows("review-unanswered.txt"), { armed: true }); await b.done; assert.deepEqual(b.writes, [], "a warning is never submitted over");
   assert.equal(view(b.sn.needsOf(b.w, b.t)).kind, "review", "its card (with the Submit button) is shown instead");
 });
+
+// ---- the folder-trust card: two buttons that answer it on a click, the folder, a warning for the home folder; every other startup question stays "Open Terminal" only
+const mini = require("./helpers/mini-dom.js"), gate = require("./helpers/private-gate.js");
+const HOME_WARNING = "This is your home folder. Trusting it lets Claude read and run things across all your files. Pick a project folder instead unless you mean it.";
+async function startupCard(t, need, o = {}) {
+  const restore = mini.install(); t.after(restore);
+  const form = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "termForm.js")).href);
+  const calls = { trust: [], term: 0 }, nv = view({ kind: "startup", message: "m", question: "q", screen: ["a"], options: [], choices: [], ...need });
+  const el = form.startupBlock(nv, { onTerminal: () => { calls.term++; }, ...(o.noTrust ? {} : { onTrust: (a) => calls.trust.push(a) }), sent: o.sent });
+  return { el, calls, text: gate.visibleText(el), buttons: el.querySelectorAll("button") };
+}
+test("the trust card: the folder in mono, Trust this folder (primary), No, exit, and a small Open Terminal link; no warning for an ordinary folder", async (t) => {
+  const c = await startupCard(t, { prompt: "trust", cwd: "/home/you/app", home: false });
+  assert.deepEqual(c.buttons.map((b) => gate.visibleText(b)), ["Trust this folder", "No, exit", "Open Terminal"]);
+  assert.ok(c.buttons[0].classList.contains("btn--primary")); assert.ok(!c.buttons[1].classList.contains("btn--primary")); assert.ok(c.buttons[2].classList.contains("btn--ghost"), "the Terminal tab is the small secondary link");
+  assert.ok(c.text.includes("/home/you/app")); assert.ok(c.el.querySelector("code.mono"), "the path is in mono");
+  assert.ok(!c.text.includes(HOME_WARNING), "no warning");
+});
+test("the trust card warns, in the agreed words, only when the folder is the home folder", async (t) => {
+  const h = await startupCard(t, { prompt: "trust", cwd: "/home/you", home: true });
+  assert.ok(h.text.includes(HOME_WARNING), h.text);
+});
+test("a click answers once: Trust sends yes, No sends no, and both buttons lock at the first click", async (t) => {
+  const a = await startupCard(t, { prompt: "trust", cwd: "/x", home: false });
+  a.buttons[0].click(); a.buttons[0].click(); a.buttons[1].click();
+  assert.deepEqual(a.calls.trust, ["yes"], "one answer"); assert.ok(a.buttons[0].disabled && a.buttons[1].disabled);
+  const b = await startupCard(t, { prompt: "trust", cwd: "/x", home: false }); b.buttons[1].click(); assert.deepEqual(b.calls.trust, ["no"]);
+  const c = await startupCard(t, { prompt: "trust", cwd: "/x", home: false }, { sent: "Trust this folder" }); assert.ok(c.buttons[0].disabled && c.buttons[1].disabled, "an answer already on its way: locked");
+  const d = await startupCard(t, { prompt: "trust", cwd: "/x", home: false }); d.buttons[2].click(); assert.equal(d.calls.term, 1); assert.deepEqual(d.calls.trust, []);
+});
+test("every other startup question (menu, setup, login, renderer, waiting, add-directory) shows only Open Terminal; so does a trust card with no answer handler", async (t) => {
+  for (const prompt of ["menu", "setup", "login", "renderer", "waiting"]) {
+    const c = await startupCard(t, { prompt, cwd: "/home/you", home: true });
+    assert.deepEqual(c.buttons.map((b) => gate.visibleText(b)), ["Open Terminal"], prompt); assert.ok(!c.text.includes("home folder"), prompt);
+  }
+  const n = await startupCard(t, { prompt: "trust", cwd: "/x", home: false }, { noTrust: true }); assert.deepEqual(n.buttons.map((b) => gate.visibleText(b)), ["Open Terminal"]);
+});
