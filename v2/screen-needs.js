@@ -15,6 +15,7 @@
 //   sn.arm(w)               a page of a form was answered from the chat: when the review page comes up with every question answered, Submit is pressed once by itself
 //   sn.stalled(w, t, why)   typing an answer did not get through: the card says why and offers the Terminal tab (the need is kept until the person or Claude moves on)
 // `w` is the bridge's watcher for the terminal: it supplies w.scr (state), w.norm (the transcript normaliser, for the pending call) and, with no emulator, w.dialog / w.needsKey.
+const fs = require("fs"), path = require("path");
 const DIALOG = require("./dialog");
 const { surveyForm, submitReview, FormError } = require("./form-answer");
 const { classify, parseDialog } = require("./raw-dialog");
@@ -44,6 +45,114 @@ function pendingCall(w, name) {
   }
   return null;
 }
+// ---- the plan behind a plan-approval dialog. Claude Code often calls ExitPlanMode with {} (the plan is the file it wrote under <config folder>/plans), and some sessions call
+// it from inside a REPL tool: so the plan comes, in this order, from the pending ExitPlanMode call, from a literal plan:'...' in a running REPL call, or from that plan file.
+// Only a .md file inside the plans folder of this terminal's own Claude config folder is ever read (never through a symlink that leaves it), at most PLAN_MAX characters.
+const PLAN_MAX = 20000;
+const planIO = {      // overridable in tests: where a plan file is read from
+  real: (p) => fs.realpathSync(p),
+  read: (p) => { const fd = fs.openSync(p, "r"); try { const buf = Buffer.alloc(PLAN_MAX * 4 + 4); const n = fs.readSync(fd, buf, 0, buf.length, 0); return buf.toString("utf8", 0, n); } finally { fs.closeSync(fd); } },
+  mtime: (p) => { const st = fs.statSync(p); return st.mtimeMs + ":" + st.size; },
+  list: (dir) => fs.readdirSync(dir).filter((n) => /\.md$/i.test(n)).map((n) => { const p = path.join(dir, n); return { p, ms: fs.statSync(p).mtimeMs }; }),      // the .md files directly inside the plans folder, with their age
+};
+const PLAN_FRESH_MS = 6 * 3600 * 1000;      // the newest file of the plans folder is only taken as the plan when it was written this recently
+/** The JS string literal ('...', "..." or a `...` with no ${}) that starts at code[i], decoded; null when it is not a plain literal. */
+function literalAt(code, i) {
+  const q = code[i]; if (q !== "'" && q !== '"' && q !== "`") return null;
+  let out = "";
+  for (let j = i + 1; j < code.length; j++) {
+    const c = code[j];
+    if (c === q) return out;
+    if (q === "`" && c === "$" && code[j + 1] === "{") return null;
+    if (c !== "\\") { if (c === "\n" && q !== "`") return null; out += c; continue; }
+    const e = code[++j];
+    if (e === "n") out += "\n"; else if (e === "t") out += "\t"; else if (e === "r") out += "\r";
+    else if (e === "u" && /^[0-9a-fA-F]{4}$/.test(code.slice(j + 1, j + 5))) { out += String.fromCharCode(parseInt(code.slice(j + 1, j + 5), 16)); j += 4; }
+    else if (e === "\n") continue;
+    else if (e !== undefined) out += e;
+  }
+  return null;
+}
+const IDENT = /^[A-Za-z_$][\w$]*/;
+/** The plain literal a variable is given in the code ('const plan = `...`;'): the last one that is a plain literal, null when there is none. */
+function literalOfVar(code, name) {
+  if (!IDENT.test(name) || IDENT.exec(name)[0] !== name) return null;
+  const re = new RegExp("(?:const|let|var)\\s+" + name.replace(/\$/g, "\\$") + "\\s*=\\s*", "g");
+  let m, out = null;
+  while ((m = re.exec(code))) { const lit = literalAt(code, m.index + m[0].length); if (lit !== null) out = lit; }
+  return out;
+}
+/** The plain literal at code[i], or the literal a variable named at code[i] holds (a bare name, up to a comma, a closing brace or the end of the arguments). */
+function valueAt(code, i) {
+  const lit = literalAt(code, i); if (lit !== null) return lit;
+  const id = IDENT.exec(code.slice(i)); if (!id || !/^\s*[,})]/.test(code.slice(i + id[0].length))) return null;
+  return literalOfVar(code, id[0]);
+}
+// Claude Code with Code Mode on calls it as 'const plan = `...`; await write(file, plan); await tools.ExitPlanMode({plan})': the plan is a variable, not a literal.
+const planOfCode = (code) => {
+  code = String(code || "");
+  const m = /ExitPlanMode\s*\(\s*\{\s*["']?plan["']?\s*(?=[:,}])/.exec(code); if (!m) return null;
+  const i = m.index + m[0].length;
+  if (code[i] === ":") return valueAt(code, i + 1 + /^\s*/.exec(code.slice(i + 1))[0].length);
+  return literalOfVar(code, "plan");        // {plan} : the shorthand
+};
+/** The file paths a REPL call writes to with write(...), edit(...), tools.Write({file_path}) or tools.Edit({file_path}) when they are plain literals (or a variable holding one), last one first. */
+function pathsOfCode(code) {
+  code = String(code || "");
+  const found = [], re = /(?:\b(?:write|edit)|\btools\.(?:Write|Edit))\s*\(\s*(?:\{[^{}]*?file_path["']?\s*:\s*)?/g;
+  let m;
+  while ((m = re.exec(code))) { const v = valueAt(code, m.index + m[0].length); if (v) found.push(v); }
+  return found.reverse();
+}
+const planTitleOf = (plan) => { const m = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/m.exec(String(plan || "")); return m ? str(m[1], 120) : ""; };
+/** Main-thread tool_use blocks of the transcript, newest first. */
+function* blocksNewestFirst(w) {
+  if (!w.norm) return;
+  const items = w.norm.items();
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]; if (it.type !== "message" || it.role !== "assistant" || it.sidechain) continue;
+    for (let j = it.blocks.length - 1; j >= 0; j--) if (it.blocks[j].type === "tool_use") yield it.blocks[j];
+  }
+}
+/** The file paths the transcript wrote to, newest first: Write/Edit calls, and the write()/edit() calls inside REPL calls (Code Mode). */
+function* planPathsNewestFirst(w) {
+  for (const b of blocksNewestFirst(w)) {
+    if (b.name === "Write" || b.name === "Edit") { const fp = b.input && b.input.file_path; if (typeof fp === "string" && fp) yield fp; }
+    else if (b.name === "REPL") yield* pathsOfCode(b.input && b.input.code);
+  }
+}
+/** The real path of fp when it is a .md file inside the plans folder (links resolved), else null. */
+function insidePlans(plans, fp) {
+  if (!/\.md$/i.test(fp)) return null;
+  let real; try { real = planIO.real(path.resolve(fp)); } catch { return null; }      // the file is gone, or a link that does not lead anywhere
+  const rel = path.relative(plans, real);
+  return !rel || rel.startsWith("..") || path.isAbsolute(rel) || !/\.md$/i.test(real) ? null : real;
+}
+function readPlan(real, cache) {
+  const key = real + "|" + planIO.mtime(real);
+  if (cache.key !== key) { cache.key = key; cache.text = planIO.read(real).slice(0, PLAN_MAX); }
+  return cache.text;
+}
+// The transcript keeps only the start of a long tool input (MAX_INPUT_STR in src/terminals/transcript/base.ts), so in a long REPL call the write() of the plan file and the ExitPlanMode
+// call can be cut off. Then the newest .md file in the plans folder itself is the plan, when it is fresh. The same checks apply: only inside the plans folder, .md, no link out.
+function newestPlan(plans, now) {
+  let files; try { files = planIO.list(plans); } catch { return []; }
+  return files.filter((f) => now - f.ms <= PLAN_FRESH_MS).sort((a, b) => b.ms - a.ms).map((f) => f.p);
+}
+function planFile(w, dir, cache, now = Date.now()) {
+  if (!dir) return "";
+  let plans; try { plans = planIO.real(path.join(dir, "plans")); } catch { return ""; }
+  for (const fp of planPathsNewestFirst(w)) {
+    const real = insidePlans(plans, fp); if (!real) continue;
+    try { return readPlan(real, cache); } catch { return ""; }
+  }
+  for (const fp of newestPlan(plans, now)) {
+    const real = insidePlans(plans, fp); if (!real) continue;
+    try { return readPlan(real, cache); } catch { return ""; }
+  }
+  return "";
+}
+
 function questionsOf(w) {
   const b = pendingCall(w, "AskUserQuestion"), qs = b && b.input && Array.isArray(b.input.questions) ? b.input.questions : null;
   if (!qs || !qs.length || qs.length > 4) return null;
@@ -52,7 +161,7 @@ function questionsOf(w) {
   return out.every((q) => q.question && q.options.length >= 2) ? out : null;
 }
 
-function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 1500, sleep = sleepReal, log = () => {}, onChange = () => {} }) {
+function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 1500, sleep = sleepReal, log = () => {}, onChange = () => {}, configDirOf = () => null }) {      // configDirOf(t): the Claude config folder of the terminal's account (its plans folder is read for a plan approval)
   const rowsOf = (t) => (t.p && typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null);
   // keys go to the PTY exactly as a person's would, but keep terminals.js's needs flag: the form is still open until the last key
   const ioFor = (t) => ({ rows: () => terms.screenLines(t.id), sleep, write: (k) => terms.write(t.id, k, { keepNeeds: true }) });
@@ -107,6 +216,15 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     else terms.clearNeeds(t.id, { screenOnly: true });                                                         // only a flag the screen set: a hook's own flag is the hooks' to clear
   }
 
+  function planOf(w, t) {
+    const pb = pendingCall(w, "ExitPlanMode");
+    if (pb && pb.input && typeof pb.input.plan === "string" && pb.input.plan.trim()) return pb.input.plan.slice(0, PLAN_MAX);
+    for (const b of blocksNewestFirst(w)) {
+      if (b.name !== "REPL" || b.status !== "running") continue;
+      const p = planOfCode(b.input && b.input.code); if (p && p.trim()) return p.slice(0, PLAN_MAX);
+    }
+    return planFile(w, configDirOf(t), w.scr.planCache || (w.scr.planCache = {}), now());
+  }
   function needsOf(w, t) {
     const n = needsFrom(w, t);
     if (n && w.scr.stall) n.stalled = w.scr.stall.msg;
@@ -135,8 +253,9 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
       if (d && (d.kind === "plan" || d.kind === "permission")) {
         const options = d.options.map((o) => ({ n: o.n, label: o.label, choice: classify(o.label) })), choices = [];
         for (const c of ["allow_once", "allow_task", "deny"]) if (options.some((o) => o.choice === c)) choices.push(c);
-        const pb = d.kind === "plan" ? pendingCall(w, "ExitPlanMode") : null;
-        return { ...base, kind: d.kind, question: d.question, options, choices, plan: pb && pb.input && typeof pb.input.plan === "string" ? pb.input.plan.slice(0, 20000) : undefined };
+        const out = { ...base, kind: d.kind, question: d.question, options, choices };
+        if (d.kind === "plan") { const plan = planOf(w, t); if (plan) { out.plan = plan; out.planTitle = planTitleOf(plan) || undefined; } }
+        return out;
       }
       return { ...base, kind: hookKind, question: "", options: [], choices: [] };      // the hook fired, the screen does not show it (yet)
     }
@@ -175,4 +294,4 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
   return { newState, scan, needsOf, page, dialogOf, questionsOf, ioFor, answered, arm, stalled };
 }
 
-module.exports = { createScreenNeeds };
+module.exports = { createScreenNeeds, planOfCode, planIO };

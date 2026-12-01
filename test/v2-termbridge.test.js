@@ -564,6 +564,19 @@ test("plan approval is found on the screen without a hook, shows the plan from E
   await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 1 }, "v2_term_ack"); assert.deepEqual(r.calls.write.at(-1), ["t1", "1"]);
 });
 
+test("plan approval: 'Tell Claude what to change' with a note presses 3, waits for the cursor to reach the feedback field, types the text and presses Enter; a bare click only presses the digit", async () => {
+  const base = screenRows("plan-ready-to-code.txt"), at3 = base.map((l) => l.replace(/^(\s*)❯ 1\./, "$1  1.").replace(/^(\s*)3\./, "$1❯ 3."));
+  let r; r = rig({ screen: () => (r && r.calls.write.some((w) => w[1] === "3") ? at3 : base), formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 200, typeMs: 1 } });
+  r.sync(); r.sync(); assert.equal(sumOf(r).needs.kind, "plan");
+  const [ack] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 3, note: "keep it to one file\nplease" }, "v2_term_ack"); assert.equal(ack.n, 3);
+  assert.deepEqual(r.calls.write.slice(-3).map((w) => w[1]), ["3", "keep it to one file please", "\r"]);
+  const r2 = rig({ screen: () => base, formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 200, typeMs: 1 } }); r2.sync(); r2.sync();
+  await r2.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 2 }, "v2_term_ack"); assert.deepEqual(r2.calls.write.map((w) => w[1]), ["2"], "no note: just the digit");
+  const r3 = rig({ screen: () => base, formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 20, typeMs: 1 } }); r3.sync(); r3.sync();
+  const [e] = await r3.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 3, note: "x" }, "v2_term_error"); assert.equal(e.code, "no_prompt");
+  assert.deepEqual(r3.calls.write.map((w) => w[1]), ["3"], "the screen did not follow: nothing is typed");
+});
+
 test("the multi-question review page is a card of its own, with the answers read back", () => {
   const r = rig({ screen: () => screenRows("review-answers.txt") }); r.sync(); r.sync();
   const n = sumOf(r).needs; assert.equal(n.kind, "review"); assert.deepEqual(n.review.answers.map((a) => a.answer), ["Red", "Large"]); assert.deepEqual(n.options.map((o) => o.choice), ["allow_once", "deny"]);

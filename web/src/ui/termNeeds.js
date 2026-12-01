@@ -11,13 +11,14 @@ const STALL_MS = 20000;                            // an answer the server took 
 export function createTermNeeds(v, { needsHost }) {
   const answering = new Map();                       // needs.at -> n pressed
   const stalls = new Map();                          // needs.at -> why an answer sent from this page did not get through (the server's own reason is nv.stalled)
+  const folded = new Set();                          // needs.at -> the plan was folded by the person
   let needsSig = "";
   function draw(s) {
     const nv = needsView(s.status === "needs_you" ? s.needs : null, v.who(s));
     if (nv && nv.kind === "startup" && s.needsLogin) nv.title = "This " + v.who(s) + " account is not signed in";      // the tool's own sign-in screen: it is the startup card, with a clearer title
     const isForm = !!(nv && nv.kind === "question" && nv.form);       // a form keeps its card while it is being sent: the selection must stay visible
     const asks = !!nv && (nv.kind === "question" || nv.kind === "plan" || nv.kind === "review" || nv.kind === "startup");     // Claude's own questions: the pending tool is the question itself, not worth a line
-    const sig = nv ? JSON.stringify([s.needs.at, nv.kind, nv.buttons.map((b) => b.n + b.label), isForm ? nv.form.questions.map((q) => q.question + "|" + q.options.map((o) => o.label).join(",")) : 0, nv.plan ? nv.plan.length : 0, nv.review ? nv.review.answers.map((a) => a.answer) : 0, nv.stalled || stalls.get(s.needs.at) || "", isForm ? 0 : answering.get(s.needs.at) || 0, !asks && v.doc().items.length ? (pendingTool(v.doc().items) || {}).id : ""]) : "";
+    const sig = nv ? JSON.stringify([s.needs.at, nv.kind, nv.buttons.map((b) => b.n + b.label), isForm ? nv.form.questions.map((q) => q.question + "|" + q.options.map((o) => o.label).join(",")) : 0, nv.plan ? nv.plan.length : 0, nv.planTitle || "", nv.kind === "plan" && v.planFb() && v.planFb().at === s.needs.at ? v.planFb().n : 0, nv.review ? nv.review.answers.map((a) => a.answer) : 0, nv.stalled || stalls.get(s.needs.at) || "", isForm ? 0 : answering.get(s.needs.at) || 0, !asks && v.doc().items.length ? (pendingTool(v.doc().items) || {}).id : ""]) : "";
     if (sig === needsSig) return; needsSig = sig;
     clear(needsHost); if (!nv) return;
     const at = s.needs.at, sent = answering.get(at), why = nv.stalled || stalls.get(at) || "", tool = asks ? null : nv.held ? { name: nv.held.tool, label: "" } : pendingTool(v.doc().items), prev = nv.held ? nv.held.preview : tool ? inputPreview(tool) : "";      // held by the hook: the request itself says what is being asked
@@ -53,7 +54,10 @@ export function createTermNeeds(v, { needsHost }) {
       if (sent) fc.lock("Sent. Waiting for " + v.who(s) + " to carry on.");
       body = fc.el;
     } else if (nv.kind === "startup") body = startupBlock(nv, { onTerminal: () => v.setTab("term") });
-    else if (nv.kind === "plan" && nv.onScreen) body = planBlock(nv, { sent, onPick: pickDigit });
+    else if (nv.kind === "plan" && nv.onScreen) {
+      const fb = v.planFb(), on = fb && fb.at === at ? fb.n : 0;
+      body = planBlock(nv, { sent, fb: on, folded: folded.has(at), onPick: pickDigit, onFeedback: (n) => v.setPlanFb({ at, n }), onBack: () => v.setPlanFb(null), onFold: (f) => { if (f) folded.add(at); else folded.delete(at); } });
+    }
     else if (nv.kind === "review" && nv.onScreen) body = reviewBlock(nv, { sent, onPick: pickDigit });
     else if (nv.onScreen) {
       const row = h("div", { class: "tneeds-b" }, ...nv.buttons.map((b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : "") + (b.danger ? " btn--danger" : ""), title: b.title, disabled: !!sent, onClick: () => pickDigit(b.n) },
@@ -62,7 +66,7 @@ export function createTermNeeds(v, { needsHost }) {
     }
     else body = h("div", { class: "tneeds-b" }, h("span", { class: "tneeds-m" }, "The options could not be read from the screen. Answer it in the Terminal tab."), h("button", { class: "btn", type: "button", onClick: () => v.setTab("term") }, "Open Terminal"));
     if (why) body = h("div", { class: "tneeds-w" }, stalledBlock(why, { onTerminal: isForm ? null : () => v.setTab("term") }), nv.onScreen ? body : null);       // the reason first (the question card has its own Terminal button), then the options if there are any
-    const card = h("div", { class: "tneeds " + (isForm ? "qform" : "ask"), role: "group", "aria-label": v.who(s) + " needs you", dataset: { kind: nv.kind } },      // [.ask] warn for a permission, plan, review or startup; [.qform] info for a question form (spec 6.3)
+    const card = h("div", { class: "tneeds " + (isForm ? "qform" : "ask") + (nv.kind === "plan" ? " plan" : ""), role: "group", "aria-label": v.who(s) + " needs you", dataset: { kind: nv.kind } },      // [.ask] warn for a permission, plan, review or startup; [.qform] info for a question form (spec 6.3)
       h("div", { class: "tneeds-h askh" }, h("span", { class: "dot dot--needs" }), h("b", null, nv.title), h("span", { class: "grow" }), h("span", { class: "tneeds-t" }, at ? relTime(at) === "now" ? "just now" : relTime(at) + " ago" : "")),
       nv.message && !isForm ? h("div", { class: "tneeds-m askm" }, nv.message) : null,
       tool ? h("div", { class: "tneeds-tool" }, h("span", { class: "lbl" }, tool.name), tool.label ? h("span", { class: "tlab" }, tool.label) : null) : null,
