@@ -24,6 +24,10 @@ _Avoid_: Remote, tenant, connection
 A session whose PTY runs on the Byx Desktop's own machine, under that machine's CLI login.
 _Avoid_: Offline session, desktop chat
 
+**Input target**:
+Who a Claude Code terminal's input line talks to: the main conversation, or a background agent when the line shows "Message @<name>…". Read off the screen by `v2/screen-target.js`. A message sent from Chat must reach main, so Byx switches the line back to main first, or refuses.
+_Avoid_: Focus, recipient
+
 **Session owner**:
 The one machine whose PTY runs a session. It is the only machine that writes to that session.
 _Avoid_: Primary, master

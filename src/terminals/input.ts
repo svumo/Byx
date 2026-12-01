@@ -2,6 +2,7 @@
 // program to be at an empty prompt (getting past Claude Code's one-time folder-trust dialog on the way, with BYX_AUTO_TRUST=1).
 import DIALOG from "../../v2/dialog.js";
 import SP from "../../v2/startup-prompt.js";
+import ST from "../../v2/screen-target.js";
 import { PASTED, cleanInput, fail, nows, sleep, stripAnsi } from "./text.ts";
 import type { Agent } from "./agents/types.ts";
 import type { Core, Term } from "./types.ts";
@@ -31,9 +32,16 @@ export function inputBox(rows: readonly string[] | null | undefined): string | n
   if (a < 0 || b - a < 2) return null;
   const inner = rows.slice(a + 1, b).map((r) => String(r || "").replace(/^\s*[│┃]/, "").replace(/[│┃]\s*$/, ""));
   if (!/^\s*[❯>]/.test(inner[0] || "")) return null;
+  if (ST.placeholderOf(inner)) return "";      // "Message @Explore…" is a placeholder (the line is aimed at a background agent), not text in the box
   return nows(inner.join("\n").replace(/^\s*[❯>]/, ""));
 }
 const rowsOf = (t: Term): readonly string[] | null => { try { return t.screen ? t.screen.lines() : null; } catch { return null; } };
+
+// Claude Code's input line can be aimed at a background agent ("❯ Message @Explore…"), and then a pasted message goes to that agent, not to the main conversation.
+// UNVERIFIED (no live capture of the current Claude Code yet, see .scratch note): Esc is the key that returns the line to main. Esc also stops main's running turn, so it is
+// only sent while main is not busy; a busy main is refused (not_ready) instead. Replace both once the real key is captured.
+const SWITCH_TO_MAIN = "\x1b", SWITCH_SAFE_WHILE_BUSY = false;
+const SWITCH_WAIT_MS = 3000, SWITCH_POLL_MS = 50;
 
 const HOLD_MAX_MS = 60 * 60000;      // waitReady: the longest a queued message waits for the person to answer a question on the screen
 // does the input box (inputBox) hold the pasted text: Claude Code's "[Pasted text #1 +n lines]" placeholder, or the start or the end of the text itself
@@ -50,6 +58,7 @@ export function createInput(d: InputDeps) {
   // paste, so do the same: wait until the placeholder (or the start/end of the text) is on screen and the output has gone quiet, then press Enter.
   // pasteWaitMs caps the wait (then Enter goes anyway, never re-pressed). A paste that was seen is checked after Enter (confirmEnter). Returns true when the paste was seen.
   async function sendPrompt(t: Term, text: unknown): Promise<boolean> {
+    if (t.p && d.agentOf(t).kind === "claude") await focusMain(t);
     const clean = cleanInput(text), mark = t.outTotal || 0, flat = clean.replace(/\s+/g, ""), head = flat.slice(0, 12), tail = flat.slice(-12);
     t.p!.write("\x1b[200~" + clean + "\x1b[201~");
     const started = Date.now(), end = started + d.pasteWaitMs, settleMs = Math.max(1000, 4 * d.pasteQuietMs); let seen = false, shownAt = 0;
@@ -72,6 +81,23 @@ export function createInput(d: InputDeps) {
     if (t.p) t.p.write("\r");
     if (t.p && seen) await confirmEnter(t, head, tail, turn);
     return seen;
+  }
+  // Claude Code only: if the input line is aimed at a background agent, switch it back to main and check (two reads in a row) before anything is pasted. Still not main
+  // after SWITCH_WAIT_MS: refuse with not_ready and write nothing more (the chat keeps the draft). Main or an unknown screen (null): nothing is written, as before.
+  async function focusMain(t: Term): Promise<void> {
+    const first = ST.targetOfRows(rowsOf(t) as string[] | null);
+    if (!first || first === "main") return;
+    const refuse = (): never => { throw fail("Claude Code is typing to @" + first + ", not main, so the message was not sent: switch back in the Terminal tab", { code: "not_ready" }); };
+    if (t.status === "busy" && !SWITCH_SAFE_WHILE_BUSY) { log("terminal " + t.id + ": input line is on @" + first + " and main has a turn running: not switching (the key would stop that turn)"); refuse(); }
+    log("terminal " + t.id + ": input line is on @" + first + ", switching to main before the paste");
+    t.p!.write(SWITCH_TO_MAIN);
+    const end = Date.now() + SWITCH_WAIT_MS; let mains = 0;
+    while (t.p && Date.now() < end) {
+      await sleep(SWITCH_POLL_MS);
+      if (ST.targetOfRows(rowsOf(t) as string[] | null) === "main") { if (++mains >= 2) { log("terminal " + t.id + ": input line is on main again, sending"); return; } } else mains = 0;
+    }
+    log("terminal " + t.id + ": input line did not return to main within " + Math.round(SWITCH_WAIT_MS / 1000) + " s (still @" + first + "): message not sent");
+    refuse();
   }
   // An Enter can be swallowed (Claude Code still taking the paste in, or redrawing a busy turn on a loaded host): the prompt then sits in the input box, unsent.
   // So look: a UserPromptSubmit, or an input box that no longer holds the text (two reads in a row), means it went. If after enterCheckMs the box still holds the

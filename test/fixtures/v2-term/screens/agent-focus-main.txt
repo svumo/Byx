@@ -1,0 +1,16 @@
+
+ ▐▛███▛█   Claude Code v2.1.325
+▝▜██████▀  Sonnet 5.5 with high effort · Claude Pro
+ ▝▝   ▝▝   C:\Users\you\projects\example-app
+
+● Explore(Look through the example app)
+  ⎿  Running in the background
+
+● Started the Explore agent. I will report back when it finishes.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● main
+  ○ Explore
+  · 1 background task · ↓ to manage                                                                    ● high · /effort
