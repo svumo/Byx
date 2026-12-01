@@ -275,7 +275,8 @@ test("review fixes: machine ids never move to another Server; Sync is off again 
   store.start(); await pr.refresh();
   assert.deepEqual(list.map((m) => [m.id, m.status]), [["byx", "reconnecting"], ["byx-2", "reconnecting"]]);
   assert.equal(timers.length, 2, "no ticket: each Server waits for its next try, none spins forever");
-  ticket = 200; for (const fn of timers.splice(0)) fn(); await new Promise((r) => setTimeout(r, 30));
+  ticket = 200; for (const fn of timers.splice(0)) fn();
+  for (let i = 0; i < 100 && !list.every((m) => m.status === "connected"); i++) await new Promise((r) => setTimeout(r, 20));      // until both sockets brought their lists (a fixed 30 ms flaked on a busy machine)
   assert.deepEqual(list.map((m) => m.status), ["connected", "connected"]);
   store.setSync("byx-2", true); assert.equal(prefs.get(B).on, true);
   // the first Server is unlinked elsewhere: the second keeps its id (its chats' ids, open tabs and routes stay its own)

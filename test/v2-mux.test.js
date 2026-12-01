@@ -148,6 +148,10 @@ test("a Linked Server's tab takes its Server's colour for the project (pc, and t
   } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; } }
   assert.ok(rd("web/src/ui/mux.js").includes("chatDot(r.dot, r.who || r.s || r.cwd)") && rd("web/src/ui/phoneTabs.js").includes("chatDot(r.dot, r.who || r.s || r.cwd)"), "the tab dot goes by the Server's row");
   assert.ok(rd("web/src/ui/remoteChat.js").includes("dot: projectColorOn(m, c.project) || projColor(c.cwd)"), "the header chip's dot: the Server's colour, else projColor(c.cwd)");
+  // a project head: only a Server's chats under it, that Server's colour; any chat here (a merged head) keeps this computer's colour. The sidebar's chat squares likewise.
+  const sg = rd("web/src/ui/sidebarGroups.js");
+  assert.ok(sg.includes("g.sessions.every((s) => s.loc)") && sg.includes(': projColor(g.path || g.name)') && sg.includes("background: headColour(g)"), "head colour: the Server's for a Server-only head, this computer's otherwise");
+  assert.ok(rd("web/src/ui/sidebar.js").includes('s.loc ? s.pcolor || "var(--proj)" : projColor(g.path || g.name)'), "a Server's chat square: its Server's colour, a local one this computer's");
 });
 
 test("layout: up to three side by side and four as 2x2 at first, then shaped by drops on any side, sized by the dividers", async () => {
