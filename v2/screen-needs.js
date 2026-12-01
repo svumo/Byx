@@ -53,7 +53,9 @@ const planIO = {      // overridable in tests: where a plan file is read from
   real: (p) => fs.realpathSync(p),
   read: (p) => { const fd = fs.openSync(p, "r"); try { const buf = Buffer.alloc(PLAN_MAX * 4 + 4); const n = fs.readSync(fd, buf, 0, buf.length, 0); return buf.toString("utf8", 0, n); } finally { fs.closeSync(fd); } },
   mtime: (p) => { const st = fs.statSync(p); return st.mtimeMs + ":" + st.size; },
+  list: (dir) => fs.readdirSync(dir).filter((n) => /\.md$/i.test(n)).map((n) => { const p = path.join(dir, n); return { p, ms: fs.statSync(p).mtimeMs }; }),      // the .md files directly inside the plans folder, with their age
 };
+const PLAN_FRESH_MS = 6 * 3600 * 1000;      // the newest file of the plans folder is only taken as the plan when it was written this recently
 /** The JS string literal ('...', "..." or a `...` with no ${}) that starts at code[i], decoded; null when it is not a plain literal. */
 function literalAt(code, i) {
   const q = code[i]; if (q !== "'" && q !== '"' && q !== "`") return null;
@@ -119,19 +121,34 @@ function* planPathsNewestFirst(w) {
     else if (b.name === "REPL") yield* pathsOfCode(b.input && b.input.code);
   }
 }
-function planFile(w, dir, cache) {
+/** The real path of fp when it is a .md file inside the plans folder (links resolved), else null. */
+function insidePlans(plans, fp) {
+  if (!/\.md$/i.test(fp)) return null;
+  let real; try { real = planIO.real(path.resolve(fp)); } catch { return null; }      // the file is gone, or a link that does not lead anywhere
+  const rel = path.relative(plans, real);
+  return !rel || rel.startsWith("..") || path.isAbsolute(rel) || !/\.md$/i.test(real) ? null : real;
+}
+function readPlan(real, cache) {
+  const key = real + "|" + planIO.mtime(real);
+  if (cache.key !== key) { cache.key = key; cache.text = planIO.read(real).slice(0, PLAN_MAX); }
+  return cache.text;
+}
+// The transcript keeps only the start of a long tool input (MAX_INPUT_STR in src/terminals/transcript/base.ts), so in a long REPL call the write() of the plan file and the ExitPlanMode
+// call can be cut off. Then the newest .md file in the plans folder itself is the plan, when it is fresh. The same checks apply: only inside the plans folder, .md, no link out.
+function newestPlan(plans, now) {
+  let files; try { files = planIO.list(plans); } catch { return []; }
+  return files.filter((f) => now - f.ms <= PLAN_FRESH_MS).sort((a, b) => b.ms - a.ms).map((f) => f.p);
+}
+function planFile(w, dir, cache, now = Date.now()) {
   if (!dir) return "";
   let plans; try { plans = planIO.real(path.join(dir, "plans")); } catch { return ""; }
   for (const fp of planPathsNewestFirst(w)) {
-    if (!/\.md$/i.test(fp)) continue;
-    let real; try { real = planIO.real(path.resolve(fp)); } catch { continue; }      // the file is gone, or a link that does not lead anywhere
-    const rel = path.relative(plans, real);
-    if (!rel || rel.startsWith("..") || path.isAbsolute(rel) || !/\.md$/i.test(real)) continue;
-    try {
-      const key = real + "|" + planIO.mtime(real);
-      if (cache.key !== key) { cache.key = key; cache.text = planIO.read(real).slice(0, PLAN_MAX); }
-      return cache.text;
-    } catch { return ""; }
+    const real = insidePlans(plans, fp); if (!real) continue;
+    try { return readPlan(real, cache); } catch { return ""; }
+  }
+  for (const fp of newestPlan(plans, now)) {
+    const real = insidePlans(plans, fp); if (!real) continue;
+    try { return readPlan(real, cache); } catch { return ""; }
   }
   return "";
 }
@@ -206,7 +223,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
       if (b.name !== "REPL" || b.status !== "running") continue;
       const p = planOfCode(b.input && b.input.code); if (p && p.trim()) return p.slice(0, PLAN_MAX);
     }
-    return planFile(w, configDirOf(t), w.scr.planCache || (w.scr.planCache = {}));
+    return planFile(w, configDirOf(t), w.scr.planCache || (w.scr.planCache = {}), now());
   }
   function needsOf(w, t) {
     const n = needsFrom(w, t);

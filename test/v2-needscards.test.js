@@ -25,10 +25,10 @@ const os = require("os");
 const { planIO } = require("../v2/screen-needs");
 const tu = (name, input, status = "running") => ({ type: "tool_use", id: "k" + Math.random(), name, input, status });
 const norm = (...blocks) => ({ items: () => [{ type: "message", role: "assistant", id: "a1", blocks }] });
-function planNeeds(blocks, configDir) {
+function planNeeds(blocks, configDir, nowMs = 1000) {
   const t = { id: "t1", p: { pid: 1 }, needsInput: { type: "permission_prompt", message: "m", at: 5 } };
   const terms = { screenLines: () => rows("plan-ready-to-code.txt"), flagNeeds: () => false, clearNeeds: () => false, write: () => true };
-  const sn = createScreenNeeds({ terms, now: () => 1000, formHoldMs: 0, sleep: async () => {}, configDirOf: () => configDir });
+  const sn = createScreenNeeds({ terms, now: () => nowMs, formHoldMs: 0, sleep: async () => {}, configDirOf: () => configDir });
   const w = { id: "t1", scr: sn.newState(), norm: norm(...blocks) };
   sn.scan(w, t); sn.scan(w, t);
   return sn.needsOf(w, t);
@@ -56,6 +56,7 @@ test("Code Mode: the plan is a variable in the REPL call (const plan = `...`; wr
     assert.equal(planNeeds([tu("REPL", { code: empty })], cfg).plan, "# From REPL write\nbody", "the file a running REPL call writes with write()");
     const viaVar = "const f = '" + file.replace(/\\/g, "\\\\") + "'; await tools.Write({file_path: f, content: plan}); await tools.ExitPlanMode({plan: build()})";
     assert.equal(planNeeds([tu("REPL", { code: viaVar })], cfg).plan, "# From REPL write\nbody", "tools.Write with the path in a variable");
+    fs.unlinkSync(file);      // the plans folder is empty again: the newest-file fallback finds nothing
     assert.equal(planNeeds([tu("REPL", { code: "await write('/etc/passwd.md', plan); await tools.ExitPlanMode({plan: build()})" })], cfg).plan, undefined, "a path outside the plans folder");
   } finally { fs.rmSync(cfg, { recursive: true, force: true }); }
 });
@@ -70,13 +71,35 @@ test("with ExitPlanMode({}) the plan is the newest .md Write/Edit inside <config
     const repl = tu("REPL", { code: "await tools.ExitPlanMode({})" });
     const n = planNeeds([tu("Write", { file_path: plan }, "done"), repl], cfg);
     assert.equal(n.plan.length, 20000); assert.ok(n.plan.startsWith("# From file\n")); assert.equal(n.planTitle, "From file");
+    fs.unlinkSync(plan);      // nothing readable is left in the plans folder, so the newest-file fallback finds nothing either
     reads.length = 0;
     assert.equal(planNeeds([tu("Write", { file_path: elsewhere }, "done"), repl], cfg).plan, undefined, "a path outside the plans folder");
     assert.equal(planNeeds([tu("Write", { file_path: notMd }, "done"), repl], cfg).plan, undefined, "not a .md file");
     assert.equal(planNeeds([tu("Write", { file_path: path.join(cfg, "plans", "..", "..", path.basename(out), "secret.md") }, "done"), repl], cfg).plan, undefined, "a path that climbs out");
     if (linked) assert.equal(planNeeds([tu("Write", { file_path: link }, "done"), repl], cfg).plan, undefined, "a symlink that leads outside the folder");
     assert.deepEqual(reads, [], "none of those paths was read");
+    fs.writeFileSync(plan, "# Back\nagain");
     assert.equal(planNeeds([tu("Write", { file_path: plan }, "done"), repl], null).plan, undefined, "no config folder (Copilot, Codex): no plan file");
+  } finally { planIO.read = read; fs.rmSync(cfg, { recursive: true, force: true }); fs.rmSync(out, { recursive: true, force: true }); }
+});
+test("a long REPL call is cut in the transcript (write() and ExitPlanMode lost): the newest fresh .md in <config>/plans is the plan; stale files, links out and other files are not", () => {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "byx-plan-")), out = fs.mkdtempSync(path.join(os.tmpdir(), "byx-out-"));
+  const plans = path.join(cfg, "plans"); fs.mkdirSync(plans);
+  const older = path.join(plans, "older.md"), newer = path.join(plans, "newer.md"), notMd = path.join(plans, "zzz.txt"), secret = path.join(out, "secret.md"), link = path.join(plans, "zlink.md");
+  fs.writeFileSync(older, "# Older\nx"); fs.writeFileSync(newer, "# Newer\n" + "z".repeat(30000)); fs.writeFileSync(notMd, "no"); fs.writeFileSync(secret, "# Secret");
+  const t0 = Date.now() / 1000; fs.utimesSync(older, t0 - 100, t0 - 100); fs.utimesSync(newer, t0 - 50, t0 - 50); fs.utimesSync(notMd, t0, t0);
+  let linked = true; try { fs.symlinkSync(secret, link); fs.utimesSync(link, t0, t0); fs.lutimesSync && fs.lutimesSync(link, t0, t0); } catch { linked = false; }
+  const read = planIO.read, reads = []; planIO.read = (p) => { reads.push(p); return read(p); };
+  const cut = tu("REPL", { code: "const plan = `# A very long plan\n" + "step\n".repeat(900) });      // cut off in the middle of the template: no write(), no ExitPlanMode
+  try {
+    const n = planNeeds([cut], cfg, Date.now());
+    assert.equal(n.plan.length, 20000); assert.equal(n.planTitle, "Newer", "the newest .md file, capped");
+    assert.ok(reads.every((p) => !p.includes("secret") && !p.endsWith(".txt")), "no link target and no other file was read: " + reads);
+    const b = planNeeds([cut], cfg, Date.now() + 7 * 3600 * 1000);
+    assert.equal(b.plan, undefined, "files older than six hours are not taken for this plan");
+    assert.equal(planNeeds([cut], null, Date.now()).plan, undefined, "no config folder: nothing to read");
+    assert.equal(planNeeds([tu("Write", { file_path: older }, "done"), cut], cfg, Date.now()).planTitle, "Older", "a path the transcript did name still comes first");
+    assert.equal(planNeeds([tu("ExitPlanMode", { plan: "# Direct" })], cfg, Date.now()).plan, "# Direct", "a direct call still comes first");
   } finally { planIO.read = read; fs.rmSync(cfg, { recursive: true, force: true }); fs.rmSync(out, { recursive: true, force: true }); }
 });
 
