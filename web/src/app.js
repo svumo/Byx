@@ -38,7 +38,7 @@ import { composerFiles, setAttachOpener } from "./ui/composer.js";
 import { filesOf } from "./lib/fileAttach.js";
 import { seen } from "./lib/seen.js";
 import { transportMode } from "./lib/transport.js";
-import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteIds, pendingRemoteIds, isRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
+import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteSeenTerms, remoteKeep, remoteIds, pendingRemoteIds, isRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
 import { createMockProvider } from "./lib/machinesMock.js";
 import { desktopLinks, engineSyncPrefs, OLD_SYNC_KEY } from "./lib/linkedServers.js";
 import { gateCtx, privateSwitchOn, serverOrigin } from "./lib/features.js";
@@ -397,7 +397,8 @@ export function start(root) {
     }
     // What is on screen counts as viewed: the one chat, or the active tab of every split window. A chat that finishes anywhere else is "ready to view".
     const onScreen = key === "term" || key === "remote" ? [r.id] : key === "mux" ? muxGroups(st.mux).map((g) => g.active).filter(Boolean) : [];
-    seen.observe(st.v2terms, onScreen, document.visibilityState !== "hidden");
+    // one list for ready: this computer's terminals and the connected Linked Servers' chats (same ids as their rows); a Server that is away keeps what it had (remoteKeep)
+    seen.observe(st.switching ? [...st.v2terms, ...remoteSeenTerms(st.machines)] : st.v2terms, onScreen, document.visibilityState !== "hidden", { keep: st.switching ? remoteKeep(st.machines, st.machinesLoaded) : undefined });
     if (st.switching) toasts.prune((id) => { const x = findRemote(st.machines, id); return !!x && x.chat.status === "needs_you" && x.machine.status === "connected" && !onScreen.includes(id); });
     show(key);
     if (muxOff.matches && (key === "term" || key === "remote") && isMulti(st.mux)) phoneTabs.update(st, r.id); else phoneTabs.hide();

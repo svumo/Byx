@@ -39,3 +39,23 @@ test("statusOf says ready for an idle terminal row the shared tracker holds as r
   seen.observe([{ id: "r1", status: "idle" }], ["r1"], true);
   assert.equal(statusOf({ id: "r1", cstatus: "idle" }), "idle"); assert.equal(seen.count(), 0);
 });
+
+
+test("keep(id): a chat on a Server that is offline keeps its ready state, and an id kept by it is not wiped; a remote chat turns ready like a local one and opening it clears ready", async () => {
+  const { createSeen } = await lib(); let t = 1000; const s = createSeen({ storage: store(), now: () => t });
+  s.observe([{ id: "t1", status: "running" }, { id: "srv~t1", status: "running" }], [], true);
+  t += 5000; s.observe([{ id: "t1", status: "running" }, { id: "srv~t1", status: "idle" }], [], true);
+  assert.equal(s.isReady("srv~t1"), true);
+  s.observe([{ id: "t1", status: "running" }], [], true);
+  assert.equal(s.isReady("srv~t1"), false, "without keep, a chat missing from the list is forgotten");
+  s.observe([{ id: "srv~t2", status: "running" }, { id: "t1", status: "running" }], [], true);
+  s.observe([{ id: "srv~t2", status: "idle" }, { id: "t1", status: "running" }], [], true);
+  assert.equal(s.isReady("srv~t2"), true);
+  const keep = (id) => id.startsWith("srv~");
+  s.observe([{ id: "t1", status: "running" }], [], true, { keep });
+  assert.equal(s.isReady("srv~t2"), true, "kept while its Server is away"); assert.equal(s.count(), 1);
+  s.observe([{ id: "srv~t2", status: "idle" }, { id: "t1", status: "running" }], [], true, { keep });
+  assert.equal(s.isReady("srv~t2"), true, "back again: still ready");
+  s.observe([{ id: "srv~t2", status: "idle" }, { id: "t1", status: "running" }], ["srv~t2"], true, { keep });
+  assert.equal(s.isReady("srv~t2"), false, "opening it clears ready");
+});

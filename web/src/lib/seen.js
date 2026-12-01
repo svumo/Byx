@@ -6,8 +6,9 @@ const KEY = "byx.v2.seen";
 const memStore = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); } }; };
 
 /**
- * createSeen({ storage, now }) -> { observe(terms, visibleIds, pageVisible) -> changed, isReady(id), count() }
+ * createSeen({ storage, now }) -> { observe(terms, visibleIds, pageVisible, { keep }) -> changed, isReady(id), count() }
  *  terms: the terminal summaries ({ id, status, lastActiveAt }); visibleIds: the chats on screen right now.
+ *  keep(id): true for a chat that is not in `terms` only because it cannot be asked now (a Linked Server that is offline): its ready and seen state is left as it was, not forgotten.
  * A chat becomes ready when it is seen going running -> idle/failed off screen, or, on first sight after a reload, when it was active after you last
  * viewed it (and after this browser first ran the app, so old chats are never flagged). It stops being ready when it is on screen or runs again.
  */
@@ -20,7 +21,8 @@ export function createSeen({ storage, now = () => Date.now() } = {}) {
   let lastSave = 0;
   const save = (force) => { const t = now(); if (!force && t - lastSave < 5000) return; lastSave = t; try { st.setItem(KEY, JSON.stringify({ base: data.base, seen: data.seen, ready: [...ready] })); } catch { /* storage full or off */ } };
   return {
-    observe(terms, visibleIds, pageVisible) {
+    observe(terms, visibleIds, pageVisible, { keep } = {}) {
+      const kept = (id) => typeof keep === "function" && !!keep(id);
       const vis = new Set(pageVisible ? visibleIds || [] : []), live = new Set(); let changed = false, seenMoved = false;
       for (const t of terms || []) {
         if (!t || !t.id) continue;
@@ -34,8 +36,8 @@ export function createSeen({ storage, now = () => Date.now() } = {}) {
         }
         last.set(id, s);
       }
-      if (terms && terms.length) for (const id of [...ready]) if (!live.has(id)) { ready.delete(id); changed = true; }
-      if (terms && terms.length) for (const id of Object.keys(data.seen)) if (!live.has(id)) { delete data.seen[id]; seenMoved = true; }
+      if (terms && terms.length) for (const id of [...ready]) if (!live.has(id) && !kept(id)) { ready.delete(id); changed = true; }
+      if (terms && terms.length) for (const id of Object.keys(data.seen)) if (!live.has(id) && !kept(id)) { delete data.seen[id]; seenMoved = true; }
       if (changed) save(true); else if (seenMoved) save(false);
       return changed;
     },

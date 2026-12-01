@@ -188,6 +188,23 @@ export function remoteRows(list) {
 }
 
 /**
+ * The Linked Server chats as lib/seen.js observe wants them ({ id, status, lastActiveAt }), for the chats of connected Servers only: the ids are the sidebar rows'
+ * (remoteRows), so a row, a split tab and Fleet all read the same ready state. A Server that is not connected adds none (remoteKeep keeps what it had).
+ * @param {Machine[]} list
+ */
+export function remoteSeenTerms(list) {
+  return remoteRows(list).filter((r) => r.loc && r.loc.reach).map((r) => ({ id: r.id, status: r.cstatus, lastActiveAt: r.lastAt || 0 }));
+}
+/**
+ * For seen.observe's keep option: true for the id of a chat whose Server is known but not connected, and, until the provider's first push has arrived
+ * (loaded), for any Linked Server chat id (the list is still empty then). Their ready state is left as it was.
+ * @param {Machine[]} list @param {boolean} loaded @returns {(id: string) => boolean}
+ */
+export function remoteKeep(list, loaded) {
+  return (id) => { const p = parseRemoteId(id); if (!p) return false; const m = machineOf(list, p.machine); return m ? !reachable(m) : !loaded; };
+}
+
+/**
  * The "needs you" a toast should tell about: chats that need you now on a connected machine, and did not before (or their machine was not connected).
  * The first list after the start (prev null) tells nothing: what already waited is in the sidebar's counts.
  * @param {Machine[] | null} prev @param {Machine[]} next @returns {{ machine: Machine, chat: RemoteChat }[]}

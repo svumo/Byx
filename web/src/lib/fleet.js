@@ -1,7 +1,8 @@
 // Fleet and Library data shaping. Pure and DOM-free (unit-tested in node).
 // Agents are the Claude Code terminals from GET /api/terminals (every chat is one). Nothing here is invented: where the server does not report something (CPU, memory, browsers) the
 // screens say so instead of showing a number.
-import { groupSessions, baseName, relTime } from "./group.js";
+import { groupSessions, baseName, ago } from "./group.js";
+import { remoteRows } from "./machines.js";
 import { summarizeScope, find } from "./ticks.js";
 
 /** Claude Code terminal status (from terminals.js) -> the status language used everywhere. */
@@ -76,11 +77,29 @@ export function buildAgents({ terminals, outside }) {
 }
 
 /**
+ * The Linked Server chats as agents (source "linked", the shape buildAgents makes), in the order of the sidebar's rows: connected Servers' chats with their real state,
+ * a chat on a Server that is not connected as stopped with the note "not connected" (a last copy, so it is never counted). href opens the chat, as its sidebar row does.
+ * @param {import("./machines.js").Machine[]} machines
+ */
+export function remoteAgents(machines) {
+  return remoteRows(machines || []).map((r) => {
+    const reach = !!(r.loc && r.loc.reach);
+    return {
+      key: "r" + r.id, kind: "claude", source: "linked", id: r.id, title: r.name || "Claude terminal", cwd: r.cwd || "", project: r.project || "",
+      status: terminalStatus({ status: r.cstatus }), model: "", pid: null, account: r.acc || "", accountKnown: !!r.acc, mode: "",
+      started: r.started || 0, lastAt: r.lastAt || r.started || 0, file: null, terminal: null, needsInput: null, turns: 0, error: null,
+      live: reach && r.cstatus !== "stopped", outsideInfo: null, closedNote: "", memNote: "", note: reach ? "" : "not connected",
+      machine: { id: r.loc.id, name: r.loc.name }, href: "#/sessions/" + encodeURIComponent(r.id),
+    };
+  });
+}
+
+/**
  * What Stop does for one agent, or null when it has nothing live to stop. A terminal this console runs is stopped by its id; a conversation open in a Claude Code terminal started elsewhere
  * (an outside agent with no row, or a stopped row whose conversation is open outside) is closed by its conversation id: the server only ever closes the process it reports for that id.
  */
 export function stopTarget(a) {
-  if (!a || !a.live) return null;
+  if (!a || !a.live || a.source === "linked") return null;      // a Linked Server's chat is that Server's: Stop all never touches it
   if (a.terminal && a.terminal.live) return { kind: "terminal", id: a.id };
   if (a.source === "outside" && a.id) return { kind: "outside", sid: a.id };
   if (a.outsideInfo && a.terminal && a.terminal.sid) return { kind: "outside", sid: a.terminal.sid };
@@ -123,7 +142,7 @@ export function fleetCounts(agents) {
 
 /** Marks the agents that finished while nobody was looking (lib/seen.js isReady), so the counts and the pills can say "Ready". Returns new objects. */
 export function markReady(agents, isReady) {
-  return (agents || []).map((a) => ({ ...a, ready: a.status === "idle" && !!a.terminal && typeof isReady === "function" && !!isReady(a.id) }));
+  return (agents || []).map((a) => ({ ...a, ready: a.status === "idle" && (!!a.terminal || a.source === "linked") && typeof isReady === "function" && !!isReady(a.id) }));
 }
 
 /** The state an agent's pill shows: needs, running, ready, idle, failed or stopped (ready only for an idle chat that finished unseen). */
@@ -178,6 +197,7 @@ export const GROUPINGS = [["state", "By state"], ["project", "By project"], ["ac
 /** What an agent is doing now, from what the server reports (nothing is made up): the question it asks, where it runs, why it closed, or its state. */
 export function nowText(a, now = Date.now()) {
   if (!a) return "";
+  if (a.source === "linked" && a.note) return a.note;      // a chat on a Server that is not connected
   if (a.needsInput) return "Asks: " + (a.needsInput.message || "a permission prompt is open");
   if (a.status === "needs") return "Waiting for you";
   if (a.status === "failed") return a.error ? "Failed: " + String(a.error).slice(0, 120) : "Failed";
@@ -186,11 +206,17 @@ export function nowText(a, now = Date.now()) {
   if (a.status === "running") return "Working" + (a.turns ? " · turn " + a.turns : "");
   if (a.ready) return "Finished, not looked at yet";
   if (a.status === "idle") return "Waiting for your next message";
-  return a.lastAt ? "Stopped " + relTime(a.lastAt, now) + " ago" : "Stopped";
+  return a.lastAt ? "Stopped " + ago(a.lastAt, now) : "Stopped";
 }
 
 /** "3 machines · 5 agents" for the header. */
 export const fleetSub = (machines, agents) => machines + " machine" + (machines === 1 ? "" : "s") + " · " + agents + " agent" + (agents === 1 ? "" : "s");
+
+/** "3 live" (every chat that is not stopped, idle ones too), plus " · 2 working" when fewer of them are running. */
+function liveText(chats) {
+  const live = chats.filter((c) => c.status !== "stopped").length, working = chats.filter((c) => c.status === "running").length;
+  return live + " live" + (working !== live ? " · " + working + " working" : "");
+}
 
 /**
  * The machine cards. This computer (Desktop) or this machine (Web console) first, then the Linked Servers (Desktop with switching on), the paired devices that
@@ -206,19 +232,19 @@ export function machineCards({ mode = "server", conn = "open", capacity, liveCou
   for (const m of linked || []) {
     const ok = m.status === "connected";
     cards.push({ key: "linked:" + m.id, name: m.name, kind: "linked", state: ok ? "Online" : m.status === "reconnecting" ? "Reconnecting" : "Offline", tone: ok ? "run" : m.status === "reconnecting" ? "need" : "idle", pct: null,
-      facts: [ok ? (m.chats || []).filter((c) => c.status !== "stopped").length + " live" : "not connected", m.lastSeen ? relTime(m.lastSeen, now) + " ago" : ""] });
+      facts: [ok ? liveText(m.chats || []) : "not connected", m.lastSeen ? ago(m.lastSeen, now) : ""] });
   }
   for (const d of devices || []) {
     const pct = d.limit > 0 && Number.isFinite(d.used) ? Math.min(100, Math.round((d.used / d.limit) * 100)) : null;
     cards.push({ key: "device:" + d.id, name: d.name, kind: "desktop app", state: d.paired ? "Paired" : "Removed", tone: d.paired ? (d.warn ? "need" : "run") : "idle", pct,
-      facts: [(d.records || 0) + " record" + (d.records === 1 ? "" : "s"), d.lastSync ? "synced " + relTime(d.lastSync, now) + " ago" : "never synced"] });
+      facts: [(d.records || 0) + " record" + (d.records === 1 ? "" : "s"), d.lastSync ? "synced " + ago(d.lastSync, now) : "never synced"] });
   }
   const checked = [], rest = [];
   for (const s of servers || []) (s.status || showAll ? checked : rest).push(s);
   for (const s of checked) {
     const st = s.status, ok = !!st && st.state === "online";
     cards.push({ key: "ssh:" + s.alias, alias: s.alias, name: s.alias, kind: "ssh", state: !st ? "Not checked" : ok ? "Online" : "Unreachable", tone: !st ? "idle" : ok ? "run" : "err", pct: null,
-      facts: [!st ? "not checked yet" : ok ? "reachable" : "no answer" + (st.lastOk ? " since " + relTime(st.lastOk, now) + " ago" : ""), st && st.at ? "checked " + relTime(st.at, now) + " ago" : ""] });
+      facts: [!st ? "not checked yet" : ok ? "reachable" : "no answer" + (st.lastOk ? " since " + ago(st.lastOk, now) : ""), st && st.at ? "checked " + ago(st.at, now) : ""] });
   }
   return { cards, more: { n: rest.length, tags: rest.slice(0, 3).map((s) => s.alias) } };
 }

@@ -295,3 +295,20 @@ test("the Fleet nav badge counts this computer's chats only, never a Linked Serv
   const own = rows.filter((s) => !s.loc);
   assert.deepEqual([own.filter(G.isLive).length, own.filter((s) => s.running).length], [2, 1]);
 });
+
+
+test("remoteSeenTerms: one entry per chat of a connected Server, with the id remoteRows gives its sidebar row; remoteKeep holds a known offline Server's ids", async () => {
+  const M = await load("machines.js");
+  const list = M.normalizeMachines([
+    { id: "a", name: "A", status: "connected", chats: [{ id: "t1", status: "running", lastAt: 5000 }, { id: "t2", status: "idle", lastAt: 4000, started: 1000 }] },
+    { id: "b", name: "B", status: "offline", chats: [{ id: "t3", status: "running", lastAt: 3000 }] },
+  ]);
+  const terms = M.remoteSeenTerms(list);
+  assert.deepEqual(terms, [{ id: "a~t1", status: "running", lastActiveAt: 5000 }, { id: "a~t2", status: "idle", lastActiveAt: 4000 }]);
+  const rowIds = M.remoteRows(list).map((r) => r.id);
+  for (const t of terms) assert.ok(rowIds.includes(t.id), "the same id as the sidebar row");
+  const keep = M.remoteKeep(list, true);
+  assert.equal(keep("b~t3"), true, "a known Server that is not connected: kept"); assert.equal(keep("a~t1"), false, "a connected Server's chats are in the list, not kept"); assert.equal(keep("t1"), false); assert.equal(keep("c~t1"), false, "a Server that is gone");
+  assert.equal(M.remoteKeep(list, false)("c~t1"), true, "before the provider's first push nothing is wiped");
+  assert.deepEqual(M.remoteSeenTerms([]), []);
+});

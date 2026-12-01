@@ -184,6 +184,12 @@ export function relTime(ms, now = Date.now()) {
   return Math.round(hr / 24) + "d";
 }
 
+/** "just now" or "<rel> ago", "" with no time (relTime says "now" for the first minute, which read "now ago" after an " ago" was added). */
+export function ago(ms, now = Date.now()) {
+  const r = relTime(ms, now);
+  return r === "now" ? "just now" : r ? r + " ago" : "";
+}
+
 export function duration(ms) {
   const s = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(s / 60);
   return m >= 60 ? Math.floor(m / 60) + "h " + (m % 60) + "m" : m + "m " + String(s % 60).padStart(2, "0") + "s";
