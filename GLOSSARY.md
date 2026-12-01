@@ -43,3 +43,7 @@ _Avoid_: Mirror, replication, two-way sync
 **Web console**:
 The browser and PWA interface a Server serves to that person's devices.
 _Avoid_: Web client, frontend
+
+**Phone tabs**:
+On a screen under 600 px with two or more chats open, the open chats as one sideways row of tabs above the chat. They are the split view's saved windows, shown one chat at a time; nothing extra is stored.
+_Avoid_: Split view (that is the side-by-side layout from 600 px up)

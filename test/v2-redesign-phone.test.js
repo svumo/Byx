@@ -11,7 +11,7 @@ const gate = require("./helpers/private-gate.js");
 
 const ROOT = path.join(__dirname, "..");
 const imp = (f) => import(pathToFileURL(path.join(ROOT, "web", "src", f)).href);
-const src = (f) => fs.readFileSync(path.join(ROOT, "web", "src", f), "utf8");
+const src = (f) => fs.readFileSync(path.join(ROOT, "web", "src", f), "utf8").replace(/\r\n/g, "\n");   // a Windows checkout has CRLF
 const phoneBlocks = (css) => css.split("@media (max-width: 899px)").slice(1).join("\n");
 
 test("the 12 terminal keys: labels, bytes and aria-labels in the grid's reading order", async () => {
@@ -79,4 +79,15 @@ test("the phone's chat and terminal screens show no private-only trace without t
   const raw = createRawTerm();
   const txt = gate.visibleText(raw.el) + " " + raw.el.querySelectorAll("[aria-label]").map((e) => e.getAttribute("aria-label")).join(" ");
   assert.doesNotMatch(txt, /workflow|tasks?\b|\/btw|move (this chat )?to (another )?account|5h|7d|usage/i);
+});
+
+test("the phone header's + (Open another chat, phone tabs) is in the narrow branch before Details and is a 44 px icon button", () => {
+  const th = src("ui/termHead.js");
+  const narrow = th.slice(th.indexOf("} else if (v.narrow.matches) {"), th.indexOf("// Desktop (spec 6.3)"));
+  assert.match(narrow, /aria-label": "Open another chat"[^\n]*onSplit\(e\.currentTarget, v\.id\(\)\)[^\n]*icon\("plus", 18\)/, "calls onSplit with the chat's id");
+  assert.match(narrow, /onSplit \? h\("button", \{ class: "iconbtn hd-add"/, "only when onSplit is set");
+  assert.ok(narrow.indexOf("addBtn, panelBtn") > 0, "before the Details button");
+  const comp = src("components.css"), block = comp.slice(comp.indexOf("@media (max-width: 899px)"));
+  assert.match(block, /\.btn, \.iconbtn, [^{]*\{ min-height: 44px; \}/); assert.match(block, /\.iconbtn \{ min-width: 44px; \}/, ".iconbtn is 44 x 44 on touch screens");
+  assert.match(src("ui/remoteChat.js"), /class: "iconbtn hd-add", type: "button", "aria-label": "Open another chat", title: "Open another chat"[^\n]*icon\("plus", 18\)/, "the Linked Server chat header has the same button for a phone");
 });

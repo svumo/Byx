@@ -104,6 +104,7 @@ const SCREENS = {
   pages: ["v2-redesign-pages.test.js"], earlierChat: ["v2-redesign-pages.test.js"], syncedChat: ["v2-redesign-pages.test.js"],      // What's new hides private entries
   remoteChat: ["v2-redesign-states.test.js"], machineToasts: ["v2-redesign-states.test.js"],
   connBar: ["v2-redesign-empty.test.js"],            // the socket-lost banner
+  phoneTabs: ["v2-phone-tabs.test.js"],              // the phone's row of open chats (under 600 px)
   linkBar: ["v2-link-polish.test.js"],               // a Byx Desktop waits to link (the Web console's banner)
   serverPage: ["v2-server-pages.test.js"],           // Byx Desktop: a Linked Server's own page, only when it offers it and its switch is on
 };
