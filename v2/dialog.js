@@ -15,7 +15,9 @@ const CURSOR = /^\s*[❯›>]\s/;
 const FOOTER = /(Enter to (?:select|confirm)|Esc to cancel)/i;
 const TABBAR = /^\s*(?:←\s+)?[☐☒]\s+\S/;
 const BOX = /^\[([ ✔xX✓])\]\s+(.*)$/;
-const MENU_END = /^\s*(?:shift\+tab\b|ctrl[+-]g\b)/i;      // the plan menu's hint ("shift+tab to approve with this feedback") and footer ("ctrl+g to edit in Vim · plan.md"): the menu is over, whatever is below them
+const MORE = /^\s*[↑↓]\s*\d+\s+more\s+lines?\b/i;      // Claude Code cuts a tall dialog to the screen and says so ("↑ 2 more lines"): a marker, never text of the dialog
+const MENU_END = /^\s*(?:shift\+tab\b|ctrl[+-]g\b|[↑↓]\s*\d+\s+more\s+lines?\b)/i;      // the plan menu's hint ("shift+tab to approve with this feedback"), its cut marker and its footer ("ctrl+g to edit in Vim · plan.md"): the menu is over, whatever is below them
+const PLAN_TITLE = /^\s*(?:Exit plan mode\?|Ready to code\?|Would you like to proceed)|\bwould you like to proceed\?\s*$/i;      // a title line, or a long dialog's question that ends in it ("Claude has written up a plan and is ready to execute. Would you like to proceed?")
 const PLAN_TEXT = /would you like to proceed|ready to code|keep planning|exit plan mode|manually approve edits|tell claude what to change|bypass permissions/i;
 
 const clean = (s) => String(s || "").replace(/\s+/g, " ").trim();
@@ -80,7 +82,7 @@ function reviewDialog(L) {
 /** "Ready to code?" / "Exit plan mode?" / "Would you like to proceed" on a line above the menu, with no other menu between (the plan body above it may hold a numbered list of its own). */
 function planTitleAbove(L, start) {
   for (let i = start - 1; i >= Math.max(0, start - 80); i--) {
-    if (/^\s*(?:Exit plan mode\?|Ready to code\?|Would you like to proceed)/i.test(L[i])) return true;
+    if (PLAN_TITLE.test(L[i])) return true;
     if (FOOTER.test(L[i])) return false;
   }
   return false;
@@ -99,7 +101,7 @@ function menuDialog(L, footer) {
     if (m && +m[2] === options.length + 1) { options.push({ n: options.length + 1, label: clean(m[3]), description: "" }); if (CURSOR.test(line)) cursor = options.length; }
     else if (options.length && !RULE.test(line)) options[options.length - 1].label = clean(options[options.length - 1].label + " " + line);
   }
-  let question = "", q = -1; for (let i = start - 1; i >= 0; i--) { const l = L[i].replace(/[│┃|]/g, "").trim(); if (l && !RULE.test(l)) { question = l.slice(0, 300); q = i; break; } }
+  let question = "", q = -1; for (let i = start - 1; i >= 0; i--) { const l = L[i].replace(/[│┃|]/g, "").trim(); if (l && !RULE.test(l) && !MORE.test(l)) { question = l.slice(0, 300); q = i; break; } }
   // OpenAI Codex asks "Would you like to run the following command?" and then shows the command (and a reason) between the question and the options: keep all of it, question first.
   if (q >= 0 && !/\?$/.test(question)) {
     for (let i = q - 1; i >= Math.max(0, q - 14); i--) {
@@ -131,6 +133,17 @@ function bareMenu(L) {
   return null;
 }
 
+/**
+ * A plan-approval menu whose title has scrolled out of a cut dialog: it is only taken for one when its own labels are Claude Code's plan choices
+ * ("manually approve edits" and "Tell Claude what to change"), so a numbered list in Claude's text is never taken for a menu. The menu ends at its hint, its cut marker or its footer.
+ */
+function planByLabels(L) {
+  const d = menuDialog(L, L.length);
+  if (!d || d.kind !== "plan") return null;
+  const all = d.options.map((o) => o.label).join(" ");
+  return /manually approve edits/i.test(all) && /tell claude what to change/i.test(all) ? d : null;
+}
+
 /** rows of the screen -> { kind, ... } | null. Copilot CLI draws its dialogs inside a box ("│ ❯ 1. Yes │"): when the rows as they are show nothing, the box edges are stripped and it is read again. */
 function parseScreen(rows) {
   const r = parseRows(rows); if (r) return r;
@@ -143,8 +156,8 @@ function parseRows(rows) {
   let footer = -1; for (let i = L.length - 1; i >= 0; i--) if (FOOTER.test(L[i])) { footer = i; break; }
   if (footer < 0) {
     // the plan-approval dialog has no footer line: found by its title, so a numbered list in Claude's own text is never taken for a menu
-    let t = -1; for (let i = L.length - 1; i >= 0; i--) if (/^\s*(?:Exit plan mode\?|Ready to code\?|Would you like to proceed)/i.test(L[i])) { t = i; break; }
-    if (t < 0) return bareMenu(L);
+    let t = -1; for (let i = L.length - 1; i >= 0; i--) if (PLAN_TITLE.test(L[i])) { t = i; break; }
+    if (t < 0) return bareMenu(L) || planByLabels(L);
     const rest = L.slice(t); return menuDialog(rest, rest.length);
   }
   return questionDialog(L, footer) || menuDialog(L, footer);

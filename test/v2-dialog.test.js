@@ -77,6 +77,18 @@ test("plan approval is found by its labels too, and by its title with a footer o
   assert.equal(d.kind, "plan"); assert.deepEqual(d.options.map((o) => o.label), ["Yes", "No"]);
 });
 
+test("a plan dialog cut by Claude Code ('↑ N more lines', title on the question line) is still a plan with its three options", () => {
+  const d = parseScreen(rows("plan-ready-truncated.txt"));
+  assert.equal(d.kind, "plan"); assert.equal(d.question, "Claude has written up a plan and is ready to execute. Would you like to proceed?"); assert.equal(d.cursor, 1);
+  assert.deepEqual(d.options.map((o) => [o.n, o.label]), [[1, "Yes, and use auto mode"], [2, "Yes, manually approve edits"], [3, "Tell Claude what to change"]]);
+  // the same menu with its question scrolled out, and a cut line directly under option 3
+  const noTitle = ["↑ 12 more lines", "  1. a step of the plan", "  ──────────────", " ❯ 1. Yes, and use auto mode", "   2. Yes, manually approve edits", "   3. Tell Claude what to change", " ↓ 2 more lines", " ctrl+g to edit in Vim"];
+  const e = parseScreen(noTitle);
+  assert.equal(e.kind, "plan"); assert.deepEqual(e.options.map((o) => o.label), ["Yes, and use auto mode", "Yes, manually approve edits", "Tell Claude what to change"]);
+  assert.equal(parseScreen(["Would you like to proceed?", "1. Check", "2. Edit"]).kind, "plan", "a title below its own line still works");
+  assert.equal(parseScreen(["Do you want to proceed with this?", "1. Check", "2. Edit"]), null);
+});
+
 test("a screen with no dialog (idle, after an answer) gives null", () => {
   assert.equal(parseScreen(rows("idle-after-answer.txt")), null);
   assert.equal(parseScreen([]), null); assert.equal(parseScreen(null), null); assert.equal(parseScreen(["hello", "1. not a menu"]), null);
