@@ -2,7 +2,7 @@
 // and the person's own words), the plan it wants approval for, and the review page of a longer form. The card only collects the choice; the server types it
 // into the terminal (v2/form-answer.js) and checks the screen as it goes.
 import { h } from "../lib/dom.js";
-import { createForm, planLabel } from "../lib/termData.js";
+import { createForm } from "../lib/termData.js";
 
 /**
  * questionCard({ form, sent, onSubmit(answers), onTerminal }) -> { el, destroy }
@@ -55,11 +55,25 @@ export function stalledBlock(message, { onTerminal }) {
     onTerminal ? h("div", { class: "tneeds-b" }, h("button", { type: "button", class: "btn", onClick: onTerminal }, "Answer in the Terminal")) : null);
 }
 
-/** The plan Claude wants approved: the plan text (when known, folded), then one short button per option on the screen; the screen's own line is the tooltip. */
-export function planBlock(nv, { sent, onPick }) {
+/**
+ * The plan Claude wants approved, as the Terminal dialog shows it: the plan's heading, the plan itself (open, scrolling inside the card, with a toggle to fold it), then Claude's own
+ * choices as buttons (the screen's full line is the tooltip). The "Tell Claude what to change" line does not answer by itself: it calls onFeedback(n) and the person types in the composer
+ * (fb = that line's number while that is going on; the buttons give way to a short note and Back, or Esc).
+ * { sent, fb, folded, onPick(n), onFeedback(n), onBack(), onFold(folded) }
+ */
+export function planBlock(nv, { sent, fb = 0, folded = false, onPick, onFeedback = onPick, onBack = () => {}, onFold = () => {} }) {
+  let det = null;
+  if (nv.plan) {
+    det = h("details", { class: "qf-plan-d" }, h("summary", null, folded ? "Show the plan" : "Hide the plan"), h("pre", { class: "qf-plan-text" }, h("code", null, nv.plan)));
+    det.open = !folded;
+    det.addEventListener("toggle", () => { det.firstChild.textContent = det.open ? "Hide the plan" : "Show the plan"; onFold(!det.open); });
+  }
+  const choice = (b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : ""), title: b.title || b.label, disabled: !!sent, onClick: () => (b.feedback ? onFeedback(b.n) : onPick(b.n)) }, b.label);
   return h("div", { class: "qf-plan" },
-    nv.plan ? h("details", { class: "qf-plan-d" }, h("summary", null, "Read the plan"), h("pre", { class: "qf-plan-text" }, h("code", null, nv.plan))) : null,
-    h("div", { class: "tneeds-b qf-plan-b" }, ...nv.buttons.map((b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : "") + (b.danger ? " btn--danger" : ""), title: b.title || b.label, disabled: !!sent, onClick: () => onPick(b.n) }, planLabel(b.title || b.label)))));
+    nv.planTitle ? h("div", { class: "qf-plan-title" }, nv.planTitle) : null,
+    det,
+    fb ? h("div", { class: "tneeds-b qf-plan-b" }, h("span", { class: "tneeds-m" }, "Type what to change in the box below, then Send."), h("button", { type: "button", class: "btn", onClick: onBack }, "Back to the choices"))
+      : h("div", { class: "tneeds-b qf-plan-b" }, ...nv.buttons.map(choice)));
 }
 
 /** Claude Code stopped at a question of its own before this chat started (trust this folder, the fullscreen display ...). Byx does not answer it: what the terminal shows, and a button to the Terminal tab. */

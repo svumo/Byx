@@ -93,6 +93,19 @@ export function createOps(d: OpsDeps) {
       throw e;
     } finally { s.busy = false; }       // always: a failed or stalled answer must never leave the form "being filled in"
   }
+  async function planFeedbackOp(t: Any, w: Any, n: number, note: string) {
+    const s = w.scr; if (s.busy) throw bad("this plan is already being answered", "busy");
+    const io = sn.ioFor(t), text = note.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 2000);
+    s.busy = true; s.stall = null;
+    try {
+      io.write(String(n));
+      const t0 = now(); let ok = false;
+      for (;;) { const rows = io.rows(), d = rows ? sn.page(t) : null; if (d && d.kind === "plan" && d.cursor === n) { ok = true; break; } if (now() - t0 > (formOpts.timeoutMs != null ? formOpts.timeoutMs : 5000)) break; await sleep(formOpts.pollMs != null ? formOpts.pollMs : 40); }
+      if (!ok) { const why = "the feedback field did not open; finish it in the Terminal tab"; sn.stalled(w, t, why); setImmediate(() => update(w)); throw bad(why, "no_prompt"); }
+      io.write(text); await sleep(formOpts.typeMs != null ? formOpts.typeMs : 120); io.write("\r");
+      sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n, note: true };
+    } finally { s.busy = false; }
+  }
   async function opAnswer(m: Any) {
     const { t, w } = need(m.id, { running: true });
     if (restarts.busy(t.id)) throw bad("the terminal is changing its model or mode; try again in a moment", "busy");
@@ -109,6 +122,9 @@ export function createOps(d: OpsDeps) {
     const dialog = sn.dialogOf(w, t);
     if (!dialog) throw bad("the question is not on the screen (answer it in the terminal)", "no_prompt");
     const opt = pickOption(dialog, choice, m.n | 0); if (!opt) throw bad(choice === "option" ? "that option is not on the screen" : "this prompt does not offer " + choice, "not_offered");
+    // A plan approval's "Tell Claude what to change" line opens Claude's feedback field: the digit puts the cursor in it, the text is typed, Enter sends it (the way the question form types a free-text answer).
+    const feedback = choice === "option" && typeof m.note === "string" && m.note.trim() && /^tell \w+ what to change/i.test(opt.label) && (sn.page(t) || {}).kind === "plan";
+    if (feedback) return planFeedbackOp(t, w, opt.n, String(m.note));
     // Copilot: a digit on an accept row answers at once; on a "No, and tell Copilot..." row it only moves the cursor and Enter opens a feedback box, so a refusal is Esc. Codex: its "No, and tell Codex what to do differently" row is Esc too.
     terms.write(t.id, w.cop && choice === "deny" ? "\x1b" : String(opt.n)); sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
   }
