@@ -140,3 +140,33 @@ test("screen.js: the emulator rebuilds cursor-painted text, resizes, and survive
   s.resize(20, 3); assert.equal(s.lines().length, 3);
   s.dispose(); s.write("x"); assert.deepEqual(s.lines(), []);
 });
+
+test("plan approval: planHead is the plan text on screen (no '#'), planFile the file named in the footer; the menu parse itself is unchanged", () => {
+  const d = parseScreen(rows("plan-ready-to-code.txt"));
+  assert.ok(d.planHead.startsWith("Add a hello line to x.txt"), d.planHead); assert.ok(!d.planHead.includes("#")); assert.ok(d.planHead.includes("Save the file"));
+  assert.ok(!/would you like|ready to code|╌/i.test(d.planHead), "only the plan between the two rules"); assert.ok(d.planHead.length <= 400);
+  assert.equal(d.planFile, "add-a-hello-line.md");
+  assert.equal(d.kind, "plan"); assert.equal(d.question, "Would you like to proceed?"); assert.equal(d.cursor, 1); assert.equal(d.options.length, 3);
+  const t = parseScreen(rows("plan-ready-truncated.txt"));
+  assert.equal(t.planHead, undefined, "the plan's top has scrolled out"); assert.equal(t.planFile, "plan-a-12-step-refactor.md");
+  assert.equal(t.kind, "plan"); assert.equal(t.cursor, 1); assert.equal(t.options.length, 3);
+  assert.equal(parseScreen(rows("plan-exit-dialog.txt")).planHead, undefined); assert.equal(parseScreen(rows("plan-exit-dialog.txt")).planFile, undefined);
+  assert.equal(parseScreen(rows("permission-bash-footer.txt")).planHead, undefined, "only a plan carries them");
+});
+
+test("plan approval: no planHead behind a '↑ N more lines' marker or without the \"Here is Claude's plan:\" line; a footer name that is cut or not .md gives no planFile; a long plan is capped", () => {
+  const base = rows("plan-ready-to-code.txt");
+  const rule = base.findIndex((l) => /^\s*╌{3,}/.test(l));
+  const marked = [...base.slice(0, rule + 1), " ↑ 3 more lines", ...base.slice(rule + 1)];
+  assert.equal(parseScreen(marked).planHead, undefined);
+  assert.equal(parseScreen(marked).kind, "plan");
+  assert.equal(parseScreen(base.map((l) => l.replace("Here is Claude's plan:", "Something else:"))).planHead, undefined);
+  const foot = (name) => base.map((l) => (/ctrl\+g to edit/.test(l) ? "   ctrl+g to edit in Vim · " + name : l));
+  assert.equal(parseScreen(foot("~/.claude/plans/a-b.md")).planFile, "a-b.md");
+  assert.equal(parseScreen(foot("C:\\Users\\you\\.claude\\plans\\a-b.md")).planFile, "a-b.md");
+  assert.equal(parseScreen(foot("~/.claude/plans/a-…")).planFile, undefined);
+  assert.equal(parseScreen(foot("~/.claude/plans/a-b.txt")).planFile, undefined);
+  assert.equal(parseScreen(foot("~/.claude/plans/…b.md")).planFile, undefined);
+  const long = [...base.slice(0, rule + 1), ...Array.from({ length: 30 }, (_, i) => "   Step number " + i + " of a very long plan"), ...base.slice(rule + 1)];
+  const ph = parseScreen(long).planHead; assert.ok(ph && ph.length > 300 && ph.length <= 400, String(ph && ph.length));
+});

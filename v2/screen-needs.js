@@ -96,6 +96,60 @@ const planOfCode = (code) => {
   if (code[i] === ":") return valueAt(code, i + 1 + /^\s*/.exec(code.slice(i + 1))[0].length);
   return literalOfVar(code, "plan");        // {plan} : the shorthand
 };
+/** The text of the plain literal that starts at code[i], decoded, read up to its end or, for a code that was cut, up to the end of the code; a template literal stops at the first ${. "" when it is not a literal. */
+function openLiteralAt(code, i) {
+  const q = code[i]; if (q !== "'" && q !== '"' && q !== "`") return "";
+  let out = "";
+  for (let j = i + 1; j < code.length; j++) {
+    const c = code[j];
+    if (c === q) return out;
+    if (q === "`" && c === "$" && code[j + 1] === "{") return out;
+    if (c !== "\\") { if (c === "\n" && q !== "`") return out; out += c; continue; }
+    const e = code[++j];
+    if (e === "n") out += "\n"; else if (e === "t") out += "\t"; else if (e === "r") out += "\r";
+    else if (e === "u" && /^[0-9a-fA-F]{4}$/.test(code.slice(j + 1, j + 5))) { out += String.fromCharCode(parseInt(code.slice(j + 1, j + 5), 16)); j += 4; }
+    else if (e === "\n") continue;
+    else if (e !== undefined) out += e;
+  }
+  return out;
+}
+const WRITE_FIRST_ARG = /\b(?:write|edit)\s*\(\s*(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\$]|\\.)*`|[\w$.]+)\s*,\s*(?=['"`])/g;
+/**
+ * The start of the plan in a REPL call the transcript cut short (it keeps only 4000 characters of a long input): the text of a plain literal that is assigned to plan
+ * (const / let / var), or is the content of write(path, ...) or tools.Write({content: ...}). It reads up to the end of the code and stops at the first ${. null when there is none.
+ * Only used to recognise the plan file of this chat (planFile): literalAt and planOfCode still read the complete literals.
+ */
+function openingOfCode(code) {
+  code = String(code || "");
+  const found = [];
+  const add = (m, at) => { const text = openLiteralAt(code, at); if (text) found.push({ at: m.index, text }); };
+  let m;
+  const assign = /\b(?:const|let|var)\s+plan\s*=\s*(?=['"`])/g;
+  while ((m = assign.exec(code))) add(m, m.index + m[0].length);
+  const wr = new RegExp(WRITE_FIRST_ARG.source, "g");
+  while ((m = wr.exec(code))) add(m, m.index + m[0].length);
+  const tw = /\btools\.Write\s*\(\s*\{[^{}]*?\bcontent["']?\s*:\s*(?=['"`])/g;
+  while ((m = tw.exec(code))) add(m, m.index + m[0].length);
+  return found.length ? found.sort((a, b) => a.at - b.at)[found.length - 1].text : null;
+}
+const OPENING_BODY = 200, OPENING_MIN = 40;
+/**
+ * What a plan starts with, for comparing a file with what the screen or a cut REPL call shows: the first heading (its '#' removed; text with no '#' heading starts at its first
+ * line, as Claude Code draws the plan) and about 200 characters after it. Whitespace is collapsed, list and box marks (-, *, 1., │, ╌), emphasis marks and a cut mark '…' are dropped, lower-cased.
+ */
+function openingOf(text) {
+  const lines = String(text || "").replace(/…\s*$/, "").split(/\r?\n/).map((l) => ({ h: /^\s{0,3}#{1,6}\s+\S/.test(l), t: l.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/[│┃╌─|*`]/g, "").replace(/^\s*(?:[-•]|\d+[.)])\s+/, "").replace(/\s+/g, " ").trim() })).filter((l) => l.t);
+  if (!lines.length) return "";
+  const first = Math.max(0, lines.findIndex((l) => l.h));
+  const rest = lines.slice(first + 1).map((l) => l.t).join(" ").slice(0, OPENING_BODY).trim();
+  return (lines[first].t + (rest ? " " + rest : "")).toLowerCase();
+}
+/** The shorter opening is the start of the longer one and is at least 40 characters (or they are the same): a lone "# Plan" never matches another file that also starts "# Plan". */
+function sameOpening(a, b) {
+  if (!a || !b) return false;
+  const [s, l] = a.length <= b.length ? [a, b] : [b, a];
+  return l.startsWith(s) && (s.length >= OPENING_MIN || s.length === l.length);
+}
 /** The file paths a REPL call writes to with write(...), edit(...), tools.Write({file_path}) or tools.Edit({file_path}) when they are plain literals (or a variable holding one), last one first. */
 function pathsOfCode(code) {
   code = String(code || "");
@@ -128,27 +182,40 @@ function insidePlans(plans, fp) {
   const rel = path.relative(plans, real);
   return !rel || rel.startsWith("..") || path.isAbsolute(rel) || !/\.md$/i.test(real) ? null : real;
 }
+const PLAN_CACHE_MAX = 16;
 function readPlan(real, cache) {
-  const key = real + "|" + planIO.mtime(real);
-  if (cache.key !== key) { cache.key = key; cache.text = planIO.read(real).slice(0, PLAN_MAX); }
-  return cache.text;
+  const files = cache.files || (cache.files = new Map()), key = real + "|" + planIO.mtime(real);
+  let text = files.get(key);
+  if (text === undefined) { if (files.size >= PLAN_CACHE_MAX) files.clear(); text = planIO.read(real).slice(0, PLAN_MAX); files.set(key, text); }
+  return text;
 }
 // The transcript keeps only the start of a long tool input (MAX_INPUT_STR in src/terminals/transcript/base.ts), so in a long REPL call the write() of the plan file and the ExitPlanMode
-// call can be cut off. Then the newest .md file in the plans folder itself is the plan, when it is fresh. The same checks apply: only inside the plans folder, .md, no link out.
+// call can be cut off. Then the plan is looked for among the fresh .md files of the plans folder itself. Two chats on one account share that folder, so the newest file alone is not
+// proof: a file is taken only when it is proven to be this chat's (see planFile). The same checks apply: only inside the plans folder, .md, no link out.
 function newestPlan(plans, now) {
   let files; try { files = planIO.list(plans); } catch { return []; }
   return files.filter((f) => now - f.ms <= PLAN_FRESH_MS).sort((a, b) => b.ms - a.ms).map((f) => f.p);
 }
-function planFile(w, dir, cache, now = Date.now()) {
+/**
+ * The plan text of this chat from its plans folder, or "". In order: a path the transcript wrote to (Write/Edit, or write() in a REPL call); then, for a cut transcript, the newest fresh
+ * file that the evidence proves is this chat's: its name is the one in the dialog footer (evidence.file, compared by name only, never as a path), or its opening matches the plan literal
+ * of the cut REPL call (evidence.code) or the plan on the screen (evidence.head). With no proof the answer is "" (the card shows the dialog and its choices, with no plan text).
+ */
+function planFile(w, dir, cache, now = Date.now(), evidence = {}) {
   if (!dir) return "";
   let plans; try { plans = planIO.real(path.join(dir, "plans")); } catch { return ""; }
   for (const fp of planPathsNewestFirst(w)) {
     const real = insidePlans(plans, fp); if (!real) continue;
     try { return readPlan(real, cache); } catch { return ""; }
   }
+  const wanted = [evidence.code, evidence.head].map(openingOf).filter(Boolean);
+  if (!evidence.file && !wanted.length) return "";
   for (const fp of newestPlan(plans, now)) {
     const real = insidePlans(plans, fp); if (!real) continue;
-    try { return readPlan(real, cache); } catch { return ""; }
+    try {
+      const text = readPlan(real, cache);
+      if (path.basename(real) === evidence.file || (wanted.length && wanted.some((o) => sameOpening(o, openingOf(text))))) return text;
+    } catch { /* unreadable: the next one */ }
   }
   return "";
 }
@@ -216,14 +283,16 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
     else terms.clearNeeds(t.id, { screenOnly: true });                                                         // only a flag the screen set: a hook's own flag is the hooks' to clear
   }
 
-  function planOf(w, t) {
+  function planOf(w, t, d) {
     const pb = pendingCall(w, "ExitPlanMode");
     if (pb && pb.input && typeof pb.input.plan === "string" && pb.input.plan.trim()) return pb.input.plan.slice(0, PLAN_MAX);
     for (const b of blocksNewestFirst(w)) {
       if (b.name !== "REPL" || b.status !== "running") continue;
       const p = planOfCode(b.input && b.input.code); if (p && p.trim()) return p.slice(0, PLAN_MAX);
     }
-    return planFile(w, configDirOf(t), w.scr.planCache || (w.scr.planCache = {}), now());
+    const repl = blocksNewestFirst(w).find((b) => b.name === "REPL" && b.status === "running");
+    const evidence = { head: d && d.planHead, code: repl ? openingOfCode(repl.input && repl.input.code) : null, file: d && d.planFile };      // what the screen and the cut call say about which plan this is
+    return planFile(w, configDirOf(t), w.scr.planCache || (w.scr.planCache = {}), now(), evidence);
   }
   function needsOf(w, t) {
     const n = needsFrom(w, t);
@@ -254,7 +323,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
         const options = d.options.map((o) => ({ n: o.n, label: o.label, choice: classify(o.label) })), choices = [];
         for (const c of ["allow_once", "allow_task", "deny"]) if (options.some((o) => o.choice === c)) choices.push(c);
         const out = { ...base, kind: d.kind, question: d.question, options, choices };
-        if (d.kind === "plan") { const plan = planOf(w, t); if (plan) { out.plan = plan; out.planTitle = planTitleOf(plan) || undefined; } }
+        if (d.kind === "plan") { const plan = planOf(w, t, d); if (plan) { out.plan = plan; out.planTitle = planTitleOf(plan) || undefined; } }
         return out;
       }
       return { ...base, kind: hookKind, question: "", options: [], choices: [] };      // the hook fired, the screen does not show it (yet)
@@ -294,4 +363,4 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
   return { newState, scan, needsOf, page, dialogOf, questionsOf, ioFor, answered, arm, stalled };
 }
 
-module.exports = { createScreenNeeds, planOfCode, planIO };
+module.exports = { createScreenNeeds, planOfCode, planIO, openingOfCode, openingOf, sameOpening };

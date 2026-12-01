@@ -144,6 +144,37 @@ function planByLabels(L) {
   return /manually approve edits/i.test(all) && /tell claude what to change/i.test(all) ? d : null;
 }
 
+const PLAN_RULE = /^\s*╌{3,}\s*$/;      // the dotted rules Claude Code draws around the plan text
+const PLAN_HEAD_MAX = 400;
+const PLAN_FOOTER = /ctrl\+g\s+to\s+edit\s+in\s+.*?·\s*(\S.*?)\s*$/i;
+/**
+ * What the screen itself says about WHICH plan this is, so a plan file can be proven to belong to this chat (v2/screen-needs.js): planHead is the plan text between the
+ * first ╌╌╌ rule after "Here is Claude's plan:" and the next rule or the menu (no '#', Claude Code draws headings plain); planFile is the file name in the footer
+ * ("ctrl+g to edit in Vim · ~/.claude/plans/<name>.md"). Either is left out when the screen does not show it whole: the plan's top scrolled out, a '↑ N more lines' marker above
+ * the first plan line, a footer name that was cut ('…') or is not a .md file. The menu parse (question, options, cursor) is not changed.
+ */
+function planEvidence(L, d) {
+  let here = -1; for (let i = L.length - 1; i >= 0; i--) if (/here is claude'?s plan\s*:?\s*$/i.test(L[i].replace(/[│┃|]/g, ""))) { here = i; break; }
+  if (here >= 0) {
+    const open = L.findIndex((l, i) => i > here && PLAN_RULE.test(l));
+    if (open >= 0 && !L.slice(0, open + 1).some((l) => MORE.test(l))) {
+      const lines = [];
+      for (let i = open + 1; i < L.length; i++) {
+        const line = L[i]; if (RULE.test(line) || PLAN_TITLE.test(line) || FOOTER.test(line) || MENU_END.test(line)) break;
+        const t = line.replace(/[│┃|]/g, "").trim(); if (t) lines.push(t);
+      }
+      const head = lines.join("\n").slice(0, PLAN_HEAD_MAX).trim(); if (head) d.planHead = head;
+    }
+  }
+  for (let i = L.length - 1; i >= 0; i--) {
+    const m = PLAN_FOOTER.exec(L[i]); if (!m) continue;
+    const name = m[1].split(/[\\/]/).pop().trim();
+    if (name && !name.includes("…") && /\.md$/i.test(name)) d.planFile = name;
+    break;
+  }
+  return d;
+}
+
 /** rows of the screen -> { kind, ... } | null. Copilot CLI draws its dialogs inside a box ("│ ❯ 1. Yes │"): when the rows as they are show nothing, the box edges are stripped and it is read again. */
 function parseScreen(rows) {
   const r = parseRows(rows); if (r) return r;
@@ -152,6 +183,10 @@ function parseScreen(rows) {
 }
 function parseRows(rows) {
   const L = (rows || []).map((l) => String(l == null ? "" : l).replace(/\s+$/, ""));
+  const d = readRows(L);
+  return d && d.kind === "plan" ? planEvidence(L, d) : d;
+}
+function readRows(L) {
   const review = reviewDialog(L); if (review) return review;
   let footer = -1; for (let i = L.length - 1; i >= 0; i--) if (FOOTER.test(L[i])) { footer = i; break; }
   if (footer < 0) {
