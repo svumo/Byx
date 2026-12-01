@@ -67,7 +67,7 @@ test("an unarmed review page (the person got there in the Terminal tab) and an a
 
 // ---- the folder-trust card: two buttons that answer it on a click, the folder, a warning for the home folder; every other startup question stays "Open Terminal" only
 const mini = require("./helpers/mini-dom.js"), gate = require("./helpers/private-gate.js");
-const HOME_WARNING = "This is your home folder. Trusting it lets Claude read and run things across all your files. Pick a project folder instead unless you mean it.";
+const HOME_WARNING = "This is your home folder, so Claude can reach all your files.";
 async function startupCard(t, need, o = {}) {
   const restore = mini.install(); t.after(restore);
   const form = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "termForm.js")).href);
@@ -75,24 +75,36 @@ async function startupCard(t, need, o = {}) {
   const el = form.startupBlock(nv, { onTerminal: () => { calls.term++; }, ...(o.noTrust ? {} : { onTrust: (a) => calls.trust.push(a) }), sent: o.sent });
   return { el, calls, text: gate.visibleText(el), buttons: el.querySelectorAll("button") };
 }
-test("the trust card: the folder in mono, Trust this folder (primary), No, exit, and a small Open Terminal link; no warning for an ordinary folder", async (t) => {
+test("the trust card: Trust (primary), No, exit, a quiet Open Terminal link on the right, all in one row; no warning for an ordinary folder", async (t) => {
   const c = await startupCard(t, { prompt: "trust", cwd: "/home/you/app", home: false });
-  assert.deepEqual(c.buttons.map((b) => gate.visibleText(b)), ["Trust this folder", "No, exit", "Open Terminal"]);
-  assert.ok(c.buttons[0].classList.contains("btn--primary")); assert.ok(!c.buttons[1].classList.contains("btn--primary")); assert.ok(c.buttons[2].classList.contains("btn--ghost"), "the Terminal tab is the small secondary link");
-  assert.ok(c.text.includes("/home/you/app")); assert.ok(c.el.querySelector("code.mono"), "the path is in mono");
-  assert.ok(!c.text.includes(HOME_WARNING), "no warning");
+  assert.deepEqual(c.buttons.map((b) => gate.visibleText(b)), ["Trust", "No, exit", "Open Terminal"]);
+  assert.equal(c.buttons[0].getAttribute("aria-label"), "Trust this folder", "the short label keeps its full name for a screen reader");
+  assert.ok(c.buttons[0].classList.contains("btn--primary")); assert.ok(!c.buttons[1].classList.contains("btn--primary")); assert.ok(c.buttons[2].classList.contains("btn--ghost"), "the Terminal tab is the quiet link");
+  assert.equal(c.el.querySelectorAll(".tneeds-b").length, 1, "one row of buttons"); assert.ok(c.el.querySelector(".tneeds-b").querySelectorAll("button").length === 3);
+  assert.ok(!c.text.includes(HOME_WARNING), "no warning"); assert.ok(!c.el.querySelector(".qf-trust-home"));
 });
-test("the trust card warns, in the agreed words, only when the folder is the home folder", async (t) => {
+test("the trust card warns, in one short line with a warning icon, only when the folder is the home folder", async (t) => {
   const h = await startupCard(t, { prompt: "trust", cwd: "/home/you", home: true });
-  assert.ok(h.text.includes(HOME_WARNING), h.text);
+  assert.ok(h.text.includes(HOME_WARNING), h.text); assert.equal(h.el.querySelectorAll(".qf-trust-home").length, 1);
+  assert.ok(h.el.querySelector(".qf-trust-home svg, .qf-trust-ic"), "a small warning icon"); assert.ok(HOME_WARNING.length < 70, "one short line");
 });
-test("a click answers once: Trust sends yes, No sends no, and both buttons lock at the first click", async (t) => {
+test("a click shows at once: the clicked button reads Trusting… (or Exiting…), both lock, one answer is sent", async (t) => {
   const a = await startupCard(t, { prompt: "trust", cwd: "/x", home: false });
   a.buttons[0].click(); a.buttons[0].click(); a.buttons[1].click();
   assert.deepEqual(a.calls.trust, ["yes"], "one answer"); assert.ok(a.buttons[0].disabled && a.buttons[1].disabled);
-  const b = await startupCard(t, { prompt: "trust", cwd: "/x", home: false }); b.buttons[1].click(); assert.deepEqual(b.calls.trust, ["no"]);
-  const c = await startupCard(t, { prompt: "trust", cwd: "/x", home: false }, { sent: "Trust this folder" }); assert.ok(c.buttons[0].disabled && c.buttons[1].disabled, "an answer already on its way: locked");
+  assert.equal(gate.visibleText(a.buttons[0]), "Trusting…", "pressed, before the server has answered"); assert.equal(gate.visibleText(a.buttons[1]), "No, exit");
+  const b = await startupCard(t, { prompt: "trust", cwd: "/x", home: false }); b.buttons[1].click(); assert.deepEqual(b.calls.trust, ["no"]); assert.equal(gate.visibleText(b.buttons[1]), "Exiting…");
+  const c = await startupCard(t, { prompt: "trust", cwd: "/x", home: false }, { sent: "yes" }); assert.ok(c.buttons[0].disabled && c.buttons[1].disabled, "an answer already on its way: locked");
+  assert.equal(gate.visibleText(c.buttons[0]), "Trusting…", "a redraw keeps the pressed look");
+  const e = await startupCard(t, { prompt: "trust", cwd: "/x", home: false }, { sent: "no" }); assert.equal(gate.visibleText(e.buttons[1]), "Exiting…"); assert.equal(gate.visibleText(e.buttons[0]), "Trust");
   const d = await startupCard(t, { prompt: "trust", cwd: "/x", home: false }); d.buttons[2].click(); assert.equal(d.calls.term, 1); assert.deepEqual(d.calls.trust, []);
+});
+test("once the answer is taken the card folds into one line: Folder trusted (with the folder), or Not trusted", async (t) => {
+  const restore = mini.install(); t.after(restore);
+  const form = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "termForm.js")).href);
+  const y = form.trustDoneLine("yes", "/home/you/app"), n = form.trustDoneLine("no", "/home/you/app");
+  assert.ok(gate.visibleText(y).startsWith("Folder trusted")); assert.ok(gate.visibleText(y).includes("/home/you/app")); assert.equal(y.querySelectorAll("button").length, 0, "no buttons left");
+  assert.ok(gate.visibleText(n).startsWith("Not trusted")); assert.ok(!gate.visibleText(n).includes("Folder trusted"));
 });
 test("every other startup question (menu, setup, login, renderer, waiting, add-directory) shows only Open Terminal; so does a trust card with no answer handler", async (t) => {
   for (const prompt of ["menu", "setup", "login", "renderer", "waiting"]) {
@@ -100,4 +112,35 @@ test("every other startup question (menu, setup, login, renderer, waiting, add-d
     assert.deepEqual(c.buttons.map((b) => gate.visibleText(b)), ["Open Terminal"], prompt); assert.ok(!c.text.includes("home folder"), prompt);
   }
   const n = await startupCard(t, { prompt: "trust", cwd: "/x", home: false }, { noTrust: true }); assert.deepEqual(n.buttons.map((b) => gate.visibleText(b)), ["Open Terminal"]);
+});
+
+// The whole card for the folder-trust question (ui/termNeeds.js), with a fake chat view: the folder on the title line, the click shows at once, then the card folds into one line.
+async function trustCard(t, { call, home = true } = {}) {
+  const restore = mini.install(); t.after(restore);
+  const realSet = globalThis.setTimeout; globalThis.setTimeout = () => 0; t.after(() => { globalThis.setTimeout = realSet; });      // the 20 s "no reaction" timer is not under test
+  const mod = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "termNeeds.js")).href);
+  const host = document.createElement("div"), sent = [];
+  const s = { id: "t1", status: "needs_you", account: "work", needs: { at: 5, kind: "startup", prompt: "trust", question: "q", message: "Pick an answer below", screen: ["x"], options: [], cwd: "/home/you", home } };
+  let needs; const v = { id: () => "t1", who: () => "Claude", summary: () => s, doc: () => ({ items: [] }), setTab() {}, flash() {}, lastErr: () => "no_prompt", queue: {}, drawQueue() {},
+    call: async (m) => { sent.push(m); return call ? call() : { type: "v2_term_ack" }; }, redraw: () => needs.draw(s) };
+  needs = mod.createTermNeeds(v, { needsHost: host }); needs.draw(s);
+  return { host, needs, s, sent, buttons: () => host.querySelectorAll("button"), text: () => gate.visibleText(host) };
+}
+test("the trust card on the page: folder on the title line, one amber line, one button row; a click reads Trusting… at once and the card then folds into Folder trusted", async (t) => {
+  let release; const wait = new Promise((r) => { release = r; });
+  const c = await trustCard(t, { call: async () => { await wait; return { type: "v2_term_ack" }; } });
+  assert.ok(gate.visibleText(c.host.querySelector(".tneeds-h")).includes("Trust this folder?")); assert.ok(gate.visibleText(c.host.querySelector(".tneeds-h")).includes("/home/you"), "the folder is on the title line");
+  assert.ok(c.text().includes(HOME_WARNING)); assert.ok(!c.text().includes("Pick an answer below"), "no long message on this card"); assert.equal(c.needs.answered(c.s), false);
+  assert.deepEqual(c.buttons().map((b) => gate.visibleText(b)), ["Trust", "No, exit", "Open Terminal"]);
+  c.buttons()[0].click();
+  assert.deepEqual(c.buttons().map((b) => gate.visibleText(b)).slice(0, 2), ["Trusting…", "No, exit"], "pressed at once, before the server answered"); assert.ok(c.buttons()[0].disabled && c.buttons()[1].disabled);
+  assert.equal(c.needs.answered(c.s), true, "the chat shows the first message as sending…"); assert.deepEqual(c.sent, [{ type: "v2_term_answer", id: "t1", choice: "trust", answer: "yes" }]);
+  assert.ok(!c.text().includes("Sent "), "no extra Sent line");
+  release(); await new Promise((r) => setImmediate(r));
+  assert.ok(c.text().startsWith("Folder trusted"), c.text()); assert.equal(c.buttons().length, 0, "one line, no buttons");
+});
+test("the trust card on the page: a refused answer shows the reason and the buttons are back to Open Terminal", async (t) => {
+  const c = await trustCard(t, { call: async () => null });
+  c.buttons()[0].click(); await new Promise((r) => setImmediate(r));
+  assert.ok(c.text().includes("The answer did not go through: no_prompt"), c.text()); assert.ok(!c.text().includes("Folder trusted")); assert.equal(c.needs.answered(c.s), false);
 });

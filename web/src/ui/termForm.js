@@ -2,6 +2,7 @@
 // and the person's own words), the plan it wants approval for, and the review page of a longer form. The card only collects the choice; the server types it
 // into the terminal (v2/form-answer.js) and checks the screen as it goes.
 import { h } from "../lib/dom.js";
+import { icon } from "../lib/icons.js";
 import { createForm, planLabel } from "../lib/termData.js";
 
 /**
@@ -62,25 +63,36 @@ export function planBlock(nv, { sent, onPick }) {
     h("div", { class: "tneeds-b qf-plan-b" }, ...nv.buttons.map((b) => h("button", { type: "button", class: "btn" + (b.primary ? " btn--primary" : "") + (b.danger ? " btn--danger" : ""), title: b.title || b.label, disabled: !!sent, onClick: () => onPick(b.n) }, planLabel(b.title || b.label)))));
 }
 
-export const HOME_WARNING = "This is your home folder. Trusting it lets Claude read and run things across all your files. Pick a project folder instead unless you mean it.";
+export const HOME_WARNING = "This is your home folder, so Claude can reach all your files.";
 
 /** Claude Code stopped at a question of its own before this chat started (trust this folder, the fullscreen display ...). Nothing here answers it for the person: what the terminal shows, and a button to the Terminal tab.
- *  The folder-trust question alone (nv.answerable) has two buttons that answer it, and only a click does: the folder, a warning when it is the home folder, "Trust this folder" (primary),
- *  "No, exit", and the Terminal tab as a small link. Both buttons lock as soon as one is clicked. sent: an answer is already on its way. */
+ *  The folder-trust question alone (nv.answerable) has two buttons that answer it, and only a click does. The card is tight: the folder is on its title line (ui/termNeeds.js), a home folder
+ *  gets one short amber line with a warning icon, and one row holds "Trust" (primary), "No, exit" and, on the right, the Terminal tab as a quiet link. A click shows at once: the clicked button reads
+ *  "Trusting…" (or "Exiting…") and both lock. sent: the answer ("yes" or "no") is already on its way, so a redraw keeps that look. */
 const NL = String.fromCharCode(10);
 export function startupBlock(nv, { onTerminal, onTrust, sent }) {
   if (nv.answerable && onTrust) {
-    const yes = h("button", { class: "btn btn--primary", type: "button", disabled: !!sent }, "Trust this folder"), no = h("button", { class: "btn", type: "button", disabled: !!sent }, "No, exit");
-    const pick = (answer) => { if (yes.disabled || no.disabled) return; yes.disabled = true; no.disabled = true; onTrust(answer); };
-    yes.addEventListener("click", () => pick("yes")); no.addEventListener("click", () => pick("no"));
+    const wasNo = sent === "no";
+    const yes = h("button", { class: "btn btn--primary", type: "button", disabled: !!sent, "aria-label": "Trust this folder", title: "Trust this folder" }, sent && !wasNo ? "Trusting…" : "Trust");
+    const no = h("button", { class: "btn", type: "button", disabled: !!sent }, wasNo ? "Exiting…" : "No, exit");
+    const pick = (answer, btn, busy) => { if (yes.disabled || no.disabled) return; yes.disabled = true; no.disabled = true; btn.textContent = busy; btn.setAttribute("aria-busy", "true"); onTrust(answer); };
+    yes.addEventListener("click", () => pick("yes", yes, "Trusting…")); no.addEventListener("click", () => pick("no", no, "Exiting…"));
     return h("div", { class: "qf-startup qf-trust" },
-      nv.cwd ? h("div", { class: "tneeds-m" }, "Folder: ", h("code", { class: "mono qf-trust-path" }, nv.cwd)) : null,
-      nv.home ? h("div", { class: "tneeds-m tneeds-err qf-trust-home", role: "note" }, HOME_WARNING) : null,
-      h("div", { class: "tneeds-b" }, yes, no, h("button", { class: "btn btn--ghost btn--sm", type: "button", onClick: onTerminal }, "Open Terminal")));
+      nv.home ? h("div", { class: "qf-trust-home", role: "note" }, h("span", { class: "qf-trust-ic", "aria-hidden": "true" }, icon("warn", 14)), h("span", null, HOME_WARNING)) : null,
+      h("div", { class: "tneeds-b qf-trust-b" }, yes, no, h("span", { class: "grow" }), h("button", { class: "btn btn--ghost btn--sm qf-trust-term", type: "button", onClick: onTerminal }, "Open Terminal")));
   }
   return h("div", { class: "qf-startup" },
     nv.screen && nv.screen.length ? h("pre", { class: "tneeds-pre" }, h("code", null, nv.screen.join(NL))) : null,
     h("div", { class: "tneeds-b" }, h("button", { class: "btn btn--primary", type: "button", onClick: onTerminal }, "Open Terminal"), h("span", { class: "tneeds-m" }, "This chat carries on by itself once you have answered it there.")));
+}
+
+/** The folder-trust card after the answer was taken: one line (the folder trusted, or the chat closing). answer: "yes" | "no". */
+export function trustDoneLine(answer, cwd) {
+  const yes = answer === "yes";
+  return h("div", { class: "tneeds ask tneeds--done", role: "status", dataset: { kind: "startup" } },
+    h("span", { class: "tneeds-ok", "aria-hidden": "true" }, icon(yes ? "check" : "x", 14)),
+    h("b", null, yes ? "Folder trusted" : "Not trusted. Closing the chat."),
+    cwd && yes ? h("code", { class: "mono tneeds-path", title: cwd }, cwd) : null);
 }
 
 /** The review page of a longer form: each question with the answer Claude shows, then Submit / Cancel. */

@@ -319,3 +319,28 @@ test("needsView: the folder-trust startup question carries its folder, whether i
   assert.deepEqual(trustMessage("t1", "yes"), { type: "v2_term_answer", id: "t1", choice: "trust", answer: "yes" });
   assert.equal(trustMessage("t1", "no").answer, "no"); assert.equal(trustMessage("t1", "anything").answer, "no", "anything but yes is no, never a trust");
 });
+
+test("the first message of a new chat: parked, shown as the person's own pending bubble until the transcript has a message of theirs", async () => {
+  const { createPendingFirst, withPendingFirst, buildTimeline } = await lib("termData.js");
+  let t = 1000; const box = createPendingFirst({ now: () => t, maxIds: 2, ttlMs: 5000 });
+  assert.equal(box.park("t1", { text: "   " }), false, "nothing to show for an empty message");
+  assert.equal(box.park("t1", { text: " hi ", images: 1, files: 2 }), true); assert.deepEqual({ ...box.get("t1"), at: 0 }, { text: "hi", images: 1, files: 2, at: 0 });
+  const p = box.get("t1"), timeline = buildTimeline([]);
+  // the empty transcript: the bubble, never the empty state; a running or idle or starting chat shows it
+  for (const status of ["starting", "idle", "running", ""]) {
+    const r = withPendingFirst(timeline, p, { status }); assert.equal(r.settled, false); assert.equal(r.entries.length, 1, status);
+    assert.deepEqual({ kind: r.entries[0].kind, text: r.entries[0].text, pending: r.entries[0].pending, images: r.entries[0].images, fileCount: r.entries[0].fileCount }, { kind: "user", text: "hi", pending: true, images: 1, fileCount: 2 });
+  }
+  // the folder-trust question: not on its way until the person has clicked an answer; a stopped chat shows nothing
+  assert.equal(withPendingFirst(timeline, p, { status: "needs_you", answered: false }).entries.length, 0, "the card is still waiting for the person");
+  assert.equal(withPendingFirst(timeline, p, { status: "needs_you", answered: true }).entries.length, 1, "after the click: shown at once");
+  assert.equal(withPendingFirst(timeline, p, { status: "stopped", answered: true }).entries.length, 0);
+  // the transcript has a message of the person's: the real one replaces it, and the parked one can go
+  const real = buildTimeline([{ id: "m1", type: "message", role: "user", at: 1, blocks: [{ type: "text", text: "hi" }] }]);
+  const done = withPendingFirst(real, p, { status: "running" }); assert.equal(done.settled, true); assert.equal(done.entries, real);
+  assert.deepEqual(withPendingFirst(timeline, null, { status: "idle" }), { entries: timeline, settled: false });
+  // bounds: oldest out, a stale one forgotten, gone terminals pruned
+  box.park("t2", { text: "a" }); box.park("t3", { text: "b" }); assert.equal(box.get("t1"), null, "at most two kept");
+  t += 6000; assert.equal(box.get("t2"), null, "kept at most ttlMs");
+  box.park("t4", { text: "c" }); box.prune(["t9"]); assert.equal(box.get("t4"), null); box.park("t5", { text: "d" }); box.clear("t5"); assert.equal(box.get("t5"), null);
+});
