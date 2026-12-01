@@ -463,3 +463,26 @@ pre code { background: none; padding: 0; }
 .modal--srvsheet .sheet-body { flex: 1 1 auto; padding: 0; display: flex; min-height: 0; }
 .srvsheet { flex: 1 1 auto; display: flex; min-height: 0; }
 .rchat-act { margin-left: auto; }
+
+/* Phone chat tabs (ui/phoneTabs.js, lib/phoneTabs.js): below 600 px two or more open chats are one sideways row between the connection bars and the chat; from 600 px up the split view
+   (or its stacked form) shows them and the row never draws. Only the row scrolls sideways; every tab, the X and the + are 44 px targets. */
+.ptabs { display: none; }
+/* The header's "Open another chat" +: only under 600 px and only with one chat open (the strip carries its own + from two chats on, so it is hidden next to a shown strip). From 600 px up the header keeps its desktop controls. */
+.iconbtn.hd-add { display: none; }
+@media (max-width: 599px) {
+  .iconbtn.hd-add { display: inline-flex; }
+  .ptabs:not([hidden]) ~ * .iconbtn.hd-add { display: none; }
+  .iconbtn.hd-add-wide { display: none; }
+  .ptabs { display: flex; flex: none; align-items: stretch; gap: 4px; min-width: 0; padding: 4px 8px 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; border-bottom: 1px solid var(--line); background: var(--bg1); }
+  .ptabs[hidden] { display: none; }
+  .ptabs::-webkit-scrollbar { display: none; }
+  .ptabs-list { display: flex; flex: none; align-items: stretch; gap: 4px; }
+  .ptab { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; max-width: 180px; box-sizing: border-box; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--tc, var(--line2)) 45%, transparent); border-bottom: 0; border-radius: 8px 8px 0 0; background: none; color: var(--tx3); font: 500 13px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .ptab.on { background: var(--bg0); border-color: var(--tc, var(--line2)); color: var(--tx); font-weight: 600; }
+  .ptab:focus-visible, .ptab-x:focus-visible, .ptab-add:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
+  .ptab .dot { flex: none; }
+  .ptab-t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .ptab-x, .ptab-add { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--tx3); cursor: pointer; }
+  .ptab-x { margin-left: -4px; }
+  .ptab-x:hover, .ptab-add:hover { background: var(--bg3); color: var(--tx); }
+}

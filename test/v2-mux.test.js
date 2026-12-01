@@ -124,7 +124,7 @@ test("window bar: the empty space moves the window, tabs are outlined in their p
   const mx = rd("web/src/ui/mux.js"), css = rd("web/src/split.css");
   assert.ok(!mx.includes("mwin-grip") && !css.includes(".mwin-grip"), "the window grip is gone");
   assert.ok(mx.includes("w.gap") && mx.includes("const fromEmpty = (e) => e.target === w.gap || e.target === w.ctabs;") && mx.includes("dragSource(x, pdrag("), "the empty bar and the empty tab strip start a window move; a press on a tab does not");
-  assert.ok(mx.includes('t.style.setProperty("--tc", r.pc)') && mx.includes("r.pc = projColor(cp ? cp.key : r.cwd)"), "each tab carries its project colour as --tc");
+  assert.ok(mx.includes('t.style.setProperty("--tc", r.pc)') && rd("web/src/lib/chatRow.js").includes("r.pc = projColor(cp ? cp.key : r.cwd)") && mx.includes("chatRow(st, cid)"), "each tab carries its project colour as --tc");
   assert.match(mx, /const sig = [^\n]*\br\.pc\b/, "the strip signature includes the colour, so a colour change redraws the strip");
   const rule = (sel) => { const m = css.match(new RegExp("^" + sel.replace(/[.]/g, "\\.") + " \\{[^\\n]*", "m")); assert.ok(m, sel + " exists"); return m[0]; };
   assert.ok(!/margin:[^;]*-\d/.test(rule(".mwin-tabs")), ".mwin-tabs has no negative margin, so the divider between windows runs unbroken");
