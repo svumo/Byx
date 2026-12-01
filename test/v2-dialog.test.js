@@ -63,6 +63,20 @@ test("plan approval ('Exit plan mode?') has no footer: found by its title, with 
   assert.equal(parseScreen(["1. Check the file", "2. Edit it", "Esc to cancel x"].slice(0, 2)), null, "a numbered list with no footer and no title is not a dialog");
 });
 
+test("plan approval 'Ready to code?': the plan body above the menu, three clean options; the hint, the footer and the status line under the menu are not part of it", () => {
+  const d = parseScreen(rows("plan-ready-to-code.txt"));
+  assert.equal(d.kind, "plan"); assert.equal(d.question, "Would you like to proceed?"); assert.equal(d.cursor, 1);
+  assert.deepEqual(d.options.map((o) => [o.n, o.label]), [[1, "Yes, and bypass permissions"], [2, "Yes, manually approve edits"], [3, "Tell Claude what to change"]]);
+  assert.ok(d.options.every((o) => !/shift\+tab|ctrl\+g/i.test(o.label)), "no hint or footer text in a label");
+});
+
+test("plan approval is found by its labels too, and by its title with a footer or a status line under the menu", () => {
+  const menu = (title, labels, below) => ["", " " + title, "", " Would you like to proceed?", "", ...labels.map((l, i) => (i ? "   " : " ❯ ") + (i + 1) + ". " + l), ...below];
+  assert.equal(parseScreen(menu("Some title", ["Yes, and bypass permissions", "Yes, manually approve edits", "Tell Claude what to change"], ["", "  ctrl+g to edit in Vim · ~/.claude/plans/x.md", "  status line"])).kind, "plan");
+  const d = parseScreen(menu("Ready to code?", ["Yes", "No"], ["        shift+tab to approve with this feedback", "  ctrl+g to edit in Vim", "  status line"]));
+  assert.equal(d.kind, "plan"); assert.deepEqual(d.options.map((o) => o.label), ["Yes", "No"]);
+});
+
 test("a screen with no dialog (idle, after an answer) gives null", () => {
   assert.equal(parseScreen(rows("idle-after-answer.txt")), null);
   assert.equal(parseScreen([]), null); assert.equal(parseScreen(null), null); assert.equal(parseScreen(["hello", "1. not a menu"]), null);

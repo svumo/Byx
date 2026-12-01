@@ -15,6 +15,8 @@ const CURSOR = /^\s*[❯›>]\s/;
 const FOOTER = /(Enter to (?:select|confirm)|Esc to cancel)/i;
 const TABBAR = /^\s*(?:←\s+)?[☐☒]\s+\S/;
 const BOX = /^\[([ ✔xX✓])\]\s+(.*)$/;
+const MENU_END = /^\s*(?:shift\+tab\b|ctrl[+-]g\b)/i;      // the plan menu's hint ("shift+tab to approve with this feedback") and footer ("ctrl+g to edit in Vim · plan.md"): the menu is over, whatever is below them
+const PLAN_TEXT = /would you like to proceed|ready to code|keep planning|exit plan mode|manually approve edits|tell claude what to change|bypass permissions/i;
 
 const clean = (s) => String(s || "").replace(/\s+/g, " ").trim();
 const QUOTE = /^\s*[│┃▌▍▎▏|]\s?/;      // the bar some renderers draw down the left of a quoted question
@@ -75,6 +77,15 @@ function reviewDialog(L) {
   return { kind: "review", question: "Ready to submit your answers?", answers, warning, options, cursor };
 }
 
+/** "Ready to code?" / "Exit plan mode?" / "Would you like to proceed" on a line above the menu, with no other menu between (the plan body above it may hold a numbered list of its own). */
+function planTitleAbove(L, start) {
+  for (let i = start - 1; i >= Math.max(0, start - 80); i--) {
+    if (/^\s*(?:Exit plan mode\?|Ready to code\?|Would you like to proceed)/i.test(L[i])) return true;
+    if (FOOTER.test(L[i])) return false;
+  }
+  return false;
+}
+
 /** The newest numbered menu above the footer: a permission or a plan-approval dialog. Wrapped labels are joined. */
 function menuDialog(L, footer) {
   let start = -1;
@@ -83,6 +94,7 @@ function menuDialog(L, footer) {
   const options = []; let cursor = null;
   for (let i = start; i < footer; i++) {
     const line = L[i]; if (!line.trim()) continue;
+    if (options.length && MENU_END.test(line)) break;
     const m = OPT.exec(line);
     if (m && +m[2] === options.length + 1) { options.push({ n: options.length + 1, label: clean(m[3]), description: "" }); if (CURSOR.test(line)) cursor = options.length; }
     else if (options.length && !RULE.test(line)) options[options.length - 1].label = clean(options[options.length - 1].label + " " + line);
@@ -96,7 +108,7 @@ function menuDialog(L, footer) {
     }
   }
   if (options.length < 2) return null;
-  const plan = /would you like to proceed|ready to code|keep planning|exit plan mode/i.test(question + " " + options.map((o) => o.label).join(" "));
+  const plan = PLAN_TEXT.test(question + " " + options.map((o) => o.label).join(" ")) || planTitleAbove(L, start);
   return { kind: plan ? "plan" : "permission", question, options, cursor };
 }
 
