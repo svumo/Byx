@@ -196,4 +196,5 @@ test("stylesheet: the composer, its menus and the mini form come from tokens; 44
   const phone = css.slice(css.indexOf("@media (max-width: 899px)"));
   assert.match(phone, /\.composer \.send \{ width: 44px; height: 44px; \}/); assert.match(phone, /\.cbar > \.c-att \{ width: 44px; height: 44px;/);
   assert.match(phone, /\.composer \.c-at, \.composer \.c-sl, \.composer \.chint, \.composer \.c-attl \{ display: none; \}/, "the mini form drops @, / and the hint");
+  assert.match(css, /\.mwin \.composer \.send \{ margin-left: auto; \}/, "a split window hides the hint, so Send keeps its place at the end while running");
 });
