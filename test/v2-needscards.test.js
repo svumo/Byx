@@ -42,6 +42,23 @@ test("a plan approval takes its plan from the pending ExitPlanMode call, then fr
   assert.equal(planNeeds([tu("REPL", { code: "ExitPlanMode({plan: someVariable})" })]).plan, undefined, "only a literal string is taken");
   assert.equal(planNeeds([tu("REPL", { code: "ExitPlanMode({plan: '# Old'})" }, "done")]).plan, undefined, "a call that is over is not the pending one");
 });
+test("Code Mode: the plan is a variable in the REPL call (const plan = `...`; write(file, plan); ExitPlanMode({plan})), and its file is written by write() inside that call", () => {
+  const BT = "`", code = ["const plan = " + BT + "# Plan: create hello.txt", "", "## Context", "Tiny \\" + BT + "hello.txt\\" + BT + " change.", BT + ";", "await write('/x/plans/p.md', plan);", "await tools.ExitPlanMode({plan})"].join("\n");
+  const n = planNeeds([tu("REPL", { code })]);
+  assert.equal(n.plan, "# Plan: create hello.txt\n\n## Context\nTiny `hello.txt` change.\n"); assert.equal(n.planTitle, "Plan: create hello.txt");
+  assert.equal(planNeeds([tu("REPL", { code: "let body = 'a';\nconst p = '# B\\nx';\nExitPlanMode({plan: p})" })]).plan, "# B\nx", "plan: variable");
+  assert.equal(planNeeds([tu("REPL", { code: "const plan = `# T ${x}`; ExitPlanMode({plan})" })]).plan, undefined, "a template with ${} is not a plain literal");
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "byx-plan-"));
+  fs.mkdirSync(path.join(cfg, "plans"));
+  const file = path.join(cfg, "plans", "c.md"); fs.writeFileSync(file, "# From REPL write\nbody");
+  try {
+    const empty = "await write(" + JSON.stringify(file) + ", plan); await tools.ExitPlanMode({plan: build()})";
+    assert.equal(planNeeds([tu("REPL", { code: empty })], cfg).plan, "# From REPL write\nbody", "the file a running REPL call writes with write()");
+    const viaVar = "const f = '" + file.replace(/\\/g, "\\\\") + "'; await tools.Write({file_path: f, content: plan}); await tools.ExitPlanMode({plan: build()})";
+    assert.equal(planNeeds([tu("REPL", { code: viaVar })], cfg).plan, "# From REPL write\nbody", "tools.Write with the path in a variable");
+    assert.equal(planNeeds([tu("REPL", { code: "await write('/etc/passwd.md', plan); await tools.ExitPlanMode({plan: build()})" })], cfg).plan, undefined, "a path outside the plans folder");
+  } finally { fs.rmSync(cfg, { recursive: true, force: true }); }
+});
 test("with ExitPlanMode({}) the plan is the newest .md Write/Edit inside <config>/plans, read-only and capped; nothing outside that folder is ever read", () => {
   const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "byx-plan-")), out = fs.mkdtempSync(path.join(os.tmpdir(), "byx-out-"));
   fs.mkdirSync(path.join(cfg, "plans"));

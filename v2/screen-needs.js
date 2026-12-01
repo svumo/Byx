@@ -71,7 +71,37 @@ function literalAt(code, i) {
   }
   return null;
 }
-const planOfCode = (code) => { const m = /ExitPlanMode\s*\(\s*\{\s*["']?plan["']?\s*:\s*/.exec(String(code || "")); return m ? literalAt(String(code), m.index + m[0].length) : null; };
+const IDENT = /^[A-Za-z_$][\w$]*/;
+/** The plain literal a variable is given in the code ('const plan = `...`;'): the last one that is a plain literal, null when there is none. */
+function literalOfVar(code, name) {
+  if (!IDENT.test(name) || IDENT.exec(name)[0] !== name) return null;
+  const re = new RegExp("(?:const|let|var)\\s+" + name.replace(/\$/g, "\\$") + "\\s*=\\s*", "g");
+  let m, out = null;
+  while ((m = re.exec(code))) { const lit = literalAt(code, m.index + m[0].length); if (lit !== null) out = lit; }
+  return out;
+}
+/** The plain literal at code[i], or the literal a variable named at code[i] holds (a bare name, up to a comma, a closing brace or the end of the arguments). */
+function valueAt(code, i) {
+  const lit = literalAt(code, i); if (lit !== null) return lit;
+  const id = IDENT.exec(code.slice(i)); if (!id || !/^\s*[,})]/.test(code.slice(i + id[0].length))) return null;
+  return literalOfVar(code, id[0]);
+}
+// Claude Code with Code Mode on calls it as 'const plan = `...`; await write(file, plan); await tools.ExitPlanMode({plan})': the plan is a variable, not a literal.
+const planOfCode = (code) => {
+  code = String(code || "");
+  const m = /ExitPlanMode\s*\(\s*\{\s*["']?plan["']?\s*(?=[:,}])/.exec(code); if (!m) return null;
+  const i = m.index + m[0].length;
+  if (code[i] === ":") return valueAt(code, i + 1 + /^\s*/.exec(code.slice(i + 1))[0].length);
+  return literalOfVar(code, "plan");        // {plan} : the shorthand
+};
+/** The file paths a REPL call writes to with write(...), edit(...), tools.Write({file_path}) or tools.Edit({file_path}) when they are plain literals (or a variable holding one), last one first. */
+function pathsOfCode(code) {
+  code = String(code || "");
+  const found = [], re = /(?:\b(?:write|edit)|\btools\.(?:Write|Edit))\s*\(\s*(?:\{[^{}]*?file_path["']?\s*:\s*)?/g;
+  let m;
+  while ((m = re.exec(code))) { const v = valueAt(code, m.index + m[0].length); if (v) found.push(v); }
+  return found.reverse();
+}
 const planTitleOf = (plan) => { const m = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/m.exec(String(plan || "")); return m ? str(m[1], 120) : ""; };
 /** Main-thread tool_use blocks of the transcript, newest first. */
 function* blocksNewestFirst(w) {
@@ -82,13 +112,18 @@ function* blocksNewestFirst(w) {
     for (let j = it.blocks.length - 1; j >= 0; j--) if (it.blocks[j].type === "tool_use") yield it.blocks[j];
   }
 }
+/** The file paths the transcript wrote to, newest first: Write/Edit calls, and the write()/edit() calls inside REPL calls (Code Mode). */
+function* planPathsNewestFirst(w) {
+  for (const b of blocksNewestFirst(w)) {
+    if (b.name === "Write" || b.name === "Edit") { const fp = b.input && b.input.file_path; if (typeof fp === "string" && fp) yield fp; }
+    else if (b.name === "REPL") yield* pathsOfCode(b.input && b.input.code);
+  }
+}
 function planFile(w, dir, cache) {
   if (!dir) return "";
   let plans; try { plans = planIO.real(path.join(dir, "plans")); } catch { return ""; }
-  for (const b of blocksNewestFirst(w)) {
-    if (b.name !== "Write" && b.name !== "Edit") continue;
-    const fp = b.input && typeof b.input.file_path === "string" ? b.input.file_path : "";
-    if (!fp || !/\.md$/i.test(fp)) continue;
+  for (const fp of planPathsNewestFirst(w)) {
+    if (!/\.md$/i.test(fp)) continue;
     let real; try { real = planIO.real(path.resolve(fp)); } catch { continue; }      // the file is gone, or a link that does not lead anywhere
     const rel = path.relative(plans, real);
     if (!rel || rel.startsWith("..") || path.isAbsolute(rel) || !/\.md$/i.test(real)) continue;
