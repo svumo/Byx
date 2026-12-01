@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+- **Split view no longer makes the browser lag with three or four windows.** Each new line in any window made Chrome lay out every window's whole transcript again, twice (once at its full height to measure it, then at the window's height, with the scroll bar coming and going in between): with about 570 rows in each window one line cost a 180 ms layout with two windows, 280 ms with three and 300 to 550 ms with four (6 ms for the same chat on its own), so a few working chats kept the page busy all the time. Each row, stack and window of the split is now sized by the layout alone (`contain: size layout`, from 1100 px up) and the transcript keeps its scroll bar's room, so the same line costs about 10 ms whatever the number of windows. A split too narrow for its windows still scrolls (each row keeps its smallest size), and a window's browser in Large view still covers the page.
+
 ## [1.5.0] - 2026-11-30
 
 ### Added

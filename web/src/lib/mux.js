@@ -232,6 +232,18 @@ function clean(n, want, seen, depth = 0) {
   if (k.length === 1) return k[0];
   const t = sum(s); return { d: n.d, k, s: s.map((x) => Math.round((x * k.length / t) * 1000) / 1000) };      // sizes kept around 1 each
 }
+/**
+ * The smallest a node of the layout can be, in px: a window is WIN_MIN (split.css .mwin min-width and min-height), a row adds its children's widths and the
+ * 6 px lines between them (and takes the tallest child), a stack the other way round. ui/mux.js gives each row and stack this size as its minimum: their size
+ * is held apart from what is inside them (split.css, contain), so without it a row too narrow for its windows would cut them off instead of letting the split scroll.
+ */
+export const WIN_MIN = { w: 280, h: 220 }, LINE_PX = 6;
+export function minSize(n) {
+  if (typeof n === "string") return { ...WIN_MIN };
+  if (!isNode(n) || !n.k.length) return { w: 0, h: 0 };
+  const ks = n.k.map(minSize), lines = LINE_PX * (ks.length - 1), add = (k) => sum(ks.map((x) => x[k])) + lines, most = (k) => Math.max(...ks.map((x) => x[k]));
+  return n.d === "r" ? { w: add("w"), h: most("h") } : { w: most("w"), h: add("h") };
+}
 /** The window keys in a tree, in reading order. */
 export const leaves = (n) => (typeof n === "string" ? [n] : isNode(n) ? n.k.flatMap(leaves) : []);
 /** A first layout for n windows: up to three side by side, four as two by two. */

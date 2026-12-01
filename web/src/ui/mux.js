@@ -13,7 +13,7 @@ import { terminalPanelData } from "../lib/termPanel.js";
 import { statusInfo } from "../lib/termData.js";
 import { seen } from "../lib/seen.js";
 import { atPath } from "../lib/filesView.js";
-import { WIN_TABS, MUX_MAX, tabOf, groupsOf, layoutOf, resize, winMeta, panelRef, panelOf, chatOf } from "../lib/mux.js";
+import { WIN_TABS, MUX_MAX, tabOf, groupsOf, layoutOf, resize, winMeta, panelRef, panelOf, chatOf, minSize } from "../lib/mux.js";
 import { dragChat } from "../lib/dragChat.js";
 import { dragSource, dropZone } from "../lib/pointerDrag.js";
 import { isRemoteId, findRemote, REMOTE_DIR } from "../lib/machines.js";
@@ -182,11 +182,17 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
 
   // The layout tree as nested rows and stacks, with a line between neighbours that sizes them. Rebuilt only when its shape changes (a moved window's
   // pictures reload); a resize only changes the flex weights.
+  // Each row and stack, and each window, is sized by the layout alone, never by what it holds (split.css: contain). Without that, Chrome laid every window's
+  // whole transcript out again, twice, for one new line in any of them (once at its full height to measure it, then at the window's height, with the
+  // scroll bar coming and going between the two): owner report 2026-11-30, four windows made the browser lag badly (180 ms a line with two windows,
+  // 500 ms with four, against 6 ms for one chat). A row or stack gets its smallest size (lib/mux.js minSize) as --mw / --mh, so a split too narrow for
+  // its windows still scrolls instead of cutting them off.
   const shapeOf = (n) => (typeof n === "string" ? n : n.d + "(" + n.k.map(shapeOf).join(",") + ")");
   const flexOf = (s) => s + " 1 0px";
   function build(n, path) {
     if (typeof n === "string") { const w = wins.get(n); return w ? w.el : h("div"); }
-    const box = h("div", { class: "msplit msplit--" + n.d });
+    const box = h("div", { class: "msplit msplit--" + n.d }), min = minSize(n);
+    box.style.setProperty("--mw", min.w + "px"); box.style.setProperty("--mh", min.h + "px");
     n.k.forEach((c, i) => {
       if (i) box.append(divider(path, i - 1, n.d));
       const ch = build(c, path.concat(i)); sized.push({ el: ch, path, i }); box.append(ch);

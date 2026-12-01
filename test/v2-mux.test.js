@@ -188,3 +188,12 @@ test("dragging tabs: reorder in a window, move to another window, split off besi
   assert.deepEqual(M.readMux(M.saveMux(back)), back, "a dragged state saves and reads back, and saving it again changes nothing");
   assert.deepEqual(M.groupsOf(back).map((g) => g.chats), M.groupsOf(r).map((g) => g.chats), "the same windows and tabs come back");
 });
+
+test("minSize: a window is 280 x 220, a row adds widths and the 6 px lines and takes the tallest, a stack the other way round", async () => {
+  const M = await lib("mux.js");
+  assert.deepEqual(M.minSize("a"), { w: 280, h: 220 });
+  assert.deepEqual(M.minSize(M.defaultTree(["a", "b", "c"])), { w: 3 * 280 + 2 * 6, h: 220 });
+  assert.deepEqual(M.minSize(M.defaultTree(["a", "b", "c", "d"])), { w: 2 * 280 + 6, h: 2 * 220 + 6 }, "two by two");
+  assert.deepEqual(M.minSize({ d: "c", k: [{ d: "r", k: ["a", "b", "c"], s: [1, 1, 1] }, "d"], s: [1, 1] }), { w: 3 * 280 + 2 * 6, h: 2 * 220 + 6 }, "the widest row sets a stack's width");
+  assert.deepEqual(M.minSize(null), { w: 0, h: 0 });
+});

@@ -22,7 +22,7 @@
 .msplit-rz:hover::after, .msplit-rz.rz--drag::after { background: color-mix(in srgb, var(--acc) 55%, transparent); }
 .mux--resizing { user-select: none; }
 .mux--resizing .mwin-body { pointer-events: none; }
-.mwin { position: relative; min-width: 280px; min-height: 220px; display: flex; flex-direction: column; box-sizing: border-box; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg0); }
+.mwin { position: relative; min-width: 280px; min-height: 220px;      /* 280 x 220: lib/mux.js WIN_MIN */ display: flex; flex-direction: column; box-sizing: border-box; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg0); }
 .mwin--focus { border-color: color-mix(in srgb, var(--acc) 35%, var(--line2)); }      /* the focused window: the one the route, the sidebar highlight and the keyboard follow */
 .mwin-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; column-gap: 4px; padding: 0; border-bottom: 1px solid var(--line); background: var(--bg1); }
 /* the chats attached to a window: browser-style tabs, + to attach another */
@@ -90,6 +90,21 @@
 .mwin--drop-t .mwin-body::after { inset: 0 0 50% 0; }
 .mwin--drop-b .mwin-body::after { inset: 50% 0 0 0; }
 .mux--dragging .mwin-body { pointer-events: none; }
+/* Keep one new line in one window from laying out every window's whole transcript again (owner report 2026-11-30: four windows made the browser lag
+   badly; ui/mux.js drawLayout has the numbers). Two parts:
+   - the transcript keeps room for its scroll bar even before it scrolls, so its width is the same in every layout pass (a bar that comes and goes
+     changes the width of every row, and each row is laid out again);
+   - on a desktop, each row, stack and window is sized by the layout alone (contain: size layout), so a change inside one is laid out inside it and
+     the windows around it are left alone. A row or stack keeps its smallest size (--mw, --mh from ui/mux.js) so the split still scrolls when the
+     windows do not fit. A window showing its browser in Large view (web.css .web--big, position: fixed) must cover the page, so it and the rows
+     around it drop the containment while it lasts (a contained box would hold it inside the window). Not below 1100 px: there the windows stack and
+     each row is as tall as what it holds. */
+.mwin .log { scrollbar-gutter: stable; }
+@media (min-width: 1100px) {
+  .msplit, .mwin { contain: size layout; }
+  .msplit { min-width: var(--mw, 0px); min-height: var(--mh, 0px); }
+  .msplit:has(.web--big), .mwin:has(.web--big) { contain: none; }
+}
 .app--rz-hide .sidebar { opacity: .35; }
 .srow--split { box-shadow: inset 2px 0 0 var(--acc); }
 
