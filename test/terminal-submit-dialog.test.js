@@ -33,47 +33,91 @@ test("once the session has started, an unseen paste is still sent with Enter (a 
   assert.ok(h.written.includes("\r"), "Enter pressed after the wait");
 });
 
-// Claude Code's input line aimed at a background agent ("❯ Message @Explore…"): a chat send switches it back to main first, or is refused (fixtures: test/fixtures/v2-term/screens)
-const FIX = path.join(__dirname, "fixtures", "v2-term", "screens"), fixture = (n) => fs.readFileSync(path.join(FIX, n), "utf8").split(/\r?\n/);
-function withScreen(t, start) {
-  const cur = { rows: fixture(start) };
+// Claude Code's input line aimed at a background agent ("❯ Message @Explore…"): a chat send switches it back to main first, or is refused. The screens are captures of
+// a real Claude Code 2.1.333 (test/fixtures/v2-term/screens/agent-focus-*.txt); the fake below changes between them on the keys, as the captured run did.
+const FIX = path.join(__dirname, "fixtures", "v2-term", "screens"), fixture = (n) => fs.readFileSync(path.join(FIX, "agent-focus-" + n + ".txt"), "utf8").split(/\r?\n/);
+const DOWN = "\x1b[B", UP = "\x1b[A", PASTE = "\x1b[200~hello main\x1b[201~";
+const KEYS = {
+  history: { [DOWN]: "explore" },
+  explore: { [DOWN]: "explore-tasks" },
+  "explore-tasks": { [DOWN]: "explore-cursor-main" },
+  "explore-cursor-agent": { [UP]: "explore-cursor-main" },
+  "explore-cursor-main": { "\r": "main-cursor-main" },
+};
+// `ignore`: screens whose keys do nothing; `pasteShows: false`: the paste never appears on the input line
+function withScreen(t, start, { ignore = [], pasteShows = true } = {}) {
+  const cur = { rows: fixture(start), name: start };
   const S = setup(t, () => ({ write() {}, resize() {}, dispose() {}, lines: () => cur.rows }));
   const term = S.m.create({ cwd: S.cwd, name: "x", account: "" }), h = S.pty.spawned[0];
+  const go = (name, rows = fixture(name)) => { cur.name = name; cur.rows = rows; setImmediate(() => h.dataCb(".")); };
+  h.onWrite = (w) => {
+    if (w === PASTE) { if (pasteShows) go("typed", fixture("main").map((r) => (/^❯\s*$/.test(r) ? "❯ hello main" : r))); return; }
+    if (cur.name === "typed" && w === "\r") return go("main");
+    const next = !ignore.includes(cur.name) && KEYS[cur.name] && KEYS[cur.name][w];
+    if (next) go(next);
+  };
   fs.appendFileSync(term.eventsFile, JSON.stringify({ t: Date.now(), hook_event_name: "SessionStart", session_id: term.sid }) + "\n");
   return { S, term, h, cur };
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function send(t, start, opts) { const x = withScreen(t, start, opts); await wait(120); return { ...x, sent: x.S.m.submit(x.term.id, "hello main") }; }
+const refused = (re) => (e) => e.code === "not_ready" && re.test(e.message) && /Terminal tab/.test(e.message);
 
-test("input line on @Explore: the switch key goes first, then the paste and Enter", async (t) => {
-  const { S, term, h, cur } = withScreen(t, "agent-focus-explore.txt");
-  await wait(120);
-  h.onWrite = (w) => { if (w === "\x1b") cur.rows = fixture("agent-focus-main.txt"); };
-  await S.m.submit(term.id, "hello main");
-  const i = h.written.indexOf("\x1b"), p = h.written.findIndex((w) => w.startsWith("\x1b[200~"));
-  assert.ok(i >= 0 && p > i, "the switch key was written before the paste: " + JSON.stringify(h.written));
-  assert.ok(h.written.includes("\r"), "Enter pressed");
+test("input line on @Explore: Down, Down, Enter on main, then the paste and Enter (never Esc)", async (t) => {
+  const { h, sent } = await send(t, "explore");
+  await sent;
+  assert.deepEqual(h.written, [DOWN, DOWN, "\r", PASTE, "\r"]);
 });
 
-test("input line on @Explore and the switch does not take: not_ready, no paste, no Enter", async (t) => {
-  const { S, term, h } = withScreen(t, "agent-focus-explore.txt");
-  await wait(120);
-  await assert.rejects(S.m.submit(term.id, "hello main"), (e) => e.code === "not_ready" && /@Explore/.test(e.message) && /Terminal tab/.test(e.message));
-  assert.ok(!h.written.some((w) => w.startsWith("\x1b[200~")), "nothing pasted");
-  assert.ok(!h.written.includes("\r"), "Enter not pressed");
+test("input line on @Explore with the keyboard left on the agent's row of the list: Up to main, Enter, send", async (t) => {
+  const { h, sent } = await send(t, "explore-cursor-agent");
+  await sent;
+  assert.deepEqual(h.written, [UP, "\r", PASTE, "\r"]);
 });
 
-test("input line on main: the write sequence is the one it always was (no switch key)", async (t) => {
-  const { S, term, h } = withScreen(t, "agent-focus-main.txt");
-  await wait(120);
-  await S.m.submit(term.id, "hello main");
-  assert.ok(!h.written.includes("\x1b"), "no Esc");
-  assert.ok(h.written[h.written.length - 1] === "\r" && h.written.some((w) => w === "\x1b[200~hello main\x1b[201~"), JSON.stringify(h.written));
+test("input line on @Explore with its history open (no placeholder): the agent list still says Explore, and main is reached", async (t) => {
+  const { h, sent } = await send(t, "history");
+  await sent;
+  assert.deepEqual(h.written, [DOWN, DOWN, DOWN, "\r", PASTE, "\r"]);
 });
 
-test("input line on @Explore while main has a turn running: refused without sending the (unverified) switch key", async (t) => {
-  const { S, term, h } = withScreen(t, "agent-focus-explore.txt");
+test("input line on @Explore while main has a turn running: the same keys (none of them stops a turn)", async (t) => {
+  const { term, h, S } = withScreen(t, "explore");
   fs.appendFileSync(term.eventsFile, JSON.stringify({ t: Date.now(), hook_event_name: "UserPromptSubmit", session_id: term.sid, prompt: "work" }) + "\n");
   await wait(150);
-  await assert.rejects(S.m.submit(term.id, "hello main"), (e) => e.code === "not_ready" && /@Explore/.test(e.message));
-  assert.deepEqual(h.written, [], "nothing written at all: " + JSON.stringify(h.written));
+  await S.m.submit(term.id, "hello main");
+  assert.deepEqual(h.written, [DOWN, DOWN, "\r", PASTE, "\r"]);
+});
+
+test("input line on @Explore and the screen does not answer the first key: not_ready after one key, no paste, no Enter", async (t) => {
+  const { h, sent } = await send(t, "explore", { ignore: ["explore"] });
+  await assert.rejects(sent, refused(/@Explore/));
+  assert.deepEqual(h.written, [DOWN], "one key per screen: nothing is piled up");
+});
+
+test("the switch stops half way (the list never takes the keyboard): not_ready, Enter is never pressed", async (t) => {
+  const { h, sent } = await send(t, "explore", { ignore: ["explore-tasks"] });
+  await assert.rejects(sent, refused(/@Explore/));
+  assert.deepEqual(h.written, [DOWN, DOWN]);
+});
+
+test("back on main but the paste does not show on the input line: not_ready, no Enter after the paste", async (t) => {
+  const { h, sent } = await send(t, "explore", { pasteShows: false });
+  await assert.rejects(sent, refused(/Enter was not pressed/));
+  assert.deepEqual(h.written, [DOWN, DOWN, "\r", PASTE]);
+});
+
+test("on main with the keyboard still on the agent list: Enter only once the paste shows", async (t) => {
+  const ok = await send(t, "main-cursor-main");
+  await ok.sent;
+  assert.deepEqual(ok.h.written, [PASTE, "\r"]);
+  const no = await send(t, "main-cursor-main", { pasteShows: false });
+  await assert.rejects(no.sent, refused(/Enter was not pressed/));
+  assert.deepEqual(no.h.written, [PASTE]);
+});
+
+test("input line on main: the write sequence is the one it always was (no switch key, Enter even if the paste is not seen)", async (t) => {
+  const { h, sent } = await send(t, "main", { pasteShows: false });
+  await sent;
+  assert.deepEqual(h.written, [PASTE, "\r"]);
 });

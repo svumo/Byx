@@ -25,7 +25,7 @@ A session whose PTY runs on the Byx Desktop's own machine, under that machine's 
 _Avoid_: Offline session, desktop chat
 
 **Input target**:
-Who a Claude Code terminal's input line talks to: the main conversation, or a background agent when the line shows "Message @<name>…". Read off the screen by `v2/screen-target.js`. A message sent from Chat must reach main, so Byx switches the line back to main first, or refuses.
+Who a Claude Code terminal's input line talks to: the main conversation, or a background agent when the line shows "Message @<name>…". Read off the screen by `v2/screen-target.js` (that placeholder, or the ● row of the agent list under the footer). A message sent from Chat must reach main, so Byx first switches the line back through the agent list (Down, Down, Enter on main), or refuses.
 _Avoid_: Focus, recipient
 
 **Session owner**:

@@ -22,26 +22,21 @@ export interface InputDeps {
   enterCheckMs: number;
 }
 
-// Claude Code's input box, read off the emulator: the rows between the last two full-width rules ("────"), starting with its "❯" (or ">") marker.
+// Claude Code's input box, read off the emulator: the rows between the two lowest rules ("────", found by v2/screen-target.js), starting with its "❯" (or ">") marker.
 // Returns that text with whitespace removed, or null when no such box is on the screen (another CLI, a dialog, no emulator): unknown, never "empty".
-const RULE = /^\s*[╭╰]?[─━]{10,}[╮╯]?\s*$/;
 export function inputBox(rows: readonly string[] | null | undefined): string | null {
-  if (!rows || !rows.length) return null;
-  let b = -1, a = -1;
-  for (let i = rows.length - 1; i >= 0; i--) if (RULE.test(String(rows[i] || ""))) { if (b < 0) b = i; else { a = i; break; } }
-  if (a < 0 || b - a < 2) return null;
-  const inner = rows.slice(a + 1, b).map((r) => String(r || "").replace(/^\s*[│┃]/, "").replace(/[│┃]\s*$/, ""));
-  if (!/^\s*[❯>]/.test(inner[0] || "")) return null;
+  const inner = ST.boxRows(rows as string[] | null | undefined);
+  if (!inner) return null;
   if (ST.placeholderOf(inner)) return "";      // "Message @Explore…" is a placeholder (the line is aimed at a background agent), not text in the box
   return nows(inner.join("\n").replace(/^\s*[❯>]/, ""));
 }
 const rowsOf = (t: Term): readonly string[] | null => { try { return t.screen ? t.screen.lines() : null; } catch { return null; } };
 
 // Claude Code's input line can be aimed at a background agent ("❯ Message @Explore…"), and then a pasted message goes to that agent, not to the main conversation.
-// UNVERIFIED (no live capture of the current Claude Code yet, see .scratch note): Esc is the key that returns the line to main. Esc also stops main's running turn, so it is
-// only sent while main is not busy; a busy main is refused (not_ready) instead. Replace both once the real key is captured.
-const SWITCH_TO_MAIN = "\x1b", SWITCH_SAFE_WHILE_BUSY = false;
-const SWITCH_WAIT_MS = 3000, SWITCH_POLL_MS = 50;
+// The way back, as a person does it (captured on Claude Code 2.1.333): Down (the footer, "enter to view tasks"), Down (the agent list, cursor on "main"), Enter.
+// Never Esc (the line stays on the agent, and a second Esc stops the agent), and no Up on the input line (it opens the history): Up only moves the list's cursor.
+const DOWN = "\x1b[B", UP = "\x1b[A";
+const SWITCH_WAIT_MS = 3000, SWITCH_POLL_MS = 50, SWITCH_MAX_KEYS = 20;
 
 const HOLD_MAX_MS = 60 * 60000;      // waitReady: the longest a queued message waits for the person to answer a question on the screen
 // does the input box (inputBox) hold the pasted text: Claude Code's "[Pasted text #1 +n lines]" placeholder, or the start or the end of the text itself
@@ -58,17 +53,25 @@ export function createInput(d: InputDeps) {
   // paste, so do the same: wait until the placeholder (or the start/end of the text) is on screen and the output has gone quiet, then press Enter.
   // pasteWaitMs caps the wait (then Enter goes anyway, never re-pressed). A paste that was seen is checked after Enter (confirmEnter). Returns true when the paste was seen.
   async function sendPrompt(t: Term, text: unknown): Promise<boolean> {
-    if (t.p && d.agentOf(t).kind === "claude") await focusMain(t);
+    // guarded: the keyboard was, or still is, on Claude Code's agent list, where Enter picks a row: it is pressed only once the paste shows on main's input line
+    const guarded = !!t.p && d.agentOf(t).kind === "claude" && await focusMain(t);
     const clean = cleanInput(text), mark = t.outTotal || 0, flat = clean.replace(/\s+/g, ""), head = flat.slice(0, 12), tail = flat.slice(-12);
     t.p!.write("\x1b[200~" + clean + "\x1b[201~");
     const started = Date.now(), end = started + d.pasteWaitMs, settleMs = Math.max(1000, 4 * d.pasteQuietMs); let seen = false, shownAt = 0;
     while (t.p && Date.now() < end) {
       await sleep(50);
       const fresh = nows(t.buf.slice(-Math.min((t.outTotal || 0) - mark + 400, t.buf.length)));
-      const shown = (t.outTotal || 0) > mark && (PASTED.test(fresh) || (head && fresh.includes(head)) || (tail && fresh.includes(tail)) || holds(inputBox(rowsOf(t)), head, tail));
+      const onLine = () => holds(inputBox(rowsOf(t)), head, tail);
+      const shown = (t.outTotal || 0) > mark && (guarded
+        ? onLine() && ST.targetOfRows(rowsOf(t) as string[] | null) === "main"
+        : PASTED.test(fresh) || (head && fresh.includes(head)) || (tail && fresh.includes(tail)) || onLine());
       if (shown && !shownAt) shownAt = Date.now();
       // shown and the output has gone quiet; or, on a busy Claude whose spinner never stops, shown and settled for a moment (it used to wait out the whole cap, then press blind)
       if (shown && (Date.now() - t.lastOutAt >= d.pasteQuietMs || Date.now() - shownAt >= settleMs)) { seen = true; break; }
+    }
+    if (!seen && t.p && guarded) {
+      log("terminal " + t.id + ": paste not seen on main's input line after " + Math.round(d.pasteWaitMs / 1000) + " s and the keyboard was on the agent list: not pressing Enter");
+      throw fail("Claude Code's keyboard was on its agent list and the message did not show on main's input line, so Enter was not pressed: check the Terminal tab", { code: "not_ready" });
     }
     // Not seen, and the session has not even started: the screen is a startup dialog (Claude Code's folder trust, its first-run questions), where Enter answers the
     // highlighted line, and on the trust dialog that is "No, exit". Leave it to the person (the Terminal tab) and say so; never press Enter blind there.
@@ -82,22 +85,33 @@ export function createInput(d: InputDeps) {
     if (t.p && seen) await confirmEnter(t, head, tail, turn);
     return seen;
   }
-  // Claude Code only: if the input line is aimed at a background agent, switch it back to main and check (two reads in a row) before anything is pasted. Still not main
-  // after SWITCH_WAIT_MS: refuse with not_ready and write nothing more (the chat keeps the draft). Main or an unknown screen (null): nothing is written, as before.
-  async function focusMain(t: Term): Promise<void> {
-    const first = ST.targetOfRows(rowsOf(t) as string[] | null);
-    if (!first || first === "main") return;
-    const refuse = (): never => { throw fail("Claude Code is typing to @" + first + ", not main, so the message was not sent: switch back in the Terminal tab", { code: "not_ready" }); };
-    if (t.status === "busy" && !SWITCH_SAFE_WHILE_BUSY) { log("terminal " + t.id + ": input line is on @" + first + " and main has a turn running: not switching (the key would stop that turn)"); refuse(); }
-    log("terminal " + t.id + ": input line is on @" + first + ", switching to main before the paste");
-    t.p!.write(SWITCH_TO_MAIN);
-    const end = Date.now() + SWITCH_WAIT_MS; let mains = 0;
+  // Claude Code only: if the input line is aimed at a background agent, switch it back to main before anything is pasted, one key per screen: a key goes only when two
+  // reads in a row show the same screen and it has changed since the last key. Done when two reads in a row say "main". Still not main after SWITCH_WAIT_MS: refuse
+  // with not_ready and paste nothing (the chat keeps the draft). Main or an unknown screen (null): nothing is written.
+  // Returns true when the keyboard was, or still is, away from the input line (see sendPrompt: no blind Enter then).
+  async function focusMain(t: Term): Promise<boolean> {
+    const read = () => ST.readScreen(rowsOf(t) as string[] | null);
+    let s = read();
+    if (!s) return false;
+    if (s.target === "main") return s.tasks || s.cursor !== null;
+    const agent = s.target, end = Date.now() + SWITCH_WAIT_MS; let mains = 0, keys = 0, seen = "", pressedOn = "";
+    log("terminal " + t.id + ": input line is on @" + agent + ", switching to main before the paste");
     while (t.p && Date.now() < end) {
+      if (s && s.target === "main") {
+        if (++mains >= 2) { log("terminal " + t.id + ": input line is on main again after " + keys + " keys, sending"); return true; }
+        seen = "";
+      } else {
+        mains = 0;
+        const now = s ? JSON.stringify([s.cursor, s.tasks, s.box]) : "";      // (no box: a dialog or half a redraw, nothing is pressed)
+        // Enter only with the list's cursor on "main"; from another row of the list Up; from the input line or the footer Down
+        if (s && now === seen && now !== pressedOn && keys < SWITCH_MAX_KEYS) { t.p.write(s.cursor === "main" ? "\r" : s.cursor ? UP : DOWN); pressedOn = now; keys++; }
+        seen = now;
+      }
       await sleep(SWITCH_POLL_MS);
-      if (ST.targetOfRows(rowsOf(t) as string[] | null) === "main") { if (++mains >= 2) { log("terminal " + t.id + ": input line is on main again, sending"); return; } } else mains = 0;
+      s = read();
     }
-    log("terminal " + t.id + ": input line did not return to main within " + Math.round(SWITCH_WAIT_MS / 1000) + " s (still @" + first + "): message not sent");
-    refuse();
+    log("terminal " + t.id + ": input line did not return to main within " + Math.round(SWITCH_WAIT_MS / 1000) + " s (was @" + agent + ", " + keys + " keys sent): message not sent");
+    throw fail("Claude Code is typing to @" + agent + ", not main, so the message was not sent: switch back in the Terminal tab", { code: "not_ready" });
   }
   // An Enter can be swallowed (Claude Code still taking the paste in, or redrawing a busy turn on a loaded host): the prompt then sits in the input box, unsent.
   // So look: a UserPromptSubmit, or an input box that no longer holds the text (two reads in a row), means it went. If after enterCheckMs the box still holds the
