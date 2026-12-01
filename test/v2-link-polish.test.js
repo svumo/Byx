@@ -168,7 +168,7 @@ test("the console asks for the list at the start and takes the pushed one (app.j
   const app = fs.readFileSync(path.join(ROOT, "web", "src", "app.js"), "utf8");
   assert.ok(app.includes('getJson("/api/v2/security/link-requests")'));
   assert.ok(app.includes('if (m.type === "v2_link_requests") { if (Array.isArray(m.pending)) store.set({ linkRequests: m.pending }); return; }'));
-  assert.ok(app.includes("main.replaceChildren(connBar.el, linkBar.el, views[key].el)"), "over every screen");
+  assert.ok(app.includes("main.replaceChildren(connBar.el, linkBar.el, phoneTabs.el, views[key].el)"), "over every screen");
 });
 
 // ---- 1. the Desktop sidebar: a group per Linked Server at the top of Chats

@@ -34,7 +34,7 @@ There is nothing to sign up for. Byx is a small Node program that only listens o
 
 ## What it is like to use
 
-- **Several chats at once, side by side.** Open up to four windows in a split view, each with its own tabs. Watch one chat build while another waits for you and a third finishes.
+- **Several chats at once, side by side.** Open up to four windows in a split view, each with its own tabs. Watch one chat build while another waits for you and a third finishes. On a phone (under 600 px) the same open chats are a row of tabs above the chat, and the **+** in the chat header opens a second one.
 - **Answer from anywhere.** Permission prompts and questions show up as cards with buttons. Tap **Allow once** on your phone and the chat carries on.
 - **See everything that is running.** The Fleet page lists every terminal, including Claude Code sessions you started outside Byx. Stop one, or stop them all.
 - **Keep your logins apart.** Have a personal and a work subscription? Each chat runs on the login you pick, and stays on it.
