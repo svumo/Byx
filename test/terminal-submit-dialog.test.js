@@ -12,7 +12,7 @@ function fakePty() {
 }
 function setup(t, screen) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-sub-")), cwd = fs.mkdtempSync(path.join(os.tmpdir(), "byx-sub-cwd-")), pty = fakePty();
-  const m = createTerminals({ pty, screen, claudeBin: process.execPath, dataDir: dir, pollMs: 15, quietMs: 40, idleGoMs: 120, submitMs: 150, pasteWaitMs: 150, pasteQuietMs: 30, hookScript: "x.js", nodeBin: process.execPath, env: { PATH: "", HOME: dir, USERPROFILE: dir } });
+  const m = createTerminals({ pty, screen, claudeBin: process.execPath, copilotBin: process.execPath, codexBin: process.execPath, dataDir: dir, pollMs: 15, quietMs: 40, idleGoMs: 120, submitMs: 150, pasteWaitMs: 150, pasteQuietMs: 30, hookScript: "x.js", nodeBin: process.execPath, env: { PATH: "", HOME: dir, USERPROFILE: dir } });
   t.after(() => { try { m.stop && m.stop(); } catch {} fs.rmSync(cwd, { recursive: true, force: true }); });      // (the data folder stays in the temp folder: removing a folder the OS still watches kept the test process alive on Windows)
   return { m, pty, cwd };
 }
@@ -45,10 +45,10 @@ const KEYS = {
   "explore-cursor-main": { "\r": "main-cursor-main" },
 };
 // `ignore`: screens whose keys do nothing; `pasteShows: false`: the paste never appears on the input line
-function withScreen(t, start, { ignore = [], pasteShows = true } = {}) {
+function withScreen(t, start, { ignore = [], pasteShows = true, account } = {}) {
   const cur = { rows: fixture(start), name: start };
   const S = setup(t, () => ({ write() {}, resize() {}, dispose() {}, lines: () => cur.rows }));
-  const term = S.m.create({ cwd: S.cwd, name: "x", account: "" }), h = S.pty.spawned[0];
+  const term = S.m.create({ cwd: S.cwd, name: "x", account: account || "" }), h = S.pty.spawned[0];
   const go = (name, rows = fixture(name)) => { cur.name = name; cur.rows = rows; setImmediate(() => h.dataCb(".")); };
   h.onWrite = (w) => {
     if (w === PASTE) { if (pasteShows) go("typed", fixture("main").map((r) => (/^❯\s*$/.test(r) ? "❯ hello main" : r))); return; }
@@ -120,4 +120,13 @@ test("input line on main: the write sequence is the one it always was (no switch
   const { h, sent } = await send(t, "main", { pasteShows: false });
   await sent;
   assert.deepEqual(h.written, [PASTE, "\r"]);
+});
+
+test("Copilot and Codex terminals are never switched: even a screen that reads as @Explore gets no switch key, the paste goes first", async (t) => {
+  for (const account of ["copilot", "codex"]) {
+    const { h, sent } = await send(t, "explore", { account });
+    await sent.catch(() => {});      // (whether Enter follows is that CLI's own send path, unchanged here)
+    assert.equal(h.written[0], PASTE, account + ": the paste is the first write");
+    assert.ok(!h.written.some((w) => w === DOWN || w === UP), account + ": no switch key");
+  }
 });

@@ -41,6 +41,8 @@ test("targetOfRows: a dialog, no box, nothing: null", () => {
   assert.equal(targetOfRows(rowsOf("plan-exit-dialog.txt")), null);
   assert.equal(targetOfRows(null), null);
   assert.equal(targetOfRows([]), null);
+  assert.equal(targetOfRows(["  GitHub Copilot", "", "> Ask anything", "  ctrl+c to exit"]), null, "a screen of another CLI");
+  assert.equal(targetOfRows([rule, "  Do you want to proceed?", "  ❯ 1. Yes", rule]), null, "a box that does not start with ❯ is not the input line");
 });
 
 test("inputBox reads the agent placeholder as an empty box, and the box under a labelled rule", async () => {
