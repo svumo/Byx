@@ -110,14 +110,14 @@ export const sidebarToggle = () => h("button", { class: "iconbtn sb-toggle", typ
 export const menuButton = () => h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("byx:sidebar")) }, icon("menu", 20));
 /**
  * The page header every screen shares. topbar(title, ...trailing): the menu button, the title, then anything trailing (a .grow spacer goes before them).
- * topbar({ title, sub }, ...actions): the redesign's page header [.hd] (spec 5.6.16): title (16/600), optional sub line, actions at the end, sticky with a hairline;
+ * topbar({ title, sub, subTitle }, ...actions): the redesign's page header [.hd] (spec 5.6.16): title (16/600), optional sub line (subTitle: its tooltip), actions at the end, sticky with a hairline;
  * the menu button comes first on narrow widths. The string form keeps today's .chat-head until each screen's ticket moves over (build choice).
  */
 export function topbar(title, ...trailing) {
   const rest = trailing.filter(Boolean);
   if (title && typeof title === "object" && !title.nodeType) {
     const back = title.back ? h("a", { class: "iconbtn hd-back", href: title.back.href, "aria-label": title.back.label, title: title.back.label }, icon("chevron", 16)) : null;      // a sub-page's way back (the chevron turned left, as the panel's own back)
-    return h("header", { class: "hd" }, menuButton(), back, h("div", { class: "hd-t" }, h("h2", null, title.title), title.sub ? h("span", { class: "sub" }, title.sub) : null),
+    return h("header", { class: "hd" }, menuButton(), back, h("div", { class: "hd-t" }, h("h2", null, title.title), title.sub ? h("span", { class: "sub", title: title.subTitle }, title.sub) : null),
       rest.length ? h("div", { class: "acts" }, ...rest) : null);
   }
   return h("header", { class: "chat-head" }, menuButton(), h("div", { class: "chat-title" }, h("b", null, title)), ...(rest.length ? [h("span", { class: "grow" }), ...rest] : []));

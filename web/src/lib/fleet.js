@@ -189,8 +189,13 @@ export function nowText(a, now = Date.now()) {
   return a.lastAt ? "Stopped " + relTime(a.lastAt, now) + " ago" : "Stopped";
 }
 
-/** "3 machines · 5 agents" for the header. */
-export const fleetSub = (machines, agents) => machines + " machine" + (machines === 1 ? "" : "s") + " · " + agents + " agent" + (agents === 1 ? "" : "s");
+const counted = (n, word) => n + " " + word + (n === 1 ? "" : "s");
+
+/** "3 machines · 2 live · 5 agents" for the header: live is what Stop all would close (liveSet), the total keeps the stopped ones. */
+export const fleetSub = (machines, agents) => counted(machines, "machine") + " · " + liveSet(agents).total + " live · " + counted((agents || []).length, "agent");
+
+/** The header line's tooltip: what the total counts. */
+export const fleetSubTitle = (agents) => counted((agents || []).length, "agent") + " in total, stopped ones included";
 
 /**
  * The machine cards. This computer (Desktop) or this machine (Web console) first, then the Linked Servers (Desktop with switching on), the paired devices that
