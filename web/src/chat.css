@@ -24,6 +24,8 @@ pre code { background: none; padding: 0; }
 .tw { overflow-x: auto; margin: .4em 0 .9em; border: 1px solid var(--line2); border-radius: 10px; }
 .a table { border-collapse: collapse; font-size: 13.5px; min-width: 100%; }
 .a th, .a td { border-bottom: 1px solid var(--line2); padding: 7px 12px; text-align: left; vertical-align: top; }
+.a th, .a td { word-break: normal; overflow-wrap: break-word; }      /* wrap at spaces, not mid-token: the bubble's break-word would shrink a short ID such as a PR number to one character */
+.a th a, .a td a { overflow-wrap: break-word; }      /* .a a is anywhere, which would still split a linked cell */
 .a tr:last-child td { border-bottom: 0; }
 .a th { background: var(--bg2); font-weight: 600; font-size: 12.5px; color: var(--tx2); }
 /* markdown in a reply */
