@@ -132,3 +132,58 @@ test("zoomKeyHandler: a zoom key zooms and never reaches the CLI; other keys go 
   assert.equal(h(ev({ key: "x" })), true); assert.deepEqual(seen, ["x"]);
   assert.equal(h(ev({ ctrlKey: true, altKey: true })), true, "AltGr + - is a character for the CLI");
 });
+
+test("the Terminal tab at 150%: xterm's font is 20 px, it refits, the server gets one resize; Ctrl 0 brings back 13 px and the old size", async (t) => {
+  const dom = require("./helpers/mini-dom.js");
+  const restore = dom.install();
+  const saved = ["window", "getComputedStyle", "ResizeObserver"].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  t.after(() => { restore(); for (const [k, d] of saved) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; } });
+  document.head = document.createElement("head"); document.querySelector = () => ({});      // xterm.css is "already there"
+  const terms = [];
+  class Terminal {      // a stand-in for xterm.js: cols and rows follow the font size like a real cell grid, onResize fires only on a change
+    constructor(o) { this.opts = { ...o }; this.cols = 0; this.rows = 0; this.ls = []; this.buffer = { active: { type: "normal" } }; terms.push(this); const self = this; this.options = { get fontSize() { return self.opts.fontSize; }, set fontSize(v) { self.opts.fontSize = v; } }; }
+    loadAddon(a) { a.term = this; } open() {} focus() {} dispose() {} write() {} reset() {} onData() {} attachCustomKeyEventHandler(f) { this.keys = f; }
+    onResize(f) { this.ls.push(f); }
+  }
+  class FitAddon { fit() { const t = this.term, f = t.opts.fontSize, c = Math.floor(960 / (f * 0.6)), r = Math.floor(480 / (f * 1.2)); if (c === t.cols && r === t.rows) return; t.cols = c; t.rows = r; for (const l of t.ls) l({ cols: c, rows: r }); } }
+  globalThis.window = { Terminal, FitAddon: { FitAddon }, matchMedia: () => ({ matches: false }) };
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => "" });
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  const sent = [];
+  const net = { openSocket: (p, ok) => { ok({ readyState: 1, send: (s) => sent.push(JSON.parse(s)), close() {} }); return () => {}; }, getCsrf: () => "", setCsrf() {} };
+  const zoomed = [];
+  const { createRawTerm } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "termRaw.js")).href);
+  const raw = createRawTerm({ net, onZoom: (a) => zoomed.push(a) });
+  raw.show("t1"); await new Promise((r) => setTimeout(r, 0));
+  const term = terms[0];
+  assert.ok(term, "xterm was made"); assert.equal(term.opts.fontSize, 13);
+  const base = { cols: term.cols, rows: term.rows }; sent.length = 0;
+  raw.setScale(1.5);
+  assert.equal(term.opts.fontSize, 20, "round(13 x 1.5)");
+  assert.ok(term.cols < base.cols && term.rows < base.rows, "fewer columns and rows");
+  assert.deepEqual(sent, [{ type: "resize", cols: term.cols, rows: term.rows }], "one resize, so the CLI redraws to the new width");
+  sent.length = 0; raw.setScale(1);
+  assert.equal(term.opts.fontSize, 13); assert.deepEqual({ cols: term.cols, rows: term.rows }, base, "back to the old size");
+  assert.deepEqual(sent, [{ type: "resize", ...base }]);
+  sent.length = 0;
+  assert.equal(term.keys({ type: "keydown", key: "-", code: "Minus", ctrlKey: true, shiftKey: false, altKey: false, metaKey: false, preventDefault() {} }), false, "xterm.js does not handle it");
+  assert.deepEqual(zoomed, ["out"]); assert.deepEqual(sent, [], "and the CLI gets no Ctrl+_");
+  raw.hide();
+  raw.setScale(1.2); raw.show("t2"); await new Promise((r) => setTimeout(r, 0));
+  assert.equal(terms[1].opts.fontSize, 16, "a level set before xterm is made is used when it opens (round(13 x 1.2))");
+  raw.hide();
+});
+
+test("the chat view: zoom listens in the capture phase on its own root, zooms only the transcript and composer, and a phone gets 44 px chips", () => {
+  const fs = require("fs");
+  const src = (f) => fs.readFileSync(path.join(__dirname, "..", "web", "src", f), "utf8").replace(/\r\n/g, "\n");      // a Windows checkout has CRLF
+  const tv = src("ui/termView.js");
+  assert.match(tv, /el\.addEventListener\("keydown", \(e\) => \{\n\s*const a = zoomKey\(e\); if \(!a \|\| !curId\) return;\n\s*e\.preventDefault\(\); e\.stopPropagation\(\);/, "keys: this view only, prevented so the page and Byx Desktop's guard leave them");
+  assert.match(tv, /el\.addEventListener\("wheel", [\s\S]*?\{ capture: true, passive: false \}\)/, "the wheel can be prevented, before xterm scrolls");
+  assert.match(tv, /const zoomStore = createZoomStore\(\);/, "one store for the page, so split windows share the stored levels");
+  const zoomed = [...tv.matchAll(/([\w.]+)\.style\.zoom =/g)].map((m) => m[1]);
+  assert.deepEqual(zoomed, ["l", "dock"], "only the transcript (log.el) and the composer dock: not the header, banners or tabs");
+  assert.match(tv, /zoom = zoomStore\.get\(id\); paintZoom\(\); raw\.setScale\(zoom\.term\);/, "a chat opens at its own levels");
+  const css = src("chat.css"), phone = css.split("@media (max-width: 899px)").slice(1).join("\n");
+  assert.match(phone, /\.chd-zoomchip \{[^}]*min-height: 44px; min-width: 44px/);
+});
