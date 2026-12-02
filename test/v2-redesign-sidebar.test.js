@@ -11,7 +11,7 @@ const gate = require("./helpers/private-gate.js");
 
 const ROOT = path.join(__dirname, "..");
 const lib = (f) => import(pathToFileURL(path.join(ROOT, "web", "src", f)).href);
-const rd = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
+const rd = (f) => fs.readFileSync(path.join(ROOT, f), "utf8").replace(/\r\n/g, "\n");   // a Windows checkout has CRLF
 
 // What the sidebar needs from a browser beyond the mini DOM: storage, window listeners, computed style and animation frames.
 function browserBits(saved = {}) {

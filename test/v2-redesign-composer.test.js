@@ -186,10 +186,10 @@ test("Attach sheet: scope seg This chat / Its project / Everywhere, rows Skills,
 });
 
 test("stylesheet: the composer, its menus and the mini form come from tokens; 44 px rows and buttons on a phone", () => {
-  const css = fs.readFileSync(path.join(ROOT, "web", "src", "composer.css"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "web", "src", "composer.css"), "utf8").replace(/\r\n/g, "\n");
   assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(/i.test(css), "no colour literals in composer.css");
   assert.match(css, /\.composer, \.comp \{ position: relative;[^}]*border-radius: 14px; background: var\(--bg1\)/);
-  const menus = fs.readFileSync(path.join(ROOT, "web", "src", "components.css"), "utf8");      // R22 moved the @ and / menus [.cmenu] into components.css
+  const menus = fs.readFileSync(path.join(ROOT, "web", "src", "components.css"), "utf8").replace(/\r\n/g, "\n");      // R22 moved the @ and / menus [.cmenu] into components.css
   assert.match(menus, /\.cmenu \{ position: absolute;[^}]*bottom: calc\(100% \+ 6px\)/);
   assert.match(menus, /\.cmenu\.down \{ bottom: auto; top: calc\(100% \+ 6px\)/);
   assert.match(menus.slice(menus.indexOf(".cmenu {")), /@media \(max-width: 899px\) \{\n  \.cmenu [^}]*\}\n  \.cmenu \.mi \{ min-height: 44px; \}/);

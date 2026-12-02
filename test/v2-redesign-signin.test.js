@@ -5,7 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const root = path.join(__dirname, "..");
-const rd = (f) => fs.readFileSync(path.join(root, f), "utf8");
+const rd = (f) => fs.readFileSync(path.join(root, f), "utf8").replace(/\r\n/g, "\n"); // LF, so a Windows (CRLF) checkout matches the block starts below
 const { renderUnlock } = require("../unlock-page");
 const { renderTwofa, renderSetup } = require("../twofa-page");
 

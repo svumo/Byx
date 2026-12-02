@@ -11,7 +11,7 @@ const gate = require("./helpers/private-gate.js");
 
 const ROOT = path.join(__dirname, "..");
 const imp = (f) => import(pathToFileURL(path.join(ROOT, "web", "src", f)).href);
-const src = (f) => fs.readFileSync(path.join(ROOT, "web", "src", f), "utf8");
+const src = (f) => fs.readFileSync(path.join(ROOT, "web", "src", f), "utf8").replace(/\r\n/g, "\n");   // a Windows checkout has CRLF; the regexes below match LF
 const NOW = 1795600000000;
 const row = (id, cstatus, ago, extra = {}) => ({ id, name: "Chat " + id, cwd: "/home/demo/projects/demo-app", cstatus, lastAt: NOW - ago * 60000, started: NOW - 3600000, acc: "work", project: "demo-app", alive: cstatus !== "stopped", running: cstatus === "running", ...extra });
 const PROJECTS = [{ name: "demo-app", path: "/home/demo/projects/demo-app" }, { name: "notes", path: "/home/demo/projects/notes" }];
@@ -197,7 +197,7 @@ test("window chrome: header with the hint, Attach a chat and Exit split; panel t
   assert.match(css, /^\.mwin \{[^\n]*border: 1px solid var\(--line\); border-radius: 10px/m);
   assert.match(css, /@media \(max-width: 1099px\) \{\n  \.mux-grid \{ display: block;/);
   assert.match(css, /@media \(max-width: 599px\) \{ \.mux \{ display: none; \} \}/);
-  assert.ok(app.includes('matchMedia("(max-width: 599px)")') && app.includes("isMulti(st.mux) && !muxOff.matches"), "the split shows from 600 px up");
+  assert.ok(app.includes('matchMedia("(max-width: 599px)")') && app.includes('if (!muxOff.matches) key = "mux"'), "the split shows from 600 px up");
   assert.ok(app.includes("openAttachPopover(anchor,") && app.includes("popRecent(chatRows(st), taken)") && app.includes("muxOpenTab("), "the + is the new popover");
   for (const sel of [".tp-new", ".tp-row", ".tp-pkg", ".tp-pk", ".tp-ta", ".tp-acts", ".mmeta", ".mwin-tl", ".mux-acts"]) assert.ok(css.includes(sel + " {"), "rule for " + sel);
   assert.match(css, /@media \(max-width: 899px\) \{\n  \.ctab \{ height: 44px; \}\n  \.mwin-tabs \.mtab \{ min-height: 44px; min-width: 44px; \}/, "44 px tabs on touch widths");

@@ -48,6 +48,8 @@ import { createRemoteChat } from "./ui/remoteChat.js";
 import { createMachineToasts } from "./ui/machineToasts.js";
 import { createConnBar } from "./ui/connBar.js";
 import { createLinkBar } from "./ui/linkBar.js";
+import { createPhoneTabs } from "./ui/phoneTabs.js";
+import { closeOnPhone, entryOf as phoneEntryOf } from "./lib/phoneTabs.js";
 import { nextConnLost } from "./lib/connState.js";
 import { readPanelTabs, savePanelTabs, setChatTab, resetChat, setDefault as setTabsDefault, hiddenFor, CACHE_KEY as PANEL_TABS_KEY } from "./lib/panelTabs.js";
 import { settingsHash } from "./lib/settingsNav.js";
@@ -305,6 +307,12 @@ export function start(root) {
 
   const main = h("main", { class: "main", id: "main" });
   const connBar = createConnBar();
+  // Phone chat tabs (under 600 px, 2+ chats open; lib/phoneTabs.js): the split view's windows as one sideways row. A tab picks its chat, the X closes it (with its panel windows), the + is the recent-chats popover.
+  const phoneTabs = createPhoneTabs({
+    onSelect: (id) => { const m = store.get().mux; go(hashOf(id), muxActivate(m, phoneEntryOf(m, id))); },
+    onClose: (id) => { const r = closeOnPhone(store.get().mux, id); if (r.last) go(hashOf(r.last), r.mux); else setMux(r.mux); },
+    onAdd: (anchor) => besideMenu(anchor, store.get().mux.focus),
+  });
   const linkBar = createLinkBar({ nav });      // "A Byx Desktop wants to link: … · Review" over every screen of the Web console (ui/linkBar.js)      // "Not connected to the server. Try again in a moment." over whichever screen is shown
   const scrim = h("div", { class: "sb-scrim", onClick: () => setDrawer(false) });
   const sheetScrim = h("div", { class: "pn-scrim", onClick: () => setSheet(false) });
@@ -361,7 +369,7 @@ export function start(root) {
   // The split view shows from 600 px up (below 1100 px its windows stack, split.css); a phone shows the one chat the route names, a wider window brings the split back
   const muxOff = window.matchMedia ? window.matchMedia("(max-width: 599px)") : { matches: false };
   if (muxOff.addEventListener) muxOff.addEventListener("change", () => render(store.get()));
-  function show(key) { if (shown !== key) { if (shown && views[shown].hide) views[shown].hide(); shown = key; main.replaceChildren(connBar.el, linkBar.el, views[key].el); } }
+  function show(key) { if (shown !== key) { if (shown && views[shown].hide) views[shown].hide(); shown = key; main.replaceChildren(connBar.el, linkBar.el, phoneTabs.el, views[key].el); } }
 
   function render(st) {
     connBar.update(st); linkBar.update(st);
@@ -375,23 +383,24 @@ export function start(root) {
       location.replace(pick ? "#/sessions/" + encodeURIComponent(pick.id) : "#/new"); return;
     }
     if (key === "term" && isTermId(r.id)) ls.set("byx.v2.last", r.id);
-    // Split view: two or more chats open side by side (not on a phone under 600 px, which shows the one chat the route names). Opening another chat from the sidebar or a link
-    // puts it in the focused window; a chat that no longer exists closes its window. The windows change first, then this draws again.
+    // Two or more chats open (the split view's state). Opening another chat from the sidebar or a link puts it in the focused window; a chat that no longer exists closes its window.
+    // The windows change first, then this draws again. From 600 px they are drawn side by side (key "mux"); a phone under 600 px shows the one chat the route names, with the chats as phone tabs.
     const routeChanged = lastRouteId !== r.id; lastRouteId = r.id;
-    if ((key === "term" || key === "remote") && isMulti(st.mux) && !muxOff.matches) {
+    if ((key === "term" || key === "remote") && isMulti(st.mux)) {
       let next = routeChanged ? muxFollow(st.mux, r.id) : st.mux;
       // a Linked Server chat is closed when its Server lists it no more; one from a Server not listed yet waits, but only until the provider's first push
       // (machinesLoaded): after that a Server that is not listed is gone, and so are its windows
       const pending = st.switching ? pendingRemoteIds(muxAll(next), st.machines, st.machinesLoaded) : [];
       if (st.termsLoaded) { const p = muxPrune(next, [...st.v2terms.map((t) => t.id), ...(st.switching ? remoteIds(st.machines) : []), ...pending], (id) => hiddenFor(st.panelTabs, id)); if (p.mux !== next) { next = p.mux; if (p.last) { go(hashOf(p.last), next); return; } } }
       if (next !== st.mux) { setMux(next); return; }
-      key = "mux";
+      if (!muxOff.matches) key = "mux";
     }
     // What is on screen counts as viewed: the one chat, or the active tab of every split window. A chat that finishes anywhere else is "ready to view".
     const onScreen = key === "term" || key === "remote" ? [r.id] : key === "mux" ? muxGroups(st.mux).map((g) => g.active).filter(Boolean) : [];
     seen.observe(st.v2terms, onScreen, document.visibilityState !== "hidden");
     if (st.switching) toasts.prune((id) => { const x = findRemote(st.machines, id); return !!x && x.chat.status === "needs_you" && x.machine.status === "connected" && !onScreen.includes(id); });
     show(key);
+    if (muxOff.matches && (key === "term" || key === "remote") && isMulti(st.mux)) phoneTabs.update(st, r.id); else phoneTabs.hide();
     if (key === "mux") views.mux.update(st, st.mux); else views[key].update(st);
     sidebar.draw(viewState());
     // The right panel is the terminal chat's: drawn from its summary (termAsSession) and the server's terminal and browser status.
