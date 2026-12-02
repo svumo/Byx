@@ -42,7 +42,8 @@ export function sessionProject(session, projects) {
 
 /**
  * Live = the chat's process is up (running, waiting on you, or resting at its prompt): the same test behind the sidebar's "N live" badge and Fleet's
- * "This computer · N live" chip, so the count and the list always agree. A stopped chat (alive === false) is not live.
+ * "This computer · N live" chip. A stopped chat (alive === false) is not live. The badge and the chip count this computer's chats only, while Fleet's Live list
+ * includes connected Linked Servers' chats too, so the numbers can differ.
  */
 export const isLive = (s) => !!s && s.alive !== false;
 

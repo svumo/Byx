@@ -259,7 +259,10 @@ export function killOutsideMessage(results) {
   return (ok ? "Killed " + ok + " process" + (ok === 1 ? "" : "es") + "." : "") + (bad ? (ok ? " " : "") + bad + " could not be killed" + (list.find((r) => r && !r.ok && r.error) ? ": " + list.find((r) => r && !r.ok && r.error).error : "") + "." : "");
 }
 
-/** The Fleet state filters. "live" means the same as the "This computer · N live" chip: the terminal's process is running now. */
+/**
+ * The Fleet state filters. "live": the chat's process is running now. The Live list includes connected Linked Servers' chats, while the sidebar badge and the
+ * "This computer · N live" chip count this computer only, so the numbers can differ.
+ */
 export const FLEET_STATES = [["all", "All"], ["live", "Live"], ["needs", "Needs you"], ["stopped", "Stopped"]];
 const inState = (a, state) => { const live = !!a.live; return state === "live" ? live : state === "needs" ? a.status === "needs" : state === "stopped" ? !live : true; };
 const inAccount = (a, account) => !account || account === "all" || (a.account || "unknown") === account;

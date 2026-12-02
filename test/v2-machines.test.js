@@ -304,11 +304,26 @@ test("remoteSeenTerms: one entry per chat of a connected Server, with the id rem
     { id: "b", name: "B", status: "offline", chats: [{ id: "t3", status: "running", lastAt: 3000 }] },
   ]);
   const terms = M.remoteSeenTerms(list);
-  assert.deepEqual(terms, [{ id: "a~t1", status: "running", lastActiveAt: 5000 }, { id: "a~t2", status: "idle", lastActiveAt: 4000 }]);
+  assert.deepEqual(terms, [{ id: "a~t1", status: "running", lastActiveAt: 5000, machine: "a" }, { id: "a~t2", status: "idle", lastActiveAt: 4000, machine: "a" }]);
   const rowIds = M.remoteRows(list).map((r) => r.id);
   for (const t of terms) assert.ok(rowIds.includes(t.id), "the same id as the sidebar row");
   const keep = M.remoteKeep(list, true);
   assert.equal(keep("b~t3"), true, "a known Server that is not connected: kept"); assert.equal(keep("a~t1"), false, "a connected Server's chats are in the list, not kept"); assert.equal(keep("t1"), false); assert.equal(keep("c~t1"), false, "a Server that is gone");
   assert.equal(M.remoteKeep(list, false)("c~t1"), true, "before the provider's first push nothing is wiped");
   assert.deepEqual(M.remoteSeenTerms([]), []);
+});
+
+test("remoteKeep, remoteKeepBase and remoteCounts: revoked, offline, unlisted and local ids", async () => {
+  const M = await load("machines.js");
+  const list = M.normalizeMachines([{ id: "a", name: "A", status: "connected" }, { id: "b", name: "B", status: "offline" }, { id: "r", name: "R", status: "revoked" }, { id: "w", name: "W", status: "reconnecting" }]);
+  const keep = M.remoteKeep(list, true);
+  assert.deepEqual(["b~t1", "w~t1", "r~t1", "a~t1", "gone~t1", "t1"].map(keep), [true, true, false, false, false, false]);
+  assert.equal(M.remoteKeep(list, true, false)("t1"), true, "local ids are kept until the local list is loaded");
+  assert.equal(M.remoteKeep(list, true, true)("t1"), false);
+  assert.equal(M.remoteKeep(list, true, false)("r~t1"), false, "a revoked Server's ids go all the same");
+  const base = M.remoteKeepBase(list, true);
+  assert.deepEqual(["a", "b", "w", "r", "gone"].map(base), [true, true, true, false, false]);
+  assert.equal(M.remoteKeepBase([], false)("a"), true, "before the provider's first push");
+  const counts = M.remoteCounts(list);
+  assert.deepEqual(["t1", "a~t1", "b~t1", "w~t1", "r~t1", "gone~t1"].map(counts), [true, true, false, false, false, false]);
 });
