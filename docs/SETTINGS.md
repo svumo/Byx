@@ -90,6 +90,17 @@ Two variables that are not `BYX_` ones: `PORT` (listen port, default 8601; on a 
 
 Not a `BYX_` one: `TMUX_TMPDIR`, the folder tmux keeps its socket in. On macOS Byx sets it to `<data folder>/terminals/tmux` (owner-only) for its own tmux, unless you set it yourself or that path is too long for a socket; elsewhere tmux's own default (`/tmp`) is kept.
 
+## Zoom a chat
+
+Each chat can be made bigger or smaller on its own, from 50% to 200% in 10% steps. The Chat tab and the Terminal tab of a chat have separate levels, and each chat remembers its own.
+
+- **Keys:** with the keyboard focus inside the chat (click in it, or type in its message box), **Ctrl +** (or **Ctrl =**), **Ctrl -** and **Ctrl 0** (back to 100%) zoom the tab that shows. The number pad's + and - work too. On macOS the key is **Cmd**.
+- **Mouse wheel:** hold **Ctrl** and turn the wheel over the chat (a trackpad pinch does the same).
+- **Buttons:** the **Zoom** button in the chat's header opens **Zoom out**, **Reset to 100%** and **Zoom in**. While the tab is not at 100%, an **N%** chip beside it shows the level; click or tap it to go back to 100%. This is the way to zoom on a phone or tablet.
+- **What it covers:** on the Chat tab the transcript and the message box, not the header, banners or tabs. On the Terminal tab the text size (13 px at 100%): the terminal gets fewer or more columns and rows, and the program in it redraws to fit. The keys are not sent to the program (on a Terminal tab **Ctrl -** no longer reaches it as Ctrl+_).
+- **Outside a chat** (the sidebar, Settings, the Library) the browser's own page zoom works as usual. In a split view each window zooms on its own, and a chat moved to the other window keeps its level.
+- **Where it is kept:** per chat, in this browser only (`localStorage`, key `byx.v2.zoom`), for the 200 most recently zoomed chats; a chat at 100% takes no space. It is not synced to other browsers or devices. With browser storage blocked, zoom still works until the page is reloaded.
+
 ## Memory
 
 Node runs the engine's TypeScript files (`src/**/*.ts`) by stripping their types itself, and the stripper it loads for that (WebAssembly) costs about 35 MB of idle memory. Pre-stripping them once into a cache avoids it: on Linux with Node 24 idle goes from about 110 MB RSS (55 MB private) to about 74 MB (24 MB private), and to about 70 MB (19 MB private) with the V8 size flags too. `npm run idle-rss` measures it on your machine (Linux and macOS). Byx Desktop uses both; a Server pre-strips by default and takes the size flags when you ask.

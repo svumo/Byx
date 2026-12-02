@@ -17,7 +17,10 @@ import { createFollowUps } from "./termFollowUps.js";
 import { checkSlash, toolOfKind, isBtw } from "../lib/slashData.js";
 import { localNet } from "../lib/net.js";
 import { accountKind, toolWord } from "../lib/accounts.js";
+import { createZoomStore, zoomKey, zoomWheel, apply as zoomApply } from "../lib/chatZoom.js";
 import { isTermId, createNoteBox, upsertItems, buildTimeline, runningSince, pendingTool, termAsSession, withoutStaleNeeds } from "../lib/termData.js";
+
+const zoomStore = createZoomStore();      // one for the page: every split window reads and writes the same stored levels (keyed by chat id)
 
 /** The chat view's state and actions that its parts (termHead.js and the others) are given. Returned as it is: this only names the shape. */
 export const viewContext = (/** @type {any} */ c) => c;
@@ -39,8 +42,9 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   const queue = createFollowQueue();   // follow-ups typed while Claude works
   let doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" };
   const drafts = new Map();
+  let zoom = { chat: 1, term: 1 }, zoomPainted = 1;      // this chat's levels (lib/chatZoom.js): the Chat tab's transcript and composer, and the Terminal tab's font
 
-  const log = createTermLog({ media: net.mediaSrc }), raw = createRawTerm({ net, readOnly, attach: async (id, images) => {      // a picture pasted on the Terminal tab: the server saves it, the tab types the path
+  const log = createTermLog({ media: net.mediaSrc }), raw = createRawTerm({ net, readOnly, onZoom: (a) => doZoom(a, "term"), attach: async (id, images) => {      // a picture pasted on the Terminal tab: the server saves it, the tab types the path
     const r = await ws.call({ type: "v2_term_attach_image", id, images }, 20000);
     if (!r || r.type !== "v2_term_ack" || !Array.isArray(r.paths)) throw new Error(errText(r));
     return r.paths;
@@ -61,7 +65,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   // Chat | Terminal is a tab list (spec 5.6.5): arrows move and switch, Home/End jump. On a desktop it is the strip under the header (spec 6.3).
   const tabs = segmented({ options: [{ value: "chat", label: "Chat" }, { value: "term", label: "Terminal" }], value: "chat", tabs: true, label: "Chat or Terminal", controls: (v) => uid + "-" + v, onChange: (v) => setTab(v) });
   const tabsBar = h("div", { class: "ctabs", hidden: true });
-  const el = h("section", { class: "chat tchat", "aria-label": "Terminal chat" }, head, tabsBar, lead, banners, body, dock);      // banners under the Chat | Terminal strip, over the transcript (spec 6.3)
+  const el = h("section", { class: "chat tchat", tabindex: "-1", "aria-label": "Terminal chat" }, head, tabsBar, lead, banners, body, dock);      // banners under the Chat | Terminal strip, over the transcript (spec 6.3)
   composer.dropOn(chatPane);      // files dropped anywhere on the conversation are attached to the message (the box lights up)
 
   const runTail = createRunTail();
@@ -135,7 +139,38 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
 
   // The header, the banners, the chips under the composer, the question card and the queued follow-ups are their own modules (termHead.js,
   // termBanners.js, termChips.js, termNeeds.js, termFollowUps.js), each given this view's state and actions.
+  // Zoom: Ctrl + - 0 and Ctrl+wheel with the pointer or focus inside this chat zoom the tab that shows (the Chat tab: transcript and composer; the Terminal tab: the font).
+  // Capture phase and stopped, so xterm never scrolls or sends the key; outside a chat the browser keeps its page zoom. Each window of a split has its own view, so it zooms on its own.
+  const zoomTab = () => (tab === "term" ? "term" : "chat");
+  function paintZoom() {
+    if (zoomPainted === zoom.chat) return;
+    const l = log.el, atEnd = l.scrollHeight - l.scrollTop - l.clientHeight < 8;      // a transcript at the bottom stays at the bottom
+    zoomPainted = zoom.chat;
+    l.style.zoom = dock.style.zoom = zoom.chat === 1 ? "" : String(zoom.chat);
+    if (atEnd) log.scrollEnd();
+  }
+  function doZoom(action, which = zoomTab()) {
+    const next = zoomApply(zoom[which], action);
+    if (next === zoom[which]) return;      // at 50% or 200%, or already 100%: nothing changes
+    zoom = { ...zoom, [which]: next };
+    if (curId) zoomStore.set(curId, which, next);
+    if (which === "chat") paintZoom(); else raw.setScale(next);
+    draw(getState());      // the header's N% chip
+  }
+  el.addEventListener("keydown", (e) => {
+    const a = zoomKey(e); if (!a || !curId) return;
+    e.preventDefault(); e.stopPropagation(); doZoom(a);
+  }, true);
+  let wheelAt = 0;
+  el.addEventListener("wheel", (e) => {
+    const a = zoomWheel(e); if (!a || !curId) return;
+    e.preventDefault(); e.stopPropagation();
+    const now = Date.now(); if (now - wheelAt < 60) return;      // a smooth wheel or a pinch sends many events: about one step each 60 ms
+    wheelAt = now; doZoom(a);
+  }, { capture: true, passive: false });
+
   const ctx = viewContext({ ws, getState, nav, narrow, readOnly, accounts, compact, queue, who, summary, changed, flash, call, errText, setTab,
+    zoomLevel: () => zoom[zoomTab()], zoomTab, doZoom,
     id: () => curId, tab: () => tab, doc: () => doc, lastErr: () => lastErr, redraw: () => draw(getState()), drawQueue: () => followUps.draw() });
   const carry = createCarryOn(ctx); ctx.carry = carry;              // "Carry on in a new chat": the header's account chip (desktop) or the composer's (phone, split window)
   const header = createTermHead(ctx, { head, tabs, tabsBar, onTogglePanel, onSplit, compact, panelOpen });
@@ -227,7 +262,9 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
         for (const k of Object.keys(sigs)) delete sigs[k];
         flashEl.hidden = true;
         curId = id; wantLimit = 300; doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" }; log.reset(); needs.reset(); header.reset();      // the previous chat's question card must not stay on the next chat
-        composer.setText(drafts.get(id) || ""); tab = "chat"; tabs.setValue("chat"); opened = false; wantTerm = (st.route && st.route.tab) === "term";
+        composer.setText(drafts.get(id) || ""); tab = "chat"; tabs.setValue("chat"); opened = false;
+        wantTerm = (st.route && st.route.tab) === "term";
+        zoom = zoomStore.get(id); paintZoom(); raw.setScale(zoom.term);      // a chat opens at the levels it was left at (100% when new)
       }
       if (st.termsLoaded) { const live = (st.v2terms || []).map((t) => t.id); parked.prune(live); queue.prune(live); }
       if (st.conn !== "open") opened = false;

@@ -7,9 +7,11 @@ import { localNet } from "../lib/net.js";
 import { perFrame, layoutDrag } from "../lib/frame.js";
 import { createSwipe, wheelSeq } from "../lib/termTouch.js";
 import { keyHandler, keyTap, miniWrites, TERM_KEYS } from "../lib/termKeys.js";
+import { zoomKeyHandler } from "../lib/chatZoom.js";
 import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
 
 let loading = null;
+const BASE_FONT = 13;      // xterm's font size at 100% (chat zoom multiplies it)
 // On a phone or tablet, focusing xterm raises the on-screen keyboard. The key buttons and tab switches must not do that: the keyboard opens only when the person taps the screen themselves.
 const touchOnly = () => { try { return !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches && !window.matchMedia("(any-pointer: fine)").matches); } catch { return false; } };
 
@@ -23,10 +25,11 @@ function loadXterm() {
 
 /** opts.attach(id, images) -> Promise<paths>: the page's way to have the server save pasted pictures (v2_term_attach_image). Without it, paste is text only. */
 /** opts.net: where the terminal's socket goes (lib/net.js: this computer's engine, or a Linked Server for a chat there). opts.readOnly() -> "" or why typing is off here
- * (a device the Server made Read only: the stream shows, keystrokes and resizes are not sent; the Server refuses them anyway). */
-export function createRawTerm({ attach, net = localNet, readOnly = () => "" } = {}) {
+ * (a device the Server made Read only: the stream shows, keystrokes and resizes are not sent; the Server refuses them anyway).
+ * onZoom(action): Ctrl + - 0 on this tab ("in", "out", "reset"); they are not sent to the CLI. setScale(level) draws the text at that zoom (lib/chatZoom.js). */
+export function createRawTerm({ attach, net = localNet, readOnly = () => "", onZoom = () => {} } = {}) {
   let sockCsrf = "";      // the CSRF token this socket was given (a Linked Server gives each device socket its own)
-  let sock = null, term = null, fit = null, ro = null, retry = 0, curId = null, gen = 0, cancelOpen = () => {}, misses = 0;
+  let sock = null, term = null, fit = null, ro = null, retry = 0, curId = null, gen = 0, cancelOpen = () => {}, misses = 0, scale = 1;
   const msg = h("div", { class: "raw-msg" }, "Opens when you choose this tab.");
   let noteT = 0;          // a short status line in the strip at the top (the chat's flash line is not visible on this tab)
   const note = (t, ms) => { clearTimeout(noteT); if (!t) { msg.hidden = true; return; } msg.hidden = false; msg.textContent = t; if (ms) noteT = setTimeout(() => { msg.hidden = true; }, ms); };
@@ -98,13 +101,20 @@ export function createRawTerm({ attach, net = localNet, readOnly = () => "" } = 
   }
   return {
     el,
+    /** The zoom of this tab (lib/chatZoom.js): the font is 13 px times the level and the terminal refits, so the columns and rows change and the onResize above tells the CLI. Kept for a terminal opened later. */
+    setScale(level) {
+      scale = level > 0 ? level : 1;
+      if (!term) return;
+      term.options.fontSize = Math.round(BASE_FONT * scale);
+      try { if (fit) fit.fit(); } catch { /* ignore */ }
+    },
     show(id) {
       if (curId === id && term) { try { fit && fit.fit(); } catch { /* ignore */ } if (!touchOnly()) term.focus(); return; }
       stop(); curId = id; const g = gen; msg.hidden = false; msg.textContent = "Loading the terminal viewer...";
       loadXterm().then(() => {
         if (g !== gen) return;
         const css = getComputedStyle(document.documentElement);
-        term = new window.Terminal({ cursorBlink: true, fontSize: 13, scrollback: 5000, fontFamily: css.getPropertyValue("--mono").trim() || "monospace", theme: { background: css.getPropertyValue("--term-bg").trim() || "#121317", foreground: css.getPropertyValue("--term-tx").trim() || "#e8e9ee" } });
+        term = new window.Terminal({ cursorBlink: true, fontSize: Math.round(BASE_FONT * scale), scrollback: 5000, fontFamily: css.getPropertyValue("--mono").trim() || "monospace", theme: { background: css.getPropertyValue("--term-bg").trim() || "#121317", foreground: css.getPropertyValue("--term-tx").trim() || "#e8e9ee" } });
         fit = new window.FitAddon.FitAddon(); term.loadAddon(fit); term.open(screen);
         const refit = () => { try { fit.fit(); } catch { /* ignore */ } };
         // A picture on the clipboard: shrink it, have the server save it, and type "[image: <path>] " into the terminal (no Enter: it stays a draft, like a path in the chat).
@@ -119,7 +129,7 @@ export function createRawTerm({ attach, net = localNet, readOnly = () => "" } = 
             send({ type: "in", data: paths.map((p) => "[image: " + p + "] ").join("") }); note("");
           }).catch((err) => note("Could not attach the picture: " + String((err && err.message) || err).slice(0, 120), 5000));
         }, true);
-        term.attachCustomKeyEventHandler(keyHandler((d) => send({ type: "in", data: d })));      // Shift/Ctrl/Alt+Enter: a newline (ESC CR), not xterm's plain CR
+        term.attachCustomKeyEventHandler(zoomKeyHandler(keyHandler((d) => send({ type: "in", data: d })), (a) => onZoom(a)));      // Shift/Ctrl/Alt+Enter: a newline (ESC CR), not xterm's plain CR; Ctrl + - 0: zoom, nothing sent
         refit(); term.onData((d) => send({ type: "in", data: d })); term.onResize((s) => send({ type: "resize", cols: s.cols, rows: s.rows }));
         // a size change refits once a frame, and not at all while a layout drag lasts (lib/frame.js): one refit when it ends, so the server and claude redraw once
         const onSize = perFrame(() => layoutDrag.after(refit)); ro = new ResizeObserver(() => onSize.push()); ro.observe(screen);

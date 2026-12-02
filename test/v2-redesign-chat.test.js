@@ -21,7 +21,7 @@ const all = (el, sel) => el.querySelectorAll(sel);
 function ctx(sum, { narrow = false, opens = [] } = {}) {
   let s = sum;
   return { set: (x) => { s = x; }, v: { doc: () => ({ stats: { pct: 40, tokens: 80000, window: 200000, usd: 1.5, aic: 1.5 }, items: [] }), changed: () => true, narrow: { matches: narrow },
-    summary: () => s, who: () => "Claude", id: () => "t1", queue: { size: () => 0, pause() {} }, call: async () => null, flash() {},
+    summary: () => s, who: () => "Claude", id: () => "t1", queue: { size: () => 0, pause() {} }, call: async () => null, flash() {}, zoomLevel: () => 1, zoomTab: () => "chat", doZoom() {},
     carry: { open: (anchor, x) => opens.push([anchor, x]) } } };
 }
 const SUM = { id: "t1", status: "idle", title: "Tidy the header", cwd: "/home/demo/projects/demo-app", project: "demo-app", account: "alice", model: "opus", permissionMode: "default" };
@@ -83,6 +83,23 @@ test("a phone puts the Chat | Terminal switch in the strip under the header row 
 test("a split window keeps the Chat | Terminal switch in its slim header row", async (t) => {
   const mux = await header(t, { ...SUM, status: "running" }, { compact: true });
   assert.equal(mux.tabsBar.hidden, true); assert.equal(all(mux.head, "[role=tablist]").length, 1);
+});
+
+test("the header's Zoom button and N% chip: no chip at 100%, a chip that resets while zoomed, in every layout", async (t) => {
+  const restore = dom.install(); t.after(restore);
+  const { createTermHead } = await imp("ui/termHead.js");
+  for (const [name, o] of [["desktop", {}], ["phone", { narrow: true }], ["split window", { compact: true }]]) {
+    let level = 1; const did = [];
+    const c = ctx(SUM, o); c.v.zoomLevel = () => level; c.v.doZoom = (a) => did.push(a);
+    const head = document.createElement("header"), hd = createTermHead(c.v, { head, tabs: document.createElement("div"), tabsBar: document.createElement("div"), compact: !!o.compact, onTogglePanel() {}, onSplit() {} });
+    hd.draw(SUM);
+    assert.equal(head.querySelector(".chd-zoom").getAttribute("aria-label"), "Zoom the Chat tab", name);
+    assert.equal(head.querySelector(".chd-zoomchip"), null, name + ": no chip at 100%");
+    level = 1.3; hd.draw(SUM);
+    const chip = head.querySelector(".chd-zoomchip");
+    assert.equal(text(chip), "130%", name); assert.equal(chip.getAttribute("aria-label"), "Zoom 130%, click to reset to 100%");
+    chip.click(); assert.deepEqual(did, ["reset"], name);
+  }
 });
 
 test("Chat | Terminal tab list: tab roles, arrows switch and move focus, Home / End jump, the panes are named", async (t) => {
