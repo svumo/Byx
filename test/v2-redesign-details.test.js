@@ -72,7 +72,7 @@ test("Context: Session (status, kind, account, model, mode, folder, started), Us
   for (const k of ["Session", "Status", "Kind", "Account", "Model", "Mode", "Folder", "Started", "Usage and cost", "Context", "Tokens used", "Cost", "Attached", "Skills", "Memory", "Project"]) assert.ok(s.includes(k), "has " + k);
   assert.ok(body().querySelector(".pill"), "the status is a pill");
   assert.ok(body().querySelector(".meterrow .meter"), "the context meter row");
-  assert.match(s, /(Today|[A-Z][a-z]{2} \d\d?) \d\d?:\d\d( [AP]M)? · up 3h 0m/, "Today, or the date when 3 hours ago was yesterday (a run just after midnight)");
+  assert.match(s, /(Today|[A-Z][a-z]{2} \d\d?|\d\d? [A-Z][a-z]{2}) \d\d?:\d\d( [AP]M)? · up 3h 0m/, "Today, or the date when 3 hours ago was yesterday (a run just after midnight)");
   assert.doesNotMatch(s, /5 ?h|7 ?d|limit/i, "no account limit meter (spec 4)");
   const attach = body().querySelectorAll("button").find((b) => text(b) === "Attach…"); assert.ok(attach); attach.click(); assert.deepEqual(opened, ["skill"]);
   assert.doesNotMatch(s, /workflow/i);
