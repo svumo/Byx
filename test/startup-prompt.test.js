@@ -187,3 +187,20 @@ test("the trust need carries cwd and home: the home folder and a link to it are 
     const m = need(home, MENU); assert.equal(m.prompt, "menu"); assert.equal(m.cwd, undefined); assert.equal(m.home, undefined);
   } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } fs.rmSync(base, { recursive: true, force: true }); }
 });
+
+test("isHomeFolder: real paths, a different case only where the file system ignores it, and a Windows 8.3 short name of home", (t) => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path"), cp = require("node:child_process"), { isHomeFolder } = require("../v2/files");
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "trust-home-")), home = path.join(base, "MyHome"), sub = path.join(home, "app");
+  fs.mkdirSync(sub, { recursive: true }); t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  assert.equal(isHomeFolder(home, home), true); assert.equal(isHomeFolder(home + path.sep, home), true, "a trailing separator is the same folder");
+  assert.equal(isHomeFolder(sub, home), false); assert.equal(isHomeFolder(path.join(sub, ".."), home), true, "resolved first");
+  assert.equal(isHomeFolder("", home), false); assert.equal(isHomeFolder(null, home), false);
+  const upper = path.join(base, "MYHOME"), caseBlind = fs.existsSync(upper);      // Windows and default macOS volumes ignore case; Linux does not
+  assert.equal(isHomeFolder(upper, home), caseBlind, "another case is home exactly when the file system says it is the same folder");
+  if (!caseBlind) { fs.mkdirSync(upper); assert.equal(isHomeFolder(upper, home), false, "a case-sensitive volume: /MYHOME is another folder"); }
+  if (process.platform !== "win32") return;
+  let short = ""; try { short = cp.execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:HOME_DIR).ShortPath"], { encoding: "utf8", env: { ...process.env, HOME_DIR: home } }).trim(); } catch { /* no powershell */ }
+  if (!/~\d/.test(short)) return t.skip("8.3 names are switched off on this volume");
+  assert.equal(isHomeFolder(short, home), true, short + " is the home folder by its short name");
+  assert.equal(isHomeFolder(path.join(short, "app"), home), false, "and a subfolder of it is not");
+});
