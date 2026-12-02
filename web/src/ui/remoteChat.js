@@ -92,7 +92,8 @@ export function createRemoteChat({ getState, compact = false, onSplit = null, re
     if (compact) put(head, pill, locTag(loc, true), h("span", { class: "grow" }));
     else put(head, sidebarToggle(), h("div", { class: "chat-title" }, h("b", null, c.name), h("div", { class: "chat-sub" }, chip({ label: proj, dot: projColor(c.cwd), title: c.cwd }), locTag(loc, true))),
       h("span", { class: "grow" }), pill,
-      onSplit ? h("button", { class: "iconbtn", type: "button", "aria-label": "Open another chat beside this one", title: "Open another chat beside this one", onClick: (e) => onSplit(e.currentTarget, id) }, icon("layout", 18)) : null);
+      onSplit ? h("button", { class: "iconbtn hd-add-wide", type: "button", "aria-label": "Open another chat beside this one", title: "Open another chat beside this one", onClick: (e) => onSplit(e.currentTarget, id) }, icon("layout", 18)) : null,
+      onSplit ? h("button", { class: "iconbtn hd-add", type: "button", "aria-label": "Open another chat", title: "Open another chat", onClick: (e) => onSplit(e.currentTarget, id) }, icon("plus", 18)) : null);      // phone, one chat open (chat.css): the desktop button above is hidden under 600 px
     // the connection banner (spec 5.6 item 11, lib/machines.js remoteBanner has the kinds): what is wrong and the one thing to do about it, with the server icon
     const btn = (label, onClick, title) => h("button", { class: "btn btn--sm", type: "button", title, onClick }, label);
     const acts = { retry: () => btn("Retry now", () => retry(m.id)), check: () => btn("Check again", () => retry(m.id)), again: () => btn("Try again", () => retry(m.id)), link: () => (pairAgain ? btn("Link again", () => pairAgain(), "Link a Server, in Settings") : null) };

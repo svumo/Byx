@@ -10,9 +10,10 @@ test("the split-view bar always keeps empty space to grab the window by", () => 
 });
 
 test("split-view tabs take the chat's recorded project for colour and dot, as the sidebar does", () => {
-  const src = read("web/src/ui/mux.js");
+  const src = read("web/src/lib/chatRow.js");      // the one row logic (drawStrip and the phone tabs use it)
+  assert.match(read("web/src/ui/mux.js"), /chatRow\(st, cid\)/);
   assert.match(src, /const cp = r\.s \? chatProject\(r\.s\) : null; r\.proj = cp \? cp\.name : projName\(r\.cwd\); r\.pc = projColor\(cp \? cp\.key : r\.cwd\)/);
-  assert.match(src, /chatDot\(r\.dot, r\.s \|\| r\.cwd\)/);
+  assert.match(read("web/src/ui/mux.js"), /chatDot\(r\.dot, r\.s \|\| r\.cwd\)/);
 });
 
 test("Top in the move menu files a server above the folders", async () => {
