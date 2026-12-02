@@ -27,3 +27,10 @@ test("one browser tab: Web is called Browser, the old Browser tab is gone, and t
   assert.ok(!/\["browser", "Browser"\]/.test(p));
   assert.ok(!p.includes("chromeSection"), "the per-account Chrome status section was cut with the account tools");
 });
+
+test("chat reply tables: cells wrap at spaces, not mid-token, so a short ID like #185 stays on one line", () => {
+  const css = rd("web/src/chat.css");
+  assert.match(css, /\.a th, \.a td \{[^}]*word-break: normal;[^}]*overflow-wrap: break-word;/);
+  assert.match(css, /\.a th a, \.a td a \{[^}]*overflow-wrap: break-word;/);
+  for (const m of css.matchAll(/(\.a th|\.a td)[^{]*\{([^}]*)\}/g)) assert.ok(!/anywhere|break-all/.test(m[2]), "a table cell rule must not break anywhere: " + m[0]);
+});
