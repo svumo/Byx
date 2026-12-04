@@ -275,6 +275,7 @@ fn quit_app(app: AppHandle) {
 /// window by the bar. Only policy::WINDOW_ACTIONS; a sync command, so it runs on the main thread, where moving and sizing windows has to happen.
 #[tauri::command]
 fn window_control(window: tauri::WebviewWindow, action: String) -> Result<(), String> {
+    if !policy::WINDOW_ACTIONS.contains(&action.as_str()) { return Err("not a window action".into()); }
     let done = match action.as_str() {
         "minimize" => window.minimize(),
         "toggle_maximize" => if window.is_maximized().unwrap_or(false) { window.unmaximize() } else { window.maximize() },

@@ -86,7 +86,10 @@ impl Linked {
     pub fn open(root: PathBuf) -> Linked {
         let computer = std::env::var("COMPUTERNAME").ok().or_else(|| std::env::var("HOSTNAME").ok())
             .or_else(|| fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string()));
-        let keys = KeychainKeys { fallback: root.join("device-keys") };
+        let keys = KeychainKeys {
+            #[cfg(all(unix, not(target_os = "macos")))]
+            fallback: root.join("device-keys"),
+        };
         Linked::new(Box::new(UreqHttp::new()), Box::new(keys), Some(root.join("linked-servers.json")), now_ms, computer)
     }
 
@@ -421,7 +424,7 @@ impl Http for UreqHttp {
 
 struct KeychainKeys {
     /// Linux without a Secret Service: <app data>/device-keys/<hex of the origin>, owner-only
-    #[allow(dead_code)]
+    #[cfg(all(unix, not(target_os = "macos")))]
     fallback: PathBuf,
 }
 
@@ -430,13 +433,13 @@ impl KeychainKeys {
         keyring::Entry::new(KEYCHAIN_SERVICE, origin).map_err(|e| e.to_string())
     }
 
-    #[allow(dead_code)]
+    #[cfg(all(unix, not(target_os = "macos")))]
     fn file(&self, origin: &str) -> PathBuf {
         self.fallback.join(crate::policy::hex(origin.as_bytes()))
     }
 
     /// The Linux fallback is used only when there is no Secret Service at all (not for a locked or refused one).
-    #[allow(dead_code)]
+    #[cfg(all(unix, not(target_os = "macos")))]
     fn no_service(e: &keyring::Error) -> bool {
         matches!(e, keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_))
     }
@@ -807,7 +810,10 @@ mod tests {
     #[test]
     #[ignore]
     fn the_os_keychain_keeps_and_deletes_a_key() {
-        let k = KeychainKeys { fallback: std::env::temp_dir().join("byx-keychain-test") };
+        let k = KeychainKeys {
+            #[cfg(all(unix, not(target_os = "macos")))]
+            fallback: std::env::temp_dir().join("byx-keychain-test"),
+        };
         let o = "https://byx-keychain-test.example.ts.net";
         let key = DeviceKey::generate().unwrap();
         k.set(o, &key.secret()).unwrap();
