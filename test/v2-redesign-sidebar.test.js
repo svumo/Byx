@@ -217,6 +217,15 @@ test("Ctrl/⌘K focuses the search from anywhere (the kbd says which), Esc clear
   } finally { r.bits.restore(); restore(); }
 });
 
+test("the sidebar Search is not prose: no spellcheck, autocomplete, autocapitalize or autocorrect", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1)] }));
+  try {
+    const search = r.el.querySelector(".sb-search");
+    assert.deepEqual(["spellcheck", "autocomplete", "autocapitalize", "autocorrect"].map((a) => search.getAttribute(a)), ["false", "off", "off", "off"]);
+  } finally { r.bits.restore(); restore(); }
+});
+
 test("shell: 248 px default sidebar, + New chat, the lockup starts a fresh chat, the drawer closes on Esc, navigation and the scrim, and Tab skips it while closed", async () => {
   const L = await lib("lib/layout.js");
   assert.equal(L.LIMITS.sidebar.def, 248);

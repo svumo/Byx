@@ -17,7 +17,7 @@ const FIELDS = [
 export function openAddServer({ refreshLists } = {}) {
   const inputs = {}, err = h("p", { class: "srvd-bad", role: "alert", hidden: true }), note = h("p", { class: "as-note" }, ...byxText("Adds one Host block to ~/.ssh/config. No password or key text is typed here. The first time, connect to it once from a terminal so its host key is trusted (Byx never trusts a host key by itself)."));
   const rows = FIELDS.map(([id, label, type, ph, req]) => {
-    const inp = h("input", { class: "field", type, name: id, placeholder: ph, autocomplete: "off", spellcheck: "false", required: req ? "" : null, ...(id === "port" ? { min: "1", max: "65535", inputmode: "numeric" } : {}), "aria-label": label });
+    const inp = h("input", { class: "field", type, name: id, placeholder: ph, autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false", required: req ? "" : null, ...(id === "port" ? { min: "1", max: "65535", inputmode: "numeric" } : {}), "aria-label": label });
     inputs[id] = inp;
     return h("label", { class: "as-row" }, h("span", { class: "as-k" }, label + (req ? "" : " (optional)")), inp);      // the concept's .fl: the label above its field
   });

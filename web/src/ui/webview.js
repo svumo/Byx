@@ -15,7 +15,7 @@ export function createWebView({ send, on, onChange } = {}) {
   const img = h("img", { class: "web-img", alt: "The live browser", draggable: "false" });
   const stage = h("div", { class: "web-stage", tabindex: "0", role: "application", "aria-label": "The live browser" }, img);
   const fit = h("div", { class: "web-fit" }, stage);          // the room left for the picture: it is drawn as large as fits there, at the page's own shape
-  const url = h("input", { class: "field web-url", type: "text", name: "web-address", placeholder: "Address, e.g. example.com", autocomplete: "off", spellcheck: "false", "aria-label": "Address" });
+  const url = h("input", { class: "field web-url", type: "text", name: "web-address", placeholder: "Address, e.g. example.com", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false", "aria-label": "Address" });
   const navBtn = (cls, label, action, glyph) => h("button", { type: "button", class: "iconbtn web-nav " + cls, "aria-label": label, title: label, onClick: () => send({ type: "v2_web_nav", id, action }) }, glyph);
   const back = navBtn("web-nav--back", "Back", "back", icon("chevron", 14)), fwd = navBtn("web-nav--fwd", "Forward", "forward", icon("chevron", 14)), reload = navBtn("", "Reload", "reload", icon("refresh", 14));
   const bar = h("form", { class: "web-bar", onSubmit: (e) => { e.preventDefault(); go(); } }, back, fwd, reload, url);
@@ -110,7 +110,7 @@ export function createWebView({ send, on, onChange } = {}) {
     drawLog();
   }
   // The start form is built once: the panel calls draw() on every store change (about once a second), and rebuilding the input would wipe what is being typed and its focus.
-  const start = h("input", { class: "field", type: "text", name: "web-start-address", placeholder: "Address to open, e.g. example.com", autocomplete: "off", spellcheck: "false", "aria-label": "Address to open" });
+  const start = h("input", { class: "field", type: "text", name: "web-start-address", placeholder: "Address to open, e.g. example.com", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false", "aria-label": "Address to open" });
   const startForm = h("form", { class: "web-start", onSubmit: (e) => { e.preventDefault(); const v = start.value.trim(); url.value = v; go(); } }, start, h("button", { type: "submit", class: "btn btn--primary" }, "Open a browser"));
   const note = h("div", { class: "web-empty-note" });
   empty.append(h("div", { class: "web-empty-i" }, icon("desktop", 22)), h("b", null, "A browser for this chat"),
