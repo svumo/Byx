@@ -306,6 +306,9 @@ impl Engine {
         cmd.current_dir(&l.engine).args(node_args(&l.engine));
         cmd.arg("server.js").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         // No inherited node flags or Byx settings: a Server's BYX_* on the same account must not reach Desktop's engine.
+        // CLAUDE_CONFIG_DIR, COPILOT_HOME and CODEX_HOME are kept on purpose: each names the folder of the login the CLI itself would use when the
+        // person runs it, so removing them would quietly move someone who set one to a different login (docs/accounts.md). The engine never opens the
+        // credential files in those folders.
         for (k, _) in std::env::vars_os() {
             let u = k.to_string_lossy().to_ascii_uppercase();
             if u == "PORT" || u.starts_with("BYX_") || (u.starts_with("NODE_") && u != "NODE_EXTRA_CA_CERTS") { cmd.env_remove(&k); }
