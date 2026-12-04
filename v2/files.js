@@ -69,8 +69,9 @@ const real = (p) => { const r = path.resolve(String(p)); try { return fs.realpat
 const below = (p, dir) => isInside(p, dir, { allowEqual: false });
 const isProtected = (p, protect) => (protect || []).some((q) => {
   if (!q) return false;
-  if (typeof q === "string") return isInside(p, real(q));
-  return !!q.dir && isInside(p, real(q.dir)) && !(q.except || []).some((e) => e && below(p, real(e)));
+  const at = real(p);
+  if (typeof q === "string") return isInside(at, real(q));
+  return !!q.dir && isInside(at, real(q.dir)) && !(q.except || []).some((e) => e && below(at, real(e)));
 });
 
 /** Below a folder that a { dir, except } entry makes an exception for (the folder itself is not). */

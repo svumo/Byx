@@ -7,7 +7,7 @@
 // the Desktop's with the provider (lib/linkedServers.js) against the real server.js, the shell played by test/helpers/desktop-shell.js (as test/desktop-remote-chat.test.js).
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("fs"), path = require("path"), http = require("http");
+const fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
 const { pathToFileURL } = require("url");
 const { WebSocket: NodeWs } = require("ws");
 const dom = require("./helpers/mini-dom.js");
@@ -19,6 +19,8 @@ const SRC = path.join(__dirname, "..", "web", "src");
 const lib = (f) => import(pathToFileURL(path.join(SRC, f)).href);
 const ORIGIN = "https://byx.example.ts.net", APP = "http://tauri.localhost";
 const J = { "content-type": "application/json", "x-byx": "1" };
+// The real Server's group has the id "byx" (the address's first label) and the name its hello gives: this computer's host name, first label (server.js).
+const NAME_RE = os.hostname().split(".")[0].slice(0, 60).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const AGENT = path.join(__dirname, "fixtures", "parity-agent.js");
 const NOW = Date.now(), MIN = 60000, DAY = 86400000;
 const until = async (fn, ms = 8000) => { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) return null; await sleep(50); } };
@@ -142,7 +144,7 @@ async function drawBoth(serverTermsNow, archived, machines) {
     const rowsOf = (sb, sel) => sb.el.querySelector(".sb-block--recent").querySelectorAll(".srow").filter(sel).map((r) => [termOf(decodeURIComponent(r.getAttribute("href").replace("#/sessions/", ""))), r.querySelector(".srow-t").textContent, (r.querySelector(".srow-m") || { textContent: "" }).textContent]);
     const firstA = rowsOf(a, () => true), firstB = rowsOf(b, (r) => r.getAttribute("href").includes("byx~"));
     const countB = b.el.querySelector('.sb-mgroup--chats[data-machine="byx"] .sb-mgroup-n').textContent, countA = a.el.querySelector(".sb-sec--recent").textContent;
-    const moreA = a.el.querySelector(".sb-block--recent .sb-more"), moreB = b.el.querySelectorAll(".sb-mgroup-more").find((x) => /on byx$/.test(x.getAttribute("aria-label")));
+    const moreA = a.el.querySelector(".sb-block--recent .sb-more"), moreB = b.el.querySelectorAll(".sb-mgroup-more").find((x) => new RegExp("on " + NAME_RE + "$").test(x.getAttribute("aria-label")));
     const moreText = [moreA && moreA.textContent, moreB && moreB.textContent];
     if (moreA) moreA.dispatchEvent(dom.makeEvent("click")); if (moreB) moreB.dispatchEvent(dom.makeEvent("click"));
     return { firstA, firstB, allA: rowsOf(a, () => true), allB: rowsOf(b, (r) => r.getAttribute("href").includes("byx~")), countA, countB, moreText };

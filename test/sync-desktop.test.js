@@ -14,6 +14,8 @@ const { hotp } = require("../stepup");
 const P = require("../src/protocol.ts");
 const { sha256 } = require("../sync-redact");
 const { startServer, startDesktop, request, SECRET, sleep } = require("./helpers/server");
+// A started Server never pauses Sync for how full the test machine's real disk is (a store made here gets diskFree: () => null instead).
+const ANY_DISK = { BYX_SYNC_DISK_FLOOR_MB: "0", BYX_SYNC_DISK_FLOOR_PCT: "0" };
 const { newDevice } = require("./helpers/device-client");
 const { PNG_BIG } = require("./helpers/png");
 
@@ -76,7 +78,7 @@ async function shellFor(t, d, s, dev, deviceId) {
 }
 
 test("Byx Desktop syncs its Local sessions to a Linked Server: cleaned first, pictures once, backfill, resume after a restart, delete, quota and revoke pauses", { timeout: 180000 }, async (t) => {
-  const s = await startServer(t, { prefix: "byx-dsync-s-", env: { BYX_SYNC_DEVICE_MB: "0.4", BYX_SYNC_DISK_FLOOR_MB: "0" } });
+  const s = await startServer(t, { prefix: "byx-dsync-s-", env: { BYX_SYNC_DEVICE_MB: "0.4", ...ANY_DISK } });
   // pair the Desktop's key with the Server (as the shell does: pair/start, approval with a fresh code on the Server's console)
   const dev = newDevice();
   const st = await request(s.port, "POST", R.pairStart, { ...DESK, ...J }, JSON.stringify({ name: "Laptop", os: "linux", publicKey: dev.publicKey })); assert.equal(st.status, 200, st.body);

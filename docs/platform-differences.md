@@ -18,6 +18,11 @@ not on this page fails `npm test` on the OS where it shows up. `test/parity/tabl
 
 To refresh an expected file after an intended change: `BYX_PARITY_WRITE=1 node --test test/parity/<name>.test.js`, then check the diff.
 
+## What the rest of `npm test` leaves out on Windows
+
+Skipped with the reason in the test output; they run on Linux and macOS: the tests that write or read systemd and launchd service files (`service.test.js`,
+`start.test.js`: Byx installs no service on Windows), and the build-under-a-umask test (`prestrip.test.js`: `process.umask()` is always 0 on Windows).
+
 ## The table
 
 | Key | What | Windows | Linux | macOS | Why |

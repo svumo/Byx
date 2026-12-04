@@ -11,7 +11,7 @@ const PLAT = require("../src/platform/index.ts");
 const { runOnce, startServer, startDesktop, request, ID, LAUNCH_SECRET } = require("./helpers/server");
 require("./helpers/chrome-dir");      // a server this file starts must never resolve the real Chrome profiles (test-chrome-dir.test.js)
 
-const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "byx-prof-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
+const tmp = (t) => { const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "byx-prof-"))); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 
 test("profileOf: unset, empty or server is a Server; desktop is the Desktop engine; anything else is refused", () => {
   assert.deepEqual(PROFILES, ["server", "desktop"]);
