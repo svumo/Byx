@@ -95,7 +95,9 @@ test("Claude Code's first-run sign-in screen: the chat is marked signed out, but
   S.h.screen = LOGIN; S.h.draw();
   let sent = false, err = null;
   S.m.waitReady(S.term, { timeoutMs: 500 }).then(() => S.m.submit(S.term.id, "build the thing")).then(() => { sent = true; }, (e) => { err = e; });
-  for (let i = 0; i < 40 && !S.m.info(S.term).needsLogin; i++) await sleep(50);
+  // Painted again if half a second has not been enough, as a TUI repaints. The emulator parses later, so a poll tick already due (after a slow file read or write, as
+  // Windows can have) looks at the first paint before it is parsed, and does not look again until there is new output.
+  for (let i = 0; i < 40 && !S.m.info(S.term).needsLogin; i++) { if (i === 10) S.h.draw(); await sleep(50); }
   assert.equal(S.m.info(S.term).needsLogin, true, "the sign-in screen marks the chat signed out (the Log in button); the terminal (" + S.term.cols + " columns) showed " + JSON.stringify(S.term.screen && S.term.screen.lines()));
   await sleep(1000);
   assert.equal(err, null, "not failed with not_logged_in, not dropped after the timeout"); assert.equal(sent, false);
@@ -104,8 +106,28 @@ test("Claude Code's first-run sign-in screen: the chat is marked signed out, but
   S.h.screen = null; S.h.draw(); S.ev({ hook_event_name: "SessionStart" });
   for (let i = 0; i < 60 && !sent && !err; i++) await sleep(50);
   assert.equal(err, null); assert.equal(sent, true, "the first message went once the sign-in was done");
+  for (let i = 0; i < 40 && S.m.info(S.term).needsLogin; i++) await sleep(50);      // (the mark drops at the next look at the screen)
   assert.equal(S.m.info(S.term).needsLogin, false, "no longer signed out");
   assert.ok(S.h.written[0].startsWith("\x1b[200~") && S.h.written[0].includes("build the thing"));
+});
+
+// The signed-out mark is read off the screen by the poll (agents/claude.ts), which can come after the waiting message's own look. A slow poll makes that every time.
+test("after the first-run sign-in screen goes, the waiting message is not failed by a signed-out mark the poll has yet to drop; a chat that stays signed out still fails", async (t) => {
+  const LOGIN = fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", "screens", "firstrun-login.txt"), "utf8").split(/\r?\n/).join("\r\n");
+  for (const signedIn of [true, false]) {
+    const S = setup(t, {}, { pollMs: 1000, pasteWaitMs: 300 });
+    S.h.screen = LOGIN; S.h.draw();
+    let sent = false, err = null;
+    S.m.waitReady(S.term, { timeoutMs: 20000 }).then(() => S.m.submit(S.term.id, "build the thing")).then(() => { sent = true; }, (e) => { err = e; });
+    for (let i = 0; i < 100 && !S.m.info(S.term).needsLogin; i++) { if (i === 30) S.h.draw(); await sleep(50); }
+    assert.equal(S.m.info(S.term).needsLogin, true);
+    await sleep(250);      // the waiting message has looked at the screen too
+    S.h.screen = signedIn ? null : " Not logged in \u00b7 Run /login"; S.h.draw(); if (signedIn) S.ev({ hook_event_name: "SessionStart" });
+    for (let i = 0; i < 160 && !sent && !err; i++) await sleep(50);
+    if (signedIn) { assert.equal(err, null); assert.equal(sent, true, "the first message went"); }
+    else { assert.equal(err && err.code, "not_logged_in"); assert.equal(S.h.written.length, 0, "nothing typed"); }
+    S.m.stop();
+  }
 });
 
 test("a started chat whose screen shows the sign-in screen's words (Claude's own output) is not marked signed out, and a message still goes", async (t) => {
