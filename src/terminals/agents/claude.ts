@@ -122,7 +122,15 @@ export function createClaude(d: ClaudeDeps): Agent {
       if (l.dir) env.CLAUDE_CONFIG_DIR = l.dir;
       if (t.account) { const ae = d.accountEnv(t.account); if (ae.error) throw d.fail(ae.error, { noRetry: true }); Object.assign(env, ae.env); prepareDir(t.account, l.dir); }
     },
-    poll(t, core, o) { for (const l of t.events.read(o).lines) { let ev; try { ev = JSON.parse(l); } catch { continue; } core.onEvent(t, ev); } },
+    // The session starting ends the first-run sign-in screen's say: a "signed out" read off that screen is read again at once. The watch below holds back while output
+    // streams, and a waiting message would meanwhile see a started session still marked signed out and fail with not_logged_in.
+    poll(t, core, o) {
+      for (const l of t.events.read(o).lines) {
+        let ev; try { ev = JSON.parse(l); } catch { continue; }
+        const started = t.sessionStarted; core.onEvent(t, ev);
+        if (!started && t.sessionStarted && t.needsLogin) { t.needsChk = 0; t.needsChkAt = 0; this.watch!(t, core); }
+      }
+    },
     // A terminal whose Claude says "Not logged in · Run /login", or shows its first-run sign-in screen ("Select login method", "Paste code here"), gets a Log in button.
     // While output streams (a busy turn) it looks at most once a second; once the output stops, at once.
     watch(t, core) {
