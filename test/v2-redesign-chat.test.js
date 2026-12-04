@@ -102,6 +102,30 @@ test("the header's Zoom button and N% chip: no chip at 100%, a chip that resets 
   }
 });
 
+test("a zoom rebuilds the header, and the focus that was in it goes to the new Zoom button: from a key, a Zoom menu pick and the N% chip", async (t) => {
+  withDom(t);
+  const had = Object.getOwnPropertyDescriptor(globalThis, "window");
+  globalThis.window = { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) };
+  t.after(() => { if (had) Object.defineProperty(globalThis, "window", had); else delete globalThis.window; });
+  const { createTermView } = await imp("ui/termView.js"), { createBus } = await imp("lib/bus.js");
+  const st = { route: { id: "t1" }, v2terms: [{ ...SUM, createdAt: 1 }], termsLoaded: true, conn: "open" };
+  const view = createTermView({ ws: { send: () => true, call: async () => null }, bus: createBus(), getState: () => st, compact: true });
+  document.body.append(view.el); view.update(st);
+  const head = view.el.querySelector(".chat-head");
+  const onZoom = (what) => { const b = head.querySelector(".chd-zoom"); assert.ok(b && document.activeElement === b, what + ": the focus is on the new Zoom button"); };
+  const before = head.querySelector(".chd-zoom"); before.focus();
+  dom.key(before, "=", { ctrlKey: true, code: "" });
+  assert.notEqual(head.querySelector(".chd-zoom"), before, "the header was rebuilt");
+  onZoom("Ctrl + with the focus in the header");
+  head.querySelector(".chd-zoom").click();      // the menu
+  all(document.body, "[role=menuitem]").find((b) => /^Zoom in/.test(text(b))).click();
+  assert.equal(text(head.querySelector(".chd-zoomchip")), "120%"); onZoom("a Zoom menu pick");
+  const chip = head.querySelector(".chd-zoomchip"); chip.focus(); chip.click();
+  assert.equal(head.querySelector(".chd-zoomchip"), null); onZoom("the N% reset chip");
+  const box = view.el.querySelector("textarea"); box.focus(); dom.key(box, "=", { ctrlKey: true, code: "" });
+  assert.equal(document.activeElement, box, "a focus outside the header stays where it is");
+});
+
 test("Chat | Terminal tab list: tab roles, arrows switch and move focus, Home / End jump, the panes are named", async (t) => {
   withDom(t);
   const { segmented } = await imp("components.js");

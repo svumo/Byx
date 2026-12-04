@@ -94,12 +94,12 @@ Not a `BYX_` one: `TMUX_TMPDIR`, the folder tmux keeps its socket in. On macOS B
 
 Each chat can be made bigger or smaller on its own, from 50% to 200% in 10% steps. The Chat tab and the Terminal tab of a chat have separate levels, and each chat remembers its own.
 
-- **Keys:** with the keyboard focus inside the chat (click in it, or type in its message box), **Ctrl +** (or **Ctrl =**), **Ctrl -** and **Ctrl 0** (back to 100%) zoom the tab that shows. The number pad's + and - work too. On macOS the key is **Cmd**.
+- **Keys:** with the pointer or focus on the chat (the mouse over it, or the keyboard focus inside it: click in it, or type in its message box), **Ctrl +** (or **Ctrl =**), **Ctrl -** and **Ctrl 0** (back to 100%) zoom the tab that shows. The focus wins: while you type in one chat, the keys zoom that one even if the pointer rests over another. The number pad's + and - work too. On macOS the key is **Cmd**.
 - **Mouse wheel:** hold **Ctrl** and turn the wheel over the chat (a trackpad pinch does the same).
 - **Buttons:** the **Zoom** button in the chat's header opens **Zoom out**, **Reset to 100%** and **Zoom in**. While the tab is not at 100%, an **N%** chip beside it shows the level; click or tap it to go back to 100%. This is the way to zoom on a phone or tablet.
-- **What it covers:** on the Chat tab the transcript and the message box, not the header, banners or tabs. On the Terminal tab the text size (13 px at 100%): the terminal gets fewer or more columns and rows, and the program in it redraws to fit. The keys are not sent to the program (on a Terminal tab **Ctrl -** no longer reaches it as Ctrl+_).
-- **Outside a chat** (the sidebar, Settings, the Library) the browser's own page zoom works as usual. In a split view each window zooms on its own, and a chat moved to the other window keeps its level.
-- **Where it is kept:** per chat, in this browser only (`localStorage`, key `byx.v2.zoom`), for the 200 most recently zoomed chats; a chat at 100% takes no space. It is not synced to other browsers or devices. With browser storage blocked, zoom still works until the page is reloaded.
+- **What it covers:** on the Chat tab the transcript and the message box, not the header, banners, tabs, question card or queued follow-ups. On the Terminal tab the text size (13 px at 100%): the terminal gets fewer or more columns and rows, and the program in it redraws to fit. The zoom keys are not sent to the program. **Ctrl Shift -** (Ctrl+_, undo in a shell) is not a zoom key and reaches it.
+- **Outside a chat** (the focus and the pointer both off every chat: the sidebar, Settings, the Library) the browser's own page zoom works as usual. In a split view each window zooms on its own, and a chat moved to the other window keeps its level.
+- **Where it is kept:** per chat, in this browser only (`localStorage`, key `byx.v2.zoom`), for the 200 most recently zoomed chats; a chat at 100% takes no space. A chat on a Linked Server is kept apart from a local chat with the same number, and a new chat that reuses the number of a removed one starts at 100%. It is not synced to other browsers or devices. With browser storage blocked, zoom still works until the page is reloaded.
 
 ## Memory
 
