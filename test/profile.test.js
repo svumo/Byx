@@ -109,7 +109,8 @@ test("tmux: on by default for the desktop profile (Linux, macOS), never on Windo
   assert.equal(TX.tmuxWanted({ BYX_PROFILE: "desktop" }, "win32").on, false);
   assert.equal(TX.tmuxWanted({ BYX_PROFILE: "desktop", BYX_TMUX: "0" }, "linux").on, false, "BYX_TMUX=0 still wins");
   assert.ok(!TX.serverProfile({ BYX_PROFILE: "desktop" }), "serverProfile keeps its meaning: no systemd scope, no service memory limits");
-  const d = tmp(t), mk = (env, socket, dataDir = path.join(d, String(Math.random()).slice(2))) => TX.createTmux({ bin: "/nonexistent/tmux", dataDir, socket, env, log: () => {}, platform: "linux" }).socket;
+  let n = 0;      // short data folder names: <data>/tmux has to fit a socket path even below macOS's long temp folder (/private/var/folders/...)
+  const d = tmp(t), mk = (env, socket, dataDir = path.join(d, "d" + ++n)) => TX.createTmux({ bin: "/nonexistent/tmux", dataDir, socket, env, log: () => {}, platform: "linux" }).socket;
   assert.equal(mk({}), "byx", "a Server: the socket it always had");
   assert.equal(mk({ BYX_PROFILE: "server" }), "byx");
   assert.equal(mk({ BYX_PROFILE: "desktop" }), "byx-desktop", "a Desktop never sees a Server's sessions on the same machine");
