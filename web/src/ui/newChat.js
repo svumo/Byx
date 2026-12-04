@@ -200,9 +200,12 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     title.replaceChildren(...byxText("What should " + (proj ? proj.name : project ? baseName(project) : "Byx") + " work on?"));      // every Byx in the font, including a project that has the name in it
   }
 
+  let away = false;      // left for another screen: the CLI list asks again when New chat is shown again
   return {
     el, composer,
+    hide() { away = true; },
     update(st) {
+      if (away) { away = false; firstRun.reopen(); }
       const key = "new:" + (st.route.project || "") + ":" + (st.route.fresh || "");
       if (key !== routeKey) { routeKey = key; if (st.route.project) { project = st.route.project; ls.set("byx.v2.project", project); noteFolderPicked(store()); } else if (st.route.fresh && !desktop) { project = ""; ls.set("byx.v2.project", ""); } where = LOCAL_ID; remoteProject = ""; composer.focus(); }      // New session starts in the default folder (Byx Desktop: in the last folder used, spec 9)
       if (st.conn !== "open" && tracker.abort()) ended("Lost the connection before the server answered. Check the sidebar before trying again: the chat may have been started.");

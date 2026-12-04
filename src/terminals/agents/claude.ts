@@ -95,7 +95,7 @@ export function createClaude(d: ClaudeDeps): Agent {
     kind: "claude",
     label: "claude",
     find: findClaude,
-    notFound: "claude executable not found (set BYX_CLAUDE_BIN)",
+    notFound: "claude executable not found (npm i -g @anthropic-ai/claude-code, or set BYX_CLAUDE_BIN)",
     adoptsSid: true,
     interruptKey: "\x1b",
     notLoggedMsg: (t) => "account " + (t.account || "default") + " is not logged in on this machine. Open this terminal's Terminal tab, finish the sign-in there (type /login if it is not already asking you to sign in), then carry on",

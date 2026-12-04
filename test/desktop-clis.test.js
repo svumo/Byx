@@ -71,6 +71,18 @@ test("createCliCheck: the three CLIs in order, kept for a minute, Check again lo
   assert.ok(finds > 0);
 });
 
+test("createCliCheck: while a CLI is missing the answer is kept only FRESH_GAP_MS, so a CLI installed meanwhile shows without Check again", async () => {
+  let clock = 1000, finds = 0, copilot = null;
+  const find = { claude: () => { finds++; return "/x/claude"; }, codex: () => "/x/codex", copilot: () => copilot };
+  const chk = C.createCliCheck({ find, version: async () => "1.0.0", now: () => clock });
+  assert.equal((await chk.status()).clis[2].found, false);
+  clock += C.FRESH_GAP_MS - 1; await chk.status(); assert.equal(finds, 1, "calls closer together than FRESH_GAP_MS look once");
+  copilot = "/x/copilot"; clock += 1;
+  assert.equal((await chk.status()).clis[2].found, true);
+  assert.equal(finds, 2);
+  clock += 30000; await chk.status(); assert.equal(finds, 2, "all three found: kept for CACHE_MS");
+});
+
 test("GET /api/v2/clis on the desktop profile: found with the version, not found, no path; a Server has no such route", { skip: process.platform === "win32" && "the fake CLIs are sh scripts" }, async (t) => {
   const d = tmp(t);
   const claude = put(path.join(d, "native", "claude"), "#!/bin/sh\necho '2.1.3 (Claude Code)'\n", 0o755);
