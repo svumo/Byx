@@ -178,6 +178,16 @@ test("the data folder is Byx Desktop's own, never a Server's %LOCALAPPDATA%\\byx
   assert.match(rust("engine.rs"), /join\("byx-desktop"\)/);
 });
 
+test("the .deb names a real Maintainer, not the 'github' Tauri takes from the identifier", () => {
+  // Tauri 2.12 writes the .deb Maintainer from Cargo.toml authors, then bundle.publisher, then the identifier's second part (config.schema.json "publisher")
+  const cargo = fs.readFileSync(path.join(tauri, "Cargo.toml"), "utf8");
+  const authors = /^authors = \["([^"]+)"\]/m.exec(cargo);
+  const maintainer = (authors && authors[1]) || conf.bundle.publisher;
+  assert.ok(maintainer, "Cargo.toml authors or bundle.publisher is set");
+  assert.notEqual(maintainer, conf.identifier.split(".")[1]);
+  assert.equal(maintainer, "svumo <svumo@users.noreply.github.com>");
+});
+
 test("packaging pre-strips the engine and starts it with the hook and the size flags (prestrip.js is the one list of flags)", () => {
   const P = require("../prestrip");
   const A = require("../desktop/scripts/assemble");

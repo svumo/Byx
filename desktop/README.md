@@ -92,8 +92,15 @@ node scripts/assemble.js
 npx tauri build --bundles deb,rpm
 ```
 
-The packages land in `src-tauri/target/release/bundle/deb/` and `.../rpm/`. The `.deb` is gzip; the release build repacks it with xz
-(`dpkg-deb -Zxz`) to get under 40 MB. Installed, the shell is `/usr/bin/byx-desktop` and node and the engine are under
+The packages land in `src-tauri/target/release/bundle/deb/` and `.../rpm/`. The `.deb` is gzip; the release build repacks it with xz to get
+under 40 MB. By hand, with `<deb>` the built package, `<out.deb>` the new one and `repack` a folder that does not exist yet:
+
+```
+dpkg-deb -R <deb> repack
+dpkg-deb --root-owner-group -Zxz -z9 --build repack <out.deb>
+```
+
+`ar t <out.deb>` then lists `data.tar.xz`. The `.deb`'s Maintainer is `authors` in `src-tauri/Cargo.toml`. Installed, the shell is `/usr/bin/byx-desktop` and node and the engine are under
 `/usr/lib/Byx Desktop/`.
 
 ## How it runs
