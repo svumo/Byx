@@ -161,6 +161,17 @@ test("the first-run sign-in screens are the login card, and count as signed out"
   assert.equal(isLoginScreen(null), false);
 });
 
+test("the setup and sign-in cards are Claude Code's own screens and keep its wording whatever cli is passed", () => {
+  for (const cli of ["copilot", "codex"]) {
+    for (const rows of [THEME, LOGIN, PASTE]) {
+      const mine = startupPrompt(rows, { cli }), claude = startupPrompt(rows);
+      assert.equal(mine.id, claude.id);
+      assert.equal(mine.title, claude.title, cli);
+      assert.equal(mine.message, claude.message, cli);
+    }
+  }
+});
+
 test("a chat stuck on first-run setup gets the setup card, then the login card once a text style is picked", () => {
   const r = rig(THEME);
   r.tick(); r.tick();
