@@ -1,5 +1,5 @@
 //! Linked Servers (spec 7, "Device pairing"): the shell links this computer to a Byx Server, holds its device key and gets its access tokens.
-//! The console asks for these through six Tauri commands (the only ones the window may call: capabilities/default.json, build.rs):
+//! The console asks for these through six Tauri commands (the only ones the window may call: capabilities/default.json, commands.in):
 //!
 //!   server_links()                         the Linked Servers, their states and this computer's default device name (no key, no token)
 //!   server_link_start(address, name)       a new key pair (in the OS keychain), then POST /api/devices/pair/start -> the short code both sides show
@@ -529,7 +529,8 @@ pub async fn server_unlink(state: Shared<'_>, origin: String) -> Result<Value, R
     blocking(&state, move |l| l.unlink(&origin)).await
 }
 
-/// The commands the window may call (build.rs lists the same names for the capability).
+/// The Linked Servers' share of policy::COMMANDS (commands.in lists the same names for the capability). Debug and test builds only, as that list is.
+#[cfg(any(debug_assertions, test))]
 pub const COMMANDS: [&str; 6] = ["server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink"];
 
 #[cfg(test)]
@@ -818,10 +819,10 @@ mod tests {
 
     #[test]
     fn the_commands_are_the_capabilitys() {
-        let build = include_str!("../build.rs");
+        let build = include_str!("../commands.in");
         let cap = include_str!("../capabilities/default.json");
         for c in COMMANDS {
-            assert!(build.contains(&format!("\"{c}\"")), "build.rs lists {c}");
+            assert!(build.contains(&format!("\"{c}\"")), "commands.in lists {c}");
             assert!(cap.contains(&format!("\"allow-{}\"", c.replace('_', "-"))), "the capability allows {c}");
         }
     }

@@ -323,6 +323,30 @@ fn context() -> tauri::Context<tauri::Wry> {
     ctx
 }
 
+/// Debug and test builds: the allow-list's copies agree. policy::COMMANDS is what the window may call, commands.in is what build.rs makes a
+/// permission for, and linked::COMMANDS are the Linked Servers' share. A drift stops a debug build at start and fails `cargo test`.
+#[cfg(any(debug_assertions, test))]
+fn check_command_list() {
+    fn sorted(list: &[&'static str]) -> Vec<&'static str> {
+        let mut v = list.to_vec();
+        v.sort_unstable();
+        v
+    }
+    const REGISTERED: &[&str] = include!("../commands.in");
+    assert_eq!(sorted(&policy::COMMANDS), sorted(REGISTERED), "policy::COMMANDS and the build.rs manifest (commands.in) differ");
+    for c in linked::COMMANDS {
+        assert!(policy::COMMANDS.contains(&c), "linked::COMMANDS has {c}, which policy::COMMANDS does not allow");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_allow_list_is_the_registered_one() {
+        super::check_command_list();
+    }
+}
+
 fn main() {
     // A chat's CLI opening a page (BROWSER and CHAT_MARKER, set for the engine's chats on Windows) starts this program with the address. A malformed
     // one is refused here. A good one is relayed: this program starts again as `OPEN_ARG <address>`, and that copy's single-instance hand-off below
@@ -357,7 +381,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--tray"])))
         // endpoint and public key from tauri.conf.json (plugins.updater); used from Rust only (update.rs), the window has no updater permission
         .plugin(tauri_plugin_updater::Builder::new().build())
-        // the allow-list: exactly policy::COMMANDS (build.rs and capabilities/default.json grant the same set; the server_* ones live in linked.rs)
+        // the allow-list: exactly policy::COMMANDS (commands.in and capabilities/default.json grant the same set; the server_* ones live in linked.rs)
         .invoke_handler(tauri::generate_handler![
             open_external,
             start_at_login,
@@ -377,6 +401,8 @@ fn main() {
             // (no engine, no tray), so this copy is primary for as short a time as possible and never becomes a second Byx
             #[cfg(windows)]
             if let Some(u) = open_url.as_deref() { std::process::exit(if shell_open(u) { 0 } else { 1 }); }
+            #[cfg(any(debug_assertions, test))]
+            check_command_list();
             let layout = engine::Layout::new(app.handle())?;
             // the Linked Servers' list sits beside the engine's data folder, not in it: the engine never reads it
             let links = Arc::new(linked::Linked::open(layout.root().to_path_buf()));

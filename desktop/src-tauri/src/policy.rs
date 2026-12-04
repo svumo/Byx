@@ -90,10 +90,12 @@ pub fn is_app_url(scheme: &str, host: Option<&str>) -> bool {
     matches!((scheme, host), ("tauri", Some("localhost")) | ("http", Some("tauri.localhost")) | ("https", Some("tauri.localhost")))
 }
 
-/// The commands the window may call (spec 6: one allow-list). build.rs generates a permission for each (AppManifest::commands), the main capability grants
+/// The commands the window may call (spec 6: one allow-list). Debug and test builds only: it is what the copies are checked against (main.rs
+/// check_command_list, the capability test below); a release build enforces the list through the permissions made at build time. build.rs generates a permission for each (AppManifest::commands), the main capability grants
 /// exactly these, and the isolation app (desktop/isolation) passes no other command name on. main.rs registers the same set.
 /// open_notify_settings: Settings › Notifications' button that opens the OS's own notification settings (notify_settings_url; a fixed address, no argument).
 /// The last six are the Linked Servers' (linked.rs): the list, pairing, its status, a 15-minute token, the 30-day re-confirm, unlink.
+#[cfg(any(debug_assertions, test))]
 pub const COMMANDS: [&str; 12] = ["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control", "open_notify_settings", "server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink"];
 
 /// What the window's own title bar may ask of its window (window_control; the window has no OS frame): the three buttons and dragging. Nothing else.
@@ -443,6 +445,18 @@ pub fn backoff(fails: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_capability_grants_exactly_the_allow_listed_commands() {
+        let cap: serde_json::Value = serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        let mut granted: Vec<String> = cap["permissions"].as_array().unwrap().iter()
+            .map(|p| p.as_str().unwrap().strip_prefix("allow-").expect("only grants of the app's own commands").replace('-', "_"))
+            .collect();
+        granted.sort();
+        let mut commands = COMMANDS.to_vec();
+        commands.sort_unstable();
+        assert_eq!(granted, commands);
+    }
 
     #[test]
     fn the_isolation_frame_is_the_only_frame_allowed() {

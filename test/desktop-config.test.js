@@ -58,12 +58,16 @@ test("the main window's capability grants no Tauri or plugin API, only Byx's own
   assert.equal(cap.remote, undefined, "no remote origin may call into the shell");
 });
 
-// The command allow-list (spec 6): the same names in policy.rs COMMANDS, build.rs's AppManifest, main.rs's generate_handler!, the capability and the isolation hook.
+// The command allow-list (spec 6): the same names in policy.rs COMMANDS, build.rs's AppManifest (commands.in), main.rs's generate_handler!, the capability and the isolation hook.
 test("the command allow-list is one list everywhere: policy.rs, build.rs, main.rs, the capability and the isolation hook", () => {
   const listOf = (src, re, what) => { const m = re.exec(src); assert.ok(m, what); return m[1].split(",").map((s) => s.trim().replace(/^"|"$/g, "")).filter(Boolean).sort(); };
   const policy = listOf(rust("policy.rs"), /pub const COMMANDS: \[&str; \d+\] = \[([^\]]*)\]/, "policy.rs COMMANDS");
   assert.deepEqual(policy, ["open_external", "open_notify_settings", "quit_app", "server_access_token", "server_link_start", "server_link_status", "server_links", "server_reconfirm", "server_unlink", "set_start_at_login", "start_at_login", "window_control"]);
-  assert.deepEqual(listOf(fs.readFileSync(path.join(tauri, "build.rs"), "utf8"), /\.commands\(&\[([^\]]*)\]\)/, "build.rs commands"), policy);
+  assert.deepEqual(listOf(fs.readFileSync(path.join(tauri, "commands.in"), "utf8"), /^&\[([^\]]*)\]/m, "commands.in"), policy);
+  const build = fs.readFileSync(path.join(tauri, "build.rs"), "utf8");
+  assert.match(build, /const APP_COMMANDS: &\[&str\] = include!\("commands\.in"\);/);
+  assert.match(build, /\.commands\(APP_COMMANDS\)/, "build.rs makes the permissions from that list");
+  assert.match(rust("main.rs"), /include!\("\.\.\/commands\.in"\)/, "and main.rs's debug check reads the same file");
   assert.deepEqual(listOf(rust("main.rs"), /generate_handler!\[([^\]]*)\]/, "main.rs generate_handler!").map((c) => c.replace(/^linked::/, "")).sort(), policy, "the server_* commands are linked.rs's");
   assert.deepEqual(listOf(rust("linked.rs"), /pub const COMMANDS: \[&str; \d+\] = \[([^\]]*)\]/, "linked.rs COMMANDS"), policy.filter((c) => c.startsWith("server_")));
   assert.deepEqual(cap.permissions.map((p) => p.replace(/^allow-/, "").replace(/-/g, "_")).sort(), policy);
