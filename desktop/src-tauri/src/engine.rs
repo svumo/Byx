@@ -100,8 +100,12 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(layout: Layout) -> std::io::Result<Engine> {
-        fs::create_dir_all(layout.root.join("data").join("logs"))?;
-        let log = LogFile::open(layout.log_file())?;
+        // main.rs ends the start with this error, so each step says what it tried and where (policy::fs_context)
+        let at = |action: &str, path: &Path, e: std::io::Error| std::io::Error::new(e.kind(), policy::fs_context(action, path, e));
+        let logs = layout.root.join("data").join("logs");
+        fs::create_dir_all(&logs).map_err(|e| at("could not create the data folder", &logs, e))?;
+        let log_file = layout.log_file();
+        let log = LogFile::open(log_file.clone()).map_err(|e| at("could not open the log file", &log_file, e))?;
         Ok(Engine { layout, state: Mutex::new(State::default()), changed: Condvar::new(), log: Arc::new(Mutex::new(log)) })
     }
 

@@ -203,6 +203,11 @@ pub fn mac_needs_lang(lang: Option<&str>, lc_all: Option<&str>, lc_ctype: Option
     [lang, lc_all, lc_ctype].iter().all(|v| v.map_or(true, |s| s.trim().is_empty()))
 }
 
+/// The words for a file step that failed at start: what was tried, the full path, then the OS's own error. A bare "Permission denied" names neither.
+pub fn fs_context(action: &str, path: &std::path::Path, err: impl std::fmt::Display) -> String {
+    format!("{action} {}: {err}", path.display())
+}
+
 /// Lowercase hex, for the per-launch secret.
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -456,6 +461,14 @@ mod tests {
         let mut commands = COMMANDS.to_vec();
         commands.sort_unstable();
         assert_eq!(granted, commands);
+    }
+
+    #[test]
+    fn a_failed_file_step_names_the_action_and_the_full_path() {
+        let path = std::path::Path::new("/srv/Byx Desktop/data/logs");
+        let m = fs_context("could not create the data folder", path, std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert!(m.starts_with("could not create the data folder /srv/Byx Desktop/data/logs: "), "{m}");
+        assert!(m.len() > "could not create the data folder /srv/Byx Desktop/data/logs: ".len(), "the OS's error follows: {m}");
     }
 
     #[test]
