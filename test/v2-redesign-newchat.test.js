@@ -93,7 +93,7 @@ test("isFirstRun and cliLine: the cards only on Desktop with no chats; the short
   assert.equal(F.cliLine(null), null);
 });
 
-test("cliLine state: Ready only when an account of that CLI is signed in (has who), or for claude a provider; else Sign in", async () => {
+test("cliLine state: Ready only when an account of that CLI is signed in (has who, or the engine's yes), or for claude a provider; else Sign in", async () => {
   const F = await imp("lib/firstRun.js");
   for (const kind of ["claude", "codex", "copilot"]) {
     const card = F.cliCards({ ok: true, clis: [{ kind, found: true }] })[0], other = kind === "claude" ? "codex" : "claude";
@@ -101,14 +101,17 @@ test("cliLine state: Ready only when an account of that CLI is signed in (has wh
     assert.equal(F.cliLine(card, [{ kind }, { kind, who: "" }]).state, "signin", kind + ": an account that is not signed in");
     assert.equal(F.cliLine(card, [{ kind: other, who: "you@example.com" }]).state, "signin", kind + ": another CLI's sign-in does not count");
     assert.equal(F.cliLine(card, [{ kind }, { kind, who: "you@example.com" }]).state, "ready", kind);
+    assert.equal(F.cliLine(card, [{ kind }, { kind, signedIn: true }]).state, "ready", kind + ": signed in with no email to show (Codex, a routed Claude folder)");
+    assert.equal(F.cliLine(card, [{ kind, signedIn: false }]).state, "signin", kind);
+    assert.equal(F.cliLine(card, [{ kind: other, signedIn: true }]).state, "signin", kind + ": another CLI's yes does not count");
     assert.equal(F.cliLine(card, [{ kind: "api" }]).state, kind === "claude" ? "ready" : "signin", kind + ": a provider runs in Claude Code only");
     assert.equal(F.cliLine(F.cliCards({ ok: true, clis: [{ kind, found: false }] })[0], [{ kind, who: "you@example.com" }]).state, "missing", kind);
   }
 });
 
 test("New chat's CLI list: Ready only for a signed-in CLI, else Sign in that opens Settings › Accounts; opening New chat again asks again", async (t) => {
-  let served = [{ id: "work", kind: "claude", who: "you@example.com" }, { id: "copilot", kind: "copilot" }];
-  const asked = withDom(t, { accounts: () => served, clis: { ok: true, clis: [{ kind: "claude", found: true, version: "2.4.1" }, { kind: "codex", found: false }, { kind: "copilot", found: true, version: "1.0.0" }] } });
+  let served = [{ id: "work", kind: "claude", who: "you@example.com" }, { id: "copilot", kind: "copilot" }, { id: "codex", kind: "codex", signedIn: true }];
+  const asked = withDom(t, { accounts: () => served, clis: { ok: true, clis: [{ kind: "claude", found: true, version: "2.4.1" }, { kind: "codex", found: true, version: "0.9.0" }, { kind: "copilot", found: true, version: "1.0.0" }] } });
   const A = await imp("lib/accounts.js");
   A.setAccounts(served); t.after(() => A.setAccounts([]));
   const state = { route: { dest: "sessions", id: null, draft: true, project: "" }, projects: PROJECTS, conn: "open", switching: false, machines: [], termsLoaded: true, v2terms: [] };
@@ -119,13 +122,14 @@ test("New chat's CLI list: Ready only for a signed-in CLI, else Sign in that ope
   document.body.append(nc.el); nc.update(state); await flush(); await flush();
   const rowOf = (name) => nc.el.querySelectorAll(".fr-short .li").find((r) => text(r).includes(name));
   assert.match(text(rowOf("Claude Code")), /Ready/);
+  assert.match(text(rowOf("OpenAI Codex CLI")), /Ready/, "a signed-in Codex, which has no email to show");
   assert.doesNotMatch(text(rowOf("GitHub Copilot CLI")), /Ready/);
   rowOf("GitHub Copilot CLI").querySelectorAll("button").find((b) => text(b) === "Sign in").click();
   assert.deepEqual(went, ["#/settings/accounts"]);
   const before = asked.filter((u) => /\/api\/v2\/clis/.test(u)).length;
   nc.update(state); await flush();
   assert.equal(asked.filter((u) => /\/api\/v2\/clis/.test(u)).length, before, "an update of the open screen does not ask again");
-  served = [served[0], { id: "copilot", kind: "copilot", who: "device-a-user" }];      // signed in while away
+  served = [served[0], { id: "copilot", kind: "copilot", who: "device-a-user" }, served[2]];      // signed in while away
   nc.hide(); nc.update(state); await flush(); await flush(); await flush();
   assert.match(text(rowOf("GitHub Copilot CLI")), /Ready/, "the new sign-in shows on the way back");
   const after = asked.filter((u) => /\/api\/v2\/clis/.test(u));
