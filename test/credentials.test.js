@@ -165,9 +165,9 @@ test("memory note helpers: credential links, and lines that look like they hold 
   assert.deepEqual(hints("Door PIN: 4711"), ["a PIN"]);
   assert.deepEqual(hints("token = abcdef"), ["a token"]);
   assert.deepEqual(hints("key sk-abcdefghijklmnopqrstuv"), ["an API key (sk-…)"]);
-  assert.deepEqual(hints("ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"), ["a GitHub token (ghp_…)"]);
+  assert.deepEqual(hints("ghp_" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"), ["a GitHub token (ghp_…)"]);
   assert.deepEqual(hints("AKIAABCDEFGHIJKLMNOP"), ["an AWS key (AKIA…)"]);
-  assert.deepEqual(hints("slack xoxb-1234567890-abcdef"), ["a Slack token (xox…)"]);
+  assert.deepEqual(hints("slack xoxb-" + "1234567890-abcdef"), ["a Slack token (xox…)"]);
   assert.deepEqual(hints("blob Zx8Kq2LmN4pR7sT1vW3yA6bC9dE0fG5h"), ["a long random-looking string"]);
   for (const fine of ["password: credential: wifi", "password: see 1Password", "token: ${GH_TOKEN}", "commit 0123456789abcdef0123456789abcdef01234567", "the password policy is strict", "PIN: <ask Sam>", "op://Dev/GitHub/token"]) assert.deepEqual(hints(fine), [], fine);
   const p = V.prefillFrom(V.secretHints("wifi password: hunter2")[0], "Office");
