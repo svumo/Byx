@@ -99,10 +99,16 @@ function checkConfig(c) {
 
 // ---- artefacts and latest.json -----------------------------------------------------------------------------------------------------------------
 
+/** Byx Setup (desktop/setup, Windows): the download for new people. Its name never changes, so releases/latest/download/Byx-Setup.exe keeps working.
+ *  Download only: no latest.json key and no .sig, since updates stay on the signed NSIS installer. */
+const SETUP_NAME = "Byx-Setup.exe";
+
 /** What one OS's build host makes: the file the bundler writes (matched in its bundle folder), the name it gets in the release (GitHub turns spaces
- *  into dots, so the names are fixed here), and the latest.json keys it serves (the updater looks up {os}-{arch}-{bundle}, then {os}-{arch}). */
+ *  into dots, so the names are fixed here), and the latest.json keys it serves (the updater looks up {os}-{arch}-{bundle}, then {os}-{arch}).
+ *  downloadOnly: not an updater artefact (no bundle folder either; buildScript builds it itself). */
 function artefacts(os, version, arch = "x86_64") {
-  if (os === "windows") return [{ os, dir: "nsis", match: "*_" + version + "_x64-setup.exe", name: "byx-desktop_" + version + "_x64-setup.exe", keys: ["windows-x86_64-nsis", "windows-x86_64"] }];
+  if (os === "windows") return [{ os, dir: "nsis", match: "*_" + version + "_x64-setup.exe", name: "byx-desktop_" + version + "_x64-setup.exe", keys: ["windows-x86_64-nsis", "windows-x86_64"] },
+    { os, name: SETUP_NAME, keys: [], downloadOnly: true }];
   if (os === "linux") return [
     { os, dir: "deb", match: "*_" + version + "_amd64.deb", name: "byx-desktop_" + version + "_amd64.deb", keys: ["linux-x86_64-deb"], repackXz: true },
     { os, dir: "rpm", match: "*-" + version + "-1.x86_64.rpm", name: "byx-desktop-" + version + "-1.x86_64.rpm", keys: ["linux-x86_64-rpm"] },
@@ -111,6 +117,8 @@ function artefacts(os, version, arch = "x86_64") {
   throw new Error("unknown OS " + os);
 }
 const allArtefacts = (cfg, version) => Object.entries(cfg.hosts).flatMap(([os, h]) => artefacts(os, version, h.arch));
+/** The ones the updater takes, and so the ones that are signed. */
+const signedArtefacts = (cfg, version) => allArtefacts(cfg, version).filter((a) => !a.downloadOnly);
 const assetUrl = (repo, version, name) => "https://github.com/" + repo + "/releases/download/v" + version + "/" + name;
 const updatesUrl = (repo) => "https://github.com/" + repo + "/releases/download/" + UPDATES_TAG + "/latest.json";
 
@@ -119,7 +127,7 @@ const updatesUrl = (repo) => "https://github.com/" + repo + "/releases/download/
 function buildManifest({ cfg, version, sigs, notes, date = new Date() }) {
   if (!parseVersion(version)) throw new Error("not a semver version: " + version);
   const platforms = {};
-  for (const a of allArtefacts(cfg, version)) {
+  for (const a of signedArtefacts(cfg, version)) {
     const signature = (sigs[a.name] || "").trim();
     if (!signature) throw new Error("no signature for " + a.name + ": latest.json must carry every platform before it is published");
     for (const k of a.keys) platforms[k] = { signature, url: assetUrl(cfg.repo, version, a.name) };
@@ -187,6 +195,20 @@ const winJoin = (...p) => p.join("\\");
 /** The build folder of one job on its host: <dir>/<job> (job: v<version>, or smoke-<version> for a smoke build). */
 const jobDir = (os, h, job) => (os === "windows" ? winJoin(h.dir, job) : h.dir + "/" + job);
 
+/** What Byx Desktop's NSIS installer writes into the install folder, counted from its inputs on the Windows build host after the NSIS build: the shell,
+ *  engine/, node/ and the notices (tauri.conf.json bundle.resources; the uninstaller NSIS adds is not counted). Byx Setup's progress bar measures
+ *  against it. desktop: the desktop folder; target: the cargo target folder. */
+function payloadManifest({ desktop, target, version }) {
+  let files = 0, bytes = 0;
+  const add = (p) => {
+    const s = fs.statSync(p);
+    if (s.isDirectory()) { for (const n of fs.readdirSync(p)) add(path.join(p, n)); return; }
+    files++; bytes += s.size;
+  };
+  for (const p of [path.join(target, "release", "byx-desktop.exe"), path.join(desktop, "engine-dist"), path.join(desktop, "node"), path.join(desktop, "THIRD_PARTY_NOTICES.md")]) add(p);
+  return { version, files, bytes };
+}
+
 /** The script one build host runs for a job: a fresh clone of ref, npm ci, scripts/assemble.js, tauri build with this OS's bundles (and the extra
  *  --config, a smoke build's endpoint), then the artefacts copied to <job>/release-out under their release names. Linux: the .deb is repacked with
  *  xz (Tauri 2.12 writes gzip, about 10 MB more; spec 11) BEFORE anything is signed, so the signature is made over the repacked file. */
@@ -211,11 +233,20 @@ function buildScript({ os, host, ref, gitUrl, job, version, arch, extraConfig })
       "npx tauri build --bundles " + bundles + (conf ? " --config " + psq(winJoin(d, "release-config.json")) : "") + "; Ok 'tauri build'",
       "New-Item -ItemType Directory -Force -Path " + psq(winJoin(d, "release-out")) + " | Out-Null",
     ];
-    for (const a of arts) {
+    for (const a of arts.filter((x) => !x.downloadOnly)) {
       L.push("$f = @(Get-ChildItem -Path " + psq(winJoin(target, "release", "bundle", a.dir)) + " -Filter " + psq(a.match) + ")");
       L.push("if ($f.Count -ne 1) { Write-Output ('FAILED: expected one ' + " + psq(a.match) + " + ', found ' + $f.Count); exit 1 }");
       L.push("Copy-Item -LiteralPath $f[0].FullName -Destination " + psq(winJoin(d, "release-out", a.name)) + " -ErrorAction Stop");
     }
+    // Byx Setup around the NSIS installer just built ($f): its manifest beside it, then Setup with both embedded (desktop/setup/src-tauri/build.rs)
+    // A smoke build (extraConfig) is the NSIS installer alone: it may be an older tag without desktop/setup.
+    if (!extraConfig) L.push(
+      "node " + psq(winJoin(d, "scripts", "release", "lib.js")) + " payload-manifest " + psq(winJoin(d, "desktop")) + " " + psq(target) + " " + psq(version) + " ($f[0].FullName + '.manifest.json'); Ok 'payload manifest'",
+      "$env:BYX_SETUP_PAYLOAD = $f[0].FullName",
+      "Set-Location -LiteralPath " + psq(winJoin(d, "desktop", "setup")),
+      "npm run build; Ok 'setup build'",
+      "Copy-Item -LiteralPath " + psq(winJoin(target, "release", "byx-setup.exe")) + " -Destination " + psq(winJoin(d, "release-out", SETUP_NAME)) + " -ErrorAction Stop",
+    );
     L.push("Get-ChildItem " + psq(winJoin(d, "release-out")) + " | ForEach-Object { Write-Output ('built ' + $_.Name + ' ' + $_.Length + ' bytes') }");
     return L.join("\n");
   }
@@ -297,7 +328,14 @@ const usesTestKey = (conf) => keyId(conf.plugins.updater.pubkey) === TEST_KEY_ID
 
 module.exports = {
   repoRoot, LOCAL_CONFIG, UPDATES_TAG, OSES, TEST_KEY_ID, tauriConfPath,
-  parseVersion, compareVersions, isNewer, versionBelow, loadConfig, checkConfig, artefacts, allArtefacts, assetUrl, updatesUrl,
+  SETUP_NAME, parseVersion, compareVersions, isNewer, versionBelow, loadConfig, checkConfig, artefacts, allArtefacts, signedArtefacts, payloadManifest, assetUrl, updatesUrl,
   buildManifest, manifestProblems, verifyUpdateSignature, keyId, readTauriConf, usesTestKey,
   jobDir, buildScript, sshArgv, scpRemote, cleanupScript, smokeFeed,
 };
+
+// the one step lib.js runs itself, on the Windows build host (buildScript): node lib.js payload-manifest <desktop> <cargo target> <version> <out file>
+if (require.main === module) {
+  const [step, desktop, target, version, out] = process.argv.slice(2);
+  if (step !== "payload-manifest" || !out) { console.error("usage: node scripts/release/lib.js payload-manifest <desktop> <target> <version> <out>"); process.exit(2); }
+  fs.writeFileSync(out, JSON.stringify(payloadManifest({ desktop, target, version })) + "\n");
+}

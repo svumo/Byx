@@ -1,0 +1,71 @@
+<!doctype html>
+<!-- Byx Setup's screens, after the approved prototype. setup.js shows one of them from the state the shell sends. Opened in a plain browser,
+     ?screen=welcome|installing|done|uninstall|removing|removed|error (and &theme=light|dark) shows a sample of each. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Byx Setup</title>
+<link rel="stylesheet" href="setup.css">
+</head>
+<body>
+<div class="win">
+  <header class="bar">
+    <span class="lockup"><svg width="20" height="20" viewBox="0 0 64 64" fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke="var(--mark-ring)" d="M43.57 48.11A19 19 0 1 1 43.57 15.89"/><path stroke="var(--mark-chev)" d="M31 22L49 32L31 42"/></svg>Byx</span>
+    <button class="close" id="close" type="button" aria-label="Close">✕</button>
+  </header>
+
+  <section class="body" data-screen="welcome" hidden>
+    <h1>Install Byx</h1>
+    <p class="lede">One home for all your coding-agent accounts: Claude Code, Copilot and Codex, with shared memory and projects.</p>
+    <div class="chips" id="chips"><span class="chip">claude</span><span class="chip">copilot</span><span class="chip">codex</span></div>
+    <label class="label" for="folder">Install location</label>
+    <div class="row"><input class="input" id="folder" spellcheck="false" autocomplete="off"><button class="btn btn--outline" id="browse" type="button">Browse</button></div>
+    <p class="note" id="note" role="alert" hidden></p>
+    <div class="actions"><button class="btn btn--primary" id="install" type="button">Install</button><span class="muted">Just for you — no admin prompt.</span><button class="link" id="remove-link" type="button" hidden>Remove Byx</button></div>
+  </section>
+
+  <section class="body" data-screen="working" hidden>
+    <h2 id="working-title">Installing Byx</h2>
+    <div class="steps" id="install-steps">
+      <div class="step"><span class="tag"></span>Unpack Byx Desktop</div>
+      <div class="step"><span class="tag"></span>Install the engine and Node 24</div>
+      <div class="step"><span class="tag"></span>Add the Start menu shortcut</div>
+      <div class="step"><span class="tag"></span>Register for updates</div>
+    </div>
+    <div class="steps" id="remove-steps">
+      <div class="step run"><span class="tag">[ .. ]</span>Remove Byx Desktop</div>
+      <div class="step wait" id="remove-data-step"><span class="tag">[    ]</span>Remove chats, memory and settings</div>
+    </div>
+    <div class="prow" id="prow"><div class="prog" id="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="fill" id="fill"></div></div><span class="pct" id="pct"></span></div>
+    <p class="detail" id="detail"></p>
+  </section>
+
+  <section class="body center" data-screen="done" hidden>
+    <div class="tick"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--accent-strong)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+    <h1 id="done-title">Byx is ready</h1>
+    <p class="lede" id="done-lede">Find it in the Start menu any time.</p>
+    <label class="check" id="login-row"><input type="checkbox" id="login"> Start Byx when I sign in</label>
+    <p class="note" id="done-note" role="alert" hidden></p>
+    <div class="actions"><button class="btn btn--primary" id="open" type="button">Open Byx</button><button class="btn btn--ghost" id="done-close" type="button">Close</button></div>
+  </section>
+
+  <section class="body" data-screen="uninstall" hidden>
+    <h1>Remove Byx?</h1>
+    <p class="lede">This removes Byx Desktop from this PC. Your coding CLIs, their sign-ins and your project folders are not touched.</p>
+    <label class="check check--apart"><input type="checkbox" id="remove-data"> Also remove Byx's chats, memory and settings on this PC</label>
+    <div class="actions"><button class="btn btn--primary" id="remove" type="button">Remove</button><button class="btn btn--ghost" id="cancel" type="button">Cancel</button></div>
+  </section>
+
+  <section class="body center" data-screen="error" hidden>
+    <div class="err" aria-hidden="true">!</div>
+    <h1 id="error-title">Byx wasn't installed</h1>
+    <p class="lede" id="cause"></p>
+    <div class="code" id="raw"></div>
+    <div class="actions"><button class="btn btn--primary" id="retry" type="button">Try again</button><button class="btn btn--ghost" id="copy" type="button">Copy details</button></div>
+  </section>
+
+  <footer class="foot"><span id="version"></span><span>github.com/svumo/Byx</span></footer>
+</div>
+<script src="setup.js"></script>
+</body>
+</html>

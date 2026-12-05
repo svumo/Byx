@@ -132,7 +132,8 @@ function buildOn(ctx, s, os, { ref, job, version, extraConfig }) {
   ctx.sh("build " + os + " on " + h.ssh + " (" + ref + (extraConfig ? ", smoke build " + version : "") + ")", L.sshArgv(os, h, script), { timeout: LONG, script });
   const d = L.jobDir(os, h, job), sep = os === "windows" ? "\\" : "/";
   ctx.step("make " + s.out, () => fs.mkdirSync(s.out, { recursive: true }));
-  const names = L.artefacts(os, version, h.arch).map((a) => a.name);
+  // a smoke build makes no download-only file (lib.js buildScript)
+  const names = L.artefacts(os, version, h.arch).filter((a) => !(extraConfig && a.downloadOnly)).map((a) => a.name);
   for (const n of names) ctx.sh("collect " + n, ["scp", "-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", L.scpRemote(os, h, d + sep + "release-out" + sep + n), path.join(s.out, n)], { timeout: LONG });
   const clean = L.cleanupScript(os, h, job);
   ctx.sh("remove the build folder on " + h.ssh, L.sshArgv(os, h, clean), { okToFail: true, script: clean });
@@ -167,7 +168,7 @@ function checkSigs(s, names) {
 }
 
 function sign(ctx, o, s) {
-  const names = L.allArtefacts(s.cfg, s.version).map((a) => a.name);
+  const names = L.signedArtefacts(s.cfg, s.version).map((a) => a.name);
   const key = (s.cfg.updateKey || {}).path;
   ctx.step("the update key: " + (key || "(updateKey.path in the release config)") + ", outside the repo or gitignored; this step is for the person, never an agent", () => {
     if (!key) throw new Error('set "updateKey": { "path": ... } in the release config (the offline key; RELEASING.md)');
@@ -181,28 +182,35 @@ function sign(ctx, o, s) {
   ctx.step("every .sig verifies with the pubkey in tauri.conf.json (" + L.keyId(s.conf.plugins.updater.pubkey) + ") and names version " + s.version, () => checkSigs(s, names));
 }
 
+/** Every file a release uploads, without latest.json and SHA256SUMS: each artefact, and its .sig when the updater takes it. */
+const artefactFiles = (s) => L.allArtefacts(s.cfg, s.version).flatMap((a) => (a.downloadOnly ? [a.name] : [a.name, a.name + ".sig"]));
+function checkDownloads(s) {
+  for (const a of L.allArtefacts(s.cfg, s.version)) if (a.downloadOnly && !fs.existsSync(path.join(s.out, a.name))) throw new Error("missing " + a.name + " (run build)");
+}
+
 function manifest(ctx, o, s) {
-  const arts = L.allArtefacts(s.cfg, s.version);
-  ctx.step("every artefact has a good signature", () => checkSigs(s, arts.map((a) => a.name)));
+  const arts = L.signedArtefacts(s.cfg, s.version);
+  ctx.step("every updater artefact has a good signature, and the download-only files are there", () => { checkSigs(s, arts.map((a) => a.name)); checkDownloads(s); });
   ctx.step("write " + path.join(s.out, "latest.json") + " (platforms: " + arts.flatMap((a) => a.keys).join(", ") + ") and SHA256SUMS", () => {
     const sigs = Object.fromEntries(arts.map((a) => [a.name, fs.readFileSync(path.join(s.out, a.name + ".sig"), "utf8")]));
     const m = L.buildManifest({ cfg: s.cfg, version: s.version, sigs });
     const p = L.manifestProblems(m, { cfg: s.cfg });
     if (p.length) throw new Error("latest.json: " + p.join("; "));
     fs.writeFileSync(path.join(s.out, "latest.json"), JSON.stringify(m, null, 2) + "\n");
-    const sums = arts.flatMap((a) => [a.name, a.name + ".sig"]).concat("latest.json").map((n) => sha256(path.join(s.out, n)) + "  " + n).join("\n") + "\n";
+    const sums = artefactFiles(s).concat("latest.json").map((n) => sha256(path.join(s.out, n)) + "  " + n).join("\n") + "\n";
     fs.writeFileSync(path.join(s.out, "SHA256SUMS"), sums);
     ctx.log(sums.replace(/^/gm, "     ").trimEnd());
   });
 }
 
-const releaseFiles = (s) => L.allArtefacts(s.cfg, s.version).flatMap((a) => [a.name, a.name + ".sig"]).concat("latest.json", "SHA256SUMS").map((n) => path.join(s.out, n));
+const releaseFiles = (s) => artefactFiles(s).concat("latest.json", "SHA256SUMS").map((n) => path.join(s.out, n));
 
 function prerelease(ctx, o, s) {
   refuseTestKey(ctx, o, s.conf, "prerelease");
   refuseRef(ctx, s, "prerelease");
   ctx.step("latest.json and every signature check out", () => {
-    checkSigs(s, L.allArtefacts(s.cfg, s.version).map((a) => a.name));
+    checkSigs(s, L.signedArtefacts(s.cfg, s.version).map((a) => a.name));
+    checkDownloads(s);
     const p = L.manifestProblems(JSON.parse(fs.readFileSync(path.join(s.out, "latest.json"), "utf8")), { cfg: s.cfg });
     if (p.length) throw new Error("latest.json: " + p.join("; "));
   });
@@ -245,6 +253,7 @@ const SMOKE_CHECKS = [
   "smoke-feed tampered: the offered update is refused on download (bad signature) and the app keeps running as it was",
   "smoke-feed good: 'Check for updates' offers " + "<version>" + ", installs it, and Byx starts again; the tray shows the new version",
   "After the update: the engine starts, a Local session opens in a folder and runs one prompt in its CLI",
+  "Windows: with the smoke build installed into a folder of your own choosing, as Byx-Setup.exe installs it (<installer> /S /D=<folder>), the passive update stayed in that folder (the Start menu opens it, and no second copy appeared)",
   "Installer size under 40 MB; idle memory and CPU still meet the M2 targets on the installed build",
 ];
 
@@ -274,7 +283,7 @@ function promote(ctx, o, s) {
     if (r.version !== s.version || r.latestSha256 !== sha256(latest) || r.passed.length !== SMOKE_CHECKS.length) throw new Error("smoke.json is for another latest.json (or incomplete): run the smoke step again");
   });
   ctx.step("latest.json and every signature check out", () => {
-    checkSigs(s, L.allArtefacts(s.cfg, s.version).map((a) => a.name));
+    checkSigs(s, L.signedArtefacts(s.cfg, s.version).map((a) => a.name));
     const p = L.manifestProblems(JSON.parse(fs.readFileSync(latest, "utf8")), { cfg: s.cfg });
     if (p.length) throw new Error("latest.json: " + p.join("; "));
   });

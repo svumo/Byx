@@ -16,6 +16,10 @@ _Avoid_: Backend, daemon, sidecar
 The installable app for Windows, macOS and Linux. It holds a Byx engine of its own, so it works without any Server and can also link to Servers.
 _Avoid_: Desktop client, thick client, harness
 
+**Byx Setup**:
+The Windows program a new user downloads (`Byx-Setup.exe`) to install, reinstall or remove Byx Desktop. It shows Byx's own screens and runs Byx Desktop's NSIS installer silently underneath; updates do not go through it.
+_Avoid_: Wizard, bootstrapper, updater
+
 **Linked Server**:
 A Server that a Byx Desktop has been paired with and can open.
 _Avoid_: Remote, tenant, connection

@@ -148,6 +148,59 @@ test("the build scripts: PowerShell over -EncodedCommand on Windows, xz repack o
   assert.equal(L.scpRemote("windows", HOSTS.windows, "C:\\wt\\rel\\x.exe"), "build-win:C:/wt/rel/x.exe");
 });
 
+test("artefacts(windows) has a download-only Byx-Setup.exe and latest.json has no Setup key", () => {
+  const arts = L.artefacts("windows", "1.4.0"), setup = arts.find((a) => a.name === "Byx-Setup.exe");
+  assert.ok(setup, "a fixed name, so releases/latest/download/Byx-Setup.exe always works");
+  assert.deepEqual(setup.keys, [], "download only: the updater never takes it");
+  assert.equal(setup.downloadOnly, true);
+  assert.deepEqual(L.signedArtefacts(CFG, "1.4.0").map((a) => a.name), ["byx-desktop_1.4.0_x64-setup.exe", "byx-desktop_1.4.0_amd64.deb", "byx-desktop-1.4.0-1.x86_64.rpm"]);
+  const sigs = Object.fromEntries(L.signedArtefacts(CFG, "1.4.0").map((a) => [a.name, "c2ln"]));
+  const m = L.buildManifest({ cfg: CFG, version: "1.4.0", sigs });
+  assert.deepEqual(L.manifestProblems(m, { cfg: CFG }), []);
+  assert.doesNotMatch(JSON.stringify(m), /Byx-Setup/i);
+});
+
+test("the Windows build makes the NSIS installer first, then the payload manifest, then Byx Setup around that fresh installer", () => {
+  const win = L.buildScript({ os: "windows", host: HOSTS.windows, ref: "v1.4.0", gitUrl: CFG.gitUrl, job: "v1.4.0", version: "1.4.0" });
+  const at = (re) => { const m = re.exec(win); assert.ok(m, String(re)); return m.index; };
+  const order = [/npx tauri build --bundles nsis; Ok 'tauri build'/, /lib\.js' payload-manifest .*; Ok 'payload manifest'/, /\$env:BYX_SETUP_PAYLOAD = \$f\[0\]\.FullName/, /npm run build; Ok 'setup build'/, /release-out\\Byx-Setup\.exe'/].map(at);
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  assert.match(win, /payload-manifest .* \(\$f\[0\]\.FullName \+ '\.manifest\.json'\)/);
+  for (const os of ["linux", "macos"]) assert.doesNotMatch(L.buildScript({ os, host: { ssh: "b", dir: "/srv/rel" }, ref: "v1.4.0", gitUrl: CFG.gitUrl, job: "v1.4.0", version: "1.4.0" }), /setup-payload|Byx-Setup|BYX_SETUP/);
+});
+
+test("a smoke build is the NSIS installer alone: an older tag may have no Byx Setup", () => {
+  const smoke = L.buildScript({ os: "windows", host: HOSTS.windows, ref: "v1.3.0", gitUrl: CFG.gitUrl, job: "smoke-1.3.0", version: "1.3.0", extraConfig: { plugins: { updater: { endpoints: ["https://x/y"] } } } });
+  assert.doesNotMatch(smoke, /setup-payload|payload-manifest|Byx-Setup|BYX_SETUP|desktop\\setup/);
+});
+
+test("the payload manifest counts what the NSIS installer puts in the install folder", (t) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "byx-payload-")); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  const put = (rel, n) => { const f = path.join(d, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, Buffer.alloc(n)); };
+  put("desktop/engine-dist/server.js", 10); put("desktop/engine-dist/src/a/b.ts", 20); put("desktop/node/node.exe", 300); put("desktop/THIRD_PARTY_NOTICES.md", 4);
+  put("target/release/byx-desktop.exe", 1000); put("target/release/byx-setup.exe", 7);
+  assert.deepEqual(L.payloadManifest({ desktop: path.join(d, "desktop"), target: path.join(d, "target"), version: "1.4.0" }), { version: "1.4.0", files: 5, bytes: 1334 });
+  fs.rmSync(path.join(d, "desktop", "node"), { recursive: true });
+  assert.throws(() => L.payloadManifest({ desktop: path.join(d, "desktop"), target: path.join(d, "target"), version: "1.4.0" }), /node/);
+});
+
+test("Byx Setup is listed in SHA256SUMS and the release, with no .sig", (t) => {
+  const k = keypair();
+  const conf = { version: "../../package.json", plugins: { updater: { pubkey: k.pub, endpoints: [L.updatesUrl("svumo/releases-repo")] } } };
+  const r = rig(t, { conf });
+  signedRelease(r, k);
+  assert.ok(!fs.existsSync(path.join(r.out, "Byx-Setup.exe.sig")));
+  assert.equal(r.run(["manifest", "--run"]), 0, r.errs.join("\n"));
+  const sums = fs.readFileSync(path.join(r.out, "SHA256SUMS"), "utf8");
+  assert.match(sums, /^[0-9a-f]{64} {2}Byx-Setup\.exe$/m);
+  assert.doesNotMatch(sums, /Byx-Setup\.exe\.sig/);
+  const spawn = (cmd, args) => { r.calls.push([cmd, ...args]); return { status: args[1] === "view" ? 1 : 0, stdout: "" }; };
+  assert.equal(r.run(["prerelease", "--run"], { spawn }), 0, r.errs.join("\n"));
+  const create = r.calls.find((c) => c[2] === "create");
+  assert.ok(create.includes(path.join(r.out, "Byx-Setup.exe")));
+  assert.ok(!create.includes(path.join(r.out, "Byx-Setup.exe.sig")));
+});
+
 // ---- the command line ----
 
 function rig(t, { conf } = {}) {
@@ -211,7 +264,7 @@ function signedRelease(r, k) {
   for (const a of L.allArtefacts(CFG, "1.4.0")) {
     const data = crypto.randomBytes(512);
     fs.writeFileSync(path.join(r.out, a.name), data);
-    fs.writeFileSync(path.join(r.out, a.name + ".sig"), k.sign(data, "1.4.0"));
+    if (!a.downloadOnly) fs.writeFileSync(path.join(r.out, a.name + ".sig"), k.sign(data, "1.4.0"));
   }
   fs.writeFileSync(path.join(r.out, "built-from.json"), JSON.stringify({ windows: "v1.4.0", linux: "v1.4.0" }));
 }

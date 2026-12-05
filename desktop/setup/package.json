@@ -1,0 +1,9 @@
+{
+  "name": "byx-setup",
+  "private": true,
+  "description": "Byx Setup: the Windows installer in front of Byx Desktop's NSIS installer. Build steps in ../README.md.",
+  "license": "MIT",
+  "scripts": {
+    "build": "tauri build --no-bundle"
+  }
+}

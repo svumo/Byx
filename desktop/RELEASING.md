@@ -67,8 +67,8 @@ first; these scripts never create a tag.
 | Step | Where | What |
 |---|---|---|
 | `prep --run` | this checkout, at the tag | clean tree, tag here and on origin, one version in package.json and Cargo.toml, the updater endpoint is the feed, the pubkey is not the TEST key, typecheck, `npm test`, `web:check` |
-| `build all --run` | each build host over ssh | fresh clone of the tag, `npm ci`, `scripts/assemble.js`, `tauri build` (Windows NSIS; Linux deb + rpm; macOS app), artefacts copied into `local/release/<version>/` under fixed names, the host folder removed. Prints each file's sha256 and size. |
-| `sign --run` | the key machine (the person, never an agent) | `tauri signer sign --app-version <version>` for every artefact (asks for the key password, or reads `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), then every `.sig` is checked against the pubkey in tauri.conf.json and for the version it names |
+| `build all --run` | each build host over ssh | fresh clone of the tag, `npm ci`, `scripts/assemble.js`, `tauri build` (Windows NSIS, then `Byx-Setup.exe` around it; Linux deb + rpm; macOS app), artefacts copied into `local/release/<version>/` under fixed names, the host folder removed. Prints each file's sha256 and size. |
+| `sign --run` | the key machine (the person, never an agent) | `tauri signer sign --app-version <version>` for every updater artefact (not `Byx-Setup.exe`; asks for the key password, or reads `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), then every `.sig` is checked against the pubkey in tauri.conf.json and for the version it names |
 | `manifest --run` | anywhere | `latest.json` with every platform, and `SHA256SUMS` |
 | `prerelease --run` | anywhere with `gh` | a **pre-release** "Byx Desktop Preview <version>" in the releases repo, under the shared tag name, with the artefacts, `.sig` files, `latest.json` and `SHA256SUMS`. Refuses if the tag already has a release. Nobody's app sees it yet. |
 | smoke test | a test machine | below |
@@ -81,6 +81,24 @@ changes the file, so it must happen **before** signing, which is the order here 
 
 **Windows code signing** (when a certificate is chosen): it must run inside `tauri build` (`bundle.windows.signCommand`), because Tauri patches the
 bundle type into the exe and that would break a signature added afterwards. The update signature (`sign`) is separate and stays.
+
+## Byx Setup (Windows)
+
+`Byx-Setup.exe` is the file a new Windows user downloads: a small branded window (`desktop/setup/`) in front of the NSIS installer, which it carries
+inside and runs silently ([ADR 0001](../docs/adr/0001-byx-setup-wraps-nsis.md)). The NSIS installer stays the install engine and the updater
+artefact, so `latest.json`, signing and the passive update are as before.
+
+- **How it is built** (the `build windows` step): the NSIS bundle first; then `node scripts/release/lib.js payload-manifest` counts what that installer
+  puts in the install folder and writes `<installer>.manifest.json` beside it (Setup's progress bar measures against it); then `desktop/setup` is
+  built with `BYX_SETUP_PAYLOAD` set to the full path of that fresh installer, which `build.rs` embeds with the manifest. The result is copied into
+  the release as `Byx-Setup.exe`.
+- **Download only.** The name never changes, so `releases/latest/download/Byx-Setup.exe` keeps working. It has no `latest.json` key and no `.sig`;
+  it is listed in `SHA256SUMS` and in the build step's size report. Expect it to be about the NSIS installer plus a few MB.
+- **Unsigned for now.** Windows SmartScreen shows "Windows protected your PC": check the file's SHA-256 against `SHA256SUMS`
+  (`Get-FileHash .\Byx-Setup.exe` in PowerShell), then choose **More info**, **Run anyway**. Smart App Control, where it is on, blocks unsigned
+  files outright.
+- **No crate notices yet.** `THIRD_PARTY_NOTICES.md` is made from `desktop/`'s lock files; Setup's own crates are not in it, and Setup has no
+  committed `Cargo.lock` until its first build. Both are owed before a public release.
 
 ## Linux updates
 
@@ -126,6 +144,12 @@ It is never published.
 6. `smoke-feed good --run`: offered, installs, Byx starts again as <version>.
 7. After the update: the engine starts, a Local session runs one prompt in its CLI; installer under 40 MB; idle memory and CPU still meet the M2
    targets on the installed build.
+   - **Windows, a folder of its own.** On a throwaway machine, install the smoke build into a folder other than the default, as Byx Setup does it
+     (`<installer> /S /D=<folder>`; smoke builds have no `Byx-Setup.exe`), then run steps 6 and 7: the passive update must stay in that folder (the
+     Start menu opens it, Apps & Features still lists one Byx Desktop, nothing new appears elsewhere).
+   - **Byx Setup itself**, on the candidate: a fresh install with the default folder, Open Byx, start at sign-in shows as on in the tray; running it
+     again offers Reinstall and Remove Byx; with Byx running it says to close it from the tray; Remove keeps `%LOCALAPPDATA%\Byx Desktop` unless
+     the box is ticked.
 8. `smoke --run` asks each check in turn (type `yes`); one `no` stops it. It writes `smoke.json` with the sha256 of this `latest.json`, which
    `promote` requires. A failed check means a new version, never a re-promote of a fixed-up file.
 

@@ -12,6 +12,7 @@ console the engine's address and per-launch secret; the shell keeps a connection
 | Path | What |
 |---|---|
 | `package.json` | the pinned Tauri CLI and the build scripts |
+| `setup/` | Byx Setup, the Windows installer new users download (`Byx-Setup.exe`), a small Tauri app of its own: see "Byx Setup (Windows)" |
 | `scripts/assemble.js` | makes `engine-dist/` (the engine's runtime files, production dependencies, no `.pdb`, the pre-stripped `.ts` cache from `prestrip.js`, `desktop-engine.json` with the node flags) and `node/` (the node running the script) |
 | `src-tauri/src/main.rs` | window (with the console's engine hand-off), tray, Quit and its question, start at login, the window's commands, single instance, native notifications |
 | `src-tauri/src/engine.rs` | spawning and supervising the engine |
@@ -37,6 +38,48 @@ npm run build          # node scripts/assemble.js, then tauri build
 The installer lands in `src-tauri/target/release/bundle/nsis/` (or under `$CARGO_TARGET_DIR` when that is set). The first build compiles
 every crate and takes several minutes. `cargo test` in `src-tauri/` runs the shell's unit tests; `npm test` at the repo root checks
 `tauri.conf.json` and the capability (`test/desktop-config.test.js`).
+
+## Byx Setup (Windows)
+
+`Byx-Setup.exe` shows Byx's own install, remove and error screens and runs Byx Desktop's NSIS installer silently underneath. Windows only. Its rules
+(screens, folders, progress, causes, data removal) are `setup/src-tauri/src/model.rs`, which has no Tauri or Windows call; `cargo test` in
+`setup/src-tauri/` runs its unit tests. `win.rs` does the Windows calls, `main.rs` the window and its six commands, `setup/ui/` the screens (the two
+fonts are copied in at build time), `setup/isolation/` the isolation app. `npm test` at the repo root checks the config, the capability and the
+screens (`test/desktop-setup.test.js`).
+
+A dev build, after `npm ci` in `desktop/`:
+
+```
+cd desktop/setup
+npm run build
+```
+
+It holds no installer, so it opens on a "no payload" error. To get one that installs, build the NSIS installer first (above), then, from the repo
+root in PowerShell:
+
+```
+$nsis = (Resolve-Path "desktop\src-tauri\target\release\bundle\nsis\*-setup.exe").Path
+$version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+node scripts/release/lib.js payload-manifest desktop desktop\src-tauri\target $version "$nsis.manifest.json"
+$env:BYX_SETUP_PAYLOAD = $nsis
+cd desktop\setup
+npm run build          # target: src-tauri\target\release\byx-setup.exe
+```
+
+The screens can also be looked at without building: open `setup/ui/index.html` in a browser with `?screen=welcome` (or `installing`, `done`,
+`uninstall`, `removing`, `removed`, `error`) and `&theme=light` or `dark` (the fonts show once a build has copied them).
+
+- **Arguments:** none installs, `--uninstall` opens the Remove screen, anything else is an error. There is no silent or automation flag: a person
+  clicks.
+- **Folder:** `%LOCALAPPDATA%\Programs\Byx` by default. When Byx Desktop is already installed, its folder is used and can't be changed (Reinstall,
+  or Remove Byx), and a newer installed version is never replaced. Refused: the two data folders (`%LOCALAPPDATA%\byx`, a Server's, and
+  `%LOCALAPPDATA%\Byx Desktop`), a drive root, Program Files and Windows, and a non-empty folder that is not a Byx install.
+- **Running Byx:** Setup never closes it. While any `byx-desktop.exe` of yours runs (the installer's silent mode closes by name), install and remove
+  stop with "Byx is still running. Close it from the tray, then try again."
+- **Data removal:** only with the box ticked, and only `%LOCALAPPDATA%\Byx Desktop`. It must be a real folder (no junction or symlink) inside
+  `%LOCALAPPDATA%`, and must not be or contain `%LOCALAPPDATA%\byx`, `.claude`, `.codex`, `.copilot` or a project folder; otherwise it is kept and
+  Setup says why.
+- **Apps & Features** keeps the stock NSIS uninstaller; Byx Desktop itself has no uninstall command.
 
 ## Build (macOS)
 
