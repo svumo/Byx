@@ -14,6 +14,7 @@ import { modeItems } from "../lib/termControls.js";
 import { projColor, chatDot } from "../lib/projColor.js";
 import { LOCAL_ID, whereOptions } from "../lib/machines.js";
 import { winMeta } from "../lib/mux.js";
+import { pendingFirst } from "../lib/termData.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 let open = null;
@@ -117,15 +118,16 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
         return;
       }
       const issue = projects.length ? folderIssue(folder, projects) : ""; if (issue) { say("err", issue); return; }
-      const t = tracker.begin(); if (t.busy) return;
+      const t = tracker.begin({ text }); if (t.busy) return;
       let out; try { out = newChatMessage({ text, name: name || "New chat", account, kind, project: folder, model, plan: mode === "plan", permission: perm, rid: t.rid }); } catch (e) { tracker.abort(); say("err", e.message); return; }
       wantBeside = b; lock(true); say("", "Starting…");
       timer = setTimeout(() => { if (tracker.expire()) fail("The server did not answer. Check the sidebar: the chat may have been started."); }, 20500);
       if (!ws.send(out)) { tracker.abort(); fail("Not connected to the server. Try again in a moment."); }
     }
     const offOk = bus.on("v2_term_created", (m) => {
-      if (!tracker.claim(m)) return;
+      const w = tracker.claim(m); if (!w) return;
       const id = m.terminal && m.terminal.id; if (!id) { fail("The server did not say which chat it started"); return; }
+      pendingFirst.park(id, { text: w.text });
       close(false); onStarted(id, wantBeside);
     });
     const offErr = bus.on("v2_term_error", (m) => { if (tracker.failure(m)) fail(m.error || "Could not start the chat"); });
