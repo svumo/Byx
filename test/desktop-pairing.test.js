@@ -9,7 +9,7 @@
 // the location tag, a "needs you" toast from its own state events, New chat there, an ssh host refused with what works instead, the Sync choice, Revoke.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("fs"), path = require("path"), http = require("http");
+const fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
 const { pathToFileURL } = require("url");
 const { WebSocket: NodeWs } = require("ws");
 const { hotp } = require("../stepup");
@@ -23,6 +23,8 @@ const load = (f) => import(pathToFileURL(path.join(LIB, f)).href);
 const ORIGIN = "https://byx.example.ts.net", APP = "http://tauri.localhost";
 const DESK = { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.3.3.3" };      // the Desktop's machine: d-100-3-3-3 (helpers/whois-stub.js)
 const J = { "content-type": "application/json", "x-byx": "1" };
+// The linked machine's id is the address's first label ("byx"); its name is the one the Server's hello gives: this computer's host name, first label (server.js).
+const NAME = os.hostname().split(".")[0].slice(0, 60), NAME_RE = NAME.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 async function freshCode(s) {
   const step = (s.lastStep || 0) + 1;
@@ -134,7 +136,7 @@ test("Desktop: the 30-day re-confirm with a fresh code from the Server's authent
   pr.start(() => {}); await pr.refresh();
   const m = pr.machines()[0];
   assert.equal(m.reconfirm, true, "30 days have passed"); assert.equal(m.status, "offline");
-  assert.match(L.linkText(m), /fresh code from byx's authenticator/);
+  assert.match(L.linkText(m), new RegExp("fresh code from " + NAME_RE + "'s authenticator"));
   await assert.rejects(pr.reconfirm(ORIGIN, "000000"), (e) => e.code === "fresh_code_required", "a wrong code");
   assert.equal(fake.keys.get(ORIGIN), dev, "a wrong code keeps the link");
   await pr.reconfirm(ORIGIN, await freshCode(s));
@@ -198,7 +200,7 @@ test("Desktop: the Server switching store on a real Linked Server: its chats by 
   store.start();
   const on = () => M.machineOf(list, "byx");
   await waitFor(() => on() && on().status === "connected" && on().projects.length, 15000);
-  assert.deepEqual([on().name, on().level, on().sshHosts, on().projects, on().chats], ["byx", P.PROTOCOL_LEVEL, ["gpu-box"], ["app"], []], "connected over its socket: its SSH hosts and projects, no chats yet");
+  assert.deepEqual([on().name, on().level, on().sshHosts, on().projects, on().chats], [NAME, P.PROTOCOL_LEVEL, ["gpu-box"], ["app"], []], "connected over its socket: its SSH hosts and projects, no chats yet");
   assert.equal(M.startRefusal(on()), "", "a connected Server can start a chat");
 
   // New chat there, in its project "app" (by name): the Server starts it, the store lists it as a remote chat in that project with the Server's location tag
@@ -208,16 +210,16 @@ test("Desktop: the Server switching store on a real Linked Server: its chats by 
   const onServer = (await s.req("GET", "/api/terminals")).json.terminals.find((x) => x.id === term);
   assert.ok(onServer && onServer.cwd === path.join(s.home, "projects", "app"), "the chat runs on the Server, in its own project folder");
   const row = M.remoteRows(list).find((r) => r.id === started.id);
-  assert.deepEqual([row.project, row.loc.name, row.loc.reach], ["app", "byx", true], "grouped by its project, tagged with its machine");
+  assert.deepEqual([row.project, row.loc.name, row.loc.reach], ["app", NAME, true], "grouped by its project, tagged with its machine");
   // its own state events: the chat asks for a permission, so it needs you, and the store hands that over once as a toast
   await waitFor(() => toasts.some((x) => x.chat.id === started.id), 30000);
   assert.equal(M.needsCount(on()), 1); assert.equal(toasts.filter((x) => x.chat.id === started.id).length, 1, "one toast for one needs-you");
   // a folder that is not one of its projects is refused here, nothing sent
-  assert.match((await store.startChat("byx", { project: "elsewhere" })).error, /not a project on byx/);
+  assert.match((await store.startChat("byx", { project: "elsewhere" })).error, new RegExp("not a project on " + NAME_RE));
   // the ssh host: refused with what works instead, and nothing reaches the Server
   const before = (await s.req("GET", "/api/terminals")).json.terminals.length;
   const ssh = await store.startChat("byx", { ssh: "gpu-box" });
-  assert.equal(ssh.ok, false); assert.match(ssh.error, /can't start a chat on its SSH host gpu-box: .*New session \(where: byx\)/);
+  assert.equal(ssh.ok, false); assert.match(ssh.error, new RegExp("can't start a chat on its SSH host gpu-box: .*New session \\(where: " + NAME_RE + "\\)"));
   assert.equal((await s.req("GET", "/api/terminals")).json.terminals.length, before);
 
   // the Sync choice: kept per Server once the dialog was answered (Sync itself is M6: on, but nothing is copied yet)

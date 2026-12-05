@@ -11,7 +11,7 @@ const PLAT = require("../src/platform/index.ts");
 const { runOnce, startServer, startDesktop, request, ID, LAUNCH_SECRET } = require("./helpers/server");
 require("./helpers/chrome-dir");      // a server this file starts must never resolve the real Chrome profiles (test-chrome-dir.test.js)
 
-const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "byx-prof-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
+const tmp = (t) => { const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "byx-prof-"))); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 
 test("profileOf: unset, empty or server is a Server; desktop is the Desktop engine; anything else is refused", () => {
   assert.deepEqual(PROFILES, ["server", "desktop"]);
@@ -109,7 +109,8 @@ test("tmux: on by default for the desktop profile (Linux, macOS), never on Windo
   assert.equal(TX.tmuxWanted({ BYX_PROFILE: "desktop" }, "win32").on, false);
   assert.equal(TX.tmuxWanted({ BYX_PROFILE: "desktop", BYX_TMUX: "0" }, "linux").on, false, "BYX_TMUX=0 still wins");
   assert.ok(!TX.serverProfile({ BYX_PROFILE: "desktop" }), "serverProfile keeps its meaning: no systemd scope, no service memory limits");
-  const d = tmp(t), mk = (env, socket, dataDir = path.join(d, String(Math.random()).slice(2))) => TX.createTmux({ bin: "/nonexistent/tmux", dataDir, socket, env, log: () => {}, platform: "linux" }).socket;
+  let n = 0;      // short data folder names: <data>/tmux has to fit a socket path even below macOS's long temp folder (/private/var/folders/...)
+  const d = tmp(t), mk = (env, socket, dataDir = path.join(d, "d" + ++n)) => TX.createTmux({ bin: "/nonexistent/tmux", dataDir, socket, env, log: () => {}, platform: "linux" }).socket;
   assert.equal(mk({}), "byx", "a Server: the socket it always had");
   assert.equal(mk({ BYX_PROFILE: "server" }), "byx");
   assert.equal(mk({ BYX_PROFILE: "desktop" }), "byx-desktop", "a Desktop never sees a Server's sessions on the same machine");

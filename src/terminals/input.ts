@@ -39,6 +39,7 @@ const DOWN = "\x1b[B", UP = "\x1b[A";
 const SWITCH_WAIT_MS = 3000, SWITCH_POLL_MS = 50, SWITCH_MAX_KEYS = 20;
 
 const HOLD_MAX_MS = 60 * 60000;      // waitReady: the longest a queued message waits for the person to answer a question on the screen
+const SIGNIN_LAG_MS = 3000;          // waitReady: how long the signed-out mark may outlast the first-run sign-in screen (it is read off the screen by a later poll)
 // does the input box (inputBox) hold the pasted text: Claude Code's "[Pasted text #1 +n lines]" placeholder, or the start or the end of the text itself
 const holds = (box: string | null, head: string, tail: string): boolean => !!box && (PASTED.test(box) || (!!head && box.includes(head)) || (!!tail && box.includes(tail)));
 
@@ -155,15 +156,19 @@ export function createInput(d: InputDeps) {
     try { await waitLoop(t, timeoutMs, signal, autoTrust); } finally { t.waitingReady = Math.max(0, (t.waitingReady || 1) - 1); }
   }
   async function waitLoop(t: Term, timeoutMs: number, signal: AbortSignal | undefined, autoTrust: boolean): Promise<void> {
-    let end = Date.now() + timeoutMs, wasHeld: string | null = null, heldSince = 0; const a = d.agentOf(t);
+    let end = Date.now() + timeoutMs, wasHeld: string | null = null, heldSince = 0, signInAt = 0; const a = d.agentOf(t);
     for (;;) {
       if (signal && signal.aborted) throw signal.reason instanceof Error ? signal.reason : fail("aborted");
       if (t.killed) throw fail("terminal is not running");      // stopped (Fleet, a restart, Byx going away) while it waited
       if (!t.p) throw fail(t.status === "stopped" ? "terminal is not running" : a.label + " exited while starting (code " + t.exitCode + ")", { code: "exited" });
       d.pollEvents(t);
       // signed out: fail now, except on Claude Code's first-run sign-in screen (a startup prompt, before any session), where the message waits like it does for
-      // any other startup question and is typed once the person has signed in in the Terminal tab
-      if (t.needsLogin && !firstRunSignIn(t)) throw fail(a.notLoggedMsg(t), { code: "not_logged_in", noRetry: true });
+      // any other startup question and is typed once the person has signed in in the Terminal tab. Just after that screen goes (or the session starts) the mark is
+      // still the old one until the poll reads the screen again, so it gets SIGNIN_LAG_MS to drop before the message fails. While that window is open and the mark is
+      // still up, nothing else is looked at and nothing is typed (the chat may really be signed out), and the wait does not count toward timeoutMs.
+      if (firstRunSignIn(t)) signInAt = Date.now();
+      else if (t.needsLogin && Date.now() - signInAt >= SIGNIN_LAG_MS) throw fail(a.notLoggedMsg(t), { code: "not_logged_in", noRetry: true });
+      else if (t.needsLogin) { end = Date.now() + timeoutMs; await sleep(100); continue; }
       const held = heldBy(t);
       if (held !== wasHeld) { log("terminal " + t.id + (held ? ": waiting for the person to answer \"" + held.slice(0, 120) + "\" in the terminal before typing the message" : ": the question is gone, carrying on")); wasHeld = held; }
       if (held) {

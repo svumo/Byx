@@ -542,6 +542,9 @@ mod tests {
 
     static CLOCK: AtomicU64 = AtomicU64::new(1_000_000);
     fn clock() -> u64 { CLOCK.load(Ordering::SeqCst) }
+    // One clock for the whole module, and tests run in parallel: a test that reads or moves it holds this, or another's fetch_add expires its token halfway.
+    static CLOCK_LOCK: Mutex<()> = Mutex::new(());
+    fn hold_clock() -> std::sync::MutexGuard<'static, ()> { CLOCK_LOCK.lock().unwrap_or_else(|e| e.into_inner()) }      // (a failed test must not fail the rest)
 
     const O: &str = "https://byx.example.ts.net";
 
@@ -636,6 +639,7 @@ mod tests {
 
     #[test]
     fn link_shows_the_code_then_waits_for_approval() {
+        let _clock = hold_clock();
         let (l, s, k) = setup();
         let st = l.link_start("https://BYX.example.ts.net/", "").unwrap();
         assert_eq!(st["code"], "4F7-K2Q");
@@ -656,6 +660,7 @@ mod tests {
 
     #[test]
     fn a_denied_or_expired_request_deletes_the_key() {
+        let _clock = hold_clock();
         for end in ["denied", "expired"] {
             let (l, s, k) = setup();
             l.link_start(O, "Laptop").unwrap();
@@ -668,6 +673,7 @@ mod tests {
 
     #[test]
     fn an_approval_the_desktop_missed_is_found_again() {
+        let _clock = hold_clock();
         // approved while the app was closed, and the Server has since dropped the answered request (or restarted): the same key asks again and is told its id
         let (l, s, k) = setup();
         l.link_start(O, "Laptop").unwrap();
@@ -692,6 +698,7 @@ mod tests {
 
     #[test]
     fn only_ts_net_addresses() {
+        let _clock = hold_clock();
         let (l, s, _) = setup();
         assert_eq!(l.link_start("https://evil.example.com", "").unwrap_err().code, "bad_address");
         assert!(s.0.lock().unwrap().calls.is_empty(), "nothing was asked");
@@ -699,6 +706,7 @@ mod tests {
 
     #[test]
     fn the_token_is_signed_for_then_kept_in_memory() {
+        let _clock = hold_clock();
         let (l, s, _) = linked();
         let t = l.access_token(O, false).unwrap();
         assert!(t["token"].as_str().unwrap().starts_with("byxd1."));
@@ -715,6 +723,7 @@ mod tests {
 
     #[test]
     fn the_sync_token_is_its_own_scope_and_kept_apart() {
+        let _clock = hold_clock();
         let (l, s, _) = linked();
         let app = l.access_token(O, false).unwrap();
         let sync = l.sync_token(O, false).unwrap();
@@ -735,6 +744,7 @@ mod tests {
 
     #[test]
     fn a_revoked_device_is_believed_from_the_servers_answer_only() {
+        let _clock = hold_clock();
         let (l, s, k) = linked();
         l.access_token(O, false).unwrap();
         s.0.lock().unwrap().paired = false;
@@ -754,6 +764,7 @@ mod tests {
 
     #[test]
     fn the_30_day_re_confirm_needs_a_fresh_code() {
+        let _clock = hold_clock();
         let (l, s, _) = linked();
         s.0.lock().unwrap().reconfirm_due = true;
         assert_eq!(l.access_token(O, false).unwrap_err().code, "reconfirm_required");
@@ -767,6 +778,7 @@ mod tests {
 
     #[test]
     fn unreachable_and_unlink() {
+        let _clock = hold_clock();
         let (l, s, k) = linked();
         s.0.lock().unwrap().offline = true;
         assert_eq!(l.access_token(O, false).unwrap_err().code, "unreachable");
@@ -779,6 +791,7 @@ mod tests {
 
     #[test]
     fn a_lost_key_reads_as_removed() {
+        let _clock = hold_clock();
         let (l, _, k) = linked();
         k.delete(O).unwrap();
         assert_eq!(l.access_token(O, false).unwrap_err().code, "device_removed");
@@ -787,6 +800,7 @@ mod tests {
 
     #[test]
     fn the_list_survives_a_restart_without_keys_or_tokens() {
+        let _clock = hold_clock();
         let dir = std::env::temp_dir().join(format!("byx-linked-{}", std::process::id()));
         let (s, k) = (FakeServer::default(), MemKeys::default());
         let l = Linked::new(Box::new(s.clone()), Box::new(k.clone()), Some(dir.join("linked-servers.json")), clock, None);
