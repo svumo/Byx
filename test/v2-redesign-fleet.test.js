@@ -124,6 +124,28 @@ test("Agents tab: the header says machines and agents, counts first, the public 
   } finally { bits.restore(); }
 });
 
+test("a drawn linked row names its machine and offers only Open, to its chat; a local row keeps its own Open or Answer and Details", async () => {
+  const bits = browserBits();
+  try {
+    const M = await lib("lib/machines.js");
+    const machines = M.normalizeMachines([{ id: "studio", name: "Studio", status: "connected", chats: [{ id: "t1", name: "Remote build", cwd: "/w/site", status: "running", lastAt: NOW - MIN }] }]);
+    const f = await page(state({ mode: "desktop", switching: true, machines }));
+    const rows = f.el.querySelectorAll(".ag"), row = (title) => rows.find((r) => r.querySelector(".ag-t").textContent === title);
+    const linked = row("Remote build");
+    assert.ok(linked.querySelectorAll(".tag-l, .tag").some((n) => n.textContent === "Studio"), "the machine tag");
+    const links = linked.querySelectorAll("a.btn");
+    assert.deepEqual(links.map((a) => [a.textContent, a.getAttribute("href")]), [["Open", "#/sessions/studio~t1"]]);
+    assert.deepEqual(linked.querySelectorAll("button").map((b) => b.textContent), ["Remote build"], "no Stop and no Details button: only the title");
+    for (const [title, id, word] of [["Checkout page copy", "t1", "Open"], ["Fix broken links", "t2", "Answer"]]) {
+      assert.equal(row(title).querySelector('a.btn[href="#/sessions/' + id + '"]').textContent, word);
+    }
+    const outside = row("From a shell");
+    assert.ok(btn(outside, /^Details$/), "a local row with no terminal keeps Details");
+    click(row("Checkout page copy").querySelector(".ag-t"));
+    assert.ok(document.body.querySelectorAll(".fl-sheet").length, "a local row's title opens its Details");
+  } finally { bits.restore(); }
+});
+
 test("the groupings switch redraws the rows under group heads; the choice is kept", async () => {
   const bits = browserBits();
   try {

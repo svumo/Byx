@@ -90,6 +90,19 @@ test("ui/phoneTabs: tablist, tabs, X on the active tab only, + last; clicks call
 
 const phoneBlock = (css) => { const i = css.indexOf("@media (max-width: 599px)"); assert.ok(i >= 0, "a max-width: 599px block"); let d = 0, j = css.indexOf("{", i); const s = j; for (; j < css.length; j++) { if (css[j] === "{") d++; else if (css[j] === "}" && --d === 0) break; } return { inside: css.slice(s, j + 1), outside: css.slice(0, i) + css.slice(j + 1) }; };
 
+test("chatRow: a Linked Server chat that is idle and ready has the ready dot, as its sidebar row; otherwise the dot is unchanged", async () => {
+  const { chatRow } = await imp("lib/chatRow.js"), { seen } = await imp("lib/seen.js"), M = await imp("lib/machines.js"), { statusInfo } = await imp("lib/termData.js");
+  const machines = (status, a, b) => M.normalizeMachines([{ id: "box", name: "Box", status, chats: [{ id: "t1", status: a }, { id: "t2", status: b }] }]);
+  const dot = (list, cid) => chatRow({ v2terms: [], machines: list }, cid).dot;
+  seen.observe(M.remoteSeenTerms(machines("connected", "running", "idle")), [], true);
+  assert.equal(dot(machines("connected", "running", "idle"), "box~t1"), statusInfo("running").dot, "running: as before");
+  const done = machines("connected", "idle", "idle");
+  seen.observe(M.remoteSeenTerms(done), [], true);
+  assert.equal(dot(done, "box~t1"), "ready");
+  assert.equal(dot(done, "box~t2"), statusInfo("idle").dot, "idle but not ready: as before");
+  assert.equal(dot(machines("offline", "idle", "idle"), "box~t1"), "stopped", "a Server that is not connected");
+});
+
 test("CSS: the strip scrolls sideways inside max-width 599px, 44 px targets; hidden everywhere else", () => {
   const { inside, outside } = phoneBlock(src("chat.css"));
   const rule = (css, sel) => [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].split(",").map((s) => s.trim()).includes(sel)).map((m) => m[2]).join(" ");      // every rule whose selector list has sel

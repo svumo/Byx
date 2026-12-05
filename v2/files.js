@@ -197,4 +197,14 @@ function createFiles({ rootOf, protect = [], log = () => {} }) {
   return { matches, handleApi };
 }
 
-module.exports = { createFiles, cleanRel, denied, isProtected, protectedDirs, tooBroad, browse, readFile, readImage, MAX_TEXT, MAX_IMAGE, MAX_ENTRIES };
+// Whether a folder is the home folder, by real path (a short 8.3 spelling or a link to it counts; on Windows the case does not matter; a subfolder of home does not).
+// macOS: realpath does not always give back the stored case on a case-insensitive APFS volume, so two spellings that differ only in case are the same folder when they are the same file (device and inode).
+const sameFile = (a, b) => { try { const x = fs.statSync(a, { bigint: true }), y = fs.statSync(b, { bigint: true }); return x.ino !== 0n && x.dev === y.dev && x.ino === y.ino; } catch { return false; } };
+const isHomeFolder = (p, home = os.homedir()) => {
+  if (!p) return false;
+  const a = real(p), b = real(home);
+  if (process.platform === "win32") return a.toLowerCase() === b.toLowerCase();
+  return a === b || (a.toLowerCase() === b.toLowerCase() && sameFile(a, b));
+};
+
+module.exports = { createFiles, real, isHomeFolder, cleanRel, denied, isProtected, protectedDirs, tooBroad, browse, readFile, readImage, MAX_TEXT, MAX_IMAGE, MAX_ENTRIES };
