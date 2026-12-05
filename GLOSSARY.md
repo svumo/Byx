@@ -20,6 +20,10 @@ _Avoid_: Desktop client, thick client, harness
 A Server that a Byx Desktop has been paired with and can open.
 _Avoid_: Remote, tenant, connection
 
+**Linked agent**:
+A Fleet agent row that belongs to a Linked Server chat. It can be opened from Fleet; Stop and Details stay with this computer's own agents.
+_Avoid_: Remote agent
+
 **Local session**:
 A session whose PTY runs on the Byx Desktop's own machine, under that machine's CLI login.
 _Avoid_: Offline session, desktop chat

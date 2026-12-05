@@ -231,3 +231,22 @@ test("shell: 248 px default sidebar, + New chat, the lockup starts a fresh chat,
   assert.match(css, /@media \(max-width: 899px\) \{\n  \.sb-brand \{ min-height: 44px;[^}]*\}\n[^\n]*\n  \.srow, \.srv, \.ph-name, \.sb-more, \.nav-item, \.sb-new, \.sb-searchwrap, \.sec-toggle \{ min-height: 44px; \}/, "44 px rows in the drawer");
   assert.match(rd("web/src/shell.css"), /\.tb-brand \{[^}]*font: 700 13px\/1 var\(--brand\)/, "the title bar's lockup at 13 px");
 });
+
+
+test("a chat that needs you draws the amber \"needs you\" in its row, whether it runs here or on a connected Linked Server (and a Server that is not connected shows no such word)", async () => {
+  const G = await lib("lib/group.js"), M = await lib("lib/machines.js");
+  const rows = M.remoteRows(M.normalizeMachines([
+    { id: "studio", name: "Studio", status: "connected", chats: [{ id: "t1", name: "Remote ask", status: "needs_you", lastAt: NOW }] },
+    { id: "attic", name: "Attic", status: "offline", chats: [{ id: "t2", name: "Remote old", status: "needs_you", lastAt: NOW - MIN }] }]));
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1, { cstatus: "needs_you" }), ...rows] }));
+  try {
+    assert.equal(G.statusOf(rows[0]), "needs"); assert.deepEqual(G.statusWord(G.statusOf(rows[0])), { word: "needs you", cls: "needs" });
+    assert.equal(G.statusOf(rows[1]), "stopped", "a Server that is not connected reads as stopped");
+    const by = {};
+    for (const row of r.el.querySelectorAll(".srow")) { const m = row.querySelector(".srow-m"); by[row.querySelector(".srow-t").textContent] = m ? [m.textContent, m.getAttribute("class")] : null; }
+    assert.deepEqual(by["Chat 1"], ["needs you", "srow-m needs"]);
+    assert.deepEqual(by["Remote ask"], ["needs you", "srow-m needs"]);
+    assert.equal(by["Remote old"], null, "offline: dimmed, no status word");
+  } finally { r.bits.restore(); restore(); }
+});
