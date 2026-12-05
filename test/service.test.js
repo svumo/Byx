@@ -75,7 +75,7 @@ function harness(t, o = {}) {
   return h;
 }
 
-test("--install-service writes the unit and ~/.config/byx/env through the ACL helper, runs no systemctl and no sudo, and prints the next steps", async (t) => {
+test("--install-service writes the unit and ~/.config/byx/env through the ACL helper, runs no systemctl and no sudo, and prints the next steps", { skip: process.platform === "win32" && "systemd and launchd files hold POSIX paths and only exist on Linux and macOS" }, async (t) => {
   const h = harness(t, { env: { BYX_ALLOWED: "Me@Example.com", PORT: "8609", BYX_DEVICES: "phone" } });
   const r = await h.run(["--install-service"]); assert.equal(r.code, 0, h.text());
   const p = P(h.home);
@@ -244,7 +244,7 @@ test("underService: systemd (INVOCATION_ID) or Byx's own launchd agent (XPC_SERV
   assert.equal(TX.serverProfile({ XPC_SERVICE_NAME: "com.byx.server" }), true); assert.equal(TX.serverProfile({ XPC_SERVICE_NAME: "0" }), false);
 });
 
-test("--install-service on macOS writes the log (owner-only before launchd opens it) and the plist through secure-file, locks the data folder, runs no launchctl and no sudo", async (t) => {
+test("--install-service on macOS writes the log (owner-only before launchd opens it) and the plist through secure-file, locks the data folder, runs no launchctl and no sudo", { skip: process.platform === "win32" && "systemd and launchd files hold POSIX paths and only exist on Linux and macOS" }, async (t) => {
   const h = harness(t, { platform: "darwin", env: { BYX_ALLOWED: "Me@Example.com", PORT: "8609", BYX_DEVICES: "phone" }, exec: (file) => (file === "/usr/sbin/sysctl" ? { stdout: "24576\n" } : null) });
   const r = await h.run(["--install-service"]); assert.equal(r.code, 0, h.text());
   const p = A(h.home);

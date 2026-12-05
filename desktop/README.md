@@ -92,8 +92,15 @@ node scripts/assemble.js
 npx tauri build --bundles deb,rpm
 ```
 
-The packages land in `src-tauri/target/release/bundle/deb/` and `.../rpm/`. The `.deb` is gzip; the release build repacks it with xz
-(`dpkg-deb -Zxz`) to get under 40 MB. Installed, the shell is `/usr/bin/byx-desktop` and node and the engine are under
+The packages land in `src-tauri/target/release/bundle/deb/` and `.../rpm/`. The `.deb` is gzip; the release build repacks it with xz to get
+under 40 MB. By hand, with `<deb>` the built package, `<out.deb>` the new one and `repack` a folder that does not exist yet:
+
+```
+dpkg-deb -R <deb> repack
+dpkg-deb --root-owner-group -Zxz -z9 --build repack <out.deb>
+```
+
+`ar t <out.deb>` then lists `data.tar.xz`. The `.deb`'s Maintainer is `authors` in `src-tauri/Cargo.toml`. Installed, the shell is `/usr/bin/byx-desktop` and node and the engine are under
 `/usr/lib/Byx Desktop/`.
 
 ## How it runs
@@ -135,8 +142,9 @@ The packages land in `src-tauri/target/release/bundle/deb/` and `.../rpm/`. The 
 
 - Hardening: the window shows only the bundled console (`on_navigation` refuses every other page, `on_new_window` refuses every new window); links to other
   sites go through `open_external` (one of the few commands the window may call), which opens an https link to a web site in the system browser after
-  `policy::external_url`'s check (the console checks first, `web/src/lib/firstRun.js`). The command allow-list is `policy::COMMANDS`, `build.rs`
-  (`AppManifest::commands`), `generate_handler!` and `capabilities/default.json`, kept equal by `test/desktop-config.test.js`. The isolation pattern is
+  `policy::external_url`'s check (the console checks first, `web/src/lib/firstRun.js`). The command allow-list is `policy::COMMANDS`, `commands.in`
+  (`build.rs`'s `AppManifest::commands`), `generate_handler!` and `capabilities/default.json`, kept equal by `test/desktop-config.test.js` and, in
+  debug and test builds, by `cargo test` and a check at start. The isolation pattern is
   on; `freezePrototype` is off because the bundled xterm.js throws at load with a frozen `Object.prototype` (the test says when it can go on).
   The CSP's `frame-src` allows only the isolation frame's own origin: `tauri.conf.json` says `'none'`, and at start `main.rs` `context()` swaps in
   that origin (`http://isolation-<id>.localhost` on Windows, `isolation-<id>:` elsewhere; the id is made at build time). Tauri adds it only to

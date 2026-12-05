@@ -2,6 +2,8 @@
 
 This page sets Byx up on a Linux machine with no desktop, for example a VM or a small server you reach over ssh. Byx runs as a **systemd user service** under your own Linux user. It is not a system service and it never runs as root. Your Claude Code, Copilot and Codex logins, your repos and your ssh keys stay where they already are, in your home folder.
 
+Byx Desktop on Linux (the `.deb` or `.rpm` app on your own desktop) is a different thing: building it by hand, with the xz repack of the `.deb`, is in [desktop/README.md](../desktop/README.md#build-linux).
+
 What you need:
 
 - A Linux machine with systemd (tested on Debian 13).

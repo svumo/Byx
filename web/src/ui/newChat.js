@@ -18,7 +18,7 @@ import { transportMode } from "../lib/transport.js";
 import { postJson } from "../lib/socket.js";
 import { firstRunOn, folderNeeded, noteFolderPicked, isFirstRun } from "../lib/firstRun.js";
 import { createFirstRun } from "./firstRun.js";
-import { termRows } from "../lib/termData.js";
+import { termRows, pendingFirst } from "../lib/termData.js";
 import { checkSlash, toolOfKind } from "../lib/slashData.js";
 import { modeItems, modeLabel } from "../lib/termControls.js";      // the Permissions chip: the same choices as a chat's mode chip
 
@@ -91,7 +91,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     const issue = st.projects.length ? folderIssue(project, st.projects) : "";
     if (issue) { flash("err", issue); return; }
     account = pick();
-    const b = tracker.begin({ text, images });
+    const b = tracker.begin({ text, images, files });
     if (b.busy) { flash("", "Still starting your chat, one moment…"); return; }
     let out; try { out = newChatMessage({ text, images, files, name, account, kind: kind(), project, model: modelId(), plan: mode === "plan", permission: startPerm(), rid: b.rid }); } catch (e) { tracker.abort(); flash("err", e.message); return; }
     composer.setBusy(true); flash("", "Starting…");
@@ -115,6 +115,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     const w = tracker.claim(m); if (!w) return;                         // not the answer to a start this screen is waiting for
     const id = m.terminal && m.terminal.id; if (!id) { ended("The server did not say which terminal it started"); return; }
     settling = true; clearTimeout(giveUp);
+    pendingFirst.park(id, { text: w.text, images: (w.images || []).length, files: (w.files || []).length });      // the chat shows it at once as the person's bubble, "sending…", until the transcript has it
     const to = "#/sessions/" + encodeURIComponent(id);
     composer.clear(); ended(); flash("", "");
     if (location.hash.startsWith("#/new")) location.hash = to;      // the chat is already in the sidebar if you moved on meanwhile

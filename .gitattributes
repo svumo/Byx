@@ -4,3 +4,7 @@ public/v2/** -text
 # Shell scripts run on Linux and macOS (scripts/mac-test.sh, and mac-test-remote.zsh is piped to zsh as it is): LF on every checkout, Windows too.
 *.sh text eol=lf
 *.zsh text eol=lf
+
+# Tests read these byte for byte (a regex over web/src, screen fixtures typed into a terminal): LF on every checkout, Windows with core.autocrlf=true too.
+web/src/** text eol=lf
+test/fixtures/** text eol=lf

@@ -12,6 +12,8 @@ const { sha256 } = require("../sync-redact");
 const { createSyncStore, createSyncApi, RATE_BURST } = require("../sync-store");
 const { readBody, sendJson } = require("../http-kit");
 const { startServer, request, SECRET, sleep } = require("./helpers/server");
+// A started Server never pauses Sync for how full the test machine's real disk is (a store made here gets diskFree: () => null instead).
+const ANY_DISK = { BYX_SYNC_DISK_FLOOR_MB: "0", BYX_SYNC_DISK_FLOOR_PCT: "0" };
 const { newDevice } = require("./helpers/device-client");
 
 const R = P.DEVICE_ROUTES, APP = "http://tauri.localhost";
@@ -37,7 +39,7 @@ async function pair(s, desk) {
 }
 
 test("Sync end to end: a Sync token appends to its own device's records and opens nothing else; the console reads, deletes and audits; Revoke stops it at once", { timeout: 180000 }, async (t) => {
-  const s = await startServer(t, { prefix: "byx-sync-", env: { BYX_SYNC_DEVICE_MB: "0.05", BYX_SYNC_DISK_FLOOR_MB: "0" } });
+  const s = await startServer(t, { prefix: "byx-sync-", env: { BYX_SYNC_DEVICE_MB: "0.05", ...ANY_DISK } });
   const desk = (method, p, headers = {}, body) => request(s.port, method, p, { ...DESK, ...headers }, body);
   const { deviceId, token } = await pair(s, desk);
   const app = await token(), sync = await token("sync");
@@ -158,7 +160,7 @@ test("the Sync API's edges: no device, Sync switched off, another version, an en
 });
 
 test("the console's Accept synced records switch: on by default, switched off and on (audited); with BYX_SYNC set it only shows what the env says", { timeout: 120000 }, async (t) => {
-  const s = await startServer(t, { prefix: "byx-syncacc-" });
+  const s = await startServer(t, { prefix: "byx-syncacc-", env: ANY_DISK });
   assert.deepEqual((await s.req("GET", "/api/v2/synced")).json.accept, { on: true, env: false });
   const off = await s.req("POST", "/api/v2/synced/accept", J, JSON.stringify({ on: false })); assert.equal(off.status, 200, off.body); assert.deepEqual(off.json.accept, { on: false, env: false });
   assert.equal((await s.req("POST", "/api/v2/synced/accept", J, JSON.stringify({ on: "no" }))).status, 400);
@@ -166,7 +168,7 @@ test("the console's Accept synced records switch: on by default, switched off an
   assert.equal((await s.req("POST", "/api/v2/synced/accept", J, JSON.stringify({ on: true }))).json.accept.on, true);
   const audit = (await s.req("GET", "/api/v2/security")).json.audit.map((e) => e.what);
   assert.ok(audit.some((w) => /Accept synced records switched off/.test(w)) && audit.some((w) => /Accept synced records switched on/.test(w)), JSON.stringify(audit));
-  const e = await startServer(t, { prefix: "byx-syncacc2-", env: { BYX_SYNC: "off" } });
+  const e = await startServer(t, { prefix: "byx-syncacc2-", env: { BYX_SYNC: "off", ...ANY_DISK } });
   assert.deepEqual((await e.req("GET", "/api/v2/synced")).json.accept, { on: false, env: true });
   const no = await e.req("POST", "/api/v2/synced/accept", J, JSON.stringify({ on: true })); assert.equal(no.status, 409); assert.equal(no.json.code, "env");
 });

@@ -47,7 +47,7 @@ export function openAttachPicker({ ws, getState, session, onApplied, tab: startT
 
   const seg = segmented({ options: levels.map(([v, l]) => ({ value: v, label: l, title: v === "project" && proj ? proj.name : null })), value: level, label: "Attach to", onChange: (v) => { level = v; pending.clear(); draw(); } });
   const hint = h("div", { class: "pk-hint" });
-  const search = h("input", { class: "field", type: "search", name: "q", placeholder: "Search", "aria-label": "Search" });
+  const search = h("input", { class: "field", type: "search", name: "q", placeholder: "Search", "aria-label": "Search", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false" });
   search.addEventListener("input", () => { q = search.value; drawRows(); });
   const list = h("div", { class: "card list att-list" });
   const msg = h("div", { class: "pk-msg", role: "status" });

@@ -2,7 +2,7 @@
 // Claude Code can stop at a question before a chat has even started: "Do you trust the files in this folder?", an offer to try the new fullscreen
 // display, a first-run notice, the first-run setup (text style, then sign-in). None of these is a tool permission or one of Claude's own question forms, so v2/dialog.js's kinds do not cover them and the
 // chat just sat on "starting". This reads the screen rows of a terminal that has not started its session yet and says what it is stuck on, in words
-// for the person. Byx never answers these for them: trusting a folder in particular is theirs to decide.
+// for the person. Byx never answers these for them: trusting a folder in particular is theirs to decide (the chat card's two buttons answer it only on a click).
 //
 //   startupPrompt(rows, { quietMs, started, cli }) -> { id, title, message, screen: [row, ...] } | null
 //   (cli: "claude" (the default), "copilot" or "codex": the CLI the card names. The setup and sign-in cards are Claude Code's own screens and keep its name)
@@ -41,7 +41,10 @@ const NAMES = { claude: "Claude Code", copilot: "Copilot", codex: "Codex" };
 const kindsFor = (name) => ({
   trust: {
     title: name + " is asking whether you trust this folder",
-    message: "Open the Terminal tab and answer it there to carry on. Byx does not answer this one for you, because trusting a folder lets " + (name === NAMES.claude ? "Claude" : name) + " read and run things in it.",
+    // The card's Trust / No, exit buttons were checked against Claude Code's dialog only; the other CLIs are pointed at the Terminal tab.
+    message: name === NAMES.claude
+      ? "Pick an answer below, or answer it in the Terminal tab. Trusting a folder lets Claude read and run things in it, so Byx only answers when you click."
+      : "Open the Terminal tab and answer it there to carry on. Byx does not answer this one for you, because trusting a folder lets " + name + " read and run things in it.",
   },
   // Claude Code's first-run setup on a config folder that has never been used ("Let's get started. Choose the text style ..."): an unnumbered menu
   // with no footer, so neither the menu nor the waiting rule below sees it. The sign-in screen comes right after it.

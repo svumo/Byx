@@ -210,7 +210,7 @@ test("--install-service refuses on Windows only: Linux and macOS take it, and a 
   }
 });
 
-test("--install-service: the unit starts server.js on the pre-stripped TypeScript (ts-hook.js) unless BYX_PRESTRIP=0", async (t) => {
+test("--install-service: the unit starts server.js on the pre-stripped TypeScript (ts-hook.js) unless BYX_PRESTRIP=0", { skip: process.platform === "win32" && "systemd and launchd files hold POSIX paths and only exist on Linux and macOS" }, async (t) => {
   for (const [env, hook] of [[{}, true], [{ BYX_PRESTRIP: "0" }, false]]) {
     const h = harness(t, { env: { BYX_ALLOWED: "a@example.com", ...env }, deps: { uid: 1000, nodePath: "/opt/node/bin/node" } });
     Object.assign(h.deps.secure, { createLockedFile: (f) => { fs.writeFileSync(f, ""); return true; }, lockDownFile: () => {} });
