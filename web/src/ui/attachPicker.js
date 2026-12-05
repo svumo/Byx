@@ -1,5 +1,5 @@
-// The Attach sheet [concept ov=attach]: "Attach to this chat" with the scope seg (This chat / Its project / Everywhere), one row per kind (Skills, Workflows
-// only with the private capability (spec 4), Memory, Projects) that shows what is on and opens into its list, and the line "Nothing is saved until you
+// The Attach sheet [concept ov=attach]: "Attach to this chat" with the scope seg (This chat / Its project / Everywhere), one row per kind (Skills, any
+// kind a build adds (lib/ticks.js), Memory, Projects) that shows what is on and opens into its list, and the line "Nothing is saved until you
 // press Attach". Pressing Attach sends each change as one POST to /api/v2/attachments; the server tells any running agent at its next pause (the chat shows
 // that as a chip).
 import { h, clear } from "../lib/dom.js";
@@ -7,12 +7,12 @@ import { modal, button, segmented } from "../components.js";
 import { icon } from "../lib/icons.js";
 import { projectOf, sessionProject, baseName } from "../lib/group.js";
 import { termRows } from "../lib/termData.js";
-import { TYPE_LABEL, resolveView, find, tickOf, chatAliases, scopeOf, chatKey } from "../lib/ticks.js";
+import { TYPE_LABEL, resolveView, find, tickOf, chatAliases, scopeOf, chatKey, extraKinds } from "../lib/ticks.js";
 import { loadSkills, loadAttach, setAttach, loadMemoryHubs } from "../lib/data.js";
-import { gateCtx, featureOn } from "../lib/features.js";
+import { gateCtx } from "../lib/features.js";
 
-/** The kinds the sheet offers, in the concept's order; Workflows only when the engine reports the capability (lib/features.js). gate: a features ctx. */
-export const attachTypes = (gate) => ["skill", ...(featureOn("workflows", gate) ? ["workflow"] : []), "memory", "project"];
+/** The kinds the sheet offers, in the concept's order; an added kind only where its capability is on (lib/features.js). gate: a features ctx. */
+export const attachTypes = (gate) => ["skill", ...extraKinds(gate).map((k) => k.type), "memory", "project"];
 
 /** The second line of a kind's row: the names that are on first (with a check), then the others, at most max of them. -> string */
 export function typeSummary(list, isOn, max = 4) {
@@ -31,12 +31,14 @@ export const tickBox = (state, extra) => h("span", { class: "tick " + tickOf(sta
 export function openAttachPicker({ ws, getState, session, onApplied, tab: startTab, project: projPath = null }) {
   const st0 = getState();
   const proj = session ? sessionProject(session, st0.projects) : projPath ? projectOf(projPath, st0.projects) : null;
-  const types = attachTypes(gateCtx({ features: st0.features, mode: st0.mode, linked: st0.linked, switchOn: false }));
+  const gate = gateCtx({ features: st0.features, mode: st0.mode, linked: st0.linked, switchOn: false });
+  const types = attachTypes(gate), added = extraKinds(gate);
   const levels = [...(session ? [["chat", "This chat"]] : []), ...(proj ? [["project", "Its project"]] : []), ["everywhere", "Everywhere"]];
   let open = types.includes(startTab) ? startTab : null, level = levels[0][0], q = "";
   let data = st0.attach || {};
-  const lists = { skill: null, workflow: (st0.workflows || []).map((w) => ({ id: String(w.id || w.name), name: String(w.name || w.id), description: String(w.description || "") })), memory: null,
-    project: (st0.projects || []).map((p) => ({ id: p.name, name: p.name, description: p.path })) };
+  const lists = { skill: null, memory: null, project: (st0.projects || []).map((p) => ({ id: p.name, name: p.name, description: p.path })),
+    ...Object.fromEntries(added.map((k) => [k.type, k.list(st0)])) };
+  const emptyText = { skill: "No skills found on this machine.", memory: "No memory notes yet.", project: "No projects found", ...Object.fromEntries(added.map((k) => [k.type, k.empty])) };
   const pending = new Map();                                   // "type\0id" -> mode ("on" or null = remove)
   const keyOf = (t, i) => t + "\0" + i;
 
@@ -94,7 +96,7 @@ export function openAttachPicker({ ws, getState, session, onApplied, tab: startT
       const needle = q.trim().toLowerCase();
       const shown = (items || []).filter((it) => !needle || (it.name + " " + (it.description || "")).toLowerCase().includes(needle));
       if (!items) box.append(h("div", { class: "empty-note" }, "Loading…"));
-      else if (!shown.length) box.append(h("div", { class: "empty-note" }, needle ? "Nothing matches " + q : { skill: "No skills found on this machine.", memory: "No memory notes yet.", project: "No projects found", workflow: "No workflows yet." }[t]));
+      else if (!shown.length) box.append(h("div", { class: "empty-note" }, needle ? "Nothing matches " + q : emptyText[t]));
       for (const it of shown) {
         const info = rowInfo(t, it), locked = info.cur.state === "inherited" && !info.pend;
         box.append(h("button", { type: "button", class: "pk-row" + (info.pend ? " pend" : "") + (locked ? " locked" : ""), "aria-pressed": String(info.state === "ticked"), title: locked ? "Already on from a broader level" : null,

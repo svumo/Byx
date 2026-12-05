@@ -52,9 +52,9 @@ test("attachments: round trip through the real server, stored in BYX_DATA, resol
   assert.deepEqual((await call(port, "GET", "/api/v2/attachments")).json, { ok: true, data: {} });
   const a = await call(port, "POST", "/api/v2/attachments", { headers: W, body: { scope: "everywhere", type: "skill", id: "ui-check", mode: "on" } });
   assert.deepEqual(a.json, { ok: true, scope: "everywhere", items: [{ type: "skill", id: "ui-check", mode: "on" }], notified: 0 });
-  await call(port, "POST", "/api/v2/attachments", { headers: W, body: { scope: "project:example-app", items: [{ type: "workflow", id: "intake", mode: "on" }, { type: "skill", id: "ui-check", mode: "off" }] } });
+  await call(port, "POST", "/api/v2/attachments", { headers: W, body: { scope: "project:example-app", items: [{ type: "memory", id: "intake", mode: "on" }, { type: "skill", id: "ui-check", mode: "off" }] } });
   const got = await call(port, "GET", "/api/v2/attachments?project=example-app");
-  assert.deepEqual(got.json.resolved.map((x) => [x.type, x.id, x.state, x.source]), [["skill", "ui-check", "excluded", "project:example-app"], ["workflow", "intake", "ticked", "project:example-app"]]);
+  assert.deepEqual(got.json.resolved.map((x) => [x.type, x.id, x.state, x.source]), [["skill", "ui-check", "excluded", "project:example-app"], ["memory", "intake", "ticked", "project:example-app"]]);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, "attachments.json"), "utf8")).everywhere, [{ type: "skill", id: "ui-check", mode: "on" }]);
   assert.equal((await call(port, "POST", "/api/v2/attachments", { headers: W, body: { scope: "bogus", type: "skill", id: "a", mode: "on" } })).status, 400);
 });

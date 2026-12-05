@@ -101,7 +101,7 @@ function createScreenNeeds({ terms, now = Date.now, formOpts = {}, formHoldMs = 
       s.cand = ""; s.seen = 0;
       if (s.d && ++s.miss >= 2) { s.d = null; s.sig = ""; s.form = null; s.tried = false; }
     }
-    // terminals.js's flag is what the usage guard and every other reader looks at: keep it equal to what the screen shows
+    // terminals.js's flag is what every other reader looks at: keep it equal to what the screen shows
     if (s.d) terms.flagNeeds(t.id, { type: "screen_" + s.d.kind, message: s.d.question || "", at: s.at });          // only sets it when the hooks have not already
     else if (s.st) terms.flagNeeds(t.id, { type: "screen_startup", message: s.st.title, at: s.stAt });
     else if (s.stall) terms.flagNeeds(t.id, { type: "screen_stalled", message: s.stall.msg, at: s.stall.at });      // typing the answer failed and the screen shows nothing readable: the need stays, with the reason

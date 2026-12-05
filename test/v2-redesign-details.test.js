@@ -89,7 +89,8 @@ test("Context: a start before today is written as a date, month first or day fir
   for (const x of ["Today 09:05", "Dec 4 09:05 AM", "4 Dec 09:05", "4 Sept 9:05\u202fPM"]) assert.match(x + " · up 3h 0m", STARTED, x);
 });
 
-test("private gate: the panel shows no Workflows, Tasks, Move or usage meter without the capability; Workflows shows with it", async (t) => {
+test("private gate: the panel shows no Workflows, Tasks, Move or usage meter without the capability; an added attachment kind shows only with its own", async (t) => {
+  (await imp("lib/ticks.js")).addKind({ type: "widget", gate: "workflows", label: "Widgets" });      // a stand-in for a kind a build adds
   for (const [name, ctx] of Object.entries(gate.CTX)) {
     const { body, tabs } = await panelOf(t, state(ctx));
     const all = [];
@@ -98,7 +99,8 @@ test("private gate: the panel shows no Workflows, Tasks, Move or usage meter wit
     for (const re of [/\bTasks\b/, /Move (this chat )?to another account/i, /(5 ?h|7 ?d) (usage|limit)/i]) assert.doesNotMatch(s, re, name);
     // the panel builds its ctx like the Attach picker and the @ menu do (the Settings › Servers switch is read there as off until that ticket wires it)
     const wf = (await imp("lib/features.js")).featureOn("workflows", { ...ctx, switchOn: false });
-    assert.equal(/Workflows/.test(all[0]), wf, name + ": the Attached Workflows row only with the capability");
+    assert.equal(/Widgets/.test(all[0]), wf, name + ": the added kind's Attached row only with the capability");
+    assert.doesNotMatch(s, /Workflows/, name);
   }
 });
 

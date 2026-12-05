@@ -121,7 +121,20 @@ test("per-mode sections: Sign-in and security (Web console: factors, Lock now, l
   assert.ok(!desk.el.querySelectorAll(".set-slot a").some((a) => a.getAttribute("href") === "/2fa"));
 });
 
+// a stand-in for the rule a build adds for its own audit lines (lib/securityData.js AUDIT_GATED)
+async function withAuditRule() {
+  const { AUDIT_GATED } = await lib("lib/securityData.js");
+  if (!AUDIT_GATED.length) AUDIT_GATED.push({ gate: "workflows", test: (l) => !!l && (l.kind === "workflow" || /\bworkflow\b/i.test(String(l.what))) });
+}
+
+test("the public build hides no audit line", async () => {
+  const S = await lib("lib/securityData.js");
+  assert.deepEqual(S.AUDIT_GATED, []);
+  assert.deepEqual(S.auditLines(SECURITY.audit).map((l) => l.what), SECURITY.audit.map((l) => l.what));
+});
+
 test("per-mode sections: Approvals and audit (counts, audit log, the panic switch in two steps with its result block; Desktop: the audit list only)", async () => {
+  await withAuditRule();
   answers["/api/v2/security"] = SECURITY;
   const terms = [{ id: "a", status: "needs_you" }, { id: "b", status: "running" }, { id: "c", status: "running" }];
   const { el } = await settingsOn("approvals", gate.CTX.publicServer, { terms });
@@ -169,13 +182,15 @@ test("per-mode sections: Server usage only on the Web console (summary cards, Fl
 
 test("approval counts and audit lines (pure)", async () => {
   const S = await lib("lib/securityData.js");
+  await withAuditRule();
   const day = new Date(2026, 10, 29, 12).getTime();
   const audit = [{ at: day - 3600e3, res: "ok", what: "a" }, { at: day - 7200e3, res: "info", what: "b" }, { at: day - 86400e3 * 2, res: "blocked", what: "c" }];
   assert.deepEqual(S.approvalCounts([{ status: "needs_you" }, { status: "running" }, { status: "idle" }], audit, day), { waiting: 1, decided: 1, running: 1 });
   assert.deepEqual(S.approvalCounts(null, null, day), { waiting: 0, decided: 0, running: 0 });
   const lines = [{ what: "Workflow PR review started" }, { what: "Unlocked" }, { kind: "workflow", what: "x" }];
-  assert.deepEqual(S.auditLines(lines, false).map((l) => l.what), ["Unlocked"]);
-  assert.equal(S.auditLines(lines, true).length, 3);
+  assert.deepEqual(S.auditLines(lines).map((l) => l.what), ["Unlocked"], "no on(): a gated line is hidden");
+  assert.deepEqual(S.auditLines(lines, (g) => g === "tasks").map((l) => l.what), ["Unlocked"]);
+  assert.equal(S.auditLines(lines, (g) => g === "workflows").length, 3);
   assert.deepEqual(S.factorRows({ methods: { passkey: false, totp: true } }).map((r) => [r.title, r.sub]), [["Passkeys", "None yet"], ["Authenticator app", "On"]]);
 });
 

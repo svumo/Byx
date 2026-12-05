@@ -1,10 +1,11 @@
-// The @ menu in every composer: type "@" at the start of a word (or press the composer's @ button) and the groups Projects, Skills, Workflows (only
-// with the private capability, spec 4), SSH hosts, Agents and Prompts open above the box (ui/composerMenu.js). Arrow keys move, Enter or Tab inserts
+// The @ menu in every composer: type "@" at the start of a word (or press the composer's @ button) and the groups Projects, Skills, SSH hosts,
+// Agents and Prompts (and any kind a build adds, lib/ticks.js) open above the box (ui/composerMenu.js). Arrow keys move, Enter or Tab inserts
 // "@name", Esc closes. The lists are real: the store (projects, servers, terminals, chats), /api/v2/skills and /api/v2/prompts, refreshed when the menu
 // opens. The inserted text is a plain "@name" in the message.
 import { loadSkills, loadPrompts } from "../lib/data.js";
 import { gateCtx } from "../lib/features.js";
 import { mentionAt, insertMention, insertPrompt, buildMentionItems, filterMentions, mentionGroups, menuMove } from "../lib/mentionData.js";
+import { extraKinds } from "../lib/ticks.js";
 import { createComposerMenu } from "./composerMenu.js";
 
 let source = null;                 // { ws, getState } set once by app.js
@@ -21,11 +22,11 @@ async function refresh(onDone) {
   if (pr) cache.prompts = pr;
   cache.t = started === gen ? Date.now() : 0; cache.loading = false; cache.loaded = true; onDone();
 }
-/** The private gate of the engine this page talks to (its hello's features; none in public Byx). */
+/** The capability gate of the engine this page talks to (its hello's features; none in public Byx). */
 const gateOf = (st) => gateCtx({ features: st.features, mode: st.mode, linked: st.linked, switchOn: false });
-function items(st, groups) {
+function items(st) {
   return buildMentionItems({ projects: st.projects || [], skills: cache.skills, servers: st.servers || [], terminals: (st.terms && st.terms.terminals) || [], v2terms: st.v2terms || [], prompts: cache.prompts,
-    workflows: groups.includes("workflow") ? st.workflows || [] : [] });
+    extra: extraKinds(gateOf(st)).map((k) => ({ kind: k.type, list: k.list(st) })) });
 }
 
 /** Wire the menu to a textarea. Safe to call before the app has set a source (the menu simply never opens). Returns { open, close, isOpen }. */
@@ -44,7 +45,7 @@ export function attachMention(ta) {
 
   function draw() {
     if (!ctx || !source) return;
-    const st = source.getState() || {}, groups = mentionGroups(gateOf(st)), all = items(st, groups);
+    const st = source.getState() || {}, groups = mentionGroups(gateOf(st)), all = items(st);
     const view = filterMentions(all, { kind: "all", query: ctx.query, groups });
     // Nothing matches what you typed: close, so ordinary "@" text is never trapped. An empty list with no query says why it is empty.
     if (!view.rows.length && ctx.query.trim() && cache.loaded && !cache.loading) { close(); return; }
