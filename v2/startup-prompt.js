@@ -4,7 +4,8 @@
 // chat just sat on "starting". This reads the screen rows of a terminal that has not started its session yet and says what it is stuck on, in words
 // for the person. Byx never answers these for them: trusting a folder in particular is theirs to decide (the chat card's two buttons answer it only on a click).
 //
-//   startupPrompt(rows, { quietMs, started }) -> { id, title, message, screen: [row, ...] } | null
+//   startupPrompt(rows, { quietMs, started, cli }) -> { id, title, message, screen: [row, ...] } | null
+//   (cli: "claude" (the default), "copilot" or "codex": the CLI the card names. The setup and sign-in cards are Claude Code's own screens and keep its name)
 //   (started: the session has started, so the first-run setup and sign-in screens are not looked for: words like "Select login method" on the screen
 //   then are Claude's own output, a diff or this file, and must not hide a live menu below them)
 //
@@ -34,10 +35,16 @@ function excerpt(rows, n = 8) {
   return out;
 }
 
-const KINDS = {
+// How a card names the CLI that is running; the trust sentence keeps the short "Claude".
+const NAMES = { claude: "Claude Code", copilot: "Copilot", codex: "Codex" };
+
+const kindsFor = (name) => ({
   trust: {
-    title: "Claude Code is asking whether you trust this folder",
-    message: "Pick an answer below, or answer it in the Terminal tab. Trusting a folder lets Claude read and run things in it, so Byx only answers when you click.",
+    title: name + " is asking whether you trust this folder",
+    // The card's Trust / No, exit buttons were checked against Claude Code's dialog only; the other CLIs are pointed at the Terminal tab.
+    message: name === NAMES.claude
+      ? "Pick an answer below, or answer it in the Terminal tab. Trusting a folder lets Claude read and run things in it, so Byx only answers when you click."
+      : "Open the Terminal tab and answer it there to carry on. Byx does not answer this one for you, because trusting a folder lets " + name + " read and run things in it.",
   },
   // Claude Code's first-run setup on a config folder that has never been used ("Let's get started. Choose the text style ..."): an unnumbered menu
   // with no footer, so neither the menu nor the waiting rule below sees it. The sign-in screen comes right after it.
@@ -51,24 +58,26 @@ const KINDS = {
     message: "Open the Terminal tab, pick how to sign in and finish the sign-in there. This chat carries on by itself once you have.",
   },
   renderer: {
-    title: "Claude Code is offering its new fullscreen display",
+    title: name + " is offering its new fullscreen display",
     message: "It is waiting for your choice before this chat can start. Open the Terminal tab and pick an option there to carry on.",
   },
   menu: {
-    title: "Claude Code is asking you something before it starts",
+    title: name + " is asking you something before it starts",
     message: "Open the Terminal tab and answer it there. This chat will carry on by itself once you have.",
   },
   waiting: {
-    title: "Claude Code is waiting for you in the terminal",
+    title: name + " is waiting for you in the terminal",
     message: "It stopped at a prompt before this chat could start. Open the Terminal tab and follow what it says. This chat will carry on once you have.",
   },
-};
+});
+const KINDS = kindsFor(NAMES.claude);
 
-function startupPrompt(rows, { quietMs = 0, started = false } = {}) {
+function startupPrompt(rows, { quietMs = 0, started = false, cli = "claude" } = {}) {
   if (!Array.isArray(rows) || !rows.length) return null;
   const flat = squash(rows);
   if (!flat) return null;
-  const hit = (id) => ({ id, ...KINDS[id], screen: excerpt(rows) });
+  const kinds = kindsFor(NAMES[cli] || NAMES.claude);      // a Claude chat's watcher says cli: null
+  const hit = (id) => ({ id, ...kinds[id], screen: excerpt(rows) });
   // The folder-trust dialog ("Do you trust the files in this folder?" / "Is this a project you created or one you trust?"). Spaces are cursor moves, so compared without them.
   if (/doyoutrustthe|trustthefilesin|trustthisfolder|projectyoucreatedoroneyoutrust|quicksafetycheck/.test(flat)) return hit("trust");
   // First-run setup: the text-style picker, then the sign-in screen (checked first: it still shows the welcome art). Both captured from Claude Code 2.1.332 on macOS

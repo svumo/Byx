@@ -197,11 +197,12 @@ function route(id, home = PLAT_HOME(), env = process.env) {
 }
 
 /** What the web client may see: no folders, no keys. who: the email (Claude) or user name (Copilot) the login is signed in as, when the tool's own settings file says it.
+ *  signedIn: true on a login that has no `who` to say it by, a Codex one or a routed Claude folder: the same yes Settings > Accounts gets (identity above); else left out.
  *  route: a Claude account whose folder is routed to another endpoint (route above), with the model names its settings list, so the model chip offers those. */
 const publicList = () => all().map((r) => {
   if (r.kind === "api") return { id: r.id, kind: r.kind, label: r.label, color: r.color, default: false, modelList: r.modelList, models: r.models };
-  let who = "", via = null; try { who = identity(r.id).who; via = route(r.id); } catch { /* not known */ }
-  return { id: r.id, kind: r.kind, label: r.label, color: r.color, default: !!r.default, ...(who ? { who } : {}), ...(via ? { route: { provider: via.provider, models: via.models } } : {}) };
+  let who = "", via = null, yes = false; try { const me = identity(r.id); who = me.who; via = route(r.id); yes = me.signedIn === true && (r.kind === "codex" || !!via); } catch { /* not known */ }
+  return { id: r.id, kind: r.kind, label: r.label, color: r.color, default: !!r.default, ...(who ? { who } : {}), ...(yes ? { signedIn: true } : {}), ...(via ? { route: { provider: via.provider, models: via.models } } : {}) };
 });
 
 /** "work or play" for validation messages. */

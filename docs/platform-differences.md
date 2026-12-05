@@ -46,6 +46,11 @@ Skipped with the reason in the test output; they run on Linux and macOS: the tes
 | `usage.supported` | Settings > Server usage has numbers (the platform has a system reader) | `false` | `true` | `false` | Linux reads /proc, /sys/fs/cgroup and statfs; the macOS and Windows readers come later behind the same SysReader interface (src/sysstats/types.ts) |
 | `look.textRaster` | how glyph edges are rasterised in screenshots | `"DirectWrite"` | `"FreeType"` | `"CoreText"` | each OS's own font rasteriser; the fonts (Inter, JetBrains Mono, Space Grotesk) are bundled, so only anti-aliasing differs |
 
+## Doctor
+
+- macOS only: when you have no GUI login session of your own, `npm run doctor` also asks who holds the console (`/usr/bin/stat -f %Su /dev/console`, which only reads)
+  and names that user if it is somebody else. Windows and Linux have no such check.
+
 ## Byx Desktop
 
 - `CLAUDE_CONFIG_DIR`, `COPILOT_HOME` and `CODEX_HOME` reach Byx Desktop's engine on every OS ([accounts.md](accounts.md#byx-desktop-keeps-your-login-folder-variables)). On Windows

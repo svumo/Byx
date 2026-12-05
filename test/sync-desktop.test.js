@@ -100,6 +100,7 @@ test("Byx Desktop syncs its Local sessions to a Linked Server: cleaned first, pi
 
   // ---- first sync: switched on (no backfill); only the chat used since then goes
   const on = await sh.post({ op: "set", origin: ORIGIN, on: true, images: true, backfill: false }); assert.equal(on.status, 200, on.body);
+  await sleep(50);      // a file's mtime comes from the kernel's coarse clock, a few ms behind Date.now(): a write this soon could be stamped before Sync went on
   fs.appendFileSync(files.file(SID_A), userLine("a3", SID_A, "one more question after Sync went on"));      // the chat is used now
   const used = new Date(Date.now() + 3000); fs.utimesSync(files.file(SID_A), used, used);      // (a file's time comes from the OS's coarse clock, some ms behind Date.now(): left as written, it can look older than "since" and never go)
   await sh.post({ op: "resume", origin: ORIGIN });

@@ -433,6 +433,25 @@ test("--doctor on macOS provokes each warning: Login Items off, no GUI session, 
   const r3 = await nl.run(["--doctor"]); assert.match(nl.by(r3, "agent-loaded").text, /installed but not loaded \(Could not find service[^]*launchctl bootstrap gui\/\$\(id -u\)/);
 });
 
+test("--doctor on macOS with no GUI session of your own names who holds the console (stat, read only), else says nobody is logged in", async (t) => {
+  const run = async (stat) => {
+    const h = macDoctor(t, { exec: (k) => (k === "/bin/launchctl print gui/1000" ? Object.assign(new Error("x"), { stderr: "Could not find domain for user gui: 1000" })
+      : k === "/usr/bin/stat -f %Su /dev/console" ? stat : undefined) });
+    h.deps.user = "you";
+    const r = await h.run(["--doctor"]);
+    assert.ok(h.calls.some((c) => c.length === 4 && c[0] === "/usr/bin/stat" && c[1] === "-f" && c[2] === "%Su" && c[3] === "/dev/console"), "stat by its absolute path with an argument array");
+    return h.by(r, "gui-session");
+  };
+  const other = await run({ stdout: "alice\n" });
+  assert.equal(other.status, "warn");
+  assert.equal(other.text, "alice is logged in at the console, not you: the agent and Claude's Keychain login need your own GUI session (log in as you with fast user switching, or turn on automatic login for you)");
+  for (const stat of [{ stdout: "root\n" }, { stdout: "loginwindow\n" }, { stdout: "you\n" }, { stdout: "\n" }, Object.assign(new Error("x"), { code: 1 })]) {
+    const g = await run(stat);
+    assert.equal(g.status, "warn");
+    assert.match(g.text, /^No one is logged in at the console/);
+  }
+});
+
 test("--doctor on macOS: an ACL allow entry on the data folder is reported (the mode bits alone do not keep others out)", { skip: process.platform === "win32" && "real POSIX modes" }, async (t) => {
   const h = macDoctor(t, { uid: REAL_UID, exec: (k) => (/^\/bin\/ls -led /.test(k) ? { stdout: "drwx------+ 2 me  staff  64 Nov 25 10:00 /d\n 0: group:everyone allow list,search\n 1: user:other allow read\n" } : undefined) });
   fs.mkdirSync(h.dataDir, { recursive: true }); require("../secure-file").lockDownDir(h.dataDir);

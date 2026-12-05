@@ -144,7 +144,7 @@ export function createInput(d: InputDeps) {
   function heldBy(t: Term): string | null {
     if (t.needsInput) return String(t.needsInput.message || t.needsInput.type || "a question");
     const rows = rowsOf(t); if (!rows) return null;
-    const sp = SP.startupPrompt(rows as string[], { quietMs: Date.now() - (t.lastOutAt || Date.now()), started: !!t.sessionStarted });
+    const sp = SP.startupPrompt(rows as string[], { quietMs: Date.now() - (t.lastOutAt || Date.now()), started: !!t.sessionStarted, cli: d.agentOf(t).kind });
     // once the session has started, only a live menu or prompt counts (a cursor on a numbered menu, or an interactive footer on a quiet screen), not words left on the screen
     return sp && (!t.sessionStarted || sp.id === "menu" || sp.id === "waiting") ? sp.title : null;
   }

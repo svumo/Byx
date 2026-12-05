@@ -25,6 +25,7 @@ function harness(t, o = {}) {
     env: { PATH: "x", TAILSCALE_BIN: TS_BIN, ...(o.env || {}) }, platform: o.platform || "linux", nodeVersion: o.node || "24.1.0", home, dataDir: h.dataDir,
     isTTY: !!o.tty, out: (s) => h.out.push(s), err: (s) => h.err.push(s), readyMs: 500,
     findClaude: () => (o.claude === null ? null : "claude"),
+    findAgent: (name) => (o.agents || {})[name] || null,
     execFile: async (file, args, opts = {}) => {
       h.calls.push({ file, args, opts });
       assert.ok(Array.isArray(args), "arguments are an array, never a command string"); assert.ok(!opts.shell, "no shell");
@@ -63,6 +64,24 @@ test("claude found: it is asked --version through execFile, no shell", async (t)
   const c = h.calls.find((x) => x.file === "claude"); assert.deepEqual(c.args, ["--version"]); assert.match(h.text(), /Claude Code 2\.1\.0/);
   const bad = harness(t, { claudeFails: true }); const r = await bad.run(["--yes"]);
   assert.equal(r.code, 0); assert.match(bad.text(), /did not answer --version/);
+});
+
+test("claude, copilot and codex are all checked, on Windows too; copilot and codex are optional and say how to install them", async (t) => {
+  const h = harness(t, { platform: "win32", agents: { codex: "C:\\tools\\codex.cmd" } });
+  const r = await h.run(["--doctor"]), by = (id) => r.checks.find((c) => c.id === id) || {};
+  assert.equal(by("claude").status, "ok");
+  assert.deepEqual(by("copilot"), { id: "copilot", status: "ok", text: "copilot: not found (optional) - npm i -g @github/copilot" });
+  assert.deepEqual(by("codex"), { id: "codex", status: "ok", text: "codex: C:\\tools\\codex.cmd" });
+  assert.equal(h.calls.some((c) => /codex|copilot/.test(c.file)), false, "only looked for, never run");
+  const none = harness(t, { platform: "win32" }); const r2 = await none.run(["--doctor"]);
+  assert.match(r2.checks.find((c) => c.id === "codex").text, /not found \(optional\) - npm i -g @openai\/codex/);
+});
+
+test("a terminal that cannot find claude says how to install it, like copilot and codex", () => {
+  const { createClaude } = require("../src/terminals/agents/claude.ts");
+  const a = createClaude({ nodeBin: "node", hookScript: "h", permScript: "p", permHook: false, permDir: () => "d", modes: () => [], allowBypass: false, accountEnv: () => ({}), browser: null, log() {}, fail: (m) => new Error(m) });
+  assert.match(a.notFound, /npm i -g @anthropic-ai\/claude-code/);
+  assert.match(a.notFound, /BYX_CLAUDE_BIN/);
 });
 
 test("tailscale missing: warned, and with no login to default to nothing is written and the server is not started", async (t) => {

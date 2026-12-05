@@ -71,6 +71,18 @@ test("createCliCheck: the three CLIs in order, kept for a minute, Check again lo
   assert.ok(finds > 0);
 });
 
+test("createCliCheck: while a CLI is missing the answer is kept only FRESH_GAP_MS, so a CLI installed meanwhile shows without Check again", async () => {
+  let clock = 1000, finds = 0, copilot = null;
+  const find = { claude: () => { finds++; return "/x/claude"; }, codex: () => "/x/codex", copilot: () => copilot };
+  const chk = C.createCliCheck({ find, version: async () => "1.0.0", now: () => clock });
+  assert.equal((await chk.status()).clis[2].found, false);
+  clock += C.FRESH_GAP_MS - 1; await chk.status(); assert.equal(finds, 1, "calls closer together than FRESH_GAP_MS look once");
+  copilot = "/x/copilot"; clock += 1;
+  assert.equal((await chk.status()).clis[2].found, true);
+  assert.equal(finds, 2);
+  clock += 30000; await chk.status(); assert.equal(finds, 2, "all three found: kept for CACHE_MS");
+});
+
 // Stand-ins for claude and codex. Elsewhere: an sh script that answers --version, and an npm install's symlinked bin. Windows: a .cmd shim each, as npm writes them,
 // with the package in node_modules beside it (a shim is never run, so both versions come from package.json there).
 function standIns(d) {

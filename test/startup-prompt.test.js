@@ -49,6 +49,38 @@ test("an interactive line on a screen that has stopped moving is reported, but n
   assert.equal(startupPrompt(PRESS_ENTER, { quietMs: 5000 }).id, "waiting");
 });
 
+// ---- the card names the CLI that is running
+const CODEX_MENU = [" Sign in to Codex", "", " \u276f 1. Sign in with ChatGPT", "   2. Provide your own API key", "", " Enter to select \u00b7 Esc to cancel"];
+
+test("the card names the CLI that is running; with none given (or null, a Claude chat's watcher) it is Claude Code", () => {
+  assert.equal(startupPrompt(TRUST, { cli: "copilot" }).title, "Copilot is asking whether you trust this folder");
+  assert.match(startupPrompt(TRUST, { cli: "copilot" }).message, /lets Copilot read and run things/);
+  assert.match(startupPrompt(TRUST, { cli: "codex" }).title, /^Codex /);
+  for (const o of [undefined, {}, { cli: null }, { cli: "claude" }]) assert.equal(startupPrompt(TRUST, o).title, "Claude Code is asking whether you trust this folder");
+});
+
+test("a Codex sign-in or API-key menu, the renderer and the waiting card name Codex, never Claude", () => {
+  for (const [rows, id, o] of [[CODEX_MENU, "menu", {}], [RENDERER, "renderer", {}], [PRESS_ENTER, "waiting", { quietMs: 5000 }]]) {
+    const r = startupPrompt(rows, { ...o, cli: "codex" });
+    assert.equal(r.id, id);
+    assert.match(r.title, /^Codex /);
+    assert.doesNotMatch(r.title + " " + r.message, /Claude/);
+  }
+});
+
+test("codex-cli's own first-run sign-in screen (captured, no footer) is the waiting card once it is quiet, in Codex's name", () => {
+  const rows = require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures", "codex-term", "signin.txt"), "utf8").split("\n");
+  const r = startupPrompt(rows, { quietMs: 5000, cli: "codex" });
+  assert.equal(r.id, "waiting");
+  assert.equal(r.title, "Codex is waiting for you in the terminal");
+});
+
+test("the screen reader passes the watcher's CLI to the card", () => {
+  const r = rig(MENU); r.w.cli = "copilot";
+  r.tick(); r.tick();
+  assert.match(r.sn.needsOf(r.w, r.t).question, /^Copilot /);
+});
+
 // ---- through the screen reader, as the terminal bridge drives it
 function rig(rows, over = {}) {
   const t = { id: "t1", p: {}, status: "starting", sessionStarted: false, lastOutAt: 0, needsInput: null, ...over };
@@ -127,6 +159,17 @@ test("the first-run sign-in screens are the login card, and count as signed out"
   assert.equal(isLoginScreen(BANNER), false);
   assert.equal(isLoginScreen(TRUST), false);
   assert.equal(isLoginScreen(null), false);
+});
+
+test("the setup and sign-in cards are Claude Code's own screens and keep its wording whatever cli is passed", () => {
+  for (const cli of ["copilot", "codex"]) {
+    for (const rows of [THEME, LOGIN, PASTE]) {
+      const mine = startupPrompt(rows, { cli }), claude = startupPrompt(rows);
+      assert.equal(mine.id, claude.id);
+      assert.equal(mine.title, claude.title, cli);
+      assert.equal(mine.message, claude.message, cli);
+    }
+  }
 });
 
 test("a chat stuck on first-run setup gets the setup card, then the login card once a text style is picked", () => {

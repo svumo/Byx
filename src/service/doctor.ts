@@ -16,7 +16,8 @@
 //   tailscale-path   which tailscale: the app (/Applications/Tailscale.app) or another one, and whether that one is new enough for  tailscale serve --bg
 //   agent-*          claude / copilot / codex on the agent's PATH (launchd.ts servicePathDarwin)
 //   agent-loaded     the plist exists, launchctl print gui/<uid>/com.byx.server says running, and the label is not disabled (launchctl print-disabled; Login Items)
-//   gui-session      launchctl print gui/<uid> works: someone is logged in at the console (the agent and Claude's Keychain login need it)
+//   gui-session      launchctl print gui/<uid> works: you are logged in at the console (the agent and Claude's Keychain login need it); when it does not,
+//                    /usr/bin/stat -f %Su /dev/console names whoever else holds the console
 //   tmux             tmux 3.2 or newer on the agent's PATH (Homebrew or MacPorts); without it terminals run directly
 //   maxfiles         the plist's NumberOfFiles against kern.maxfilesperproc, and launchd's own default (launchctl limit maxfiles)
 //   data             owner-only (as Linux), and no ACL allow entries (/bin/ls -led): an ACL allow entry bypasses the mode bits
@@ -171,7 +172,7 @@ export async function linuxChecks(d: DoctorDeps, ts: TailscaleSeen): Promise<Che
 }
 
 // ---- macOS (the launchd agent). Programs by absolute path only.
-export const MAC = { launchctl: "/bin/launchctl", sysctl: "/usr/sbin/sysctl", xattr: "/usr/bin/xattr", pmset: "/usr/bin/pmset", ls: "/bin/ls" } as const;
+export const MAC = { launchctl: "/bin/launchctl", sysctl: "/usr/sbin/sysctl", xattr: "/usr/bin/xattr", pmset: "/usr/bin/pmset", ls: "/bin/ls", stat: "/usr/bin/stat" } as const;
 export const TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 /** The first tailscale release with the current  tailscale serve --bg --https=<port>  syntax. */
 export const SERVE_MIN: readonly [number, number] = [1, 52];
@@ -229,6 +230,8 @@ async function guiSession(d: DoctorDeps): Promise<Check> {
   if (uid === null) return { id: "gui-session", status: "warn", text: "GUI login session: not checked (no user id)" };
   const r = await out(d, MAC.launchctl, ["print", "gui/" + uid]);
   if (r.ok) return { id: "gui-session", status: "ok", text: "A GUI login session is there (gui/" + uid + "): the agent can run and Claude Code can read its Keychain login" };
+  const holder = (await out(d, MAC.stat, ["-f", "%Su", "/dev/console"])).stdout.trim().slice(0, 64);      // only reads; "root" or "loginwindow": nobody
+  if (d.user && holder && !["root", "loginwindow", d.user].includes(holder)) return { id: "gui-session", status: "warn", text: holder + " is logged in at the console, not " + d.user + ": the agent and Claude's Keychain login need your own GUI session (log in as " + d.user + " with fast user switching, or turn on automatic login for " + d.user + ")" };
   return { id: "gui-session", status: "warn", text: "No one is logged in at the console: the agent and Claude's Keychain login need a GUI session (turn on automatic login, or log in and lock the screen)" };
 }
 
