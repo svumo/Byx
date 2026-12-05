@@ -1,0 +1,17 @@
+ ▐▛███▛█   Claude Code v2.1.333
+▝▜██████▀  Haiku 5.5 · Claude Pro
+ ▝▝   ▝▝   /tmp/pt-scratch
+
+● Explore(Sleep then list scratch files)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+TL;DR: The background Explore agent has started. It will run sleep 120, then list the files in /tmp/pt-scratch. I'm not
+waiting for it.
+◆ Done in 3s  ·  1 tool
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ↑/↓ to select
+
+❯ ● main
+  ◯ Explore  Waiting on sleep 120 command                                            1m 1s · ↑ 20.6k tokens · 1 queued
