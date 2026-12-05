@@ -76,11 +76,13 @@ function build(e, old, media = mediaSrc) {
   switch (e.kind) {
     case "user": {
       const names = e.imageNames || [], other = (e.images || 0) - names.length;          // images whose file is ours show as thumbnails; the rest (pasted into the terminal) only as a count
-      return h("div", { class: "row u" }, h("div", { class: "bub" },
+      return h("div", { class: "row u" + (e.pending ? " pending" : "") }, h("div", { class: "bub" },
         names.length ? h("div", { class: "tthumbs" }, ...names.map((n, i) => thumbEl(media, n, "attached image " + (i + 1)))) : null,
         e.fileNames && e.fileNames.length ? h("div", { class: "tfiles", role: "list", "aria-label": "Attached files" }, ...e.fileNames.map((n) => h("span", { class: "tfile", role: "listitem", title: n }, icon("file", 12), h("span", { class: "tfile-n" }, n)))) : null,
         e.text,
-        other > 0 ? h("div", { class: "timg" }, other + (other > 1 ? " images" : " image") + " attached") : null));
+        other > 0 ? h("div", { class: "timg" }, other + (other > 1 ? " images" : " image") + " attached") : null,
+        e.fileCount ? h("div", { class: "timg" }, e.fileCount + (e.fileCount > 1 ? " files" : " file") + " attached") : null,
+        e.pending ? h("div", { class: "bub-state", role: "status" }, "sending…") : null));      // the first message of a new chat, not in the transcript yet (lib/termData.js withPendingFirst)
     }
     case "text": { const b = h("div", { class: "bub" }); renderMarkdown(h, b, e.text); return h("div", { class: "row a" }, b); }
     case "thinking": {

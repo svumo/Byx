@@ -18,6 +18,11 @@ not on this page fails `npm test` on the OS where it shows up. `test/parity/tabl
 
 To refresh an expected file after an intended change: `BYX_PARITY_WRITE=1 node --test test/parity/<name>.test.js`, then check the diff.
 
+## What the rest of `npm test` leaves out on Windows
+
+Skipped with the reason in the test output; they run on Linux and macOS: the tests that write or read systemd and launchd service files (`service.test.js`,
+`start.test.js`: Byx installs no service on Windows), and the build-under-a-umask test (`prestrip.test.js`: `process.umask()` is always 0 on Windows).
+
 ## The table
 
 | Key | What | Windows | Linux | macOS | Why |
@@ -46,6 +51,10 @@ To refresh an expected file after an intended change: `BYX_PARITY_WRITE=1 node -
 - `CLAUDE_CONFIG_DIR`, `COPILOT_HOME` and `CODEX_HOME` reach Byx Desktop's engine on every OS ([accounts.md](accounts.md#byx-desktop-keeps-your-login-folder-variables)). On Windows
   and Linux it sees what the desktop session has; on macOS an app started from Finder or the Dock sees them only when they are set with `launchctl setenv`,
   not in a shell rc file.
+
+## Notes outside the table
+
+- **Home folder on the folder-trust card.** The card warns when the folder Claude Code asks about is your home folder. Byx compares real paths (`v2/files.js` `isHomeFolder`), so on Windows a short 8.3 spelling of the home folder, a junction to it and a different letter case all count as home, because NTFS and the Windows API ignore case. On Linux the comparison is case-sensitive (`/home/you` and `/home/You` are different folders), and on macOS (APFS, case-insensitive by default) a link to home counts, and a spelling that differs only in case counts when it is the same folder on disk (same device and inode), because realpath there does not always return the stored case. A subfolder of home never counts.
 
 ## The look
 

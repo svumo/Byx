@@ -7,8 +7,8 @@ import { projColor } from "../lib/projColor.js";
 import { h, clear, put } from "../lib/dom.js";
 import { armedButton, button, statusDot, modal, switchEl, segmented, topbar, pill, tag, ptag, acct, card, item, kv, sec, meter, empty, banner } from "../components.js";
 import { createArms } from "../lib/armed.js";
-import { relTime, duration, projectOf, baseName, accountColor } from "../lib/group.js";
-import { buildAgents, filterAgents, syncFleetFilters, STATUS_LABEL, stopTarget, liveSet, stopAllMessage, closedWhy, markReady, pillState, PILL_LABEL, fleetSummary, groupFleet, GROUPINGS, nowText, fleetSub, machineCards, outsideOf, killOutsideMessage } from "../lib/fleet.js";
+import { relTime, ago, duration, projectOf, sessionProject, baseName, accountColor } from "../lib/group.js";
+import { buildAgents, remoteAgents, filterAgents, syncFleetFilters, STATUS_LABEL, stopTarget, liveSet, stopAllMessage, closedWhy, markReady, pillState, PILL_LABEL, fleetSummary, groupFleet, GROUPINGS, nowText, fleetSub, machineCards, outsideOf, killOutsideMessage } from "../lib/fleet.js";
 import { terminalAction, takeOverTerminal, killOutsideTerminal, killAllLive, killOrphan, checkServer, loadServerDetail } from "../lib/data.js";
 import { serverState } from "../lib/servers.js";
 import { openAddServer } from "./addServer.js";
@@ -122,7 +122,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
     const k = list.length;
     const m = modal({ title: byxText("Kill terminals outside Byx?"), cls: "fl-dlg", body: h("div", { class: "ko" },
       banner("need", "", byxText("Byx did not start these. Killing one ends its session at once; anything it had not saved is lost.")),
-      card(list.map((a) => item([h("span", { class: "mono" }, "claude"), a.pid ? " · pid " + a.pid : ""], (a.cwd || "~") + (a.started ? " · started " + relTime(a.started) + " ago" : ""))), { list: true })),
+      card(list.map((a) => item([h("span", { class: "mono" }, "claude"), a.pid ? " · pid " + a.pid : ""], (a.cwd || "~") + (a.started ? " · started " + ago(a.started) : ""))), { list: true })),
       foot: [button("Cancel", { onClick: () => m.close() }), armedButton({ label: "Kill " + k + " process" + (k === 1 ? "" : "es"), confirmLabel: "Press again to kill " + k, variant: "danger", arms, armKey: "killout:" + k, onConfirm: async () => {
         m.close(); say("Killing…");
         const res = []; for (const a of list) { const tg = stopTarget(a); res.push(tg && tg.kind === "outside" ? await killOutsideTerminal(tg.sid) : { ok: false, error: "nothing to kill" }); }
@@ -144,7 +144,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
     const body = h("div", { class: "fl-agent" },
       h("div", { class: "chipsrow" }, p ? ptag(p.name, projColor(p.path || p.name)) : tag(baseName(a.cwd) || "Home"), tag(t ? a.id : "pid " + (a.pid || "?")), pill(PILL_KEY[ps], PILL_LABEL[ps])),
       kv([["Doing now", byxText(nowText(a))], ["Account", acct(a.account || "default", accountColor(a.account))], ["Machine", local()], ["Folder", h("span", { class: "mono" }, a.cwd || "~")],
-        ["Up", (a.started ? duration(Date.now() - a.started) : "not running") + (a.lastAt ? " · last active " + relTime(a.lastAt) + " ago" : "")], ...(t ? [["Model", a.model || "default"], ["Turns", String(a.turns || 0)]] : [])]),
+        ["Up", (a.started ? duration(Date.now() - a.started) : "not running") + (a.lastAt ? " · last active " + ago(a.lastAt) : "")], ...(t ? [["Model", a.model || "default"], ["Turns", String(a.turns || 0)]] : [])]),
       a.outsideInfo ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, ...byxText("Running outside Byx")), h("span", null, "This conversation is open in a Claude Code terminal on this computer" + (a.outsideInfo.pid ? " (pid " + a.outsideInfo.pid + ")" : "") + ". Take over closes that process and carries on the same conversation here, with its whole history. Anything typed there but not sent is lost.")) : null,
       a.needsInput ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, "Waiting for you"), h("span", null, a.needsInput.message || "A permission prompt is open in this terminal.")) : null,
       a.closedNote ? h("div", { class: "fd-note" }, h("b", null, ...byxText("Closed by Byx")), h("span", null, ...byxText(closedWhy(t) + ". The conversation is kept: Resume carries it on."))) : null,
@@ -180,12 +180,13 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
     return [sec("Machines", checkAll, add), grid, more].filter(Boolean);
   }
   function agentRow(a, st) {
-    const p = projectOf(a.cwd, st.projects), color = p ? projColor(p.path || p.name) : "var(--line2)", ps = pillState(a), t = a.terminal;
-    const action = t ? h("a", { class: "btn" + (ps === "needs" ? " warn" : ""), href: "#/sessions/" + encodeURIComponent(a.id) }, ps === "needs" ? "Answer" : "Open")
+    const linked = a.source === "linked";      // a chat on a Linked Server: Open only (Stop and Details are this computer's), its machine named in a tag
+    const p = linked ? sessionProject(a, st.projects) : projectOf(a.cwd, st.projects), color = p ? projColor(p.path || p.name) : "var(--line2)", ps = pillState(a), t = a.terminal;
+    const action = linked ? h("a", { class: "btn" + (ps === "needs" ? " warn" : ""), href: a.href }, "Open") : t ? h("a", { class: "btn" + (ps === "needs" ? " warn" : ""), href: "#/sessions/" + encodeURIComponent(a.id) }, ps === "needs" ? "Answer" : "Open")
       : fk(button("Details", { onClick: () => openAgent(a) }), "det:" + a.key);
     return h("div", { class: "ag" + (ps === "needs" ? " need" : ""), style: { boxShadow: "inset 3px 0 0 " + color } },
-      h("div", { class: "w" }, fk(h("button", { type: "button", class: "ag-t", title: "Details", onClick: () => openAgent(a) }, a.title), "ag:" + a.key),
-        h("span", null, p ? ptag(p.name, color) : tag(baseName(a.cwd) || "Home"), " ", h("span", { class: "mono" }, t ? a.id : a.pid ? "pid " + a.pid : ""))),
+      h("div", { class: "w" }, fk(h("button", { type: "button", class: "ag-t", title: linked ? "Open the chat" : "Details", onClick: linked ? () => { location.hash = a.href; } : () => openAgent(a) }, a.title), "ag:" + a.key),
+        h("span", null, p ? ptag(p.name, color) : tag(baseName(a.cwd) || "Home"), " ", linked ? tag(a.machine.name) : null, linked ? null : h("span", { class: "mono" }, t ? a.id : a.pid ? "pid " + a.pid : ""))),
       h("div", { class: "now" }, ...byxText(nowText(a))),
       pill(PILL_KEY[ps], PILL_LABEL[ps] + (a.lastAt ? " · " + relTime(a.lastAt) : "")),
       acct(a.account || "default", accountColor(a.account)),
@@ -276,7 +277,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
       } }), "sdel:" + d.id);
       const warn = !d.paired || !!d.warn;
       content.append(card([h("div", { class: "ch" }, h("div", null, h("b", null, d.name), h("small", { class: warn ? "w" : "" }, deviceHealth(d))),
-        h("span", { class: "chipsrow" }, h("span", { class: "fl-meta" }, recs.length + " record" + (recs.length === 1 ? "" : "s") + " · " + sizeText(d.used) + " of " + sizeText(d.limit) + (d.lastSync ? " · last sync " + relTime(d.lastSync) + " ago" : "")), del)),
+        h("span", { class: "chipsrow" }, h("span", { class: "fl-meta" }, recs.length + " record" + (recs.length === 1 ? "" : "s") + " · " + sizeText(d.used) + " of " + sizeText(d.limit) + (d.lastSync ? " · last sync " + ago(d.lastSync) : "")), del)),
         recs.length ? h("div", { class: "list" }, ...recs.map((r) => item(syncedTitle(r), cliName(r.cli) + (r.cwd ? " · " + (baseName(r.cwd) || r.cwd) : "") + (r.ended ? " · closed on the device" : ""),
           h("span", { class: "chipsrow" }, h("span", { class: "fl-meta" }, (relTime(r.lastActiveAt || r.syncedAt) || "") + " · " + sizeText(r.bytes)), h("a", { class: "btn btn--ghost", href: syncedHash(r) }, "Open"),
             fk(armedButton({ label: "Delete", confirmLabel: "Press again", variant: "ghost", arms, armKey: "synced:" + r.deviceId + "/" + r.cli + "/" + r.sid, onConfirm: async () => {
@@ -286,13 +287,14 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
     }
   }
 
-  const agentsOf = (st) => markReady(buildAgents({ terminals: st.terms.terminals || [], outside: st.terms.outside || [] }), (id) => seen.isReady(id));
+  // this computer's agents, then (Server switching) the Linked Servers' chats; Stop, Stop all and the Terminals and Browsers tabs only ever read the local ones
+  const agentsOf = (st) => markReady([...buildAgents({ terminals: st.terms.terminals || [], outside: st.terms.outside || [] }), ...(st.switching ? remoteAgents(st.machines) : [])], (id) => seen.isReady(id));
   function render() {
     if (!last) return;
     const st = last, agents = agentsOf(st);
     const active = document.activeElement, key = active && el.contains(active) ? active.getAttribute("data-fk") || (active.getAttribute("data-value") && active.parentElement ? "seg:" + active.parentElement.getAttribute("aria-label") + ":" + active.getAttribute("data-value") : null) : null;
     const devices = st.mode === "desktop" ? [] : ((st.synced && st.synced.devices) || []).map((d) => ({ ...d, records: recordsOf(st.synced.records, d.id).length }));
-    const mc = machineCards({ mode: st.mode, conn: st.conn, capacity: st.terms.capacity, liveCount: agents.filter((a) => a.live).length, servers: st.servers || [], linked: st.switching ? st.machines || [] : [], devices, showAll: allHosts });
+    const mc = machineCards({ mode: st.mode, conn: st.conn, capacity: st.terms.capacity, liveCount: agents.filter((a) => a.live && a.source !== "linked").length, servers: st.servers || [], linked: st.switching ? st.machines || [] : [], devices, showAll: allHosts });
     drawHead(st, agents, mc.cards.length + mc.more.n);
     clear(content);
     if (tab === "agents") { drawAgents(st, agents, mc); drawSynced(st); } else if (tab === "terminals") drawTerminals(st); else drawBrowsers(st);
