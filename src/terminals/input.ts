@@ -124,9 +124,11 @@ export function createInput(d: InputDeps) {
       d.pollEvents(t);
       // signed out: fail now, except on Claude Code's first-run sign-in screen (a startup prompt, before any session), where the message waits like it does for
       // any other startup question and is typed once the person has signed in in the Terminal tab. Just after that screen goes (or the session starts) the mark is
-      // still the old one until the poll reads the screen again, so it gets SIGNIN_LAG_MS to drop before the message fails.
+      // still the old one until the poll reads the screen again, so it gets SIGNIN_LAG_MS to drop before the message fails. While that window is open and the mark is
+      // still up, nothing else is looked at and nothing is typed (the chat may really be signed out), and the wait does not count toward timeoutMs.
       if (firstRunSignIn(t)) signInAt = Date.now();
       else if (t.needsLogin && Date.now() - signInAt >= SIGNIN_LAG_MS) throw fail(a.notLoggedMsg(t), { code: "not_logged_in", noRetry: true });
+      else if (t.needsLogin) { end = Date.now() + timeoutMs; await sleep(100); continue; }
       const held = heldBy(t);
       if (held !== wasHeld) { log("terminal " + t.id + (held ? ": waiting for the person to answer \"" + held.slice(0, 120) + "\" in the terminal before typing the message" : ": the question is gone, carrying on")); wasHeld = held; }
       if (held) {
