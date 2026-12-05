@@ -67,12 +67,14 @@ function denied(segs) {
 // is still refused.
 const real = (p) => { const r = path.resolve(String(p)); try { return fs.realpathSync.native(r); } catch { const up = path.dirname(r); return up === r ? r : path.join(real(up), path.basename(r)); } };      // a path that does not exist yet is the real path of its nearest folder plus the rest
 const below = (p, dir) => isInside(p, dir, { allowEqual: false });
-const isProtected = (p, protect) => (protect || []).some((q) => {
-  if (!q) return false;
+const isProtected = (p, protect) => {
   const at = real(p);
-  if (typeof q === "string") return isInside(at, real(q));
-  return !!q.dir && isInside(at, real(q.dir)) && !(q.except || []).some((e) => e && below(at, real(e)));
-});
+  return (protect || []).some((q) => {
+    if (!q) return false;
+    if (typeof q === "string") return isInside(at, real(q));
+    return !!q.dir && isInside(at, real(q.dir)) && !(q.except || []).some((e) => e && below(at, real(e)));
+  });
+};
 
 /** Below a folder that a { dir, except } entry makes an exception for (the folder itself is not). */
 const excepted = (p, protect) => !isInside(real(os.homedir()), p) && (protect || []).some((q) => q && typeof q === "object" && (q.except || []).some((e) => e && below(p, real(e))));
