@@ -14,6 +14,10 @@ const ROOT = path.join(__dirname, "..");
 const imp = (f) => import(pathToFileURL(path.join(ROOT, "web", "src", f)).href);
 const src = (f) => fs.readFileSync(path.join(ROOT, "web", "src", f), "utf8");
 const text = (el) => gate.visibleText(el);
+// The panel's start time is written in the machine's own locale (lib/termPanel.js startedText): "Today", "Dec 4" or "4 Dec" (also "Sept"), then the time, 24 h or with AM/PM
+// (newer ICU puts a narrow no-break space before it, which \s covers).
+const DAY_THEN = "([A-Z][a-z]{2,3} \\d\\d?|\\d\\d? [A-Z][a-z]{2,3})", TIME = " \\d\\d?:\\d\\d(\\s?[AP]M)?";
+const STARTED = new RegExp("(Today|" + DAY_THEN.slice(1) + TIME + " · up 3h 0m");
 
 function withDom(t) {
   const restore = dom.install(), had = Object.getOwnPropertyDescriptor(globalThis, "addEventListener");
@@ -72,10 +76,17 @@ test("Context: Session (status, kind, account, model, mode, folder, started), Us
   for (const k of ["Session", "Status", "Kind", "Account", "Model", "Mode", "Folder", "Started", "Usage and cost", "Context", "Tokens used", "Cost", "Attached", "Skills", "Memory", "Project"]) assert.ok(s.includes(k), "has " + k);
   assert.ok(body().querySelector(".pill"), "the status is a pill");
   assert.ok(body().querySelector(".meterrow .meter"), "the context meter row");
-  assert.match(s, /(Today|[A-Z][a-z]{2} \d\d?) \d\d?:\d\d( [AP]M)? · up 3h 0m/, "Today, or the date when 3 hours ago was yesterday (a run just after midnight)");
+  assert.match(s, STARTED, "Today, or the date when 3 hours ago was yesterday (a run just after midnight)");
   assert.doesNotMatch(s, /5 ?h|7 ?d|limit/i, "no account limit meter (spec 4)");
   const attach = body().querySelectorAll("button").find((b) => text(b) === "Attach…"); assert.ok(attach); attach.click(); assert.deepEqual(opened, ["skill"]);
   assert.doesNotMatch(s, /workflow/i);
+});
+
+test("Context: a start before today is written as a date, month first or day first, whatever the time of day the test runs", async () => {
+  const { startedText } = await imp("lib/termPanel.js");
+  const s = startedText(new Date(2026, 11, 4, 9, 5).getTime(), new Date(2026, 11, 6, 12, 0).getTime());
+  assert.match(s, new RegExp("^" + DAY_THEN + TIME + " · up 2d 2h$"));
+  for (const x of ["Today 09:05", "Dec 4 09:05 AM", "4 Dec 09:05", "4 Sept 9:05\u202fPM"]) assert.match(x + " · up 3h 0m", STARTED, x);
 });
 
 test("private gate: the panel shows no Workflows, Tasks, Move or usage meter without the capability; Workflows shows with it", async (t) => {
