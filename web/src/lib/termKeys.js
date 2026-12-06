@@ -1,4 +1,8 @@
-// Keys the raw terminal sends itself instead of leaving them to xterm.js. DOM-free so node can test it.
+// Keys the raw terminal handles itself instead of leaving them to xterm.js. DOM-free so node can test it.
+// Ctrl+V (and Ctrl+Shift+V) is left to the browser: xterm.js maps Ctrl+V to ^V and cancels the key, so the browser never fired its 'paste' event and nothing
+// was pasted (the ^V that reached Claude Code read the clipboard of the machine running the terminal, not the device you are on). Byx now returns false for
+// the key without preventDefault, the browser or WebView pastes the clipboard of the device you are on, and the existing 'paste' paths run (termRaw.js types
+// '[image: <path>] ' for a picture, xterm.js sends text as a bracketed paste). Ctrl+V therefore no longer sends ^V; right-click and Edit-menu paste always worked.
 // xterm.js sends a plain CR for Shift+Enter and Ctrl+Enter, the same as Enter, so in Claude Code (and the other CLIs) they submitted instead of starting a new line.
 // They now send ESC CR, which is what xterm.js already sends for Alt+Enter and what Claude Code reads as a newline (checked in Claude Code 2.1 on Windows ConPTY, inbox and DLL).
 // In Claude Code's choice lists (seen on its first-run theme and API key lists) ESC CR does nothing: it neither confirms nor cancels, so a choice still needs a plain Enter.
@@ -10,6 +14,12 @@ export const NEWLINE_SEQ = "\x1b\r";
 export function keySeq(e) {
   if (!e || e.key !== "Enter" || e.isComposing || e.keyCode === 229 || e.metaKey) return null;
   return e.shiftKey || e.ctrlKey || e.altKey ? NEWLINE_SEQ : null;
+}
+
+/** Ctrl+V or Ctrl+Shift+V, the keys a browser pastes on. Not with Alt (Ctrl+Alt is AltGr on Windows keyboards), not Meta (Cmd+V never reached xterm.js's ^V), not while an IME is composing. */
+export function isPasteKey(e) {
+  if (!e || (e.key !== "v" && e.key !== "V") || !e.ctrlKey || e.altKey || e.metaKey) return false;
+  return !(e.isComposing || e.keyCode === 229);
 }
 
 /**
@@ -49,10 +59,12 @@ export function miniWrites(text) {
 
 /**
  * A handler for xterm's attachCustomKeyEventHandler. A mapped key is sent once on keydown (send(seq)) and kept from xterm.js on every event type
- * (keydown, keypress, keyup), so xterm.js does not send its own CR as well. Returns false for a mapped key, true for every other key.
+ * (keydown, keypress, keyup), so xterm.js does not send its own CR as well. A paste key (isPasteKey) is kept from xterm.js the same way but is neither
+ * prevented nor sent, so the browser pastes. Returns false for a mapped or paste key, true for every other key.
  */
 export function keyHandler(send) {
   return (e) => {
+    if (isPasteKey(e)) return false;
     const seq = keySeq(e);
     if (seq == null) return true;
     if (e.type === "keydown") { if (e.preventDefault) e.preventDefault(); send(seq); }

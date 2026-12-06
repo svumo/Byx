@@ -5,6 +5,8 @@ const fs = require("fs"), os = require("os"), path = require("path"), { spawnSyn
 const { createTerminals, cleanEnv, cleanInput, transcriptStats } = require("../terminals");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Waits for something the poll has to pick up from a file. A late file event (seen on macOS) may cost up to SLOW_MS (src/lib/file-changes.ts), so no fixed short sleep. The assert after it reports a time-out.
+const until = async (fn, ms = 5000) => { for (const end = Date.now() + ms; !fn() && Date.now() < end;) await sleep(15); };
 // The host's own Claude config folder in the launch test: an absolute path on this OS (terminals.js resolves it, and a C:\ path is not absolute on Linux).
 const OTHER_CFG = path.join(os.tmpdir(), "byx-other-claude-config");
 // pidDelayMs: like node-pty on Windows, pid is 0 right after spawn and the real pid shows up later.
@@ -400,13 +402,13 @@ test("permission hook: a subagent's request (agent_id) is kept when the main thr
 test("settleNeeds: a transcript entry newer than the request hands a held request back and drops the card; a hook's Notification flag goes too; the screen's own flags and older entries are left", async () => {
   const S = setup(); const t = S.m.create({ cwd: S.cwd, name: "perm-settle" }); await ready(S, t);
   const dir = path.join(S.dir, t.id + ".perm"), at = Date.now();
-  fs.writeFileSync(path.join(dir, "kkkkkk.req.json"), JSON.stringify({ rid: "kkkkkk", pid: process.pid, at, tool: "Bash", label: "x", preview: "", canAlways: false })); await sleep(120);
+  fs.writeFileSync(path.join(dir, "kkkkkk.req.json"), JSON.stringify({ rid: "kkkkkk", pid: process.pid, at, tool: "Bash", label: "x", preview: "", canAlways: false })); await until(() => S.m.permRequest(t.id));
   assert.equal(S.m.settleNeeds(t.id, at - 1000), false, "an entry from before the request: nothing"); assert.ok(S.m.permRequest(t.id));
   assert.equal(S.m.settleNeeds(t.id, at + 1000), true);
   assert.equal(S.m.get(t.id).needsInput, null); assert.equal(S.m.permRequest(t.id), null);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "kkkkkk.res.json"), "utf8")).behavior, "defer");
   await sleep(120); assert.equal(S.m.get(t.id).needsInput, null, "not raised again while the hook winds down");
-  S.ev(t, { hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission to use Bash" }); await sleep(100);
+  S.ev(t, { hook_event_name: "Notification", notification_type: "permission_prompt", message: "Claude needs your permission to use Bash" }); await until(() => S.m.get(t.id).needsInput);
   const nAt = S.m.get(t.id).needsInput.at; assert.equal(S.m.settleNeeds(t.id, nAt + 1), true); assert.equal(S.m.get(t.id).needsInput, null, "the hook's flag is over");
   assert.equal(S.m.flagNeeds(t.id, { type: "screen_question", message: "Pick one", at: 1 }), true);
   assert.equal(S.m.settleNeeds(t.id, Date.now() + 1000), false, "a question on the screen is the screen's to end"); assert.equal(S.m.get(t.id).needsInput.type, "screen_question");
