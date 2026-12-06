@@ -124,11 +124,11 @@ Not checked yet on Apple Silicon: Cmd+Q and Dock Quit, start at login, updates, 
 
 ## Build (Linux)
 
-Releases are built by `scripts/release/release.js build linux` on an Ubuntu 22.04 host or container (RELEASING.md, "One-time setup"). By hand,
+Releases are built by CI on Ubuntu 22.04 (RELEASING.md, "Hosted release"), or locally by `scripts/release/release.js build linux`. By hand,
 on Ubuntu 22.04 with Node 24 and Rust:
 
 ```
-sudo apt install build-essential pkg-config file libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
+sudo apt install build-essential pkg-config file libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev libdbus-1-dev
 cd desktop
 npm ci
 node scripts/assemble.js
@@ -195,9 +195,9 @@ dpkg-deb --root-owner-group -Zxz -z9 --build repack <out.deb>
 - First run (desktop only): New chat shows which of claude, codex and copilot are installed (`GET /api/v2/clis`, `src/desktop/clis.ts`), with the
   official install command and link for a missing one and "Check again"; nothing is installed. The first chat needs a folder picked on purpose.
   A Server answers the same route, and its Web console's New chat shows the short "CLIs on this Server" list (no first-run cards).
-- Updates: only when asked ("Check for updates" in the tray; the M3 posture, with a per-user NSIS install). The feed is the public releases-only repo
-  `svumo/releases-repo` (it holds no source). The feed and the public key are in `tauri.conf.json` (`plugins.updater`); the key there
-  now is a **TEST key** that must be replaced before any public release. Releases: `RELEASING.md` and `scripts/release/`.
+- Updates: only when asked ("Check for updates" in the tray; the M3 posture, with a per-user NSIS install). The feed is the `desktop-updates` release of the public repo
+  `svumo/Byx`. The feed and the public key are in `tauri.conf.json` (`plugins.updater`); the key there
+  is the owner's real update key (id `03C39B35976FDC11`). Releases: `RELEASING.md` and `scripts/release/`.
 - Linked Servers (Settings > Linked Servers): the console checks the Server's `GET /api/hello`, the shell makes a key pair (OS keychain,
   service `io.github.svumo.byx.device`, one item per Server) and asks to pair; the code shown is approved on the Server's Security page.
   The window may call the six `server_*` commands (part of `policy::COMMANDS`); it gets 15-minute tokens, never the key.

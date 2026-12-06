@@ -17,7 +17,7 @@ See [docs/COMPLIANCE.md](docs/COMPLIANCE.md) for why.
 
 ## Running the tests
 
-There is no CI in this repository. Please run the tests yourself before you open a pull request.
+Please run the tests yourself before you open a pull request. CI then runs them on Windows, Linux and macOS, with the type check, the console build check and the Desktop shell's Rust tests.
 
 ```
 npm install

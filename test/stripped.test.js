@@ -112,3 +112,16 @@ test("terminals.js starts only the interactive claude: no headless flags, no Age
     assert.doesNotMatch(s, driver, f + ": no turn runner and no login driver (the only /login text is the hint shown to the person)");
   }
 });
+
+// The repo's own CI (docs/adr/0001-public-ci-and-release.md) builds, tests and releases code, and nothing else: exactly these three workflows, none that
+// starts on its own (no schedule, no chain from another run or an outside call), and none that so much as names an AI CLI.
+const WORKFLOWS = ["codeql.yml", "release.yml", "test.yml"];
+test(".github/workflows holds exactly the CI, release and CodeQL workflows: nothing scheduled or chained, no AI CLI", () => {
+  const dir = path.join(root, ".github", "workflows");
+  assert.deepEqual(fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [], WORKFLOWS);
+  for (const f of WORKFLOWS) {
+    const yml = fs.readFileSync(path.join(dir, f), "utf8").replace(/^\s*#.*$/gm, "");
+    assert.doesNotMatch(yml, /\bschedule["']?\s*:|workflow_run|repository_dispatch/, f + " must start only from a pull request, a push, a tag or by hand");
+    assert.doesNotMatch(yml, /claude|codex|copilot|anthropic|openai/i, f + " must not run (or fetch) an AI CLI");
+  }
+});

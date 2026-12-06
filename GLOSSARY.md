@@ -52,6 +52,14 @@ _Avoid_: Mirror, replication, two-way sync
 The browser and PWA interface a Server serves to that person's devices.
 _Avoid_: Web client, frontend
 
+**Draft release**:
+A version's Byx Desktop installers, signatures and checksums on GitHub, built from its tag and not yet published. Only the repo's maintainers see it, and the update feed does not name it.
+_Avoid_: Pre-release (that is a published release, like the update feed's), nightly
+
+**Promote**:
+The step the owner runs by hand, after trying a draft release, that publishes it and points the update feed (`latest.json`) at it. Only then do installed apps offer the update.
+_Avoid_: Publish (the draft alone), deploy
+
 **Phone tabs**:
 On a screen under 600 px with two or more chats open, the open chats as one sideways row of tabs above the chat. They are the split view's saved windows, shown one chat at a time; nothing extra is stored.
 _Avoid_: Split view (that is the side-by-side layout from 600 px up)
