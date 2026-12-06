@@ -36,10 +36,15 @@ test("counts come from the data: Needs you, Working, Ready to look at, then Term
   assert.equal(F.fleetSummary(a, {}).at(-1).n, "3", "no cap reported: the live terminals Byx runs");
   assert.equal(F.fleetSummary(a, {})[0].need, true, "the Needs you card is tinted only when something needs you");
   assert.equal(F.fleetSummary([], {})[0].need, false);
-  const usage = [{ name: "work", percent: 61.4 }, { name: "personal", percent: 12 }];
-  assert.equal(F.fleetSummary(a, { usage }).at(-1).label, "Terminals in use", "usage figures are ignored without the capability");
-  assert.deepEqual(F.fleetSummary(a, { usage, usageOn: true }).at(-1), { key: "usage", n: "61%", label: "work usage" }, "with it: the busiest account");
-  assert.equal(F.fleetSummary(a, { usage: [], usageOn: true }).at(-1).label, "Terminals in use", "capability but no figure: still the public card");
+  assert.deepEqual(F.SUMMARY_CARDS, [], "public Byx adds no card of its own");
+  const added = { gate: "usage", card: (s) => (s && s.figure ? { key: "figure", n: s.figure, label: "Widgets" } : null) };
+  F.SUMMARY_CARDS.push(added);
+  try {
+    const on = (cap) => cap === "usage", state = { figure: "7" };
+    assert.equal(F.fleetSummary(a, { state }).at(-1).label, "Terminals in use", "an added card is ignored without its capability");
+    assert.deepEqual(F.fleetSummary(a, { state, on }).at(-1), { key: "figure", n: "7", label: "Widgets" }, "with it: that card takes the fourth place");
+    assert.equal(F.fleetSummary(a, { state: {}, on }).at(-1).label, "Terminals in use", "capability but nothing to say: still the public card");
+  } finally { F.SUMMARY_CARDS.splice(F.SUMMARY_CARDS.indexOf(added), 1); }
 });
 
 test("the three groupings: by state (Needs you first), by project, by account", async () => {
@@ -119,13 +124,17 @@ test("Agents tab: the header says machines and agents, counts first, the public 
       assert.match(row.querySelector("[data-term]").getAttribute("data-term"), /^t\d+$/, "the id stays on the row as a data attribute");
     }
     assert.ok(!/Synced from devices/.test(t), "no synced section when nothing synced and the switch is not reported");
-    for (const ctx of [gate.CTX.publicServer, gate.CTX.publicDesktop]) {
-      const r = await gate.render(async () => (await page(state({ mode: ctx.mode, features: ctx.features, terms: { ...state().terms, usage: [{ name: "work", percent: 70 }] } }))).el, ctx);
-      await gate.assertNoTrace(r, "Fleet " + ctx.mode, ctx);
-      assert.ok(!/usage/i.test(r.text), "no usage card without the capability");
-    }
-    const priv = await page(state({ features: ["usage"], terms: { ...state().terms, usage: [{ name: "work", percent: 70 }] } }));
-    assert.equal(priv.el.querySelectorAll(".sum .l").at(-1).textContent, "work usage", "with the capability on its Web console: the usage card");
+    const F = await lib("lib/fleet.js"), added = { gate: "usage", card: () => ({ key: "figure", n: "7", label: "Widgets" }) };
+    F.SUMMARY_CARDS.push(added);
+    try {
+      for (const ctx of [gate.CTX.publicServer, gate.CTX.publicDesktop]) {
+        const r = await gate.render(async () => (await page(state({ mode: ctx.mode, features: ctx.features }))).el, ctx);
+        await gate.assertNoTrace(r, "Fleet " + ctx.mode, ctx);
+        assert.ok(!/Widgets|usage/i.test(r.text), "no added card without its capability");
+      }
+      const priv = await page(state({ features: ["usage"] }));
+      assert.equal(priv.el.querySelectorAll(".sum .l").at(-1).textContent, "Widgets", "with the capability on its Web console: the added card");
+    } finally { F.SUMMARY_CARDS.splice(F.SUMMARY_CARDS.indexOf(added), 1); }
   } finally { bits.restore(); }
 });
 

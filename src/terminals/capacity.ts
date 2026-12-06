@@ -3,7 +3,7 @@
 //                       idle longest: its process is closed, its row stays and it can be resumed (--resume). Never one that is busy, waiting on the person (a permission
 //                       prompt or a question), starting, or that has text queued to type. If none can give way, the new chat is refused.
 //   BYX_IDLE_CLOSE_MIN  (default 30, 0 = off) a terminal idle that long is closed by the same rules, unless someone had it open in a browser in the last 5 minutes.
-// A turn that ended while background agents still work (Claude Code subagents or a workflow, which write their transcripts under <session>/subagents/) is not idle:
+// A turn that ended while background agents still work (Claude Code's own subagents and workflows, which write their transcripts under <session>/subagents/) is not idle:
 // bgActiveAt is the newest write there (index.ts reads it), and the idle clock starts from it. While a write is under BG_FRESH_MS old the terminal never gives way:
 // not for idle closing, not when recycled for a new chat, and not for the memory watchdog's total-memory stop or critical-pressure close (the sampler refreshes bgActiveAt too).
 import type { Env } from "../platform/types.ts";

@@ -1,0 +1,2 @@
+# The Tauri CLI, run in desktop/, must find Byx Desktop's own src-tauri, never Byx Setup's (setup/ has its own, built from inside it).
+/setup/

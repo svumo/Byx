@@ -21,9 +21,9 @@ Byx is unofficial. It is not affiliated with, endorsed by or sponsored by Anthro
 - It does **not** read, copy, store, proxy or send your Claude login, tokens or API keys. Signing in is done by `claude` itself, in the normal way, outside Byx.
 - It does **not** call Anthropic's servers itself. It makes no API calls for you and has no model client of its own.
 - It does **not** run Claude headlessly or on a schedule. There is no workflow engine, no "`claude -p`" loop and no agent that sends prompts for you. A person types in the terminal.
-- It does **not** switch, pool or rotate accounts for you, move a chat from one login to another, or spread work across several subscriptions. If you list several logins, they must be yours. The one related thing is manual: the account chip of a chat can start a **new** chat on another of your own accounts, with a short note of the last turns. You press it, Byx never looks at limits to offer it, and the old chat stays on its own login (see [accounts.md](accounts.md#carrying-a-chat-on-in-a-new-chat)).
+- It does **not** switch, pool or rotate accounts for you, move a chat from one login to another, or spread work across several subscriptions. If you list several logins, they must be yours, and they are meant for the usual case of a work and a personal account, not for getting more usage than one plan gives. The one related thing is manual: the account chip of a chat can start a **new** chat on another of your own accounts, with a short note of the last turns. You press it, Byx never looks at limits to offer it, and the old chat stays on its own login (see [accounts.md](accounts.md#carrying-a-chat-on-in-a-new-chat)).
 - It is **not** a hosted service, and it has no multi-user mode. One person, one machine, one subscription.
-- It does **not** let anyone else use your login. Access is limited to the Tailscale identity and devices you allow, plus a second factor. A Byx Desktop can be paired with a Server only from a tailnet machine with your allowed login, after you approve it on the Server with a fresh authenticator code; pair your own computers only (see [SECURITY.md](../SECURITY.md#paired-devices)). (The engine for the planned Byx Desktop, [below](#byx-desktop-planned), answers only its own app on the same computer.)
+- It does **not** let anyone else use your login. Access is limited to the Tailscale identity and devices you allow, plus a second factor. A Byx Desktop can be paired with a Server only from a tailnet machine with your allowed login, after you approve it on the Server with a fresh authenticator code; pair your own computers only (see [SECURITY.md](../SECURITY.md#paired-devices)). (The engine inside Byx Desktop, [below](#byx-desktop), answers only its own app on the same computer.)
 - It does **not** poll your usage, limits or sign-in state. The usage numbers it shows come from the chat's own transcript on your machine.
 
 ## Passages to read yourself
@@ -43,7 +43,7 @@ Please read the originals. Do not rely on this summary.
 - **No token handling.** Byx never opens, copies or forwards credential files or tokens. To tell your accounts apart, Settings → Accounts shows the email (or GitHub user name) each login folder is signed in to, read locally from the tool's own settings file (`.claude.json`, Copilot's `config.json`); every other field is dropped and nothing is stored or sent. Codex's `auth.json` holds its tokens, so it is never opened. On macOS it never opens the Keychain, where Claude Code and Copilot keep their logins: no `security` command, and the Files tab refuses `Keychains` folders and keychain files. The environment given to `claude` is cleaned of API-key variables, so a terminal cannot quietly bill a different credential than the one you signed in with. (The one exception is a custom-provider terminal, which is started on purpose with the endpoint and key you entered for that provider.)
 - **No automation.** Nothing in Byx sends prompts on its own. Push notifications only tell you that a session needs you or has finished. The live browser is driven by the agent inside your own interactive session, not by Byx.
 - **Single user.** The security gate exists to keep it that way. Do not give other people access, and do not host it for other people.
-- **No account pooling.** Byx has no feature that switches accounts, or moves work when a limit is near: it does not look at limits at all. A chat stays on the login it started with. Starting a new chat on another of your own accounts is something you do, by pressing the account chip (the new chat gets a short note); it is not triggered by anything.
+- **No account pooling.** Byx has no feature that switches accounts, or moves work when a limit is near: it does not look at limits at all, and it has no automatic account switcher. A chat stays on the login it started with. Starting a new chat on another of your own accounts is something you do, by pressing the account chip (the new chat gets a short note); it is not triggered by anything.
 - **No commercial hosting.** Byx is released for personal use on your own machine. It makes no promise that it is suitable for any other use.
 
 ## GitHub Copilot and OpenAI Codex
@@ -58,16 +58,16 @@ Byx treats these two the way it treats Claude Code: it runs the official, unmodi
 
 Read the terms for yourself: [GitHub's site policies](https://docs.github.com/en/site-policy) (the Copilot and GitHub Terms) and [OpenAI's policies](https://openai.com/policies/) (the terms for ChatGPT and for Codex). As with Anthropic's terms, the author has not checked them against this use and this is not legal advice. Codex support in particular was built without a Codex account (see [codex.md](codex.md)).
 
-## Byx Desktop (planned)
+## Byx Desktop
 
-Byx Desktop, an app that runs Byx on your own computer with no Server, is being built and has **not** been released. Byx itself only contains the engine side so far: a desktop mode (`BYX_PROFILE=desktop`) that the future app will start. Nothing in Byx installs or runs that app yet. What is already true of that engine:
+Byx Desktop is an app that runs Byx on your own computer with no Server (its source is in `desktop/`). It starts Byx's engine in a desktop mode (`BYX_PROFILE=desktop`). What is true of that engine:
 
 - It runs the same official CLIs in the same way: in a terminal, under the login each CLI already has, with a person typing. It has no model client and sends no prompts on its own.
 - It is for the one person signed in to that computer. It listens on that computer only (127.0.0.1), never on your network or tailnet, and answers only its own app.
 - It does not use Web Push or any other push service. Notifications go to the app on the same computer.
 - It keeps its own state in a folder of its own, apart from any Server on the same computer. It shares your library, memory notes and the CLIs' own logins with that Server, and, as everywhere in Byx, never opens, copies or sends those logins.
 
-The wording for the app itself (what it connects to, such as its update check and your own Servers, how it stores its own key, and the parts it bundles) will be added here when the app is released.
+A Server you link may offer extra pages. Byx Desktop shows them only for a Server that reports them, and only after you turn on that Server's own switch, which is off to begin with. The Server serves and runs those pages; Byx Desktop itself automates nothing.
 
 ## If you are unsure
 

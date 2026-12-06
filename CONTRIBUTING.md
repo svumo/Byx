@@ -17,7 +17,7 @@ See [docs/COMPLIANCE.md](docs/COMPLIANCE.md) for why.
 
 ## Running the tests
 
-There is no CI in this repository. Please run the tests yourself before you open a pull request.
+Please run the tests yourself before you open a pull request. CI then runs them on Windows, Linux and macOS, with the type check, the console build check and the Desktop shell's Rust tests.
 
 ```
 npm install
@@ -64,7 +64,7 @@ Before you commit a picture, look at it at full size and check it against your d
 | Library | [docs/library.md](docs/library.md) | stale, to be replaced |
 | Memory | [docs/memory.md](docs/memory.md) | stale, to be replaced |
 | MCP | [docs/mcp.md](docs/mcp.md) | stale, to be replaced |
-| Server notes | [v2/README.md](v2/README.md), [v2/terminal-bridge.README.md](v2/terminal-bridge.README.md) | partly out of date |
+| Server notes | [v2/README.md](v2/README.md), [v2/terminal-bridge.README.md](v2/terminal-bridge.README.md) | current, for contributors |
 
 The other pages are current: [docs/accounts.md](docs/accounts.md), [docs/codex.md](docs/codex.md), [docs/copilot.md](docs/copilot.md), [SECURITY.md](SECURITY.md), [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md), [docs/COMPLIANCE.md](docs/COMPLIANCE.md), [docs/SETTINGS.md](docs/SETTINGS.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the [design notes](docs/design/README.md).
 

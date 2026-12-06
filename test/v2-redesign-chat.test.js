@@ -219,3 +219,11 @@ test("transcript look and header styles (spec 6.3) come from tokens: bubble, lin
   const r7 = css.slice(css.indexOf("/* the desktop header (spec 6.3"), css.indexOf(".tdiff .tdiff-m"));
   assert.doesNotMatch(r7, /#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i, "colours only from tokens");
 });
+
+test("plan card: the fold toggle is a 44px tap target and, on a phone, the open plan has its own 45vh scroll box so the choices stay reachable", () => {
+  const css = src("chat.css");
+  assert.match(css, /\.tneeds\.plan \.qf-plan-d > summary \{[^}]*min-height: 44px;/);
+  const phone = css.slice(css.indexOf("@media (max-width: 899px) {"), css.indexOf("/* events Claude Code wrote"));
+  assert.match(phone, /\.tneeds\.plan \.qf-plan-text \{ max-height: 45vh; \}/);
+  assert.match(phone, /\.tneeds\.plan \{ max-height: 85vh; \}/);
+});

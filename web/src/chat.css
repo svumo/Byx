@@ -69,7 +69,6 @@ pre code { background: none; padding: 0; }
 .dock { flex: none; padding: 8px 20px 20px; }
 .dock-in { max-width: 760px; margin: 0 auto; }
 
-
 /* a chat on a Linked Server (ui/remoteChat.js, spec 6.3; moved here from sidebar.css): its banners are components.js banner() with the server icon,
    the last copy is dimmed (the composer's reason is not, so it stays readable), and the composer is off [.comp.mini.off] */
 .rchat--off .rchat-body { opacity: .6; }
@@ -100,9 +99,8 @@ pre code { background: none; padding: 0; }
 .chat--earlier .u .bub .tthumb { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
 .chat--earlier .u .bub .tthumb img { max-width: 160px; max-height: 120px; margin: 0; object-fit: cover; }
 @media (max-width: 899px) { .chat--earlier .md-copy { min-width: 44px; min-height: 44px; } }      /* touch-size screens, like components.css */
-.set-theme { margin-bottom: 4px; }
 
-/* Claude terminal chat: transcript rows, permission card, banners, account-swap sheet, raw terminal tab. Tokens only; status colours stay fixed. */
+/* Claude terminal chat: transcript rows, permission card, banners, raw terminal tab. Tokens only; status colours stay fixed. */
 .btn--stop { color: var(--err); }
 .srow-m.needs { color: var(--warn); }
 .srow-m.failed { color: var(--err); }
@@ -209,19 +207,8 @@ pre code { background: none; padding: 0; }
 .trun-t { color: var(--tx3); font-size: 12px; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .trun-dot::after, .trun-w, .trun-w.in { animation: none; } .trun-w { color: var(--tx2); background: none; } }
 
-/* the account-swap divider in the transcript */
-.tswap { display: flex; align-items: center; gap: 12px; margin: 14px auto; }
-.tswap-l { flex: 1; height: 1px; background: var(--line2); }
-.tswap-m { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; text-align: center; }
-.tswap-pill { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 14px; border: 1px solid var(--line2); border-radius: 999px; background: var(--bg1); font-size: 12.5px; white-space: nowrap; }
-.tswap-pill b { font-weight: 600; }
-.tswap-arr { color: var(--tx3); }
-.tswap-t { font-size: 11.5px; color: var(--tx3); }
-.tswap-s { font-size: 12px; color: var(--tx3); }
-
 /* header: account trail */
 .chat-sub .hu { height: 24px; font-size: 12px; color: var(--tx3); gap: 6px; }
-.chat-sub .hu--acct { color: var(--tx2); }
 .pill--needs { background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); }
 .pill--failed { background: color-mix(in srgb, var(--err) 12%, transparent); color: var(--err); }
 
@@ -262,55 +249,7 @@ pre code { background: none; padding: 0; }
 .tflash { margin: 0 0 8px; padding: 6px 12px; border-radius: var(--r-m); background: var(--bg2); color: var(--tx2); font-size: 13px; }
 .tflash.err { color: var(--err); }
 
-/* swap sheet */
-.modal--swap { width: min(560px, 100%); }
-.swap { display: flex; flex-direction: column; gap: 16px; padding: 4px 0 8px; }
-.swap-p { margin: 0; color: var(--tx2); line-height: 1.5; }
-.swap-list { display: flex; flex-direction: column; gap: 6px; }
-.swrow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; box-sizing: border-box; padding: 8px 12px; border-radius: var(--r-m); border: 1.5px solid var(--line); background: none; color: var(--tx); text-align: left; cursor: pointer; font: 14px var(--font); }
-.swrow:hover:not([disabled]) { background: var(--bg2); }
-.swrow.on { border-color: var(--run); background: var(--accbg); }
-.swrow.dis { opacity: .55; cursor: default; }
-.swradio { width: 16px; height: 16px; flex: none; border-radius: 50%; box-sizing: border-box; border: 2px solid var(--ring); }
-.swrow.on .swradio { border-color: var(--run); background: var(--run); box-shadow: inset 0 0 0 3px var(--accbg); }
-.swmain { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
-.swmain b { font-weight: 500; }
-.swmain small { font-size: 12px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.swpct { width: 34px; text-align: right; font-size: 12.5px; color: var(--tx2); }
-.swtag { min-width: 76px; text-align: right; font-size: 12px; color: var(--tx3); white-space: nowrap; }
-.swtag.good { color: var(--live); }
-.swap-how { display: flex; flex-direction: column; gap: 8px; }
-.swap-card { border: 1.5px solid var(--run); background: var(--accbg); border-radius: var(--r-m); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
-.swap-card span { font-size: 12.5px; color: var(--tx2); line-height: 1.45; }
-.swap-card .swap-fine { color: var(--tx3); }
-.swap-checks { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--line); padding-top: 12px; font-size: 13px; color: var(--tx2); }
-.swap-checks > div { display: flex; gap: 10px; min-height: 24px; align-items: center; }
-.ck { width: 14px; flex: none; text-align: center; color: var(--live); }
-.ck.dim { color: var(--tx3); }
-.swap-warn { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r-m); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); color: var(--tx2); font-size: 13px; line-height: 1.45; }
-.swap-steps { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--tx3); }
-.sstep { display: flex; gap: 10px; align-items: center; min-height: 24px; }
-.sstep .ck { color: var(--tx3); }
-.sstep.now { color: var(--tx); }
-.sstep.done { color: var(--tx2); }
-.sstep.done .ck { color: var(--live); }
-.swap-err { padding: 10px 12px; border-radius: var(--r-m); border: 1px solid color-mix(in srgb, var(--err) 50%, transparent); background: color-mix(in srgb, var(--err) 7%, transparent); color: var(--err); font-size: 13px; line-height: 1.45; }
-.swap-foot { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; width: 100%; }
-.tb-err { color: var(--err); }
-.modal-foot:has(.swap-foot) { padding: 14px 20px; }
-
-/* move sheet: continue my last message, and re-auth for a signed-out account */
-.swap-carry { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: var(--r-m); background: var(--bg1); cursor: pointer; min-height: 44px; }
-.swap-carry input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--run); }
-.swap-carry span { display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.4; min-width: 0; }
-.swap-carry small { color: var(--tx3); font-size: 12px; }
-.swap-reauth { display: flex; flex-direction: column; gap: 8px; }
-.swap-ra { padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--err) 40%, transparent); border-radius: var(--r-m); background: color-mix(in srgb, var(--err) 5%, transparent); }
-.tbanner--reauth { flex-wrap: wrap; }
 .tbanner--ready .linkbtn { color: var(--tx3); font-weight: 400; white-space: nowrap; }   /* "Wrong account? Sign in again": quiet next to Hide */
-.tbanner--reauth .acc-ra { flex: 1 1 100%; margin-top: 0; }
-.pk-link { color: inherit; text-decoration: none; }
-.pk-link:hover .pk-line-t { text-decoration: underline; }
 
 /* attachment changes for this chat: "Attached skill X, queued until Claude finishes" / "Claude told" */
 .tnotes-host:empty { display: none; }
@@ -368,6 +307,13 @@ pre code { background: none; padding: 0; }
 .qf-plan-d > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--tx2); padding: 2px 0; }
 .qf-plan-d[open] > summary { margin-bottom: 6px; }
 .qf-plan-text { max-height: 30vh; }
+/* The plan card (a plan approval, kind "plan"): calm and neutral, not the amber of a permission: --bg1, a --line border, a small needs dot, the plan scrolls inside the card and one button is primary. Other cards are unchanged. */
+.tneeds.plan { border-color: var(--line); background: var(--bg1); }
+.tneeds.plan .dot { width: 7px; height: 7px; flex: none; }
+.qf-plan-title { font-size: 13.5px; font-weight: 600; color: var(--tx); line-height: 1.4; overflow-wrap: anywhere; }
+.tneeds.plan .qf-plan-text { max-height: min(34vh, 300px); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: var(--r-m); padding: 8px 10px; background: var(--bg0); font-size: 12.5px; line-height: 1.5; }
+.tneeds.plan .qf-plan-d > summary { color: var(--tx2); display: flex; align-items: center; min-height: 44px; }      /* the fold toggle is a 44px tap target */
+.tneeds.plan .qf-plan .btn { height: auto; min-height: 34px; padding-top: 6px; padding-bottom: 6px; white-space: normal; text-align: left; line-height: 1.3; overflow-wrap: anywhere; }
 .qf-review .btn { height: auto; min-height: 44px; padding-top: 8px; padding-bottom: 8px; white-space: normal; text-align: left; line-height: 1.35; justify-content: flex-start; overflow-wrap: anywhere; }       /* the screen's own words can be long */
 .qf-review { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .qf-ans { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; padding: 5px 0; border-top: 1px solid var(--line2); font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }      /* the answers table [.ans] */
@@ -394,16 +340,10 @@ pre code { background: none; padding: 0; }
   .qf-trust-b .qf-trust-term { flex: 0 0 auto; }
   .tneeds-note { height: 44px; font-size: 16px; }      /* 16px: iOS does not zoom the page on focus */
   .tneeds-note-row .btn { min-height: 44px; flex: 1 1 auto; }
-  .swrow { min-height: 52px; }
   .tqueue-h .btn, .tqueue-c, .tqueue-n { min-height: 44px; }
   .mtoast-row .btn { min-height: 44px; flex: 1 1 auto; }
   .tqueue-i { min-height: 52px; gap: 8px; }      /* 44px buttons with room between rows, so a tap lands on the row meant */
-  .swap-ra .btn, .tbanner--reauth .btn, .tbanner--ready .linkbtn { min-height: 44px; }
-  .swap-foot .btn { min-height: 44px; flex: 1 1 auto; }
-  .swtag { display: none; }
-  .modal--swap { max-height: 100%; }
-  .tswap { gap: 8px; }
-  .tswap-pill { height: auto; min-height: 30px; padding: 4px 12px; flex-wrap: wrap; justify-content: center; white-space: normal; }
+  .tbanner--ready .linkbtn { min-height: 44px; }
 }
 
 /* phone: one slim header row (menu, title with project + status under it, Stop, Chat/Terminal switch) and one chip row under the composer */
@@ -449,22 +389,12 @@ pre code { background: none; padding: 0; }
   .tchat .chat-head .btn--stop .btn-t { display: none; }   /* the red square is the label (aria-label says Stop); the pulsing time beside the title says it is running */
 }
 
-/* /btw side card (ui/sideChat.js) */
-.side { margin-bottom: 10px; border: 1px solid var(--line2); border-radius: 14px; background: var(--bg1); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.side[hidden] { display: none; }
-.side-h { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.side-n { color: var(--tx3); font-size: 12px; }
-.side-l { display: flex; flex-direction: column; gap: 10px; max-height: 38vh; overflow: auto; }
-.side-x { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.side-q { font-size: 13px; color: var(--tx2); overflow-wrap: anywhere; } .side-q b { color: var(--tx3); font-weight: 600; }
-.side-a { font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
-.side-w { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--tx3); }
-.side-e { font-size: 13px; color: var(--err); overflow-wrap: anywhere; }
-.side-f { display: flex; align-items: center; font-size: 12px; color: var(--tx3); font-variant-numeric: tabular-nums; }
-
 @media (max-width: 899px) {
   .tneeds { max-height: 40vh; padding: 10px 12px; }
   .qf-plan .btn { height: auto; min-height: 44px; flex: 1 1 auto; }
+  .tneeds.plan { max-height: 85vh; }      /* room for the plan block, the toggle and the three choices */
+  .tneeds.plan .qf-plan-text { max-height: 45vh; }      /* the open plan scrolls in its own box, so the choices stay reachable */
+  .tneeds.plan .qf-plan .btn { min-height: 44px; flex: 1 1 100%; }      /* one choice per row on a phone: the lines are long */
   .trun { margin-top: 10px; }
   .u .bub { max-width: 88%; }
 }

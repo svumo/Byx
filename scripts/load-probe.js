@@ -6,6 +6,10 @@
 const fs = require("fs"), path = require("path"), { monitorEventLoopDelay } = require("perf_hooks");
 const OUT = process.env.BYX_LOAD_PROBE;
 if (OUT && /server\.js$/.test(process.argv[1] || "")) {
+  // A load test killed from outside (a tool's time limit, Ctrl+C on a wrapper) never reaches its own clean-up, and its servers then ran on for hours at full
+  // CPU. So the server watches the process that started it: once that is gone (the server is handed to init or a subreaper, so its parent changes) it exits.
+  const PARENT = process.ppid;
+  setInterval(() => { if (process.ppid !== PARENT) process.exit(0); }, 2000).unref();
   // The histogram holds the time between two of its 10 ms samples, so the lag is that less 10 ms (on Windows timers tick at about 15.6 ms, so an idle server there shows about 5.6).
   const RES = 10;
   const sec = monitorEventLoopDelay({ resolution: RES }), run = monitorEventLoopDelay({ resolution: RES }); sec.enable(); run.enable();

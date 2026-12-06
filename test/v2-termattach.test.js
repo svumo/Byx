@@ -322,7 +322,7 @@ test("review 7: nothing is pasted while the person is typing in the raw Terminal
 test("review 8: the baseline holds the whole union of chat, project and everywhere ticks, so a restart never announces the cut-off ones again", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ta-big-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const r = rig(t, { dir, noT1: true });
-  r.store.replaceScope("project:probe", Array.from({ length: 500 }, (_, i) => ({ type: "memory", id: "m" + i, mode: "on" }))); r.store.replaceScope("everywhere", Array.from({ length: 500 }, (_, i) => ({ type: "workflow", id: "w" + i, mode: "on" })));
+  r.store.replaceScope("project:probe", Array.from({ length: 500 }, (_, i) => ({ type: "memory", id: "m" + i, mode: "on" }))); r.store.replaceScope("everywhere", Array.from({ length: 500 }, (_, i) => ({ type: "memory", id: "w" + i, mode: "on" })));
   await r.ask({ type: "v2_term_create", project: "probe", account: "work", text: "go", attach: Array.from({ length: 200 }, (_, i) => ({ type: "skill", id: "s" + i, mode: "on" })) }, "v2_term_created");
   assert.equal(r.bridge._told.get("t1").keys.length, 1200, "all of it");
   const r2 = rig(t, { dir, noT1: true }); r2.T.set("t1", r2.mk("t1"));

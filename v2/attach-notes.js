@@ -30,7 +30,7 @@ function createAttachNotes({ terms, attachments = null, told, bcast = () => {}, 
   const NS = new Map();                 // terminal id -> { at: the chip's key (one per batch of changes), fails, retryAt, holdUntil }
   const owed = new Set();               // terminals that may be owed a note (a change was made, or the server just started); checked on every update
   const nstate = (id) => { let s = NS.get(id); if (!s) { s = { at: 0, fails: 0, retryAt: 0, holdUntil: 0 }; NS.set(id, s); } return s; };
-  const isChat = (t) => !!t && t.source !== "login" && t.source !== "workflow";    // a sign-in terminal and a workflow step are not chats
+  const isChat = (t) => !!t && t.source !== "login" && t.source !== "workflow";    // a sign-in terminal and a terminal a program runs a step in are not chats
   const chatTerms = () => terms.list().filter(isChat).map((i) => terms.get(i.id)).filter(Boolean);
   const noteMessage = A.noteMessage;                                 // one wording for earlier chats and terminals (v2/attachments.js)
   // A chat's project is fixed when it is made (a worktree's folder is not inside the project) and kept in its record, even before it has been told anything.
@@ -93,7 +93,7 @@ function createAttachNotes({ terms, attachments = null, told, bcast = () => {}, 
   const chats = () => chatTerms().map((t) => ({ id: t.id, file: null, cwd: t.cwd, project: projectFor(t), alive: true, tchat: true }));
 
   // Settled delivery: the terminal is idle (the turn is over), and nothing else is typing into it. Never into one that is working, waiting for an answer,
-  // changing model or mode, being moved, or whose usage guard is working; it waits and tries again on the next update.
+  // changing model or mode, or that the server is otherwise busy with; it waits and tries again on the next update.
   //   send(text) -> Promise   pastes the note (the bridge queues it behind anything else going into that terminal)
   //   onSent()                the note went in: the bridge starts the quiet period for that turn and looks at the terminal again
   function deliver(t, status, { send, onSent }) {

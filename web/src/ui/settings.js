@@ -53,7 +53,7 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const modeAtStart = (fixedMode || transportMode()) === "desktop" ? "desktop" : "server";
   let lastSt = /** @type {any} */ (null);
   const links = modeAtStart === "desktop" ? desktopLinks() : null, linked = links ? createLinkedServers({ ...links, serverRows, extras, onChange: () => { if (lastSt) api.update(lastSt); } }) : null;
-  const security = createSecurity({ mode: modeAtStart, links: () => (links ? links.provider.entries().map((e) => ({ name: e.name || "", origin: e.origin, state: e.state })) : []), workflows: () => featureOn("workflows", gate) });
+  const security = createSecurity({ mode: modeAtStart, links: () => (links ? links.provider.entries().map((e) => ({ name: e.name || "", origin: e.origin, state: e.state })) : []), on: (cap) => featureOn(cap, gate) });
   const usage = modeAtStart === "server" && ws && bus ? createUsage({ ws, bus, ...(nav ? { nav } : {}) }) : null;      // Server usage: the Web console only (spec 2)
   let version = "", helloAsked = false;
   const updates = createUpdates({ mode: modeAtStart, getVersion: () => version });

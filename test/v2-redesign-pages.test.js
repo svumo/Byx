@@ -47,9 +47,22 @@ function browserBits() {
 const keepDoc = dom.install(); browserBits();
 test.after(() => keepDoc());
 
-test("What's new: an entry about a private feature is dropped without its capability, by its words or its own tag", async () => {
+// stand-ins for the words a build adds for its own capabilities (lib/changelog.js FEATURE_WORDS)
+async function withWords() {
+  const { FEATURE_WORDS } = await lib("lib/changelog.js");
+  if (!FEATURE_WORDS.length) FEATURE_WORDS.push(["workflows", [/\bworkflows?\b/i]], ["tasks", [/\bTasks\b/]], ["move", [/\banother account\b/i]], ["usage", [/\busage\b/i]]);
+}
+
+test("What's new: the public build marks entries only by their own feature tag", async () => {
+  const { FEATURE_WORDS, privateFeatureOf } = await lib("lib/changelog.js");
+  assert.deepEqual(FEATURE_WORDS, []);
+  assert.deepEqual(LIVE.map(privateFeatureOf), ["", "", "", "", "", "usage"]);
+});
+
+test("What's new: an entry about a gated feature is dropped without its capability, by the words a build adds or its own tag", async () => {
   const { privateFeatureOf, visibleChangelog } = await lib("lib/changelog.js");
   const { featureOn } = await lib("lib/features.js");
+  await withWords();
   assert.deepEqual(LIVE.map(privateFeatureOf), ["", "", "", "workflows", "tasks", "usage"]);
   assert.equal(privateFeatureOf({ text: "Move this chat to another account" }), "move");
   assert.equal(privateFeatureOf({ text: "5h usage on the card" }), "usage");
@@ -80,6 +93,7 @@ test("What's new rows: one per day, keeping the grouping by date, '1.3.0 · 23 N
 });
 
 test("What's new page: one card list of day rows; the live list's workflow and Tasks entries show only with the capability", async () => {
+  await withWords();
   answers = { "/api/v2/changelog": { ok: true, generatedAt: NOW, entries: LIVE } };
   const { createChangelog } = await lib("ui/pages.js");
   const build = async (ctx) => {

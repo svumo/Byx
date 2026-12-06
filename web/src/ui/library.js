@@ -1,5 +1,5 @@
 // Library (spec 6.7, concept #library; R15 rewrite): what your chats can use, and where each applies.
-// Tabs All / Skills / MCP servers / Agents / Prompts and instructions with counts (the private kind only when featureOn allows it, spec 4); each section a
+// Tabs All / Skills / MCP servers / Agents / Prompts and instructions with counts (a kind a build adds, lib/ticks.js, only when its capability is on); each section a
 // title, count tag, one-line explanation and rows (name and description, where it applies as project tags or "Everywhere", where it comes from on the
 // right). The right column: "Where X applies" (the tick tree: Everywhere, projects, chats; Space ticks, arrows move, Save sends), "Live now", and the item's
 // own view (its text, Edit and Delete for your prompts, Copy to my prompts for a command, Archive for a skill). Add opens a sheet.
@@ -11,8 +11,7 @@ import { projectOf } from "../lib/group.js";
 import { termRows } from "../lib/termData.js";
 import { byxText } from "../lib/brand.js";
 import { projColor } from "../lib/projColor.js";
-import { featureOn } from "../lib/features.js";
-import { treeRows, nextMode, withMode, tickOf, treeMove, changedChats, TYPE_LABEL } from "../lib/ticks.js";
+import { treeRows, nextMode, withMode, tickOf, treeMove, changedChats, TYPE_LABEL, extraKinds } from "../lib/ticks.js";
 import { librarySections, libraryTabs, filterRows, liveNow, liveText, EMPTY, inTab } from "../lib/libraryView.js";
 import { remoteRows } from "../lib/credentialsView.js";
 import { credentialCard, statusCard, openCredentialSheet, loadCredentials, loadCredentialStatus } from "./credentials.js";
@@ -95,13 +94,12 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
   const credCtx = () => ({ status: L.credStatus, arms, say, onEdit: (e) => openCredentialSheet({ editing: e, onSaved: (r) => credSaved(r, e.name) }),
     onRemoved: (r) => { selKey = ""; credSaved(r, ""); say("Deleted. The chats it applied to are told it is gone.", true); } });
   const recheck = () => { L.credStatus = null; render(); loadCredentialStatus(true).then((s) => { L.credStatus = s || {}; render(); }); };
-  const gatedKind = (st) => {
-    if (!featureOn("workflows", st.gate || st)) return null;
-    const ids = new Set();
-    for (const items of Object.values(st.attach || {})) for (const i of items || []) if (i.type === "workflow") ids.add(i.id);
-    for (const w of st.workflows || []) if (w && (w.id || w.name)) ids.add(w.id || w.name);
-    return { key: "workflows", title: TYPE_LABEL.workflow, ids: [...ids].sort() };
-  };
+  // The added kinds this Server may show: what is attached of each, and what there is to attach.
+  const gatedKinds = (st) => extraKinds(st.gate || st).map((k) => {
+    const ids = new Set(k.list(st).map((x) => x.id));
+    for (const items of Object.values(st.attach || {})) for (const i of items || []) if (i.type === k.type) ids.add(i.id);
+    return { key: k.section, type: k.type, title: k.label, about: k.about, empty: k.empty, ids: [...ids].sort() };
+  });
   const allRows = () => sections.flatMap((s) => s.rows);
   const selected = () => allRows().find((r) => r.key === selKey) || null;
 
@@ -137,7 +135,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
     if (q.trim()) return byxText("Nothing matches " + q.trim());
     if (s.key === "mcp") return mcpWhere("No MCP servers are listed. The list is read from ", ".");
     if (s.key === "skills" && showArchived) return ["No archived skills."];
-    return byxText(EMPTY[s.key] || "Nothing here yet.");
+    return byxText(s.empty || EMPTY[s.key] || "Nothing here yet.");
   }
   function drawSections() {
     clear(secs);
@@ -247,7 +245,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
 
   // ---- an item's own view
   function itemCard(cur) {
-    const kind = cur.kind === "gated" ? TYPE_LABEL.workflow : cur.kind === "lib" && cur.type === "skill" ? "Library skill" : cur.kind === "lib" && cur.type === "mcp" ? "Library MCP definition" : KIND_LABEL[cur.type] || cur.type;
+    const kind = cur.kind === "gated" ? TYPE_LABEL[cur.type] : cur.kind === "lib" && cur.type === "skill" ? "Library skill" : cur.kind === "lib" && cur.type === "mcp" ? "Library MCP definition" : KIND_LABEL[cur.type] || cur.type;
     const headRow = h("div", { class: "det-h" }, h("b", null, cur.name), h("span", { class: "tag" }, kind));
     const facts = [["Where", h("span", { class: "lscope" }, ...scopeEls(cur.scope))], ["Source", cur.source]];
     if (cur.kind === "mcp") return card([headRow, kv([...facts, ["Kind", cur.raw.transport === "http" ? "HTTP server" : "Command server"], ["Can start", cur.ready ? "Yes" : cur.status]]), mcpEnv(cur.raw),
@@ -349,7 +347,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
     const st = last;
     const active = typeof document !== "undefined" ? document.activeElement : null;
     const focusKey = active && el.contains(active) && active.getAttribute ? active.getAttribute("data-fk") : null;
-    sections = librarySections({ skills: L.skill, mcp: L.mcp, library: L.library, prompts: L.prompts, attach: st.attach, archived: archived(), showArchived, gated: gatedKind(st), credentials: L.creds, remoteCredentials: L.remote });
+    sections = librarySections({ skills: L.skill, mcp: L.mcp, library: L.library, prompts: L.prompts, attach: st.attach, archived: archived(), showArchived, gated: gatedKinds(st), credentials: L.creds, remoteCredentials: L.remote });
     if (!libraryTabs(sections).some((o) => o.value === tab)) tab = "all";
     const shownRows = sections.filter((s) => inTab(s, tab)).flatMap((s) => s.rows);      // the selection follows the tab you are on
     if (!shownRows.some((r) => r.key === selKey)) { const first = shownRows.find((r) => r.attachable) || shownRows[0]; selKey = first ? first.key : ""; pending = null; treeFocus = 0; }
@@ -359,7 +357,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
   }
   // The store changes constantly (usage, last-active times). Only what this screen shows is worth a redraw.
   let sig = "", machinesKey = "";
-  const signature = (st) => JSON.stringify([archived(), st.attach, (st.projects || []).map((p) => [p.name, p.path]), termRows(st.v2terms || []).map((s) => [s.id, s.name, s.cwd, s.alive, s.running, s.pid]), (st.gate || {}).features, st.workflows]);
+  const signature = (st) => JSON.stringify([archived(), st.attach, (st.projects || []).map((p) => [p.name, p.path]), termRows(st.v2terms || []).map((s) => [s.id, s.name, s.cwd, s.alive, s.running, s.pid]), (st.gate || {}).features, extraKinds(st.gate || st).map((k) => k.list(st))]);
   return {
     el,
     update(st) {

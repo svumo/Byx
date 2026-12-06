@@ -19,7 +19,7 @@ const fs = require("fs"), path = require("path"), cp = require("child_process");
 const { scrubEnv } = require("./child-env");
 
 const SYSTEM_SID = "*S-1-5-18";                                 // NT AUTHORITY\SYSTEM
-const OTHERS = ["*S-1-1-0", "*S-1-5-11", "*S-1-5-32-545"];      // Everyone, Authenticated Users, Users
+const OTHERS = ["*S-1-1-0", "*S-1-5-11", "*S-1-5-32-545", "*S-1-5-32-544"];      // Everyone, Authenticated Users, Users, Administrators (an admin's new files can carry an explicit Administrators entry; the owner keeps access by their own SID)
 let sidCache = "";
 
 const isWin = (o) => ((o && o.platform) || process.platform) === "win32";
