@@ -183,9 +183,13 @@ test("a step without --dry-run or --run, or an unknown one, does nothing", (t) =
   assert.deepEqual(r.calls, []);
 });
 
-test("--run refuses to sign, pre-release or promote with the committed TEST key unless --test-key", (t) => {
-  const r = rig(t);   // the real tauri.conf.json, which holds the TEST key
-  assert.ok(L.usesTestKey(L.readTauriConf()));
+test("--run refuses to sign, pre-release or promote with the TEST key unless --test-key", (t) => {
+  // the old TEST key (5DC3A2059B6E7E21): the committed tauri.conf.json now holds the owner's real key, so the TEST one is given here
+  const TEST_PUB = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVEQzNBMjA1OUI2RTdFMjEKUldRaGZtNmJCYUxEWGJyWVNkM3pUQWlKTVZvdGxVdmlvMGt5VFJnbzRBWWptL3c4Nkw4alZzV08K";
+  const conf = { version: "../../package.json", plugins: { updater: { pubkey: TEST_PUB, endpoints: [L.updatesUrl("svumo/releases-repo")] } } };
+  const r = rig(t, { conf });
+  assert.ok(L.usesTestKey(conf));
+  assert.ok(!L.usesTestKey(L.readTauriConf()), "the committed config is not the TEST key");
   for (const s of [["sign"], ["prerelease"], ["promote"]]) {
     r.errs.length = 0;
     assert.equal(r.run([...s, "--run"]), 1, s[0]);
