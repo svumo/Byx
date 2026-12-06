@@ -200,14 +200,9 @@ every artefact. Whoever holds the private key can ship code to every install, so
 
 ### The TEST key (now)
 
-The committed `pubkey` is a **TEST-ONLY** key (key id `5DC3A2059B6E7E21`; `_TEST_KEY_WARNING` in tauri.conf.json). Its private half lives on a
-development machine in a gitignored scratch folder and is not protected. The hosted release (`ci.js collect`, `draft`, `promote`) always refuses it.
-Locally, `sign`, `prerelease`, `promote` and `prep` refuse it unless `--test-key` is given, and a `--test-key` release must never be promoted to real
-users.
-
-**Before any public release:** make the real key as above, replace `pubkey` with its public half, delete `_TEST_KEY_WARNING`, and run the tests
-(`test/desktop-config.test.js` checks the TEST key is there today: change that test with the key). Every build signed with the TEST key trusts the
-TEST key; never ship one.
+The committed `pubkey` is the real update key (key id `03C39B35976FDC11`, made by the owner on 2026-12-06). Its private half and password are the repository secrets
+`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, kept by the owner in their password manager. Losing either means installed copies can
+never update again. The release scripts still refuse the old TEST key (`5DC3A2059B6E7E21`) so it cannot come back by accident.
 
 ### Rotating the key (planned)
 

@@ -234,13 +234,13 @@ test("updates: the fixed desktop-updates feed over https, signature and signed v
   assert.doesNotMatch(rust("update.rs"), /version_comparator|default_version_comparator/, "the updater's own comparison is not overridden");
 });
 
-test("the committed update pubkey is the TEST key, marked as such: the release scripts refuse it unless --test-key", () => {
+test("the committed update pubkey is the owner's real key (03C39B35976FDC11), not the TEST key, and carries no test warning", () => {
   const L = require("../scripts/release/lib");
   const u = conf.plugins.updater;
-  assert.equal(L.keyId(u.pubkey), L.TEST_KEY_ID);
-  assert.ok(L.usesTestKey(conf));
-  assert.match(u._TEST_KEY_WARNING, /TEST-ONLY KEY.*MUST be replaced by the owner's real update key.*before any public release/);
-  assert.ok(u._TEST_KEY_WARNING.includes(L.TEST_KEY_ID));
+  assert.equal(L.keyId(u.pubkey), "03C39B35976FDC11");
+  assert.notEqual(L.keyId(u.pubkey), L.TEST_KEY_ID);
+  assert.ok(!L.usesTestKey(conf));
+  assert.equal(u._TEST_KEY_WARNING, undefined);
   assert.match(Buffer.from(u.pubkey, "base64").toString(), /^untrusted comment: minisign public key: [0-9A-F]{16}\nRW/);
 });
 
