@@ -165,6 +165,70 @@ test("the time spent waiting out the grace window does not use up timeoutMs", as
   assert.equal(err, null, String(err && err.message)); assert.equal(sent, true);
 });
 
+// A chat on the first-run sign-in screen with a first message queued behind it, marked signed out and seen by the waiting message.
+async function signingIn(t, over) {
+  const S = setup(t, {}, { pasteWaitMs: 300, ...over });
+  const LOGIN = fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", "screens", "firstrun-login.txt"), "utf8").split(/\r?\n/).join("\r\n");
+  S.h.screen = LOGIN; S.h.draw();
+  const msg = { sent: false, err: null, failedAt: 0 };
+  S.m.waitReady(S.term, { timeoutMs: 20000 }).then(() => S.m.submit(S.term.id, "build the thing")).then(() => { msg.sent = true; }, (e) => { msg.err = e; msg.failedAt = Date.now(); });
+  for (let i = 0; i < 100 && !S.m.info(S.term).needsLogin; i++) { if (i === 30) S.h.draw(); await sleep(50); }
+  assert.equal(S.m.info(S.term).needsLogin, true);
+  await sleep(250);      // the waiting message has looked at the screen too
+  return { ...S, msg };
+}
+// Holds back the poll's next look at the screen (agents/claude.ts watch() skips it while it has seen the latest output), as a busy host does. Returns the release.
+function holdScreenCheck(term) {
+  let real = term.needsChk;
+  Object.defineProperty(term, "needsChk", { configurable: true, enumerable: true, get: () => term.lastOutAt, set: (v) => { real = v; } });
+  return () => Object.defineProperty(term, "needsChk", { configurable: true, enumerable: true, writable: true, value: real });
+}
+const until = async (done, ms) => { for (const end = Date.now() + ms; !done() && Date.now() < end;) await sleep(50); };
+
+test("a late screen check after the first-run screen goes does not fail the waiting message", async (t) => {
+  const S = await signingIn(t, { pollMs: 1000 });
+  const release = holdScreenCheck(S.term);
+  S.h.screen = null; S.h.draw();      // signed in: one repaint, and the screen is not checked again for a while
+  await sleep(3600);                  // longer than the 3 s floor
+  assert.equal(S.msg.err, null, String(S.msg.err && S.msg.err.message)); assert.equal(S.h.written.length, 0, "nothing typed while the mark is up");
+  release();
+  await until(() => !S.m.info(S.term).needsLogin || S.msg.err, 3000);
+  assert.equal(S.m.info(S.term).needsLogin, false);
+  S.ev({ hook_event_name: "SessionStart" });
+  await until(() => S.msg.sent || S.msg.err, 5000);
+  assert.equal(S.msg.err, null, String(S.msg.err && S.msg.err.message)); assert.equal(S.msg.sent, true, "the first message went");
+});
+
+test("a screen check that ran before the signed-in screen was parsed, on a chat then quiet, is made again and the message goes", async (t) => {
+  const S = await signingIn(t, {});
+  S.h.screen = null; S.h.draw();
+  S.term.needsChk = S.term.lastOutAt; S.term.needsChkAt = Date.now();      // the poll's look came at once, still saw the old screen, and there is no more output
+  S.ev({ hook_event_name: "SessionStart" });
+  await until(() => S.msg.sent || S.msg.err, 6000);
+  assert.equal(S.msg.err, null, String(S.msg.err && S.msg.err.message)); assert.equal(S.msg.sent, true, "the first message went");
+});
+
+test("a chat still signed out after the first-run screen fails by the 10 s cap with nothing typed", async (t) => {
+  const S = await signingIn(t, {});
+  holdScreenCheck(S.term);            // never checked again: the mark never drops
+  const t0 = Date.now(); S.h.screen = " Not logged in \u00b7 Run /login"; S.h.draw(); S.ev({ hook_event_name: "SessionStart" });
+  await until(() => S.msg.sent || S.msg.err, 15000);
+  assert.equal(S.msg.err && S.msg.err.code, "not_logged_in", String(S.msg.err && S.msg.err.message)); assert.equal(S.msg.err.noRetry, true);
+  const took = S.msg.failedAt - t0;
+  assert.ok(took >= 9000 && took < 11000, "at the cap: " + took + " ms");
+  assert.equal(S.h.written.length, 0, "nothing typed");
+});
+
+test("a check that runs after the first-run screen went and still says signed out fails at the 3 s floor, not the cap", async (t) => {
+  const S = await signingIn(t, {});
+  const t0 = Date.now(); S.h.screen = " Not logged in \u00b7 Run /login"; S.h.draw(); S.ev({ hook_event_name: "SessionStart" });
+  await until(() => S.msg.sent || S.msg.err, 15000);
+  assert.equal(S.msg.err && S.msg.err.code, "not_logged_in", String(S.msg.err && S.msg.err.message)); assert.equal(S.msg.err.noRetry, true);
+  const took = S.msg.failedAt - t0;
+  assert.ok(took >= 2800 && took < 7000, "at the floor: " + took + " ms");
+  assert.equal(S.h.written.length, 0, "nothing typed");
+});
+
 test("a chat that never showed the first-run screen and is signed out fails at once, with no grace window", async (t) => {
   const S = setup(t, {}, { pasteWaitMs: 300 });
   S.h.screen = " Not logged in \u00b7 Run /login"; S.h.draw(); S.ev({ hook_event_name: "SessionStart" });
