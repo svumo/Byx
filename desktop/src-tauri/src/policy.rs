@@ -1,7 +1,7 @@
 //! The shell's pure rules: the restart budget, reading the engine's ready line, the engine's node flags, the navigation lock, the links that may open in the
 //! system browser, the commands the window may call, which log lines are kept, the console's hand-off script, the shell's own engine connection (the WS
 //! ticket request and answer, the v2_notify message, the engine's Sync token ask), what Quit asks, a chat's browser open, the no-downgrade rule for updates,
-//! and how a Linux update package is installed.
+//! how a Linux update package is installed, and how far the interface is zoomed for the size of the screen a window is on.
 //! Kept apart from the window and the engine so `cargo test` checks them on any machine.
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -463,9 +463,63 @@ pub fn backoff(fails: u32) -> Duration {
     Duration::from_millis(500u64.saturating_mul(1u64 << fails.min(6)).min(30_000))
 }
 
+/// The screen size, in physical pixels, that asks for no extra size: 1920x1080.
+pub const SCALE_BASE_WIDTH: f64 = 1920.0;
+pub const SCALE_BASE_HEIGHT: f64 = 1080.0;
+/// The largest fit that counts: a 4K screen, twice the base size. Anything larger gets no bigger total size.
+pub const SCALE_FIT_MAX: f64 = 2.0;
+/// The share of the fit above 1 that becomes size. All of it would give a larger screen exactly the 1080p layout, which is too big; with 0.75 a
+/// 2560x1440 screen gets a total of 1.25, so it still fits a little more than 1080p. The largest total is then 1.75.
+pub const SCALE_GROWTH: f64 = 0.75;
+
+/// How much the interface is zoomed on a screen (main.rs fit_scale, Windows): `width` and `height` are the physical size of the monitor the window
+/// is on, `factor` that monitor's scale factor (Windows' display scaling). The window's own size plays no part, so Byx is the same size maximized or
+/// not. The fit is the smaller of the two ratios of the monitor's size to the base size, kept between 1 and SCALE_FIT_MAX; the total size wanted,
+/// Windows' scaling included, is 1 plus SCALE_GROWTH of the fit above 1. The zoom is that total with Windows' scaling taken off, so it is never
+/// counted twice, and never below 1, so nothing is smaller than Windows asks for. None for a size or factor that says nothing: the zoom is then
+/// left as it is.
+pub fn ui_scale(width: u32, height: u32, factor: f64) -> Option<f64> {
+    if width == 0 || height == 0 || !factor.is_finite() || factor <= 0.0 { return None; }
+    let fit = (f64::from(width) / SCALE_BASE_WIDTH).min(f64::from(height) / SCALE_BASE_HEIGHT).clamp(1.0, SCALE_FIT_MAX);
+    let total = 1.0 + (fit - 1.0) * SCALE_GROWTH;
+    Some((total / factor).max(1.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_interface_grows_with_a_screen_larger_than_1080p() {
+        let near = |w: u32, h: u32, factor: f64, want: f64| {
+            let got = ui_scale(w, h, factor).expect("a scale");
+            assert!((got - want).abs() < 0.001, "{w}x{h} at {factor}: {got}, not {want}");
+        };
+        near(1920, 1080, 1.0, 1.0);
+        near(1920, 1080, 1.25, 1.0);
+        near(2560, 1440, 1.0, 1.25);
+        near(2560, 1440, 1.25, 1.0); // Windows' 125% is already the whole 1.25: not counted twice
+        near(2560, 1440, 1.5, 1.0); // never smaller than Windows asks for
+        near(3440, 1440, 1.0, 1.25); // ultrawide: the height decides
+        near(3840, 2160, 1.0, 1.75);
+        near(3840, 2160, 1.5, 1.1667); // 1.75 in total
+        near(3840, 2160, 2.0, 1.0);
+        // never below 1: a smaller screen
+        near(1366, 768, 1.0, 1.0);
+        // a fit above 2 counts as 2: never above 1.75
+        near(5120, 2880, 1.0, 1.75);
+        near(7680, 4320, 1.0, 1.75);
+    }
+
+    #[test]
+    fn no_scale_change_for_an_empty_screen_size_or_a_broken_scale_factor() {
+        assert_eq!(ui_scale(0, 1080, 1.0), None);
+        assert_eq!(ui_scale(1920, 0, 1.0), None);
+        assert_eq!(ui_scale(0, 0, 1.0), None);
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(ui_scale(2560, 1440, bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn the_capability_grants_exactly_the_allow_listed_commands() {

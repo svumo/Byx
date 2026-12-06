@@ -68,7 +68,7 @@ export function createSidebarNav({ extra = [] } = {}) {
     const link = h("a", { class: "nav-item nav-item--srv" + (on ? " on" : ""), href: x.href, title: x.title, "aria-current": on ? "page" : null }, h("span", { class: "nav-label" }, x.label), x.sub ? h("span", { class: "nav-sub" }, x.sub) : null);
     const b = x.badge;
     if (!b) return link;
-    return h("div", { class: "nav-wrap" }, link, h("a", { class: "nbadge" + (b.kind ? " nbadge--live" : ""), href: x.badgeHref || x.href, "data-kind": b.kind || null, title: b.text + " · " + x.title, "aria-label": b.text + ". Open " + x.title },
+    return h("div", { class: "nav-wrap nav-wrap--srv" }, link, h("a", { class: "nbadge" + (b.kind ? " nbadge--live" : ""), href: x.badgeHref || x.href, "data-kind": b.kind || null, title: b.text + " · " + x.title, "aria-label": b.text + ". Open " + x.title },
       b.kind ? h("span", { class: "dot", style: { background: b.kind === "need" ? "var(--warn)" : "var(--live)" } }) : null, b.text));
   }
 

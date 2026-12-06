@@ -346,3 +346,25 @@ test("an in-app update keeps tmux chats: the update path stops the engine with s
   }
   assert.ok(seen.has("shut"), "stop_for_update goes through the common stop");
 });
+
+test("the interface scale follows the screen the window is on, is set from Rust on Windows only, and survives an engine restart", () => {
+  const main = rust("main.rs");
+  const fit = rustFnBody(main, "fit_scale");
+  assert.match(fit, /if !cfg!\(windows\) \{\s*return;\s*\}/, "Windows only, checked at run time so every OS compiles the rule");
+  assert.match(fit, /let Ok\(Some\((\w+)\)\) = w\.current_monitor\(\) else \{\s*return\s*\};/, "no monitor found: the zoom is left as it is");
+  assert.match(fit, /policy::ui_scale\((\w+)\.size\(\)\.width, \1\.size\(\)\.height, \1\.scale_factor\(\)\)/, "the monitor's size and scaling");
+  assert.doesNotMatch(fit, /inner_size|outer_size/, "never the window's size: Byx is the same size maximized or not");
+  assert.match(fit, /if \*applied == Some\(scale\) \{\s*return;\s*\}/, "set only when it changes");
+  assert.match(fit, /\.set_zoom\(scale\)\.is_ok\(\)\s*\{\s*\*applied = Some\(scale\);/, "remembered only once the webview took it");
+  assert.equal(main.split(".set_zoom(").length, 2, "one place sets the zoom");
+  const build = rustFnBody(main, "build_window");
+  assert.match(build, /\.build\(\)[\s\S]*\*applied_scale\(\) = None;[\s\S]*fit_scale\(&/, "a new webview starts at zoom 1: forget the old one's value, then fit");
+  const renew = rustFnBody(main, "renew_window");
+  const at = (s) => { const i = renew.indexOf(s); assert.ok(i >= 0, "renew_window has " + s); return i; };
+  assert.ok(at("set_position(") < at("fit_scale(") && at("fit_scale(") < at(".minimize()"), "renew_window fits once the window is back on its screen, before it is minimized again");
+  const events = main.slice(main.indexOf(".on_window_event("), main.indexOf(".build(context())"));
+  // Moved: a move between two screens of different size at one display scaling fires no ScaleFactorChanged
+  assert.match(events, /WindowEvent::Moved\(_\) \| WindowEvent::ScaleFactorChanged \{ \.\. \} \| WindowEvent::Resized\(_\) => \{[^}]*fit_scale\(/);
+  assert.match(events, /WindowEvent::CloseRequested \{ \.\. \}[\s\S]*destroy\(\)/);
+  for (const p of cap.permissions) assert.doesNotMatch(p, /webview|zoom/, "no window permission for it");
+});

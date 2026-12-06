@@ -14,7 +14,7 @@ mod policy;
 mod update;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -53,7 +53,7 @@ fn build_window(app: &AppHandle, focused: bool) -> Option<tauri::WebviewWindow> 
         return None;
     };
     let (w, h) = first_size(app);
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("v2/index.html".into()))
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("v2/index.html".into()))
         .title("Byx")
         // no OS frame: the console draws its own title bar (web/src/ui/titleBar.js) with the three window buttons, which call window_control
         .decorations(false)
@@ -70,7 +70,32 @@ fn build_window(app: &AppHandle, focused: bool) -> Option<tauri::WebviewWindow> 
         // would take those drags from the page on Windows; the console never asks for Tauri's drop events.
         .disable_drag_drop_handler()
         .build()
-        .ok()
+        .ok()?;
+    // a new webview starts at zoom 1, whatever the last one had
+    *applied_scale() = None;
+    fit_scale(&window);
+    Some(window)
+}
+
+/// The zoom the current webview was last given (None: still at 1, as every new one is).
+static APPLIED_SCALE: Mutex<Option<f64>> = Mutex::new(None);
+
+fn applied_scale() -> MutexGuard<'static, Option<f64>> {
+    APPLIED_SCALE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// On Windows the whole interface, the console's own title bar and a Linked Server's page included, is bigger on a screen larger than 1920x1080
+/// pixels, by what Windows' display scaling does not already give (policy::ui_scale): the webview's own zoom, set from here, so the window needs no
+/// command or permission for it. It follows the monitor the window is on, never the window's size. The zoom is set only when it changes; with no
+/// monitor found it is left as it is.
+fn fit_scale(w: &tauri::WebviewWindow) {
+    if !cfg!(windows) { return; }
+    // read before the lock is taken: off the main thread this waits for it, and it may be waiting for the lock
+    let Ok(Some(m)) = w.current_monitor() else { return };
+    let Some(scale) = policy::ui_scale(m.size().width, m.size().height, m.scale_factor()) else { return };
+    let mut applied = applied_scale();
+    if *applied == Some(scale) { return; }
+    if w.set_zoom(scale).is_ok() { *applied = Some(scale); }
 }
 
 /// The window's first size: 1200x800, made smaller to fit the primary screen's work area (taskbar and title bar left out), so the whole console,
@@ -104,6 +129,8 @@ fn renew_window(app: &AppHandle) {
         let Some(n) = build_window(&app, focused) else { return };
         if let Some(s) = size { let _ = n.set_size(s); }
         if let Some(p) = pos { let _ = n.set_position(p); }
+        // the new webview was fitted to the screen it was first built on; fit it to the one it is back on
+        fit_scale(&n);
         if minimized { let _ = n.minimize(); }
     });
 }
@@ -443,9 +470,15 @@ fn main() {
             notify::start(Arc::clone(&eng), links, move |n| on_notice(&h, n));
             Ok(())
         })
-        // closing destroys the webview (hiding would keep its memory); the app stays in the tray
-        .on_window_event(|w, ev| {
-            if let WindowEvent::CloseRequested { .. } = ev { let _ = w.destroy(); }
+        // closing destroys the webview (hiding would keep its memory); the app stays in the tray. The interface is re-fitted to the window's screen after a
+        // move (between two screens of different size at one display scaling nothing else says so), a new display scaling, or a resize (a screen whose
+        // resolution changes under a maximized window); on the same screen that changes nothing.
+        .on_window_event(|w, ev| match ev {
+            WindowEvent::CloseRequested { .. } => { let _ = w.destroy(); }
+            WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Resized(_) => {
+                if let Some(v) = w.app_handle().get_webview_window(w.label()) { fit_scale(&v); }
+            }
+            _ => {}
         })
         .build(context())
         .expect("byx desktop: could not build the app")

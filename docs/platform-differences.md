@@ -63,6 +63,12 @@ Skipped with the reason in the test output; they run on Linux and macOS: the tes
 
 ## The look
 
+Byx Desktop on Windows shows the whole interface bigger on a screen larger than 1920x1080 pixels, by three quarters of how much larger the screen is, up to
+1.75x. It follows the screen the window is on, not the window's size, so maximized or not it is the same. That size includes Windows' display scaling: Byx
+zooms by what the scaling does not already give, and never below 1. A 2560x1440 screen gives 1.25x both at 100% (zoomed by Byx) and at 125% (not zoomed),
+and still fits a little more than a 1080p one; at 150% Windows' own 1.5x stays. The macOS and Linux Desktop builds and the console in a browser keep their
+sizes.
+
 `scripts/parity/shots.js` renders the console from the fake server's data (`test/fixtures/v2-term/fake-server.js`, with the clock frozen) in headless Chrome at
 390, 768, 1280 and 1920 px: the sidebar, Fleet, two chats with cards, Settings, Security, New chat and split view. It fails if any text is drawn with a font that is
 not bundled (Inter, JetBrains Mono, Space Grotesk), checked both with Chrome's own list of the fonts it used and with the computed font-family of every element.
