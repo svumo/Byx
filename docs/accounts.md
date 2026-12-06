@@ -4,6 +4,8 @@ Byx runs the real command line tools (`claude`, `copilot`, `codex`) in terminals
 
 That is how Byx handles more than one Claude subscription: you sign each one in once, with `claude` itself, in its own folder, and then pick one when you start a chat. The same goes for Copilot and Codex.
 
+> **How many accounts?** Byx is made for the usual case: a work account and a personal one, or one each of Claude, Copilot and Codex. Do not add accounts to get more usage than one plan gives you. Anthropic's Usage Policy forbids using several accounts to get around limits or guardrails, and other providers have similar rules. That is why Byx has no automatic account switcher, and never will.
+
 > **What Byx never does.** It never reads, copies, stores, proxies or sends a login (no token, password or API key). To tell accounts apart it shows the email (Claude) or GitHub user name (Copilot) each folder is signed in to, read on the machine Byx runs on from the tool's own settings file (`oauthAccount` in `.claude.json`, `last_logged_in_user` in Copilot's `config.json`); every other field is dropped at once and nothing is stored or sent anywhere but your own console. Codex keeps its login only in `auth.json`, next to its tokens, so that file is never opened: Byx only sees whether it is there. It never switches a chat from one account to another, rotates between accounts when a limit is near, or pools them. A chat stays on the login it started with, for good (also when you resume it). Every login you list must be your own. See [COMPLIANCE.md](COMPLIANCE.md).
 
 ## The built-in accounts
@@ -118,7 +120,7 @@ Tested with real Claude Code: the extra MCP config merges with Byx's own, and a 
 
 ## Choosing, not balancing
 
-Byx does not look at your usage or limits (it makes no calls to Anthropic, GitHub or OpenAI), and it does nothing when a limit is reached except show you the tool's own message. If one login is out of room, you start the next chat on another of your own logins yourself, as you would in two terminal windows.
+Byx does not look at your usage or limits (it makes no calls to Anthropic, GitHub or OpenAI), and it does nothing when a limit is reached except show you the tool's own message. When a plan's limit is reached, wait for it to reset, or move to a bigger plan or an API key. Do not use another account to keep going (see "How many accounts?" above).
 
 ### Carrying a chat on in a new chat
 
