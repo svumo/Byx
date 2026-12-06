@@ -243,6 +243,42 @@ test("Linked: a row per Server with Unlink, the Sync switch; private rows only w
   assert.doesNotMatch(rd("web/src/ui/linkedServers.js"), /Show workflows/, "the switch itself comes from a private build");
 });
 
+test("Servers page never shows null or undefined", async () => {
+  const L = await lib("ui/linkedServers.js");
+  const clean = (el, state) => {
+    // node by node, spaced: textContent glues a stray "null" to the next word, where a word match would miss it
+    assert.doesNotMatch(el.childNodes.map(text).join(" "), /\bnull\b|\bundefined\b/, state);
+    assert.deepEqual(el.childNodes.map((n) => n.nodeType), el.childNodes.map(() => 1), state + ": only elements at the top");
+  };
+  const none = L.createLinkedServers(fakeLinks([])); await tick();
+  clean(none.el, "no Server linked");
+  const one = L.createLinkedServers(fakeLinks([server()])); await tick();
+  clean(one.el, "linked, steps hidden");
+  const more = one.el.querySelectorAll("button").find((b) => b.textContent === "Link another Server");
+  click(more);
+  assert.equal(one.el.querySelectorAll(".ls-step").length, 3);
+  clean(one.el, "adding");
+  // a link step: the Server's hello is fine and its approval is still awaited
+  const hello = answers["/api/hello"];
+  answers["/api/hello"] = { ...hello, features: ["pairing"] };
+  const f = fakeLinks([server()]);
+  let unlinked = 0;
+  f.shell.unlink = async () => { unlinked++; };
+  const pending = L.createLinkedServers(f); await tick();
+  click(pending.el.querySelectorAll("button").find((b) => b.textContent === "Link another Server"));
+  const address = pending.el.querySelector("input[name=ls-address]");
+  address.value = "other.example.ts.net"; address.dispatchEvent(dom.makeEvent("input"));
+  click(pending.el.querySelectorAll("button").find((b) => b.textContent === "Next"));
+  await tick(40);
+  assert.ok(pending.el.querySelector(".ls-bigcode"), "the code step is on screen");
+  clean(pending.el, "waiting for approval");
+  click(pending.el.querySelectorAll(".ls-step button").find((b) => b.textContent === "Cancel"));      // stop the wait
+  await tick();
+  assert.equal(unlinked, 1);
+  clean(pending.el, "after Cancel");
+  answers["/api/hello"] = hello;
+});
+
 test("no <select> and no private trace in the new sections, in every gate case", async () => {
   for (const sec of ["usage", "security", "approvals", "updates"]) {
     for (const c of await gate.matrix(async (ctx) => (await settingsOn(sec, ctx)).el)) {
