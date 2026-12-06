@@ -1,7 +1,8 @@
 // The CLIs Byx Desktop's first run looks for (spec 9): claude, codex and copilot, each found on PATH (the same lookup a new chat uses, src/terminals/agents) or not, and the
 // version it reports. Only looking: nothing is installed, downloaded or signed in to, and no login folder or credential is opened.
-//   createCliCheck(o).status({ fresh })  -> { clis: [{ kind, found, version }] } in the order of KINDS. Kept for CACHE_MS; fresh (the card's "Check again") looks again, at most
-//                                           once every FRESH_GAP_MS, and callers that arrive while a look is running share it. No path leaves the engine.
+//   createCliCheck(o).status({ fresh })  -> { clis: [{ kind, found, version }] } in the order of KINDS. Kept for CACHE_MS when all were found, only FRESH_GAP_MS while one is
+//                                           missing (so a CLI installed meanwhile shows by itself); fresh (the card's "Check again") looks again, at most once every
+//                                           FRESH_GAP_MS, and callers that arrive while a look is running share it. No path leaves the engine.
 //   versionOf(bin, o)                    the version of the CLI at bin: from its npm package.json when it is an npm install (a .cmd shim on Windows cannot be run without a
 //                                           shell, so it is never run), else `<bin> --version` without a shell, in a scrubbed environment (child-env.js), 5 s at most. null if unknown.
 //   parseVersion(text)                   the first x.y.z in a --version answer ("2.1.3 (Claude Code)", "codex-cli 0.46.0"), else null
@@ -77,7 +78,8 @@ export function createCliCheck({ env = process.env, find = FINDERS, version = (b
   }
   async function status({ fresh = false }: { fresh?: boolean } = {}): Promise<{ clis: CliState[] }> {
     const t = now();
-    const stale = !last || t - last.at >= CACHE_MS || (fresh && t - last.at >= FRESH_GAP_MS);
+    const keep = last && last.clis.some((c) => !c.found) ? FRESH_GAP_MS : CACHE_MS;
+    const stale = !last || t - last.at >= keep || (fresh && t - last.at >= FRESH_GAP_MS);
     if (stale && !running) {
       running = look().then((clis) => { last = { at: now(), clis }; return clis; }).finally(() => { running = null; });
     }

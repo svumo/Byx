@@ -873,7 +873,9 @@ test("mode chip while Claude works: Shift+Tab until the footer shows the wanted 
   const w0 = r.terms.write; r.terms.write = (id, d, o) => { if (d === "\x1b[Z") { at = (at + 1) % cycle.length; return true; } return w0(id, d, o); };
   r.t1.status = "busy"; r.sync();
   let m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_ack"); assert.equal(m[0].queued, true);
-  assert.ok(await until(() => cycle[at] === "plan"), "cycled to plan"); await new Promise((x) => setTimeout(x, 60)); assert.equal(cycle[at], "plan", "and stopped there"); assert.equal(r.calls.kill.length, 0, "no restart");
+  assert.ok(await until(() => cycle[at] === "plan"), "cycled to plan");
+  // The switch is over only once the footer has been read again (twice) and the mode noted; until then the terminal is busy changing and a Bypass pick would leave the question open
+  assert.ok(await until(() => r.calls.note.some((c) => c[1] === "plan")), "the switch finished"); await new Promise((x) => setTimeout(x, 60)); assert.equal(cycle[at], "plan", "and stopped there"); assert.equal(r.calls.kill.length, 0, "no restart");
   r.t1.status = "idle"; r.sync(); await new Promise((x) => setTimeout(x, 80)); assert.equal(r.calls.kill.length, 0, "nothing owed once idle");
   // Claude asks to run Bash; the person picks Bypass instead of answering: the request is allowed, then the mode goes in live once Claude carries on
   r.t1.status = "busy"; r.t1.permReq = { rid: "aaaaaa", at: Date.now(), tool: "Bash", label: "npm test", preview: '{"command":"npm test"}', canAlways: false }; r.t1.needsInput = { type: "permission_hook", hook: true, message: "Allow Bash: npm test?", at: Date.now() }; r.sync();

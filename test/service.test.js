@@ -75,7 +75,7 @@ function harness(t, o = {}) {
   return h;
 }
 
-test("--install-service writes the unit and ~/.config/byx/env through the ACL helper, runs no systemctl and no sudo, and prints the next steps", async (t) => {
+test("--install-service writes the unit and ~/.config/byx/env through the ACL helper, runs no systemctl and no sudo, and prints the next steps", { skip: process.platform === "win32" && "systemd and launchd files hold POSIX paths and only exist on Linux and macOS" }, async (t) => {
   const h = harness(t, { env: { BYX_ALLOWED: "Me@Example.com", PORT: "8609", BYX_DEVICES: "phone" } });
   const r = await h.run(["--install-service"]); assert.equal(r.code, 0, h.text());
   const p = P(h.home);
@@ -244,7 +244,7 @@ test("underService: systemd (INVOCATION_ID) or Byx's own launchd agent (XPC_SERV
   assert.equal(TX.serverProfile({ XPC_SERVICE_NAME: "com.byx.server" }), true); assert.equal(TX.serverProfile({ XPC_SERVICE_NAME: "0" }), false);
 });
 
-test("--install-service on macOS writes the log (owner-only before launchd opens it) and the plist through secure-file, locks the data folder, runs no launchctl and no sudo", async (t) => {
+test("--install-service on macOS writes the log (owner-only before launchd opens it) and the plist through secure-file, locks the data folder, runs no launchctl and no sudo", { skip: process.platform === "win32" && "systemd and launchd files hold POSIX paths and only exist on Linux and macOS" }, async (t) => {
   const h = harness(t, { platform: "darwin", env: { BYX_ALLOWED: "Me@Example.com", PORT: "8609", BYX_DEVICES: "phone" }, exec: (file) => (file === "/usr/sbin/sysctl" ? { stdout: "24576\n" } : null) });
   const r = await h.run(["--install-service"]); assert.equal(r.code, 0, h.text());
   const p = A(h.home);
@@ -431,6 +431,25 @@ test("--doctor on macOS provokes each warning: Login Items off, no GUI session, 
   assert.match(none.by(r2, "node-pty").text, /node-pty-darwin-arm64 is not installed[^]*npm ci/);
   const nl = macDoctor(t, { exec: (k) => (k === "/bin/launchctl print gui/1000/com.byx.server" ? Object.assign(new Error("x"), { stderr: "Could not find service \"com.byx.server\" in domain for user gui: 1000" }) : undefined) });
   const r3 = await nl.run(["--doctor"]); assert.match(nl.by(r3, "agent-loaded").text, /installed but not loaded \(Could not find service[^]*launchctl bootstrap gui\/\$\(id -u\)/);
+});
+
+test("--doctor on macOS with no GUI session of your own names who holds the console (stat, read only), else says nobody is logged in", async (t) => {
+  const run = async (stat) => {
+    const h = macDoctor(t, { exec: (k) => (k === "/bin/launchctl print gui/1000" ? Object.assign(new Error("x"), { stderr: "Could not find domain for user gui: 1000" })
+      : k === "/usr/bin/stat -f %Su /dev/console" ? stat : undefined) });
+    h.deps.user = "you";
+    const r = await h.run(["--doctor"]);
+    assert.ok(h.calls.some((c) => c.length === 4 && c[0] === "/usr/bin/stat" && c[1] === "-f" && c[2] === "%Su" && c[3] === "/dev/console"), "stat by its absolute path with an argument array");
+    return h.by(r, "gui-session");
+  };
+  const other = await run({ stdout: "alice\n" });
+  assert.equal(other.status, "warn");
+  assert.equal(other.text, "alice is logged in at the console, not you: the agent and Claude's Keychain login need your own GUI session (log in as you with fast user switching, or turn on automatic login for you)");
+  for (const stat of [{ stdout: "root\n" }, { stdout: "loginwindow\n" }, { stdout: "you\n" }, { stdout: "\n" }, Object.assign(new Error("x"), { code: 1 })]) {
+    const g = await run(stat);
+    assert.equal(g.status, "warn");
+    assert.match(g.text, /^No one is logged in at the console/);
+  }
 });
 
 test("--doctor on macOS: an ACL allow entry on the data folder is reported (the mode bits alone do not keep others out)", { skip: process.platform === "win32" && "real POSIX modes" }, async (t) => {

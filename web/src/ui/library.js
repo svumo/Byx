@@ -55,7 +55,7 @@ export function createLibrary({ getState, setState, refreshAttach, setLayout, se
   const mcpWhere = (lead, tail) => (L.mcpFile ? [...byxText(lead), h("span", { class: "mono" }, L.mcpFile), ...byxText(tail)] : byxText(lead + "the file named by BYX_MCP" + tail));
 
   const headSlot = h("div", { class: "lib-head" });
-  const search = h("input", { class: "field lib-q", type: "search", name: "q", "aria-label": "Filter the Library", placeholder: "Filter" });
+  const search = h("input", { class: "field lib-q", type: "search", name: "q", "aria-label": "Filter the Library", placeholder: "Filter", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false" });
   search.addEventListener("input", () => { q = search.value; render(); });
   const tabsSlot = h("div", { class: "lib-tabs" });
   const secs = h("div", { class: "lib-secs", id: "lib-panel", role: "tabpanel", "aria-label": "Library items" });

@@ -24,6 +24,8 @@ pre code { background: none; padding: 0; }
 .tw { overflow-x: auto; margin: .4em 0 .9em; border: 1px solid var(--line2); border-radius: 10px; }
 .a table { border-collapse: collapse; font-size: 13.5px; min-width: 100%; }
 .a th, .a td { border-bottom: 1px solid var(--line2); padding: 7px 12px; text-align: left; vertical-align: top; }
+.a th, .a td { word-break: normal; overflow-wrap: break-word; }      /* wrap at spaces, not mid-token: the bubble's break-word would shrink a short ID such as a PR number to one character */
+.a th a, .a td a { overflow-wrap: break-word; }      /* .a a is anywhere, which would still split a linked cell */
 .a tr:last-child td { border-bottom: 0; }
 .a th { background: var(--bg2); font-weight: 600; font-size: 12.5px; color: var(--tx2); }
 /* markdown in a reply */
@@ -233,6 +235,18 @@ pre code { background: none; padding: 0; }
 .tneeds-b { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .tneeds-b .btn { max-width: 100%; }
 .tneeds-w { display: flex; flex-direction: column; gap: 10px; }
+/* the folder-trust card: the folder on the title line, one amber warning line for a home folder, one row of buttons with the Terminal link at the right */
+.tneeds-path { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--tx2); }
+.qf-trust { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.qf-trust-home { display: flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 1.4; color: var(--warn); }
+.qf-trust-ic { display: inline-flex; flex: none; }
+.qf-trust-b { flex-wrap: wrap; }
+.qf-trust-term { color: var(--tx2); }
+.tneeds--done { flex-direction: row; align-items: center; gap: 8px; padding: 8px 12px; }
+.tneeds--done b { font-size: 13px; font-weight: 600; }
+.tneeds-ok { display: inline-flex; flex: none; color: var(--live); }
+.u .bub-state { margin-top: 4px; font-size: 11.5px; color: var(--tx3); }      /* the first message of a new chat, not in the transcript yet */
+.row.u.pending .bub { opacity: .75; }
 .tneeds-note-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .tneeds-note { flex: 1 1 220px; min-width: 0; height: 32px; padding: 0 10px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg0); color: var(--tx); font: inherit; font-size: 13px; }
 .tneeds-note:focus { outline: none; border-color: var(--acc); }
@@ -374,6 +388,10 @@ pre code { background: none; padding: 0; }
   .tbanners .banner[data-kind] .bt { flex: 1 1 200px; }   /* a basis, so the buttons wrap under the text instead of squeezing it into a narrow column */
   .tneeds { padding: 12px; }
   .tneeds-b .btn { min-height: 44px; flex: 1 1 auto; }
+  .qf-trust-b { flex-wrap: nowrap; gap: 6px; }      /* one row on a phone: Trust, No exit, then the quiet Terminal link */
+  .qf-trust-b .btn { padding-inline: 10px; white-space: nowrap; }
+  .qf-trust-b .grow { display: none; }
+  .qf-trust-b .qf-trust-term { flex: 0 0 auto; }
   .tneeds-note { height: 44px; font-size: 16px; }      /* 16px: iOS does not zoom the page on focus */
   .tneeds-note-row .btn { min-height: 44px; flex: 1 1 auto; }
   .swrow { min-height: 52px; }

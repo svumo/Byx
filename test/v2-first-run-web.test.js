@@ -140,7 +140,7 @@ test("openExternal and linksOutside: only Desktop's shell command, only a safe l
 // Seen in the real window (B24): Element.append writes a null argument as the text "null", so the panel showed "null" under its heading once the
 // cards had loaded. Every part of the panel that may be absent is filtered out before the append.
 test("the first-run panel never appends a bare null (it would show as the text \"null\")", () => {
-  const draw = /function draw\(\) \{([\s\S]*?)\n  \}\n/.exec(src("ui/firstRun.js"));
+  const draw = /function draw\(\) \{([\s\S]*?)\r?\n  \}\r?\n/.exec(src("ui/firstRun.js"));
   assert.ok(draw, "draw() in ui/firstRun.js");
   assert.match(draw[1], /el\.append\(\.\.\.\[[\s\S]*\]\.filter\(Boolean\)\);/, "the parts are filtered before el.append");
 });

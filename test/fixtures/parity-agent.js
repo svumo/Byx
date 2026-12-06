@@ -9,6 +9,9 @@
 //   busy     starts a turn that only ends on Escape (an interrupt)
 //   anything else: "you said: <line>", one turn
 const fs = require("fs"), path = require("path"), cp = require("child_process");
+// `claude auth status` (the server asks per account, no terminal): no answer, exit 1, so the sign-in state stays unknown. Running on here left the agent and its child
+// behind for good when the test server was killed first.
+if (process.argv[2] === "auth") process.exit(1);
 const a = process.argv.slice(2), at = (k) => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : null; };
 const settings = at("--settings") || "";
 // (the overlay is JSON with quoted paths; cmd.exe on Windows may have touched the quotes, so the paths are found by their endings rather than parsed)
@@ -54,6 +57,7 @@ out("parity agent " + process.pid + " ready");
 prompt();
 ev("SessionStart", { source: at("--resume") ? "resume" : "startup" });
 if (process.stdin.isTTY) { try { process.stdin.setRawMode(true); } catch { /* not a tty */ } }
+else process.stdin.on("end", bye);      // started through a pipe: its parent is gone
 let typed = "";
 process.stdin.on("data", (d) => {
   let s = String(d).replace(/\x1b\[20[01]~/g, "");      // bracketed paste markers

@@ -3,6 +3,7 @@
   "private": true,
   "description": "Byx Desktop: the Tauri shell that runs the Byx engine on this computer. Build steps in README.md.",
   "license": "MIT",
+  "engines": { "node": ">=24 <25" },
   "scripts": {
     "assemble": "node scripts/assemble.js",
     "tauri": "tauri",

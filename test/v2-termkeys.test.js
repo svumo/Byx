@@ -46,3 +46,50 @@ test("keyHandler: sends once on keydown, blocks xterm.js on keydown, keypress an
   assert.equal(h(ev({ key: "x" })), true);
   assert.deepStrictEqual(sent, ["\x1b\r"]);
 });
+
+const pasteEv = (o, spy) => key({ key: "v", ctrlKey: true, preventDefault: () => { spy.prevented++; }, ...o });
+
+test("keyHandler: Ctrl+V and Ctrl+Shift+V are left to the browser's paste", async () => {
+  const { keyHandler } = await lib();
+  const sent = []; const spy = { prevented: 0 };
+  const h = keyHandler((d) => sent.push(d));
+  for (const type of ["keydown", "keypress", "keyup"]) {
+    assert.equal(h(pasteEv({ type }, spy)), false, "Ctrl+V " + type + ": xterm.js must not turn it into ^V");
+    assert.equal(h(pasteEv({ type, key: "V", shiftKey: true }, spy)), false, "Ctrl+Shift+V " + type);
+  }
+  assert.equal(spy.prevented, 0, "preventDefault would cancel the browser's paste");
+  assert.deepStrictEqual(sent, []);
+});
+
+test("keyHandler: Ctrl+Alt+V, Meta+V, composing Ctrl+V, plain v and Ctrl+C go to xterm.js", async () => {
+  const { keyHandler } = await lib();
+  const sent = []; const spy = { prevented: 0 };
+  const h = keyHandler((d) => sent.push(d));
+  assert.equal(h(pasteEv({ altKey: true }, spy)), true, "Ctrl+Alt+V is AltGr+V on Windows");
+  assert.equal(h(pasteEv({ ctrlKey: false, metaKey: true }, spy)), true, "Cmd+V");
+  assert.equal(h(pasteEv({ isComposing: true }, spy)), true);
+  assert.equal(h(pasteEv({ keyCode: 229 }, spy)), true);
+  assert.equal(h(pasteEv({ ctrlKey: false }, spy)), true, "plain v");
+  assert.equal(h(pasteEv({ key: "c" }, spy)), true, "Ctrl+C");
+  assert.deepStrictEqual(sent, []);
+  assert.equal(spy.prevented, 0);
+});
+
+test("isPasteKey: Ctrl+V and Ctrl+Shift+V only", async () => {
+  const { isPasteKey } = await lib();
+  const cases = [
+    [{ key: "v", ctrlKey: true }, true],
+    [{ key: "V", ctrlKey: true, shiftKey: true }, true],
+    [{ key: "v", ctrlKey: true, shiftKey: true }, true],
+    [{ key: "v", ctrlKey: true, altKey: true }, false],
+    [{ key: "v", ctrlKey: true, metaKey: true }, false],
+    [{ key: "v", metaKey: true }, false],
+    [{ key: "v" }, false],
+    [{ key: "v", ctrlKey: true, isComposing: true }, false],
+    [{ key: "v", ctrlKey: true, keyCode: 229 }, false],
+    [{ key: "c", ctrlKey: true }, false],
+    [{ key: "Enter", ctrlKey: true }, false],
+  ];
+  for (const [o, want] of cases) assert.equal(isPasteKey(key(o)), want, JSON.stringify(o));
+  assert.equal(isPasteKey(null), false);
+});

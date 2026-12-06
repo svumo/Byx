@@ -49,6 +49,38 @@ test("an interactive line on a screen that has stopped moving is reported, but n
   assert.equal(startupPrompt(PRESS_ENTER, { quietMs: 5000 }).id, "waiting");
 });
 
+// ---- the card names the CLI that is running
+const CODEX_MENU = [" Sign in to Codex", "", " \u276f 1. Sign in with ChatGPT", "   2. Provide your own API key", "", " Enter to select \u00b7 Esc to cancel"];
+
+test("the card names the CLI that is running; with none given (or null, a Claude chat's watcher) it is Claude Code", () => {
+  assert.equal(startupPrompt(TRUST, { cli: "copilot" }).title, "Copilot is asking whether you trust this folder");
+  assert.match(startupPrompt(TRUST, { cli: "copilot" }).message, /lets Copilot read and run things/);
+  assert.match(startupPrompt(TRUST, { cli: "codex" }).title, /^Codex /);
+  for (const o of [undefined, {}, { cli: null }, { cli: "claude" }]) assert.equal(startupPrompt(TRUST, o).title, "Claude Code is asking whether you trust this folder");
+});
+
+test("a Codex sign-in or API-key menu, the renderer and the waiting card name Codex, never Claude", () => {
+  for (const [rows, id, o] of [[CODEX_MENU, "menu", {}], [RENDERER, "renderer", {}], [PRESS_ENTER, "waiting", { quietMs: 5000 }]]) {
+    const r = startupPrompt(rows, { ...o, cli: "codex" });
+    assert.equal(r.id, id);
+    assert.match(r.title, /^Codex /);
+    assert.doesNotMatch(r.title + " " + r.message, /Claude/);
+  }
+});
+
+test("codex-cli's own first-run sign-in screen (captured, no footer) is the waiting card once it is quiet, in Codex's name", () => {
+  const rows = require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures", "codex-term", "signin.txt"), "utf8").split("\n");
+  const r = startupPrompt(rows, { quietMs: 5000, cli: "codex" });
+  assert.equal(r.id, "waiting");
+  assert.equal(r.title, "Codex is waiting for you in the terminal");
+});
+
+test("the screen reader passes the watcher's CLI to the card", () => {
+  const r = rig(MENU); r.w.cli = "copilot";
+  r.tick(); r.tick();
+  assert.match(r.sn.needsOf(r.w, r.t).question, /^Copilot /);
+});
+
 // ---- through the screen reader, as the terminal bridge drives it
 function rig(rows, over = {}) {
   const t = { id: "t1", p: {}, status: "starting", sessionStarted: false, lastOutAt: 0, needsInput: null, ...over };
@@ -71,7 +103,7 @@ test("a chat stuck on the trust dialog gets a card after two reads, and loses it
   r.tick(); assert.equal(r.t.needsInput.type, "screen_startup");
   const n = r.sn.needsOf(r.w, r.t);
   assert.equal(n.kind, "startup"); assert.equal(n.prompt, "trust"); assert.deepEqual(n.options, []);
-  assert.match(n.question, /trust this folder/i); assert.match(n.message, /Terminal tab/);
+  assert.match(n.question, /trust this folder/i); assert.match(n.message, /Pick an answer below, or answer it in the Terminal tab/); assert.match(n.message, /only answers when you click/);
   r.set(BANNER); r.tick(); assert.ok(r.t.needsInput, "one miss does not end it");
   r.tick(); assert.equal(r.t.needsInput, null, "two misses do");
 });
@@ -129,6 +161,17 @@ test("the first-run sign-in screens are the login card, and count as signed out"
   assert.equal(isLoginScreen(null), false);
 });
 
+test("the setup and sign-in cards are Claude Code's own screens and keep its wording whatever cli is passed", () => {
+  for (const cli of ["copilot", "codex"]) {
+    for (const rows of [THEME, LOGIN, PASTE]) {
+      const mine = startupPrompt(rows, { cli }), claude = startupPrompt(rows);
+      assert.equal(mine.id, claude.id);
+      assert.equal(mine.title, claude.title, cli);
+      assert.equal(mine.message, claude.message, cli);
+    }
+  }
+});
+
 test("a chat stuck on first-run setup gets the setup card, then the login card once a text style is picked", () => {
   const r = rig(THEME);
   r.tick(); r.tick();
@@ -171,4 +214,36 @@ test("a normal start is unaffected: the banner, then the prompt, is never the se
     const r = rig(rows); r.tick(); r.tick(); r.tick();
     assert.equal(r.t.needsInput, null);
   }
+});
+
+// ---- the trust need carries the folder and whether it is the home folder (real paths: a link to home, which stands in for a Windows 8.3 short name, still counts)
+test("the trust need carries cwd and home: the home folder and a link to it are home, a subfolder or another folder is not; other startup needs carry neither", () => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "trust-home-")), home = path.join(base, "me"), sub = path.join(home, "app"), other = path.join(base, "other"), link = path.join(base, "me-short");
+  fs.mkdirSync(sub, { recursive: true }); fs.mkdirSync(other); try { fs.symlinkSync(home, link, "junction"); } catch { /* no links here: that case is skipped */ }
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE }; process.env.HOME = home; process.env.USERPROFILE = home;
+  try {
+    const need = (cwd, rows = TRUST) => { const r = rig(rows, { cwd }); r.tick(); r.tick(); return r.sn.needsOf(r.w, r.t); };
+    for (const [cwd, want] of [[home, true], [sub, false], [other, false], [path.join(home, "nope"), false]]) { const n = need(cwd); assert.equal(n.cwd, cwd); assert.equal(n.home, want, cwd); }
+    if (fs.existsSync(link)) assert.equal(need(link).home, true, "a short or linked spelling of home is still home");
+    if (process.platform === "win32") assert.equal(need(home.toUpperCase()).home, true, "case does not matter on Windows");
+    const m = need(home, MENU); assert.equal(m.prompt, "menu"); assert.equal(m.cwd, undefined); assert.equal(m.home, undefined);
+  } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test("isHomeFolder: real paths, a different case only where the file system ignores it, and a Windows 8.3 short name of home", (t) => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path"), cp = require("node:child_process"), { isHomeFolder } = require("../v2/files");
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "trust-home-")), home = path.join(base, "MyHome"), sub = path.join(home, "app");
+  fs.mkdirSync(sub, { recursive: true }); t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  assert.equal(isHomeFolder(home, home), true); assert.equal(isHomeFolder(home + path.sep, home), true, "a trailing separator is the same folder");
+  assert.equal(isHomeFolder(sub, home), false); assert.equal(isHomeFolder(path.join(sub, ".."), home), true, "resolved first");
+  assert.equal(isHomeFolder("", home), false); assert.equal(isHomeFolder(null, home), false);
+  const upper = path.join(base, "MYHOME"), caseBlind = fs.existsSync(upper);      // Windows and default macOS volumes ignore case; Linux does not
+  assert.equal(isHomeFolder(upper, home), caseBlind, "another case is home exactly when the file system says it is the same folder");
+  if (!caseBlind) { fs.mkdirSync(upper); assert.equal(isHomeFolder(upper, home), false, "a case-sensitive volume: /MYHOME is another folder"); }
+  if (process.platform !== "win32") return;
+  let short = ""; try { short = cp.execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:HOME_DIR).ShortPath"], { encoding: "utf8", env: { ...process.env, HOME_DIR: home } }).trim(); } catch { /* no powershell */ }
+  if (!/~\d/.test(short)) return t.skip("8.3 names are switched off on this volume");
+  assert.equal(isHomeFolder(short, home), true, short + " is the home folder by its short name");
+  assert.equal(isHomeFolder(path.join(short, "app"), home), false, "and a subfolder of it is not");
 });

@@ -185,6 +185,22 @@ test("list: each account's login (email, organisation, signed in or not), and th
   assert.ok(!("who" in ACC.publicList().find((x) => x.id === c.id)), "and nothing when it is not known");
 });
 
+// New chat's CLI list said "Sign in" for a signed-in Codex: its account never has a `who`, so the account list has to carry the yes that Settings > Accounts already shows.
+test("the account list says signed in for a Codex login (auth.json is there, never opened), which has no email to say it by", (t) => {
+  const { store, home } = mk(t);
+  const cx = store.add({ kind: "codex", label: "Codex two" }), cl = store.add({ kind: "claude", label: "Fresh" });
+  const pub = (id) => ACC.publicList().find((x) => x.id === id);
+  assert.ok(!("signedIn" in pub(cx.id)), "no auth.json yet");
+  const secret = ["fake", "codex", "token"].join("-");
+  fs.writeFileSync(path.join(home, ".codex-" + cx.id, "auth.json"), secret);
+  const was = process.env.HOME, wasWin = process.env.USERPROFILE; process.env.HOME = process.env.USERPROFILE = home;      // publicList looks in the person's home folder
+  t.after(() => { for (const [k, v] of [["HOME", was], ["USERPROFILE", wasWin]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+  assert.equal(pub(cx.id).signedIn, true); assert.equal(pub(cx.id).who, undefined);
+  oauthFile(path.join(home, ".claude-" + cl.id), "you@example.com", "y1");
+  assert.ok(!("signedIn" in pub(cl.id)), "an ordinary Claude login is told by its email, as before");
+  assert.ok(!JSON.stringify(ACC.publicList()).includes(secret));
+});
+
 test("HTTP: GET /api/v2/logins lists the found folders; adopt adds one; the account list then carries its email", async (t) => {
   const s = await startServer(t, { prefix: "byx-as-", env: () => ({ BYX_CLAUDE_BIN: process.execPath }), setup(home) { oauthFile(path.join(home, ".claude-side"), "side@example.com", "z1"); } });
   const first = (await s.req("GET", "/api/v2/logins")).json;
@@ -217,6 +233,11 @@ test("a routed folder (settings.json env.ANTHROPIC_BASE_URL on Z.ai) is found an
   assert.deepEqual(rows[c.id].sameAs.map((x) => x.id), ["default"]); assert.deepEqual(rows.default.sameAs.map((x) => x.id), [c.id], "the main account names the copy, not the routed folder");
   const pub = ACC.publicList().find((a) => a.id === z.id);
   assert.deepEqual(pub.route, { provider: "Z.ai GLM", models: ["glm-5.1", "glm-4.7-air"] }, "New chat's table: the provider and its models"); assert.equal(pub.who, undefined);
+  assert.equal(pub.signedIn, true, "a routed folder with its key counts as signed in, as in Settings > Accounts");
+  put(".claude-nokey/settings.json", { env: { ANTHROPIC_BASE_URL: "https://api.z.ai/api/anthropic" } }); put(".claude-nokey/.claude.json", login);
+  const n = store.add({ kind: "claude", label: "No key", dir: path.join(home, ".claude-nokey") });
+  assert.ok(!("signedIn" in ACC.publicList().find((a) => a.id === n.id)), "without a key it does not");
+  store.remove(n.id);
   assert.equal(ACC.publicList().find((a) => a.id === c.id).route, undefined);
   const OPS = require("../v2/term-ops");
   assert.equal(OPS.checkModel("glm-5.1", z.id).ok, true, "the model chip may switch a routed chat to its glm models"); assert.equal(OPS.checkModel("glm-5.1", c.id).ok, false, "a Claude login still takes Claude's names only");

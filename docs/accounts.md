@@ -86,6 +86,12 @@ For Codex use `$env:CODEX_HOME` and `codex login`; for Copilot, `$env:COPILOT_HO
 
 The environment is cleaned so that a terminal cannot quietly bill a different credential than the login you chose. The one deliberate exception is a **custom provider** account (Settings), which is a Claude Code terminal started on purpose with the endpoint and key you entered.
 
+### Byx Desktop keeps your login folder variables
+
+Byx Desktop starts its engine without the `PORT`, `BYX_*` and `NODE_*` variables it inherits (`NODE_EXTRA_CA_CERTS` stays). It does keep `CLAUDE_CONFIG_DIR`, `COPILOT_HOME` and `CODEX_HOME` on purpose: each one points at the login the CLI itself uses when you run it, and removing it would quietly move you to a different login. Byx only passes the folder on; it never opens the credential files in it.
+
+On macOS, an app started from Finder or the Dock does not read your shell's rc files, so it sees these variables only when they are set with `launchctl setenv` (for example `launchctl setenv CLAUDE_CONFIG_DIR "$HOME/.claude-work"`), followed by starting Byx again.
+
 ### Share my setup between accounts
 
 Settings → Accounts has one tickbox, **Share my setup between accounts**. Tick it and every account, of any of the three tools, starts with the same instructions, skills and MCP servers, so a second login is not a blank install.
