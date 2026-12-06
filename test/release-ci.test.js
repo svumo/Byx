@@ -11,6 +11,7 @@ const V = "2.0.0";
 const SETUP = "byx-desktop_2.0.0_x64-setup.exe", DEB = "byx-desktop_2.0.0_amd64.deb", RPM = "byx-desktop-2.0.0-1.x86_64.rpm";
 const APP = "byx-desktop_2.0.0_aarch64.app.tar.gz", DMG = "byx-desktop_2.0.0_aarch64.dmg";
 const UPDATERS = [SETUP, DEB, RPM, APP];
+const BYX_SETUP = "Byx-Setup.exe";      // Byx Setup: a download only, like the .dmg (no .sig, no latest.json key)
 // the committed TEST pubkey (public): kept here so this test still holds after the owner's real key replaces it in tauri.conf.json
 const TEST_PUB = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVEQzNBMjA1OUI2RTdFMjEKUldRaGZtNmJCYUxEWGJyWVNkM3pUQWlKTVZvdGxVdmlvMGt5VFJnbzRBWWptL3c4Nkw4alZzV08K";
 const confWith = (pubkey) => ({ plugins: { updater: { pubkey } } });
@@ -20,13 +21,13 @@ function tmp(t) { const d = fs.mkdtempSync(path.join(os.tmpdir(), "byx-relci-"))
 /** What the build jobs upload, as the publish job downloads it: one folder per job. */
 function built(t) {
   const d = tmp(t), k = keypair(), data = {};
-  const jobs = { "build-windows": [SETUP], "build-linux": [DEB, RPM], "build-macos": [APP, DMG] };
+  const jobs = { "build-windows": [SETUP, BYX_SETUP], "build-linux": [DEB, RPM], "build-macos": [APP, DMG] };
   for (const [job, names] of Object.entries(jobs)) {
     fs.mkdirSync(path.join(d, "in", job), { recursive: true });
     for (const n of names) {
       data[n] = crypto.randomBytes(700);
       fs.writeFileSync(path.join(d, "in", job, n), data[n]);
-      if (n !== DMG) fs.writeFileSync(path.join(d, "in", job, n + ".sig"), k.sign(data[n], V));
+      if (n !== DMG && n !== BYX_SETUP) fs.writeFileSync(path.join(d, "in", job, n + ".sig"), k.sign(data[n], V));
     }
   }
   return { d, k, data, inDir: path.join(d, "in"), out: path.join(d, "out"), conf: confWith(k.pub) };
@@ -58,9 +59,9 @@ test("collect: checks every signature, then writes the installers, SHA256SUMS ma
   const b = built(t);
   const r = await cli(["collect", "--in", b.inDir, "--out", b.out, "--version", V], { conf: b.conf });
   assert.equal(r.code, 0, r.err);
-  assert.deepEqual(fs.readdirSync(b.out).sort(), [...UPDATERS, ...UPDATERS.map((n) => n + ".sig"), DMG, "SHA256SUMS", "latest.json"].sort());
+  assert.deepEqual(fs.readdirSync(b.out).sort(), [...UPDATERS, ...UPDATERS.map((n) => n + ".sig"), DMG, BYX_SETUP, "SHA256SUMS", "latest.json"].sort());
   const sums = fs.readFileSync(path.join(b.out, "SHA256SUMS"), "utf8");
-  for (const n of [...UPDATERS, DMG]) assert.ok(sums.includes(sha(b.data[n]) + "  " + n + "\n"), n);
+  for (const n of [...UPDATERS, DMG, BYX_SETUP]) assert.ok(sums.includes(sha(b.data[n]) + "  " + n + "\n"), n);
   const m = JSON.parse(fs.readFileSync(path.join(b.out, "latest.json"), "utf8"));
   assert.equal(m.version, V);
   assert.deepEqual(L.manifestProblems(m, { cfg: CI.CI_CONFIG, current: "1.5.0" }), []);
@@ -208,4 +209,17 @@ test("release.yml: only the publish and promote jobs may write; promote runs onl
   assert.match(jobs.promote, /if: github\.event_name == 'workflow_dispatch'/);
   for (const k of ["build", "publish"]) assert.match(jobs[k], /if: github\.event_name == 'push'|needs: build/);
   assert.doesNotMatch(yml, /echo[^\n]*(secrets\.|TAURI_SIGNING)/, "no secret is echoed");
+});
+
+test("stage windows: the NSIS installer and its .sig, and Byx Setup from target/release with no .sig; no Setup built is an error", async (t) => {
+  const d = tmp(t), bundle = path.join(d, "target", "release", "bundle");
+  fs.mkdirSync(path.join(bundle, "nsis"), { recursive: true });
+  fs.writeFileSync(path.join(bundle, "nsis", "Byx Desktop_2.0.0_x64-setup.exe"), "nsis"); fs.writeFileSync(path.join(bundle, "nsis", "Byx Desktop_2.0.0_x64-setup.exe.sig"), "sig");
+  const noSetup = await cli(["stage", "--os", "windows", "--bundles", bundle, "--out", path.join(d, "w0"), "--version", V]);
+  assert.notEqual(noSetup.code, 0); assert.match(noSetup.err, /byx-setup.exe/);
+  fs.writeFileSync(path.join(d, "target", "release", "byx-setup.exe"), "setup");
+  const w = path.join(d, "w1"), r = await cli(["stage", "--os", "windows", "--bundles", bundle, "--out", w, "--version", V]);
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(fs.readdirSync(w).sort(), [BYX_SETUP, SETUP, SETUP + ".sig"].sort());
+  assert.equal(fs.readFileSync(path.join(w, BYX_SETUP), "utf8"), "setup");
 });
