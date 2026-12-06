@@ -83,7 +83,7 @@ test("fonts are local, copied in at build time, and nothing on the screens loads
     assert.ok(build.includes(f), "build.rs copies " + f);
     assert.ok(fs.existsSync(path.join(root, "docs", "design", "byx-design-system", "fonts", f)));
   }
-  assert.match(read(root, ".gitignore"), /^desktop\/setup\/ui\/fonts\/$/m, "the copies are not committed");
+  assert.match(read(root, ".gitignore"), /^desktop\/setup\/ui\/fonts\/\r?$/m, "the copies are not committed");
   for (const [name, src] of [["css", css], ["html", html], ["js", js]]) assert.doesNotMatch(src, /(src|href)=["']https?:|@import|fonts\.googleapis|fetch\(/, name);
   assert.doesNotMatch(html, /\sstyle=|\son\w+=|<script>/, "no inline style, handler or script: the CSP is self-only");
 });
@@ -112,7 +112,7 @@ test("no private-layer name or personal data under desktop/setup", () => {
   // the prepush scan's own list is the owner's local denylist (BYX_DENYLIST or scripts/.pii-denylist.txt); the words below are the private layer's own
   const file = process.env.BYX_DENYLIST || path.join(root, "scripts", ".pii-denylist.txt");
   const deny = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map((l) => new RegExp(l, "i")) : [];
-  const words = [/\bworkflows?\b/i, /private-app/i, /private-repo/i, /\.ts\.net/i, /\btailnet\b/i, /account[ -]?pool/i, /usage[ -]poll/i];
+  const words = [/\bworkflows?\b/i, /pi-web/i, /byx-priv/i, /\.ts\.net/i, /\btailnet\b/i, /account[ -]?pool/i, /usage[ -]poll/i];
   const files = walk(setup).filter((f) => !/\.(png|ico|woff2?|lock)$/.test(f));
   assert.ok(files.length >= 9);
   files.forEach((f) => read(f).split(/\r?\n/).forEach((line, i) => {
