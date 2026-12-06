@@ -139,7 +139,7 @@ test("the build scripts: PowerShell over -EncodedCommand on Windows, xz repack o
 // ---- the command line ----
 
 function rig(t, { conf } = {}) {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "byx-release-")); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "byx-release-"))); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
   const config = path.join(d, "release.local.json"), out = path.join(d, "out"), key = path.join(d, "update.key");
   fs.writeFileSync(config, JSON.stringify({ repo: "svumo/releases-repo", gitUrl: "https://github.com/svumo/Byx.git", hosts: HOSTS, updateKey: { path: key } }));
   fs.writeFileSync(key, "not a real key");
