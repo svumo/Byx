@@ -22,6 +22,9 @@ import { isTermId, answerMessage, createNoteBox, upsertItems, buildTimeline, run
 
 const zoomStore = createZoomStore();      // one for the page: every split window reads and writes the same stored levels (keyed by chat)
 const zoomKeys = createZoomKeys();        // one for the page too: a single key listener picks the chat a zoom key acts on
+// Esc on a plan card's feedback step: one keydown listener per document however many chat views there are (a split window has several); each view adds a handler
+const planEsc = new Set(), planEscDocs = new WeakSet();
+function addPlanEsc(doc, fn) { planEsc.add(fn); if (!planEscDocs.has(doc)) { planEscDocs.add(doc); doc.addEventListener("keydown", (e) => { for (const f of planEsc) f(e); }); } }
 
 /** The chat view's state and actions that its parts (termHead.js and the others) are given. Returned as it is: this only names the shape. */
 export const viewContext = (/** @type {any} */ c) => c;
@@ -269,8 +272,8 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     if (queue.size(curId)) queue.pause(curId);
     call({ type: "v2_term_interrupt", id: curId });
   });
-  // Esc on the plan card's feedback step goes back to the three buttons.
-  document.addEventListener("keydown", (e) => {
+  // Esc on the plan card's feedback step goes back to the three buttons (the page's one listener, addPlanEsc above).
+  addPlanEsc(document, (e) => {
     if (e.key !== "Escape" || e.defaultPrevented || !planFb || !curId || tab !== "chat" || !el.isConnected || openLayers() || el.closest("[hidden]")) return;
     e.preventDefault(); planFb = null; draw(getState());
   });
