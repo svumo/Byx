@@ -6,25 +6,11 @@ const assert = require("node:assert");
 const crypto = require("crypto"), fs = require("fs"), os = require("os"), path = require("path");
 const L = require("../scripts/release/lib");
 const { main, SMOKE_CHECKS } = require("../scripts/release/release");
+const { keypair } = require("./helpers/minisign");
 
 const root = path.join(__dirname, "..");
 const HOSTS = { windows: { ssh: "build-win", dir: "C:\\wt\\rel" }, linux: { ssh: "build-linux", dir: "/srv/rel" } };
 const CFG = L.checkConfig({ repo: "svumo/releases-repo", gitUrl: "https://github.com/svumo/Byx.git", hosts: HOSTS });
-
-// A minisign key pair in the Tauri CLI's format (base64 of the minisign text files), made per test run: the real TEST key's private half is never in the repo.
-function keypair() {
-  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
-  const pk = Buffer.from(/** @type {string} */ (publicKey.export({ format: "jwk" }).x), "base64url"), id = crypto.randomBytes(8);
-  const pub = Buffer.from("untrusted comment: minisign public key: X\n" + Buffer.concat([Buffer.from("Ed"), id, pk]).toString("base64") + "\n").toString("base64");
-  const sign = (data, version, { prehash = true } = {}) => {
-    const msg = prehash ? crypto.createHash("blake2b512").update(data).digest() : data;
-    const sig = crypto.sign(null, msg, privateKey), tc = "timestamp:1700000000\tfile:x" + (version ? "\tversion:" + version : "");
-    const global = crypto.sign(null, Buffer.concat([sig, Buffer.from(tc)]), privateKey);
-    const text = "untrusted comment: signature from tauri secret key\n" + Buffer.concat([Buffer.from(prehash ? "ED" : "Ed"), id, sig]).toString("base64") + "\ntrusted comment: " + tc + "\n" + global.toString("base64") + "\n";
-    return Buffer.from(text).toString("base64");
-  };
-  return { pub, sign };
-}
 
 test("only a strictly newer version is an update: older, the same again (a replay) and junk are refused", () => {
   for (const [offered, current] of [["1.3.1", "1.3.0"], ["1.4.0", "1.3.9"], ["2.0.0", "1.99.99"], ["1.3.1", "1.3.1-smoke.1"], ["1.3.1-rc.2", "1.3.1-rc.1"], ["1.3.1-rc.10", "1.3.1-rc.9"], ["1.3.1-beta", "1.3.1-alpha"]])
@@ -58,8 +44,10 @@ test("the release config names hosts by ssh alias only, from the gitignored rele
   ]) assert.throws(() => L.checkConfig({ ...base, hosts }), why, JSON.stringify(hosts));
   assert.throws(() => L.checkConfig({ ...base, gitUrl: "x'; id", hosts: HOSTS }), /gitUrl/);
   assert.throws(() => L.checkConfig({ ...base, repo: "nope", hosts: HOSTS }), /repo/);
-  assert.throws(() => L.checkConfig({ ...base, repo: "svumo/Byx", hosts: HOSTS }), /releases-only/, "the private source repo is never the update feed");
-  assert.throws(() => L.checkConfig({ ...base, repo: "svumo/byx", gitUrl: "git@github.com:svumo/Byx.git", hosts: HOSTS }), /releases-only/);
+  // the public source repo is the release repo and feed now (docs/adr/0001); any other source repo (a private fork) still never is
+  assert.equal(L.checkConfig({ ...base, repo: "svumo/Byx", hosts: HOSTS }).repo, "svumo/Byx");
+  assert.equal(L.updatesUrl("svumo/Byx"), "https://github.com/svumo/Byx/releases/download/desktop-updates/latest.json");
+  assert.throws(() => L.checkConfig({ ...base, repo: "you/byx-src", gitUrl: "git@github.com:you/Byx-src.git", hosts: HOSTS }), /releases-only/);
   assert.ok(L.checkConfig({ ...base, gitUrl: "C:/wt/mirror.bundle", hosts: HOSTS }), "a git bundle or mirror on the hosts is fine");
 });
 
@@ -151,7 +139,7 @@ test("the build scripts: PowerShell over -EncodedCommand on Windows, xz repack o
 // ---- the command line ----
 
 function rig(t, { conf } = {}) {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "byx-release-")); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "byx-release-"))); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
   const config = path.join(d, "release.local.json"), out = path.join(d, "out"), key = path.join(d, "update.key");
   fs.writeFileSync(config, JSON.stringify({ repo: "svumo/releases-repo", gitUrl: "https://github.com/svumo/Byx.git", hosts: HOSTS, updateKey: { path: key } }));
   fs.writeFileSync(key, "not a real key");
@@ -195,9 +183,13 @@ test("a step without --dry-run or --run, or an unknown one, does nothing", (t) =
   assert.deepEqual(r.calls, []);
 });
 
-test("--run refuses to sign, pre-release or promote with the committed TEST key unless --test-key", (t) => {
-  const r = rig(t);   // the real tauri.conf.json, which holds the TEST key
-  assert.ok(L.usesTestKey(L.readTauriConf()));
+test("--run refuses to sign, pre-release or promote with the TEST key unless --test-key", (t) => {
+  // the old TEST key (5DC3A2059B6E7E21): the committed tauri.conf.json now holds the owner's real key, so the TEST one is given here
+  const TEST_PUB = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVEQzNBMjA1OUI2RTdFMjEKUldRaGZtNmJCYUxEWGJyWVNkM3pUQWlKTVZvdGxVdmlvMGt5VFJnbzRBWWptL3c4Nkw4alZzV08K";
+  const conf = { version: "../../package.json", plugins: { updater: { pubkey: TEST_PUB, endpoints: [L.updatesUrl("svumo/releases-repo")] } } };
+  const r = rig(t, { conf });
+  assert.ok(L.usesTestKey(conf));
+  assert.ok(!L.usesTestKey(L.readTauriConf()), "the committed config is not the TEST key");
   for (const s of [["sign"], ["prerelease"], ["promote"]]) {
     r.errs.length = 0;
     assert.equal(r.run([...s, "--run"]), 1, s[0]);

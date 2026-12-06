@@ -1,0 +1,53 @@
+# Builds and tests every pull request and every push to main (docs/adr/0001-public-ci-and-release.md). test/stripped.test.js keeps this folder to
+# three workflows that start on their own for nothing else and run no AI CLI.
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest] # macos-latest is arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90 # Windows: about 40 min of npm test, then the Rust build for cargo test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Tauri build packages and tmux (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev libdbus-1-dev file tmux
+      - name: tmux (macOS)
+        if: runner.os == 'macOS'
+        run: command -v tmux || brew install tmux
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run web:install
+      - run: npm run web:check
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/src-tauri/target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      # cargo test needs the bundle's resources to exist (tauri.conf.json bundle.resources)
+      - run: npm ci --prefix desktop
+      - run: node desktop/scripts/assemble.js
+      - run: cargo test --locked
+        working-directory: desktop/src-tauri
