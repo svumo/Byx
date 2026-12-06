@@ -121,6 +121,13 @@ pre code { background: none; padding: 0; }
 .chd-acct { padding: 0 8px; gap: 4px; }
 .chd-acct .tag-v { color: var(--tx3); font-size: 11px; }
 .chd-kbd { font-size: 11px; font-weight: 500; color: var(--tx3); }
+.tchat:focus { outline: none; }      /* focusable only so that a click on the transcript puts the focus in this chat, where the zoom keys act */
+/* chat zoom (lib/chatZoom.js, ui/termHead.js): the header's Zoom button and the N% chip that shows while this tab is not at 100% (tap: back to 100%) */
+.chd-zoomchip { flex: none; height: 24px; padding: 0 8px; border: 0; border-radius: var(--r-pill); background: var(--bg3); color: var(--tx2); font: 600 12px var(--font); font-variant-numeric: tabular-nums; cursor: pointer; }
+.chd-zoomchip:hover { color: var(--tx); }
+.chd-zoomchip:focus-visible, .chd-zoom:focus-visible { outline: 2px solid var(--accl); outline-offset: 1px; }
+@media (min-width: 900px) { .mwin .chd-zoom { width: 28px; height: 28px; } }
+@media (max-width: 899px) { .chd-zoomchip { min-height: 44px; min-width: 44px; background: none; } }
 /* a narrow chat column (under about 860 px: the details panel open below 1448 px, or a window under 1108 px): Split shows its icon only and the Esc hint goes, so the actions keep to one row under the title */
 @media (max-width: 1107px) { .chd-kbd, .chd-split .btn-t { display: none; } .chd-split { width: 30px; padding: 0; } }
 @media (max-width: 1447px) { .app--panel .chd-kbd, .app--panel .chd-split .btn-t { display: none; } .app--panel .chd-split { width: 30px; padding: 0; } }

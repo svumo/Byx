@@ -50,7 +50,7 @@ function setup(t, { tmux }) {
     fs.rmSync(dir, { recursive: true, force: true }); MASK._reset();
   });
   const tmuxOut = (args) => { try { return cp.execFileSync(TMUX, ["-L", sock, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: tmuxEnv }); } catch { return ""; } };
-  return { VALUE, dir, data, lib, agent, T, logs, tmuxOut, seen: () => { try { return fs.readFileSync(path.join(path.dirname(agent), "cred-seen"), "utf8"); } catch { return ""; } } };
+  return { VALUE, dir, data, lib, agent, T, logs, tmuxOut, go: () => fs.writeFileSync(path.join(path.dirname(agent), "cred-go"), ""), seen: () => { try { return fs.readFileSync(path.join(path.dirname(agent), "cred-seen"), "utf8"); } catch { return ""; } } };
 }
 
 async function checkChat(s, { tmux }) {
@@ -58,6 +58,10 @@ async function checkChat(s, { tmux }) {
   await until(() => s.seen(), 15000, "the agent to report what it got");
   assert.equal(s.seen(), sha(s.VALUE), "the chat's process has the value in GH_TOKEN");
   const term = s.T._T.get(t.id);
+  // Under tmux Byx reads tmux's drawing of the pane, not the agent's own bytes: a redraw (the client attaching) that lands between the agent's two writes puts cursor
+  // moves inside the value. So the agent prints only once the client has drawn and gone quiet.
+  if (tmux) await until(() => term.buf && Date.now() - term.lastOutAt >= 500, 15000, "the tmux client to have drawn");
+  s.go();
   await until(() => term.buf.includes("[credential gh]"), 10000, "the masked value in the stream");
   assert.ok(!term.buf.includes(s.VALUE), "the terminal's stream and ring buffer never hold the value (it came in two chunks)");
   assert.ok(term.buf.includes("VALUE=[credential gh]"));
