@@ -17,7 +17,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest] # macos-latest is arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 90 # Windows: about 40 min of npm test, then the Rust build for cargo test
     steps:
       - uses: actions/checkout@v4
         with:
