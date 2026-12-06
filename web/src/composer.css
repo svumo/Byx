@@ -106,6 +106,9 @@
 .dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .composer { border-top-left-radius: 0; border-top-right-radius: 0; border-color: color-mix(in srgb, var(--warn) 50%, transparent); border-top: 1px solid var(--line); }
 .dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))):has(.composer:focus-within) .tneeds { border-color: var(--run); }
 .dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .composer:focus-within { border-color: var(--run); border-top-color: var(--line); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .tneeds.plan { background: var(--bg1); border-color: var(--line); }      /* the plan card keeps its calm look when it joins the composer */
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))):has(.plan) .composer { border-color: var(--line); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))):has(.plan) .composer:focus-within { border-color: var(--run); border-top-color: var(--line); }
 .tneeds { padding: 10px 12px; gap: 8px; max-height: 46vh; overflow-y: auto; scrollbar-width: none; }
 .tneeds::-webkit-scrollbar { display: none; }
 .tneeds-h { gap: 8px; }

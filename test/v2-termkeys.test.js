@@ -32,6 +32,25 @@ test("TERM_KEYS (spec 6.14): the 12 terminal keys and their bytes, in the 6 x 2 
   assert.deepStrictEqual(TERM_KEYS.map((k) => k.label), ["Esc", "Tab", "⇧Tab", "Ctrl C", "1", "2", "←", "↑", "↓", "→", "3", "⏎"]);
 });
 
+test("the Terminal tab's handler (zoomKeyHandler over keyHandler): Ctrl+- zooms and sends nothing; Shift+Enter still sends a newline", async () => {
+  const { keyHandler, NEWLINE_SEQ } = await lib();
+  const { zoomKeyHandler } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "chatZoom.js")).href);
+  const sent = [], zoomed = []; let prevented = 0;
+  const h = zoomKeyHandler(keyHandler((d) => sent.push(d)), (a) => zoomed.push(a));
+  const ev = (o) => key({ code: "", preventDefault: () => { prevented++; }, ...o });
+  assert.equal(h(ev({ key: "-", ctrlKey: true })), false, "xterm.js must send nothing for it");
+  assert.equal(h(ev({ key: "=", ctrlKey: true })), false);
+  assert.equal(h(ev({ key: "0", ctrlKey: true })), false);
+  assert.deepStrictEqual(sent, [], "the CLI got nothing");
+  assert.deepStrictEqual(zoomed, ["out", "in", "reset"]);
+  assert.equal(h(ev({ shiftKey: true })), false);
+  assert.deepStrictEqual(sent, [NEWLINE_SEQ], "Shift+Enter is still a newline");
+  assert.equal(h(ev({ key: "x" })), true, "other keys go to xterm.js");
+  assert.equal(h(ev({ key: "_", code: "Minus", ctrlKey: true, shiftKey: true })), true, "Ctrl+_ (undo in a shell) goes to xterm.js, which sends it");
+  assert.equal(h(ev({ key: "-", ctrlKey: true, altKey: true })), true, "AltGr + - is a character, not zoom");
+  assert.deepStrictEqual(zoomed, ["out", "in", "reset"]);
+});
+
 test("keyHandler: sends once on keydown, blocks xterm.js on keydown, keypress and keyup, passes other keys", async () => {
   const { keyHandler } = await lib();
   const sent = []; let prevented = 0;

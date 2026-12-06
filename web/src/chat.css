@@ -119,6 +119,13 @@ pre code { background: none; padding: 0; }
 .chd-acct { padding: 0 8px; gap: 4px; }
 .chd-acct .tag-v { color: var(--tx3); font-size: 11px; }
 .chd-kbd { font-size: 11px; font-weight: 500; color: var(--tx3); }
+.tchat:focus { outline: none; }      /* focusable only so that a click on the transcript puts the focus in this chat, where the zoom keys act */
+/* chat zoom (lib/chatZoom.js, ui/termHead.js): the header's Zoom button and the N% chip that shows while this tab is not at 100% (tap: back to 100%) */
+.chd-zoomchip { flex: none; height: 24px; padding: 0 8px; border: 0; border-radius: var(--r-pill); background: var(--bg3); color: var(--tx2); font: 600 12px var(--font); font-variant-numeric: tabular-nums; cursor: pointer; }
+.chd-zoomchip:hover { color: var(--tx); }
+.chd-zoomchip:focus-visible, .chd-zoom:focus-visible { outline: 2px solid var(--accl); outline-offset: 1px; }
+@media (min-width: 900px) { .mwin .chd-zoom { width: 28px; height: 28px; } }
+@media (max-width: 899px) { .chd-zoomchip { min-height: 44px; min-width: 44px; background: none; } }
 /* a narrow chat column (under about 860 px: the details panel open below 1448 px, or a window under 1108 px): Split shows its icon only and the Esc hint goes, so the actions keep to one row under the title */
 @media (max-width: 1107px) { .chd-kbd, .chd-split .btn-t { display: none; } .chd-split { width: 30px; padding: 0; } }
 @media (max-width: 1447px) { .app--panel .chd-kbd, .app--panel .chd-split .btn-t { display: none; } .app--panel .chd-split { width: 30px; padding: 0; } }
@@ -300,6 +307,13 @@ pre code { background: none; padding: 0; }
 .qf-plan-d > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--tx2); padding: 2px 0; }
 .qf-plan-d[open] > summary { margin-bottom: 6px; }
 .qf-plan-text { max-height: 30vh; }
+/* The plan card (a plan approval, kind "plan"): calm and neutral, not the amber of a permission: --bg1, a --line border, a small needs dot, the plan scrolls inside the card and one button is primary. Other cards are unchanged. */
+.tneeds.plan { border-color: var(--line); background: var(--bg1); }
+.tneeds.plan .dot { width: 7px; height: 7px; flex: none; }
+.qf-plan-title { font-size: 13.5px; font-weight: 600; color: var(--tx); line-height: 1.4; overflow-wrap: anywhere; }
+.tneeds.plan .qf-plan-text { max-height: min(34vh, 300px); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: var(--r-m); padding: 8px 10px; background: var(--bg0); font-size: 12.5px; line-height: 1.5; }
+.tneeds.plan .qf-plan-d > summary { color: var(--tx2); display: flex; align-items: center; min-height: 44px; }      /* the fold toggle is a 44px tap target */
+.tneeds.plan .qf-plan .btn { height: auto; min-height: 34px; padding-top: 6px; padding-bottom: 6px; white-space: normal; text-align: left; line-height: 1.3; overflow-wrap: anywhere; }
 .qf-review .btn { height: auto; min-height: 44px; padding-top: 8px; padding-bottom: 8px; white-space: normal; text-align: left; line-height: 1.35; justify-content: flex-start; overflow-wrap: anywhere; }       /* the screen's own words can be long */
 .qf-review { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .qf-ans { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; padding: 5px 0; border-top: 1px solid var(--line2); font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }      /* the answers table [.ans] */
@@ -378,6 +392,9 @@ pre code { background: none; padding: 0; }
 @media (max-width: 899px) {
   .tneeds { max-height: 40vh; padding: 10px 12px; }
   .qf-plan .btn { height: auto; min-height: 44px; flex: 1 1 auto; }
+  .tneeds.plan { max-height: 85vh; }      /* room for the plan block, the toggle and the three choices */
+  .tneeds.plan .qf-plan-text { max-height: 45vh; }      /* the open plan scrolls in its own box, so the choices stay reachable */
+  .tneeds.plan .qf-plan .btn { min-height: 44px; flex: 1 1 100%; }      /* one choice per row on a phone: the lines are long */
   .trun { margin-top: 10px; }
   .u .bub { max-width: 88%; }
 }
