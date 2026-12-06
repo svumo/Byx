@@ -38,6 +38,33 @@ test("demo data: three made-up projects, every state, all three tools, a canned 
   assert.ok(chats.some((t) => t.items.some((i) => i.blocks && i.blocks.some((b) => b.type === "tool_use" && b.name === "Bash" && b.status === "done" && /git commit/.test(b.label)))), "a finished turn lands a git commit");
 });
 
+test("demo data: fuller chats, each ending where its state says, and a screen in the style of its own tool", () => {
+  const plain = (s) => s.replace(/\x1b\[[0-9;]*[mK]/g, "");
+  const tools = (t) => t.items.flatMap((i) => (i.blocks || []).filter((b) => b.type === "tool_use"));
+  for (const t of chats) {
+    assert.ok(t.items.filter((i) => i.role === "user").length >= 2, t.id + " has several turns");
+    assert.ok(tools(t).length >= 4 && tools(t).length <= 12, t.id + " has 4 or more tool steps: " + tools(t).length);
+    assert.ok(t.items.some((i) => i.type === "turn_end") || t.status !== "idle", t.id);
+    const last = t.items[t.items.length - 1];
+    if (t.status === "idle") assert.equal(last.type, "turn_end", t.id + " ends on a finished turn");
+    else assert.ok(last.blocks.some((b) => b.type === "tool_use" && b.status === "running"), t.id + " stops on a step in progress");
+  }
+  const claude = chats.filter((t) => kindOf(t) === "claude");
+  for (const t of claude) {
+    const s = plain(D.screens[t.id]);
+    assert.match(s, /Claude Code v/); assert.match(s, /^ ❯ /m); assert.match(s, /● \w+\(/); assert.match(s, /⎿/); assert.doesNotMatch(s, /PS C:|\$ $/m, t.id + " is not a shell prompt");
+    if (t.status !== "needs_you") assert.match(s, /^❯ /m, t.id + " has the input box");
+  }
+  assert.match(plain(D.screens.t1), /✻ Thinking… \(\d+s · .*esc to interrupt\)/);
+  assert.match(plain(D.screens.t1), /Bash\(npx vitest run/); assert.match(plain(D.screens.t1), /^\s+\d+ \+ /m, "a diff line");
+  assert.match(plain(D.screens.t2), /Do you want to proceed\?/); assert.match(plain(D.screens.t2), /npm run build/);
+  assert.match(D.screens.t5, /\x1b\[48;5;22m/, "added lines are green"); assert.match(D.screens.t5, /\x1b\[48;5;52m/, "removed lines are red");
+  assert.match(plain(D.screens.t6), /OpenAI Codex/); assert.match(plain(D.screens.t6), /esc to interrupt/); assert.match(plain(D.screens.t6), /pytest -q tests\/test_expiry/);
+  assert.match(plain(D.screens.t4), /GitHub Copilot/);
+  for (const t of chats) for (const l of plain(D.screens[t.id]).split("\r\n")) assert.ok([...l].length <= 72, t.id + " line too wide for a split pane: " + l);
+  for (const t of chats) assert.ok(!/—/.test(JSON.stringify(t) + D.screens[t.id]), t.id + ": no em dashes");
+});
+
 test("demo data: no failures, usage or limit data, and nothing but placeholders", () => {
   walk(D, (k, v) => {
     assert.ok(!(k === "failure" && v != null), "no failure card");

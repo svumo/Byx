@@ -142,7 +142,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
     else if (t) foot.push(button("Resume", { onClick: () => { done(); resumeRow(a.id); } }));
     if (t) foot.push(h("a", { class: "btn pri", href: "#/sessions/" + encodeURIComponent(a.id), onClick: done }, ps === "needs" ? "Answer" : "Open chat"));
     const body = h("div", { class: "fl-agent" },
-      h("div", { class: "chipsrow" }, p ? ptag(p.name, projColor(p.path || p.name)) : tag(baseName(a.cwd) || "Home"), tag(t ? a.id : "pid " + (a.pid || "?")), pill(PILL_KEY[ps], PILL_LABEL[ps])),
+      h("div", { class: "chipsrow" }, p ? ptag(p.name, projColor(p.path || p.name)) : tag(baseName(a.cwd) || "Home"), t ? null : tag("pid " + (a.pid || "?")), pill(PILL_KEY[ps], PILL_LABEL[ps])),
       kv([["Doing now", byxText(nowText(a))], ["Account", acct(a.account || "default", accountColor(a.account))], ["Machine", local()], ["Folder", h("span", { class: "mono" }, a.cwd || "~")],
         ["Up", (a.started ? duration(Date.now() - a.started) : "not running") + (a.lastAt ? " · last active " + ago(a.lastAt) : "")], ...(t ? [["Model", a.model || "default"], ["Turns", String(a.turns || 0)]] : [])]),
       a.outsideInfo ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, ...byxText("Running outside Byx")), h("span", null, "This conversation is open in a Claude Code terminal on this computer" + (a.outsideInfo.pid ? " (pid " + a.outsideInfo.pid + ")" : "") + ". Take over closes that process and carries on the same conversation here, with its whole history. Anything typed there but not sent is lost.")) : null,
@@ -186,7 +186,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
       : fk(button("Details", { onClick: () => openAgent(a) }), "det:" + a.key);
     return h("div", { class: "ag" + (ps === "needs" ? " need" : ""), style: { boxShadow: "inset 3px 0 0 " + color } },
       h("div", { class: "w" }, fk(h("button", { type: "button", class: "ag-t", title: linked ? "Open the chat" : "Details", onClick: linked ? () => { location.hash = a.href; } : () => openAgent(a) }, a.title), "ag:" + a.key),
-        h("span", null, p ? ptag(p.name, color) : tag(baseName(a.cwd) || "Home"), " ", linked ? tag(a.machine.name) : null, linked ? null : h("span", { class: "mono" }, t ? a.id : a.pid ? "pid " + a.pid : ""))),
+        h("span", null, p ? ptag(p.name, color) : tag(baseName(a.cwd) || "Home"), " ", linked ? tag(a.machine.name) : null, linked ? null : t ? h("span", { "data-term": a.id }) : a.pid ? h("span", { class: "mono" }, "pid " + a.pid) : null)),
       h("div", { class: "now" }, ...byxText(nowText(a))),
       pill(PILL_KEY[ps], PILL_LABEL[ps] + (a.lastAt ? " · " + relTime(a.lastAt) : "")),
       acct(a.account || "default", accountColor(a.account)),

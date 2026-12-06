@@ -113,6 +113,11 @@ test("Agents tab: the header says machines and agents, counts first, the public 
     const need = f.el.querySelector(".ag.need");
     assert.ok(need && /Fix broken links/.test(need.textContent) && need.querySelector("a.btn.warn").textContent === "Answer", "the needs-you row is tinted and says Answer");
     assert.match(t, /Machines/); assert.match(t, /\+ Add SSH host/); assert.match(t, /Check all/);
+    for (const row of f.el.querySelectorAll(".ag")) {
+      if (!row.querySelector("[data-term]")) continue;
+      assert.ok(!/(^|\s)t\d+(\s|$)/.test(row.textContent), "a terminal's id is not shown as text on its Fleet row: " + row.textContent);
+      assert.match(row.querySelector("[data-term]").getAttribute("data-term"), /^t\d+$/, "the id stays on the row as a data attribute");
+    }
     assert.ok(!/Synced from devices/.test(t), "no synced section when nothing synced and the switch is not reported");
     for (const ctx of [gate.CTX.publicServer, gate.CTX.publicDesktop]) {
       const r = await gate.render(async () => (await page(state({ mode: ctx.mode, features: ctx.features, terms: { ...state().terms, usage: [{ name: "work", percent: 70 }] } }))).el, ctx);
