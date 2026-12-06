@@ -61,7 +61,7 @@ test("the screens keep the approved prototype's copy", () => {
   const html = read(setup, "ui", "index.html");
   const screen = (id) => { const m = new RegExp('<section[^>]*data-screen="' + id + '"[\\s\\S]*?</section>').exec(html); assert.ok(m, "screen " + id); return m[0]; };
   for (const [id, copy] of [
-    ["welcome", ["Install Byx", "One home for all your coding-agent accounts: Claude Code, Copilot and Codex, with shared memory and projects.", "Install location", "Browse", ">Install<", "Just for you — no admin prompt.", "Remove Byx"]],
+    ["welcome", ["Install Byx", "One home for all your coding-agent accounts: Claude Code, Copilot and Codex, with shared memory and projects.", "Install location", "Browse", ">Install<", "No admin rights needed.", "Remove Byx"]],
     ["working", ["Installing Byx", "Unpack Byx Desktop", "Install the engine and Node 24", "Add the Start menu shortcut", "Register for updates"]],
     ["done", ["Byx is ready", "Find it in the Start menu any time.", "Start Byx when I sign in", "Open Byx", ">Close<"]],
     ["uninstall", ["Remove Byx?", "This removes Byx Desktop from this PC. Your coding CLIs, their sign-ins and your project folders are not touched.", "Also remove Byx's chats, memory and settings on this PC", ">Remove<", ">Cancel<"]],
@@ -118,4 +118,14 @@ test("no private-layer name or personal data under desktop/setup", () => {
   files.forEach((f) => read(f).split(/\r?\n/).forEach((line, i) => {
     [...words, ...deny].forEach((re, k) => assert.ok(!re.test(line), path.relative(root, f) + ":" + (i + 1) + " matches private-name rule " + k));
   }));
+});
+
+test("no em dash in any Byx Setup text: the UI, the window config, the Rust strings, the docs", () => {
+  const files = [...walk(setup).filter((f) => /\.(html|css|js|json|rs|toml|md)$/.test(f)), path.join(root, "docs", "adr", "0001-byx-setup-wraps-nsis.md")];
+  assert.ok(files.some((f) => f.endsWith("index.html")) && files.some((f) => f.endsWith("model.rs")) && files.some((f) => f.endsWith("win.rs")), "the scan sees the UI and the Rust sources");
+  for (const f of files) {
+    const src = fs.readFileSync(f, "utf8");
+    assert.doesNotMatch(src, /\u2014|&mdash;|&#8212;|&#x2014;|\\u2014|\\u\{2014\}/i, path.relative(root, f) + " has an em dash: use a full stop, comma or colon");
+  }
+  assert.ok(read(setup, "ui", "index.html").includes('>No admin rights needed.<'), "the line under the Install button");
 });
