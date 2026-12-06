@@ -54,7 +54,7 @@ test("the docs for the restored screens carry the stale banner and the README li
   const BANNER = "> **STALE DOCUMENTATION — to be replaced.**";
   for (const d of ["library", "memory", "mcp"]) assert.equal(read("docs/" + d + ".md").split(/\r?\n/)[0], BANNER, d + ".md starts with the banner");
   for (const d of ["copilot", "codex", "accounts"]) assert.notEqual(read("docs/" + d + ".md").split(/\r?\n/)[0], BANNER, d + ".md was rewritten and is current");
-  const readme = read("README.md");
+  const readme = read("CONTRIBUTING.md");      // the README was rewritten; the table of stale pages moved to CONTRIBUTING.md
   assert.match(readme, /## Documentation status/);
   for (const d of ["library", "memory", "mcp"]) assert.match(readme, new RegExp("docs/" + d + "\\.md\\).*stale"), d + " listed as stale");
   for (const d of ["copilot", "codex", "accounts"]) assert.doesNotMatch(readme, new RegExp("docs/" + d + "\\.md\\)[^\\n]*stale"), d + " is not listed as stale");

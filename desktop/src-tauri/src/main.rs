@@ -465,6 +465,13 @@ fn main() {
                 })
                 .build(app)?;
             let h = app.handle().clone();
+            // a debug build only: BYX_DESKTOP_DEMO_PORT shows the console over a fake server, with no engine of its own (README pictures; policy::demo_port). A release build has no such line.
+            #[cfg(debug_assertions)]
+            match std::env::var("BYX_DESKTOP_DEMO_PORT").ok().and_then(|v| policy::demo_port(&v)) {
+                Some(port) => eng.start_demo(port, move |ev| on_engine_event(&h, ev, tray_only)),
+                None => eng.start(move |ev| on_engine_event(&h, ev, tray_only)),
+            }
+            #[cfg(not(debug_assertions))]
             eng.start(move |ev| on_engine_event(&h, ev, tray_only));
             let h = app.handle().clone();
             notify::start(Arc::clone(&eng), links, move |n| on_notice(&h, n));

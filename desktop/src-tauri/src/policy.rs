@@ -234,6 +234,16 @@ Object.defineProperty(window,\"__BYX_DESKTOP__\",{{value:{cfg},configurable:true
     )
 }
 
+/// BYX_DESKTOP_DEMO_PORT (debug builds only, main.rs): the port of a fake server (test/fixtures/v2-term/fake-server.js with BYX_FAKE_DEMO=1) that the window talks to instead of an
+/// engine of its own, for the README's Byx Desktop pictures. A plain decimal port number from 1 to 65535 and nothing else: no host (the address is always 127.0.0.1), no sign, no 0.
+/// Not compiled into a release build, so a release build has no such override at all.
+#[cfg(any(debug_assertions, test))]
+pub fn demo_port(raw: &str) -> Option<u16> {
+    let t = raw.trim();
+    if t.is_empty() || !t.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    t.parse::<u16>().ok().filter(|p| *p != 0)
+}
+
 /// The request for a one-time WebSocket ticket (local-auth.js): POST /api/local/ws-ticket with the exact Host, the app Origin and the launch secret.
 pub fn ticket_request(port: u16, secret: &str, origin: &str) -> String {
     format!("POST /api/local/ws-ticket HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nX-Byx-Launch: {secret}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
@@ -631,6 +641,13 @@ mod tests {
     #[test]
     fn origin_is_this_platforms_webview_origin() {
         assert_eq!(app_origin(), if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" });
+    }
+
+    #[test]
+    fn demo_port_takes_a_loopback_port_number_and_nothing_else() {
+        assert_eq!(demo_port("8618"), Some(8618));
+        assert_eq!(demo_port("65535"), Some(65535));
+        for bad in ["", "0", "70000", "abc", "127.0.0.1:1", "+8618", "-1", "8618x"] { assert_eq!(demo_port(bad), None, "{bad:?}"); }
     }
 
     #[test]

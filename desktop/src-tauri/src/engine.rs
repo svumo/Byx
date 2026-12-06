@@ -159,6 +159,21 @@ impl Engine {
             .expect("byx desktop: could not start the engine supervisor");
     }
 
+    /// Debug builds only (BYX_DESKTOP_DEMO_PORT, policy::demo_port): no engine is started. The window is handed `port` on 127.0.0.1 (a fake server: the README pictures) and the
+    /// secret "demo", as if an engine there had just got ready. Not compiled into a release build.
+    #[cfg(debug_assertions)]
+    pub fn start_demo(self: &Arc<Self>, port: u16, on_event: impl Fn(Event)) {
+        {
+            let mut s = self.state.lock().unwrap();
+            s.runs += 1;
+            let run = s.runs;
+            s.conn = Some(Conn { port, secret: "demo".into(), run });
+        }
+        self.changed.notify_all();
+        self.note(&format!("demo: the window talks to 127.0.0.1:{port}, no engine started"));
+        on_event(Event::Ready { first: true });
+    }
+
     /// Whether an engine process runs now (it may not be ready yet, as during a restart).
     pub fn is_running(&self) -> bool {
         self.state.lock().unwrap().child.is_some()

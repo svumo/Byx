@@ -51,3 +51,7 @@ _Avoid_: Web client, frontend
 **Phone tabs**:
 On a screen under 600 px with two or more chats open, the open chats as one sideways row of tabs above the chat. They are the split view's saved windows, shown one chat at a time; nothing extra is stored.
 _Avoid_: Split view (that is the side-by-side layout from 600 px up)
+
+**Demo data**:
+The made-up projects, accounts and chats the fake server serves with `BYX_FAKE_DEMO=1` (`test/fixtures/v2-term/demo-data.js`), which the README pictures are taken from. It has no failures, usage or limit data, and only placeholder names.
+_Avoid_: Sample data, mock data (those are the fake server's other fixtures)
