@@ -63,6 +63,32 @@ test("plan approval ('Exit plan mode?') has no footer: found by its title, with 
   assert.equal(parseScreen(["1. Check the file", "2. Edit it", "Esc to cancel x"].slice(0, 2)), null, "a numbered list with no footer and no title is not a dialog");
 });
 
+test("plan approval 'Ready to code?': the plan body above the menu, three clean options; the hint, the footer and the status line under the menu are not part of it", () => {
+  const d = parseScreen(rows("plan-ready-to-code.txt"));
+  assert.equal(d.kind, "plan"); assert.equal(d.question, "Would you like to proceed?"); assert.equal(d.cursor, 1);
+  assert.deepEqual(d.options.map((o) => [o.n, o.label]), [[1, "Yes, and bypass permissions"], [2, "Yes, manually approve edits"], [3, "Tell Claude what to change"]]);
+  assert.ok(d.options.every((o) => !/shift\+tab|ctrl\+g/i.test(o.label)), "no hint or footer text in a label");
+});
+
+test("plan approval is found by its labels too, and by its title with a footer or a status line under the menu", () => {
+  const menu = (title, labels, below) => ["", " " + title, "", " Would you like to proceed?", "", ...labels.map((l, i) => (i ? "   " : " ❯ ") + (i + 1) + ". " + l), ...below];
+  assert.equal(parseScreen(menu("Some title", ["Yes, and bypass permissions", "Yes, manually approve edits", "Tell Claude what to change"], ["", "  ctrl+g to edit in Vim · ~/.claude/plans/x.md", "  status line"])).kind, "plan");
+  const d = parseScreen(menu("Ready to code?", ["Yes", "No"], ["        shift+tab to approve with this feedback", "  ctrl+g to edit in Vim", "  status line"]));
+  assert.equal(d.kind, "plan"); assert.deepEqual(d.options.map((o) => o.label), ["Yes", "No"]);
+});
+
+test("a plan dialog cut by Claude Code ('↑ N more lines', title on the question line) is still a plan with its three options", () => {
+  const d = parseScreen(rows("plan-ready-truncated.txt"));
+  assert.equal(d.kind, "plan"); assert.equal(d.question, "Claude has written up a plan and is ready to execute. Would you like to proceed?"); assert.equal(d.cursor, 1);
+  assert.deepEqual(d.options.map((o) => [o.n, o.label]), [[1, "Yes, and use auto mode"], [2, "Yes, manually approve edits"], [3, "Tell Claude what to change"]]);
+  // the same menu with its question scrolled out, and a cut line directly under option 3
+  const noTitle = ["↑ 12 more lines", "  1. a step of the plan", "  ──────────────", " ❯ 1. Yes, and use auto mode", "   2. Yes, manually approve edits", "   3. Tell Claude what to change", " ↓ 2 more lines", " ctrl+g to edit in Vim"];
+  const e = parseScreen(noTitle);
+  assert.equal(e.kind, "plan"); assert.deepEqual(e.options.map((o) => o.label), ["Yes, and use auto mode", "Yes, manually approve edits", "Tell Claude what to change"]);
+  assert.equal(parseScreen(["Would you like to proceed?", "1. Check", "2. Edit"]).kind, "plan", "a title below its own line still works");
+  assert.equal(parseScreen(["Do you want to proceed with this?", "1. Check", "2. Edit"]), null);
+});
+
 test("a screen with no dialog (idle, after an answer) gives null", () => {
   assert.equal(parseScreen(rows("idle-after-answer.txt")), null);
   assert.equal(parseScreen([]), null); assert.equal(parseScreen(null), null); assert.equal(parseScreen(["hello", "1. not a menu"]), null);
@@ -113,4 +139,34 @@ test("screen.js: the emulator rebuilds cursor-painted text, resizes, and survive
   assert.deepEqual(s.lines(), ["hello", "  world", "", "", "bold"]);
   s.resize(20, 3); assert.equal(s.lines().length, 3);
   s.dispose(); s.write("x"); assert.deepEqual(s.lines(), []);
+});
+
+test("plan approval: planHead is the plan text on screen (no '#'), planFile the file named in the footer; the menu parse itself is unchanged", () => {
+  const d = parseScreen(rows("plan-ready-to-code.txt"));
+  assert.ok(d.planHead.startsWith("Add a hello line to x.txt"), d.planHead); assert.ok(!d.planHead.includes("#")); assert.ok(d.planHead.includes("Save the file"));
+  assert.ok(!/would you like|ready to code|╌/i.test(d.planHead), "only the plan between the two rules"); assert.ok(d.planHead.length <= 400);
+  assert.equal(d.planFile, "add-a-hello-line.md");
+  assert.equal(d.kind, "plan"); assert.equal(d.question, "Would you like to proceed?"); assert.equal(d.cursor, 1); assert.equal(d.options.length, 3);
+  const t = parseScreen(rows("plan-ready-truncated.txt"));
+  assert.equal(t.planHead, undefined, "the plan's top has scrolled out"); assert.equal(t.planFile, "plan-a-12-step-refactor.md");
+  assert.equal(t.kind, "plan"); assert.equal(t.cursor, 1); assert.equal(t.options.length, 3);
+  assert.equal(parseScreen(rows("plan-exit-dialog.txt")).planHead, undefined); assert.equal(parseScreen(rows("plan-exit-dialog.txt")).planFile, undefined);
+  assert.equal(parseScreen(rows("permission-bash-footer.txt")).planHead, undefined, "only a plan carries them");
+});
+
+test("plan approval: no planHead behind a '↑ N more lines' marker or without the \"Here is Claude's plan:\" line; a footer name that is cut or not .md gives no planFile; a long plan is capped", () => {
+  const base = rows("plan-ready-to-code.txt");
+  const rule = base.findIndex((l) => /^\s*╌{3,}/.test(l));
+  const marked = [...base.slice(0, rule + 1), " ↑ 3 more lines", ...base.slice(rule + 1)];
+  assert.equal(parseScreen(marked).planHead, undefined);
+  assert.equal(parseScreen(marked).kind, "plan");
+  assert.equal(parseScreen(base.map((l) => l.replace("Here is Claude's plan:", "Something else:"))).planHead, undefined);
+  const foot = (name) => base.map((l) => (/ctrl\+g to edit/.test(l) ? "   ctrl+g to edit in Vim · " + name : l));
+  assert.equal(parseScreen(foot("~/.claude/plans/a-b.md")).planFile, "a-b.md");
+  assert.equal(parseScreen(foot("C:\\Users\\you\\.claude\\plans\\a-b.md")).planFile, "a-b.md");
+  assert.equal(parseScreen(foot("~/.claude/plans/a-…")).planFile, undefined);
+  assert.equal(parseScreen(foot("~/.claude/plans/a-b.txt")).planFile, undefined);
+  assert.equal(parseScreen(foot("~/.claude/plans/…b.md")).planFile, undefined);
+  const long = [...base.slice(0, rule + 1), ...Array.from({ length: 30 }, (_, i) => "   Step number " + i + " of a very long plan"), ...base.slice(rule + 1)];
+  const ph = parseScreen(long).planHead; assert.ok(ph && ph.length > 300 && ph.length <= 400, String(ph && ph.length));
 });

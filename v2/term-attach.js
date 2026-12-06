@@ -9,9 +9,11 @@
 // delivered twice (the baseline moves when it is taken) and can never be lost (it stays a difference until it is delivered).
 // One small file, replaced atomically; every read is cleaned, so a hand-edited or damaged file cannot inject anything.
 const fs = require("fs"), path = require("path");
+const { TYPES } = require("./attachments");
 
 const ID = /^t\d{1,8}$/;
-const KEY = /^(skill|workflow|memory|project|credential)\0[^\x00-\x1f]{1,120}$/;
+const KEY = /^([a-z]{1,24})\0[^\x00-\x1f]{1,120}$/;
+const isKey = (k) => { const m = typeof k === "string" && KEY.exec(k); return !!m && TYPES.includes(m[1]); };      // only a kind attachments.js knows
 const CV = /^[0-9a-f]{1,40}$/;      // cv: a short hash of the credential note the chat was last given (v2/attach-notes.js), so an edit to an entry it uses is told once
 // What applies to a chat is the union of its own scope, its project's and everywhere's, and attachments.js keeps up to 500 items in each: 3 x 500, so the
 // baseline can hold all of it. A cap below that would cut the baseline short and make every restart announce the cut items as newly attached.
@@ -19,7 +21,7 @@ const MAX_KEYS = 1500;
 
 const cleanRec = (r) => {
   if (!r || typeof r !== "object" || !Array.isArray(r.keys)) return null;
-  const keys = [...new Set(r.keys.filter((k) => typeof k === "string" && KEY.test(k)))].slice(0, MAX_KEYS);
+  const keys = [...new Set(r.keys.filter(isKey))].slice(0, MAX_KEYS);
   const project = typeof r.project === "string" && r.project && r.project.length <= 80 && !/[\x00-\x1f]/.test(r.project) ? r.project : null;
   const cv = typeof r.cv === "string" && CV.test(r.cv) ? { cv: r.cv } : {};
   return r.fresh === true ? { project, keys: [], fresh: true } : { project, keys, ...cv };     // fresh: nothing has been told to this chat yet; the record only remembers its project

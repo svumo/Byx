@@ -197,7 +197,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
       content.append(empty({ title: "No agents yet", text: "Start a chat or a terminal and it shows up here.", action: h("a", { class: "btn pri", href: "#/new", onClick: (e) => { e.preventDefault(); location.hash = "#/new?fresh=" + Date.now().toString(36); } }, "New chat") }), ...machinesSection(st, mc));
       return;
     }
-    const cards = fleetSummary(all, { capacity: st.terms.capacity, usageOn: featureOn("usage", st.gate || st), usage: st.terms.usage });
+    const cards = fleetSummary(all, { capacity: st.terms.capacity, on: (cap) => featureOn(cap, st.gate || st), state: st });
     content.append(h("div", { class: "sum" }, ...cards.map((c) => card([h("span", { class: "n" }, c.n), h("span", { class: "l" }, c.label)], { cls: c.need ? "need" : "" }))));
     content.append(...machinesSection(st, mc));
     const grouping = segmented({ label: "Group agents", value: by, options: GROUPINGS.map(([value, label]) => ({ value, label })), onChange: (v) => { by = v; ls.set("byx.v2.fleet.by", v); render(); } });

@@ -188,7 +188,7 @@ Every setting is a `BYX_*` environment variable, and the setup saves the ones yo
 | Library | [docs/library.md](docs/library.md) | stale, to be replaced |
 | Memory | [docs/memory.md](docs/memory.md) | stale, to be replaced |
 | MCP | [docs/mcp.md](docs/mcp.md) | stale, to be replaced |
-| Server notes | [v2/README.md](v2/README.md), [v2/terminal-bridge.README.md](v2/terminal-bridge.README.md) | partly out of date |
+| Server notes | [v2/README.md](v2/README.md), [v2/terminal-bridge.README.md](v2/terminal-bridge.README.md) | current, for contributors |
 
 The other pages are current: [docs/accounts.md](docs/accounts.md), [docs/codex.md](docs/codex.md), [docs/copilot.md](docs/copilot.md), [SECURITY.md](SECURITY.md), [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md), [docs/COMPLIANCE.md](docs/COMPLIANCE.md), [docs/SETTINGS.md](docs/SETTINGS.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the [design notes](docs/design/README.md).
 
