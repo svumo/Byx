@@ -21,6 +21,8 @@ const real = norm.items();
 // BYX_FAKE_NOW (ms): a fixed "now" for the data, so two runs (or two OSes: scripts/parity/shots.js) draw the same "2 min ago" labels
 const now = Number(process.env.BYX_FAKE_NOW) || Date.now(), t0 = (m) => now - m * 60000;
 // BYX_FAKE_DEMO=1: demo data for the README pictures (demo-data.js: three made-up projects, no failures, no usage). Off by default: every reply below is then what it always was.
+const { applyCors } = require("../../../security-headers.js");
+const DEMO_ORIGINS = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"];
 const DEMO = process.env.BYX_FAKE_DEMO === "1", D = DEMO ? require("./demo-data.js").build(now) : null;
 const tool = (id, name, label, input, status = "done", out = "ok", decision = "once") => ({ type: "tool_use", id, name, label, input, status, result: status === "running" ? null : { text: out, isError: status === "error", decision } });
 const asst = (id, at, blocks) => ({ type: "message", id, role: "assistant", at, model: "claude-sonnet-5-5", sidechain: false, blocks, usage: { input: 2, output: 80, cacheWrite: 900, cacheRead: 41000 } });
@@ -191,6 +193,13 @@ const json = (res, code, o) => { res.writeHead(code, { "content-type": "applicat
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json" };
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, "http://x"), p = u.pathname;
+  // demo mode only: a Byx Desktop debug window (BYX_DESKTOP_DEMO_PORT) is on a Tauri origin, cross-origin to this server, so it gets the real engine's CORS answer
+  // (security-headers.js applyCors; the app origins are local-auth.js TAURI_ORIGINS). Outside demo mode nothing changes.
+  if (DEMO && DEMO_ORIGINS.includes(String(req.headers.origin || ""))) {
+    const pre = req.method === "OPTIONS";
+    applyCors(res, req.headers.origin, { preflight: pre, privateNetwork: pre && req.headers["access-control-request-private-network"] === "true" });
+    if (pre) { res.writeHead(204); return res.end(); }
+  }
   if (p === "/") { res.writeHead(302, { location: "/v2/" }); return res.end(); }
   if (LB.matchesAgent(p)) return LB.handleAgent(req, res, u, { sendJson: json });
   if (p === "/fake/browser-key") return json(res, 200, { key: LB.keyFor(u.searchParams.get("id") || "t4") });      // so a driver can speak as that chat's MCP server
