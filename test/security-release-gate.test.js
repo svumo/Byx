@@ -506,6 +506,21 @@ test("SG-11: the folder-trust dialog is never answered for the person unless BYX
   const yes = terms(t, { env: { BYX_AUTO_TRUST: "1" } }); const ty = yes.m.create({ cwd: yes.cwd }); yes.pty.spawned[0].dataCb(dialog); yes.m.waitReady(yes.m.get(ty.id), { timeoutMs: 3000 }).catch(() => {}); await sleep(1800); assert.ok(yes.pty.spawned[0].written.includes("\r"), "and BYX_AUTO_TRUST=1 does press it (so the off cases above mean something)");
 });
 
+test("SG-11: the only writers of the folder-trust keys are BYX_AUTO_TRUST and the chat card's 'trust' answer on a click", () => {
+  const fs = require("node:fs"), path = require("node:path"), root = path.join(__dirname, "..");
+  const walk = (d, out = []) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.name === "node_modules" || e.name === "public" || e.name.startsWith(".")) continue; const p = path.join(d, e.name); if (e.isDirectory()) walk(p, out); else if (/\.(ts|js)$/.test(e.name)) out.push(p); } return out; };
+  const files = [...walk(path.join(root, "src")), ...walk(path.join(root, "v2")), ...walk(path.join(root, "web", "src")), ...fs.readdirSync(root).filter((f) => /\.js$/.test(f)).map((f) => path.join(root, f))];
+  const rel = (f) => path.relative(root, f).split(path.sep).join("/");
+  const users = files.filter((f) => /selectTrustRow\(/.test(fs.readFileSync(f, "utf8")) && !/trust-keys\.ts$/.test(f)).map(rel).sort();
+  assert.deepEqual(users, ["src/terminals/agents/claude.ts", "src/terminals/bridge/ops.ts"], "nothing else presses keys on the trust dialog");
+  const ops = fs.readFileSync(path.join(root, "src", "terminals", "bridge", "ops.ts"), "utf8");
+  assert.equal((ops.match(/selectTrustRow\(/g) || []).length, 1, "one call in ops.ts"); assert.ok(/async function answerTrustOp[\s\S]*?selectTrustRow\(/.test(ops.split("async function opAnswer")[0]), "it is inside the trust answer");
+  assert.equal((ops.match(/answerTrustOp\(/g) || []).length, 2, "defined once, called once"); assert.ok(/choice === "trust"\) return answerTrustOp\(/.test(ops), "only the 'trust' choice reaches it");
+  const claude = fs.readFileSync(path.join(root, "src", "terminals", "agents", "claude.ts"), "utf8");
+  assert.ok(/async trust\(t\) \{\s*if \(t\.sessionStarted \|\| t\.trustTaps >= 5/.test(claude), "the automatic path keeps its own gates (before the session, at most five taps)");
+  const input = fs.readFileSync(path.join(root, "src", "terminals", "input.ts"), "utf8"); assert.ok(/autoTrust/.test(input), "and it is only asked for when BYX_AUTO_TRUST is on");
+});
+
 test("SG-11: over the real server the mode list has no bypass, and every way of asking for it is refused (HTTP, the console socket, the mode op)", async (t) => {
   const s = await startServer(t, { prefix: "byx-sg11-" });
   const list = (await s.req("GET", "/api/terminals")).json; assert.ok(list.modes.includes("plan") && !list.modes.includes("bypassPermissions"));

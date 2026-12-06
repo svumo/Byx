@@ -178,6 +178,26 @@ test("the machines provider: linked Servers as machines (connected, offline, rev
   pr.stop();
 });
 
+test("a Sync state change before the shell's links are read pushes no list: an empty one would read as no Server linked (windows closed, ready marks and baselines forgotten)", async () => {
+  const L = await load("linkedServers.js"), M = await load("machines.js");
+  const { w, shell } = world();
+  w.servers = [{ origin: O, name: "byx", state: "linked", since: 1, code: null }];
+  let answer = () => {}; const gate = new Promise((ok) => { answer = ok; });
+  const links = shell.links, slow = { ...shell, links: async () => { await gate; return links(); } };
+  const prefs = L.engineSyncPrefs({ get: async () => ({ ok: true, servers: [] }), post: async () => ({ ok: true, servers: [] }) });
+  global.fetch = async () => { throw new TypeError("offline"); };
+  const pushes = [], pr = L.createLinkedProvider({ shell: slow, prefs });
+  const store = M.createMachines({ provider: pr, onChange: (l) => { pushes.push(l.map((m) => m.id)); } });
+  store.start();
+  await prefs.load(); prefs.apply([]);      // the engine's Sync state answers first
+  assert.deepEqual(pushes, [], "nothing is known about the links yet");
+  answer(); await pr.refresh();
+  assert.ok(pushes.length > 0); assert.ok(pushes.every((ids) => ids.join() === "byx"), "the first list is the real one");
+  const n = pushes.length; prefs.apply([{ origin: O, on: true, state: "synced" }]);
+  assert.equal(pushes.length, n + 1, "once the links are read a Sync change is drawn at once, as before");
+  store.stop();
+});
+
 test("a Linked Server is labelled with the name its hello gives (its host name), over the address label the link was stored under; a hello without one keeps that", async () => {
   const L = await load("linkedServers.js");
   const { w, shell } = world();

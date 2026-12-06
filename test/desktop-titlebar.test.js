@@ -12,7 +12,8 @@ test("window buttons: left on macOS, right elsewhere by default; a stored choice
   assert.equal(defaultSide({ platform: "MacIntel" }), "left");
   assert.equal(defaultSide({ platform: "Win32" }), "right");
   assert.equal(defaultSide({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)" }), "right");
-  assert.equal(defaultSide(undefined), "right");
+  assert.equal(defaultSide(null), "right", "no navigator (undefined would take the global one: Node has its own, which says MacIntel on a Mac)");
+  assert.equal(defaultSide({}), "right");
   const mem = new Map();
   globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)) };
   try {
