@@ -9,7 +9,7 @@ out only as GitHub pre-releases named "Byx Desktop Preview <version>".
 
 ## Where releases live
 
-The Byx source repo stays private. The in-app updater reads GitHub Releases without a token, so everything the app downloads lives in a separate
+The in-app updater reads GitHub Releases without a token, so everything the app downloads lives in a separate
 **public, releases-only** repo: `svumo/releases-repo` (it holds no source; it does not exist yet and must be made, public, with only a README, before
 the first public release). `repo` in the release config names it; `gitUrl` names the source repo the build hosts clone. The config refuses the
 source repo as `repo`. Each preview pre-release there reuses the shared tag name `v<version>` (the tag itself is made in the source repo by the
@@ -57,7 +57,7 @@ normal Byx release; in the releases repo `gh` makes the same name on its default
    - optional `cargoTargetDir`: a Rust build cache kept between releases (much faster); `gitUrl` may be a mirror or a git bundle path on the hosts.
 2. **Update key** (see below): made offline, `updateKey.path` in the config points at it on the key machine. The build hosts never hold it.
 3. The releases repo (`svumo/releases-repo`, "Where releases live") must exist and be **public** before the first update works: the updater reads
-   Releases without a token. The build hosts clone the private source repo, so they need read access to it (`gitUrl` may also be a mirror or bundle).
+   Releases without a token. The build hosts clone the source repo, so they need read access to it (`gitUrl` may also be a mirror or bundle).
 
 ## Each release
 

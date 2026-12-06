@@ -1,5 +1,5 @@
 "use strict";
-// Attached images: the one rule every entry point uses (chat send and create, /api/new, workflows and the inbox, tasks, Quick change).
+// Attached images: the one rule every entry point uses (chat send and create, the transcript readers, the file view, synced pictures).
 //   at most 4 images, each { mimeType, data } with data strict base64 of at most 6e6 characters, and the bytes must really be
 //   what mimeType says (magic-byte sniff of png, jpeg, gif or webp). Anything else throws an error with a `code`:
 //   "too_large" (an image over the size limit; http-kit's replyError answers 413) or "bad_image" (everything else; 400).

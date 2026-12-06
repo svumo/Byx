@@ -19,7 +19,8 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 | `BYX_SYNC_RECORD_MB` | Most space one synced record may use (`413 record_full` past it) | 50 |
 | `BYX_SYNC_DEVICE_MB` | Most Sync space one paired device may use, pictures included (`507 quota`) | 2048 |
 | `BYX_SYNC_TOTAL_MB` | Most Sync space all devices together may use (`507 quota_total`) | 10240 |
-| `BYX_SYNC_DISK_FLOOR_MB` | Sync pauses (`507 disk_low`) when the disk has less free than this, or less than 5% | 2048 |
+| `BYX_SYNC_DISK_FLOOR_MB` | Sync pauses (`507 disk_low`) when the disk has less free than this, or less than `BYX_SYNC_DISK_FLOOR_PCT` | 2048 |
+| `BYX_SYNC_DISK_FLOOR_PCT` | Sync pauses (`507 disk_low`) when less than this many percent of the disk is free (whole numbers) | 5 |
 | `BYX_BROWSER_ALLOW_LOCALHOST` | Set to exactly `1` to let the live browser open this computer's loopback addresses (other private ranges stay blocked) | off |
 | `BYX_PROVIDER_ALLOW_LOCALHOST` | Set to exactly `1` to let a custom provider point at a proxy on this computer (loopback, http) | off |
 
@@ -89,6 +90,17 @@ Two variables that are not `BYX_` ones: `PORT` (listen port, default 8601; on a 
 | `BYX_WATCHDOG_TOTAL_RSS_MAX` | The memory watchdog's limit for all terminals together, the same formats: over it on two samples in a row, the largest terminal that may give way is closed | macOS: `85%`. Linux: off |
 
 Not a `BYX_` one: `TMUX_TMPDIR`, the folder tmux keeps its socket in. On macOS Byx sets it to `<data folder>/terminals/tmux` (owner-only) for its own tmux, unless you set it yourself or that path is too long for a socket; elsewhere tmux's own default (`/tmp`) is kept.
+
+## Zoom a chat
+
+Each chat can be made bigger or smaller on its own, from 50% to 200% in 10% steps. The Chat tab and the Terminal tab of a chat have separate levels, and each chat remembers its own.
+
+- **Keys:** with the pointer or focus on the chat (the mouse over it, or the keyboard focus inside it: click in it, or type in its message box), **Ctrl +** (or **Ctrl =**), **Ctrl -** and **Ctrl 0** (back to 100%) zoom the tab that shows. The focus wins: while you type in one chat, the keys zoom that one even if the pointer rests over another. The number pad's + and - work too. On macOS the key is **Cmd**.
+- **Mouse wheel:** hold **Ctrl** and turn the wheel over the chat (a trackpad pinch does the same).
+- **Buttons:** the **Zoom** button in the chat's header opens **Zoom out**, **Reset to 100%** and **Zoom in**. While the tab is not at 100%, an **N%** chip beside it shows the level; click or tap it to go back to 100%. This is the way to zoom on a phone or tablet.
+- **What it covers:** on the Chat tab the transcript and the message box, not the header, banners, tabs, question card or queued follow-ups. On the Terminal tab the text size (13 px at 100%): the terminal gets fewer or more columns and rows, and the program in it redraws to fit. The zoom keys are not sent to the program. **Ctrl Shift -** (Ctrl+_, undo in a shell) is not a zoom key and reaches it.
+- **Outside a chat** (the focus and the pointer both off every chat: the sidebar, Settings, the Library) the browser's own page zoom works as usual. In a split view each window zooms on its own, and a chat moved to the other window keeps its level.
+- **Where it is kept:** per chat, in this browser only (`localStorage`, key `byx.v2.zoom`), for the 200 most recently zoomed chats; a chat at 100% takes no space. A chat on a Linked Server is kept apart from a local chat with the same number, and a new chat that reuses the number of a removed one starts at 100%. It is not synced to other browsers or devices. With browser storage blocked, zoom still works until the page is reloaded.
 
 ## Memory
 

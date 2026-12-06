@@ -1,6 +1,6 @@
 // R16 (spec 6.8, concept #memory): the rewritten Memory page. Pure helpers (lib/memoryData.js: hub order, saved line, line diff, the conflict words,
 // history times, columns per width), memory.css's column layout per width, and the page in the mini DOM (test/helpers/mini-dom.js): three columns,
-// the editor's head, History with View and Restore, the save conflict, the keyboard from list to editor, no Import button, the Workflow memory tab gated.
+// the editor's head, History with View and Restore, the save conflict, the keyboard from list to editor, no Import button, a tab a build adds, gated.
 // Neutral fixture data only.
 "use strict";
 const test = require("node:test");
@@ -87,10 +87,10 @@ const click = (n) => n.dispatchEvent(dom.makeEvent("click"));
 const key = (n, k, o = {}) => { const e = dom.makeEvent("keydown"); e.key = k; Object.assign(e, o); n.dispatchEvent(e); return e; };
 const st = (g) => ({ route: { dest: "memory" }, gate: g || gate.CTX.publicServer });
 const btn = (root, label) => [...root.querySelectorAll("button")].find((b) => b.textContent === label);
-async function page(over, g) {
+async function page(over, g, opts) {
   const bits = browserBits(over);
   const { createClaudeMemory } = await lib("ui/claudeMemory.js");
-  const m = createClaudeMemory(); m.update(st(g)); await settle();
+  const m = createClaudeMemory(opts); m.update(st(g)); await settle();
   return { m, el: m.el, bits };
 }
 async function openInvoice(p) { click([...p.el.querySelectorAll(".mm-note")].find((r) => r.dataset.file === "invoice-numbers.md")); await settle(); }
@@ -208,19 +208,30 @@ test("search in the header lists hits across projects; a hit opens its note; uns
   } finally { p.bits.restore(); }
 });
 
-test("the Workflow memory tab: never in public (Web console or Desktop), only when featureOn('workflows') says so", async () => {
-  const { featureOn } = await lib("lib/features.js");
+test("public Byx has one Memory view: no tab in any case", async () => {
   for (const [name, ctx] of Object.entries(gate.CTX)) {
     const p = await page({}, ctx);
     try {
+      assert.deepEqual([...p.el.querySelectorAll("[role=tab]")].map((t) => t.textContent), [], name + ": no tab");
+      await gate.assertNoTrace(await gate.render(() => p.el, ctx), "Memory, " + name);
+    } finally { p.bits.restore(); }
+  }
+});
+
+test("a tab a build adds: only when featureOn(its gate) says so, with its own label and body, or the plain empty words", async () => {
+  const { featureOn } = await lib("lib/features.js");
+  for (const [name, ctx] of Object.entries(gate.CTX)) {
+    const p = await page({}, ctx, { extra: { gate: "workflows", label: "Widgets" } });
+    try {
       const tabs = [...p.el.querySelectorAll("[role=tab]")].map((t) => t.textContent);
       if (featureOn("workflows", ctx)) {
-        assert.deepEqual(tabs, ["Notes", "Workflow memory"], name);
+        assert.deepEqual(tabs, ["Notes", "Widgets"], name);
         click([...p.el.querySelectorAll("[role=tab]")][1]);
-        assert.ok(p.el.querySelector(".mm-wf"), name + ": the tab shows its body"); assert.equal(p.el.querySelector(".mm-cols"), null);
+        assert.match(p.el.querySelector(".mm-extra").textContent, /Nothing here yet\./, name + ": the tab shows its body"); assert.equal(p.el.querySelector(".mm-cols"), null);
       } else {
         assert.deepEqual(tabs, [], name + ": no tab");
         await gate.assertNoTrace(await gate.render(() => p.el, ctx), "Memory, " + name);
+        assert.doesNotMatch(p.el.textContent, /Widgets/, name);
       }
     } finally { p.bits.restore(); }
   }

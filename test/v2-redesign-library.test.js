@@ -1,6 +1,6 @@
 // R15 (spec 6.7, concept #library): the rewritten Library. The pure shaping (lib/libraryView.js: sections, tab counts, where each applies, Live now;
 // lib/ticks.js: scope tags, the tick tree's keys, which chats a change reaches) and the page itself in the mini DOM (test/helpers/mini-dom.js): tab counts,
-// scope rendering, the tick tree keyboard (Space ticks, arrows move, Save sends), the empty Library's words, the Add sheet, and the private kind gated.
+// scope rendering, the tick tree keyboard (Space ticks, arrows move, Save sends), the empty Library's words, the Add sheet, and a kind a build adds, gated.
 // Neutral fixture data only.
 "use strict";
 const test = require("node:test");
@@ -177,15 +177,17 @@ test("the empty Library says so in today's words", async () => {
   } finally { p.bits.restore(); }
 });
 
-test("the private kind's tab shows only when featureOn allows it", async () => {
-  const wf = { ...ATTACH, "project:web-shop": [...ATTACH["project:web-shop"], { type: "workflow", id: "pr-review", mode: "on" }] };
+test("the tab of a kind a build adds shows only when featureOn allows it", async () => {
+  (await lib("lib/ticks.js")).addKind({ type: "widget", gate: "workflows", section: "widgets", label: "Widgets" });
+  const attach = { ...ATTACH, "project:web-shop": [...ATTACH["project:web-shop"], { type: "widget", id: "pr-review", mode: "on" }] };
   for (const [name, ctx] of Object.entries(gate.CTX)) {
     const { featureOn } = await gate.features();
-    const p = await page(state({ attach: wf, features: ctx.features, mode: ctx.mode, gate: ctx }));
+    const p = await page(state({ attach, features: ctx.features, mode: ctx.mode, gate: ctx }));
     try {
       const tabs = p.lib.el.querySelectorAll(".lib-tabs [role=tab]").map((b) => b.textContent);
       const on = featureOn("workflows", ctx);
-      assert.equal(tabs.some((t) => /^Workflows · 1$/.test(t)), on, name + ": tab " + (on ? "shown" : "hidden"));
+      assert.equal(tabs.some((t) => /^Widgets · 1$/.test(t)), on, name + ": tab " + (on ? "shown" : "hidden"));
+      if (!on) assert.doesNotMatch(p.lib.el.textContent, /Widgets|pr-review/, name + ": nothing of the added kind");
       const r = await gate.render(() => p.lib.el, ctx);
       await gate.assertNoTrace(r, "Library " + name, ctx);
     } finally { p.bits.restore(); }

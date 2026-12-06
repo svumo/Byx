@@ -93,7 +93,7 @@
 @media (max-width: 700px) { .lib-two { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 820px) { .lrow { grid-template-columns: minmax(0, 1fr); gap: 6px; } .lsrc { text-align: left; } }
 @media (max-width: 899px) {
-  .tab, .linkbtn, .agent, .trow, .trow2, .pk-row { min-height: 44px; }
+  .tab, .linkbtn, .agent, .pk-row { min-height: 44px; }
   .lib-main { padding: 14px 12px 24px; }
   .lib-q { width: 100%; margin-left: 0; height: 44px; }
   .lib-tabs .seg button, .lt-r, .lrow, .lib-main .btn, .lib-add .btn, .popa .btn { min-height: 44px; }

@@ -74,7 +74,7 @@ function checkConfig(c) {
   if (!c || typeof c !== "object") bad("not an object");
   if (!/^[\w.-]+\/[\w.-]+$/.test(c.repo || "")) bad('"repo" must be owner/name');
   // "repo" is where releases are published and the app reads updates from: a PUBLIC releases-only repo (the updater reads Releases without a
-  // token). The source repo stays private, so it can never be the feed.
+  // token). It holds no source: the source repo can never be the feed.
   const src = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(typeof c.gitUrl === "string" ? c.gitUrl : "");
   if (src && src[1].toLowerCase() === c.repo.toLowerCase()) bad('"repo" must be the public releases-only repo (for example svumo/releases-repo), not the source repo in "gitUrl"');
   // where the build hosts clone from: the repo itself, or a mirror or git bundle on the hosts (an absolute path), never something a shell would read twice

@@ -45,8 +45,11 @@ export function approvalCounts(terms, audit, now = Date.now()) {
     running: list.filter((t) => t && t.status === "running").length,
   };
 }
-/** The audit lines a screen may show: no workflow line unless the Workflows capability is on (spec 4). @param {unknown} audit @param {boolean} workflows */
-export const auditLines = (audit, workflows = false) => (Array.isArray(audit) ? audit : []).filter((e) => e && (workflows || !/workflow/i.test(String(e.what || "") + " " + String(e.kind || ""))));
+/** Audit lines that belong to a gated feature, hidden unless its capability is on (the public build adds none): { gate, test(line) }.
+ *  @type {{ gate: string, test: (line: any) => boolean }[]} */
+export const AUDIT_GATED = [];
+/** The audit lines a screen may show. on(capability) says which are on here. @param {unknown} audit @param {(gate: string) => boolean} [on] */
+export const auditLines = (audit, on = () => false) => (Array.isArray(audit) ? audit : []).filter((e) => e && AUDIT_GATED.every((g) => !g.test(e) || on(g.gate)));
 /** Sign-in and security, Web console: the second-factor rows from the unlock state (v2/security.js unlock.methods). */
 export function factorRows(unlock) {
   const m = (unlock && unlock.methods) || {};

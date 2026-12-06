@@ -24,9 +24,17 @@ _Avoid_: Wizard, bootstrapper, updater
 A Server that a Byx Desktop has been paired with and can open.
 _Avoid_: Remote, tenant, connection
 
+**Linked agent**:
+A Fleet agent row that belongs to a Linked Server chat. It can be opened from Fleet; Stop and Details stay with this computer's own agents.
+_Avoid_: Remote agent
+
 **Local session**:
 A session whose PTY runs on the Byx Desktop's own machine, under that machine's CLI login.
 _Avoid_: Offline session, desktop chat
+
+**Input target**:
+Who a Claude Code terminal's input line talks to: the main conversation, or a background agent when the line shows "Message @<name>…". Read off the screen by `v2/screen-target.js` (that placeholder, or the ● row of the agent list under the footer). A message sent from Chat must reach main, so Byx first switches the line back through the agent list (Down, Down, Enter on main), or refuses.
+_Avoid_: Focus, recipient
 
 **Session owner**:
 The one machine whose PTY runs a session. It is the only machine that writes to that session.

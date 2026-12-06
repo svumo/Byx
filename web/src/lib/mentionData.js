@@ -1,17 +1,16 @@
 // The @ mention menu: finding the "@word" at the caret, building the lists from real data, filtering and ranking. Pure and
 // DOM-free (unit-tested in node). Sources, all real: /api/projects (Projects), /api/v2/skills (Skills),
-// /api/servers (SSH hosts), the Claude terminals (Agents), /api/v2/prompts (Prompts); Workflows only from a private engine and only when
-// lib/features.js featureOn("workflows") says so (spec 4: public Byx shows no trace of them).
+// /api/servers (SSH hosts), the Claude terminals (Agents), /api/v2/prompts (Prompts); and any kind a build adds (lib/ticks.js EXTRA_KINDS: none
+// in public Byx), only where its capability is on.
 import { buildAgents, STATUS_LABEL } from "./fleet.js";
-import { featureOn } from "./features.js";
-import { TYPE_LABEL } from "./ticks.js";
+import { TYPE_LABEL, extraKinds } from "./ticks.js";
 import { projectOf } from "./group.js";
 import { serverState } from "./servers.js";
 
 export const KINDS = [["all", "All"], ["project", "Projects"], ["skill", "Skills"], ["server", "SSH hosts"], ["agent", "Agents"], ["prompt", "Prompts"]];
-export const GROUP_TITLE = { project: "Projects", skill: "Skills", workflow: TYPE_LABEL.workflow, server: "SSH hosts", agent: "Agents", prompt: "Prompts" };
-/** The groups of the @ menu in order (spec 6.3: Projects, Skills, Workflows (gated), Machines, Agents; then today's saved Prompts). gate: a lib/features.js ctx. */
-export const mentionGroups = (gate) => Object.keys(GROUP_TITLE).filter((k) => k !== "workflow" || featureOn("workflows", gate));
+export const GROUP_TITLE = { project: "Projects", skill: "Skills", server: "SSH hosts", agent: "Agents", prompt: "Prompts" };
+/** The groups of the @ menu in order (spec 6.3: Projects, Skills, the added kinds, Machines, Agents; then today's saved Prompts). gate: a lib/features.js ctx. */
+export const mentionGroups = (gate) => ["project", "skill", ...extraKinds(gate).map((k) => k.type), "server", "agent", "prompt"];
 export const EMPTY_TEXT = { project: "No projects found", skill: "No skills found", server: "No SSH hosts in ~/.ssh/config", agent: "No agents running", prompt: "No saved prompts yet. Add one in Library > Prompts" };
 
 /** The "@query" the caret is in: the @ must start the text or follow whitespace, and the query stays on one line. -> { start, query } | null */
@@ -39,13 +38,9 @@ const statusTone = { running: "run", needs: "needs", idle: "idle", failed: "fail
  * Every mentionable thing as { kind, id, name, detail, note, tone, dot }. tone colours the note (online/running green, needs amber,
  * failed red, else grey); dot is the small coloured dot (entity colours: projects teal, skills pink).
  */
-export function buildMentionItems({ projects = [], skills = [], servers = [], terminals = [], v2terms = [], prompts = [], workflows = [] } = {}) {
+export function buildMentionItems({ projects = [], skills = [], servers = [], terminals = [], v2terms = [], prompts = [], extra = [] } = {}) {
   const items = [];
-  for (const w of workflows || []) {
-    if (!w || !(w.name || w.id)) continue;
-    const n = Array.isArray(w.steps) ? w.steps.length : Number(w.steps) || 0;
-    items.push({ kind: "workflow", id: String(w.id || w.name), name: String(w.name || w.id), detail: n ? n + " step" + (n === 1 ? "" : "s") : String(w.description || ""), note: "", tone: "", dot: "var(--tx2)" });
-  }
+  for (const { kind, list } of extra) for (const x of list || []) items.push({ kind, id: x.id, name: x.name, detail: x.detail || x.description || "", note: "", tone: "", dot: "var(--tx2)" });
   for (const p of prompts) {
     const first = String(p.body || "").split(/\r?\n/).find((l) => l.trim()) || "";
     items.push({ kind: "prompt", id: p.id, name: p.title, detail: first.trim().slice(0, 120), body: p.body, note: "", tone: "", dot: "var(--tx2)" });
@@ -94,11 +89,11 @@ export function filterMentions(items, { kind = "all", query = "", groups = null 
   const scored = items.map((it) => ({ it, r: trimmed ? rank(it, trimmed) : 0 })).filter((x) => x.r >= 0 && !done);
   for (const x of scored) counts[x.it.kind] = (counts[x.it.kind] || 0) + 1;
   const sections = [];
-  const order = groups || Object.keys(GROUP_TITLE).filter((k) => k !== "workflow");      // no groups given: never the gated one
+  const order = groups || Object.keys(GROUP_TITLE);      // no groups given: public's own only, never an added one
   for (const k of order) {
     if (kind !== "all" && kind !== k) continue;
     const all = scored.filter((x) => x.it.kind === k).sort((a, b) => a.r - b.r).map((x) => x.it), cap = kind === "all" ? 5 : 30, rows = all.slice(0, cap);
-    if (rows.length) sections.push({ kind: k, title: GROUP_TITLE[k], rows, more: all.length - rows.length });
+    if (rows.length) sections.push({ kind: k, title: GROUP_TITLE[k] || TYPE_LABEL[k], rows, more: all.length - rows.length });
   }
   return { sections, rows: sections.flatMap((s) => s.rows), counts };
 }

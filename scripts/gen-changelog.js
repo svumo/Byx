@@ -2,8 +2,8 @@
 // Builds the changelog the "What's new" page shows from the merge history of a clone: one entry per first-parent commit on the checked-out
 // branch (a squash-merged PR is one commit whose subject ends "(#52)").
 //   node scripts/gen-changelog.js <repoDir> <outFile>      writes { generatedAt, entries: [{ date, pr, kind, text }] }, newest first
-// scripts/deploy.ps1 runs this against the clone and writes <running copy>\changelog.json next to deployed.json; the server serves it at
-// GET /api/v2/changelog. The clone has the full history, the running copy has none, which is why it is generated at deploy time.
+// Run it against a clone and put the result at <running copy>\changelog.json; the server serves it at
+// GET /api/v2/changelog. The clone has the full history, a running copy of the files has none, which is why it is generated from the clone.
 const fs = require("fs"), path = require("path"), { spawnSync } = require("child_process");
 
 const MAX = 300;

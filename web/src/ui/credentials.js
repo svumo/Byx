@@ -61,7 +61,7 @@ export function statusCard(status, onRecheck) {
 export function openCredentialSheet({ editing = null, prefill = null, onSaved }) {
   const start = editing || prefill || {};
   const f = { name: start.name || "", manager: start.manager || "1password", ref: editing ? start.ref || "" : prefill && prefill.ref || "", note: start.note || "", envVar: start.envVar || "", load: !!start.load };
-  const field = (attrs) => h("input", { class: "field", type: "text", autocomplete: "off", spellcheck: "false", ...attrs });
+  const field = (attrs) => h("input", { class: "field", type: "text", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false", ...attrs });
   const name = field({ name: "cred-name", maxlength: "48", placeholder: "github-token", value: f.name, disabled: editing ? true : null });
   const mgr = picker({ name: "cred-manager", label: "Manager", value: f.manager, options: MANAGERS.map((m) => ({ value: m.id, label: m.label })) });
   const ref = field({ name: "cred-ref", maxlength: "300", value: f.ref });

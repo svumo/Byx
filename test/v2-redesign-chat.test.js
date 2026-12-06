@@ -21,7 +21,7 @@ const all = (el, sel) => el.querySelectorAll(sel);
 function ctx(sum, { narrow = false, opens = [] } = {}) {
   let s = sum;
   return { set: (x) => { s = x; }, v: { doc: () => ({ stats: { pct: 40, tokens: 80000, window: 200000, usd: 1.5, aic: 1.5 }, items: [] }), changed: () => true, narrow: { matches: narrow },
-    summary: () => s, who: () => "Claude", id: () => "t1", queue: { size: () => 0, pause() {} }, call: async () => null, flash() {},
+    summary: () => s, who: () => "Claude", id: () => "t1", queue: { size: () => 0, pause() {} }, call: async () => null, flash() {}, zoomLevel: () => 1, zoomTab: () => "chat", doZoom() {},
     carry: { open: (anchor, x) => opens.push([anchor, x]) } } };
 }
 const SUM = { id: "t1", status: "idle", title: "Tidy the header", cwd: "/home/demo/projects/demo-app", project: "demo-app", account: "alice", model: "opus", permissionMode: "default" };
@@ -83,6 +83,47 @@ test("a phone puts the Chat | Terminal switch in the strip under the header row 
 test("a split window keeps the Chat | Terminal switch in its slim header row", async (t) => {
   const mux = await header(t, { ...SUM, status: "running" }, { compact: true });
   assert.equal(mux.tabsBar.hidden, true); assert.equal(all(mux.head, "[role=tablist]").length, 1);
+});
+
+test("the header's Zoom button and N% chip: no chip at 100%, a chip that resets while zoomed, in every layout", async (t) => {
+  const restore = dom.install(); t.after(restore);
+  const { createTermHead } = await imp("ui/termHead.js");
+  for (const [name, o] of [["desktop", {}], ["phone", { narrow: true }], ["split window", { compact: true }]]) {
+    let level = 1; const did = [];
+    const c = ctx(SUM, o); c.v.zoomLevel = () => level; c.v.doZoom = (a) => did.push(a);
+    const head = document.createElement("header"), hd = createTermHead(c.v, { head, tabs: document.createElement("div"), tabsBar: document.createElement("div"), compact: !!o.compact, onTogglePanel() {}, onSplit() {} });
+    hd.draw(SUM);
+    assert.equal(head.querySelector(".chd-zoom").getAttribute("aria-label"), "Zoom the Chat tab", name);
+    assert.equal(head.querySelector(".chd-zoomchip"), null, name + ": no chip at 100%");
+    level = 1.3; hd.draw(SUM);
+    const chip = head.querySelector(".chd-zoomchip");
+    assert.equal(text(chip), "130%", name); assert.equal(chip.getAttribute("aria-label"), "Zoom 130%, click to reset to 100%");
+    chip.click(); assert.deepEqual(did, ["reset"], name);
+  }
+});
+
+test("a zoom rebuilds the header, and the focus that was in it goes to the new Zoom button: from a key, a Zoom menu pick and the N% chip", async (t) => {
+  withDom(t);
+  const had = Object.getOwnPropertyDescriptor(globalThis, "window");
+  globalThis.window = { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) };
+  t.after(() => { if (had) Object.defineProperty(globalThis, "window", had); else delete globalThis.window; });
+  const { createTermView } = await imp("ui/termView.js"), { createBus } = await imp("lib/bus.js");
+  const st = { route: { id: "t1" }, v2terms: [{ ...SUM, createdAt: 1 }], termsLoaded: true, conn: "open" };
+  const view = createTermView({ ws: { send: () => true, call: async () => null }, bus: createBus(), getState: () => st, compact: true });
+  document.body.append(view.el); view.update(st);
+  const head = view.el.querySelector(".chat-head");
+  const onZoom = (what) => { const b = head.querySelector(".chd-zoom"); assert.ok(b && document.activeElement === b, what + ": the focus is on the new Zoom button"); };
+  const before = head.querySelector(".chd-zoom"); before.focus();
+  dom.key(before, "=", { ctrlKey: true, code: "" });
+  assert.notEqual(head.querySelector(".chd-zoom"), before, "the header was rebuilt");
+  onZoom("Ctrl + with the focus in the header");
+  head.querySelector(".chd-zoom").click();      // the menu
+  all(document.body, "[role=menuitem]").find((b) => /^Zoom in/.test(text(b))).click();
+  assert.equal(text(head.querySelector(".chd-zoomchip")), "120%"); onZoom("a Zoom menu pick");
+  const chip = head.querySelector(".chd-zoomchip"); chip.focus(); chip.click();
+  assert.equal(head.querySelector(".chd-zoomchip"), null); onZoom("the N% reset chip");
+  const box = view.el.querySelector("textarea"); box.focus(); dom.key(box, "=", { ctrlKey: true, code: "" });
+  assert.equal(document.activeElement, box, "a focus outside the header stays where it is");
 });
 
 test("Chat | Terminal tab list: tab roles, arrows switch and move focus, Home / End jump, the panes are named", async (t) => {
@@ -177,4 +218,12 @@ test("transcript look and header styles (spec 6.3) come from tokens: bubble, lin
   for (const sel of [".tchat .chat-head.chd", ".chd-sq", ".chd-sub", ".chd-acts", ".chd-acct", ".chd-kbd", ".ctabs", ".tdiff", ".tdiff .tdiff-a", ".tdiff .tdiff-d", ".tcnt"]) assert.ok(css.includes(sel + " {") || css.includes(sel + " "), "rule for " + sel);
   const r7 = css.slice(css.indexOf("/* the desktop header (spec 6.3"), css.indexOf(".tdiff .tdiff-m"));
   assert.doesNotMatch(r7, /#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i, "colours only from tokens");
+});
+
+test("plan card: the fold toggle is a 44px tap target and, on a phone, the open plan has its own 45vh scroll box so the choices stay reachable", () => {
+  const css = src("chat.css");
+  assert.match(css, /\.tneeds\.plan \.qf-plan-d > summary \{[^}]*min-height: 44px;/);
+  const phone = css.slice(css.indexOf("@media (max-width: 899px) {"), css.indexOf("/* events Claude Code wrote"));
+  assert.match(phone, /\.tneeds\.plan \.qf-plan-text \{ max-height: 45vh; \}/);
+  assert.match(phone, /\.tneeds\.plan \{ max-height: 85vh; \}/);
 });
