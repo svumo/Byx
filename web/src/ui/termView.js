@@ -18,10 +18,13 @@ import { checkSlash, toolOfKind, isBtw } from "../lib/slashData.js";
 import { localNet } from "../lib/net.js";
 import { accountKind, toolWord } from "../lib/accounts.js";
 import { createZoomStore, createZoomKeys, zoomWheel, apply as zoomApply } from "../lib/chatZoom.js";
-import { isTermId, createNoteBox, upsertItems, buildTimeline, runningSince, pendingTool, termAsSession, withoutStaleNeeds, pendingFirst, withPendingFirst } from "../lib/termData.js";
+import { isTermId, answerMessage, createNoteBox, upsertItems, buildTimeline, runningSince, pendingTool, termAsSession, withoutStaleNeeds, pendingFirst, withPendingFirst } from "../lib/termData.js";
 
 const zoomStore = createZoomStore();      // one for the page: every split window reads and writes the same stored levels (keyed by chat)
 const zoomKeys = createZoomKeys();        // one for the page too: a single key listener picks the chat a zoom key acts on
+// Esc on a plan card's feedback step: one keydown listener per document however many chat views there are (a split window has several); each view adds a handler
+const planEsc = new Set(), planEscDocs = new WeakSet();
+function addPlanEsc(doc, fn) { planEsc.add(fn); if (!planEscDocs.has(doc)) { planEscDocs.add(doc); doc.addEventListener("keydown", (e) => { for (const f of planEsc) f(e); }); } }
 
 /** The chat view's state and actions that its parts (termHead.js and the others) are given. Returned as it is: this only names the shape. */
 export const viewContext = (/** @type {any} */ c) => c;
@@ -44,6 +47,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   const queue = createFollowQueue();   // follow-ups typed while Claude works
   let doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" };
   const drafts = new Map();
+  let planFb = null;      // { at, n }: the person chose "Tell Claude what to change" on the plan card (needs.at, the line's number): the composer takes the feedback and Send answers with it
   let zoom = { chat: 1, term: 1 }, zoomPainted = 1, zoomStamp = 0;      // this chat's levels (lib/chatZoom.js): the Chat tab's transcript and composer, and the Terminal tab's font; zoomStamp: the chat's createdAt they were read for
 
   const log = createTermLog({ media: net.mediaSrc }), raw = createRawTerm({ net, readOnly, onZoom: (a) => doZoom(a, "term"), attach: async (id, images) => {      // a picture pasted on the Terminal tab: the server saves it, the tab types the path
@@ -115,12 +119,19 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     return r;
   }
 
+  const planFbOn = (s) => !!(planFb && s && s.needs && s.needs.kind === "plan" && s.needs.at === planFb.at);
   async function send({ text, images, files = [] }) {
     const s = summary(); if (!s) return;
     if (readOnly()) return flash("err", readOnly());
     // a /command the chat cannot run well: hidden ones (sign-in, exit, ...), ones that open a full-screen menu, ones that need an argument, or one with pictures (lib/slashData.js)
     const sc = checkSlash(toolOfKind(accountKind(s.account || "")), text, { images: (images || []).length, files: (files || []).length });
     if (!sc.ok) return flash("err", sc.why);
+    if (s.status === "needs_you" && planFbOn(s)) {      // plan feedback: pick the "Tell Claude what to change" line and type the text into Claude's feedback field (the server does both)
+      const note = String(text || "").trim(); if (!note) return flash("err", "Type what " + who(s) + " should change first.");
+      const r = await call(answerMessage(curId, planFb.n, note), "", 30000);
+      if (r) { planFb = null; composer.clear(); drafts.delete(curId); draw(getState()); }
+      return;
+    }
     if (s.status === "needs_you") return flash("err", who(s) + " is waiting for your answer above. Answer it first.");
     if (s.status === "stopped") return flash("err", "This terminal is stopped. Resume it first.");
     const id = curId, paused = queue.isPaused(id);
@@ -177,6 +188,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
   }, { capture: true, passive: false });
 
   const ctx = viewContext({ ws, getState, nav, narrow, readOnly, accounts, compact, queue, who, summary, changed, flash, call, errText, setTab,
+    planFb: () => planFb, setPlanFb: (x) => { planFb = x; draw(getState()); if (x) composer.focus(); },
     zoomLevel: () => zoom[zoomTab()], zoomTab, doZoom,
     id: () => curId, tab: () => tab, doc: () => doc, lastErr: () => lastErr, redraw: () => draw(getState()), drawQueue: () => followUps.draw() });
   const carry = createCarryOn(ctx); ctx.carry = carry;              // "Carry on in a new chat": the header's account chip (desktop) or the composer's (phone, split window)
@@ -237,7 +249,8 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     replayParked();
     header.draw(s); bannerView.draw(s); chips.draw(s); needs.draw(s); drawLog(st, s);
     composer.setRunning(s.status === "running");        // a message sent now is queued (follow-up) and goes in when the turn is over
-    composer.setPlaceholder(readOnly() ? readOnly() : s.status === "needs_you" ? "Answer the question above first" : s.status === "stopped" ? "Resume the terminal to message it" : s.status === "running" ? (narrow.matches || compact ? "Follow up (sent when done)" : who(s) + " is working. Type a follow-up: it is sent when " + who(s) + " finishes") : "Message " + who(s));
+    if (planFb && !planFbOn(s.status === "needs_you" ? s : null)) planFb = null;      // answered in the Terminal tab, or Claude moved on: back to the buttons
+    composer.setPlaceholder(readOnly() ? readOnly() : s.status === "needs_you" && planFb ? "Tell " + who(s) + " what to change" : s.status === "needs_you" ? "Answer the question above first" : s.status === "stopped" ? "Resume the terminal to message it" : s.status === "running" ? (narrow.matches || compact ? "Follow up (sent when done)" : who(s) + " is working. Type a follow-up: it is sent when " + who(s) + " finishes") : "Message " + who(s));
     followUps.pump(); followUps.draw(); drawNotes();
   }
 
@@ -259,6 +272,11 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
     if (queue.size(curId)) queue.pause(curId);
     call({ type: "v2_term_interrupt", id: curId });
   });
+  // Esc on the plan card's feedback step goes back to the three buttons (the page's one listener, addPlanEsc above).
+  addPlanEsc(document, (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || !planFb || !curId || tab !== "chat" || !el.isConnected || openLayers() || el.closest("[hidden]")) return;
+    e.preventDefault(); planFb = null; draw(getState());
+  });
 
   function close() { if (curId && opened) ws.send({ type: "v2_term_close", id: curId }); opened = false; raw.hide(); }
 
@@ -270,7 +288,7 @@ export function createTermView({ ws, bus, getState, nav = (hash) => { location.h
         if (curId) { drafts.set(curId, composer.getText()); close(); composer.dropFiles(); }      // a file uploaded for one chat can't go to another
         for (const k of Object.keys(sigs)) delete sigs[k];
         flashEl.hidden = true;
-        curId = id; wantLimit = 300; doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" }; log.reset(); needs.reset(); header.reset();      // the previous chat's question card must not stay on the next chat
+        planFb = null; curId = id; wantLimit = 300; doc = { items: [], truncatedBefore: 0, stats: null, loaded: false, error: "" }; log.reset(); needs.reset(); header.reset();      // the previous chat's question card must not stay on the next chat
         composer.setText(drafts.get(id) || ""); tab = "chat"; tabs.setValue("chat"); opened = false;
         wantTerm = (st.route && st.route.tab) === "term";
         loadZoom(createdAtOf(st));      // a chat opens at the levels it was left at (100% when new)

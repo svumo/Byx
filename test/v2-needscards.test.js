@@ -20,6 +20,157 @@ function needsFor(screen, hook) {
   return sn.needsOf(w, t);
 }
 
+// ---- the plan behind a plan approval: a pending ExitPlanMode call, a literal in a running REPL call, or the plan file Claude wrote under <config>/plans
+const os = require("os");
+const { planIO, openingOfCode, openingOf, sameOpening } = require("../v2/screen-needs");
+const tu = (name, input, status = "running") => ({ type: "tool_use", id: "k" + Math.random(), name, input, status });
+const norm = (...blocks) => ({ items: () => [{ type: "message", role: "assistant", id: "a1", blocks }] });
+function planNeeds(blocks, configDir, nowMs = 1000, screen = "plan-ready-to-code.txt") {
+  const t = { id: "t1", p: { pid: 1 }, needsInput: { type: "permission_prompt", message: "m", at: 5 } };
+  const terms = { screenLines: () => rows(screen), flagNeeds: () => false, clearNeeds: () => false, write: () => true };
+  const sn = createScreenNeeds({ terms, now: () => nowMs, formHoldMs: 0, sleep: async () => {}, configDirOf: () => configDir });
+  const w = { id: "t1", scr: sn.newState(), norm: norm(...blocks) };
+  sn.scan(w, t); sn.scan(w, t);
+  return sn.needsOf(w, t);
+}
+test("a plan approval takes its plan from the pending ExitPlanMode call, then from a literal in a running REPL call, with its first heading as planTitle", () => {
+  const direct = planNeeds([tu("ExitPlanMode", { plan: "# Direct\nbody" })]);
+  assert.equal(direct.kind, "plan"); assert.equal(direct.plan, "# Direct\nbody"); assert.equal(direct.planTitle, "Direct");
+  const repl = planNeeds([tu("REPL", { code: "await tools.ExitPlanMode({plan: '# Title\\nbody'})" })]);
+  assert.equal(repl.plan, "# Title\nbody"); assert.equal(repl.planTitle, "Title");
+  assert.equal(planNeeds([tu("REPL", { code: 'ExitPlanMode({ "plan": "## It\\u0027s \\"x\\"\\nmore" })' })]).plan, '## It\'s "x"\nmore');
+  assert.equal(planNeeds([tu("REPL", { code: "ExitPlanMode({plan: someVariable})" })]).plan, undefined, "only a literal string is taken");
+  assert.equal(planNeeds([tu("REPL", { code: "ExitPlanMode({plan: '# Old'})" }, "done")]).plan, undefined, "a call that is over is not the pending one");
+});
+test("Code Mode: the plan is a variable in the REPL call (const plan = `...`; write(file, plan); ExitPlanMode({plan})), and its file is written by write() inside that call", () => {
+  const BT = "`", code = ["const plan = " + BT + "# Plan: create hello.txt", "", "## Context", "Tiny \\" + BT + "hello.txt\\" + BT + " change.", BT + ";", "await write('/x/plans/p.md', plan);", "await tools.ExitPlanMode({plan})"].join("\n");
+  const n = planNeeds([tu("REPL", { code })]);
+  assert.equal(n.plan, "# Plan: create hello.txt\n\n## Context\nTiny `hello.txt` change.\n"); assert.equal(n.planTitle, "Plan: create hello.txt");
+  assert.equal(planNeeds([tu("REPL", { code: "let body = 'a';\nconst p = '# B\\nx';\nExitPlanMode({plan: p})" })]).plan, "# B\nx", "plan: variable");
+  assert.equal(planNeeds([tu("REPL", { code: "const plan = `# T ${x}`; ExitPlanMode({plan})" })]).plan, undefined, "a template with ${} is not a plain literal");
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "byx-plan-"));
+  fs.mkdirSync(path.join(cfg, "plans"));
+  const file = path.join(cfg, "plans", "c.md"); fs.writeFileSync(file, "# From REPL write\nbody");
+  try {
+    const empty = "await write(" + JSON.stringify(file) + ", plan); await tools.ExitPlanMode({plan: build()})";
+    assert.equal(planNeeds([tu("REPL", { code: empty })], cfg).plan, "# From REPL write\nbody", "the file a running REPL call writes with write()");
+    const viaVar = "const f = '" + file.replace(/\\/g, "\\\\") + "'; await tools.Write({file_path: f, content: plan}); await tools.ExitPlanMode({plan: build()})";
+    assert.equal(planNeeds([tu("REPL", { code: viaVar })], cfg).plan, "# From REPL write\nbody", "tools.Write with the path in a variable");
+    fs.unlinkSync(file);      // the plans folder is empty again: the newest-file fallback finds nothing
+    assert.equal(planNeeds([tu("REPL", { code: "await write('/etc/passwd.md', plan); await tools.ExitPlanMode({plan: build()})" })], cfg).plan, undefined, "a path outside the plans folder");
+  } finally { fs.rmSync(cfg, { recursive: true, force: true }); }
+});
+test("with ExitPlanMode({}) the plan is the newest .md Write/Edit inside <config>/plans, read-only and capped; nothing outside that folder is ever read", () => {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "byx-plan-")), out = fs.mkdtempSync(path.join(os.tmpdir(), "byx-out-"));
+  fs.mkdirSync(path.join(cfg, "plans"));
+  const plan = path.join(cfg, "plans", "x.md"), elsewhere = path.join(out, "secret.md"), notMd = path.join(cfg, "plans", "x.json"), link = path.join(cfg, "plans", "link.md");
+  fs.writeFileSync(plan, "# From file\n" + "z".repeat(30000)); fs.writeFileSync(elsewhere, "# Not a plan"); fs.writeFileSync(notMd, "{}");
+  let linked = true; try { fs.symlinkSync(elsewhere, link); } catch { linked = false; }
+  const read = planIO.read, reads = []; planIO.read = (p) => { reads.push(p); return read(p); };
+  try {
+    const repl = tu("REPL", { code: "await tools.ExitPlanMode({})" });
+    const n = planNeeds([tu("Write", { file_path: plan }, "done"), repl], cfg);
+    assert.equal(n.plan.length, 20000); assert.ok(n.plan.startsWith("# From file\n")); assert.equal(n.planTitle, "From file");
+    fs.unlinkSync(plan);      // nothing readable is left in the plans folder, so the newest-file fallback finds nothing either
+    reads.length = 0;
+    assert.equal(planNeeds([tu("Write", { file_path: elsewhere }, "done"), repl], cfg).plan, undefined, "a path outside the plans folder");
+    assert.equal(planNeeds([tu("Write", { file_path: notMd }, "done"), repl], cfg).plan, undefined, "not a .md file");
+    assert.equal(planNeeds([tu("Write", { file_path: path.join(cfg, "plans", "..", "..", path.basename(out), "secret.md") }, "done"), repl], cfg).plan, undefined, "a path that climbs out");
+    if (linked) assert.equal(planNeeds([tu("Write", { file_path: link }, "done"), repl], cfg).plan, undefined, "a symlink that leads outside the folder");
+    assert.deepEqual(reads, [], "none of those paths was read");
+    fs.writeFileSync(plan, "# Back\nagain");
+    assert.equal(planNeeds([tu("Write", { file_path: plan }, "done"), repl], null).plan, undefined, "no config folder (Copilot, Codex): no plan file");
+  } finally { planIO.read = read; fs.rmSync(cfg, { recursive: true, force: true }); fs.rmSync(out, { recursive: true, force: true }); }
+});
+// A long REPL call is cut in the transcript (write() and ExitPlanMode lost). The plans folder is shared by every chat of the account, so the newest fresh file is not proof it is this chat's:
+// a file is the plan only when the dialog footer names it, or its opening matches the cut REPL call or the plan on screen.
+function plansDir(files) {      // files: [name, text, secondsAgo]; returns { cfg, plans, done }
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "byx-plan-")), plans = path.join(cfg, "plans"); fs.mkdirSync(plans);
+  const t0 = Date.now() / 1000;
+  for (const [name, text, ago] of files) { const p = path.join(plans, name); fs.writeFileSync(p, text); fs.utimesSync(p, t0 - ago, t0 - ago); }
+  return { cfg, plans, done: () => fs.rmSync(cfg, { recursive: true, force: true }) };
+}
+const BT = "`";
+const cutPlan = (head) => tu("REPL", { code: "const plan = " + BT + head + "\n" + "step\n".repeat(900) });      // cut off in the middle of the template: no write(), no ExitPlanMode
+test("a long REPL call is cut in the transcript: the fresh .md whose opening matches the cut call is the plan, not the newest file (another chat's); stale files, links out and other files are not", () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), "byx-out-"));
+  const d = plansDir([["older.md", "# A very long plan\n" + "step\n".repeat(900), 100], ["newer.md", "# Other chat\n" + "z".repeat(30000), 50], ["zzz.txt", "no", 0]]);
+  const { plans } = d, older = path.join(plans, "older.md"), secret = path.join(out, "secret.md"), link = path.join(plans, "zlink.md");
+  fs.writeFileSync(secret, "# Secret");
+  let linked = true; try { fs.symlinkSync(secret, link); const t0 = Date.now() / 1000; fs.lutimesSync && fs.lutimesSync(link, t0, t0); } catch { linked = false; }
+  const read = planIO.read, reads = []; planIO.read = (p) => { reads.push(p); return read(p); };
+  const cut = cutPlan("# A very long plan");
+  try {
+    const n = planNeeds([cut], d.cfg, Date.now());
+    assert.equal(n.planTitle, "A very long plan", "the older file that matches, not the newest one"); assert.ok(n.plan.startsWith("# A very long plan\nstep")); assert.equal(n.kind, "plan");
+    assert.ok(reads.every((p) => !p.includes("secret") && !p.endsWith(".txt")), "no link target and no other file was read: " + reads);
+    assert.equal(planNeeds([cut], d.cfg, Date.now() + 7 * 3600 * 1000).plan, undefined, "files older than six hours are not taken for this plan");
+    assert.equal(planNeeds([cut], null, Date.now()).plan, undefined, "no config folder: nothing to read");
+    assert.equal(planNeeds([tu("Write", { file_path: path.join(plans, "newer.md") }, "done"), cut], d.cfg, Date.now()).planTitle, "Other chat", "a path the transcript did name still comes first");
+    assert.equal(planNeeds([tu("ExitPlanMode", { plan: "# Direct" })], d.cfg, Date.now()).plan, "# Direct", "a direct call still comes first");
+    assert.equal(planNeeds([cut], d.cfg, Date.now()).planTitle, "A very long plan"); assert.ok(older);
+  } finally { planIO.read = read; d.done(); fs.rmSync(out, { recursive: true, force: true }); }
+});
+test("cut REPL call with no plan opening: the plan on screen (planHead) picks the older file that matches; the footer name alone picks its file", () => {
+  const shown = "# Add a hello line to x.txt\n\n1. Open x.txt in the project folder\n2. Add the line \"hello\" at the end\n3. Save the file\n";
+  const a = plansDir([["mine.md", shown, 100], ["other.md", "# Other chat\nsomething else\n", 50]]);
+  try {
+    const n = planNeeds([tu("REPL", { code: "await doSomething(" })], a.cfg, Date.now());      // the screen's plan has no '#'; the file does
+    assert.equal(n.planTitle, "Add a hello line to x.txt", "screen text matches the older file"); assert.equal(n.options.length, 3);
+  } finally { a.done(); }
+  const b = plansDir([["add-a-hello-line.md", "# Something else entirely\nabout nothing on screen\n", 100], ["other.md", "# Other chat\nx\n", 50]]);
+  try {
+    assert.equal(planNeeds([tu("REPL", { code: "await doSomething(" })], b.cfg, Date.now()).planTitle, "Something else entirely", "the footer names the older file; neither code nor screen give an opening");
+  } finally { b.done(); }
+  const c = plansDir([["plan-a-12-step-refactor.md", "# The refactor\nstep one\n", 100], ["other.md", "# Other chat\nx\n", 50]]);
+  try {
+    assert.equal(planNeeds([tu("REPL", { code: "await doSomething(" })], c.cfg, Date.now(), "plan-ready-truncated.txt").planTitle, "The refactor", "a cut dialog: no planHead, the footer still names the file");
+    assert.equal(planNeeds([tu("REPL", { code: "await doSomething(" })], c.cfg, Date.now() + 7 * 3600 * 1000, "plan-ready-truncated.txt").plan, undefined, "the named file must still be fresh");
+  } finally { c.done(); }
+});
+test("nothing proves a file: the card has no plan text but keeps its question, the 3 options and the working choices", () => {
+  const d = plansDir([["a.md", "# Other chat\nx\n", 100], ["b.md", "# Another one\ny\n", 50]]);
+  try {
+    const n = planNeeds([cutPlan("# Mine, cut")], d.cfg, Date.now());
+    assert.equal(n.plan, undefined); assert.equal(n.planTitle, undefined);
+    assert.equal(n.kind, "plan"); assert.equal(n.question, "Would you like to proceed?"); assert.equal(n.options.length, 3);
+    assert.deepEqual(n.choices, planNeeds([tu("ExitPlanMode", { plan: "# Direct" })], null).choices, "the same choices as with a plan");
+    const v = view(n); assert.equal(v.kind, "plan"); assert.equal(v.onScreen, true); assert.ok(v.buttons.length >= 2);
+  } finally { d.done(); }
+});
+test("a file that starts '# Plan' is not another chat's plan just because the evidence starts '# Plan' too", () => {
+  const body = "# Plan\nRename the settings module and update every import of it across the repository, then run the tests.\n";
+  const d = plansDir([["p.md", body, 100]]);
+  try {
+    const same = planNeeds([tu("REPL", { code: "const plan = " + BT + "# Plan\nRename the settings module and update every import of it across the repository, then run the tests.\n" + "more\n".repeat(300) })], d.cfg, Date.now());
+    assert.equal(same.planTitle, "Plan", "the same opening is the same plan");
+    assert.equal(planNeeds([tu("REPL", { code: "const plan = " + BT + "# Plan\nAdd a CSV export to the reports page, with a download button and a test for the column order.\n" + "more\n".repeat(300) })], d.cfg, Date.now()).plan, undefined, "same heading, different text");
+    assert.equal(planNeeds([tu("REPL", { code: "const plan = " + BT + "# Plan" })], d.cfg, Date.now()).plan, undefined, "a lone heading proves nothing");
+  } finally { d.done(); }
+});
+test("openingOfCode: the text of a cut plain literal assigned to plan or given to write()/tools.Write; reading stops at ${", () => {
+  assert.equal(openingOfCode("const plan = " + BT + "# T\\nstep…"), "# T\nstep…");
+  assert.equal(openingOfCode("await write('x.md', " + BT + "# T…"), "# T…");
+  assert.equal(openingOfCode("await write(file, 'abc"), "abc");
+  assert.equal(openingOfCode("await tools.Write({file_path: '/x.md', content: \"# W…"), "# W…");
+  assert.equal(openingOfCode("let plan = '# L\\nm"), "# L\nm");
+  assert.equal(openingOfCode("var plan=" + BT + "a ${b} c"), "a ", "stops at the first ${");
+  assert.equal(openingOfCode("const plan = " + BT + "# Done" + BT + ";\nawait write('x.md', " + BT + "# Second…"), "# Second…", "the newest one");
+  assert.equal(openingOfCode("await doSomething(x, " + BT + "text"), null, "not a plan literal");
+  assert.equal(openingOfCode("const other = " + BT + "text"), null); assert.equal(openingOfCode(""), null); assert.equal(openingOfCode(undefined), null);
+  assert.equal(openingOfCode("const plan = build()"), null);
+});
+test("openingOf / sameOpening: heading without '#', list and box marks dropped, lower-cased; the shorter must be a prefix and at least 40 characters (or the same)", () => {
+  assert.equal(openingOf("# Add A Hello\n\n1. Open **x.txt**\n- Save"), "add a hello open x.txt save");
+  assert.equal(openingOf("   Add A Hello\n   │ 1. Open x.txt"), "add a hello open x.txt");
+  assert.equal(openingOf("# T\nstep…"), "t step", "a cut mark at the end is not text");
+  const capped = openingOf("# H\n" + "word ".repeat(100)).length; assert.ok(capped >= 195 && capped <= 205, "heading plus about 200 characters: " + capped);
+  const long = openingOf("# Rename the settings module\nand update every import of it across the repository");
+  assert.ok(sameOpening(long, long.slice(0, 45))); assert.ok(sameOpening(long.slice(0, 45), long));
+  assert.ok(!sameOpening(long, long.slice(0, 20)), "too short to prove anything"); assert.ok(!sameOpening(long, "rename the settings modulX and update every import of it"));
+  assert.ok(!sameOpening("", long)); assert.ok(!sameOpening("plan", "plan\nsomething"));
+});
+
 const PERMISSION = ["permission-bash-footer.txt", "permission-plan-write-wrapped.txt", "permission-read-accept-edits.txt", "permission-webfetch-nofooter.txt", "permission-write-new.txt"];
 
 for (const f of PERMISSION) {
@@ -31,7 +182,7 @@ for (const f of PERMISSION) {
   });
 }
 
-for (const [f, kind] of [["question-single-cursor2.txt", "question"], ["question-single-fullscreen.txt", "question"], ["plan-exit-dialog.txt", "plan"], ["review-answers.txt", "review"]]) {
+for (const [f, kind] of [["question-single-cursor2.txt", "question"], ["question-single-fullscreen.txt", "question"], ["plan-exit-dialog.txt", "plan"], ["plan-ready-to-code.txt", "plan"], ["review-answers.txt", "review"]]) {
   test("Claude's own " + kind + " " + f + ": the card is the question / plan / review, readable on the screen", () => {
     const n = needsFor(rows(f), true), v = view(n);
     assert.ok(n, "the bridge reports a need"); assert.equal(v.kind, kind); assert.equal(v.onScreen, true, JSON.stringify({ kind: n.kind, options: n.options }));

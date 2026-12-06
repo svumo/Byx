@@ -158,7 +158,8 @@ test("needsView: a question with the transcript's form shows every question; wit
   assert.equal(p.form.page, true); assert.equal(p.form.canOther, true); assert.deepEqual(p.form.questions[0].options.map((o) => o.label), ["Small", "Large"]); assert.equal(p.form.questions[0].multiSelect, true); assert.equal(p.title, "Claude has a question for you");
   assert.equal(needsView({ kind: "question", message: "", question: "x", options: [] }).onScreen, false, "nothing readable: the Terminal tab is offered");
   const pl = needsView({ kind: "plan", question: "Claude wants to exit plan mode", plan: "# P", options: [{ n: 1, label: "Yes, and switch to default", choice: "allow_task" }, { n: 2, label: "No", choice: "deny" }] });
-  assert.equal(pl.kind, "plan"); assert.equal(pl.plan, "# P"); assert.deepEqual(pl.buttons.map((b) => [b.n, b.label, b.danger]), [[1, "Allow for this task", false], [2, "Deny", true]]);
+  assert.equal(pl.kind, "plan"); assert.equal(pl.plan, "# P"); assert.deepEqual(pl.buttons.map((b) => [b.n, b.label, b.danger]), [[1, "Yes, and switch to default", false], [2, "No", false]], "a plan card never uses the permission names, and nothing on it is red");
+  assert.equal(pl.title, "Claude has a plan ready");
   const rv = needsView({ kind: "review", question: "Ready to submit your answers?", review: { answers: [{ question: "q", answer: "a" }], warning: "" }, options: [{ n: 1, label: "Submit answers", choice: "allow_once" }, { n: 2, label: "Cancel", choice: "deny" }] });
   assert.equal(rv.kind, "review"); assert.equal(rv.review.answers[0].answer, "a"); assert.deepEqual(rv.buttons.map((b) => b.title), ["Submit answers", "Cancel"], "the screen's own words stay available: the review card shows them");
 });
@@ -272,10 +273,26 @@ test("toolsActivity says what a group did in words and leaves Poll out; planLabe
   assert.equal(toolsActivity([s("Poll"), s("Poll")]), "Waited");
   assert.equal(toolsActivity([s("mcp__x__thing")]), "Used thing");
   assert.equal(isQuietStep(s("Poll", {}, "running")), false, "a running Poll still shows");
-  assert.equal(planLabel("Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session"), "Yes, and bypass permissions");
-  assert.equal(planLabel("Yes, manually approve edits"), "Yes, approve each edit");
-  assert.equal(planLabel("Yes, and auto-accept edits"), "Yes, auto-accept edits");
-  assert.equal(planLabel("Tell Claude what to change shift+tab to approve with this feedback ctrl+g to edit in Vim · ~/.claude/plans/x.md"), "No, keep planning");
+  assert.equal(planLabel("Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session"), "Yes, and switch to Bypass permissions");
+  assert.equal(planLabel("Yes, and bypass permissions"), "Yes, and switch to Bypass permissions");
+  assert.equal(planLabel("Yes, manually approve edits"), "Yes, manually approve edits");
+  assert.equal(planLabel("Tell Claude what to change"), "Tell Claude what to change");
+  assert.equal(planLabel("Yes, and switch to default (ask each time) for this session"), "Yes, and switch to default");
+  assert.equal(planLabel("No"), "No");
+});
+
+test("needsView for a plan: a fixed title (the tool's name for Copilot and Codex), the plan and its heading, Claude's three lines as buttons with the line as tooltip, only 'manually approve edits' primary", async () => {
+  const { needsView, isPlanFeedback } = await lib("termData.js");
+  const needs = { kind: "plan", question: "Would you like to proceed?", message: "Claude needs your permission", plan: "# Add hello\nbody", planTitle: "Add hello", options: [
+    { n: 1, label: "Yes, and bypass permissions", choice: "allow_once" }, { n: 2, label: "Yes, manually approve edits", choice: "allow_once" }, { n: 3, label: "Tell Claude what to change", choice: null }] };
+  const v = needsView(needs);
+  assert.equal(v.title, "Claude has a plan ready"); assert.equal(v.plan, "# Add hello\nbody"); assert.equal(v.planTitle, "Add hello"); assert.equal(v.onScreen, true);
+  assert.deepEqual(v.buttons.map((b) => [b.n, b.label, b.title]), [[1, "Yes, and switch to Bypass permissions", "Yes, and bypass permissions"], [2, "Yes, manually approve edits", "Yes, manually approve edits"], [3, "Tell Claude what to change", "Tell Claude what to change"]]);
+  assert.deepEqual(v.buttons.map((b) => b.primary), [false, true, false]);
+  const labels = v.buttons.map((b) => b.label).join("|"); assert.ok(!/Allow once|Allow for this task|Deny/.test(labels), labels);
+  assert.deepEqual(v.buttons.map((b) => b.feedback), [false, false, true]); assert.equal(isPlanFeedback("Yes, manually approve edits"), false);
+  assert.equal(needsView(needs, "Codex").title, "Codex has a plan ready"); assert.equal(needsView(needs, "Copilot").title, "Copilot has a plan ready");
+  assert.equal(needsView({ ...needs, kind: "permission" }).title, "Would you like to proceed?", "permission cards are as they were");
 });
 
 test("userEvent: Claude Code's own user lines (interrupt, slash command, its output, the caveat) are events, not the person's bubbles", async () => {
