@@ -171,7 +171,8 @@ test("SSH hosts: no screen still calls the ssh host list \"Servers\" (a Server n
   const pages = read("web/src/ui/pages.js") + read("web/src/ui/settings.js") + read("web/src/ui/settingsGeneral.js"); assert.ok(pages.includes("terminals and SSH hosts.\"") && !/terminals and servers/.test(pages));      // R17: Settings' brand line went with the concept's #prefs
   const M = await import(pathToFileURL(path.join(ROOT, "web", "src", "lib", "mentionData.js")).href);
   assert.deepEqual(M.KINDS.find((k) => k[0] === "server"), ["server", "SSH hosts"]); assert.equal(M.GROUP_TITLE.server, "SSH hosts"); assert.match(M.EMPTY_TEXT.server, /^No SSH hosts in/);
-  assert.match(read("README.md"), /\*\*SSH hosts\.\*\*/); assert.doesNotMatch(read("README.md"), /ssh servers/i);
+  assert.match(read("docs/COMPLIANCE.md"), /SSH hosts/);      // the README no longer lists features one by one; COMPLIANCE.md is the page that says what the SSH hosts list does
+  for (const f of ["README.md", ...fs.readdirSync(path.join(ROOT, "docs")).filter((n) => n.endsWith(".md") && n !== "SECURITY-FIXES.md").map((n) => "docs/" + n)]) assert.doesNotMatch(read(f), /ssh servers/i, f);      // SECURITY-FIXES.md quotes a test title that says it
 });
 
 test("the console: Security hides unlock, panic and the authenticator link on the desktop profile, and the notification control knows Byx Desktop shows them itself", async () => {

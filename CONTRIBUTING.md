@@ -26,6 +26,50 @@ npm test
 
 It needs Node.js 24 and takes about a minute. If you touch the web console, also run `npm run web:install` and `npm run web:build`.
 
+## Development
+
+```
+npm test                  node --test --test-timeout=180000 "test/*.test.js" (about a minute; a stuck test fails after 3 minutes)
+npm run web:install       npm ci inside web/
+npm run web:build         builds the console from web/ into public/v2
+npm run web:check         rebuilds into a temp folder and checks that the committed public/v2 is up to date
+npm --prefix web run dev  Vite dev server on port 5173
+```
+
+The console is a Vite app in `web/`. The server (plain Node, no framework) serves the built `public/v2` at `/`, behind the same gates as everything else. If you change `web/`, rebuild and commit `public/v2`.
+
+`npm test` includes some guards: no personal data in the tree (point `BYX_DENYLIST` at a file of your own identifiers to extend it), every security fix has a test (`test/security-release-gate.test.js`), and every visible "Byx" uses the brand font. Before you push, run `node scripts/install-hooks.js` once. It installs a pre-push hook that runs `scripts/prepush-scan.js`, which looks for secrets plus the identifiers in the file named by `BYX_DENYLIST` or in a git-ignored `scripts/.pii-denylist.txt`.
+
+### Remaking the screenshots
+
+The README pictures come from **demo data**, never from a real chat: the fake server in `test/fixtures/v2-term/fake-server.js` with `BYX_FAKE_DEMO=1` serves three made-up projects (tidepool, ledgerline, pantry-api) on two accounts, with chats in Claude Code, Copilot and Codex. The data lives in `test/fixtures/v2-term/demo-data.js`. It has no failures, usage or limit bars, and only placeholder names (`you`, `device-a`, `you@example.com`, `example.ts.net`). Without the flag the fake server answers as it always did.
+
+```
+npm run web:build
+BYX_FAKE_DEMO=1 node test/fixtures/v2-term/fake-server.js     look at it: http://127.0.0.1:8618/v2/
+node scripts/shots/readme.js                                 writes docs/images/fleet.png and phone.png (dark theme, bundled fonts only)
+```
+
+`scripts/shots/readme.js` also writes a browser render of the three-pane split to `.scratch/` (not committed) as a reference for the Desktop shot. The Byx Desktop pictures (`desktop-windows.png`, `desktop-macos.png`, `desktop-linux.png`) are real windows of a **debug** build. Start the fake server with `BYX_FAKE_DEMO=1` on a port, then start the debug build with `BYX_DESKTOP_DEMO_PORT=<that port>`: the window then talks to the fake server instead of its own engine. The override only exists in debug builds (`cfg(debug_assertions)`), and a release build ignores it. It takes a loopback port number only (`policy::demo_port`).
+
+Before you commit a picture, look at it at full size and check it against your denylist (the same one as above): no real names, hosts, tailnet or LAN addresses, usernames in the title bar, taskbar or tray. Keep each file at about 500 KB or less.
+
+## Documentation status
+
+<details>
+<summary><b>Which pages are current</b></summary>
+
+| Topic | Page | Status |
+|---|---|---|
+| Library | [docs/library.md](docs/library.md) | stale, to be replaced |
+| Memory | [docs/memory.md](docs/memory.md) | stale, to be replaced |
+| MCP | [docs/mcp.md](docs/mcp.md) | stale, to be replaced |
+| Server notes | [v2/README.md](v2/README.md), [v2/terminal-bridge.README.md](v2/terminal-bridge.README.md) | current, for contributors |
+
+The other pages are current: [docs/accounts.md](docs/accounts.md), [docs/codex.md](docs/codex.md), [docs/copilot.md](docs/copilot.md), [SECURITY.md](SECURITY.md), [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md), [docs/COMPLIANCE.md](docs/COMPLIANCE.md), [docs/SETTINGS.md](docs/SETTINGS.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the [design notes](docs/design/README.md).
+
+</details>
+
 ## Pull requests
 
 - Keep them small and focused: one change, one pull request.

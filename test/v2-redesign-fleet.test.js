@@ -118,6 +118,11 @@ test("Agents tab: the header says machines and agents, counts first, the public 
     const need = f.el.querySelector(".ag.need");
     assert.ok(need && /Fix broken links/.test(need.textContent) && need.querySelector("a.btn.warn").textContent === "Answer", "the needs-you row is tinted and says Answer");
     assert.match(t, /Machines/); assert.match(t, /\+ Add SSH host/); assert.match(t, /Check all/);
+    for (const row of f.el.querySelectorAll(".ag")) {
+      if (!row.querySelector("[data-term]")) continue;
+      assert.ok(!/(^|\s)t\d+(\s|$)/.test(row.textContent), "a terminal's id is not shown as text on its Fleet row: " + row.textContent);
+      assert.match(row.querySelector("[data-term]").getAttribute("data-term"), /^t\d+$/, "the id stays on the row as a data attribute");
+    }
     assert.ok(!/Synced from devices/.test(t), "no synced section when nothing synced and the switch is not reported");
     const F = await lib("lib/fleet.js"), added = { gate: "usage", card: () => ({ key: "figure", n: "7", label: "Widgets" }) };
     F.SUMMARY_CARDS.push(added);
