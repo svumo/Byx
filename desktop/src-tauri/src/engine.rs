@@ -17,6 +17,9 @@ const READY_TIMEOUT: Duration = Duration::from_secs(120);
 const LOG_MAX: u64 = 5 * 1024 * 1024;
 
 /// Where everything is: the bundled node and engine, and Byx Desktop's own data folder (spec 4.3).
+/// The launch secret a demo window (start_demo) hands the console. The console takes only 32 to 512 visible ASCII characters (x-byx-launch); the fake server ignores it.
+const DEMO_SECRET: &str = "demo-window-secret-not-a-real-engine-0000";
+
 pub struct Layout {
     node: PathBuf,
     engine: PathBuf,
@@ -167,7 +170,7 @@ impl Engine {
             let mut s = self.state.lock().unwrap();
             s.runs += 1;
             let run = s.runs;
-            s.conn = Some(Conn { port, secret: "demo".into(), run });
+            s.conn = Some(Conn { port, secret: DEMO_SECRET.into(), run });
         }
         self.changed.notify_all();
         self.note(&format!("demo: the window talks to 127.0.0.1:{port}, no engine started"));
@@ -630,5 +633,15 @@ mod tests {
             }
             Some(_) => assert_eq!((browser, marker), (None, None), "a BROWSER the person set is left as it is"),
         }
+    }
+}
+
+#[cfg(test)]
+mod demo_secret_tests {
+    #[test]
+    fn demo_secret_passes_the_console_launch_check() {
+        let s = super::DEMO_SECRET;
+        assert!((32..=512).contains(&s.len()));
+        assert!(s.bytes().all(|b| (0x21..=0x7e).contains(&b)));
     }
 }
