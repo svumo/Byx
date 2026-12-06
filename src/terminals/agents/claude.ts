@@ -146,7 +146,7 @@ export function createClaude(d: ClaudeDeps): Agent {
       if (t.sessionStarted || t.trustTaps >= 5 || !t.p || Date.now() - t.lastOutAt <= 1000) return false;
       const scr = trustScreen(t);
       // Claude Code also asks about each --add-dir folder ("Adding a new directory: <path> … Yes, add it"). Only folders Byx itself passed
-      // (t.addDirs: a workflow step's screenshots) are accepted; any other folder named there is left for a person.
+      // (t.addDirs) are accepted; any other folder named there is left for a person.
       const addDir = /addinganewdirectory/i.test(scr);
       if (addDir) { const squash = (p: string) => String(p).replace(/\s+/g, "").toLowerCase(), low = scr.toLowerCase(); if (!(t.addDirs || []).some((x) => low.includes(squash(x)))) return false; }
       else if (!/trustthefiles|doyoutrust|trustthisfolder/i.test(scr)) return false;

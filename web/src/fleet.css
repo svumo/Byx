@@ -1,10 +1,7 @@
 /* Fleet (spec 6.6, concept #fleet; R14 rewrite). The page: header [.hd] with the tabs and Stop all, then counts, machines and agents. */
 /* status words (also used by Settings' account rows and the provider list: they move with R17) */
 .st { font-weight: 500; }
-.st--running { color: var(--live); }
-.st--needs { color: var(--warn); }
-.st--failed { color: var(--err); }
-.st--idle, .st--stopped { color: var(--tx3); }
+.st--idle { color: var(--tx3); }
 .abadge { width: 20px; height: 20px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-size: 11px; font-weight: 700; text-transform: uppercase; }
 
 /* ---- the page */
@@ -102,23 +99,7 @@ button.mach-n:hover { text-decoration: underline; }
 
 /* tables and the agent notes: still used by Library and the sidebar (they move with R15) */
 .table { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-m); overflow: hidden; background: var(--bg1); }
-.trow { display: grid; grid-template-columns: 12px minmax(0, 2.6fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.2fr) 80px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 44px; padding: 6px 14px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--tx); font: 13px var(--font); text-align: left; width: 100%; }
-.trow:last-child { border-bottom: 0; }
-button.trow { cursor: pointer; }
-button.trow:hover, .trow.on { background: var(--bg2); }
 .thead { min-height: 34px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; font-weight: 600; color: var(--tx3); background: var(--bg2); }
-.trow-t { min-width: 0; display: flex; flex-direction: column; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.trow-t small { color: var(--tx3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
-.trow-c { min-width: 0; display: flex; align-items: center; gap: 7px; color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.trow-a { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
-.trow--term .trow-a { flex-wrap: wrap; }   /* an outside row holds a note, Stop and Take over: wrap rather than spill into the next column */
-.trow.needs { box-shadow: inset 3px 0 0 var(--warn); }
-.fd-head { display: flex; align-items: flex-start; gap: 10px; }
-.fd-head .dot { margin-top: 6px; }
-.fd-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.fd-title b { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-.fd-title span { font-size: 12.5px; }
-.fd-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .tile { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px; border-radius: var(--r-s); background: var(--bg2); }
 .tile span { font-size: 11.5px; color: var(--tx3); }
@@ -126,45 +107,15 @@ button.trow:hover, .trow.on { background: var(--bg2); }
 .fd-note { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; padding: 10px 12px; border-radius: var(--r-s); background: var(--bg2); font-size: 12.5px; color: var(--tx2); overflow-wrap: anywhere; }
 .fd-note--needs b { color: var(--warn); }
 .fd-note--err b { color: var(--err); }
-.fd-attached { margin-top: 18px; }
-.fd-ah { display: flex; align-items: center; gap: 8px; }
-.fd-arow { display: flex; align-items: center; gap: 10px; min-height: 40px; }
-.fd-kind { width: 62px; flex: none; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; font-weight: 600; }
-.fd-aname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fd-aname.off { color: var(--tx3); text-decoration: line-through; }
-.fd-scope { font-size: 12px; color: var(--tx3); white-space: nowrap; }
-.fd-scope.exc { color: var(--warn); }
-.acc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; align-items: stretch; }
 .acc-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg1); }
 .acc-h { display: flex; align-items: center; gap: 10px; font-size: 14px; }
 .acc-h .st { font-size: 12.5px; }
-.acc-u { display: grid; grid-template-columns: 72px minmax(0, 1fr) 38px 88px; align-items: center; gap: 8px; font-size: 12.5px; color: var(--tx3); min-height: 28px; }
-.acc-card .kv { min-height: 28px; padding: 0; align-items: center; }      /* kv rows and limit rows are the same height, so a Copilot card (all kv rows) matches the Claude ones */
-.acc-u .meter { width: auto; }
-.acc-u b { color: var(--tx); font-weight: 500; text-align: right; }
-.acc-u small { text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.acc-na, .acc-dash { color: var(--tx3); font-weight: 400; }
-.acc-foot { margin-top: auto; padding-top: 6px; font-size: 12px; color: var(--tx3); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; box-sizing: content-box; height: 2.8em; }      /* always two lines tall, so one-line and two-line footers leave every card the same height */
-.acc-foot--warn { color: var(--warn); }
-.acc-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
-.acc-bar-t { flex: 1; min-width: 200px; font-size: 12.5px; color: var(--tx3); }
-.acc-card--stale { border-color: color-mix(in srgb, var(--warn) 60%, transparent); }
-.acc-card--signedout { border-color: color-mix(in srgb, var(--err) 60%, transparent); }
-.acc-upd { font-size: 12px; color: var(--tx3); }
-.acc-upd--warn { color: var(--warn); font-weight: 500; }
-.acc-ra { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 6px; width: 100%; }
-.acc-ra .field { width: 100%; }
-.ustrip-i--stale small { color: var(--warn); font-weight: 600; }
-.ustrip-i--signedout small { color: var(--err); font-weight: 600; }
+.acc-card .kv { min-height: 28px; padding: 0; align-items: center; }      /* one row height on every card */
 
 /* ---- narrower windows */
-@media (max-width: 1099px) { .acc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 899px) {
   .fl-body { padding: 12px 10px 24px; }
   .sum { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .acc-grid { grid-template-columns: minmax(0, 1fr); }
-  .trow { grid-template-columns: 12px minmax(0, 1fr) auto; }
-  .trow .trow-c:not(.st) { display: none; }
   /* 390 px: each agent row collapses to two columns (title | action, then what it does, then the pill and the account) */
   .ag { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
   .ag > :last-child { grid-column: 2; grid-row: 1; }

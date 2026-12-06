@@ -1,13 +1,7 @@
-> **Contributor notes, partly out of date.** Written in the private codebase. Usage polling, the usage guard, moving a chat to another account, the deploy script and workflows are not part of Byx 1.0.0, and the routes and messages below that mention them do not exist. The code is the source of truth.
-
 # v2 terminal bridge and web push (contract)
 
-Lane D2. Everything here is additive: new files under `v2/` (`transcript.js`, `terminal-bridge.js`, `push.js`), a few marked lines in `v2/index.js`
-(`// D2`), two extra arguments in the `createV2(...)` call in `server.js` (`termAccounts`, `defaultAccount`; the bridge uses the `terminals` argument the task core already gets) and `ws` added to the
-context `server.js` hands to `V2.handleWs`. `v2/settings.js` gains the `notify` key. `terminals.js` is not changed. The bridge talks to the existing terminals through `terms.get(id)`
-(the same object `terminals.js` keeps), `terms.submit`, `terms.write`, `terms.create`, `terms.resume`, `terms.kill`,
-`terms.copyTranscript`. The raw terminal is still `/term-ws?id=<terminal id>` (xterm.js); the bridge adds a structured view of the
-same Claude Code process.
+The bridge (`terminal-bridge.js`, with `transcript.js` and `push.js`) talks to the terminals of `terminals.js` through `terms.get(id)`, `terms.submit`, `terms.write`,
+`terms.create`, `terms.resume` and `terms.kill`. The raw terminal is `/term-ws?id=<terminal id>` (xterm.js); the bridge adds a structured view of the same CLI process.
 
 Gates: HTTP routes sit after the identity and step-up gates in `server.js`; every POST also needs `writeAllowed(req)` (same origin,
 `x-byx: 1`, JSON). The ws messages arrive on the existing authenticated `/ws`.
@@ -75,7 +69,6 @@ answers nothing at all when the server's heartbeat file is stale. Verified live 
 { "type": "message", "id": "68289cb3-...", "role": "user", "at": ..., "blocks": [{ "type": "text", "text": "Reply with exactly: hi" }] }
 { "type": "turn_end", "id": "...", "at": ..., "durationMs": 2811 }
 { "type": "compact", "id": "...", "at": ..., "text": "summary..." }
-{ "type": "swap", "id": "swap-1794710000000", "at": 1794710000000, "from": "spare", "to": "work" }
 ```
 
 Rules: a `tool_result` is merged into the `tool_use` block it answers (`status`/`result`), so the stream has no separate tool-result
@@ -105,7 +98,8 @@ Dialogs are read from the PTY screen (`v2/screen.js` + `v2/dialog.js`, `@xterm/h
 `{ choice:"option", n }`. `failure`: `{ kind:"rate_limit"|"auth"|"billing"|"error", message, at }`. A new prompt clears `failure`.
 
 `summary` (used in lists and in every status message):
-`{ id, name, cwd, project, account, model, permissionMode, source, status, needs, failure, live, pid, turns, sid, title, createdAt, lastActiveAt, exitCode }`.
+`{ id, name, cwd, project, account, model, permissionMode, source, status, needs, failure, live, pid, turns, sid, title, createdAt, lastActiveAt, exitCode, outside, needsLogin }`,
+plus `closedIdle`, `memWarn`, `signedInAt` and `credentialNotes` when there is something to say (`TermSummary` in `src/protocol.ts`).
 `project` is the registered project folder name that contains `cwd` (or null).
 `permissionMode` is the mode Claude Code is really in, not only the launch mode: the footer line of the screen (`v2/screen-mode.js`: plan / accept edits / bypass permissions / auto / manual mode on, confirmed by 2 reads) or, with no footer, the hook's `permission_mode`. When it differs from the record, `terms.noteMode` updates and persists it without a restart (answering a plan with another mode, Shift+Tab in the raw tab). It never widens the picker: `modes` still leaves out bypass unless BYX_ALLOW_BYPASS=1.
 
@@ -123,10 +117,10 @@ Dialogs are read from the PTY screen (`v2/screen.js` + `v2/dialog.js`, `@xterm/h
 | `{ type:"v2_term_answer", id, choice:"form", answers:[{ picks:[option index], other? }], page? }` | fills in an AskUserQuestion form key by key (`v2/form-answer.js`), checks the review page against the picks, then submits. The questions are the server's own; the page only sends picks. `page:true` answers just the one question on screen. Errors: `bad_request` (answer does not fit), `no_prompt` (screen no longer matches; nothing more is sent, finish in the Terminal tab). |
 | `{ type:"v2_term_create", cwd?, project?, account, model?, permissionMode?, name?, worktree?, text? }` | `{ type:"v2_term_created", terminal: summary, worktree: { branch, dir } \| null }`. The folder is `project` (a registered project name, or `"~"` for home) or a `cwd` that is home or inside a registered project: never an arbitrary path. `account` empty means the server's active account. `worktree: true` or `{ name }` makes a git worktree `<home>\byx-worktrees\<short>` (`BYX_WT_ROOT` overrides the root) on a new branch `byx/<short>` and starts the terminal there (the same sub-folder if `cwd` was inside the repo). `text` is sent as the first message once Claude is ready. |
 | `{ type:"v2_term_resume", id }` / `{ type:"v2_term_stop", id }` | ack + `v2_term_status` |
-| `{ type:"v2_term_model", id, model }` | ack with `changed`. Types `/model <alias>` into an idle terminal (Claude aliases for Claude accounts, `glm-*` ids for glm), answers Claude Code's "Switch model?" question with Yes, then records the model. Asked while the terminal is working, waiting for an answer or starting, it is queued (ack `queued: true`) and typed once the turn ends. Refused with `busy` while it is moving or restarting. Note: Claude Code itself saves the choice as that account's default model. |
+| `{ type:"v2_term_model", id, model }` | ack with `changed`. Types `/model <alias>` into an idle terminal (Claude aliases for Claude accounts, `glm-*` ids for glm), answers Claude Code's "Switch model?" question with Yes, then records the model. Asked while the terminal is working, waiting for an answer or starting, it is queued (ack `queued: true`) and typed once the turn ends. Refused with `busy` while it is restarting. Note: Claude Code itself saves the choice as that account's default model. |
 | `{ type:"v2_term_mode", id, mode:"plan"\|"acceptEdits"\|"default" }` | ack with `changed`. The mode is a launch flag, so the terminal is stopped and resumed with the new `--permission-mode` (same terminal id, same session; a terminal with no conversation yet restarts fresh). A failed restart goes back to the old mode. A stopped terminal only records the mode for its next start. Asked while the terminal is working, waiting for an answer or starting, it is queued (ack `queued: true`): while Claude works with no question on the screen it goes in live with Shift+Tab until the footer shows it (no restart); whatever is still owed at idle restarts as above. `bypassPermissions` asked while a permission request waits allows that request first (ack `answered: true`). |
 
-`v2_term_model` is only acked (and the model only recorded) once Claude Code printed "Set model to ..."; otherwise it answers `failed`. While a model or mode change is running, and while the usage guard is `pausing`, `compacting` or `moving` the terminal, `v2_term_send`, `v2_term_answer` and (for a change in flight) `v2_term_interrupt` are refused with `busy`; the page keeps a queued message and tries again. A failed `v2_term_mode` says what is really running: the old mode when the old process would not stop, the new mode when the new process is up but its account is signed out.
+`v2_term_model` is only acked (and the model only recorded) once Claude Code printed "Set model to ..."; otherwise it answers `failed`. While a model or mode change is running, `v2_term_send`, `v2_term_answer` and `v2_term_interrupt` are refused with `busy`; the page keeps a queued message and tries again. A failed `v2_term_mode` says what is really running: the old mode when the old process would not stop, the new mode when the new process is up but its account is signed out.
 
 After a `v2_term_interrupt`, the next `v2_term_send` first clears the input box (Ctrl+U), because Claude Code puts a prompt that was stopped before it answered back into the box.
 
@@ -134,14 +128,13 @@ After a `v2_term_interrupt`, the next `v2_term_send` first clears the input box 
 
 `stats` is `{ tokens, window, pct, model, title, partial }`: the context size of the newest main-thread assistant message (window is a guess from the model name),
 the Claude-written title, and `partial:true` when the session file was so large (over 12 MB) that only its newest part was read. The transcript of a terminal is
-only tailed while someone has it open (or asked for it in the last minute); if the session file changes (an account swap) every open client gets a fresh
+only tailed while someone has it open (or asked for it in the last minute); if the session file changes every open client gets a fresh
 `v2_term_snapshot`. `v2_term_send` is refused with `busy` while a dialog is open (answer it first) and `not_running` for a stopped terminal.
 
 Errors: `{ type:"v2_term_error", id?, op, error, code }`; `code` is one of `no_such_terminal`, `not_running`, `bad_request`, `busy`,
 `no_prompt`, `not_offered`, `not_git`, `unknown_account`, `failed`.
 
-Broadcast to every client (no open needed): `{ type:"v2_term_state", id, status, needs, failure, name, project }` whenever a status changes, and
-`{ type:"v2_term_swap", id, step:"copying"|"stopping"|"resuming"|"done"|"failed", from, to, error? }` while a swap runs.
+Broadcast to every client (no open needed): `{ type:"v2_term_state", id, status, needs, failure, name, project }` whenever a status changes.
 
 ## HTTP
 
@@ -149,7 +142,6 @@ Broadcast to every client (no open needed): `{ type:"v2_term_state", id, status,
 |---|---|---|---|
 | `/api/v2/term` | GET | | `{ ok, terminals:[summary], accounts }` |
 | `/api/v2/term/<id>/transcript` | GET | `?limit=300` | `{ ok, summary, items, truncatedBefore, stats }` |
-| `/api/v2/term/<id>/swap` | POST | `{ to, reason?, carryOn? }` (`carryOn:true` on a user move also asks the new account to carry on with the last message) | `{ ok, id, from, to, resumed, marker }` or `{ ok:false, error, code }` (HTTP 404 `no_such_terminal`, 400 `bad_request`/`unknown_account`, 409 `busy`/`not_logged_in`/`over_limit`/`no_prompt`, 500 `failed`). The work is `terminal-move.js` (see v2/README.md, Account swap). The terminal id, session id, allowed/disallowed tools and everything attached to it stay the same. The target must be a Claude account, logged in and under the usage limit (`not_logged_in`, `over_limit` otherwise). A user swap needs a terminal that is idle, failed or stopped (`busy` while it is running, starting or waiting for you). If resuming on the new account fails, the terminal is put back on the old account (`failed`). A stopped terminal is only moved (`resumed:false`); Resume starts it on the new account. **Hand-off fallback:** when `copyTranscript` cannot copy (for example no transcript yet), a NEW terminal starts on the new account with a hand-off note (last request and last reply from the transcript) as its first message and the old terminal is left running on its old account: `{ ok, id:<new id>, previousId, from, to, resumed:false, handoff:true, marker }`. `reason` is `"user"` (default) or `"guard"`: with `guard` the call answers the usage guard's question for that terminal (phase `choose`), `to` is the account to carry on with and `""` means stay; the guard then compacted first and a carry-on prompt is typed after the move. |
 | `/api/v2/push/key` | GET | | `{ ok, publicKey }` (VAPID, application server key) |
 | `/api/v2/push/subscribe` | POST | `{ subscription:{ endpoint, keys:{ p256dh, auth } } }` | `{ ok, subscribed:true }` |
 | `/api/v2/push/unsubscribe` | POST | `{ endpoint }` | `{ ok }` |
@@ -167,10 +159,9 @@ Per-login settings gain an optional `notify`: `POST /api/v2/settings { notify:{ 
   `*.push.services.mozilla.com`, `*.notify.windows.com`, `*.push.apple.com`), because the server POSTs to whatever the browser hands it.
 - `web-push` is loaded lazily: on a host that has not run `npm ci`, the server still starts and `/api/v2/push/key` and `/status` answer 503.
   The VAPID `subject` is `mailto:byx@localhost.invalid` unless `BYX_PUSH_SUBJECT` is set.
-- Sent for: `needs_you` and `failed` (terminals), `review` (called by the tasks lane: `V2.push.notify({ kind:"review", title, body, tag })`),
-  and `finished` only if `anyFinish`. The payload is `{ title, body, url:"/v2/#/tasks/needs-you", tag, kind }`; it never contains transcript text.
-  The same (tag) is not sent twice within 60 s.
+- Sent for: `needs_you` and `failed` (terminals), `link` (a Byx Desktop asks to link; it follows the `needsYou` choice) and `finished` only if `anyFinish`. The
+  `review` kind and its choice are accepted by `notify()`; Byx sends none itself. The payload is `{ title, body, url, tag, kind }` (`url` opens the chat or the
+  page the notification is about); it never contains transcript text. The same (tag) is not sent twice within 60 s.
 - Service worker: `/v2/sw.js` (from `web/public/sw.js`), push + notificationclick only. `web/src/lib/push.js` exports
   `pushSupported()`, `enablePush()`, `disablePush()`. It needs a secure context: the tailnet HTTPS address, not plain `http://127.0.0.1`.
 - A real notification cannot be tested without a real device. The server side is tested with a fake push sender.
-- The `web-push` dependency is new: `deploy.ps1` refuses on changed dependencies, so run `npm ci` on the host before deploying.
