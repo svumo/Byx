@@ -3,7 +3,7 @@
 // screens say so instead of showing a number.
 import { groupSessions, baseName, ago } from "./group.js";
 import { remoteRows } from "./machines.js";
-import { summarizeScope, find } from "./ticks.js";
+import { summarizeScope, find, EXTRA_KINDS } from "./ticks.js";
 
 /** Claude Code terminal status (from terminals.js) -> the status language used everywhere. */
 export function terminalStatus(t) {
@@ -150,16 +150,24 @@ export const pillState = (a) => (a && a.ready ? "ready" : (a && a.status) || "st
 export const PILL_LABEL = { needs: "Needs you", running: "Working", ready: "Ready", idle: "Idle", failed: "Failed", stopped: "Stopped" };
 
 /**
+ * Cards a build may show in place of "Terminals in use" (the public build adds none): { gate, card(state) -> { key, n, label } | null }. The first one whose
+ * lib/features.js capability is on and that has something to say wins.
+ * @type {{ gate: string, card: (state: any) => ({ key: string, n: string, label: string } | null) }[]}
+ */
+export const SUMMARY_CARDS = [];
+
+/**
  * The four count cards at the top of the Agents tab, computed from the agents themselves. The fourth card is "Terminals in use" (the server's cap when it
- * reports one) unless the private usage capability is on (lib/features.js featureOn("usage")) and the engine reported a usage figure: then it is that account's usage.
+ * reports one), unless an added card (SUMMARY_CARDS) takes its place: on(gate) says which capabilities are on, state is what the card reads.
  * @returns {{ key: string, n: string, label: string, need?: boolean }[]}
  */
-export function fleetSummary(agents, { capacity, usageOn = false, usage = [] } = {}) {
+export function fleetSummary(agents, { capacity, on = () => false, state = null } = {}) {
   const list = agents || [];
   const needs = list.filter((a) => a.status === "needs").length, working = list.filter((a) => a.status === "running").length, ready = list.filter((a) => a.ready).length;
   const cards = [{ key: "needs", n: String(needs), label: "Needs you", need: needs > 0 }, { key: "working", n: String(working), label: "Working" }, { key: "ready", n: String(ready), label: "Ready to look at" }];
-  const top = usageOn ? (usage || []).filter((u) => u && Number.isFinite(u.percent)).sort((a, b) => b.percent - a.percent)[0] : null;
-  if (top) cards.push({ key: "usage", n: Math.round(top.percent) + "%", label: top.name + " usage" });
+  let added = null;
+  for (const c of SUMMARY_CARDS) if (!added && on(c.gate)) added = c.card(state);
+  if (added) cards.push(added);
   else {
     const inUse = list.filter((a) => a.terminal && a.terminal.live).length;
     const ok = capacity && Number.isFinite(capacity.running) && Number.isFinite(capacity.max) && capacity.max > 0;
@@ -292,12 +300,12 @@ export function filterCounts(agents, { state = "all", account = "all" } = {}) {
   return { states, accounts };
 }
 
-/** "3 skills · 2 workflows shared" for a project header, from the project's own scope. */
+/** "3 skills · 2 memory shared" for a project header, from the project's own scope (an added kind, lib/ticks.js, is counted after the skills). */
 export function sharedSummary(data, projectName) {
   const items = ((data || {})["project:" + projectName] || []).filter((i) => i.mode === "on");
   const n = (t) => items.filter((i) => i.type === t).length, bits = [];
   if (n("skill")) bits.push(n("skill") + " skill" + (n("skill") === 1 ? "" : "s"));
-  if (n("workflow")) bits.push(n("workflow") + " workflow" + (n("workflow") === 1 ? "" : "s"));
+  for (const k of EXTRA_KINDS) if (n(k.type)) bits.push(n(k.type) + " " + k.one + (n(k.type) === 1 ? "" : "s"));
   if (n("memory")) bits.push(n("memory") + " memory");
   return bits.length ? bits.join(" · ") + " shared" : "";
 }

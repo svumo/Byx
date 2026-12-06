@@ -41,7 +41,6 @@
 .panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 12px 20px; scrollbar-gutter: stable; }
 /* a section of a tab: its uppercase heading [.sec-title], then a dl.kv or rows, 12 px apart (the concept's .dh blocks) */
 .psec { display: grid; gap: 8px; align-content: start; padding: 0 0 16px; font-size: 12.5px; min-width: 0; }
-.psec-h { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .psec .muted { color: var(--tx3); }
 .psec dl.kv { grid-template-columns: 110px minmax(0, 1fr); }
 .panel-body .empty-note { padding: 0; font-size: 12.5px; }
