@@ -72,8 +72,6 @@
 .swatch-l { white-space: nowrap; }
 .swatch-in { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; padding: 0; cursor: pointer; }
 @media (max-width: 899px) { .swatch { width: 44px; height: 44px; } .swatch--custom { width: auto; padding: 0 12px 0 12px; } }
-.set-read { font-size: 12px; color: var(--tx3); }
-.set-prev { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg1); }
 
 /* ---- What's new (R19, spec 6.11, concept #changelog): one card list, one row per day */
 .changelog { max-width: 720px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 12px; }
@@ -87,8 +85,6 @@
 
 /* Settings > Accounts > Other providers (ui/providers.js) */
 .prov { display: flex; flex-direction: column; gap: 10px; }
-.prov-h { margin: 0; font-size: 15px; font-weight: 600; }
-.prov .acc-grid { margin-bottom: 0; }
 .prov-form { gap: 12px; max-width: 640px; }
 .prov-f { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .prov-f > span { font-size: 12.5px; font-weight: 600; color: var(--tx2); }
@@ -101,7 +97,6 @@
 .pfs-add { flex-wrap: nowrap; }
 .pfs-add .field { flex: 1 1 auto; min-width: 0; }
 .pfs .li b.mono { font-size: 13px; }
-@media (max-width: 899px) { .prov .acc-grid { grid-template-columns: minmax(0, 1fr); } }
 .prov-form .prov-btns { margin-top: 4px; }
 .lg .acc-h .st { font-size: 12px; }
 .lg .acc-card .kv b.mono { max-width: 62%; }
@@ -109,7 +104,6 @@
 .lg-adv[open] summary { margin-bottom: 6px; }
 .lg-next { gap: 8px; border-color: color-mix(in srgb, var(--acc) 55%, transparent); max-width: 640px; }
 .lg-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--tx2); }
-.lg .acc-grid { margin-bottom: 12px; }
 
 /* Settings > Accounts > Share my setup */
 .sh { display: flex; flex-direction: column; gap: 10px; max-width: 760px; }
@@ -120,11 +114,6 @@
 .sh-pitch-l { display: grid; gap: 6px; margin: 0; padding-left: 18px; color: var(--tx2); font-size: 13px; line-height: 1.5; }
 .sh-pitch-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .sh-pitch-safe { margin: 0; color: var(--tx3); font-size: 12px; line-height: 1.5; }
-.sh-tick { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; font-size: 13.5px; min-height: 44px; }
-.sh-tick .switch { flex: none; margin-top: 2px; }
-.sh-tick > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.sh-hint { font-size: 12.5px; color: var(--tx3); }
-.sh-items { display: flex; flex-direction: column; gap: 8px; padding-left: 4px; }
 .sh-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
 .sh-box { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--bd); border-radius: 10px; }
 .sh-text { width: 100%; min-height: 120px; resize: vertical; font-family: inherit; box-sizing: border-box; }
@@ -132,7 +121,7 @@
 @media (max-width: 899px) { .sh-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* Settings › Servers (ui/linkedServers.js, Byx Desktop only; concept #prefs setSec = servers): Link a Server in three step cards (the one on screen ringed),
-   the Linked Servers as item rows with their Sync and Show workflows rows. One column of steps at 899 px and below. */
+   the Linked Servers as item rows with their Sync row and any row a build adds. One column of steps at 899 px and below. */
 .ls-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .ls-step { padding: 13px; display: grid; gap: 7px; align-content: start; }
 .ls-step h4 { margin: 0; font-size: 13.5px; font-weight: 600; }
@@ -286,13 +275,8 @@
 }
 /* notification control (Settings) */
 .ntf-wrap { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
-.ntf { display: flex; flex-direction: column; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg1); }
-.ntf-row { display: flex; align-items: center; gap: 12px; }
-.ntf-row > span { flex: 1; min-width: 0; line-height: 1.4; }
-.ntf-row small { display: block; color: var(--tx3); font-size: 12px; }
 .ntf-msg { font-size: 12.5px; color: var(--tx3); line-height: 1.5; }
 .ntf-msg.err { color: var(--err); }
-.ntf-btns { display: flex; flex-wrap: wrap; gap: 8px; }
 /* General › Panel tabs (ui/settingsPanelTabs.js): Save and Cancel show once a switch changed */
 .set-gen { display: flex; flex-direction: column; gap: 24px; }
 .set-ptabs-acts { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 10px; }

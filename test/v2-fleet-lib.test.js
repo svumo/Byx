@@ -20,7 +20,7 @@ test("resolveView and summarizeScope agree with the server's resolve and summari
   const { resolveView, summarizeScope } = await lib("ticks.js");
   let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
   const scopes = ["everywhere", "project:byx", "project:inventory-app", "chat:A", "chat:B", "chat:C"];
-  const items = [["skill", "ui-check"], ["skill", "ship"], ["workflow", "wf1"], ["memory", "project"]];
+  const items = [["skill", "ui-check"], ["skill", "ship"], ["credential", "key"], ["memory", "project"]];
   for (let round = 0; round < 200; round++) {
     const data = {};
     for (const s of scopes) { const list = items.filter(() => rnd(3) === 0).map(([type, id]) => ({ type, id, mode: rnd(4) === 0 ? "off" : "on" })); if (list.length) data[s] = list; }
@@ -202,10 +202,12 @@ test("the dead byx-session code is gone from the web libs: no chatAccount, no ag
   assert.doesNotMatch(fs.readFileSync(path.join(root, "app.js"), "utf8"), /sessions: \[\]/, "the store has no always-empty sessions list");
 });
 
-test("sharedSummary counts a project's own ticked skills, workflows and memory", async () => {
-  const { sharedSummary } = await lib("fleet.js");
-  const data = { "project:p": [{ type: "skill", id: "a", mode: "on" }, { type: "skill", id: "b", mode: "on" }, { type: "workflow", id: "w", mode: "on" }, { type: "skill", id: "c", mode: "off" }] };
-  assert.equal(sharedSummary(data, "p"), "2 skills · 1 workflow shared"); assert.equal(sharedSummary(data, "q"), "");
+test("sharedSummary counts a project's own ticked skills and memory, and a kind a build adds", async () => {
+  const { sharedSummary } = await lib("fleet.js"), { addKind } = await lib("ticks.js");
+  const data = { "project:p": [{ type: "skill", id: "a", mode: "on" }, { type: "skill", id: "b", mode: "on" }, { type: "widget", id: "w", mode: "on" }, { type: "memory", id: "m", mode: "on" }, { type: "skill", id: "c", mode: "off" }] };
+  assert.equal(sharedSummary(data, "p"), "2 skills · 1 memory shared", "a kind nobody added is not counted"); assert.equal(sharedSummary(data, "q"), "");
+  addKind({ type: "widget", gate: "workflows", one: "widget" });
+  assert.equal(sharedSummary(data, "p"), "2 skills · 1 widget · 1 memory shared");
 });
 
 test("filterSkills: search, Active (attached anywhere) and Not attached", async () => {

@@ -5,10 +5,33 @@
 // project, then everywhere. resolveView and summarizeScope below follow the same rules as the server so the screens can show
 // every level at once from one GET, and the unit tests pin the two together.
 import { groupSessions } from "./group.js";
+import { featureOn } from "./features.js";
 
-export const TYPES = ["skill", "workflow", "memory", "project", "credential"];      // credential: Library > Credentials (references only; v2/attachments.js)
-export const TYPE_LABEL = { skill: "Skills", workflow: "Workflows", memory: "Memory", project: "Projects", credential: "Credentials" };
-export const TYPE_ONE = { skill: "skill", workflow: "workflow", memory: "memory", project: "project", credential: "credential" };
+export const TYPES = ["skill", "memory", "project", "credential"];      // credential: Library > Credentials (references only; v2/attachments.js)
+export const TYPE_LABEL = { skill: "Skills", memory: "Memory", project: "Projects", credential: "Credentials" };
+export const TYPE_ONE = { skill: "skill", memory: "memory", project: "project", credential: "credential" };
+
+/**
+ * The kinds of attachment a build adds to the public ones; the public build adds none. A screen draws one only while featureOn(gate) holds there (extraKinds).
+ *   type     the attach data's type (the engine must know it too: v2/attachments.js addType)
+ *   gate     the lib/features.js capability it needs
+ *   section  its Library tab's key
+ *   label, one, empty, about   its words: the heading, one of them, the line for an empty list, the Library's line under the heading
+ *   list(st) what there is to attach, from the page's state: [{ id, name, description, detail }]
+ * @type {{ type: string, gate: string, section: string, label: string, one: string, empty: string, about: string, list: (st: any) => any[] }[]}
+ */
+export const EXTRA_KINDS = [];
+/** Add a kind, placed after `after` in the order. Anything but type and gate may be left to the plain words below. */
+export function addKind(kind, after = "skill") {
+  if (TYPES.includes(kind.type)) return;
+  const k = { section: kind.type, label: "Other items", one: "item", empty: "Nothing here yet.", about: "Attach one to a chat to use it there.", list: () => [], ...kind };
+  const i = TYPES.indexOf(after);
+  TYPES.splice(i < 0 ? TYPES.length : i + 1, 0, k.type);
+  TYPE_LABEL[k.type] = k.label; TYPE_ONE[k.type] = k.one;
+  EXTRA_KINDS.push(k);
+}
+/** The added kinds a screen with this features ctx may show. */
+export const extraKinds = (gate) => EXTRA_KINDS.filter((k) => featureOn(k.gate, gate));
 
 export const scopeOf = {
   everywhere: "everywhere",

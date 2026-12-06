@@ -1,5 +1,5 @@
 "use strict";
-// Serves the changelog that scripts/deploy.ps1 wrote next to deployed.json (see scripts/gen-changelog.js). Read from disk when the file changes,
+// Serves the running copy's changelog.json, if there is one (see scripts/gen-changelog.js). Read from disk when the file changes,
 // and every entry is re-checked on the way out, so a hand-edited file can only ever send plain dates, a known kind, a PR number and short text.
 const fs = require("fs");
 

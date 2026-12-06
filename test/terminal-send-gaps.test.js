@@ -111,6 +111,20 @@ test("Claude Code's first-run sign-in screen: the chat is marked signed out, but
   assert.ok(S.h.written[0].startsWith("\x1b[200~") && S.h.written[0].includes("build the thing"));
 });
 
+test("sign-in just done: SessionStart is read before the screen watch has looked again, and the waiting message is not failed with not_logged_in", async (t) => {
+  const S = setup(t, {}, { pasteWaitMs: 300 });
+  const LOGIN = fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", "screens", "firstrun-login.txt"), "utf8").split("\n").join("\r\n");
+  S.h.screen = LOGIN; S.h.draw();
+  let sent = false, err = null;
+  S.m.waitReady(S.term, { timeoutMs: 500 }).then(() => S.m.submit(S.term.id, "build the thing")).then(() => { sent = true; }, (e) => { err = e; });
+  for (let i = 0; i < 40 && !S.m.info(S.term).needsLogin; i++) await sleep(50);
+  await sleep(1100); S.h.draw(); await sleep(80);      // the watch has just looked at the sign-in screen, so while output is fresh it holds its next look back
+  S.h.screen = null; S.h.draw(); S.ev({ hook_event_name: "SessionStart" });
+  for (let i = 0; i < 60 && !sent && !err; i++) await sleep(50);
+  assert.equal(err, null, "the stale sign-in flag does not fail the message"); assert.equal(sent, true);
+  assert.equal(S.m.info(S.term).needsLogin, false);
+});
+
 // The signed-out mark is read off the screen by the poll (agents/claude.ts), which can come after the waiting message's own look. A slow poll makes that every time.
 test("after the first-run sign-in screen goes, the waiting message is not failed by a signed-out mark the poll has yet to drop; a chat that stays signed out still fails", async (t) => {
   const LOGIN = fs.readFileSync(path.join(__dirname, "fixtures", "v2-term", "screens", "firstrun-login.txt"), "utf8").split(/\r?\n/).join("\r\n");
