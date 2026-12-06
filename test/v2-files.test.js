@@ -31,6 +31,18 @@ test("denied: secrets are refused wherever they sit and however they are cased",
   for (const p of ["README.md", "src/app.js", "env.js", "environment.txt", "keyboard.md", "monkey.txt", "gitignore", ".gitignore", ".github/workflows/ci.yml", "docs/credentials-howto-NOT.md".replace("credentials-howto-NOT", "howto-sign-in"), "sshd.md", "my.pem.md"]) yes(p);
 });
 
+test("isProtected: a path reached through a link to a protected folder's parent is protected too (both sides are compared as real paths; macOS's /var is such a link)", (t) => {
+  const d = fs.realpathSync.native(tmp()); t.after(() => rm(d));
+  const dir = path.join(d, "real", "data"), alias = path.join(d, "alias"); w(path.join(dir, "a.txt"));
+  try { fs.symlinkSync(path.join(d, "real"), alias, "junction"); } catch (e) { return t.skip("this machine does not allow folder links: " + e.code); }
+  for (const p of [path.join(alias, "data"), path.join(alias, "data", "a.txt"), path.join(alias, "data", "not-there-yet", "b.txt")]) {
+    assert.equal(F.isProtected(p, [dir]), true, p);
+    assert.equal(F.isProtected(p, [{ dir, except: [] }]), true, p);
+  }
+  assert.equal(F.isProtected(path.join(alias, "other.txt"), [dir]), false, "beside it is not");
+  assert.equal(F.isProtected(path.join(alias, "data", "wt", "chat"), [{ dir, except: [path.join(dir, "wt")] }]), false, "an exception holds through the link as well");
+});
+
 test("tooBroad: a home folder, a drive root or a shallow folder is never browsed; a project folder is", () => {
   assert.equal(F.tooBroad(os.homedir()), true); assert.equal(F.tooBroad(path.parse(os.homedir()).root), true); assert.equal(F.tooBroad(path.dirname(os.homedir())), true);
   assert.equal(F.tooBroad(""), true); assert.equal(F.tooBroad(undefined), true); assert.equal(F.tooBroad("relative/dir"), true);

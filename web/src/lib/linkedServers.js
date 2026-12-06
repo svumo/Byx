@@ -21,7 +21,7 @@
 import { serverRequest, serverHello, serverSocket, serverUpload, isServerOrigin } from "./transport.js";
 import { reduceTerms } from "./termData.js";
 
-export const CLIENT_LEVEL = 6;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
+export const CLIENT_LEVEL = 7;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
 export const MIN_SERVER_LEVEL = 1;      // the oldest Server level it can link to: the one that brought pairing
 export const POLL_MS = 2000;            // how often "waiting for approval" asks the Server
 export const WAIT_MS = 11 * 60 * 1000;  // and for how long: the Server's request lasts 10 minutes (devices.js PENDING_MS), so a Server unreachable past that has let it expire
@@ -376,6 +376,7 @@ export const archivedTerms = (list) => (Array.isArray(list) ? list.filter((k) =>
 export function createLinkedProvider({ shell, hello = serverHello, now = () => Date.now(), prefs = memorySyncPrefs(), setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (t) => clearTimeout(t) }) {
   /** @type {((list: unknown[]) => void) | null} */ let push = null;
   /** @type {LinkEntry[]} */ let entries = [];
+  let listed = false;      // the shell's links have been read at least once
   /** @typedef {{ status: string, level: number, minLevel: number, version: string, features: string[], lastSeen: number, reconfirm: boolean, problem: string, note: string, name?: string }} Seen */
   // name: the Server's own name from its hello (its host name), which wins over the address's first label the link was stored under: the label is what the Server calls itself
   /** @type {Map<string, Seen>} */ const seen = new Map();
@@ -413,7 +414,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     });
   };
   const send = () => { if (push) push(machines()); for (const w of watchers) w(entries); };
-  if (prefs.watch) prefs.watch(() => { if (push) push(machines()); });      // the engine's Sync state changed (v2_sync_out): the rows draw it
+  if (prefs.watch) prefs.watch(() => { if (push && listed) push(machines()); });      // the engine's Sync state changed (v2_sync_out): the rows draw it. Not before the links are read: an empty list would say no Server is linked
 
   // ---- the socket to one Server
   /** @param {Live} l */
@@ -565,6 +566,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     let list;
     try { list = await shell.links(); } catch { return; }
     if (stale()) return;
+    listed = true;
     entries = (Array.isArray(list && list.servers) ? list.servers : []).filter((e) => e && isServerOrigin(e.origin));
     // a request still waiting from before (the app was closed, or nothing is polling it): asked once, so an approval given meanwhile turns it into a link
     const waits = entries.filter((e) => e.state === "pending" && (!origin || e.origin === origin) && !pollers.has(e.origin));

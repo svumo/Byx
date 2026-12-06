@@ -34,7 +34,7 @@ export function createClaudeMemory() {
   const ago = (ms) => relTime(ms);
   const url = (p, params) => "/api/v2/claude-memory" + p + (params ? "?" + new URLSearchParams(params) : "");
 
-  const search = h("input", { class: "field mm-q", type: "search", name: "memory-search", placeholder: "Search notes", "aria-label": "Search all notes", autocomplete: "off" });
+  const search = h("input", { class: "field mm-q", type: "search", name: "memory-search", placeholder: "Search notes", "aria-label": "Search all notes", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false" });
   search.addEventListener("input", () => runSearch(search.value));
   const refresh = h("button", { class: "iconbtn", type: "button", "aria-label": "Refresh", title: "Refresh", onClick: () => reload() }, icon("refresh", 18));
   const headSlot = h("div", { class: "mm-head" });

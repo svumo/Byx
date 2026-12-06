@@ -18,6 +18,11 @@ not on this page fails `npm test` on the OS where it shows up. `test/parity/tabl
 
 To refresh an expected file after an intended change: `BYX_PARITY_WRITE=1 node --test test/parity/<name>.test.js`, then check the diff.
 
+## What the rest of `npm test` leaves out on Windows
+
+Skipped with the reason in the test output; they run on Linux and macOS: the tests that write or read systemd and launchd service files (`service.test.js`,
+`start.test.js`: Byx installs no service on Windows), and the build-under-a-umask test (`prestrip.test.js`: `process.umask()` is always 0 on Windows).
+
 ## The table
 
 | Key | What | Windows | Linux | macOS | Why |
@@ -45,7 +50,28 @@ To refresh an expected file after an intended change: `BYX_PARITY_WRITE=1 node -
 
 Zoom a chat (Ctrl + - 0 with the pointer or focus on the chat, and Ctrl with the mouse wheel over it, see [SETTINGS.md](SETTINGS.md#zoom-a-chat)) uses **Cmd** instead of Ctrl on macOS. Ctrl+wheel behaves the same in a Linux desktop browser as on Windows. Ctrl+Alt (AltGr on Windows keyboards) is never a zoom key, and neither is Ctrl+_ (Ctrl+Shift+-) on any system: it reaches the terminal as undo.
 
+## Doctor
+
+- macOS only: when you have no GUI login session of your own, `npm run doctor` also asks who holds the console (`/usr/bin/stat -f %Su /dev/console`, which only reads)
+  and names that user if it is somebody else. Windows and Linux have no such check.
+
+## Byx Desktop
+
+- `CLAUDE_CONFIG_DIR`, `COPILOT_HOME` and `CODEX_HOME` reach Byx Desktop's engine on every OS ([accounts.md](accounts.md#byx-desktop-keeps-your-login-folder-variables)). On Windows
+  and Linux it sees what the desktop session has; on macOS an app started from Finder or the Dock sees them only when they are set with `launchctl setenv`,
+  not in a shell rc file.
+
+## Notes outside the table
+
+- **Home folder on the folder-trust card.** The card warns when the folder Claude Code asks about is your home folder. Byx compares real paths (`v2/files.js` `isHomeFolder`), so on Windows a short 8.3 spelling of the home folder, a junction to it and a different letter case all count as home, because NTFS and the Windows API ignore case. On Linux the comparison is case-sensitive (`/home/you` and `/home/You` are different folders), and on macOS (APFS, case-insensitive by default) a link to home counts, and a spelling that differs only in case counts when it is the same folder on disk (same device and inode), because realpath there does not always return the stored case. A subfolder of home never counts.
+
 ## The look
+
+Byx Desktop on Windows shows the whole interface bigger on a screen larger than 1920x1080 pixels, by three quarters of how much larger the screen is, up to
+1.75x. It follows the screen the window is on, not the window's size, so maximized or not it is the same. That size includes Windows' display scaling: Byx
+zooms by what the scaling does not already give, and never below 1. A 2560x1440 screen gives 1.25x both at 100% (zoomed by Byx) and at 125% (not zoomed),
+and still fits a little more than a 1080p one; at 150% Windows' own 1.5x stays. The macOS and Linux Desktop builds and the console in a browser keep their
+sizes.
 
 `scripts/parity/shots.js` renders the console from the fake server's data (`test/fixtures/v2-term/fake-server.js`, with the clock frozen) in headless Chrome at
 390, 768, 1280 and 1920 px: the sidebar, Fleet, two chats with cards, Settings, Security, New chat and split view. It fails if any text is drawn with a font that is

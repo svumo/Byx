@@ -71,14 +71,37 @@ test("createCliCheck: the three CLIs in order, kept for a minute, Check again lo
   assert.ok(finds > 0);
 });
 
-test("GET /api/v2/clis on the desktop profile: found with the version, not found, no path; a Server has no such route", { skip: process.platform === "win32" && "the fake CLIs are sh scripts" }, async (t) => {
-  const d = tmp(t);
+test("createCliCheck: while a CLI is missing the answer is kept only FRESH_GAP_MS, so a CLI installed meanwhile shows without Check again", async () => {
+  let clock = 1000, finds = 0, copilot = null;
+  const find = { claude: () => { finds++; return "/x/claude"; }, codex: () => "/x/codex", copilot: () => copilot };
+  const chk = C.createCliCheck({ find, version: async () => "1.0.0", now: () => clock });
+  assert.equal((await chk.status()).clis[2].found, false);
+  clock += C.FRESH_GAP_MS - 1; await chk.status(); assert.equal(finds, 1, "calls closer together than FRESH_GAP_MS look once");
+  copilot = "/x/copilot"; clock += 1;
+  assert.equal((await chk.status()).clis[2].found, true);
+  assert.equal(finds, 2);
+  clock += 30000; await chk.status(); assert.equal(finds, 2, "all three found: kept for CACHE_MS");
+});
+
+// Stand-ins for claude and codex. Elsewhere: an sh script that answers --version, and an npm install's symlinked bin. Windows: a .cmd shim each, as npm writes them,
+// with the package in node_modules beside it (a shim is never run, so both versions come from package.json there).
+function standIns(d) {
+  if (process.platform === "win32") {
+    const shim = (name, pkg, version) => { put(path.join(d, name, "node_modules", ...pkg.split("/"), "package.json"), JSON.stringify({ name: pkg, version })); return put(path.join(d, name, name + ".cmd"), "@echo off\r\nexit /b 3\r\n"); };
+    return { claude: shim("claude", "@anthropic-ai/claude-code", "2.1.3"), codex: shim("codex", "@openai/codex", "0.46.0") };
+  }
   const claude = put(path.join(d, "native", "claude"), "#!/bin/sh\necho '2.1.3 (Claude Code)'\n", 0o755);
   const pkg = path.join(d, "npm", "lib", "node_modules", "@openai", "codex");
   put(path.join(pkg, "package.json"), JSON.stringify({ name: "@openai/codex", version: "0.46.0" }));
   const js = put(path.join(pkg, "bin", "codex.js"), "#!/bin/sh\nexit 3\n", 0o755);
-  fs.mkdirSync(path.join(d, "npm", "bin"), { recursive: true }); fs.symlinkSync(js, path.join(d, "npm", "bin", "codex"));
-  const desk = await startDesktop(t, { prefix: "byx-clis-d-", env: { BYX_UI_ORIGIN: "tauri://localhost", BYX_CLAUDE_BIN: claude, BYX_CODEX_BIN: path.join(d, "npm", "bin", "codex"), BYX_COPILOT_BIN: undefined } });
+  const codex = path.join(d, "npm", "bin", "codex");
+  fs.mkdirSync(path.dirname(codex), { recursive: true }); fs.symlinkSync(js, codex);
+  return { claude, codex };
+}
+
+test("GET /api/v2/clis on the desktop profile: found with the version, not found, no path; a Server has no such route", async (t) => {
+  const d = tmp(t), bins = standIns(d);
+  const desk = await startDesktop(t, { prefix: "byx-clis-d-", env: { BYX_UI_ORIGIN: "tauri://localhost", BYX_CLAUDE_BIN: bins.claude, BYX_CODEX_BIN: bins.codex, BYX_COPILOT_BIN: undefined } });
   const app = { origin: "tauri://localhost", "x-byx-launch": desk.secret };
   const r = await request(desk.port, "GET", "/api/v2/clis", app);
   assert.equal(r.status, 200); assert.equal(r.json.ok, true);

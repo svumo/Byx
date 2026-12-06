@@ -19,7 +19,8 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 | `BYX_SYNC_RECORD_MB` | Most space one synced record may use (`413 record_full` past it) | 50 |
 | `BYX_SYNC_DEVICE_MB` | Most Sync space one paired device may use, pictures included (`507 quota`) | 2048 |
 | `BYX_SYNC_TOTAL_MB` | Most Sync space all devices together may use (`507 quota_total`) | 10240 |
-| `BYX_SYNC_DISK_FLOOR_MB` | Sync pauses (`507 disk_low`) when the disk has less free than this, or less than 5% | 2048 |
+| `BYX_SYNC_DISK_FLOOR_MB` | Sync pauses (`507 disk_low`) when the disk has less free than this, or less than `BYX_SYNC_DISK_FLOOR_PCT` | 2048 |
+| `BYX_SYNC_DISK_FLOOR_PCT` | Sync pauses (`507 disk_low`) when less than this many percent of the disk is free (whole numbers) | 5 |
 | `BYX_BROWSER_ALLOW_LOCALHOST` | Set to exactly `1` to let the live browser open this computer's loopback addresses (other private ranges stay blocked) | off |
 | `BYX_PROVIDER_ALLOW_LOCALHOST` | Set to exactly `1` to let a custom provider point at a proxy on this computer (loopback, http) | off |
 

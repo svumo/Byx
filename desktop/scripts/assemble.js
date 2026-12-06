@@ -19,6 +19,12 @@ const KEEP_DIRS = ["src/", "v2/", "public/", "vendor/"];
 const KEEP_FILES = new Set(["package.json", "package-lock.json", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "scripts/browser-mcp.js"]);
 const keep = (f) => KEEP_FILES.has(f) || KEEP_DIRS.some((d) => f.startsWith(d)) || (!f.includes("/") && f.endsWith(".js"));
 
+/** The bundled runtime is the node running this script, so it must be Node 24: any other major is refused, by name. */
+function checkNode(version) {
+  const v = String(version).replace(/^v/, "");
+  if (v.split(".")[0] !== "24") throw new Error("this is Node " + v + ": use Node 24 (the bundled runtime is the node running this script)");
+}
+
 // npm without a shell (npm is npm.cmd on Windows): its own npm-cli.js, run by this node. `npm run` names it in npm_execpath;
 // otherwise it sits next to node (Windows) or under <prefix>/lib (Linux, macOS).
 function npm(args, cwd) {
@@ -50,8 +56,7 @@ function signMacNative(dir) {
 const engineConfig = (P) => ({ nodeArgs: [...P.SIZE_FLAGS], hook: "ts-hook.js" });
 
 function main() {
-  const major = +process.versions.node.split(".")[0];
-  if (major !== 24) throw new Error("run this with Node 24 (the bundled runtime is the node running it); this is " + process.version);
+  checkNode(process.versions.node);      // first: nothing is listed, removed or installed on the wrong node
 
   const listed = spawnSync("git", ["ls-files"], { cwd: repo, encoding: "utf8" });
   if (listed.status !== 0) throw new Error("git ls-files failed: assemble from a git checkout of the repo");
@@ -93,5 +98,5 @@ function main() {
   console.log(N.generate({ meta: JSON.parse(meta.stdout), npmRoot: out, nodeLicenseFile: process.env.BYX_NODE_LICENSE || undefined, out: path.join(desktop, "THIRD_PARTY_NOTICES.md") }));
 }
 
-module.exports = { keep, engineConfig, isMacNative };
+module.exports = { keep, engineConfig, isMacNative, checkNode };
 if (require.main === module) main();

@@ -3,7 +3,8 @@
 //   - First run (no chats yet, lib/firstRun.js isFirstRun): the three cards side by side, each found with its command and version, or not found with its official
 //     install command, Copy and Install page; whose sign-in it is; the accounts the engine knows (each with the email its folder is signed in to) with Manage, and the login
 //     folders already on the computer that are not accounts yet (~/.claude-<name> and the like, GET /api/v2/logins found) with Add for each; Check again with "Checked just now."
-//   - After that (compact): the short "CLIs on this computer" list, one row per CLI (version and accounts, or How to install, which opens the same command in place).
+//   - After that (compact): the short "CLIs on this computer" list, one row per CLI: version and accounts, then Ready (signed in), Sign in (to Settings › Accounts), or
+//     for a missing one How to install, which opens the same command in place. Shown again after New chat was left (reopen), it asks the engine and the account table again.
 // Nothing here installs a CLI or touches a login: a CLI signs in in its own terminal (Settings › Accounts › Sign in). Add only names a folder that is already there as an account.
 // Everything the engine sends goes in as text.
 import { h, clear } from "../lib/dom.js";
@@ -72,7 +73,8 @@ export function createFirstRun({ nav = (hash) => { location.hash = hash; }, comp
 
   function row(c) {
     const l = cliLine(c, accountList());
-    if (c.found) return [item(l.title, l.sub, pill("run", "Ready"))];
+    if (l.state === "ready") return [item(l.title, l.sub, pill("run", "Ready"))];
+    if (l.state === "signin") return [item(l.title, l.sub, button("Sign in", { title: "Opens Settings › Accounts", onClick: () => nav("#/settings/accounts") }))];
     const on = open.has(c.kind);
     const b = button("How to install", { onClick: () => { if (on) open.delete(c.kind); else open.add(c.kind); focusKind = c.kind; draw(); } });
     b.setAttribute("aria-expanded", String(on)); b.dataset.cli = c.kind;
@@ -110,6 +112,9 @@ export function createFirstRun({ nav = (hash) => { location.hash = hash; }, comp
     if (focusKind) { const b = el.querySelector('[data-cli="' + focusKind + '"]'); focusKind = ""; if (b) b.focus(); }
   }
 
+  // New chat was left and is shown again: a CLI installed or signed in to meanwhile shows without Check again (the engine decides how fresh its answer is)
+  function reopen() { load(false); loadAccounts().then(() => draw()).catch(() => {}); }
+
   draw(); load(false); loadFound();
-  return { el, cards: () => cards || [], refresh: () => load(true), redraw: draw };
+  return { el, cards: () => cards || [], refresh: () => load(true), redraw: draw, reopen };
 }

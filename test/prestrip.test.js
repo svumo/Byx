@@ -176,7 +176,7 @@ test("ts-hook.js for real: every engine .ts loads from a fresh cache it builds i
   assert.ok(JSON.parse(run([])).some((m) => /amaro/.test(m)), "without the hook the same loads pull amaro in (the check would see it)");
 });
 
-test("build under a umask of 002 still gives a cache the hook serves (no group write); a deleted or edited copy makes the next start rebuild, a folder others may write to is refused", (t) => {
+test("build under a umask of 002 still gives a cache the hook serves (no group write); a deleted or edited copy makes the next start rebuild, a folder others may write to is refused", { skip: process.platform === "win32" && "process.umask() is always 0 on Windows" }, (t) => {
   const r = fakeRoot(t), out = path.join(tmpdir(t, "tscache"), "ts"), env = { BYX_TS_CACHE: out };
   const old = process.umask(0o002); let after; try { P.build({ root: r, out }); } finally { after = process.umask(old); }
   assert.equal(after, 0o002, "the build puts the umask back");
