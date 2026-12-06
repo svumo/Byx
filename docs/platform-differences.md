@@ -68,6 +68,12 @@ Zoom a chat (Ctrl + - 0 with the pointer or focus on the chat, and Ctrl with the
 
 - **Home folder on the folder-trust card.** The card warns when the folder Claude Code asks about is your home folder. Byx compares real paths (`v2/files.js` `isHomeFolder`), so on Windows a short 8.3 spelling of the home folder, a junction to it and a different letter case all count as home, because NTFS and the Windows API ignore case. On Linux the comparison is case-sensitive (`/home/you` and `/home/You` are different folders), and on macOS (APFS, case-insensitive by default) a link to home counts, and a spelling that differs only in case counts when it is the same folder on disk (same device and inode), because realpath there does not always return the stored case. A subfolder of home never counts.
 
+## The Desktop installers
+
+**Byx Setup** (`Byx-Setup.exe`, `desktop/setup/`) is Windows only: a branded window in front of Byx Desktop's NSIS installer. macOS and Linux keep
+their current bundles (the `.app`, the `.deb` and the `.rpm`), and the Linux Server and the Web console are not touched. It is not a row in the
+table above: the parity suite runs the Server, not the installers.
+
 ## The look
 
 Byx Desktop on Windows shows the whole interface bigger on a screen larger than 1920x1080 pixels, by three quarters of how much larger the screen is, up to

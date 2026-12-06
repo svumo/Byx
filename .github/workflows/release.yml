@@ -63,6 +63,20 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build --bundles ${{ matrix.bundles }} --config '{"bundle":{"createUpdaterArtifacts":true}}'
+      # Byx Setup (desktop/setup): the NSIS installer just built, with its manifest, embedded in a small Windows installer; a download only, never
+      # signed for the updater (scripts/release/lib.js SETUP_NAME). The same steps as the local release (lib.js buildScript).
+      - name: build Byx Setup
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $f = @(Get-ChildItem desktop/src-tauri/target/release/bundle/nsis -Filter '*_x64-setup.exe')
+          if ($f.Count -ne 1) { throw "expected one NSIS installer, found $($f.Count)" }
+          $v = $env:GITHUB_REF_NAME.Substring(1)
+          node scripts/release/lib.js payload-manifest (Resolve-Path desktop).Path (Resolve-Path desktop/src-tauri/target).Path $v ($f[0].FullName + '.manifest.json')
+          if ($LASTEXITCODE) { throw 'payload manifest failed' }
+          $env:BYX_SETUP_PAYLOAD = $f[0].FullName
+          npm run build --prefix desktop/setup
+          if ($LASTEXITCODE) { throw 'setup build failed' }
       # The place for Windows code signing once SignPath is set up. It does nothing today: the installer ships unsigned. When it is wired, signing
       # changes the installer, so it must also redo the update signature.
       - name: sign-windows

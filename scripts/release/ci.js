@@ -43,8 +43,10 @@ function run(ctx, argv, { okToFail = false, cwd = L.repoRoot } = {}) {
 function refuseTestKey(conf) {
   if (L.usesTestKey(conf)) throw new Error("refused: tauri.conf.json still has the TEST update key (" + L.TEST_KEY_ID + "). Put the owner's real public key in first (desktop/RELEASING.md, 'Update key').");
 }
-const allUpdaters = (version) => L.allArtefacts(CI_CONFIG, version);
-const allDownloads = (version) => Object.entries(CI_CONFIG.hosts).flatMap(([name, h]) => L.downloadArtefacts(name, version, h.arch));
+const allUpdaters = (version) => L.signedArtefacts(CI_CONFIG, version);
+// download only: the .dmg (downloadArtefacts) and Byx Setup (artefacts() marks it downloadOnly; the Windows job builds it, release.yml "build Byx Setup")
+const allDownloads = (version) => [...L.allArtefacts(CI_CONFIG, version).filter((a) => a.downloadOnly),
+  ...Object.entries(CI_CONFIG.hosts).flatMap(([name, h]) => L.downloadArtefacts(name, version, h.arch))];
 /** Every file a release holds besides SHA256SUMS: the updater files, their .sig, and the download-only installers. */
 const releaseNames = (version) => [...allUpdaters(version).flatMap((a) => [a.name, a.name + ".sig"]), ...allDownloads(version).map((a) => a.name)];
 
@@ -147,6 +149,13 @@ function stage(ctx, { osName, bundles, outDir, version }) {
   if (!h) throw new Error("--os must be one of " + Object.keys(CI_CONFIG.hosts).join(", "));
   fs.mkdirSync(outDir, { recursive: true });
   for (const a of L.artefacts(osName, version, h.arch)) {
+    // Byx Setup is no bundle: Cargo writes it to target/release (desktop/setup shares the app's target folder), beside bundle/
+    if (a.downloadOnly) {
+      const src = path.join(bundles, "..", "byx-setup.exe");
+      if (!fs.existsSync(src)) throw new Error("no byx-setup.exe beside " + bundles + ": did the build Byx Setup step run?");
+      fs.copyFileSync(src, path.join(outDir, a.name));
+      continue;
+    }
     // macOS: the bundler's own .app.tar.gz (createUpdaterArtifacts), already signed
     const src = one(bundles, a.dir, a.tarApp ? a.match + ".tar.gz" : a.match), out = path.join(outDir, a.name);
     if (a.repackXz) {
