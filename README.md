@@ -198,7 +198,7 @@ The other pages are current: [docs/accounts.md](docs/accounts.md), [docs/codex.m
 
 I built Byx for myself, so that my own Claude Code chats, on more than one subscription, are never further away than my phone. It felt like a shame to leave it in a drawer, so here it is, in case it is useful to you too. It is MIT licensed, with no company behind it and no paid tier.
 
-It is a spare-time project, so things move when I have time and there are no response-time promises. I may say no to things that do not fit (see [CONTRIBUTING.md](CONTRIBUTING.md)). Windows is the main platform; Linux ([docs/linux.md](docs/linux.md)) and macOS ([docs/macos.md](docs/macos.md)) run it as a service. There is no CI in this repository, so run the tests yourself. [CHANGELOG.md](CHANGELOG.md) has the current version and what changed.
+It is a spare-time project, so things move when I have time and there are no response-time promises. I may say no to things that do not fit (see [CONTRIBUTING.md](CONTRIBUTING.md)). Windows is the main platform; Linux ([docs/linux.md](docs/linux.md)) and macOS ([docs/macos.md](docs/macos.md)) run it as a service. CI tests every pull request on all three; please run the tests yourself too. [CHANGELOG.md](CHANGELOG.md) has the current version and what changed.
 
 ## Development
 

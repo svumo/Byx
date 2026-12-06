@@ -1,0 +1,125 @@
+# Byx Desktop's hosted release (desktop/RELEASING.md, "Hosted release"; the checks live in scripts/release/ci.js).
+#   A pushed tag v*: build the installers and make a DRAFT release. The update feed is not touched.
+#   Run by hand (workflow_dispatch) with a version, after the smoke test: promote it (publish the draft, upload latest.json to desktop-updates).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to promote, without the v (its draft release must exist and have passed the smoke test)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name == 'push' && github.ref || 'promote' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows
+            runner: windows-latest
+            bundles: nsis
+          - os: linux
+            runner: ubuntu-22.04 # the oldest target, so the packages run on older glibc
+            bundles: deb,rpm
+          - os: macos
+            runner: macos-latest # arm64
+            bundles: app,dmg
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24 # this node is the one bundled
+      - run: node scripts/release/ci.js version --tag "$GITHUB_REF_NAME"
+      - name: Tauri build packages (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev libdbus-1-dev file
+      - run: npm ci --prefix desktop
+      # assemble runs without the signing key; on macOS it ad-hoc signs the native files, and tauri.macos.conf.json ad-hoc signs the .app
+      - run: node desktop/scripts/assemble.js
+      - name: tauri build
+        working-directory: desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles ${{ matrix.bundles }} --config '{"bundle":{"createUpdaterArtifacts":true}}'
+      # The place for Windows code signing once SignPath is set up. It does nothing today: the installer ships unsigned. When it is wired, signing
+      # changes the installer, so it must also redo the update signature.
+      - name: sign-windows
+        if: matrix.os == 'windows' && vars.SIGNPATH_ENABLED == 'true'
+        run: echo "::warning::SIGNPATH_ENABLED is set but SignPath is not wired yet; the installer is unsigned"
+      - name: stage the release files
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }} # the repacked .deb is signed again
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/release/ci.js stage --os ${{ matrix.os }} --bundles desktop/src-tauri/target/release/bundle --out release-out --version "${GITHUB_REF_NAME#v}"
+      - name: smoke (macOS, the bundled engine without the window)
+        if: matrix.os == 'macos'
+        run: node scripts/release/ci.js smoke --resources "desktop/src-tauri/target/release/bundle/macos/Byx Desktop.app/Contents/Resources" --timeout 60000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.os }}
+          path: release-out/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: build-*
+          path: downloaded
+      - run: node scripts/release/ci.js collect --in downloaded --out release-out --version "${GITHUB_REF_NAME#v}"
+      - name: make the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/ci.js draft --out release-out --version "${GITHUB_REF_NAME#v}"
+
+  promote:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v${{ inputs.version }} # the tools and the update pubkey the release was built with
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: promote
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }} # passed as data, never pasted into the script
+        run: node scripts/release/ci.js promote --version "$VERSION"

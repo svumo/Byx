@@ -41,7 +41,7 @@ test("nothing that must stay cut came back inside the restored files", () => {
   const bad = [];
   for (const p of [...SERVER_MODULES, ...WEB_MODULES]) { const src = read(p); for (const [re, name] of FORBIDDEN) if (re.test(src)) bad.push(p + " mentions " + name); }
   assert.deepEqual(bad, []);
-  for (const p of ["workflow", "usage.js", "terminal-guard.js", "v2/term-swap.js", ".github/workflows"]) assert.equal(fs.existsSync(path.join(root, p)), false, p + " stays cut");
+  for (const p of ["workflow", "usage.js", "terminal-guard.js", "v2/term-swap.js"]) assert.equal(fs.existsSync(path.join(root, p)), false, p + " stays cut");
 });
 
 test("the custom provider presets have no local proxy", () => {

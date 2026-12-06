@@ -6,12 +6,25 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path");
 const root = path.join(__dirname, "..");
 
-const GONE = ["workflow", "usage.js", "accounts-pool.js", "accountpool.js", "browsers.js", ".github/workflows",
+const GONE = ["workflow", "usage.js", "accounts-pool.js", "accountpool.js", "browsers.js",
   "terminal-guard.js", "terminal-move.js", "v2/term-guard.js", "v2/term-swap.js", "scripts/deploy.ps1", "scripts/panic.ps1", "import-host.js", "ci-clean.js"];
 
 test("the cut files and folders do not exist", () => {
   for (const p of GONE) assert.equal(fs.existsSync(path.join(root, p)), false, p + " must not exist in this build");
   assert.equal(fs.readdirSync(root).some((f) => /^accounts?-?pool/i.test(f)), false, "no account pool file at the top level");
+});
+
+// The repo's own CI (docs/adr/0001-public-ci-and-release.md) builds, tests and releases code, and nothing else: exactly these three workflows, none that
+// starts on its own (no schedule, no chain from another run or an outside call), and none that so much as names an AI CLI.
+const WORKFLOWS = ["codeql.yml", "release.yml", "test.yml"];
+test(".github/workflows holds exactly the CI, release and CodeQL workflows: nothing scheduled or chained, no AI CLI", () => {
+  const dir = path.join(root, ".github", "workflows");
+  assert.deepEqual(fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [], WORKFLOWS);
+  for (const f of WORKFLOWS) {
+    const yml = fs.readFileSync(path.join(dir, f), "utf8").replace(/^\s*#.*$/gm, "");
+    assert.doesNotMatch(yml, /\bschedule["']?\s*:|workflow_run|repository_dispatch/, f + " must start only from a pull request, a push, a tag or by hand");
+    assert.doesNotMatch(yml, /claude|codex|copilot|anthropic|openai/i, f + " must not run (or fetch) an AI CLI");
+  }
 });
 
 // every .js / .mjs under the root, v2/ and web/src (not node_modules, tests, vendored or built files)

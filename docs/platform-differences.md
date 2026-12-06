@@ -53,6 +53,9 @@ Skipped with the reason in the test output; they run on Linux and macOS: the tes
 
 ## Byx Desktop
 
+- **Release builds.** Published macOS builds are Apple Silicon (arm64) only and come from CI (`.github/workflows/release.yml`), ad-hoc signed; there is no
+  universal or Intel build from CI. Windows (x64, unsigned) and Linux (x86_64 .deb and .rpm, built on Ubuntu 22.04) come from the same run.
+
 - `CLAUDE_CONFIG_DIR`, `COPILOT_HOME` and `CODEX_HOME` reach Byx Desktop's engine on every OS ([accounts.md](accounts.md#byx-desktop-keeps-your-login-folder-variables)). On Windows
   and Linux it sees what the desktop session has; on macOS an app started from Finder or the Dock sees them only when they are set with `launchctl setenv`,
   not in a shell rc file.

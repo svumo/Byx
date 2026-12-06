@@ -221,13 +221,13 @@ test("start at login (spec 4.4): the official autostart plugin starting Byx with
 test("updates: the fixed desktop-updates feed over https, signature and signed version required, no downgrades, no updater API for the window", () => {
   const u = conf.plugins.updater;
   const L = require("../scripts/release/lib");
-  assert.deepEqual(u.endpoints, ["https://github.com/svumo/releases-repo/releases/download/desktop-updates/latest.json"]);
-  assert.deepEqual(u.endpoints, [L.updatesUrl("svumo/releases-repo")], "the release scripts publish where the app looks");
+  assert.deepEqual(u.endpoints, ["https://github.com/svumo/Byx/releases/download/desktop-updates/latest.json"]);
+  assert.deepEqual(u.endpoints, [L.updatesUrl(L.PUBLIC_REPO)], "the release scripts publish where the app looks");
   assert.equal(u.requireSignedVersion, true, "a signature must name the version latest.json announces (no old artefact under a new number)");
   for (const k of ["allowDowngrades", "dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts", "dangerousAcceptInvalidHostnames"]) assert.equal(u[k], undefined, k);
   assert.equal(u.windows.installMode, "passive");
   assert.ok(!JSON.stringify(cap).includes("updater"), "the window gets no updater:* permission (spec 4: checks run from Rust only)");
-  assert.equal(conf.bundle.createUpdaterArtifacts, false, "build hosts never hold the update key: artefacts are signed by scripts/release/release.js sign");
+  assert.equal(conf.bundle.createUpdaterArtifacts, false, "off in the repo: local builds are signed by scripts/release/release.js sign; the hosted release turns it on with --config");
   assert.deepEqual(conf.bundle.linux.rpm.compression, { type: "xz", level: 9 });
   assert.match(rust("main.rs"), /tauri_plugin_updater::Builder::new\(\)\.build\(\)/);
   assert.match(rust("update.rs"), /policy::offer_is_newer\(&installed, &update\.version\)/, "the shell's own no-downgrade check runs before the download");
@@ -281,7 +281,7 @@ test("a chat's BROWSER and its marker reach the chat's CLI; only the relayed for
 test("macOS: the .app is ad-hoc signed for 13.5 and up (the bundled node's minimum), the native parts are signed, and launchd's bare PATH is filled in", () => {
   const mac = JSON.parse(fs.readFileSync(path.join(tauri, "tauri.macos.conf.json"), "utf8"));
   assert.deepEqual(Object.keys(mac).filter((k) => k !== "$schema"), ["bundle"], "the macOS file only changes how the bundle is made");
-  assert.deepEqual(mac.bundle.targets, ["app"]);
+  assert.deepEqual(mac.bundle.targets, ["app", "dmg"], "the .app is what updates; the .dmg is for a first install");
   assert.equal(mac.bundle.macOS.signingIdentity, "-", "ad-hoc until Developer ID (spec 11)");
   assert.equal(mac.bundle.macOS.minimumSystemVersion, "13.5");
   assert.equal(JSON.stringify(mac).match(/https?:\/\/(?!schema\.tauri\.app)[^"\s]*/), null, "no remote URL");

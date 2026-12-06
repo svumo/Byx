@@ -10,6 +10,8 @@ const crypto = require("crypto"), fs = require("fs"), path = require("path");
 const repoRoot = path.resolve(__dirname, "..", "..");
 const LOCAL_CONFIG = path.join(__dirname, "release.local.json");
 const UPDATES_TAG = "desktop-updates";
+/** The public source repo: its Releases hold the installers and the desktop-updates feed (docs/adr/0001-public-ci-and-release.md). */
+const PUBLIC_REPO = "svumo/Byx";
 const OSES = ["windows", "linux", "macos"];
 const ARCHES = ["x86_64", "aarch64"];
 
@@ -73,10 +75,10 @@ function checkConfig(c) {
   const bad = (m) => { throw new Error("release config: " + m); };
   if (!c || typeof c !== "object") bad("not an object");
   if (!/^[\w.-]+\/[\w.-]+$/.test(c.repo || "")) bad('"repo" must be owner/name');
-  // "repo" is where releases are published and the app reads updates from: a PUBLIC releases-only repo (the updater reads Releases without a
-  // token). The source repo stays private, so it can never be the feed.
+  // "repo" is where releases are published and the app reads updates from. It must be public (the updater reads Releases without a token): the
+  // public source repo itself, or a releases-only repo. Any other source repo (a private fork) can never be the feed.
   const src = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(typeof c.gitUrl === "string" ? c.gitUrl : "");
-  if (src && src[1].toLowerCase() === c.repo.toLowerCase()) bad('"repo" must be the public releases-only repo (for example svumo/releases-repo), not the source repo in "gitUrl"');
+  if (src && src[1].toLowerCase() === c.repo.toLowerCase() && c.repo.toLowerCase() !== PUBLIC_REPO.toLowerCase()) bad('"repo" must be ' + PUBLIC_REPO + ' or a public releases-only repo, not another source repo named in "gitUrl"');
   // where the build hosts clone from: the repo itself, or a mirror or git bundle on the hosts (an absolute path), never something a shell would read twice
   if (typeof c.gitUrl !== "string" || !/^(https:\/\/|git@|ssh:\/\/|\/|[A-Za-z]:[\\/])/.test(c.gitUrl) || /["'$`;&|<>\s]/.test(c.gitUrl)) bad('"gitUrl" must be an https or ssh git URL or an absolute path, without spaces or quotes');
   if (!c.hosts || typeof c.hosts !== "object" || !Object.keys(c.hosts).length) bad('"hosts" must name at least one build host');
@@ -110,6 +112,14 @@ function artefacts(os, version, arch = "x86_64") {
   if (os === "macos") return [{ os, dir: "macos", match: "*.app", name: "byx-desktop_" + version + "_" + arch + ".app.tar.gz", keys: ["darwin-" + arch + "-app", "darwin-" + arch], tarApp: true }];
   throw new Error("unknown OS " + os);
 }
+/** Installers that are only downloaded by hand: no .sig, no latest.json key (the updater never reads them). macOS: the .dmg for a first install. */
+function downloadArtefacts(os, version, arch = "x86_64") {
+  if (!OSES.includes(os)) throw new Error("unknown OS " + os);
+  if (os !== "macos") return [];
+  return [{ os, dir: "dmg", match: "*_" + version + "_" + (arch === "x86_64" ? "x64" : arch) + ".dmg", name: "byx-desktop_" + version + "_" + arch + ".dmg" }];
+}
+/** SHA256SUMS: one "<sha256>  <name>" line per file, sorted by name. files: name -> its bytes. */
+const sha256sums = (files) => Object.keys(files).sort().map((n) => crypto.createHash("sha256").update(files[n]).digest("hex") + "  " + n + "\n").join("");
 const allArtefacts = (cfg, version) => Object.entries(cfg.hosts).flatMap(([os, h]) => artefacts(os, version, h.arch));
 const assetUrl = (repo, version, name) => "https://github.com/" + repo + "/releases/download/v" + version + "/" + name;
 const updatesUrl = (repo) => "https://github.com/" + repo + "/releases/download/" + UPDATES_TAG + "/latest.json";
@@ -296,7 +306,7 @@ const TEST_KEY_ID = "5DC3A2059B6E7E21";
 const usesTestKey = (conf) => keyId(conf.plugins.updater.pubkey) === TEST_KEY_ID;
 
 module.exports = {
-  repoRoot, LOCAL_CONFIG, UPDATES_TAG, OSES, TEST_KEY_ID, tauriConfPath,
+  repoRoot, LOCAL_CONFIG, UPDATES_TAG, PUBLIC_REPO, downloadArtefacts, sha256sums, OSES, TEST_KEY_ID, tauriConfPath,
   parseVersion, compareVersions, isNewer, versionBelow, loadConfig, checkConfig, artefacts, allArtefacts, assetUrl, updatesUrl,
   buildManifest, manifestProblems, verifyUpdateSignature, keyId, readTauriConf, usesTestKey,
   jobDir, buildScript, sshArgv, scpRemote, cleanupScript, smokeFeed,
