@@ -44,7 +44,7 @@ export function openFolderPicker({ projects, recent, current, onPick, projectsOn
   let picked = current || "", rows = [], adding = false;
   const addable = projectsOnly && typeof onAdd === "function";
   const err = h("p", { class: "fp-note fp-err", role: "status", hidden: true });
-  const search = h("input", { class: "field fp-q", type: "search", name: "folder", autocomplete: "off", spellcheck: "false", placeholder: projectsOnly ? (addable ? "Search projects, or type a repo's path to add it" : "Search projects") : "Search projects, or type a folder path", "aria-label": projectsOnly ? "Search projects" : "Search projects or type a path" });
+  const search = h("input", { class: "field fp-q", type: "search", name: "folder", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false", placeholder: projectsOnly ? (addable ? "Search projects, or type a repo's path to add it" : "Search projects") : "Search projects, or type a folder path", "aria-label": projectsOnly ? "Search projects" : "Search projects or type a path" });
   const list = h("div", { class: "fpl", role: "listbox", "aria-label": "Folders" });
   const useBtn = button("Use this folder", { variant: "primary" });
 

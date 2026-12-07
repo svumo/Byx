@@ -564,6 +564,19 @@ test("plan approval is found on the screen without a hook, shows the plan from E
   await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 1 }, "v2_term_ack"); assert.deepEqual(r.calls.write.at(-1), ["t1", "1"]);
 });
 
+test("plan approval: 'Tell Claude what to change' with a note presses 3, waits for the cursor to reach the feedback field, types the text and presses Enter; a bare click only presses the digit", async () => {
+  const base = screenRows("plan-ready-to-code.txt"), at3 = base.map((l) => l.replace(/^(\s*)❯ 1\./, "$1  1.").replace(/^(\s*)3\./, "$1❯ 3."));
+  let r; r = rig({ screen: () => (r && r.calls.write.some((w) => w[1] === "3") ? at3 : base), formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 200, typeMs: 1 } });
+  r.sync(); r.sync(); assert.equal(sumOf(r).needs.kind, "plan");
+  const [ack] = await r.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 3, note: "keep it to one file\nplease" }, "v2_term_ack"); assert.equal(ack.n, 3);
+  assert.deepEqual(r.calls.write.slice(-3).map((w) => w[1]), ["3", "keep it to one file please", "\r"]);
+  const r2 = rig({ screen: () => base, formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 200, typeMs: 1 } }); r2.sync(); r2.sync();
+  await r2.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 2 }, "v2_term_ack"); assert.deepEqual(r2.calls.write.map((w) => w[1]), ["2"], "no note: just the digit");
+  const r3 = rig({ screen: () => base, formHoldMs: 0, formOpts: { pollMs: 1, timeoutMs: 20, typeMs: 1 } }); r3.sync(); r3.sync();
+  const [e] = await r3.ask({ type: "v2_term_answer", id: "t1", choice: "option", n: 3, note: "x" }, "v2_term_error"); assert.equal(e.code, "no_prompt");
+  assert.deepEqual(r3.calls.write.map((w) => w[1]), ["3"], "the screen did not follow: nothing is typed");
+});
+
 test("the multi-question review page is a card of its own, with the answers read back", () => {
   const r = rig({ screen: () => screenRows("review-answers.txt") }); r.sync(); r.sync();
   const n = sumOf(r).needs; assert.equal(n.kind, "review"); assert.deepEqual(n.review.answers.map((a) => a.answer), ["Red", "Large"]); assert.deepEqual(n.options.map((o) => o.choice), ["allow_once", "deny"]);
@@ -860,7 +873,9 @@ test("mode chip while Claude works: Shift+Tab until the footer shows the wanted 
   const w0 = r.terms.write; r.terms.write = (id, d, o) => { if (d === "\x1b[Z") { at = (at + 1) % cycle.length; return true; } return w0(id, d, o); };
   r.t1.status = "busy"; r.sync();
   let m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_ack"); assert.equal(m[0].queued, true);
-  assert.ok(await until(() => cycle[at] === "plan"), "cycled to plan"); await new Promise((x) => setTimeout(x, 60)); assert.equal(cycle[at], "plan", "and stopped there"); assert.equal(r.calls.kill.length, 0, "no restart");
+  assert.ok(await until(() => cycle[at] === "plan"), "cycled to plan");
+  // The switch is over only once the footer has been read again (twice) and the mode noted; until then the terminal is busy changing and a Bypass pick would leave the question open
+  assert.ok(await until(() => r.calls.note.some((c) => c[1] === "plan")), "the switch finished"); await new Promise((x) => setTimeout(x, 60)); assert.equal(cycle[at], "plan", "and stopped there"); assert.equal(r.calls.kill.length, 0, "no restart");
   r.t1.status = "idle"; r.sync(); await new Promise((x) => setTimeout(x, 80)); assert.equal(r.calls.kill.length, 0, "nothing owed once idle");
   // Claude asks to run Bash; the person picks Bypass instead of answering: the request is allowed, then the mode goes in live once Claude carries on
   r.t1.status = "busy"; r.t1.permReq = { rid: "aaaaaa", at: Date.now(), tool: "Bash", label: "npm test", preview: '{"command":"npm test"}', canAlways: false }; r.t1.needsInput = { type: "permission_hook", hook: true, message: "Allow Bash: npm test?", at: Date.now() }; r.sync();

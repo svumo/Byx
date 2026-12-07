@@ -100,12 +100,15 @@ export function openExternal(url, win = globalThis) {
 export const isFirstRun = (mode, sessions) => firstRunOn(mode) && !(sessions || []).some(Boolean);
 
 /**
- * One row of the short list (New chat after the first run): { title, sub, found }. accounts: [{ kind }] (the account table), counted for a found CLI.
+ * One row of the short list (New chat after the first run): { title, sub, found, state }. accounts: [{ kind, who, signedIn }] (the account table), counted for a found CLI.
  * Found: "claude · 2.4.1 · 3 accounts"; not found: "codex · not found" (the row then offers How to install).
+ * state: "missing" (not found), "ready" (an account of its kind says who it is signed in as, or signedIn where there is no email to show (Codex, a routed Claude folder),
+ * or for claude there is a provider, kind "api"), else "signin".
  */
 export function cliLine(card, accounts = []) {
   if (!card) return null;
-  const n = card.found ? (accounts || []).filter((a) => a && (a.kind === card.kind || (card.kind === "claude" && a.kind === "api"))).length : 0;
+  const own = card.found ? (accounts || []).filter((a) => a && (a.kind === card.kind || (card.kind === "claude" && a.kind === "api"))) : [];
+  const n = own.length, state = !card.found ? "missing" : own.some((a) => a.kind === "api" || a.who || a.signedIn === true) ? "ready" : "signin";
   const parts = card.found ? [card.bin, card.version || "version not known", n ? n + (n === 1 ? " account" : " accounts") : ""] : [card.bin, "not found"];
-  return { title: card.name, sub: parts.filter(Boolean).join(" · "), found: card.found };
+  return { title: card.name, sub: parts.filter(Boolean).join(" · "), found: card.found, state };
 }

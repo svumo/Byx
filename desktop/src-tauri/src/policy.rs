@@ -1,14 +1,14 @@
 //! The shell's pure rules: the restart budget, reading the engine's ready line, the engine's node flags, the navigation lock, the links that may open in the
 //! system browser, the commands the window may call, which log lines are kept, the console's hand-off script, the shell's own engine connection (the WS
 //! ticket request and answer, the v2_notify message, the engine's Sync token ask), what Quit asks, a chat's browser open, the no-downgrade rule for updates,
-//! and how a Linux update package is installed.
+//! how a Linux update package is installed, and how far the interface is zoomed for the size of the screen a window is on.
 //! Kept apart from the window and the engine so `cargo test` checks them on any machine.
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// Byx Desktop's data folder name under the OS app-data folder on Windows and macOS (Linux: byx-desktop). Not "Byx": a Server's %LOCALAPPDATA%\byx is
 /// the same folder there, since Windows names are case-blind.
-#[cfg_attr(all(unix, not(target_os = "macos")), allow(dead_code))]
+#[cfg(any(test, windows, target_os = "macos"))]
 pub const DATA_DIR_NAME: &str = "Byx Desktop";
 
 /// The line the shell writes to the engine's stdin before EOF on a confirmed Quit only (engine.rs Engine::quit): the engine then stops its chats,
@@ -90,10 +90,12 @@ pub fn is_app_url(scheme: &str, host: Option<&str>) -> bool {
     matches!((scheme, host), ("tauri", Some("localhost")) | ("http", Some("tauri.localhost")) | ("https", Some("tauri.localhost")))
 }
 
-/// The commands the window may call (spec 6: one allow-list). build.rs generates a permission for each (AppManifest::commands), the main capability grants
+/// The commands the window may call (spec 6: one allow-list). Debug and test builds only: it is what the copies are checked against (main.rs
+/// check_command_list, the capability test below); a release build enforces the list through the permissions made at build time. build.rs generates a permission for each (AppManifest::commands), the main capability grants
 /// exactly these, and the isolation app (desktop/isolation) passes no other command name on. main.rs registers the same set.
 /// open_notify_settings: Settings › Notifications' button that opens the OS's own notification settings (notify_settings_url; a fixed address, no argument).
 /// The last six are the Linked Servers' (linked.rs): the list, pairing, its status, a 15-minute token, the 30-day re-confirm, unlink.
+#[cfg(any(debug_assertions, test))]
 pub const COMMANDS: [&str; 12] = ["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control", "open_notify_settings", "server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink"];
 
 /// What the window's own title bar may ask of its window (window_control; the window has no OS frame): the three buttons and dragging. Nothing else.
@@ -163,12 +165,14 @@ pub fn keep_in_log(line: &str) -> bool {
 /// the CLIs' own folders (~/.local/bin), Homebrew (arm64, then Intel) and MacPorts, as the Server's launchd agent has them (src/service/launchd.ts
 /// servicePathDarwin). The engine finds claude, codex, copilot and tmux on this PATH, and the chats inherit it. An npm global folder elsewhere (nvm,
 /// a custom prefix) comes from the login shell's PATH, read once at start (engine.rs login_shell_path, login_path_from_output below).
+#[cfg(any(test, target_os = "macos"))]
 pub const MAC_EXTRA_PATH: [&str; 5] = ["~/.local/bin", "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/opt/local/bin"];
 
 /// The engine's PATH on macOS: the inherited entries other than the system folders, in their order (started from a terminal they are the person's own,
 /// and they win); then each of MAC_EXTRA_PATH they lack, ahead of the system folders (so Homebrew's tools come before /usr/bin's, as on the Server's
 /// launchd agent); then the bundled node's folder `node_dir`, last, so CLIs started with `#!/usr/bin/env node` run when no other node is found.
 /// Empty entries are dropped (an empty entry means the current folder).
+#[cfg(any(test, target_os = "macos"))]
 pub fn mac_path(home: &str, inherited: &str, node_dir: &str) -> String {
     const SYSTEM: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
     let mut out: Vec<String> = Vec::new();
@@ -182,11 +186,14 @@ pub fn mac_path(home: &str, inherited: &str, node_dir: &str) -> String {
 
 /// What the login shell runs to print its PATH between two marks (rc files may print their own lines around it). printenv, not "$PATH": fish keeps
 /// PATH as a list and would join it with spaces, but exports it with colons. sh, bash, zsh and fish all read this line.
+#[cfg(any(test, target_os = "macos"))]
 pub const LOGIN_PATH_SCRIPT: &str = "printf '__BYX_PATH__'; /usr/bin/printenv PATH; printf '__BYX_PATH__'";
+#[cfg(any(test, target_os = "macos"))]
 const LOGIN_PATH_MARK: &str = "__BYX_PATH__";
 
 /// The PATH out of the login shell's output: the text between the first two marks, absolute entries only (an empty or relative entry would mean
 /// the current folder). None when the marks are missing or nothing absolute is left.
+#[cfg(any(test, target_os = "macos"))]
 pub fn login_path_from_output(out: &str) -> Option<String> {
     let start = out.find(LOGIN_PATH_MARK)? + LOGIN_PATH_MARK.len();
     let rest = &out[start..];
@@ -197,8 +204,14 @@ pub fn login_path_from_output(out: &str) -> Option<String> {
 
 /// A macOS app's launchd environment has no locale, so the chats' terminals would not be UTF-8: the engine gets LANG=en_US.UTF-8 (as the Server's
 /// launchd agent does) unless the person's environment names a locale already.
+#[cfg(any(test, target_os = "macos"))]
 pub fn mac_needs_lang(lang: Option<&str>, lc_all: Option<&str>, lc_ctype: Option<&str>) -> bool {
     [lang, lc_all, lc_ctype].iter().all(|v| v.map_or(true, |s| s.trim().is_empty()))
+}
+
+/// The words for a file step that failed at start: what was tried, the full path, then the OS's own error. A bare "Permission denied" names neither.
+pub fn fs_context(action: &str, path: &std::path::Path, err: impl std::fmt::Display) -> String {
+    format!("{action} {}: {err}", path.display())
 }
 
 /// Lowercase hex, for the per-launch secret.
@@ -219,6 +232,16 @@ pub fn init_script(port: u16, secret: &str) -> String {
         "(function(){{var o=location.origin;if(o!==\"http://tauri.localhost\"&&o!==\"https://tauri.localhost\"&&o!==\"tauri://localhost\")return;\
 Object.defineProperty(window,\"__BYX_DESKTOP__\",{{value:{cfg},configurable:true,writable:true,enumerable:false}});}})();"
     )
+}
+
+/// BYX_DESKTOP_DEMO_PORT (debug builds only, main.rs): the port of a fake server (test/fixtures/v2-term/fake-server.js with BYX_FAKE_DEMO=1) that the window talks to instead of an
+/// engine of its own, for the README's Byx Desktop pictures. A plain decimal port number from 1 to 65535 and nothing else: no host (the address is always 127.0.0.1), no sign, no 0.
+/// Not compiled into a release build, so a release build has no such override at all.
+#[cfg(any(debug_assertions, test))]
+pub fn demo_port(raw: &str) -> Option<u16> {
+    let t = raw.trim();
+    if t.is_empty() || !t.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    t.parse::<u16>().ok().filter(|p| *p != 0)
 }
 
 /// The request for a one-time WebSocket ticket (local-auth.js): POST /api/local/ws-ticket with the exact Host, the app Origin and the launch secret.
@@ -295,6 +318,7 @@ pub fn quit_question(running: Option<u32>, engine_up: bool, windows: bool) -> Op
 /// (engine.rs), so a CLI that opens a page (a sign-in) starts it with the address as its only argument and the marker in its environment. That copy
 /// starts this program again as `OPEN_ARG <address>` (Relay), whose single-instance hand-off gives the address to the running shell; the shell opens
 /// it (main.rs), outside the engine's job object, so the browser does not end with the engine. Without the marker a one-argument start is the app.
+#[cfg(any(test, windows))]
 #[derive(Debug, PartialEq)]
 pub enum Start<'a> {
     /// The app itself (no argument, --tray, a launch that does not come from a chat, ...).
@@ -315,17 +339,21 @@ pub enum Start<'a> {
 
 /// Set beside BROWSER on the engine (and so on its chats): a start of this program that has it comes from a chat's browser open. Not BYX_-prefixed:
 /// child-env.js drops every BYX_ name from a chat's environment, and this one must reach the chat's CLI.
+#[cfg(windows)]
 pub const CHAT_MARKER: &str = "BYXDESKTOP_CHAT_BROWSER";
 /// The first argument of the relayed start that carries a chat's address to the running shell.
+#[cfg(any(test, windows))]
 pub const OPEN_ARG: &str = "--open-from-chat";
 
 /// Longest address the browser open takes (a sign-in address with its state and challenge is well under 4 KB).
+#[cfg(any(test, windows))]
 pub const URL_MAX: usize = 16 * 1024;
 
 /// Reads the shell's arguments (without the program name); `from_chat` says whether CHAT_MARKER is set. The running shell opens an address only
 /// from `OPEN_ARG <address>`. A chat's one argument (marker set) is relayed when it is an address, opened in place when it is another target
 /// (OpenHere). An address is one (one pair of quotes around it is dropped) that is http: or https: with a host, at most URL_MAX long, with no space,
 /// quote or control character; the shell hands it to ShellExecute as the file to open, never to a command line. Every other start is the app.
+#[cfg(any(test, windows))]
 pub fn start_kind(args: &[String], from_chat: bool) -> Start<'_> {
     if let [flag, a] = args {
         if flag == OPEN_ARG {
@@ -344,11 +372,13 @@ pub fn start_kind(args: &[String], from_chat: bool) -> Start<'_> {
     }
 }
 
+#[cfg(any(test, windows))]
 fn unquote(a: &str) -> &str {
     a.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(a)
 }
 
 /// None: not an http(s) argument. Some(Ok): a plain address. Some(Err): http(s), but not plain.
+#[cfg(any(test, windows))]
 fn address(a: &str) -> Option<Result<&str, ()>> {
     let a = unquote(a);
     let lower = a.get(..8).unwrap_or(a).to_ascii_lowercase();
@@ -401,6 +431,7 @@ pub fn sync_reply(n: &SyncNeed, r: Result<(String, u64), (String, String)>) -> S
 
 /// How a Linux update is installed (spec 11: .deb and .rpm, updated in-app behind a polkit prompt): the package tool for the format this copy was
 /// installed as, run by pkexec as root after the polkit password prompt.
+#[cfg(any(test, target_os = "linux"))]
 #[derive(Debug, PartialEq)]
 pub struct LinuxInstall {
     /// The package tool, a full path (pkexec shows it in its prompt; never looked up on the person's PATH).
@@ -413,6 +444,7 @@ pub struct LinuxInstall {
 /// The Linux install for an update: `bundle` is the format the bundler marked this binary as ("deb" or "rpm"; None for an unpackaged build or an
 /// AppImage), and the downloaded bytes must be a package of that same format. Anything else is refused with the reason, before the engine is stopped,
 /// and the person installs the new version by hand. Only pkexec (polkit) is used: no password typed into a Byx dialog, no sudo.
+#[cfg(any(test, target_os = "linux"))]
 pub fn linux_install(bundle: Option<&str>, bytes: &[u8]) -> Result<LinuxInstall, String> {
     const DEB: &[u8] = b"!<arch>\ndebian-binary";
     const RPM: &[u8] = &[0xed, 0xab, 0xee, 0xdb];
@@ -426,6 +458,7 @@ pub fn linux_install(bundle: Option<&str>, bytes: &[u8]) -> Result<LinuxInstall,
 
 /// What pkexec's exit status means for an update install (126: the password prompt was dismissed, 127: not allowed, or no polkit agent is running;
 /// anything else is the package tool's own failure, after which dpkg may have unpacked the new files without configuring them).
+#[cfg(any(test, target_os = "linux"))]
 pub fn pkexec_failure(code: Option<i32>) -> String {
     match code {
         Some(126) => "the administrator password prompt was cancelled".into(),
@@ -440,9 +473,83 @@ pub fn backoff(fails: u32) -> Duration {
     Duration::from_millis(500u64.saturating_mul(1u64 << fails.min(6)).min(30_000))
 }
 
+/// The screen size, in physical pixels, that asks for no extra size: 1920x1080.
+pub const SCALE_BASE_WIDTH: f64 = 1920.0;
+pub const SCALE_BASE_HEIGHT: f64 = 1080.0;
+/// The largest fit that counts: a 4K screen, twice the base size. Anything larger gets no bigger total size.
+pub const SCALE_FIT_MAX: f64 = 2.0;
+/// The share of the fit above 1 that becomes size. All of it would give a larger screen exactly the 1080p layout, which is too big; with 0.75 a
+/// 2560x1440 screen gets a total of 1.25, so it still fits a little more than 1080p. The largest total is then 1.75.
+pub const SCALE_GROWTH: f64 = 0.75;
+
+/// How much the interface is zoomed on a screen (main.rs fit_scale, Windows): `width` and `height` are the physical size of the monitor the window
+/// is on, `factor` that monitor's scale factor (Windows' display scaling). The window's own size plays no part, so Byx is the same size maximized or
+/// not. The fit is the smaller of the two ratios of the monitor's size to the base size, kept between 1 and SCALE_FIT_MAX; the total size wanted,
+/// Windows' scaling included, is 1 plus SCALE_GROWTH of the fit above 1. The zoom is that total with Windows' scaling taken off, so it is never
+/// counted twice, and never below 1, so nothing is smaller than Windows asks for. None for a size or factor that says nothing: the zoom is then
+/// left as it is.
+pub fn ui_scale(width: u32, height: u32, factor: f64) -> Option<f64> {
+    if width == 0 || height == 0 || !factor.is_finite() || factor <= 0.0 { return None; }
+    let fit = (f64::from(width) / SCALE_BASE_WIDTH).min(f64::from(height) / SCALE_BASE_HEIGHT).clamp(1.0, SCALE_FIT_MAX);
+    let total = 1.0 + (fit - 1.0) * SCALE_GROWTH;
+    Some((total / factor).max(1.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_interface_grows_with_a_screen_larger_than_1080p() {
+        let near = |w: u32, h: u32, factor: f64, want: f64| {
+            let got = ui_scale(w, h, factor).expect("a scale");
+            assert!((got - want).abs() < 0.001, "{w}x{h} at {factor}: {got}, not {want}");
+        };
+        near(1920, 1080, 1.0, 1.0);
+        near(1920, 1080, 1.25, 1.0);
+        near(2560, 1440, 1.0, 1.25);
+        near(2560, 1440, 1.25, 1.0); // Windows' 125% is already the whole 1.25: not counted twice
+        near(2560, 1440, 1.5, 1.0); // never smaller than Windows asks for
+        near(3440, 1440, 1.0, 1.25); // ultrawide: the height decides
+        near(3840, 2160, 1.0, 1.75);
+        near(3840, 2160, 1.5, 1.1667); // 1.75 in total
+        near(3840, 2160, 2.0, 1.0);
+        // never below 1: a smaller screen
+        near(1366, 768, 1.0, 1.0);
+        // a fit above 2 counts as 2: never above 1.75
+        near(5120, 2880, 1.0, 1.75);
+        near(7680, 4320, 1.0, 1.75);
+    }
+
+    #[test]
+    fn no_scale_change_for_an_empty_screen_size_or_a_broken_scale_factor() {
+        assert_eq!(ui_scale(0, 1080, 1.0), None);
+        assert_eq!(ui_scale(1920, 0, 1.0), None);
+        assert_eq!(ui_scale(0, 0, 1.0), None);
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(ui_scale(2560, 1440, bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_capability_grants_exactly_the_allow_listed_commands() {
+        let cap: serde_json::Value = serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        let mut granted: Vec<String> = cap["permissions"].as_array().unwrap().iter()
+            .map(|p| p.as_str().unwrap().strip_prefix("allow-").expect("only grants of the app's own commands").replace('-', "_"))
+            .collect();
+        granted.sort();
+        let mut commands = COMMANDS.to_vec();
+        commands.sort_unstable();
+        assert_eq!(granted, commands);
+    }
+
+    #[test]
+    fn a_failed_file_step_names_the_action_and_the_full_path() {
+        let path = std::path::Path::new("/srv/Byx Desktop/data/logs");
+        let m = fs_context("could not create the data folder", path, std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert!(m.starts_with("could not create the data folder /srv/Byx Desktop/data/logs: "), "{m}");
+        assert!(m.len() > "could not create the data folder /srv/Byx Desktop/data/logs: ".len(), "the OS's error follows: {m}");
+    }
 
     #[test]
     fn the_isolation_frame_is_the_only_frame_allowed() {
@@ -534,6 +641,13 @@ mod tests {
     #[test]
     fn origin_is_this_platforms_webview_origin() {
         assert_eq!(app_origin(), if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" });
+    }
+
+    #[test]
+    fn demo_port_takes_a_loopback_port_number_and_nothing_else() {
+        assert_eq!(demo_port("8618"), Some(8618));
+        assert_eq!(demo_port("65535"), Some(65535));
+        for bad in ["", "0", "70000", "abc", "127.0.0.1:1", "+8618", "-1", "8618x"] { assert_eq!(demo_port(bad), None, "{bad:?}"); }
     }
 
     #[test]

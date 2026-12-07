@@ -42,7 +42,8 @@ export function sessionProject(session, projects) {
 
 /**
  * Live = the chat's process is up (running, waiting on you, or resting at its prompt): the same test behind the sidebar's "N live" badge and Fleet's
- * "This computer · N live" chip, so the count and the list always agree. A stopped chat (alive === false) is not live.
+ * "This computer · N live" chip. A stopped chat (alive === false) is not live. The badge and the chip count this computer's chats only, while Fleet's Live list
+ * includes connected Linked Servers' chats too, so the numbers can differ.
  */
 export const isLive = (s) => !!s && s.alive !== false;
 
@@ -182,6 +183,12 @@ export function relTime(ms, now = Date.now()) {
   const m = Math.round(s / 60); if (m < 60) return m + "m";
   const hr = Math.round(m / 60); if (hr < 24) return hr + "h";
   return Math.round(hr / 24) + "d";
+}
+
+/** "just now" or "<rel> ago", "" with no time (relTime says "now" for the first minute, which read "now ago" after an " ago" was added). */
+export function ago(ms, now = Date.now()) {
+  const r = relTime(ms, now);
+  return r === "now" ? "just now" : r ? r + " ago" : "";
 }
 
 export function duration(ms) {

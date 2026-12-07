@@ -48,7 +48,7 @@
 .mm-acts .grow { flex: 1 1 auto; }
 .mm-conflict .banner { border-radius: var(--r-m); flex-wrap: wrap; }
 .mm-pick { color: var(--tx3); }
-.mm-wf { display: grid; }
+.mm-extra { display: grid; }
 
 /* History */
 .mm-hrow.on { background: var(--bg2); }

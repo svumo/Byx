@@ -58,12 +58,16 @@ test("the main window's capability grants no Tauri or plugin API, only Byx's own
   assert.equal(cap.remote, undefined, "no remote origin may call into the shell");
 });
 
-// The command allow-list (spec 6): the same names in policy.rs COMMANDS, build.rs's AppManifest, main.rs's generate_handler!, the capability and the isolation hook.
+// The command allow-list (spec 6): the same names in policy.rs COMMANDS, build.rs's AppManifest (commands.in), main.rs's generate_handler!, the capability and the isolation hook.
 test("the command allow-list is one list everywhere: policy.rs, build.rs, main.rs, the capability and the isolation hook", () => {
   const listOf = (src, re, what) => { const m = re.exec(src); assert.ok(m, what); return m[1].split(",").map((s) => s.trim().replace(/^"|"$/g, "")).filter(Boolean).sort(); };
   const policy = listOf(rust("policy.rs"), /pub const COMMANDS: \[&str; \d+\] = \[([^\]]*)\]/, "policy.rs COMMANDS");
   assert.deepEqual(policy, ["open_external", "open_notify_settings", "quit_app", "server_access_token", "server_link_start", "server_link_status", "server_links", "server_reconfirm", "server_unlink", "set_start_at_login", "start_at_login", "window_control"]);
-  assert.deepEqual(listOf(fs.readFileSync(path.join(tauri, "build.rs"), "utf8"), /\.commands\(&\[([^\]]*)\]\)/, "build.rs commands"), policy);
+  assert.deepEqual(listOf(fs.readFileSync(path.join(tauri, "commands.in"), "utf8"), /^&\[([^\]]*)\]/m, "commands.in"), policy);
+  const build = fs.readFileSync(path.join(tauri, "build.rs"), "utf8");
+  assert.match(build, /const APP_COMMANDS: &\[&str\] = include!\("commands\.in"\);/);
+  assert.match(build, /\.commands\(APP_COMMANDS\)/, "build.rs makes the permissions from that list");
+  assert.match(rust("main.rs"), /include!\("\.\.\/commands\.in"\)/, "and main.rs's debug check reads the same file");
   assert.deepEqual(listOf(rust("main.rs"), /generate_handler!\[([^\]]*)\]/, "main.rs generate_handler!").map((c) => c.replace(/^linked::/, "")).sort(), policy, "the server_* commands are linked.rs's");
   assert.deepEqual(listOf(rust("linked.rs"), /pub const COMMANDS: \[&str; \d+\] = \[([^\]]*)\]/, "linked.rs COMMANDS"), policy.filter((c) => c.startsWith("server_")));
   assert.deepEqual(cap.permissions.map((p) => p.replace(/^allow-/, "").replace(/-/g, "_")).sort(), policy);
@@ -174,6 +178,16 @@ test("the data folder is Byx Desktop's own, never a Server's %LOCALAPPDATA%\\byx
   assert.match(rust("engine.rs"), /join\("byx-desktop"\)/);
 });
 
+test("the .deb names a real Maintainer, not the 'github' Tauri takes from the identifier", () => {
+  // Tauri 2.12 writes the .deb Maintainer from Cargo.toml authors, then bundle.publisher, then the identifier's second part (config.schema.json "publisher")
+  const cargo = fs.readFileSync(path.join(tauri, "Cargo.toml"), "utf8");
+  const authors = /^authors = \["([^"]+)"\]/m.exec(cargo);
+  const maintainer = (authors && authors[1]) || conf.bundle.publisher;
+  assert.ok(maintainer, "Cargo.toml authors or bundle.publisher is set");
+  assert.notEqual(maintainer, conf.identifier.split(".")[1]);
+  assert.equal(maintainer, "svumo <svumo@users.noreply.github.com>");
+});
+
 test("packaging pre-strips the engine and starts it with the hook and the size flags (prestrip.js is the one list of flags)", () => {
   const P = require("../prestrip");
   const A = require("../desktop/scripts/assemble");
@@ -207,26 +221,26 @@ test("start at login (spec 4.4): the official autostart plugin starting Byx with
 test("updates: the fixed desktop-updates feed over https, signature and signed version required, no downgrades, no updater API for the window", () => {
   const u = conf.plugins.updater;
   const L = require("../scripts/release/lib");
-  assert.deepEqual(u.endpoints, ["https://github.com/svumo/releases-repo/releases/download/desktop-updates/latest.json"]);
-  assert.deepEqual(u.endpoints, [L.updatesUrl("svumo/releases-repo")], "the release scripts publish where the app looks");
+  assert.deepEqual(u.endpoints, ["https://github.com/svumo/Byx/releases/download/desktop-updates/latest.json"]);
+  assert.deepEqual(u.endpoints, [L.updatesUrl(L.PUBLIC_REPO)], "the release scripts publish where the app looks");
   assert.equal(u.requireSignedVersion, true, "a signature must name the version latest.json announces (no old artefact under a new number)");
   for (const k of ["allowDowngrades", "dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts", "dangerousAcceptInvalidHostnames"]) assert.equal(u[k], undefined, k);
   assert.equal(u.windows.installMode, "passive");
   assert.ok(!JSON.stringify(cap).includes("updater"), "the window gets no updater:* permission (spec 4: checks run from Rust only)");
-  assert.equal(conf.bundle.createUpdaterArtifacts, false, "build hosts never hold the update key: artefacts are signed by scripts/release/release.js sign");
+  assert.equal(conf.bundle.createUpdaterArtifacts, false, "off in the repo: local builds are signed by scripts/release/release.js sign; the hosted release turns it on with --config");
   assert.deepEqual(conf.bundle.linux.rpm.compression, { type: "xz", level: 9 });
   assert.match(rust("main.rs"), /tauri_plugin_updater::Builder::new\(\)\.build\(\)/);
   assert.match(rust("update.rs"), /policy::offer_is_newer\(&installed, &update\.version\)/, "the shell's own no-downgrade check runs before the download");
   assert.doesNotMatch(rust("update.rs"), /version_comparator|default_version_comparator/, "the updater's own comparison is not overridden");
 });
 
-test("the committed update pubkey is the TEST key, marked as such: the release scripts refuse it unless --test-key", () => {
+test("the committed update pubkey is the owner's real key (03C39B35976FDC11), not the TEST key, and carries no test warning", () => {
   const L = require("../scripts/release/lib");
   const u = conf.plugins.updater;
-  assert.equal(L.keyId(u.pubkey), L.TEST_KEY_ID);
-  assert.ok(L.usesTestKey(conf));
-  assert.match(u._TEST_KEY_WARNING, /TEST-ONLY KEY.*MUST be replaced by the owner's real update key.*before any public release/);
-  assert.ok(u._TEST_KEY_WARNING.includes(L.TEST_KEY_ID));
+  assert.equal(L.keyId(u.pubkey), "03C39B35976FDC11");
+  assert.notEqual(L.keyId(u.pubkey), L.TEST_KEY_ID);
+  assert.ok(!L.usesTestKey(conf));
+  assert.equal(u._TEST_KEY_WARNING, undefined);
   assert.match(Buffer.from(u.pubkey, "base64").toString(), /^untrusted comment: minisign public key: [0-9A-F]{16}\nRW/);
 });
 
@@ -267,7 +281,7 @@ test("a chat's BROWSER and its marker reach the chat's CLI; only the relayed for
 test("macOS: the .app is ad-hoc signed for 13.5 and up (the bundled node's minimum), the native parts are signed, and launchd's bare PATH is filled in", () => {
   const mac = JSON.parse(fs.readFileSync(path.join(tauri, "tauri.macos.conf.json"), "utf8"));
   assert.deepEqual(Object.keys(mac).filter((k) => k !== "$schema"), ["bundle"], "the macOS file only changes how the bundle is made");
-  assert.deepEqual(mac.bundle.targets, ["app"]);
+  assert.deepEqual(mac.bundle.targets, ["app", "dmg"], "the .app is what updates; the .dmg is for a first install");
   assert.equal(mac.bundle.macOS.signingIdentity, "-", "ad-hoc until Developer ID (spec 11)");
   assert.equal(mac.bundle.macOS.minimumSystemVersion, "13.5");
   assert.equal(JSON.stringify(mac).match(/https?:\/\/(?!schema\.tauri\.app)[^"\s]*/), null, "no remote URL");
@@ -331,4 +345,26 @@ test("an in-app update keeps tmux chats: the update path stops the engine with s
     for (const m of b.matchAll(/self\.(\w+)\(/g)) if (!seen.has(m[1]) && new RegExp("fn " + m[1] + "\\s*\\(").test(e)) { seen.add(m[1]); todo.push(rustFnBody(e, m[1])); }
   }
   assert.ok(seen.has("shut"), "stop_for_update goes through the common stop");
+});
+
+test("the interface scale follows the screen the window is on, is set from Rust on Windows only, and survives an engine restart", () => {
+  const main = rust("main.rs");
+  const fit = rustFnBody(main, "fit_scale");
+  assert.match(fit, /if !cfg!\(windows\) \{\s*return;\s*\}/, "Windows only, checked at run time so every OS compiles the rule");
+  assert.match(fit, /let Ok\(Some\((\w+)\)\) = w\.current_monitor\(\) else \{\s*return\s*\};/, "no monitor found: the zoom is left as it is");
+  assert.match(fit, /policy::ui_scale\((\w+)\.size\(\)\.width, \1\.size\(\)\.height, \1\.scale_factor\(\)\)/, "the monitor's size and scaling");
+  assert.doesNotMatch(fit, /inner_size|outer_size/, "never the window's size: Byx is the same size maximized or not");
+  assert.match(fit, /if \*applied == Some\(scale\) \{\s*return;\s*\}/, "set only when it changes");
+  assert.match(fit, /\.set_zoom\(scale\)\.is_ok\(\)\s*\{\s*\*applied = Some\(scale\);/, "remembered only once the webview took it");
+  assert.equal(main.split(".set_zoom(").length, 2, "one place sets the zoom");
+  const build = rustFnBody(main, "build_window");
+  assert.match(build, /\.build\(\)[\s\S]*\*applied_scale\(\) = None;[\s\S]*fit_scale\(&/, "a new webview starts at zoom 1: forget the old one's value, then fit");
+  const renew = rustFnBody(main, "renew_window");
+  const at = (s) => { const i = renew.indexOf(s); assert.ok(i >= 0, "renew_window has " + s); return i; };
+  assert.ok(at("set_position(") < at("fit_scale(") && at("fit_scale(") < at(".minimize()"), "renew_window fits once the window is back on its screen, before it is minimized again");
+  const events = main.slice(main.indexOf(".on_window_event("), main.indexOf(".build(context())"));
+  // Moved: a move between two screens of different size at one display scaling fires no ScaleFactorChanged
+  assert.match(events, /WindowEvent::Moved\(_\) \| WindowEvent::ScaleFactorChanged \{ \.\. \} \| WindowEvent::Resized\(_\) => \{[^}]*fit_scale\(/);
+  assert.match(events, /WindowEvent::CloseRequested \{ \.\. \}[\s\S]*destroy\(\)/);
+  for (const p of cap.permissions) assert.doesNotMatch(p, /webview|zoom/, "no window permission for it");
 });

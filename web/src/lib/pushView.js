@@ -3,12 +3,12 @@
 
 /** The server's defaults (v2/settings.js NOTIFY_DEFAULTS): what notifies before the person changes anything. */
 export const NOTIFY_DEFAULTS = Object.freeze({ needsYou: true, failed: true, review: true, anyFinish: false });
-// gate: a choice about a private-only feature, listed only when lib/features.js featureOn(gate, ctx) says so (spec 4; review is about Tasks).
+// gate: a choice about a feature only some engines have, listed only when lib/features.js featureOn(gate, ctx) says so.
 export const NOTIFY_PREFS = [
   { key: "needsYou", label: "A chat needs you", hint: "A permission or question is waiting" },
   { key: "failed", label: "A chat fails", hint: "Sign-in or billing problems, a limit reached, errors" },
   { key: "anyFinish", label: "A chat finished", hint: "Off by default: it can be a lot" },
-  { key: "review", label: "A task is ready for review", hint: "", gate: "tasks" },
+  { key: "review", label: "Something is ready for your review", hint: "", gate: "tasks" },
 ];
 /** The choices this screen lists: the gated ones only where featureOn(gate) is true. on(gate) -> boolean. */
 export const notifyPrefsFor = (on) => NOTIFY_PREFS.filter((p) => !p.gate || on(p.gate));

@@ -1,14 +1,15 @@
 "use strict";
-// Attach model for the v2 console: which skills, workflows, memory and projects apply where.
+// Attach model for the v2 console: which skills, memory, projects and credentials apply where.
 //
 // Stored as one JSON object  { "<scope>": [ { type, id, mode } ] }  where
 //   scope = "everywhere" | "project:<project name>" | "chat:<session file path, or the live id until the file is known>"
-//   type  = "skill" | "workflow" | "memory" | "project" | "credential"      (credential: a Library > Credentials entry by name, credentials.js; references only)
+//   type  = "skill" | "memory" | "project" | "credential"      (credential: a Library > Credentials entry by name, credentials.js; references only; addType below)
 //   mode  = "on" | "off"      ("off" excludes something a broader scope switched on)
 // The CLOSEST scope wins: chat > project > everywhere. Everything in here is pure except the Store (one small file, written atomically).
 const fs = require("fs"), path = require("path");
 
-const TYPES = ["skill", "workflow", "memory", "project", "credential"];
+const TYPES = ["skill", "memory", "project", "credential"];
+const LABELS = { skill: "skills", memory: "memory", project: "projects", credential: "credentials" };      // how a new chat's preamble names each kind
 const MODES = ["on", "off"];
 const SCOPE_RE = /^(everywhere|project:[^\x00-\x1f]{1,80}|chat:[^\x00-\x1f]{1,300})$/;
 const ID_RE = /^[^\x00-\x1f]{1,120}$/;
@@ -18,6 +19,16 @@ const levelOf = (scope) => (scope === "everywhere" ? "everywhere" : scope.slice(
 const validScope = (s) => typeof s === "string" && SCOPE_RE.test(s);
 const validItem = (i) => !!i && typeof i === "object" && TYPES.includes(i.type) && typeof i.id === "string" && ID_RE.test(i.id) && MODES.includes(i.mode);
 const clean = (i) => ({ type: i.type, id: i.id, mode: i.mode });
+
+// A build with a kind of attachment of its own adds it here, before any store reads its file: a kind that is not listed is dropped on read (public Byx adds none).
+// `after` places it in the order; `label` is how the preamble names it.
+function addType(type, label = "other items", after) {
+  if (typeof type !== "string" || !/^[a-z]{1,24}$/.test(type)) throw new Error("bad type");
+  if (TYPES.includes(type)) return;
+  const i = TYPES.indexOf(after);
+  TYPES.splice(i < 0 ? TYPES.length : i + 1, 0, type);
+  LABELS[type] = label;
+}
 
 // Keep only well-formed scopes and items; the result never contains prototype keys because every scope must match SCOPE_RE.
 function sanitize(raw) {
@@ -116,8 +127,7 @@ function preamble(resolved, catalog = {}) {
   if (!on.length) return "";
   const by = {};
   for (const r of on) (by[r.type] = by[r.type] || []).push(catalog[r.type + "\0" + r.id] || r.id);
-  const label = { skill: "skills", workflow: "workflows", memory: "memory", project: "projects", credential: "credentials" };
-  const bits = TYPES.filter((t) => by[t]).map((t) => label[t] + ": " + by[t].join(", "));
+  const bits = TYPES.filter((t) => by[t]).map((t) => LABELS[t] + ": " + by[t].join(", "));
   return ("[Byx] Attached to this chat. " + bits.join("; ") + ". Use the attached skills when they fit the task.").slice(0, 700);
 }
 
@@ -161,4 +171,4 @@ function createStore({ file, log = () => {} }) {
   return { get, setItem, replaceScope, renameScope };
 }
 
-module.exports = { TYPES, MODES, validScope, validItem, sanitize, resolve, summarize, effectiveSet, diffNotes, noteMessage, preamble, createStore };
+module.exports = { TYPES, MODES, addType, validScope, validItem, sanitize, resolve, summarize, effectiveSet, diffNotes, noteMessage, preamble, createStore };

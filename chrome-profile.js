@@ -1,5 +1,5 @@
 "use strict";
-// ONE fixed, persistent Chrome profile folder per purpose, shared by every process that drives a browser (workflow screenshots, Quick change screenshots, their tests).
+// ONE fixed, persistent Chrome profile folder per purpose, shared by every process that drives a browser (the live browser, screenshot scripts, their tests).
 //
 // Why: Chrome makes one Windows logon attempt that FAILS (security event 4625 against the signed-in account) the first time it sees a profile folder. A reused folder
 // costs none. A new folder per launch, per process or per restart is therefore a steady trickle of failed logons, and Windows only resets its lockout counter after 10 QUIET

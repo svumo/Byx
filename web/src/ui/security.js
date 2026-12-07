@@ -17,9 +17,9 @@ import { clock, unlockText, aboutText, confirmOk, headState, approveText, device
 
 /**
  * mode: "server" (the Web console) | "desktop". links(): the desktop app's Linked Servers ({ name, origin, state }), for "Manage on the Server".
- * workflows(): whether workflow lines may show in the audit log (lib/features.js, spec 4).
+ * on(capability): which gated features' audit lines may show (lib/securityData.js AUDIT_GATED; lib/features.js).
  */
-export function createSecurity({ mode = "server", links = () => [], workflows = () => false } = {}) {
+export function createSecurity({ mode = "server", links = () => [], on = () => false } = {}) {
   const desktop = mode === "desktop";
   let data = null, err = "", loading = false, timer = 0, asking = false, showList = false, done = null, busy = false, typed = "", typedCode = "", lastSt = null;
   const approveCode = new Map();      // request id -> the code typed so far (a refresh must not wipe it)
@@ -172,7 +172,7 @@ export function createSecurity({ mode = "server", links = () => [], workflows = 
   let sumSig = "";
   function drawSum() {
     if (!data) return;
-    const n = approvalCounts(lastSt && lastSt.v2terms, auditLines(data.audit, workflows())), sig = JSON.stringify(n);
+    const n = approvalCounts(lastSt && lastSt.v2terms, auditLines(data.audit, on)), sig = JSON.stringify(n);
     if (sig === sumSig && sumEl.childNodes.length) return;
     sumSig = sig;
     const count = (num, label, need) => h("div", { class: "card" + (need && num ? " need" : "") }, h("span", { class: "n" }, String(num)), h("span", { class: "l" }, label));
@@ -182,7 +182,7 @@ export function createSecurity({ mode = "server", links = () => [], workflows = 
     clear(apprEl);
     const head = h("h3", null, "Approvals and audit");
     if (!data) { put(apprEl, h("div", { class: "grp" }, head, h("p", { class: "set-p" }, err || "Loading…"))); return; }
-    const lines = auditLines(data.audit, workflows());
+    const lines = auditLines(data.audit, on);
     drawSum();
     put(apprEl, h("div", { class: "grp" }, head, sumEl,
       h("div", { class: "card sc-det" }, h("div", { class: "sc-dh" }, h("b", null, "Audit log"), data.about ? h("small", { class: "mono" }, aboutText(data.about)) : null),

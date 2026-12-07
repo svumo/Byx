@@ -86,8 +86,8 @@ function createAcceptSwitch({ file, env = "", onEvent = () => {}, log = () => {}
 const sizeOf = (f) => { try { return fs.statSync(f).size; } catch { return -1; } };
 
 function limitsFrom(env = {}) {
-  const mb = (k, d) => { const n = Number(env[k]); return env[k] !== undefined && env[k] !== "" && Number.isFinite(n) && n >= 0 ? Math.floor(n * MB) : d; };
-  return { recordBytes: mb("BYX_SYNC_RECORD_MB", DEFAULTS.recordBytes), deviceBytes: mb("BYX_SYNC_DEVICE_MB", DEFAULTS.deviceBytes), totalBytes: mb("BYX_SYNC_TOTAL_MB", DEFAULTS.totalBytes), diskFloorBytes: mb("BYX_SYNC_DISK_FLOOR_MB", DEFAULTS.diskFloorBytes) };
+  const mb = (k, d, unit = MB) => { const n = Number(env[k]); return env[k] !== undefined && env[k] !== "" && Number.isFinite(n) && n >= 0 ? Math.floor(n * unit) : d; };
+  return { recordBytes: mb("BYX_SYNC_RECORD_MB", DEFAULTS.recordBytes), deviceBytes: mb("BYX_SYNC_DEVICE_MB", DEFAULTS.deviceBytes), totalBytes: mb("BYX_SYNC_TOTAL_MB", DEFAULTS.totalBytes), diskFloorBytes: mb("BYX_SYNC_DISK_FLOOR_MB", DEFAULTS.diskFloorBytes), diskFloorPct: mb("BYX_SYNC_DISK_FLOOR_PCT", DEFAULTS.diskFloorPct, 1) };
 }
 // The free space where the records live: { free, total } in bytes, or null when the OS cannot say (then the floor is not checked).
 function defaultDiskFree(dir) { try { const s = fs.statfsSync(dir); return { free: s.bavail * s.bsize, total: s.blocks * s.bsize }; } catch { return null; } }

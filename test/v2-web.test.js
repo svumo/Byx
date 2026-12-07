@@ -135,7 +135,7 @@ test("createTermHead: the running clock has a timer only while a turn runs, and 
   fakeDom(); t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 }); const c = countTimers(t);
   const { createTermHead } = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "ui", "termHead.js")).href);
   let sum = { id: "t1", status: "idle", cwd: "/tmp" };
-  const v = { doc: () => ({ stats: null, items: [] }), changed: () => true, narrow: { matches: false }, summary: () => sum, who: () => "Claude", id: () => "t1", queue: { size: () => 0 } };
+  const v = { doc: () => ({ stats: null, items: [] }), changed: () => true, narrow: { matches: false }, summary: () => sum, who: () => "Claude", id: () => "t1", queue: { size: () => 0 }, zoomLevel: () => 1, zoomTab: () => "chat" };
   const head = document.createElement("div"), hd = createTermHead(v, { head, tabs: null, onTogglePanel() {}, compact: false });
   hd.draw(sum);
   assert.equal(c.set, 0, "an idle chat starts no timer");

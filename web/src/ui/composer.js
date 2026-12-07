@@ -177,7 +177,7 @@ export function createComposer({ placeholder, hero, onSend, onFlash, slashTool =
   cam.addEventListener("change", () => { addFiles(cam.files); cam.value = ""; });
   send.addEventListener("click", submit);
   previews.hidden = true; fileRow.hidden = true;
-  const mention = attachMention(ta);   // the @ menu (Projects, Skills, Workflows when the engine offers them, SSH hosts, Agents, Prompts)
+  const mention = attachMention(ta);   // the @ menu (Projects, Skills, SSH hosts, Agents, Prompts)
   const slash = slashTool ? attachSlash(ta, slashTool) : null;   // the / menu of the commands and skills (a chat's composer and New chat's pass slashTool)
   composerFiles.set(el, addFiles);
 

@@ -9,7 +9,7 @@ let openBox = null;
 export function openProjectPicker({ at, projects, current, title, onPick }) {
   if (openBox) openBox.close();
   const list = h("div", { class: "ppk-list", role: "listbox", "aria-label": "Projects" });
-  const input = h("input", { class: "ppk-q", type: "search", placeholder: "Search projects", "aria-label": "Search projects", autocomplete: "off", spellcheck: "false" });
+  const input = h("input", { class: "ppk-q", type: "search", placeholder: "Search projects", "aria-label": "Search projects", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false" });
   const box = h("div", { class: "ppk", role: "dialog", "aria-label": title || "Move to project" }, title ? h("div", { class: "ppk-h" }, title) : null, input, list);
   let rows = [], at0 = 0;
   const all = (projects || []).filter((p) => p && p.name).slice().sort((a, b) => (a.name === current ? -1 : b.name === current ? 1 : a.name.localeCompare(b.name)));

@@ -1,0 +1,17 @@
+ ↑ 7 more lines
+ 3. Adopt a single linter and formatter configuration, then apply it across the whole codebase once.
+ 4. Define a target folder structure that separates routing, business logic, data access, and presentation layers.
+ 9. Centralize configuration and environment variables into one validated module instead of scattered direct reads
+    throughout.
+ 10. Standardize error handling and logging with consistent formats, so failures are traceable from request to
+     response.
+ 12. Update the README and developer docs to describe the new structure, conventions, and contribution workflow.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Claude has written up a plan and is ready to execute. Would you like to proceed?
+ ❯ 1. Yes, and use auto mode
+   2. Yes, manually approve edits
+   3. Tell Claude what to change
+      shift+tab to approve with this feedback
+ ↑ 2 more lines
+ ctrl+g to edit in Vim · ~/.claude/plans/plan-a-12-step-refactor.md

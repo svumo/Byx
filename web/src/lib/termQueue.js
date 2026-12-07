@@ -8,7 +8,7 @@
 //   - after a send nothing else goes out until Claude has been seen working (the turn started) or `settleMs` has passed, because the status
 //     still reads "idle" for a moment after a message was accepted
 //   - nothing goes out while the terminal cannot take a message (it is working, waiting for an answer, starting or stopped; idle and failed can), while
-//     the usage guard or an account move is in progress (`held`), or while paused
+//     the server is otherwise busy with it (`held`), or while paused
 //   - Stop pauses the queue (the person just aborted: nothing queued goes out until they press Send now or Clear); sending a new message while paused
 //     goes straight out and un-pauses; Clear and cancelling the last message also end the pause
 //   - the queue is drained by the open chat only (a queued message waits while another chat is open; the page says so)
@@ -47,7 +47,7 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
     /** Call with every status the page learns about this terminal: seeing it work ends the post-send wait. */
     noteStatus(id, status) { const s = S.get(id); if (s && status === "running") s.saw = true; },
     /**
-     * The message to send now, or null. ctx: { status, held (the guard / a move is busy) }. The caller must call begin() before it sends.
+     * The message to send now, or null. ctx: { status, held (the server is busy with the terminal) }. The caller must call begin() before it sends.
      * An item with an error blocks the queue until resume() (the person's retry).
      */
     next(id, { status, held = false } = {}) {
@@ -58,7 +58,7 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
     },
     /**
      * "Send now": the chosen message goes out at once whatever Claude is doing (the server interrupts first), ahead of the others, and a pause (Stop) ends. null while the
-     * usage guard or an account move holds the terminal, while another message is in flight, or when there is no such message. The caller must call begin() before it sends.
+     * server holds the terminal (held), while another message is in flight, or when there is no such message. The caller must call begin() before it sends.
      */
     sendNow(id, qid, { held = false } = {}) {
       const x = Q.get(id); if (!x || held || x.items.some((i) => i.sending)) return null;
@@ -68,7 +68,7 @@ export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
     begin(id, qid) { const x = Q.get(id), it = x && x.items.find((i) => i.qid === qid); if (!it || it.sending) return false; it.sending = true; it.error = ""; S.set(id, { at: now(), saw: false }); return true; },
     /** The server acknowledged it: gone for good (it can never be sent again). */
     done(id, qid) { const x = Q.get(id); if (!x) return false; const i = x.items.findIndex((it) => it.qid === qid); if (i < 0) return false; x.items.splice(i, 1); drop(id); return true; },
-    /** The server said "busy" (the usage guard or a restart is working on the terminal): keep the item, no error, and try again after the settle time. */
+    /** The server said "busy" (something like a restart is working on the terminal): keep the item, no error, and try again after the settle time. */
     defer(id, qid) { const x = Q.get(id), it = x && x.items.find((i) => i.qid === qid); if (!it) return false; it.sending = false; S.set(id, { at: now(), saw: false }); return true; },
     /** The send failed: keep it, say why, and stop the queue behind it. */
     fail(id, qid, error) { const x = Q.get(id), it = x && x.items.find((i) => i.qid === qid); if (!it) return false; it.sending = false; it.error = String(error || "the message was not sent").slice(0, 200); S.delete(id); return true; },

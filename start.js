@@ -21,6 +21,7 @@ const { servicePaths } = require("./src/service/systemd.ts");
 const { agentPaths } = require("./src/service/launchd.ts");      // macOS server profile: the launchd user agent
 const { underService, underLaunchd } = require("./src/service/profile.ts");
 const { engineArgs, optsFromEnv } = require("./prestrip");      // BYX_PRESTRIP / BYX_SIZE_FLAGS: the service starts server.js on the pre-stripped TypeScript, with the V8 size flags
+const { PACKAGES } = require("./src/desktop/clis.ts");      // the npm package each CLI ships as
 const { enrol } = require("./src/enrol.ts");      // the authenticator from a terminal, for a machine with no browser      // what differs per operating system (src/platform); start.js asks for the one its deps name, so a test can be any OS
 
 const ROOT = __dirname;
@@ -110,6 +111,11 @@ async function checkClaude(d) {
     return { id: "claude", status: "warn", text: "claude was found but did not answer --version (" + String((e && (e.code || e.message)) || e).split("\n")[0].slice(0, 60) + "). Terminals may not open. " + CLAUDE_HELP };
   }
 }
+// Copilot and Codex are optional: only looked for (the server's own lookup), never run
+function checkAgent(d, name) {
+  let bin = null; try { bin = d.findAgent(name, d.env); } catch { bin = null; }
+  return { id: name, status: "ok", text: name + ": " + (bin || "not found (optional) - npm i -g " + PACKAGES[name]) };
+}
 // tailscale status --json: signed in? who am I (the login), what is this machine's https name (Self.DNSName)
 async function checkTailscale(d) {
   const bin = defaultTailscaleBin(d.env, d.platform);
@@ -135,7 +141,7 @@ async function runChecks(d) {
   const node = checkNode(d);
   if (node.status === "fail") return [node];                              // nothing else is worth checking on a Node that cannot run the server
   const [claude, tailscale] = await Promise.all([checkClaude(d), checkTailscale(d)]);
-  const out = [node, checkModules(d), claude, tailscale];
+  const out = [node, checkModules(d), claude, checkAgent(d, "copilot"), checkAgent(d, "codex"), tailscale];
   out.push(fs.existsSync(path.join(d.root, "public", "v2", "index.html")) ? { id: "ui", status: "ok", text: "Console build present (public/v2)" }
     : { id: "ui", status: "warn", text: "The console build (public/v2) is missing, so the page will answer 503 until you run  npm run web:install  and  npm run web:build." });
   return out;

@@ -136,12 +136,7 @@ function bundleTraceStrings() {
   return [...out].sort();
 }
 // Each private string the bundle may hold, and the source that draws it only behind featureOn (it is data for a private Server's screens, never drawn in public).
-const GATED_STRINGS = {
-  "Workflows": ["lib/ticks.js", ["ui/tabContent.js", "ui/library.js", "ui/attachPicker.js", "lib/mentionData.js"]],      // TYPE_LABEL.workflow: the Attached row, the Library tab, the Attach and @ group
-  "No workflows yet.": ["ui/attachPicker.js", ["ui/attachPicker.js"]],
-  "Workflow memory": ["ui/claudeMemory.js", ["ui/claudeMemory.js"]],
-  "What this Server's workflows have learned lives with each workflow. Open a workflow to read or change it.": ["ui/claudeMemory.js", ["ui/claudeMemory.js"]],
-};
+const GATED_STRINGS = {};      // none today: the public build ships no private string at all
 
 test("sweep: the built bundle's private strings are exactly the known gated ones, and each sits behind featureOn where it is drawn", () => {
   const found = bundleTraceStrings();

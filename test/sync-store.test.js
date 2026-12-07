@@ -274,7 +274,8 @@ test("quotas: a record over its limit is 413 record_full; a device over its spac
   assert.deepEqual(small.events.filter((e) => e.action === "stopped").map((e) => e.why), ["record_full", "quota", "quota_total"]);
   const disk = rig(t, { diskFree: () => ({ free: 100 * 1024 * 1024, total: 1000 * 1024 * 1024 * 1024 }) }).s;
   const low = disk.append(DEV, "claude", SID, "main", chunk(0, 0, [line(1)]), INFO); assert.equal(low.status, 507); assert.equal(low.code, "disk_low");
-  assert.deepEqual(limitsFrom({ BYX_SYNC_RECORD_MB: "1", BYX_SYNC_DEVICE_MB: "2.5", BYX_SYNC_TOTAL_MB: "x", BYX_SYNC_DISK_FLOOR_MB: "0" }), { recordBytes: 1048576, deviceBytes: 2621440, totalBytes: DEFAULTS.totalBytes, diskFloorBytes: 0 });
+  assert.deepEqual(limitsFrom({ BYX_SYNC_RECORD_MB: "1", BYX_SYNC_DEVICE_MB: "2.5", BYX_SYNC_TOTAL_MB: "x", BYX_SYNC_DISK_FLOOR_MB: "0" }), { recordBytes: 1048576, deviceBytes: 2621440, totalBytes: DEFAULTS.totalBytes, diskFloorBytes: 0, diskFloorPct: DEFAULTS.diskFloorPct });
+  assert.equal(limitsFrom({ BYX_SYNC_DISK_FLOOR_PCT: "0" }).diskFloorPct, 0);
   assert.equal(DEFAULTS.recordBytes, 50 * 1048576); assert.equal(DEFAULTS.deviceBytes, 2048 * 1048576, "the spec's defaults: 50 MB a record, 2 GB a device");
 });
 

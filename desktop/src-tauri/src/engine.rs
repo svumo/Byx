@@ -17,6 +17,9 @@ const READY_TIMEOUT: Duration = Duration::from_secs(120);
 const LOG_MAX: u64 = 5 * 1024 * 1024;
 
 /// Where everything is: the bundled node and engine, and Byx Desktop's own data folder (spec 4.3).
+/// The launch secret a demo window (start_demo) hands the console. The console takes only 32 to 512 visible ASCII characters (x-byx-launch); the fake server ignores it.
+const DEMO_SECRET: &str = "demo-window-secret-not-a-real-engine-0000";
+
 pub struct Layout {
     node: PathBuf,
     engine: PathBuf,
@@ -100,8 +103,12 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(layout: Layout) -> std::io::Result<Engine> {
-        fs::create_dir_all(layout.root.join("data").join("logs"))?;
-        let log = LogFile::open(layout.log_file())?;
+        // main.rs ends the start with this error, so each step says what it tried and where (policy::fs_context)
+        let at = |action: &str, path: &Path, e: std::io::Error| std::io::Error::new(e.kind(), policy::fs_context(action, path, e));
+        let logs = layout.root.join("data").join("logs");
+        fs::create_dir_all(&logs).map_err(|e| at("could not create the data folder", &logs, e))?;
+        let log_file = layout.log_file();
+        let log = LogFile::open(log_file.clone()).map_err(|e| at("could not open the log file", &log_file, e))?;
         Ok(Engine { layout, state: Mutex::new(State::default()), changed: Condvar::new(), log: Arc::new(Mutex::new(log)) })
     }
 
@@ -153,6 +160,21 @@ impl Engine {
                 }
             })
             .expect("byx desktop: could not start the engine supervisor");
+    }
+
+    /// Debug builds only (BYX_DESKTOP_DEMO_PORT, policy::demo_port): no engine is started. The window is handed `port` on 127.0.0.1 (a fake server: the README pictures) and the
+    /// secret "demo", as if an engine there had just got ready. Not compiled into a release build.
+    #[cfg(debug_assertions)]
+    pub fn start_demo(self: &Arc<Self>, port: u16, on_event: impl Fn(Event)) {
+        {
+            let mut s = self.state.lock().unwrap();
+            s.runs += 1;
+            let run = s.runs;
+            s.conn = Some(Conn { port, secret: DEMO_SECRET.into(), run });
+        }
+        self.changed.notify_all();
+        self.note(&format!("demo: the window talks to 127.0.0.1:{port}, no engine started"));
+        on_event(Event::Ready { first: true });
     }
 
     /// Whether an engine process runs now (it may not be ready yet, as during a restart).
@@ -306,6 +328,9 @@ impl Engine {
         cmd.current_dir(&l.engine).args(node_args(&l.engine));
         cmd.arg("server.js").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         // No inherited node flags or Byx settings: a Server's BYX_* on the same account must not reach Desktop's engine.
+        // CLAUDE_CONFIG_DIR, COPILOT_HOME and CODEX_HOME are kept on purpose: each names the folder of the login the CLI itself would use when the
+        // person runs it, so removing them would quietly move someone who set one to a different login (docs/accounts.md). The engine never opens the
+        // credential files in those folders.
         for (k, _) in std::env::vars_os() {
             let u = k.to_string_lossy().to_ascii_uppercase();
             if u == "PORT" || u.starts_with("BYX_") || (u.starts_with("NODE_") && u != "NODE_EXTRA_CA_CERTS") { cmd.env_remove(&k); }
@@ -608,5 +633,15 @@ mod tests {
             }
             Some(_) => assert_eq!((browser, marker), (None, None), "a BROWSER the person set is left as it is"),
         }
+    }
+}
+
+#[cfg(test)]
+mod demo_secret_tests {
+    #[test]
+    fn demo_secret_passes_the_console_launch_check() {
+        let s = super::DEMO_SECRET;
+        assert!((32..=512).contains(&s.len()));
+        assert!(s.bytes().all(|b| (0x21..=0x7e).contains(&b)));
     }
 }

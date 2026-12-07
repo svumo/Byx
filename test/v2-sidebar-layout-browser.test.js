@@ -18,6 +18,9 @@ const PAGE = `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"
 <style>body{margin:0} #wrap{height:1400px;display:flex} #wrap>.sidebar{width:var(--w);flex:none}</style></head><body><div id="wrap"></div>
 <script type="module">
 const q = new URLSearchParams(location.search);
+// ?serverNav=1: a Linked Server's own pages in the destinations list, one with an amber badge and one with a plain one
+const serverNav = (name) => q.get("serverNav") ? [["tasks", "Tasks", { text: "2 need you", kind: "need" }], ["usage", "Usage", { text: "5h 41%", kind: "" }]].map(([page, label, badge]) =>
+  ({ href: "#/srv/s1/" + page, label, sub: name, title: label + " on " + name, badge, badgeHref: "#/srv/s1/" + page + "?to=x", machine: "s1", page })) : [];
 document.getElementById("wrap").style.setProperty("--w", q.get("w") + "px");
 const S = await import("/web/src/ui/sidebar.js");
 const NOW = Date.now(), MIN = 60000, SRV = q.get("srv");
@@ -25,7 +28,7 @@ const local = (i) => ({ id: "t" + i, name: "Local chat " + i, cwd: "/w/demo-app"
 const remote = (i) => ({ id: "s1~t" + i, name: "Remote chat " + i, cwd: "~remote/w", project: "site", alive: true, cstatus: "idle", lastAt: NOW - i * MIN - 30, started: NOW - i * MIN, loc: { id: "s1", name: SRV, status: "connected", reach: true } });
 const st = { route: { dest: "sessions", id: "" }, sessions: [...Array.from({ length: 8 }, (_, i) => local(i + 1)), ...Array.from({ length: 316 }, (_, i) => remote(i + 1))], projects: [{ name: "demo-app", path: "/w/demo-app" }], servers: [], earlierChats: [],
   sidebar: { collapsed: [], order: [], machineOrder: [] }, account: "me", mode: "desktop", linked: true, switching: true, deviceName: q.get("pc"),
-  machines: [{ id: "s1", name: SRV, status: "connected", chats: [], sshHosts: [], projects: [], sync: { on: false, images: true } }], gate: { features: [], mode: "desktop" }, mux: null, termMax: 0, conn: "open" };
+  machines: [{ id: "s1", name: SRV, status: "connected", chats: [], sshHosts: [], projects: [], sync: { on: false, images: true } }], gate: { features: [], mode: "desktop" }, serverNav: serverNav(SRV), mux: null, termMax: 0, conn: "open" };
 const sb = S.createSidebar({ store: { get: () => st }, nav() {}, newChat() {}, refreshLists() {}, setLayout() {}, createProject() {} });
 document.getElementById("wrap").append(sb.el); sb.draw(st); window.__ready = true;
 </script></body></html>`;
@@ -85,4 +88,42 @@ test("machine group heads: counts share a right edge, tags line up with the sect
       assert.ok(m.acts.every((r) => r === m.heads[0].count.r), say + "the counts end where the section heads' actions end");
     }
   }
+});
+
+/** The destinations' rows with a badge, measured at sidebar width w in a window view px wide. */
+async function measureNav(w, { srv = "studio", view = 1200 } = {}) {
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  const S = (m, p = {}) => cdp.send(m, p, { sessionId, ms: 30000 });
+  try {
+    await S("Runtime.enable"); await S("Emulation.setDeviceMetricsOverride", { width: view, height: 1400, deviceScaleFactor: 1, mobile: false });
+    await S("Page.navigate", { url: origin + "/h.html?" + new URLSearchParams({ w: String(w), srv, pc: "DESK-01", serverNav: "1" }) });
+    const ev = async (expression) => { const r = await S("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
+    for (let i = 0; i < 100 && !(await ev("!!window.__ready && document.querySelectorAll('.sb-nav .nbadge').length >= 3")); i++) await sleep(100);
+    await ev("document.fonts.ready.then(() => true)");
+    return await ev(`(() => { const R = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, w: b.width, h: b.height }; }, cut = (e) => e.scrollWidth > e.clientWidth;
+      return { sidebar: R(document.querySelector(".sidebar")), fleet: getComputedStyle(document.querySelector('.nbadge[href="#/fleet"]')).position,
+        rows: [...document.querySelectorAll(".sb-nav .nav-item--srv")].map((a) => { const n = a.querySelector(".nav-label"), s = a.querySelector(".nav-sub"), b = a.parentNode.querySelector(".nbadge");
+          return { row: R(a.parentNode), link: R(a), name: R(n), nameCut: cut(n), sub: R(s), subCut: cut(s), subEnds: getComputedStyle(s).textOverflow, badge: R(b) }; }) }; })()`);
+  } finally { await cdp.send("Target.closeTarget", { targetId }); }
+}
+
+test("a Linked Server's page row: its name, the Server's name and the badge side by side, never over each other", { skip: SKIP, timeout: 120000 }, async () => {
+  const long = "a-very-long-server-name-on-the-tailnet";
+  for (const w of [200, 248, 264]) for (const srv of ["studio", long]) {
+    const m = await measureNav(w, { srv }), say = w + "px " + srv + ": ";
+    assert.equal(m.rows.length, 2, say + "Tasks and Usage");
+    assert.equal(m.fleet, "absolute", say + "Fleet's badge keeps its own rules");
+    for (const r of m.rows) {
+      const at = say + JSON.stringify(r);
+      assert.ok(r.name.r <= r.badge.l + .5 && r.sub.r <= r.badge.l + .5 && r.link.r <= r.badge.l + .5, "the badge is after the label: " + at);
+      assert.ok(r.name.r <= r.sub.l + .5, "the page's name, then the Server's: " + at);
+      assert.ok(r.badge.r <= m.sidebar.r + .5 && r.badge.r <= r.row.r + .5, "the badge ends inside the sidebar: " + at);
+      assert.ok(!r.nameCut, "the page's name stays whole: " + at);
+      if (srv === long) assert.ok(r.subCut && r.subEnds === "ellipsis", "a long Server name ends in an ellipsis: " + at);
+      else if (w >= 248) assert.ok(!r.subCut, "a short Server name shows whole: " + at);
+    }
+  }
+  const phone = await measureNav(320, { view: 800 });
+  for (const r of phone.rows) assert.ok(r.link.h >= 44 && r.badge.h >= 44, "both links are 44px high below 900px: " + JSON.stringify(r));
 });

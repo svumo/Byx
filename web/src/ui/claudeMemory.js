@@ -4,7 +4,7 @@
 // editor (title, project tag, History, Save; "Saved ... by ... · N earlier versions · Restore"). Search sits in the header. Below 1100 px they stack: the
 // projects as one row that scrolls sideways, the list, then the editor. Keyboard: arrows move in a list, Enter opens a note and puts the caret in the editor,
 // Esc in the editor goes back to that note's row. Saves are refused when the note changed underneath you (409), never overwritten: the conflict banner keeps
-// your text and offers Compare and Save as a new version. "Workflow memory" is a tab only when featureOn("workflows") (spec 4). No Import button until Import
+// your text and offers Compare and Save as a new version. A build may add a second tab (opts.extra; public Byx adds none). No Import button until Import
 // exists (board L1). Everything from the server goes in as text nodes (notes are plain text here; nothing is rendered as markup).
 import { topbar, segmented, tag, ptag, banner, empty, picker } from "../components.js";
 import { h, clear, put } from "../lib/dom.js";
@@ -27,21 +27,25 @@ const toLibrary = (what) => { try { sessionStorage.setItem(LIB_HANDOFF, JSON.str
 const norm = (t) => String(t).replace(/\r\n/g, "\n").replace(/\n?$/, "\n");
 const wide = () => { try { return typeof matchMedia === "function" && matchMedia("(min-width: " + STACK_BELOW + "px)").matches; } catch { return false; } };
 
-export function createClaudeMemory() {
+/**
+ * opts.extra: a second tab a build adds beside Notes: { gate, label, body(): Node, update?(st) }. It shows only while featureOn(gate) holds for the Server.
+ */
+export function createClaudeMemory({ extra = null } = {}) {
   let hubs = null, available = true, hub = null, notes = null, note = null, q = "", hits = null, err = "", info = "", busy = false, adding = false,
     newForm = { name: "", description: "", type: "reference" }, hist = null, histOpen = false, viewing = null, confirmDel = false, loading = false, warned = false,
     stale = false, conflict = null, comparing = false, tab = "notes", gate = null, focusNext = "", folder = "", creating = false;
   const ago = (ms) => relTime(ms);
   const url = (p, params) => "/api/v2/claude-memory" + p + (params ? "?" + new URLSearchParams(params) : "");
 
-  const search = h("input", { class: "field mm-q", type: "search", name: "memory-search", placeholder: "Search notes", "aria-label": "Search all notes", autocomplete: "off" });
+  const search = h("input", { class: "field mm-q", type: "search", name: "memory-search", placeholder: "Search notes", "aria-label": "Search all notes", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false" });
   search.addEventListener("input", () => runSearch(search.value));
   const refresh = h("button", { class: "iconbtn", type: "button", "aria-label": "Refresh", title: "Refresh", onClick: () => reload() }, icon("refresh", 18));
   const headSlot = h("div", { class: "mm-head" });
   const body = h("div", { class: "mm-main" });
   const el = h("section", { class: "page memory", "aria-label": "Memory" }, headSlot, body);
 
-  const wfOn = () => featureOn("workflows", gate);
+  const extraOn = () => !!extra && featureOn(extra.gate, gate);
+  const extraName = () => (extra && extra.label) || "More";
 
   // ---- loading
   async function loadHubs() {
@@ -270,8 +274,8 @@ export function createClaudeMemory() {
     return h("div", { class: "mm-ed" }, histOpen ? historyCard() : editorCard());
   }
 
-  function wfBody() {
-    return h("div", { class: "mm-wf" }, empty({ title: "Workflow memory", text: "What this Server's workflows have learned lives with each workflow. Open a workflow to read or change it." }));
+  function extraBody() {
+    return h("div", { class: "mm-extra" }, extra.body ? extra.body() : empty({ title: extraName(), text: "Nothing here yet." }));
   }
 
   // ---- a host with no memory store yet (a fresh machine): what this page is, and one button that makes the store (POST /create: the folder and a git repo in it).
@@ -292,7 +296,7 @@ export function createClaudeMemory() {
   }
 
   function draw() {
-    if (tab === "wf" && !wfOn()) tab = "notes";
+    if (tab === "extra" && !extraOn()) tab = "notes";
     // A redraw replaces every element, so whatever had focus (the editor, a note's row) would be lost when a late answer redraws (History loading after
     // Enter opened the note): keep it, and the caret in the editor.
     const act = globalThis.document ? document.activeElement : null;
@@ -301,12 +305,12 @@ export function createClaudeMemory() {
       if (act.classList && act.classList.contains("mm-text")) { focusNext = "editor"; caret = [act.selectionStart, act.selectionEnd]; }
       else if (act.classList && act.classList.contains("mm-note") && act.dataset && act.dataset.file) focusNext = "row:" + act.dataset.file;
     }
-    const tabs = wfOn() ? h("div", { class: "mm-tabs" }, segmented({ options: [{ value: "notes", label: "Notes" }, { value: "wf", label: "Workflow memory" }], value: tab, tabs: true, label: "Memory", onChange: (v) => { tab = v; draw(); } })) : null;
+    const tabs = extraOn() ? h("div", { class: "mm-tabs" }, segmented({ options: [{ value: "notes", label: "Notes" }, { value: "extra", label: extraName() }], value: tab, tabs: true, label: "Memory", onChange: (v) => { tab = v; draw(); } })) : null;
     refresh.disabled = busy;
     clear(headSlot); put(headSlot, topbar({ title: "Memory", sub: SUB }, tabs, tab === "notes" ? search : null, refresh));
     clear(body);
     const status = [err ? h("div", { class: "lib-msg", role: "alert" }, err) : null, info ? h("div", { class: "lib-msg ok", role: "status" }, info) : null].filter(Boolean);
-    if (tab === "wf") { put(body, wfBody()); return; }
+    if (tab === "extra") { put(body, extraBody()); return; }
     if (!hubs) { put(body, ...status, h("p", { class: "mm-empty" }, err ? "" : "Loading…")); return; }
     if (!available) { put(body, ...status, setupBody()); return; }
     if (!hubs.length) { put(body, ...status, empty({ title: "No memory yet", text: "Notes appear here once a chat saves one, one folder per project." })); return; }
@@ -320,8 +324,9 @@ export function createClaudeMemory() {
   return {
     el,
     update(st) {                                                                  // first show, and again each time you come back to the screen
-      const g = st && st.gate ? st.gate : null, before = wfOn(); gate = g;
-      if (wfOn() !== before) draw();
+      const g = st && st.gate ? st.gate : null, before = extraOn(); gate = g;
+      if (extraOn() !== before) draw();
+      if (extra && extra.update) extra.update(st);
       if ((!hubs || stale) && !loading) { stale = false; loadHubs(); }
     },
     hide() { stale = true; },

@@ -22,6 +22,40 @@ export function createNoteBox({ maxIds = 20, perId = 5 } = {}) {
 }
 
 /**
+ * The first message of a chat that New chat has just started. The server sends it into the terminal only once Claude Code is ready (after the folder-trust question,
+ * for a new folder), so for a moment the transcript is empty: the chat shows it at once as the person's own bubble, "sending…", until the transcript has a message of theirs.
+ * At most `maxIds` chats, each kept at most `ttlMs`.
+ */
+export function createPendingFirst({ now = Date.now, maxIds = 20, ttlMs = 30 * 60 * 1000 } = {}) {
+  const m = new Map();
+  return {
+    park(id, { text = "", images = 0, files = 0 } = {}) {
+      id = String(id); const t = String(text || "").trim(), i = Number(images) || 0, f = Number(files) || 0;
+      if (!t && !i && !f) return false;
+      m.delete(id); m.set(id, { text: t.slice(0, 4000), images: i, files: f, at: now() });
+      while (m.size > maxIds) m.delete(m.keys().next().value);
+      return true;
+    },
+    get(id) { id = String(id); const e = m.get(id); if (!e) return null; if (now() - e.at > ttlMs) { m.delete(id); return null; } return e; },
+    clear(id) { m.delete(String(id)); },
+    prune(live) { const ok = new Set(live); for (const id of [...m.keys()]) if (!ok.has(id)) m.delete(id); },
+  };
+}
+export const pendingFirst = createPendingFirst();      // shared by the New chat screens (which park) and the chat view (which shows and clears)
+
+/**
+ * The transcript with the not-yet-sent first message at the end as the person's bubble (pending: true), pure.
+ * -> { entries, settled }. settled: the transcript has a message of the person's own now, so the parked one can go.
+ * Nothing is added for a stopped chat, nor while the chat waits on a question that has not been answered yet (answered: the person has clicked on the card): the message is not on its way then.
+ */
+export function withPendingFirst(entries, pending, { status = "", answered = false } = {}) {
+  if (!pending) return { entries, settled: false };
+  if (entries.some((e) => e.kind === "user")) return { entries, settled: true };
+  if (status === "stopped" || (status === "needs_you" && !answered)) return { entries, settled: false };
+  return { entries: [...entries, { kind: "user", key: "pending-first", text: pending.text, images: pending.images, ...(pending.files ? { fileCount: pending.files } : {}), pending: true }], settled: false };
+}
+
+/**
  * The account the sidebar footer shows. A terminal chat always takes it from the terminal's own summary; any other screen takes `own` when the
  * caller knows one ({ known, acc }), else the account new chats start on.
  */
@@ -204,16 +238,20 @@ export function toolsActivity(steps) {
   return shown + (parts.length > 3 ? " +" + (parts.length - 3) + " more" : "");
 }
 
-/** The words for a plan-approval option: Claude Code's own line is long (it can hold the plan file's path), so the button gets a short name and keeps the line as its tooltip. */
+/**
+ * The words for a plan-approval option. Claude Code's three lines get fixed names; any other line keeps Claude's own words, without the bracketed part and "for this session"
+ * (its wording changes between versions). The button keeps Claude's full line as its tooltip.
+ */
 export function planLabel(raw) {
-  const s = String(raw || "").trim();
-  if (/bypass/i.test(s)) return "Yes, and bypass permissions";
-  if (/auto[- ]?accept|accept edits/i.test(s)) return "Yes, auto-accept edits";
-  if (/manual/i.test(s)) return "Yes, approve each edit";
-  if (/^yes\b/i.test(s)) return s.length > 40 ? "Yes" : s;
-  if (/tell claude|keep planning|^no\b|feedback/i.test(s)) return "No, keep planning";
-  return s.length > 48 ? s.slice(0, 47) + "…" : s;
+  const s = String(raw || "").replace(/\s+/g, " ").trim();
+  if (/bypass permissions/i.test(s)) return "Yes, and switch to Bypass permissions";
+  if (/manually approve edits/i.test(s)) return "Yes, manually approve edits";
+  if (/^tell \w+ what to change/i.test(s)) return "Tell Claude what to change";
+  const t = s.replace(/\s*\([^)]*\)/g, "").replace(/\s+for this session\b/i, "").replace(/[\s,.:;]+$/, "").trim() || s;
+  return t.length > 48 ? t.slice(0, 47) + "…" : t;
 }
+/** The plan line that opens Claude's feedback field ("Tell Claude what to change"): it is not answered by a click alone, the person types first. */
+export const isPlanFeedback = (raw) => /^tell \w+ what to change/i.test(String(raw || "").trim());
 
 /** "Read, Grep, Write" for a tool group, and how many of its steps are running or failed. */
 export function toolsSummary(steps) {
@@ -290,12 +328,19 @@ export function needsView(needs, tool = "Claude") {      // tool: "Claude", "Cop
     if (o.choice === "allow_once" && !primary) { b.primary = true; primary = true; }
     return b;
   });
-  if (!primary && buttons.length && !buttons[0].danger) buttons[0].primary = true;
   const kind = ["question", "plan", "review", "startup"].includes(needs.kind) ? needs.kind : "permission";
+  if (kind === "plan") {       // Claude's own three choices, in Claude's words: never the permission names. Calm: nothing is red, and "manually approve edits" is the one primary button.
+    primary = false;
+    buttons.forEach((b) => { b.label = planLabel(b.title); b.danger = false; b.primary = false; b.feedback = isPlanFeedback(b.title); });
+    const main = buttons.find((b) => /manually approve edits/i.test(b.title)) || buttons.find((b) => !b.feedback);
+    if (main) main.primary = true;
+    primary = true;
+  }
+  if (!primary && buttons.length && !buttons[0].danger) buttons[0].primary = true;
   const q = String(needs.question || "").trim(), msg = String(needs.message || "").trim();
-  const dflt = { question: tool + " is asking you a question", plan: tool + " wants to exit plan mode", review: "Submit your answers?", startup: tool + " is waiting for you in the terminal" }[kind] || tool + " needs your permission";
+  const dflt = { question: tool + " is asking you a question", plan: tool + " has a plan ready", review: "Submit your answers?", startup: tool + " is waiting for you in the terminal" }[kind] || tool + " needs your permission";
   const deny = kind === "permission" ? buttons.find((b) => b.choice === "deny") : null;       // Deny with a note: pressing it ends the prompt, and the note is sent as the next message
-  const out = { kind, title: q || msg || dflt, message: q && msg && q !== msg ? msg : "", buttons, onScreen: buttons.length > 0, denyN: deny ? deny.n : null, via: needs.via === "hook" ? "hook" : null,
+  const out = { kind, title: kind === "plan" ? tool + " has a plan ready" : q || msg || dflt, message: q && msg && q !== msg ? msg : "", buttons, onScreen: buttons.length > 0, denyN: deny ? deny.n : null, via: needs.via === "hook" ? "hook" : null,
     held: needs.via === "hook" ? { tool: String(needs.tool || ""), preview: String(needs.preview || "") } : null,
     stalled: typeof needs.stalled === "string" ? needs.stalled.trim().slice(0, 300) : "" };      // set when typing the answer into the terminal did not get through: the card says why and offers the Terminal tab
   if (kind === "question") {
@@ -304,8 +349,9 @@ export function needsView(needs, tool = "Claude") {      // tool: "Claude", "Cop
       : pageForm(needs);
     out.onScreen = !!out.form; out.title = out.form && out.form.questions.length > 1 ? "Claude has " + out.form.questions.length + " questions for you" : out.form ? "Claude has a question for you" : out.title;
   }
-  if (kind === "startup") { out.onScreen = false; out.prompt = String(needs.prompt || ""); out.screen = Array.isArray(needs.screen) ? needs.screen.map((l) => String(l).slice(0, 160)).slice(0, 10) : []; }      // Claude Code stopped at its own question before the chat started: no buttons, the person answers in the Terminal tab
-  if (kind === "plan") out.plan = typeof needs.plan === "string" ? needs.plan : "";
+  if (kind === "startup") { out.onScreen = false; out.prompt = String(needs.prompt || ""); out.screen = Array.isArray(needs.screen) ? needs.screen.map((l) => String(l).slice(0, 160)).slice(0, 10) : [];      // Claude Code stopped at its own question before the chat started: the person answers in the Terminal tab ...
+    out.cwd = String(needs.cwd || "").slice(0, 400); out.home = needs.home === true; out.answerable = out.prompt === "trust"; }      // ... or, for the folder-trust question only, with the card's two buttons (a click is the only thing that answers it)
+  if (kind === "plan") { out.plan = typeof needs.plan === "string" ? needs.plan : ""; out.planTitle = typeof needs.planTitle === "string" ? needs.planTitle.trim().slice(0, 200) : ""; out.message = ""; }
   if (kind === "review") { out.review = needs.review && Array.isArray(needs.review.answers) ? needs.review : { answers: [], warning: "" }; }
   return out;
 }
@@ -358,6 +404,7 @@ export function askView(step) {
   });
 }
 
+export const trustMessage = (id, answer) => ({ type: "v2_term_answer", id, choice: "trust", answer: answer === "yes" ? "yes" : "no" });      // the folder-trust question's two buttons: "Trust" is yes, "No, exit" is no
 export const answerMessage = (id, n, note) => ({ type: "v2_term_answer", id, choice: "option", n, ...(note ? { note } : {}) });      // note: a denial's reason, passed to Claude with it (only a prompt held by the hook takes one)
 /** The whole question form in one answer. page: true when only the screen's current page was shown (the server then answers that page alone). */
 export const formMessage = (id, answers, page) => ({ type: "v2_term_answer", id, choice: "form", answers, page: !!page });
