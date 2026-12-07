@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path");
+const { pathToFileURL } = require("url");
 
 const root = path.join(__dirname, "..");
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8").replace(/\r\n/g, "\n");
@@ -35,6 +36,14 @@ test("the newest released CHANGELOG entry is this version, with a real date", ()
   assert.match(m[2], /^\d{4}-\d{2}-\d{2}$/);
   const day = new Date(m[2] + "T00:00:00Z");
   assert.ok(!Number.isNaN(day.getTime()) && day.toISOString().startsWith(m[2]), m[2] + " is not a date");
+});
+
+test("What's new starts at this release: its oldest built-in entry names the version, on the CHANGELOG's date", async () => {
+  const { CHANGELOG: built, versionOf } = await import(pathToFileURL(path.join(root, "web", "src", "lib", "changelog.js")).href);
+  const first = built[built.length - 1];
+  assert.equal(versionOf(first), "2.0.0");
+  assert.match(first.text, /first public release/);
+  assert.ok(CHANGELOG.includes("\n## [2.0.0] - " + first.date + "\n"), first.date + " is not the 2.0.0 date in CHANGELOG.md");
 });
 
 test("the public docs name no pull request", () => {

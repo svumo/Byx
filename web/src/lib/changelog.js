@@ -6,7 +6,7 @@
 import { PRIVATE_FEATURES } from "./features.js";
 
 export const CHANGELOG = [
-  { date: "2026-11-21", kind: "new", text: "Version 1.0.0, the first release: a web remote control for your own Claude Code terminals. The real claude runs in a terminal on your machine under your own login; you reach it from a browser over your tailnet, with a second factor (authenticator app and passkeys) in front, chats, approvals, a file view, a live browser tab and push notifications." },
+  { date: "2026-12-07", kind: "new", text: "Version 2.0.0, the first public release: your own Claude Code, GitHub Copilot and OpenAI Codex, in a desktop app or on your own server." },
 ];
 
 export const KIND_LABEL = { new: "New", fix: "Fixed", internal: "Under the hood" };

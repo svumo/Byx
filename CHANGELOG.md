@@ -37,7 +37,7 @@ The first public release of Byx: your own Claude Code, GitHub Copilot and OpenAI
 - Fleet says "just now" instead of "now ago".
 
 ### Security
-- Adding a passkey or an authenticator app asks for a fresh code or a passkey you already have, if you set one up before.
+- Adding a passkey or an authenticator app now asks for a fresh code, or for a passkey you already have.
 - A used authenticator code stays refused after Byx restarts.
 - The Files tab no longer shows a secret being set up when you keep it in your own location.
 - A passkey change that cannot be saved is no longer shown as done.
