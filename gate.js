@@ -279,7 +279,8 @@ function createGate(o) {
   const pageHeaders = (res, code, csp = PAGE_CSP) => { res.statusCode = code; res.setHeader("Content-Type", "text/html; charset=utf-8"); res.setHeader("Cache-Control", "no-store"); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Referrer-Policy", "same-origin"); res.setHeader("Content-Security-Policy", csp); };
   const waitMsg = (lk) => "Too many failed attempts. Try again in " + Math.max(1, Math.ceil(lk / 60000)) + " min.";
 
-  // With passkeys and no authenticator there is no code to ask for, so adding a sign-in method (an authenticator or another passkey) takes a fresh, user-verified passkey.
+  // Adding a sign-in method takes a fresh factor, so an unlocked browser alone cannot give itself a way back in. A new authenticator QR takes a fresh code (SG-5), or with
+  // passkeys and no authenticator a fresh, user-verified passkey. Another passkey takes either one (reg-options below).
   const needsPasskey = () => !step.needsFreshCode() && passkeys.enabled();
 
   // JSON endpoints behind /api/passkey/*. Same CSRF guard as every other state-changing endpoint.
@@ -304,10 +305,14 @@ function createGate(o) {
         }
         if (pathname === "/api/passkey/reg-options") {
           if (lk > 0) return sendJson(res, 429, { ok: false, error: waitMsg(lk) });
-          if (needsPasskey()) {      // only registrationOptions mints the challenge register() takes, so asking here covers both
-            if (!m.passkey) return sendJson(res, 403, { ok: false, needsPasskey: true, error: "Confirm with one of your passkeys first." });
-            const c = step.confirmPasskey(req, m.passkey, "enrol");
-            if (!c.ok) { blocked(req, "fresh"); return sendJson(res, c.reason === "locked" ? 429 : 403, { ok: false, error: c.reason === "locked" ? waitMsg(c.retryMs) : "That passkey was not accepted. Try again." }); }
+          // Only registrationOptions mints the challenge register() takes, so asking here covers both.
+          const totp = step.needsFreshCode(), has = passkeys.enabled();
+          if (totp || has) {
+            const code = totp ? String(m.code || "") : "";
+            // Sending neither is the page finding out what to ask for, not a failed attempt.
+            if (!code && !(has && m.passkey)) return sendJson(res, 403, { ok: false, needsPasskey: has, error: !totp ? "Confirm with one of your passkeys first." : has ? "Enter a fresh code from your authenticator app, or confirm with one of your passkeys." : "Enter a fresh code from your authenticator app first." });
+            const c = code ? step.confirm(req, code) : step.confirmPasskey(req, m.passkey, "enrol");
+            if (!c.ok) { blocked(req, "fresh"); return sendJson(res, c.reason === "locked" ? 429 : 403, { ok: false, error: c.reason === "locked" ? waitMsg(c.retryMs) : !code ? "That passkey was not accepted. Try again." : c.reason === "replay" ? "That code was already used. Wait for the next one and try again." : "That code is not right." }); }
           }
           return sendJson(res, 200, { ok: true, ...passkeys.registrationOptions(who, ctx) });
         }

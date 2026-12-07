@@ -25,12 +25,13 @@
     await post("/api/passkey/auth", await assertion(await post("/api/passkey/auth-options")));
     location.href = "/";
   }
-  // With no authenticator app, adding a sign-in method takes a fresh passkey you already have (gate.js).
+  // Adding a sign-in method takes a fresh check (gate.js): a code from the authenticator app, or a passkey you already have.
   const confirmEnrol = async () => { say("First confirm with a passkey you already have..."); return assertion(await post("/api/passkey/enrol-options")); };
   async function register() {
     const nameEl = document.getElementById("pk-name"), name = nameEl ? nameEl.value.trim() : "";
+    const codeEl = document.getElementById("pk-code"), code = codeEl ? codeEl.value.trim() : "";
     let o;
-    try { o = await post("/api/passkey/reg-options"); }
+    try { o = await post("/api/passkey/reg-options", code ? { code } : {}); }
     catch (e) {
       if (!e.needsPasskey) throw e;
       o = await post("/api/passkey/reg-options", { passkey: await confirmEnrol() });

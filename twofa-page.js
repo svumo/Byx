@@ -46,6 +46,9 @@ function renderTwofa({ state, seed = null, name = "server", message = "", passke
   const when = (iso) => (iso ? String(iso).slice(0, 10) : "never");
   body += "<h2>Passkeys</h2><p>Use a passkey from Dashlane, your phone's Face ID / fingerprint, Windows Hello or a security key instead of typing a code.</p>" +
     (passkeys.length ? '<ul class="pks">' + passkeys.map((p) => "<li><span><b>" + esc(p.name) + "</b><small>added " + esc(when(p.createdAt)) + " &middot; last used " + esc(when(p.lastUsed)) + '</small></span><button type="button" class="ghost sm" data-passkey="remove" data-id="' + esc(p.id) + '">Remove</button></li>').join("") + "</ul>" : '<p class="fine">No passkeys yet.</p>') +
+    // Adding a passkey takes a fresh factor (gate.js): a code from the authenticator, or with the box left empty a passkey you already have (public/passkey.js asks for it).
+    (totpOn ? '<label for="pk-code">' + (passkeys.length ? "Fresh code from your authenticator (or leave empty and use a passkey)" : "Fresh code from your current authenticator") + '</label><input id="pk-code" inputmode="numeric" pattern="[0-9 ]*" maxlength="9" autocomplete="one-time-code">'
+      : passkeys.length ? '<p class="fine">You will be asked for one of your passkeys first.</p>' : "") +
     '<label for="pk-name">Name (optional, e.g. Dashlane)</label><input id="pk-name" class="sm" maxlength="40" autocomplete="off" placeholder="Dashlane">' +
     '<button type="button" id="pk-add" data-passkey="register">Add a passkey</button><p id="pk-msg" class="note" role="status" hidden></p>' +
     '<p class="fine">Passkeys only work on the secure address (https), not the plain http one. Choose Dashlane when your browser or phone asks where to save it.</p><script src="/passkey.js"></script>';
