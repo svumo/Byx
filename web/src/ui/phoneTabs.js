@@ -21,7 +21,7 @@ export function createPhoneTabs({ onSelect, onClose, onAdd }) {
     sig = next; clear(el); clear(list); el.append(list);
     for (const r of rows) {
       const tab = h("button", { class: "ptab" + (r.active ? " on" : ""), type: "button", role: "tab", "aria-selected": String(r.active), "data-id": r.id, title: r.title, onClick: () => onSelect(r.id) },
-        chatDot(r.dot, r.s || r.cwd), h("span", { class: "ptab-t" }, r.title));
+        chatDot(r.dot, r.who || r.s || r.cwd), h("span", { class: "ptab-t" }, r.title));
       tab.style.setProperty("--tc", r.pc);      // the tab's outline is its project's colour, as a window's chat tab
       list.append(tab);
       if (r.active) list.append(h("button", { class: "ptab-x", type: "button", "aria-label": "Close " + r.title, title: "Close this chat", onClick: () => onClose(r.id) }, icon("x", 14)));

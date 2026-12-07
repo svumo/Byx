@@ -80,6 +80,18 @@ test("sidebar rows: remote chats with their location; a last copy reads as stopp
   assert.equal(M.findRemote(list, "a~t2").machine.id, "a"); assert.equal(M.findRemote(list, "a~t9"), null); assert.equal(M.findRemote(list, "t1"), null);
 });
 
+test("a Server's project colours: the cleaner keeps valid ones, and each remote row carries its project's colour (pcolor)", async () => {
+  const M = await load("machines.js");
+  const many = Object.fromEntries(Array.from({ length: M.MAX_PROJECTS + 5 }, (_, i) => ["p" + i, "#aabbcc"]));
+  const [m] = M.normalizeMachines([{ id: "a", name: "A", status: "connected", colors: { app: "#EF5B5B", bad: "red", short: "#fff", num: 5, ["x".repeat(81)]: "#112233", web: "#3b82f6" },
+    chats: [{ id: "t1", project: "app" }, { id: "t2" }, { id: "t3", project: "nocolour" }] }]);
+  assert.deepEqual(m.colors, { app: "#ef5b5b", web: "#3b82f6" });
+  assert.deepEqual(M.normalizeMachines([{ id: "a", name: "A", colors: many }])[0].colors && Object.keys(M.normalizeMachines([{ id: "a", name: "A", colors: many }])[0].colors).length, M.MAX_PROJECTS);
+  for (const bad of [undefined, null, "x", ["#fff"], 5]) assert.deepEqual(M.normalizeMachines([{ id: "a", name: "A", colors: bad }])[0].colors, {});
+  assert.deepEqual(M.remoteRows([m]).map((r) => r.pcolor).sort(), [null, null, "#ef5b5b"].sort(), "no project, or a project with no colour: null");
+  assert.equal(M.remoteRows([m]).find((r) => r.project === "app").pcolor, "#ef5b5b");
+});
+
 test("toasts: only a new needs-you on a connected Server, and none for what already waited at the start", async () => {
   const M = await load("machines.js");
   const at = (status, chat, ms = "connected") => M.normalizeMachines([{ id: "a", name: "A", status: ms, chats: [{ id: "t1", status: chat }] }]);

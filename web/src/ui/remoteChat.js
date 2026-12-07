@@ -9,7 +9,7 @@ import { icon } from "../lib/icons.js";
 import { chip, sidebarToggle, banner } from "../components.js";
 import { projColor } from "../lib/projColor.js";
 import { baseName, accountColor } from "../lib/group.js";
-import { findRemote, reachable, parseRemoteId, remoteId } from "../lib/machines.js";
+import { findRemote, reachable, parseRemoteId, remoteId, projectColorOn } from "../lib/machines.js";
 import { remoteBanners } from "../lib/termData.js";
 import { createBus } from "../lib/bus.js";
 import { proxyNet } from "../lib/net.js";
@@ -81,7 +81,7 @@ export function createRemoteChat({ getState, compact = false, onSplit = null, re
 
   function drawPlaceholder(id) {
     const st = getState(), r = findRemote(st.machines || [], id);
-    const k = r ? [id, r.machine.status, r.machine.name, r.machine.lastSeen, r.machine.problem, r.machine.note, r.chat.name, r.chat.status, r.chat.cwd, r.chat.project].join("|") : id + "|gone";
+    const k = r ? [id, r.machine.status, r.machine.name, r.machine.lastSeen, r.machine.problem, r.machine.note, r.chat.name, r.chat.status, r.chat.cwd, r.chat.project, projectColorOn(r.machine, r.chat.project)].join("|") : id + "|gone";
     if (k === sig && forId === id) return;
     sig = k; forId = id; clear(head); clear(banner_); clear(body); clear(dock); placeholder.classList.remove("rchat--off");
     if (!r) { put(head, compact ? null : sidebarToggle(), h("div", { class: "chat-title" }, h("b", null, "Chat on a Linked Server"))); body.append(h("div", { class: "empty-note rchat-note" }, "This chat is no longer listed by its Server.")); return; }
@@ -91,7 +91,7 @@ export function createRemoteChat({ getState, compact = false, onSplit = null, re
     const pill = h("span", { class: "pill pill--" + pc }, h("span", { class: "dot " + (ok ? "dot--" + (pc === "needs" ? "needs" : pc) : "dot--stopped") }), label);
     const proj = c.project || baseName(c.cwd) || "Home";
     if (compact) put(head, pill, locTag(loc, true), h("span", { class: "grow" }));
-    else put(head, sidebarToggle(), h("div", { class: "chat-title" }, h("b", null, c.name), h("div", { class: "chat-sub" }, chip({ label: proj, dot: projColor(c.cwd), title: c.cwd }), locTag(loc, true))),
+    else put(head, sidebarToggle(), h("div", { class: "chat-title" }, h("b", null, c.name), h("div", { class: "chat-sub" }, chip({ label: proj, dot: projectColorOn(m, c.project) || projColor(c.cwd), title: c.cwd }), locTag(loc, true))),
       h("span", { class: "grow" }), pill,
       onSplit ? h("button", { class: "iconbtn hd-add-wide", type: "button", "aria-label": "Open another chat beside this one", title: "Open another chat beside this one", onClick: (e) => onSplit(e.currentTarget, id) }, icon("layout", 18)) : null,
       onSplit ? h("button", { class: "iconbtn hd-add", type: "button", "aria-label": "Open another chat", title: "Open another chat", onClick: (e) => onSplit(e.currentTarget, id) }, icon("plus", 18)) : null);      // phone, one chat open (chat.css): the desktop button above is hidden under 600 px
