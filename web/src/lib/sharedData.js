@@ -18,8 +18,6 @@ const WORDS = {
 /** [text, tone] for one item of one account. */
 export const stateWord = (s) => WORDS[s] || [String(s || ""), "idle"];
 
-export const TOOL_NOTE = { claude: "Claude Code", copilot: "Copilot", codex: "Codex" };
-
 /** The line under the tickbox: what is on, in a sentence. */
 export function summaryLine(v) {
   if (!v || !v.enabled) return "Off. Each account keeps only what is in its own folder.";

@@ -116,7 +116,7 @@ Node runs the engine's TypeScript files (`src/**/*.ts`) by stripping their types
 
 ## Byx Desktop's engine
 
-Byx Desktop (not released yet) runs the same Byx engine inside its app, on your own computer only, with no Tailscale and no second factor. The app sets these variables itself when it starts the engine; you never set them for a Server. Unset, or `server`, everything on this page works exactly as before.
+Byx Desktop runs the same Byx engine inside its app, on your own computer only, with no Tailscale and no second factor. The app sets these variables itself when it starts the engine; you never set them for a Server. Unset, or `server`, everything on this page works exactly as before.
 
 | Variable | Meaning | Default |
 |---|---|---|
@@ -145,6 +145,7 @@ You should not need these. Byx sets some itself, and others exist for the test s
 | `BYX_PERM_WAIT_MS` | How long the permission hook waits for your answer, in milliseconds (default 300000, between 1000 and 600000) |
 | `BYX_PERM_ALIVE_MS` | How fresh the server's heartbeat must be for the permission hook (default 8000). Tests shorten it |
 | `BYX_TERMINALS_DIR` | Terminal state folder (default `<data folder>/terminals`; an older install that set `BYX_DATA` keeps `data/terminals` until the new folder exists). Meant for tests |
+| `BYX_LOG_LEVEL` | Set to exactly `debug` to also print debug lines in the server log |
 | `BYX_SSH_STUB` | Test hook: a script that stands in for ssh |
 | `BYX_DENYLIST` | Development: a file of your own identifiers (one regex per line) that `scripts/prepush-scan.js` and `test/no-personal-data.test.js` also look for. Keep it outside the repository |
 | `BYX_WHOIS_STUB`, `BYX_TEST_WHOIS` | Test hooks for the `tailscale whois` check. Only honoured when `NODE_ENV=test` |

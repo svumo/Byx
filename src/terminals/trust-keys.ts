@@ -17,10 +17,7 @@ export const trustSel = (t: Term): "no" | "yes" | "unknown" => {
   return no > yes ? "no" : yes >= 0 ? "yes" : "unknown";
 };
 
-/** The "--add-dir" dialog ("Adding a new directory: ... Yes, add it"): a different question, never answered from the chat. */
-export const isAddDirDialog = (t: Term): boolean => /addinganewdirectory/i.test(trustScreen(t));
-
-/** The folder-trust dialog itself is on the screen (and not the add-directory one). */
+/** The folder-trust dialog itself is on the screen. The "--add-dir" one ("Adding a new directory: ... Yes, add it") is a different question, never answered from the chat. */
 export const isTrustDialog = (t: Term): boolean => { const s = trustScreen(t); return !/addinganewdirectory/i.test(s) && /trustthefiles|doyoutrust|trustthisfolder|projectyoucreatedoroneyoutrust/i.test(s); };
 
 const DOWN = "\x1b[B", UP = "\x1b[A", ENTER = "\r";

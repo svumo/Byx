@@ -279,6 +279,10 @@ function createGate(o) {
   const pageHeaders = (res, code, csp = PAGE_CSP) => { res.statusCode = code; res.setHeader("Content-Type", "text/html; charset=utf-8"); res.setHeader("Cache-Control", "no-store"); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Referrer-Policy", "same-origin"); res.setHeader("Content-Security-Policy", csp); };
   const waitMsg = (lk) => "Too many failed attempts. Try again in " + Math.max(1, Math.ceil(lk / 60000)) + " min.";
 
+  // Adding a sign-in method takes a fresh factor, so an unlocked browser alone cannot give itself a way back in. A new authenticator QR takes a fresh code (SG-5), or with
+  // passkeys and no authenticator a fresh, user-verified passkey. Another passkey takes either one (reg-options below).
+  const needsPasskey = () => !step.needsFreshCode() && passkeys.enabled();
+
   // JSON endpoints behind /api/passkey/*. Same CSRF guard as every other state-changing endpoint.
   function handlePasskeyApi(req, res, pathname) {
     if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "POST only" });
@@ -294,7 +298,24 @@ function createGate(o) {
           step.noteSuccess(req, "passkey", r.name); res.setHeader("Set-Cookie", step.issue(req, secure)); return sendJson(res, 200, { ok: true });
         }
         // Adding or removing a passkey changes who can sign in, so it is refused while this caller is locked out after failed attempts.
-        if (pathname === "/api/passkey/reg-options") { if (lk > 0) return sendJson(res, 429, { ok: false, error: waitMsg(lk) }); return sendJson(res, 200, { ok: true, ...passkeys.registrationOptions(who, ctx) }); }
+        if (pathname === "/api/passkey/enrol-options") {
+          const o = step.confirmPasskeyOptions(req, "enrol");
+          if (!o.ok) return sendJson(res, o.reason === "locked" ? 429 : 409, { ok: false, error: o.reason === "locked" ? waitMsg(o.retryMs) : "No passkey can be asked for here." });
+          return sendJson(res, 200, { ok: true, ...o.options });
+        }
+        if (pathname === "/api/passkey/reg-options") {
+          if (lk > 0) return sendJson(res, 429, { ok: false, error: waitMsg(lk) });
+          // Only registrationOptions mints the challenge register() takes, so asking here covers both.
+          const totp = step.needsFreshCode(), has = passkeys.enabled();
+          if (totp || has) {
+            const code = totp ? String(m.code || "") : "";
+            // Sending neither is the page finding out what to ask for, not a failed attempt.
+            if (!code && !(has && m.passkey)) return sendJson(res, 403, { ok: false, needsPasskey: has, error: !totp ? "Confirm with one of your passkeys first." : has ? "Enter a fresh code from your authenticator app, or confirm with one of your passkeys." : "Enter a fresh code from your authenticator app first." });
+            const c = code ? step.confirm(req, code) : step.confirmPasskey(req, m.passkey, "enrol");
+            if (!c.ok) { blocked(req, "fresh"); return sendJson(res, c.reason === "locked" ? 429 : 403, { ok: false, error: c.reason === "locked" ? waitMsg(c.retryMs) : !code ? "That passkey was not accepted. Try again." : c.reason === "replay" ? "That code was already used. Wait for the next one and try again." : "That code is not right." }); }
+          }
+          return sendJson(res, 200, { ok: true, ...passkeys.registrationOptions(who, ctx) });
+        }
         if (pathname === "/api/passkey/register") { if (lk > 0) return sendJson(res, 429, { ok: false, error: waitMsg(lk) }); const r = passkeys.register(who, m, ctx); res.setHeader("Set-Cookie", step.issue(req, secure)); return sendJson(res, 200, { ok: true, name: r.name }); }
         if (pathname === "/api/passkey/remove") { passkeys.remove(String(m.id || ""), who); const c = step.issue(req, secure); if (c) res.setHeader("Set-Cookie", c); return sendJson(res, 200, { ok: true }); }
       } catch (e) { return sendJson(res, 400, { ok: false, error: String(e.message || e).slice(0, 160) }); }
@@ -326,14 +347,18 @@ function createGate(o) {
     if (req.method === "GET") return page(200);
     if (req.method !== "POST") { res.statusCode = 405; return res.end(); }
     if (!formSameOrigin(req)) return page(403, "Blocked: request did not come from this page. Reload the page and try again.");
-    readBody(req, { limit: 500, as: "form" }).then((form) => {
+    readBody(req, { limit: 20000, as: "form" }).then((form) => {      // room for a passkey assertion
       const action = form.get("action");
       try {
         if (action === "create" || action === "reset") {
-          // SG-5: a new authenticator QR changes who can sign in, so it needs a fresh code from the CURRENT authenticator (a passkey-only install has no code to ask for).
+          // SG-5: a new authenticator QR changes who can sign in, so it needs a fresh code from the CURRENT authenticator, or with passkeys only a fresh passkey.
           if (step.needsFreshCode()) {
             const c = step.confirm(req, form.get("code") || "");
             if (!c.ok) { blocked(req, "fresh"); return page(c.reason === "locked" ? 429 : 403, c.reason === "locked" ? waitMsg(c.retryMs) : c.reason === "replay" ? "That code was already used. Wait for the next one and try again." : "Enter a fresh code from your current authenticator to make a new QR."); }
+          } else if (needsPasskey()) {
+            let a = null; try { a = JSON.parse(form.get("passkey") || ""); } catch { /* none sent */ }
+            const c = a ? step.confirmPasskey(req, a, "enrol") : { ok: false };
+            if (!c.ok) { blocked(req, "fresh"); return page(c.reason === "locked" ? 429 : 403, c.reason === "locked" ? waitMsg(c.retryMs) : "Confirm with one of your passkeys to make a new QR."); }
           }
           step.createPending(); log("step-up: new pending secret created from the Security page"); audit.emit({ type: "pending_secret", action, ident: step.ident(req) }); return page(200, action === "reset" ? "New QR made. Your current authenticator keeps working until you confirm the new one." : ""); }
         if (action === "cancel") { step.cancelPending(); audit.emit({ type: "pending_secret", action, ident: step.ident(req) }); return page(200, "Cancelled. Nothing changed."); }

@@ -7,10 +7,9 @@ const ACC = require("../accounts");
 const MODES = ["plan", "acceptEdits", "default", "bypassPermissions"];         // what the mode chip can offer (a terminal may also have started in another mode: auto, dontAsk). bypassPermissions only when the host set BYX_ALLOW_BYPASS=1 (see SECURITY.md)
 const modesFor = (allowBypass) => MODES.filter((m) => allowBypass || m !== "bypassPermissions");
 const COPILOT_MODELS = ["auto", "claude-sonnet-5.5", "claude-opus-5.5"];   // "auto" = no --model flag
-const COPILOT_MODES = ["plan", "default", "bypassPermissions"];             // acceptEdits has no Copilot equivalent
+const COPILOT_MODES = ["plan", "default", "bypassPermissions"];             // acceptEdits has no Copilot or Codex equivalent (Codex: plan = read-only sandbox, default = workspace-write, bypass = no sandbox, terminals.js codexArgs)
 const CODEX_MODELS = ["auto"];                                              // "auto" = no --model flag: the model in the person's own Codex config. Any other name Codex knows is accepted (CODEX_MODEL)
 const CODEX_MODEL = /^[\w.:/@\-]{1,60}$/;
-const CODEX_MODES = COPILOT_MODES;                                          // plan = read-only sandbox, default = workspace-write, bypass = no sandbox (terminals.js codexArgs); no acceptEdits
 const API_MODEL = /^[\w.:/@\-]{1,100}$/;                                      // a provider added in Settings: whatever model name that service uses
 /** "claude", "copilot", "codex" or "api" (a provider added in Settings): the model family a terminal on `account` speaks ("" = the default Claude account).
  *  A Claude account whose folder is routed to another endpoint in its own settings.json (accounts.js route: Z.ai's glm-* models, say) speaks that endpoint's model
@@ -62,4 +61,4 @@ function changeBlocked(what, status, account) {
  *  A mode goes in live with Shift+Tab while Claude works (a Copilot or Codex mode, and every model, wait for the turn to end). The page's chips offer the menu then. */
 const changeWaits = (status) => status === "running" || status === "needs_you" || status === "starting";
 
-module.exports = { MODES, COPILOT_MODELS, COPILOT_MODES, CODEX_MODELS, CODEX_MODES, modesFor, kindOf, modelIsFlag, checkModel, checkMode, changeBlocked, changeWaits };
+module.exports = { MODES, COPILOT_MODELS, COPILOT_MODES, CODEX_MODELS, modesFor, kindOf, modelIsFlag, checkModel, checkMode, changeBlocked, changeWaits };

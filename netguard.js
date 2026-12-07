@@ -49,7 +49,6 @@ function parseIPv6(host) {
   return all.map((g) => parseInt(g, 16));
 }
 
-const isLoopbackV4 = (b) => b[0] === 127;
 function v4Reason(b, o) {
   const [a, c] = b;
   if (a === 127) return o.allowLoopback ? "" : "loopback addresses (127.x.x.x) are this computer itself";
@@ -121,4 +120,4 @@ async function inspectHost(host, opts = {}) {
   return out;
 }
 
-module.exports = { parseIPv4, parseIPv6, ipReason, addressReason, literalReason, inspectHost, isLoopbackV4 };
+module.exports = { parseIPv4, parseIPv6, ipReason, addressReason, literalReason, inspectHost };

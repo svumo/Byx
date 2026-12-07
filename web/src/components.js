@@ -122,7 +122,6 @@ export function topbar(title, ...trailing) {
   }
   return h("header", { class: "chat-head" }, menuButton(), h("div", { class: "chat-title" }, h("b", null, title)), ...(rest.length ? [h("span", { class: "grow" }), ...rest] : []));
 }
-export const iconButton = (name, label, onClick) => h("button", { class: "iconbtn", type: "button", "aria-label": label, title: label, onClick }, icon(name, 18));
 
 // ---- Status and labels (spec 5.6.3, 5.6.4) ----
 

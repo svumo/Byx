@@ -147,7 +147,7 @@ function createPasskeys({ file, now = Date.now, log = () => {}, onEvent = () => 
     take(challenge, "create", who);
     const v = verifyRegistration({ clientDataJSON: cd, attestationObject: unb64u(r.attestationObject) }, { challenge, origins: ctx.origins, rpId: ctx.rpId });
     const id = b64u(v.credentialId); if (body.id && body.id !== id) throw new Error("credential id mismatch");
-    const d = d0 || { cookieSecret: b64u(crypto.randomBytes(32)), userId: b64u(crypto.randomBytes(16)), credentials: [] };
+    const d = d0 ? { ...d0, credentials: [...d0.credentials] } : { cookieSecret: b64u(crypto.randomBytes(32)), userId: b64u(crypto.randomBytes(16)), credentials: [] };      // a copy: a failed save leaves the cached store as it was
     if (d.credentials.length >= 10) throw new Error("too many passkeys (max 10): remove one first");
     if (d.credentials.some((c) => c.id === id)) throw new Error("that passkey is already registered");
     const name = String((body && body.name) || "").replace(/[^\w .()'-]/g, "").trim().slice(0, 40) || "Passkey " + (d.credentials.length + 1);
@@ -172,8 +172,8 @@ function createPasskeys({ file, now = Date.now, log = () => {}, onEvent = () => 
     return { name: cred.name };
   }
   function remove(id, who = "") {
-    const d = load(); if (!d) throw new Error("no passkeys registered");
-    const n = d.credentials.length; d.credentials = d.credentials.filter((c) => c.id !== id); if (d.credentials.length === n) throw new Error("no such passkey");
+    const d0 = load(); if (!d0) throw new Error("no passkeys registered");
+    const d = { ...d0, credentials: d0.credentials.filter((c) => c.id !== id) }; if (d.credentials.length === d0.credentials.length) throw new Error("no such passkey");
     if (d.credentials.length) save(d); else fs.unlinkSync(file);       // last one gone: the store goes away, passkey step-up is off
     cache = { at: -1e12, data: undefined }; log("passkey: removed one (" + d.credentials.length + " left)"); emit({ type: "passkey_removed", ident: who, count: d.credentials.length });
   }

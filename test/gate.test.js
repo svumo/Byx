@@ -83,6 +83,77 @@ test("device allowlist: the caller's device (from whois) must be listed; no ip, 
   assert.equal(r.blocked().length, 4);
 });
 
+// A passkey-only install has no code to ask for: adding a sign-in method takes a fresh passkey instead.
+test("passkeys without an authenticator: adding a passkey or an authenticator app needs a fresh passkey made for that; a refused one counts toward the lockout", async (t) => {
+  const r = rig(t, { totp: true }), a = new SoftAuth(), pending = path.join(r.dir, "totp.pending");
+  let cookie = r.cookieFor();
+  const hdr = () => ({ host: TSHOST, origin: TSORIGIN, "x-forwarded-proto": "https", cookie, "x-csrf-token": r.csrfFor(cookie) });
+  const api = async (name, body = {}) => (await r.run({ method: "POST", url: "/api/passkey/" + name, headers: { ...J, ...hdr() }, body: JSON.stringify(body) })).res;
+  const form = async (action, passkey) => (await r.run({ method: "POST", url: "/2fa", headers: { ...hdr(), "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" }, body: new URLSearchParams({ action, ...(passkey ? { passkey: JSON.stringify(passkey) } : {}) }).toString() })).res;
+  const fresh = async (tweak) => a.get((await api("enrol-options")).json, TSORIGIN, tweak);
+  const first = await api("register", a.create((await api("reg-options", { code: hotp(SECRET, Math.floor(r.clock.now / 30000)) })).json, TSORIGIN)); assert.equal(first.statusCode, 200);
+  fs.unlinkSync(path.join(r.dir, "totp")); r.clock.now += 3000; cookie = r.cookieFor();      // now passkeys only
+
+  for (let i = 0; i < 6; i++) {      // asking without one is not a failed attempt
+    const no = await api("reg-options"); assert.equal(no.statusCode, 403); assert.equal(no.json.needsPasskey, true); assert.equal(no.json.challenge, undefined);
+  }
+  const noForm = await form("create"); assert.equal(noForm.statusCode, 403); assert.match(noForm.body, /passkey/i); assert.ok(!fs.existsSync(pending), "no authenticator without a passkey");
+  const page = (await r.run({ url: "/2fa", headers: hdr() })).res.body; assert.match(page, /<form[^>]* data-enrol/); assert.match(page, /name="passkey"/);
+
+  const login = a.get((await api("auth-options")).json, TSORIGIN);
+  assert.equal((await api("reg-options", { passkey: login })).statusCode, 403, "a sign-in assertion is not for this"); assert.equal((await form("create", login)).statusCode, 403); assert.ok(!fs.existsSync(pending));
+
+  const used = await fresh(), made = await form("create", used); assert.equal(made.statusCode, 200); assert.ok(fs.existsSync(pending), "a fresh passkey makes the QR");
+  assert.equal((await form("reset", used)).statusCode, 403, "it works once");
+  const second = new SoftAuth(), opts = await api("reg-options", { passkey: await fresh() }); assert.equal(opts.statusCode, 200);
+  assert.equal((await api("register", second.create(opts.json, TSORIGIN))).statusCode, 200); assert.equal(r.gate.passkeys.list().length, 2);
+  cookie = r.cookieFor();
+
+  r.clock.now += 20 * 60 * 1000; cookie = r.cookieFor();
+  for (let i = 0; i < 5; i++) assert.equal((await api("reg-options", { passkey: await fresh({ badSig: true }) })).statusCode, 403);
+  assert.equal((await api("enrol-options")).statusCode, 429, "five refused passkeys lock like five wrong codes");
+});
+
+// With an authenticator app set up, an unlocked browser alone is not enough to add a passkey either.
+test("with an authenticator: adding a passkey needs a fresh code or a passkey you already have; refused ones share the lockout", async (t) => {
+  const r = rig(t, { totp: true }), a = new SoftAuth(), second = new SoftAuth(), third = new SoftAuth();
+  let cookie = r.cookieFor();
+  const hdr = () => ({ host: TSHOST, origin: TSORIGIN, "x-forwarded-proto": "https", cookie, "x-csrf-token": r.csrfFor(cookie) });
+  const api = async (name, body = {}) => (await r.run({ method: "POST", url: "/api/passkey/" + name, headers: { ...J, ...hdr() }, body: JSON.stringify(body) })).res;
+  const page = async () => (await r.run({ url: "/2fa", headers: hdr() })).res.body;
+  const code = () => hotp(SECRET, Math.floor(r.clock.now / 30000));
+  const wrong = () => String((Number(code()) + 500000) % 1000000).padStart(6, "0");
+  const fresh = async (tweak) => a.get((await api("enrol-options")).json, TSORIGIN, tweak);
+  const add = async (key, opts) => { assert.equal(opts.statusCode, 200, opts.body); assert.equal((await api("register", key.create(opts.json, TSORIGIN))).statusCode, 200); cookie = r.cookieFor(); };
+
+  for (let i = 0; i < 6; i++) {      // asking with nothing is not a failed attempt
+    const no = await api("reg-options"); assert.equal(no.statusCode, 403, "an unlocked browser alone is not enough"); assert.equal(no.json.needsPasskey, false, "no passkey to ask for yet"); assert.equal(no.json.challenge, undefined);
+  }
+  assert.match(await page(), /id="pk-code"/, "the Security page asks for the code");
+  const bad = await api("reg-options", { code: wrong() }); assert.equal(bad.statusCode, 403); assert.equal(bad.json.challenge, undefined);
+  const used = code();
+  await add(a, await api("reg-options", { code: used }));
+  const again = await api("reg-options", { code: used }); assert.equal(again.statusCode, 403, "a code works once"); assert.match(again.json.error, /already used/);
+
+  const none = await api("reg-options"); assert.equal(none.statusCode, 403); assert.equal(none.json.needsPasskey, true, "now there is a passkey to confirm with");
+  const login = a.get((await api("auth-options")).json, TSORIGIN);
+  assert.equal((await api("reg-options", { passkey: login })).statusCode, 403, "a sign-in assertion is not for this");
+  a.uv = false; const noUv = await fresh(); a.uv = true;
+  assert.equal((await api("reg-options", { passkey: noUv })).statusCode, 403, "the passkey must verify the person");
+  const spent = await fresh();
+  await add(second, await api("reg-options", { passkey: spent }));
+  assert.equal((await api("reg-options", { passkey: spent })).statusCode, 403, "it works once");
+  r.clock.now += 30000;
+  await add(third, await api("reg-options", { code: code() }));
+  assert.equal(r.gate.passkeys.list().length, 3);
+  assert.match(await page(), /id="pk-code"/);
+
+  r.clock.now += 20 * 60 * 1000; cookie = r.cookieFor();
+  for (let i = 0; i < 3; i++) assert.equal((await api("reg-options", { code: wrong() })).statusCode, 403);
+  for (let i = 0; i < 2; i++) assert.equal((await api("reg-options", { passkey: await fresh({ badSig: true }) })).statusCode, 403);
+  assert.equal((await api("reg-options", { code: code() })).statusCode, 429, "wrong codes and refused passkeys count together");
+});
+
 // ---- http / upgrade parity (fix 4)
 test("upgrade parity: /ws and /term-ws ask the same questions as http, in the same order, and a refused identity writes the same blocked audit event", (t) => {
   const r = rig(t, { totp: true }), ORIGIN = "http://" + HOST, ck = r.cookieFor();
@@ -165,7 +236,7 @@ test("writeAllowed and formSameOrigin: a present Origin must name this host (emp
 test("passkey: registering (and asking to register) is refused while this caller is locked out, then works once the lock has run out", async (t) => {
   const r = rig(t, { totp: true }), a = new SoftAuth(), H = { ...J, host: TSHOST, origin: TSORIGIN, "x-forwarded-proto": "https", cookie: r.cookieFor() };
   const post = (p, body, extra = {}) => { const h = { ...H, ...extra }; return r.run({ method: "POST", url: "/api/passkey/" + p, headers: { ...h, "x-csrf-token": r.csrfFor(h.cookie) || "" }, body: JSON.stringify(body || {}) }); };
-  const o = await post("reg-options"); assert.equal(o.res.statusCode, 200); assert.ok(o.res.json.challenge);
+  const o = await post("reg-options", { code: hotp(SECRET, Math.floor(r.clock.now / 30000)) }); assert.equal(o.res.statusCode, 200); assert.ok(o.res.json.challenge);
   const body = a.create(o.res.json, TSORIGIN);
   r.lock(); assert.ok(r.gate.step.lockedFor(r.req()) > 0);
   // locked: nothing is registered and no challenge is handed out
@@ -201,7 +272,7 @@ test("passkey: registering (and asking to register) is refused while this caller
 test("passkey sign-in through the gate: a good assertion unlocks (event with the passkey's name), a bad one counts as a failure", async (t) => {
   const r = rig(t, { totp: true }), a = new SoftAuth(), H = { ...J, host: TSHOST, origin: TSORIGIN, "x-forwarded-proto": "https" }, ck = r.cookieFor();
   const post = (p, body, extra = {}) => { const h = { ...H, ...extra }; return r.run({ method: "POST", url: "/api/passkey/" + p, headers: { ...h, "x-csrf-token": r.csrfFor(h.cookie) || "" }, body: JSON.stringify(body) }); };
-  const ro = await post("reg-options", {}, { cookie: ck }); const rg = await post("register", a.create(ro.res.json, TSORIGIN), { cookie: ck }); assert.equal(rg.res.statusCode, 200);
+  const ro = await post("reg-options", { code: hotp(SECRET, Math.floor(r.clock.now / 30000)) }, { cookie: ck }); const rg = await post("register", a.create(ro.res.json, TSORIGIN), { cookie: ck }); assert.equal(rg.res.statusCode, 200);
   const none = await post("auth-options", {}); assert.equal(none.res.statusCode, 200, "open before the second factor");
   const ok = await post("auth", a.get(none.res.json, TSORIGIN)); assert.equal(ok.res.statusCode, 200, ok.res.body); assert.match(String(ok.res.headers["set-cookie"]), /^byx_step=\d+\./);
   assert.deepEqual(r.events.filter((e) => e.type === "unlocked").map((e) => [e.method, e.name, e.ident]), [["passkey", "Passkey 1", "me@example.com|laptop"]]);

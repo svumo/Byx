@@ -87,7 +87,7 @@ function protectedDirs({ desktop = false, dataDir = "", worktreeRoot = "", terms
   const wt = dataDir ? path.join(dataDir, "worktrees") : "", dataReal = dataDir ? real(dataDir) : "", same = (a, b) => isInside(a, b) && isInside(b, a);
   const hole = !!(desktop && wt && worktreeRoot && same(worktreeRoot, wt) && same(real(wt), path.join(dataReal, "worktrees")));      // a worktrees link to another folder (in the data folder or out of it) is no hole
   const homes = home ? [".byx-totp", ".byx-totp.pending", ".byx-passkeys.json", ".byx-token", ".ssh", ".aws", ".gnupg", ".kube", ".azure", ".docker", ".config", ".byx", ".claude", ".claude.json", "AppData"].map((n) => path.join(home, n)) : [];
-  const list = [dataDir, termsDir, env.BYX_TERMINALS_DIR, chromeBase, env.BYX_TOTP, env.BYX_PASSKEYS, ...homes].filter(Boolean);
+  const list = [dataDir, termsDir, env.BYX_TERMINALS_DIR, chromeBase, env.BYX_TOTP, env.BYX_TOTP && env.BYX_TOTP + ".pending", env.BYX_PASSKEYS, ...homes].filter(Boolean);
   return list.map((q) => (hole && isInside(dataReal, real(q)) ? { dir: q, except: [wt] } : q));
 }
 
