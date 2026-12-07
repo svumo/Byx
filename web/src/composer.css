@@ -47,6 +47,7 @@
 
 /* ---- the mini form [.comp.mini]: a phone and a split window keep "+", the text, the chips and Send; @, / and the hint go (typing @ or / still opens the menus) */
 .mwin .composer .c-at, .mwin .composer .c-sl, .mwin .composer .chint, .mwin .composer .c-attl { display: none; }
+.mwin .composer .send { margin-left: auto; }      /* the hint is hidden in a split window, so Send keeps its place at the end, idle or busy */
 
 @media (max-width: 899px) {
   .dock { padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); }
