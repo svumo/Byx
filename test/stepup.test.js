@@ -155,3 +155,42 @@ test("a corrupt secret file FAILS CLOSED: locked, nothing can unlock it", () => 
   assert.equal(m.su.attempt(req(), "123456").reason, "broken");
   fs.writeFileSync(m.file, "AB"); m.su.refresh(); assert.equal(m.su.valid(req()), false, "too-short secret also locked");
 });
+
+// A code works once, also across a restart: the newest accepted time-step is kept beside the secret (file + ".last").
+const codeAt = (clock) => hotp(KEY, Math.floor(clock.t / 30000));
+const restart = (file, clock, over = {}) => createStepUp({ file, now: () => clock.t, ...over });      // what a server restart does: a new object over the same files
+
+test("replay: a code used to unlock or to confirm stays refused after a restart; the next one works", () => {
+  for (const first of ["attempt", "confirm"]) {
+    const { su, file, clock } = mk();
+    fs.writeFileSync(file, b32encode(KEY));
+    const code = codeAt(clock);
+    assert.equal(su[first](req(), code).ok, true);
+    for (const again of ["attempt", "confirm"]) assert.equal(restart(file, clock)[again](req(), code).reason, "replay", first + " then restart then " + again);
+    clock.adv(30000);
+    assert.equal(restart(file, clock)[first](req(), codeAt(clock)).ok, true);
+    if (process.platform !== "win32") assert.equal(fs.statSync(file + ".last").mode & 0o077, 0, "owner only");
+  }
+});
+
+test("replay: the first code of a new authenticator (promoted from pending) stays used after a restart", () => {
+  const { su, file, clock } = mk();
+  fs.writeFileSync(file + ".pending", b32encode(KEY));
+  const code = codeAt(clock);
+  assert.equal(su.attempt(req(), code, { setup: true }).ok, true);
+  assert.equal(restart(file, clock).attempt(req(), code).reason, "replay");
+});
+
+test("replay: a missing, unreadable, junk or far-future record of the last code locks nobody out; a record that cannot be written is logged and the code still works", () => {
+  for (const content of ["", "junk", "-5", String(Math.floor(Date.UTC(2030, 0, 1) / 30000))]) {
+    const { file, clock } = mk();
+    fs.writeFileSync(file, b32encode(KEY)); fs.writeFileSync(file + ".last", content);
+    assert.equal(restart(file, clock).attempt(req(), codeAt(clock)).ok, true, JSON.stringify(content));
+  }
+  const { file, clock } = mk(), logs = [];
+  fs.writeFileSync(file, b32encode(KEY)); fs.mkdirSync(file + ".last");      // cannot be read or replaced
+  const su = restart(file, clock, { log: (m) => logs.push(m) });
+  assert.equal(su.attempt(req(), codeAt(clock)).ok, true);
+  assert.equal(su.attempt(req(), codeAt(clock)).reason, "replay", "still once per run");
+  assert.ok(logs.some((m) => /could not save the last used code/.test(m)), logs.join("\n"));
+});

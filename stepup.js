@@ -51,6 +51,7 @@ const b64u = (b) => Buffer.from(b).toString("base64url");
 
 // The unlock cookie: its name, and the header that clears it (lock now, the panic switch). One place, so a flag change cannot miss one of them.
 const COOKIE = "byx_step";
+const LAST_AHEAD = 20;                                          // time-steps (10 minutes) a saved last-used step may lie in the future and still count
 const clearCookie = (secure) => COOKIE + "=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" + (secure ? "; Secure" : "");
 
 // `onEvent` (optional) receives the typed audit events: { type: "unlocked"|"lockout"|"global_lockout"|"revoke_all"|"totp_enrolled", ident, ... }.
@@ -119,6 +120,11 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
   const noteSuccess = (req, method, name = "") => { const id = ident(req); fails.delete(id); log("step-up: unlocked " + id + " (" + method + (name ? " " + name : "") + ")"); emit({ type: "unlocked", ident: id, method, name: String(name || "") }); };
   const methods = () => { const L = load(); return { totp: !!L.active, totpPending: !!L.pending && L.active === undefined, passkey: passkeys.enabled() }; };
   const last = { a: -1, p: -1 };                                  // newest time-step accepted, kept per secret (a code is only "used" for the secret it came from)
+  // The active secret's newest step is also kept in a file, so a code stays used across a restart (a pending secret's stays in memory). A missing or unreadable file reads as
+  // "nothing used yet", and so does a step far in the future (written while the clock was wrong), which would otherwise refuse every code.
+  const lastFile = file + ".last";
+  try { const s = fs.readFileSync(lastFile, "utf8").trim(); if (/^\d{1,15}$/.test(s) && Number(s) <= stepOf(now()) + LAST_AHEAD) last.a = Number(s); } catch { /* nothing used yet */ }
+  const saveLast = () => { try { writeSecretFile(lastFile, String(last.a)); } catch (e) { log("step-up: could not save the last used code: " + e.message); } };
   // Try a code. Returns { ok } or { ok:false, reason: "bad"|"locked"|"replay"|"off", retryMs? }
   // The FIRST authenticator (no active secret, no passkey) is only ever switched on by the loopback setup page (opts.setup, gate.js): a code typed at /unlock from the tailnet is refused with "setup_required",
   // so nobody who reaches the console first can enrol a second factor of their own (SG-2). Replacing an existing authenticator works from an unlocked session as before.
@@ -138,8 +144,8 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
     last[k] = c; fails.delete(id);
     if (fromPending) {                                              // first correct code from a pending secret: it becomes the active one
       // Enrolling is NOT an unlock: it gets its own event type, so the audit log never reads "unlocked" for the first code of a new secret.
-      try { fs.renameSync(pendingFile, file); cache.at = -1e12; last.a = c; last.p = -1; log("step-up: " + (L.active ? "authenticator REPLACED" : "ENABLED") + " (first code accepted from " + id + ")"); emit({ type: "totp_enrolled", ident: id, replaced: !!L.active }); } catch (e) { return { ok: false, reason: "off" }; }
-    } else { log("step-up: unlocked " + id); emit({ type: "unlocked", ident: id, method: "code", name: "" }); }
+      try { fs.renameSync(pendingFile, file); cache.at = -1e12; last.a = c; last.p = -1; saveLast(); log("step-up: " + (L.active ? "authenticator REPLACED" : "ENABLED") + " (first code accepted from " + id + ")"); emit({ type: "totp_enrolled", ident: id, replaced: !!L.active }); } catch (e) { return { ok: false, reason: "off" }; }
+    } else { saveLast(); log("step-up: unlocked " + id); emit({ type: "unlocked", ident: id, method: "code", name: "" }); }
     return { ok: true };
   }
   // A FRESH code for a dangerous action (the panic switch, a new authenticator QR): the active secret only, never a passkey, a code that was not used before (so the one that just unlocked this
@@ -151,7 +157,7 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
     const c = totpMatch(L.active, code, now());
     if (c < 0) { noteFailure(req); return { ok: false, reason: "bad" }; }
     if (c <= last.a) return { ok: false, reason: "replay" };
-    last.a = c; fails.delete(ident(req)); return { ok: true };
+    last.a = c; saveLast(); fails.delete(ident(req)); return { ok: true };
   }
   // A FRESH passkey for a dangerous action, the equal of confirm()'s fresh code (approving a Byx Desktop's link: v2/security.js), so an owner with passkeys only can do it too.
   // purpose binds the ceremony to that one action: the challenge is minted for "confirm:" + purpose and only that purpose takes it (passkeys.js), it works once and for two
