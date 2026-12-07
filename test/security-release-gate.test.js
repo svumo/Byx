@@ -1133,7 +1133,7 @@ test("SG-9: the explorer only reads: no write, rename, delete or create call in 
   assert.match(read("v2/index.js"), /protect: protectDirs/, "the server hands the explorer its protected folders (data folder, browser profiles, home stores)");
   const idx = read("v2/index.js"); for (const must of ["protectedDirs({", "dataDir", "baseDir()", "env: process.env", "home })"]) assert.ok(idx.includes(must), "protected: " + must);      // the list itself is protectedDirs in v2/files.js
   const prot = FILES.protectedDirs({ dataDir: "/d", termsDir: "/t", chromeBase: "/cb", env: { BYX_TOTP: "/totp", BYX_PASSKEYS: "/pk" }, home: "/h" });      // the list itself (v2/files.js)
-  for (const must of ["/d", "/t", "/cb", "/totp", "/pk", ...[".ssh", ".aws", ".gnupg", ".kube", ".azure", ".docker", ".config", ".byx", ".claude", "AppData", ".byx-totp", ".byx-totp.pending", ".byx-passkeys.json", ".byx-token", ".claude.json"].map((n) => path.join("/h", n))]) assert.ok(prot.includes(must), "protected: " + must);
+  for (const must of ["/d", "/t", "/cb", "/totp", "/totp.pending", "/pk", ...[".ssh", ".aws", ".gnupg", ".kube", ".azure", ".docker", ".config", ".byx", ".claude", "AppData", ".byx-totp", ".byx-totp.pending", ".byx-passkeys.json", ".byx-token", ".claude.json"].map((n) => path.join("/h", n))]) assert.ok(prot.includes(must), "protected: " + must);
 });
 
 // ===================================================================================================== SG-10
