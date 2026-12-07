@@ -1,6 +1,6 @@
 [package]
 name = "byx-desktop"
-version = "1.5.0"
+version = "2.0.0"
 description = "Byx Desktop: the shell that runs the Byx engine on this computer"
 # the .deb's Maintainer (without it Tauri takes "github" from the identifier). Not bundle.publisher: that would also rename the Windows installer's publisher
 authors = ["svumo <svumo@users.noreply.github.com>"]
