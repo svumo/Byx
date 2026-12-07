@@ -248,7 +248,7 @@ export function createMux({ ws, bus, getState, nav, refreshTerms, openAttach, we
       const on = r.id === g.active;
       if (shut && !on) continue;
       const t = h("div", { class: "ctab" + (on ? " on" : "") + (grouped ? " ctab--grp" : ""), role: "tab", tabindex: "0", "data-id": r.id, "aria-selected": String(on), title: r.title + (r.sub ? " · " + r.sub : ""), onClick: () => cb.onTabSelect(r.id) },
-        chatDot(r.dot, r.s || r.cwd), h("span", { class: "ctab-t" }, r.title), r.loc ? locTag(r.loc) : null,
+        chatDot(r.dot, r.who || r.s || r.cwd), h("span", { class: "ctab-t" }, r.title), r.loc ? locTag(r.loc) : null,
         many ? h("button", { class: "ctab-x", type: "button", title: "Close this tab", "aria-label": "Close " + r.title, onClick: (e) => { e.stopPropagation(); cb.onTabClose(r.id); } }, icon("x", 12)) : null);
       t.style.setProperty("--tc", r.pc);      // the tab's outline is its project's colour
       if (grouped) withPc(t, run.pc);

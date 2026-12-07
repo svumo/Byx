@@ -57,6 +57,9 @@ Zoom a chat (Ctrl + - 0 with the pointer or focus on the chat, and Ctrl with the
 
 ## Byx Desktop
 
+- **Release builds.** Published macOS builds are Apple Silicon (arm64) only and come from CI (`.github/workflows/release.yml`), ad-hoc signed; there is no
+  universal or Intel build from CI. Windows (x64, unsigned) and Linux (x86_64 .deb and .rpm, built on Ubuntu 22.04) come from the same run.
+
 - `CLAUDE_CONFIG_DIR`, `COPILOT_HOME` and `CODEX_HOME` reach Byx Desktop's engine on every OS ([accounts.md](accounts.md#byx-desktop-keeps-your-login-folder-variables)). On Windows
   and Linux it sees what the desktop session has; on macOS an app started from Finder or the Dock sees them only when they are set with `launchctl setenv`,
   not in a shell rc file.
@@ -64,6 +67,12 @@ Zoom a chat (Ctrl + - 0 with the pointer or focus on the chat, and Ctrl with the
 ## Notes outside the table
 
 - **Home folder on the folder-trust card.** The card warns when the folder Claude Code asks about is your home folder. Byx compares real paths (`v2/files.js` `isHomeFolder`), so on Windows a short 8.3 spelling of the home folder, a junction to it and a different letter case all count as home, because NTFS and the Windows API ignore case. On Linux the comparison is case-sensitive (`/home/you` and `/home/You` are different folders), and on macOS (APFS, case-insensitive by default) a link to home counts, and a spelling that differs only in case counts when it is the same folder on disk (same device and inode), because realpath there does not always return the stored case. A subfolder of home never counts.
+
+## The Desktop installers
+
+**Byx Setup** (`Byx-Setup.exe`, `desktop/setup/`) is Windows only: a branded window in front of Byx Desktop's NSIS installer. macOS and Linux keep
+their current bundles (the `.app`, the `.deb` and the `.rpm`), and the Linux Server and the Web console are not touched. It is not a row in the
+table above: the parity suite runs the Server, not the installers.
 
 ## The look
 

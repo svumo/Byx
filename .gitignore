@@ -85,3 +85,6 @@ release.local.json
 src-tauri/target/
 desktop/**/target/
 desktop/dist/
+# Byx Setup: the fonts its build copies from the design system, and Tauri's generated schemas
+desktop/setup/ui/fonts/
+desktop/setup/src-tauri/gen/

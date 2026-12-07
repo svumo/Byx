@@ -13,7 +13,7 @@ test("split-view tabs take the chat's recorded project for colour and dot, as th
   const src = read("web/src/lib/chatRow.js");      // the one row logic (drawStrip and the phone tabs use it)
   assert.match(read("web/src/ui/mux.js"), /chatRow\(st, cid\)/);
   assert.match(src, /const cp = r\.s \? chatProject\(r\.s\) : null; r\.proj = cp \? cp\.name : projName\(r\.cwd\); r\.pc = projColor\(cp \? cp\.key : r\.cwd\)/);
-  assert.match(read("web/src/ui/mux.js"), /chatDot\(r\.dot, r\.s \|\| r\.cwd\)/);
+  assert.match(read("web/src/ui/mux.js"), /chatDot\(r\.dot, r\.who \|\| r\.s \|\| r\.cwd\)/);      // r.who: a Linked Server's row (its Server's colour, lib/chatRow.js)
 });
 
 test("Top in the move menu files a server above the folders", async () => {

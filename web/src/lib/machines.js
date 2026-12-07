@@ -26,8 +26,8 @@ import { visibleChats, termKey } from "./archive.js";
  */
 /**
  * @typedef {{ id: string, name: string, baseUrl: string, status: MachineStatus, level: number, minLevel: number, version: string, features: string[], problem: string, note: string,
- *   lastSeen: number, sync: SyncState, sshHosts: string[], projects: string[], chats: RemoteChat[], archived: string[] }} Machine
- * chats: newest activity first; archived: the terminal chats ("t:<terminal id>") the Server's own console has archived, which its Chats leaves out (remoteRows does too)
+ *   lastSeen: number, sync: SyncState, sshHosts: string[], projects: string[], colors: Record<string, string>, chats: RemoteChat[], archived: string[] }} Machine
+ * colors: the project colours its Server shows, by project name ("#rrggbb"; lib/linkedServers.js serverColors), read when the link connects. chats: newest activity first; archived: the terminal chats ("t:<terminal id>") the Server's own console has archived, which its Chats leaves out (remoteRows does too)
  */
 /**
  * Where the machines come from. start(push) hands over the whole list now and whenever it changes; stop() ends that. retry, setSync and setImages are asks,
@@ -49,6 +49,7 @@ const ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const TERM_RE = /^t\d{1,8}$/;
 const REMOTE_RE = /^([a-z0-9][a-z0-9-]{0,39})~(t\d{1,8})$/;
 const ARCHIVED_RE = /^t:t\d{1,8}$/;
+const HEX_RE = /^#[0-9a-f]{6}$/i;
 const BASE_RE = /^https:\/\/[a-z0-9.-]+(:\d{1,5})?$/i;
 
 // ---- the gate
@@ -77,6 +78,17 @@ export function parseRemoteId(id) {
 const str = (/** @type {unknown} */ v, /** @type {number} */ max) => (typeof v === "string" ? v.slice(0, max) : "");
 const num = (/** @type {unknown} */ v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
 
+/** A Server's project colours made safe: { name: "#rrggbb" } with valid hex only, names of at most 80 characters, at most MAX_PROJECTS. @param {unknown} v @returns {Record<string, string>} */
+export function normalizeColors(v) {
+  /** @type {Record<string, string>} */ const out = {};
+  if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+  let n = 0;
+  for (const [k, x] of Object.entries(v)) { if (n >= MAX_PROJECTS) break; if (k && k.length <= 80 && typeof x === "string" && HEX_RE.test(x)) { out[k] = x.toLowerCase(); n++; } }
+  return out;
+}
+/** The colour a machine's Server shows for one of its projects (by name), or null. Own keys only: a project called "constructor" has none. @param {Machine | null | undefined} m @param {string | null | undefined} project */
+export const projectColorOn = (m, project) => (m && m.colors && project && Object.prototype.hasOwnProperty.call(m.colors, project) ? m.colors[project] : null) || null;
+
 /** @param {string} machine @param {any} c @returns {RemoteChat | null} */
 export function normalizeChat(machine, c) {
   if (!c || typeof c !== "object" || typeof c.id !== "string" || !TERM_RE.test(c.id)) return null;
@@ -100,7 +112,7 @@ export function normalizeMachine(m) {
   return {
     id: m.id, name, baseUrl: typeof m.baseUrl === "string" && BASE_RE.test(m.baseUrl) ? m.baseUrl : "", status: STATUSES.includes(m.status) ? m.status : "offline",
     level: num(m.level), minLevel: num(m.minLevel), version: str(m.version, 40), features: names(m.features, 20, 40), problem: str(m.problem, 400), note: str(m.note, 400), lastSeen: num(m.lastSeen),
-    sync: { on: s.on === true, images: s.images !== false, backfill: s.backfill === true, ready: s.ready !== false, state: s.on !== true ? "off" : SYNC_MARKS.includes(s.state) && s.state !== "off" ? s.state : "synced", reason: str(s.reason, 400), waiting: num(s.waiting), records: num(s.records), lastAt: num(s.lastAt) }, sshHosts: ssh, projects: names(m.projects, MAX_PROJECTS, 80), chats,
+    sync: { on: s.on === true, images: s.images !== false, backfill: s.backfill === true, ready: s.ready !== false, state: s.on !== true ? "off" : SYNC_MARKS.includes(s.state) && s.state !== "off" ? s.state : "synced", reason: str(s.reason, 400), waiting: num(s.waiting), records: num(s.records), lastAt: num(s.lastAt) }, sshHosts: ssh, projects: names(m.projects, MAX_PROJECTS, 80), colors: normalizeColors(m.colors), chats,
     archived: Array.isArray(m.archived) ? m.archived.filter((/** @type {unknown} */ k) => typeof k === "string" && ARCHIVED_RE.test(k)).slice(-MAX_ARCHIVED) : [],
   };
 }
@@ -183,7 +195,7 @@ export function remoteRows(list) {
   return (list || []).flatMap((m) => visibleChats(m.chats.map((c) => ({
     id: c.id, name: c.name, cwd: REMOTE_DIR + (c.cwd || "Home"), running: reachable(m) && c.status === "running", alive: reachable(m) && c.status !== "stopped",
     cstatus: reachable(m) ? c.status : "stopped", lastAt: c.lastAt || c.started, started: c.started, acc: c.account, kind: "claude", pid: null,
-    project: c.project || null, loc: { id: m.id, name: m.name, status: m.status, reach: reachable(m) },
+    project: c.project || null, pcolor: projectColorOn(m, c.project), loc: { id: m.id, name: m.name, status: m.status, reach: reachable(m) },
   })), (m.archived || []).map((k) => termKey(remoteId(m.id, k.slice(2))))));      // its "t:<terminal>" keys, in this app's ids
 }
 

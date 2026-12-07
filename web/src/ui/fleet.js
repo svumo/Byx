@@ -8,7 +8,7 @@ import { h, clear, put } from "../lib/dom.js";
 import { armedButton, button, statusDot, modal, switchEl, segmented, topbar, pill, tag, ptag, acct, card, item, kv, sec, meter, empty, banner } from "../components.js";
 import { createArms } from "../lib/armed.js";
 import { relTime, ago, duration, projectOf, sessionProject, baseName, accountColor } from "../lib/group.js";
-import { buildAgents, remoteAgents, filterAgents, syncFleetFilters, STATUS_LABEL, stopTarget, liveSet, stopAllMessage, closedWhy, markReady, pillState, PILL_LABEL, fleetSummary, groupFleet, GROUPINGS, nowText, fleetSub, machineCards, outsideOf, killOutsideMessage } from "../lib/fleet.js";
+import { buildAgents, remoteAgents, filterAgents, syncFleetFilters, STATUS_LABEL, stopTarget, liveSet, stopAllMessage, closedWhy, markReady, pillState, PILL_LABEL, fleetSummary, groupFleet, GROUPINGS, nowText, fleetSub, fleetSubTitle, machineCards, outsideOf, killOutsideMessage } from "../lib/fleet.js";
 import { terminalAction, takeOverTerminal, killOutsideTerminal, killAllLive, killOrphan, checkServer, loadServerDetail } from "../lib/data.js";
 import { serverState } from "../lib/servers.js";
 import { openAddServer } from "./addServer.js";
@@ -142,7 +142,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
     else if (t) foot.push(button("Resume", { onClick: () => { done(); resumeRow(a.id); } }));
     if (t) foot.push(h("a", { class: "btn pri", href: "#/sessions/" + encodeURIComponent(a.id), onClick: done }, ps === "needs" ? "Answer" : "Open chat"));
     const body = h("div", { class: "fl-agent" },
-      h("div", { class: "chipsrow" }, p ? ptag(p.name, projColor(p.path || p.name)) : tag(baseName(a.cwd) || "Home"), tag(t ? a.id : "pid " + (a.pid || "?")), pill(PILL_KEY[ps], PILL_LABEL[ps])),
+      h("div", { class: "chipsrow" }, p ? ptag(p.name, projColor(p.path || p.name)) : tag(baseName(a.cwd) || "Home"), t ? null : tag("pid " + (a.pid || "?")), pill(PILL_KEY[ps], PILL_LABEL[ps])),
       kv([["Doing now", byxText(nowText(a))], ["Account", acct(a.account || "default", accountColor(a.account))], ["Machine", local()], ["Folder", h("span", { class: "mono" }, a.cwd || "~")],
         ["Up", (a.started ? duration(Date.now() - a.started) : "not running") + (a.lastAt ? " · last active " + ago(a.lastAt) : "")], ...(t ? [["Model", a.model || "default"], ["Turns", String(a.turns || 0)]] : [])]),
       a.outsideInfo ? h("div", { class: "fd-note fd-note--needs" }, h("b", null, ...byxText("Running outside Byx")), h("span", null, "This conversation is open in a Claude Code terminal on this computer" + (a.outsideInfo.pid ? " (pid " + a.outsideInfo.pid + ")" : "") + ". Take over closes that process and carries on the same conversation here, with its whole history. Anything typed there but not sent is lost.")) : null,
@@ -153,13 +153,13 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
     m = modal({ title: a.title, body, foot: foot.filter(Boolean), cls: "fl-sheet" });
   }
 
-  // ---- header: "Fleet", "N machines · M agents", the tabs and Stop all
+  // ---- header: "Fleet", "N machines · L live · M agents", the tabs and Stop all
   function drawHead(st, agents, nMachines) {
     const tabs = segmented({ tabs: true, label: "Fleet views", value: tab, controls: () => "fl-panel", options: TABS.map(([value, label]) => ({ value, label })),
       onChange: (v) => { tab = v; ls.set("byx.v2.fleet.tab", v); if (v === "terminals") refreshTerms(); render(); } });
     const live = liveSet(agents).total;
     const stopAll = fk(button("Stop all…", { onClick: openStopAll, disabled: !live, title: live ? "Stop every running chat, with a list to confirm" : "Nothing is running" }), "stopall");
-    clear(headSlot); put(headSlot, topbar({ title: "Fleet", sub: fleetSub(nMachines, agents.length) }, tabs, stopAll));
+    clear(headSlot); put(headSlot, topbar({ title: "Fleet", sub: fleetSub(nMachines, agents), subTitle: fleetSubTitle(agents) }, tabs, stopAll));
   }
 
   // ---- Agents tab
@@ -186,7 +186,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
       : fk(button("Details", { onClick: () => openAgent(a) }), "det:" + a.key);
     return h("div", { class: "ag" + (ps === "needs" ? " need" : ""), style: { boxShadow: "inset 3px 0 0 " + color } },
       h("div", { class: "w" }, fk(h("button", { type: "button", class: "ag-t", title: linked ? "Open the chat" : "Details", onClick: linked ? () => { location.hash = a.href; } : () => openAgent(a) }, a.title), "ag:" + a.key),
-        h("span", null, p ? ptag(p.name, color) : tag(baseName(a.cwd) || "Home"), " ", linked ? tag(a.machine.name) : null, linked ? null : h("span", { class: "mono" }, t ? a.id : a.pid ? "pid " + a.pid : ""))),
+        h("span", null, p ? ptag(p.name, color) : tag(baseName(a.cwd) || "Home"), " ", linked ? tag(a.machine.name) : null, linked ? null : t ? h("span", { "data-term": a.id }) : a.pid ? h("span", { class: "mono" }, "pid " + a.pid) : null)),
       h("div", { class: "now" }, ...byxText(nowText(a))),
       pill(PILL_KEY[ps], PILL_LABEL[ps] + (a.lastAt ? " · " + relTime(a.lastAt) : "")),
       acct(a.account || "default", accountColor(a.account)),

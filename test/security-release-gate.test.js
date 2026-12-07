@@ -747,7 +747,7 @@ test("SG-6: the ACL helper (unit): Windows runs icacls by SID, no inheritance, o
   const f = path.join(d, "secret.txt"); fs.writeFileSync(f, "x");
   lockDownFile(f, win);
   assert.equal(calls.length, 1); assert.match(calls[0].file, /System32[\\/]icacls\.exe$/i, "the full path to icacls, not a bare name that could resolve elsewhere");
-  assert.deepEqual(calls[0].args, [f, "/inheritance:r", "/grant:r", "*" + SID + ":F", "*S-1-5-18:F", "/remove:g", "*S-1-1-0", "*S-1-5-11", "*S-1-5-32-545"], "inheritance removed; grant by SID; Everyone, Authenticated Users and Users removed");
+  assert.deepEqual(calls[0].args, [f, "/inheritance:r", "/grant:r", "*" + SID + ":F", "*S-1-5-18:F", "/remove:g", "*S-1-1-0", "*S-1-5-11", "*S-1-5-32-545", "*S-1-5-32-544"], "inheritance removed; grant by SID; Everyone, Authenticated Users and Users removed");
   assert.ok(!calls[0].args.some((a) => /^(everyone|users|authenticated)/i.test(a)), "never granted by name");
   calls.length = 0; lockDownDir(d, win);
   assert.ok(calls[0].args.includes("*" + SID + ":(OI)(CI)F") && calls[0].args.includes("*S-1-5-18:(OI)(CI)F"), "a folder is locked so that what is created in it later inherits owner-only");

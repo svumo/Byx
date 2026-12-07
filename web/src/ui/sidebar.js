@@ -141,7 +141,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     // This computer's chats only: a Linked Server's chats go in that Server's group at the top of the section (below).
     const own = (/** @type {any[]} */ list) => list.filter((s) => !s.loc);
     const rec = blocks.recent, recList = recentChats(own(model.groups.flatMap((g) => g.sessions).concat(model.others.flatMap((g) => g.sessions))), RECENT_MAX);
-    const colourOf = new Map(); for (const g of [...model.groups, ...model.others]) for (const s of g.sessions) colourOf.set(s.id, g.project ? projColor(g.path || g.name) : "var(--tx3)");
+    const colourOf = new Map(); for (const g of [...model.groups, ...model.others]) for (const s of g.sessions) colourOf.set(s.id, !g.project ? "var(--tx3)" : s.loc ? s.pcolor || "var(--proj)" : projColor(g.path || g.name));      // a Linked Server's chat takes its Server's colour for the project, never this computer's
     // Byx Desktop with a Linked Server (ui/sidebarMachineGroups.js): Chats is one group per machine, This computer first (exactly its list above, by recent with
     // "Show N more"), then each Linked Server in the Machines order with its chats by recent. Each group folds by its head (kept). Under Live only a group lists the live ones.
     const grouped = machineGrouping(st), mlist = grouped ? machineList(st.machines, lay.machineOrder) : [], pcName = typeof st.deviceName === "string" ? st.deviceName : "";
