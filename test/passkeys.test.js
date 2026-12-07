@@ -125,3 +125,13 @@ test("malformed attestation / authenticator data is rejected cleanly", () => {
   const o2 = m.pk.registrationOptions(WHO, CTX); const g2 = a.create(o2, ORIGIN);
   assert.throws(() => m.pk.register(WHO, { ...g2, response: { ...g2.response, clientDataJSON: Buffer.from("nope").toString("base64url") } }, CTX), /clientDataJSON/);
 });
+
+test("a store that cannot be written changes nothing: no passkey appears or disappears in memory", () => {
+  const m = mk(), a = new SoftAuth(), b = new SoftAuth("eddsa"); reg(m, a); reg(m, b);
+  assert.equal(m.pk.list().length, 2);                                    // read once, so the store is cached
+  fs.rmSync(m.file); fs.mkdirSync(m.file);                                // writing over a folder fails on every system
+  assert.throws(() => reg(m, new SoftAuth()));
+  assert.equal(m.pk.list().length, 2, "the passkey that was not saved is not listed");
+  assert.throws(() => m.pk.remove(a.id));
+  assert.equal(m.pk.list().length, 2, "the removal that was not saved did not happen");
+});
