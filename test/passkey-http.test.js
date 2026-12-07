@@ -75,8 +75,8 @@ test("passkeys end to end", async (t) => {
 
   // remove both: the authenticator is still there, so the console is still locked (SG-2: removing the last passkey never opens it)
   assert.equal((await api(port, "/api/passkey/remove", { id: "nope" }, await as(c3))).status, 400);
-  const rm1 = await api(port, "/api/passkey/remove", { id: key.id }, await as(c3)); assert.equal(rm1.status, 200);
-  const rm2 = await api(port, "/api/passkey/remove", { id: key2.id }, await as(cookieOf(rm1))); assert.equal(rm2.status, 200);
+  const rm1 = await api(port, "/api/passkey/remove", { id: key.id }, await as(c3)); assert.equal(rm1.status, 200, JSON.stringify(rm1.json));      // (the server's reason, e.g. a store that could not be saved)
+  const rm2 = await api(port, "/api/passkey/remove", { id: key2.id }, await as(cookieOf(rm1))); assert.equal(rm2.status, 200, JSON.stringify(rm2.json));
   assert.equal((await raw(port, "GET", "/", { accept: "text/html" })).status, 303, "no passkey left: still locked by the authenticator");
   assert.equal(JSON.parse((await raw(port, "GET", "/api/stepup")).body).methods.passkey, false);
   assert.equal(fs.existsSync(pkFile), false);

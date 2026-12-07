@@ -135,14 +135,15 @@ export function createLinkedServers({ shell, provider, onChange = () => {}, now 
     const byOrigin = new Map(provider.machines().map((m) => [m.origin, m]));
     const list = provider.entries().map((e) => byOrigin.get(e.origin) || { ...e, name: e.name, origin: e.origin });
     const linked = list.length > 0, showSteps = !linked || adding || (!!step && step.step !== "linked");
-    el.replaceChildren(
-      linked ? h("div", { class: "grp" }, h("h3", null, "Servers"), card(list.flatMap(rows), { list: true }), err ? h("p", { class: "set-p ls-bad", role: "alert" }, err) : null,
-        showSteps ? null : h("div", null, btn("Link another Server", () => { adding = true; draw(); }))) : null,
-      showSteps ? h("div", { class: "grp" }, h("h3", null, linked ? "Link another Server" : "Link a Server"),
-        h("p", { class: "d" }, ...byxText("See your Server's chats here, start chats on it, and copy your Local chats to it. The Server keeps only this device's public key; its private key stays in this computer's keychain.")),
-        !linked && err ? h("p", { class: "set-p ls-bad", role: "alert" }, err) : null,
-        steps(),
-        linked && !step ? h("div", null, btn("Cancel", () => { adding = false; draw(); }, "btn btn--ghost")) : null) : null);
+    const servers = linked ? h("div", { class: "grp" }, h("h3", null, "Servers"), card(list.flatMap(rows), { list: true }), err ? h("p", { class: "set-p ls-bad", role: "alert" }, err) : null,
+      showSteps ? null : h("div", null, btn("Link another Server", () => { adding = true; draw(); }))) : null;
+    const link = showSteps ? h("div", { class: "grp" }, h("h3", null, linked ? "Link another Server" : "Link a Server"),
+      h("p", { class: "d" }, ...byxText("See your Server's chats here, start chats on it, and copy your Local chats to it. The Server keeps only this device's public key; its private key stays in this computer's keychain.")),
+      !linked && err ? h("p", { class: "set-p ls-bad", role: "alert" }, err) : null,
+      steps(),
+      linked && !step ? h("div", null, btn("Cancel", () => { adding = false; draw(); }, "btn btn--ghost")) : null) : null;
+    // the browser's own replaceChildren writes a null as the text "null" (h() skips it, this call does not)
+    el.replaceChildren(...[servers, link].filter(Boolean));
   }
   draw();
   shell.links().then((l) => { deviceName = (l && l.deviceName) || ""; draw(); }, () => {});

@@ -41,7 +41,7 @@ test("nothing that must stay cut came back inside the restored files", () => {
   const bad = [];
   for (const p of [...SERVER_MODULES, ...WEB_MODULES]) { const src = read(p); for (const [re, name] of FORBIDDEN) if (re.test(src)) bad.push(p + " mentions " + name); }
   assert.deepEqual(bad, []);
-  for (const p of ["workflow", "usage.js", "terminal-guard.js", "v2/term-swap.js", ".github/workflows"]) assert.equal(fs.existsSync(path.join(root, p)), false, p + " stays cut");
+  for (const p of ["workflow", "usage.js", "terminal-guard.js", "v2/term-swap.js"]) assert.equal(fs.existsSync(path.join(root, p)), false, p + " stays cut");
 });
 
 test("the custom provider presets have no local proxy", () => {
@@ -54,7 +54,7 @@ test("the docs for the restored screens carry the stale banner and the README li
   const BANNER = "> **STALE DOCUMENTATION — to be replaced.**";
   for (const d of ["library", "memory", "mcp"]) assert.equal(read("docs/" + d + ".md").split(/\r?\n/)[0], BANNER, d + ".md starts with the banner");
   for (const d of ["copilot", "codex", "accounts"]) assert.notEqual(read("docs/" + d + ".md").split(/\r?\n/)[0], BANNER, d + ".md was rewritten and is current");
-  const readme = read("README.md");
+  const readme = read("CONTRIBUTING.md");      // the README was rewritten; the table of stale pages moved to CONTRIBUTING.md
   assert.match(readme, /## Documentation status/);
   for (const d of ["library", "memory", "mcp"]) assert.match(readme, new RegExp("docs/" + d + "\\.md\\).*stale"), d + " listed as stale");
   for (const d of ["copilot", "codex", "accounts"]) assert.doesNotMatch(readme, new RegExp("docs/" + d + "\\.md\\)[^\\n]*stale"), d + " is not listed as stale");

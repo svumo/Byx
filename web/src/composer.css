@@ -47,6 +47,7 @@
 
 /* ---- the mini form [.comp.mini]: a phone and a split window keep "+", the text, the chips and Send; @, / and the hint go (typing @ or / still opens the menus) */
 .mwin .composer .c-at, .mwin .composer .c-sl, .mwin .composer .chint, .mwin .composer .c-attl { display: none; }
+.mwin .composer .send { margin-left: auto; }      /* the hint is hidden in a split window, so Send keeps its place at the end, idle or busy */
 
 @media (max-width: 899px) {
   .dock { padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); }
@@ -94,9 +95,6 @@
 .pk-sum { margin-right: auto; min-width: 0; align-self: center; font-size: 12.5px; color: var(--tx2); line-height: 1.4; }
 .pk-sum b { color: var(--tx); font-weight: 500; }
 .modal-foot { flex-wrap: wrap; }
-.pk-line { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; }
-.pk-line-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pk-line small { color: var(--tx3); font-size: 12px; }
 .achip { display: flex; align-items: center; gap: 8px; margin: 8px auto; padding: 5px 12px; width: fit-content; max-width: 100%; border-radius: 999px; background: var(--bg2); color: var(--tx2); font-size: 12.5px; }
 .achip.pending { color: var(--warn); }
 .achip-s { color: var(--tx3); font-size: 12px; }
@@ -109,6 +107,9 @@
 .dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .composer { border-top-left-radius: 0; border-top-right-radius: 0; border-color: color-mix(in srgb, var(--warn) 50%, transparent); border-top: 1px solid var(--line); }
 .dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))):has(.composer:focus-within) .tneeds { border-color: var(--run); }
 .dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .composer:focus-within { border-color: var(--run); border-top-color: var(--line); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))) .tneeds.plan { background: var(--bg1); border-color: var(--line); }      /* the plan card keeps its calm look when it joins the composer */
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))):has(.plan) .composer { border-color: var(--line); }
+.dock-in:has(> .tneeds-host:not(:empty)):not(:has(> .tnotes-host:not(:empty), > .tqueue-host:not([hidden]):not(:empty), > .tflash:not([hidden]))):has(.plan) .composer:focus-within { border-color: var(--run); border-top-color: var(--line); }
 .tneeds { padding: 10px 12px; gap: 8px; max-height: 46vh; overflow-y: auto; scrollbar-width: none; }
 .tneeds::-webkit-scrollbar { display: none; }
 .tneeds-h { gap: 8px; }

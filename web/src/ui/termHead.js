@@ -10,6 +10,7 @@ import { baseName, duration, accountColor } from "../lib/group.js";
 import { statusInfo, runningSince } from "../lib/termData.js";
 import { modelChipLabel, modeLabel, carryOnItems, carryOnMessage } from "../lib/termControls.js";
 import { accountList, modelKind } from "../lib/accounts.js";
+import { MIN, MAX, pct } from "../lib/chatZoom.js";
 
 /**
  * "Carry on in a new chat": a new chat on an account the person picks (the same one, or another of their own), started with a note of the last turns and
@@ -47,12 +48,22 @@ export function createCarryOn(v) {
  */
 export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, onSplit, compact, panelOpen = () => false }) {
   let since = null, runText = null, timer = 0;
+  // Zoom without a keyboard: a button that opens Zoom out / Reset / Zoom in for the tab that shows, and an N% chip (tap: back to 100%) while that tab is not at 100%.
+  function zoomBits() {
+    const lv = v.zoomLevel(), term = v.zoomTab() === "term", what = term ? "Terminal" : "Chat";
+    const btn = h("button", { class: "iconbtn chd-zoom", type: "button", "aria-haspopup": "menu", "aria-label": "Zoom the " + what + " tab", title: "Zoom the " + what + " tab (Ctrl + / Ctrl - / Ctrl 0)",
+      onClick: (e) => menu(e.currentTarget, [{ title: what + " tab: " + pct(lv) },
+        { label: "Zoom out", value: "out", hint: "Ctrl -", disabled: lv <= MIN }, { label: "Reset to 100%", value: "reset", hint: "Ctrl 0", disabled: lv === 1 }, { label: "Zoom in", value: "in", hint: "Ctrl +", disabled: lv >= MAX }],
+        (it) => v.doZoom(it.value)) }, icon("zoom", 16));
+    const chp = lv === 1 ? null : h("button", { class: "chd-zoomchip", type: "button", "aria-label": "Zoom " + pct(lv) + ", click to reset to 100%", title: "Back to 100%", onClick: () => v.doZoom("reset") }, pct(lv));
+    return [chp, btn];
+  }
   function draw(s) {
     const acct = s.account || "", stats = v.doc().stats, det = !!panelOpen();
     since = s.status === "running" ? runningSince(v.doc().items) || since || Date.now() : null;
     if (since && !timer) timer = setInterval(tick, 1000);     // the clock ticks only while a turn runs: an idle window has no timer waking it every second
     const wide = !compact && !v.narrow.matches;
-    if (!v.changed("head", [v.narrow.matches, s.status, s.title, s.name, s.project, s.cwd, s.model, s.permissionMode, acct, det, compact && stats && [stats.pct, stats.tokens, stats.partial, stats.usd]])) return;
+    if (!v.changed("head", [v.narrow.matches, s.status, s.title, s.name, s.project, s.cwd, s.model, s.permissionMode, acct, det, v.zoomLevel(), v.zoomTab(), compact && stats && [stats.pct, stats.tokens, stats.partial, stats.usd]])) return;
     clear(head); runText = null;
     head.classList.toggle("chd", wide);
     const info = statusInfo(s.status);
@@ -70,13 +81,13 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
       const usageBits = [];
       if (stats && stats.window) usageBits.push(h("span", { class: "hu hu--ctx", title: Math.round(stats.tokens / 1000) + "k of " + Math.round(stats.window / 1000) + "k tokens" + (stats.partial ? " (only the newest part of a very large session was read)" : "") }, meter(stats.pct), stats.pct + "% context"));
       if (stats && stats.usd != null) usageBits.push(h("span", { class: "hu hu--ctx mono", title: stats.aic.toFixed(2) + " AI credits this session" + (stats.estimated ? " (estimated)" : "") }, (stats.estimated ? "~$" : "$") + stats.usd.toFixed(2)));
-      put(head, pill, ...usageBits, h("span", { class: "grow" }), stopBtn, tabs);
+      put(head, pill, ...usageBits, h("span", { class: "grow" }), stopBtn, ...zoomBits(), tabs);
     } else if (v.narrow.matches) {
       // Phone: the title with project + status under it, Stop and the details button; the Chat | Terminal switch is the 44 px strip under the row (spec 6.14). The model, mode and account are the chips under the composer.
       const panelBtn = h("button", { class: "iconbtn", type: "button", "aria-label": "Details: files, context, processes", title: "Details and files", onClick: onTogglePanel }, icon("panel", 18));
       const projChip = chip({ label: proj || baseName(s.cwd) || "Home", dot: proj ? projColor(s.cwd) : "var(--tx3)", dotTitle: proj || null, title: s.cwd });
       const addBtn = onSplit ? h("button", { class: "iconbtn hd-add", type: "button", "aria-label": "Open another chat", title: "Open another chat", onClick: (e) => onSplit(e.currentTarget, v.id()) }, icon("plus", 18)) : null;      // the second chat of the phone tabs (app.js besideMenu): chat.css shows it under 600 px with one chat open only, the strip has its own + from two chats on
-      put(head, menuBtn, h("div", { class: "chat-title" }, h("b", null, title), h("div", { class: "chat-sub" }, projChip, pill)), h("span", { class: "grow" }), stopBtn, addBtn, panelBtn, tabsBar ? null : tabs);
+      put(head, menuBtn, h("div", { class: "chat-title" }, h("b", null, title), h("div", { class: "chat-sub" }, projChip, pill)), h("span", { class: "grow" }), stopBtn, ...zoomBits(), addBtn, panelBtn, tabsBar ? null : tabs);
       if (tabsBar) put(tabsBar, tabs);
     } else {
       // Desktop (spec 6.3): who and where on the left, then what it runs on and what you act on.
@@ -91,7 +102,7 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
         h("span", { class: "chd-sq", "aria-hidden": "true", style: { background: proj ? projColor(s.cwd) : "var(--tx3)" } }),
         h("div", { class: "chat-title" }, h("b", { title }, title), h("span", { class: "chd-sub", title: s.cwd || null }, proj || baseName(s.cwd) || "Home")),
         h("span", { class: "grow" }),
-        h("div", { class: "chd-acts" }, acctBtn, tag(modelChipLabel(s.model, kind), { title: "Model" }), tag(modeLabel(s.permissionMode), { title: "Permission mode" }), pill, stopBtn, splitBtn, detBtn));
+        h("div", { class: "chd-acts" }, acctBtn, tag(modelChipLabel(s.model, kind), { title: "Model" }), tag(modeLabel(s.permissionMode), { title: "Permission mode" }), pill, stopBtn, ...zoomBits(), splitBtn, detBtn));
       if (tabsBar) put(tabsBar, tabs);
     }
     tick();

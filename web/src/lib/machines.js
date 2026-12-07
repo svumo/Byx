@@ -200,6 +200,39 @@ export function remoteRows(list) {
 }
 
 /**
+ * The Linked Server chats as lib/seen.js observe wants them ({ id, status, lastActiveAt, machine }), for the chats of connected Servers only: the ids are the sidebar rows'
+ * (remoteRows), so a row, a split tab and Fleet all read the same ready state. A Server that is not connected adds none (remoteKeep keeps what it had).
+ * @param {Machine[]} list
+ */
+export function remoteSeenTerms(list) {
+  return remoteRows(list).filter((r) => r.loc && r.loc.reach).map((r) => ({ id: r.id, status: r.cstatus, lastActiveAt: r.lastAt || 0, machine: r.loc ? r.loc.id : "" }));
+}
+/**
+ * For seen.observe's keep option: true for the id of a chat whose Server is known but not connected (a revoked one is not kept), and, until the provider's
+ * first push has arrived (loaded), for any Linked Server chat id (the list is still empty then). A local id is kept until the local list has arrived
+ * (localsLoaded). Their ready state is left as it was.
+ * @param {Machine[]} list @param {boolean} loaded @param {boolean} [localsLoaded] @returns {(id: string) => boolean}
+ */
+export function remoteKeep(list, loaded, localsLoaded = true) {
+  return (id) => { const p = parseRemoteId(id); if (!p) return !localsLoaded; const m = machineOf(list, p.machine); return m ? !reachable(m) && m.status !== "revoked" : !loaded; };
+}
+/**
+ * For seen.observe's keepBase option: a Server's baseline stays while it is listed and not revoked (offline, or connected with no chats, included), and
+ * until the provider's first push has arrived (loaded).
+ * @param {Machine[]} list @param {boolean} loaded @returns {(machine: string) => boolean}
+ */
+export function remoteKeepBase(list, loaded) {
+  return (machine) => { const m = machineOf(list, machine); return m ? m.status !== "revoked" : !loaded; };
+}
+/**
+ * For seen.count's filter (the page title): every local id, and a Linked Server chat's only while its Server is listed and connected.
+ * @param {Machine[]} list @returns {(id: string) => boolean}
+ */
+export function remoteCounts(list) {
+  return (id) => { const p = parseRemoteId(id); return !p || reachable(machineOf(list, p.machine)); };
+}
+
+/**
  * The "needs you" a toast should tell about: chats that need you now on a connected machine, and did not before (or their machine was not connected).
  * The first list after the start (prev null) tells nothing: what already waited is in the sidebar's counts.
  * @param {Machine[] | null} prev @param {Machine[]} next @returns {{ machine: Machine, chat: RemoteChat }[]}

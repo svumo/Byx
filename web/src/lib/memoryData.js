@@ -20,7 +20,7 @@ export const noteCountText = (n) => n + (n === 1 ? " note" : " notes");
 export const sizeText = (b) => (b < 1024 ? b + " B" : (b / 1024).toFixed(b < 10240 ? 1 : 0) + " KB");
 export const isDirty = (text, original) => String(text) !== String(original);
 
-/** A file name the server accepts (letters, digits, . _ -, ending .md) from a human title: "Usage guard!" -> "usage-guard.md". Empty when nothing usable is left. */
+/** A file name the server accepts (letters, digits, . _ -, ending .md) from a human title: "Build notes!" -> "build-notes.md". Empty when nothing usable is left. */
 export function slugFile(title) {
   const base = String(title || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
   return base ? base + ".md" : "";

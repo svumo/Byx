@@ -1,0 +1,15 @@
+{
+  "identifier": "default",
+  "description": "Byx Setup's window: its own six commands, nothing else.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-pick-folder",
+    "allow-install",
+    "allow-uninstall",
+    "allow-open-byx",
+    "allow-copy-details",
+    "allow-close"
+  ]
+}

@@ -1,13 +1,14 @@
 // Claude Code (the official, unmodified `claude` binary, interactive TUI). Output and done detection come from Claude Code's own hooks, not the screen: every terminal is
 // started with a --settings overlay that registers them, terminal-hook.js appends each event as a JSON line to <dataDir>/<id>.events.jsonl, and poll() feeds that file to the
-// status machine. The screen is read for three things only: the "Not logged in" line and the first-run sign-in screen (watch), and the one-time folder-trust dialog (trust, only with BYX_AUTO_TRUST=1).
+// status machine. The screen is read for three things only: the "Not logged in" line and the first-run sign-in screen (watch), and the one-time folder-trust dialog (trust, only with BYX_AUTO_TRUST=1; the chat card's buttons answer it too, only on a click: bridge/ops.ts).
 import fs from "node:fs";
 import path from "node:path";
 import ACC from "../../../accounts.js";
 import SP from "../../../v2/startup-prompt.js";
 import * as PLAT from "../../platform/index.ts";
 import type { Env } from "../../platform/types.ts";
-import { fwd, nows, sleep, stripAnsi } from "../text.ts";
+import { fwd, sleep, stripAnsi } from "../text.ts";
+import { selectTrustRow, trustScreen, trustSel } from "../trust-keys.ts";
 import type { Core, Term } from "../types.ts";
 import { emptyStats } from "./types.ts";
 import type { Agent, Launch, Stats } from "./types.ts";
@@ -88,14 +89,11 @@ export function createClaude(d: ClaudeDeps): Agent {
     } catch (e) { log("terminals: could not prepare " + dir + ": " + (e as Error).message); }
   }
 
-  const trustScreen = (t: Term): string => nows(t.buf.slice(Math.max(t.trustMark || 0, t.buf.length - 6000)));   // only output after the last tap counts
-  const trustSel = (t: Term): "no" | "yes" | "unknown" => { const s = trustScreen(t), no = Math.max(s.lastIndexOf("❯No"), s.lastIndexOf("❯1.No"), s.lastIndexOf("❯2.No")), yes = Math.max(s.lastIndexOf("❯Yes"), s.lastIndexOf("❯1.Yes"), s.lastIndexOf("❯2.Yes")); return no > yes ? "no" : yes >= 0 ? "yes" : "unknown"; };
-
   return {
     kind: "claude",
     label: "claude",
     find: findClaude,
-    notFound: "claude executable not found (set BYX_CLAUDE_BIN)",
+    notFound: "claude executable not found (npm i -g @anthropic-ai/claude-code, or set BYX_CLAUDE_BIN)",
     adoptsSid: true,
     interruptKey: "\x1b",
     notLoggedMsg: (t) => "account " + (t.account || "default") + " is not logged in on this machine. Open this terminal's Terminal tab, finish the sign-in there (type /login if it is not already asking you to sign in), then carry on",
@@ -122,7 +120,15 @@ export function createClaude(d: ClaudeDeps): Agent {
       if (l.dir) env.CLAUDE_CONFIG_DIR = l.dir;
       if (t.account) { const ae = d.accountEnv(t.account); if (ae.error) throw d.fail(ae.error, { noRetry: true }); Object.assign(env, ae.env); prepareDir(t.account, l.dir); }
     },
-    poll(t, core, o) { for (const l of t.events.read(o).lines) { let ev; try { ev = JSON.parse(l); } catch { continue; } core.onEvent(t, ev); } },
+    // The session starting ends the first-run sign-in screen's say: a "signed out" read off that screen is read again at once. The watch below holds back while output
+    // streams, and a waiting message would meanwhile see a started session still marked signed out and fail with not_logged_in.
+    poll(t, core, o) {
+      for (const l of t.events.read(o).lines) {
+        let ev; try { ev = JSON.parse(l); } catch { continue; }
+        const started = t.sessionStarted; core.onEvent(t, ev);
+        if (!started && t.sessionStarted && t.needsLogin) { t.needsChk = 0; t.needsChkAt = 0; this.watch!(t, core); }
+      }
+    },
     // A terminal whose Claude says "Not logged in · Run /login", or shows its first-run sign-in screen ("Select login method", "Paste code here"), gets a Log in button.
     // While output streams (a busy turn) it looks at most once a second; once the output stops, at once.
     watch(t, core) {
@@ -140,15 +146,17 @@ export function createClaude(d: ClaudeDeps): Agent {
       if (t.sessionStarted || t.trustTaps >= 5 || !t.p || Date.now() - t.lastOutAt <= 1000) return false;
       const scr = trustScreen(t);
       // Claude Code also asks about each --add-dir folder ("Adding a new directory: <path> … Yes, add it"). Only folders Byx itself passed
-      // (t.addDirs: a workflow step's screenshots) are accepted; any other folder named there is left for a person.
+      // (t.addDirs) are accepted; any other folder named there is left for a person.
       const addDir = /addinganewdirectory/i.test(scr);
       if (addDir) { const squash = (p: string) => String(p).replace(/\s+/g, "").toLowerCase(), low = scr.toLowerCase(); if (!(t.addDirs || []).some((x) => low.includes(squash(x)))) return false; }
       else if (!/trustthefiles|doyoutrust|trustthisfolder/i.test(scr)) return false;
       t.trustTaps++;
-      let sel = trustSel(t);
-      if (sel === "no") { log("terminal " + t.id + ": folder-trust dialog has 'No' highlighted, moving to 'Yes' (" + t.cwd + ")"); t.p.write("\x1b[B"); await sleep(700); sel = trustSel(t); }
-      if (sel === "no") { t.lastOutAt = Date.now(); return true; }        // still on "No": never press Enter, look again on the next tick
-      log("terminal " + t.id + ": accepting the " + (addDir ? "add-directory dialog for its own folder" : "folder-trust dialog for " + t.cwd)); t.p!.write("\r"); t.lastOutAt = Date.now(); t.trustMark = t.buf.length; return true;
+      if (trustSel(t) === "no") log("terminal " + t.id + ": folder-trust dialog has 'No' highlighted, moving to 'Yes' (" + t.cwd + ")");
+      // one Down at most per tick (tries 1); still on "No" afterwards: never Enter, look again on the next tick. An unreadable highlight is "Yes" here (older versions draw no cursor mark and start on it).
+      const p = t.p, r = await selectTrustRow(t, "yes", (k) => p.write(k), sleep, { tries: 1, unknownIsYes: true });
+      t.lastOutAt = Date.now();
+      if (r.ok) log("terminal " + t.id + ": accepted the " + (addDir ? "add-directory dialog for its own folder" : "folder-trust dialog for " + t.cwd));
+      return true;
     },
     stats: (t, since, from) => transcriptStats(t.transcript || "", since, from),
   };
