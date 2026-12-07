@@ -1,4 +1,4 @@
-// Line diff for the result screen (pure). Common head and tail are trimmed, the changed middle uses an LCS table, and a very large
+// Line diff for a file edit shown in a chat (pure). Common head and tail are trimmed, the changed middle uses an LCS table, and a very large
 // change falls back to "remove all, add all" so the page never stalls on a big file.
 
 /** -> [{ t: " " | "-" | "+", s: line }] */
@@ -23,18 +23,3 @@ export function diffLines(a, b) {
   for (const l of A.slice(A.length - s)) out.push({ t: " ", s: l });
   return out;
 }
-
-/** The diff as display rows with 3 lines of context; runs of unchanged lines become { gap: n }. Rows: { t, s, n } (n = line number in the file shown). */
-export function hunks(a, b, context = 3) {
-  const d = diffLines(a, b), keep = new Array(d.length).fill(false);
-  d.forEach((x, i) => { if (x.t !== " ") for (let k = Math.max(0, i - context); k <= Math.min(d.length - 1, i + context); k++) keep[k] = true; });
-  const rows = []; let ln = 0, rn = 0, gap = 0;
-  d.forEach((x, i) => {
-    if (x.t !== "+") ln++;
-    if (x.t !== "-") rn++;
-    if (keep[i]) { if (gap) { rows.push({ gap }); gap = 0; } rows.push({ t: x.t, s: x.s, n: x.t === "-" ? ln : rn }); } else gap++;
-  });
-  if (gap) rows.push({ gap });
-  return rows;
-}
-export const changed = (rows) => rows.some((r) => r.t === "+" || r.t === "-");

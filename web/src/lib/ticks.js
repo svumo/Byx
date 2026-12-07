@@ -121,12 +121,6 @@ export function nextMode(state, level) {
 export const chatKey = (s) => (s && (s.file || s.id)) || "";
 export const chatAliases = (s) => [s && s.file, s && s.id].filter(Boolean);
 
-/** Scope names relevant to a chat (file first), in the order the resolver prefers. */
-export function viewFor(session, projects, projectOfFn) {
-  const p = session ? projectOfFn(session.cwd, projects) : null;
-  return { project: p ? p.name : null, chats: chatAliases(session) };
-}
-
 /** Where one item applies: an Everywhere row, one row per project with its chats under it (and chats outside any project last). */
 export function treeRows({ data, type, id, sessions, projects }) {
   const rows = [];

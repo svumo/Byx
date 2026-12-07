@@ -37,8 +37,6 @@ const LIB_SCOPE = [{ kind: "lib", text: "In the prompt library" }];
 const provenance = (i) => { const s = (i && i.sources) || []; return s.length > 1 ? s.length + " places" : s[0] ? String(s[0]) : "library"; };
 const firstLine = (t) => (String(t || "").split(/\r?\n/).find((l) => l.trim()) || "").trim().slice(0, 140);
 
-/** The section keys in the order the page shows them; a kind a build adds (lib/ticks.js) follows, when the gate allows it. */
-export const SECTION_KEYS = Object.freeze(["skills", "mcp", "credentials", "agents", "prompts"]);
 const ABOUT = {
   skills: "What a chat can be asked to do. Type / or @ in a chat to use one.",
   mcp: "Tools a chat can call. Started with the chat; none of them sees a login.",

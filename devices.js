@@ -267,7 +267,6 @@ function createPairing({ file, deviceList = [], now = Date.now, onEvent = () => 
     if (broken) return { ok: false, code: "broken" };
     const m = /^(byx[ds]1)\.([A-Za-z0-9_-]{8,64})\.(\d{1,15})\.([A-Za-z0-9_-]{1,24})\.([A-Za-z0-9_-]{43})$/.exec(String(token || ""));
     if (!m || !sameText(mac(m[1] + "." + m[2] + "." + m[3] + "." + m[4]), m[5])) return { ok: false, code: "token_expired" };      // not one of ours (or from before a restart): the Desktop asks for a new one
-    if (broken) return { ok: false, code: "broken" };
     const [, kind, id, exp] = m, scope = kind === "byxs1" ? "sync" : "";
     const d = byId(id); if (!d) return { ok: false, code: "device_removed" };
     if (!who || who.login !== d.login || who.device !== d.tailnetDevice) return { ok: false, code: "wrong_machine" };

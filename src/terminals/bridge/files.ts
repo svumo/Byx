@@ -41,8 +41,6 @@ export function safeName(raw: unknown): string {
   }
   return s;
 }
-/** The name the page shows for a stored file: the stored name without its time and random part. */
-export const shownName = (stored: string) => String(stored).replace(/^\d{10,15}-[0-9a-f]{6}-/, "");
 
 export function createFiles(o: { dataDir: string; now?: () => number; bad: (msg: string, code?: string) => Error; log?: (s: string) => void }) {
   const { dataDir, bad } = o, now = o.now || Date.now, log = o.log || (() => {});
