@@ -16,9 +16,15 @@ const otpauthUri = (seed, name) => "otpauth://totp/" + encodeURIComponent("byx:"
 // state: "off" | "pending" | "on". seed is present when a pending secret exists (first set-up or a replacement).
 function renderTwofa({ state, seed = null, name = "server", message = "", passkeys = [], totpOn = false }) {
   // A new QR (create / reset) needs a fresh code from the current authenticator (SG-5), so that form carries a code box when an authenticator is active.
-  const post = (action, label, cls = "") => '<form method="post" action="/2fa"><input type="hidden" name="action" value="' + action + '">' +
-    (totpOn && (action === "reset" || action === "create") ? '<label for="c-' + action + '">Fresh code from your current authenticator</label><input id="c-' + action + '" name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="9" autocomplete="one-time-code" required>' : "") +
-    '<button class="' + cls + '" type="submit">' + esc(label) + "</button></form>";
+  // With passkeys and no authenticator it needs a fresh passkey instead: public/passkey.js asks for it and fills the hidden field before the form is sent.
+  const byPasskey = !totpOn && passkeys.length > 0;
+  const post = (action, label, cls = "") => {
+    const enrol = action === "reset" || action === "create";
+    return '<form method="post" action="/2fa"' + (enrol && byPasskey ? " data-enrol" : "") + '><input type="hidden" name="action" value="' + action + '">' +
+      (enrol && totpOn ? '<label for="c-' + action + '">Fresh code from your current authenticator</label><input id="c-' + action + '" name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="9" autocomplete="one-time-code" required>' : "") +
+      (enrol && byPasskey ? '<input type="hidden" name="passkey" value="">' : "") +
+      '<button class="' + cls + '" type="submit">' + esc(label) + "</button></form>";
+  };
   let body = "";
   if (seed) {
     const uri = otpauthUri(seed, name), grouped = seed.match(/.{1,4}/g).join(" ");
@@ -32,7 +38,7 @@ function renderTwofa({ state, seed = null, name = "server", message = "", passke
       '<div class="row">' + post("reset", "Make a new QR", "ghost") + post("cancel", "Cancel", "ghost") + "</div>";
   } else if (state === "on") {
     body += "<h2>Two-step sign-in is ON</h2><p>Each device asks for " + (totpOn && passkeys.length ? "a code from your authenticator app or a passkey" : passkeys.length ? "a passkey" : "a code from your authenticator app") + " once every 24 hours.</p>" +
-      (totpOn ? "<p>Got a new phone, or lost the app? Make a new QR, scan it, and confirm with the first code. Nothing changes until you confirm.</p>" + post("reset", "Reset the authenticator app / new phone") : "<p>Prefer a code from an authenticator app too?</p>" + post("create", "Also set up an authenticator app", "ghost"));
+      (totpOn ? "<p>Got a new phone, or lost the app? Make a new QR, scan it, and confirm with the first code. Nothing changes until you confirm.</p>" + post("reset", "Reset the authenticator app / new phone") : "<p>Prefer a code from an authenticator app too?" + (byPasskey ? " You will be asked for one of your passkeys first." : "") + "</p>" + post("create", "Also set up an authenticator app", "ghost"));
   } else {
     body += "<h2>Two-step sign-in is OFF</h2><p>" + byxHtml("Byx") + " stays closed to everyone until it is set up. Setting it up is only possible on the computer that runs " + byxHtml("Byx") + ": open the setup address printed in its console.</p>";
   }

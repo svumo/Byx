@@ -83,6 +83,37 @@ test("device allowlist: the caller's device (from whois) must be listed; no ip, 
   assert.equal(r.blocked().length, 4);
 });
 
+// A passkey-only install has no code to ask for: adding a sign-in method takes a fresh passkey instead.
+test("passkeys without an authenticator: adding a passkey or an authenticator app needs a fresh passkey made for that; a refused one counts toward the lockout", async (t) => {
+  const r = rig(t, { totp: true }), a = new SoftAuth(), pending = path.join(r.dir, "totp.pending");
+  let cookie = r.cookieFor();
+  const hdr = () => ({ host: TSHOST, origin: TSORIGIN, "x-forwarded-proto": "https", cookie, "x-csrf-token": r.csrfFor(cookie) });
+  const api = async (name, body = {}) => (await r.run({ method: "POST", url: "/api/passkey/" + name, headers: { ...J, ...hdr() }, body: JSON.stringify(body) })).res;
+  const form = async (action, passkey) => (await r.run({ method: "POST", url: "/2fa", headers: { ...hdr(), "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" }, body: new URLSearchParams({ action, ...(passkey ? { passkey: JSON.stringify(passkey) } : {}) }).toString() })).res;
+  const fresh = async (tweak) => a.get((await api("enrol-options")).json, TSORIGIN, tweak);
+  const first = await api("register", a.create((await api("reg-options")).json, TSORIGIN)); assert.equal(first.statusCode, 200, "with an authenticator nothing changes");
+  fs.unlinkSync(path.join(r.dir, "totp")); r.clock.now += 3000; cookie = r.cookieFor();      // now passkeys only
+
+  for (let i = 0; i < 6; i++) {      // asking without one is not a failed attempt
+    const no = await api("reg-options"); assert.equal(no.statusCode, 403); assert.equal(no.json.needsPasskey, true); assert.equal(no.json.challenge, undefined);
+  }
+  const noForm = await form("create"); assert.equal(noForm.statusCode, 403); assert.match(noForm.body, /passkey/i); assert.ok(!fs.existsSync(pending), "no authenticator without a passkey");
+  const page = (await r.run({ url: "/2fa", headers: hdr() })).res.body; assert.match(page, /<form[^>]* data-enrol/); assert.match(page, /name="passkey"/);
+
+  const login = a.get((await api("auth-options")).json, TSORIGIN);
+  assert.equal((await api("reg-options", { passkey: login })).statusCode, 403, "a sign-in assertion is not for this"); assert.equal((await form("create", login)).statusCode, 403); assert.ok(!fs.existsSync(pending));
+
+  const used = await fresh(), made = await form("create", used); assert.equal(made.statusCode, 200); assert.ok(fs.existsSync(pending), "a fresh passkey makes the QR");
+  assert.equal((await form("reset", used)).statusCode, 403, "it works once");
+  const second = new SoftAuth(), opts = await api("reg-options", { passkey: await fresh() }); assert.equal(opts.statusCode, 200);
+  assert.equal((await api("register", second.create(opts.json, TSORIGIN))).statusCode, 200); assert.equal(r.gate.passkeys.list().length, 2);
+  cookie = r.cookieFor();
+
+  r.clock.now += 20 * 60 * 1000; cookie = r.cookieFor();
+  for (let i = 0; i < 5; i++) assert.equal((await api("reg-options", { passkey: await fresh({ badSig: true }) })).statusCode, 403);
+  assert.equal((await api("enrol-options")).statusCode, 429, "five refused passkeys lock like five wrong codes");
+});
+
 // ---- http / upgrade parity (fix 4)
 test("upgrade parity: /ws and /term-ws ask the same questions as http, in the same order, and a refused identity writes the same blocked audit event", (t) => {
   const r = rig(t, { totp: true }), ORIGIN = "http://" + HOST, ck = r.cookieFor();

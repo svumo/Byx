@@ -11,21 +11,31 @@
     await token();
     const r = await fetch(p, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Byx": "1", "X-Csrf-Token": csrf }, body: JSON.stringify(body || {}) });
     let j = {}; try { j = await r.json(); } catch {}
-    if (!r.ok || j.ok === false) throw new Error(j.error || "Request failed (" + r.status + ")");
+    if (!r.ok || j.ok === false) throw Object.assign(new Error(j.error || "Request failed (" + r.status + ")"), { needsPasskey: j.needsPasskey === true });
     return j;
   }
   const supported = () => !!(window.isSecureContext && window.PublicKeyCredential && navigator.credentials);
   const friendly = (e) => (e && e.name === "NotAllowedError" ? "Cancelled or timed out. Try again." : e && e.name === "InvalidStateError" ? "That passkey is already registered here." : (e && e.message) || String(e));
 
-  async function login() {
-    const o = await post("/api/passkey/auth-options");
+  async function assertion(o) {
     const cred = await navigator.credentials.get({ publicKey: { challenge: toBuf(o.challenge), rpId: o.rpId, timeout: o.timeout, userVerification: o.userVerification, allowCredentials: o.allowCredentials.map((c) => ({ type: c.type, id: toBuf(c.id) })) } });
-    await post("/api/passkey/auth", { id: cred.id, response: { clientDataJSON: toB64u(cred.response.clientDataJSON), authenticatorData: toB64u(cred.response.authenticatorData), signature: toB64u(cred.response.signature) } });
+    return { id: cred.id, response: { clientDataJSON: toB64u(cred.response.clientDataJSON), authenticatorData: toB64u(cred.response.authenticatorData), signature: toB64u(cred.response.signature) } };
+  }
+  async function login() {
+    await post("/api/passkey/auth", await assertion(await post("/api/passkey/auth-options")));
     location.href = "/";
   }
+  // With no authenticator app, adding a sign-in method takes a fresh passkey you already have (gate.js).
+  const confirmEnrol = async () => { say("First confirm with a passkey you already have..."); return assertion(await post("/api/passkey/enrol-options")); };
   async function register() {
     const nameEl = document.getElementById("pk-name"), name = nameEl ? nameEl.value.trim() : "";
-    const o = await post("/api/passkey/reg-options");
+    let o;
+    try { o = await post("/api/passkey/reg-options"); }
+    catch (e) {
+      if (!e.needsPasskey) throw e;
+      o = await post("/api/passkey/reg-options", { passkey: await confirmEnrol() });
+      say("Now save the new passkey...");
+    }
     const cred = await navigator.credentials.create({ publicKey: { challenge: toBuf(o.challenge), rp: o.rp, user: { id: toBuf(o.user.id), name: o.user.name, displayName: o.user.displayName }, pubKeyCredParams: o.pubKeyCredParams, timeout: o.timeout, attestation: o.attestation, authenticatorSelection: o.authenticatorSelection, excludeCredentials: o.excludeCredentials.map((c) => ({ type: c.type, id: toBuf(c.id) })) } });
     await post("/api/passkey/register", { id: cred.id, name, response: { clientDataJSON: toB64u(cred.response.clientDataJSON), attestationObject: toB64u(cred.response.attestationObject) } });
     location.reload();
@@ -56,6 +66,12 @@
     buttons.forEach((b) => { b.disabled = true; });
     say("Passkeys only work on the secure address (https://" + location.hostname + (location.port && location.port !== "80" ? ":8443" : "") + "), and in a browser or app with passkey support.", true);
   }
+  document.addEventListener("submit", async (ev) => {
+    const form = ev.target.closest("form[data-enrol]"); if (!form) return;
+    ev.preventDefault(); const b = form.querySelector("button"); if (b.disabled) return; b.disabled = true;
+    try { form.elements.passkey.value = JSON.stringify(await confirmEnrol()); form.submit(); }
+    catch (e) { say(friendly(e), true); b.disabled = false; }
+  });
   document.addEventListener("click", async (ev) => {
     const b = ev.target.closest("[data-passkey]"); if (!b || b.disabled) return;
     ev.preventDefault(); const kind = b.dataset.passkey, label = b.textContent; b.disabled = true; say("");
