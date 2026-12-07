@@ -8,7 +8,7 @@ import { h, clear, put } from "../lib/dom.js";
 import { armedButton, button, statusDot, modal, switchEl, segmented, topbar, pill, tag, ptag, acct, card, item, kv, sec, meter, empty, banner } from "../components.js";
 import { createArms } from "../lib/armed.js";
 import { relTime, ago, duration, projectOf, sessionProject, baseName, accountColor } from "../lib/group.js";
-import { buildAgents, remoteAgents, filterAgents, syncFleetFilters, STATUS_LABEL, stopTarget, liveSet, stopAllMessage, closedWhy, markReady, pillState, PILL_LABEL, fleetSummary, groupFleet, GROUPINGS, nowText, fleetSub, machineCards, outsideOf, killOutsideMessage } from "../lib/fleet.js";
+import { buildAgents, remoteAgents, filterAgents, syncFleetFilters, STATUS_LABEL, stopTarget, liveSet, stopAllMessage, closedWhy, markReady, pillState, PILL_LABEL, fleetSummary, groupFleet, GROUPINGS, nowText, fleetSub, fleetSubTitle, machineCards, outsideOf, killOutsideMessage } from "../lib/fleet.js";
 import { terminalAction, takeOverTerminal, killOutsideTerminal, killAllLive, killOrphan, checkServer, loadServerDetail } from "../lib/data.js";
 import { serverState } from "../lib/servers.js";
 import { openAddServer } from "./addServer.js";
@@ -153,13 +153,13 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
     m = modal({ title: a.title, body, foot: foot.filter(Boolean), cls: "fl-sheet" });
   }
 
-  // ---- header: "Fleet", "N machines · M agents", the tabs and Stop all
+  // ---- header: "Fleet", "N machines · L live · M agents", the tabs and Stop all
   function drawHead(st, agents, nMachines) {
     const tabs = segmented({ tabs: true, label: "Fleet views", value: tab, controls: () => "fl-panel", options: TABS.map(([value, label]) => ({ value, label })),
       onChange: (v) => { tab = v; ls.set("byx.v2.fleet.tab", v); if (v === "terminals") refreshTerms(); render(); } });
     const live = liveSet(agents).total;
     const stopAll = fk(button("Stop all…", { onClick: openStopAll, disabled: !live, title: live ? "Stop every running chat, with a list to confirm" : "Nothing is running" }), "stopall");
-    clear(headSlot); put(headSlot, topbar({ title: "Fleet", sub: fleetSub(nMachines, agents.length) }, tabs, stopAll));
+    clear(headSlot); put(headSlot, topbar({ title: "Fleet", sub: fleetSub(nMachines, agents), subTitle: fleetSubTitle(agents) }, tabs, stopAll));
   }
 
   // ---- Agents tab

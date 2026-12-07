@@ -5,6 +5,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ## [Unreleased]
 
 ### Changed
+- **The Fleet header says how many agents are live.** It now reads, for example, **3 machines · 2 live · 5 agents**: the live number is the one **Stop all** would close (terminals running here and Claude Code processes running outside Byx), and the total still counts every agent, stopped ones included, which hovering the line now says.
 - **A new README and tagline.** The README is rewritten for the public release, with pictures made from made-up demo projects (a Byx Desktop window on Windows, Fleet and a phone), never real chats. The development notes moved to [CONTRIBUTING.md](CONTRIBUTING.md), with how to remake the pictures (`BYX_FAKE_DEMO=1`, `scripts/shots/readme.js`). The package description now reads "One home for all your coding-agent accounts: Claude Code, Copilot and Codex, with shared memory and projects. Desktop app or your own server."
 - **Fleet rows no longer show a terminal's id.** An agent row and its details drawer showed the terminal id (like `t12`) as text; it is gone. A chat running outside Byx still shows its pid. Windows, Linux and macOS behave the same.
 

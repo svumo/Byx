@@ -70,7 +70,6 @@ test("what an agent is doing now is said from what the server reports; machine c
   assert.match(F.nowText(by("t1")), /^Working · turn 3$/);
   assert.equal(F.nowText(by("t3")), "Finished, not looked at yet");
   assert.match(F.nowText(by("t4")), /^Stopped \S+ ago$/);
-  assert.equal(F.fleetSub(1, 1), "1 machine · 1 agent"); assert.equal(F.fleetSub(3, 5), "3 machines · 5 agents");
   const servers = [{ alias: "build-box", status: { state: "online", at: NOW - 4 * MIN } }, { alias: "gpu-box", status: { state: "error", at: NOW - MIN, lastOk: NOW - 90 * MIN } }, { alias: "media-box" }, { alias: "nas" }, { alias: "dns" }, { alias: "spare-1" }];
   const d = F.machineCards({ mode: "desktop", capacity: { running: 2, max: 8 }, servers });
   assert.deepEqual(d.cards.map((c) => [c.name, c.kind, c.state]), [["This computer", "local", "Online"], ["build-box", "ssh", "Online"], ["gpu-box", "ssh", "Unreachable"]]);
@@ -83,6 +82,26 @@ test("what an agent is doing now is said from what the server reports; machine c
   assert.deepEqual(l.cards[1].facts[0], "1 live"); assert.equal(l.cards[1].kind, "linked");
   assert.equal(F.killOutsideMessage([{ ok: true }, { ok: false, error: "gone" }]), "Killed 1 process. 1 could not be killed: gone.");
   assert.deepEqual(F.outsideOf(a).map((x) => x.id), ["s9"]);
+});
+
+test("the header says how many agents are live (what Stop all would close) next to the total, and its tooltip explains the total", async () => {
+  const F = await lib("lib/fleet.js");
+  const row = (id, live) => ({ id, live, source: "terminal", terminal: { live, sid: "sid-" + id } });
+  const stopped = [row("t2", false), row("t3", false), row("t4", false)];
+  const list = [row("t1", true), { id: "s9", live: true, source: "outside", terminal: null }, ...stopped];
+  assert.equal(F.liveSet(list).total, 2);
+  assert.equal(F.fleetSub(3, list), "3 machines · " + F.liveSet(list).total + " live · 5 agents");
+  assert.equal(F.fleetSub(1, [stopped[0]]), "1 machine · 0 live · 1 agent");
+  assert.equal(F.fleetSub(0, []), "0 machines · 0 live · 0 agents");
+  assert.equal(F.fleetSub(2, null), "2 machines · 0 live · 0 agents");
+  assert.equal(F.fleetSubTitle(list), "5 agents in total, stopped ones included");
+  assert.equal(F.fleetSubTitle([stopped[0]]), "1 agent in total, stopped ones included");
+});
+
+test("topbar(): subTitle is the sub line's tooltip; without it there is no title attribute", async () => {
+  const C = await lib("components.js");
+  assert.equal(C.topbar({ title: "Fleet", sub: "1 machine", subTitle: "In total" }).querySelector(".sub").getAttribute("title"), "In total");
+  assert.ok(!C.topbar({ title: "Settings", sub: "General" }).querySelector(".sub").getAttribute("title"));
 });
 
 // ---- the page in the mini DOM: one document for the whole file (an armed button re-labels itself when its few seconds run out, after its test has ended)
@@ -110,7 +129,9 @@ test("Agents tab: the header says machines and agents, counts first, the public 
   try {
     const f = await page(state());
     const t = f.el.textContent;
-    assert.match(f.el.querySelector(".hd").textContent, /Fleet/); assert.match(f.el.querySelector(".hd .sub").textContent, /^1 machine · 5 agents$/);
+    assert.match(f.el.querySelector(".hd").textContent, /Fleet/); assert.match(f.el.querySelector(".hd .sub").textContent, /^1 machine · 4 live · 5 agents$/);
+    assert.equal(f.el.querySelector(".hd .sub").getAttribute("title"), "5 agents in total, stopped ones included");
+    assert.ok(!btn(f.el, /^Stop all…$/).disabled);
     assert.deepEqual(f.el.querySelectorAll(".hd [role=tab]").map((b) => b.textContent), ["Agents", "Terminals", "Browsers"]);
     assert.deepEqual(f.el.querySelectorAll(".sum .l").map((n) => n.textContent), ["Needs you", "Working", "Ready to look at", "Terminals in use"]);
     assert.equal(f.el.querySelectorAll(".sum .n").at(-1).textContent, "3 of 8");
@@ -235,6 +256,8 @@ test("the empty Fleet says No agents yet with a fresh New session; Synced from d
     assert.match(e.el.querySelector(".empt").textContent, /No agents yet/);
     assert.ok(e.el.querySelector('.empt a[href="#/new"]'), "New session");
     assert.ok(!e.el.querySelector(".sum"), "no counts when there is nothing");
+    assert.match(e.el.querySelector(".hd .sub").textContent, / · 0 live · 0 agents$/);
+    assert.ok(btn(e.el, /^Stop all…$/).disabled, "Stop all is off exactly when the header says 0 live");
     const web = await page(state({ synced: SYNCED }));
     assert.match(web.el.textContent, /Synced from devices/); assert.match(web.el.textContent, /Accept synced records/); assert.match(web.el.textContent, /Delete this device's records/);
     assert.match(web.el.textContent, /Desk PC/, "the device is a machine card too");
