@@ -3,6 +3,7 @@
 import PERM from "../../../terminal-perm.js";
 import FA from "../../../v2/form-answer.js";
 import RAW from "../../../v2/raw-dialog.js";
+import { isTrustDialog, selectTrustRow } from "../trust-keys.ts";
 
 const { answerForm, FormError } = FA, { pickOption } = RAW;
 type Any = any;      // the bridge's records (terminals, watchers, messages) are plain objects shared with JavaScript
@@ -93,12 +94,43 @@ export function createOps(d: OpsDeps) {
       throw e;
     } finally { s.busy = false; }       // always: a failed or stalled answer must never leave the form "being filled in"
   }
+  async function planFeedbackOp(t: Any, w: Any, n: number, note: string) {
+    const s = w.scr; if (s.busy) throw bad("this plan is already being answered", "busy");
+    const io = sn.ioFor(t), text = note.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 2000);
+    s.busy = true; s.stall = null;
+    try {
+      io.write(String(n));
+      const t0 = now(); let ok = false;
+      for (;;) { const rows = io.rows(), d = rows ? sn.page(t) : null; if (d && d.kind === "plan" && d.cursor === n) { ok = true; break; } if (now() - t0 > (formOpts.timeoutMs != null ? formOpts.timeoutMs : 5000)) break; await sleep(formOpts.pollMs != null ? formOpts.pollMs : 40); }
+      if (!ok) { const why = "the feedback field did not open; finish it in the Terminal tab"; sn.stalled(w, t, why); setImmediate(() => update(w)); throw bad(why, "no_prompt"); }
+      io.write(text); await sleep(formOpts.typeMs != null ? formOpts.typeMs : 120); io.write("\r");
+      sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n, note: true };
+    } finally { s.busy = false; }
+  }
+  // The folder-trust dialog, answered from the card's two buttons (a person's click is the only thing that gets here; BYX_AUTO_TRUST is the other writer of these keys, agents/claude.ts).
+  // Everything is checked again at click time, before any key: the session has not started, the bridge has confirmed THIS prompt as the trust dialog, and the dialog is on the screen
+  // right now (and is not the add-directory one). A stale card or a crafted message can never press Enter on another dialog.
+  async function answerTrustOp(t: Any, w: Any, m: Any) {
+    const answer = m.answer; if (answer !== "yes" && answer !== "no") throw bad("answer must be yes or no", "bad_request");
+    const s = w.scr; if (s.busy) throw bad("the trust question is already being answered", "busy");
+    if (t.sessionStarted || !t.p) throw bad("the trust question is not waiting (the chat has started)", "no_prompt");
+    if (!s.st || s.st.id !== "trust") throw bad("the trust question is not on the screen (answer it in the terminal)", "no_prompt");
+    if (!isTrustDialog(t)) throw bad("the trust question is no longer on the screen (answer it in the terminal)", "no_prompt");
+    s.busy = true;       // set before the first await: a second click while the keys go in is refused
+    try {
+      const r = await selectTrustRow(t, answer, (k) => terms.write(t.id, k, { keepNeeds: true }), sleep);
+      if (!r.ok) { sn.stalled(w, t, r.reason); setImmediate(() => update(w)); throw bad(r.reason, "no_prompt"); }
+      sn.answered(w, t); terms.clearNeeds(t.id); setImmediate(() => update(w));
+      return { op: "answer", choice: "trust", answer };
+    } finally { s.busy = false; }
+  }
   async function opAnswer(m: Any) {
     const { t, w } = need(m.id, { running: true });
     if (restarts.busy(t.id)) throw bad("the terminal is changing its model or mode; try again in a moment", "busy");
     if (!t.needsInput) throw bad("nothing is waiting for an answer", "no_prompt");
-    const choice = String(m.choice || ""); if (!["allow_once", "allow_task", "deny", "option", "form"].includes(choice)) throw bad("choice must be allow_once, allow_task, deny, option or form");
+    const choice = String(m.choice || ""); if (!["allow_once", "allow_task", "deny", "option", "form", "trust"].includes(choice)) throw bad("choice must be allow_once, allow_task, deny, option, form or trust");
     if (choice === "form") return answerFormOp(t, w, m);
+    if (choice === "trust") return answerTrustOp(t, w, m);
     const held = typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null;
     if (held) {                                                         // held by the PermissionRequest hook: the answer goes back through the hook, not the keyboard
       const opts = PERM.optionsOf(held) as Any[], opt = choice === "option" ? opts.find((o) => o.n === (m.n | 0)) : opts.find((o) => o.choice === choice);
@@ -109,6 +141,9 @@ export function createOps(d: OpsDeps) {
     const dialog = sn.dialogOf(w, t);
     if (!dialog) throw bad("the question is not on the screen (answer it in the terminal)", "no_prompt");
     const opt = pickOption(dialog, choice, m.n | 0); if (!opt) throw bad(choice === "option" ? "that option is not on the screen" : "this prompt does not offer " + choice, "not_offered");
+    // A plan approval's "Tell Claude what to change" line opens Claude's feedback field: the digit puts the cursor in it, the text is typed, Enter sends it (the way the question form types a free-text answer).
+    const feedback = choice === "option" && typeof m.note === "string" && m.note.trim() && /^tell \w+ what to change/i.test(opt.label) && (sn.page(t) || {}).kind === "plan";
+    if (feedback) return planFeedbackOp(t, w, opt.n, String(m.note));
     // Copilot: a digit on an accept row answers at once; on a "No, and tell Copilot..." row it only moves the cursor and Enter opens a feedback box, so a refusal is Esc. Codex: its "No, and tell Codex what to do differently" row is Esc too.
     terms.write(t.id, w.cop && choice === "deny" ? "\x1b" : String(opt.n)); sn.answered(w, t); setImmediate(() => update(w)); return { op: "answer", n: opt.n };
   }

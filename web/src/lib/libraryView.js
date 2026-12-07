@@ -37,27 +37,25 @@ const LIB_SCOPE = [{ kind: "lib", text: "In the prompt library" }];
 const provenance = (i) => { const s = (i && i.sources) || []; return s.length > 1 ? s.length + " places" : s[0] ? String(s[0]) : "library"; };
 const firstLine = (t) => (String(t || "").split(/\r?\n/).find((l) => l.trim()) || "").trim().slice(0, 140);
 
-/** The section keys in the order the page shows them; the last one only shows when the gate allows it. */
-export const SECTION_KEYS = Object.freeze(["skills", "mcp", "credentials", "agents", "prompts", "workflows"]);
+/** The section keys in the order the page shows them; a kind a build adds (lib/ticks.js) follows, when the gate allows it. */
+export const SECTION_KEYS = Object.freeze(["skills", "mcp", "credentials", "agents", "prompts"]);
 const ABOUT = {
   skills: "What a chat can be asked to do. Type / or @ in a chat to use one.",
   mcp: "Tools a chat can call. Started with the chat; none of them sees a login.",
   credentials: "Secrets a chat may use, as references into your password manager. Never a value.",
   agents: "Helpers a chat can hand a job to.",
   prompts: "Text a chat can start with: your prompts and the library's commands. Type @ in a chat to paste one.",
-  workflows: "Runs on your Server. Attach one to a chat to start it from there.",
 };
 export const EMPTY = {
   skills: "No skills found on this machine.",
   credentials: "No credentials on this machine yet. Add one: a name and where it lives in your password manager.",
   agents: "No agents in the prompt library.",
   prompts: "The prompt library is empty or not installed.",
-  workflows: "Nothing to attach yet.",
 };
 
 /**
  * @param {{ skills?: any[] | null, mcp?: any[], library?: { items?: any[], exists?: boolean } | null, prompts?: any[], attach?: object, archived?: string[],
- *           showArchived?: boolean, gated?: { key: string, title: string, ids: string[] } | null, credentials?: any[] | null,
+ *           showArchived?: boolean, gated?: { key: string, type: string, title: string, about?: string, empty?: string, ids: string[] }[], credentials?: any[] | null,
  *           remoteCredentials?: { id: string, name: string, rows: any[], problem?: string }[] }} input
  */
 export function librarySections(input) {
@@ -86,8 +84,8 @@ export function librarySections(input) {
     { key: "agents", title: "Agents", about: ABOUT.agents, rows: agentRows },
     { key: "prompts", title: "Prompts and instructions", about: ABOUT.prompts, rows: promptRows },
   ];
-  // The private kind (spec 4): the caller passes it only when featureOn() allows it, with the title from lib/ticks.js, so the public build adds no word of its own.
-  if (o.gated && o.gated.key) out.push({ key: o.gated.key, title: o.gated.title, about: ABOUT.workflows, rows: (o.gated.ids || []).map((id) => ({ key: o.gated.key + ":" + id, kind: "gated", type: "workflow", id, name: id, desc: "", source: "Server", scope: scopeTags(attach, "workflow", id), attachable: true })) });
+  // Added kinds (lib/ticks.js; public Byx has none): the caller passes one only when featureOn() allows it, with its own words.
+  for (const g of o.gated || []) out.push({ key: g.key, title: g.title, about: g.about || "", empty: g.empty || "", rows: (g.ids || []).map((id) => ({ key: g.key + ":" + id, kind: "gated", type: g.type, id, name: id, desc: "", source: "Server", scope: scopeTags(attach, g.type, id), attachable: true })) });
   return out;
 }
 

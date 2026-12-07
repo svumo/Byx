@@ -67,10 +67,10 @@ export function createLogins({ ws = null, bus = null, nav = (hash) => { location
 
   function drawForm() {
     const tool = toolOf(form.kind), found = ((data.tools || {})[form.kind] || {}).found !== false;
-    const name = h("input", { class: "field", type: "text", name: "lg-name", autocomplete: "off", spellcheck: "false", maxlength: "40", placeholder: "Work", "aria-label": "Account name" });
+    const name = h("input", { class: "field", type: "text", name: "lg-name", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false", maxlength: "40", placeholder: "Work", "aria-label": "Account name" });
     name.value = form.label; name.addEventListener("input", () => { form.label = name.value; });
     name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
-    const dir = h("input", { class: "field mono", type: "text", name: "lg-dir", autocomplete: "off", spellcheck: "false", placeholder: "Leave empty to get a new folder" });
+    const dir = h("input", { class: "field mono", type: "text", name: "lg-dir", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false", placeholder: "Leave empty to get a new folder" });
     dir.value = form.dir; dir.addEventListener("input", () => { form.dir = dir.value; });
     const adv = h("details", { class: "lg-adv" }, h("summary", null, "Use a folder I already have"),
       field("Login folder", dir, "The full path, for example D:\\claude-work. Only for a login you already signed in somewhere else."));

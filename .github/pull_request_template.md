@@ -4,7 +4,7 @@
 
 ## How I checked it
 
-- [ ] I ran `npm test` locally (there is no CI)
+- [ ] I ran `npm test` locally
 - [ ] If I touched the web console, I ran `npm run web:build`
 - [ ] I added or updated a test for a bug fix
 

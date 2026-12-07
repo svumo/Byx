@@ -12,7 +12,7 @@ const panelLabel = (tab) => (WIN_TABS.find((t) => t[0] === tab) || [tab, tab])[1
 export function chatRow(st, cid) {
   const rm = isRemoteId(cid) ? findRemote(st.machines || [], cid) : null;
   let r;
-  if (rm) { const ok = rm.machine.status === "connected"; r = { id: cid, title: rm.chat.name, sub: rm.machine.name, dot: ok ? statusInfo(rm.chat.status).dot : "stopped", cwd: REMOTE_DIR + rm.chat.cwd, rproj: rm.chat.project, loc: { name: rm.machine.name, status: rm.machine.status, reach: ok } }; }
+  if (rm) { const ok = rm.machine.status === "connected"; r = { id: cid, title: rm.chat.name, sub: rm.machine.name, dot: !ok ? "stopped" : rm.chat.status === "idle" && seen.isReady(cid) ? "ready" : statusInfo(rm.chat.status).dot, cwd: REMOTE_DIR + rm.chat.cwd, rproj: rm.chat.project, loc: { name: rm.machine.name, status: rm.machine.status, reach: ok } }; }
   else {
     const pr = panelOf(cid), s = (st.v2terms || []).find((t) => t.id === chatOf(cid)), name = (s && (s.title || s.name)) || "Claude terminal";
     r = { s, id: cid, title: pr ? panelLabel(pr.tab) + " \u00b7 " + name : name, sub: s ? (s.project || (s.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "") : "", dot: s && s.status === "idle" && seen.isReady(cid) ? "ready" : statusInfo(s && s.status).dot, cwd: s ? s.cwd || "" : "" };

@@ -2,13 +2,13 @@
 // so a window's tabs are the same screens as the panel's. Each instance owns its own persistent Files and Browser elements.
 import { h, clear } from "../lib/dom.js";
 import { baseName, sessionProject, accountColor } from "../lib/group.js";
-import { resolveView, chatAliases, TYPE_LABEL } from "../lib/ticks.js";
+import { resolveView, chatAliases, extraKinds } from "../lib/ticks.js";
 import { modeLabel } from "../lib/termControls.js";
 import { statusInfo } from "../lib/termData.js";
 import { attachOffered, startedText, upFor } from "../lib/termPanel.js";
 import { usageView } from "../lib/termSpend.js";
 import { meter, armedButton, pill, acct as acctChip, kv as kvList, item, button } from "../components.js";
-import { featureOn, gateCtx } from "../lib/features.js";
+import { gateCtx } from "../lib/features.js";
 import { terminalAction, forgetSynced } from "../lib/data.js";
 import { transportMode } from "../lib/transport.js";
 import { createFiles } from "./files.js";
@@ -102,7 +102,7 @@ export function createTabContent({ openAttach, useFile, web: webIO, onChange = (
       const gate = gateCtx({ features: st.features, mode: st.mode, linked: st.linked, switchOn: false });
       body.append(h("section", { class: "psec" }, h("div", { class: "sec-title" }, "Attached"), kvList([
         ["Skills", listOf("skill")],
-        ...(featureOn("workflows", gate) ? [[TYPE_LABEL.workflow, listOf("workflow")]] : []),      // spec 4: only with the capability
+        ...extraKinds(gate).map((k) => [k.label, listOf(k.type)]),      // kinds a build adds (lib/ticks.js), only with their capability
         ["Memory", listOf("memory")],
         ["Project", proj ? proj.name + (proj.branch ? " · " + proj.branch : "") : muted("This folder is not a saved project")],
       ]), canAttach ? h("div", { class: "psec-act" }, button("Attach…", { size: "sm", onClick: () => openAttach(session, "skill") })) : null));

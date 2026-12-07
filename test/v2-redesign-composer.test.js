@@ -1,8 +1,8 @@
 "use strict";
 // R9 (spec 5.6 item 12, 6.3 composer): the composer's full form (+ Attach, @, /, the chips, the hint, Send), the hint that switches to "Alt+Enter queues"
-// while a turn runs, Enter / Shift+Enter / Alt+Enter, the @ menu's groups per capability (Workflows only with it, spec 4), the / menu's groups (the tool's
+// while a turn runs, Enter / Shift+Enter / Alt+Enter, the @ menu's groups per capability (a kind a build adds only with it, spec 4), the / menu's groups (the tool's
 // commands, then Your skills, with Claude Code's own /btw), the keyboard in both menus (arrows move, Enter / Tab pick, Esc closes, the caret stays in the
-// text box and points at the row with aria-activedescendant), and the Attach sheet (scope seg, one row per kind, Workflows gated, the "nothing is saved" line).
+// text box and points at the row with aria-activedescendant), and the Attach sheet (scope seg, one row per kind, an added kind gated, the "nothing is saved" line).
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path");
@@ -28,7 +28,9 @@ function withDom(t, { skills = [{ id: "grilling", name: "grilling", description:
   t.after(() => { for (const k of added) delete P[k]; globalThis.Event = prev.Event; globalThis.fetch = prev.fetch; restore(); });
 }
 const press = (el, key, init = {}) => dom.key(el, key, { stopImmediatePropagation() { this._stop = true; }, ...init });
-const STATE = { projects: [{ name: "demo-app", path: "/home/demo/projects/demo-app" }, { name: "notes", path: "/home/demo/projects/notes" }], servers: [{ alias: "build-box", host: "build-box" }], v2terms: [], workflows: [{ id: "pr", name: "PR review", steps: 9 }] };
+const STATE = { projects: [{ name: "demo-app", path: "/home/demo/projects/demo-app" }, { name: "notes", path: "/home/demo/projects/notes" }], servers: [{ alias: "build-box", host: "build-box" }], v2terms: [], widgets: [{ id: "pr", name: "PR review", detail: "9 parts" }] };
+// a stand-in for a kind a build adds (lib/ticks.js addKind), behind a capability
+const addWidgets = async () => (await imp("lib/ticks.js")).addKind({ type: "widget", gate: "workflows", label: "Widgets", one: "widget", list: (st) => st.widgets || [] });
 
 async function composer(t, { state = STATE, running = false, onSend = () => {} } = {}) {
   withDom(t);
@@ -43,17 +45,19 @@ async function composer(t, { state = STATE, running = false, onSend = () => {} }
   return { c, ta, btn, menu: () => c.el.querySelector(".cmenu"), heads: () => c.el.querySelectorAll(".mh").map((x) => x.childNodes[0].textContent), rows: () => c.el.querySelectorAll(".mi") };
 }
 
-test("mentionGroups: Projects, Skills, SSH hosts, Agents, Prompts in public; Workflows after Skills only where featureOn allows it", async () => {
+test("mentionGroups: Projects, Skills, SSH hosts, Agents, Prompts in public; an added kind after Skills only where featureOn allows it", async () => {
   const { mentionGroups, filterMentions, buildMentionItems } = await imp("lib/mentionData.js");
   const base = ["project", "skill", "server", "agent", "prompt"];
+  for (const [name, ctx] of Object.entries(gate.CTX)) assert.deepEqual(mentionGroups(ctx), base, name + ": nothing added");
+  await addWidgets();
   for (const [name, ctx] of Object.entries(gate.CTX)) {
-    const want = name === "privateServer" || name === "privateDesktopLinkedOn" ? ["project", "skill", "workflow", "server", "agent", "prompt"] : base;
+    const want = name === "privateServer" || name === "privateDesktopLinkedOn" ? ["project", "skill", "widget", "server", "agent", "prompt"] : base;
     assert.deepEqual(mentionGroups(ctx), want, name);
   }
-  const items = buildMentionItems({ projects: STATE.projects, workflows: STATE.workflows });
-  assert.equal(items.find((i) => i.kind === "workflow").detail, "9 steps");
+  const items = buildMentionItems({ projects: STATE.projects, extra: [{ kind: "widget", list: STATE.widgets }] });
+  assert.equal(items.find((i) => i.kind === "widget").detail, "9 parts");
   assert.deepEqual(filterMentions(items, {}).sections.map((s) => s.kind), ["project"], "no groups given: the gated group never shows");
-  assert.deepEqual(filterMentions(items, { groups: mentionGroups(gate.CTX.privateServer) }).sections.map((s) => s.title), ["Projects", "Workflows"]);
+  assert.deepEqual(filterMentions(items, { groups: mentionGroups(gate.CTX.privateServer) }).sections.map((s) => s.title), ["Projects", "Widgets"]);
   const many = buildMentionItems({ projects: Array.from({ length: 8 }, (_, i) => ({ name: "p" + i, path: "/p" + i })) });
   assert.equal(filterMentions(many, {}).sections[0].more, 3, "a group shows 5 and says how many more");
 });
@@ -111,7 +115,7 @@ test("@ menu: the @ button opens it above the composer; arrows move aria-actived
   btn(/^Mention/).click();
   await new Promise((r) => setTimeout(r, 10));            // the skills list comes in
   assert.equal(ta.value, "@"); assert.ok(menu(), "the menu opens"); assert.equal(menu().getAttribute("role"), "listbox");
-  assert.deepEqual(heads(), ["Projects", "Skills", "SSH hosts"], "public: no Workflows group even when the state has workflows");
+  assert.deepEqual(heads(), ["Projects", "Skills", "SSH hosts"], "public: no added group even when a kind is added and the state has some");
   assert.equal(ta.getAttribute("aria-expanded"), "true"); assert.equal(ta.getAttribute("aria-controls"), menu().id);
   assert.equal(ta.getAttribute("aria-activedescendant"), rows()[0].id); assert.equal(rows()[0].getAttribute("aria-selected"), "true");
   press(ta, "ArrowDown"); assert.equal(ta.getAttribute("aria-activedescendant"), rows()[1].id);
@@ -125,11 +129,12 @@ test("@ menu: the @ button opens it above the composer; arrows move aria-actived
   press(ta, "Tab"); assert.equal(ta.value, "x @demo-app ", "Tab picks too");
 });
 
-test("@ menu groups per capability in the DOM: Workflows shows only with the engine's capability", async (t) => {
+test("@ menu groups per capability in the DOM: an added kind shows only with the engine's capability", async (t) => {
+  await addWidgets();
   const { ta, btn, heads } = await composer(t, { state: { ...STATE, features: ["workflows"], mode: "server" } });
   btn(/^Mention/).click();
   await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(heads(), ["Projects", "Skills", "Workflows", "SSH hosts"]);
+  assert.deepEqual(heads(), ["Projects", "Skills", "Widgets", "SSH hosts"]);
   assert.ok(text(ta.closest(".composer")).includes("@PR review"));
 });
 
@@ -149,19 +154,22 @@ test("/ menu: the / button puts / first and opens Claude Code's commands, then Y
 });
 
 test("private gate: a public composer with its @ and / menus open shows no trace of Workflows, Tasks, Move or usage meters", async (t) => {
+  await addWidgets();
   for (const [name, ctx] of [["publicServer", gate.CTX.publicServer], ["publicDesktopLinkedOn", gate.CTX.publicDesktopLinkedOn]]) {
     const { c, btn } = await composer(t, { state: { ...STATE, ...ctx } });
     btn(/^Mention/).click();
     const r = { text: text(c.el), labels: gate.labels(c.el), nav: gate.navEntries(c.el) }; r.traces = gate.tracesIn([r.text, ...r.labels, ...r.nav]);
     await gate.assertNoTrace(r, "composer @ menu, " + name, ctx);
+    assert.ok(!/Widgets|PR review/.test(r.text), name + ": no added kind without its capability");
   }
 });
 
-test("Attach sheet: scope seg This chat / Its project / Everywhere, rows Skills, Memory, Projects (Workflows only with the capability), the nothing-is-saved line", async (t) => {
+test("Attach sheet: scope seg This chat / Its project / Everywhere, rows Skills, Memory, Projects (an added kind only with its capability), the nothing-is-saved line", async (t) => {
   withDom(t);
+  await addWidgets();
   const { openAttachPicker, attachTypes, typeSummary } = await imp("ui/attachPicker.js");
   assert.deepEqual(attachTypes(gate.CTX.publicServer), ["skill", "memory", "project"]);
-  assert.deepEqual(attachTypes(gate.CTX.privateServer), ["skill", "workflow", "memory", "project"]);
+  assert.deepEqual(attachTypes(gate.CTX.privateServer), ["skill", "widget", "memory", "project"]);
   assert.deepEqual(attachTypes(gate.CTX.privateDesktopLinkedOff), ["skill", "memory", "project"]);
   assert.equal(typeSummary([{ name: "a" }, { name: "b" }, { name: "c" }], (x) => x.name === "b", 2), "b ✓ · a · +1");
   const session = { id: "t1", name: "Tidy the header", cwd: "/home/demo/projects/demo-app", term: true };
@@ -181,7 +189,7 @@ test("Attach sheet: scope seg This chat / Its project / Everywhere, rows Skills,
   assert.match(text(pub.box.querySelector(".pk-sum")), /1 will attach on this chat only ?\./); assert.equal(text(pub.box.querySelector(".btn--primary, .btn.pri")), "Attach 1");
   pub.p.close();
   const priv = open({ ...STATE, attach: {}, features: ["workflows"], mode: "server" });
-  assert.deepEqual(priv.box.querySelectorAll(".att-type b").map(text), ["Skills", "Workflows", "Memory", "Projects"]);
+  assert.deepEqual(priv.box.querySelectorAll(".att-type b").map(text), ["Skills", "Widgets", "Memory", "Projects"]);
   priv.p.close();
 });
 

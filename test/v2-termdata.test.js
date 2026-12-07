@@ -158,7 +158,8 @@ test("needsView: a question with the transcript's form shows every question; wit
   assert.equal(p.form.page, true); assert.equal(p.form.canOther, true); assert.deepEqual(p.form.questions[0].options.map((o) => o.label), ["Small", "Large"]); assert.equal(p.form.questions[0].multiSelect, true); assert.equal(p.title, "Claude has a question for you");
   assert.equal(needsView({ kind: "question", message: "", question: "x", options: [] }).onScreen, false, "nothing readable: the Terminal tab is offered");
   const pl = needsView({ kind: "plan", question: "Claude wants to exit plan mode", plan: "# P", options: [{ n: 1, label: "Yes, and switch to default", choice: "allow_task" }, { n: 2, label: "No", choice: "deny" }] });
-  assert.equal(pl.kind, "plan"); assert.equal(pl.plan, "# P"); assert.deepEqual(pl.buttons.map((b) => [b.n, b.label, b.danger]), [[1, "Allow for this task", false], [2, "Deny", true]]);
+  assert.equal(pl.kind, "plan"); assert.equal(pl.plan, "# P"); assert.deepEqual(pl.buttons.map((b) => [b.n, b.label, b.danger]), [[1, "Yes, and switch to default", false], [2, "No", false]], "a plan card never uses the permission names, and nothing on it is red");
+  assert.equal(pl.title, "Claude has a plan ready");
   const rv = needsView({ kind: "review", question: "Ready to submit your answers?", review: { answers: [{ question: "q", answer: "a" }], warning: "" }, options: [{ n: 1, label: "Submit answers", choice: "allow_once" }, { n: 2, label: "Cancel", choice: "deny" }] });
   assert.equal(rv.kind, "review"); assert.equal(rv.review.answers[0].answer, "a"); assert.deepEqual(rv.buttons.map((b) => b.title), ["Submit answers", "Cancel"], "the screen's own words stay available: the review card shows them");
 });
@@ -272,10 +273,26 @@ test("toolsActivity says what a group did in words and leaves Poll out; planLabe
   assert.equal(toolsActivity([s("Poll"), s("Poll")]), "Waited");
   assert.equal(toolsActivity([s("mcp__x__thing")]), "Used thing");
   assert.equal(isQuietStep(s("Poll", {}, "running")), false, "a running Poll still shows");
-  assert.equal(planLabel("Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session"), "Yes, and bypass permissions");
-  assert.equal(planLabel("Yes, manually approve edits"), "Yes, approve each edit");
-  assert.equal(planLabel("Yes, and auto-accept edits"), "Yes, auto-accept edits");
-  assert.equal(planLabel("Tell Claude what to change shift+tab to approve with this feedback ctrl+g to edit in Vim · ~/.claude/plans/x.md"), "No, keep planning");
+  assert.equal(planLabel("Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session"), "Yes, and switch to Bypass permissions");
+  assert.equal(planLabel("Yes, and bypass permissions"), "Yes, and switch to Bypass permissions");
+  assert.equal(planLabel("Yes, manually approve edits"), "Yes, manually approve edits");
+  assert.equal(planLabel("Tell Claude what to change"), "Tell Claude what to change");
+  assert.equal(planLabel("Yes, and switch to default (ask each time) for this session"), "Yes, and switch to default");
+  assert.equal(planLabel("No"), "No");
+});
+
+test("needsView for a plan: a fixed title (the tool's name for Copilot and Codex), the plan and its heading, Claude's three lines as buttons with the line as tooltip, only 'manually approve edits' primary", async () => {
+  const { needsView, isPlanFeedback } = await lib("termData.js");
+  const needs = { kind: "plan", question: "Would you like to proceed?", message: "Claude needs your permission", plan: "# Add hello\nbody", planTitle: "Add hello", options: [
+    { n: 1, label: "Yes, and bypass permissions", choice: "allow_once" }, { n: 2, label: "Yes, manually approve edits", choice: "allow_once" }, { n: 3, label: "Tell Claude what to change", choice: null }] };
+  const v = needsView(needs);
+  assert.equal(v.title, "Claude has a plan ready"); assert.equal(v.plan, "# Add hello\nbody"); assert.equal(v.planTitle, "Add hello"); assert.equal(v.onScreen, true);
+  assert.deepEqual(v.buttons.map((b) => [b.n, b.label, b.title]), [[1, "Yes, and switch to Bypass permissions", "Yes, and bypass permissions"], [2, "Yes, manually approve edits", "Yes, manually approve edits"], [3, "Tell Claude what to change", "Tell Claude what to change"]]);
+  assert.deepEqual(v.buttons.map((b) => b.primary), [false, true, false]);
+  const labels = v.buttons.map((b) => b.label).join("|"); assert.ok(!/Allow once|Allow for this task|Deny/.test(labels), labels);
+  assert.deepEqual(v.buttons.map((b) => b.feedback), [false, false, true]); assert.equal(isPlanFeedback("Yes, manually approve edits"), false);
+  assert.equal(needsView(needs, "Codex").title, "Codex has a plan ready"); assert.equal(needsView(needs, "Copilot").title, "Copilot has a plan ready");
+  assert.equal(needsView({ ...needs, kind: "permission" }).title, "Would you like to proceed?", "permission cards are as they were");
 });
 
 test("userEvent: Claude Code's own user lines (interrupt, slash command, its output, the caveat) are events, not the person's bubbles", async () => {
@@ -306,4 +323,41 @@ test("buildTimeline: a tool's pictures (result.images) are a shots row right und
   assert.deepEqual(rows[1].names, ["t1-123-abcdef.png"], "only a name that is a string"); assert.equal(rows[1].left, 2); assert.equal(rows[1].tool, "mcp__byx-browser__screenshot");
   assert.ok(sameEntry(rows[1], buildTimeline(items)[1]), "the same stream object: the row is kept");
   assert.equal(buildTimeline([{ ...items[0], blocks: [{ ...shot, result: { text: "[image]" } }] }]).length, 1, "no pictures: no shots row");
+});
+
+test("needsView: the folder-trust startup question carries its folder, whether it is the home folder, and is the only startup question that is answerable", async () => {
+  const { needsView, trustMessage } = await lib("termData.js");
+  const trust = needsView({ kind: "startup", prompt: "trust", question: "Claude Code is asking whether you trust this folder", message: "m", screen: ["x"], cwd: "/home/you/app", home: false, options: [] });
+  assert.equal(trust.kind, "startup"); assert.equal(trust.answerable, true); assert.equal(trust.cwd, "/home/you/app"); assert.equal(trust.home, false); assert.equal(trust.onScreen, false, "no numbered buttons");
+  assert.equal(needsView({ kind: "startup", prompt: "trust", cwd: "/home/you", home: true, options: [] }).home, true);
+  assert.equal(needsView({ kind: "startup", prompt: "trust", cwd: "/x", home: "yes", options: [] }).home, false, "only a real true counts");
+  assert.equal(needsView({ kind: "startup", prompt: "trust", cwd: "x".repeat(900), options: [] }).cwd.length, 400, "the path is cut to 400 characters");
+  for (const prompt of ["menu", "setup", "login", "renderer", "waiting", ""]) assert.equal(needsView({ kind: "startup", prompt, cwd: "/x", home: true, options: [] }).answerable, false, prompt);
+  assert.deepEqual(trustMessage("t1", "yes"), { type: "v2_term_answer", id: "t1", choice: "trust", answer: "yes" });
+  assert.equal(trustMessage("t1", "no").answer, "no"); assert.equal(trustMessage("t1", "anything").answer, "no", "anything but yes is no, never a trust");
+});
+
+test("the first message of a new chat: parked, shown as the person's own pending bubble until the transcript has a message of theirs", async () => {
+  const { createPendingFirst, withPendingFirst, buildTimeline } = await lib("termData.js");
+  let t = 1000; const box = createPendingFirst({ now: () => t, maxIds: 2, ttlMs: 5000 });
+  assert.equal(box.park("t1", { text: "   " }), false, "nothing to show for an empty message");
+  assert.equal(box.park("t1", { text: " hi ", images: 1, files: 2 }), true); assert.deepEqual({ ...box.get("t1"), at: 0 }, { text: "hi", images: 1, files: 2, at: 0 });
+  const p = box.get("t1"), timeline = buildTimeline([]);
+  // the empty transcript: the bubble, never the empty state; a running or idle or starting chat shows it
+  for (const status of ["starting", "idle", "running", ""]) {
+    const r = withPendingFirst(timeline, p, { status }); assert.equal(r.settled, false); assert.equal(r.entries.length, 1, status);
+    assert.deepEqual({ kind: r.entries[0].kind, text: r.entries[0].text, pending: r.entries[0].pending, images: r.entries[0].images, fileCount: r.entries[0].fileCount }, { kind: "user", text: "hi", pending: true, images: 1, fileCount: 2 });
+  }
+  // the folder-trust question: not on its way until the person has clicked an answer; a stopped chat shows nothing
+  assert.equal(withPendingFirst(timeline, p, { status: "needs_you", answered: false }).entries.length, 0, "the card is still waiting for the person");
+  assert.equal(withPendingFirst(timeline, p, { status: "needs_you", answered: true }).entries.length, 1, "after the click: shown at once");
+  assert.equal(withPendingFirst(timeline, p, { status: "stopped", answered: true }).entries.length, 0);
+  // the transcript has a message of the person's: the real one replaces it, and the parked one can go
+  const real = buildTimeline([{ id: "m1", type: "message", role: "user", at: 1, blocks: [{ type: "text", text: "hi" }] }]);
+  const done = withPendingFirst(real, p, { status: "running" }); assert.equal(done.settled, true); assert.equal(done.entries, real);
+  assert.deepEqual(withPendingFirst(timeline, null, { status: "idle" }), { entries: timeline, settled: false });
+  // bounds: oldest out, a stale one forgotten, gone terminals pruned
+  box.park("t2", { text: "a" }); box.park("t3", { text: "b" }); assert.equal(box.get("t1"), null, "at most two kept");
+  t += 6000; assert.equal(box.get("t2"), null, "kept at most ttlMs");
+  box.park("t4", { text: "c" }); box.prune(["t9"]); assert.equal(box.get("t4"), null); box.park("t5", { text: "d" }); box.clear("t5"); assert.equal(box.get("t5"), null);
 });

@@ -1,7 +1,7 @@
 {
   "name": "byx",
   "version": "1.5.0",
-  "description": "Byx: a web remote control for your own Claude Code terminals. The real claude runs in a PTY on your machine, under your own login, and you reach it from a browser over your tailnet.",
+  "description": "One home for all your coding-agent accounts: Claude Code, Copilot and Codex, with shared memory and projects. Desktop app or your own server.",
   "homepage": "https://github.com/svumo/Byx#readme",
   "repository": { "type": "git", "url": "git+https://github.com/svumo/Byx.git" },
   "bugs": { "url": "https://github.com/svumo/Byx/issues" },

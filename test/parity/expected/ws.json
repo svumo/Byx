@@ -91,8 +91,7 @@
    "source": "string",
    "status": "string",
    "title": "null",
-   "turns": "number",
-   "workflow": "null"
+   "turns": "number"
   },
   "type": "string",
   "worktree": "null"

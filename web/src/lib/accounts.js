@@ -1,4 +1,4 @@
-// The account table as the server sends it (GET /api/v2/accounts: id, kind, label, color, default, and who: the email a login is signed in as when its folder says so; the table itself lives in accounts.js
+// The account table as the server sends it (GET /api/v2/accounts: id, kind, label, color, default, and who: the email a login is signed in as when its folder says so, or signedIn: true for a Codex or routed Claude login, which has no email to show; the table itself lives in accounts.js
 // at the server root: the Claude config folders from BYX_ACCOUNTS or data/accounts.json, plus "default" for Claude's own default, Copilot CLI, Codex CLI, any further Copilot or Codex logins, and providers added in Settings).
 // Loaded once at boot, before the first screen is drawn, so every screen reads the same list.
 // If the server cannot be reached the last good copy (localStorage) or a built-in list is used, so the app always starts.
@@ -23,6 +23,7 @@ const clean = (rows) => (Array.isArray(rows) ? rows : []).filter((r) => r && typ
     const kind = r.kind === "copilot" || r.kind === "codex" || r.kind === "api" ? r.kind : "claude";
     const out = { id: r.id, kind, label: typeof r.label === "string" && r.label ? r.label.slice(0, 40) : r.id, color: typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : FALLBACK_COLOR, default: !!r.default };
     if (kind !== "api" && typeof r.who === "string" && r.who) out.who = r.who.slice(0, 200);      // the email (or user name) the login is signed in as, to tell two accounts of one tool apart
+    if (kind !== "api" && r.signedIn === true) out.signedIn = true;      // a Codex or routed Claude login that is signed in: it has no email to say so
     if ((kind === "copilot" || kind === "codex") && r.installed === false) out.installed = false;      // its CLI is not on the engine's machine (v2/account-store.js markInstalled): New chat leaves it out
     // a Claude folder whose own settings.json sends Claude Code to another endpoint (accounts.js route: Z.ai's GLM, say): its provider's name and the model names it lists
     if (kind === "claude" && r.route && typeof r.route === "object") out.route = { provider: String(r.route.provider || "Custom endpoint").slice(0, 80), models: (Array.isArray(r.route.models) ? r.route.models : []).filter((m) => typeof m === "string" && m).slice(0, 50) };
@@ -36,7 +37,7 @@ const clean = (rows) => (Array.isArray(rows) ? rows : []).filter((r) => r && typ
 /** Replace the list (tests call this directly; boot calls it with the server's answer). */
 export function setAccounts(rows) { list = clean(rows); }
 
-/** [{ id, kind, label, color, default, who? }] in the server's order. */
+/** [{ id, kind, label, color, default, who?, signedIn? }] in the server's order. */
 /** The email (or user name) an account is signed in as, "" when not known. */
 export const accountWho = (id) => (list.find((a) => a.id === id) || {}).who || "";
 export const accountList = () => list;

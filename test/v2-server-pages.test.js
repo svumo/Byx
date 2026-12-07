@@ -134,12 +134,12 @@ test("createServerPages asks only a switched-on, connected Server that offers th
 
 // ---- the screens, in the gate cases (test/helpers/private-gate.js): the Desktop's own gate is the public one; the cases are the Linked Server's
 const CASES = { unlinked: { machines: [], on: true }, publicServer: { machines: [machine({ features: ["pairing", "sync"] })], on: true }, switchOff: { machines: [machine()], on: false }, privateOn: { machines: [machine()], on: true } };
-async function navFor(c) {
+async function navFor(c, sessions = []) {
   const P = await imp("lib/serverPages.js"), F = await imp("lib/features.js"), { createSidebarNav } = await imp("ui/sidebarNav.js");
   const s = storage(c.on ? { [F.SERVER_SWITCH_KEY]: JSON.stringify([ORIGIN]) } : {});
   const got = c.machines.some((m) => F.offersPrivate(m.features)) ? { [ORIGIN]: P.readPages(ANSWER) } : {};
   domExtras(); const n = createSidebarNav({});
-  n.draw({ sessions: [], gate: gate.CTX.publicDesktop, serverNav: P.serverNav(c.machines, got, s) }, { dest: "srv", id: "home", sub: "tasks" });
+  n.draw({ sessions, gate: gate.CTX.publicDesktop, serverNav: P.serverNav(c.machines, got, s) }, { dest: "srv", id: "home", sub: "tasks" });
   return n.navEl;
 }
 
@@ -154,7 +154,14 @@ test("sidebar (ui/sidebarNav.js): no trace when unlinked, linked to a public Ser
     assert.equal(cur.getAttribute("aria-current"), "page"); assert.match(text(cur), /Tasks home/, "with the Server's name");
     const badge = r.el.querySelector('.nbadge[data-kind="need"]');
     assert.ok(badge, "the needs-you badge"); assert.equal(text(badge), "2 need you"); assert.equal(badge.getAttribute("href"), "#/srv/home/tasks?to=%23%2Fneeds");
+    // a Server's row with a badge has its own wrapper (sidebar.css puts the badge beside the label, not over it): the row's link, then the badge's own link
+    const row = cur.parentNode;
+    assert.ok(row.classList.contains("nav-wrap--srv"), "the Server row's wrapper");
+    assert.deepEqual([...row.childNodes].map((a) => a.getAttribute("href")), ["#/srv/home/tasks", "#/srv/home/tasks?to=%23%2Fneeds"]);
   }
+  const live = await gate.render(() => navFor(CASES.privateOn, [{ id: "t1", name: "a chat", alive: true, cstatus: "idle" }]), gate.CTX.publicDesktop);
+  const fleet = live.el.querySelector('.nbadge[href="#/fleet"]').parentNode;
+  assert.ok(fleet.classList.contains("nav-wrap") && !fleet.classList.contains("nav-wrap--srv"), "Fleet's row keeps its own badge rules");
 });
 
 test("the page (ui/serverPage.js): nothing of it without the switch; on, the Server's page in a sandboxed frame on its origin", async (t) => {

@@ -14,7 +14,7 @@ mod policy;
 mod update;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -53,7 +53,7 @@ fn build_window(app: &AppHandle, focused: bool) -> Option<tauri::WebviewWindow> 
         return None;
     };
     let (w, h) = first_size(app);
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("v2/index.html".into()))
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("v2/index.html".into()))
         .title("Byx")
         // no OS frame: the console draws its own title bar (web/src/ui/titleBar.js) with the three window buttons, which call window_control
         .decorations(false)
@@ -70,7 +70,32 @@ fn build_window(app: &AppHandle, focused: bool) -> Option<tauri::WebviewWindow> 
         // would take those drags from the page on Windows; the console never asks for Tauri's drop events.
         .disable_drag_drop_handler()
         .build()
-        .ok()
+        .ok()?;
+    // a new webview starts at zoom 1, whatever the last one had
+    *applied_scale() = None;
+    fit_scale(&window);
+    Some(window)
+}
+
+/// The zoom the current webview was last given (None: still at 1, as every new one is).
+static APPLIED_SCALE: Mutex<Option<f64>> = Mutex::new(None);
+
+fn applied_scale() -> MutexGuard<'static, Option<f64>> {
+    APPLIED_SCALE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// On Windows the whole interface, the console's own title bar and a Linked Server's page included, is bigger on a screen larger than 1920x1080
+/// pixels, by what Windows' display scaling does not already give (policy::ui_scale): the webview's own zoom, set from here, so the window needs no
+/// command or permission for it. It follows the monitor the window is on, never the window's size. The zoom is set only when it changes; with no
+/// monitor found it is left as it is.
+fn fit_scale(w: &tauri::WebviewWindow) {
+    if !cfg!(windows) { return; }
+    // read before the lock is taken: off the main thread this waits for it, and it may be waiting for the lock
+    let Ok(Some(m)) = w.current_monitor() else { return };
+    let Some(scale) = policy::ui_scale(m.size().width, m.size().height, m.scale_factor()) else { return };
+    let mut applied = applied_scale();
+    if *applied == Some(scale) { return; }
+    if w.set_zoom(scale).is_ok() { *applied = Some(scale); }
 }
 
 /// The window's first size: 1200x800, made smaller to fit the primary screen's work area (taskbar and title bar left out), so the whole console,
@@ -104,6 +129,8 @@ fn renew_window(app: &AppHandle) {
         let Some(n) = build_window(&app, focused) else { return };
         if let Some(s) = size { let _ = n.set_size(s); }
         if let Some(p) = pos { let _ = n.set_position(p); }
+        // the new webview was fitted to the screen it was first built on; fit it to the one it is back on
+        fit_scale(&n);
         if minimized { let _ = n.minimize(); }
     });
 }
@@ -275,6 +302,7 @@ fn quit_app(app: AppHandle) {
 /// window by the bar. Only policy::WINDOW_ACTIONS; a sync command, so it runs on the main thread, where moving and sizing windows has to happen.
 #[tauri::command]
 fn window_control(window: tauri::WebviewWindow, action: String) -> Result<(), String> {
+    if !policy::WINDOW_ACTIONS.contains(&action.as_str()) { return Err("not a window action".into()); }
     let done = match action.as_str() {
         "minimize" => window.minimize(),
         "toggle_maximize" => if window.is_maximized().unwrap_or(false) { window.unmaximize() } else { window.maximize() },
@@ -323,6 +351,30 @@ fn context() -> tauri::Context<tauri::Wry> {
     ctx
 }
 
+/// Debug and test builds: the allow-list's copies agree. policy::COMMANDS is what the window may call, commands.in is what build.rs makes a
+/// permission for, and linked::COMMANDS are the Linked Servers' share. A drift stops a debug build at start and fails `cargo test`.
+#[cfg(any(debug_assertions, test))]
+fn check_command_list() {
+    fn sorted(list: &[&'static str]) -> Vec<&'static str> {
+        let mut v = list.to_vec();
+        v.sort_unstable();
+        v
+    }
+    const REGISTERED: &[&str] = include!("../commands.in");
+    assert_eq!(sorted(&policy::COMMANDS), sorted(REGISTERED), "policy::COMMANDS and the build.rs manifest (commands.in) differ");
+    for c in linked::COMMANDS {
+        assert!(policy::COMMANDS.contains(&c), "linked::COMMANDS has {c}, which policy::COMMANDS does not allow");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_allow_list_is_the_registered_one() {
+        super::check_command_list();
+    }
+}
+
 fn main() {
     // A chat's CLI opening a page (BROWSER and CHAT_MARKER, set for the engine's chats on Windows) starts this program with the address. A malformed
     // one is refused here. A good one is relayed: this program starts again as `OPEN_ARG <address>`, and that copy's single-instance hand-off below
@@ -357,7 +409,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--tray"])))
         // endpoint and public key from tauri.conf.json (plugins.updater); used from Rust only (update.rs), the window has no updater permission
         .plugin(tauri_plugin_updater::Builder::new().build())
-        // the allow-list: exactly policy::COMMANDS (build.rs and capabilities/default.json grant the same set; the server_* ones live in linked.rs)
+        // the allow-list: exactly policy::COMMANDS (commands.in and capabilities/default.json grant the same set; the server_* ones live in linked.rs)
         .invoke_handler(tauri::generate_handler![
             open_external,
             start_at_login,
@@ -377,6 +429,8 @@ fn main() {
             // (no engine, no tray), so this copy is primary for as short a time as possible and never becomes a second Byx
             #[cfg(windows)]
             if let Some(u) = open_url.as_deref() { std::process::exit(if shell_open(u) { 0 } else { 1 }); }
+            #[cfg(any(debug_assertions, test))]
+            check_command_list();
             let layout = engine::Layout::new(app.handle())?;
             // the Linked Servers' list sits beside the engine's data folder, not in it: the engine never reads it
             let links = Arc::new(linked::Linked::open(layout.root().to_path_buf()));
@@ -411,14 +465,27 @@ fn main() {
                 })
                 .build(app)?;
             let h = app.handle().clone();
+            // a debug build only: BYX_DESKTOP_DEMO_PORT shows the console over a fake server, with no engine of its own (README pictures; policy::demo_port). A release build has no such line.
+            #[cfg(debug_assertions)]
+            match std::env::var("BYX_DESKTOP_DEMO_PORT").ok().and_then(|v| policy::demo_port(&v)) {
+                Some(port) => eng.start_demo(port, move |ev| on_engine_event(&h, ev, tray_only)),
+                None => eng.start(move |ev| on_engine_event(&h, ev, tray_only)),
+            }
+            #[cfg(not(debug_assertions))]
             eng.start(move |ev| on_engine_event(&h, ev, tray_only));
             let h = app.handle().clone();
             notify::start(Arc::clone(&eng), links, move |n| on_notice(&h, n));
             Ok(())
         })
-        // closing destroys the webview (hiding would keep its memory); the app stays in the tray
-        .on_window_event(|w, ev| {
-            if let WindowEvent::CloseRequested { .. } = ev { let _ = w.destroy(); }
+        // closing destroys the webview (hiding would keep its memory); the app stays in the tray. The interface is re-fitted to the window's screen after a
+        // move (between two screens of different size at one display scaling nothing else says so), a new display scaling, or a resize (a screen whose
+        // resolution changes under a maximized window); on the same screen that changes nothing.
+        .on_window_event(|w, ev| match ev {
+            WindowEvent::CloseRequested { .. } => { let _ = w.destroy(); }
+            WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Resized(_) => {
+                if let Some(v) = w.app_handle().get_webview_window(w.label()) { fit_scale(&v); }
+            }
+            _ => {}
         })
         .build(context())
         .expect("byx desktop: could not build the app")

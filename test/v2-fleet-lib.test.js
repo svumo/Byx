@@ -20,7 +20,7 @@ test("resolveView and summarizeScope agree with the server's resolve and summari
   const { resolveView, summarizeScope } = await lib("ticks.js");
   let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
   const scopes = ["everywhere", "project:byx", "project:inventory-app", "chat:A", "chat:B", "chat:C"];
-  const items = [["skill", "ui-check"], ["skill", "ship"], ["workflow", "wf1"], ["memory", "project"]];
+  const items = [["skill", "ui-check"], ["skill", "ship"], ["credential", "key"], ["memory", "project"]];
   for (let round = 0; round < 200; round++) {
     const data = {};
     for (const s of scopes) { const list = items.filter(() => rnd(3) === 0).map(([type, id]) => ({ type, id, mode: rnd(4) === 0 ? "off" : "on" })); if (list.length) data[s] = list; }
@@ -177,7 +177,7 @@ test("the Fleet page offers Take over and Stop, never a plain Resume, for a sess
   assert.match(src, /a\.outsideInfo && !t\.live \? takeOverButton\(a, "ghost", "row"\)/, "the Terminals tab offers Take over, not a plain Resume, either");
   assert.match(src, /if \(t\) foot\.push\(h\("a"/, "Open chat is only for a session with a terminal row (an outside-only session has Stop and Take over, no Open chat)");
   assert.match(src, /killOutsideTerminal\(tg\.sid\)/, "an outside Stop goes to kill-outside by conversation id"); assert.match(src, /openStopAll/, "the header has Stop all live");
-  assert.match(src, /liveCount: agents\.filter\(\(a\) => a\.live\)\.length/, "the This computer card counts the same live agents the Live filter shows");
+  assert.match(src, /liveCount: agents\.filter\(\(a\) => a\.live && a\.source !== "linked"\)\.length/, "the This computer card counts this computer's live agents (a Linked Server's chats are on its own card)");
   assert.match(src, /r\.ok === false\) say\(/, "a refused resume says why");
 });
 
@@ -202,10 +202,12 @@ test("the dead byx-session code is gone from the web libs: no chatAccount, no ag
   assert.doesNotMatch(fs.readFileSync(path.join(root, "app.js"), "utf8"), /sessions: \[\]/, "the store has no always-empty sessions list");
 });
 
-test("sharedSummary counts a project's own ticked skills, workflows and memory", async () => {
-  const { sharedSummary } = await lib("fleet.js");
-  const data = { "project:p": [{ type: "skill", id: "a", mode: "on" }, { type: "skill", id: "b", mode: "on" }, { type: "workflow", id: "w", mode: "on" }, { type: "skill", id: "c", mode: "off" }] };
-  assert.equal(sharedSummary(data, "p"), "2 skills · 1 workflow shared"); assert.equal(sharedSummary(data, "q"), "");
+test("sharedSummary counts a project's own ticked skills and memory, and a kind a build adds", async () => {
+  const { sharedSummary } = await lib("fleet.js"), { addKind } = await lib("ticks.js");
+  const data = { "project:p": [{ type: "skill", id: "a", mode: "on" }, { type: "skill", id: "b", mode: "on" }, { type: "widget", id: "w", mode: "on" }, { type: "memory", id: "m", mode: "on" }, { type: "skill", id: "c", mode: "off" }] };
+  assert.equal(sharedSummary(data, "p"), "2 skills · 1 memory shared", "a kind nobody added is not counted"); assert.equal(sharedSummary(data, "q"), "");
+  addKind({ type: "widget", gate: "workflows", one: "widget" });
+  assert.equal(sharedSummary(data, "p"), "2 skills · 1 widget · 1 memory shared");
 });
 
 test("filterSkills: search, Active (attached anywhere) and Not attached", async () => {
@@ -255,4 +257,49 @@ test("stopTarget, liveSet and stopAllMessage: Stop is offered only for live agen
   assert.equal(stopAllMessage({ ok: true, stopped: 0, closed: 0, failed: [] }), "Nothing was live.");
   assert.match(stopAllMessage({ ok: true, stopped: 1, closed: 0, failed: [{ kind: "outside", sid: SID, name: "elsewhere", error: "could not close it" }] }), /1 could not be stopped: elsewhere \(could not close it\)/);
   assert.equal(stopAllMessage({ ok: false, error: "not allowed" }), "not allowed"); assert.equal(stopAllMessage(null), "Could not stop the live agents.");
+});
+
+
+// ---- Linked Server chats in Fleet (lib/fleet.js remoteAgents), the "ago" wording, and the card's working count
+const REMOTE_NOW = 1_800_000_000_000;
+const remoteMachines = async () => {
+  const M = await lib("machines.js");
+  return M.normalizeMachines([
+    { id: "studio", name: "Studio", status: "connected", lastSeen: REMOTE_NOW, chats: [
+      { id: "t1", name: "Build site", cwd: "/w/site", project: "site", status: "running", lastAt: REMOTE_NOW - 1000, started: REMOTE_NOW - 60000, account: "work" },
+      { id: "t2", name: "Ask me", cwd: "/w/site", status: "needs_you", lastAt: REMOTE_NOW - 2000, started: REMOTE_NOW - 60000 },
+      { id: "t3", name: "Done chat", cwd: "/w/api", status: "idle", lastAt: REMOTE_NOW - 3000, started: REMOTE_NOW - 60000 }] },
+    { id: "attic", name: "Attic", status: "offline", lastSeen: REMOTE_NOW - 3600000, chats: [{ id: "t4", name: "Old run", cwd: "/w/old", status: "running", lastAt: REMOTE_NOW - 7200000, started: REMOTE_NOW - 9000000 }] },
+  ]);
+};
+
+test("remoteAgents: every Linked Server chat is a linked agent with a machine tag; an offline Server's chats are stopped, \"not connected\", and never counted", async () => {
+  const F = await lib("fleet.js"), machines = await remoteMachines();
+  const remote = F.remoteAgents(machines);
+  assert.equal(remote.length, 4);
+  assert.ok(remote.every((a) => a.source === "linked" && a.machine && a.machine.id && a.machine.name && a.href === "#/sessions/" + encodeURIComponent(a.id)));
+  const by = (id) => remote.find((a) => a.id === id);
+  assert.deepEqual([by("studio~t1").status, by("studio~t2").status, by("studio~t3").status], ["running", "needs", "idle"]);
+  assert.equal(by("studio~t1").key, "rstudio~t1"); assert.deepEqual(by("studio~t1").machine, { id: "studio", name: "Studio" }); assert.equal(by("studio~t1").account, "work");
+  assert.equal(by("attic~t4").status, "stopped"); assert.equal(by("attic~t4").note, "not connected"); assert.equal(F.nowText(by("attic~t4")), "not connected");
+  const local = F.buildAgents({ terminals: [], outside: [] });
+  const all = F.markReady(local.concat(remote), (id) => id === "studio~t3");
+  const sum = F.fleetSummary(all);
+  assert.deepEqual(sum.slice(0, 3).map((c) => [c.label, c.n]), [["Needs you", "1"], ["Working", "1"], ["Ready to look at", "1"]], "the offline running chat is not counted");
+  const ls = F.liveSet(all); assert.equal(ls.total, 0, "Stop all never reaches a Server");
+  for (const a of all) assert.equal(F.stopTarget(a), null);
+  assert.deepEqual(F.remoteAgents([]), []);
+});
+
+test("machineCards: a Linked Server says N live, adds N working only when that differs, and a card seen just now says \"just now\"", async () => {
+  const F = await lib("fleet.js"), G = await lib("group.js"), machines = await remoteMachines();
+  const c = F.machineCards({ mode: "desktop", linked: machines, now: REMOTE_NOW });
+  assert.deepEqual(c.cards[1].facts, ["3 live · 1 working", "just now"]);
+  assert.equal(c.cards[2].facts[0], "not connected");
+  assert.match(c.cards[2].facts[1], /^1h ago$/);
+  const same = F.machineCards({ mode: "desktop", linked: [{ id: "m1", name: "Box", status: "connected", chats: [{ status: "running" }, { status: "stopped" }] }], now: REMOTE_NOW });
+  assert.equal(same.cards[1].facts[0], "1 live");
+  assert.equal(G.ago(REMOTE_NOW - 5000, REMOTE_NOW), "just now"); assert.equal(G.ago(REMOTE_NOW - 5 * 60000, REMOTE_NOW), "5m ago"); assert.equal(G.ago(0, REMOTE_NOW), "");
+  const t = F.machineCards({ mode: "server", devices: [{ id: "d", name: "PC", paired: true, lastSync: REMOTE_NOW - 1000 }], servers: [{ alias: "a", status: { state: "online", at: REMOTE_NOW } }], now: REMOTE_NOW });
+  for (const card of t.cards) for (const f of card.facts) assert.doesNotMatch(f, /now ago/);
 });

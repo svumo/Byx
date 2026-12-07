@@ -3,6 +3,7 @@
 // (so no account usage is spent). It serves the built console (public/v2) and replays the captured fixtures in this folder over
 // the same /ws messages the terminal bridge speaks (v2/terminal-bridge.README.md). Nothing here is used by the real server.
 //   node test/fixtures/v2-term/fake-server.js [port] [--cap]      (default 8618; run `npm run web:build` first)
+//   BYX_FAKE_DEMO=1: the README pictures' data instead (test/fixtures/v2-term/demo-data.js; see CONTRIBUTING.md, Remaking the screenshots).
 //   --cap: the terminal cap is full (4 of 4 running, src/terminals/capacity.ts): two rows Byx closed (idle, and recycled), a tmux session no row owns,
 //   and a new chat is refused with the server's at_capacity message.
 const http = require("http"), fs = require("fs"), path = require("path");
@@ -19,6 +20,10 @@ const norm = T.createNormalizer(); norm.push(fs.readFileSync(path.join(__dirname
 const real = norm.items();
 // BYX_FAKE_NOW (ms): a fixed "now" for the data, so two runs (or two OSes: scripts/parity/shots.js) draw the same "2 min ago" labels
 const now = Number(process.env.BYX_FAKE_NOW) || Date.now(), t0 = (m) => now - m * 60000;
+// BYX_FAKE_DEMO=1: demo data for the README pictures (demo-data.js: three made-up projects, no failures, no usage). Off by default: every reply below is then what it always was.
+const { applyCors } = require("../../../security-headers.js");
+const DEMO_ORIGINS = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"];
+const DEMO = process.env.BYX_FAKE_DEMO === "1", D = DEMO ? require("./demo-data.js").build(now) : null;
 const tool = (id, name, label, input, status = "done", out = "ok", decision = "once") => ({ type: "tool_use", id, name, label, input, status, result: status === "running" ? null : { text: out, isError: status === "error", decision } });
 const asst = (id, at, blocks) => ({ type: "message", id, role: "assistant", at, model: "claude-sonnet-5-5", sidechain: false, blocks, usage: { input: 2, output: 80, cacheWrite: 900, cacheRead: 41000 } });
 const user = (id, at, text) => ({ type: "message", id, role: "user", at, sidechain: false, blocks: [{ type: "text", text }] });
@@ -100,11 +105,12 @@ if (process.env.BYX_FAKE_STATES === "1") {
         review: { answers: [{ question: "Which inbox should load first?", answer: "The shared inbox" }, { question: "Show unread counts?", answer: "Per inbox" }, { question: "Who gets the daily summary?", answer: "" }], warning: "You have not answered all questions" } } },
   });
 }
+if (DEMO) { for (const k of Object.keys(T_)) delete T_[k]; Object.assign(T_, D.terminals); }
 const MAX = 4, capacity = () => ({ running: Object.values(T_).filter((t) => t.live).length, max: MAX, tmux: true });
 let orphans = CAP ? [{ name: "byx-t9", pid: 7001, id: "t9" }] : [];
-const GUARD = { t1: { phase: "choose", key: "five_hour@fake", kind: "five_hour", percent: 94, resetsAt: "", at: now, compacted: true, error: null } };
-const accounts = [{ name: "default", loggedIn: true },{ name: "work", loggedIn: true }, { name: "spare", loggedIn: true }];
-const usageAll = [{ id: "default", kind: "claude", name: "default", pct5h: 94, resetAt: now + 3600e3, pct7d: 40, meters: [], suggest: { from: "default", to: "work", fromPct: 94, toPct: 31, reason: "default is at 94% of its 5h limit; work has 69% free" } }, { id: "work", kind: "claude", name: "work", pct5h: 31, resetAt: now + 5 * 3600e3, pct7d: 20, meters: [] }, { id: "spare", kind: "claude", name: "spare", pct5h: 78, resetAt: now + 4 * 3600e3, pct7d: 55, meters: [] }];
+const GUARD = DEMO ? {} : { t1: { phase: "choose", key: "five_hour@fake", kind: "five_hour", percent: 94, resetsAt: "", at: now, compacted: true, error: null } };
+const accounts = DEMO ? D.accounts.map((a) => ({ name: a.id, loggedIn: true })) : [{ name: "default", loggedIn: true },{ name: "work", loggedIn: true }, { name: "spare", loggedIn: true }];
+const usageAll = DEMO ? [] : [{ id: "default", kind: "claude", name: "default", pct5h: 94, resetAt: now + 3600e3, pct7d: 40, meters: [], suggest: { from: "default", to: "work", fromPct: 94, toPct: 31, reason: "default is at 94% of its 5h limit; work has 69% free" } }, { id: "work", kind: "claude", name: "work", pct5h: 31, resetAt: now + 5 * 3600e3, pct7d: 20, meters: [] }, { id: "spare", kind: "claude", name: "spare", pct5h: 78, resetAt: now + 4 * 3600e3, pct7d: 55, meters: [] }];
 
 // Server usage (v2/server-usage.js, the shapes of src/sysstats/types.ts): a fixed 8-core, 16 GiB Linux box, built from the fixed clock so every run draws the same page.
 // GET /api/v2/server-usage answers with the snapshot and an hour of minute points; v2_server_usage_sub on:true is answered with one live push, 5 s later in the data's own time.
@@ -187,9 +193,26 @@ const json = (res, code, o) => { res.writeHead(code, { "content-type": "applicat
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json" };
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, "http://x"), p = u.pathname;
+  // demo mode only: a Byx Desktop debug window (BYX_DESKTOP_DEMO_PORT) is on a Tauri origin, cross-origin to this server, so it gets the real engine's CORS answer
+  // (security-headers.js applyCors; the app origins are local-auth.js TAURI_ORIGINS). Outside demo mode nothing changes.
+  if (DEMO && DEMO_ORIGINS.includes(String(req.headers.origin || ""))) {
+    const pre = req.method === "OPTIONS";
+    applyCors(res, req.headers.origin, { preflight: pre, privateNetwork: pre && req.headers["access-control-request-private-network"] === "true" });
+    if (pre) { res.writeHead(204); return res.end(); }
+  }
   if (p === "/") { res.writeHead(302, { location: "/v2/" }); return res.end(); }
   if (LB.matchesAgent(p)) return LB.handleAgent(req, res, u, { sendJson: json });
   if (p === "/fake/browser-key") return json(res, 200, { key: LB.keyFor(u.searchParams.get("id") || "t4") });      // so a driver can speak as that chat's MCP server
+  // BYX_FAKE_DEMO=1: the README pictures (demo-data.js). Accounts, projects, the terminal list and the logins come from the demo set; there is no usage, limit or guard data anywhere.
+  if (DEMO) {
+    if (p === "/api/v2/accounts") return json(res, 200, { ok: true, accounts: D.accountsApi });
+    if (p === "/api/projects") return json(res, 200, { projects: D.projects });
+    if (p === "/api/v2/logins") return json(res, 200, { ok: true, accounts: D.logins, found: [], tools: { claude: { found: true }, copilot: { found: true }, codex: { found: true } } });
+    if (p === "/api/v2/clis") return json(res, 200, { ok: true, os: "unix", clis: D.clis });
+    if (p === "/api/v2/providers") return json(res, 200, { ok: true, at: now, accounts: {} });
+    if (p === "/api/v2/server-usage") return json(res, 200, { ok: true, supported: false, caps: null, now, snapshot: null, history: { minute: [], live: [] } });
+    if (p === "/api/terminals" && req.method === "GET") return json(res, 200, { ok: true, available: true, terminals: Object.values(T_).map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, account: t.account, live: t.live, status: t.status, source: t.source, closedIdle: null })), outside: [], projects: D.projects.map((x) => x.name), accounts: D.accounts.map((a) => a.id), accountStatus: D.accounts.map((a) => ({ name: a.id, loggedIn: true, email: a.who || "", expiresAt: null })), modes: [] });
+  }
   // Providers added in Settings (v2/custom-providers.js), kept in memory here. A key is accepted and never returned, like the real one.
   if (p === "/api/v2/custom-providers") {
     global.__prov = global.__prov || [];
@@ -311,7 +334,7 @@ server.on("upgrade", (req, sock, head) => {
   const p = new URL(req.url, "http://x").pathname;
   if (process.env.BYX_FAKE_NOWS === "1" && p === "/ws") { sock.destroy(); return; }
   if (p === "/ws") ws.handleUpgrade(req, sock, head, (c) => ws.emit("connection", c));
-  else if (p === "/term-ws") ws.handleUpgrade(req, sock, head, (c) => { c.send(JSON.stringify({ type: "hello" })); c.send(JSON.stringify({ type: "out", data: "\x1b[2mfake terminal: no process behind this screen\x1b[0m\r\n$ " })); c.on("message", () => {}); });
+  else if (p === "/term-ws") ws.handleUpgrade(req, sock, head, (c) => { const screen = DEMO && D.screens[new URL(req.url, "http://x").searchParams.get("id")]; c.send(JSON.stringify({ type: "hello" })); c.send(JSON.stringify({ type: "out", data: screen || "\x1b[2mfake terminal: no process behind this screen\x1b[0m\r\n$ " })); c.on("message", () => {}); });
   else sock.destroy();
 });
 server.listen(PORT, "127.0.0.1", () => console.log("fake Byx on http://127.0.0.1:" + PORT + "/v2/"));

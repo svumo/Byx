@@ -67,6 +67,13 @@ test("installed guards: prevent only what nobody took, never stop it, and come o
     const taken = dom.makeEvent("keydown", { ...K("r", { ctrlKey: true }), preventDefault() { calls++; this.defaultPrevented = true; } });
     taken.defaultPrevented = true; for (const f of ls.keydown) f(taken);
     assert.equal(calls, 0, "a key xterm.js or the app took already is left alone");
+    for (const k of ["=", "+", "-", "0"]) {      // chat zoom (lib/chatZoom.js) takes Ctrl +, -, 0 inside a chat and prevents them: the guard must leave those alone, so Desktop zooms the chat and still blocks page zoom elsewhere
+      let n = 0;
+      const zoomed = dom.makeEvent("keydown", { ...K(k, { ctrlKey: true }), preventDefault() { n++; this.defaultPrevented = true; } });
+      zoomed.defaultPrevented = true; for (const f of ls.keydown) f(zoomed);
+      assert.equal(n, 0, "Ctrl+" + k + " that chat zoom already prevented is not touched");
+      assert.equal(fire("keydown", K(k, { ctrlKey: true })).defaultPrevented, true, "Ctrl+" + k + " outside a chat is still blocked");
+    }
     assert.equal(fire("mouseup", { button: 3 }).defaultPrevented, true, "the mouse's back button");
     assert.equal(fire("mouseup", { button: 4 }).defaultPrevented, true, "the mouse's forward button");
     assert.equal(fire("mouseup", { button: 0 }).defaultPrevented, false);
