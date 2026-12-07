@@ -6,7 +6,7 @@ This file is the threat model, the layers in front of it, the known limits and h
 
 ## Supported versions
 
-Only the latest **1.0.x** release gets security fixes.
+Only the latest **2.x** release gets security fixes.
 
 ## Reporting a vulnerability
 
@@ -55,7 +55,7 @@ Layers 2 to 5 are decided in one in-process module, `gate.js`. `server.js` only 
 
 ## Byx Desktop's engine: the local door
 
-Byx Desktop (not released yet) runs the same engine inside an app on your own computer, started with `BYX_PROFILE=desktop` (see [docs/SETTINGS.md](docs/SETTINGS.md#byx-desktops-engine)). It is a separate install from any Server, with its own data folder and its own tmux socket. It has no Tailscale door and no second factor, so it has a different gate, in the same `gate.js` (`createGate({ local })`, with the checks in `local-auth.js`). A Server never loads `local-auth.js`.
+Byx Desktop runs the same engine inside an app on your own computer, started with `BYX_PROFILE=desktop` (see [docs/SETTINGS.md](docs/SETTINGS.md#byx-desktops-engine)). It is a separate install from any Server, with its own data folder and its own tmux socket. It has no Tailscale door and no second factor, so it has a different gate, in the same `gate.js` (`createGate({ local })`, with the checks in `local-auth.js`). A Server never loads `local-auth.js`.
 
 **Who is trusted.** The person signed in to the computer as the same OS user, as for any desktop app or terminal. There is no Desktop login and no unlock. As on a Server, malware running as the same user or as an administrator is out of scope: it could read the engine's start-up environment (`/proc/<pid>/environ` on Linux, the process block on Windows) and the data folder.
 
@@ -112,7 +112,8 @@ Open **Security** in the sidebar (behind the same gates). It shows who is unlock
 
 A Byx Desktop on one of your own computers can be paired with a Server, so the Desktop can list and use that Server's chats (`devices.js`, `gate.js` `checkDevice`).
 
-- **Pairing.** The Desktop makes an Ed25519 key pair and keeps the private key (its shell holds it in the OS keychain). It asks the Server to pair from a tailnet machine with an allowed login; both sides show a short code (`XXX-XXX`). You approve the request on the Server's own **Security** page with a **fresh** authenticator code, after checking the codes match. Requests expire after 10 minutes; at most 10 devices. The Server stores only the public key, in `<data>/devices.json` (owner-only); no shared secret.
+- **Pairing.** The Desktop makes an Ed25519 key pair and keeps the private key (its shell holds it in the OS keychain). It asks the Server to pair from a tailnet machine with an allowed login; both sides show a short code (`XXX-XXX`). You approve the request on the Server's own **Security** page with a **fresh** authenticator code or passkey, after checking the codes match. Requests expire after 10 minutes; at most 10 devices. The Server stores only the public key, in `<data>/devices.json` (owner-only); no shared secret.
+- **Full control or Read only.** You choose on the approval card. Full control (the default) can send, Stop, Resume, type in the Terminal, upload and start chats. A Read only device sees the chats and their Terminal and changes nothing.
 - **Every request.** Tailscale identity (whois) is still checked on every device request. A device then signs a one-time 60-second challenge for a 15-minute access token (`Authorization: Bearer`), which is looked up on every request. A device's key and tokens work only from the tailnet machine it paired from.
 - **`BYX_DEVICES`.** When a device list is in use and the Desktop's machine is not on it, that machine reaches **only the paired device's own requests** (its challenge, token and token-bearing calls, and its sockets) while the device stays paired. It never opens the browser console: a browser on that machine is refused at the identity gate as before. This is worked out from the current list each time (the Security page marks such a device), never stored.
 - **What a token never opens.** The Security page (and with it pairing, Revoke, Lock and Cut off access), the second-factor pages and passkeys. Those need the Server's own console and a fresh code.
@@ -197,3 +198,5 @@ These are not fixed, on purpose or because they cannot be, and are repeated here
 - **Other high-privilege services on the host** widen the damage of any flaw in them.
 - **The same Claude login on two machines** can log each other out and double the blast radius. Use separate logins per machine where you can.
 - **No alerting.** Failed unlocks and denied devices are written to the log only. Nothing tells you when they happen.
+- **Byx Desktop can reach any tailnet address.** The Desktop app's content rules (`desktop/src-tauri/tauri.conf.json`, `policy.rs`) and its address check (`server_origin()` in `desktop/src-tauri/src/device.rs`) allow any https `*.ts.net` address, not only the Servers you linked.
+- **Lockouts are kept in memory.** The wait after too many wrong unlock attempts is held by the running server only, so restarting Byx clears it.

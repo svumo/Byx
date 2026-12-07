@@ -94,7 +94,7 @@ Byx starts real coding-agent terminals on your computer, so whoever can type in 
 - Installers are not code-signed yet (see [Install](#install)); the SHA-256 of every file is on the release page.
 
 **Both**
-- No telemetry or analytics, and no model client: each CLI signs in by itself and Byx never reads those logins. The two exceptions are ones you set up yourself: an API key for a custom provider, and optional password-manager references in Library > Credentials (see [SECURITY.md](SECURITY.md)).
+- No telemetry or analytics, and no model client. Byx never reads, stores or sends your Claude, GitHub or OpenAI login or tokens: each CLI signs in by itself. A key you type for a custom provider is stored owner-only, and Library > Credentials holds only references that your password manager resolves when a chat starts (see [SECURITY.md](SECURITY.md)).
 - Not protected: other programs running as your user, and what an agent decides to do. Agents run with your files.
 
 The full threat model and how to report a problem privately are in [SECURITY.md](SECURITY.md). Every hardening fix, with the test that proves it, is in [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md).
