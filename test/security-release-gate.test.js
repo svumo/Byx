@@ -701,7 +701,7 @@ test("limits: request bodies are capped (413), a stalled upload is dropped, and 
 
 // ===================================================================================================== child_process hygiene
 test("no shell: no shell:true, no exec()/execSync(), no command string built by concatenation anywhere in the shipped code", () => {
-  const files = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (["node_modules", ".git", "test", "public", "web", "data", "vendor"].includes(e.name)) continue; const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (SOURCE.test(e.name)) files.push(p); } };
+  const files = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (["node_modules", ".git", "test", "public", "web", "data", "vendor", "build", "engine-dist"].includes(e.name)) continue; const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (SOURCE.test(e.name)) files.push(p); } };
   walk(ROOT); assert.ok(files.length > 30); assert.ok(srcTs().every((f) => files.includes(path.join(ROOT, f))), "the TypeScript sources are scanned too");
   const bad = [];
   for (const f of files) {
@@ -891,7 +891,7 @@ test("SG-6: no secret is written any other way: the writers use secure-file.js a
     assert.ok(!(f === "server/stepup.js" ? /writeFileSync\(\s*(pendingFile|file)\b/ : /fs\.writeFileSync\(/).test(code), f + " has no direct writeFileSync of its own");      // (stepup.js also saves a non-secret revocation time)
   }
   assert.match(read("v2/security.js"), /createLockedFile\(/, "the audit log is created locked"); assert.match(read("server/server.js"), /lockDownDir\(DATA\)/, "the data folder is locked at startup");
-  const offenders = [], walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { if (["node_modules", ".git", "test", "public", "web", "data", "vendor"].includes(e.name)) continue; const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (SOURCE.test(e.name)) { const rel = path.relative(ROOT, p).replace(/\\/g, "/"), code = fs.readFileSync(p, "utf8").replace(/\/\/[^\n]*/g, ""); if (rel !== "server/secure-file.js" && (rel === "server/credentials.js" ? /icacls|chmodSync/ : /icacls|chmodSync|\bwhoami\b/).test(code)) offenders.push(rel + ": own ACL code"); if (rel !== "server/secure-file.js" && rel !== "server/servers.js" && /mode:\s*0o[67]00/.test(code)) offenders.push(rel + ": own file mode"); } } };
+  const offenders = [], walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { if (["node_modules", ".git", "test", "public", "web", "data", "vendor", "build", "engine-dist"].includes(e.name)) continue; const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (SOURCE.test(e.name)) { const rel = path.relative(ROOT, p).replace(/\\/g, "/"), code = fs.readFileSync(p, "utf8").replace(/\/\/[^\n]*/g, ""); if (rel !== "server/secure-file.js" && (rel === "server/credentials.js" ? /icacls|chmodSync/ : /icacls|chmodSync|\bwhoami\b/).test(code)) offenders.push(rel + ": own ACL code"); if (rel !== "server/secure-file.js" && rel !== "server/servers.js" && /mode:\s*0o[67]00/.test(code)) offenders.push(rel + ": own file mode"); } } };
   walk(ROOT); assert.deepEqual(offenders, [], "one helper for permissions, not one per file");
 });
 

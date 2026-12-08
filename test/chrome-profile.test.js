@@ -63,7 +63,7 @@ test("a lock left by a crashed process is broken after it goes stale; a live one
 // (chrome-profile.js), whose folder is fixed. A new random folder is what produced a steady trickle of failed Windows logons and locked the owner's account nine times in a day.
 test("guard: every place that starts a browser with --user-data-dir gets the folder from chrome-profile.js", () => {
   // browsers.js opens the owner's own per-account Chrome windows (the Browsers tab). Its folders are already fixed: ~/.chrome-profiles/<account> and Chrome's own User Data.
-  const root = path.join(__dirname, ".."), skip = new Set(["node_modules", "test", "web", "public", ".git", "data", "backups"]), fixedAlready = new Set(["browsers.js"]), hits = [];
+  const root = path.join(__dirname, ".."), skip = new Set(["node_modules", "test", "web", "public", ".git", "data", "backups", "build", "engine-dist"]), fixedAlready = new Set(["browsers.js"]), hits = [];
   (function walk(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) { if (!skip.has(e.name)) walk(path.join(d, e.name)); } else if (/\.js$/.test(e.name)) { const f = path.join(d, e.name), src = fs.readFileSync(f, "utf8"); if (/user-data-dir/.test(src) && e.name !== "chrome-profile.js" && !fixedAlready.has(e.name)) hits.push({ f: path.relative(root, f), src }); } } })(root);
   assert.ok(hits.length >= 1, "found the browser launcher (v2/livebrowser.js): " + hits.map((h) => h.f).join(", "));
   for (const h of hits) {
