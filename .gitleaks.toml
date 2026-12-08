@@ -10,5 +10,15 @@ paths = [
   '''(^|[/\\])test[/\\]gate\.test\.js$''',
   '''(^|[/\\])test[/\\]security-release-gate\.test\.js$''',
   '''(^|[/\\])test[/\\]v2-custom-providers\.test\.js$''',
+  '''(^|[/\\])test[/\\]credentials\.test\.js$''',
+  '''(^|[/\\])test[/\\]desktop-startup\.test\.js$''',
+  '''(^|[/\\])test[/\\]local-auth\.test\.js$''',
+  '''(^|[/\\])test[/\\]linked-servers\.test\.js$''',
+  '''(^|[/\\])test[/\\]reserved\.test\.js$''',
   '''(^|[/\\])public[/\\]vendor[/\\]xterm[/\\]xterm\.js$''',
+]
+# Made-up values in code: a device token in a Rust unit test, and the id of the old TEST update key the release scripts refuse.
+regexes = [
+  '''byxd1\.dev12345\.1\.n\.mac''',
+  '''5DC3A2059B6E7E21''',
 ]
