@@ -1,0 +1,18 @@
+<!-- @dsCard group="Colors" name="Status colors" subtitle="Online, warning, error, info and inactive, each with a soft background" viewport="700x150" -->
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../colors_and_type.css"><link rel="stylesheet" href="_card.css">
+<style>
+  .chip { display:inline-flex; align-items:center; gap:7px; padding: 5px 12px; border-radius: var(--radius-pill); font: 500 12px var(--font-sans); }
+  .chip i { width:7px; height:7px; border-radius:50%; background: currentColor; }
+</style></head>
+<body><div class="card col" style="gap:14px;">
+  <div class="lbl">Status</div>
+  <div class="row">
+    <span class="chip" style="background:var(--status-online-bg); color:var(--text-primary);"><i style="background:var(--status-online)"></i>Online</span>
+    <span class="chip" style="background:var(--status-warning-bg); color:var(--status-warning);"><i></i>Warning</span>
+    <span class="chip" style="background:var(--status-error-bg); color:var(--status-error);"><i></i>Error</span>
+    <span class="chip" style="background:var(--status-info-bg); color:var(--status-info);"><i></i>Info</span>
+    <span class="chip" style="background:var(--status-inactive-bg); color:var(--status-inactive);"><i></i>Offline</span>
+  </div>
+  <div class="mono">--status-online · --status-warning · --status-error · --status-info · --status-inactive (+ -bg)</div>
+</div></body></html>

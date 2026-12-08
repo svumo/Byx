@@ -1,0 +1,119 @@
+// The header of a terminal chat (ui/termView.js), spec 6.3. Desktop: the project square, the title and the project name, then the account chip
+// (its menu: "Carry on in a new chat on ..."), the model and mode tags, the status pill with its running clock, Stop with its Esc hint while a turn
+// runs, Split and Details / Hide details. The Chat | Terminal tab list sits under it (tabsBar). Context and cost are in the details panel's Context tab.
+// Two other layouts keep today's shape: a split window (compact: one slim row with the switch in it) and a phone (title, Stop, the switch in the row).
+import { h, clear, put } from "../lib/dom.js";
+import { projColor } from "../lib/projColor.js";
+import { icon } from "../lib/icons.js";
+import { chip, meter, sidebarToggle, tag, acct as acctTag, menu } from "../components.js";
+import { baseName, duration, accountColor } from "../lib/group.js";
+import { statusInfo, runningSince } from "../lib/termData.js";
+import { modelChipLabel, modeLabel, carryOnItems, carryOnMessage } from "../lib/termControls.js";
+import { accountList, modelKind } from "../lib/accounts.js";
+import { MIN, MAX, pct } from "../lib/chatZoom.js";
+
+/**
+ * "Carry on in a new chat": a new chat on an account the person picks (the same one, or another of their own), started with a note of the last turns and
+ * the newest compaction summary. Only when pressed; the old chat is not touched (server: terminal-bridge.js opCarryOn). The header's account chip opens it
+ * on a desktop, the composer's account chip on a phone and in a split window (termChips.js). created / failed take the server's answer (true when it was ours).
+ */
+export function createCarryOn(v) {
+  let carrying = null;                                               // { rid, id }: a carry-on waiting for the server
+  function go(account) {
+    if (carrying) return v.flash("err", "A new chat is already starting. One moment.");
+    const rid = "carry-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+    carrying = { rid, id: v.id() };
+    v.flash("", "Starting a new chat on " + account + "…");
+    if (!v.ws.send(carryOnMessage(v.id(), account, rid))) { carrying = null; v.flash("err", "Not connected to the server. Try again in a moment."); }
+  }
+  return {
+    open(anchor, s) { menu(anchor, carryOnItems(v.accounts ? v.accounts() : accountList(), s.account), (it) => go(it.value)); },      // a chat on a Linked Server: that Server's accounts
+    created(m) {
+      if (!carrying || !m || m.rid !== carrying.rid) return false;
+      carrying = null; const id = m.terminal && m.terminal.id;
+      if (id) v.nav("#/sessions/" + encodeURIComponent(id)); else v.flash("err", "The server did not say which chat it started.");
+      return true;
+    },
+    failed(m) {
+      if (!(carrying && m && m.rid === carrying.rid)) return false;
+      carrying = null; v.flash("err", m.error || "Could not start the new chat.");
+      return true;
+    },
+  };
+}
+
+/**
+ * v: the chat view's shared state and actions (viewContext in termView.js). tabsBar: the strip under the header that holds the Chat | Terminal tab list on a
+ * desktop and on a phone (hidden in a split window, which keeps the switch in its header row). panelOpen(): whether the details panel shows (the button says Hide details).
+ */
+export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, onSplit, compact, panelOpen = () => false }) {
+  let since = null, runText = null, timer = 0;
+  // Zoom without a keyboard: a button that opens Zoom out / Reset / Zoom in for the tab that shows, and an N% chip (tap: back to 100%) while that tab is not at 100%.
+  function zoomBits() {
+    const lv = v.zoomLevel(), term = v.zoomTab() === "term", what = term ? "Terminal" : "Chat";
+    const btn = h("button", { class: "iconbtn chd-zoom", type: "button", "aria-haspopup": "menu", "aria-label": "Zoom the " + what + " tab", title: "Zoom the " + what + " tab (Ctrl + / Ctrl - / Ctrl 0)",
+      onClick: (e) => menu(e.currentTarget, [{ title: what + " tab: " + pct(lv) },
+        { label: "Zoom out", value: "out", hint: "Ctrl -", disabled: lv <= MIN }, { label: "Reset to 100%", value: "reset", hint: "Ctrl 0", disabled: lv === 1 }, { label: "Zoom in", value: "in", hint: "Ctrl +", disabled: lv >= MAX }],
+        (it) => v.doZoom(it.value)) }, icon("zoom", 16));
+    const chp = lv === 1 ? null : h("button", { class: "chd-zoomchip", type: "button", "aria-label": "Zoom " + pct(lv) + ", click to reset to 100%", title: "Back to 100%", onClick: () => v.doZoom("reset") }, pct(lv));
+    return [chp, btn];
+  }
+  function draw(s) {
+    const acct = s.account || "", stats = v.doc().stats, det = !!panelOpen();
+    since = s.status === "running" ? runningSince(v.doc().items) || since || Date.now() : null;
+    if (since && !timer) timer = setInterval(tick, 1000);     // the clock ticks only while a turn runs: an idle window has no timer waking it every second
+    const wide = !compact && !v.narrow.matches;
+    if (!v.changed("head", [v.narrow.matches, s.status, s.title, s.name, s.project, s.cwd, s.model, s.permissionMode, acct, det, v.zoomLevel(), v.zoomTab(), compact && stats && [stats.pct, stats.tokens, stats.partial, stats.usd]])) return;
+    clear(head); runText = null;
+    head.classList.toggle("chd", wide);
+    const info = statusInfo(s.status);
+    const label = s.status === "running" ? "Running" : info.label;
+    const pill = h("span", { class: "pill pill--" + info.pill, "aria-live": "polite" }, h("span", { class: "dot dot--" + info.dot }), (runText = h("span", null, label)));
+    const proj = s.project;
+    const title = s.title || s.name || v.who(s) + " terminal";
+    const stop = () => { if (v.queue.size(v.id())) v.queue.pause(v.id()); v.call({ type: "v2_term_interrupt", id: v.id() }); };   // Stop means stop: queued follow-ups wait for "Send now" (or Clear)
+    const stopBtn = s.status === "running" ? h("button", { class: "btn btn--stop", type: "button", title: "Interrupt: stops " + v.who(s) + "'s current turn (Esc)", "aria-label": "Stop", "aria-keyshortcuts": "Escape", onClick: stop },
+      icon("stop", 14), h("span", { class: "btn-t" }, "Stop"), wide ? h("span", { class: "chd-kbd mono", "aria-hidden": "true" }, "Esc") : null) : null;
+    const menuBtn = sidebarToggle();
+    if (tabsBar) { clear(tabsBar); tabsBar.hidden = !!compact; }      // the strip under the header: desktop and phone (spec 6.14); a split window keeps the switch in its row
+    if (compact) {
+      // A multiplexer window: status, context and cost, Stop and the Chat/Terminal switch. Title, close and the window's tabs are the bar above.
+      const usageBits = [];
+      if (stats && stats.window) usageBits.push(h("span", { class: "hu hu--ctx", title: Math.round(stats.tokens / 1000) + "k of " + Math.round(stats.window / 1000) + "k tokens" + (stats.partial ? " (only the newest part of a very large session was read)" : "") }, meter(stats.pct), stats.pct + "% context"));
+      if (stats && stats.usd != null) usageBits.push(h("span", { class: "hu hu--ctx mono", title: stats.aic.toFixed(2) + " AI credits this session" + (stats.estimated ? " (estimated)" : "") }, (stats.estimated ? "~$" : "$") + stats.usd.toFixed(2)));
+      put(head, pill, ...usageBits, h("span", { class: "grow" }), stopBtn, ...zoomBits(), tabs);
+    } else if (v.narrow.matches) {
+      // Phone: the title with project + status under it, Stop and the details button; the Chat | Terminal switch is the 44 px strip under the row (spec 6.14). The model, mode and account are the chips under the composer.
+      const panelBtn = h("button", { class: "iconbtn", type: "button", "aria-label": "Details: files, context, processes", title: "Details and files", onClick: onTogglePanel }, icon("panel", 18));
+      const projChip = chip({ label: proj || baseName(s.cwd) || "Home", dot: proj ? projColor(s.cwd) : "var(--tx3)", dotTitle: proj || null, title: s.cwd });
+      const addBtn = onSplit ? h("button", { class: "iconbtn hd-add", type: "button", "aria-label": "Open another chat", title: "Open another chat", onClick: (e) => onSplit(e.currentTarget, v.id()) }, icon("plus", 18)) : null;      // the second chat of the phone tabs (app.js besideMenu): chat.css shows it under 600 px with one chat open only, the strip has its own + from two chats on
+      put(head, menuBtn, h("div", { class: "chat-title" }, h("b", null, title), h("div", { class: "chat-sub" }, projChip, pill)), h("span", { class: "grow" }), stopBtn, ...zoomBits(), addBtn, panelBtn, tabsBar ? null : tabs);
+      if (tabsBar) put(tabsBar, tabs);
+    } else {
+      // Desktop (spec 6.3): who and where on the left, then what it runs on and what you act on.
+      const kind = modelKind(acct);
+      const acctBtn = acct
+        ? h("button", { class: "btn ghost chd-acct", type: "button", "aria-haspopup": "menu", title: "The " + v.who(s) + " account this chat runs on. Open to carry the chat on in a new chat", onClick: (e) => v.carry && v.carry.open(e.currentTarget, s) },
+          acctTag(acct, accountColor(acct)), h("span", { class: "tag-v", "aria-hidden": "true" }, "▾"))
+        : tag("account unknown", { title: "The server did not say which account this terminal runs on" });
+      const splitBtn = onSplit ? h("button", { class: "btn chd-split", type: "button", title: "Split: open another chat beside this one", "aria-label": "Split", onClick: (e) => onSplit(e.currentTarget, v.id()) }, icon("layout", 14), h("span", { class: "btn-t" }, "Split")) : null;
+      const detBtn = h("button", { class: "btn ghost", type: "button", "aria-expanded": String(det), title: "Context, files, browser, terminals and the process", onClick: onTogglePanel }, det ? "Hide details" : "Details");
+      put(head, menuBtn,
+        h("span", { class: "chd-sq", "aria-hidden": "true", style: { background: proj ? projColor(s.cwd) : "var(--tx3)" } }),
+        h("div", { class: "chat-title" }, h("b", { title }, title), h("span", { class: "chd-sub", title: s.cwd || null }, proj || baseName(s.cwd) || "Home")),
+        h("span", { class: "grow" }),
+        h("div", { class: "chd-acts" }, acctBtn, tag(modelChipLabel(s.model, kind), { title: "Model" }), tag(modeLabel(s.permissionMode), { title: "Permission mode" }), pill, stopBtn, ...zoomBits(), splitBtn, detBtn));
+      if (tabsBar) put(tabsBar, tabs);
+    }
+    tick();
+  }
+  function tick() {
+    const s = v.summary(), running = !!s && s.status === "running";
+    if (running) { const rs = runningSince(v.doc().items); if (rs) since = rs; }      // the transcript may arrive after the header was drawn (a phone draws it first): use its start once known
+    if (timer && (!running || !since)) { clearInterval(timer); timer = 0; }
+    if (!runText || (timer && document.hidden)) return;       // a hidden page is not drawn: the next tick after it shows again catches up
+    const t = running ? (since ? (v.narrow.matches ? "" : "Running · ") + duration(Date.now() - since) : "Running") : statusInfo(s && s.status).label;
+    if (runText.textContent !== t) runText.textContent = t;    // the same text again would still restyle and repaint the header
+  }
+  return { draw, reset() { since = null; } };
+}

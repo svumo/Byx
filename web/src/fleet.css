@@ -1,0 +1,130 @@
+/* Fleet (spec 6.6, concept #fleet; R14 rewrite). The page: header [.hd] with the tabs and Stop all, then counts, machines and agents. */
+/* status words (also used by Settings' account rows and the provider list: they move with R17) */
+.st { font-weight: 500; }
+.st--idle { color: var(--tx3); }
+.abadge { width: 20px; height: 20px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+
+/* ---- the page */
+.fl-head { flex: none; }
+.fl-msg { flex: none; margin: 10px 20px 0; padding: 8px 12px; border-radius: var(--r-s); background: var(--bg2); color: var(--warn); font-size: 13px; }
+.fl-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 20px 28px; display: grid; gap: 16px; align-content: start; }
+.fl-p { margin: 0; font-size: 12.5px; color: var(--tx3); }
+.sec .chk { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.chk { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; color: var(--tx2); cursor: pointer; }
+.fl-accept .switch { flex: none; }
+.fl-accept .switch[disabled] { opacity: .55; cursor: not-allowed; }
+
+/* counts first: Needs you, Working, Ready to look at, and Terminals in use (public) */
+.sum { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.sum .card { padding: 11px 14px; display: grid; gap: 1px; }
+.sum .n { font: 600 21px/1.15 var(--font); font-variant-numeric: tabular-nums; }
+.sum .l { font-size: 12px; color: var(--tx3); }
+.sum .card.need { border-color: var(--warn); }
+.sum .card.need .n { color: var(--warn); }
+
+/* machine cards: state pill, name, kind tag, a load meter where there is a real number, two facts */
+.machines { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.mach { padding: 11px 12px; display: grid; gap: 7px; }
+.mach .t { display: flex; align-items: center; gap: 7px; font-weight: 600; min-width: 0; }
+.mach-n { min-width: 0; overflow-wrap: anywhere; }
+button.mach-n { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+button.mach-n:hover { text-decoration: underline; }
+.mach .t .k { margin-left: auto; font-size: 11px; color: var(--tx3); font-weight: 500; white-space: nowrap; }
+.mach .meter { display: block; width: auto; }
+.mach .r { display: flex; justify-content: space-between; gap: 8px; min-width: 0; font-size: 12px; color: var(--tx3); font-variant-numeric: tabular-nums; }
+.mach .r .linkbtn { font-size: 12px; }
+.more { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; color: var(--tx3); }
+
+/* one row per agent: title + project tag and terminal id, what it is doing now, the pill with its time, the account, Open / Answer */
+.ags { overflow: hidden; }
+.ag { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 2.4fr) 118px 84px auto; gap: 12px; align-items: center; padding: 9px 14px; border-top: 1px solid var(--line); }
+.ag:first-child { border-top: 0; }
+.ag.need { background: var(--warnbg); }
+.ag.need .w > span, .fl-terms .li.need small { color: var(--tx2); }      /* --tx3 on the amber wash is 4.2:1 in dark: the second line steps up to --tx2 (5.9:1) */
+.ag .w { display: grid; min-width: 0; }
+.ag-t { min-width: 0; border: 0; background: none; padding: 0; font: 500 13px var(--font); color: var(--tx); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.ag-t:hover { text-decoration: underline; }
+.ag .w > span { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--tx3); }
+.ag .now { font-size: 12.5px; color: var(--tx2); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ag .pill { justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.ag-gh { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 14px; border-top: 1px solid var(--line); background: var(--bg2); font-size: 12.5px; }
+.ag-gh:first-child { border-top: 0; }
+.ag-gh b { font-weight: 600; }
+
+/* Terminals tab */
+.fl-terms .li.need { background: var(--warnbg); }
+.fl-acts { flex-wrap: wrap; justify-content: flex-end; }
+.page.fleet { min-width: 0; }
+.fl-orph b { color: var(--warn); }
+
+/* Browsers tab */
+.grid3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.lc { padding: 12px 14px; display: grid; gap: 7px; align-content: start; }
+.lc b { font-weight: 600; overflow-wrap: anywhere; }
+
+/* Synced from devices (Web console): a card per device, its records as rows */
+.sdev { overflow: hidden; }
+.sdev .ch { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); min-width: 0; }
+.sdev .ch b { font-weight: 600; }
+.sdev .ch small { display: block; font-size: 12px; color: var(--tx3); }
+.sdev .ch small.w { color: var(--warn); }
+.sdev--gone .ch b { color: var(--tx2); }
+.sdev > .fl-p { padding: 10px 14px; }
+.fl-meta { font-size: 12px; color: var(--tx3); white-space: nowrap; }
+
+/* the agent detail sheet (gap): on a wide screen it sits on the right, full height */
+.fl-agent { display: grid; gap: 12px; }
+@media (min-width: 900px) {
+  .ovl:has(> .fl-sheet) { justify-content: flex-end; padding: 0; }
+  .sheet.fl-sheet { width: min(400px, 100%); height: 100%; max-height: 100%; border-radius: var(--r-l) 0 0 var(--r-l); border-right: 0; }
+}
+
+/* Stop all and Kill outside terminals: the list of what goes, then the two-step button */
+.sa, .ko { display: grid; gap: 10px; }
+.sa-tick { display: flex; align-items: center; gap: 8px; margin-top: 2px; font-size: 13px; cursor: pointer; }
+@media (max-width: 899px) { .sa-tick { min-height: 44px; } .sa-tick input { width: 22px; height: 22px; flex: none; } }   /* the whole label is the tap target */
+.as-note { margin: 0; font-size: 12.5px; color: var(--tx3); }
+
+/* the server detail sheet (an SSH host's last check), also opened from the sidebar */
+.srvd-head { margin: 0 0 8px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.srvd-err { margin: 0 0 6px; color: var(--err); font-weight: 600; overflow-wrap: anywhere; }
+.srvd-hint { margin: 0 0 12px; color: var(--tx2); font-size: 13px; line-height: 1.45; }
+.srvd-bad { color: var(--err); }
+.srvd-r { display: flex; gap: 12px; padding: 5px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.srvd-k { flex: none; width: 150px; color: var(--tx3); }
+.srvd-v { min-width: 0; overflow-wrap: anywhere; }
+.srvd-h { margin: 14px 0 6px; font-size: 12px; font-weight: 600; color: var(--tx3); text-transform: uppercase; letter-spacing: .04em; }
+.srvd-pre { margin: 6px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--bg2, var(--bg1)); border: 1px solid var(--line); font-family: var(--mono); font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow: auto; user-select: text; }
+@media (max-width: 520px) { .srvd-r { flex-direction: column; gap: 2px; } .srvd-k { width: auto; } }
+
+/* tables and the agent notes: still used by Library and the sidebar (they move with R15) */
+.table { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-m); overflow: hidden; background: var(--bg1); }
+.thead { min-height: 34px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; font-weight: 600; color: var(--tx3); background: var(--bg2); }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tile { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px; border-radius: var(--r-s); background: var(--bg2); }
+.tile span { font-size: 11.5px; color: var(--tx3); }
+.tile b { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fd-note { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; padding: 10px 12px; border-radius: var(--r-s); background: var(--bg2); font-size: 12.5px; color: var(--tx2); overflow-wrap: anywhere; }
+.fd-note--needs b { color: var(--warn); }
+.fd-note--err b { color: var(--err); }
+.acc-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg1); }
+.acc-h { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.acc-h .st { font-size: 12.5px; }
+.acc-card .kv { min-height: 28px; padding: 0; align-items: center; }      /* one row height on every card */
+
+/* ---- narrower windows */
+@media (max-width: 899px) {
+  .fl-body { padding: 12px 10px 24px; }
+  .sum { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* 390 px: each agent row collapses to two columns (title | action, then what it does, then the pill and the account) */
+  .ag { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
+  .ag > :last-child { grid-column: 2; grid-row: 1; }
+  .ag .now { grid-column: 1 / -1; }
+  .ag .acct { justify-self: end; }
+  .ag-t, button.mach-n { min-height: 44px; display: flex; align-items: center; }
+  .more .linkbtn, .mach .r .linkbtn { min-height: 44px; }
+  .chk { min-height: 44px; }
+  .fl-terms .li { grid-template-columns: minmax(0, 1fr); }
+  .fl-acts { justify-content: flex-start; }
+  .fl-acts .btn { min-width: 44px; }
+}

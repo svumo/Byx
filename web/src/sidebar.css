@@ -1,0 +1,350 @@
+/* Sidebar: brand, nav, chat rows, projects, Servers, Earlier chats. Moved unchanged from app.css (R3). */
+/* ---- sidebar */
+.sidebar { background: var(--bg1); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.sb-top { padding: 14px 12px 8px; display: flex; flex-direction: column; gap: 8px; }
+.sb-toprow { display: flex; align-items: center; gap: 8px; }
+.sb-new { width: 100%; min-width: 0; justify-content: center; height: 38px; border-radius: 9px; }
+.sb-brand { flex: none; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 10px; text-decoration: none; }
+.sb-brand:hover .brand-mark { opacity: .8; }
+.sb-brand:focus-visible { outline: 2px solid var(--run); outline-offset: 1px; }
+/* the Byx mark (lib/brand.js): the accent chosen in Settings, so it follows the accent and the light/dark theme */
+.brand-mark, .brand-tile { shape-rendering: geometricPrecision; }
+.brand-mark { flex: none; fill: none; stroke: var(--tx); stroke-width: 5.5; stroke-linecap: round; stroke-linejoin: round; }
+.brand-mark .brand-chev { stroke: var(--accl); }      /* the ring is ink, the chevron is the accent */
+.brand-mark--tight { stroke-width: 6; }      /* the cropped mark is drawn bigger, so a slightly lighter stroke than the size would suggest keeps the same weight */
+.brand-tile { flex: none; }
+.brand-tile rect { fill: var(--acc); }
+.brand-tile g { fill: none; stroke: var(--on-acc); stroke-width: 5.5; stroke-linecap: round; stroke-linejoin: round; }
+.brand-lockup { display: inline-flex; align-items: center; }
+.brand-word { line-height: 1; color: var(--tx); }
+.brand-word, .byx { font-family: "Space Grotesk", "Inter", system-ui, sans-serif; font-weight: 700; letter-spacing: -.027em; }      /* the name Byx everywhere (lib/brand.js byxText): the logo canvas's Space Grotesk Bold, -1.5px at 56px */
+.hero > .brand-lockup { align-self: center; margin-bottom: 4px; }
+.sb-searchwrap { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 9px; background: var(--bg2); color: var(--tx3); }
+.sb-search { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--tx); font-size: 13.5px; }
+.sb-searchwrap:focus-within { outline: 2px solid var(--run); }
+.sb-searchwrap kbd { font: 11px var(--mono); color: var(--tx3); }
+.sb-nav { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 4px 8px 8px; overflow-y: auto; scrollbar-width: none; }
+.sb-nav::-webkit-scrollbar { display: none; }
+.sb-nav > * { flex: none; }
+.sb-grip { flex: none; height: 12px; display: grid; place-items: center; cursor: ns-resize; touch-action: none; border-radius: 6px; }
+.sb-grip-pill { width: 30px; height: 3px; border-radius: 3px; background: var(--line2); transition: background .12s, width .12s; }
+.sb-grip:hover .sb-grip-pill, .sb-grip:focus-visible .sb-grip-pill, .sb-grip.rz--drag .sb-grip-pill, .sidebar:has(.sb-nav--short) .sb-grip-pill { background: var(--tx3); }
+.sb-grip:hover .sb-grip-pill, .sb-grip.rz--drag .sb-grip-pill { width: 46px; }
+.sb-grip:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.sec-toggle { display: inline-flex; align-items: center; gap: 3px; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; padding: 2px 4px 2px 0; margin: 0; cursor: pointer; border-radius: 5px; }
+.sec-toggle:hover { color: var(--tx); }
+.sec-toggle:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.sec-toggle svg { flex: none; transition: transform .12s; }
+.sec-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.nav-item { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 9px; color: var(--tx2); text-decoration: none; font-weight: 500; }
+.nav-item:hover { background: var(--bg2); color: var(--tx); }
+.nav-item.on { background: var(--bg3); color: var(--tx); }
+.nav-label { flex: 1; }
+.nav-sub { color: var(--tx3); font-size: 11px; font-weight: 400; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }      /* a Linked Server's page: which Server */
+.nbadge { font-size: 12px; color: var(--tx3); }
+.nbadge--live { display: inline-flex; align-items: center; gap: 6px; color: color-mix(in srgb, var(--live) 70%, var(--tx)); font-weight: 600; }
+.srv-n--live { color: var(--live); font-weight: 600; }
+.sb-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 12px; border-top: 1px solid var(--line); }
+.sb-sec { display: flex; align-items: center; justify-content: space-between; height: 30px; padding: 4px 6px 0; }
+.sb-add { font-size: 12px; color: var(--tx3); text-decoration: none; }
+.as-form { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 8px; }
+.as-row { display: flex; flex-direction: column; gap: 4px; }
+.as-k { font-size: 12.5px; color: var(--tx2); }
+.sb-add:hover { color: var(--tx); }
+.sb-block + .sb-block { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 2px; }
+.sec-move { margin-left: auto; }
+.srv { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 8px; border-radius: 8px; color: var(--tx2); text-decoration: none; }
+.srv:hover { background: var(--bg2); color: var(--tx); }
+.srv > svg { color: var(--tx3); flex: none; }
+.srv-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srv-tag { flex: none; font-size: 10.5px; line-height: 16px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--bd); color: var(--tx3); }
+.srv-n { width: 16px; text-align: right; font-size: 12px; color: var(--tx3); }
+.srv-cap { flex: none; font-size: 11px; color: var(--tx3); white-space: nowrap; }      /* "2 of 4 running" (the server's cap on terminals) */
+.srv-row { position: relative; }
+.srv-i { display: inline-flex; opacity: 0; pointer-events: none; transition: opacity .12s ease; position: absolute; right: 4px; top: 50%; transform: translateY(-50%); align-items: center; justify-content: center; width: 22px; height: 22px; border: 0; border-radius: 7px; background: none; color: var(--tx3); cursor: pointer; padding: 0; }
+.srv-i:hover { background: var(--bg3); color: var(--tx); }
+.srv-row:hover .srv-i, .srv-row:focus-within .srv-i { opacity: 1; pointer-events: auto; }
+/* The chat rows' pattern: on hover the row's trailing label ("ssh", "unreachable", the counts) fades and the (i) takes its place, so the two never overlap */
+.srv-row > .srv > .srv-cap { transition: opacity .12s ease; }
+.srv-row:has(> .srv-i):hover > .srv > .srv-cap, .srv-row:has(> .srv-i):focus-within > .srv > .srv-cap { opacity: 0; }      /* the Linked Server rows keep an empty .srv-n at the end, so their dot already sits clear of the (i) */
+.ph { display: flex; align-items: center; height: 32px; margin-top: 4px; }
+.ph-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; height: 100%; padding: 0 6px; border: 0; background: none; color: var(--tx); font-weight: 600; font-size: 13.5px; text-align: left; cursor: pointer; border-radius: 8px; }
+.ph-name:hover { background: var(--bg2); }
+.ph-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dot--sq { border-radius: 2.5px; }
+.pc { width: 28px; text-align: center; font-size: 12px; color: var(--tx3); }
+.pl { display: none; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: none; color: var(--tx3); cursor: pointer; padding: 0; }      /* the quiet ghost button, the size of the count it replaces (the same pattern as .sb-plus) */
+.pl:hover { background: var(--bg3); color: var(--tx); }
+.ph:hover .pl, .ph:focus-within .pl { display: flex; }
+.ph:hover .pc, .ph:focus-within .pc { display: none; }
+.srow { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 8px 0 14px; border-radius: 8px; color: var(--tx2); text-decoration: none; }
+.srow.on { background: var(--bg3); color: var(--tx); }
+.srow-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srow-m { font-size: 12px; color: var(--tx3); white-space: nowrap; }
+.srow-m.run { color: var(--live); }
+.srow.on .srow-m.run { color: var(--tx); }      /* R22: --live on the open row's --bg3 is 4.45:1 in light, under AA; the open row says "running" in its own text colour (the dot stays green) */
+.sb-more { display: block; width: 100%; margin-top: 6px; padding: 6px; border: 0; background: none; color: var(--tx3); font-size: 12.5px; text-align: left; cursor: pointer; border-radius: 8px; }
+.sb-more:hover { color: var(--tx); background: var(--bg2); }
+.sb-fold { margin: 2px 0 4px; padding-left: 28px; }      /* lines up under the chat titles, not the project name */
+.sb-foot { border-top: 1px solid var(--line); padding: 10px 12px; }
+.acct { display: flex; align-items: center; gap: 10px; }
+.acct-main { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+
+@media (max-width: 899px) {
+  .app--sb-off .sidebar { display: flex; }          /* the folded flag is a desktop setting: a phone still has its drawer */
+  .sidebar { position: fixed; inset: 0 auto 0 0; width: min(86vw, 320px); z-index: 30; transform: translateX(-100%); transition: transform .18s; }
+  .app--drawer .sidebar { transform: none; }
+  .app--drawer .sb-scrim { display: block; position: fixed; inset: 0; z-index: 29; background: var(--scrim); }
+  .nav-item, .srv, .srow, .ph-name, .sb-more, .ptab, .swatch { min-height: 44px; }
+  .sb-new, .sb-searchwrap { min-height: 44px; }
+  .sb-brand { width: 44px; height: 44px; }
+  .sb-brand .brand-mark { width: 40px; height: 40px; }
+  .pl { display: flex; width: 44px; height: 44px; } .pc { display: none; }
+  .sb-add { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: flex-end; }
+}
+@media (hover: none) { .pl { display: flex; } .pc { display: none; } .srv-i { opacity: 1; pointer-events: auto; width: 36px; height: 36px; right: 0; } .srv-row:has(> .srv-i) > .srv { padding-right: 40px; } }      /* no hover on touch: the (i) is always there, and it is the only way in */
+
+/* ---- sidebar: new project, reorder, collapse memory */
+.sb-sec-tools { display: inline-flex; align-items: center; gap: 4px; }
+button.sb-add { border: 0; background: none; cursor: pointer; padding: 0 6px; border-radius: 6px; }
+.sb-reorder.on { color: var(--acc); }
+/* Reorder is the touch way to move projects and sections: with a mouse they are dragged (lib/pointerDrag.js), so the button shows only on a phone-wide
+   window or a touch screen (build choice). Once on, it stays until Done, so it can always be closed. */
+@media (min-width: 900px) { .sb-reorder:not(.on) { display: none; } }
+@media (min-width: 900px) and (pointer: coarse) { .sb-reorder:not(.on) { display: inline-block; } }
+.sb-live { height: 20px; padding: 0 7px; display: inline-flex; align-items: center; font-size: 11.5px; line-height: 1; }      /* a small pill, the height of the section title, on or off */
+.sb-live.on { color: color-mix(in srgb, var(--live) 70%, var(--tx)); font-weight: 600; box-shadow: inset 0 0 0 1px var(--live); }   /* the text is a little darker than the ring: --live alone is 4.3:1 on the light theme */
+.nav-wrap { position: relative; }
+.nav-wrap .nbadge--live { position: absolute; top: 0; bottom: 0; right: 4px; padding: 0 8px; border-radius: 9px; text-decoration: none; }
+.nav-wrap .nbadge--live:hover { background: var(--bg3); }
+.nav-wrap:hover > .nav-item { background: var(--bg2); color: var(--tx); }
+.nav-wrap:hover > .nav-item.on { background: var(--bg3); }
+/* A Linked Server's row: its badge sits beside the link, not over it (the link ends in the Server's name). The page's name stays whole as far as it can and
+   the Server's name takes what is left, ending in an ellipsis. The wrapper carries the row's highlight, so it runs under both. */
+.nav-wrap--srv { display: flex; align-items: stretch; border-radius: 7px; }
+.nav-wrap--srv:hover { background: var(--bg2); }
+.nav-wrap--srv:has(> .nav-item.on) { background: var(--bg3); }
+.nav-wrap--srv > .nav-item { flex: 1; min-width: 0; }
+.nav-wrap--srv .nav-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-wrap--srv .nav-sub { flex: 1 1 0; min-width: 0; max-width: none; text-align: right; }
+.nav-wrap.nav-wrap--srv > .nbadge { position: static; flex: none; display: inline-flex; align-items: center; margin-right: 4px; padding: 0 8px; text-decoration: none; white-space: nowrap; }
+.nav-wrap--srv > .nbadge:not(.nbadge--live) { color: var(--tx3); font-size: 11px; }
+.sb-showall { margin-top: 8px; }
+.sb-plus, .pm { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: none; color: var(--tx3); cursor: pointer; padding: 0; }
+.sb-plus:hover, .pm:hover:not(:disabled) { background: var(--bg3); color: var(--tx); }
+.sb-plus { width: 22px; height: 22px; border-radius: 6px; }      /* the + beside a section title: as quiet and small as the Live pill */
+.sb-plus svg { width: 13px; height: 13px; }
+.sb-sec--projects .sb-plus { opacity: 0; }                                      /* shows on hover or keyboard focus, always on touch */
+.sb-sec--projects:hover .sb-plus, .sb-sec--projects:focus-within .sb-plus { opacity: 1; }
+.ph-move { display: inline-flex; gap: 2px; }
+.pm:disabled { opacity: .3; cursor: default; }
+.pm--up svg { transform: rotate(180deg); }
+/* dragging (lib/pointerDrag.js): the row being moved fades, the row under the pointer shows a line where it will land */
+@media (pointer: fine) { .ph--movable, .ph--movable .ph-name, .sb-sec[data-dnd], .srv-row[data-dnd], .srv-row[data-dnd] .srv, .srv--home[data-dnd], .srv-folder[data-dnd] .srv-hid { cursor: grab; } }
+.dnd-src { opacity: .5; }
+.ph.dnd-over--before, .sb-sec.dnd-over--before { box-shadow: 0 -2px 0 var(--acc); }
+.ph.dnd-over--after, .sb-sec.dnd-over--after { box-shadow: 0 2px 0 var(--acc); }
+.sb-newproj { display: flex; flex-direction: column; gap: 4px; padding: 4px 6px 8px; }
+.sb-newproj-in { height: 32px; padding: 0 10px; border-radius: 8px; border: 1.5px solid var(--acc); background: var(--bg1); color: var(--tx); font: inherit; font-size: 13.5px; }
+.sb-newproj-m { font-size: 11.5px; color: var(--tx3); }
+.sb-newproj-e { font-size: 12px; color: var(--err); }
+@media (max-width: 899px) { .sb-live { height: auto; } }
+@media (max-width: 899px) { .sb-live { min-height: 44px; min-width: 44px; } .sb-grip { height: 44px; } .sec-toggle { min-height: 44px; } .sb-plus, .pm { width: 44px; height: 44px; } .sb-newproj-in { height: 44px; } }
+@media (hover: none) { .sb-sec--projects .sb-plus { opacity: 1; } }
+
+/* Archive: the little button on a chat row, and the Archived group */
+.srow-x { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin-right: -4px; border: 0; border-radius: 6px; background: none; color: var(--tx3); cursor: pointer; }
+/* chat rows have no hover effect (owner): the row's buttons are always shown, so nothing swaps or reflows under the pointer */
+.srow-x:hover { background: var(--bg3); color: var(--tx); }
+/* the name opposite the mark in the top row */
+.sb-word { font-size: 22px; line-height: 1; color: var(--tx); text-decoration: none; letter-spacing: -.01em; padding-right: 4px; user-select: none; }
+/* Servers: folders, drag targets */
+.srv-hid { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 8px; border: 0; background: none; color: var(--tx3); font: inherit; font-size: 12.5px; cursor: pointer; border-radius: 8px; text-align: left; }
+.srv-hid:hover { background: var(--bg2); color: var(--tx); }
+.srv-hid svg { flex: none; transition: transform .12s; }
+.srv-hid[aria-expanded="false"] > svg:first-child { transform: rotate(-90deg); }
+.srv-hid-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srv-folder { display: flex; align-items: center; min-width: 0; }
+.srv-folder > .srv-hid { flex: 1; min-width: 0; }
+.srv-folder .srv-hid svg + svg { color: var(--tx3); }
+.srv-fx { flex: none; display: none; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--tx3); cursor: pointer; }
+.srv-folder:hover .srv-fx, .srv-folder:focus-within .srv-fx { display: inline-flex; }
+.srv-fx:hover { background: var(--bg3); color: var(--tx); }
+@media (hover: none) { .srv-fx { display: inline-flex; } }
+@media (max-width: 899px) and (hover: none) { .srv-fx { width: 44px; height: 44px; } .srv-hid { min-height: 44px; } }
+.srv-row--in { padding-left: 14px; }      /* a server inside a folder (folders can sit anywhere now, so "after a folder" no longer means "in it") */
+.srv-empty { padding: 4px 10px 6px 30px; font-size: 12px; color: var(--tx3); font-style: italic; }
+.srv-row.dnd-over--before, .srv--home.dnd-over--before, .srv-folder.dnd-over--before { box-shadow: inset 0 2px 0 var(--acc); border-radius: 6px; }
+.srv-row.dnd-over--after, .srv--home.dnd-over--after, .srv-folder.dnd-over--after { box-shadow: inset 0 -2px 0 var(--acc); border-radius: 6px; }
+.srv-folder.dnd-into { background: color-mix(in srgb, var(--acc) 12%, transparent); box-shadow: none; outline: 1px dashed var(--acc); }      /* an SSH host dropped here goes into the folder */
+/* each section's body: stretched or tucked by the grip under it, scrolls inside */
+.sb-body { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.sb-body--short { overscroll-behavior: contain; mask-image: linear-gradient(to bottom, black calc(100% - 14px), transparent); }
+.sb-grip--sec { height: 10px; margin: 0 0 2px; }
+.sb-grip--sec .sb-grip-pill { width: 24px; opacity: .6; }
+@media (max-width: 899px) { .sb-grip--sec { height: 44px; } }
+.sb-grip--sec:hover .sb-grip-pill, .sb-grip--sec.rz--drag .sb-grip-pill { opacity: 1; background: var(--tx3); }
+@media (hover: none) { .srow-x { display: inline-flex; } }
+@media (max-width: 899px) { .srow-x { width: 44px; height: 44px; } }
+.sb-sweep { color: var(--tx2); }
+.sb-rule { margin: 4px 0 6px; padding: 0 14px; color: var(--tx3); font-size: 11.5px; line-height: 1.5; }
+.sb-arch-proj { display: flex; justify-content: space-between; margin-top: 8px; padding: 2px 14px; color: var(--tx3); font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+
+/* Earlier chats: the sidebar group and the read-only view (ui/earlierChat.js) */
+.srow--earlier .srow-t { color: var(--tx2); }
+.chat--earlier { display: flex; flex-direction: column; min-width: 0; }
+/* R19 (spec 6.10, 6.12; concepts #earlier, #synced): the read-only pages use the redesign's page header [.hd]; the synced one adds its banner card [.sbanner] */
+.earlier-hd .hd-t, .synced-hd .hd-t { align-items: center; }
+.sbanner { flex: none; display: grid; gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--bg1); }
+.sbanner p { margin: 0; max-width: 84ch; color: var(--tx2); font-size: 12.5px; line-height: 1.5; }
+.sbanner button.tag { font-size: 12px; padding: 3px 9px; }
+.earlier-close { margin: 16px auto 8px; color: var(--tx3); font-size: 12.5px; line-height: 1.5; }
+.log > .note.synced-cap, .log > .note.earlier-cap { margin: 0 auto 10px; padding: 0; background: none; color: var(--tx3); font-size: 12.5px; }
+.earlier-err { flex: none; padding: 8px 20px; color: var(--err); font-size: 13px; }
+.earlier-err--wait { color: var(--tx2); }
+@media (max-width: 899px) { .sbanner { padding: 10px 12px; } .sbanner-acts .btn { flex: 1 1 auto; } .earlier-err { padding: 8px 12px; } .earlier-hd .acts { margin-left: 0; } }
+/* calmer sidebar: the open chat is a soft fill */
+.sb-new { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }      /* a narrow sidebar never pushes the words past the edge */
+.srv--static { cursor: default; }
+.srv--static:hover { background: none; color: var(--tx2); }
+.srv-row:hover .srv--static { background: var(--bg2); color: var(--tx); }      /* the row still lights up on hover so the (i) reads as belonging to it, but only the (i) is a target */
+.frow--plain { cursor: default; color: var(--tx3); }
+.frow--plain:hover { background: none; }
+/* ---- Server switching (Byx Desktop, lib/machines.js): Linked Servers in the sidebar, the location tag, chats on a Server, "needs you" toasts. Tidy, not final: the visual pass comes later. */
+.dot--live { background: var(--live); }
+.dot--wait { background: var(--warn); animation: pulse 1.6s ease-in-out infinite; }      /* reconnecting */
+.loc { flex: none; display: inline-flex; align-items: center; gap: 4px; max-width: 96px; height: 18px; padding: 0 6px; border: 1px solid var(--line2); border-radius: 6px; color: var(--tx3); font-size: 11px; line-height: 1; white-space: nowrap; }
+.loc > svg { flex: none; }
+.loc-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.loc--lg { height: 24px; max-width: 160px; padding: 0 8px; font-size: 12px; }
+.loc--off { border-style: dashed; }
+.srow--dim { opacity: .55; }
+.srv-needs { flex: none; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: var(--warn); color: var(--on-warn); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
+.srv-sync { flex: none; display: inline-flex; color: var(--tx3); opacity: .45; }
+.srv-sync.on { color: var(--live); opacity: 1; }
+.srv-sync--pending.on { color: var(--tx2); }      /* Sync marks (lib/machines.js syncMark): copying or waiting, paused (with the reason in the title), a problem */
+.srv-sync--paused.on { color: var(--warn); }
+.srv-sync--error.on { color: var(--err); }
+.srv-mrow--off .srv-t { color: var(--tx3); }
+.srv-ssh { height: 26px; font-size: 12.5px; }
+button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }      /* an ssh host under a Linked Server: a new chat there */
+.srvd-p { margin: 0 0 10px; color: var(--tx2); font-size: 13.5px; line-height: 1.5; }
+.msync { display: flex; align-items: center; gap: 12px; padding: 6px 0; font-size: 13px; }
+.btn--sm { height: 30px; padding: 0 11px; font-size: 12.5px; border-radius: 8px; }
+.mwin-chat > [hidden], .mwin-bar > [hidden] { display: none; }
+
+/* ---- R6 (spec 6.1, concept #new): the 248 px sidebar in the concept's look. Section heads [.sh .shb .chev .shc], recent rows [.rr2], project rows [.pn .cr],
+   the quiet "Show N more" [.dism], the dashed Link card [.link], the footer [.s-foot]. Later rules here win over the older ones above. */
+.sb-top { padding: 12px 10px 6px; gap: 8px; }
+.sb-toprow { position: relative; justify-content: center; }
+.sb-brand { width: auto; height: auto; display: inline-flex; align-items: center; gap: 8px; padding: 4px 6px 2px; border-radius: 8px; color: var(--tx); }
+.sb-brand:focus-visible { outline: 2px solid var(--accl); outline-offset: 2px; }
+.sb-word { font: var(--t-brand); letter-spacing: var(--t-brand-ls); padding: 0; }
+.sb-toprow .sb-hide { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
+.sb-new { height: auto; min-height: 34px; padding: 7px; gap: 6px; border: 1px solid var(--line2); border-radius: 9px; background: var(--bg0); color: var(--tx); font: 600 13px/1.3 var(--font); }
+.sb-new:hover { background: var(--bg2); }
+.sb-new:focus-visible { outline: 2px solid var(--accl); outline-offset: 2px; }
+.sb-new svg { color: var(--tx2); }
+.sb-searchwrap { height: 32px; gap: 8px; padding: 0 8px 0 10px; border-radius: 8px; font-size: 12.5px; cursor: text; }
+.sb-searchwrap:focus-within { outline: 2px solid var(--accl); outline-offset: 0; }
+.sb-searchwrap > svg { flex: none; opacity: .8; }
+.sb-search { font-size: 12.5px; }
+.sb-search::placeholder { color: var(--tx3); opacity: 1; }
+.sb-searchwrap kbd { flex: none; font: 500 10.5px/1 var(--mono); color: var(--tx3); background: var(--bg0); border: 1px solid var(--line2); border-radius: 4px; padding: 3px 5px; }
+.sb-nav { gap: 1px; padding: 4px 8px; }
+.nav-item { height: auto; min-height: 32px; gap: 9px; padding: 6px 9px; border-radius: 7px; font: var(--t-nav); }
+.nav-item > svg { flex: none; opacity: .85; }
+.nbadge--live { font-size: 11.5px; font-weight: 500; color: var(--tx3); font-variant-numeric: tabular-nums; gap: 5px; }
+.nbadge--live[data-kind="need"] { color: var(--warn); font-weight: 600; }
+.nav-wrap .nbadge--live { border-radius: 7px; }
+.sb-scroll { padding: 4px 8px 8px; border-top: 0; scrollbar-gutter: stable; }
+.sb-block + .sb-block { border-top: 0; margin-top: 10px; padding-top: 0; }
+/* section heads (5.6.1): uppercase caption, the label is the fold button with a chevron, a count bubble while folded, an action or note at the end */
+.sb-sec { height: auto; min-height: 24px; padding: 6px 6px 2px; font: var(--t-cap); letter-spacing: var(--t-cap-ls); text-transform: uppercase; color: var(--tx3); }
+.sec-toggle { gap: 5px; padding: 0; color: var(--tx3); }
+.sec-toggle:hover { color: var(--tx2); }
+.sec-toggle:focus-visible { outline: 2px solid var(--accl); outline-offset: 2px; }
+.shc { font-weight: 500; letter-spacing: 0; text-transform: none; background: var(--bg2); color: var(--tx2); border-radius: 999px; padding: 0 6px; font-size: 10.5px; line-height: 16px; }
+.sb-note { font-size: 10.5px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--tx3); }
+.sb-sec .sb-add, .sb-sec button.sb-add { font-size: 11px; letter-spacing: 0; text-transform: none; font-weight: 500; color: var(--tx3); }
+.sb-sec .sb-add:hover { color: var(--tx); }
+.sb-sec .sb-live { height: 18px; }
+.sb-sec { gap: 6px; min-width: 0; }                                              /* a narrow sidebar: the title gives way (…), the actions keep the right edge */
+.sb-sec > .sec-toggle { min-width: 0; }
+.sb-sec .sec-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-sec > .sb-sec-tools, .sb-sec > .sb-add, .sb-sec > .sb-note, .sec-toggle > .shc { flex: none; white-space: nowrap; }
+/* chat rows (5.6.2): status dot or project square, title, status word or time */
+.srow { min-height: 30px; gap: 8px; padding: 5px 6px 5px 10px; border-radius: 7px; font: var(--t-row); color: var(--tx2); }
+.srow.on { background: var(--bg3); color: var(--tx); }
+.srow--rec { gap: 9px; padding-left: 8px; }
+.psq { flex: none; width: 8px; height: 8px; border-radius: 2px; display: block; }
+.srow-m { font-size: 11px; color: var(--tx3); font-variant-numeric: tabular-nums; }
+.srow-m.run { color: var(--live); }
+.srow-m.needs { color: var(--warn); font-weight: 600; }
+.srow-m.ready { color: var(--info); }
+.srow-m.failed { color: var(--err); }
+/* project heads [.pn]: square, name, the Server tag on Byx Desktop, count */
+.ph { height: auto; min-height: 28px; margin-top: 2px; }
+.ph-name { gap: 7px; padding: 4px 6px; font-weight: 600; font-size: 12.5px; color: var(--tx2); border-radius: 7px; }
+.ph-name .dot--sq { width: 8px; height: 8px; border-radius: 2px; }
+.ph-name .tag { flex: none; }
+.pc { font-size: 11.5px; font-weight: 500; }
+/* "Show N more" / "N more" [.dism] */
+.sb-more { margin-top: 2px; padding: 6px; font: 500 12px var(--font); color: var(--tx3); border-radius: 7px; }
+.sb-fold { padding-left: 28px; }
+/* earlier chats: hollow dots and muted titles [.earl] */
+.srow--earlier .srow-t { color: var(--tx3); }
+.srow--earlier.on .srow-t { color: var(--tx); }
+.sb-rule { margin: 0; padding: 2px 8px 6px; font-size: 11.5px; line-height: 1.45; color: var(--tx3); }
+.sb-arch-proj { display: flex; align-items: center; gap: 7px; padding: 4px 6px 4px 8px; font-weight: 600; font-size: 12.5px; color: var(--tx2); }
+.sb-arch-proj small { margin-left: auto; font-weight: 500; font-size: 11.5px; color: var(--tx3); }
+/* the "Link your Server" card (Byx Desktop, not linked): dashed, above the footer */
+.sb-linkwrap:empty { display: none; }
+.sb-link { display: grid; gap: 10px; margin: 0 8px 8px; padding: 12px; border: 1px dashed var(--line2); border-radius: 10px; font-size: 12.5px; line-height: 1.45; color: var(--tx2); }
+.sb-link-t, .sb-link-later { margin: 0; }
+.sb-link-later { font-size: 11.5px; color: var(--tx3); }
+.sb-link-acts { display: grid; gap: 6px; }
+.sb-link-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sb-link-h b { color: var(--tx); font-size: 13px; }
+.sb-link-x { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--tx3); cursor: pointer; }
+.sb-link-x:hover { background: var(--bg2); color: var(--tx); }
+.sb-link-x:focus-visible { outline: 2px solid var(--accl); outline-offset: 1px; }
+.sb-link .btn { width: 100%; }
+/* footer [.s-foot]: account dot and name, then What's new and Settings */
+.sb-foot { padding: 9px 12px; }
+.sb-foot .acct { gap: 8px; font-size: 13px; font-weight: 600; }
+.sb-foot .iconbtn { color: var(--tx3); }
+.sb-foot .iconbtn:hover { color: var(--tx); }
+/* Machines rows [.sb-srv .cr]: dot, name, a small status */
+.srv { gap: 8px; height: auto; min-height: 30px; padding: 5px 6px 5px 10px; border-radius: 7px; font: var(--t-row); }
+.srv > .dot { flex: none; }
+.srv .srv-cap { font-size: 11px; font-variant-numeric: tabular-nums; }
+.sb-sec--machines .sb-add, .sb-sec--recent .sb-note { margin-left: auto; }
+.sb-block--recent .sb-more { margin-top: 0; }
+@media (max-width: 899px) {
+  .sb-brand { min-height: 44px; padding: 0 10px; }
+  .sb-toprow .sb-hide { display: none; }      /* the drawer closes from its scrim, Esc or a link: the desktop fold button has no job there */
+  .srow, .srv, .ph-name, .sb-more, .nav-item, .sb-new, .sb-searchwrap, .sec-toggle { min-height: 44px; }
+  .sb-link-x { width: 44px; height: 44px; }
+  .sb-link .btn { min-height: 44px; }
+  .sb-foot .iconbtn { min-width: 44px; min-height: 44px; }
+  .nav-wrap .nbadge--live { min-height: 44px; }
+}
+
+/* Chats: a Linked Server's group at the top (ui/sidebar.js drawServerGroup): the fold head with the server icon, its name, a Server tag and the count, then its chats */
+/* One layout for every machine group head, in Chats and Projects: [chevron][icon][name: the room left, ends in …][count: the section heads' badge][tag: a slot of fixed
+   width at the right edge, the same right edge as the section heads' actions]. So counts and tags line up across rows. A narrow sidebar (the drag, a split) hides the
+   tag first (the name's title keeps its words), then the name gives way; the count never wraps or overlaps. */
+.sb-mgroup { display: flex; align-items: center; min-width: 0; margin-top: 2px; container-type: inline-size; }
+.sb-mgroup-h { flex: 1; min-width: 0; color: var(--tx2); font-weight: 600; padding-right: 6px; }
+.sb-mgroup-h .srv-hid-t { flex: 1 1 auto; }
+.sb-mgroup-n { flex: none; min-width: 26px; box-sizing: border-box; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sb-mgroup-tag { flex: none; width: clamp(64px, 30cqw, 104px); display: flex; justify-content: flex-end; }
+.sb-mgroup-tag .tag { width: 100%; min-width: 0; justify-content: center; overflow: hidden; font-weight: 500; }
+@container (max-width: 280px) { .sb-mgroup-tag { display: none; } }      /* below the width "This computer", its count and a tag need: the tag goes first */
+.sb-mgroup-h svg + svg { color: var(--acc); }
+.sb-mgroup-none { margin: 2px 0 4px 28px; }
+@media (max-width: 899px) { .sb-mgroup-h { height: 44px; } }
+/* Settings in the footer with a badge while a Byx Desktop waits to link (ui/sidebarFoot.js) */
+.sb-set { position: relative; }
+.sb-set-n { position: absolute; top: 2px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--warn); color: var(--on-acc); font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center; }

@@ -1,0 +1,30 @@
+<!-- @dsCard group="Spacing" name="Radii, shadows and space" subtitle="4px base scale, xs to xl radii plus the 999px pill, card and pop shadows" viewport="700x260" -->
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../colors_and_type.css"><link rel="stylesheet" href="_card.css">
+<style>
+  .rad { width: 64px; height: 64px; background: var(--pill-neutral); border: 1px solid var(--border); }
+  .shd { width: 110px; height: 64px; background: var(--surface); border-radius: var(--radius-lg); }
+  .bar { height: 12px; background: var(--text-primary); border-radius: 3px; }
+</style></head>
+<body><div class="card col" style="gap:14px;">
+  <div class="lbl">Radii</div>
+  <div class="row" style="gap:16px;">
+    <div class="rad" style="border-radius:var(--radius-xs)"></div>
+    <div class="rad" style="border-radius:var(--radius-sm)"></div>
+    <div class="rad" style="border-radius:var(--radius)"></div>
+    <div class="rad" style="border-radius:var(--radius-lg)"></div>
+    <div class="rad" style="border-radius:var(--radius-xl)"></div>
+    <div class="rad" style="border-radius:var(--radius-pill); width:110px;"></div>
+  </div>
+  <div class="lbl">Shadows</div>
+  <div class="row" style="gap:24px; padding: 4px 4px 10px;">
+    <div class="shd" style="box-shadow:var(--shadow-card); border:1px solid var(--border-subtle);"></div>
+    <div class="shd" style="box-shadow:var(--shadow-pop);"></div>
+    <div class="shd" style="box-shadow:var(--ring-focus); border:1px solid var(--text-primary);"></div>
+  </div>
+  <div class="lbl">Space scale</div>
+  <div class="row" style="gap:0; align-items:flex-end;">
+    <div class="bar" style="width:4px; margin-right:8px"></div><div class="bar" style="width:8px; margin-right:8px"></div><div class="bar" style="width:12px; margin-right:8px"></div><div class="bar" style="width:16px; margin-right:8px"></div><div class="bar" style="width:24px; margin-right:8px"></div><div class="bar" style="width:32px; margin-right:8px"></div><div class="bar" style="width:48px; margin-right:8px"></div><div class="bar" style="width:64px; margin-right:12px"></div>
+    <span class="mono">4 · 8 · 12 · 16 · 24 · 32 · 48 · 64</span>
+  </div>
+</div></body></html>

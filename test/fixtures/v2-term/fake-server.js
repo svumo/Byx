@@ -1,0 +1,340 @@
+"use strict";
+// A stand-in for the Byx server, only for looking at the v2 terminal chat in a browser without a real Claude Code terminal
+// (so no account usage is spent). It serves the built console (public/v2) and replays the captured fixtures in this folder over
+// the same /ws messages the terminal bridge speaks (v2/terminal-bridge.README.md). Nothing here is used by the real server.
+//   node test/fixtures/v2-term/fake-server.js [port] [--cap]      (default 8618; run `npm run web:build` first)
+//   BYX_FAKE_DEMO=1: the README pictures' data instead (test/fixtures/v2-term/demo-data.js; see CONTRIBUTING.md, Remaking the screenshots).
+//   --cap: the terminal cap is full (4 of 4 running, src/terminals/capacity.ts): two rows Byx closed (idle, and recycled), a tmux session no row owns,
+//   and a new chat is refused with the server's at_capacity message.
+const http = require("http"), fs = require("fs"), path = require("path");
+const { WebSocketServer } = require("ws");
+const T = require("../../../v2/transcript.js");
+const { spendOf } = require("../../../v2/term-spend.js"), { DEFAULTS: PRICES } = require("../../../server/prices.js");      // the real totals, over the fixture's own messages
+
+const CAP = process.argv.includes("--cap"), { fullMessage } = require("../../../src/terminals/capacity.ts");
+const PORT = +process.argv[2] || 8618, ROOT = path.join(__dirname, "..", "..", "..", "public");
+// The REAL live browser (v2/livebrowser.js) runs here too, so the Web tab can be driven in a browser against a real Chrome. It uses its own profile slot ("livetest").
+const LB = require("../../../v2/livebrowser").createLiveBrowser({ slots: ["livetest"], blockedPorts: [PORT], log() {}, leaseWaitMs: 4000 });
+process.on("exit", () => { try { LB.stop(); } catch { /* ignore */ } }); for (const sg of ["SIGINT", "SIGTERM"]) process.on(sg, () => { try { LB.stop(); } catch { /* ignore */ } process.exit(0); });
+const norm = T.createNormalizer(); norm.push(fs.readFileSync(path.join(__dirname, "transcript-sample.jsonl"), "utf8"));
+const real = norm.items();
+// BYX_FAKE_NOW (ms): a fixed "now" for the data, so two runs (or two OSes: scripts/parity/shots.js) draw the same "2 min ago" labels
+const now = Number(process.env.BYX_FAKE_NOW) || Date.now(), t0 = (m) => now - m * 60000;
+// BYX_FAKE_DEMO=1: demo data for the README pictures (demo-data.js: three made-up projects, no failures, no usage). Off by default: every reply below is then what it always was.
+const { applyCors } = require("../../../server/security-headers.js");
+const DEMO_ORIGINS = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"];
+const DEMO = process.env.BYX_FAKE_DEMO === "1", D = DEMO ? require("./demo-data.js").build(now) : null;
+const tool = (id, name, label, input, status = "done", out = "ok", decision = "once") => ({ type: "tool_use", id, name, label, input, status, result: status === "running" ? null : { text: out, isError: status === "error", decision } });
+const asst = (id, at, blocks) => ({ type: "message", id, role: "assistant", at, model: "claude-sonnet-5-5", sidechain: false, blocks, usage: { input: 2, output: 80, cacheWrite: 900, cacheRead: 41000 } });
+const user = (id, at, text) => ({ type: "message", id, role: "user", at, sidechain: false, blocks: [{ type: "text", text }] });
+
+const long = [
+  user("u1", t0(60), "Make the usage bars on Fleet thicker, then check it at 1280 wide."),
+  asst("a1", t0(59), [{ type: "thinking", text: "The strip lives in web/src/ui/fleet.js. I should read it before touching the CSS." }, tool("k1", "Read", "web/src/ui/fleet.js", { file_path: "web/src/ui/fleet.js" }, "done", "...file text..."), tool("k2", "Grep", "meter", { pattern: "meter" }, "done", "web/src/components.css:41: .meter {")]),
+  asst("a2", t0(58), [{ type: "text", text: "I changed the strip in `web/src/components.css` and I'm checking the layout now.\n\n| width | before | after |\n|---|---|---|\n| bar | 4px | 8px |" }, tool("k3", "Edit", "components.css", { file_path: "web/src/components.css", old_string: "height: 5px", new_string: "height: 8px" }, "done", "The file has been updated.")]),
+  { type: "message", id: "s1", role: "assistant", at: t0(58), sidechain: true, blocks: [{ type: "text", text: "subagent chatter" }] },
+  { type: "turn_end", id: "te1", at: t0(57), durationMs: 94000 },
+  { type: "swap", id: "swap-1", at: t0(30), from: "default", to: "work" },
+  user("u2", t0(29), "Carry on, and run the tests."),
+  asst("a3", t0(28), [tool("k4", "Bash", "npm test", { command: "npm test" }, "error", "not ok 14 - v2 web: accent keeps 4.5:1 contrast\nexpected 4.5, got 4.21", "once")]),
+  asst("a4", t0(27), [{ type: "text", text: "One test failed on contrast for `#4a62e0`. Fixing that now." }]),
+  { type: "compact", id: "c1", at: t0(20), text: "Summary: made Fleet bars 8px; one contrast test failing." },
+  { type: "turn_end", id: "te2", at: t0(19), durationMs: 41000 },
+];
+
+const T_ = {
+  t1: { id: "t1", name: "Probe run", cwd: "C:\\Users\\you\\projects\\example-app", project: null, account: "default", model: "claude-sonnet-5-5", permissionMode: "default", source: "ui", status: "idle", needs: null, failure: null, live: true, pid: 4101, turns: 2, sid: "735fcb7c", title: "Create probe.txt", createdAt: t0(90), lastActiveAt: t0(2), items: real.slice() },
+  t2: { id: "t2", name: "Approve a command", cwd: "C:\\Users\\you\\byx", project: "byx", account: "spare", model: "claude-sonnet-5-5", permissionMode: "default", source: "ui", status: "needs_you", failure: null, live: true, pid: 4102, turns: 1, sid: "aa", title: "Fix the usage strip on Fleet", createdAt: t0(30), lastActiveAt: t0(1),
+    needs: { kind: "permission", message: "Claude needs your permission", at: t0(8), question: "Do you want to run npm run web:build?", options: [{ n: 1, label: "Yes", choice: "allow_once" }, { n: 2, label: "Yes, and don't ask again for npm run web:build commands in C:\\Users\\you\\byx", choice: "allow_task" }, { n: 3, label: "No", choice: "deny" }], choices: ["allow_once", "allow_task", "deny"] },
+    items: [user("p1", t0(9), "Build the console and check the bundle size."), asst("p2", t0(8), [{ type: "text", text: "Running the build." }, tool("pk1", "Bash", "npm run web:build", { command: "npm run web:build" }, "running")])] },
+  t3: { id: "t3", name: "Limit hit", cwd: "C:\\Users\\you\\byx", project: "byx", account: "default", model: "claude-sonnet-5-5", permissionMode: "acceptEdits", source: "ui", status: "failed", needs: null, failure: { kind: "rate_limit", message: "You have hit your usage limit. Resets at 15:10.", at: t0(3) }, live: true, pid: 4103, turns: 4, sid: "bb", title: "Refactor the sidebar", createdAt: t0(200), lastActiveAt: t0(3), items: long.slice(0, 5) },
+  t4: { id: "t4", name: "Long chat", cwd: "C:\\Users\\you\\byx", project: "byx", account: "work", model: "claude-opus-5", permissionMode: "default", source: "ui", status: "idle", needs: null, failure: null, live: true, pid: 4104, turns: 9, sid: "cc", title: "Fix the usage strip on Fleet", createdAt: t0(300), lastActiveAt: t0(19), items: long, stats: { tokens: 82000, window: 200000, pct: 41, model: "claude-opus-5", title: "Fix the usage strip on Fleet", partial: false } },
+  t5: { id: "t5", name: "Old terminal", cwd: "C:\\Users\\you", project: null, account: "spare", model: "", permissionMode: "default", source: "ui", status: "stopped", needs: null, failure: null, live: false, pid: null, turns: 3, sid: "dd", title: null, createdAt: t0(2000), lastActiveAt: t0(1500), exitCode: 0, items: [] },
+  // t7: a plan waiting for approval after a run of REPL / Poll calls with signature-only thinking between them (what a real Claude Code session writes), an interrupt, a slash command and a markdown reply
+  t7: { id: "t7", name: "Plan", cwd: "/srv/projects/app", project: "app", account: "default", model: "claude-opus-5", permissionMode: "plan", source: "ui", status: "needs_you", failure: null, live: true, pid: 4107, turns: 1, sid: "ff", title: "Plan the chat redesign", createdAt: t0(10), lastActiveAt: t0(0),
+    needs: { kind: "plan", message: "Claude Code needs your approval for the plan", at: t0(0), question: "Claude has written up a plan and is ready to execute. Would you like to proceed?", plan: "# Plan\n1. Fold tool calls\n2. Hide empty thinking", options: [{ n: 1, label: "Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session", choice: null }, { n: 2, label: "Yes, manually approve edits", choice: "allow_once" }, { n: 3, label: "Tell Claude what to change shift+tab to approve with this feedback ctrl+g to edit in Vim · ~/.claude/plans/example-plan.md", choice: null }] },
+    items: [user("p1", t0(9), "Plan the chat redesign."),
+      asst("p2", t0(9), [{ type: "thinking", text: "" }, tool("pk1", "REPL", "const r = await $`rg -n chat web/src`", { code: "x" }), tool("pk2", "Poll", "", {})]),
+      asst("p3", t0(8), [{ type: "thinking", text: "" }, tool("pk3", "REPL", "await edit(TD, [", { code: "y" }), tool("pk4", "Poll", "", {}), tool("pk5", "Bash", "npm test", { command: "npm test" })]),
+      user("pi1", t0(8), "[Request interrupted by user]"), user("pi2", t0(8), "<command-name>/compact</command-name><command-args>keep the plan</command-args>"),
+      asst("p4", t0(7), [{ type: "thinking", text: "The groups should read as one line each. Poll is plumbing." }, { type: "text", text: "## What I found\n\nThe chat shows **every** tool call as its own row. Two fixes:\n\n- Fold calls into one line, like *Ran 3 commands*\n- [x] Hide empty `Thinking` rows\n  - they hold only a signature\n\n> Thinking text is not saved by Claude Code.\n\n```js\nconst entries = buildTimeline(items);\n```\n\nSee [the docs](https://example.com/docs)." }]),
+      asst("p5", t0(6), [tool("pk6", "ExitPlanMode", "", { plan: "# Plan" }, "running")])] },
+  t6: { id: "t6", name: "Working", cwd: "C:\\Users\\you\\byx", project: "byx", account: "default", model: "claude-sonnet-5-5", permissionMode: "default", source: "ui", status: "running", needs: null, failure: null, live: true, pid: 4106, turns: 1, sid: "ee", title: "Check the layout", createdAt: t0(5), lastActiveAt: t0(0), items: [user("w1", t0(2), "Check the layout at 1280."), asst("w2", t0(1), [tool("wk1", "Read", "fleet.js", { file_path: "fleet.js" }, "running")])] },
+};
+if (CAP) {
+  Object.assign(T_.t1, { status: "stopped", live: false, pid: null, closedIdle: { why: "recycled", at: t0(4) } });
+  Object.assign(T_.t5, { closedIdle: { why: "idle", at: t0(1500) } });
+}
+// BYX_FAKE_STATES=1: extra chats for looking at every chat state (the redesign's #states figures): a failed turn, an account that is not signed in,
+// one Byx closed for memory, one near its memory limit, a question form and the review page of a longer form. Off by default (parity shots unchanged).
+const FAKE_LIB = {
+  "/api/v2/attachments": { ok: true, data: { everywhere: [{ type: "skill", id: "grilling", mode: "on" }, { type: "skill", id: "handoff", mode: "on" }], "project:byx": [{ type: "skill", id: "ui-check", mode: "on" }, { type: "skill", id: "release-notes", mode: "on" }] } },
+  "/api/v2/skills": { ok: true, skills: [
+    { id: "grilling", name: "grilling", description: "Interviews you about a plan, one round at a time.", sources: [{ kind: "user", root: ".claude" }, { kind: "user", root: ".claude-work" }] },
+    { id: "release-notes", name: "release-notes", description: "Writes the release notes from the merged PRs.", sources: [{ kind: "project", root: "byx" }] },
+    { id: "ui-check", name: "ui-check", description: "Checks a UI change at the project's widths.", sources: [{ kind: "user", root: ".claude-work" }] },
+    { id: "handoff", name: "handoff", description: "Writes a hand-off note for another chat.", sources: [{ kind: "user", root: ".claude" }] },
+    { id: "tdd", name: "tdd", description: "Test first: red, green, refactor.", sources: [{ kind: "user", root: ".claude" }] }] },
+  "/api/v2/mcp": { ok: true, file: "/home/demo/.byx/mcp.json", servers: [{ name: "files", transport: "command", hint: "node files-mcp.js", valid: true, needsEnv: [], missingEnv: [] }, { name: "tickets", transport: "http", hint: "https://tickets.example.test/mcp", valid: true, needsEnv: ["TICKETS_TOKEN"], missingEnv: ["TICKETS_TOKEN"] }] },
+  "/api/v2/prompts": { ok: true, prompts: [{ id: "p1", title: "Summarise this chat", body: "Summarise this chat in three short lines." }] },
+  "/api/library": { ok: true, exists: true, installed: false, counts: { agent: 2, command: 1 }, items: [
+    { type: "agent", id: "explore.md", name: "explore", description: "Read-only search across many files.", sources: ["work"] },
+    { type: "agent", id: "plan.md", name: "plan", description: "Designs an implementation plan.", sources: ["work"] },
+    { type: "command", id: "review.md", name: "review", description: "Review the current diff.", sources: ["work"] }] },
+};
+if (process.env.BYX_FAKE_STATES === "1") {
+  const base = { cwd: "/home/demo/projects/demo-app", project: "demo-app", account: "default", model: "claude-sonnet-5-5", permissionMode: "default", source: "ui", needs: null, failure: null, live: true, turns: 1, createdAt: t0(30), lastActiveAt: t0(1) };
+  const said = (p) => [user(p + "u", t0(3), "tidy the signup form copy, keep it short"), asst(p + "a", t0(2), [{ type: "text", text: "Done. Every field has a one-line hint now, and the long intro is gone." }])];
+  Object.assign(T_, {
+    t21: { ...base, id: "t21", name: "Run the link checker", title: "Run the link checker", status: "failed", pid: 4121, sid: "s21", failure: { kind: "error", message: "API Error: 529 Overloaded. Try again in a moment." }, items: said("f") },
+    t22: { ...base, id: "t22", name: "First look at the project", title: "First look at the project", status: "idle", pid: 4122, sid: "s22", needsLogin: true, items: [] },
+    t23: { ...base, id: "t23", name: "Stats from the sample data", title: "Stats from the sample data", status: "stopped", live: false, pid: null, sid: "s23", exitCode: 0, closedIdle: { why: "memory", at: t0(4) }, items: said("m") },
+    t24: { ...base, id: "t24", name: "Chart the sample data", title: "Chart the sample data", status: "running", pid: 4124, sid: "s24", memWarn: { rss: 3.4 * 1024 ** 3, max: 4 * 1024 ** 3 }, items: said("w") },
+    // Settings › Accounts › Sign in: a sign-in terminal (the CLI's own sign-in command) still running, and one that ended on the same login as another profile
+    t41: { ...base, id: "t41", name: "Sign in: work", title: "Sign in: work", cwd: "/home/demo", project: "", account: "work", source: "login", status: "starting", pid: 4141, sid: "s41", turns: 0, items: [] },
+    // ... and one whose login was found: it went on as a normal chat on that account ("You're set up" over it, with Hide)
+    t43: { ...base, id: "t43", name: "work", title: null, cwd: "/home/demo", project: "", account: "work", status: "idle", pid: 4143, sid: "s43", turns: 0, signedInAt: t0(1), items: [] },
+    // ... and one turned into a chat while nothing ran (a sign-in that ended under an older build): "You're set up" with Start chat and Hide
+    t44: { ...base, id: "t44", name: "work", title: null, cwd: "/home/demo", project: "", account: "work", status: "stopped", live: false, pid: null, sid: "s44", exitCode: 0, turns: 0, signedInAt: t0(2), items: [] },
+    t42: { ...base, id: "t42", name: "Sign in: spare", title: "Sign in: spare", cwd: "/home/demo", project: "", account: "spare", source: "login", status: "stopped", live: false, pid: null, sid: "s42", exitCode: 0, turns: 0, items: [] },
+    t25: { ...base, id: "t25", name: "Inbox first look", title: "Inbox first look", status: "needs_you", pid: 4125, sid: "s25", items: said("q"),
+      needs: { kind: "question", message: "Claude has a question", at: t0(0), question: "Which inbox should load first?", form: { questions: [
+        { question: "Which inbox should load first?", header: "Inbox", multiSelect: false, options: [{ label: "The shared inbox", description: "Everyone on the team sees it" }, { label: "My own inbox", description: "Only messages sent to you" }] }] } } },
+    t26: { ...base, id: "t26", name: "Inbox settings", title: "Inbox settings", status: "needs_you", pid: 4126, sid: "s26", items: said("r"),
+      needs: { kind: "review", message: "Submit your answers?", at: t0(0), question: "Submit your answers?", options: [{ n: 1, label: "Submit answers" }, { n: 2, label: "Cancel" }],
+        review: { answers: [{ question: "Which inbox should load first?", answer: "The shared inbox" }, { question: "Show unread counts?", answer: "Per inbox" }, { question: "Who gets the daily summary?", answer: "" }], warning: "You have not answered all questions" } } },
+  });
+}
+if (DEMO) { for (const k of Object.keys(T_)) delete T_[k]; Object.assign(T_, D.terminals); }
+const MAX = 4, capacity = () => ({ running: Object.values(T_).filter((t) => t.live).length, max: MAX, tmux: true });
+let orphans = CAP ? [{ name: "byx-t9", pid: 7001, id: "t9" }] : [];
+const GUARD = DEMO ? {} : { t1: { phase: "choose", key: "five_hour@fake", kind: "five_hour", percent: 94, resetsAt: "", at: now, compacted: true, error: null } };
+const accounts = DEMO ? D.accounts.map((a) => ({ name: a.id, loggedIn: true })) : [{ name: "default", loggedIn: true },{ name: "work", loggedIn: true }, { name: "spare", loggedIn: true }];
+const usageAll = DEMO ? [] : [{ id: "default", kind: "claude", name: "default", pct5h: 94, resetAt: now + 3600e3, pct7d: 40, meters: [], suggest: { from: "default", to: "work", fromPct: 94, toPct: 31, reason: "default is at 94% of its 5h limit; work has 69% free" } }, { id: "work", kind: "claude", name: "work", pct5h: 31, resetAt: now + 5 * 3600e3, pct7d: 20, meters: [] }, { id: "spare", kind: "claude", name: "spare", pct5h: 78, resetAt: now + 4 * 3600e3, pct7d: 55, meters: [] }];
+
+// Server usage (v2/server-usage.js, the shapes of src/sysstats/types.ts): a fixed 8-core, 16 GiB Linux box, built from the fixed clock so every run draws the same page.
+// GET /api/v2/server-usage answers with the snapshot and an hour of minute points; v2_server_usage_sub on:true is answered with one live push, 5 s later in the data's own time.
+const GiB = 1024 ** 3, MiB = 1024 ** 2, wave = (i, a, b, p = 17) => Math.round((a + (b - a) * (0.5 + 0.5 * Math.sin(i / p * 6.283))) * 10) / 10;
+const USAGE_CAPS = { cores: true, load: true, psi: true, memPressureLevel: false, disks: true, diskIo: true, net: true, allProcs: true, slice: true };
+const PROCS = [["node", "byx", 38.2, 412 * MiB, "R", null], ["claude", "byx", 22.5, 655 * MiB, "S", "t6"], ["claude", "byx", 9.1, 590 * MiB, "S", "t2"], ["chromium", "byx", 7.4, 980 * MiB, "S", "t4"], ["postgres", "postgres", 4.2, 310 * MiB, "S", null],
+  ["node", "byx", 3.8, 240 * MiB, "S", "t6"], ["claude", "byx", 2.1, 540 * MiB, "S", "t1"], ["dockerd", "root", 1.6, 120 * MiB, "S", null], ["systemd-journal", "root", 0.9, 64 * MiB, "S", null], ["tailscaled", "root", 0.8, 58 * MiB, "S", null],
+  ["chromium", "byx", 0.7, 420 * MiB, "S", "t4"], ["bash", "byx", 0.4, 6 * MiB, "S", "t6"], ["sshd", "root", 0.2, 9 * MiB, "S", null], ["containerd", "root", 0.3, 72 * MiB, "S", null], ["redis-server", "redis", 0.3, 22 * MiB, "S", null],
+  ["git", "byx", 0.2, 18 * MiB, "D", "t6"], ["tmux: server", "byx", 0.1, 11 * MiB, "S", null], ["cron", "root", 0, 3 * MiB, "S", null], ["nginx", "www-data", 0.1, 14 * MiB, "S", null], ["kworker/3:1", "root", 0.1, 0, "I", null]];
+function usageSnap(t, k = 0) {
+  const cores = [62, 18, 41, 9, 77, 23, 35, 92].map((p, i) => Math.min(100, Math.round(p + ((k * 7 + i * 3) % 5)) ));
+  const pct = Math.round(cores.reduce((a, b) => a + b, 0) / cores.length * 10) / 10;
+  return {
+    t, host: { name: "byx", kernel: "6.1.0-example", cores: 8, model: "Example CPU", uptimeS: 3 * 86400 + 4 * 3600 + 12 * 60 + k * 5 },
+    cpu: { pct, iowait: 2.4, steal: 0.3, cores }, load: [3.42, 2.91, 2.58],
+    mem: { total: 16 * GiB, avail: 6.1 * GiB, used: 9.9 * GiB, buffers: 180 * MiB, cached: 4.2 * GiB, swapTotal: 2 * GiB, swapUsed: 310 * MiB },
+    psi: { cpu: { some: [12.4, 9.8, 7.1] }, memory: { some: [1.2, 0.8, 0.4], full: [0.3, 0.2, 0.1] }, io: { some: [4.6, 3.1, 2.2], full: [1.9, 1.4, 0.9] } },
+    disks: [{ mount: "/", fs: "ext4", total: 98 * GiB, used: 61 * GiB, avail: 32 * GiB, inodesPct: 18 }, { mount: "/home", fs: "ext4", total: 450 * GiB, used: 402 * GiB, avail: 25 * GiB, inodesPct: 41 }, { mount: "/var/lib/docker", fs: "xfs", total: 200 * GiB, used: 88 * GiB, avail: 112 * GiB, inodesPct: 6 }, { mount: "/boot/efi", fs: "vfat", total: 512 * MiB, used: 6 * MiB, avail: 506 * MiB, inodesPct: null }],
+    diskIo: [{ dev: "nvme0n1", rBps: 2.4 * MiB, wBps: 8.7 * MiB, util: 23 }, { dev: "sda", rBps: 120 * 1024, wBps: 0, util: 1 }],
+    net: { total: { rxBps: 1.8 * MiB, txBps: 420 * 1024 }, ifaces: [{ name: "ens4", rxBps: 1.7 * MiB, txBps: 400 * 1024, errs: 0, drops: 3 }, { name: "tailscale0", rxBps: 96 * 1024, txBps: 20 * 1024, errs: 0, drops: 0 }, { name: "docker0", rxBps: 0, txBps: 0, errs: 0, drops: 0 }] },
+    procs: { count: 412, running: 5, top: PROCS.map(([comm, user, cpu, rss, state, term], i) => ({ pid: 1200 + i * 37, comm, user, cpu, rss: Math.round(rss), state, term })) },
+    self: { cpu: 38.2, rss: 412 * MiB },
+    terminals: [{ id: "t6", name: "Working", account: "default", cpu: 26.6, rss: 812 * MiB, procs: 6, memMax: 4 * GiB }, { id: "t2", name: "Approve a command", account: "spare", cpu: 9.1, rss: 590 * MiB, procs: 2, memMax: 4 * GiB }, { id: "t4", name: "Long chat", account: "work", cpu: 8.1, rss: 1.4 * GiB, procs: 9, memMax: null }],
+    slice: { current: 3.1 * GiB, peak: 5.6 * GiB, high: 10 * GiB, max: 12 * GiB, swap: 120 * MiB, events: { high: 0, max: 0, oom: 1, oom_kill: 1 }, cpu: 44.1, psiMem: 0.6, psiCpu: 8.2 },
+  };
+}
+const usageMinutes = () => Array.from({ length: 60 }, (_, i) => ({ t: now - (60 - i) * 60000, cpu: i === 23 ? null : wave(i, 18, 74), iowait: wave(i, 1, 5), load1: wave(i, 1.2, 4.1), memUsed: Math.round(wave(i, 8.6, 10.4, 40) * GiB), swapUsed: 300 * MiB,
+  psiCpu: wave(i, 3, 15), psiMem: wave(i, 0, 2), psiIo: wave(i, 1, 6), rxBps: Math.round(wave(i, 0.2, 2.6, 9) * MiB), txBps: Math.round(wave(i, 0.1, 0.6, 11) * MiB), rBps: Math.round(wave(i, 0.5, 4, 13) * MiB), wBps: Math.round(wave(i, 2, 12, 7) * MiB),
+  sliceMem: Math.round(wave(i, 2.2, 5.4, 30) * GiB), sliceCpu: wave(i, 10, 60) }));
+const usageReply = () => ({ ok: true, supported: true, caps: USAGE_CAPS, now, snapshot: usageSnap(now, 11), history: { minute: usageMinutes(), live: Array.from({ length: 12 }, (_, k) => ({ ...usageSnap(now - (11 - k) * 5000, k), cpu: { ...usageSnap(0, k).cpu, pct: wave(k, 35, 58, 6) } })) } });
+
+const statsOf = (t) => ({ ...(t.stats || { tokens: 63000, window: 200000, pct: 32, model: t.model, title: t.title, partial: false }), spend: spendOf(t.items, PRICES) });
+const summary = (t) => { const { items, stats, ...s } = t; return s; };
+const clients = new Set(), subs = new Map();
+const bcast = (o) => { const s = JSON.stringify(o); for (const c of clients) if (c.readyState === 1) c.send(s); };
+const toSubs = (id, o) => { for (const c of subs.get(id) || []) if (c.readyState === 1) c.send(JSON.stringify(o)); };
+const setStatus = (t, status, extra = {}) => { Object.assign(t, { status, needs: null, failure: null, lastActiveAt: Date.now() }, extra); toSubs(t.id, { type: "v2_term_status", id: t.id, summary: summary(t) }); bcast({ type: "v2_term_state", id: t.id, status: t.status, needs: t.needs, failure: t.failure, name: t.name, project: t.project }); };
+const upsert = (t, it) => { const i = t.items.findIndex((x) => x.id === it.id); if (i < 0) t.items.push(it); else t.items[i] = it; toSubs(t.id, { type: "v2_term_items", id: t.id, upserts: [it] }); };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function reply(t, text) {
+  setStatus(t, "running"); await wait(900);
+  const id = "r" + Date.now(), words = ("You said: " + text + ". This is a replayed answer from the fake server, streamed in a few pieces so the transcript updates in place.").split(" ");
+  for (let i = 3; i <= words.length; i += 3) { upsert(t, asst(id, Date.now(), [{ type: "text", text: words.slice(0, i).join(" ") }])); await wait(350); }
+  upsert(t, { type: "turn_end", id: "te" + id, at: Date.now(), durationMs: 3200 }); setStatus(t, "idle");
+}
+
+const ws = new WebSocketServer({ noServer: true });
+ws.on("connection", (c) => {
+  clients.add(c); c.send(JSON.stringify({ type: "ver", v: "fake" }));
+  c.send(JSON.stringify({ type: "sessions", sessions: [], folders: {} })); c.send(JSON.stringify({ type: "usage_all", accounts: usageAll }));
+  c.on("close", () => { clients.delete(c); for (const s of subs.values()) s.delete(c); });
+  const reply = (o) => { if (c.readyState === 1) c.send(JSON.stringify(o)); return true; };
+  c.on("message", async (raw) => {
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (typeof m.type === "string" && m.type.startsWith("v2_web_")) { LB.handleWs(m, { reply, login: "fake", ws: c }); return; }
+    const out = (o) => c.send(JSON.stringify({ ...o, ...(m.rid !== undefined ? { rid: m.rid } : {}) }));
+    const t = T_[m.id], err = (error, code) => out({ type: "v2_term_error", id: m.id, op: String(m.type).slice(8), error, code });
+    switch (m.type) {
+      case "v2_term_list": return out({ type: "v2_term_list", terminals: Object.values(T_).map(summary), accounts, ...(CAP ? { capacity: capacity() } : {}) });
+      case "v2_term_create": { const c = capacity(); if (c.running >= c.max) return err(fullMessage(c.running, c.max), "at_capacity"); return err("the fake server starts no new chats", "bad_request"); }
+      case "v2_term_open": if (!t) return err("no such terminal", "no_such_terminal"); if (!subs.has(t.id)) subs.set(t.id, new Set()); subs.get(t.id).add(c);
+        return out({ type: "v2_term_snapshot", id: t.id, summary: summary(t), items: t.items.slice(-(m.limit || 300)), truncatedBefore: t.id === "t4" ? 12 : 0, stats: statsOf(t) });
+      case "v2_term_close": if (t && subs.has(t.id)) subs.get(t.id).delete(c); return;
+      case "v2_term_send": if (!t) return err("no such terminal", "no_such_terminal"); if (t.status === "needs_you") return err("answer the open question first", "busy"); if (t.status === "stopped") return err("terminal is not running", "not_running");
+        out({ type: "v2_term_ack", id: t.id, op: "send" }); upsert(t, user("u" + Date.now(), Date.now(), m.text)); return reply(t, m.text);
+      case "v2_term_interrupt": out({ type: "v2_term_ack", id: t.id, op: "interrupt" }); return setStatus(t, "idle");
+      case "v2_term_answer": { const o = t && t.needs && t.needs.options.find((x) => x.n === m.n); if (!o) return err("that option is not on the screen", "not_offered");
+        out({ type: "v2_term_ack", id: t.id, op: "answer", n: o.n }); setStatus(t, "running"); await wait(1500);
+        const last = t.items[t.items.length - 1]; if (last && last.blocks) upsert(t, { ...last, blocks: last.blocks.map((b) => (b.type === "tool_use" ? { ...b, status: o.choice === "deny" ? "error" : "done", result: { text: o.choice === "deny" ? "The user denied this tool call." : "built in 105ms", isError: o.choice === "deny", decision: o.choice === "deny" ? "denied" : o.choice === "allow_task" ? "session" : "once" } } : b)) });
+        return setStatus(t, "idle"); }
+      case "v2_server_usage_sub": if (m.on === true) setTimeout(() => reply({ type: "v2_server_usage", snapshot: usageSnap(now + 5000, 12) }), 200); return;
+      case "v2_term_resume": out({ type: "v2_term_ack", id: t.id, op: "resume" }); return setStatus(t, "idle", { live: true, pid: 4999 });
+      default: return;
+    }
+  });
+});
+
+const json = (res, code, o) => { res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(o)); };
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json" };
+const server = http.createServer(async (req, res) => {
+  const u = new URL(req.url, "http://x"), p = u.pathname;
+  // demo mode only: a Byx Desktop debug window (BYX_DESKTOP_DEMO_PORT) is on a Tauri origin, cross-origin to this server, so it gets the real engine's CORS answer
+  // (security-headers.js applyCors; the app origins are local-auth.js TAURI_ORIGINS). Outside demo mode nothing changes.
+  if (DEMO && DEMO_ORIGINS.includes(String(req.headers.origin || ""))) {
+    const pre = req.method === "OPTIONS";
+    applyCors(res, req.headers.origin, { preflight: pre, privateNetwork: pre && req.headers["access-control-request-private-network"] === "true" });
+    if (pre) { res.writeHead(204); return res.end(); }
+  }
+  if (p === "/") { res.writeHead(302, { location: "/v2/" }); return res.end(); }
+  if (LB.matchesAgent(p)) return LB.handleAgent(req, res, u, { sendJson: json });
+  if (p === "/fake/browser-key") return json(res, 200, { key: LB.keyFor(u.searchParams.get("id") || "t4") });      // so a driver can speak as that chat's MCP server
+  // BYX_FAKE_DEMO=1: the README pictures (demo-data.js). Accounts, projects, the terminal list and the logins come from the demo set; there is no usage, limit or guard data anywhere.
+  if (DEMO) {
+    if (p === "/api/v2/accounts") return json(res, 200, { ok: true, accounts: D.accountsApi });
+    if (p === "/api/projects") return json(res, 200, { projects: D.projects });
+    if (p === "/api/v2/logins") return json(res, 200, { ok: true, accounts: D.logins, found: [], tools: { claude: { found: true }, copilot: { found: true }, codex: { found: true } } });
+    if (p === "/api/v2/clis") return json(res, 200, { ok: true, os: "unix", clis: D.clis });
+    if (p === "/api/v2/providers") return json(res, 200, { ok: true, at: now, accounts: {} });
+    if (p === "/api/v2/server-usage") return json(res, 200, { ok: true, supported: false, caps: null, now, snapshot: null, history: { minute: [], live: [] } });
+    if (p === "/api/terminals" && req.method === "GET") return json(res, 200, { ok: true, available: true, terminals: Object.values(T_).map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, account: t.account, live: t.live, status: t.status, source: t.source, closedIdle: null })), outside: [], projects: D.projects.map((x) => x.name), accounts: D.accounts.map((a) => a.id), accountStatus: D.accounts.map((a) => ({ name: a.id, loggedIn: true, email: a.who || "", expiresAt: null })), modes: [] });
+  }
+  // Providers added in Settings (v2/custom-providers.js), kept in memory here. A key is accepted and never returned, like the real one.
+  if (p === "/api/v2/custom-providers") {
+    global.__prov = global.__prov || [];
+    const view = () => global.__prov.map(({ key, ...r }) => ({ ...r, hasKey: !!key }));
+    if (req.method === "GET") return json(res, 200, { ok: true, presets: [{ id: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com/anthropic", modelsUrl: "https://api.deepseek.com/models" }, { id: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api", modelsUrl: "https://openrouter.ai/api/v1/models" }, { id: "local", label: "Local proxy or Ollama (this machine)", baseUrl: "http://127.0.0.1:4000", modelsUrl: "http://127.0.0.1:4000/v1/models", keyOptional: true }, { id: "custom", label: "Other (any Anthropic-compatible endpoint)", baseUrl: "", modelsUrl: "" }], providers: view() });
+    let body = ""; for await (const ch of req) body += ch; const m = JSON.parse(body || "{}");
+    if (m.op === "test") return json(res, 200, m.provider && m.provider.key === "bad" ? { ok: false, error: "the provider did not accept that key" } : { ok: true, count: 3, models: ["deepseek-chat", "deepseek-reasoner", "vendor/model-x"] });
+    if (m.op === "save") { const o = m.provider, old = global.__prov.find((r) => r.id === o.id); const row = { ...o, color: old ? old.color : "#4fd1c5", key: o.key || (old && old.key) || "local" }; global.__prov = old ? global.__prov.map((r) => (r.id === o.id ? row : r)) : [...global.__prov, row]; return json(res, 200, { ok: true, provider: row, providers: view() }); }
+    if (m.op === "remove") { global.__prov = global.__prov.filter((r) => r.id !== m.id); return json(res, 200, { ok: true, id: m.id, providers: view() }); }
+    return json(res, 400, { ok: false, error: "bad op" });
+  }
+  // Files in chats (src/terminals/bridge/files.ts): an upload answers with an id of the real shape; a name with "slow" in it answers after 60 s (the chip stays "Uploading").
+  if (p === "/api/v2/term-files" && req.method === "POST") {
+    let n = 0; for await (const ch of req) n += ch.length;
+    const name = String(u.searchParams.get("name") || "file").replace(/[^A-Za-z0-9._-]+/g, "_"), chat = String(u.searchParams.get("chat") || "new");
+    const answer = () => json(res, 200, { ok: true, file: { id: chat + "/" + Date.now() + "-a1b2c3-" + name, name, size: n } });
+    if (/slow/.test(name)) { setTimeout(answer, 60000).unref(); return; }
+    return answer();
+  }
+  if (p === "/api/v2/term-files/remove") return json(res, 200, { ok: true });
+  if (p === "/api/v2/accounts") return json(res, 200, { ok: true, accounts: [{ id: "default", kind: "claude", color: "#8b7bff", default: true, who: "you@example.com" }, { id: "work", kind: "claude", color: "#5db8ff", default: false, who: "work@example.com" }, { id: "spare", kind: "claude", color: "#ff8fb1", default: false }, { id: "glm", kind: "glm", color: "#ff9d5c", default: false }, ...(global.__prov || []).map((r) => ({ id: r.id, kind: "api", color: r.color, default: false, label: r.label, models: r.models, modelList: r.modelList }))] });
+  if (p === "/api/v2/settings") return json(res, 200, { ok: true, settings: { accent: "#2bd373", ...(global.__notify ? { notify: global.__notify } : {}) } });
+  if (p === "/api/projects") return json(res, 200, EMPTY ? { projects: [] } : { projects: [{ name: "byx", path: "C:\\Users\\you\\byx", branch: "main" }] });
+  if (p === "/api/servers") return json(res, 200, { servers: process.env.BYX_FAKE_SERVERS === "1" ? [{ alias: "build-box" }, { alias: "lab-a" }, { alias: "lab-b" }] : [] });      // BYX_FAKE_SERVERS=1: three SSH hosts (test/v2-drag-browser.test.js drags them)
+  // BYX_FAKE_LIBRARY=1: a filled Library (R15 screenshots): skills, MCP servers, agents, commands and prompts with neutral names. Off by default (parity shots unchanged).
+  if (process.env.BYX_FAKE_LIBRARY === "1" && FAKE_LIB[p]) return json(res, 200, FAKE_LIB[p]);
+  if (p === "/api/v2/attachments") return json(res, 200, { ok: true, data: {} });
+  if (p === "/api/v2/skills") return json(res, 200, { ok: true, skills: [] });
+  // The usage guard (terminal-guard.js): t1's account is at 94%, the chat is compacted, and the guard waits in phase `choose`.
+  // Same shapes as the real GET /api/terminals (terminals, accounts, usage); the answer goes to the v2 swap route below with reason guard.
+  if (p === "/api/terminals" && req.method === "GET") {
+    // t5 is an old stopped terminal whose conversation was reopened in an ordinary terminal; one more session runs outside with no row at all.
+    const rows = Object.values(T_).map((t) => ({ id: t.id, name: t.name, cwd: t.cwd, account: t.account, live: t.live, status: t.status, source: t.source, closedIdle: t.closedIdle || null, guard: GUARD[t.id] || null, outside: t.id === "t5" ? { pid: 5150, account: t.account, since: now - 3600e3 } : null }));
+    const outside = EMPTY ? [] : [{ sid: "9a0f0c1e-0000-4000-8000-000000000001", pid: 6240, account: "work", cwd: "C:\\Users\\you\\byx", name: "byx-11", startedAt: now - 1800e3, entrypoint: "cli" }];
+    const usage = [{ name: "default", percent: 94, ok: false, loggedIn: true }, { name: "work", percent: 31, ok: true, loggedIn: true }, { name: "spare", percent: 78, ok: true, loggedIn: true }];
+    return json(res, 200, { ok: true, available: true, terminals: rows, outside, projects: ["byx"], accounts: ["default", "work", "spare"], accountStatus: [{ name: "default", loggedIn: true, email: "default@example.com", expiresAt: null }, { name: "work", loggedIn: true, email: "work@example.com", expiresAt: null }, { name: "spare", loggedIn: true, email: "spare@example.com", expiresAt: null }, { name: "glm", loggedIn: false, email: "", expiresAt: null }], usage: [...usage, { name: "glm", percent: null, ok: false, loggedIn: false }], stopAt: 93, modes: [], ...(CAP ? { orphans, capacity: capacity() } : {}) });      // glm: `claude auth status` has no login for an API key
+  }
+  if (p === "/api/terminals/kill-orphan" && req.method === "POST") { let body = ""; for await (const ch of req) body += ch; const name = (JSON.parse(body || "{}") || {}).name; const had = orphans.some((o) => o.name === name); orphans = orphans.filter((o) => o.name !== name); return json(res, had ? 200 : 404, had ? { ok: true } : { ok: false, error: "no such session" }); }
+  if (p === "/api/v2/server-usage") return json(res, 200, usageReply());
+  if (p === "/api/v2/push/status") return json(res, 200, { ok: true, publicKey: "x", subscriptions: 0, prefs: { needsYou: true, failed: true, review: true, anyFinish: false } });
+  if (p === "/api/v2/providers") return json(res, 200, { ok: true, at: now, accounts: {      // the shape of v2/provider-usage.js
+    glm: { kind: "glm", ok: true, login: "API key", plan: "GLM Coding Lite", limits: [{ label: "Weekly limit", pct: 19, resetAt: now + 26 * 3600e3 }, { label: "5-hour limit", pct: 0, resetAt: null }], tools: { used: 2, total: 100, resetAt: now + 12 * 86400e3 } },
+    copilot: { kind: "copilot", ok: true, via: "gh", login: "someone", plan: "business", credits: { unlimited: false, entitlement: 50000, remaining: 22496, usedPct: 55.1, resetAt: now + 11 * 86400e3 } } } });
+  if (p === "/api/v2/term") return json(res, 200, { ok: true, terminals: Object.values(T_).map(summary), accounts });
+  let m = /^\/api\/v2\/term\/(t\d+)\/transcript$/.exec(p);
+  if (m && T_[m[1]]) { const t = T_[m[1]]; return json(res, 200, { ok: true, summary: summary(t), items: t.items, truncatedBefore: 0, stats: t.stats || null }); }
+  m = /^\/api\/v2\/term\/(t\d+)\/swap$/.exec(p);
+  if (m && req.method === "POST") {
+    const t = T_[m[1]]; let body = ""; for await (const ch of req) body += ch; const parsed = JSON.parse(body || "{}"), to = parsed.to, guardAnswer = parsed.reason === "guard", g = GUARD[m[1]];
+    if (!t) return json(res, 404, { ok: false, error: "no such terminal", code: "no_such_terminal" });
+    if (guardAnswer) {                                                   // the usage guard's question: reason guard, to "" = stay
+      if (!g || g.phase !== "choose") return json(res, 409, { ok: false, error: "this terminal is not waiting for an account choice", code: "no_prompt" });
+      if (!to) { GUARD[t.id] = { ...g, phase: "declined" }; return json(res, 200, { ok: true, declined: true }); }
+      if (to === t.account || !["work", "spare"].includes(to)) return json(res, 400, { ok: false, error: "pick a different account: " + to + " is the one that is nearly full", code: "bad_request" });
+    }
+    else if (["running", "needs_you", "starting"].includes(t.status)) return json(res, 409, { ok: false, error: "the terminal is " + t.status + "; swap when it is idle", code: "busy" });
+    const from = t.account, step = (s, x) => bcast({ type: "v2_term_swap", id: t.id, step: s, from, to, ...x });
+    for (const s of ["copying", "stopping", "resuming"]) { step(s); await wait(700); }
+    t.account = to; if (guardAnswer) GUARD[t.id] = { ...g, phase: "moved", from, to }; const mk = { type: "swap", id: "swap-" + Date.now(), at: Date.now(), from, to }; upsert(t, mk); setStatus(t, t.status);
+    step("done"); return json(res, 200, { ok: true, id: t.id, from, to, resumed: t.status !== "stopped", marker: mk });
+  }
+  // Settings, Security, Library and Memory: the shapes of the real answers (a fresh server), with made-up paths, so those screens draw here too (scripts/parity/shots.js)
+  const HOME_ = "C:\\Users\\you";
+  if (p === "/api/v2/security") return json(res, 200, { ok: true, unlock: { enabled: true, unlocked: true, until: now + 20 * 3600e3, methods: { totp: true, totpPending: false, passkey: true } },
+    audit: [{ at: t0(1), kind: "unlock", what: "Unlocked with a code for 24 hours", who: "me@example.com", res: "ok" }, { at: t0(4), kind: "terminal", what: "closed t5 (idle 30 min)", who: "byx", res: "ok" }, { at: t0(9), kind: "access", what: "Sign-in from an unknown device or login", who: "100.9.9.9", res: "blocked" }, { at: t0(60), kind: "setup", what: "Passkey added: Phone (1 in total)", who: "me@example.com", res: "ok" }],
+    checklist: [{ id: "agents", title: "Terminals are stopped", note: "Done by the panic switch. Terminals can be resumed later." }, { id: "unlock", title: "Every unlocked device is locked again", note: "Done by the panic switch. Everyone has to unlock again." }, { id: "network", title: "Take Byx off the network", note: "On the host: remove the tailscale serve entries (tailscale serve reset) and stop the Byx process." }, { id: "keys", title: "Rotate keys the host could read", note: "GitHub token (gh auth), any API keys in project .env files, and SSH keys in ~/.ssh." }],
+    panicReady: true, about: { startedAt: t0(120) } });
+  if (p === "/api/local/ws-ticket") return json(res, 200, { ok: true, ticket: "fake-ticket" });      // Byx Desktop's console (a page given window.__BYX_DESKTOP__) asks for a socket ticket first
+  if (p === "/api/v2/clis") return json(res, 200, { ok: true, os: "unix", clis: [{ kind: "claude", found: true, version: "2.4.1" }, { kind: "codex", found: false, version: null }, { kind: "copilot", found: true, version: "0.0.354" }] });
+  if (p === "/api/v2/logins") return json(res, 200, { ok: true, accounts: [{ id: "default", kind: "claude", label: "Claude", color: "#8b7bff", default: true, source: "builtin", folder: HOME_ + "\\.claude", removable: false, signedIn: true, who: "you@example.com", org: "Personal", sameAs: [] }, { id: "work", kind: "claude", label: "work", color: "#5db8ff", default: false, source: "file", folder: HOME_ + "\\.claude-work", removable: true, signedIn: true, who: "work@example.com", org: "Example Co", sameAs: [{ id: "spare", label: "spare" }] }, { id: "spare", kind: "claude", label: "spare", color: "#ff8fb1", default: false, source: "file", folder: HOME_ + "\\.claude-spare", removable: true, signedIn: true, who: "work@example.com", org: "Example Co", sameAs: [{ id: "work", label: "work" }] }, { id: "copilot", kind: "copilot", label: "GitHub Copilot", color: "#cb6adc", default: false, source: "builtin", folder: HOME_ + "\\.copilot", removable: false, signedIn: null, who: "", org: "", sameAs: [] }, { id: "codex", kind: "codex", label: "OpenAI Codex", color: "#af6adc", default: false, source: "builtin", folder: HOME_ + "\\.codex", removable: false, signedIn: false, who: "", org: "", sameAs: [] }],
+    found: [{ kind: "claude", folder: HOME_ + "\\.claude-side", name: ".claude-side", label: "side", signedIn: true, who: "side@example.com", org: "", sameAs: [] }, { kind: "claude", folder: HOME_ + "\\.claude-old", name: ".claude-old", label: "old", signedIn: false, who: "", org: "", sameAs: [] }, { kind: "codex", folder: HOME_ + "\\.codex-work", name: ".codex-work", label: "work", signedIn: true, who: "", org: "", sameAs: [] }],
+    tools: { claude: { found: true }, copilot: { found: true }, codex: { found: false, error: "codex executable not found (npm i -g @openai/codex, or set BYX_CODEX_BIN)" } } });
+  if (p === "/api/v2/shared") return json(res, 200, { ok: true, enabled: false, items: { instructions: true, skills: true, commands: true, agents: true, mcp: true }, dir: HOME_ + "\\.byx\\shared", sources: { instructions: false, skills: 0, commands: 0, agents: 0 }, instructions: "",
+    accounts: [{ id: "default", label: "Claude", kind: "claude", folder: HOME_ + "\\.claude", rows: [] }, { id: "work", label: "work", kind: "claude", folder: HOME_ + "\\.claude-work", rows: [] }], mcp: { file: HOME_ + "\\.byx\\mcp.json", servers: [] } });
+  if (p === "/api/v2/mcp") return json(res, 200, { ok: true, file: HOME_ + "\\.byx\\mcp.json", servers: [] });
+  if (p === "/api/v2/prompts") return json(res, 200, { ok: true, prompts: [] });
+  if (p === "/api/v2/changelog") return json(res, 200, { ok: true, generatedAt: null, entries: [] });
+  if (p === "/api/hello") return json(res, 200, { ok: true, level: 2, minLevel: 1, version: "1.3.0", features: ["pairing"] });      // the engine's hello (src/protocol.ts): Settings › Updates shows its version
+  // BYX_FAKE_MEMORY=1: a small memory store for looking at the Memory screen (R16, concept #memory): three hubs, a few notes, a history. Off by default.
+  if (process.env.BYX_FAKE_MEMORY === "1" && p.startsWith("/api/v2/claude-memory")) {
+    const qs = new URL(req.url, "http://x").searchParams;
+    const NOTES = {
+      "-home-you-projects-web-shop": [["MEMORY.md", "Index", "", "", 30, true], ["invoice-numbers.md", "Invoice numbers", "Invoice numbers never reuse; a refund gets its own credit note.", "project", 25], ["release-checklist.md", "Release checklist", "What to check before a release goes out.", "reference", 60 * 26], ["test-box.md", "Test box", "How to run the tests on Linux.", "reference", 60 * 72], ["tone.md", "Tone of the copy", "Short sentences, plain words, no jargon.", "feedback", 60 * 50]],
+      "-home-you-projects-docs-site": [["MEMORY.md", "Index", "", "", 300, true], ["link-checker.md", "Link checker", "Runs on every PR; external links are checked nightly.", "project", 300]],
+      "-home-you": [["MEMORY.md", "Index", "", "", 900, true], ["working-rules.md", "Working rules", "Finish one step at a time; verify before saying done.", "feedback", 900]],
+    };
+    const TITLE = { "-home-you-projects-web-shop": "web-shop", "-home-you-projects-docs-site": "docs-site", "-home-you": "Home folder (sessions started in your home folder)" };
+    const noteOf = (hub, f) => (NOTES[hub] || []).find((n) => n[0] === f);
+    const TEXT = "---\nname: Invoice numbers\ndescription: Invoice numbers never reuse; a refund gets its own credit note.\nmetadata:\n  type: project\n---\n\nInvoice numbers never reuse.\nA refund gets its own credit note number.\n\nWhy: the accountant matches every number once.\nHow to apply: never reset the counter, also not in tests against the real shop.\n";
+    if (p === "/api/v2/claude-memory") return json(res, 200, { ok: true, available: true, head: "a1b2c3d", hubs: Object.keys(NOTES).map((id) => ({ id, title: TITLE[id], notes: NOTES[id].length, updatedAt: t0(Math.min(...NOTES[id].map((n) => n[4]))) })) });
+    if (p === "/api/v2/claude-memory/notes") { const hub = qs.get("hub"); return json(res, 200, { ok: true, hub: { id: hub, title: TITLE[hub] }, notes: (NOTES[hub] || []).map(([file, name, description, type, ago, index]) => ({ file, name, description, type, size: 400, updatedAt: t0(ago), index: !!index })) }); }
+    if (p === "/api/v2/claude-memory/note" && req.method === "POST") { let b = ""; for await (const ch of req) b += ch; const o = JSON.parse(b || "{}"); return o.base === "STALE" ? json(res, 409, { ok: false, error: "this note changed since you opened it", current: "NEW" }) : json(res, 200, { ok: true, hash: "H2", committed: true }); }
+    if (p === "/api/v2/claude-memory/note") { const n = noteOf(qs.get("hub"), qs.get("file")) || ["x.md", "x", "", "", 1]; const text = n[0] === "invoice-numbers.md" ? (qs.get("commit") === "b2c3d4e" ? TEXT.replace("A refund gets its own credit note number.", "Gaps are fine after a refund.") : TEXT) : "---\nname: " + n[1] + "\ndescription: " + n[2] + "\n---\n\n" + n[2] + "\n"; return json(res, 200, { ok: true, file: n[0], text, hash: "H1", updatedAt: t0(n[4]) }); }
+    if (p === "/api/v2/claude-memory/history") return json(res, 200, { ok: true, history: [{ commit: "a1b2c3d", at: t0(25), who: "work", subject: "memory: edit web-shop/invoice-numbers.md" }, { commit: "b2c3d4e", at: t0(60 * 11), who: "you", subject: "memory: edit web-shop/invoice-numbers.md" }, { commit: "c3d4e5f", at: t0(60 * 72), who: "you", subject: "memory: add web-shop/invoice-numbers.md" }] });
+    if (p === "/api/v2/claude-memory/search") return json(res, 200, { ok: true, hits: [{ hub: "-home-you-projects-web-shop", title: "web-shop", file: "invoice-numbers.md", name: "Invoice numbers", description: "Invoice numbers never reuse." }] });
+  }
+  if (p === "/api/v2/claude-memory") return json(res, 200, { ok: true, available: false, head: "", hubs: [] });
+  if (p === "/api/library") return json(res, 200, { ok: true, root: HOME_ + "\\lib", exists: false, installed: false, counts: {}, items: [] });
+  if (p === "/api/stepup") return json(res, 200, { ok: true, enabled: false, unlocked: true, csrf: "" });      // no second factor here
+  if (p === "/api/v2/earlier-chats") return json(res, 200, { ok: true, chats: [] });
+  // R19: one earlier chat and one synced record, read by id only (the lists stay empty, so the sidebar and Fleet draw as before): #/earlier/demo-earlier, #/synced/<id>
+  const DEMO_MSGS = [{ role: "user", content: "how should the inbox decide which project a message belongs to" },
+    { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "Read", arguments: { file_path: "notes/routing.md" } }] }, { role: "toolResult", toolCallId: "c1", content: [{ type: "text", text: "(notes)" }] },
+    { role: "assistant", content: [{ type: "text", text: "Use a short description and a few keywords per project. A message that matches one project well goes there; anything unclear waits for you to pick." }] }];
+  if (p === "/api/v2/earlier-chats/demo-earlier") return json(res, 200, { ok: true, chat: { id: "demo-earlier", name: "Inbox routing rules", cwd: "/home/you/projects/notes", model: "claude-opus", at: t0(60 * 24 * 40), messages: DEMO_MSGS, truncated: false } });
+  if (p === "/api/v2/synced/record") return json(res, 200, { ok: true, chat: { deviceId: "desk-pc-01", deviceName: "Desk PC", paired: true, cli: "claude", sid: "4f2a0000-0000-4000-8000-000000000001", name: "Top bar and window buttons", title: "Top bar and window buttons", cwd: "/home/you/projects/demo-app", model: "claude-opus", lastActiveAt: t0(120), ended: false, messages: DEMO_MSGS, truncated: true } });
+  if (p === "/fake/reset" && CAP) { orphans = [{ name: "byx-t9", pid: 7001, id: "t9" }]; return json(res, 200, { ok: true }); }      // a driver checking several widths puts the orphan back
+  if (p.startsWith("/v2/") || p.startsWith("/vendor/") || p.startsWith("/fonts/") || /^\/(icon\.svg|icon-\d+\.png|apple-touch-icon\.png|brand\/[\w.-]+\.svg)$/.test(p)) {
+    const file = path.normalize(path.join(ROOT, p === "/v2/" ? "v2/index.html" : p));
+    if (file.startsWith(ROOT) && fs.existsSync(file) && fs.statSync(file).isFile()) { res.writeHead(200, { "content-type": MIME[path.extname(file)] || "application/octet-stream", "cache-control": "no-store" }); return fs.createReadStream(file).pipe(res); }
+  }
+  res.writeHead(404); res.end("not found");
+});
+// R21 (spec 6.16): BYX_FAKE_EMPTY=1 draws the empty states (no chats, no projects, nothing in Fleet); BYX_FAKE_NOWS=1 refuses the /ws socket, so the
+// "Not connected to the server" banner shows over every screen.
+const EMPTY = process.env.BYX_FAKE_EMPTY === "1";
+if (EMPTY) for (const k of Object.keys(T_)) delete T_[k];
+server.on("upgrade", (req, sock, head) => {
+  const p = new URL(req.url, "http://x").pathname;
+  if (process.env.BYX_FAKE_NOWS === "1" && p === "/ws") { sock.destroy(); return; }
+  if (p === "/ws") ws.handleUpgrade(req, sock, head, (c) => ws.emit("connection", c));
+  else if (p === "/term-ws") ws.handleUpgrade(req, sock, head, (c) => { const screen = DEMO && D.screens[new URL(req.url, "http://x").searchParams.get("id")]; c.send(JSON.stringify({ type: "hello" })); c.send(JSON.stringify({ type: "out", data: screen || "\x1b[2mfake terminal: no process behind this screen\x1b[0m\r\n$ " })); c.on("message", () => {}); });
+  else sock.destroy();
+});
+server.listen(PORT, "127.0.0.1", () => console.log("fake Byx on http://127.0.0.1:" + PORT + "/v2/"));

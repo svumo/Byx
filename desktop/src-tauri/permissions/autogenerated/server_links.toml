@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-server-links"
+description = "Enables the server_links command without any pre-configured scope."
+commands.allow = ["server_links"]
+
+[[permission]]
+identifier = "deny-server-links"
+description = "Denies the server_links command without any pre-configured scope."
+commands.deny = ["server_links"]

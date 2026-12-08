@@ -1,0 +1,8 @@
+# Build inputs made by scripts/assemble.js on the build host, and build output
+node_modules/
+engine-dist/
+node/
+src-tauri/target/
+src-tauri/gen/
+# Made by scripts/assemble.js at every build (scripts/release/notices.js): it carries the bundled packages' copyright lines, which name third-party authors
+THIRD_PARTY_NOTICES.md

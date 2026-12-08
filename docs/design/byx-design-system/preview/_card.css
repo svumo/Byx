@@ -1,0 +1,15 @@
+/* Shared chrome for the preview cards. Not a card itself (no @dsCard header).
+   Tokens come from ../colors_and_type.css; load that first. */
+html, body { margin: 0; }
+body { background: var(--bg-base); color: var(--text-primary); font: var(--type-body-s); -webkit-font-smoothing: antialiased; }
+.card { padding: 20px 24px; box-sizing: border-box; }
+.lbl { font: var(--type-label); letter-spacing: var(--track-wide); text-transform: uppercase; color: var(--text-muted); }
+.mono { font: var(--type-mono-s); color: var(--text-muted); }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.col { display: flex; flex-direction: column; gap: 8px; }
+.grid { display: grid; gap: 12px; }
+.panel { border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-card); }
+.sw { border: 1px solid var(--border-subtle); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
+.sw i { display: block; height: 52px; border-bottom: 1px solid var(--border-subtle); }
+.sw b { display: block; padding: 8px 10px 0; font: 600 12px var(--font-sans); }
+.sw span { display: block; padding: 0 10px 9px; font: var(--type-mono-s); color: var(--text-muted); }

@@ -1,0 +1,7 @@
+{
+  // Type checking of the page's socket layer (npm run typecheck): web/src/lib/socket.js, transport.js and bus.js, typed from src/protocol.ts, the Linked Servers store (machines.js, machinesMock.js), and the bus's type checks
+  // (test/web-types). The rest of web/ is not checked yet: the views build on components.js and lib/*.js, which have no JSDoc types, and give hundreds of errors under checkJs.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "lib": ["es2023", "dom"], "types": [], "checkJs": true },
+  "include": ["web/src/lib/socket.js", "web/src/lib/transport.js", "web/src/lib/bus.js", "web/src/lib/machines.js", "web/src/lib/machinesMock.js", "web/src/lib/features.js", "test/web-types/*.js"]
+}

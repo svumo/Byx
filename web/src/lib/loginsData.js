@@ -1,0 +1,147 @@
+// Settings > Accounts: the words and the small pure helpers behind the screen (tested in node, test/v2-logins-web.test.js). The server checks everything again (v2/account-store.js).
+import { termModel } from "./newChatModels.js";
+import { cliOf } from "./firstRun.js";
+
+/** The three tools an account can be a login of, in the order the add form offers them. */
+export const TOOLS = [
+  { kind: "claude", name: "Claude", full: "Claude Code", install: "Install Claude Code (https://claude.com/claude-code), then restart the server." },
+  { kind: "copilot", name: "GitHub Copilot", full: "GitHub Copilot CLI", install: "Install it with: npm i -g @github/copilot, then restart the server." },
+  { kind: "codex", name: "OpenAI Codex", full: "OpenAI Codex CLI", install: "Install it with: npm i -g @openai/codex, then restart the server." },
+];
+export const toolOf = (kind) => TOOLS.find((t) => t.kind === kind) || TOOLS[0];
+export const toolName = (kind) => toolOf(kind).name;
+
+/**
+ * Settings › Accounts when a tool is not installed on the engine's machine (GET /api/v2/logins tools[kind].found === false; each row's installed says the same).
+ * missing: the kinds to show as one "Not installed" row each (the install command, Copy, Check again; never Sign in). rows: the account rows to list, without the
+ * built-in Copilot and Codex rows of a tool that is not installed (they are only that tool's own default login, so the Not installed row stands for them). An
+ * account the person added for such a tool stays (it can be renamed or removed), with no Sign in until the tool is there.
+ */
+export function splitAccounts(accounts, tools = {}) {
+  const off = (k) => !!(tools && tools[k] && tools[k].found === false);
+  const missing = TOOLS.map((t) => t.kind).filter(off);
+  const rows = (Array.isArray(accounts) ? accounts : []).filter((a) => !(a && a.source === "builtin" && a.kind !== "claude" && (a.installed === false || off(a.kind))));
+  return { rows, missing };
+}
+/** The install command of a tool on the engine's machine (os: "win" | "unix", from GET /api/v2/logins), the CLIs' own official ones (lib/firstRun.js CLIS). */
+export function installCommand(kind, os) {
+  const c = cliOf(kind); return c ? c.install[os === "win" ? "win" : "unix"] : "";
+}
+/** The second line of a tool's Not installed row. */
+export const notInstalledText = (kind, os) => toolOf(kind).full + " is not installed on this computer. Install it in " + ((cliOf(kind) || { where: { win: "a terminal", unix: "a terminal" } }).where[os === "win" ? "win" : "unix"]) + ", then press Check again:";
+
+/** Where an account came from, in words. */
+export const SOURCE = { builtin: "Built in", env: "Set in BYX_ACCOUNTS", file: "Added here" };
+
+/** The CLI's own sign-in command a sign-in terminal runs (src/terminals/agents/*.ts loginArgs; on a Server Codex and Copilot add their device-code flag). */
+export const signInCommand = (kind) => (kind === "codex" ? "codex login" : kind === "copilot" ? "copilot login" : "claude auth login");
+
+/** What to do once the account exists: Sign in opens a terminal that is already running the tool's own sign-in, in this account's folder only. label: the account's name. */
+export function signInSteps(kind, label = "this account") {
+  const who = String(label || "this account");
+  const pick = "sign in with the account you want for " + who + " (not one another profile already uses)";
+  if (kind === "copilot") return ["The Terminal tab opens with Copilot's sign-in already running (" + signInCommand(kind) + ").", "Open the GitHub link it shows (or enter the code it gives on github.com) and " + pick + ".", "When it says you are signed in, the terminal ends: pick " + who + " in New chat."];
+  if (kind === "codex") return ["The Terminal tab opens with Codex's sign-in already running (" + signInCommand(kind) + ").", "Open the ChatGPT link it shows (or enter the device code it gives) and " + pick + ".", "When it says you are signed in, the terminal ends: pick " + who + " in New chat."];
+  return ["The Terminal tab opens with Claude Code's sign-in already running (" + signInCommand(kind) + ").", "Open the link it shows (on this computer it opens by itself), " + pick + ", and paste the code back into the terminal if it asks.", "When it says you are signed in, the terminal ends: pick " + who + " in New chat."];
+}
+
+/** The banner over a sign-in terminal while it runs. */
+export function signInBanner(label, kind) {
+  const who = String(label || "this account");
+  return { title: "Sign in as " + who + ": pick the account you want for " + who + ".",
+    text: "This terminal runs " + signInCommand(kind) + " in " + who + "'s own folder. If you have more than one " + toolName(kind) + " login, choose the one for " + who + " in the browser, not one another profile already uses. The login itself stays in that folder and never passes through this app." };
+}
+
+/** Which login an account holds, in words (Settings › Accounts rows, the found folders). a: { kind, signedIn, who, org, route }. */
+export function identityText(a) {
+  if (!a) return "";
+  if (a.route) return a.route.keySet ? "API key set in this folder" : "No API key in this folder's settings";      // a routed folder (routeText): a key, never a login, and never the key itself
+  if (a.signedIn === false) return "Not signed in yet";
+  if (a.who) return "Signed in as " + a.who + (a.org ? " (" + a.org + ")" : "");
+  if (a.signedIn === true) return a.kind === "codex" ? "Signed in (Codex does not say to whom without opening its token file, so it is not shown)" : "Signed in";
+  return "";
+}
+/**
+ * A Claude folder whose own settings.json sends Claude Code to another endpoint (route: { provider, host, models, keySet } from GET /api/v2/logins, src/accounts/detect.ts
+ * routeOf): { tool, models } for its row, tool the provider's name in place of "Claude Code" ("Z.ai GLM", "Custom endpoint <host>"), models the names its settings list, as one
+ * line ("" when none). null for any other account.
+ */
+export function routeText(a) {
+  const r = a && a.route; if (!r) return null;
+  const models = (Array.isArray(r.models) ? r.models : []).filter((m) => typeof m === "string" && m);
+  return { tool: String(r.provider || "Custom endpoint") + " (through Claude Code)", models: models.length ? "Models: " + models.join(", ") : "" };
+}
+
+/** The warning when two profiles hold the very same login (sameAs: [{ id, label }]), else "". A routed folder never is (it holds a key, not a login). */
+export function sameAsText(a) {
+  if (a && a.route) return "";
+  const others = (a && Array.isArray(a.sameAs) ? a.sameAs : []).map((x) => x && (x.label || x.id)).filter(Boolean);
+  if (!others.length) return "";
+  return "This is the same login as " + others.join(" and ") + (a.who ? " (" + a.who + ")" : "") + ". They share one account and its limits: sign in again and pick a different account for " + (a.label || "this one") + ".";
+}
+
+/**
+ * The banner over a sign-in terminal once it has ended, from the account's row in GET /api/v2/logins (null while it is being read).
+ * { key, kind, title, text, action } like lib/termData.js termBanners (kind "e" error, "need", "i" done, "n" waiting); action "signin" offers Sign in again (only when the
+ * folder really holds no login, or the same login as another account), "start" Start chat, "recheck" Check again.
+ * failed: the list could not be read or has no row for the account: not known, so it is checked again, never a reason to sign in again.
+ */
+export function signInResult(row, label, { failed = false, retrying = false } = {}) {
+  const who = String(label || (row && row.label) || "this account");
+  if (failed) return retrying ? { key: "signin", kind: "n", title: "Checking which login " + who + " signed in to…", text: "", action: "" }
+    : { key: "signin", kind: "n", title: "Could not check which login " + who + " has yet.", text: "Check again, or see Settings › Accounts.", action: "recheck" };
+  if (!row) return { key: "signin", kind: "n", title: "Checking which login " + who + " signed in to…", text: "", action: "" };
+  const others = (Array.isArray(row.sameAs) ? row.sameAs : []).map((x) => x && (x.label || x.id)).filter(Boolean);
+  if (others.length) return { key: "signin", kind: "e", title: "This is the same login as " + others.join(" and ") + ".",
+    text: (row.who ? "Both are signed in as " + row.who + ", so they" : "They") + " share one account and its limits. Sign in again and pick a different account for " + who + ".", action: "signin" };
+  if (row.signedIn === false) return { key: "signin", kind: "need", title: who + " is not signed in.", text: "The sign-in ended before it finished. Sign in again to try once more.", action: "signin" };
+  // a clean login: the engine turns this chat into a normal chat on the account (src/terminals/index.ts convertLogin; the page asks it with Resume); Start chat if it has not
+  return { ...signInReady(who, row.who), action: "start" };
+}
+
+/** The banner over a chat that began as a sign-in and went on as a normal chat once the login was found (info.signedInAt): short, with Hide and a quiet "Wrong account?" link. */
+export function signInReady(label, who) {
+  const name = String(label || "This account");
+  return { key: "ready", kind: "i", title: "You're set up: " + name + " is signed in" + (who ? " as " + who : "") + ".", text: "", action: "hide" };
+}
+/** The same over a chat that is not running (turned into a chat at engine start, or its start failed): Start chat next to Hide. */
+export function signInReadyIdle(label, who) { return { ...signInReady(label, who), action: "start-hide" }; }
+
+// Hide on that banner, per chat, kept in this browser (localStorage) so it stays hidden after a reload. The last 200 chats are remembered.
+const READY_KEY = "byx.signin.readyHidden";
+const defaultStore = () => { try { return globalThis.localStorage || null; } catch { return null; } };
+function hiddenIds(store) { try { const v = JSON.parse((store && store.getItem(READY_KEY)) || "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } }
+export const readyHidden = (id, store = defaultStore()) => hiddenIds(store).includes(String(id));
+export function hideReady(id, store = defaultStore()) {
+  const ids = hiddenIds(store).filter((x) => x !== String(id)); ids.push(String(id));
+  try { if (store) store.setItem(READY_KEY, JSON.stringify(ids.slice(-200))); } catch { /* storage full or off: hidden for this page only */ }
+}
+
+/** The body that adds a folder found on this computer as an account (POST /api/v2/logins). */
+export const adoptBody = (f, label) => ({ op: "adopt", kind: f.kind, folder: f.folder, label: String(label || f.label || "").trim() });
+
+/** The folder a new account gets: ~/.claude-<name> (a guess at the server's short name, for the hint only; the server picks the real one). */
+export function newFolderHint(kind, label) {
+  const s = String(label || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 14) || "name";
+  return "~/." + (kind === "codex" || kind === "copilot" ? kind : "claude") + "-" + s;
+}
+
+/** "" when the add form can be sent, else a sentence. `rows` are the accounts already listed. */
+export function addIssue({ kind, label } = {}, rows = []) {
+  if (!TOOLS.some((t) => t.kind === kind)) return "Pick the tool first.";
+  const l = String(label || "").replace(/\s+/g, " ").trim();
+  if (!l) return "Give the account a name, for example Work.";
+  if (l.length > 40) return "Keep the name to 40 characters.";
+  if (rows.some((r) => r.kind === kind && String(r.label).toLowerCase() === l.toLowerCase())) return "You already have a " + toolName(kind) + " account called " + l + ". Pick another name so you can tell them apart.";
+  return "";
+}
+
+/** The body of the add call. The folder is left out unless one was typed (Byx then makes its own). */
+export function addBody({ kind, label, dir }) { const b = { op: "add", kind, label: String(label || "").trim() }; if (String(dir || "").trim()) b.dir = String(dir).trim(); return b; }
+
+/** The ws message that opens a sign-in terminal for an account (signIn: the CLI's own sign-in command in that account's folder, not a chat): the home folder, no first message. */
+export function signInMessage({ id, kind, label, rid }) {
+  return { type: "v2_term_create", signIn: true, account: id, model: termModel(kind, ""), permissionMode: "default", name: ("Sign in: " + String(label || id)).slice(0, 40), project: "~", rid };
+}
+/** Where that chat opens: its Terminal tab. */
+export const signInHash = (terminalId) => "#/sessions/" + encodeURIComponent(terminalId) + "?tab=term";

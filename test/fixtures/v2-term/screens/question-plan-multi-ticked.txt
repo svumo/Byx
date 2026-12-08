@@ -1,0 +1,36 @@
+
+ ▐▛███▛█   Claude Code v2.1.330
+▝▜██████▀  Sonnet 5.5 with high effort · Claude Pro
+ ▝▝   ▝▝   C:\Users\you\projects\example-app
+
+
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Call the AskUserQuestion tool once with TWO questions: (1) 'Which colour?' header 'Colour' multiSelect false options │
+│ Red (description: warm), Green (description: cool); (2) 'Which toppings?' header 'Toppings' multiSelect true         │
+│ options Cheese (description: a), Ham (description: b), Olives (description: c). After the answers, call ExitPlanMode │
+│ with the plan 'say hello'.                                                                                           │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+┃
+○─ Other 1  ▸
+▍ Colour  ·  Toppings
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Planning: C:\Users\you\.claude\plans\call-the-askuserquestion-tool-example-plan-of-aaaaaaaa-0000-4000-8000-
+000000000001.md
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Colour  ☒ Toppings  ✔ Submit  →
+
+Which toppings?
+
+❯ 1. [✔] Cheese
+         a
+  2. [✔] Ham
+         b
+  3. [ ] Olives
+         c
+  4. [ ] Type something
+     Submit
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

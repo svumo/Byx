@@ -1,0 +1,19 @@
+<!-- @dsCard group="Type" name="Mono and metrics" subtitle="JetBrains Mono for IDs and commands, tabular Inter for big numbers" viewport="700x170" -->
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../colors_and_type.css"><link rel="stylesheet" href="_card.css">
+<style>
+  .metric { font: var(--type-metric); letter-spacing: var(--track-snug); font-variant-numeric: tabular-nums; }
+  .code { font: var(--type-mono); background: var(--surface-sunken); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 10px 14px; color: var(--text-secondary); }
+</style></head>
+<body><div class="card row" style="gap:28px; align-items:flex-start;">
+  <div class="col" style="gap:4px;">
+    <span class="lbl">Online devices</span>
+    <span class="metric">1,284</span>
+    <span class="mono">+12 today</span>
+  </div>
+  <div class="col" style="flex:1; gap:10px;">
+    <span class="lbl">Device and command</span>
+    <div class="code">device 057a2646-5853-499a-966b-6b0a5c7d6d5a</div>
+    <div class="code">Get-WinEvent -LogName System -MaxEvents 20</div>
+  </div>
+</div></body></html>

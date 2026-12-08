@@ -1,0 +1,256 @@
+"use strict";
+// v2 terminal bridge: a structured view of the real Claude Code terminals that terminals.js already owns, over the existing /ws.
+// Contract (stream items, status, ws and HTTP shapes, push): v2/terminal-bridge.README.md. terminals.js only adds a headless screen emulator (t.screen, terms.screenLines) so dialogs can be read exactly; this talks to
+// it through terms.get/list/info/write/submit/create/resume/kill/waitReady, the same object server.js uses.
+//   - transcript: the session file Claude writes, tailed and normalised by src/terminals/transcript/ (only while someone has the terminal open)
+//   - status: from terminals.js (process, busy, needsInput) plus StopFailure, read from the same hook events file
+//   - answers: the permission dialog is a numbered menu on the screen; the bridge reads the numbers there and presses the digit
+// This file is the watchers and their update loop; the parts live in src/terminals/bridge/ (transcript-tail.ts, status.ts, ops.ts, create.ts, images.ts, http.ts),
+// and the v2_term_* messages in v2/term-ws.js.
+const fs = require("fs"), path = require("path"), { execFile } = require("child_process");
+const { scrubEnv } = require("../server/child-env");
+const PLAT = require("../src/platform/index.ts");
+const { isDesktop } = require("../src/profile.ts");      // the desktop profile's worktrees sit under its data folder (src/platform/dirs.ts)
+const { createTail } = require("../server/jsonl-tail");
+const { changeCount, SLOW_MS } = require("../src/lib/file-changes.ts");      // a lazy (timer) update skips the files the OS reported no change to
+const { createScheduler, slotOf } = require("../src/terminals/scheduler.ts");      // the per-terminal work spread over the period, on one timer with the terminals'
+const { failureOf } = require("../server/turn-failure");
+const TR = require("./transcript");
+const ACC = require("../server/accounts");
+const { isInside: inside } = require("../server/paths");        // the one "is this path inside that folder" rule
+const { createTold } = require("./term-attach");
+const OPS = require("./term-ops");
+const { createAttachNotes } = require("./attach-notes");      // what each chat has been told about its attachments, and the notes it is owed
+const { createRestarts } = require("./term-restarts");          // the model and mode chips
+const { spendOf } = require("./term-spend");                 // tokens used and the API-equivalent cost, from the chat's items
+const { loadPrices } = require("../server/prices");
+const { createScreenNeeds } = require("./screen-needs");      // what a terminal is waiting for, read off its screen
+const { modeOfRows } = require("./screen-mode");              // the permission mode Claude Code's footer line shows
+const { createTermWs } = require("./term-ws");                // the v2_term_* ws messages: a handler per type
+const { readTail, scanTitle, movedOnAt } = require("../src/terminals/bridge/transcript-tail.ts");     // the session file, tailed into the chat's items
+const { statusOf, createSummaries } = require("../src/terminals/bridge/status.ts");         // the status and summary the page shows, and web push
+const { createOps } = require("../src/terminals/bridge/ops.ts");                            // send, attach a picture, stop a turn, answer, resume, stop
+const { createCreate, allowedFolder } = require("../src/terminals/bridge/create.ts");       // a new chat, Continue in Claude Code, Carry on in a new chat
+const { createImages } = require("../src/terminals/bridge/images.ts");                      // chat images
+const { createFiles } = require("../src/terminals/bridge/files.ts");                        // files attached to a message (any type), uploaded first
+const { createHttp } = require("../src/terminals/bridge/http.ts");                          // /api/v2/term*
+
+const ID = /^t\d{1,8}$/;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CODES = ["no_such_terminal", "not_running", "bad_request", "busy", "no_prompt", "not_offered", "not_git", "unknown_account", "failed"];
+class BridgeError extends Error { constructor(code, msg) { super(msg || code); this.code = code; } }
+const bad = (msg, code = "bad_request") => new BridgeError(code, msg);
+const HOT_MS = 60000;
+const { screenText, classify, parseDialog, pickOption } = require("./raw-dialog");     // reading a numbered menu out of the raw bytes (the "Switch model?" question)
+
+const gitRun = (args, cwd) => new Promise((resolve, reject) => execFile("git", args, { cwd, timeout: 30000, windowsHide: true, encoding: "utf8", env: scrubEnv(process.env) }, (err, stdout, stderr) => (err ? reject(Object.assign(err, { stderr })) : resolve(String(stdout || "")))));
+
+function createBridge(o) {
+  const { terms, dataDir, projScan = () => [], bcast = () => {}, push = null, log = () => {}, home = "", defaultAccount = () => "", attachments = null, earlierHistory = null, synced = null } = o;     // synced: { read(deviceId, cli, sid, o) } for "Continue here in a new chat" on a synced record (v2/synced.js); attachments: the v2 attach store (a new chat's ticks and what applies to it go in front of its first message)
+  const PRICES = loadPrices(path.join(dataDir, "prices.json"));      // price overrides (prices.js): only a local estimate from the transcript
+  // o.accounts / o.createAccounts: a list, or a function read each time (server.js passes accounts.js's, so a change in Settings is seen at once)
+  const listOf = (v, dflt) => (typeof v === "function" ? v : v ? () => v : dflt);
+  const accounts = listOf(o.accounts, () => ACC.claudeIds()), creatable = listOf(o.createAccounts, accounts), now = o.now || Date.now, pollMs = o.pollMs || 500, interruptMs = o.interruptMs != null ? o.interruptMs : 2000, forceWaitMs = o.forceWaitMs != null ? o.forceWaitMs : interruptMs + 1500;
+  const noteDelayMs = o.noteDelayMs != null ? o.noteDelayMs : 1500, noteHoldMs = o.noteHoldMs != null ? o.noteHoldMs : 6000;   // a note for a chat that just went idle waits this long, so a message the person queued goes first and carries it
+  const formOpts = o.formOpts || {}, formHoldMs = o.formHoldMs != null ? o.formHoldMs : 1500;      // formOpts: pollMs / timeoutMs / typeMs of v2/form-answer.js (a test makes them tiny)
+  const sn = createScreenNeeds({ terms, now, formOpts, formHoldMs, sleep, log, onChange: (w) => setImmediate(() => update(w)), configDirOf: (t) => ACC.configDir(t.account || ACC.defaultId(), home || PLAT.homeDir(process.env) || "") });                  // reads Claude's question forms, plan approval and permission menus off the screen (v2/screen-needs.js)
+  const modelSettleMs = o.modelSettleMs != null ? o.modelSettleMs : 1000, modelDialogMs = o.modelDialogMs != null ? o.modelDialogMs : 6000, restartStopMs = o.restartStopMs || 8000, restartReadyMs = o.restartReadyMs || 30000;
+  const git = o.git || gitRun, wtRoot = o.worktreeRoot || process.env.BYX_WT_ROOT || (isDesktop(process.env) ? PLAT.defaultDirs(process.env).own.worktrees : path.join(home || PLAT.homeDir(process.env) || ".", "byx-worktrees"));
+  const dirExists = o.dirExists || ((p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } });     // a test can say which folders exist
+  const projectOf = (cwd) => { for (const p of projScan()) if (inside(cwd, p.path)) return p.name; return null; };
+
+  const W = new Map();                  // terminal id -> watcher
+  const told = o.told || createTold({ file: dataDir ? path.join(dataDir, "term-attach.json") : null, log });   // what each chat has been told about its attachments (v2/term-attach.js)
+  let timer = null;
+
+  const { summaryOf, pushFor } = createSummaries({ terms, told, sn, projectOf, push, now, log });      // the summary every list shows, and when a change is worth a notification
+  const images = createImages({ dataDir, now, bad });
+  const files = createFiles({ dataDir: dataDir || "", now, bad, log });
+  // ---- watchers: one per terminal terminals.js knows about
+  function watcherFor(id) {
+    let w = W.get(id); if (w) return w;
+    const t = terms.get(id); if (!t) return null;
+    w = { id, cop: ACC.isCopilot(t.account) || ACC.isCodex(t.account), cli: ACC.isCodex(t.account) ? "codex" : ACC.isCopilot(t.account) ? "copilot" : null, subs: new Set(), events: null, failure: null, permMode: null, model: "", norm: null, trFile: null, trOff: 0, partialRead: false, hotUntil: 0,
+      markers: [], title: null, titleAt: 0, titleKey: "", last: null, lastStatus: undefined, lastPushKey: "", lastNeedsOpts: null, needsKey: "",
+      scr: sn.newState() };                                                                                                            // scr: what the screen shows (v2/screen-needs.js)
+    w.image = (buf, type) => images.saveToolImage(id, buf, type);      // a tool's pictures in its transcript: saved next to the pasted ones, served by name (bridge/images.ts)
+    w.hook = (m) => { if (!m || m.type === "out") return; if (m.type === "gone") return dropWatcher(id); setImmediate(() => update(w)); };
+    try { t.subs.add(w.hook); } catch {}
+    W.set(id, w); return w;
+  }
+  function dropWatcher(id) { const w = W.get(id); if (!w) return; try { const t = terms.get(id); if (t) t.subs.delete(w.hook); } catch {} W.delete(id); }
+  const send = (w, fn, msg) => { if (fn(msg) === false) w.subs.delete(fn); };
+  const toSubs = (w, msg) => { for (const fn of [...w.subs]) send(w, fn, msg); };
+
+  // hook events -> failure, permission mode, model (our own read of the events file: terminals.js keeps no failure kind)
+  function readEvents(w, t, lazy = false) {
+    if (!w.events || w.events.file !== t.eventsFile) w.events = createTail(t.eventsFile);
+    const { lines, reset } = w.events.read({ lazy }); if (reset) w.failure = null;
+    for (const l of lines) {
+      let ev; try { ev = JSON.parse(l); } catch { continue; }
+      const k = ev.hook_event_name;
+      if (ev.permission_mode) w.permMode = String(ev.permission_mode);
+      if (k === "ModelChange") { if (ev.model) w.model = String(ev.model); }
+      else if (k === "SessionStart") { w.failure = null; if (ev.model) w.model = String(ev.model); }
+      else if (k === "UserPromptSubmit" || k === "Stop") w.failure = null;
+      else if (k === "StopFailure") w.failure = failureOf(ev);
+    }
+  }
+
+  // The mode shown follows the mode Claude Code is really in: answering a plan with "accept edits" / "bypass permissions" or Shift+Tab in the raw tab changes it without
+  // a restart, and the launch mode in terminals.js would stay behind. The footer line is the truth while it is on the screen (two reads in a row, so a half-painted frame
+  // changes nothing); a hook's permission_mode says the same when there is no emulator. Never while the bridge itself is restarting the terminal for a mode change.
+  function followMode(w, t) {
+    if (w.cop || !t.p || restarts.busy(t.id)) { w.modeSeen = null; return; }
+    const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null, seen = !rows ? null : rows === w.modeRows ? w.modeOf : modeOfRows(rows);      // the same rows (an unchanged screen): the same footer
+    w.modeRows = rows; w.modeOf = seen;
+    let m = null;
+    if (seen) { if (seen === w.modeSeen) m = seen; w.modeSeen = seen; } else { w.modeSeen = null; m = w.permMode; }       // no footer on the screen (a dialog is open, or no emulator): the hook's value
+    if (!m) return;
+    w.permMode = m; if (m !== t.permissionMode && typeof terms.noteMode === "function") terms.noteMode(t.id, m);
+  }
+
+  // ---- transcript tailing (only for terminals someone has open, or asked for in the last minute)
+  const hot = (w) => w.subs.size > 0 || now() < w.hotUntil;
+  function syncTranscript(w, t, lazy = false) {
+    if (!t.transcript) return null;
+    const c = changeCount(t.transcript), at = now();
+    if (lazy && c !== null && c === w.trSeen && w.trFile === t.transcript && w.norm && at - w.trFullAt < SLOW_MS) return { reset: false, changed: [] };
+    w.trSeen = c; w.trFullAt = at;
+    const r = readTail(w, t.transcript); if (!r) return null;
+    if (w.norm && w.norm.title) w.title = w.norm.title;
+    return r;
+  }
+  // A "needs you" card the transcript has gone past (Claude wrote more after it was asked, a prompt went in, the turn ended) is over: the person answered in the
+  // terminal, or the CLI moved on by itself. terminals.js hands a held request back and drops the flag (status.ts settleNeeds), so every client agrees.
+  function settleFromTranscript(w, t) {
+    if (!t.needsInput || !w.norm || typeof terms.settleNeeds !== "function") return;
+    const held = typeof terms.permRequest === "function" ? terms.permRequest(t.id) : null;
+    const since = Number(held ? held.at : t.needsInput.at) || 0, at = movedOnAt(w.norm.items(), since, held ? String(held.tool || "") : "");
+    if (at) terms.settleNeeds(t.id, at);
+  }
+  // Recompute one terminal; tell whoever needs to know (subscribers, everyone for the compact state, web push).
+  function update(w, lazy = false) {
+    const t = terms.get(w.id); if (!t) return dropWatcher(w.id);
+    readEvents(w, t, lazy);
+    try { sn.scan(w, t); } catch (e) { log("terminal bridge: " + w.id + ": screen: " + e.message); }
+    try { followMode(w, t); } catch (e) { log("terminal bridge: " + w.id + ": mode: " + e.message); }
+    let items = [];
+    if (hot(w)) {
+      const r = syncTranscript(w, t, lazy);
+      settleFromTranscript(w, t);
+      if (r && w.subs.size) { if (r.reset) { const snap = snapshotOf(w, 300); toSubs(w, { type: "v2_term_snapshot", id: w.id, summary: summaryOf(w, t), ...snap }); } else items = r.changed; }
+    } else { if (w.norm) { w.norm = null; w.trFile = null; w.trOff = 0; } scanTitle(w, t.transcript, now()); }
+    if (items.length && w.subs.size) toSubs(w, { type: "v2_term_items", id: w.id, upserts: items, stats: statsOf(w) });
+    const s = summaryOf(w, t), json = JSON.stringify(s);
+    if (notes.owes(w.id)) {
+      try { notes.deliver(t, s.status, { send: (text) => serial(t.id, () => terms.submit(t.id, text)), onSent: () => { w.quiet = { turn: (t.turns || 0) + 1, until: now() + notes.QUIET_MS }; setImmediate(() => update(w)); } }); }
+      catch (e) { log("terminal bridge: " + w.id + ": attachment note: " + e.message); }
+    }
+    if (json === w.last) return;
+    const prev = w.last ? JSON.parse(w.last) : null; w.last = json;
+    toSubs(w, { type: "v2_term_status", id: w.id, summary: s });
+    if (!prev || prev.status !== s.status || prev.name !== s.name || prev.project !== s.project || (prev.needs && prev.needs.at) !== (s.needs && s.needs.at) || (prev.failure && prev.failure.at) !== (s.failure && s.failure.at))
+      bcast({ type: "v2_term_state", id: s.id, status: s.status, needs: s.needs, failure: s.failure, name: s.name, project: s.project });
+    if (prev) pushFor(w, prev, s);
+  }
+  // slice / slices: the scheduler's tick (src/terminals/scheduler.ts) updates only the watchers in its slot, and syncs the watcher list on slot 0; a direct tick() does everything
+  function tick(lazy = false, slice = 0, slices = 1) {
+    if (slice === 0) {
+      const ids = new Set(); for (const i of terms.list()) { ids.add(i.id); watcherFor(i.id); }
+      for (const id of [...W.keys()]) if (!ids.has(id)) dropWatcher(id);
+      if (ids.size) notes.forget(ids);                                  // a removed terminal takes its record with it
+    }
+    for (const w of W.values()) { if (slices > 1 && slotOf(w.id, slices) !== slice) continue; try { if (w.subs.size && typeof terms.viewed === "function") terms.viewed(w.id); update(w, lazy); } catch (e) { log("terminal bridge: " + w.id + ": " + e.message); } }      // (viewed: a chat open in a browser is not closed for being idle)
+  }
+  // The terminals' own scheduler when there is one fine enough for pollMs (one timer for both), else one of its own (a test's fake terminals, a very short pollMs)
+  function start() {
+    if (timer) return; notes.seed(); tick();
+    const sched = terms.scheduler && terms.scheduler.sliceMs <= pollMs ? terms.scheduler : createScheduler({ sliceMs: Math.min(100, pollMs), log });
+    timer = sched.add(pollMs, (slice, slices) => tick(true, slice, slices));
+  }
+  function stop() { if (timer) timer(); timer = null; for (const id of [...W.keys()]) dropWatcher(id); }
+
+  // ---- snapshots
+  // What the header and the Context tab show about a chat: the context window, and what the whole session has used and would cost at API prices.
+  function statsOf(w) {
+    const all = TR.mergeMarkers(w.norm ? w.norm.items() : [], w.markers);
+    const ctx = w.cop && w.norm && w.norm.usage ? w.norm.usage() : TR.contextStats(all);
+    return { ...ctx, ...(w.cop ? {} : { spend: spendOf(all, PRICES) }), title: w.title || null, partial: w.partialRead };
+  }
+  function snapshotOf(w, limit) {
+    const t = terms.get(w.id); if (t) syncTranscript(w, t);
+    const all = TR.mergeMarkers(w.norm ? w.norm.items() : [], w.markers), snap = TR.snapshot(all, limit);
+    return { items: snap.items, truncatedBefore: snap.truncatedBefore, stats: statsOf(w) };
+  }
+  function snapshot(id, limit) {
+    const w = watcherFor(id); if (!w) throw bad("no such terminal", "no_such_terminal");
+    w.hotUntil = now() + HOT_MS; update(w);
+    const t = terms.get(id), snap = snapshotOf(w, limit);
+    return { summary: summaryOf(w, t), ...snap };
+  }
+  function summaries() { tick(); return [...W.values()].map((w) => w.last && JSON.parse(w.last)).filter(Boolean); }
+  const bypassOn = () => (o.allowBypass != null ? !!o.allowBypass : terms.allowBypass === true);      // BYX_ALLOW_BYPASS=1 on the terminals (terminals.js); off by default
+  const modeList = () => OPS.modesFor(bypassOn());                                                  // the permission modes the page may offer
+  const accountRows = () => accounts().map((name) => ({ name }));      // the names of the accounts a terminal can be started on (accounts.js); nothing here asks anyone's login status
+
+  // ---- operations. Each returns the ws reply (without rid) or throws a BridgeError.
+  const need = (id, { running = false } = {}) => {
+    if (typeof id !== "string" || !ID.test(id)) throw bad("a terminal id is required");
+    const t = terms.get(id); if (!t) throw bad("no such terminal", "no_such_terminal");
+    if (running && !t.p) throw bad("terminal is not running", "not_running");
+    return { t, w: watcherFor(id) };
+  };
+  // ---- attachments for a running chat: v2/attach-notes.js owns what each chat has been told and the notes it is owed. The bridge keeps what every writer into a terminal
+  // shares: one paste at a time per terminal, in the order they were asked for (notes, messages and first messages all go through serial()).
+  const typingQuietMs = o.typingQuietMs != null ? o.typingQuietMs : 8000;        // after the person's last keystroke in the raw Terminal tab (terminals.js write({ person }) stamps t.lastInputAt)
+  const lockTail = new Map();           // terminal id -> the last queued submit
+  const serial = (id, fn) => { const run = (lockTail.get(id) || Promise.resolve()).catch(() => {}).then(fn); const tail = run.catch(() => {}); lockTail.set(id, tail); tail.then(() => { if (lockTail.get(id) === tail) lockTail.delete(id); }); return run; };
+  const hasConversation = (t) => (t.turns || 0) > 0 || hasTranscript(t);
+  const notes = createAttachNotes({ terms, attachments, told, bcast, log, now, projectOf, hasConversation, typingQuietMs, noteDelayMs, credentialNote: o.credentialNote || null,      // credentialNote(names): Library > Credentials' note (credentials.js chatNote over this machine's list)
+    blocked: (t) => restarts.busy(t.id) || lockTail.has(t.id) });     // something else is typing into the terminal
+  const { isChat, chats, attachmentsChanged, pendingNotes } = notes;
+
+  // ---- the model and mode chips: v2/term-restarts.js. A model is typed into the idle TUI as /model, a mode restarts the terminal with a new launch flag.
+  const hasTranscript = (t) => { try { return !!t.transcript && fs.existsSync(t.transcript); } catch { return false; } };
+  const restarts = createRestarts({ terms, bad, sleep, log, allowBypass: bypassOn, hasTranscript, update: (w) => update(w), modelSettleMs, modelDialogMs, restartStopMs, restartReadyMs,
+    statusNow: (w, t) => statusOf(w, t), watcher: (id) => watcherFor(id), footerMode: (t) => { const rows = typeof terms.screenLines === "function" ? terms.screenLines(t.id) : null; return rows ? modeOfRows(rows) : null; },
+    ...(o.pendTickMs != null ? { pendTickMs: o.pendTickMs } : {}), ...(o.liveStepMs != null ? { liveStepMs: o.liveStepMs } : {}) });
+  // the cap and idle closing (src/terminals/capacity.ts) never close a terminal something here is about to type into
+  if (typeof terms.setQueued === "function") terms.setQueued((id) => lockTail.has(id) || notes.owes(id) || restarts.busy(id));
+  const capacity = () => (typeof terms.capacity === "function" ? terms.capacity() : undefined);      // "N of 4 running"
+  async function opModel(m) { const { t, w } = need(m.id, { running: true }); return restarts.model(t, w, m, statusOf(w, t)); }
+  // Bypass picked while Claude waits on a permission request: the request is allowed first (that is what bypass would have done), then the mode goes in live.
+  async function opMode(m) {
+    const { t, w } = need(m.id); let answered = false;
+    if (m.mode === "bypassPermissions" && t.p && statusOf(w, t) === "needs_you" && OPS.checkMode(m.mode, bypassOn(), t.account).ok) {
+      try { await opAnswer({ id: m.id, choice: "allow_once" }); answered = true; } catch (e) { log("terminal bridge: bypass on " + t.id + " left the question open: " + String((e && e.message) || e).slice(0, 120)); }
+    }
+    return restarts.mode(t, w, { ...m, answered }, statusOf(w, t));
+  }
+  // Put a chat in another project (the sidebar's right-click). The project is kept in the chat's attachment record (v2/term-attach.js), as when it was made, so the
+  // lists, the panel and the project's attachments all follow it; what was already told stays, and the next turn hears about the new project's attachments.
+  function opProject(m) {
+    const { t } = need(m.id), name = typeof m.project === "string" ? m.project.trim() : "";
+    const p = name ? projScan().find((x) => x.name === name) : null;
+    if (name && !p) throw bad("unknown project");
+    const project = p ? p.name : projectOf(terms.info(t).cwd);      // "" puts it back in the project its folder is in
+    const cur = told.get(t.id);
+    told.set(t.id, cur ? { ...cur, project } : { project, keys: [], fresh: true });
+    return { ok: true, project };
+  }
+
+  // ---- the operations on a running chat (src/terminals/bridge/ops.ts) and starting one (create.ts). Each returns the ws reply (without rid) or throws a BridgeError.
+  const { opSend, opAttachImage, opInterrupt, opAnswer, opResume, opStop } = createOps({ terms, sn, notes, restarts, formOpts, now, sleep, interruptMs, forceWaitMs, bad, need, update, serial, images, files });
+  const { opCreate, continueOnce, carryOnce, syncedOnce } = createCreate({ terms, home, projScan, projectOf, attachments, notes, earlierHistory, synced, log, now, bad, git, wtRoot, dirExists, creatable, defaultAccount, accountRows, images, files, serial, watcherFor, update, need, snapshotOf });
+
+  // ---- ws: the v2_term_* messages, one handler per type (v2/term-ws.js, typed against src/protocol.ts). ctx = { reply, login, ws? }; a request's rid is echoed on every direct reply.
+  const { handleWs } = createTermWs({ W, terms, need, snapshot, summaries, capacity, accountRows, modeList, summaryOf, update, now, HOT_MS, opSend, opAttachImage, opInterrupt, opAnswer, opCreate, continueOnce, carryOnce, opResume, opStop, opModel, opMode, opProject, bad, BridgeError, CODES, log });
+
+  // ---- HTTP (mounted by v2/index.js under /api/v2/term*, after the gates; the POST needs writeAllowed): src/terminals/bridge/http.ts
+  const { handleApi } = createHttp({ dataDir, files, hasChat: (id) => !!terms.get(id), summaries, capacity, accountRows, modeList, snapshot, BridgeError });
+
+  return { start, stop, tick, chats, attachmentsChanged, credentialsChanged: notes.credentialsChanged, projectFor: notes.projectFor, pendingNotes, handleWs, handleApi, snapshot, summaries, continueSynced: syncedOnce, _W: W, _told: told, _parseDialog: parseDialog };
+}
+
+module.exports = { createBridge, allowedFolder, parseDialog, pickOption, screenText, failureOf, classify };

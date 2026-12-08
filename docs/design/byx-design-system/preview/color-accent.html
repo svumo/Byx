@@ -1,0 +1,22 @@
+<!-- @dsCard group="Colors" name="The accent" subtitle="The Byx green: #1b8046 on light, #2bd373 on dark; primary buttons, links, the focus ring" viewport="700x230" -->
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../colors_and_type.css"><link rel="stylesheet" href="_card.css">
+<style>
+  .big { width: 112px; height: 112px; border-radius: var(--radius-lg); background: var(--accent); display:flex; align-items:flex-end; padding: 10px; box-sizing:border-box; color: var(--accent-deep); font: var(--type-mono-s); }
+  .use { display:flex; align-items:center; gap:10px; font: 500 13px var(--font-sans); }
+  .dot { width:8px; height:8px; border-radius:50%; background: var(--accent); }
+  .tick { color: var(--accent); font-weight: 700; }
+  .ring { width:16px; height:16px; border-radius:50%; border:2px solid var(--accent); box-sizing:border-box; }
+  .approve { padding: 6px 14px; border-radius: var(--radius-sm); background: var(--accent); border: 0; color: var(--accent-deep); font: 600 12.5px var(--font-sans); }
+</style></head>
+<body><div class="card row" style="gap:28px; align-items:flex-start;">
+  <div class="big">--accent</div>
+  <div class="col" style="gap:12px; flex:1;">
+    <div class="lbl">Where it appears</div>
+    <div class="use"><span class="dot"></span> Selection and the running dot</div>
+    <div class="use"><span class="tick">&#10003;</span> Completed steps and ticks</div>
+    <div class="use"><span class="ring"></span> Focus ring and links (--accent-strong)</div>
+    <div class="use"><span class="approve">Approve</span> Primary buttons, accent-filled</div>
+    <div class="mono" style="margin-top:6px;">Status colours never come from the accent. --accent-tint is the pale wash under a selected or running row.</div>
+  </div>
+</div></body></html>

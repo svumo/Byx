@@ -1,0 +1,80 @@
+/* Memory (spec 6.8, concept #memory; R16 rewrite; ui/claudeMemory.js). Three columns from 1100 px: projects (a square in the project colour, counts),
+   the notes (title, one line, when), the editor card (title, project tag, History, Save). Below 1100 px they stack: the projects become one row that
+   scrolls sideways, then the list, then the editor. Reuses .hd, .card, .det, .det-h, .editor, .popa, .fl, .lib-msg and .banner. */
+.page.memory { min-width: 0; }
+.mm-head { flex: none; }
+.mm-q { width: 200px; max-width: 100%; height: 32px; }
+.mm-tabs { min-width: 0; max-width: 100%; overflow-x: auto; }
+.mm-tabs .seg { flex-wrap: nowrap; }
+.mm-tabs .seg button { white-space: nowrap; }
+.mm-main { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 20px 28px; display: grid; gap: 12px; align-content: start; }
+.mm-cols { display: grid; grid-template-columns: 220px minmax(0, 1fr) minmax(0, 1.2fr); gap: 12px; align-items: start; min-width: 0; }
+
+/* projects */
+.mm-hubs { display: grid; gap: 2px; padding: 6px; min-width: 0; }
+.mm-hub { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 10px; border: 0; border-radius: var(--r-s); background: none;
+  color: var(--tx2); font: inherit; font-size: 13px; text-align: left; cursor: pointer; min-width: 0; }
+.mm-hub:hover { background: var(--bg2); }
+.mm-hub.on { background: var(--bg3); color: var(--tx); }
+.mm-hub:focus-visible, .mm-note:focus-visible { outline: 2px solid var(--accl); outline-offset: -2px; }
+.mm-hub b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mm-hub span { font-size: 12px; color: var(--tx3); font-variant-numeric: tabular-nums; }
+.mm-sq { width: 10px; height: 10px; border-radius: 3px; display: block; }
+
+/* notes */
+.mm-notes { display: grid; gap: 8px; min-width: 0; }
+.mm-colh { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; }
+.mm-colh b { font-size: 13px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-list { display: grid; }
+.mm-note { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 14px; border: 0; border-top: 1px solid var(--line); background: none;
+  color: var(--tx); font: var(--t-row); text-align: left; cursor: pointer; width: 100%; min-width: 0; }
+.mm-note:first-child { border-top: 0; }
+.mm-note:hover { background: var(--bg2); }
+.mm-note.on { background: var(--bg2); }
+.mm-nt { min-width: 0; display: grid; gap: 1px; }
+.mm-nt b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-nt small { color: var(--tx3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-when { font-size: 11.5px; white-space: nowrap; }
+.mm-empty { margin: 0; padding: 12px 14px; color: var(--tx3); font-size: 12.5px; }
+
+/* the editor column */
+.mm-ed { display: grid; gap: 12px; min-width: 0; }
+.mm-edcard .det-h b { font-size: 14px; }
+.mm-text { box-sizing: border-box; width: 100%; min-height: 240px; height: 46vh; resize: vertical; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-m);
+  background: var(--bg0); color: var(--tx); font: 12.5px/1.7 var(--mono); tab-size: 2; }
+.mm-text:focus { outline: 2px solid var(--accl); outline-offset: 1px; }
+.mm-meta { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.mm-small { font-size: 12px; }
+.mm-acts .grow { flex: 1 1 auto; }
+.mm-conflict .banner { border-radius: var(--r-m); flex-wrap: wrap; }
+.mm-pick { color: var(--tx3); }
+.mm-extra { display: grid; }
+
+/* History */
+.mm-hrow.on { background: var(--bg2); }
+.mm-hb { display: inline-flex; gap: 6px; }
+.mm-diff { min-height: 0; }
+.mm-dl { display: block; }
+.mm-dm { display: inline-block; width: 1.4em; color: var(--tx3); }
+.mm-dl.del { background: var(--errbg); color: var(--err); text-decoration: line-through; }
+.mm-dl.add { background: color-mix(in srgb, var(--live) 14%, transparent); color: var(--live); }
+.mm-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@media (max-width: 1099px) {
+  .mm-cols { grid-template-columns: minmax(0, 1fr); }
+  .mm-hubs { display: flex; gap: 6px; overflow-x: auto; padding: 6px; }
+  .mm-hub { flex: none; grid-template-columns: 10px auto auto; max-width: 240px; }
+  .mm-cols:not(.has-note) .mm-ed--none { display: none; }
+}
+@media (max-width: 899px) {
+  .mm-main { padding: 14px 14px 24px; }
+  .mm-q { width: 100%; height: 44px; }
+  .mm-hub, .mm-note, .mm-colh .btn, .mm-hb .btn, .mm-conflict .btn, .mm-meta .linkbtn { min-height: 44px; }
+  .mm-text { font-size: 14px; height: 50vh; }
+  .hd .acts:has(.mm-q) { width: 100%; flex-wrap: nowrap; }
+  .mm-q { flex: 1 1 auto; width: auto; min-width: 0; }
+}
+
+/* Library > Credentials in a note (ui/claudeMemory.js): its "credential: <name>" links, and the warning when a line looks like it holds a value */
+.mm-creds { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.mm-secret { margin-top: 6px; }

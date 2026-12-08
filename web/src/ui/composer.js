@@ -1,0 +1,197 @@
+// Composer [.comp, spec 5.6 item 12]: one bordered box with the images strip (up to 4 pasted / attached pictures, shrunk to JPEG), the file chips (any other
+// file, uploaded at once with its progress, lib/fileAttach.js), the growing text box and one row: "+ Attach", "@", "/", the context chips (Agent | Plan,
+// model, permissions or account: drawn by the screen into chipsEl), the hint and Send.
+// Files come in four ways: "+ Attach" > "Photo or file…" (and "Take a photo" on a touch screen), a paste (a screenshot, or a file copied in Explorer / Finder),
+// a drop on the box or on the chat around it (dropOn; the box lights up while files are dragged over), and a picture pasted on the page (app.js).
+// Enter sends, Shift+Enter adds a line, Alt+Enter queues a follow-up while the agent is running (the server delivers it at the next pause); the hint (only while running) says
+// which applies now. The @ and / menus open above the box (mention.js, slash.js). On a phone and in a split window the mini form [.comp.mini] keeps
+// "+", the text, the chips and Send (composer.css).
+import { h } from "../lib/dom.js";
+import { icon } from "../lib/icons.js";
+import { menu } from "../components.js";
+import { attachMention } from "./mention.js";
+import { attachSlash } from "./slash.js";
+import { lightboxClick } from "./lightbox.js";
+import { FILE_MIME, atPath } from "../lib/filesView.js";
+import { MAX_IMAGES, shrink } from "../lib/imageShrink.js";
+import { MAX_FILES, LIMIT_WORDS, sizeWords, isPicture, fileProblem, filesOf, dragHasFiles, uploadFile, removeUpload } from "../lib/fileAttach.js";
+
+/** composer element -> its addFiles(list): a picture or file pasted on the page (outside any field) is handed to the chat on screen (app.js). */
+export const composerFiles = new WeakMap();
+
+/** The hint beside Send (concept). Build choice: "Enter sends" is what everyone expects, so it is not said; Alt+Enter queuing a follow-up is not obvious, so that one shows while the agent runs. */
+export const hintText = (running) => (running ? "Alt+Enter queues" : "");
+
+let attachOpener = null;          // (session, tab, project) => opens the Attach sheet (ui/attachPicker.js); set once by app.js
+export const setAttachOpener = (fn) => { attachOpener = fn; };
+
+/** A touch screen (a phone, a tablet): the Attach menu also offers the camera. */
+const touch = () => !!(globalThis.matchMedia && globalThis.matchMedia("(pointer: coarse)").matches);
+
+/**
+ * opts: { placeholder, hero, onSend({text, images, files, followUp}), onFlash(kind, text), slashTool () => tool, attachTo () => { session?, project? } | null,
+ *   uploadTo () => "t<N>" | "new" | null, noFilesWhy () => string }
+ * attachTo: what the Attach sheet attaches to (the chat, or on New chat the picked project); without it "+ Attach" offers pictures and files only.
+ * uploadTo: where a file goes (the chat's id, "new" on New chat); null = files can't go here (a Linked Server), and noFilesWhy() says why in plain words.
+ * onSend's files: the ids of the uploaded files (lib/fileAttach.js), in the order they were added.
+ * Returns { el, chipsEl, focus, setRunning, setBusy, getText, setText, clear, dropFiles, dropOn, hasContent, insertText, menus }.
+ */
+export function createComposer({ placeholder, hero, onSend, onFlash, slashTool = null, attachTo = null, atButton = false, uploadTo = null, noFilesWhy = null, net = undefined }) {      // net: where files upload (lib/net.js; a chat on a Linked Server uploads there)
+  /** @type {{ key: number, name: string, size: number, state: "up" | "ok" | "err", pct: number, id: string, error: string, abort: () => void, el?: any, bar?: any, meta?: any }[]} */
+  let files = [];
+  let images = [], running = false, seq = 0;
+  const canFiles = () => !!(uploadTo && uploadTo());
+  const whyNot = () => (noFilesWhy && noFilesWhy()) || "Files can't be attached here. Pictures can.";
+  const flash = (k, t) => { if (onFlash) onFlash(k, t); };
+  const ta = h("textarea", { class: "ta", name: "message", rows: hero ? 4 : 1, placeholder, "aria-label": "Message" });
+  const previews = h("div", { class: "previews imgs", "aria-label": "Pictures to send" });
+  const fileRow = h("div", { class: "fchips", role: "list", "aria-label": "Files to send" });
+  const chipsEl = h("div", { class: "chips" });
+  const file = h("input", { type: "file", name: "files", multiple: true, hidden: true, tabindex: "-1", "aria-hidden": "true" });
+  const cam = h("input", { type: "file", name: "photo", accept: "image/*", capture: "environment", hidden: true, tabindex: "-1", "aria-hidden": "true" });
+  const attach = h("button", { class: "btn ghost c-att", type: "button", "aria-label": "Attach", "aria-haspopup": "menu",
+    title: attachTo ? "Attach skills, memory, projects, photos or files" : "Attach photos or files (or paste or drop them)", onClick: (e) => openAttach(e.currentTarget) },
+    h("span", { "aria-hidden": "true" }, "+"), h("span", { class: "c-attl" }, " Attach"));
+  const atBtn = slashTool || atButton ? h("button", { class: "btn ghost c-at", type: "button", "aria-label": "Mention a project, skill, host or agent", title: "Mention (@)", onClick: () => mention.open() }, "@") : null;      // the @ and / buttons are a chat's (concept); New chat asks for @ too (atButton, concept #new); typing @ opens the menu everywhere
+  const slBtn = slashTool ? h("button", { class: "btn ghost c-sl", type: "button", "aria-label": "Commands", title: "Commands (/)", onClick: () => slash && slash.open() }, "/") : null;
+  const hint = h("span", { class: "chint" }, hintText(false));
+  const send = h("button", { class: "send sendbtn", type: "button", "aria-label": "Send", title: "Send" }, icon("send", 16));
+  const dropNote = h("div", { class: "cdrop", "aria-hidden": "true" }, icon("clip", 16), h("span", null, "Drop to attach"), h("small", null, LIMIT_WORDS));
+  const el = h("div", { class: "composer comp" + (hero ? " composer--hero" : "") }, previews, fileRow, ta, h("div", { class: "cbar" }, attach, atBtn, slBtn, chipsEl, hint, send), file, cam, dropNote);
+
+  // "+ Attach": the Attach sheet (where there is one), photos and files (any type, up to 25 MB; or pictures only where files can't go, and the menu says why),
+  // and the camera on a touch screen. With nothing but "Photo or file…" to offer, the picker opens at once.
+  function openAttach(anchor) {
+    const sheet = !!(attachTo && attachOpener && attachTo()), fileOk = canFiles(), camera = touch();
+    file.accept = fileOk ? "" : "image/png,image/jpeg,image/webp,image/gif";
+    if (!sheet && !camera && fileOk) { file.click(); return; }
+    const items = [];
+    if (sheet) items.push({ label: "Skills, memory, projects…", value: "sheet", hint: "Attach to this chat" });
+    items.push(fileOk ? { label: "Photo or file…", value: "file", hint: LIMIT_WORDS } : { label: "Picture…", value: "file", hint: "Or paste one" });
+    if (camera) items.push({ label: "Take a photo", value: "camera", hint: "With the camera" });
+    if (!fileOk) items.push({ note: whyNot() });
+    menu(anchor, items, (it) => {
+      if (it.value === "file") { file.click(); return; }
+      if (it.value === "camera") { cam.click(); return; }
+      const a = attachTo() || {};
+      attachOpener(a.session || null, null, a.project || null);
+    });
+  }
+
+  const grow = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, hero ? 320 : 180) + "px"; };
+  const drawPreviews = () => {
+    previews.textContent = ""; previews.hidden = !images.length;
+    images.forEach((p, i) => previews.append(h("div", { class: "pv" }, h("button", { type: "button", class: "pvo", "aria-label": "View attachment " + (i + 1) + " full size", onClick: lightboxClick("data:" + p.mimeType + ";base64," + p.data, "attachment " + (i + 1)) }, h("img", { src: "data:" + p.mimeType + ";base64," + p.data, alt: "attachment " + (i + 1) })),
+      h("button", { type: "button", class: "pvx", "aria-label": "Remove image", onClick: () => { images.splice(i, 1); drawPreviews(); } }, icon("x", 12)))));
+  };
+  // One chip per file: its name, then its size, the upload's progress or why it failed (red), and a ✕ that stops the upload or deletes the uploaded copy.
+  const metaText = (f) => (f.state === "up" ? (f.pct >= 1 ? "Saving…" : "Uploading " + Math.round(f.pct * 100) + "%") : f.state === "err" ? f.error : sizeWords(f.size));
+  const pending = () => files.some((f) => f.state === "up");
+  function paint(f) {
+    if (!f.el) return;
+    f.el.className = "fchip" + (f.state === "up" ? " is-up" : f.state === "err" ? " is-err" : "");
+    f.meta.textContent = metaText(f); f.el.title = f.state === "err" ? f.name + ": " + f.error : f.name; f.bar.style.width = (f.state === "up" ? Math.round(f.pct * 100) : 100) + "%";
+    hint.textContent = pending() ? "Uploading…" : hintText(running);
+  }
+  function drawFiles() {
+    fileRow.textContent = ""; fileRow.hidden = !files.length;
+    for (const f of files) {
+      f.meta = h("small", { class: "fchip-m" }); f.bar = h("i", { class: "fchip-bar", "aria-hidden": "true" });
+      f.el = h("div", { class: "fchip", role: "listitem", title: f.name },
+        h("span", { class: "fchip-ic", "aria-hidden": "true" }, icon("file", 14)),
+        h("span", { class: "fchip-t" }, h("b", { class: "fchip-n" }, f.name), f.meta),
+        f.bar,
+        h("button", { type: "button", class: "fchip-x", "aria-label": "Remove " + f.name, title: "Remove", onClick: () => removeFile(f) }, icon("x", 12)));
+      paint(f); fileRow.append(f.el);
+    }
+    if (files.length) fileRow.append(h("span", { class: "fchips-note" }, LIMIT_WORDS));
+    hint.textContent = pending() ? "Uploading…" : hintText(running);
+  }
+  function removeFile(f) {
+    const i = files.indexOf(f); if (i < 0) return;
+    files.splice(i, 1);
+    if (f.state === "up") f.abort(); else if (f.state === "ok" && f.id) removeUpload(f.id, net);
+    drawFiles(); ta.focus();
+  }
+  function addFile(f) {
+    const chat = uploadTo ? uploadTo() : null;
+    if (!chat) { flash("err", whyNot()); return; }
+    if (files.length >= MAX_FILES) { flash("err", "Up to " + MAX_FILES + " files a message. Send these first, then add more."); return; }
+    const it = { key: ++seq, name: String((f && f.name) || "file"), size: (f && f.size) || 0, state: /** @type {"up" | "ok" | "err"} */ ("up"), pct: 0, id: "", error: "", abort: () => {} };
+    const why = fileProblem(f);
+    files.push(it);
+    if (why) { it.state = "err"; it.error = why.startsWith(it.name + " is ") ? why.slice(it.name.length + 4) : why; flash("err", why); return; }      // the chip already names the file: "30 MB. Files can be up to 25 MB."
+    const u = uploadFile(chat, f, (p) => { it.pct = p; paint(it); }, net);
+    it.abort = u.abort;
+    u.done.then((r) => {
+      if (!files.includes(it)) { if (r.ok) removeUpload(r.file.id, net); return; }      // removed while it was uploading: the copy that arrived anyway is deleted
+      if (r.ok) { it.state = "ok"; it.id = r.file.id; it.size = r.file.size || it.size; } else { it.state = "err"; it.error = r.error; flash("err", r.error); }
+      paint(it);
+    });
+  }
+  async function addFiles(list) {
+    const all = [...(list || [])].filter(Boolean); if (!all.length) return;
+    for (const f of all) {
+      if (isPicture(f) && images.length < MAX_IMAGES) { try { images.push(await shrink(f)); continue; } catch { /* not readable as a picture here: it goes as a file */ } }
+      if (isPicture(f) && !canFiles()) { flash("err", "Up to " + MAX_IMAGES + " pictures a message."); continue; }
+      addFile(f);
+    }
+    drawPreviews(); drawFiles(); ta.focus();
+  }
+  const hasContent = () => !!(ta.value.trim() || images.length || files.some((f) => f.state === "ok"));
+  const submit = () => {
+    if (pending()) { flash("", "Wait for the upload to finish, then send."); return; }
+    if (files.some((f) => f.state === "err")) { flash("err", "A file was not attached (marked in red). Remove it, then send."); return; }
+    if (!hasContent()) return;
+    onSend({ text: ta.value.trim(), images: images.map((p) => ({ data: p.data, mimeType: p.mimeType })), files: files.map((f) => f.id), followUp: running });
+  };
+
+  ta.addEventListener("input", grow);
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+  });
+  // A paste with files in it (a screenshot, a file copied in Explorer or Finder) attaches them; a paste of text stays text.
+  ta.addEventListener("paste", (e) => { const f = filesOf(e.clipboardData); if (f.length) { e.preventDefault(); addFiles(f); } });
+  // A row dragged out of the Files tab carries its relative path: it becomes @path in the text. Files dragged from the desktop are attached; the box lights up
+  // while they are over it or over the chat around it (dropOn). Drag events give no "left for good", so the light goes out a moment after the last dragover.
+  const insertText = (t) => { const s = ta.selectionStart == null ? ta.value.length : ta.selectionStart, e2 = ta.selectionEnd == null ? s : ta.selectionEnd; ta.value = ta.value.slice(0, s) + t + ta.value.slice(e2); ta.selectionStart = ta.selectionEnd = s + t.length; grow(); ta.focus(); };
+  let dropT = 0;
+  const unlit = () => { clearTimeout(dropT); el.classList.remove("is-drop"); };
+  const lit = () => { el.classList.add("is-drop"); clearTimeout(dropT); dropT = setTimeout(unlit, 250); };
+  function dropOn(target) {
+    target.addEventListener("dragover", (e) => {
+      if (e.defaultPrevented) return;
+      const dt = e.dataTransfer, t = [...(dt ? dt.types : [])];
+      if (dragHasFiles(dt)) { e.preventDefault(); if (dt) dt.dropEffect = "copy"; lit(); } else if (t.includes(FILE_MIME)) e.preventDefault();
+    });
+    target.addEventListener("drop", (e) => {
+      if (e.defaultPrevented) return;      // the box under the pointer took it already
+      unlit();
+      const dt = e.dataTransfer, rel = dt && dt.getData(FILE_MIME);
+      if (rel) { e.preventDefault(); insertText(atPath(rel)); return; }
+      const f = filesOf(dt); if (f.length) { e.preventDefault(); addFiles(f); }
+    });
+  }
+  dropOn(el);
+  file.addEventListener("change", () => { addFiles(file.files); file.value = ""; });
+  cam.addEventListener("change", () => { addFiles(cam.files); cam.value = ""; });
+  send.addEventListener("click", submit);
+  previews.hidden = true; fileRow.hidden = true;
+  const mention = attachMention(ta);   // the @ menu (Projects, Skills, SSH hosts, Agents, Prompts)
+  const slash = slashTool ? attachSlash(ta, slashTool) : null;   // the / menu of the commands and skills (a chat's composer and New chat's pass slashTool)
+  composerFiles.set(el, addFiles);
+
+  return {
+    el, chipsEl, addFiles, dropOn,
+    focus: () => ta.focus(),
+    setPlaceholder: (t) => { ta.placeholder = t; },
+    getText: () => ta.value, setText(t) { ta.value = t || ""; grow(); },
+    hasContent, insertText,
+    menus: { mention, slash },
+    clear() { ta.value = ""; images = []; files = []; drawPreviews(); drawFiles(); grow(); },
+    /** Another chat is opened in this box: files uploaded for the last one can't go to it, so their chips go (uploads stopped, copies deleted). */
+    dropFiles() { for (const f of files.slice()) removeFile(f); },
+    setBusy(b) { send.disabled = !!b; send.classList.toggle("is-busy", !!b); },      // a start is waiting for the server: the button is off, the text stays
+    setRunning(r) { running = !!r; send.title = running ? "Queue as a follow-up" : "Send"; send.setAttribute("aria-label", send.title); hint.textContent = pending() ? "Uploading…" : hintText(running); },
+  };
+}

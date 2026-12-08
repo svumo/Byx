@@ -1,0 +1,88 @@
+// Queued follow-ups for terminal chats (pure, unit-tested in node). A message typed while Claude is working is kept here and sent with v2_term_send
+// when the turn is over (the terminal reports "idle": the Stop hook fired). The queue lives in the page (it survives the chat view redrawing and
+// switching to another chat and back, not a page reload) and is keyed by terminal id.
+//
+// Rules, so nothing is lost and nothing is sent twice:
+//   - one message at a time, in order; an item is marked `sending` before the request goes out and removed only when the server acknowledged it
+//   - a send that fails keeps the item (with its error) and blocks the ones behind it until the person retries or cancels it: no automatic retry loop
+//   - after a send nothing else goes out until Claude has been seen working (the turn started) or `settleMs` has passed, because the status
+//     still reads "idle" for a moment after a message was accepted
+//   - nothing goes out while the terminal cannot take a message (it is working, waiting for an answer, starting or stopped; idle and failed can), while
+//     the server is otherwise busy with it (`held`), or while paused
+//   - Stop pauses the queue (the person just aborted: nothing queued goes out until they press Send now or Clear); sending a new message while paused
+//     goes straight out and un-pauses; Clear and cancelling the last message also end the pause
+//   - the queue is drained by the open chat only (a queued message waits while another chat is open; the page says so)
+export const MAX_QUEUED = 10;
+/** Statuses a message can go into: the turn is over (idle) or it ended in a failure such as a rate limit (failed). Running, needs_you, starting and stopped cannot take one. */
+const READY = ["idle", "failed"];
+export const canTakeMessage = (status) => READY.includes(status);
+
+export function createFollowQueue({ now = Date.now, settleMs = 3000 } = {}) {
+  const Q = new Map();
+  const S = new Map();                                    // id -> { at, saw }: the last send, kept even when the queue is empty again (the next message must still wait)
+  const q = (id) => { let x = Q.get(id); if (!x) { x = { items: [], paused: false, seq: 0 }; Q.set(id, x); } return x; };
+  const drop = (id) => { const x = Q.get(id); if (x && !x.items.length) Q.delete(id); };     // an empty queue is no queue: it cannot stay paused
+  return {
+    /** -> { ok: true, item } or { ok: false, error }. images: the composer's [{ data, mimeType }]; files: the ids of its uploaded files (lib/fileAttach.js). */
+    add(id, { text = "", images = [], files = [] } = {}) {
+      text = String(text || "").trim(); images = Array.isArray(images) ? images : []; files = Array.isArray(files) ? files.filter((f) => typeof f === "string" && f) : [];
+      if (!text && !images.length && !files.length) return { ok: false, error: "nothing to queue" };
+      const x = q(id); if (x.items.length >= MAX_QUEUED) { drop(id); return { ok: false, error: "The queue is full (" + MAX_QUEUED + " messages). Cancel one first." }; }
+      const item = { qid: id + "#" + ++x.seq + "-" + now().toString(36), text, images, files, at: now(), sending: false, error: "" };
+      x.items.push(item); return { ok: true, item };
+    },
+    list: (id) => (Q.has(id) ? Q.get(id).items.slice() : []),
+    ids: () => [...Q.keys()],
+    size: (id) => (Q.has(id) ? Q.get(id).items.length : 0),
+    /** Remove one queued message (a message that is being sent right now cannot be cancelled: it is already on its way). */
+    cancel(id, qid) {
+      const x = Q.get(id); if (!x) return false;
+      const i = x.items.findIndex((it) => it.qid === qid); if (i < 0 || x.items[i].sending) return false;
+      x.items.splice(i, 1); drop(id); return true;
+    },
+    clear(id) { const x = Q.get(id); if (!x) return 0; const keep = x.items.filter((it) => it.sending), n = x.items.length - keep.length; x.items = keep; x.paused = false; drop(id); return n; },
+    pause(id) { const x = Q.get(id); if (x && x.items.length) x.paused = true; },     // only a queue with something in it can be paused
+    resume(id) { const x = Q.get(id); if (x) { x.paused = false; x.items.forEach((it) => { it.error = ""; }); drop(id); } },
+    isPaused: (id) => !!(Q.get(id) && Q.get(id).paused),
+    /** Call with every status the page learns about this terminal: seeing it work ends the post-send wait. */
+    noteStatus(id, status) { const s = S.get(id); if (s && status === "running") s.saw = true; },
+    /**
+     * The message to send now, or null. ctx: { status, held (the server is busy with the terminal) }. The caller must call begin() before it sends.
+     * An item with an error blocks the queue until resume() (the person's retry).
+     */
+    next(id, { status, held = false } = {}) {
+      const x = Q.get(id); if (!x || !x.items.length || x.paused || held || !READY.includes(status)) return null;
+      if (x.items.some((it) => it.sending)) return null;
+      const s = S.get(id); if (s && !s.saw && now() - s.at < settleMs) return null;
+      const it = x.items[0]; return it.error ? null : it;
+    },
+    /**
+     * "Send now": the chosen message goes out at once whatever Claude is doing (the server interrupts first), ahead of the others, and a pause (Stop) ends. null while the
+     * server holds the terminal (held), while another message is in flight, or when there is no such message. The caller must call begin() before it sends.
+     */
+    sendNow(id, qid, { held = false } = {}) {
+      const x = Q.get(id); if (!x || held || x.items.some((i) => i.sending)) return null;
+      const i = x.items.findIndex((it) => it.qid === qid); if (i < 0) return null;
+      const [it] = x.items.splice(i, 1); x.items.unshift(it); x.paused = false; it.error = ""; return it;
+    },
+    begin(id, qid) { const x = Q.get(id), it = x && x.items.find((i) => i.qid === qid); if (!it || it.sending) return false; it.sending = true; it.error = ""; S.set(id, { at: now(), saw: false }); return true; },
+    /** The server acknowledged it: gone for good (it can never be sent again). */
+    done(id, qid) { const x = Q.get(id); if (!x) return false; const i = x.items.findIndex((it) => it.qid === qid); if (i < 0) return false; x.items.splice(i, 1); drop(id); return true; },
+    /** The server said "busy" (something like a restart is working on the terminal): keep the item, no error, and try again after the settle time. */
+    defer(id, qid) { const x = Q.get(id), it = x && x.items.find((i) => i.qid === qid); if (!it) return false; it.sending = false; S.set(id, { at: now(), saw: false }); return true; },
+    /** The send failed: keep it, say why, and stop the queue behind it. */
+    fail(id, qid, error) { const x = Q.get(id), it = x && x.items.find((i) => i.qid === qid); if (!it) return false; it.sending = false; it.error = String(error || "the message was not sent").slice(0, 200); S.delete(id); return true; },
+    /** Forget the queues of terminals that no longer exist. */
+    prune(liveIds) { const ok = new Set(liveIds); for (const id of [...Q.keys(), ...S.keys()]) if (!ok.has(id)) { Q.delete(id); S.delete(id); } },
+  };
+}
+
+/** Why the queue is not sending now, in words for the person ("" when it is just waiting for Claude to finish). */
+export function queueHint({ status, held, paused, error }) {
+  if (paused) return "Paused because you stopped Claude.";
+  if (error) return "This message was not sent: " + error;
+  if (status === "stopped") return "The terminal is stopped. Resume it and the queued messages are sent.";
+  if (status === "needs_you") return "Waiting for your answer above.";
+  if (held) return "Held while the account limit is handled.";
+  return "Sent when Claude finishes, while this chat is open.";
+}

@@ -1,0 +1,10 @@
+/* States: the placeholder page, empty states, page banners. Moved unchanged from app.css and screens.css (R3). */
+.soon { max-width: 460px; margin: 60px auto; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.soon h1 { margin: 0; font-size: 22px; }
+.soon p { margin: 0; color: var(--tx2); line-height: 1.55; }
+.soon-s { color: var(--tx3) !important; }
+.soon-i { width: 56px; height: 56px; border-radius: 16px; background: var(--bg2); color: var(--tx2); display: flex; align-items: center; justify-content: center; }
+.empty { max-width: 460px; margin: 48px auto; padding: 0 16px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--tx2); }
+.empty b { color: var(--tx); font-size: 15px; font-weight: 600; }
+.empty p { margin: 0; line-height: 1.55; }
+.banner { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; margin-bottom: 14px; border-radius: var(--r-m); background: var(--bg2); font-size: 13px; color: var(--tx2); }

@@ -1,0 +1,76 @@
+# Byx and the terms of the tools it runs
+
+**This is not legal advice.** The author is not a lawyer. This page explains, in plain words, how Byx is designed with respect to Anthropic's published terms, and which passages you should read yourself. The terms change. Check the current versions before you rely on anything here. You are responsible for your own compliance.
+
+Byx is unofficial. It is not affiliated with, endorsed by or sponsored by Anthropic, GitHub or OpenAI. The sections below are about Anthropic's terms, because Claude Code is what Byx was built for; [GitHub Copilot and OpenAI Codex](#github-copilot-and-openai-codex) have a section of their own at the end.
+
+## What Byx does
+
+- It starts the official, unmodified `claude` command line tool that **you** installed and signed in to, inside a pseudo-terminal on your own computer (Windows, Linux or macOS).
+- It shows that terminal in a browser, so you can use your own session from your own devices, over your own private network (Tailscale).
+- It lists Claude Code sessions that are already running on the machine (started outside Byx) and lets you attach to them.
+- It shows files read-only, lists the SSH hosts you configured, and sends push notifications to your own devices.
+- It has a live browser tab: a Chrome or Edge on your machine that the agent in **your** terminal can drive (through a small MCP server that Byx adds to that terminal) while you watch, and that you can take over. It runs signed out and cannot reach your private networks.
+- It lists your skills, prompts, memory notes and MCP servers, and attaches them to a chat. It reads them from folders on your machine and never sends them anywhere itself.
+- It can list more than one Claude login of **your own** (separate config folders). You pick one when you start a chat, and the chat stays on it.
+- It can start GitHub Copilot CLI and OpenAI Codex CLI as terminals, each using the login its own program already has. Those are GitHub's and OpenAI's tools under their terms, not Anthropic's.
+- It can point a Claude Code terminal at another service that speaks Claude's API (a "custom provider", for example DeepSeek or OpenRouter), using a key you enter for that service. Those requests go to that service, not to Anthropic.
+
+## What Byx does not do
+
+- It does **not** read, copy, store, proxy or send your Claude, GitHub or OpenAI login or tokens. Signing in is done by each program itself, in the normal way, outside Byx. Two things you set up yourself are different: a key you type for a custom provider is stored owner-only, and Library > Credentials holds only references (never a value) that your password manager resolves when a chat starts.
+- It does **not** call Anthropic's servers itself. It makes no API calls for you and has no model client of its own.
+- It does **not** run Claude headlessly or on a schedule. There is no workflow engine, no "`claude -p`" loop and no agent that sends prompts for you. A person types in the terminal.
+- It does **not** switch, pool or rotate accounts for you, move a chat from one login to another, or spread work across several subscriptions. If you list several logins, they must be yours, and they are meant for the usual case of a work and a personal account, not for getting more usage than one plan gives. The one related thing is manual: the account chip of a chat can start a **new** chat on another of your own accounts, with a short note of the last turns. You press it, Byx never looks at limits to offer it, and the old chat stays on its own login (see [accounts.md](accounts.md#carrying-a-chat-on-in-a-new-chat)).
+- It is **not** a hosted service, and it has no multi-user mode. One person, one machine, one subscription.
+- It does **not** let anyone else use your login. Access is limited to the Tailscale identity and devices you allow, plus a second factor. A Byx Desktop can be paired with a Server only from a tailnet machine with your allowed login, after you approve it on the Server with a fresh authenticator code or passkey; pair your own computers only (see [SECURITY.md](../.github/SECURITY.md#paired-devices)). (The engine inside Byx Desktop, [below](#byx-desktop), answers only its own app on the same computer.)
+- It does **not** poll your usage, limits or sign-in state. The usage numbers it shows come from the chat's own transcript on your machine.
+
+## Passages to read yourself
+
+Section numbers and headings can move when the terms are updated, so search for the topic if you cannot find the number.
+
+1. **Consumer Terms of Service, section 2 and section 3.** These cover how you may access the services. Look at what they say about automated or non-human access, and about sharing your account login or credentials with other people. Pairing a Byx Desktop with your Server is meant for your own computers: do not pair a device someone else uses.
+2. **Claude Code documentation, section "Authentication and credential use".** This explains how Claude Code expects to be signed in, and what third-party tools may and may not do with subscription credentials.
+3. **Usage Policy, the part on abusing the platform.** Look for what it says about routing requests through consumer subscriptions or circumventing limits. This matters most if you list several logins or use custom providers: keep every login your own, and do not use either to get around a limit. A paired Byx Desktop uses the Server's chats and logins; it does not add a subscription or spread work across accounts.
+4. **Consumer Terms of Service, section 11.** Look at what it says about non-commercial use. As the author reads it, the consumer terms are meant for personal, non-commercial use. If you want to use Claude for work or for a business, look at Anthropic's commercial terms instead, and check what applies to you.
+
+Please read the originals. Do not rely on this summary.
+
+## Design decisions that follow from the terms
+
+- **Official binary only.** Byx starts `claude` and nothing else in its place. It does not reimplement the client, patch it or talk to Anthropic's endpoints.
+- **No token handling.** Byx never opens, copies or forwards credential files or tokens. To tell your accounts apart, Settings → Accounts shows the email (or GitHub user name) each login folder is signed in to, read locally from the tool's own settings file (`.claude.json`, Copilot's `config.json`); every other field is dropped and nothing is stored or sent. Codex's `auth.json` holds its tokens, so it is never opened. On macOS it never opens the Keychain, where Claude Code and Copilot keep their logins: no `security` command, and the Files tab refuses `Keychains` folders and keychain files. The environment given to `claude` is cleaned of API-key variables, so a terminal cannot quietly bill a different credential than the one you signed in with. (The one exception is a custom-provider terminal, which is started on purpose with the endpoint and key you entered for that provider.)
+- **No automation.** Nothing in Byx sends prompts on its own. Push notifications only tell you that a session needs you or has finished. The live browser is driven by the agent inside your own interactive session, not by Byx.
+- **Single user.** The security gate exists to keep it that way. Do not give other people access, and do not host it for other people.
+- **No account pooling.** Byx has no feature that switches accounts, or moves work when a limit is near: it does not look at limits at all, and it has no automatic account switcher. A chat stays on the login it started with. Starting a new chat on another of your own accounts is something you do, by pressing the account chip (the new chat gets a short note); it is not triggered by anything.
+- **No commercial hosting.** Byx is released for personal use on your own machine. It makes no promise that it is suitable for any other use.
+
+## GitHub Copilot and OpenAI Codex
+
+Byx treats these two the way it treats Claude Code: it runs the official, unmodified program in a terminal on your machine, under the login that program already has, and a person types in it.
+
+- It does **not** read, copy, store, proxy or send a GitHub or OpenAI login, token or API key, and does not open the login folders (`~/.copilot`, `~/.codex`, or the ones you list). It does not call GitHub or OpenAI itself and has no model client for either.
+- The terminal's environment is cleaned: `GH_TOKEN` and `GITHUB_TOKEN` for Copilot, and every `OPENAI_*` and `CODEX_*` variable for Codex (then `CODEX_HOME` is set to the login you chose), so a key in your environment cannot silently replace the login you picked.
+- It does not run either tool headlessly, through an SDK or app server, or on a schedule (no `codex exec`, no Copilot `-p`), and it does not switch, pool or rotate logins. If you list several logins of one of these tools, they must be your own, and a chat stays on the one it started with.
+- **Share my setup between accounts** (Settings, off until you tick it) makes a link to a few named, non-credential items (instructions file, `skills`, `commands`, `agents`) in each account's folder, only where nothing exists yet, and removes only those links when you untick. It never opens or lists a login folder for this, never reads a credential, and passes MCP servers as launch flags. Nothing is sent anywhere by it.
+- It reads each tool's own session file on your machine to show the conversation, and its screen to show permission questions. Nothing is sent anywhere by Byx.
+
+Read the terms for yourself: [GitHub's site policies](https://docs.github.com/en/site-policy) (the Copilot and GitHub Terms) and [OpenAI's policies](https://openai.com/policies/) (the terms for ChatGPT and for Codex). As with Anthropic's terms, the author has not checked them against this use and this is not legal advice. Codex support in particular was built without a Codex account (see [codex.md](codex.md)).
+
+## Byx Desktop
+
+Byx Desktop is an app that runs Byx on your own computer with no Server (its source is in `desktop/`). It starts Byx's engine in a desktop mode (`BYX_PROFILE=desktop`). What is true of that engine:
+
+- It runs the same official CLIs in the same way: in a terminal, under the login each CLI already has, with a person typing. It has no model client and sends no prompts on its own.
+- It is for the one person signed in to that computer. It listens on that computer only (127.0.0.1), never on your network or tailnet, and answers only its own app.
+- It does not use Web Push or any other push service. Notifications go to the app on the same computer.
+- It keeps its own state in a folder of its own, apart from any Server on the same computer. It shares your library, memory notes and the CLIs' own logins with that Server, and, as everywhere in Byx, never opens, copies or sends those logins.
+
+A Server you link may offer extra pages. Byx Desktop shows them only for a Server that reports them, and only after you turn on that Server's own switch, which is off to begin with. The Server serves and runs those pages; Byx Desktop itself automates nothing.
+
+## If you are unsure
+
+Ask Anthropic, or get advice from a qualified person. If you are not sure that your use is allowed, do not do it.
+
+"Claude" and "Anthropic" are trademarks of Anthropic, PBC. "GitHub" and "GitHub Copilot" are trademarks of GitHub, Inc. "OpenAI", "ChatGPT" and "Codex" are trademarks of OpenAI. They are used here only to describe what Byx works with.

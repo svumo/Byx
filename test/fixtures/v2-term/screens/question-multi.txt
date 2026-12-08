@@ -1,0 +1,30 @@
+Claude Code's fullscreen renderer didn't finish starting last time on this machine, so this launch is using the classic 
+renderer. It will try fullscreen again next launch; /tui default keeps the classic renderer.
+ ▐▛███▛█   Claude Code v2.1.325
+▝▜██████▀  Sonnet 5.5 with high effort · Claude Pro
+ ▝▝   ▝▝   C:\Users\you\projects\example-app
+
+
+╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮   
+│ Call the AskUserQuestion tool once with a single question 'Which toppings?' header 'Toppings', multiSelect TRUE,  │   
+│ options Cheese (description: melty), Ham (description: salty), Olives (description: briny). Do nothing else.      │
+╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+▍ Toppings
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☐ Toppings  ✔ Submit  →
+
+Which toppings?
+
+❯ 1. [ ] Cheese
+         melty
+  2. [ ] Ham
+         salty
+  3. [ ] Olives
+         briny
+  4. [ ] Type something
+     Submit
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

@@ -1,0 +1,159 @@
+{
+ "onOpen": [
+  "hello",
+  "ver",
+  "csrf"
+ ],
+ "onOpenShapes": {
+  "hello": {
+   "features": [
+    "array of",
+    "string"
+   ],
+   "level": "number",
+   "minLevel": "number",
+   "name": "string",
+   "type": "string",
+   "version": "string"
+  },
+  "ver": {
+   "type": "string",
+   "v": "string"
+  },
+  "csrf": {
+   "token": "string",
+   "type": "string"
+  }
+ },
+ "list": {
+  "accounts": [
+   "array of",
+   {
+    "name": "string"
+   }
+  ],
+  "capacity": {
+   "max": "number",
+   "running": "number",
+   "tmux": "boolean"
+  },
+  "modes": [
+   "array of",
+   "string"
+  ],
+  "terminals": [
+   "empty array"
+  ],
+  "type": "string"
+ },
+ "sync": [
+  "attach_pending",
+  "v2_settings"
+ ],
+ "writeWithoutToken": {
+  "type": "v2_denied",
+  "ok": false,
+  "error": "forbidden: reload the page and try again"
+ },
+ "unknownType": [],
+ "badJson": {
+  "answered": false,
+  "open": true
+ },
+ "noSuchTerminal": {
+  "type": "v2_term_error",
+  "id": "t999",
+  "op": "send",
+  "error": "no such terminal",
+  "code": "no_such_terminal"
+ },
+ "termWsUnknown": 4404,
+ "termWsMalformed": 4404,
+ "created": {
+  "terminal": {
+   "account": "string",
+   "createdAt": "number",
+   "cwd": "string",
+   "exitCode": "null",
+   "failure": "null",
+   "id": "string",
+   "lastActiveAt": "null",
+   "live": "boolean",
+   "model": "string",
+   "name": "string",
+   "needs": "null",
+   "needsLogin": "boolean",
+   "outside": "null",
+   "permissionMode": "string",
+   "pid": "string",
+   "project": "null",
+   "sid": "string",
+   "source": "string",
+   "status": "string",
+   "title": "null",
+   "turns": "number"
+  },
+  "type": "string",
+  "worktree": "null"
+ },
+ "termWsFirst": [
+  "hello",
+  "out",
+  "csrf"
+ ],
+ "hello": {
+  "info": {
+   "account": "string",
+   "createdAt": "number",
+   "cwd": "string",
+   "error": "null",
+   "exitCode": "null",
+   "id": "string",
+   "lastActiveAt": "null",
+   "live": "boolean",
+   "model": "string",
+   "name": "string",
+   "needsInput": "null",
+   "needsLogin": "boolean",
+   "outside": "null",
+   "permissionMode": "string",
+   "pid": "number",
+   "sid": "string",
+   "source": "string",
+   "status": "string",
+   "turns": "number"
+  },
+  "type": "string"
+ },
+ "keysWithoutToken": "refused",
+ "keysWithToken": "typed",
+ "exit": {
+  "info": {
+   "account": "string",
+   "createdAt": "number",
+   "cwd": "string",
+   "error": "null",
+   "exitCode": "number",
+   "id": "string",
+   "lastActiveAt": "number",
+   "live": "boolean",
+   "model": "string",
+   "name": "string",
+   "needsInput": "null",
+   "needsLogin": "boolean",
+   "outside": "null",
+   "permissionMode": "string",
+   "pid": "null",
+   "sid": "string",
+   "source": "string",
+   "status": "string",
+   "turns": "number"
+  },
+  "type": "string"
+ },
+ "exitInfo": {
+  "status": "stopped",
+  "live": false,
+  "pid": null
+ }
+}

@@ -1,0 +1,31 @@
+[package]
+name = "byx-setup"
+version = "2.0.0"
+description = "Byx Setup: the Windows installer in front of Byx Desktop's NSIS installer"
+license = "MIT"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = ["isolation"] }
+
+[dependencies]
+tauri = { version = "2", features = ["isolation"] }
+# the folder dialog, used from Rust only
+tauri-plugin-dialog = "2"
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+dunce = "1"
+# the HKCU uninstall and Run keys (the crate Byx Desktop's autostart plugin already uses)
+winreg = "0.56"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

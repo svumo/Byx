@@ -1,0 +1,37 @@
+{
+  "name": "byx",
+  "version": "2.0.0",
+  "description": "One home for all your coding-agent accounts: Claude Code, Copilot and Codex, with shared memory and projects. Desktop app or your own server.",
+  "homepage": "https://github.com/svumo/Byx#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/svumo/Byx.git" },
+  "bugs": { "url": "https://github.com/svumo/Byx/issues" },
+  "scripts": {
+    "start": "node server/start.js",
+    "doctor": "node server/start.js --doctor",
+    "install-service": "node server/start.js --install-service",
+    "uninstall-service": "node server/start.js --uninstall-service",
+    "enrol": "node server/start.js --enrol",
+    "test": "node --test --test-timeout=180000 \"test/*.test.js\" \"test/parity/*.test.js\"",
+    "web:install": "npm --prefix web ci",
+    "web:build": "npm --prefix web run build",
+    "web:check": "node scripts/web-check.js",
+    "build:ts": "node server/prestrip.js",
+    "idle-rss": "node scripts/idle-rss.js",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.web.json"
+  },
+  "keywords": ["claude-code", "remote-control", "terminal", "tailscale", "pty"],
+  "author": "svumo",
+  "license": "MIT",
+  "type": "commonjs",
+  "engines": { "node": ">=24" },
+  "dependencies": {
+    "@lydell/node-pty": "1.2.0-beta.18",
+    "@xterm/headless": "^5.5.0",
+    "web-push": "^4.0.0",
+    "ws": "^8.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^7.0.2"
+  }
+}

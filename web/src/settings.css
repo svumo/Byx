@@ -1,0 +1,284 @@
+/* Settings: the shell and its sections, swatches, changelog, providers, Servers, notifications, Sign-in and security, Approvals and audit, Server usage
+   (R3 moved them here; R17 the shell; R18 Connections, Safety, About). */
+
+/* ---- Settings shell (R17, spec 6.9, concept #prefs): the left nav (180 px, sticky, group labels) and the section; a row of tabs at 899 px and below */
+.page-body.settings { padding: 18px 20px 28px; }
+.set { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 22px; align-items: start; width: 100%; box-sizing: border-box; }
+.snav { display: grid; gap: 1px; position: sticky; top: 0; align-content: start; }
+.snav a { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 7px; color: var(--tx2); font-weight: 500; font-size: 13px; text-decoration: none; cursor: pointer; }
+.snav a:hover { color: var(--tx); background: var(--bg2); }
+.snav a.on { background: var(--bg3); color: var(--tx); }
+.snav a:focus-visible { outline: 2px solid var(--accl); outline-offset: 2px; }
+.snav a small { font-size: 10.5px; color: var(--tx3); }
+.snav .g { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--tx3); padding: 10px 10px 2px; font-weight: 600; }
+.snav .g:first-child { padding-top: 0; }
+.set-main { display: grid; gap: 16px; min-width: 0; }
+.set-linkslot:empty { display: none; }
+/* the "Link your Server" card under General: the callout, then its two buttons and where it lives once hidden, each block with room around it */
+.set-link { display: grid; gap: 12px; margin-top: 12px; padding: 16px; border: 1px dashed var(--line2); border-radius: var(--r-l, 12px); }
+.set-link .callout { padding: 0; background: none; }
+.set-link-x { align-self: start; color: var(--tx3); }
+.set-link-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.set-link-later { margin: 0; color: var(--tx3); font-size: 12px; line-height: 1.5; }
+.set-slot { min-width: 0; }
+.set-servers { display: grid; gap: 22px; min-width: 0; }
+
+/* A section [.grp]: its title, the explanation line, then a card of item rows (components .card.list / .li) */
+.grp { display: grid; gap: 8px; min-width: 0; align-content: start; }
+.grp > h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.grp > p.d, .grp p.d { margin: 0; color: var(--tx3); font-size: 12.5px; line-height: 1.5; max-width: 68ch; }
+.grp .li .acct:has(> .tag-l) { font-size: 13px; color: var(--tx); font-weight: 500; }
+.lg-acts { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.lg-row .field { height: 32px; max-width: 260px; }
+.lg-row .li-t small { display: block; }
+.lg-row .li-t small.lg-who { color: var(--tx2); white-space: normal; overflow-wrap: anywhere; }
+.lg-row .li-t small.lg-who--off { color: var(--warn); }
+.lg-row .li-t small.lg-same { color: var(--err); white-space: normal; line-height: 1.45; margin-top: 2px; }
+.lg-row--same { box-shadow: inset 3px 0 0 var(--err); }
+/* a tool that is not installed (ui/logins.js missingRow): its install command, selectable, with Copy next to it */
+.lg-cmd { display: flex; align-items: center; gap: 6px; margin-top: 6px; min-width: 0; }
+.lg-cmd code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; user-select: all; padding: 4px 8px; border-radius: 6px; background: var(--bg2); font-size: 12px; }
+.lg-h4 { margin: 8px 0 0; font-size: 13px; font-weight: 600; }
+.set-err { color: var(--err); }
+.set-wait { color: var(--tx3); font-size: 12px; }
+
+@media (max-width: 899px) {
+  .set { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .snav { position: static; grid-auto-flow: column; grid-auto-columns: max-content; justify-content: start; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+  .snav::-webkit-scrollbar { display: none; }
+  .snav .g { display: none; }
+  .snav a { white-space: nowrap; min-height: 44px; box-sizing: border-box; padding: 0 12px; }
+}
+@media (max-width: 599px) {
+  .page-body.settings { padding: 14px 12px 24px; }
+  /* a row whose controls do not fit beside its words puts them under the words */
+  .li--wrap, .grp .li:has(> .lg-acts > :nth-child(2)) { grid-template-columns: minmax(0, 1fr); }
+  .lg-acts { justify-content: flex-start; }
+}
+.set-sec { display: flex; flex-direction: column; gap: 14px; }      /* space between the parts inside one section */
+.set-h { margin: 0; font-size: 18px; }
+.set-p { margin: 0; color: var(--tx2); line-height: 1.55; }
+.set-note { color: var(--tx3); font-size: 12.5px; }
+/* Settings › General › Accent colour: six round swatches (20 px, the chosen one ringed) and Custom, a colour well under a dashed swatch */
+.swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.swatch { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 28px; height: 28px; box-sizing: border-box; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--tx2); cursor: pointer; }
+.swatch:focus-visible, .swatch--custom:focus-within { outline: 2px solid var(--accl); outline-offset: 2px; }
+.sw { width: 20px; height: 20px; border-radius: 50%; flex: none; box-sizing: border-box; }
+.swatch.on .sw { outline: 2px solid var(--tx); outline-offset: 2px; }
+.swatch--custom { width: auto; padding: 0 8px 0 4px; border-radius: var(--r-pill); font-size: 12px; font-weight: 500; }
+.swatch--custom .sw { border: 1.5px dashed var(--line2); background: var(--bg2); }
+.swatch--custom.on .sw { border: 0; }
+.swatch--custom.on { color: var(--tx); }
+.swatch-l { white-space: nowrap; }
+.swatch-in { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; padding: 0; cursor: pointer; }
+@media (max-width: 899px) { .swatch { width: 44px; height: 44px; } .swatch--custom { width: auto; padding: 0 12px 0 12px; } }
+
+/* ---- What's new (R19, spec 6.11, concept #changelog): one card list, one row per day */
+.changelog { max-width: 720px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 12px; }
+.cl-card .li { grid-template-columns: minmax(0, 1fr); }
+.cl-card .li b { font-weight: 600; }
+.cl-card .li .li-t small { overflow: visible; text-overflow: clip; white-space: normal; }      /* the day's line wraps (newchat.css clips other item rows to one line) */
+.cl-sum { display: block; margin-top: 2px; color: var(--tx2); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.cl-pr { color: var(--tx3); font-family: var(--mono); font-size: 11.5px; }
+.cl-gen { margin: 0; color: var(--tx3); font-size: 12px; }
+.page--changelog .page-body { padding: 18px 20px 28px; }
+
+/* Settings > Accounts > Other providers (ui/providers.js) */
+.prov { display: flex; flex-direction: column; gap: 10px; }
+.prov-form { gap: 12px; max-width: 640px; }
+.prov-f { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.prov-f > span { font-size: 12.5px; font-weight: 600; color: var(--tx2); }
+.prov-f > small { font-size: 12px; color: var(--tx3); }
+.prov-models { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.prov-btns { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.prov-note { font-size: 12.5px; color: var(--tx2); }
+.prov-note--bad { color: var(--err); }
+/* Settings › Project folders: the path field grows, the button keeps its size */
+.pfs-add { flex-wrap: nowrap; }
+.pfs-add .field { flex: 1 1 auto; min-width: 0; }
+.pfs .li b.mono { font-size: 13px; }
+.prov-form .prov-btns { margin-top: 4px; }
+.lg .acc-h .st { font-size: 12px; }
+.lg .acc-card .kv b.mono { max-width: 62%; }
+.lg-adv summary { cursor: pointer; font-size: 12.5px; color: var(--tx2); padding: 4px 0; }
+.lg-adv[open] summary { margin-bottom: 6px; }
+.lg-next { gap: 8px; border-color: color-mix(in srgb, var(--acc) 55%, transparent); max-width: 640px; }
+.lg-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--tx2); }
+
+/* Settings > Accounts > Share my setup */
+.sh { display: flex; flex-direction: column; gap: 10px; max-width: 760px; }
+/* Shared setup while off: why to turn it on, one primary button, then the safety line */
+.sh-pitch { display: grid; gap: 12px; padding: 16px 18px; border: 1px solid color-mix(in srgb, var(--acc) 40%, var(--line2)); border-radius: var(--r-l); background: color-mix(in srgb, var(--acc) 7%, var(--bg1)); }
+.sh-pitch-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.sh-pitch-h b { font-size: 15px; color: var(--tx); }
+.sh-pitch-l { display: grid; gap: 6px; margin: 0; padding-left: 18px; color: var(--tx2); font-size: 13px; line-height: 1.5; }
+.sh-pitch-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.sh-pitch-safe { margin: 0; color: var(--tx3); font-size: 12px; line-height: 1.5; }
+.sh-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.sh-box { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--bd); border-radius: 10px; }
+.sh-text { width: 100%; min-height: 120px; resize: vertical; font-family: inherit; box-sizing: border-box; }
+.sh-st--ok { color: var(--live); }
+@media (max-width: 899px) { .sh-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Settings › Servers (ui/linkedServers.js, Byx Desktop only; concept #prefs setSec = servers): Link a Server in three step cards (the one on screen ringed),
+   the Linked Servers as item rows with their Sync row and any row a build adds. One column of steps at 899 px and below. */
+.ls-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ls-step { padding: 13px; display: grid; gap: 7px; align-content: start; }
+.ls-step h4 { margin: 0; font-size: 13.5px; font-weight: 600; }
+.ls-step p { margin: 0; font-size: 12.5px; color: var(--tx2); line-height: 1.5; }
+.ls-step .field { width: 100%; box-sizing: border-box; }
+.ls-bigcode { font: 600 24px/1 var(--mono); letter-spacing: .18em; text-align: center; padding: 12px; border-radius: 10px; background: var(--bg2); overflow-wrap: anywhere; }
+.ls-lab { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--tx2); }
+.ls-sub { overflow-wrap: anywhere; }
+.ls-bad { color: var(--err); margin: 0; font-size: 12.5px; }
+.ls-row--bad .ls-sub { color: var(--err); }
+.ls-btns { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.ls-step .ls-btns { justify-content: flex-start; }
+.ls-code { width: 120px; }
+.ls-left { margin: 0; text-align: center; }
+@media (max-width: 899px) {
+  .ls-steps { grid-template-columns: minmax(0, 1fr); }
+  .ls .btn, .ls .field, .sc .btn, .sc .field, .us-body .btn { min-height: 44px; }
+  .ls .li:has(> .ls-btns) { grid-template-columns: minmax(0, 1fr); }
+  .ls .li > .ls-btns { justify-content: flex-start; }
+}
+
+/* Settings › Sign-in and security, Approvals and audit (ui/security.js; concept #prefs setSec = security, approvals). Colours: green = ok, red = blocked/failed,
+   amber = needs you (the count, the panic callout); the accent is only for actions. */
+.sc-req .sc-btns { justify-content: flex-end; }
+.sc-code { width: 110px; }
+.sc-scope { min-width: 130px; }
+.sc-sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.sc-sum .card { padding: 11px 14px; display: grid; gap: 1px; }
+.sc-sum .n { font: 600 21px/1.15 var(--font); font-variant-numeric: tabular-nums; }
+.sc-sum .l { font-size: 12px; color: var(--tx3); }
+.sc-sum .card.need { border-color: var(--warn); }
+.sc-sum .card.need .n { color: var(--warn); }
+.sc-det { padding: 14px 16px; display: grid; gap: 10px; }
+.sc-dh { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.sc-dh small { color: var(--tx3); font-size: 11.5px; }
+.sc-audit { font: 12px/1.7 var(--mono); color: var(--tx2); }
+.sc-line { display: grid; grid-template-columns: 60px minmax(0, 1fr) auto; gap: 10px; border-top: 1px solid var(--line); padding: 3px 0; align-items: baseline; }
+.sc-line:first-child { border-top: 0; }
+.sc-what { min-width: 0; overflow-wrap: anywhere; }
+.sc-what small { color: var(--tx3); font-size: inherit; }
+.sc-res { font-size: 11.5px; }
+.sc-btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.sc-danger { border-color: color-mix(in srgb, var(--err) 50%, transparent); color: var(--err); background: none; }
+.sc-danger:disabled { opacity: .45; }
+.sc-panic { display: grid; gap: 8px; }
+.sc-toggle { font-size: 12.5px; color: var(--tx2); text-decoration: underline; text-underline-offset: 3px; }
+.sc-ask { padding: 14px 16px; display: grid; gap: 10px; border-color: var(--warn); }
+.sc-confirm { min-width: 0; flex: 1 1 160px; }
+.sc-done { padding: 14px 16px; display: grid; gap: 8px; border-color: color-mix(in srgb, var(--live) 45%, transparent); font-size: 13px; }
+.sc-done ul { margin: 0; padding-left: 18px; color: var(--tx2); }
+.sc-done small { color: var(--tx3); }
+.sc-check { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.sc-check li { line-height: 1.45; }
+.sc-check b { display: block; font-weight: 600; }
+.sc-check span { color: var(--tx2); overflow-wrap: anywhere; }
+@media (max-width: 599px) {
+  .sc-sum { gap: 8px; }
+  .sc-sum .card { padding: 10px; }
+  .sc-line { grid-template-columns: 42px minmax(0, 1fr) auto; gap: 8px; }
+  .callout:has(.sc-btns), .sc-panic .callout { grid-template-columns: auto minmax(0, 1fr); }
+  .callout:has(.sc-btns) > .sc-btns, .sc-panic .callout > .btn { grid-column: 1 / -1; justify-self: start; }
+  .sc .li:has(> .sc-btns) { grid-template-columns: minmax(0, 1fr); }
+}
+/* Settings > Server usage (ui/usage.js). Tokens only: grey until it matters (the meter's amber and red), the accent for the chart lines. Full width;
+   below 899px every table becomes one card per row (the account-card look) and the controls keep 44px tap targets. */
+.us-body { display: grid; gap: 28px; min-width: 0; }
+.us-grid3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.us-lc { padding: 12px 14px; display: grid; gap: 5px; align-content: start; min-width: 0; }
+.us-lc b { font-weight: 600; }
+.us-lc .spark { height: 40px; }
+.us { width: 100%; display: flex; flex-direction: column; gap: 28px; padding-bottom: 32px; }
+.us-top { display: flex; align-items: center; gap: 12px; min-width: 0; margin-bottom: -16px; }
+.us-h { margin: 0; font-size: 15px; font-weight: 600; }
+.us-host { margin-top: -12px; color: var(--tx3); font-size: 13px; overflow-wrap: anywhere; }
+.us-note { font-size: 12.5px; color: var(--tx3); }
+.us-num { font-variant-numeric: tabular-nums; }
+.us-warn { color: var(--warn); }
+.us-hot { color: var(--err); }
+
+/* tiles */
+.us-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: -10px; }
+.us-tile { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 12px 14px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg1); }
+.us-tile > span { font-size: 12px; color: var(--tx3); }
+.us-tile > b { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.us-tile > small { font-size: 12px; color: var(--tx3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.us-tile .meter { width: 100%; margin-top: 6px; }
+
+/* sections */
+.us-sec { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.us-sh { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.us-tools { display: flex; }
+.us-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 16px; align-items: start; }
+.us-kv { padding: 10px 14px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg1); }
+.us-kvbar { padding: 2px 0 6px; }
+
+/* charts */
+.us-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.us-chart { min-width: 0; padding: 10px 14px 12px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg1); display: flex; flex-direction: column; gap: 8px; }
+.us-ch { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--tx3); }
+.us-leg { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.us-k { width: 10px; height: 2px; border-radius: 1px; background: var(--acc); display: inline-block; }
+.us-k--2 { background: var(--tx2); margin-left: 6px; }
+.us-stack { position: relative; height: 48px; }
+.us-stack .spark { position: absolute; inset: 0; }
+.spark { display: block; width: 100%; height: 48px; overflow: visible; }
+.spark-l { fill: none; stroke: var(--acc); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.spark--2 .spark-l { stroke: var(--tx2); }
+.spark-b { stroke: var(--line); stroke-width: 1; }
+
+/* per-core grid */
+.us-cores { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 16px; padding: 10px 14px; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--bg1); }
+.us-core { display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; align-items: center; gap: 8px; min-height: 24px; font-size: 12.5px; color: var(--tx3); }
+.us-core .meter { width: 100%; }
+.us-core b { color: var(--tx); font-weight: 500; text-align: right; }
+
+/* tables (a grid per row; the columns come from --cols on the table) */
+.ut { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-m); overflow: hidden; background: var(--bg1); }
+.ut-r { display: grid; grid-template-columns: var(--cols); align-items: center; gap: 12px; min-height: 38px; padding: 4px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.ut-r:last-child { border-bottom: 0; }
+.ut-head { min-height: 32px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; font-weight: 600; color: var(--tx3); background: var(--bg2); }
+.ut-c { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx2); }
+.ut-n { text-align: right; font-variant-numeric: tabular-nums; }
+.ut-t { display: flex; flex-direction: column; min-width: 0; color: var(--tx); }
+.ut-t b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.ut-t small { font-size: 11.5px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; }
+.us-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.us-bar .meter { flex: 1 1 auto; width: auto; min-width: 40px; max-width: 160px; }
+.us-bar .us-num { width: 38px; text-align: right; flex: none; }
+
+@media (max-width: 1099px) {
+  .us-split, .us-charts { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 899px) {
+  .us { gap: 24px; }
+  .us-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .us-tile > b { font-size: 17px; }
+  .us-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }      /* five tiles: the last one takes the whole row */
+  .us-cores { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* one card per row: the first cell is the title, the rest are label: value lines */
+  .ut { border: 0; background: none; gap: 8px; overflow: visible; }
+  .ut-head { display: none; }
+  .ut-r { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg1); }
+  .ut-r:last-child { border-bottom: 1px solid var(--line); }
+  .ut-c { display: flex; justify-content: space-between; gap: 8px; text-align: right; font-size: 12.5px; white-space: normal; overflow-wrap: anywhere; }      /* a long value wraps in its card rather than being cut */
+  .ut-c::before { content: attr(data-label); color: var(--tx3); text-align: left; flex: none; }
+  .ut-c > * { min-width: 0; }
+  .ut-c:first-child { grid-column: 1 / -1; justify-content: flex-start; text-align: left; font-size: 13.5px; }
+  .ut-c:first-child::before { content: none; }
+  .us-bar { justify-content: flex-end; }
+  .us-bar .meter { max-width: 90px; }
+}
+/* notification control (Settings) */
+.ntf-wrap { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.ntf-msg { font-size: 12.5px; color: var(--tx3); line-height: 1.5; }
+.ntf-msg.err { color: var(--err); }
+/* General › Panel tabs (ui/settingsPanelTabs.js): Save and Cancel show once a switch changed */
+.set-gen { display: flex; flex-direction: column; gap: 24px; }
+.set-ptabs-acts { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.set-ptabs-acts[hidden] { display: none; }
+.set-ptabs .switch[disabled] { opacity: .55; cursor: default; }

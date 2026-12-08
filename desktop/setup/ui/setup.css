@@ -1,0 +1,106 @@
+/* Byx Setup, after the approved prototype: its two token sets (the theme follows Windows) and its 540 x 420 window without an OS frame.
+   The fonts are copied into fonts/ at build time (src-tauri/build.rs). */
+@font-face { font-family: "Inter"; font-weight: 100 900; src: url("fonts/Inter-variable.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 100 800; src: url("fonts/JetBrainsMono.woff2") format("woff2"); }
+
+:root, :root[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #f4f3ef; --surface: #fbfaf7; --surface-sunken: #eeece6;
+  --border: #e3e0d8; --border-strong: #cfcbc1;
+  --text-primary: #1c1b19; --text-secondary: #55534d; --text-muted: #64625c;
+  --text-danger: #b83838;
+  --accent: #1b8046; --accent-strong: #187440; --accent-deep: #ffffff; --accent-tint: #e3f8ea;
+  --status-error-bg: #fbe4e4; --status-online: #187440;
+  --mark-ring: #1c1b19; --mark-chev: #1b8046;
+  --shadow: 0 1px 2px rgba(0,0,0,.06), 0 12px 32px rgba(0,0,0,.10);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg-canvas: #0c0d10; --surface: #121317; --surface-sunken: #181a20;
+    --border: #262932; --border-strong: #343844;
+    --text-primary: #e8e9ee; --text-secondary: #a6a9b5; --text-muted: #8a8e9c;
+    --text-danger: #ff6b6b;
+    --accent: #2bd373; --accent-strong: #2bd373; --accent-deep: #0a0a0a; --accent-tint: #16301f;
+    --status-error-bg: #3a1c1c; --status-online: #3ddc97;
+    --mark-ring: #fafafa; --mark-chev: #2bd373;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 16px 40px rgba(0,0,0,.5);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #0c0d10; --surface: #121317; --surface-sunken: #181a20;
+  --border: #262932; --border-strong: #343844;
+  --text-primary: #e8e9ee; --text-secondary: #a6a9b5; --text-muted: #8a8e9c;
+  --text-danger: #ff6b6b;
+  --accent: #2bd373; --accent-strong: #2bd373; --accent-deep: #0a0a0a; --accent-tint: #16301f;
+  --status-error-bg: #3a1c1c; --status-online: #3ddc97;
+  --mark-ring: #fafafa; --mark-chev: #2bd373;
+  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 16px 40px rgba(0,0,0,.5);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body { background: var(--surface); color: var(--text-primary); font: 400 15px/1.55 "Inter", "Segoe UI", sans-serif; user-select: none; }
+
+.win { width: 100vw; height: 100vh; background: var(--surface); border: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
+.bar { flex: none; height: 44px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px 0 18px; -webkit-app-region: drag; }
+.lockup { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; letter-spacing: -0.02em; }
+.close { width: 22px; height: 22px; border-radius: 50%; border: 0; background: var(--surface-sunken); color: var(--text-muted); display: grid; place-items: center; cursor: pointer; }
+.close:hover { color: var(--text-primary); }
+.body { flex: 1; padding: 8px 36px 0; display: flex; flex-direction: column; }
+.foot { height: 36px; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; border-top: 1px solid var(--border); font: 400 11px/1 "JetBrains Mono", Consolas, monospace; color: var(--text-muted); }
+
+h1 { font: 700 26px/1.15 "Inter"; letter-spacing: -0.035em; margin: 18px 0 8px; }
+h2 { font: 600 20px/1.3 "Inter"; letter-spacing: -0.02em; margin: 18px 0 14px; }
+.lede { color: var(--text-secondary); font-size: 14px; margin: 0; max-width: 430px; }
+.label { font: 500 11px/1.3 "Inter"; letter-spacing: .12em; text-transform: uppercase; color: var(--text-muted); display: block; margin: 22px 0 6px; }
+.row { display: flex; gap: 8px; }
+.input { flex: 1; height: 36px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface-sunken); color: var(--text-primary); padding: 0 10px; font: 400 12.5px "JetBrains Mono", Consolas, monospace; }
+.btn { height: 36px; border-radius: 8px; padding: 0 14px; font: 500 14px "Inter"; cursor: pointer; border: 1px solid transparent; }
+.btn--outline { background: transparent; border-color: var(--border-strong); color: var(--text-primary); }
+.btn--ghost { background: transparent; color: var(--text-secondary); }
+.btn--primary { background: var(--accent); color: var(--accent-deep); font-weight: 600; min-width: 132px; height: 40px; }
+.btn--primary:hover { filter: brightness(1.06); }
+.actions { margin-top: auto; padding-bottom: 22px; display: flex; align-items: center; gap: 14px; }
+.muted { color: var(--text-muted); font-size: 13px; }
+.check { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--text-secondary); margin-top: 10px; }
+.check input { accent-color: var(--accent); width: 16px; height: 16px; }
+.chips { display: flex; gap: 6px; margin-top: 14px; }
+.chip { font: 500 12px "Inter"; padding: 3px 10px; border-radius: 999px; background: var(--surface-sunken); color: var(--text-secondary); border: 1px solid var(--border); }
+.close { -webkit-app-region: no-drag; padding: 0; }
+.input { min-width: 0; user-select: text; }
+.input:read-only { color: var(--text-secondary); }
+.btn:disabled { opacity: .5; cursor: default; filter: none; }
+.note { color: var(--text-danger); font-size: 12.5px; line-height: 1.4; margin: 8px 0 0; }
+.check--apart { margin-top: 22px; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
+
+/* working */
+.steps { font: 400 13px/1.9 "JetBrains Mono", Consolas, monospace; }
+.step { display: flex; gap: 10px; color: var(--text-primary); }
+.step .tag { flex: none; width: 56px; white-space: pre; color: var(--text-muted); }
+.step.done .tag { color: var(--status-online); }
+.step.run .tag { color: var(--accent-strong); }
+.step.wait { color: var(--text-muted); }
+.prow { display: flex; align-items: center; gap: 12px; margin-top: 20px; }
+.prog { flex: 1; height: 6px; border-radius: 999px; background: var(--surface-sunken); overflow: hidden; }
+.fill { height: 100%; width: 40%; background: var(--accent); border-radius: 999px; transition: width .4s ease; }
+.pct { font: 400 12px "JetBrains Mono", monospace; color: var(--text-muted); width: 36px; text-align: right; }
+.detail { font: 400 11.5px "JetBrains Mono", monospace; color: var(--text-muted); margin-top: 10px; }
+.detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 18px; }
+.fill { width: 0; }
+
+/* done / error */
+.center { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.tick { width: 56px; height: 56px; border-radius: 50%; background: var(--accent-tint); display: grid; place-items: center; margin-bottom: 4px; }
+.err { width: 56px; height: 56px; border-radius: 50%; background: var(--status-error-bg); display: grid; place-items: center; margin-bottom: 4px; color: var(--text-danger); font-weight: 700; font-size: 26px; }
+.center h1 { margin-top: 12px; }
+.center .actions { margin-top: 26px; padding: 0; justify-content: center; }
+.code { font: 400 11.5px "JetBrains Mono", monospace; background: var(--surface-sunken); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; color: var(--text-secondary); margin-top: 14px; text-align: left; max-width: 420px; }
+
+.foot { flex: none; }
+.body { min-height: 0; }
+.code { max-height: 62px; overflow: auto; overflow-wrap: anywhere; user-select: text; }
+.link { background: none; border: 0; padding: 0; margin-left: auto; cursor: pointer; color: var(--accent-strong); font: 400 13px "Inter", "Segoe UI", sans-serif; }
