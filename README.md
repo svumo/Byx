@@ -125,9 +125,9 @@ Small, focused pull requests are welcome; please open an issue first for anythin
 
 This is a spare-time project with no company behind it and no paid tier, so things move when I have time and there are no response-time promises.
 
-## Why the history starts at 2.0.0
+## About the history
 
-Byx is not new, but this repository is. Before 2.0.0 it grew in two separate repositories, a public one and a private one, that were later merged. For the first public release the code was cleaned up and published here as a single fresh commit, so the git history starts clean instead of carrying the work-in-progress of both. What changed in the 1.x releases is summed up in [CHANGELOG.md](CHANGELOG.md).
+Byx was built in two repositories, a public one and a private one, before they were merged for 2.0.0. The commit history here is the public one's, with its original dates; for the first public release it was rewritten to take out personal details and the names of private machines and repositories, so commit ids differ from older copies. Pull requests and issues from before 2.0.0 are not in this repository, so old messages say "PR 42" instead of linking. The 1.x releases are summed up in [CHANGELOG.md](CHANGELOG.md).
 
 ## Licence
 
