@@ -74,8 +74,8 @@ test("the route #/earlier/<id> parses to the read-only view; a bad escape gives 
 });
 
 test("the earlier chat runtime is gone: no sessions.js, no earlier chat view, nothing in the server or the page speaks the old ws messages, and nothing reads ~/.byx for usage", () => {
-  for (const f of ["sessions.js", "session-accounts.js", "web/src/ui/sessionView.js", "test/fixtures/fake-agent.js"]) assert.equal(fs.existsSync(path.join(root, f)), false, f + " is deleted");
-  const server = fs.readFileSync(path.join(root, "server.js"), "utf8"), v2 = fs.readFileSync(path.join(root, "v2", "index.js"), "utf8");
+  for (const f of ["sessions.js", "session-accounts.js", "server/sessions.js", "server/session-accounts.js", "web/src/ui/sessionView.js", "test/fixtures/fake-agent.js"]) assert.equal(fs.existsSync(path.join(root, f)), false, f + " is deleted");
+  const server = fs.readFileSync(path.join(root, "server", "server.js"), "utf8"), v2 = fs.readFileSync(path.join(root, "v2", "index.js"), "utf8");
   assert.doesNotMatch(server, /require\("\.\/sessions"\)|SESS\b|createSessions|attachBridge|chatUsage|case "set_model"|case "abort"/);
   assert.doesNotMatch(v2, /sessions\.on\(|onSettled|beforeSend|\bonCreate\b/);
   for (const f of ["web/src/app.js", "web/src/ui/earlierChat.js", "web/src/ui/fleet.js", ...require("./helpers/web-src").VIEWS.termView.map((n) => "web/src/ui/" + n), "web/src/ui/newChat.js"]) {

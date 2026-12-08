@@ -2,9 +2,9 @@
 // What the chips under a terminal chat may ask for, checked on the server (pure, unit-tested): which model names a terminal accepts,
 // which permission modes the chip offers, and whether the terminal is in a state where either can be changed now.
 // The lists the page shows live in web/src/lib/newChatModels.js; test/v2-termops.test.js checks every one of them passes here.
-const ACC = require("../accounts");
+const ACC = require("../server/accounts");
 
-const MODES = ["plan", "acceptEdits", "default", "bypassPermissions"];         // what the mode chip can offer (a terminal may also have started in another mode: auto, dontAsk). bypassPermissions only when the host set BYX_ALLOW_BYPASS=1 (see SECURITY.md)
+const MODES = ["plan", "acceptEdits", "default", "bypassPermissions"];         // what the mode chip can offer (a terminal may also have started in another mode: auto, dontAsk). bypassPermissions only when the host set BYX_ALLOW_BYPASS=1 (see .github/SECURITY.md)
 const modesFor = (allowBypass) => MODES.filter((m) => allowBypass || m !== "bypassPermissions");
 const COPILOT_MODELS = ["auto", "claude-sonnet-5.5", "claude-opus-5.5"];   // "auto" = no --model flag
 const COPILOT_MODES = ["plan", "default", "bypassPermissions"];             // acceptEdits has no Copilot or Codex equivalent (Codex: plan = read-only sandbox, default = workspace-write, bypass = no sandbox, terminals.js codexArgs)

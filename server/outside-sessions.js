@@ -17,7 +17,7 @@
 // Reading is cheap and cached for `ttlMs`; `fresh: true` (the guard before a resume) always re-reads. A pid that has not been checked against its
 // creation time yet counts as running (the safe answer) until the check, which runs in the background, says otherwise. `fresh` checks it on the spot.
 const fs = require("fs"), path = require("path");
-const PLAT = require("./src/platform/index.ts");
+const PLAT = require("../src/platform/index.ts");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOLERANCE_TICKS = 20000000n;      // 2 s of FILETIME ticks: the default for a reader that does not give its own (each platform's reader says how far apart its readings may be)

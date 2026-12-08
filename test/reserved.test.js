@@ -3,7 +3,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const R = require("../src/lib/reserved.ts");
-const ACC = require("../accounts");
+const ACC = require("../server/accounts");
 const { clean } = require("../v2/custom-providers");
 
 const BASE = ["copilot", "new", "me", "all", "everywhere", "constructor", "prototype", "__proto__"];

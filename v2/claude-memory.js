@@ -15,8 +15,8 @@
 // file bytes in upper-case hex. Notes are plain text: this module never renders markup.
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const { execFile } = require("child_process");
-const { scrubEnv } = require("../child-env");
-const { createRoutes } = require("../http-kit");
+const { scrubEnv } = require("../server/child-env");
+const { createRoutes } = require("../server/http-kit");
 const { parseFrontmatter, MEMORY } = require("../src/lib/frontmatter.ts");
 
 // A hub is a folder name: a Claude Code project slug (C--Users-<user>-... on Windows, -home-<user>-... on Linux, -Users-<user>-... on macOS, so it may start with "-") or a named hub.

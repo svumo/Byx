@@ -4,7 +4,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const FM = require("../src/lib/frontmatter.ts");
-const { frontmatter: libraryFm } = require("../library");
+const { frontmatter: libraryFm } = require("../server/library");
 const { parseFrontmatter: skillsFm } = require("../v2/skills");
 const { frontMatter: memoryFm } = require("../v2/claude-memory");
 

@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), path = require("path");
-const { b32encode } = require("../stepup");
+const { b32encode } = require("../server/stepup");
 const { startServer, request, wsConnect, ID } = require("./helpers/server");
 
 const call = (port, method, p, { headers = ID, body } = {}) => {

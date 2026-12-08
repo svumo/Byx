@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 const { pathToFileURL } = require("url");
-const { CORS_HEADERS } = require("../security-headers");
+const { CORS_HEADERS } = require("../server/security-headers");
 
 const LIB = path.join(__dirname, "..", "web", "src", "lib");
 const load = (f) => import(pathToFileURL(path.join(LIB, f)).href);      // one module instance per file, shared with socket.js's own import

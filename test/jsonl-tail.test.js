@@ -2,8 +2,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createTail } = require("../jsonl-tail");
-const { failureKind, failureOf } = require("../turn-failure");
+const { createTail } = require("../server/jsonl-tail");
+const { failureKind, failureOf } = require("../server/turn-failure");
 
 const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "tail-")), "f.jsonl");
 

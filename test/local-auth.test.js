@@ -6,8 +6,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { Readable } = require("stream");
 const { WebSocket } = require("ws");
-const { createLocalAuth, uiOrigins, platformOrigins, TAURI_ORIGINS, SECRET_HEADER, TICKET_TTL_MS, TICKET_CAP } = require("../local-auth");
-const { createGate } = require("../gate");
+const { createLocalAuth, uiOrigins, platformOrigins, TAURI_ORIGINS, SECRET_HEADER, TICKET_TTL_MS, TICKET_CAP } = require("../server/local-auth");
+const { createGate } = require("../server/gate");
 const { startServer, startDesktop, runOnce, request, waitFor, ID } = require("./helpers/server");
 require("./helpers/chrome-dir");      // a server this file starts must never resolve the real Chrome profiles
 

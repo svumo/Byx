@@ -94,10 +94,10 @@ Byx starts real coding-agent terminals on your computer, so whoever can type in 
 - Installers are not code-signed yet (see [Install](#install)); the SHA-256 of every file is on the release page.
 
 **Both**
-- No telemetry or analytics, and no model client. Byx never reads, stores or sends your Claude, GitHub or OpenAI login or tokens: each CLI signs in by itself. A key you type for a custom provider is stored owner-only, and Library > Credentials holds only references that your password manager resolves when a chat starts (see [SECURITY.md](SECURITY.md)).
+- No telemetry or analytics, and no model client. Byx never reads, stores or sends your Claude, GitHub or OpenAI login or tokens: each CLI signs in by itself. A key you type for a custom provider is stored owner-only, and Library > Credentials holds only references that your password manager resolves when a chat starts (see [SECURITY.md](.github/SECURITY.md)).
 - Not protected: other programs running as your user, and what an agent decides to do. Agents run with your files.
 
-The full threat model and how to report a problem privately are in [SECURITY.md](SECURITY.md). Every hardening fix, with the test that proves it, is in [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md).
+The full threat model and how to report a problem privately are in [SECURITY.md](.github/SECURITY.md). Every hardening fix, with the test that proves it, is in [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md).
 
 <a id="using-byx-within-anthropics-terms"></a>
 ## The terms of the tools you run
@@ -121,7 +121,7 @@ Anthropic's terms do not mention a tool like this one. My reading is that it is 
 
 ## Contributing
 
-Small, focused pull requests are welcome; please open an issue first for anything big. Forks are welcome too, it is MIT. CI runs the tests on Windows, macOS and Linux for every pull request. Read [CONTRIBUTING.md](CONTRIBUTING.md) (which also covers development) and the [Code of Conduct](CODE_OF_CONDUCT.md). Never put tokens, tailnet names or personal data in an issue or pull request; security problems go through [SECURITY.md](SECURITY.md), not a public issue.
+Small, focused pull requests are welcome; please open an issue first for anything big. Forks are welcome too, it is MIT. CI runs the tests on Windows, macOS and Linux for every pull request. Read [CONTRIBUTING.md](CONTRIBUTING.md) (which also covers development) and the [Code of Conduct](.github/CODE_OF_CONDUCT.md). Never put tokens, tailnet names or personal data in an issue or pull request; security problems go through [SECURITY.md](.github/SECURITY.md), not a public issue.
 
 This is a spare-time project with no company behind it and no paid tier, so things move when I have time and there are no response-time promises.
 

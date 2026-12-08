@@ -1,14 +1,14 @@
-// node start.js --enrol: set up the authenticator from a terminal on the machine Byx runs on, for a box with no browser (a Linux server reached over ssh).
+// npm run enrol: set up the authenticator from a terminal on the machine Byx runs on, for a box with no browser (a Linux server reached over ssh).
 // The QR code is drawn in the terminal, the person scans it and types the 6-digit code it shows; only a matching code saves the secret (~/.byx-totp, BYX_TOTP), owner-only
 // through secure-file.js. A running Byx picks the new secret up by itself within a few seconds, and its one-time /setup page closes.
 // SG-2 holds: this is not a network path. It needs a terminal (stdin and stdout a TTY), runs no server, opens no port, and Byx's loopback /setup token is not involved (it stays
 // in the server's memory). Enrolment over the network stays impossible: nothing here is reachable from it.
 // It refuses when an authenticator already exists. --reset replaces one, in the spirit of SG-5: the typed words AND a fresh code from the CURRENT authenticator. (A lost
-// authenticator is the lock-out recovery: node totp-setup.js disable, then --enrol.)
+// authenticator is the lock-out recovery: node server/totp-setup.js disable, then --enrol.)
 import fs from "node:fs";
 import crypto from "node:crypto";
-import stepup from "../stepup.js";
-import twofa from "../twofa-page.js";
+import stepup from "../server/stepup.js";
+import twofa from "../server/twofa-page.js";
 import qrcode from "../vendor/qrcode-generator.js";
 
 const { b32encode, b32decode, totpMatch } = stepup;
@@ -63,9 +63,9 @@ export async function enrol(d: EnrolDeps, o: { reset?: boolean } = {}): Promise<
   const now = d.now || Date.now, random = d.random || ((n: number) => crypto.randomBytes(n));
   if (!d.isTTY) { d.err("--enrol needs a terminal on the machine Byx runs on (a person typing the code). It cannot be piped, scripted or done over the network."); return 1; }
   const before = readState(d.file);
-  if (before.kind === "broken") { d.err("The authenticator file " + d.file + " exists but cannot be read, so Byx is locked. If you meant to start again:  node totp-setup.js disable  then  node start.js --enrol"); return 1; }
+  if (before.kind === "broken") { d.err("The authenticator file " + d.file + " exists but cannot be read, so Byx is locked. If you meant to start again:  node server/totp-setup.js disable  then  npm run enrol"); return 1; }
   if (before.kind === "active" && !o.reset) {
-    d.err("An authenticator is already set up, so nothing was changed. To replace it:  node start.js --enrol --reset  (asks for a code from the current one). Lost it?  node totp-setup.js disable  then  --enrol.");
+    d.err("An authenticator is already set up, so nothing was changed. To replace it:  node server/start.js --enrol --reset  (asks for a code from the current one). Lost it?  node server/totp-setup.js disable  then  npm run enrol.");
     return 1;
   }
   if (before.kind === "active") {

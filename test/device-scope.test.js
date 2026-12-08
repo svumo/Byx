@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path"), os = require("os");
 const { startServer, request, wsConnect, waitFor } = require("./helpers/server");
 const { newDevice } = require("./helpers/device-client");
-const { createPairing, SCOPES, scopeOf } = require("../devices");
+const { createPairing, SCOPES, scopeOf } = require("../server/devices");
 const P = require("../src/protocol.ts");
 
 const R = P.DEVICE_ROUTES, APP = "http://tauri.localhost";

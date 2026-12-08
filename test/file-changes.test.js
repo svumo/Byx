@@ -4,8 +4,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
 const FC = require("../src/lib/file-changes.ts");
-const { createTail } = require("../jsonl-tail");
-const P = require("../terminal-perm");
+const { createTail } = require("../server/jsonl-tail");
+const P = require("../server/terminal-perm");
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "fchg-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -3,8 +3,8 @@
 // terminal gets (copilot-events.js) and appends to <id>.events.jsonl, so the bridge reads permission mode, model and failures from one place for every CLI.
 import fs from "node:fs";
 import path from "node:path";
-import copilotEvents from "../../../copilot-events.js";
-import jsonlTail from "../../../jsonl-tail.js";
+import copilotEvents from "../../../server/copilot-events.js";
+import jsonlTail from "../../../server/jsonl-tail.js";
 import * as PLAT from "../../platform/index.ts";
 import type { Env } from "../../platform/types.ts";
 import type { Term } from "../types.ts";

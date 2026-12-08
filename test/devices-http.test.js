@@ -6,12 +6,12 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), path = require("path"), os = require("os");
 const { Readable } = require("stream");
-const { hotp, b32encode } = require("../stepup");
+const { hotp, b32encode } = require("../server/stepup");
 const P = require("../src/protocol.ts");
-const { DEVICE_ORIGINS, createGate } = require("../gate");
-const { TAURI_ORIGINS } = require("../local-auth");
-const { createPairing, createDeviceApi, RECONFIRM_MS } = require("../devices");
-const { readBody, sendJson, replyError } = require("../http-kit");
+const { DEVICE_ORIGINS, createGate } = require("../server/gate");
+const { TAURI_ORIGINS } = require("../server/local-auth");
+const { createPairing, createDeviceApi, RECONFIRM_MS } = require("../server/devices");
+const { readBody, sendJson, replyError } = require("../server/http-kit");
 const { startServer, request, wsConnect, ID, SECRET, sleep, waitFor } = require("./helpers/server");
 const { newDevice } = require("./helpers/device-client");
 

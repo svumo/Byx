@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createTerminals } = require("../terminals");
+const { createTerminals } = require("../server/terminals");
 
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const SID = "11111111-2222-4333-8444-555555555555";

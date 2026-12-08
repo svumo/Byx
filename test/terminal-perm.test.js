@@ -2,8 +2,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path"), { spawn } = require("child_process");
-const P = require("../terminal-perm.js");
-const HOOK = path.join(__dirname, "..", "terminal-perm-hook.js");
+const P = require("../server/terminal-perm.js");
+const HOOK = path.join(__dirname, "..", "server", "terminal-perm-hook.js");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "perm-t-"));
 

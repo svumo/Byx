@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+- The server code moved into `server/`. `npm start`, installed services and Byx Desktop work as before.
+
 ## [2.0.0] - 2026-12-07
 
 The first public release of Byx: your own Claude Code, GitHub Copilot and OpenAI Codex, in a desktop app or on your own server.

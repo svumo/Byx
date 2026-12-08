@@ -13,12 +13,12 @@
 //   BYX_AUTO_TRUST=1   press Enter on Claude Code's one-time "Do you trust this folder?" dialog for the folder Byx itself listed.
 //   BYX_ALLOW_BYPASS=1 start every terminal with --allow-dangerously-skip-permissions and offer the bypassPermissions mode in the mode picker.
 const fs = require("fs"), path = require("path");
-const CORE = require("./src/terminals/index.ts");
-const { cleanEnv } = require("./src/terminals/env.ts");      // what every terminal's environment starts from (child-env.js scrubEnv, then Claude Code's own markers and billing keys)
-const { cleanInput, stripAnsi } = require("./src/terminals/text.ts");
-const { findClaude, transcriptStats, HOOK_EVENTS } = require("./src/terminals/agents/claude.ts");
-const { findCopilot, copilotEnv, copilotStats, copilotReady } = require("./src/terminals/agents/copilot.ts");
-const { findCodex, codexEnv, codexStats, codexReady } = require("./src/terminals/agents/codex.ts");
+const CORE = require("../src/terminals/index.ts");
+const { cleanEnv } = require("../src/terminals/env.ts");      // what every terminal's environment starts from (child-env.js scrubEnv, then Claude Code's own markers and billing keys)
+const { cleanInput, stripAnsi } = require("../src/terminals/text.ts");
+const { findClaude, transcriptStats, HOOK_EVENTS } = require("../src/terminals/agents/claude.ts");
+const { findCopilot, copilotEnv, copilotStats, copilotReady } = require("../src/terminals/agents/copilot.ts");
+const { findCodex, codexEnv, codexStats, codexReady } = require("../src/terminals/agents/codex.ts");
 
 // What a chat is told about its browser. Without this the agent does not know the tools are there and reaches for another browser (a Chrome extension, a skill) when asked to "open the browser".
 // One line, no quotes: it travels as one command-line argument.

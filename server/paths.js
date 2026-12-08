@@ -4,7 +4,7 @@
 //   norm(p)                              absolute, no trailing separator, lower-case where the file system ignores case (Windows, macOS: src/platform pathKey)
 //   isInside(child, parent, {allowEqual}) true when child is parent (unless allowEqual is false) or anywhere below it
 const path = require("path");
-const { pathKey } = require("./src/platform/index.ts");
+const { pathKey } = require("../src/platform/index.ts");
 
 function norm(p) {
   let s = path.resolve(String(p || ""));

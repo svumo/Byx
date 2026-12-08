@@ -30,7 +30,7 @@ const FORBIDDEN_PATHS = [
   ["tasks", /^v2\/tasks(\/|\.)/],
   ["quick change", /^v2\/quick[^/]*\.(m?js|ts)$/],
   ["an engine-side /btw (public /btw types into the terminal)", /^v2\/btw\.(m?js|ts)$/],
-  ["account usage in the engine (v2/server-usage.js is the machine's own CPU and memory)", /^(?!v2\/server-usage\.js$)((v2|src|scripts)\/(.*\/)?)?[^/]*usage[^/]*\.(m?js|ts)$/i],
+  ["account usage in the engine (v2/server-usage.js is the machine's own CPU and memory)", /^(?!v2\/server-usage\.js$)((server|v2|src|scripts)\/(.*\/)?)?[^/]*usage[^/]*\.(m?js|ts)$/i],
   ["the terminal guard or move", /(^|\/)terminal-(guard|move)[^/]*\.(m?js|ts)$/],
   ["the term swap or guard", /(^|\/)term-(swap|guard)[^/]*\.(m?js|ts)$/],
   ["a deploy or panic script", /(^|\/)(deploy|panic)[^/]*\.(ps1|sh)$/i],
@@ -41,11 +41,11 @@ const forbidden = (rel) => FORBIDDEN_PATHS.filter(([, re]) => re.test(rel)).map(
 
 test("the path rules catch private-named files and leave public look-alikes alone", () => {
   for (const p of ["private/app.js", "workflow/engine.js", "web/src/ui/workflows.js", ".github/workflows/run.js", "v2/tasks/store.js", "v2/tasks.js", "v2/quickchange.js", "v2/btw.js",
-    "usage.js", "v2/usage-guard.js", "src/accounts/usage.ts", "terminal-guard.js", "terminal-move.js", "v2/term-guard.js", "v2/term-swap.js", "scripts/deploy.ps1", "scripts/panic.ps1",
+    "usage.js", "server/usage.js", "v2/usage-guard.js", "src/accounts/usage.ts", "terminal-guard.js", "terminal-move.js", "v2/term-guard.js", "v2/term-swap.js", "scripts/deploy.ps1", "scripts/panic.ps1",
     "accounts-pool.js", "v2/accountpool.js", "browsers.js", "scripts/import-host.js", "scripts/ci-clean.js"])
     assert.notDeepEqual(forbidden(p), [], p + " must be caught");
   for (const p of [".github/workflows/ci.yml", ".github/workflows/release.yaml", "v2/server-usage.js", "web/src/ui/usage.js", "web/src/lib/usageData.js", "web/src/ui/quickNew.js",
-    "netguard.js", "web/src/lib/desktopGuard.js", "test/v2-server-usage.test.js"])
+    "server/netguard.js", "web/src/lib/desktopGuard.js", "test/v2-server-usage.test.js"])
     assert.deepEqual(forbidden(p), [], p + " is public");
 });
 
@@ -67,7 +67,7 @@ const TEXT_RULES = [
   ["Byx Desktop described as unreleased", (f) => f === "docs/COMPLIANCE.md", /^#+ .*\(planned\)|planned Byx Desktop|has \*\*not\*\* been released/im],
   ["a link to the old Desktop heading", (f) => /\.md$/.test(f), /#byx-desktop-planned/],
   // anywhere but the tests (and the changelog's one line about where Byx came from)
-  ["a private repo", (f) => outside(f) && f !== "CHANGELOG.md", /private (codebase|(source )?repo\b)|source repo (stays|is) private|private-repo|private-app/i],
+  ["a private repo", (f) => outside(f) && f !== "CHANGELOG.md", /private (codebase|(source )?repo\b)|source repo (stays|is) private|byx-priv|pi-web/i],
   ["a private module named", (f) => outside(f) && CODE.test(f), /wfprojects|termsession|terminal-(move|guard)|term-(guard|swap)|(deploy|panic)\.ps1|usage guard|quick change|tasks (inbox|lane)|\bworkflow\//i],
 ];
 
@@ -91,7 +91,7 @@ const SOURCES = FILES.filter((f) => outside(f) && /\.(m?js|ts|rs)$/.test(f));
 
 test("no kept source talks to api.anthropic.com or the oauth usage endpoint, names an account pool, or reads .credentials.json", () => {
   assert.ok(SOURCES.length > 40, "found the sources (" + SOURCES.length + ")");
-  for (const dir of ["src/", "desktop/", "v2/", "web/src/", "scripts/"]) assert.ok(SOURCES.some((f) => f.startsWith(dir)), "scans " + dir);
+  for (const dir of ["server/", "src/", "desktop/", "v2/", "web/src/", "scripts/"]) assert.ok(SOURCES.some((f) => f.startsWith(dir)), "scans " + dir);
   assert.ok(SOURCES.some((f) => /^src\/.*\.ts$/.test(f)), "scans the TypeScript core");
   const bad = [];
   for (const f of SOURCES) {
@@ -104,7 +104,7 @@ test("no kept source talks to api.anthropic.com or the oauth usage endpoint, nam
 
 test("terminals.js starts only the interactive claude: no headless flags, no Agent SDK", () => {
   const headless = /["']-p["']|--print|--output-format|--input-format|@anthropic-ai\/claude-agent-sdk/, driver = /runTurn|startLogin|loginCode|login-code/;
-  const files = ["terminals.js", ...FILES.filter((f) => /^src\/terminals\/.*\.ts$/.test(f))];
+  const files = ["server/terminals.js", ...FILES.filter((f) => /^src\/terminals\/.*\.ts$/.test(f))];
   assert.ok(files.length >= 10, "the terminal core is there");
   for (const f of files) {
     const s = read(f);

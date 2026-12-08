@@ -316,7 +316,7 @@ test("review 7: nothing is pasted while the person is typing in the raw Terminal
   set("chat:t1", "skill", "a", "on"); x.lastInputAt = r.clock.now - 3000;       // a keystroke 3 s ago
   r.tickNow(3); await tick(); assert.equal(r.submitted.length, 0, "a half-typed draft is never pasted over");
   r.clock.now += 6000; r.tickNow(1); assert.ok(await until(() => r.submitted.length === 1), "quiet for 8 s: it goes");
-  const srv = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8"); assert.match(srv, /TERMS\.write\(id, m\.data, \{ person: true \}\)/, "the raw terminal socket stamps the person's keystrokes");
+  const srv = fs.readFileSync(path.join(__dirname, "..", "server", "server.js"), "utf8"); assert.match(srv, /TERMS\.write\(id, m\.data, \{ person: true \}\)/, "the raw terminal socket stamps the person's keystrokes");
 });
 
 test("review 8: the baseline holds the whole union of chat, project and everywhere ticks, so a restart never announces the cut-off ones again", async (t) => {

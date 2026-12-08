@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 test("terminals.js and v2/terminal-bridge.js keep the API every caller uses", () => {
-  const T = require("../terminals");
+  const T = require("../server/terminals");
   for (const k of ["createTerminals", "cleanEnv", "cleanInput", "stripAnsi", "findClaude", "findCopilot", "findCodex", "copilotEnv", "codexEnv", "copilotStats", "codexStats", "copilotReady", "codexReady", "transcriptStats"]) assert.equal(typeof T[k], "function", k);
   assert.deepEqual(T.MODES, ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"]);
   assert.deepEqual(T.HOOK_EVENTS, ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Notification", "SessionEnd"]);

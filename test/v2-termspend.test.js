@@ -2,7 +2,7 @@
 const test = require("node:test"), assert = require("node:assert");
 const fs = require("fs"), path = require("path");
 const { spendOf } = require("../v2/term-spend");
-const { DEFAULTS } = require("../prices");
+const { DEFAULTS } = require("../server/prices");
 
 const msg = (id, model, usage, extra) => ({ type: "message", role: "assistant", id, model, usage, ...(extra || {}) });
 

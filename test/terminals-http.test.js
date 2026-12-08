@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), path = require("path");
-const { hotp, b32encode } = require("../stepup");
+const { hotp, b32encode } = require("../server/stepup");
 const { startServer, request, wsConnect, ID } = require("./helpers/server");
 
 const SECRET = Buffer.from("term-secret-0123456789");

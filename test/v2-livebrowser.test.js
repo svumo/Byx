@@ -126,7 +126,7 @@ test("the person: frames and state reach a viewer; the canvas does nothing until
 });
 
 test("the agent's door: POST only, the right key for that chat, nothing else; the answer is { ok, result } or { ok:false, error }", { skip: !HAVE, timeout: 60000 }, async () => {
-  const { sendJson } = require("../http-kit");
+  const { sendJson } = require("../server/http-kit");
   const door = http.createServer((q, r) => lb.handleAgent(q, r, new URL(q.url, "http://x"), { sendJson })); const port = await listen(door);
   const post = (path, { key, term, method = "POST", body = {} } = {}) => new Promise((res) => {
     const b = JSON.stringify(body), q = http.request({ host: "127.0.0.1", port, path, method, headers: { "content-type": "application/json", "content-length": Buffer.byteLength(b), ...(key ? { authorization: "Bearer " + key } : {}), ...(term ? { "x-byx-terminal": term } : {}) } }, (r) => { let t = ""; r.on("data", (c) => { t += c; }); r.on("end", () => res({ status: r.statusCode, json: JSON.parse(t) })); }); q.end(b);

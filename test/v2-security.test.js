@@ -4,9 +4,9 @@ const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { EventEmitter } = require("events");
 const { createSecurity, createRefusalLimiter, CHECKLIST } = require("../v2/security");
-const { createLocalAuth, SECRET_HEADER } = require("../local-auth");
-const { createGate } = require("../gate");
-const { createStepUp, b32encode, hotp } = require("../stepup");
+const { createLocalAuth, SECRET_HEADER } = require("../server/local-auth");
+const { createGate } = require("../server/gate");
+const { createStepUp, b32encode, hotp } = require("../server/stepup");
 const { startServer, request, wsCollect } = require("./helpers/server");
 
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "sec-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };

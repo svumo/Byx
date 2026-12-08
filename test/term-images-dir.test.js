@@ -6,7 +6,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
 const D = require("../src/terminals/imagesDir.ts");
-const { createTerminals } = require("../terminals");
+const { createTerminals } = require("../server/terminals");
 
 const ROOT = path.join(__dirname, "..");
 const rd = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
@@ -17,7 +17,7 @@ test("the folder: <data>/term-images, one name for the bridge, its HTTP side and
   assert.equal(D.imagesDirOf(path.join("srv", "data")), path.join("srv", "data", "term-images"));
   assert.match(rd("src/terminals/bridge/images.ts"), /const dir = imagesDirOf\(dataDir\)/);
   assert.match(rd("src/terminals/bridge/http.ts"), /path\.join\(imagesDirOf\(dataDir\), m\[1\]\)/);
-  assert.match(rd("server.js"), /dataDir: TERMS_DIR, imagesDir: imagesDirOf\(DATA\)/, "the terminals are told the data folder's images folder, not their own store's");
+  assert.match(rd("server/server.js"), /dataDir: TERMS_DIR, imagesDir: imagesDirOf\(DATA\)/, "the terminals are told the data folder's images folder, not their own store's");
   assert.match(rd("v2/index.js"), /if \(termsDir\) moveStrayImages\(imagesDirOf\(termsDir\), imagesDirOf\(dataDir\), log\)/, "the old folder is carried over at start");
   assert.doesNotMatch(rd("src/terminals/agents/copilot.ts"), /dataDir, "term-images"/, "Copilot no longer builds it from the terminals' folder");
 });

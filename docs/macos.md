@@ -42,7 +42,7 @@ chmod +x ~/byx/node_modules/@lydell/node-pty-darwin-*/prebuilds/darwin-*/spawn-h
 ## 3. Install the service
 
 ```
-BYX_ALLOWED=you@example.com node start.js --install-service
+BYX_ALLOWED=you@example.com npm run install-service
 ```
 
 `BYX_ALLOWED` is the Tailscale login (or logins, comma separated) that may open Byx. If you ran `npm start` here before, the saved answers from `config.json` are used and you can leave the variable out. `npm run install-service` does the same thing.
@@ -50,7 +50,7 @@ BYX_ALLOWED=you@example.com node start.js --install-service
 This writes two things and runs nothing (no `launchctl`, no `sudo`):
 
 - `~/Library/LaunchAgents/com.byx.server.plist` (owner-only). Key by key:
-  - `ProgramArguments`: this Node and `server.js`; `WorkingDirectory`: the repo.
+  - `ProgramArguments`: this Node and `server/server.js`; `WorkingDirectory`: the repo.
   - `EnvironmentVariables`: `PATH` (below), `HOME`, `SHELL` (your login shell), `LANG=en_US.UTF-8`, `TERM=xterm-256color`, `COLORTERM=truecolor`, `BYX_PROFILE=server`, and `BYX_ALLOWED`, `PORT`, `BYX_DATA` and any optional settings (`BYX_DEVICES`, `BYX_PROJECTS`, `BYX_HOSTS`). No secret goes in it. launchd has no environment file, so the settings live here.
   - `RunAtLoad` and `KeepAlive`: start at login and restart after a stop, at most every 5 seconds (`ThrottleInterval`).
   - `ProcessType Interactive`: no App Nap and no background throttling of CPU and disk, because the terminals are interactive.
@@ -130,7 +130,7 @@ The same two ways as on Linux. At the Mac, or in an ssh session on it:
 
 ```
 cd ~/byx
-node start.js --enrol
+npm run enrol
 ```
 
 It draws a QR code in the terminal. Scan it with your authenticator app, then type the 6-digit code the app shows. A running Byx notices it within a few seconds. `--enrol --reset` replaces an authenticator, as described in [linux.md](linux.md#5-set-up-the-second-factor).
@@ -144,7 +144,7 @@ Then open `https://<this-mac>.<your-tailnet>.ts.net:8443` on your phone and unlo
 ## Check it
 
 ```
-node start.js --doctor
+npm run doctor
 ```
 
 On macOS the doctor checks, and changes nothing:
@@ -193,7 +193,7 @@ A Mac that sleeps takes Byx offline with it. In System Settings, Energy (or Batt
 
 ## Change a setting
 
-Set the variables and run `node start.js --install-service` again (it rewrites the plist), then unload and load the agent, so launchd reads the new plist (`kickstart -k` would restart it with the old one):
+Set the variables and run `npm run install-service` again (it rewrites the plist), then unload and load the agent, so launchd reads the new plist (`kickstart -k` would restart it with the old one):
 
 ```
 launchctl bootout gui/$(id -u)/com.byx.server
@@ -212,7 +212,7 @@ launchctl kickstart -k gui/$(id -u)/com.byx.server
 ## Uninstall
 
 ```
-node start.js --uninstall-service
+npm run uninstall-service
 ```
 
 This stops and unloads the agent (`launchctl bootout gui/<uid>/com.byx.server`, as you) and removes the plist. Your data folder, your authenticator and the log folder stay. To remove everything, delete the data folder, `~/.byx-totp`, `~/Library/Logs/byx`, `~/Library/Caches/byx` and the repo as well. Remove the item from Login Items if macOS still lists it.

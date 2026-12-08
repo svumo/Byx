@@ -8,7 +8,7 @@
 const fs = require("fs"), path = require("path"), { spawn } = require("child_process");
 const { WebSocket } = require("ws");
 const H = require("../helpers/server");
-const { b32encode } = require("../../stepup");
+const { b32encode } = require("../../server/stepup");
 const { expect } = require("./differences");
 
 const AGENT = path.join(__dirname, "..", "fixtures", "parity-agent.js");

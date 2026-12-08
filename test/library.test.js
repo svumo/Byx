@@ -1,6 +1,6 @@
 const test = require("node:test"), assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createLibrary, redactServer, frontmatter } = require("../library");
+const { createLibrary, redactServer, frontmatter } = require("../server/library");
 
 function fixture() {
   const r = fs.mkdtempSync(path.join(os.tmpdir(), "lib-"));

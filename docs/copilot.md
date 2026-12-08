@@ -33,4 +33,4 @@ It does not read tokens or the login folder, does not call GitHub, and does not 
 
 Custom providers (Settings) are separate: they add other Claude-compatible endpoints as extra accounts for a *Claude Code* terminal; the key is read only when a terminal starts.
 
-Code: `copilot-events.js`, `v2/copilot-transcript.js`, `terminals.js`, `v2/custom-providers.js`.
+Code: `server/copilot-events.js`, `v2/copilot-transcript.js`, `server/terminals.js`, `v2/custom-providers.js`.

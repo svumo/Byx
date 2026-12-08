@@ -10,7 +10,7 @@ const path = require("node:path");
 const { PassThrough } = require("node:stream");
 const ST = require("../src/desktop/startup.ts");
 const { createRotatingLog, captureStream } = require("../src/lib/rotating-log.ts");
-const { isByxName, scrubEnv } = require("../child-env");
+const { isByxName, scrubEnv } = require("../server/child-env");
 const { runOnce, startServer, startDesktop, request, sleep, waitFor, LAUNCH_SECRET } = require("./helpers/server");
 require("./helpers/chrome-dir");
 
@@ -70,7 +70,7 @@ test("stopOnStdinEnd: quit is true only after the shell's line \"quit\" (its Qui
 
 test("rotating log: appends, rotates past maxBytes, keeps at most keep files (engine.log included), owner-only", (t) => {
   const d = tmp(t), file = path.join(d, "logs", "engine.log");
-  const { createLockedFile } = require("../secure-file"), made = [];
+  const { createLockedFile } = require("../server/secure-file"), made = [];
   const log = createRotatingLog({ file, maxBytes: 100, keep: 3, createLocked: (f) => { made.push(f); return createLockedFile(f); } });
   for (let i = 0; i < 12; i++) log.write(String(i).padStart(2, "0") + "x".repeat(37) + "\n");      // 40 bytes each: two per file
   log.close();

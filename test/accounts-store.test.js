@@ -4,9 +4,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { createStore, problemWith } = require("../src/accounts/store.ts");
-const ACC = require("../accounts");
+const ACC = require("../server/accounts");
 const { createAccountStore } = require("../v2/account-store");
-const { createChatStarter } = require("../chat-start");
+const { createChatStarter } = require("../server/chat-start");
 const { createBridge } = require("../v2/terminal-bridge");
 
 const claude = (id, o = {}) => ({ id, kind: "claude", label: id, color: "#112233", default: false, dir: id === "default" ? null : "/x/" + id, ...o });
@@ -106,12 +106,12 @@ test("the terminal bridge lists the accounts as they are now when it is handed a
 });
 
 test("server.js holds no copy of the account lists to patch: the starters, the bridge and the outside detector read accounts.js each time", () => {
-  const code = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8").replace(/\/\/[^\n]*/g, "");
+  const code = fs.readFileSync(path.join(__dirname, "..", "server", "server.js"), "utf8").replace(/\/\/[^\n]*/g, "");
   assert.doesNotMatch(code, /\.splice\(/, "nothing is spliced in place");
   assert.doesNotMatch(code, /TERM_CREATE|TERM_ACCOUNTS|refreshAccounts/);
   assert.match(code, /creatable: \(\) => ACC\.chatIds\(\)/); assert.match(code, /termAccounts: \(\) => ACC\.claudeIds\(\), createAccounts: \(\) => ACC\.chatIds\(\)/);
   assert.match(code, /profiles: \(\) => ACC\.claudeIds\(\)\.map/); assert.match(code, /accounts: ACC\.chatIds\(\), account: ACC\.defaultId\(\)/);
-  const acc = fs.readFileSync(path.join(__dirname, "..", "accounts.js"), "utf8");
+  const acc = fs.readFileSync(path.join(__dirname, "..", "server", "accounts.js"), "utf8");
   assert.doesNotMatch(acc, /\blet (ROWS|BY_ID|EXTRA|CLIS)\b/, "accounts.js keeps no module-level arrays of its own");
 });
 

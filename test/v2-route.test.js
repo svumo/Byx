@@ -4,7 +4,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { b32encode } = require("../stepup");
+const { b32encode } = require("../server/stepup");
 const { startServer, request, ID } = require("./helpers/server");
 
 const V2 = path.join(__dirname, "..", "public", "v2");

@@ -13,7 +13,7 @@
 // lastBytes start this far from the end, at the next line start, instead of reading the whole file (default: the whole file).
 // A missing or unreadable file is simply no lines; the next read tries again.
 const fs = require("fs");
-const { changeCount, SLOW_MS } = require("./src/lib/file-changes.ts");
+const { changeCount, SLOW_MS } = require("../src/lib/file-changes.ts");
 
 const CHUNK = 4 << 20, NEWLINE = 0x0a, EMPTY = Buffer.alloc(0);
 

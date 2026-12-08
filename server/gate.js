@@ -35,8 +35,8 @@ const crypto = require("crypto");
 const { makeAuth } = require("./auth");
 const { readBody, sendJson, replyError } = require("./http-kit");
 const { applyCors } = require("./security-headers");
-const { hostname } = require("./src/platform/index.ts");
-const { LOOPBACK } = require("./src/lib/net.ts");      // the one list of loopback socket addresses (auth.js reads the same one)
+const { hostname } = require("../src/platform/index.ts");
+const { LOOPBACK } = require("../src/lib/net.ts");      // the one list of loopback socket addresses (auth.js reads the same one)
 // The name the setup and Security pages show and the authenticator entry is labelled with: os.hostname() (on Windows that is COMPUTERNAME).
 const machineName = () => (hostname() || "server").toLowerCase();
 
@@ -87,7 +87,7 @@ function createGate(o) {
   const { renderUnlock } = require("./unlock-page");
   const { renderTwofa, renderSetup } = require("./twofa-page");
   const { logins, devices = [], paired = null, whois, totpFile, passkeysFile, stepHours = 24, httpsOrigin = "", pkHosts = [], log = () => {}, now = Date.now } = o;
-  const HTTPS_ORIGIN = /^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(httpsOrigin || "") ? httpsOrigin : "";   // e.g. https://my-server.example.ts.net:8443
+  const HTTPS_ORIGIN = /^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(httpsOrigin || "") ? httpsOrigin : "";   // e.g. https://lab-server1.example.ts.net:8443
   const PK_HOSTS = pkHosts.map((s) => String(s).trim().toLowerCase()).filter(Boolean);
   const audit = createAuditBuffer();
 
@@ -377,7 +377,7 @@ function createGate(o) {
     const name = machineName();
     const page = (code, extra = {}) => { pageHeaders(res, code); res.setHeader("Referrer-Policy", "no-referrer"); return res.end(renderSetup({ name, ...extra })); };
     if (req.method !== "GET" && req.method !== "POST") { res.statusCode = 405; return res.end(); }
-    if (!setup.needed()) return page(404, { state: "closed", message: setupSpent ? "Setup is finished. To start it again, remove the secret with totp-setup.js disable and restart Byx." : "A second factor already exists, so there is nothing to set up here." });
+    if (!setup.needed()) return page(404, { state: "closed", message: setupSpent ? "Setup is finished. To start it again, remove the secret with node server/totp-setup.js disable and restart Byx." : "A second factor already exists, so there is nothing to set up here." });
     const t = now(); if (setupFails.until > t) return page(429, { state: "closed", message: "Too many wrong tries. Try again in " + Math.max(1, Math.ceil((setupFails.until - t) / 60000)) + " min." });
     const finish = (form) => {
       const token = form ? form.get("token") || "" : url.searchParams.get("token") || "";

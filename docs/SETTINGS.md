@@ -28,7 +28,7 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `BYX_DATA` | Where Byx keeps its own state (config, terminals, settings, push keys, audit log, provider keys). Setting it on an install that already has data starts empty from the new folder; copy the old files first | `data/` next to `server.js`. On Linux, when that folder does not exist: `$XDG_STATE_HOME/byx` (`~/.local/state/byx`). On macOS: `~/Library/Application Support/byx` |
+| `BYX_DATA` | Where Byx keeps its own state (config, terminals, settings, push keys, audit log, provider keys). Setting it on an install that already has data starts empty from the new folder; copy the old files first | `data/` in the Byx folder. On Linux, when that folder does not exist: `$XDG_STATE_HOME/byx` (`~/.local/state/byx`). On macOS: `~/Library/Application Support/byx` |
 | `BYX_PROJECTS` | The first project folder: its git repos are offered as projects. More folders, and single repos kept elsewhere, are added in Settings › Project folders (kept in `<data>/project-folders.json`); when this variable is set it stays first there and cannot be removed. Each folder is looked into two levels deep (`<folder>/<repo>`, and `<folder>/<group>/<repo>` when the group is not a repo itself), never into `node_modules`, dot folders or the home folder's `Library`, `Music`, `Pictures` and `Movies`. Without this variable, the guess below is the first folder until you change the list | `~/Documents/github`. On Linux: `~/projects`, else `~/src`, else `~/Documents/github`, else the home folder. On macOS: `~/Developer`, else `~/projects`, `~/src`, `~/code`, `~/github`, `~/Documents/github` (protected by macOS, see [macos.md](macos.md#1-where-your-repos-should-live)), else the home folder |
 | `BYX_LIBRARY` | Library folder (skills, commands, agents, MCP definitions, plugins), read-only. Library › Credentials keeps this machine's credential list in `<library>/credentials.json` (references only, owner-only; see [Credentials](#credentials)) | `~/byx-library` |
 | `BYX_MEMORY` | Memory notes folder (one folder per project, one `.md` per note) | `~/byx-memory` |
@@ -108,11 +108,11 @@ Node runs the engine's TypeScript files (`src/**/*.ts`) by stripping their types
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `BYX_PRESTRIP` | The server starts as `node --require ts-hook.js server.js`: the .ts files load from the pre-stripped cache. Set to exactly `0` to start it the plain way (`node server.js`). `npm start` reads it, and so does `--install-service` (run that again after changing it). At every start the hook checks the cache against the .ts files and rebuilds it (`node prestrip.js`, in a separate process) when one changed or a cached copy is missing or was changed; a file the cache still does not match loads the normal way, so the server always runs the code on disk | on |
+| `BYX_PRESTRIP` | The server starts as `node --require server/ts-hook.js server/server.js`: the .ts files load from the pre-stripped cache. Set to exactly `0` to start it the plain way (`node server/server.js`). `npm start` reads it, and so does `--install-service` (run that again after changing it). At every start the hook checks the cache against the .ts files and rebuilds it (`node server/prestrip.js`, in a separate process) when one changed or a cached copy is missing or was changed; a file the cache still does not match loads the normal way, so the server always runs the code on disk | on |
 | `BYX_SIZE_FLAGS` | Set to exactly `1` to start the server with the V8 flags `--optimize-for-size --max-semi-space-size=1` (about 4 MB less, slightly slower garbage collection under load). Read by `npm start` and `--install-service` | off |
-| `BYX_TS_CACHE` | The cache folder (an absolute path). It holds code that runs as you, so keep it as protected as the Byx folder itself: on Linux and macOS a folder that is not yours (or root's) or that others may write to is not used | `build/ts` next to `server.js` |
+| `BYX_TS_CACHE` | The cache folder (an absolute path). It holds code that runs as you, so keep it as protected as the Byx folder itself: on Linux and macOS a folder that is not yours (or root's) or that others may write to is not used | `build/ts` in the Byx folder |
 
-`npm run build:ts` (`node prestrip.js`) builds the cache by hand, `node prestrip.js --check` says whether it is fresh, and `node prestrip.js --args --size` prints the node arguments a launcher should use (Desktop packaging builds the cache before it bundles the engine and starts node with those arguments).
+`npm run build:ts` (`node server/prestrip.js`) builds the cache by hand, `node server/prestrip.js --check` says whether it is fresh, and `node server/prestrip.js --args --size` prints the node arguments a launcher should use (Desktop packaging builds the cache before it bundles the engine and starts node with those arguments).
 
 ## Byx Desktop's engine
 
@@ -120,13 +120,13 @@ Byx Desktop runs the same Byx engine inside its app, on your own computer only, 
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `BYX_PROFILE` | Which Byx this is. Unset, empty or `server`: a Server. `desktop`: Byx Desktop's engine. Any other value refuses to start, so a typo never runs a mix of the two. `npm start` (`start.js`) refuses `desktop`: it only sets up a Server | Server |
+| `BYX_PROFILE` | Which Byx this is. Unset, empty or `server`: a Server. `desktop`: Byx Desktop's engine. Any other value refuses to start, so a typo never runs a mix of the two. `npm start` (`server/start.js`) refuses `desktop`: it only sets up a Server | Server |
 | `BYX_LAUNCH_SECRET` | Desktop only, **required**. A new random secret from the app at every launch: exactly 64 hex characters (32 random bytes). Anything else refuses to start. The engine reads it once and deletes it from its environment straight away, so nothing it starts can inherit it. Every request from the app carries it in the `X-Byx-Launch` header. Never written to disk or to a log | none |
 | `BYX_UI_ORIGIN` | Desktop only. Narrows the allowed app origin to one of `http://tauri.localhost`, `https://tauri.localhost` or `tauri://localhost`. Any other value refuses to start | this platform's app origins: the two `tauri.localhost` ones on Windows, `tauri://localhost` on macOS and Linux |
 
 What else changes on the desktop profile:
 
-- **`BYX_DATA` is required** and must be an absolute path (the app passes its own app-data folder). The engine never uses `data/` next to `server.js`, and never moves an older install's terminals folder.
+- **`BYX_DATA` is required** and must be an absolute path (the app passes its own app-data folder). The engine never uses `data/` in the Byx folder, and never moves an older install's terminals folder.
 - **Byx's own files move into that folder**, so nothing of a Server on the same computer is read or shared. Unless you set the variable, `BYX_SESSIONS_DIR` is `<data>/sessions`, `BYX_MCP` is `<data>/mcp.json`, `BYX_SHARED` is `<data>/shared`, `BYX_WT_ROOT` is `<data>/worktrees` and `BYX_CHROME_DIR` is `<data>/chrome-profiles`. It never reads `~/.byx-totp` or `~/.byx-passkeys.json`.
 - **Shared with a Server on purpose:** the library (`BYX_LIBRARY`, `~/byx-library`), memory (`BYX_MEMORY`, `~/byx-memory`), the extra logins (`~/.claude-<name>`, `~/.codex-<name>`, `~/.copilot-<name>`; older ones in `~/.byx/accounts`) and `~/.byx/providers`, and the CLIs' own login folders.
 - **`PORT`:** unset or `0` means a free port the operating system picks. Once listening, the engine prints one line, `BYX_READY <port>`, on stdout for the app. Anything that is not a port number refuses to start.

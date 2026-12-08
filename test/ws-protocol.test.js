@@ -5,8 +5,8 @@ const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { pathToFileURL } = require("url");
 const P = require("../src/protocol.ts");
-const { createGate } = require("../gate");
-const { b32encode } = require("../stepup");
+const { createGate } = require("../server/gate");
+const { b32encode } = require("../server/stepup");
 const { createTermWs } = require("../v2/term-ws");
 const { startServer, wsConnect } = require("./helpers/server");
 
@@ -22,10 +22,10 @@ test("the client types are the ones the server handles: the bridge's handler map
   assert.deepEqual(ops, web.sort(), "the live browser reads exactly the v2_web_* types of the protocol");
   assert.match(read("v2/index.js"), /m\.type !== "v2_sync"/);
   assert.deepEqual(P.WS_CLIENT_TYPES.filter((t) => !t.startsWith("v2_term_") && !t.startsWith("v2_web_")), ["v2_sync", "v2_server_usage_sub", "hello"]);      // v2_server_usage_sub: v2/server-usage.js (Server usage); hello: server.js (the protocol level, src/protocol.ts)
-  assert.match(read("server.js"), /m\.type === "hello"/);
+  assert.match(read("server/server.js"), /m\.type === "hello"/);
   assert.deepEqual([...P.TERM_WS_CLIENT_TYPES].sort(), ["in", "resize"]);
   assert.equal(P.WS_MAX_PAYLOAD, 12 << 20); assert.equal(P.TERM_WS_MAX_PAYLOAD, 128 << 10);      // the caps did not move
-  const srv = read("server.js"); assert.match(srv, /const wss = new WebSocketServer\(\{ noServer: true, maxPayload: 12 << 20 \}\)/); assert.match(srv, /const tws = new WebSocketServer\(\{ noServer: true, maxPayload: 128 << 10 \}\)/);
+  const srv = read("server/server.js"); assert.match(srv, /const wss = new WebSocketServer\(\{ noServer: true, maxPayload: 12 << 20 \}\)/); assert.match(srv, /const tws = new WebSocketServer\(\{ noServer: true, maxPayload: 128 << 10 \}\)/);
 });
 
 test("SG-3 against the protocol: every client type either only reads (gate.js WS_READ_ONLY) or needs the CSRF token, and the read-only set is the same six types as before (plus the protocol hello)", (t) => {
@@ -41,7 +41,7 @@ test("SG-3 against the protocol: every client type either only reads (gate.js WS
     assert.equal(free, readOnly.has(type), type + (readOnly.has(type) ? " only reads: no token needed" : " changes something: it needs the token"));
     assert.equal(gate.wsAllowed(r, { type, id: "t1", csrf: tok }, "ws"), true, type + " with the token");
   }
-  const src = read("gate.js"), lit = /const WS_READ_ONLY = new Set\(\[([^\]]*)\]\)/.exec(src);
+  const src = read("server/gate.js"), lit = /const WS_READ_ONLY = new Set\(\[([^\]]*)\]\)/.exec(src);
   assert.ok(lit, "gate.js keeps its own literal list");
   assert.deepEqual(JSON.parse("[" + lit[1] + "]").sort(), [...P.WS_READ_ONLY_TYPES].sort(), "gate.js's list is the protocol's");
   assert.equal(gate.wsAllowed(r, { type: "v2_anything_new" }, "ws"), false, "a v2_ type nobody knows yet needs the token too");

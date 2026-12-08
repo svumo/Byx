@@ -12,7 +12,7 @@
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process");
 const PLAT = require("../../src/platform/index.ts");
 const { connect } = require("../../v2/cdp");
-const { withProfile } = require("../../chrome-profile");
+const { withProfile } = require("../../server/chrome-profile");
 
 const ROOT = path.join(__dirname, "..", "..");
 const NOW = 1795600000000;      // the fake data's clock and the page's (a fixed moment, so "2 min ago" is the same on every run)

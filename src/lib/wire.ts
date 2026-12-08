@@ -3,7 +3,7 @@
 // so an object changed and sent again later is serialised afresh.
 //   const { wire } = require("./src/lib/wire.ts");      ws.send(wire(o))
 // Every message is masked on the way (Library > Credentials, credential-mask.js): a value Byx loaded for a chat goes out as "[credential <name>]".
-import MASK from "../../credential-mask.js";
+import MASK from "../../server/credential-mask.js";
 let cache: WeakMap<object, string> | null = null;
 
 export function wire(o: unknown): string {

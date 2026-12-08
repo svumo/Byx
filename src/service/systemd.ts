@@ -56,13 +56,13 @@ const envAssign = (k: string, v: string): string => '"' + k + "=" + pct(noBreak(
 export interface UnitInput {
   /** process.execPath: the node that runs Byx */
   node: string;
-  /** the folder that holds server.js */
+  /** the checkout folder (server/ is in it) */
   root: string;
   /** the environment file (servicePaths().envFile) */
   envFile: string;
   /** servicePath() */
   path: string;
-  /** node arguments before server.js (prestrip.js engineArgs(): the V8 size flags, --require ts-hook.js); none when unset */
+  /** node arguments before server.js (prestrip.js engineArgs(): the V8 size flags, --require server/ts-hook.js); none when unset */
   nodeArgs?: string[];
 }
 
@@ -72,7 +72,7 @@ export function unitText(i: UnitInput): string {
   for (const k of ["node", "root", "envFile"] as const) if (!i[k] || !path.isAbsolute(i[k])) throw new Error("the unit needs an absolute " + k);
   if (!i.path) throw new Error("the unit needs a PATH");
   return [
-    "# Byx: written by  node start.js --install-service. Run that again after changing the settings; node start.js --uninstall-service removes it.",
+    "# Byx: written by  npm run install-service. Run that again after changing the settings; npm run uninstall-service removes it.",
     "[Unit]",
     "Description=Byx (a web remote control for your own Claude Code terminals)",
     "After=network-online.target",
@@ -82,7 +82,7 @@ export function unitText(i: UnitInput): string {
     "[Service]",
     "Type=simple",
     "WorkingDirectory=" + pct(noBreak("the repo folder", i.root)),
-    "ExecStart=" + [i.node, ...(i.nodeArgs || []), path.posix.join(i.root, "server.js")].map(execWord).join(" "),
+    "ExecStart=" + [i.node, ...(i.nodeArgs || []), path.posix.join(i.root, "server", "server.js")].map(execWord).join(" "),
     "EnvironmentFile=" + pct(noBreak("the environment file", i.envFile)),
     "Environment=" + envAssign("PATH", i.path),
     "Environment=" + envAssign("LANG", "C.UTF-8"),
@@ -108,7 +108,7 @@ export function unitText(i: UnitInput): string {
 export function sliceText(o: { memoryHigh?: string; memoryMax?: string } = {}): string {
   const size = (v: string | undefined, d: string) => { const s = String(v || "").trim(); return /^(?:\d{1,3}%|\d{1,6}[KMGT]?|infinity)$/.test(s) ? s : d; };
   return [
-    "# Byx terminals: written by  node start.js --install-service. The tmux server Byx starts for its terminals runs here, outside byx.service,",
+    "# Byx terminals: written by  npm run install-service. The tmux server Byx starts for its terminals runs here, outside byx.service,",
     "# so  systemctl --user restart byx  leaves them running. BYX_TERMINALS_MEMORY_HIGH / _MAX change the limits (then run --install-service again).",
     "[Unit]",
     "Description=Byx terminals (the agents Byx runs, in tmux)",
@@ -124,7 +124,7 @@ export function sliceText(o: { memoryHigh?: string; memoryMax?: string } = {}): 
 
 /** The environment file (KEY="value" lines). Only names Byx reads, never a secret: the allowed login(s), the port, the data folder and the optional settings. */
 export function envFileText(vars: Record<string, string | undefined>): string {
-  const lines = ["# Byx's settings for the systemd service (node start.js --install-service writes this file, owner-only). No secret is kept here."];
+  const lines = ["# Byx's settings for the systemd service (npm run install-service writes this file, owner-only). No secret is kept here."];
   for (const [k, v] of Object.entries(vars)) {
     if (v === undefined || v === "") continue;
     if (!/^[A-Z][A-Z0-9_]*$/.test(k)) throw new Error("not a variable name: " + k.slice(0, 40));
@@ -143,7 +143,7 @@ export function nextSteps(o: { port: number; httpsPort: number; root: string }):
     "systemctl --user enable --now byx",
     "sudo loginctl enable-linger $USER          # keeps Byx running after you log out, and starts it at boot",
     "journalctl --user -u byx -f                 # the log; look for the SETUP REQUIRED line",
-    "node " + shellWord(path.posix.join(o.root, "start.js")) + " --enrol   # set up the authenticator from this terminal (no browser needed)",
+    "node " + shellWord(path.posix.join(o.root, "server", "start.js")) + " --enrol   # set up the authenticator from this terminal (no browser needed)",
     "sudo tailscale set --operator=$USER         # lets Byx (running as you) ask tailscale who is connecting",
     "tailscale serve --bg --https=" + o.httpsPort + " http://127.0.0.1:" + o.port,
   ];

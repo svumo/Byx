@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const CAP = require("../src/terminals/capacity.ts");
-const { createTerminals } = require("../terminals");
+const { createTerminals } = require("../server/terminals");
 
 const term = (id, o = {}) => ({ id, name: id, p: {}, killed: false, status: "idle", sessionStarted: true, needsInput: null, permReq: null, changing: false, typing: 0, idleSince: 1000, lastInputAt: 0, viewedAt: 0, viewers: 0, ...o });
 const never = () => false;

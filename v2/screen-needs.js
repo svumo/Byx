@@ -19,7 +19,7 @@ const fs = require("fs"), path = require("path");
 const DIALOG = require("./dialog");
 const { surveyForm, submitReview, FormError } = require("./form-answer");
 const { classify, parseDialog } = require("./raw-dialog");
-const PERM = require("../terminal-perm");
+const PERM = require("../server/terminal-perm");
 const { startupPrompt } = require("./startup-prompt");
 const { isHomeFolder } = require("./files");
 

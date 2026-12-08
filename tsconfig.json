@@ -18,5 +18,5 @@
     "isolatedModules": true,
     "skipLibCheck": true
   },
-  "include": ["src/**/*.ts", "*.js", "v2/**/*.js"]
+  "include": ["src/**/*.ts", "server/*.js", "server.js", "ts-hook.js", "v2/**/*.js"]
 }

@@ -11,11 +11,11 @@
 // Entries are { at, kind, what, who, res }. Text from outside is cut to one short line and never rendered as markup by the UI.
 // auditOnly (the desktop profile, src/profile.ts): GET answers { profile: "desktop", audit, about } and nothing else; lock and panic are 404 (no second factor to lock, and Quit stops everything).
 const fs = require("fs"), path = require("path");
-const { createRoutes } = require("../http-kit");
+const { createRoutes } = require("../server/http-kit");
 // stepup.js is loaded only where a cookie is cleared (lock, panic), which the desktop profile never serves (404 below): its engine never loads the second factor (spec 5 step 4).
-const clearCookie = (secure) => require("../stepup").clearCookie(secure);
-const { createLockedFile } = require("../secure-file");
-const { isHttps } = require("../gate");
+const clearCookie = (secure) => require("../server/stepup").clearCookie(secure);
+const { createLockedFile } = require("../server/secure-file");
+const { isHttps } = require("../server/gate");
 
 const KEEP = 2000, ONE = (s, n = 140) => String(s == null ? "" : s).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 const RES = ["ok", "blocked", "rejected", "rolled back", "failed", "info"];
@@ -40,7 +40,7 @@ const CHECKLIST = [
   { id: "keys", title: "Rotate keys the host could read", note: "GitHub token (gh auth), any API keys in project .env files, and SSH keys in ~/.ssh." },
   { id: "totp", title: "Replace your authenticator and passkeys", note: "Security in the drawer, or /2fa: Reset makes a new QR. Remove passkeys you no longer trust." },
   { id: "tailscale", title: "Check the tailnet", note: "Remove devices you do not know from the Tailscale admin page, and expire their keys." },
-  { id: "back", title: "Bring it back", note: "Start Byx again, then add the tailscale serve entries again (see SECURITY.md)." },
+  { id: "back", title: "Bring it back", note: "Start Byx again, then add the tailscale serve entries again (see .github/SECURITY.md)." },
 ];
 
 // The rate limit on refusal lines (both gates feed it through observeEvent). For each caller and reason, the first refusal is written and opens a window (60 s);

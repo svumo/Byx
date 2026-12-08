@@ -6,10 +6,10 @@
 const fs = require("fs"), os = require("os"), path = require("path"), http = require("http"), net = require("net");
 const { spawn, spawnSync } = require("child_process");
 const { WebSocket } = require("ws");
-const { hotp, b32encode } = require("../../stepup");
+const { hotp, b32encode } = require("../../server/stepup");
 const { TEST_CHROME_DIR } = require("./chrome-dir");
 
-const SERVER = path.join(__dirname, "..", "..", "server.js");
+const SERVER = path.join(__dirname, "..", "..", "server", "server.js");
 const ID = { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.1.1.1" };
 const WHOIS_STUB = path.join(__dirname, "whois-stub.js");
 // The second factor is mandatory now (SG-2), so a test server starts with an authenticator already enrolled (this secret) and, unless the test says otherwise, is already unlocked for ID:
@@ -73,14 +73,14 @@ const request = (port, method, p, headers = {}, body) => new Promise((resolve, r
 });
 
 // Spawns server.js and waits until /ver answers. Registers cleanup with t.after (kills it, removes the home unless keepHome).
-//   opts: prefix, root (a folder holding another copy of server.js to run instead of this repo's), nodeArgs (node's own flags before server.js, e.g. --require of the load test's probe), env (overrides, or a function (home, port) returning them; a key set to undefined is removed), setup(home, port) (runs before the spawn, e.g. to write a totp file), token (false: leave the token file to the server), keepHome, tries (readiness polls, 100 ms apart; 300 so a cold start on a loaded host has 30 s, a server that exits is still reported at once)
-async function startServer(t, { prefix, env = {}, setup, token, keepHome = false, tries = 300, root, factor = true, session = true, nodeArgs = [] } = {}) {
+//   opts: prefix, root (a folder holding another copy of the checkout to run instead of this repo's), entry (the very file to run, e.g. the top-level server.js shim), nodeArgs (node's own flags before server.js, e.g. --require of the load test's probe), env (overrides, or a function (home, port) returning them; a key set to undefined is removed), setup(home, port) (runs before the spawn, e.g. to write a totp file), token (false: leave the token file to the server), keepHome, tries (readiness polls, 100 ms apart; 300 so a cold start on a loaded host has 30 s, a server that exits is still reported at once)
+async function startServer(t, { prefix, env = {}, setup, token, keepHome = false, tries = 300, root, factor = true, session = true, nodeArgs = [], entry } = {}) {
   const home = tempHome(prefix, { token }), port = await free();
   const full = serverEnv(home, port, typeof env === "function" ? env(home, port) : env);
   const ownTotp = full.BYX_TOTP !== path.join(home, "totp");      // the test brought its own second-factor file: leave the factor alone
   if (factor && !ownTotp) fs.writeFileSync(full.BYX_TOTP, b32encode(SECRET) + "\n");
   if (setup) setup(home, port);
-  const proc = spawn(process.execPath, [...nodeArgs, root ? path.join(root, "server.js") : SERVER], { env: full, stdio: ["ignore", "pipe", "pipe"] });
+  const proc = spawn(process.execPath, [...nodeArgs, entry || (root ? path.join(root, "server", "server.js") : SERVER)], { env: full, stdio: ["ignore", "pipe", "pipe"] });
   t.after(() => { try { proc.kill(); } catch {} if (!keepHome) removeHome(home); });
   // Keep the last 4000 characters of what the server printed, so a failed start can say why (and the pipes never fill up).
   let output = "", exited = null;

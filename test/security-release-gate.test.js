@@ -18,11 +18,11 @@ const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path"), net = require("net"), cp = require("child_process");
 const { Readable } = require("stream");
 const { startServer, request, wsConnect, ID } = require("./helpers/server");
-const { hotp, b32decode, b32encode, createStepUp } = require("../stepup");
-const { createGate } = require("../gate");
+const { hotp, b32decode, b32encode, createStepUp } = require("../server/stepup");
+const { createGate } = require("../server/gate");
 const { createSecurity } = require("../v2/security");
-const { scrubEnv } = require("../child-env");
-const { createTerminals, cleanEnv } = require("../terminals");
+const { scrubEnv } = require("../server/child-env");
+const { createTerminals, cleanEnv } = require("../server/terminals");
 
 const ROOT = path.join(__dirname, "..");
 const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
@@ -51,7 +51,7 @@ const wsClosedWith = (port, p, o = {}) => new Promise((resolve) => {      // sta
 const mkReq = (login, xff, { remote = "127.0.0.1", extra = {} } = {}) => ({ headers: { ...(login ? { "tailscale-user-login": login } : {}), ...(xff ? { "x-forwarded-for": xff } : {}), ...extra }, socket: { remoteAddress: remote } });
 
 test("SG-1: an identity header is believed only when tailscale whois agrees, and only on the loopback tailscale-serve path (unit)", () => {
-  const { makeAuth, peerIp } = require("../auth");
+  const { makeAuth, peerIp } = require("../server/auth");
   const WHO = { "100.1.1.1": { login: "me@example.com", device: "Laptop.example.ts.net." }, "100.9.9.9": { login: "evil@example.com", device: "x" } };
   const calls = []; let clock = 1000;
   const mk = (o = {}) => makeAuth({ logins: ["me@example.com"], whois: (ip) => { calls.push(ip); if (!WHO[ip]) throw new Error("no match"); return WHO[ip]; }, now: () => clock, ...o });
@@ -97,11 +97,11 @@ test("SG-1: an identity header is believed only when tailscale whois agrees, and
 
 test("SG-1: the real whois call is `tailscale whois --json <ip>` through execFile (no shell), with a scrubbed environment", (t) => {
   const real = cp.execFileSync, calls = [];
-  const authPath = require.resolve("../auth");
+  const authPath = require.resolve("../server/auth");
   t.after(() => { cp.execFileSync = real; delete require.cache[authPath]; });
   cp.execFileSync = (file, args, opts) => { calls.push({ file, args, opts }); return JSON.stringify({ Node: { ComputedName: "pc", Name: "pc.example.ts.net." }, UserProfile: { LoginName: "Me@example.com" } }); };
   delete require.cache[authPath];
-  const { tailscaleWhois } = require("../auth");
+  const { tailscaleWhois } = require("../server/auth");
   const env = { PATH: "p", SystemRoot: "C:\\Windows", BYX_SECRET_THING: "1", BYX_ALLOWED: "me@example.com", TS_AUTHKEY: "tskey-xyz", TAILSCALE_AUTHKEY: "x", TOTP_SECRET: "x", NODE_ENV: "production", BYX_WHOIS_STUB: "C:\\evil.js" };
   assert.deepEqual(tailscaleWhois("100.1.1.1", "C:\\ts dir\\tailscale.exe", env), { login: "me@example.com", device: "pc" });
   assert.equal(calls.length, 1); const c = calls[0];
@@ -129,11 +129,11 @@ test("SG-1: the child environment is scrubbed: a process Byx starts (claude, cop
   for (const k of ["BYX_ALLOW_BYPASS", "BYX_AUTO_TRUST", "BYX_ALLOWED", "TS_AUTHKEY", "MY_TOTP_SEED", "SETUP_TOKEN"]) assert.equal(t[k], undefined, "terminal env: " + k);
   assert.equal(t.ANTHROPIC_API_KEY, undefined, "and a billing key never moves a subscription terminal onto the API");
   // every place that starts a program takes the scrubbed environment
-  for (const [f, n] of [["terminals.js", 2], ["servers.js", 1], ["projects.js", 1], ["src/platform/win32.ts", 4], ["src/platform/posix.ts", 1], ["v2/livebrowser.js", 1], ["v2/terminal-bridge.js", 1], ["v2/claude-memory.js", 1], ["auth.js", 2], ["src/terminals/index.ts", 1], ["src/terminals/env.ts", 1]]) {
+  for (const [f, n] of [["server/terminals.js", 2], ["server/servers.js", 1], ["server/projects.js", 1], ["src/platform/win32.ts", 4], ["src/platform/posix.ts", 1], ["v2/livebrowser.js", 1], ["v2/terminal-bridge.js", 1], ["v2/claude-memory.js", 1], ["server/auth.js", 2], ["src/terminals/index.ts", 1], ["src/terminals/env.ts", 1]]) {
     assert.ok((read(f).match(/scrubEnv|cleanEnv|copilotEnv/g) || []).length >= n, f + " passes a scrubbed environment to what it starts");
   }
   // the modules whose programs moved into the platform layer (process start times, killing a process tree, stopping Chrome profile holders) start none of their own
-  for (const f of ["outside-sessions.js", "chrome-profile.js"]) assert.ok(!/child_process|execFile|spawn/.test(read(f).replace(/\/\/[^\n]*/g, "")), f + " leaves starting programs to src/platform");
+  for (const f of ["server/outside-sessions.js", "server/chrome-profile.js"]) assert.ok(!/child_process|execFile|spawn/.test(read(f).replace(/\/\/[^\n]*/g, "")), f + " leaves starting programs to src/platform");
 });
 
 test("SG-1: a server over the real HTTP path: the header alone proves nothing (forged login, wrong address, no address, Funnel, spoofed chain)", async (t) => {
@@ -249,7 +249,7 @@ const enrolRun = async (t, { file, tty = true, answers = [], argv = ["--enrol"],
   const deps = { env: { BYX_TOTP: file, TERM: "dumb", ...env }, home: path.dirname(file), isTTY: tty, out: (s) => out.push(s), err: (s) => err.push(s),
     prompter: tty ? { ask: async (q) => { asked.push(q); const a = answers.shift(); return typeof a === "function" ? a(out.join("\n")) : (a === undefined ? "" : a); }, close() {} } : null,
     startSupervisor: () => { throw new Error("--enrol must not start a server"); }, execFile: async (f) => { throw new Error("--enrol must not run a program: " + f); } };
-  const r = await require("../start").run(argv, deps);
+  const r = await require("../server/start").run(argv, deps);
   return { code: r.code, out: out.join("\n"), err: err.join("\n"), asked, text: out.concat(err).join("\n") };
 };
 const seedIn = (text) => { const m = /by hand:\s+([A-Z2-7]{4}(?: [A-Z2-7]{1,4})+)/.exec(text); return m ? b32decode(m[1].replace(/ /g, "")) : null; };
@@ -276,7 +276,7 @@ test("SG-2: enrolling from the terminal needs a terminal on this machine and a m
 test("SG-2: a running Byx takes the terminal enrolment by itself: the one-time /setup page closes, the token stays out of every file, and the tailnet still enrols nothing", async (t) => {
   const s = await startServer(t, { prefix: "byx-sg2e-", factor: false, session: false, env: { INVOCATION_ID: "0123abcd" } });      // as under systemd: no browser to open
   const token = /setup\?token=([\w-]+)/.exec(s.output())[1];
-  assert.match(s.output(), /No browser on this machine\? In a terminal here run  node start\.js --enrol .*ssh -L \d+:127\.0\.0\.1:\d+ /, "the console says how to do it with no browser");
+  assert.match(s.output(), /No browser on this machine\? In a terminal here run  npm run enrol .*ssh -L \d+:127\.0\.0\.1:\d+ /, "the console says how to do it with no browser");
   const r = await enrolRun(t, { file: s.env.BYX_TOTP, answers: [(shown) => codeFor(seedIn(shown))] }); assert.equal(r.code, 0, r.text);
   assert.ok(!r.text.includes(token), "the terminal path never sees the setup token");
   await sleep(2300);      // stepup.js reads the secret files again after 2 s
@@ -371,7 +371,7 @@ test("SG-3: the raw terminal socket needs the token for keystrokes (gate unit: w
   assert.equal(gate.wsAllowed(req(""), { type: "in", data: "x", csrf: tok }, "term-ws"), false, "a token with no cookie");
   gate.step.revokeAll(); assert.equal(gate.wsAllowed(r, { type: "in", data: "x", csrf: tok }, "term-ws"), false, "after the panic switch the same socket cannot type any more");
   // the server wires the check into both sockets (the end-to-end one is above)
-  const src = read("server.js"); assert.match(src, /GATE\.wsAllowed\(req, m, "term-ws"\)/); assert.match(src, /GATE\.wsAllowed\(req, m, "ws"\)/); assert.match(src, /type: "csrf", token: GATE\.csrfToken\(req\)/);
+  const src = read("server/server.js"); assert.match(src, /GATE\.wsAllowed\(req, m, "term-ws"\)/); assert.match(src, /GATE\.wsAllowed\(req, m, "ws"\)/); assert.match(src, /type: "csrf", token: GATE\.csrfToken\(req\)/);
 });
 
 // ===================================================================================================== SG-4
@@ -509,7 +509,7 @@ test("SG-11: the folder-trust dialog is never answered for the person unless BYX
 test("SG-11: the only writers of the folder-trust keys are BYX_AUTO_TRUST and the chat card's 'trust' answer on a click", () => {
   const fs = require("node:fs"), path = require("node:path"), root = path.join(__dirname, "..");
   const walk = (d, out = []) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.name === "node_modules" || e.name === "public" || e.name.startsWith(".")) continue; const p = path.join(d, e.name); if (e.isDirectory()) walk(p, out); else if (/\.(ts|js)$/.test(e.name)) out.push(p); } return out; };
-  const files = [...walk(path.join(root, "src")), ...walk(path.join(root, "v2")), ...walk(path.join(root, "web", "src")), ...fs.readdirSync(root).filter((f) => /\.js$/.test(f)).map((f) => path.join(root, f))];
+  const files = [...walk(path.join(root, "src")), ...walk(path.join(root, "v2")), ...walk(path.join(root, "web", "src")), ...walk(path.join(root, "server")), ...fs.readdirSync(root).filter((f) => /\.js$/.test(f)).map((f) => path.join(root, f))];
   const rel = (f) => path.relative(root, f).split(path.sep).join("/");
   const users = files.filter((f) => /selectTrustRow\(/.test(fs.readFileSync(f, "utf8")) && !/trust-keys\.ts$/.test(f)).map(rel).sort();
   assert.deepEqual(users, ["src/terminals/agents/claude.ts", "src/terminals/bridge/ops.ts"], "nothing else presses keys on the trust dialog");
@@ -557,13 +557,13 @@ const METHODS = ["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"];
 test("gate: every route the source mentions is in the route list this test walks (a new route cannot be added without being listed here)", () => {
   const known = [...OPEN, ...CLOSED, ...OTHER, ...DEVICE];
   const found = new Set();
-  for (const f of ["server.js", "gate.js", ...fs.readdirSync(path.join(ROOT, "v2")).filter((n) => SOURCE.test(n)).map((n) => "v2/" + n), ...srcTs()]) {
+  for (const f of ["server/server.js", "server/gate.js", ...fs.readdirSync(path.join(ROOT, "v2")).filter((n) => SOURCE.test(n)).map((n) => "v2/" + n), ...srcTs()]) {
     for (const m of read(f).matchAll(/["'`](\/(?:api|ws|term-ws|setup|unlock|2fa|ver|v2|passkey|hook|bridge)[A-Za-z0-9_./:\-]*)/g)) found.add(m[1]);
   }
   const missing = [...found].filter((p) => !known.some((k) => k === p || k.startsWith(p) || (p.endsWith("/") && k.startsWith(p.slice(0, -1))) || p.startsWith(k + "/")));
   assert.deepEqual(missing, [], "add these routes to OPEN/CLOSED in test/security-release-gate.test.js so they are walked");
   // server.js answers from one route table (src/http/router.ts). Every entry names its path as a string literal the scan above reads, so a new entry fails here until it is listed.
-  const table = /const ROUTES = createRouter\(\[([\s\S]*?)\n\], \{/.exec(read("server.js"));
+  const table = /const ROUTES = createRouter\(\[([\s\S]*?)\n\], \{/.exec(read("server/server.js"));
   assert.ok(table, "server.js has its route table");
   const entries = [...table[1].matchAll(/^ {2}\{ (?:path|prefix|match): /gm)].length, literal = [...table[1].matchAll(/^ {2}\{ (?:path|prefix): "(\/[^"]*)"/gm)].map((m) => m[1]);
   assert.equal(literal.length + 1, entries, "every entry but the /v2 redirect (a RegExp; /v2/index.html is walked) names its path as a string literal");
@@ -669,7 +669,7 @@ test("headers: every kind of answer carries the security headers (JSON, refusal,
   assert.doesNotMatch(by["unlock page"].body, /<script(?![^>]*\bsrc=)[^>]*>[^<]/, "no inline script on the pre-unlock pages"); assert.doesNotMatch(by["unlock page"].headers["content-security-policy"], /unsafe-inline/);
   // a host with odd characters never lands in the CSP
   const odd = await request(s.port, "GET", "/", { ...ID, host: "x; script-src *" }); assert.doesNotMatch(String(odd.headers["content-security-policy"] || ""), /script-src \*/);
-  const { appCsp, API_CSP } = require("../security-headers"); assert.ok(!/ws:\/\/[^ ]*[;]/.test(appCsp("a b;c")), "appCsp ignores a host that is not a plain host name"); assert.match(API_CSP, /default-src 'none'/);
+  const { appCsp, API_CSP } = require("../server/security-headers"); assert.ok(!/ws:\/\/[^ ]*[;]/.test(appCsp("a b;c")), "appCsp ignores a host that is not a plain host name"); assert.match(API_CSP, /default-src 'none'/);
 });
 
 // ===================================================================================================== uploads and body limits
@@ -687,13 +687,13 @@ test("limits: request bodies are capped (413), a stalled upload is dropped, and 
   // only the head: the refusal must come from the announced length alone (sending a body as well made Windows reset the socket on the server's close, which drops the 413 before it is read)
   const lie = await raw(H(["Content-Length: 99999999"]), ""); assert.match(lie, /^HTTP\/1\.1 413/, "an announced huge body is refused without reading it all");
   const chunked = await raw(H(["Transfer-Encoding: chunked"]), (3000).toString(16) + "\r\n" + "x".repeat(3000) + "\r\n0\r\n\r\n"); assert.match(chunked, /^HTTP\/1\.1 413/, "chunked bodies are counted too");
-  const src = read("server.js"); assert.match(src, /headersTimeout\s*=\s*\d+/); assert.match(src, /requestTimeout\s*=\s*\d+/);
+  const src = read("server/server.js"); assert.match(src, /headersTimeout\s*=\s*\d+/); assert.match(src, /requestTimeout\s*=\s*\d+/);
   // websockets: payload caps
   assert.match(src, /new WebSocketServer\(\{ noServer: true, maxPayload: 12 << 20 \}\)/); assert.match(src, /new WebSocketServer\(\{ noServer: true, maxPayload: 128 << 10 \}\)/);
   const ws = wsConnect(s.port, "/ws"); await new Promise((r, j) => { ws.on("open", r); ws.on("error", j); });
   const closed = new Promise((r) => ws.on("close", (c) => r(c))); ws.send(Buffer.alloc(13 << 20, 97).toString()); assert.equal(await closed, 1009, "a 13 MB message closes the socket (limit 12 MB)");
   // every body read in the code states a limit or takes the default; nothing reads a body by hand
-  for (const f of ["server.js", "gate.js", ...fs.readdirSync(path.join(ROOT, "v2")).filter((n) => SOURCE.test(n)).map((n) => "v2/" + n), ...srcTs()]) {
+  for (const f of ["server/server.js", "server/gate.js", ...fs.readdirSync(path.join(ROOT, "v2")).filter((n) => SOURCE.test(n)).map((n) => "v2/" + n), ...srcTs()]) {
     const code = read(f); assert.ok(!/req\.on\(["']data["']/.test(code), f + " reads a request body by hand");
     for (const m of code.matchAll(/readBody\(req(?:, \{([^}]*)\})?/g)) assert.ok(!m[1] || /limit:\s*[\w.]+/.test(m[1]) || /as:/.test(m[1]), f + ": readBody with a strange option " + m[0]);
   }
@@ -701,7 +701,7 @@ test("limits: request bodies are capped (413), a stalled upload is dropped, and 
 
 // ===================================================================================================== child_process hygiene
 test("no shell: no shell:true, no exec()/execSync(), no command string built by concatenation anywhere in the shipped code", () => {
-  const files = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (["node_modules", ".git", "test", "public", "web", "data", "vendor"].includes(e.name)) continue; const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (SOURCE.test(e.name)) files.push(p); } };
+  const files = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (["node_modules", ".git", "test", "public", "web", "data", "vendor", "build", "engine-dist"].includes(e.name)) continue; const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (SOURCE.test(e.name)) files.push(p); } };
   walk(ROOT); assert.ok(files.length > 30); assert.ok(srcTs().every((f) => files.includes(path.join(ROOT, f))), "the TypeScript sources are scanned too");
   const bad = [];
   for (const f of files) {
@@ -718,7 +718,7 @@ test("no shell: no shell:true, no exec()/execSync(), no command string built by 
 });
 
 // ===================================================================================================== SG-6 / SG-6b
-const { lockDownFile, lockDownDir, writeSecretFile, createLockedFile } = require("../secure-file");
+const { lockDownFile, lockDownDir, writeSecretFile, createLockedFile } = require("../server/secure-file");
 const SID = "S-1-5-21-111-222-333-1001";
 // Who may open this file? win32: every principal icacls lists; elsewhere: the mode bits, and on macOS also every ACL entry `ls -le` shows (an allow entry gets past
 // the mode bits, and Byx removes them all). Returns a list of problems (empty = owner only).
@@ -776,8 +776,8 @@ test("SG-6: a folder that is locked has what is already in it tightened too (POS
   // another user's folder: refused before anything is changed, with a code the server acts on
   const seen = []; assert.throws(() => lockDownDir(d, { platform: "linux", getuid: () => 4242, statSync: () => ({ uid: 1000 }), chmodSync: (p) => seen.push(p) }), (e) => e.code === "EOWNER" && /belongs to another user \(uid 1000\), not to you \(uid 4242\)/.test(e.message));
   assert.deepEqual(seen, [], "nothing was changed in a folder that is not ours");
-  assert.match(read("secure-file.js"), /process\.umask\(0o077\)/, "the process umask is owner-only");
-  const srv = read("server.js").split("\n"), first = srv.findIndex((l) => /^(const|let|var|require)\b/.test(l) || /require\(/.test(l));
+  assert.match(read("server/secure-file.js"), /process\.umask\(0o077\)/, "the process umask is owner-only");
+  const srv = read("server/server.js").split("\n"), first = srv.findIndex((l) => /^(const|let|var|require)\b/.test(l) || /require\(/.test(l));
   assert.match(srv[first], /require\("\.\/secure-file"\)\.ownerOnlyProcess\(\)/, "server.js makes itself owner-only before it loads or writes anything else");
 });
 
@@ -859,7 +859,7 @@ test("SG-6: with the real tools, every file Byx keeps a secret in ends up readab
   const pdir = path.join(d, "push"); const push = require("../v2/push").createPush({ dataDir: pdir }); push.publicKey();
   assert.deepEqual(aclProblems(path.join(pdir, "push-vapid.json")), [], "VAPID keys");
   // 4. custom provider keys
-  const ACC = require("../accounts"); t.after(() => ACC.setExtra([]));
+  const ACC = require("../server/accounts"); t.after(() => ACC.setExtra([]));
   const cpf = path.join(d, "prov", "custom-providers.json"); const cprov = require("../v2/custom-providers").createCustomProviders({ file: cpf });
   await cprov.saveProvider({ id: "sg6", label: "SG6", baseUrl: "https://api.example.com/anthropic", models: { sonnet: "m1" }, key: "sk-sg6-0123456789" }, "me");
   assert.deepEqual(aclProblems(cpf), [], "provider keys");
@@ -878,25 +878,25 @@ test("SG-6: with the real tools, every file Byx keeps a secret in ends up readab
   } else assert.deepEqual(aclProblems(later), [], "a file created in the data folder after startup");
   // 6. the passkey store: the real save() path (a registered credential writes the cookie secret)
   const { SoftAuth } = require("./softauth"), CTX = { rpId: "box.example.ts.net", origins: ["https://box.example.ts.net:8443"] }, WHO = "me@example.com|100.1.1.1";
-  const pkf = path.join(d, "passkeys.json"), pk = require("../passkeys").createPasskeys({ file: pkf });
+  const pkf = path.join(d, "passkeys.json"), pk = require("../server/passkeys").createPasskeys({ file: pkf });
   pk.register(WHO, new SoftAuth("es256").create(pk.registrationOptions(WHO, CTX), CTX.origins[0]), CTX);
   assert.ok(fs.existsSync(pkf), "the store was written"); assert.deepEqual(aclProblems(pkf), [], "passkey store (holds the cookie secret)");
 });
 
 // (credentials.js may say whoami: it runs "op whoami", a password manager's sign-in check, not an ACL tool)
 test("SG-6: no secret is written any other way: the writers use secure-file.js and nothing else sets '0o600' or calls icacls/chmod", () => {
-  for (const [f, what] of [["stepup.js", "authenticator seed"], ["passkeys.js", "passkey store and cookie secret"], ["totp-setup.js", "authenticator seed (cli)"], ["src/enrol.ts", "authenticator seed (terminal enrolment)"], ["v2/push.js", "VAPID keys and subscriptions"], ["v2/custom-providers.js", "provider keys"], ["devices.js", "paired devices' public keys"], ["credentials.js", "credential references (Library › Credentials)"]]) {
+  for (const [f, what] of [["server/stepup.js", "authenticator seed"], ["server/passkeys.js", "passkey store and cookie secret"], ["server/totp-setup.js", "authenticator seed (cli)"], ["src/enrol.ts", "authenticator seed (terminal enrolment)"], ["v2/push.js", "VAPID keys and subscriptions"], ["v2/custom-providers.js", "provider keys"], ["server/devices.js", "paired devices' public keys"], ["server/credentials.js", "credential references (Library › Credentials)"]]) {
     const code = read(f).replace(/\/\/[^\n]*/g, "");
     assert.match(code, /writeSecretFile\(/, f + " (" + what + ") writes through writeSecretFile");
-    assert.ok(!(f === "stepup.js" ? /writeFileSync\(\s*(pendingFile|file)\b/ : /fs\.writeFileSync\(/).test(code), f + " has no direct writeFileSync of its own");      // (stepup.js also saves a non-secret revocation time)
+    assert.ok(!(f === "server/stepup.js" ? /writeFileSync\(\s*(pendingFile|file)\b/ : /fs\.writeFileSync\(/).test(code), f + " has no direct writeFileSync of its own");      // (stepup.js also saves a non-secret revocation time)
   }
-  assert.match(read("v2/security.js"), /createLockedFile\(/, "the audit log is created locked"); assert.match(read("server.js"), /lockDownDir\(DATA\)/, "the data folder is locked at startup");
-  const offenders = [], walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { if (["node_modules", ".git", "test", "public", "web", "data", "vendor"].includes(e.name)) continue; const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (SOURCE.test(e.name)) { const rel = path.relative(ROOT, p).replace(/\\/g, "/"), code = fs.readFileSync(p, "utf8").replace(/\/\/[^\n]*/g, ""); if (rel !== "secure-file.js" && (rel === "credentials.js" ? /icacls|chmodSync/ : /icacls|chmodSync|\bwhoami\b/).test(code)) offenders.push(rel + ": own ACL code"); if (rel !== "secure-file.js" && rel !== "servers.js" && /mode:\s*0o[67]00/.test(code)) offenders.push(rel + ": own file mode"); } } };
+  assert.match(read("v2/security.js"), /createLockedFile\(/, "the audit log is created locked"); assert.match(read("server/server.js"), /lockDownDir\(DATA\)/, "the data folder is locked at startup");
+  const offenders = [], walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { if (["node_modules", ".git", "test", "public", "web", "data", "vendor", "build", "engine-dist"].includes(e.name)) continue; const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (SOURCE.test(e.name)) { const rel = path.relative(ROOT, p).replace(/\\/g, "/"), code = fs.readFileSync(p, "utf8").replace(/\/\/[^\n]*/g, ""); if (rel !== "server/secure-file.js" && (rel === "server/credentials.js" ? /icacls|chmodSync/ : /icacls|chmodSync|\bwhoami\b/).test(code)) offenders.push(rel + ": own ACL code"); if (rel !== "server/secure-file.js" && rel !== "server/servers.js" && /mode:\s*0o[67]00/.test(code)) offenders.push(rel + ": own file mode"); } } };
   walk(ROOT); assert.deepEqual(offenders, [], "one helper for permissions, not one per file");
 });
 
 test("SG-6b: Byx never takes an ssh private key and has no installer or command runner for servers (they were dead code)", (t) => {
-  const { createServers } = require("../servers"); const servers = require("../servers");
+  const { createServers } = require("../server/servers"); const servers = require("../server/servers");
   const dir = tmp(t); fs.writeFileSync(path.join(dir, "config"), "Host a\n  HostName example.com\n");
   const calls = []; const s = createServers({ sshDir: dir, spawnFn: (...a) => { calls.push(a); throw new Error("must not run"); } });
   const KEYTEXT = "-----BEGIN " + "OPENSSH PRIVATE KEY-----\nAAAA\n-----END " + "OPENSSH PRIVATE KEY-----\n";
@@ -906,7 +906,7 @@ test("SG-6b: Byx never takes an ssh private key and has no installer or command 
   assert.deepEqual(fs.readdirSync(dir).sort(), ["config"], "nothing was written to .ssh: no key file, no backup");
   assert.deepEqual(Object.keys(s).sort(), ["addHost", "check", "detail", "list", "parseConfig"], "no install, run, job, polling");
   for (const n of ["checkPrivateKey", "INSTALL_SHOWN"]) assert.equal(servers[n], undefined, n + " is gone");
-  const code = read("servers.js");
+  const code = read("server/servers.js");
   for (const re of [/PRIVATE KEY/, /\binstall\b/i, /install\.sh|install\.ps1/, /crypto/, /writeFileSync\([^)]*key/i]) assert.ok(!re.test(code.replace(/\/\/[^\n]*/g, "")), "servers.js has no " + re);
   const ui = read("web/src/ui/addServer.js"); assert.ok(!/type:\s*"file"|keyText|BEGIN/.test(ui), "the Add server form has no key upload");
   assert.equal(calls.length, 0);
@@ -919,7 +919,7 @@ test("SG-8: ssh servers are contacted only when somebody asks: nothing on a time
   const calls = [];
   const versions = [];      // the local ssh -V (which -o options this ssh takes): once, at the first press, never on a list
   const spawnFn = (bin, argv) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; if (argv[0] === "-V") { versions.push(argv); setImmediate(() => { c.stderr.emit("data", Buffer.from("OpenSSH_9.6p1\n")); c.emit("close", 0); }); return c; } calls.push(argv); setTimeout(() => { c.stdout.emit("data", Buffer.from("Linux\nNOCLAUDE\n")); c.emit("close", 0); }, 30); return c; };
-  const { createServers } = require("../servers");
+  const { createServers } = require("../server/servers");
   const timers = []; const realSet = global.setInterval; global.setInterval = (...a) => { timers.push(a); return realSet(...a); };
   let s; try { s = createServers({ sshDir: dir, spawnFn }); } finally { global.setInterval = realSet; }
   assert.equal(timers.length, 0, "creating the module starts no timer");
@@ -929,8 +929,8 @@ test("SG-8: ssh servers are contacted only when somebody asks: nothing on a time
   await s.check("a"); assert.equal(calls.length, 2, "each press is one ssh"); await sleep(150); assert.equal(calls.length, 2, "and nothing happens in between");
   assert.equal(versions.length, 1, "ssh -V ran once, for the first press");
   // the real server: no timer for servers, and the console never calls check on its own
-  const srv = read("server.js").replace(/\/\/[^\n]*/g, ""); assert.ok(!/startPolling|pollOnce|BYX_SERVERS_POLL/.test(srv), "server.js does not poll");
-  assert.ok(!/setInterval/.test(read("servers.js")), "servers.js has no timer");
+  const srv = read("server/server.js").replace(/\/\/[^\n]*/g, ""); assert.ok(!/startPolling|pollOnce|BYX_SERVERS_POLL/.test(srv), "server.js does not poll");
+  assert.ok(!/setInterval/.test(read("server/servers.js")), "servers.js has no timer");
   for (const f of fs.readdirSync(path.join(ROOT, "web/src/ui")).map((n) => "web/src/ui/" + n).concat(["web/src/app.js"])) {
     const code = read(f); for (const m of code.matchAll(/setInterval\(([^;]*)\)/g)) assert.ok(!/checkServer|servers\/check/.test(m[1]), f + ": a timer that runs a server check");
   }
@@ -940,7 +940,7 @@ test("SG-8: ssh servers are contacted only when somebody asks: nothing on a time
 });
 
 // ===================================================================================================== SG-7
-const NET = require("../netguard");
+const NET = require("../server/netguard");
 const POLICY = require("../v2/livebrowser-policy");
 const FORBIDDEN_HOSTS = [
   // loopback, every spelling
@@ -1025,9 +1025,9 @@ test("SG-7: every paused request (first load, every redirect hop, every sub-reso
 test("SG-7: loopback is off unless the host opts in, the browser's debugging port is always blocked, and only read-only browser tools are pre-approved", () => {
   const lb = read("v2/livebrowser.js"); assert.match(lb, /BYX_BROWSER_ALLOW_LOCALHOST === "1"/, "opt-in, exactly 1"); assert.match(lb, /blockedPorts: \[\.\.\.\(o\.blockedPorts \|\| \[\]\), \.\.\.\(s && s\.port \? \[s\.port\] : \[\]\)\]/, "the session's own remote-debugging port is added to the blocked ports");
   assert.match(lb, /--remote-debugging-address=127\.0\.0\.1/); assert.ok(!/--remote-debugging-address=0\.0\.0\.0/.test(lb));
-  assert.match(read("server.js"), /const BLOCKED_PORTS = \[PORT\];/); assert.match(read("server.js"), /blockedPorts: BLOCKED_PORTS/);
-  assert.match(read("server.js"), /boundPort = server\.address\(\)\.port; if \(!BLOCKED_PORTS\.includes\(boundPort\)\) BLOCKED_PORTS\.push\(boundPort\);/, "the port really listened on is blocked too (PORT=0 on the desktop profile)");
-  const tm = read("terminals.js");
+  assert.match(read("server/server.js"), /const BLOCKED_PORTS = \[PORT\];/); assert.match(read("server/server.js"), /blockedPorts: BLOCKED_PORTS/);
+  assert.match(read("server/server.js"), /boundPort = server\.address\(\)\.port; if \(!BLOCKED_PORTS\.includes\(boundPort\)\) BLOCKED_PORTS\.push\(boundPort\);/, "the port really listened on is blocked too (PORT=0 on the desktop profile)");
+  const tm = read("server/terminals.js");
   assert.match(tm, /const BROWSER_READ_ONLY = \["snapshot", "screenshot", "scroll", "wait_for"\]\.map\(\(n\) => "mcp__byx-browser__" \+ n\)/, "exactly these four are pre-approved: they only look at the page");
   assert.ok(!/["']mcp__byx-browser["']/.test(tm.replace(/\/\/[^\n]*/g, "")), "the whole server is not pre-approved");
   assert.match(tm, /\.\.\.\(liveBrowser \? BROWSER_READ_ONLY : \[\]\)/);
@@ -1141,7 +1141,7 @@ const CPROV = require("../v2/custom-providers");
 const GOODP = { id: "deepseek", label: "DeepSeek", preset: "deepseek", baseUrl: "https://api.deepseek.com/anthropic", modelsUrl: "https://api.deepseek.com/models", models: { sonnet: "deepseek-chat" }, key: "sk-SG10-secret-1234567890" };
 const SG10_PUBLIC_DNS = { "api.deepseek.com": ["104.18.1.1"], "good.example": ["93.184.216.34"], "evil.example": ["127.0.0.1"], "mixed.example": ["8.8.8.8", "10.1.1.1"], "meta.example": ["169.254.169.254"], "mapped.example": ["::ffff:192.168.0.9"], "tail.example": ["100.64.1.1"], "ula.example": ["fd00::7"] };
 const sg10lookup = async (h) => { if (!SG10_PUBLIC_DNS[h]) throw new Error("ENOTFOUND"); return SG10_PUBLIC_DNS[h].map((address) => ({ address })); };
-const sg10make = (t, o = {}) => { const dir = tmp(t, "sg10-"), file = path.join(dir, "custom-providers.json"), events = []; const ACCT = require("../accounts"); t.after(() => ACCT.setExtra([])); return { dir, file, events, p: CPROV.createCustomProviders({ file, lookup: sg10lookup, audit: (e) => events.push(e), ...o }) }; };
+const sg10make = (t, o = {}) => { const dir = tmp(t, "sg10-"), file = path.join(dir, "custom-providers.json"), events = []; const ACCT = require("../server/accounts"); t.after(() => ACCT.setExtra([])); return { dir, file, events, p: CPROV.createCustomProviders({ file, lookup: sg10lookup, audit: (e) => events.push(e), ...o }) }; };
 
 test("SG-10: a provider's endpoint or model-list address may not be a private, loopback, link-local, tailnet or 'here' address in any spelling, nor carry credentials, nor be plain http (unit)", () => {
   const off = (v) => { const old = process.env.BYX_PROVIDER_ALLOW_LOCALHOST; if (v === undefined) delete process.env.BYX_PROVIDER_ALLOW_LOCALHOST; else process.env.BYX_PROVIDER_ALLOW_LOCALHOST = v; return () => { if (old === undefined) delete process.env.BYX_PROVIDER_ALLOW_LOCALHOST; else process.env.BYX_PROVIDER_ALLOW_LOCALHOST = old; }; };
@@ -1158,7 +1158,7 @@ test("SG-10: a provider's endpoint or model-list address may not be a private, l
     assert.throws(() => CPROV.checkUrl("http://example.com/", "x"), /https/, "the opt-in does not allow http to a public host");
   } finally { restore(); }
   assert.ok(!CPROV.PRESETS.some((p) => p.baseUrl && !/^https:\/\//.test(p.baseUrl)), "every preset is https");
-  const code = read("v2/custom-providers.js"); assert.match(code, /require\("\.\.\/netguard"\)/, "one address list: netguard.js, shared with the live browser"); assert.ok(!/169\.254|metadata\.google/.test(code.replace(/\/\/[^\n]*/g, "")), "no second, hand-written list in this file");
+  const code = read("v2/custom-providers.js"); assert.match(code, /require\("\.\.\/server\/netguard"\)/, "one address list: netguard.js, shared with the live browser"); assert.ok(!/169\.254|metadata\.google/.test(code.replace(/\/\/[^\n]*/g, "")), "no second, hand-written list in this file");
 });
 
 test("SG-10: the name is looked up on save and on Test, every answer must be public, and a refused provider is neither saved nor sent its key", async (t) => {
@@ -1211,6 +1211,7 @@ test("XSS: the page code has one markup parser (svgEl) and no other way to turn 
   const walk = (d) => { for (const e of fs.readdirSync(path.join(ROOT, d), { withFileTypes: true })) { const rel = d + "/" + e.name; if (e.isDirectory()) { if (!/node_modules|^public\/vendor|^public\/v2$/.test(rel)) walk(rel); } else if (/\.js$/.test(e.name)) files.push(rel); } };
   for (const d of ["web/src", "public"]) walk(d);
   for (const f of fs.readdirSync(ROOT)) if (/\.js$/.test(f)) files.push(f);
+  for (const f of fs.readdirSync(path.join(ROOT, "server"))) if (/\.js$/.test(f)) files.push("server/" + f);
   for (const f of fs.readdirSync(path.join(ROOT, "v2"))) if (/\.js$/.test(f)) files.push("v2/" + f);
   assert.ok(files.length > 80, "the scan covers the page code and the server (" + files.length + " files)");
   const hits = { innerHTML: [], other: [] };
@@ -1219,7 +1220,7 @@ test("XSS: the page code has one markup parser (svgEl) and no other way to turn 
     if (/\.innerHTML\s*=/.test(src)) hits.innerHTML.push(f);
     for (const re of [/insertAdjacentHTML/, /\.outerHTML\s*=/, /document\.write(ln)?\s*\(/, /\beval\s*\(/, /new\s+Function\s*\(/, /dangerouslySet/, /\.srcdoc\s*=/, /["']srcdoc["']\s*:/, /setAttribute\(\s*["']on/i, /createContextualFragment/, /\.setHTML(Unsafe)?\s*\(/, /\bimportScripts\s*\(/])
       if (re.test(src)) hits.other.push(f + " " + re);
-    if (!/^(v2\/livebrowser|netguard|test\/)/.test(f) && /["'`]javascript:/.test(src) && f !== "web/src/lib/dom.js") hits.other.push(f + " javascript: url");
+    if (!/^(v2\/livebrowser|server\/netguard|test\/)/.test(f) && /["'`]javascript:/.test(src) && f !== "web/src/lib/dom.js") hits.other.push(f + " javascript: url");
   }
   assert.deepEqual(hits.other, [], "no unsafe sink anywhere");
   assert.deepEqual(hits.innerHTML, ["web/src/lib/dom.js"], "innerHTML is assigned in exactly one place: svgEl() in lib/dom.js");
@@ -1230,7 +1231,7 @@ test("XSS: the page code has one markup parser (svgEl) and no other way to turn 
   for (const f of ["web/src/lib/brand.js", "web/src/lib/icons.js"]) { assert.match(read(f), /svgEl\(/, f + " builds its markup through svgEl"); assert.ok(!/innerHTML/.test(strip(read(f))), f + " has no markup parser of its own"); }
   for (const f of ["web/src/ui/termChat.js", "web/src/ui/chat.js", "web/src/ui/files.js", "web/src/lib/markdown.js", "web/src/ui/webview.js", "web/src/ui/providers.js", "web/src/ui/addServer.js", "web/src/ui/fleet.js"]) assert.ok(!/innerHTML|insertAdjacentHTML/.test(strip(read(f))), f + " (terminal output, file names, transcript, provider and server names) is text only");
   // the pages the server writes: no inline script, and no value goes into them without esc()
-  for (const f of ["unlock-page.js", "twofa-page.js"]) { const src = strip(read(f)); assert.ok(!/<script(?![^>]*\ssrc=)/.test(src), f + ": scripts are files, never inline"); }
+  for (const f of ["server/unlock-page.js", "server/twofa-page.js"]) { const src = strip(read(f)); assert.ok(!/<script(?![^>]*\ssrc=)/.test(src), f + ": scripts are files, never inline"); }
 });
 
 test("XSS: h() puts text in as text nodes and refuses a script-carrying attribute; svgEl escapes what it is given and refuses non-drawing tags (unit, fake DOM)", async () => {
@@ -1255,7 +1256,7 @@ test("XSS: h() puts text in as text nodes and refuses a script-carrying attribut
 });
 
 test("XSS: the pages the server renders escape every value that came from a person or a file (names, messages, tokens, passkey names, the setup key) and the CSP still forbids inline and eval script", () => {
-  const { renderUnlock } = require("../unlock-page"), { renderTwofa, renderSetup } = require("../twofa-page");
+  const { renderUnlock } = require("../server/unlock-page"), { renderTwofa, renderSetup } = require("../server/twofa-page");
   const pages = [renderUnlock({ message: EVIL }), renderUnlock({ message: EVIL, passkey: true, pending: true }),
     renderTwofa({ state: "on", message: EVIL, name: EVIL, totpOn: true, passkeys: [{ id: EVIL, name: EVIL, createdAt: EVIL, lastUsed: EVIL }] }), renderTwofa({ state: "pending", seed: "ABCDEFGHIJKLMNOP", name: EVIL, message: EVIL, passkeys: [{ id: EVIL, name: EVIL }] }),
     renderSetup({ state: "pending", seed: "ABCDEFGHIJKLMNOP", name: EVIL, token: EVIL, message: EVIL }), renderSetup({ state: "closed", message: EVIL })];
@@ -1265,7 +1266,7 @@ test("XSS: the pages the server renders escape every value that came from a pers
     assert.ok(!/<[a-z][^>]*\son[a-z]+\s*=/i.test(html.replace(/="[^"]*"/g, '=""')), "no real tag carries an event-handler attribute (attribute values are removed first: text inside a quoted value is not a handler)"); assert.ok(!html.includes("`") || !/="[^"]*`/.test(html), "a backtick is escaped too");
   }
   assert.ok(pages[2].includes("&lt;script&gt;"), "and what was written is still shown, as text");
-  const { appCsp, API_CSP } = require("../security-headers"); const csp = appCsp("127.0.0.1:8601");
+  const { appCsp, API_CSP } = require("../server/security-headers"); const csp = appCsp("127.0.0.1:8601");
   assert.match(csp, /script-src 'self'(;|$)/); assert.ok(!/unsafe-inline|unsafe-eval|\*/.test(csp.split(";").find((x) => /script-src/.test(x))), "scripts: same origin only, no inline, no eval"); assert.match(csp, /default-src 'self'/); assert.match(csp, /object-src 'none'/); assert.match(csp, /frame-ancestors 'none'/); assert.match(csp, /base-uri 'none'/);
   assert.match(API_CSP, /default-src 'none'/);
 });

@@ -2,7 +2,7 @@
 // image the person attached (only a name saveImages could have made, from the one term-images folder).
 import fs from "node:fs";
 import path from "node:path";
-import httpKit from "../../../http-kit.js";
+import httpKit from "../../../server/http-kit.js";
 import { IMAGE_TYPES } from "./images.ts";
 import { imagesDirOf } from "../imagesDir.ts";
 import { MAX_FILE_BYTES, CHAT_RE, sizeWords } from "./files.ts";

@@ -4,7 +4,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createTerminals } = require("../terminals");
+const { createTerminals } = require("../server/terminals");
 
 function fakePty() {
   const spawned = [];

@@ -17,8 +17,8 @@
 const { execFileSync } = require("child_process");
 const net = require("net");
 const { scrubEnv } = require("./child-env");
-const PLAT = require("./src/platform/index.ts");
-const { LOOPBACK, isLoopback } = require("./src/lib/net.ts");      // the one list of loopback socket addresses (gate.js reads the same one)
+const PLAT = require("../src/platform/index.ts");
+const { LOOPBACK, isLoopback } = require("../src/lib/net.ts");      // the one list of loopback socket addresses (gate.js reads the same one)
 
 const shortName = (n) => String(n || "").toLowerCase().replace(/\.$/, "").split(".")[0];
 const defaultBin = () => PLAT.tailscaleBin(process.env);      // TAILSCALE_BIN, else where tailscale is installed on this OS (src/platform)

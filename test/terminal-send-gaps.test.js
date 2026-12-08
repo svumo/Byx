@@ -7,7 +7,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createTerminals } = require("../terminals");
+const { createTerminals } = require("../server/terminals");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const RULE = "\u2500".repeat(60);

@@ -1,5 +1,5 @@
 const test = require("node:test"), assert = require("node:assert");
-const { makeAuth, shortName } = require("../auth");
+const { makeAuth, shortName } = require("../server/auth");
 const req = (login, ip, remote = "127.0.0.1") => ({ socket: { remoteAddress: remote }, headers: { ...(login ? { "tailscale-user-login": login } : {}), ...(ip ? { "x-forwarded-for": ip } : {}) } });
 const who = (map) => (ip) => { if (!map[ip]) throw new Error("no such peer"); return map[ip]; };
 

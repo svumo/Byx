@@ -1,7 +1,7 @@
 // The bridge's read of a terminal's session file: tailed incrementally into the terminal's reader (src/terminals/transcript/*), only while someone has the chat open;
 // and the title of a chat nobody has open, from the start and the end of the file only.
 import fs from "node:fs";
-import MASK from "../../../credential-mask.js";      // Library > Credentials: a value Byx loaded reads "[credential <name>]" in the chat's items
+import MASK from "../../../server/credential-mask.js";      // Library > Credentials: a value Byx loaded reads "[credential <name>]" in the chat's items
 import type { ImageSaver, Normalizer } from "../transcript/base.ts";
 import * as claude from "../transcript/claude.ts";
 import * as codex from "../transcript/codex.ts";

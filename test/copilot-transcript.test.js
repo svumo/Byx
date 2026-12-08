@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert"), fs = require("fs"), path = require("path");
 const { createNormalizer } = require("../v2/copilot-transcript");
-const { createTranslator } = require("../copilot-events");
+const { createTranslator } = require("../server/copilot-events");
 const { parseScreen } = require("../v2/dialog");
 
 const fx = (n) => path.join(__dirname, "fixtures", "copilot-items", n);
@@ -64,7 +64,7 @@ test("copilot transcript: a tool's picture (session.binary_asset, then the resul
 });
 
 test("copilot transcript: a Synced copy (sync-redact.js) of an assistant message with encrypted reasoning still shows redacted thinking, with no blob in it", () => {
-  const { cleanLine, REASONING_MARK } = require("../sync-redact");
+  const { cleanLine, REASONING_MARK } = require("../server/sync-redact");
   const blob = Buffer.from("synthetic-reasoning-".repeat(40)).toString("base64");      // made up: never a real session's reasoning
   const line = L("assistant.message", { messageId: "a1", content: "Done.", reasoningOpaque: blob, encryptedContent: blob, toolRequests: [] }).trim();
   const synced = cleanLine(line).line;

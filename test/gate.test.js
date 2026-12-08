@@ -1,4 +1,4 @@
-// The access gate (gate.js), in process: no server, no tailscale. `whois` is a fake, the clock is injected, requests and responses are doubles.
+// The access gate (server/gate.js), in process: no server, no tailscale. `whois` is a fake, the clock is injected, requests and responses are doubles.
 // Covers the order of checks, the http/upgrade parity matrix, the token and loopback rules (including a non-ASCII token), /hook, the CSRF guard,
 // passkey registration while locked out, the audit events and their buffering until listen, and the pages the gate serves.
 // The spawn tests (stepup-http, passkey-http, terminals-http, https-redirect, v2-route) are the end-to-end checks; the last test here boots the real server for the token edge cases.
@@ -6,8 +6,8 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path"), net = require("net");
 const { Readable } = require("stream");
-const { createGate, createAuditBuffer, isLoopback, isHttps, OPEN_BEFORE_UNLOCK, PAGE_CSP } = require("../gate");
-const { hotp, b32encode, clearCookie } = require("../stepup");
+const { createGate, createAuditBuffer, isLoopback, isHttps, OPEN_BEFORE_UNLOCK, PAGE_CSP } = require("../server/gate");
+const { hotp, b32encode, clearCookie } = require("../server/stepup");
 const { SoftAuth } = require("./softauth");
 const { startServer, request, ID } = require("./helpers/server");
 
@@ -186,7 +186,7 @@ test("ws: a signed-in, unlocked caller with a wrong or missing Origin, or an unk
   const before = r.blocked().length; assert.equal(r.gate.checkUpgrade(r.req({ url: "/nope", headers: { cookie: ck, origin: "http://" + HOST } })).type, "deny");
   assert.deepEqual(r.blocked().slice(before).map((e) => e.why), ["path"]);
   const ok = r.blocked().length; assert.equal(r.gate.checkUpgrade(r.req({ url: "/term-ws", headers: { cookie: ck, origin: "http://" + HOST } })).type, "allow"); assert.equal(r.blocked().length, ok, "a good upgrade writes nothing");
-  // still not audited (and SECURITY.md says so): a malformed request line
+  // still not audited (and .github/SECURITY.md says so): a malformed request line
   const k = r.blocked().length; r.gate.checkHttp(r.req({ url: "//" })); assert.equal(r.blocked().length, k);
 });
 
@@ -313,7 +313,7 @@ test("typed events: a code unlocks, the first code of a pending secret enrols (a
   r.events.length = 0;
   const mk = await r.run({ method: "POST", url: "/2fa", headers: { "content-type": "application/x-www-form-urlencoded", cookie: ck }, body: "action=reset&code=" + code() }); assert.equal(mk.res.statusCode, 200);
   assert.deepEqual(r.events, [{ type: "pending_secret", action: "reset", ident: "me@example.com|laptop" }]);
-  const next = require("../stepup").b32decode(fs.readFileSync(path.join(r.dir, "totp.pending"), "utf8").trim()); r.gate.step.refresh();
+  const next = require("../server/stepup").b32decode(fs.readFileSync(path.join(r.dir, "totp.pending"), "utf8").trim()); r.gate.step.refresh();
   r.clock.now += 31000; r.events.length = 0;
   assert.deepEqual(r.gate.step.attempt(r.req(), code(next)), { ok: true });
   assert.deepEqual(r.events, [{ type: "totp_enrolled", ident: "me@example.com|laptop", replaced: true }], "the first code of the new secret is an enrolment, not an unlock");
@@ -400,7 +400,7 @@ test("on the real server with a second factor: the console needs the unlock cook
 // Paired devices (devices.js) through the gate: a machine BYX_DEVICES leaves out reaches only the device's own requests, never the console (owner decision), and a device socket
 // stops when the access token its ticket was fetched with runs out.
 test("pairing: a machine BYX_DEVICES leaves out gets the device's token routes only, never the browser console; a device socket ends with its token", async (t) => {
-  const { createPairing, TOKEN_MS } = require("../devices"), { newDevice } = require("./helpers/device-client");
+  const { createPairing, TOKEN_MS } = require("../server/devices"), { newDevice } = require("./helpers/device-client");
   const pdir = tmp(t); let P = null;
   const r = rig(t, { totp: true, devices: ["phone2"], paired: (clock) => (P = createPairing({ file: path.join(pdir, "devices.json"), deviceList: ["phone2"], now: () => clock.now, log: () => {} })) });
   const dev = newDevice(), LAPTOP = { login: "me@example.com", device: "laptop" };
@@ -424,7 +424,7 @@ test("pairing: a machine BYX_DEVICES leaves out gets the device's token routes o
 });
 
 test("pairing: the ticket upgrade asks the same locked and https checks as a device's HTTP requests", async (t) => {
-  const { createPairing } = require("../devices"), { newDevice } = require("./helpers/device-client");
+  const { createPairing } = require("../server/devices"), { newDevice } = require("./helpers/device-client");
   const pdir = tmp(t); let P = null;
   const r = rig(t, { totp: false, httpsOrigin: "", paired: (clock) => (P = createPairing({ file: path.join(pdir, "devices.json"), now: () => clock.now, log: () => {} })) });
   const dev = newDevice(), s = P.start({ name: "L", os: "linux", publicKey: dev.publicKey }, { login: "me@example.com", device: "laptop" }), a = P.approve(s.requestId);

@@ -4,7 +4,7 @@
 //   const B = await launch({ bin, port, kind, base });  const pg = await B.page({ base, cookie, width, height, mobile });  await pg.goto("#/fleet");  await pg.eval("1+1");  await B.close();
 const fs = require("fs"), cp = require("child_process"), http = require("http");
 const cdp = require("../../v2/cdp.js");
-const CP = require("../../chrome-profile");      // the profile folder is a fixed one per purpose (chrome-profile.js: a new folder per launch costs a failed Windows logon)
+const CP = require("../../server/chrome-profile");      // the profile folder is a fixed one per purpose (chrome-profile.js: a new folder per launch costs a failed Windows logon)
 const ID = { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.1.1.1" };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const getJson = (url) => new Promise((res, rej) => http.get(url, (r) => { let s = ""; r.on("data", (d) => (s += d)); r.on("end", () => { try { res(JSON.parse(s)); } catch (e) { rej(e); } }); }).on("error", rej));

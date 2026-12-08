@@ -7,7 +7,7 @@
 // through util.inspect, so an Error shows its stack.
 import fs from "node:fs";
 import util from "node:util";
-import MASK from "../../credential-mask.js";      // Library > Credentials: a value Byx loaded never reaches the log as it is ("[credential <name>]")
+import MASK from "../../server/credential-mask.js";      // Library > Credentials: a value Byx loaded never reaches the log as it is ("[credential <name>]")
 
 export type Level = "debug" | "info" | "warn" | "error";
 export interface Sink { write(s: string): unknown }

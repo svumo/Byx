@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), path = require("path");
-const { hotp, b32encode } = require("../stepup");
+const { hotp, b32encode } = require("../server/stepup");
 const { startServer, request, wsConnect, ID } = require("./helpers/server");
 
 const SECRET = Buffer.from("e2e-secret-0123456789");
@@ -90,7 +90,7 @@ test("second factor end to end", async (t) => {
   assert.equal((await req(port, "GET", "/api/servers", { cookie })).status, 200, "still unlocked, old secret still in force");
   assert.equal((await req(port, "POST", "/2fa", FORM, "action=bogus")).status, 400);
   // replace for real: new secret's first code (typed on /unlock) takes over; the old cookie dies
-  const NEWKEY = require("../stepup").b32decode(fs.readFileSync(totp + ".pending", "utf8").trim());
+  const NEWKEY = require("../server/stepup").b32decode(fs.readFileSync(totp + ".pending", "utf8").trim());
   await new Promise((r) => setTimeout(r, 2200));
   const newCode = hotp(NEWKEY, Math.floor(Date.now() / 30000));
   const swap = await req(port, "POST", "/unlock", { "content-type": "application/x-www-form-urlencoded", "x-forwarded-for": "100.6.6.6" }, "code=" + newCode); assert.equal(swap.status, 303);

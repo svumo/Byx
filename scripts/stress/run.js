@@ -16,7 +16,7 @@
 //                                     writes <root>/out/<label>.jsonl and <label>.json (a summary). Stops early, exit 3, when <root>/ABORT exists.
 // --root defaults to two folders above this file's repo (the layout <root>/byx = this checkout).
 const fs = require("fs"), path = require("path"), os = require("os"), cp = require("child_process"), crypto = require("crypto"), http = require("http");
-const SF = require("../../secure-file.js");      // files with secrets (the instance's authenticator seed, token, session) through the one permissions helper
+const SF = require("../../server/secure-file.js");      // files with secrets (the instance's authenticator seed, token, session) through the one permissions helper
 const { makeLinuxReader } = require("../../src/sysstats/linux.ts");      // the Server usage view's reader: the machine-wide counters below come from it
 const BYX = path.join(__dirname, "..", "..");
 const argv = process.argv.slice(2), cmd = argv[0], pos = [], opt = {};
@@ -92,7 +92,7 @@ async function start() {
   const extra = opt["node-args"] ? opt["node-args"].split(" ").filter(Boolean) : [];
   const props = ["Restart=always", "RestartSec=2", "KillMode=control-group", "TimeoutStopSec=15", "UMask=0077", "LimitNOFILE=65536", "EnvironmentFile=" + ENVF, "WorkingDirectory=" + BYX];
   if (opt.env) for (const kv of opt.env.split(",")) props.push("Environment=" + kv);
-  run("systemd-run", ["--user", "--quiet", "--unit=" + UNIT, ...props.flatMap((p) => ["-p", p]), "--", process.execPath, ...extra, "--require", path.join(__dirname, "probe.js"), path.join(BYX, "server.js")]);
+  run("systemd-run", ["--user", "--quiet", "--unit=" + UNIT, ...props.flatMap((p) => ["-p", p]), "--", process.execPath, ...extra, "--require", path.join(__dirname, "probe.js"), path.join(BYX, "server", "server.js")]);
   const ms = await waitUp(); console.log(JSON.stringify({ started: true, ms, ...unitProps() }));
 }
 function sessionGet() { try { return JSON.parse(fs.readFileSync(SES, "utf8")); } catch { return {}; } }

@@ -8,9 +8,9 @@
 // error. Services that only speak the OpenAI protocol cannot be used directly (Claude Code cannot talk to them). There is deliberately no preset for a proxy on this machine.
 // A provider never sees another account's login: it is its own account, and a chat started on it stays on it.
 const fs = require("fs"), path = require("path");
-const ACC = require("../accounts");
-const { writeSecretFile } = require("../secure-file");
-const NET = require("../netguard");      // SG-10: the same forbidden-address list the live browser uses (SG-7)
+const ACC = require("../server/accounts");
+const { writeSecretFile } = require("../server/secure-file");
+const NET = require("../server/netguard");      // SG-10: the same forbidden-address list the live browser uses (SG-7)
 
 const PALETTE = ["#ff9d5c", "#4fd1c5", "#f6c453", "#b794f4", "#68d391", "#63b3ed", "#fc8181", "#f687b3"];
 // Endpoints below are the services' published Anthropic-compatible URLs; they are only a starting point (every field stays editable) and "Test" is how you confirm one.

@@ -11,7 +11,7 @@
 //   - only regular files directly inside the sessions folder's own sub-folders are listed (a symlink or a file elsewhere is skipped);
 //   - nothing is trusted: a malformed line is skipped, a huge file is read from its tail only (MAX_READ_BYTES), the message count and every text are capped.
 const fs = require("fs"), path = require("path");
-const { pathKey } = require("./src/platform/index.ts");
+const { pathKey } = require("../src/platform/index.ts");
 const fsp = fs.promises;
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,150}$/;

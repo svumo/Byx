@@ -4,7 +4,7 @@
 // waits for the next push; flush() takes a complete last line), the JSON parse with its error count, and the blocks a tool call is drawn with.
 // What each CLI says differently is its hooks: line(record) for one parsed line, plus usage() and title() where that CLI has them.
 import { StringDecoder } from "node:string_decoder";
-import IMG from "../../../images.js";
+import IMG from "../../../server/images.js";
 
 /** A parsed transcript line, or one of its parts: JSON as it came. */
 export type J = Record<string, any>;

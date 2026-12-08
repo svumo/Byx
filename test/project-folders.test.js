@@ -3,7 +3,7 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createProjectFolders } = require("../project-folders");
+const { createProjectFolders } = require("../server/project-folders");
 const { startServer, request, ID } = require("./helpers/server");
 
 const repo = (dir) => { fs.mkdirSync(path.join(dir, ".git"), { recursive: true }); fs.writeFileSync(path.join(dir, ".git", "HEAD"), "ref: refs/heads/main\n"); };

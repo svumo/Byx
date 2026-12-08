@@ -34,7 +34,7 @@ function setup(t, extra = {}) {
   const tmuxEnv = { ...process.env, TMUX_TMPDIR: tmpdir }; delete tmuxEnv.TMUX;
   delete env.INVOCATION_ID; delete env.BYX_PROFILE; delete env.TMUX; if (!("BYX_MAX_TERMINALS" in extra)) delete env.BYX_MAX_TERMINALS;      // the host's own cap must not decide what the test expects
   const made = [];
-  const open = (o = {}) => { const { createTerminals } = require("../terminals"); const T = createTerminals({ dataDir: path.join(dir, "terminals"), env, log: () => {}, pollMs: 50, ...o }); made.push(T); return T; };
+  const open = (o = {}) => { const { createTerminals } = require("../server/terminals"); const T = createTerminals({ dataDir: path.join(dir, "terminals"), env, log: () => {}, pollMs: 50, ...o }); made.push(T); return T; };
   t.after(() => {
     for (const T of made) { try { T.stop(); } catch { /* gone */ } }
     try { cp.execFileSync(TMUX, ["-L", sock, "kill-server"], { stdio: "ignore", env: tmuxEnv }); } catch { /* no server */ }
@@ -50,7 +50,7 @@ test("tmux: two terminals survive a restart of Byx (killed outright) and are re-
   // the first Byx is its own process, killed with SIGKILL once both terminals run (no detach, no exit handler: the worst case)
   const script = path.join(s.dir, "first.js");
   fs.writeFileSync(script, [
-    "const { createTerminals } = require(" + JSON.stringify(path.join(ROOT, "terminals.js")) + ");",
+    "const { createTerminals } = require(" + JSON.stringify(path.join(ROOT, "server", "terminals.js")) + ");",
     "const T = createTerminals({ dataDir: " + JSON.stringify(path.join(s.dir, "terminals")) + ", env: process.env, log: () => {}, pollMs: 50 });",
     "const a = T.create({ cwd: " + JSON.stringify(s.dir) + ", name: 'a' }), b = T.create({ cwd: " + JSON.stringify(s.dir) + ", name: 'b' });",
     "const iv = setInterval(() => { const x = T._T.get(a.id), y = T._T.get(b.id); if (x.sessionStarted && y.sessionStarted && x.pid && y.pid) { clearInterval(iv); process.stdout.write(JSON.stringify({ a: [a.id, x.pid, x.sid], b: [b.id, y.pid, y.sid] }) + '\\n'); } }, 50);",
@@ -88,7 +88,7 @@ test("tmux: a chat that survives a restart of Byx gets the new Byx's live-browse
   const s = setup(t), tdir = path.join(s.dir, "terminals");
   const script = path.join(s.dir, "first-lb.js");
   fs.writeFileSync(script, [
-    "const { createTerminals } = require(" + JSON.stringify(path.join(ROOT, "terminals.js")) + ");",
+    "const { createTerminals } = require(" + JSON.stringify(path.join(ROOT, "server", "terminals.js")) + ");",
     "const TEST_CHROME_DIR = " + JSON.stringify(TEST_CHROME_DIR) + ";",
     "const lb = require(" + JSON.stringify(path.join(ROOT, "v2", "livebrowser.js")) + ").createLiveBrowser({ slots: [], chromeDir: TEST_CHROME_DIR, log: () => {} });",
     "const T = createTerminals({ dataDir: " + JSON.stringify(tdir) + ", env: process.env, log: () => {}, pollMs: 50, browserMcp: (id, file) => lb.mcpFor(id, { url: 'http://127.0.0.1:41001', file, script: 'browser-mcp.js' }) });",
@@ -119,7 +119,7 @@ test("tmux: a chat started by a Byx from before the key file is flagged browserR
   const s = setup(t), tdir = path.join(s.dir, "terminals");
   const script = path.join(s.dir, "old-lb.js");
   fs.writeFileSync(script, [
-    "const { createTerminals } = require(" + JSON.stringify(path.join(ROOT, "terminals.js")) + ");",
+    "const { createTerminals } = require(" + JSON.stringify(path.join(ROOT, "server", "terminals.js")) + ");",
     "const TEST_CHROME_DIR = " + JSON.stringify(TEST_CHROME_DIR) + ";",
     "const lb = require(" + JSON.stringify(path.join(ROOT, "v2", "livebrowser.js")) + ").createLiveBrowser({ slots: [], chromeDir: TEST_CHROME_DIR, log: () => {} });",
     // the older Byx: no key file, the key in the environment

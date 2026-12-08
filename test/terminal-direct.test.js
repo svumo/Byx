@@ -24,7 +24,7 @@ test("direct fallback: an unusable tmux is logged and the terminal runs with nod
   delete env.INVOCATION_ID; delete env.BYX_PROFILE; delete env.TMUX; delete env.XPC_SERVICE_NAME;
   const script = path.join(dir, "byx.js");
   fs.writeFileSync(script, [
-    "const { createTerminals } = require(" + JSON.stringify(path.join(ROOT, "terminals.js")) + ");",
+    "const { createTerminals } = require(" + JSON.stringify(path.join(ROOT, "server", "terminals.js")) + ");",
     "const T = createTerminals({ dataDir: " + JSON.stringify(path.join(dir, "terminals")) + ", env: process.env, log: (l) => process.stdout.write('LOG ' + l + '\\n'), pollMs: 50 });",
     "process.on('exit', () => { try { T.detach(); } catch {} });      // as server.js",
     "const a = T.create({ cwd: " + JSON.stringify(dir) + ", name: 'a' });",

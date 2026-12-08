@@ -14,7 +14,7 @@ import cp from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import childEnv from "../../child-env.js";
+import childEnv from "../../server/child-env.js";
 import { makePosix } from "./posix.ts";
 import { escalate as escalateWith, groupKillSync, signalWith, GRACE_MS } from "./posix-kill.ts";
 import type { KillFn } from "./posix-kill.ts";

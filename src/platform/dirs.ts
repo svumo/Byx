@@ -22,7 +22,7 @@ export interface DirsInput {
   name: PlatformName;
   env: Env;
   home: string;
-  /** the folder that holds server.js */
+  /** the checkout folder (data/ is in it; the code is in server/) */
   root: string;
   /** is this a folder? (a test passes its own) */
   isDir?: (p: string) => boolean;

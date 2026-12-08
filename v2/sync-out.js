@@ -6,7 +6,7 @@
 //                          { op: "resume", origin }                          try again after a pause
 //                          { op: "forget", id }                              "Also delete the copy on my Servers" for one Local session (a terminal id)
 // State changes also go to every console as { type: "v2_sync_out", servers } (server.js). Behind the desktop gate like every v2 route (launch secret, Origin).
-const { createRoutes } = require("../http-kit");
+const { createRoutes } = require("../server/http-kit");
 
 function createSyncOutRoutes({ out, recordOf, sendJson, needPost, readJson }) {
   const api = createRoutes({ send: sendJson, needPost, onError: (res, e) => sendJson(res, e && e.code === "bad_request" ? 400 : /bad json|too large/.test(String(e && e.message)) ? 400 : 500, { ok: false, error: String((e && e.message) || e).slice(0, 160) }) });

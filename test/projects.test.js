@@ -1,6 +1,6 @@
 const test = require("node:test"), assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path"), { spawnSync } = require("child_process");
-const { scanProjects, scanRoots, checkFolder } = require("../projects");
+const { scanProjects, scanRoots, checkFolder } = require("../server/projects");
 
 function fixture() {
   const r = fs.mkdtempSync(path.join(os.tmpdir(), "proj-"));
@@ -105,7 +105,7 @@ test("missing root gives an empty list, not an exception", () => {
 });
 
 test("createProject makes a git repo that scanProjects lists, and rejects names that are not one plain folder name", () => {
-  const { createProject } = require("../projects");
+  const { createProject } = require("../server/projects");
   const r = fs.mkdtempSync(path.join(os.tmpdir(), "proj-new-"));
   const ok = createProject(r, "  My Project 2  ");
   assert.equal(ok.ok, true, JSON.stringify(ok)); assert.equal(ok.project.name, "My Project 2"); assert.equal(ok.project.branch, "main");

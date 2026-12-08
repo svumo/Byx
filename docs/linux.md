@@ -45,14 +45,14 @@ Clone your projects again on Linux instead of copying them over from a Windows f
 ## 3. Install the service
 
 ```
-BYX_ALLOWED=you@example.com node start.js --install-service
+BYX_ALLOWED=you@example.com npm run install-service
 ```
 
 `BYX_ALLOWED` is the Tailscale login (or logins, comma separated) that may open Byx. If you ran `npm start` here before, the saved answers from `config.json` are used and you can leave the variable out. `npm run install-service` does the same thing.
 
 This writes three files and runs nothing:
 
-- `~/.config/systemd/user/byx.service`: runs `server.js` with this Node, restarts it 2 seconds after it stops (at most 10 times a minute), creates files readable by you only (`UMask=0077`), and stops every process a chat started when the service stops (`KillMode=control-group`). It allows 65536 open files (`LimitNOFILE`) and gives the terminals `TERM=xterm-256color`, `COLORTERM=truecolor` and `LANG=C.UTF-8`. Your home folder stays writable, because the agents work in it.
+- `~/.config/systemd/user/byx.service`: runs `server/server.js` with this Node, restarts it 2 seconds after it stops (at most 10 times a minute), creates files readable by you only (`UMask=0077`), and stops every process a chat started when the service stops (`KillMode=control-group`). It allows 65536 open files (`LimitNOFILE`) and gives the terminals `TERM=xterm-256color`, `COLORTERM=truecolor` and `LANG=C.UTF-8`. Your home folder stays writable, because the agents work in it.
 - `~/.config/systemd/user/byx-terminals.slice`: the slice the terminals' tmux server runs in, outside `byx.service`, with `MemoryHigh=75%` and `MemoryMax=85%` for all the terminals together. Set `BYX_TERMINALS_MEMORY_HIGH` or `BYX_TERMINALS_MEMORY_MAX` (a percentage, or a size such as `6G`) before you run `--install-service` to change them.
 - `~/.config/byx/env` (owner-only): `BYX_ALLOWED`, `PORT`, `BYX_DATA` and any optional settings (`BYX_DEVICES`, `BYX_PROJECTS`, `BYX_HOSTS`). No secret goes in it.
 
@@ -107,12 +107,12 @@ Byx stays closed to everyone until an authenticator is set up. There are two way
 
 ```
 cd ~/byx
-node start.js --enrol
+npm run enrol
 ```
 
 It draws a QR code in the terminal. Scan it with your authenticator app, then type the 6-digit code the app shows. Only a matching code saves the secret. A running Byx notices it within a few seconds. If your terminal shows the QR inverted, run it with `NO_COLOR=1` for the other drawing. You can also type the key it prints by hand.
 
-If an authenticator already exists, `--enrol` refuses. To replace it, run `node start.js --enrol --reset`. It asks you to type `replace my authenticator` and a fresh code from your **current** authenticator. If you have lost it, `node totp-setup.js disable` removes the secret (Byx is then closed again), and `--enrol` starts over.
+If an authenticator already exists, `--enrol` refuses. To replace it, run `node server/start.js --enrol --reset`. It asks you to type `replace my authenticator` and a fresh code from your **current** authenticator. If you have lost it, `node server/totp-setup.js disable` removes the secret (Byx is then closed again), and `--enrol` starts over.
 
 **Through an ssh tunnel to the setup page.** The `SETUP REQUIRED` line in the journal holds a one-time address on `127.0.0.1`. It only works from this machine, but an ssh tunnel makes your own computer count as this machine for that port. On your own computer run:
 
@@ -129,7 +129,7 @@ Then open `https://<this-machine>.<your-tailnet>.ts.net:8443` on your phone and 
 ## Check it
 
 ```
-node start.js --doctor
+npm run doctor
 ```
 
 On Linux the doctor also checks that `tailscale whois` works as you, that `claude`, `copilot` and `codex` are on the PATH the service uses, that the data folder is yours only, that the acl tools are there, that lingering is on, that the unit is installed and running, that tmux is 3.2 or newer, the inotify limits above, that systemd hands the `cpu`, `memory` and `pids` controllers to your user manager (`/sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/cgroup.controllers`), and that pressure stall information is on (`/proc/pressure/cpu`, for the [Server usage](#server-usage) view). It only reports. It changes nothing.
@@ -180,7 +180,7 @@ GitHub Copilot CLI keeps its token in the system keyring, and a headless server 
 
 ## Change a setting
 
-Edit `~/.config/byx/env`, or set the variables and run `node start.js --install-service` again. Then:
+Edit `~/.config/byx/env`, or set the variables and run `npm run install-service` again. Then:
 
 ```
 systemctl --user restart byx
@@ -198,7 +198,7 @@ systemctl --user restart byx
 ## Uninstall
 
 ```
-node start.js --uninstall-service
+npm run uninstall-service
 ```
 
 This stops and disables the service (`systemctl --user`, as you) and removes the unit and `~/.config/byx/env`. Your data folder and your authenticator stay. If nothing else needs lingering, run `sudo loginctl disable-linger $USER`. To remove everything, delete the data folder, `~/.byx-totp` and the repo as well.

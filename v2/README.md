@@ -11,7 +11,7 @@ marked lines in `server.js`. The HTTP routes sit after the identity and step-up 
 | `settings.js` | Accent, theme, density per Tailscale login |
 | `prompts.js` | Custom prompts per Tailscale login (title + text, up to 200 each), pasted into a chat from the `@` menu |
 | `claude-memory.js` | The Memory screen: browse and edit the Claude memory store (one folder per project of `<note>.md` files, default `~/byx-memory`, override `BYX_MEMORY`) |
-| `livebrowser.js` | The live browser: a Chrome per chat that agents drive through `scripts/browser-mcp.js` and the Web tab shows (policy in `livebrowser-policy.js`, in-page code in `livebrowser-page.js`, CDP client in `cdp.js`). ws: `v2_web_open|sub|unsub|close|nav|pause|input` in, `v2_web_state|frame|log|error` out. Agent door: `POST /api/browser-agent/<tool>`. See SECURITY.md |
+| `livebrowser.js` | The live browser: a Chrome per chat that agents drive through `scripts/browser-mcp.js` and the Web tab shows (policy in `livebrowser-policy.js`, in-page code in `livebrowser-page.js`, CDP client in `cdp.js`). ws: `v2_web_open|sub|unsub|close|nav|pause|input` in, `v2_web_state|frame|log|error` out. Agent door: `POST /api/browser-agent/<tool>`. See `.github/SECURITY.md` |
 | `index.js` | `createV2(...)`: HTTP routes, the ws `v2_` message, hooks used by `server.js` |
 
 Data goes to `BYX_DATA` (default `data/`, git-ignored): `attachments.json`, `settings.json`, `prompts.json`.

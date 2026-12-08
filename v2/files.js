@@ -10,8 +10,8 @@
 // browser profiles, the home folder's ssh / cloud / token stores), and a home folder or drive root is never browsed. Nothing in this file writes, renames or deletes.
 // Contents are never logged, never rendered as markup (text is returned as text, an SVG is text, a picture is judged by its bytes) and never cached.
 const fs = require("fs"), path = require("path"), os = require("os");
-const { isInside } = require("../paths");
-const { sniff } = require("../images");
+const { isInside } = require("../server/paths");
+const { sniff } = require("../server/images");
 
 const MAX_TEXT = 512 * 1024, MAX_IMAGE = 5 * 1024 * 1024, MAX_ENTRIES = 1000, MAX_BROAD = 300, SCAN = 5000, SNIFF = 8192;
 const MAX_PATH = 1024, MAX_SEGS = 40, MAX_SEG = 255;

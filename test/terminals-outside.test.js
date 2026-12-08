@@ -3,8 +3,8 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { spawn } = require("child_process");
-const { createTerminals } = require("../terminals");
-const { createOutside } = require("../outside-sessions");
+const { createTerminals } = require("../server/terminals");
+const { createOutside } = require("../server/outside-sessions");
 
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const U = (n) => String(n).padStart(8, "0") + "-0000-4000-8000-000000000000";

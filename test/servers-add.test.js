@@ -1,7 +1,7 @@
 // Adding a server from the console appends ONE whitelisted Host block to ~/.ssh/config and nothing else.
 const test = require("node:test"), assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createServers, validateNewHost, parseConfig } = require("../servers");
+const { createServers, validateNewHost, parseConfig } = require("../server/servers");
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "byx-ssh-"));
 const rig = (dir) => createServers({ sshDir: dir, stub: "unused.js", log: () => {} });

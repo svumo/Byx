@@ -2,7 +2,7 @@
 // The setup page's "done" state sends the host on to Byx's https address, and only ever to an https address.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { renderSetup } = require("../twofa-page");
+const { renderSetup } = require("../server/twofa-page");
 
 test("setup done page: button and a meta refresh to the https address", () => {
   const html = renderSetup({ state: "done", next: "https://box.example.ts.net:8443/" });

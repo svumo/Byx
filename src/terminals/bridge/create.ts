@@ -3,8 +3,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import ACC from "../../../accounts.js";
-import paths from "../../../paths.js";
+import ACC from "../../../server/accounts.js";
+import paths from "../../../server/paths.js";
 import A from "../../../v2/attachments.js";
 import handoff from "../../../v2/earlier-handoff.js";
 

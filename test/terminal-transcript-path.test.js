@@ -5,7 +5,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createTerminals } = require("../terminals");
+const { createTerminals } = require("../server/terminals");
 const { createStatus } = require("../src/terminals/status.ts");
 
 const SID = "0b5e6a3c-1111-4222-8333-944445555666";

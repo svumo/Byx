@@ -3,7 +3,7 @@
 // to the session file, once per message). The whole session is counted, including everything before a compaction and the work
 // sub-agents did. A chat on a subscription is not billed per token: the dollar figure is "what the same tokens would cost at API list prices" (prices.js),
 // always an estimate, and a model with no price is counted in tokens only (`unpriced`).
-const { family, estimateUsd } = require("../prices");
+const { family, estimateUsd } = require("../server/prices");
 
 const KINDS = ["input", "output", "cacheWrite", "cacheRead"];
 const n = (x) => (Number.isFinite(+x) && +x > 0 ? Math.round(+x) : 0);

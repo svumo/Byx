@@ -4,8 +4,8 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createSyncStore, createAcceptSwitch, limitsFrom, DEFAULTS } = require("../sync-store");
-const { sha256 } = require("../sync-redact");
+const { createSyncStore, createAcceptSwitch, limitsFrom, DEFAULTS } = require("../server/sync-store");
+const { sha256 } = require("../server/sync-redact");
 
 const DEV = "devAAAAAAAA", DEV2 = "devBBBBBBBB", SID = "0b0e6c2a-1111-4222-8333-444455556666", SID2 = "0b0e6c2a-1111-4222-8333-444455556667";
 const INFO = { name: "Laptop", os: "windows" };
@@ -107,7 +107,7 @@ test("append: a partial overlap appends only the lines past committed; the size 
 
 test("append: only the newest INDEX_CHUNKS chunks are kept for the check; a resend from before them is 409 offset", (t) => {
   const { s, part } = rig(t);
-  const { INDEX_CHUNKS } = require("../sync-store");
+  const { INDEX_CHUNKS } = require("../server/sync-store");
   let at = 0; const starts = [];
   for (let i = 0; i < INDEX_CHUNKS + 2; i++) { const x = chunk(0, at, [line(i)]); starts.push(at); assert.ok(s.append(DEV, "claude", SID, "main", x, INFO).ok); at = x.to; }
   const c = JSON.parse(fs.readFileSync(path.join(path.dirname(part()), "cursor.json"), "utf8")).parts.main;

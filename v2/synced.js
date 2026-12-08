@@ -13,8 +13,8 @@
 //                                                                          (the terminal bridge: src/terminals/bridge/create.ts opContinueSynced). Pressed by the person; never by itself.
 // Behind the identity and step-up gates like every v2 route, and console-only: a device's access token never reaches these (gate.js DEVICE_NEVER). Deletes are audited.
 const fs = require("fs");
-const { createRoutes } = require("../http-kit");
-const { sniff } = require("../images");
+const { createRoutes } = require("../server/http-kit");
+const { sniff } = require("../server/images");
 const CLAUDE = require("./transcript"), CODEX = require("./codex-transcript"), COPILOT = require("./copilot-transcript");
 
 const READERS = { claude: CLAUDE, codex: CODEX, copilot: COPILOT };

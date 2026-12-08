@@ -14,8 +14,8 @@ const repo = path.resolve(desktop, "..");
 const out = path.join(desktop, "engine-dist");
 const nodeDir = path.join(desktop, "node");
 
-// The engine's runtime files: the tracked top-level .js files and these folders/files. Not the Web console's source, tests, docs or tooling.
-const KEEP_DIRS = ["src/", "v2/", "public/", "vendor/"];
+// The engine's runtime files: the two top-level shims the shell starts (server.js, ts-hook.js) and these folders/files. Not the Web console's source, tests, docs or tooling.
+const KEEP_DIRS = ["server/", "src/", "v2/", "public/", "vendor/"];
 const KEEP_FILES = new Set(["package.json", "package-lock.json", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "scripts/browser-mcp.js"]);
 const keep = (f) => KEEP_FILES.has(f) || KEEP_DIRS.some((d) => f.startsWith(d)) || (!f.includes("/") && f.endsWith(".js"));
 
@@ -77,7 +77,7 @@ function main() {
 
   // Pre-strip: the engine's own build step, run on the copy (its prestrip.js, so the manifest names the copy's files) by this node, which is the node
   // that is bundled (the cache is tied to its version). The engine starts with ts-hook.js, which serves the stripped copies (build/ts).
-  const P = require(path.join(out, "prestrip.js"));
+  const P = require(path.join(out, "server", "prestrip.js"));
   process.removeAllListeners("warning");      // stripTypeScriptTypes says it is experimental on every run (prestrip.js's own command line does the same)
   const built = P.build({ root: out, out: P.cacheDir({}, out) });
   if (built.skipped.length) console.log("left out of the pre-strip (they load the normal way): " + built.skipped.join("; "));
