@@ -26,7 +26,7 @@
   "engines": { "node": ">=24" },
   "dependencies": {
     "@lydell/node-pty": "1.2.0-beta.18",
-    "@xterm/headless": "^5.5.0",
+    "@xterm/headless": "^6.0.0",
     "web-push": "^4.0.0",
     "ws": "^8.23.0"
   },
