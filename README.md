@@ -125,6 +125,10 @@ Small, focused pull requests are welcome; please open an issue first for anythin
 
 This is a spare-time project with no company behind it and no paid tier, so things move when I have time and there are no response-time promises.
 
+## Why the history starts at 2.0.0
+
+Byx is not new, but this repository is. Before 2.0.0 it grew in two separate repositories, a public one and a private one, that were later merged. For the first public release the code was cleaned up and published here as a single fresh commit, so the git history starts clean instead of carrying the work-in-progress of both. What changed in the 1.x releases is summed up in [CHANGELOG.md](CHANGELOG.md).
+
 ## Licence
 
 [MIT](LICENSE), copyright 2026 svumo. Third-party software and fonts are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
