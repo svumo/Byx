@@ -26,7 +26,7 @@ semver = "1"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 shared_child = "1"
 dunce = "1"
-getrandom = "0.2"
+getrandom = "0.4"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 # Linked Servers (linked.rs, device.rs): the device key (Ed25519), its proofs, and HTTPS to a Server's *.ts.net address (rustls, no redirects)

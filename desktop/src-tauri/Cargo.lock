@@ -444,7 +444,7 @@ dependencies = [
  "base64 0.22.1",
  "dunce",
  "ed25519-dalek",
- "getrandom 0.2.17",
+ "getrandom 0.4.3",
  "keyring",
  "semver",
  "serde",
