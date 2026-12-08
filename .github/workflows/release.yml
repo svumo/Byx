@@ -77,6 +77,8 @@ jobs:
           $env:BYX_SETUP_PAYLOAD = $f[0].FullName
           npm run build --prefix desktop/setup
           if ($LASTEXITCODE) { throw 'setup build failed' }
+          # Byx Setup has its own Cargo target folder; the stage step looks for the exe beside the app bundles.
+          Copy-Item desktop/setup/src-tauri/target/release/byx-setup.exe desktop/src-tauri/target/release/byx-setup.exe
       # The place for Windows code signing once SignPath is set up. It does nothing today: the installer ships unsigned. When it is wired, signing
       # changes the installer, so it must also redo the update signature.
       - name: sign-windows
