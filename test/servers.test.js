@@ -1,6 +1,6 @@
 const test = require("node:test"), assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path"), { EventEmitter } = require("events");
-const { createServers, parseConfig, CMD, classify, opensshVersion, probeOptions } = require("../servers");
+const { createServers, parseConfig, CMD, classify, opensshVersion, probeOptions } = require("../server/servers");
 
 const CONFIG = `
 # comment

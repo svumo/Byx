@@ -2,7 +2,7 @@
 // Nothing here installs, enables or executes anything. It only lists what is on disk under the library root so it shows up in the UI.
 const fs = require("fs"), path = require("path");
 const { isInside } = require("./paths");
-const { parseFrontmatter } = require("./src/lib/frontmatter.ts");
+const { parseFrontmatter } = require("../src/lib/frontmatter.ts");
 
 const SAFE = /^(?!\.{1,2}$)[\w.~@-]{1,120}$/; // item names are directory/file names we created; never accept anything else ("." and ".." included)
 const MAX_TEXT = 200 * 1024;

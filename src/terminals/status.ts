@@ -3,7 +3,7 @@
 // and on an Esc that stops a turn (no hook fires for that). Other modules (the bridge) change a record only through the verbs here.
 import fs from "node:fs";
 import DIALOG from "../../v2/dialog.js";
-import turnFailure from "../../turn-failure.js";
+import turnFailure from "../../server/turn-failure.js";
 import type { Agent } from "./agents/types.ts";
 import type { HookEvent, Lazy, Msg, PermReq, Term } from "./types.ts";
 

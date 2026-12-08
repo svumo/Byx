@@ -8,7 +8,7 @@ const path = require("path");
 const { pathToFileURL } = require("url");
 const { WebSocket: WsClient } = require("ws");
 const { startDesktop, request } = require("./helpers/server");
-const { CORS_HEADERS } = require("../security-headers");
+const { CORS_HEADERS } = require("../server/security-headers");
 require("./helpers/chrome-dir");      // a server this file starts must never resolve the real Chrome profiles
 
 const ORIGIN = "tauri://localhost";

@@ -8,22 +8,22 @@
 // This file is the watchers and their update loop; the parts live in src/terminals/bridge/ (transcript-tail.ts, status.ts, ops.ts, create.ts, images.ts, http.ts),
 // and the v2_term_* messages in v2/term-ws.js.
 const fs = require("fs"), path = require("path"), { execFile } = require("child_process");
-const { scrubEnv } = require("../child-env");
+const { scrubEnv } = require("../server/child-env");
 const PLAT = require("../src/platform/index.ts");
 const { isDesktop } = require("../src/profile.ts");      // the desktop profile's worktrees sit under its data folder (src/platform/dirs.ts)
-const { createTail } = require("../jsonl-tail");
+const { createTail } = require("../server/jsonl-tail");
 const { changeCount, SLOW_MS } = require("../src/lib/file-changes.ts");      // a lazy (timer) update skips the files the OS reported no change to
 const { createScheduler, slotOf } = require("../src/terminals/scheduler.ts");      // the per-terminal work spread over the period, on one timer with the terminals'
-const { failureOf } = require("../turn-failure");
+const { failureOf } = require("../server/turn-failure");
 const TR = require("./transcript");
-const ACC = require("../accounts");
-const { isInside: inside } = require("../paths");        // the one "is this path inside that folder" rule
+const ACC = require("../server/accounts");
+const { isInside: inside } = require("../server/paths");        // the one "is this path inside that folder" rule
 const { createTold } = require("./term-attach");
 const OPS = require("./term-ops");
 const { createAttachNotes } = require("./attach-notes");      // what each chat has been told about its attachments, and the notes it is owed
 const { createRestarts } = require("./term-restarts");          // the model and mode chips
 const { spendOf } = require("./term-spend");                 // tokens used and the API-equivalent cost, from the chat's items
-const { loadPrices } = require("../prices");
+const { loadPrices } = require("../server/prices");
 const { createScreenNeeds } = require("./screen-needs");      // what a terminal is waiting for, read off its screen
 const { modeOfRows } = require("./screen-mode");              // the permission mode Claude Code's footer line shows
 const { createTermWs } = require("./term-ws");                // the v2_term_* ws messages: a handler per type

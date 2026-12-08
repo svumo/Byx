@@ -13,7 +13,7 @@
 //   createLocalAuth({ secret, port, origins, now }) -> { refuse(req, { secret }), issueTicket(), redeemTicket(t), csrfToken(), csrfOk(t), origins }
 //     refuse(req) -> null when the request may pass, else a short reason for the audit log (never a header value, never the secret)
 const crypto = require("crypto");
-const { LOOPBACK } = require("./src/lib/net.ts");
+const { LOOPBACK } = require("../src/lib/net.ts");
 
 // The origins a Tauri v2 webview sends: Windows serves the bundled UI from http://tauri.localhost (https:// with useHttpsScheme), macOS and Linux from tauri://localhost.
 const TAURI_ORIGINS = Object.freeze(["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"]);

@@ -2,7 +2,7 @@
 
 Byx is a remote shell by design. It starts real Claude Code terminals on your machine, and whoever can type in them can run commands as the Windows user that runs Byx. Treat access to Byx as the key to that user account, and to every login, token and ssh key it can reach.
 
-This file is the threat model, the layers in front of it, the known limits and how to report a problem. The list of hardening fixes made before the 1.0.0 release, each with the test that proves it, is in [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md). Keep your own inventory (device names, server names, key names, expiry dates) in a private note that is not in this repository.
+This file is the threat model, the layers in front of it, the known limits and how to report a problem. The list of hardening fixes made before the 1.0.0 release, each with the test that proves it, is in [docs/SECURITY-FIXES.md](../docs/SECURITY-FIXES.md). Keep your own inventory (device names, server names, key names, expiry dates) in a private note that is not in this repository.
 
 ## Supported versions
 
@@ -55,7 +55,7 @@ Layers 2 to 5 are decided in one in-process module, `gate.js`. `server.js` only 
 
 ## Byx Desktop's engine: the local door
 
-Byx Desktop runs the same engine inside an app on your own computer, started with `BYX_PROFILE=desktop` (see [docs/SETTINGS.md](docs/SETTINGS.md#byx-desktops-engine)). It is a separate install from any Server, with its own data folder and its own tmux socket. It has no Tailscale door and no second factor, so it has a different gate, in the same `gate.js` (`createGate({ local })`, with the checks in `local-auth.js`). A Server never loads `local-auth.js`.
+Byx Desktop runs the same engine inside an app on your own computer, started with `BYX_PROFILE=desktop` (see [docs/SETTINGS.md](../docs/SETTINGS.md#byx-desktops-engine)). It is a separate install from any Server, with its own data folder and its own tmux socket. It has no Tailscale door and no second factor, so it has a different gate, in the same `gate.js` (`createGate({ local })`, with the checks in `local-auth.js`). A Server never loads `local-auth.js`.
 
 **Who is trusted.** The person signed in to the computer as the same OS user, as for any desktop app or terminal. There is no Desktop login and no unlock. As on a Server, malware running as the same user or as an administrator is out of scope: it could read the engine's start-up environment (`/proc/<pid>/environ` on Linux, the process block on Windows) and the data folder.
 
@@ -103,9 +103,9 @@ Open **Security** in the sidebar (behind the same gates). It shows who is unlock
 
 | Want | Command (run on the host) |
 |---|---|
-| Is the second factor on? | `node totp-setup.js status` |
-| Set up or replace the authenticator | Use the Security page. Or `node totp-setup.js rotate` and add the key to your app (`create` only prepares a secret: finish it on the local setup page) |
-| Locked out of the unlock page | Over ssh from a trusted machine: `node totp-setup.js disable` **and** delete the passkey store, restart Byx, then use the `SETUP REQUIRED` address it prints. Until then Byx stays closed |
+| Is the second factor on? | `node server/totp-setup.js status` |
+| Set up or replace the authenticator | Use the Security page. Or `node server/totp-setup.js rotate` and add the key to your app (`create` only prepares a secret: finish it on the local setup page) |
+| Locked out of the unlock page | Over ssh from a trusted machine: `node server/totp-setup.js disable` **and** delete the passkey store, restart Byx, then use the `SETUP REQUIRED` address it prints. Until then Byx stays closed |
 | What did the server think at start? | The last `security:` line in `server.log` |
 
 ## Paired devices
@@ -138,7 +138,7 @@ The console's terminals start a real interactive `claude` (or Copilot CLI) in a 
 
 ## Credentials (Library › Credentials)
 
-Library › Credentials (`credentials.js`, [docs/SETTINGS.md](docs/SETTINGS.md#credentials)) keeps **references** into a password manager (1Password, Dashlane, Bitwarden, Doppler), an environment variable name or a free-text hint. Never a value, and never a manager's own login.
+Library › Credentials (`credentials.js`, [docs/SETTINGS.md](../docs/SETTINGS.md#credentials)) keeps **references** into a password manager (1Password, Dashlane, Bitwarden, Doppler), an environment variable name or a free-text hint. Never a value, and never a manager's own login.
 
 - **Stored:** `~/byx-library/credentials.json` (`BYX_LIBRARY`), written owner-only through `secure-file.js`; references only. Each machine has its own list; a linked Byx Desktop reads a Server's list read only (a Read only device gets names and managers only) and never sends its own. Every add, change and removal is in the audit log.
 - **What chats are told:** names, references, the read command and the rule never to print a value. Never a value.
@@ -185,7 +185,7 @@ Do these in this order. Speed matters more than tidiness.
 
 ## Residual risks and known gaps
 
-These are not fixed, on purpose or because they cannot be, and are repeated here so nobody is surprised. The per-fix limits are in [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md).
+These are not fixed, on purpose or because they cannot be, and are repeated here so nobody is surprised. The per-fix limits are in [docs/SECURITY-FIXES.md](../docs/SECURITY-FIXES.md).
 
 - **Same Windows user.** A process running as the same user can read Byx's secret files, the server log and a terminal's data, and can talk to 127.0.0.1:8601 with a header copied from a real tailnet peer (it needs that peer's address and login). That is the boundary of "same OS user". Run Byx as its own user if that matters.
 - **The setup token is in the console.** If you redirect the console to a log, a same-user process could read the token and enrol first, but only before you do and only from the host itself.

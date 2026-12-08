@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createOutside, sameProcess } = require("../outside-sessions");
+const { createOutside, sameProcess } = require("../server/outside-sessions");
 const PLAT = require("../src/platform/index.ts");
 
 const sid = (n) => String(n).padStart(8, "0") + "-0000-4000-8000-000000000000";

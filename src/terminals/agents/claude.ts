@@ -3,7 +3,7 @@
 // status machine. The screen is read for three things only: the "Not logged in" line and the first-run sign-in screen (watch), and the one-time folder-trust dialog (trust, only with BYX_AUTO_TRUST=1; the chat card's buttons answer it too, only on a click: bridge/ops.ts).
 import fs from "node:fs";
 import path from "node:path";
-import ACC from "../../../accounts.js";
+import ACC from "../../../server/accounts.js";
 import SP from "../../../v2/startup-prompt.js";
 import * as PLAT from "../../platform/index.ts";
 import type { Env } from "../../platform/types.ts";

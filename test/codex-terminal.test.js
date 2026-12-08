@@ -3,9 +3,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createTerminals, codexReady, codexStats, codexEnv, findCodex } = require("../terminals");
-const CS = require("../codex-session");
-const ACC = require("../accounts");
+const { createTerminals, codexReady, codexStats, codexEnv, findCodex } = require("../server/terminals");
+const CS = require("../server/codex-session");
+const ACC = require("../server/accounts");
 const OPS = require("../v2/term-ops");
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "cdx-t-"));
@@ -149,7 +149,7 @@ test("codex session files: names with a rollout suffix, days newest first, a fir
 });
 
 test("launch: each tool gets its own shared-setup flags, and a failing hook never stops a chat from starting", () => {
-  const { createTerminals } = require("../terminals");
+  const { createTerminals } = require("../server/terminals");
   const dir = tmp(), cwd = tmp(); const spawned = [];
   const pty = { spawn(file, args, opts) { const h = { file, args, opts }; h.p = { pid: 7000 + spawned.length, onData() {}, onExit() {}, resize() {}, kill() {}, write() {} }; spawned.push(h); return h.p; } };
   const calls = []; let boom = false;
@@ -164,7 +164,7 @@ test("launch: each tool gets its own shared-setup flags, and a failing hook neve
 });
 
 test("a Claude-only model alias is not passed to Copilot or Codex; their own model names still are", () => {
-  const { createTerminals } = require("../terminals");
+  const { createTerminals } = require("../server/terminals");
   const dir = tmp(), cwd = tmp(); const spawned = [];
   const pty = { spawn(file, args, opts) { const h = { file, args, opts }; h.p = { pid: 8000 + spawned.length, onData() {}, onExit() {}, resize() {}, kill() {}, write() {} }; spawned.push(h); return h.p; } };
   const m = createTerminals({ pty, screen: () => ({ write() {}, resize() {}, dispose() {}, lines: () => [] }), claudeBin: "C:\\fake\\claude.exe", codexBin: "C:\\fake\\codex.cmd", copilotBin: "C:\\fake\\copilot.cmd", dataDir: path.join(dir, "terms"), hookScript: "C:\\x\\terminal-hook.js", nodeBin: "C:\\node\\node.exe", pollMs: 1000000, env: { PATH: "x", USERPROFILE: dir }, log() {} });

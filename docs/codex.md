@@ -56,4 +56,4 @@ It does not read `auth.json` or any file in the login folder, does not call Open
 
 "OpenAI", "ChatGPT" and "Codex" are trademarks of OpenAI. Byx is not affiliated with, endorsed by or sponsored by OpenAI.
 
-Code: `codex-session.js`, `codex-events.js`, `v2/codex-transcript.js`, `terminals.js`, `v2/dialog.js`.
+Code: `server/codex-session.js`, `server/codex-events.js`, `v2/codex-transcript.js`, `server/terminals.js`, `v2/dialog.js`.

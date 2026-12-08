@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createTerminals, browserGrant } = require("../terminals");
+const { createTerminals, browserGrant } = require("../server/terminals");
 const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");      // never the real ~/.byx/chrome-profiles
 const { createLiveBrowser } = require("../v2/livebrowser");
 

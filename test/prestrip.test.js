@@ -5,8 +5,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process"), crypto = require("crypto");
 const { stripTypeScriptTypes } = require("module");
-const P = require("../prestrip");
-const { supervise } = require("../supervise");
+const P = require("../server/prestrip");
+const { supervise } = require("../server/supervise");
 const S = require("../src/service/systemd.ts");
 const L = require("../src/service/launchd.ts");
 
@@ -113,7 +113,7 @@ test("installHook: a stale cache is rebuilt (in a child: here a stand-in) before
   const spawnSync = (bin, args, opts) => { calls.push({ bin, args, opts }); P.build({ root: r, out: args[args.indexOf("--out") + 1] }); return { status: 0 }; };
   const got = P.installHook({ root: r, env, spawnSync, register: (h) => hooks.push(h), warn: (m) => warns.push(m) });
   assert.deepEqual(got, { cache: out, rebuilt: true, active: true });
-  assert.equal(calls.length, 1); assert.equal(calls[0].bin, process.execPath); assert.deepEqual(calls[0].args, [path.join(r, "prestrip.js"), "--out", out]);
+  assert.equal(calls.length, 1); assert.equal(calls[0].bin, process.execPath); assert.deepEqual(calls[0].args, [path.join(r, "server", "prestrip.js"), "--out", out]);
   assert.equal(hooks.length, 1); assert.equal(typeof hooks[0].load, "function"); assert.deepEqual(warns, []);
   const again = P.installHook({ root: r, env, spawnSync, register: (h) => hooks.push(h), warn: (m) => warns.push(m) });
   assert.equal(again.rebuilt, false, "a fresh cache is not rebuilt"); assert.equal(calls.length, 1);
@@ -138,39 +138,39 @@ test("cacheDir, engineArgs, optsFromEnv: build/ts unless BYX_TS_CACHE is absolut
   assert.equal(P.cacheDir({ BYX_TS_CACHE: "rel/dir" }, "/r"), path.join("/r", "build", "ts"), "a relative path is ignored");
   const abs = path.join(os.tmpdir(), "c"); assert.equal(P.cacheDir({ BYX_TS_CACHE: abs }, "/r"), abs);
   assert.deepEqual(P.engineArgs(), []);
-  assert.deepEqual(P.engineArgs({ prestrip: true, size: true, root: "/r" }), ["--optimize-for-size", "--max-semi-space-size=1", "--require", path.join("/r", "ts-hook.js")]);
+  assert.deepEqual(P.engineArgs({ prestrip: true, size: true, root: "/r" }), ["--optimize-for-size", "--max-semi-space-size=1", "--require", path.join("/r", "server", "ts-hook.js")]);
   assert.deepEqual(P.optsFromEnv({ BYX_PRESTRIP: "1", BYX_SIZE_FLAGS: "true" }), { prestrip: true, size: false });
   assert.deepEqual(P.optsFromEnv({}), { prestrip: true, size: false }, "on by default");
   assert.deepEqual(P.optsFromEnv({ BYX_PRESTRIP: "" }), { prestrip: true, size: false }, "empty is unset");
   assert.deepEqual(P.optsFromEnv({ BYX_PRESTRIP: "0" }), { prestrip: false, size: false }, "0 opts out");
-  assert.ok(fs.existsSync(path.join(ROOT, "ts-hook.js")));
+  assert.ok(fs.existsSync(path.join(ROOT, "server", "ts-hook.js")));
 });
 
 test("supervise: server.js starts with the hook unless BYX_PRESTRIP=0, and with the size flags when BYX_SIZE_FLAGS=1", (t) => {
   const kids = [], spawnFn = (bin, args) => { const k = new (require("events").EventEmitter)(); k.kill = () => {}; k.args = args; kids.push(k); return k; };
   const dir = tmpdir(t, "sup");
   const s = supervise({ cwd: dir, env: { BYX_PRESTRIP: "1", BYX_SIZE_FLAGS: "1" }, logFile: null, spawn: spawnFn }); s.stop();
-  assert.deepEqual(kids[0].args, ["--optimize-for-size", "--max-semi-space-size=1", "--require", path.join(dir, "ts-hook.js"), "server.js"], "the hook of the tree server.js runs from");
+  assert.deepEqual(kids[0].args, ["--optimize-for-size", "--max-semi-space-size=1", "--require", path.join(dir, "server", "ts-hook.js"), "server/server.js"], "the hook of the tree server.js runs from");
   const d = supervise({ cwd: dir, env: {}, logFile: null, spawn: spawnFn }); d.stop();
-  assert.deepEqual(kids[1].args, ["--require", path.join(dir, "ts-hook.js"), "server.js"], "the hook by default");
+  assert.deepEqual(kids[1].args, ["--require", path.join(dir, "server", "ts-hook.js"), "server/server.js"], "the hook by default");
   const off = supervise({ cwd: dir, env: { BYX_PRESTRIP: "0" }, logFile: null, spawn: spawnFn }); off.stop();
-  assert.deepEqual(kids[2].args, ["server.js"], "BYX_PRESTRIP=0: plain node server.js");
+  assert.deepEqual(kids[2].args, ["server/server.js"], "BYX_PRESTRIP=0: plain node server.js");
 });
 
 test("the service files carry the node arguments before server.js (quoted for systemd, one string each in the plist)", () => {
-  const u = S.unitText({ node: "/opt/node", root: "/home/me/a b", envFile: "/e", path: "/usr/bin", nodeArgs: ["--optimize-for-size", "--require", "/home/me/a b/ts-hook.js"] });
-  assert.match(u, /^ExecStart=\/opt\/node --optimize-for-size --require "\/home\/me\/a b\/ts-hook\.js" "\/home\/me\/a b\/server\.js"$/m);
-  assert.match(S.unitText({ node: "/n", root: "/r", envFile: "/e", path: "/usr/bin" }), /^ExecStart=\/n \/r\/server\.js$/m, "none by default");
-  const p = L.plistText({ node: "/usr/local/bin/node", root: "/Users/you/byx", home: "/Users/you", loginShell: "/bin/zsh", path: "/usr/bin", log: "/Users/you/byx.log", maxFiles: 10, vars: {}, nodeArgs: ["--require", "/Users/you/byx/ts-hook.js"] });
-  assert.match(p, /<string>\/usr\/local\/bin\/node<\/string>\n {4}<string>--require<\/string>\n {4}<string>\/Users\/you\/byx\/ts-hook\.js<\/string>\n {4}<string>\/Users\/you\/byx\/server\.js<\/string>/);
+  const u = S.unitText({ node: "/opt/node", root: "/home/me/a b", envFile: "/e", path: "/usr/bin", nodeArgs: ["--optimize-for-size", "--require", "/home/me/a b/server/ts-hook.js"] });
+  assert.match(u, /^ExecStart=\/opt\/node --optimize-for-size --require "\/home\/me\/a b\/server\/ts-hook\.js" "\/home\/me\/a b\/server\/server\.js"$/m);
+  assert.match(S.unitText({ node: "/n", root: "/r", envFile: "/e", path: "/usr/bin" }), /^ExecStart=\/n \/r\/server\/server\.js$/m, "none by default");
+  const p = L.plistText({ node: "/usr/local/bin/node", root: "/Users/you/byx", home: "/Users/you", loginShell: "/bin/zsh", path: "/usr/bin", log: "/Users/you/byx.log", maxFiles: 10, vars: {}, nodeArgs: ["--require", "/Users/you/byx/server/ts-hook.js"] });
+  assert.match(p, /<string>\/usr\/local\/bin\/node<\/string>\n {4}<string>--require<\/string>\n {4}<string>\/Users\/you\/byx\/server\/ts-hook\.js<\/string>\n {4}<string>\/Users\/you\/byx\/server\/server\.js<\/string>/);
 });
 
 test("ts-hook.js for real: every engine .ts loads from a fresh cache it builds itself, and Node's TypeScript stripper never loads", (t) => {
   const out = path.join(tmpdir(t, "tscache"), "ts");
-  const script = "for (const f of require('./prestrip').tsSources()) require('./' + f);" +
+  const script = "for (const f of require('./server/prestrip').tsSources()) require('./' + f);" +
     "process.stdout.write(JSON.stringify(process.moduleLoadList.filter((m) => /amaro|internal\\/modules\\/typescript/.test(m))));";
   const run = (args) => cp.execFileSync(process.execPath, [...args, "-e", script], { cwd: ROOT, env: { ...process.env, BYX_TS_CACHE: out }, encoding: "utf8", timeout: 60000 });
-  const loaded = JSON.parse(run(["--require", path.join(ROOT, "ts-hook.js")]));
+  const loaded = JSON.parse(run(["--require", path.join(ROOT, "server", "ts-hook.js")]));
   assert.deepEqual(loaded.filter((m) => /amaro/.test(m)), [], "amaro stays out");
   assert.deepEqual(P.staleFiles(ROOT, P.readManifest(out)), [], "the hook built the cache");
   assert.ok(JSON.parse(run([])).some((m) => /amaro/.test(m)), "without the hook the same loads pull amaro in (the check would see it)");

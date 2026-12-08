@@ -3,7 +3,7 @@
 // whole token shape sits in this file (push protection and secret scanners stay quiet).
 const test = require("node:test");
 const assert = require("node:assert");
-const R = require("../sync-redact");
+const R = require("../server/sync-redact");
 
 const mix = (n) => { const s = "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7"; let o = ""; while (o.length < n) o += s; return o.slice(0, n); };
 const UP = (n) => { const s = "ABCDEFGHJKLMNPQRSTUVWXYZ234567"; let o = ""; while (o.length < n) o += s; return o.slice(0, n); };

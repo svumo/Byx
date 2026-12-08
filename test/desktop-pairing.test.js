@@ -12,7 +12,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
 const { pathToFileURL } = require("url");
 const { WebSocket: NodeWs } = require("ws");
-const { hotp } = require("../stepup");
+const { hotp } = require("../server/stepup");
 const { startServer, request, SECRET, sleep, waitFor } = require("./helpers/server");
 const { createFakeShell, invokeOf } = require("./helpers/desktop-shell");
 const { newDevice } = require("./helpers/device-client");

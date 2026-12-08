@@ -9,7 +9,7 @@
 const http = require("http"), fs = require("fs"), path = require("path");
 const { WebSocketServer } = require("ws");
 const T = require("../../../v2/transcript.js");
-const { spendOf } = require("../../../v2/term-spend.js"), { DEFAULTS: PRICES } = require("../../../prices.js");      // the real totals, over the fixture's own messages
+const { spendOf } = require("../../../v2/term-spend.js"), { DEFAULTS: PRICES } = require("../../../server/prices.js");      // the real totals, over the fixture's own messages
 
 const CAP = process.argv.includes("--cap"), { fullMessage } = require("../../../src/terminals/capacity.ts");
 const PORT = +process.argv[2] || 8618, ROOT = path.join(__dirname, "..", "..", "..", "public");
@@ -21,7 +21,7 @@ const real = norm.items();
 // BYX_FAKE_NOW (ms): a fixed "now" for the data, so two runs (or two OSes: scripts/parity/shots.js) draw the same "2 min ago" labels
 const now = Number(process.env.BYX_FAKE_NOW) || Date.now(), t0 = (m) => now - m * 60000;
 // BYX_FAKE_DEMO=1: demo data for the README pictures (demo-data.js: three made-up projects, no failures, no usage). Off by default: every reply below is then what it always was.
-const { applyCors } = require("../../../security-headers.js");
+const { applyCors } = require("../../../server/security-headers.js");
 const DEMO_ORIGINS = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"];
 const DEMO = process.env.BYX_FAKE_DEMO === "1", D = DEMO ? require("./demo-data.js").build(now) : null;
 const tool = (id, name, label, input, status = "done", out = "ok", decision = "once") => ({ type: "tool_use", id, name, label, input, status, result: status === "running" ? null : { text: out, isError: status === "error", decision } });

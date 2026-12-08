@@ -19,13 +19,13 @@
 //   * Page text handed to the agent is marked as untrusted by the MCP server.
 const fs = require("fs"), path = require("path"), crypto = require("crypto"), http = require("http");
 const { spawn } = require("child_process");
-const { scrubEnv } = require("../child-env");
-const { writeSecretFile } = require("../secure-file");
-const { withProfile, killHolders } = require("../chrome-profile");
+const { scrubEnv } = require("../server/child-env");
+const { writeSecretFile } = require("../server/secure-file");
+const { withProfile, killHolders } = require("../server/chrome-profile");
 const { connect } = require("./cdp");
 const POLICY = require("./livebrowser-policy");
 const PAGE = require("./livebrowser-page");
-const { readBody } = require("../http-kit");
+const { readBody } = require("../server/http-kit");
 const PLAT = require("../src/platform/index.ts");
 
 // The Chrome or Edge on this machine (BYX_CHROME overrides), or null.

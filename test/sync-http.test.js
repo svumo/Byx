@@ -6,11 +6,11 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), path = require("path"), os = require("os");
 const { Readable } = require("stream");
-const { hotp } = require("../stepup");
+const { hotp } = require("../server/stepup");
 const P = require("../src/protocol.ts");
-const { sha256 } = require("../sync-redact");
-const { createSyncStore, createSyncApi, RATE_BURST } = require("../sync-store");
-const { readBody, sendJson } = require("../http-kit");
+const { sha256 } = require("../server/sync-redact");
+const { createSyncStore, createSyncApi, RATE_BURST } = require("../server/sync-store");
+const { readBody, sendJson } = require("../server/http-kit");
 const { startServer, request, SECRET, sleep } = require("./helpers/server");
 // A started Server never pauses Sync for how full the test machine's real disk is (a store made here gets diskFree: () => null instead).
 const ANY_DISK = { BYX_SYNC_DISK_FLOOR_MB: "0", BYX_SYNC_DISK_FLOOR_PCT: "0" };

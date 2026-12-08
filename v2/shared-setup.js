@@ -12,7 +12,7 @@
 const fs = require("fs"), path = require("path");
 const PLAT = require("../src/platform/index.ts");
 const { isDesktop } = require("../src/profile.ts");      // the desktop profile's shared folder sits under its data folder (src/platform/dirs.ts)
-const MCPS = require("../mcp");
+const MCPS = require("../server/mcp");
 
 const MAX_TEXT = 20000;
 // item -> what it is called in each tool's folder, and where it comes from in the shared folder

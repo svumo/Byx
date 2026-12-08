@@ -13,7 +13,7 @@ until the owner's real public key replaces it. Windows code signing is not set u
 In the public source repo, `svumo/Byx`: each version's installers are in its release `v<version>`, and the update feed is the `desktop-updates`
 pre-release there. The in-app updater reads GitHub Releases without a token, so the repo must be public before the first update works.
 
-**The move from `svumo/releases-repo`.** Earlier plans put releases in a separate releases-only repo, `svumo/releases-repo`. That is dropped. A copy
+**The move from `svumo/byx-releases`.** Earlier plans put releases in a separate releases-only repo, `svumo/byx-releases`. That is dropped. A copy
 built before this change still reads the old feed and will not see updates: install the new version by hand once. The local flow's config still
 accepts a releases-only repo of your own as `repo`, but never another source repo.
 
@@ -247,7 +247,7 @@ The app trusts exactly one public key, the one it was built with. To move to a n
 - **Leaked**: treat it as compromised at once. Whoever has it can sign an update that installed apps accept, but only if they can also serve it
   from the feed (`desktop-updates` in the release repo). So: secure the GitHub account (and any token with release rights), check `desktop-updates/latest.json`
   and every release asset against `SHA256SUMS`, make a new key, and ship a rotation release (as above, signed with the leaked key one last time if
-  no attacker release is out, otherwise as for a lost key). Say so in the release notes and SECURITY.md.
+  no attacker release is out, otherwise as for a lost key). Say so in the release notes and .github/SECURITY.md.
 
 ## Third-party notices
 

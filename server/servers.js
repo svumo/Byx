@@ -6,7 +6,7 @@
 const fs = require("fs"), path = require("path");
 const { spawn: realSpawn } = require("child_process");
 const { scrubEnv } = require("./child-env");
-const PLAT = require("./src/platform/index.ts");
+const PLAT = require("../src/platform/index.ts");
 
 const ALIAS = /^[A-Za-z][\w.-]{0,63}$/;
 const MAX_OUT = 64 * 1024;

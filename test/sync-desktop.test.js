@@ -10,9 +10,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path");
 const { WebSocket } = require("ws");
-const { hotp } = require("../stepup");
+const { hotp } = require("../server/stepup");
 const P = require("../src/protocol.ts");
-const { sha256 } = require("../sync-redact");
+const { sha256 } = require("../server/sync-redact");
 const { startServer, startDesktop, request, SECRET, sleep } = require("./helpers/server");
 // A started Server never pauses Sync for how full the test machine's real disk is (a store made here gets diskFree: () => null instead).
 const ANY_DISK = { BYX_SYNC_DISK_FLOOR_MB: "0", BYX_SYNC_DISK_FLOOR_PCT: "0" };
@@ -175,9 +175,9 @@ test("Byx Desktop syncs its Local sessions to a Linked Server: cleaned first, pi
 // ---- in process: the engine's side against the real Sync store and API (sync-store.js), with a fake fetch: the edges a whole Desktop does not reach easily
 const os = require("os");
 const { Readable } = require("stream");
-const { createSyncStore, createSyncApi } = require("../sync-store");
-const { readBody, sendJson } = require("../http-kit");
-const { createSyncOut, createShellTokens } = require("../sync-desktop");
+const { createSyncStore, createSyncApi } = require("../server/sync-store");
+const { readBody, sendJson } = require("../server/http-kit");
+const { createSyncOut, createShellTokens } = require("../server/sync-desktop");
 
 function rig(t, { sources, offline = () => false, answer, tokens, now } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-syncout-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

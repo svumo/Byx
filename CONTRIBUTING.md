@@ -66,7 +66,7 @@ Before you commit a picture, look at it at full size and check it against your d
 | MCP | [docs/mcp.md](docs/mcp.md) | stale, to be replaced |
 | Server notes | [v2/README.md](v2/README.md), [v2/terminal-bridge.README.md](v2/terminal-bridge.README.md) | current, for contributors |
 
-The other pages are current: [docs/accounts.md](docs/accounts.md), [docs/codex.md](docs/codex.md), [docs/copilot.md](docs/copilot.md), [SECURITY.md](SECURITY.md), [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md), [docs/COMPLIANCE.md](docs/COMPLIANCE.md), [docs/SETTINGS.md](docs/SETTINGS.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the [design notes](docs/design/README.md).
+The other pages are current: [docs/accounts.md](docs/accounts.md), [docs/codex.md](docs/codex.md), [docs/copilot.md](docs/copilot.md), [SECURITY.md](.github/SECURITY.md), [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md), [docs/COMPLIANCE.md](docs/COMPLIANCE.md), [docs/SETTINGS.md](docs/SETTINGS.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the [design notes](docs/design/README.md).
 
 </details>
 
@@ -86,11 +86,11 @@ Never put these in an issue, a pull request, a log or a screenshot:
 - Your Tailscale login, tailnet name or device names (use placeholders such as `you@example.com`, `device-a` and `example.ts.net`)
 - Paths or logs that contain your name, and screenshots with personal data
 
-If you find a security problem, do not open a public issue. Follow [SECURITY.md](SECURITY.md).
+If you find a security problem, do not open a public issue. Follow [SECURITY.md](.github/SECURITY.md).
 
 ## Conduct
 
-Be kind. By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
+Be kind. By taking part you agree to the [Code of Conduct](.github/CODE_OF_CONDUCT.md).
 
 ## Licence
 

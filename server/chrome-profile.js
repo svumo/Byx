@@ -9,8 +9,8 @@
 // A profile folder can only be used by one browser at a time, so use is serialised with a lock file that works across processes (node --test runs files in parallel,
 // the live server is another process). A lock whose owner died is broken after `staleMs` without a heartbeat.
 const fs = require("fs"), path = require("path");
-const PLAT = require("./src/platform/index.ts");      // where the profiles live and how their holders are stopped differ per operating system (src/platform)
-const { isDesktop } = require("./src/profile.ts");
+const PLAT = require("../src/platform/index.ts");      // where the profiles live and how their holders are stopped differ per operating system (src/platform)
+const { isDesktop } = require("../src/profile.ts");
 
 const KIND = /^[a-z][a-z0-9-]{0,29}$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

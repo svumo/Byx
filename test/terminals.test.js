@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path"), { spawnSync } = require("child_process");
-const { createTerminals, cleanEnv, cleanInput, transcriptStats } = require("../terminals");
+const { createTerminals, cleanEnv, cleanInput, transcriptStats } = require("../server/terminals");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Waits for something the poll has to pick up from a file. A late file event (seen on macOS) may cost up to SLOW_MS (src/lib/file-changes.ts), so no fixed short sleep. The assert after it reports a time-out.
@@ -195,9 +195,9 @@ test("transcriptStats: tokens per turn, deduped by message id, reply text as fal
 });
 test("terminal-hook.js appends the stdin JSON as one line", () => {
   const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "hk-")), "e.jsonl");
-  const r = spawnSync(process.execPath, [path.join(__dirname, "..", "terminal-hook.js"), f], { input: JSON.stringify({ hook_event_name: "Stop", last_assistant_message: "x\ny" }) });
+  const r = spawnSync(process.execPath, [path.join(__dirname, "..", "server", "terminal-hook.js"), f], { input: JSON.stringify({ hook_event_name: "Stop", last_assistant_message: "x\ny" }) });
   assert.equal(r.status, 0); const j = JSON.parse(fs.readFileSync(f, "utf8").trim()); assert.equal(j.hook_event_name, "Stop"); assert.equal(j.last_assistant_message, "x\ny"); assert.ok(j.t);
-  const r2 = spawnSync(process.execPath, [path.join(__dirname, "..", "terminal-hook.js"), f], { input: "garbage" }); assert.equal(r2.status, 0);
+  const r2 = spawnSync(process.execPath, [path.join(__dirname, "..", "server", "terminal-hook.js"), f], { input: "garbage" }); assert.equal(r2.status, 0);
   assert.match(fs.readFileSync(f, "utf8").trim().split("\n")[1], /Unparsed/);
 });
 

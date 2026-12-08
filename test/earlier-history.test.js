@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createEarlierHistory, normalise, records, MAX_MESSAGES, MAX_READ_BYTES } = require("../earlier-history");
+const { createEarlierHistory, normalise, records, MAX_MESSAGES, MAX_READ_BYTES } = require("../server/earlier-history");
 const { earlierHandoffText } = require("../v2/earlier-handoff");
 const { startServer, ID } = require("./helpers/server");
 

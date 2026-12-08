@@ -4,7 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path");
 const { createNormalizer, toolLabel } = require("../v2/codex-transcript");
-const { createTranslator, modeOf } = require("../codex-events");
+const { createTranslator, modeOf } = require("../server/codex-events");
 const { parseScreen } = require("../v2/dialog");
 const { classify } = require("../v2/raw-dialog");
 
@@ -155,7 +155,7 @@ test("codex transcript: an input_image item in a tool's output (a data: URL) is 
 });
 
 test("codex transcript: a Synced copy (sync-redact.js) drops the encrypted reasoning and reads the same", () => {
-  const { cleanLine } = require("../sync-redact");
+  const { cleanLine } = require("../server/sync-redact");
   const synced = SESSION.trim().split("\n").map((l) => cleanLine(l).line).join("\n") + "\n";
   assert.ok(!/encrypted_content/.test(synced), "encrypted_content is not sent");
   const a = createNormalizer(), b = createNormalizer(); a.push(SESSION); b.push(synced);

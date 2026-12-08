@@ -6,7 +6,7 @@
 // "Memory (private working set)". Expect about 110 MB RSS as it is and about 75 MB pre-stripped on Linux (Node 24).
 const { spawn } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path"), net = require("net");
-const { engineArgs } = require("../prestrip");
+const { engineArgs } = require("../server/prestrip");
 
 const ROOT = path.join(__dirname, "..");
 const arg = (name, d) => { const i = process.argv.indexOf(name); const v = i >= 0 ? Number(process.argv[i + 1]) : NaN; return Number.isFinite(v) && v > 0 ? v : d; };
@@ -30,7 +30,7 @@ async function once(label, nodeArgs, env) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "byx-idle-"));
   fs.mkdirSync(path.join(tmp, "projects"));
   const port = await freePort();
-  const child = spawn(process.execPath, [...nodeArgs, "server.js"], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+  const child = spawn(process.execPath, [...nodeArgs, "server/server.js"], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
     env: { ...process.env, ...env, PORT: String(port), BYX_ALLOWED: "idle@example.com", BYX_DATA: path.join(tmp, "data"), BYX_TOTP: path.join(tmp, "totp"), BYX_PASSKEYS: path.join(tmp, "passkeys.json"),
       BYX_PROJECTS: path.join(tmp, "projects"), BYX_SESSIONS_DIR: path.join(tmp, "sessions"), BYX_PROFILE: "", BYX_TMUX: "0" } });
   let log = "";
@@ -55,7 +55,7 @@ async function once(label, nodeArgs, env) {
 async function main() {
   if (process.platform === "win32") { console.error("idle-rss: Linux and macOS only; on Windows read the node process's private working set in Task Manager."); process.exitCode = 2; return; }
   const cache = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "byx-tscache-")), "ts");
-  require("child_process").execFileSync(process.execPath, [path.join(ROOT, "prestrip.js"), "--out", cache], { stdio: "ignore" });      // a throwaway cache, built in a child so the stripper never loads here
+  require("child_process").execFileSync(process.execPath, [path.join(ROOT, "server", "prestrip.js"), "--out", cache], { stdio: "ignore" });      // a throwaway cache, built in a child so the stripper never loads here
   const variants = [
     ["as it is (Node strips the .ts)", [], {}],
     ["pre-stripped", engineArgs({ prestrip: true }), { BYX_TS_CACHE: cache }],

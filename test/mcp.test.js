@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
-const M = require("../mcp");
+const M = require("../server/mcp");
 const { startServer, request, ID } = require("./helpers/server");
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "mcp-t-"));
@@ -55,7 +55,7 @@ test("Library MCP row: ready, needs setup (missing variable), and a broken defin
 });
 
 // ---- headersHelper: Claude Code runs the command when it connects and uses the JSON it prints as the request headers, so no token is stored anywhere
-const HELPER = 'powershell -NoProfile -ExecutionPolicy Bypass -File "C:\\Users\\you\\shared-config\\mcp-github-headers.ps1"';
+const HELPER = 'powershell -NoProfile -ExecutionPolicy Bypass -File "C:\\Users\\you\\claude-shared\\mcp-github-headers.ps1"';
 
 test("headersHelper: passed through for an http server, only when it is a non-empty string, never for a stdio server", () => {
   assert.deepEqual(M.toClaude({ url: "https://api.githubcopilot.com/mcp/", headersHelper: HELPER }), { type: "http", url: "https://api.githubcopilot.com/mcp/", headersHelper: HELPER });

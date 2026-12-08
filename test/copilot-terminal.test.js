@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createTerminals, copilotReady, copilotStats, copilotEnv } = require("../terminals");
+const { createTerminals, copilotReady, copilotStats, copilotEnv } = require("../server/terminals");
 const OPS = require("../v2/term-ops");
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "cop-t-"));

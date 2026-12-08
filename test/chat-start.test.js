@@ -1,6 +1,6 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
-const { createChatStarter, MESSAGE_MAX } = require("../chat-start");
+const { createChatStarter, MESSAGE_MAX } = require("../server/chat-start");
 
 const until = async (cond, ms = 500) => { const end = Date.now() + ms; while (Date.now() < end) { if (cond()) return true; await new Promise((r) => setTimeout(r, 5)); } return cond(); };
 function rig(over = {}) {

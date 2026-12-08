@@ -5,10 +5,10 @@
 // Chats are Claude Code terminals (terminals.js, through v2/terminal-bridge.js). `earlierHistory` (earlier-history.js) is the read-only list of the old chats.
 // The HTTP routes sit AFTER server.js's identity and step-up gates, and every POST also needs writeAllowed(req).
 const path = require("path");
-const { readBody, statusOf, createRoutes, needPost: needPostKit } = require("../http-kit");
+const { readBody, statusOf, createRoutes, needPost: needPostKit } = require("../server/http-kit");
 const A = require("./attachments");
-const ACC = require("../accounts");
-const { isInside } = require("../paths");
+const ACC = require("../server/accounts");
+const { isInside } = require("../server/paths");
 const { isDesktop } = require("../src/profile.ts");             // the desktop profile keeps its own things under the data folder (src/platform/dirs.ts)
 const PLAT_DIRS = () => require("../src/platform/index.ts").defaultDirs(process.env);
 const { discoverSkills } = require("./skills");
@@ -25,8 +25,8 @@ const { markInstalled } = require("./account-store");      // GET /api/v2/accoun
 const { createSynced } = require("./synced");                                // Fleet > Synced from devices: the read-only records paired Byx Desktops sent (sync-store.js)
 const { createSyncOutRoutes } = require("./sync-out");                       // Byx Desktop: the per-Server Sync choice and state (sync-desktop.js)
 const { createServerUsage } = require("./server-usage");                    // Settings > Server usage (src/sysstats): GET /api/v2/server-usage and the v2_server_usage_sub ws message
-const MCPS = require("../mcp");                                 // Library > MCP: the servers listed in one JSON file (read-only)
-const CRED = require("../credentials");                         // Library > Credentials: references into a password manager, never values (credentials.js)
+const MCPS = require("../server/mcp");                                 // Library > MCP: the servers listed in one JSON file (read-only)
+const CRED = require("../server/credentials");                         // Library > Credentials: references into a password manager, never values (credentials.js)
 
 function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, credentials = null, deviceScope = () => "", changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
@@ -73,7 +73,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   // The Files tab browses the folder the SERVER has on record for that terminal (terminals.js t.cwd); the page sends only a relative path.
   // SG-9: whole folders the explorer never opens, however they are reached (a link, a junction, a terminal started in or above them): see protectedDirs in v2/files.js. The one hole is
   // the chats' own worktrees, which sit in the data folder on the desktop profile only (src/platform/dirs.ts); a Server keeps the whole data folder protected, as before.
-  const protectDirs = () => protectedDirs({ desktop: isDesktop(process.env), dataDir, worktreeRoot, termsDir, chromeBase: require("../chrome-profile").baseDir(), env: process.env, home });
+  const protectDirs = () => protectedDirs({ desktop: isDesktop(process.env), dataDir, worktreeRoot, termsDir, chromeBase: require("../server/chrome-profile").baseDir(), env: process.env, home });
   const files = createFiles({ rootOf: (id) => { const t = terminals && terminals.get ? terminals.get(id) : null; return t && typeof t.cwd === "string" ? t.cwd : null; }, protect: protectDirs, log });
 
   security = createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf, panic, pairing, auditOnly: isDesktop(process.env), log, bcast, push });      // bcast, push: a link request's banner and notification      // desktop: the audit log only (no lock, no panic: Quit stops everything)

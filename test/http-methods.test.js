@@ -1,6 +1,6 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
-const { onlyMethod, needPost, createRoutes } = require("../http-kit");
+const { onlyMethod, needPost, createRoutes } = require("../server/http-kit");
 
 const rec = () => { const r = { code: 0, body: null }; return { r, send: (res, code, body) => { r.code = code; r.body = body; } }; };
 

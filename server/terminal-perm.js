@@ -9,7 +9,7 @@
 // Fail-closed in the sense that matters: the hook never answers "allow" by itself. No answer, a dead server, a timeout, a question or plan tool: nothing is printed and
 // Claude Code shows its own dialog, which the screen-reading path (v2/screen-needs.js) still handles.
 const fs = require("fs"), path = require("path");
-const { dirChangeCount, rewatch, SLOW_MS } = require("./src/lib/file-changes.ts");
+const { dirChangeCount, rewatch, SLOW_MS } = require("../src/lib/file-changes.ts");
 
 // Claude's own questions and plan approval go through the same permission step. Answering them here would answer FOR the person, so they are never held.
 const NEVER_HOLD = new Set(["AskUserQuestion", "ExitPlanMode"]);

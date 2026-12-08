@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), path = require("path");
 const { SoftAuth } = require("./softauth");
-const { hotp } = require("../stepup");
+const { hotp } = require("../server/stepup");
 const { startServer, request, ID, SECRET } = require("./helpers/server");
 
 const raw = (port, method, p, headers = {}, body) => request(port, method, p, { ...ID, ...headers }, body);

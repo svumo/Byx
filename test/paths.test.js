@@ -1,6 +1,6 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict"), path = require("path");
-const { norm, isInside } = require("../paths");
+const { norm, isInside } = require("../server/paths");
 const PLAT = require("../src/platform/index.ts");
 
 const base = path.resolve("proj-root");

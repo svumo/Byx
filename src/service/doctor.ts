@@ -1,4 +1,4 @@
-// node start.js --doctor on Linux: the checks for the server profile. It only reads and asks; it changes nothing (no file is written, nothing is started or enabled).
+// npm run doctor on Linux: the checks for the server profile. It only reads and asks; it changes nothing (no file is written, nothing is started or enabled).
 //   tailscale whois works as this user (Byx asks it who every request comes from; on Linux that needs  sudo tailscale set --operator=$USER)
 //   claude / copilot / codex are found, on this shell's PATH and on the PATH the service runs with
 //   the data folder belongs to this user and nobody else can read it
@@ -9,7 +9,7 @@
 //   tmux 3.2 or newer is installed (the terminals run in it on the server profile, so a restart of Byx leaves them running)
 //   systemd delegates the cpu, memory and pids controllers to this user's manager (needed later for per-terminal limits)
 //
-// node start.js --doctor on macOS (darwinChecks): the checks for the launchd agent. It also only reads and asks. Every program is run by its absolute path with an argument array
+// npm run doctor on macOS (darwinChecks): the checks for the launchd agent. It also only reads and asks. Every program is run by its absolute path with an argument array
 // (start.js's execFile: no shell, a scrubbed environment). It never runs sudo, never touches the Keychain (no  security  command: COMPLIANCE, "never opens credential stores"),
 // never reads TCC.db (that needs Full Disk Access), and never reads a file inside a project. A fix that needs a command prints it for the person to run.
 //   whois            the same check as Linux; the fix is the Tailscale app's sign-in, or  tailscale set --operator  for Homebrew's tailscaled
@@ -147,7 +147,7 @@ async function linger(d: DoctorDeps): Promise<Check> {
 
 async function unit(d: DoctorDeps): Promise<Check> {
   const p = servicePaths(d.env, d.home);
-  if (!fs.existsSync(p.unit)) return { id: "unit", status: "warn", text: "The systemd unit is not installed (" + p.unit + "). Run  node start.js --install-service" };
+  if (!fs.existsSync(p.unit)) return { id: "unit", status: "warn", text: "The systemd unit is not installed (" + p.unit + "). Run  npm run install-service" };
   let state = "";
   try { state = String((await d.execFile("systemctl", ["--user", "is-active", UNIT_NAME])).stdout).trim(); }
   catch (e) { state = String((e as { stdout?: string }).stdout || "").trim() || "unknown"; }      // is-active exits non-zero when it is not running, and still prints the state
@@ -212,7 +212,7 @@ async function tailscalePath(d: DoctorDeps, ts: TailscaleSeen): Promise<Check> {
 
 async function agentLoaded(d: DoctorDeps): Promise<Check> {
   const p = agentPaths(d.home), uid = uidOf(d);
-  if (!isFile(d, p.plist)) return { id: "agent-loaded", status: "warn", text: "The launchd agent is not installed (" + p.plist + "). Run  node start.js --install-service" };
+  if (!isFile(d, p.plist)) return { id: "agent-loaded", status: "warn", text: "The launchd agent is not installed (" + p.plist + "). Run  npm run install-service" };
   if (uid === null) return { id: "agent-loaded", status: "warn", text: "The agent is installed (" + p.plist + "); whether it runs was not checked (no user id)" };
   const dis = await out(d, MAC.launchctl, ["print-disabled", "gui/" + uid]);
   const esc = LABEL.replace(/\./g, "\\.");
@@ -247,7 +247,7 @@ async function maxfilesCheck(d: DoctorDeps): Promise<Check> {
   const perProc = /^\s*\d+\s*$/.test(sys.stdout) ? Number(sys.stdout.trim()) : null;
   const plist = readText(d, p.plist);
   if (plist === null) return { id: "maxfiles", status: "ok", text: "Open files: the agent is not installed yet (" + defText + "; --install-service sets a higher limit)" };
-  const m = /<key>NumberOfFiles<\/key><integer>(\d+)<\/integer>/.exec(plist), n = m ? Number(m[1]) : null, fix = "  Fix: run  node start.js --install-service  again, then  launchctl bootout gui/$(id -u)/" + LABEL + "  and  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/" + LABEL + ".plist  (kickstart -k keeps the settings launchd already loaded)";
+  const m = /<key>NumberOfFiles<\/key><integer>(\d+)<\/integer>/.exec(plist), n = m ? Number(m[1]) : null, fix = "  Fix: run  npm run install-service  again, then  launchctl bootout gui/$(id -u)/" + LABEL + "  and  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/" + LABEL + ".plist  (kickstart -k keeps the settings launchd already loaded)";
   if (n === null) return { id: "maxfiles", status: "warn", text: "Open files: the plist sets no NumberOfFiles, so the agent gets " + defText.replace(/^launchd's default is /, "launchd's default ") + "." + fix };
   if (perProc !== null && n > perProc) return { id: "maxfiles", status: "warn", text: "Open files: the plist asks for " + n + ", more than kern.maxfilesperproc (" + perProc + "), so launchd cannot set it." + fix };
   if (perProc !== null && n < maxFiles(String(perProc))) return { id: "maxfiles", status: "warn", text: "Open files: the plist sets " + n + ", lower than this Mac allows (" + maxFiles(String(perProc)) + ")." + fix };
@@ -267,7 +267,7 @@ async function dataDarwin(d: DoctorDeps): Promise<Check> {
 }
 
 function logCheck(d: DoctorDeps): Check {
-  const p = agentPaths(d.home), dir = statOf(d, p.logDir), fix = "  Fix: run  node start.js --install-service  again (it makes them owner-only)";
+  const p = agentPaths(d.home), dir = statOf(d, p.logDir), fix = "  Fix: run  npm run install-service  again (it makes them owner-only)";
   if (!dir) return { id: "log", status: "ok", text: "Log folder " + p.logDir + ": not there yet (--install-service makes it, owner-only)" };
   const bad: string[] = [];
   if (!dir.dir) bad.push(p.logDir + " is not a folder");

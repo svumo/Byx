@@ -13,7 +13,7 @@ const notReal = (p, what) => { for (const r of REAL) assert.ok(!inside(path.reso
 
 test("the test Chrome folder: baseDir() resolves under the temp folder, never to the real profiles, and stays the same between runs", () => {
   const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");
-  const { baseDir, dirFor } = require("../chrome-profile");
+  const { baseDir, dirFor } = require("../server/chrome-profile");
   assert.equal(baseDir(), TEST_CHROME_DIR, "requiring the helper sets BYX_CHROME_DIR for this process");
   assert.ok(inside(baseDir(), path.resolve(os.tmpdir())), "under the temp folder");
   notReal(baseDir(), "baseDir()"); notReal(dirFor("livetest"), "the livetest slot");
@@ -41,13 +41,13 @@ test("servers started by the test helper get the test Chrome folder too (their H
   const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");
   const env = serverEnv(path.join(os.tmpdir(), "byx-guard-home"), 0);
   assert.equal(env.BYX_CHROME_DIR, TEST_CHROME_DIR);
-  const { baseDir } = require("../chrome-profile"); const saved = process.env.BYX_CHROME_DIR;
+  const { baseDir } = require("../server/chrome-profile"); const saved = process.env.BYX_CHROME_DIR;
   try { process.env.BYX_CHROME_DIR = env.BYX_CHROME_DIR; notReal(baseDir(), "a test server's baseDir()"); } finally { process.env.BYX_CHROME_DIR = saved; }
 });
 
 test("every test file that drives the live browser or a Chrome profile uses the test folder", () => {
   const files = fs.readdirSync(__dirname).filter((f) => f.endsWith(".js")).map((f) => [f, fs.readFileSync(path.join(__dirname, f), "utf8")]);
-  const drivers = files.filter(([, src]) => /createLiveBrowser\s*\(|require\(["']\.\.\/v2\/livebrowser["']\)|require\(["']\.\.\/chrome-profile["']\)/.test(src));
+  const drivers = files.filter(([, src]) => /createLiveBrowser\s*\(|require\(["']\.\.\/v2\/livebrowser["']\)|require\(["']\.\.\/server\/chrome-profile["']\)/.test(src));
   assert.ok(drivers.length >= 4, "the live-browser and chrome-profile tests are found (" + drivers.map(([f]) => f).join(", ") + ")");
   for (const [f, src] of drivers) {
     if (f === "chrome-profile.test.js") {        // works on its own temp folders: every withProfile and dirFor call is given a base

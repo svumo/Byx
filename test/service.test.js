@@ -5,7 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
 const S = require("../src/service/systemd.ts");
-const start = require("../start");
+const start = require("../server/start");
 
 const ROOT = path.join(__dirname, "..");
 const P = (home) => S.servicePaths({}, home);
@@ -13,7 +13,7 @@ const P = (home) => S.servicePaths({}, home);
 test("unitText: the exact unit (restart always, start limit, UMask 0077, the control group stopped together, the env file, PATH and LANG); the home stays writable", () => {
   const u = S.unitText({ node: "/opt/node/bin/node", root: "/home/me/Byx", envFile: "/home/me/.config/byx/env", path: S.servicePath({ home: "/home/me", nodeDir: "/opt/node/bin", npmBin: "/home/me/.npm-global/bin" }) });
   const lines = u.split("\n");
-  for (const want of ["[Unit]", "StartLimitIntervalSec=60", "StartLimitBurst=10", "[Service]", "Type=simple", "WorkingDirectory=/home/me/Byx", "ExecStart=/opt/node/bin/node /home/me/Byx/server.js",
+  for (const want of ["[Unit]", "StartLimitIntervalSec=60", "StartLimitBurst=10", "[Service]", "Type=simple", "WorkingDirectory=/home/me/Byx", "ExecStart=/opt/node/bin/node /home/me/Byx/server/server.js",
     "EnvironmentFile=/home/me/.config/byx/env", 'Environment="PATH=/home/me/.local/bin:/home/me/.npm-global/bin:/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"', 'Environment="LANG=C.UTF-8"',
     'Environment="TERM=xterm-256color"', 'Environment="COLORTERM=truecolor"', "Restart=always", "RestartSec=2", "UMask=0077", "KillMode=control-group", "TimeoutStopSec=15", "LimitNOFILE=65536", "NoNewPrivileges=yes", "[Install]", "WantedBy=default.target"]) assert.ok(lines.includes(want), "the unit has: " + want + "\n" + u);
   assert.ok(lines.indexOf("StartLimitBurst=10") < lines.indexOf("[Service]"), "the start limit is a [Unit] setting");
@@ -23,7 +23,7 @@ test("unitText: the exact unit (restart always, start limit, UMask 0077, the con
 
 test("unitText: paths with spaces, % and $ are quoted and escaped the way systemd reads them; a line break or a relative path is refused", () => {
   const u = S.unitText({ node: "/opt/my node/node", root: "/home/me/a b%c$d", envFile: "/home/me/.config/byx/env", path: "/usr/bin" });
-  assert.match(u, /^ExecStart="\/opt\/my node\/node" "\/home\/me\/a b%%c\$\$d\/server\.js"$/m);
+  assert.match(u, /^ExecStart="\/opt\/my node\/node" "\/home\/me\/a b%%c\$\$d\/server\/server\.js"$/m);
   assert.match(u, /^WorkingDirectory=\/home\/me\/a b%%c\$d$/m, "a specifier is escaped (WorkingDirectory does not expand $)");
   assert.equal(S.execWord('/x/"q"\\y'), '"/x/\\"q\\"\\\\y"');
   assert.throws(() => S.unitText({ node: "/n", root: "/r\nExecStartPre=/bin/evil", envFile: "/e", path: "/usr/bin" }), /line break/);
@@ -43,7 +43,7 @@ test("servicePaths: ~/.config (or an absolute XDG_CONFIG_HOME); nextSteps: the e
   assert.deepEqual(S.servicePaths({}, "/h"), { unitDir: "/h/.config/systemd/user", unit: "/h/.config/systemd/user/byx.service", configDir: "/h/.config/byx", envFile: "/h/.config/byx/env" });
   assert.equal(S.servicePaths({ XDG_CONFIG_HOME: "/x" }, "/h").unit, "/x/systemd/user/byx.service"); assert.equal(S.servicePaths({ XDG_CONFIG_HOME: "rel" }, "/h").unit, "/h/.config/systemd/user/byx.service");
   const steps = S.nextSteps({ port: 8605, httpsPort: 8443, root: "/srv/my byx" }).map((s) => s.split("  #")[0].trim());
-  assert.deepEqual(steps, ["systemctl --user daemon-reload", "systemctl --user enable --now byx", "sudo loginctl enable-linger $USER", "journalctl --user -u byx -f", "node '/srv/my byx/start.js' --enrol", "sudo tailscale set --operator=$USER", "tailscale serve --bg --https=8443 http://127.0.0.1:8605"]);
+  assert.deepEqual(steps, ["systemctl --user daemon-reload", "systemctl --user enable --now byx", "sudo loginctl enable-linger $USER", "journalctl --user -u byx -f", "node '/srv/my byx/server/start.js' --enrol", "sudo tailscale set --operator=$USER", "tailscale serve --bg --https=8443 http://127.0.0.1:8605"]);
 });
 
 // start.js with fakes: a temp home, every program recorded (none really run), the real file writes through a recording secure helper.
@@ -82,11 +82,11 @@ test("--install-service writes the unit and ~/.config/byx/env through the ACL he
   assert.deepEqual(h.saved, [["dir", p.configDir], ["file", p.envFile], ["file", p.unit], ["dir", h.dataDir]], "owner-only: the config folder, the env file, the unit and the data folder");
   assert.deepEqual(fs.readFileSync(p.envFile, "utf8").split("\n").slice(1, -1), ['BYX_ALLOWED="me@example.com"', 'PORT="8609"', 'BYX_DATA="' + h.dataDir.replace(/\\/g, "\\\\") + '"', 'BYX_DEVICES="phone"']);
   const unit = fs.readFileSync(p.unit, "utf8");
-  assert.match(unit, /^ExecStart=\/opt\/node\/bin\/node --require \/srv\/byx\/ts-hook\.js \/srv\/byx\/server\.js$/m, "on the pre-stripped TypeScript by default"); assert.match(unit, /^EnvironmentFile=.*\/\.config\/byx\/env$/m); assert.match(unit, /PATH=[^"]*\/\.local\/bin:\/home\/me\/\.npm-global\/bin:\/opt\/node\/bin:/);
+  assert.match(unit, /^ExecStart=\/opt\/node\/bin\/node --require \/srv\/byx\/server\/ts-hook\.js \/srv\/byx\/server\/server\.js$/m, "on the pre-stripped TypeScript by default"); assert.match(unit, /^EnvironmentFile=.*\/\.config\/byx\/env$/m); assert.match(unit, /PATH=[^"]*\/\.local\/bin:\/home\/me\/\.npm-global\/bin:\/opt\/node\/bin:/);
   assert.ok(!h.calls.some((c) => c[0] === "systemctl" || c[0] === "loginctl" || c[0] === "sudo"), "nothing is started or enabled: " + JSON.stringify(h.calls));
-  for (const s of ["systemctl --user daemon-reload", "systemctl --user enable --now byx", "sudo loginctl enable-linger $USER", "journalctl --user -u byx -f", "/srv/byx/start.js --enrol", "sudo tailscale set --operator=$USER", "tailscale serve --bg --https=8443 http://127.0.0.1:8609"]) assert.ok(h.text().includes(s), "prints: " + s);
+  for (const s of ["systemctl --user daemon-reload", "systemctl --user enable --now byx", "sudo loginctl enable-linger $USER", "journalctl --user -u byx -f", "/srv/byx/server/start.js --enrol", "sudo tailscale set --operator=$USER", "tailscale serve --bg --https=8443 http://127.0.0.1:8609"]) assert.ok(h.text().includes(s), "prints: " + s);
   assert.equal(h.sup, null, "the server is not started from here");
-  assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts["install-service"], "node start.js --install-service");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts["install-service"], "node server/start.js --install-service");
   const again = await h.run(["--install-service"]); assert.equal(again.code, 0); assert.match(h.text(), /Updated .*byx\.service/);
 });
 
@@ -120,7 +120,7 @@ test("--doctor on Linux: whois as this user, the agents on the service's PATH, t
   assert.equal(by("whois").status, "ok"); assert.ok(h.calls.some((c) => c.join(" ") === "ts-fake whois --json 100.1.1.9"), "whois asked about this machine's own address");
   assert.ok(h.calls.some((c) => c.join(" ") === "loginctl show-user me --property=Linger")); assert.equal(by("linger").status, "ok");
   assert.equal(by("agent-claude").status, "ok"); assert.match(by("agent-copilot").text, /not found \(optional\)/);
-  assert.equal(by("unit").status, "warn"); assert.match(by("unit").text, /--install-service/);
+  assert.equal(by("unit").status, "warn"); assert.match(by("unit").text, /npm run install-service/);
   assert.equal(by("data").status, "warn"); assert.match(by("data").text, /does not exist yet/);
   for (const id of ["acl", "inotify", "cgroup"]) assert.equal(by(id).status, "ok", id + ": " + by(id).text);
   assert.equal(fs.existsSync(h.dataDir), false, "the doctor made no folder"); assert.ok(!fs.existsSync(path.join(h.home, ".config")), "and wrote no file");
@@ -138,7 +138,7 @@ test("--doctor on Linux: whois as this user, the agents on the service's PATH, t
   assert.ok(!bad.calls.some((c) => c[0] === "sysctl" || c[0] === "setfacl" || c[0] === "apt"), "the doctor fixes nothing itself");
 
   if (process.platform !== "win32") {      // real file modes: only meaningful where they exist
-    const ok = harness(t, { uid: REAL_UID }); fs.mkdirSync(ok.dataDir, { recursive: true }); require("../secure-file").lockDownDir(ok.dataDir);
+    const ok = harness(t, { uid: REAL_UID }); fs.mkdirSync(ok.dataDir, { recursive: true }); require("../server/secure-file").lockDownDir(ok.dataDir);
     r = await ok.run(["--doctor"]); assert.equal(by("data").status, "ok", by("data").text);
   }
   const win = harness(t, { platform: "win32" }); r = await win.run(["--doctor"]); assert.equal(by("linger").id, undefined, "Windows: no server-profile checks");
@@ -169,14 +169,14 @@ test("plistText: the exact agent (label, node server.js, the settings in Environ
   assert.equal(u, [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-    "<!-- Byx: written by node start.js with the install-service option. Run that again after changing a setting, then launchctl bootout gui/UID/com.byx.server and launchctl bootstrap gui/UID with this file (launchd reads it only then). The uninstall-service option removes it. -->",
+    "<!-- Byx: written by npm run install-service. Run that again after changing a setting, then launchctl bootout gui/UID/com.byx.server and launchctl bootstrap gui/UID with this file (launchd reads it only then). npm run uninstall-service removes it. -->",
     '<plist version="1.0">',
     "<dict>",
     "  <key>Label</key><string>com.byx.server</string>",
     "  <key>ProgramArguments</key>",
     "  <array>",
     "    <string>/usr/local/bin/node</string>",
-    "    <string>/Users/you/byx/server.js</string>",
+    "    <string>/Users/you/byx/server/server.js</string>",
     "  </array>",
     "  <key>WorkingDirectory</key><string>/Users/you/byx</string>",
     "  <key>EnvironmentVariables</key>",
@@ -212,7 +212,7 @@ test("plistText: the exact agent (label, node server.js, the settings in Environ
 
 test("plistText: & < > \" ' are escaped, a space, % and $ stay as they are; a line break, a control character, a relative path, a strange name or an override of a fixed variable is refused", () => {
   const u = L.plistText(plistIn({ root: "/Users/you/a b&c<d>%e$f'g\"h", vars: { BYX_ALLOWED: "a@example.com", BYX_PROJECTS: "/Users/you/my $projects %x" } }));
-  assert.match(u, /^ {4}<string>\/Users\/you\/a b&amp;c&lt;d&gt;%e\$f&apos;g&quot;h\/server\.js<\/string>$/m);
+  assert.match(u, /^ {4}<string>\/Users\/you\/a b&amp;c&lt;d&gt;%e\$f&apos;g&quot;h\/server\/server\.js<\/string>$/m);
   assert.match(u, /^ {2}<key>WorkingDirectory<\/key><string>\/Users\/you\/a b&amp;c&lt;d&gt;%e\$f&apos;g&quot;h<\/string>$/m);
   assert.match(u, /<key>BYX_PROJECTS<\/key><string>\/Users\/you\/my \$projects %x<\/string>/);
   assert.equal(L.xmlEscape("<&>\"'"), "&lt;&amp;&gt;&quot;&apos;");
@@ -232,7 +232,7 @@ test("launchd: the paths, the PATH (Homebrew both prefixes, MacPorts), NumberOfF
   assert.equal(L.maxFiles("24576\n"), 24576); assert.equal(L.maxFiles("1048576"), 65536, "clamped to 65536"); assert.equal(L.maxFiles("10240"), 10240);
   for (const bad of [null, "", "abc", "-5", "12", "1e9"]) assert.equal(L.maxFiles(bad), 10240, "fallback for " + JSON.stringify(bad));
   const steps = L.nextStepsDarwin({ port: 8605, httpsPort: 8443, root: "/Users/you/my byx", loaded: false }).map((s) => s.split("  #")[0].trim());
-  assert.deepEqual(steps, ["launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.byx.server.plist", "launchctl print gui/$(id -u)/com.byx.server", "tail -f ~/Library/Logs/byx/byx.log", "node '/Users/you/my byx/start.js' --enrol", "tailscale serve --bg --https=8443 http://127.0.0.1:8605"]);
+  assert.deepEqual(steps, ["launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.byx.server.plist", "launchctl print gui/$(id -u)/com.byx.server", "tail -f ~/Library/Logs/byx/byx.log", "node '/Users/you/my byx/server/start.js' --enrol", "tailscale serve --bg --https=8443 http://127.0.0.1:8605"]);
   assert.match(L.nextStepsDarwin({ port: 1, httpsPort: 2, root: "/r", loaded: true })[0], /^launchctl bootout gui\/\$\(id -u\)\/com\.byx\.server /);
   assert.ok(!L.nextStepsDarwin({ port: 1, httpsPort: 2, root: "/r", loaded: true }).some((s) => /sudo/.test(s)), "no sudo on macOS");
 });
@@ -251,12 +251,12 @@ test("--install-service on macOS writes the log (owner-only before launchd opens
   assert.deepEqual(h.saved, [["dir", p.logDir], ["new", p.log], ["file", p.plist], ["dir", h.dataDir]], "owner-only: the log folder, the log, the plist and the data folder");
   const plist = fs.readFileSync(p.plist, "utf8");
   assert.match(plist, /<key>BYX_ALLOWED<\/key><string>me@example\.com<\/string>/); assert.match(plist, /<key>PORT<\/key><string>8609<\/string>/); assert.match(plist, /<key>BYX_DEVICES<\/key><string>phone<\/string>/);
-  assert.match(plist, /<string>\/opt\/node\/bin\/node<\/string>\n {4}<string>--require<\/string>\n {4}<string>\/srv\/byx\/ts-hook\.js<\/string>\n {4}<string>\/srv\/byx\/server\.js<\/string>/, "on the pre-stripped TypeScript by default"); assert.match(plist, /<integer>24576<\/integer>/); assert.match(plist, /<key>SHELL<\/key><string>\/bin\/zsh<\/string>/);
+  assert.match(plist, /<string>\/opt\/node\/bin\/node<\/string>\n {4}<string>--require<\/string>\n {4}<string>\/srv\/byx\/server\/ts-hook\.js<\/string>\n {4}<string>\/srv\/byx\/server\/server\.js<\/string>/, "on the pre-stripped TypeScript by default"); assert.match(plist, /<integer>24576<\/integer>/); assert.match(plist, /<key>SHELL<\/key><string>\/bin\/zsh<\/string>/);
   assert.match(plist, /<key>PATH<\/key><string>[^<]*\/\.local\/bin:\/home\/me\/\.npm-global\/bin:\/opt\/node\/bin:\/opt\/homebrew\/bin:/);
   assert.ok(!h.calls.some((c) => /launchctl|sudo|systemctl/.test(c[0])), "nothing is loaded or started: " + JSON.stringify(h.calls));
   assert.ok(h.calls.some((c) => c.join(" ") === "/usr/sbin/sysctl -n kern.maxfilesperproc"), "the open-files limit is asked of sysctl by its absolute path");
-  for (const s of ["launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.byx.server.plist", "launchctl print gui/$(id -u)/com.byx.server", "tail -f ~/Library/Logs/byx/byx.log", "/srv/byx/start.js --enrol", "tailscale serve --bg --https=8443 http://127.0.0.1:8609", "launchctl kickstart -k gui/$(id -u)/com.byx.server", "Login Items", "Keychain"]) assert.ok(h.text().includes(s), "prints: " + s);
-  assert.match(h.text(), /Changed a setting later[^\n]*--install-service  again, then  launchctl bootout gui\/\$\(id -u\)\/com\.byx\.server  and  launchctl bootstrap /, "a changed setting needs bootout and bootstrap: kickstart -k keeps the loaded plist");
+  for (const s of ["launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.byx.server.plist", "launchctl print gui/$(id -u)/com.byx.server", "tail -f ~/Library/Logs/byx/byx.log", "/srv/byx/server/start.js --enrol", "tailscale serve --bg --https=8443 http://127.0.0.1:8609", "launchctl kickstart -k gui/$(id -u)/com.byx.server", "Login Items", "Keychain"]) assert.ok(h.text().includes(s), "prints: " + s);
+  assert.match(h.text(), /Changed a setting later[^\n]*npm run install-service  again, then  launchctl bootout gui\/\$\(id -u\)\/com\.byx\.server  and  launchctl bootstrap /, "a changed setting needs bootout and bootstrap: kickstart -k keeps the loaded plist");
   assert.doesNotMatch(h.text().split("Changed a setting later")[0], /launchctl bootout/, "a first install has nothing to unload (the steps start with bootstrap)"); assert.doesNotMatch(h.text(), /^\s+sudo /m, "no step runs sudo on macOS");
   assert.equal(fs.existsSync(servicePathsUnit(h.home)), false, "no systemd unit on macOS"); assert.equal(h.sup, null, "the server is not started from here");
   h.saved.length = 0; h.out.length = 0;
@@ -318,11 +318,11 @@ test("log rotation (real file): the log is copied to byx.log.1 (owner-only) and 
   const log = path.join(d, "byx.log"), old = log + ".1"; fs.writeFileSync(old, "older", { mode: 0o644 }); fs.chmodSync(old, 0o644);
   const fd = fs.openSync(log, "a", 0o600); t.after(() => { try { fs.closeSync(fd); } catch { /* closed */ } });
   fs.writeSync(fd, "x".repeat(2000) + "\n");
-  assert.equal(LR.rotateOnce({ log, fd, limit: 1000, secure: require("../secure-file") }), "rotated");
+  assert.equal(LR.rotateOnce({ log, fd, limit: 1000, secure: require("../server/secure-file") }), "rotated");
   assert.equal(fs.readFileSync(old, "utf8"), "x".repeat(2000) + "\n"); assert.equal(fs.statSync(old).mode & 0o077, 0, "the copy is owner-only");
   assert.equal(fs.statSync(log).size, 0);
   fs.writeSync(fd, "next\n"); assert.equal(fs.readFileSync(log, "utf8"), "next\n", "O_APPEND: the next line is at the start, no hole");
-  assert.equal(LR.rotateOnce({ log, fd, limit: 1000, secure: require("../secure-file") }), "small");
+  assert.equal(LR.rotateOnce({ log, fd, limit: 1000, secure: require("../server/secure-file") }), "small");
 });
 
 test("startup check: under a service the projects root is listed (readdir only) and the result written owner-only to startup-checks.json; EPERM is recorded, never thrown", () => {
@@ -333,7 +333,7 @@ test("startup check: under a service the projects root is listed (readdir only) 
   r = PR.writeStartupChecks({ dataDir: "/d", root: "/Users/you/Documents/x", secure, readdir: () => { throw Object.assign(new Error("denied"), { code: "EPERM" }); }, now: () => 6 });
   assert.deepEqual(r.check, { at: 6, root: "/Users/you/Documents/x", ok: false, code: "EPERM" }); assert.equal(written[1][1].projects.code, "EPERM");
   r = PR.writeStartupChecks({ dataDir: "/d", root: "/x", secure: { writeSecretFile: () => { throw new Error("disk full"); } }, readdir: () => [] }); assert.equal(r.check.ok, true); assert.match(r.error, /disk full/);
-  const server = fs.readFileSync(path.join(ROOT, "server.js"), "utf8");
+  const server = fs.readFileSync(path.join(ROOT, "server", "server.js"), "utf8");
   assert.match(server, /if \(UNDER_SERVICE\) \{ const r = SERVICE\.writeStartupChecks\(/, "server.js runs it under a service only"); assert.match(server, /startLogRotation\(/);
 });
 
@@ -375,7 +375,7 @@ function macDoctor(t, o = {}) {
 
 test("--doctor on macOS: the launchd agent's checks all green with fakes; every program by absolute path, never sudo, the Keychain, TCC.db or a launchctl change", async (t) => {
   const h = macDoctor(t, { env: { BYX_PROJECTS: "" }, uid: REAL_UID }); h.deps.env.BYX_PROJECTS = "/Users/me/Developer";
-  if (process.platform !== "win32") { fs.mkdirSync(h.dataDir, { recursive: true }); require("../secure-file").lockDownDir(h.dataDir); }
+  if (process.platform !== "win32") { fs.mkdirSync(h.dataDir, { recursive: true }); require("../server/secure-file").lockDownDir(h.dataDir); }
   const r = await h.run(["--doctor"]); assert.equal(r.code, 0, h.text());
   assert.match(h.text(), /macOS server profile \(launchd agent\):/);
   const ids = ["whois", "tailscale-path", "agent-claude", "agent-copilot", "agent-codex", "agent-loaded", "gui-session", "tmux", "maxfiles", "log", "tcc", "node-pty", "rosetta", "sleep"].concat(process.platform !== "win32" ? ["data"] : []);
@@ -416,7 +416,7 @@ test("--doctor on macOS provokes each warning: Login Items off, no GUI session, 
   w("agent-loaded", /turned off[^]*Login Items/);
   w("gui-session", /No one is logged in at the console[^]*automatic login/);
   w("tmux", /not installed on the service's PATH[^]*brew install tmux/);
-  w("maxfiles", /asks for 65536, more than kern\.maxfilesperproc \(24576\)[^]*--install-service/);
+  w("maxfiles", /asks for 65536, more than kern\.maxfilesperproc \(24576\)[^]*npm run install-service/);
   w("log", /Logs\/byx is 755 \(want 700\)[^]*byx\.log is 644 \(want 600/);
   w("tcc", /Documents\/x is under [^ ]*Documents, which macOS protects[^]*could not list \/x\/Documents\/x \(EPERM\): macOS privacy settings[^]*Never give node Full Disk Access/);
   w("node-pty", /spawn-helper is not executable; spawn-helper carries the quarantine flag[^]*xattr -dr com\.apple\.quarantine '\/Users\/me\/byx\/node_modules'[^]*chmod \+x '[^']*spawn-helper'/);
@@ -426,7 +426,7 @@ test("--doctor on macOS provokes each warning: Login Items off, no GUI session, 
 
   const none = macDoctor(t, { plist: null, startup: null }); none.deps.isFile = (p) => p === "/opt/homebrew/bin/tmux"; none.deps.stat = () => null;      // nothing installed yet
   const r2 = await none.run(["--doctor"]);
-  assert.match(none.by(r2, "agent-loaded").text, /not installed[^]*--install-service/); assert.equal(none.by(r2, "maxfiles").status, "ok"); assert.match(none.by(r2, "maxfiles").text, /not installed yet/);
+  assert.match(none.by(r2, "agent-loaded").text, /not installed[^]*npm run install-service/); assert.equal(none.by(r2, "maxfiles").status, "ok"); assert.match(none.by(r2, "maxfiles").text, /not installed yet/);
   assert.equal(none.by(r2, "log").status, "ok"); assert.match(none.by(r2, "log").text, /not there yet/);
   assert.match(none.by(r2, "node-pty").text, /node-pty-darwin-arm64 is not installed[^]*npm ci/);
   const nl = macDoctor(t, { exec: (k) => (k === "/bin/launchctl print gui/1000/com.byx.server" ? Object.assign(new Error("x"), { stderr: "Could not find service \"com.byx.server\" in domain for user gui: 1000" }) : undefined) });
@@ -454,7 +454,7 @@ test("--doctor on macOS with no GUI session of your own names who holds the cons
 
 test("--doctor on macOS: an ACL allow entry on the data folder is reported (the mode bits alone do not keep others out)", { skip: process.platform === "win32" && "real POSIX modes" }, async (t) => {
   const h = macDoctor(t, { uid: REAL_UID, exec: (k) => (/^\/bin\/ls -led /.test(k) ? { stdout: "drwx------+ 2 me  staff  64 Nov 25 10:00 /d\n 0: group:everyone allow list,search\n 1: user:other allow read\n" } : undefined) });
-  fs.mkdirSync(h.dataDir, { recursive: true }); require("../secure-file").lockDownDir(h.dataDir);
+  fs.mkdirSync(h.dataDir, { recursive: true }); require("../server/secure-file").lockDownDir(h.dataDir);
   const r = await h.run(["--doctor"]); assert.equal(h.by(r, "data").status, "warn"); assert.match(h.by(r, "data").text, /ACL allow entries \(0: group:everyone allow list,search, and 1 more\)[^]*Restart Byx/);
 });
 
@@ -462,7 +462,7 @@ test("--doctor on macOS: the owner-allow, everyone-deny pair secure-file.js puts
   const pair = " 0: user:me allow list,add_file,search,delete,add_subdirectory,delete_child,file_inherit,directory_inherit\n 1: group:everyone deny list,add_file,search,delete,add_subdirectory,delete_child,file_inherit,directory_inherit\n";
   for (const [extra, status] of [["", "ok"], [" 2: user:meow allow read\n", "warn"]]) {
     const h = macDoctor(t, { uid: REAL_UID, exec: (k) => (/^\/bin\/ls -led /.test(k) ? { stdout: "drwx------+ 2 me  staff  64 Nov 25 10:00 /d\n" + pair + extra } : undefined) });
-    fs.mkdirSync(h.dataDir, { recursive: true }); require("../secure-file").lockDownDir(h.dataDir);
+    fs.mkdirSync(h.dataDir, { recursive: true }); require("../server/secure-file").lockDownDir(h.dataDir);
     const r = await h.run(["--doctor"]); assert.equal(h.by(r, "data").status, status, extra || "the pair alone");
   }
 });

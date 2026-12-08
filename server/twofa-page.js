@@ -1,5 +1,5 @@
 // The Security page (/2fa): set up, scan, replace the authenticator. Plain HTML + forms, no script (the CSP forbids inline script anyway).
-const qrcode = require("./vendor/qrcode-generator");
+const qrcode = require("../vendor/qrcode-generator");
 const { MARK_IMG, byxHtml } = require("./brand-svg");      // an <img>, not inline svg: this page's tests rely on "no <svg unless a QR was just made"
 const esc = (s) => String(s).replace(/[&<>"'`]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "`": "&#96;" }[c]));
 

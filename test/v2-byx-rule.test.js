@@ -9,7 +9,7 @@ const fs = require("fs"), path = require("path");
 const root = path.join(__dirname, "..");
 
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
-const FILES = [...walk(path.join(root, "web", "src")).filter((f) => f.endsWith(".js")), path.join(root, "unlock-page.js"), path.join(root, "twofa-page.js")]
+const FILES = [...walk(path.join(root, "web", "src")).filter((f) => f.endsWith(".js")), path.join(root, "server", "unlock-page.js"), path.join(root, "server", "twofa-page.js")]
   .filter((f) => path.relative(root, f).split(path.sep).join("/") !== "web/src/lib/brand.js");       // brand.js defines the rule
 const word = /\bbyx\b/i;
 const SLASH = String.fromCharCode(47), STAR = String.fromCharCode(42);
@@ -32,21 +32,21 @@ test("byxParts flags whole-word Byx in any case and leaves other words alone", a
 });
 
 test("byxHtml wraps the name in the span, only as a whole word, and adds nothing else", () => {
-  const { byxHtml } = require("../brand-svg");
+  const { byxHtml } = require("../server/brand-svg");
   assert.equal(byxHtml("Open Byx now"), 'Open <span class="byx">Byx</span> now');
   assert.equal(byxHtml("Byxes notByxed"), "Byxes notByxed");
   assert.equal(byxHtml("a &lt;b&gt; &amp; Byx"), 'a &lt;b&gt; &amp; <span class="byx">Byx</span>', "escaped text stays escaped");
 });
 
 test("the server pages apply it (text, messages), keep titles plain, and carry the font", () => {
-  const { renderUnlock } = require("../unlock-page"), { renderTwofa } = require("../twofa-page");
+  const { renderUnlock } = require("../server/unlock-page"), { renderTwofa } = require("../server/twofa-page");
   const u = renderUnlock({ message: "Wrong code for Byx" }), t = renderTwofa({ state: "off", message: "Byx saved" });
   assert.ok(u.includes("<h1>" + '<span class="byx">Byx</span>' + "</h1>") && u.includes("Wrong code for " + '<span class="byx">Byx</span>'));
   assert.ok(u.includes("<title>Unlock Byx</title>") && t.includes("<title>Security - Byx</title>"), "titles are plain text");
   assert.ok(t.includes('Back to <span class="byx">Byx</span>') && t.includes('<span class="byx">Byx</span> stays closed'));
   const css = fs.readFileSync(path.join(root, "public/design/pages.css"), "utf8");
   assert.ok(css.includes('font-family: "Space Grotesk"') && css.includes(".byx {") && css.includes("/fonts/SpaceGrotesk-variable.woff2"));
-  const gate = fs.readFileSync(path.join(root, "gate.js"), "utf8");
+  const gate = fs.readFileSync(path.join(root, "server", "gate.js"), "utf8");
   assert.ok(gate.includes("SpaceGrotesk-variable"), "the font is served before sign-in, for these pages");
 });
 

@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createPairing, windowLimit, proofText, shortCode, publicKeyOf, PENDING_MS, TOKEN_MS, RECONFIRM_MS, CHALLENGE_MS, TICKET_MS } = require("../devices");
+const { createPairing, windowLimit, proofText, shortCode, publicKeyOf, PENDING_MS, TOKEN_MS, RECONFIRM_MS, CHALLENGE_MS, TICKET_MS } = require("../server/devices");
 const P = require("../src/protocol.ts");
 const { newDevice } = require("./helpers/device-client");
 

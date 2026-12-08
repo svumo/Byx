@@ -4,8 +4,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process");
 const { EventEmitter } = require("events");
-const start = require("../start");
-const { supervise } = require("../supervise");
+const start = require("../server/start");
+const { supervise } = require("../server/supervise");
 const { compareDirs } = require("../scripts/web-check");
 
 const ROOT = path.join(__dirname, "..");
@@ -121,7 +121,7 @@ test("the config file is written through the ACL helper (owner-only) and the dat
   assert.deepEqual(h.saved, [["dir", h.dataDir], ["file", path.join(h.dataDir, "config.json")]]);
   // and the real helper, with a recording icacls: the file is locked while still empty, by SID, inheritance removed, before it is filled
   const real = harness(t); const calls = [];
-  real.deps.secure = require("../secure-file"); real.deps.secureOpts = { platform: "win32", sid: "S-1-5-21-1-2-3-1001", execFileSync: (f, a) => { calls.push([path.basename(f).toLowerCase(), a]); } };
+  real.deps.secure = require("../server/secure-file"); real.deps.secureOpts = { platform: "win32", sid: "S-1-5-21-1-2-3-1001", execFileSync: (f, a) => { calls.push([path.basename(f).toLowerCase(), a]); } };
   await real.run(["--yes"]);
   const lock = calls.filter(([f]) => f === "icacls.exe");
   assert.ok(lock.some(([, a]) => /config\.json\.\d+\.tmp$/.test(a[0]) && a.includes("/inheritance:r") && a.includes("*S-1-5-21-1-2-3-1001:F")), "icacls restricted the config file: " + JSON.stringify(lock));
@@ -191,7 +191,7 @@ test("the server must still refuse to start with no allowed login: an empty conf
 test("--doctor prints the checks only: no config written, nothing started", async (t) => {
   const h = harness(t); const r = await h.run(["--doctor"]);
   assert.equal(r.code, 0); assert.match(h.text(), /\[ok\]\s+Node 24/); assert.match(h.text(), /No config yet/); assert.equal(h.sup, null); assert.equal(fs.existsSync(h.dataDir), false);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts.doctor, "node start.js --doctor");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts.doctor, "node server/start.js --doctor");
   const bad = await harness(t, { node: "20.0.0" }).run(["--doctor"]); assert.equal(bad.code, 1);
 });
 
@@ -216,7 +216,7 @@ test("--install-service: the unit starts server.js on the pre-stripped TypeScrip
     Object.assign(h.deps.secure, { createLockedFile: (f) => { fs.writeFileSync(f, ""); return true; }, lockDownFile: () => {} });
     assert.equal((await h.run(["--install-service"])).code, 0, h.text());
     const exec = /^ExecStart=(.*)$/m.exec(fs.readFileSync(path.join(h.home, ".config", "systemd", "user", "byx.service"), "utf8"))[1];
-    assert.equal(/--require \S*ts-hook\.js /.test(exec), hook, JSON.stringify(env) + ": " + exec);
+    assert.equal(/--require \S*server\/ts-hook\.js /.test(exec), hook, JSON.stringify(env) + ": " + exec);
     assert.match(exec, /server\.js"?$/);
   }
 });
@@ -269,7 +269,7 @@ test("it never prints secrets from the environment, and the programs it runs do 
 });
 
 test("start.js and supervise.js use execFile/spawn with argument arrays only: no shell strings", () => {
-  for (const f of ["start.js", "supervise.js"]) {
+  for (const f of ["server/start.js", "server/supervise.js"]) {
     const src = fs.readFileSync(path.join(ROOT, f), "utf8");
     assert.doesNotMatch(src, /\bcp\.exec(?:Sync)?\(|\bchild_process\.exec(?:Sync)?\(/, f + " has no exec()"); assert.doesNotMatch(src, /shell:\s*true/, f + " has no shell:true");
   }
@@ -279,7 +279,7 @@ test("the old launcher flow is gone and the scripts are the short ones", () => {
   assert.equal(fs.existsSync(path.join(ROOT, "run.example.bat")), false);
   const p = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts;
   for (const k of ["start", "doctor", "test", "web:install", "web:build", "web:check"]) assert.ok(p[k], "script " + k);
-  assert.equal(p.start, "node start.js"); assert.equal(p["web:check"], "node scripts/web-check.js");
+  assert.equal(p.start, "node server/start.js"); assert.equal(p["web:check"], "node scripts/web-check.js");
   const ig = fs.readFileSync(path.join(ROOT, ".gitignore"), "utf8").split(/\r?\n/).map((l) => l.trim());
   for (const e of ["data/", "run.bat", "local/"]) assert.ok(ig.includes(e), ".gitignore has " + e);
   assert.ok(ig.some((l) => /config\.json$/.test(l)), ".gitignore covers config.json"); assert.equal(ig.includes("public/v2/"), false, "the built console is committed");
@@ -290,7 +290,7 @@ test("supervise: pipes the server's output line by line, restarts it after it ex
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "byx-sup-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const kids = [], spawnFn = (bin, args, opts) => { const k = new EventEmitter(); k.stdout = new EventEmitter(); k.stderr = new EventEmitter(); k.pid = kids.length + 1; k.kill = () => k.emit("exit", 0); k.opts = opts; k.args = args; kids.push(k); return k; };
   const lines = []; const s = supervise({ cwd: dir, env: { PORT: "8123", BYX_ALLOWED: "a@example.com" }, logFile: path.join(dir, "server.log"), onLine: (l) => lines.push(l), delayMs: 5, spawn: spawnFn });
-  assert.equal(kids.length, 1); assert.deepEqual(kids[0].args, ["--require", path.join(dir, "ts-hook.js"), "server.js"], "on the pre-stripped TypeScript by default"); assert.equal(kids[0].opts.env.PORT, "8123"); assert.equal(kids[0].opts.env.BYX_ALLOWED, "a@example.com");
+  assert.equal(kids.length, 1); assert.deepEqual(kids[0].args, ["--require", path.join(dir, "server", "ts-hook.js"), "server/server.js"], "on the pre-stripped TypeScript by default"); assert.equal(kids[0].opts.env.PORT, "8123"); assert.equal(kids[0].opts.env.BYX_ALLOWED, "a@example.com");
   kids[0].stdout.emit("data", Buffer.from("byx on 127.0.0.1:8123\nSETUP RE")); kids[0].stdout.emit("data", Buffer.from("QUIRED x\r\npartial")); kids[0].stderr.emit("data", Buffer.from("err line\n"));
   assert.deepEqual(lines, ["byx on 127.0.0.1:8123", "SETUP REQUIRED x", "err line"]);
   kids[0].emit("exit", 1); await new Promise((r) => setTimeout(r, 40)); assert.equal(kids.length, 2, "restarted");

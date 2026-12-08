@@ -1,6 +1,6 @@
 // The operations a person does on a running chat from the page: send a message (with "Send now", which stops a turn first), attach a picture to a draft, stop a turn,
 // answer a question or a permission prompt, resume and stop. Each returns the ws reply (without rid) or throws a BridgeError.
-import PERM from "../../../terminal-perm.js";
+import PERM from "../../../server/terminal-perm.js";
 import FA from "../../../v2/form-answer.js";
 import RAW from "../../../v2/raw-dialog.js";
 import { isTrustDialog, selectTrustRow } from "../trust-keys.ts";

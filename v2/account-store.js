@@ -20,8 +20,8 @@
 // its folder, and the login in it, stay where they are, so adding the same name again gets the same login back.
 const fs = require("fs"), path = require("path");
 const { pathKey } = require("../src/platform/index.ts");
-const ACC = require("../accounts");
-const { writeSecretFile } = require("../secure-file");
+const ACC = require("../server/accounts");
+const { writeSecretFile } = require("../server/secure-file");
 const DETECT = require("../src/accounts/detect.ts");
 
 const KINDS = ["claude", "copilot", "codex"];

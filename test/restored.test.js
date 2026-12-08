@@ -7,15 +7,15 @@ const fs = require("fs"), path = require("path"), url = require("url");
 const root = path.join(__dirname, "..");
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 
-const SERVER_MODULES = ["library.js", "mcp.js", "copilot-events.js", "v2/copilot-transcript.js", "v2/custom-providers.js", "v2/claude-memory.js", "projects.js", "accounts.js"];
+const SERVER_MODULES = ["server/library.js", "server/mcp.js", "server/copilot-events.js", "v2/copilot-transcript.js", "v2/custom-providers.js", "v2/claude-memory.js", "server/projects.js", "server/accounts.js"];
 const WEB_MODULES = ["web/src/lib/mcpView.js", "web/src/lib/memoryData.js", "web/src/lib/providerForm.js", "web/src/lib/archive.js", "web/src/ui/library.js", "web/src/ui/claudeMemory.js", "web/src/ui/providers.js"];
 
 test("the restored server modules exist and load", () => {
   for (const p of SERVER_MODULES) { assert.ok(fs.existsSync(path.join(root, p)), p + " is present"); assert.doesNotThrow(() => require(path.join(root, p)), p + " loads"); }
-  assert.equal(typeof require("../library").createLibrary, "function");
-  assert.equal(typeof require("../mcp").forTerminal, "function");
-  assert.equal(typeof require("../copilot-events").createTranslator, "function");
-  assert.equal(typeof require("../projects").createProject, "function");
+  assert.equal(typeof require("../server/library").createLibrary, "function");
+  assert.equal(typeof require("../server/mcp").forTerminal, "function");
+  assert.equal(typeof require("../server/copilot-events").createTranslator, "function");
+  assert.equal(typeof require("../server/projects").createProject, "function");
 });
 
 test("the restored web modules exist and parse", async () => {
@@ -25,13 +25,13 @@ test("the restored web modules exist and parse", async () => {
 });
 
 test("the accounts table is generic: a default account, and only what BYX_ACCOUNTS or the data file lists", () => {
-  const A = require("../accounts");
+  const A = require("../server/accounts");
   A.configure("");
   assert.deepEqual(A.claudeIds(), ["default"]); assert.equal(A.defaultId(), "default");
   A.configure("work:Work:C:\\Users\\you\\.claude-work");
   assert.deepEqual(A.claudeIds(), ["default", "work"]); assert.equal(A.defaultId(), "default");
   A.configure("");
-  const src = read("accounts.js") + read("web/src/lib/accounts.js");
+  const src = read("server/accounts.js") + read("web/src/lib/accounts.js");
   assert.doesNotMatch(src, /credentials\.json|api\.anthropic\.com|oauth\/usage/, "no credential reads, no usage calls");
 });
 
@@ -41,7 +41,7 @@ test("nothing that must stay cut came back inside the restored files", () => {
   const bad = [];
   for (const p of [...SERVER_MODULES, ...WEB_MODULES]) { const src = read(p); for (const [re, name] of FORBIDDEN) if (re.test(src)) bad.push(p + " mentions " + name); }
   assert.deepEqual(bad, []);
-  for (const p of ["workflow", "usage.js", "terminal-guard.js", "v2/term-swap.js"]) assert.equal(fs.existsSync(path.join(root, p)), false, p + " stays cut");
+  for (const p of ["workflow", "usage.js", "terminal-guard.js", "server/workflow", "server/usage.js", "server/terminal-guard.js", "v2/term-swap.js"]) assert.equal(fs.existsSync(path.join(root, p)), false, p + " stays cut");
 });
 
 test("the custom provider presets have no local proxy", () => {

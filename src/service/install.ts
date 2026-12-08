@@ -1,4 +1,4 @@
-// node start.js --install-service / --uninstall-service (Linux and macOS): writes or removes Byx's service files, then says what to run next.
+// npm run install-service / uninstall-service (Linux and macOS): writes or removes Byx's service files, then says what to run next.
 //   Linux: the systemd user unit and its environment file (systemd.ts). macOS: the launchd user agent ~/Library/LaunchAgents/com.byx.server.plist and its log folder (launchd.ts).
 // It runs no sudo, ever, and install runs no systemctl or launchctl either: the person starts the service themselves (the steps are printed). Uninstall stops it first
 // (systemctl --user disable --now, or launchctl bootout gui/<uid>/com.byx.server, as this user) so no orphan keeps running, and leaves the data folder and the authenticator alone.
@@ -12,7 +12,7 @@ import { agentPaths, LABEL, maxFiles, nextStepsDarwin, plistText, servicePathDar
 export interface ServiceDeps {
   env: Env;
   home: string;
-  /** the folder that holds server.js */
+  /** the checkout folder (server/ is in it) */
   root: string;
   /** process.execPath */
   nodePath: string;
@@ -70,8 +70,8 @@ export async function installService(d: ServiceDeps, i: InstallInput): Promise<n
   d.out("Next, in this order (Byx never runs sudo for you):");
   for (const s of nextSteps({ port: i.port, httpsPort: i.httpsPort, root: d.root })) d.out("    " + s);
   d.out("");
-  d.out("Changed a setting later (npm start -- --reconfigure, or BYX_* variables)? Run  node start.js --install-service  again, then  systemctl --user restart byx.");
-  d.out("Update Byx: git pull && npm ci && systemctl --user restart byx.   Remove the service: node start.js --uninstall-service.");
+  d.out("Changed a setting later (npm start -- --reconfigure, or BYX_* variables)? Run  npm run install-service  again, then  systemctl --user restart byx.");
+  d.out("Update Byx: git pull && npm ci && systemctl --user restart byx.   Remove the service: npm run uninstall-service.");
   return 0;
 }
 
@@ -123,8 +123,8 @@ async function installDarwin(d: ServiceDeps, i: InstallInput): Promise<number> {
   d.out("");
   d.out("The agent runs in your GUI login session (gui/<uid>): Claude Code keeps its login in the login Keychain, which only a logged-in console session has. On a Mac used as a server,");
   d.out("turn on automatic login, or log in and lock the screen. macOS may show \"Background item added\"; keep it allowed in System Settings, General, Login Items.");
-  d.out("Changed a setting later (npm start -- --reconfigure, or BYX_* variables)? Run  node start.js --install-service  again, then  launchctl bootout gui/$(id -u)/" + LABEL + "  and  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/" + LABEL + ".plist  (kickstart -k keeps the settings launchd already loaded).");
-  d.out("Update Byx: git pull && npm ci && launchctl kickstart -k gui/$(id -u)/" + LABEL + ".   Remove the service: node start.js --uninstall-service.");
+  d.out("Changed a setting later (npm start -- --reconfigure, or BYX_* variables)? Run  npm run install-service  again, then  launchctl bootout gui/$(id -u)/" + LABEL + "  and  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/" + LABEL + ".plist  (kickstart -k keeps the settings launchd already loaded).");
+  d.out("Update Byx: git pull && npm ci && launchctl kickstart -k gui/$(id -u)/" + LABEL + ".   Remove the service: npm run uninstall-service.");
   return 0;
 }
 

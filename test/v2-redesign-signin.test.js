@@ -6,8 +6,8 @@ const assert = require("node:assert/strict");
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const root = path.join(__dirname, "..");
 const rd = (f) => fs.readFileSync(path.join(root, f), "utf8").replace(/\r\n/g, "\n"); // LF, so a Windows (CRLF) checkout matches the block starts below
-const { renderUnlock } = require("../unlock-page");
-const { renderTwofa, renderSetup } = require("../twofa-page");
+const { renderUnlock } = require("../server/unlock-page");
+const { renderTwofa, renderSetup } = require("../server/twofa-page");
 
 // the colour tokens of one block: { "--bg0": "#0c0d10", ... } (only literal colours: hex and rgba)
 const block = (css, start) => { const i = css.indexOf(start); assert.ok(i >= 0, "block " + start); return css.slice(i, css.indexOf("}", i)); };
@@ -66,13 +66,13 @@ test("unlock, no passkey and a wrong code: the message in --err above the code f
   before(h, "</div><p class=\"bad\"", '<form class="gform"');
   assert.match(h, /<button type="submit" class="pri">Unlock<\/button>/); assert.match(h, /autofocus/);
   assert.ok(!h.includes("data-passkey") && !h.includes("/passkey.js") && !h.includes('class="or"'));
-  assert.ok(rd("gate.js").includes('message: "That code is not right."'), "the gate still says it in these words");
+  assert.ok(rd("server/gate.js").includes('message: "That code is not right."'), "the gate still says it in these words");
 });
 
 test("unlock, locked after too many codes: the wait in --err, the form stays (same words as the gate)", () => {
   const h = renderUnlock({ message: "Too many wrong codes. Try again in 5 min." });
   assert.ok(h.includes('<p class="bad" role="alert">Too many wrong codes. Try again in 5 min.</p>') && h.includes('name="code"'));
-  assert.ok(rd("gate.js").includes('"Too many wrong codes. Try again in " + Math.max(1, Math.ceil(r.retryMs / 60000)) + " min."'));
+  assert.ok(rd("server/gate.js").includes('"Too many wrong codes. Try again in " + Math.max(1, Math.ceil(r.retryMs / 60000)) + " min."'));
 });
 
 test("unlock, no second factor yet / unreadable secret: one message, no form, no passkey", () => {
@@ -115,7 +115,7 @@ test("pages.css styles every class the unlock page uses, keeps colours in tokens
   assert.match(css, /@media \(max-width: 899px\), \(pointer: coarse\) \{[^}]*body\.unlock input\.field \{ min-height: 44px;[^}]*\}[^}]*body\.unlock button \{ min-height: 44px;/);
   assert.match(css, /svg\.brandmark \{[^}]*stroke: var\(--tx\)/); assert.match(css, /svg\.brandmark \.chev \{ stroke: var\(--accl\)/);
   assert.match(css, /:focus-visible \{ outline: 2px solid var\(--accl\); outline-offset: 2px; \}/);
-  assert.doesNotMatch(rd("brand-svg.js"), /stroke="#/, "the inline mark takes its colours from the page tokens");
+  assert.doesNotMatch(rd("server/brand-svg.js"), /stroke="#/, "the inline mark takes its colours from the page tokens");
 });
 
 test("theme.js: the console's stored choice wins, then the old key, else the OS", () => {

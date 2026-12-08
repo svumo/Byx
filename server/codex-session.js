@@ -8,7 +8,7 @@
 // So a new Codex terminal finds its file afterwards: the newest rollout that appeared since the terminal started, in the terminal's folder, that no other terminal owns.
 // Format notes: public descriptions of the rollout files and the open-source codex-rs sources; the layout can change between Codex versions (checked against codex-cli 0.171).
 const fs = require("fs"), path = require("path");
-const { pathKey } = require("./src/platform/index.ts");
+const { pathKey } = require("../src/platform/index.ts");
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const ROLLOUT = new RegExp("^rollout-.*?(" + UUID + ")(?:_[^.]*)?\\.jsonl$", "i");

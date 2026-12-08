@@ -1,8 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { createStepUp, b32encode, b32decode, hotp, totpMatch } = require("../stepup");
-const { qrSvg, otpauthUri, renderTwofa } = require("../twofa-page");
+const { createStepUp, b32encode, b32decode, hotp, totpMatch } = require("../server/stepup");
+const { qrSvg, otpauthUri, renderTwofa } = require("../server/twofa-page");
 
 const KEY = Buffer.from("12345678901234567890"); // RFC 6238 SHA-1 test key
 const req = (login = "me@example.com", ip = "100.1.1.1", cookie = "") => ({ headers: { "tailscale-user-login": login, "x-forwarded-for": ip, cookie } });

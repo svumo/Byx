@@ -13,7 +13,7 @@ console the engine's address and per-launch secret; the shell keeps a connection
 |---|---|
 | `package.json` | the pinned Tauri CLI and the build scripts |
 | `setup/` | Byx Setup, the Windows installer new users download (`Byx-Setup.exe`), a small Tauri app of its own: see "Byx Setup (Windows)" |
-| `scripts/assemble.js` | makes `engine-dist/` (the engine's runtime files, production dependencies, no `.pdb`, the pre-stripped `.ts` cache from `prestrip.js`, `desktop-engine.json` with the node flags) and `node/` (the node running the script) |
+| `scripts/assemble.js` | makes `engine-dist/` (the engine's runtime files, production dependencies, no `.pdb`, the pre-stripped `.ts` cache from `server/prestrip.js`, `desktop-engine.json` with the node flags) and `node/` (the node running the script) |
 | `src-tauri/src/main.rs` | window (with the console's engine hand-off; on Windows its zoom follows the size of the screen it is on, maximized or not: a total with Windows' display scaling of 1.25 on a 2560x1440 screen, at most 1.75; the zoom is 1.25 there at 100% and 1 at 125%), tray, Quit and its question, start at login, the window's commands, single instance, native notifications |
 | `src-tauri/src/engine.rs` | spawning and supervising the engine |
 | `src-tauri/src/notify.rs` | the shell's own engine connection: WS ticket, `/ws`, `v2_notify` to native notifications, reconnecting after a restart; the running-chat count for Quit |

@@ -51,7 +51,7 @@ const key = (k: string): string => "<key>" + xmlEscape(k) + "</key>";
 export interface PlistInput {
   /** process.execPath: the node that runs Byx */
   node: string;
-  /** the folder that holds server.js */
+  /** the checkout folder (server/ is in it) */
   root: string;
   /** the home folder (HOME for the agent) */
   home: string;
@@ -86,7 +86,7 @@ export function plistText(i: PlistInput): string {
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-    "<!-- Byx: written by node start.js with the install-service option. Run that again after changing a setting, then launchctl bootout gui/UID/" + LABEL + " and launchctl bootstrap gui/UID with this file (launchd reads it only then). The uninstall-service option removes it. -->",
+    "<!-- Byx: written by npm run install-service. Run that again after changing a setting, then launchctl bootout gui/UID/" + LABEL + " and launchctl bootstrap gui/UID with this file (launchd reads it only then). npm run uninstall-service removes it. -->",
     '<plist version="1.0">',
     "<dict>",
     "  " + key("Label") + str("the label", LABEL),
@@ -94,7 +94,7 @@ export function plistText(i: PlistInput): string {
     "  <array>",
     "    " + str("the node path", i.node),
     ...(i.nodeArgs || []).map((a) => "    " + str("a node argument", a)),
-    "    " + str("the repo folder", path.posix.join(i.root, "server.js")),
+    "    " + str("the repo folder", path.posix.join(i.root, "server", "server.js")),
     "  </array>",
     "  " + key("WorkingDirectory") + str("the repo folder", i.root),
     "  " + key("EnvironmentVariables"),
@@ -125,7 +125,7 @@ export function nextStepsDarwin(o: { port: number; httpsPort: number; root: stri
     "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/" + LABEL + ".plist",
     "launchctl print gui/$(id -u)/" + LABEL + "        # look for  state = running",
     "tail -f ~/Library/Logs/byx/byx.log                 # the log; look for the SETUP REQUIRED line",
-    "node " + word(path.posix.join(o.root, "start.js")) + " --enrol   # set up the authenticator from this terminal (no browser needed)",
+    "node " + word(path.posix.join(o.root, "server", "start.js")) + " --enrol   # set up the authenticator from this terminal (no browser needed)",
     "tailscale serve --bg --https=" + o.httpsPort + " http://127.0.0.1:" + o.port,
   ];
 }

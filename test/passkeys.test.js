@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path"), crypto = require("crypto");
-const { createPasskeys, cborDecode } = require("../passkeys");
+const { createPasskeys, cborDecode } = require("../server/passkeys");
 const { SoftAuth, enc } = require("./softauth");
 
 const CTX = { rpId: "box.example.ts.net", origins: ["https://box.example.ts.net:8443"] }, ORIGIN = CTX.origins[0], WHO = "me@example.com|100.1.1.1";

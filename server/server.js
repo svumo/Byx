@@ -16,17 +16,17 @@ const { scanRoots, createProject } = require("./projects");
 const { isInside } = require("./paths");
 const { createServers } = require("./servers");
 const { readBody, sendJson, replyError, needPost } = require("./http-kit");
-const { createRouter } = require("./src/http/router.ts");      // the route table (src/http/router.ts)
-const { frontVersion } = require("./src/http/version.ts");     // the front-end's version, worked out once at startup
-const { hello: PROTOCOL_HELLO, clientTooOld, DEVICE_ROUTES } = require("./src/protocol.ts");      // the protocol level hello and the device routes
+const { createRouter } = require("../src/http/router.ts");      // the route table (src/http/router.ts)
+const { frontVersion } = require("../src/http/version.ts");     // the front-end's version, worked out once at startup
+const { hello: PROTOCOL_HELLO, clientTooOld, DEVICE_ROUTES } = require("../src/protocol.ts");      // the protocol level hello and the device routes
 
 // The profile (src/profile.ts): unset or "server" is a Server as always; "desktop" is Byx Desktop's engine; anything else refuses to start.
-const PROFILE = require("./src/profile.ts").profileOrExit(process.env);
+const PROFILE = require("../src/profile.ts").profileOrExit(process.env);
 // The desktop profile's startup contract with its shell (src/desktop/startup.ts): the per-launch secret is read and deleted from the environment first, before anything
 // could hand it on (kept in that module's memory for the local gate below, never logged); the Server's tailnet settings refuse the start; PORT=0 (or none) is a free port,
 // reported by the one "BYX_READY <port>" line on stdout once listening.
 const DESKTOP = PROFILE === "desktop";
-const STARTUP = require("./src/desktop/startup.ts");
+const STARTUP = require("../src/desktop/startup.ts");
 // The app origins the local gate accepts (BYX_UI_ORIGIN, local-auth.js) are checked here too, so a bad one is refused on stderr, before the log file takes stderr over.
 const UI_ORIGINS = DESKTOP ? (() => { try { STARTUP.takeLaunchSecret(process.env); STARTUP.refuseTailnet(process.env); return require("./local-auth").uiOrigins(process.env); } catch (e) { console.error("byx: " + e.message); process.exit(1); } })() : null;
 const PORT = (() => { try { return STARTUP.listenPort(process.env, PROFILE); } catch (e) { console.error("byx: " + e.message); process.exit(1); } })();      // a Server: +PORT || 8601, as always
@@ -38,12 +38,13 @@ if (!ALLOWED.length && !DESKTOP) { console.error("byx: BYX_ALLOWED is not set. S
 // Optional device allowlist (tailnet machine names, comma separated). Empty = any device signed in as an allowed login.
 // Connections are logged as "access <login> via <device>" so you can see the names to put here.
 const DEVICES = (process.env.BYX_DEVICES || "").split(",").map((s) => s.trim()).filter(Boolean);
-const PUB = path.join(__dirname, "public");
-const PLAT = require("./src/platform/index.ts");      // what differs per operating system (src/platform)
-const LOG = require("./src/lib/log.ts");               // "<time> <level> <scope>: message" on stdout / stderr (src/lib/log.ts)
+const REPO = path.join(__dirname, "..");      // the checkout folder: public/, data/ and scripts/ sit beside server/
+const PUB = path.join(REPO, "public");
+const PLAT = require("../src/platform/index.ts");      // what differs per operating system (src/platform)
+const LOG = require("../src/lib/log.ts");               // "<time> <level> <scope>: message" on stdout / stderr (src/lib/log.ts)
 // home (USERPROFILE on Windows, HOME elsewhere), projects root, data folder, and Byx's own things (DIRS.own: the home folder on a Server, the data folder on the desktop profile,
 // which refuses to start without BYX_DATA; src/platform/dirs.ts)
-const DIRS = (() => { try { return PLAT.defaultDirs(process.env, { root: __dirname }); } catch (e) { console.error("byx: " + e.message); process.exit(1); } })();
+const DIRS = (() => { try { return PLAT.defaultDirs(process.env, { root: REPO }); } catch (e) { console.error("byx: " + e.message); process.exit(1); } })();
 const OWN = DIRS.own;
 const HOME = DIRS.home;
 const clients = new Set();
@@ -59,14 +60,14 @@ const DATA = DIRS.data;
 // The desktop profile logs to <data>/logs/engine.log, rotated by size (5 x 5 MB, src/lib/rotating-log.ts). stdout carries nothing but the ready line (the shell reads it),
 // so everything printed there goes to the file only, and so does stderr once this is in place (a refusal before it still reaches stderr, for the shell to show). STDOUT is the real stdout, kept for the ready line.
 // Before the data folder is locked down, so a warning from that is in the file too (the file is made owner-only on its own, secure-file.js).
-const STDOUT = DESKTOP ? (() => { const RL = require("./src/lib/rotating-log.ts"), ENGINE_LOG = RL.createRotatingLog({ file: path.join(DATA, "logs", "engine.log"), createLocked: (f) => require("./secure-file").createLockedFile(f) }); const toStderr = RL.captureStream(process.stderr, ENGINE_LOG); return RL.captureStream(process.stdout, ENGINE_LOG, { fallback: toStderr }); })() : null;      // a line the log refuses goes to stderr, never ahead of the ready line
+const STDOUT = DESKTOP ? (() => { const RL = require("../src/lib/rotating-log.ts"), ENGINE_LOG = RL.createRotatingLog({ file: path.join(DATA, "logs", "engine.log"), createLocked: (f) => require("./secure-file").createLockedFile(f) }); const toStderr = RL.captureStream(process.stderr, ENGINE_LOG); return RL.captureStream(process.stdout, ENGINE_LOG, { fallback: toStderr }); })() : null;      // a line the log refuses goes to stderr, never ahead of the ready line
 // SG-6: the data folder (secrets, audit log, push keys, provider keys) is readable by its owner only, and so is everything created in it later (secure-file.js).
 try { fs.mkdirSync(DATA, { recursive: true }); require("./secure-file").lockDownDir(DATA); } catch (e) { console.error("byx: could not restrict the data folder to its owner (" + String(e.code || e.message).slice(0, 100) + "): secrets are still written one file at a time with owner-only permissions"); }
 // Under a service (src/service/profile.ts: systemd's INVOCATION_ID, or Byx's launchd agent's XPC_SERVICE_NAME).
-const SERVICE = require("./src/service/profile.ts");
+const SERVICE = require("../src/service/profile.ts");
 const UNDER_SERVICE = SERVICE.underService(process.env);
 // Byx's launchd agent: launchd never rotates ~/Library/Logs/byx/byx.log, so Byx does (copytruncate past 20 MB, at startup and every 30 minutes; src/service/logrotate.ts). Elsewhere: nothing.
-require("./src/service/logrotate.ts").startLogRotation({ env: process.env, home: HOME, secure: require("./secure-file"), log: (s) => console.log(s) });
+require("../src/service/logrotate.ts").startLogRotation({ env: process.env, home: HOME, secure: require("./secure-file"), log: (s) => console.log(s) });
 // Under a service, the server's own access check: can this node list the projects root? On macOS the privacy rules (TCC) can deny a launchd-run node what Terminal may read,
 // and the doctor (run in Terminal) cannot see that. A folder listing only, written to <data>/startup-checks.json (owner-only); the doctor reads it.
 if (UNDER_SERVICE) { const r = SERVICE.writeStartupChecks({ dataDir: DATA, root: DIRS.projects, secure: require("./secure-file") }); if (!r.check.ok) console.error("byx: the projects folder " + DIRS.projects + " cannot be listed (" + r.check.code + ")" + (r.check.code === "EPERM" ? ": macOS privacy settings deny it to this node; see docs/macos.md" : "")); }
@@ -126,7 +127,7 @@ const libScan = () => { if (Date.now() - libCache.at > 10000) libCache = { at: D
 // The list starts as the old single root: BYX_PROJECTS (then locked as the first folder), else the per-OS guess (src/platform/dirs.ts). Extra projects (repos picked
 // for a new chat outside every folder) are listed with them. "+" on Projects makes its new folder in the first folder (the guess when the list is empty).
 const FOLDERS = require("./project-folders").createProjectFolders({ file: path.join(DATA, "project-folders.json"), envRoot: process.env.BYX_PROJECTS || "",
-  guess: (() => { try { return PLAT.defaultDirs({ ...process.env, BYX_PROJECTS: "" }, { root: __dirname }).projects; } catch { return DIRS.projects; } })(), home: HOME, log: LOG.scoped("projects") });
+  guess: (() => { try { return PLAT.defaultDirs({ ...process.env, BYX_PROJECTS: "" }, { root: REPO }).projects; } catch { return DIRS.projects; } })(), home: HOME, log: LOG.scoped("projects") });
 const projectsRoot = () => FOLDERS.roots()[0] || DIRS.projects;
 const WT_ROOT = process.env.BYX_WT_ROOT || OWN.worktrees;      // Byx's own worktrees for chats (v2/terminal-bridge.js): its worktrees are never listed as projects, even inside the projects root
 const MCP_FILE = process.env.BYX_MCP || OWN.mcp;      // the MCP servers list (mcp.js): ~/.byx/mcp.json on a Server, <data>/mcp.json on the desktop profile
@@ -135,34 +136,34 @@ const projScan = () => { if (Date.now() - projCache.at > 5000) projCache = { at:
 // ---- Terminals: real interactive `claude` sessions in pseudo-terminals Byx owns (terminals.js; the v2 console is web/src/ui/termView.js).
 // Done-detection and replies come from Claude Code hooks, not screen scraping. New chats are made through the console's own v2_term_create message (v2/terminal-bridge.js).
 const { createTerminals } = require("./terminals");
-const { imagesDirOf } = require("./src/terminals/imagesDir.ts");      // chat images: <data>/term-images, the folder the bridge saves to (not the terminals' store folder)
+const { imagesDirOf } = require("../src/terminals/imagesDir.ts");      // chat images: <data>/term-images, the folder the bridge saves to (not the terminals' store folder)
 // The account table (accounts.js over src/accounts/store.ts) is one snapshot that Settings swaps whole. Nothing here keeps a copy of its lists: each user below
 // asks for them when it needs them (ACC.claudeIds(): the Claude config folders outside sessions are looked for on; ACC.chatIds(): the accounts a chat can be started on).
 ACC.subscribe((next, prev) => log("accounts: " + prev.ids.length + " -> " + next.ids.length + " (table " + next.version + ")"));
 // Providers added from Settings (v2/custom-providers.js): loaded before anything reads the account table.
-const CUSTOM = require("./v2/custom-providers").createCustomProviders({ file: path.join(DATA, "custom-providers.json"), audit, log: LOG.scoped("providers") });
+const CUSTOM = require("../v2/custom-providers").createCustomProviders({ file: path.join(DATA, "custom-providers.json"), audit, log: LOG.scoped("providers") });
 CUSTOM.load();
 const TERMS_DIR = DIRS.terminals;      // BYX_TERMINALS_DIR, else <data folder>/terminals (src/platform/dirs.ts)
 // Claude Code sessions somebody runs outside Byx on these accounts (outside-sessions.js): shown in Fleet as running, and a resume of the same conversation is refused while they run.
 const OUTSIDE = require("./outside-sessions").createOutside({ profiles: () => ACC.claudeIds().map((a) => ({ account: a, dir: ACC.configDir(a, HOME) })).filter((p) => p.dir), ownPids: () => later("terms").liveOwn().pids, ownSids: () => later("terms").liveOwn().sids, log: LOG.scoped("outside") });
 // The live browser (v2/livebrowser.js): a Chrome the terminals' agents drive through the byx-browser MCP server and the Browser tab shows. Its pages may never reach Byx itself.
 const BLOCKED_PORTS = [PORT];      // Byx's own port: the real one is added once listening (the desktop profile's PORT=0 is not a port)
-const LIVEBROWSER = require("./v2/livebrowser").createLiveBrowser({
+const LIVEBROWSER = require("../v2/livebrowser").createLiveBrowser({
   blockedPorts: BLOCKED_PORTS, blockedHosts: [process.env.BYX_HTTPS_ORIGIN ? (() => { try { return new URL(process.env.BYX_HTTPS_ORIGIN).hostname.toLowerCase(); } catch { return ""; } })() : ""].filter(Boolean),
   audit, log: LOG.scoped("browser"),
 });
 // A chat's address and key for it are in an owner-only file (file), rewritten once listening: a chat tmux kept alive across a restart then reaches this Byx (B13). Port 0 is no address yet.
-const TERMS = createTerminals({ browserMcp: (id, file) => LIVEBROWSER.mcpFor(id, { url: () => boundPort ? "http://127.0.0.1:" + boundPort : "", file, script: path.join(__dirname, "scripts", "browser-mcp.js") }), browserForget: (id) => LIVEBROWSER.forget(id), dataDir: TERMS_DIR, imagesDir: imagesDirOf(DATA), env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
+const TERMS = createTerminals({ browserMcp: (id, file) => LIVEBROWSER.mcpFor(id, { url: () => boundPort ? "http://127.0.0.1:" + boundPort : "", file, script: path.join(REPO, "scripts", "browser-mcp.js") }), browserForget: (id) => LIVEBROWSER.forget(id), dataDir: TERMS_DIR, imagesDir: imagesDirOf(DATA), env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
   sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; return r && r.kind === "api" ? [] : later("shared").mcpFlags(c.kind, c.id); },
   // Library > Credentials: at a chat's start and resume, the values of the credentials that apply to it with "Load into the chat's environment" on (v2/index.js credentialEnv)
   credentials: (t, x) => (built.v2 ? built.v2.credentialEnv(t, x) : null) });
 built.terms = TERMS;
 // Settings > Accounts (v2/account-store.js): add, rename and remove the logins of Claude Code, Copilot and Codex. Writes data/accounts.json, then rebuilds the table.
-const ACCOUNT_STORE = require("./v2/account-store").createAccountStore({ home: HOME, env: process.env, busy: (id) => TERMS.list().some((t) => t.account === id && t.live),
+const ACCOUNT_STORE = require("../v2/account-store").createAccountStore({ home: HOME, env: process.env, busy: (id) => TERMS.list().some((t) => t.account === id && t.live),
   tools: () => Object.fromEntries([["claude", "default"], ["copilot", "copilot"], ["codex", "codex"]].map(([k, a]) => { const r = TERMS.available(a); return [k, r.ok ? { found: true } : { found: false, error: String(r.error || "") }]; })),
   audit, log: LOG.scoped("accounts") });
 // Settings > Accounts > Share my setup (v2/shared-setup.js): one set of instructions, skills and MCP servers for every account; links for named items, launch flags for MCP. Writes data/shared-setup.json.
-const SHARED = require("./v2/shared-setup").createSharedSetup({ file: path.join(DATA, "shared-setup.json"), home: HOME, env: process.env, dataDir: TERMS_DIR, accounts: () => ACCOUNT_STORE.list(),
+const SHARED = require("../v2/shared-setup").createSharedSetup({ file: path.join(DATA, "shared-setup.json"), home: HOME, env: process.env, dataDir: TERMS_DIR, accounts: () => ACCOUNT_STORE.list(),
   dir: process.env.BYX_SHARED || OWN.shared, mcpFile: () => MCP_FILE, audit, log: LOG.scoped("shared-setup") });
 built.shared = SHARED;
 const CHAT = createChatStarter({ terms: TERMS, creatable: () => ACC.chatIds(), defaultAccount: () => ACC.defaultId(), log });   // starting a terminal chat from the console's /api/terminals/new
@@ -253,7 +254,7 @@ function handleTerminalsApi(req, res, url) {
 }
 // ---- Server usage (Settings > Server usage): the machine's load, from the platform's system reader (src/sysstats). An OS with no reader yet: supported=false, nothing runs.
 // It starts and stops with V2 below; the live 5 s sampling runs only while a page is watching.
-const SYS = require("./src/sysstats/sampler.ts").createSysStats({ reader: typeof PLAT.systemReader === "function" ? PLAT.systemReader() : undefined, terminals: TERMS, log: LOG.scoped("usage") });
+const SYS = require("../src/sysstats/sampler.ts").createSysStats({ reader: typeof PLAT.systemReader === "function" ? PLAT.systemReader() : undefined, terminals: TERMS, log: LOG.scoped("usage") });
 // ---- Sync, Byx Desktop's side (sync-desktop.js, spec 8): the Local sessions' records copied to the Linked Servers whose Sync is on, cleaned by sync-redact.js first.
 // The Sync tokens come from the shell over its own socket (shellClients below); the engine never holds the device key. The desktop profile only.
 const SHELL_TOKENS = DESKTOP ? require("./sync-desktop").createShellTokens({ send: (m) => bcastTo(shellClients, m) > 0 }) : null;
@@ -264,19 +265,19 @@ const syncSources = () => TERMS.list().map((i) => {
     createdAt: i.createdAt, lastActiveAt: i.lastActiveAt || 0, turns: i.turns, ended: !i.live && (i.status === "stopped" || i.status === "exited"), live: !!i.live };
 });
 const SYNC_OUT = DESKTOP ? require("./sync-desktop").createSyncOut({ dir: path.join(DATA, "sync-out"), sources: syncSources, tokens: SHELL_TOKENS, log: LOG.scoped("sync"),
-  deviceName: require("os").hostname(), engineVersion: require("./package.json").version, onStatus: (servers) => bcast({ type: "v2_sync_out", servers }) }) : null;
+  deviceName: require("os").hostname(), engineVersion: require("../package.json").version, onStatus: (servers) => bcast({ type: "v2_sync_out", servers }) }) : null;
 // a chat's state change is a reason to look (a turn that ended: at once); the console's own broadcasts are the one place every terminal's changes pass through
 const bcastV2 = SYNC_OUT ? (o) => { if (o && (o.type === "v2_term_state" || o.type === "v2_term_status")) SYNC_OUT.kick(o.type === "v2_term_state" && o.status !== "busy" && o.status !== "starting" ? "turn" : "state"); return bcast(o); } : bcast;
 const syncRecordOf = (id) => { const t = /^t\d{1,8}$/.test(id) ? TERMS.get(id) : null; return t && t.sid ? { cli: syncKind(t.account), sid: t.sid } : null; };      // "Also delete the copy on my Servers" (v2/sync-out.js)
 // ---- v2 console server pieces (v2/): attach model, skill discovery, per-person settings, push, files. Additive: nothing above depends on it.
-const V2 = require("./v2").createV2({
+const V2 = require("../v2").createV2({
   dataDir: DATA, termsDir: TERMS_DIR, home: HOME, projScan, bcast: bcastV2, bcastLogin, sendJson, writeAllowed, earlierHistory: EARLIERHIST,
   termAccounts: () => ACC.claudeIds(), createAccounts: () => ACC.chatIds(), defaultAccount: () => ACC.defaultId(),      // terminal bridge (uses `terminals` below) and web push
   terminals: TERMS, changelogFile: process.env.BYX_CHANGELOG || undefined,
   customProviders: CUSTOM,                                                               // Settings: providers added by the person (/api/v2/custom-providers)
   sharedSetup: SHARED,
   accountStore: ACCOUNT_STORE,                                                           // Settings: the logins of Claude Code, Copilot and Codex (/api/v2/logins)
-  clis: require("./src/desktop/clis.ts").createCliCheck(),              // which CLIs are on PATH (/api/v2/clis): Byx Desktop's first run, and New chat's "CLIs on this Server" list
+  clis: require("../src/desktop/clis.ts").createCliCheck(),              // which CLIs are on PATH (/api/v2/clis): Byx Desktop's first run, and New chat's "CLIs on this Server" list
   liveBrowser: LIVEBROWSER,                                                              // the Browser tab (v2_web_* ws messages)
   stepUp: STEP,                                                                          // the Security screen reads the second-factor state
   panic: PROFILE === "desktop" ? null : (o) => panicNow(o),                              // Security screen: "Cut off access" (v2/security.js); the desktop profile shows the audit log only
@@ -304,7 +305,7 @@ const VERSION = frontVersion(PUB);      // the front-end's version, once at star
 const sendList = (res, status, o) => { res.statusCode = status; res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Type", "application/json; charset=utf-8"); res.setHeader("X-Content-Type-Options", "nosniff"); return res.end(MASK.mask(JSON.stringify(o))); };
 // The protocol hello (src/protocol.ts): this engine's protocol level, the oldest client level it serves, the Byx version and its features. The same on /ws (its first message).
 // name (a Server only): its own name, the host name's first label, so a linked Byx Desktop labels it as the Server calls itself (lib/linkedServers.js helloName). An extra field, so no new level.
-const HELLO = { ...PROTOCOL_HELLO({ version: require("./package.json").version, features: PAIRED ? ["pairing", ...(SYNC_ENV_OFF ? [] : ["sync"])] : [] }), ...(PAIRED && String(PLAT.hostname() || "").split(".")[0] ? { name: String(PLAT.hostname()).split(".")[0].slice(0, 60) } : {}) };
+const HELLO = { ...PROTOCOL_HELLO({ version: require("../package.json").version, features: PAIRED ? ["pairing", ...(SYNC_ENV_OFF ? [] : ["sync"])] : [] }), ...(PAIRED && String(PLAT.hostname() || "").split(".")[0] ? { name: String(PLAT.hostname()).split(".")[0].slice(0, 60) } : {}) };
 const ROUTES = createRouter([
   { path: "/ver", handler: (req, res) => { res.setHeader("Cache-Control", "no-store"); res.end(VERSION); } },
   { path: "/api/hello", handler: (req, res) => sendJson(res, 200, { ok: true, ...HELLO }) },     // a Server: the allowed login only (a Desktop asks before it is paired; gate.js); desktop: the local gate
@@ -398,8 +399,8 @@ const server = http.createServer((req, res) => {
 });
 
 // The messages of both sockets, typed (src/protocol.ts): each one is checked for its type and basic shape before it is handed on. The frame caps stay written out here (the release gate reads them); protocol.ts names the same numbers.
-const PROTOCOL = require("./src/protocol.ts");
-const { wire } = require("./src/lib/wire.ts");      // a message that goes to several sockets is stringified once (src/lib/wire.ts)
+const PROTOCOL = require("../src/protocol.ts");
+const { wire } = require("../src/lib/wire.ts");      // a message that goes to several sockets is stringified once (src/lib/wire.ts)
 const wss = new WebSocketServer({ noServer: true, maxPayload: 12 << 20 });
 server.on("upgrade", (req, socket, head) => {
   const gate = GATE.checkUpgrade(req);                       // the same gate as HTTP (gate.js): /ws and /term-ws need identity + second factor + same-origin
@@ -477,7 +478,7 @@ server.listen(PORT, "127.0.0.1", () => {
   // SG-2: with no second factor the console is closed to everyone. This line (and only this line) says how to open the one door: the host's own browser, loopback, with this one-time token.
   if (GATE.setup.needed() && !DESKTOP) console.log("SETUP REQUIRED: the second factor is not set up, so Byx is closed. On THIS computer open  " + GATE.setup.url(boundPort) + "  (one-time address; it is not saved anywhere; restart Byx for a new one).");
   // A machine with no browser (a Linux server, a systemd service or Byx's launchd agent: src/service/profile.ts): the two other local ways in. Neither is a network path (SG-2).
-  if (GATE.setup.needed() && !DESKTOP && (UNDER_SERVICE || !PLAT.canOpenUrl)) console.log("No browser on this machine? In a terminal here run  node start.js --enrol  (a QR code in the terminal), or from your own computer run  ssh -L " + boundPort + ":127.0.0.1:" + boundPort + " <this machine>  and open the address above there.");
+  if (GATE.setup.needed() && !DESKTOP && (UNDER_SERVICE || !PLAT.canOpenUrl)) console.log("No browser on this machine? In a terminal here run  npm run enrol  (a QR code in the terminal), or from your own computer run  ssh -L " + boundPort + ":127.0.0.1:" + boundPort + " <this machine>  and open the address above there.");
   V2.start(); GATE.audit.attach((e) => V2.observeEvent(e));   // events from before this point (a start-up refusal, a passkey line) are handed over now, in order
   if (SYNC_OUT) SYNC_OUT.kick("start");      // Sync: whatever changed while the engine was not running
   if (DESKTOP) console.log("security: desktop profile, loopback + launch secret, origins " + LOCAL.origins.join(" "));
@@ -485,7 +486,7 @@ server.listen(PORT, "127.0.0.1", () => {
   if (STDOUT) STDOUT(STARTUP.readyLine(boundPort) + "\n");      // the desktop profile: the shell's one line, last, once everything above is up
 });
 // The panic switch (Security screen). In this process only: lock every unlocked device, stop every terminal, close every open connection.
-// It does NOT touch the network or the tailscale serve entries: that is on the host (SECURITY.md), and the screen's checklist says so.
+// It does NOT touch the network or the tailscale serve entries: that is on the host (.github/SECURITY.md), and the screen's checklist says so.
 // After it, Byx stays idle until it is restarted. Returns plain-language lines for the audit log.
 function panicNow() {
   const done = [];

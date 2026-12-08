@@ -60,8 +60,8 @@ test("a stream that throws does not break the caller", () => {
 });
 
 test("server.js logs through it: no hand-made timestamp closures are left", () => {
-  const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
-  assert.match(src, /require\("\.\/src\/lib\/log\.ts"\)/);
+  const src = fs.readFileSync(path.join(__dirname, "..", "server", "server.js"), "utf8");
+  assert.match(src, /require\("\.\.\/src\/lib\/log\.ts"\)/);
   assert.ok(!/new Date\(\)\.toISOString\(\) \+/.test(src), "every timestamp comes from src/lib/log.ts");
   for (const k of ["log", "info", "warn", "error", "debug", "scoped", "createLogger", "isJournal"]) assert.equal(typeof LOG[k], "function", k);
 });

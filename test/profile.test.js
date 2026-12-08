@@ -26,14 +26,14 @@ test("an unknown BYX_PROFILE: one byx: line on stderr and exit 1 from profileOrE
   assert.equal(profileOrExit({ BYX_PROFILE: "desktop" }, { err: (s) => said.push(s), exit }), "desktop"); assert.equal(profileOrExit({}, { exit }), "server");
   assert.throws(() => profileOrExit({ BYX_PROFILE: "bogus" }, { err: (s) => said.push(s), exit }), (e) => e.exitStub);
   assert.deepEqual(codes, [1]); assert.equal(said.length, 1); assert.match(said[0], /^byx: BYX_PROFILE="bogus" is not a profile .*Refusing to start\.$/);
-  const { supervise } = require("../supervise");
+  const { supervise } = require("../server/supervise");
   let spawned = 0; codes.length = 0;
   assert.throws(() => supervise({ env: { BYX_PROFILE: "Desktop" }, logFile: null, warn: () => {}, exit, spawn: () => { spawned++; throw new Error("no"); } }), (e) => e.exitStub);
   assert.deepEqual(codes, [1]); assert.equal(spawned, 0, "no server.js started (and restarted every 2 seconds) on a bad profile, even with a log file given");
   assert.throws(() => profileOrExit({ BYX_PROFILE: "x" }, { err: () => {}, exit: () => {} }), (e) => e.code === "bad_profile", "an exit that returns still lets nothing through");
   const root = path.join(__dirname, ".."), home = tmp(t);
   const env = { ...process.env, HOME: home, USERPROFILE: home, BYX_PROFILE: "bogus", BYX_ACCOUNTS_FILE: "" };
-  for (const [name, args] of [["supervise.js", ["supervise.js"]], ["accounts.js", ["-e", "require('./accounts').configure()"]]]) {
+  for (const [name, args] of [["supervise.js", ["server/supervise.js"]], ["accounts.js", ["-e", "require('./server/accounts').configure()"]]]) {
     const r = require("node:child_process").spawnSync(process.execPath, args, { cwd: root, env, encoding: "utf8", timeout: 20000 });
     assert.equal(r.status, 1, name + ": exit 1 (" + r.stderr + ")");
     assert.equal(r.stderr.trim().split("\n").length, 1, name + ": one line: " + r.stderr);
@@ -92,7 +92,7 @@ test("dirs, desktop profile: needs an absolute BYX_DATA, and everything Byx owns
 });
 
 test("Chrome profiles: a Server keeps the platform's folder; the desktop profile uses <data>/chrome-profiles; BYX_CHROME_DIR wins over both", (t) => {
-  const d = tmp(t), { baseDir } = require("../chrome-profile");
+  const d = tmp(t), { baseDir } = require("../server/chrome-profile");
   const keys = ["BYX_CHROME_DIR", "BYX_PROFILE", "BYX_DATA"], saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
   t.after(() => { for (const k of keys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
   for (const k of keys) delete process.env[k];
@@ -214,7 +214,7 @@ test("tmux on the desktop profile keeps its socket in <data>/tmux on Linux too; 
 });
 
 test("start.js refuses the desktop profile (it sets up a Server; Byx Desktop's app starts its engine) and never reaches --enrol", async () => {
-  const { run } = require("../start");
+  const { run } = require("../server/start");
   const errs = [], r = await run(["--enrol"], { env: { BYX_PROFILE: "desktop", BYX_DATA: path.join(os.tmpdir(), "nope") }, err: (s) => errs.push(s), out: () => {} });
   assert.equal(r.code, 1); assert.match(errs.join("\n"), /Refusing to start/);
   await assert.rejects(run([], { env: { BYX_PROFILE: "bogus" }, err: () => {}, out: () => {} }), (e) => e.code === "bad_profile");

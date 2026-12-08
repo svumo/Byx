@@ -1,5 +1,5 @@
 // The environment every terminal's program starts from. Each agent (agents/*.ts) takes this and drops what its own CLI must not see.
-import childEnv from "../../child-env.js";
+import childEnv from "../../server/child-env.js";
 import type { Env } from "../platform/types.ts";
 
 const { scrubEnv } = childEnv;

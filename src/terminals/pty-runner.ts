@@ -8,7 +8,7 @@
 // session and the agent's process group, detach() only lets go of it (Byx stopping or restarting), and reattach() picks a running one up again after a restart.
 // Windows: the ConPTY (src/platform conptyMode) is Windows' own from build 26100, else node-pty's conpty.dll, whose start-up query the engine answers (conpty.ts).
 import { createRequire } from "node:module";
-import MASK from "../../credential-mask.js";
+import MASK from "../../server/credential-mask.js";
 import * as PLAT from "../platform/index.ts";
 import SCREEN from "../../v2/screen.js";
 import { fail } from "./text.ts";

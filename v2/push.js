@@ -3,10 +3,10 @@
 // Contract: v2/terminal-bridge.README.md ("Web push"). The `web-push` package is only needed to SEND; it is loaded lazily so a host that
 // has not run `npm ci` yet still starts (push then reports available:false). A payload never contains transcript text.
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
-const { createRoutes } = require("../http-kit");
-const { writeSecretFile } = require("../secure-file");
+const { createRoutes } = require("../server/http-kit");
+const { writeSecretFile } = require("../server/secure-file");
 const { loginKey, NOTIFY_DEFAULTS } = require("./settings");
-const MASK = require("../credential-mask");      // Library > Credentials: a value Byx loaded never goes into a notification as it is
+const MASK = require("../server/credential-mask");      // Library > Credentials: a value Byx loaded never goes into a notification as it is
 
 const KIND_PREF = { needs_you: "needsYou", failed: "failed", review: "review", finished: "anyFinish", link: "needsYou" };      // link: a Byx Desktop asks to link (v2/security.js); it waits on you, so the "needs you" choice covers it (build choice)
 const DEDUPE_MS = 60000, MAX_SUBS_PER_LOGIN = 10;

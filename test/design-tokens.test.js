@@ -9,7 +9,7 @@ const ROOT = path.join(__dirname, "..");
 const V2_BUILD = path.join(ROOT, "public", "v2");
 const walk = (dir, out = []) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) { if (!["vendor", "fonts"].includes(e.name) && p !== V2_BUILD) walk(p, out); } else if (/\.(css|js|html)$/.test(e.name)) out.push(p); } return out; };
 const rel = (p) => path.relative(ROOT, p).replace(/\\/g, "/");
-const FILES = [...walk(path.join(ROOT, "public")), path.join(ROOT, "twofa-page.js"), path.join(ROOT, "unlock-page.js")];
+const FILES = [...walk(path.join(ROOT, "public")), path.join(ROOT, "server", "twofa-page.js"), path.join(ROOT, "server", "unlock-page.js")];
 const text = new Map(FILES.map((f) => [f, fs.readFileSync(f, "utf8")]));
 const isCss = (f) => f.endsWith(".css");
 
@@ -68,8 +68,8 @@ test("the one green appears only as --accent / --status-online in the tokens (no
 });
 
 test("pre-unlock pages only reference assets that are served before the second factor", () => {
-  const open = require("../gate").OPEN_BEFORE_UNLOCK;      // what the access gate lets through before the second factor (gate.js)
-  const { renderUnlock } = require("../unlock-page"), { renderTwofa } = require("../twofa-page");
+  const open = require("../server/gate").OPEN_BEFORE_UNLOCK;      // what the access gate lets through before the second factor (gate.js)
+  const { renderUnlock } = require("../server/unlock-page"), { renderTwofa } = require("../server/twofa-page");
   for (const html of [renderUnlock({ passkey: true }), renderUnlock({}), renderTwofa({ state: "off" })]) {
     const refs = [...html.matchAll(/(?:href|src)="(\/[^"?#]*)"/g)].map((r) => r[1]).filter((r) => r !== "/");
     for (const r of refs) if (!/^\/(2fa)$/.test(r)) assert.ok(open.test(r) || r === "/unlock", r + " must be open before unlock");
@@ -79,17 +79,17 @@ test("pre-unlock pages only reference assets that are served before the second f
 });
 
 test("the CSP of the security pages allows the stylesheet and font files they link to", () => {
-  const src = fs.readFileSync(path.join(ROOT, "server.js"), "utf8");
-  const page = [null, require("../gate").PAGE_CSP];          // the policy the gate sends with /unlock and /2fa (its header on a real response is checked in test/gate.test.js)
+  const src = fs.readFileSync(path.join(ROOT, "server", "server.js"), "utf8");
+  const page = [null, require("../server/gate").PAGE_CSP];          // the policy the gate sends with /unlock and /2fa (its header on a real response is checked in test/gate.test.js)
   assert.match(page[1], /style-src 'self'/, "/design/*.css is blocked without style-src 'self'");
   assert.match(page[1], /font-src 'self'/, "/fonts/*.woff2 is blocked without font-src");
   assert.match(page[1], /script-src 'self'/);
   assert.doesNotMatch(page[1], /unsafe-inline/, "the pages carry no inline style or script, so the policy can stay strict");
-  const app = require("../security-headers").appCsp("127.0.0.1:8601"); assert.ok(/font-src 'self'/.test(app) && /style-src 'self'/.test(app) && /ws:\/\/127\.0\.0\.1:8601/.test(app));
+  const app = require("../server/security-headers").appCsp("127.0.0.1:8601"); assert.ok(/font-src 'self'/.test(app) && /style-src 'self'/.test(app) && /ws:\/\/127\.0\.0\.1:8601/.test(app));
 });
 
 test("the unlock and 2fa pages load the token file before the page styles, carry no inline style, and the fonts exist", () => {
-  const { renderUnlock } = require("../unlock-page"), { renderTwofa } = require("../twofa-page");
+  const { renderUnlock } = require("../server/unlock-page"), { renderTwofa } = require("../server/twofa-page");
   for (const html of [renderUnlock({ passkey: true }), renderTwofa({ state: "off" })]) {
     const order = ["/design/tokens.css", "/design/pages.css"].map((h) => html.indexOf('href="' + h + '"'));
     assert.ok(order.every((i) => i > 0) && order[1] > order[0], "stylesheet order " + order);

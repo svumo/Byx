@@ -12,4 +12,8 @@ The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready
 
 ### Domain docs
 
-Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root, created when first needed. See `docs/agents/domain.md`.
+Single-context: `docs/GLOSSARY.md` and `docs/adr/`, created when first needed. See `docs/agents/domain.md`.
+
+## Layout
+
+The server code is in `server/`. The top-level `server.js` and `ts-hook.js` only load their namesakes there: installed services and Byx Desktop start Byx by those paths, so keep them.

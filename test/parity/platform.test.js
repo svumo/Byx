@@ -43,7 +43,7 @@ test("parity: the default data folder (no BYX_DATA, no <repo>/data) is the table
 });
 
 test("parity: a secret file ends up owner-only, through the table's mechanism (platform.secureFile)", (t) => {
-  const SF = require("../../secure-file");
+  const SF = require("../../server/secure-file");
   const d = tmp(t, "byx-par-sec-"), f = path.join(d, "secret.json"), tools = new Set();
   const opts = {
     execFileSync: (file, args, o) => { tools.add(path.basename(String(file)).toLowerCase().replace(/\.exe$/, "") + (args.includes("-N") ? " -N" : "")); return cp.execFileSync(file, args, o); },
@@ -57,7 +57,7 @@ test("parity: a secret file ends up owner-only, through the table's mechanism (p
 });
 
 test("parity: --install-service / --uninstall-service use the table's service manager (platform.service); nothing real is run", async (t) => {
-  const { run } = require("../../start");
+  const { run } = require("../../server/start");
   const home = tmp(t, "byx-par-svc-"), calls = [], out = [];
   // an installed service in the temp home (the unit or the plist), so that uninstall reaches the service manager; execFile is a fake, so nothing real runs
   for (const f of [path.join(home, ".config", "systemd", "user", "byx.service"), path.join(home, "Library", "LaunchAgents", "com.byx.server.plist")]) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, "test\n"); }

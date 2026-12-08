@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import cp from "node:child_process";
-import childEnv from "../../child-env.js";
+import childEnv from "../../server/child-env.js";
 import { findClaude } from "../terminals/agents/claude.ts";
 import { findCodex } from "../terminals/agents/codex.ts";
 import { findCopilot } from "../terminals/agents/copilot.ts";

@@ -76,7 +76,7 @@ test("router: a malformed table stops at startup", () => {
 });
 
 test("server.js answers HTTP from one route table, in the order the gate needs, and has no if-chain of paths left", () => {
-  const src = fs.readFileSync(path.join(ROOT, "server.js"), "utf8"), code = src.replace(/\/\/[^\n]*/g, "");
+  const src = fs.readFileSync(path.join(ROOT, "server", "server.js"), "utf8"), code = src.replace(/\/\/[^\n]*/g, "");
   const handler = /http\.createServer\(\(req, res\) => \{([\s\S]*?)\n\}\);/.exec(code)[1];
   const order = ["applySecurityHeaders(req, res)", "GATE.checkHttp(req)", "GATE.reply(res, gate)", "GATE.serve(req, res, gate)", 'gate.route === "browser-agent"', "ROUTES(req, res, gate.url)"].map((s) => handler.indexOf(s));
   assert.ok(order.every((i, k) => i >= 0 && (k === 0 || i > order[k - 1])), "headers, gate check, gate pages, browser agent, then the table: " + order);
@@ -88,7 +88,7 @@ test("server.js answers HTTP from one route table, in the order the gate needs, 
 });
 
 test("server.js: one shutdown handler per signal, and the singletons are not used before they are built", () => {
-  const code = fs.readFileSync(path.join(ROOT, "server.js"), "utf8").replace(/\/\/[^\n]*/g, "");
+  const code = fs.readFileSync(path.join(ROOT, "server", "server.js"), "utf8").replace(/\/\/[^\n]*/g, "");
   assert.equal((code.match(/"SIGINT"/g) || []).length, 1, "SIGINT is handled once"); assert.equal((code.match(/process\.on\("exit"/g) || []).length, 1, "one exit handler");
   assert.ok(!/V2\.record/.test(code), "the audit tap goes through built.v2, not a variable assigned further down");
   for (const name of ["V2", "SHARED", "TERMS", "ACCOUNT_STORE", "LIVEBROWSER", "OUTSIDE", "CUSTOM"]) {
@@ -99,7 +99,7 @@ test("server.js: one shutdown handler per signal, and the singletons are not use
 });
 
 test("server.js: the front-end version is worked out once at startup; nothing polls public/", () => {
-  const code = fs.readFileSync(path.join(ROOT, "server.js"), "utf8").replace(/\/\/[^\n]*/g, "");
+  const code = fs.readFileSync(path.join(ROOT, "server", "server.js"), "utf8").replace(/\/\/[^\n]*/g, "");
   assert.ok(!/setInterval/.test(code), "no timer in server.js"); assert.ok(!/mtimeMs/.test(code), "no file times read");
   assert.match(code, /const VERSION = frontVersion\(PUB\)/); assert.match(code, /type: "ver", v: VERSION/);
 });

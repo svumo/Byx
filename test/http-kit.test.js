@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("http");
 const { EventEmitter } = require("events");
-const { readBody, sendJson, replyError, statusOf } = require("../http-kit");
+const { readBody, sendJson, replyError, statusOf } = require("../server/http-kit");
 
 // A request double: emits the given chunks then "end" on the next tick.
 const fakeReq = (chunks, headers = {}) => { const r = new EventEmitter(); r.headers = headers; r.resume = () => {}; process.nextTick(() => { for (const c of chunks) r.emit("data", c); r.emit("end"); }); return r; };

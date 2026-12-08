@@ -105,7 +105,7 @@ test("createV2 with no profile (the regression line): Web Push as before, throug
 });
 
 test("server.js wires the desktop profile's pushSender to a v2_notify for the shell's own sockets only and takes the panic switch away; a Server keeps Web Push and panic", () => {
-  const src = read("server.js");
+  const src = read("server/server.js");
   assert.match(src, /pushSender: PROFILE === "desktop" \? \(_sub, payload\) => \{ if \(!bcastTo\(shellClients, \{ type: "v2_notify", \.\.\.JSON\.parse\(payload\) \}\)\) throw Object\.assign\(new Error\([^)]*\), \{ code: "no_window" \}\); \} : null/);
   assert.match(src, /const bcastTo = \(set, o\) => \{[^\n]*return n; \}/, "bcastTo says how many sockets it reached");
   assert.match(src, /if \(DESKTOP && GATE\.fromShell\(req\)\) \{ shellClients\.add\(ws\); ws\.on\("close", \(\) => shellClients\.delete\(ws\)\);/, "a /ws from the shell (no browser headers) is one of the shell's");
@@ -149,12 +149,12 @@ test("a running engine: the desktop profile's Security answer is the audit log o
 });
 
 test("SSH hosts: the API keeps its routes and stored keys, only the words change", (t) => {
-  const { createServers } = require("../servers");
+  const { createServers } = require("../server/servers");
   const dir = tmp(t); fs.writeFileSync(path.join(dir, "config"), "Host box\n  HostName 10.0.0.2\n");
   const s = createServers({ sshDir: dir, stub: "unused.js", log: () => {} });
   assert.match(s.addHost({ alias: "box", host: "h" }).error, /^An SSH host called box already exists$/);
   assert.equal(s.detail("nope").error, "unknown SSH host");
-  const srv = read("server.js"); for (const p of ["/api/servers", "/api/servers/detail", "/api/servers/add", "/api/servers/check"]) assert.ok(srv.includes('path: "' + p + '"'), p + " is still served");
+  const srv = read("server/server.js"); for (const p of ["/api/servers", "/api/servers/detail", "/api/servers/add", "/api/servers/check"]) assert.ok(srv.includes('path: "' + p + '"'), p + " is still served");
   assert.ok(read("web/src/lib/data.js").includes("/api/servers"), "the console still calls /api/servers");
   const sb = read("web/src/ui/sidebarServers.js");
   // R6 (spec 6.1): the section's title is now "Machines" (sidebarMachines.js LINKED_TITLE) on both profiles; its key stays "servers"

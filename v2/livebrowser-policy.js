@@ -11,7 +11,7 @@
 // is opened; private, link-local and tailnet ranges stay forbidden, and so do Byx's port and the debugging port.
 // Honest limit: DNS can answer differently when the browser asks than when we did (rebinding). Chrome reports the address it really connected to, and livebrowser.js checks that too
 // (remoteAddressRefusal) and drops the page, but the request itself has already been sent by then.
-const NET = require("../netguard");
+const NET = require("../server/netguard");
 
 const MAX_URL = 2000;
 

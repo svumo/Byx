@@ -5,8 +5,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
 const { EventEmitter } = require("events");
-const CRED = require("../credentials");
-const MASK = require("../credential-mask");
+const CRED = require("../server/credentials");
+const MASK = require("../server/credential-mask");
 const A = require("../v2/attachments");
 
 const POSIX = process.platform !== "win32";

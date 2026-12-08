@@ -1,16 +1,16 @@
 "use strict";
 // Pre-strips the engine's TypeScript (src/**/*.ts) to JavaScript ahead of time, so the server never loads Node's own type stripper (amaro, WebAssembly: about 22-35 MB of idle memory).
-//   node prestrip.js [--out <dir>]     build the cache (npm run build:ts); Desktop packaging runs it before it bundles the engine
-//   node prestrip.js --check           exit 1 when the cache is missing or older than a .ts file (prints which)
-//   node prestrip.js --args [--size]   print the node arguments that start the engine on the cache, as JSON (for a launcher such as the Desktop shell)
+//   node server/prestrip.js [--out <dir>]     build the cache (npm run build:ts); Desktop packaging runs it before it bundles the engine
+//   node server/prestrip.js --check           exit 1 when the cache is missing or older than a .ts file (prints which)
+//   node server/prestrip.js --args [--size]   print the node arguments that start the engine on the cache, as JSON (for a launcher such as the Desktop shell)
 // The cache: <dir>/src/x.js for every src/x.ts, and manifest.json { node, files: { "src/x.ts": { src, out } }, skipped: { "src/y.ts": src } } written last
-// (sha256 of the .ts and of its stripped copy; skipped: a .ts the stripper refused, so it is not rebuilt for at every start). <dir> is BYX_TS_CACHE, else build/ts here.
-// ts-hook.js (node --require ./ts-hook.js server.js) serves a cached file only while the .ts and the copy both still have their hashes in the manifest; any other .ts loads the normal
+// (sha256 of the .ts and of its stripped copy; skipped: a .ts the stripper refused, so it is not rebuilt for at every start). <dir> is BYX_TS_CACHE, else build/ts in the checkout folder.
+// ts-hook.js (node --require ./server/ts-hook.js server/server.js) serves a cached file only while the .ts and the copy both still have their hashes in the manifest; any other .ts loads the normal
 // way (Node strips it), so a stale or broken cache costs memory, never correctness. Strip mode, as Node itself runs .ts: types become spaces, so lines and columns stay put.
 // Nothing here loads the stripper unless build() runs, and ts-hook.js runs that in a child node.
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 
-const ROOT = __dirname;
+const ROOT = path.join(__dirname, "..");      // the checkout folder: src/ and build/ts are in it, this file is in server/
 /** The V8 flags for a small idle footprint (Desktop opts in; a Server can with BYX_SIZE_FLAGS=1): about 4 MB less RSS on top of the cache. Not --jitless (slower xterm parsing). */
 const SIZE_FLAGS = Object.freeze(["--optimize-for-size", "--max-semi-space-size=1"]);
 const MANIFEST = "manifest.json";
@@ -136,7 +136,7 @@ function installHook({ root = ROOT, env = process.env, spawnSync = require("chil
   const cache = cacheDir(env, root);
   let manifest = readManifest(cache), rebuilt = false;
   if (!manifest || staleFiles(root, manifest).length || brokenCopies(cache, manifest).length) {
-    const r = spawnSync(process.execPath, [path.join(root, "prestrip.js"), "--out", cache], { cwd: root, env, stdio: ["ignore", "ignore", "pipe"], timeout: 60000, windowsHide: true });
+    const r = spawnSync(process.execPath, [path.join(root, "server", "prestrip.js"), "--out", cache], { cwd: root, env, stdio: ["ignore", "ignore", "pipe"], timeout: 60000, windowsHide: true });
     rebuilt = true; manifest = readManifest(cache);
     if (r.status !== 0) warn("byx: could not rebuild the pre-stripped TypeScript in " + cache + " (" + String((r.error && r.error.code) || (r.stderr && r.stderr.toString().trim().split("\n").pop()) || "exit " + r.status).slice(0, 160) + "); the files it does not match load the normal way");
   }
@@ -144,14 +144,14 @@ function installHook({ root = ROOT, env = process.env, spawnSync = require("chil
   let told = false;
   const onStale = (rel, why) => { if (told) return; told = true;
     warn(why === "unsafe" ? "byx: not using the pre-stripped copy of " + rel + ": it, or a folder above it in " + cache + ", is not this user's alone, so Node strips it (delete " + cache + " and it is rebuilt)"
-      : "byx: the pre-stripped TypeScript does not match " + rel + ", so Node strips it (node prestrip.js rebuilds the cache)"); };
+      : "byx: the pre-stripped TypeScript does not match " + rel + ", so Node strips it (npm run build:ts rebuilds the cache)"); };
   if (manifest) register({ load: makeLoad({ root, cache, manifest, onStale }) });
   return { cache, rebuilt, active: !!manifest };
 }
 
 /** The node arguments before server.js: the size flags and/or the hook. */
 function engineArgs({ prestrip = false, size = false, root = ROOT } = {}) {
-  return [...(size ? SIZE_FLAGS : []), ...(prestrip ? ["--require", path.join(root, "ts-hook.js")] : [])];
+  return [...(size ? SIZE_FLAGS : []), ...(prestrip ? ["--require", path.join(root, "server", "ts-hook.js")] : [])];
 }
 /** A Server's switches: the cache and the hook are on unless BYX_PRESTRIP=0 (a stale or unusable cache falls back to normal loading, file by file); the V8 flags only with
  *  BYX_SIZE_FLAGS=1. Exactly "0" / "1", like the other switches (BYX_TMUX). */

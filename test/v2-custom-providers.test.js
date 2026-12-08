@@ -2,7 +2,7 @@
 // nowhere else), how it becomes an account that starts a Claude Code terminal, and the page-side helpers. No network: a fake fetch.
 const test = require("node:test"), assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
-const ACC = require("../accounts");
+const ACC = require("../server/accounts");
 const { createCustomProviders, clean, checkUrl, PRESETS } = require("../v2/custom-providers");
 const TERM = require("../v2/term-ops");
 let F, M, A;
@@ -125,7 +125,7 @@ test("page side: a provider's account is keyed api:<id>, its model list is its o
 
 test("wiring: the routes (list, save, remove, test) sit behind needPost and are audited, the chat starters read the account table each time (nothing is patched in place), and the form is one persistent element under the cards", () => {
   const rd = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
-  const idx = rd("v2/index.js"), srv = rd("server.js"), prov = rd("web/src/ui/providers.js");
+  const idx = rd("v2/index.js"), srv = rd("server/server.js"), prov = rd("web/src/ui/providers.js");
   assert.match(idx, /api\.get\("\/api\/v2\/custom-providers"/); assert.match(idx, /api\.post\("\/api\/v2\/custom-providers"/); assert.match(idx, /op === "save"[\s\S]*op === "remove"[\s\S]*op === "test"/);
   assert.match(srv, /creatable: \(\) => ACC\.chatIds\(\)/); assert.match(srv, /createAccounts: \(\) => ACC\.chatIds\(\)/); assert.ok(srv.includes("customProviders: CUSTOM") && srv.includes("CUSTOM.load()"));
   assert.ok(!/TERM_CREATE|\.splice\(/.test(srv), "no shared copy of the list is spliced");

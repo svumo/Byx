@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path");
-const ACC = require("../accounts");
+const ACC = require("../server/accounts");
 const { createAccountStore, markInstalled } = require("../v2/account-store");
 const { startServer } = require("./helpers/server");
 

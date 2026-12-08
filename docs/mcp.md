@@ -8,4 +8,4 @@ The MCP list on the Library page shows the servers you have defined, what each o
 - Secrets do not belong in the file. Use `${NAME}` references; the page shows only the names and whether each is set in the server's environment, never a value. An http server can use `headersHelper` (a command that prints the headers) so no token is stored at all.
 - Servers are never taken from Claude Code's own `~/.claude.json` (Settings → Accounts reads only the signed-in email from it, see accounts.md).
 
-Code: `mcp.js`, `web/src/lib/mcpView.js`. Route: `GET /api/v2/mcp`.
+Code: `server/mcp.js`, `web/src/lib/mcpView.js`. Route: `GET /api/v2/mcp`.

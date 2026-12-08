@@ -1,30 +1,30 @@
 "use strict";
 // npm start: the whole install. git clone, npm install, npm start.
-//   node start.js                 first run: a short wizard (checks, one config file); every run: checks, then the server under the supervisor (restarts it if it exits)
-//   node start.js --yes           no questions: defaults, the detected Tailscale login, and BYX_* / PORT from the environment (also what happens with no terminal)
-//   node start.js --reconfigure   run the wizard again (the saved answers are the defaults)
-//   node start.js --doctor        print the checks only (npm run doctor); on Linux and macOS also the server-profile checks (src/service/doctor.ts)
-//   node start.js --install-service    Linux: write the systemd user unit and ~/.config/byx/env; macOS: the launchd agent ~/Library/LaunchAgents/com.byx.server.plist and its log;
+//   node server/start.js                 first run: a short wizard (checks, one config file); every run: checks, then the server under the supervisor (restarts it if it exits)
+//   node server/start.js --yes           no questions: defaults, the detected Tailscale login, and BYX_* / PORT from the environment (also what happens with no terminal)
+//   node server/start.js --reconfigure   run the wizard again (the saved answers are the defaults)
+//   node server/start.js --doctor        print the checks only (npm run doctor); on Linux and macOS also the server-profile checks (src/service/doctor.ts)
+//   node server/start.js --install-service    Linux: write the systemd user unit and ~/.config/byx/env; macOS: the launchd agent ~/Library/LaunchAgents/com.byx.server.plist and its log;
 //                                      then print the next steps (src/service/install.ts; npm run install-service)
-//   node start.js --uninstall-service  Linux and macOS: stop and remove that service (the data folder and the authenticator stay)
-//   node start.js --enrol [--reset]    set up the authenticator from this terminal: a QR drawn here, then the first code (src/enrol.ts; for a machine with no browser)
+//   node server/start.js --uninstall-service  Linux and macOS: stop and remove that service (the data folder and the authenticator stay)
+//   node server/start.js --enrol [--reset]    set up the authenticator from this terminal: a QR drawn here, then the first code (src/enrol.ts; for a machine with no browser)
 // Config is <data folder>/config.json (BYX_DATA, else src/platform/dirs.ts), written owner-only through secure-file.js. It holds no secret: the allowed login(s), an optional device allowlist, the port, the
 // projects folder and the https name. Environment variables ALWAYS win over it (a variable that is set and not empty). The server itself still refuses to start with no allowed login.
 // Everything outside this machine's own files is run with execFile (no shell): claude --version, tailscale status --json, and, only after an explicit y, tailscale serve and explorer.exe.
 // Nothing is ever started or changed on the tailnet without a typed y (the default is always No).
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process"), readline = require("readline");
-const { forPlatform, resolveDirs } = require("./src/platform/index.ts");
-const { profileOf } = require("./src/profile.ts");      // unset / server / desktop; anything else throws, and run()'s caller prints it
-const { installService, uninstallService } = require("./src/service/install.ts");      // Linux server profile: the systemd user unit (src/service)
-const { linuxChecks, darwinChecks } = require("./src/service/doctor.ts");
-const { servicePaths } = require("./src/service/systemd.ts");
-const { agentPaths } = require("./src/service/launchd.ts");      // macOS server profile: the launchd user agent
-const { underService, underLaunchd } = require("./src/service/profile.ts");
+const { forPlatform, resolveDirs } = require("../src/platform/index.ts");
+const { profileOf } = require("../src/profile.ts");      // unset / server / desktop; anything else throws, and run()'s caller prints it
+const { installService, uninstallService } = require("../src/service/install.ts");      // Linux server profile: the systemd user unit (src/service)
+const { linuxChecks, darwinChecks } = require("../src/service/doctor.ts");
+const { servicePaths } = require("../src/service/systemd.ts");
+const { agentPaths } = require("../src/service/launchd.ts");      // macOS server profile: the launchd user agent
+const { underService, underLaunchd } = require("../src/service/profile.ts");
 const { engineArgs, optsFromEnv } = require("./prestrip");      // BYX_PRESTRIP / BYX_SIZE_FLAGS: the service starts server.js on the pre-stripped TypeScript, with the V8 size flags
-const { PACKAGES } = require("./src/desktop/clis.ts");      // the npm package each CLI ships as
-const { enrol } = require("./src/enrol.ts");      // the authenticator from a terminal, for a machine with no browser      // what differs per operating system (src/platform); start.js asks for the one its deps name, so a test can be any OS
+const { PACKAGES } = require("../src/desktop/clis.ts");      // the npm package each CLI ships as
+const { enrol } = require("../src/enrol.ts");      // the authenticator from a terminal, for a machine with no browser      // what differs per operating system (src/platform); start.js asks for the one its deps name, so a test can be any OS
 
-const ROOT = __dirname;
+const ROOT = path.join(__dirname, "..");      // the checkout folder: node_modules, public/, data/, and the service's working folder
 const MIN_NODE = 24, DEFAULT_PORT = 8601, HTTPS_PORT = 8443;
 const CLAUDE_HELP = "Install Claude Code from https://docs.claude.com/en/docs/claude-code/setup (for example: npm install -g @anthropic-ai/claude-code), run claude once to sign in, then restart. If it is installed somewhere unusual, set BYX_CLAUDE_BIN to its full path.";
 // The one-time second-factor setup address the server prints. Only this exact loopback shape is ever opened in a browser.
@@ -227,7 +227,7 @@ async function run(argv, over = {}) {
     return { code };
   }
   if (args.uninstall) { if (serviceOs("--uninstall-service")) return { code: 2 }; return { code: await uninstallService(serviceDeps(d)) }; }
-  const version = (() => { try { return require("./package.json").version; } catch { return ""; } })();
+  const version = (() => { try { return require("../package.json").version; } catch { return ""; } })();
   say("Byx " + version + (args.doctor ? " - checks" : args.install ? " - install the service" : ""));
   if (args.install && serviceOs("--install-service")) return { code: 2 };
   const checks = await runChecks(d);

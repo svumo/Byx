@@ -4,9 +4,9 @@
 import cp from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import codexEvents from "../../../codex-events.js";
-import CS from "../../../codex-session.js";
-import jsonlTail from "../../../jsonl-tail.js";
+import codexEvents from "../../../server/codex-events.js";
+import CS from "../../../server/codex-session.js";
+import jsonlTail from "../../../server/jsonl-tail.js";
 import * as PLAT from "../../platform/index.ts";
 import type { Env } from "../../platform/types.ts";
 import { CLAUDE_ONLY_MODEL, emptyStats } from "./types.ts";

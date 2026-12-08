@@ -2,7 +2,7 @@
 import cp from "node:child_process";
 import path from "node:path";
 import os from "node:os";
-import childEnv from "../../child-env.js";
+import childEnv from "../../server/child-env.js";
 import type { Env, Platform, PlatformName, StartTimeReader } from "./types.ts";
 
 const { scrubEnv } = childEnv;

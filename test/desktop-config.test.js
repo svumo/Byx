@@ -189,9 +189,9 @@ test("the .deb names a real Maintainer, not the 'github' Tauri takes from the id
 });
 
 test("packaging pre-strips the engine and starts it with the hook and the size flags (prestrip.js is the one list of flags)", () => {
-  const P = require("../prestrip");
+  const P = require("../server/prestrip");
   const A = require("../desktop/scripts/assemble");
-  for (const f of ["prestrip.js", "ts-hook.js", "server.js", "src/profile.ts", "public/v2/index.html"]) assert.ok(A.keep(f), f + " is bundled");
+  for (const f of ["server/prestrip.js", "server/ts-hook.js", "server/server.js", "ts-hook.js", "server.js", "src/profile.ts", "public/v2/index.html"]) assert.ok(A.keep(f), f + " is bundled");
   for (const f of ["test/x.test.js", "web/src/main.js", "desktop/scripts/assemble.js", "docs/SETTINGS.md"]) assert.ok(!A.keep(f), f + " is not");
   assert.deepEqual(A.engineConfig(P), { nodeArgs: [...P.SIZE_FLAGS], hook: "ts-hook.js" });
   const m = /pub const SIZE_FLAGS: \[&str; 2\] = \[([^\]]*)\]/.exec(rust("policy.rs"));
@@ -200,7 +200,7 @@ test("packaging pre-strips the engine and starts it with the hook and the size f
 });
 
 test("the shell's own connection sends this platform's app origin, one the engine's local gate accepts", () => {
-  const { platformOrigins } = require("../local-auth");
+  const { platformOrigins } = require("../server/local-auth");
   const src = rust("policy.rs");
   const m = /if cfg!\(windows\) \{ "([^"]+)" \} else \{ "([^"]+)" \}/.exec(src);
   assert.ok(m, "app_origin in policy.rs");
@@ -261,7 +261,7 @@ test("only the shell's Quit sends the quit line; any other app exit is a bare EO
 });
 
 test("a chat's BROWSER and its marker reach the chat's CLI; only the relayed form opens a page in the running shell", () => {
-  const { scrubEnv } = require("../child-env");
+  const { scrubEnv } = require("../server/child-env");
   const marker = rust("policy.rs").match(/pub const CHAT_MARKER: &str = "([^"]+)"/)[1];
   // child-env.js drops BYX_ names from a chat's environment: the marker must survive it, or every chat's sign-in page opens a Byx window instead
   const env = scrubEnv({ BROWSER: "C:\\PROGRA~1\\BYXDES~1\\byx.exe", [marker]: "1", BYX_LAUNCH_SECRET: "x" });

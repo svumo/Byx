@@ -6,8 +6,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process"), crypto = require("crypto");
-const CRED = require("../credentials");
-const MASK = require("../credential-mask");
+const CRED = require("../server/credentials");
+const MASK = require("../server/credential-mask");
 
 const ROOT = path.join(__dirname, "..");
 const POSIX = process.platform !== "win32";
@@ -40,7 +40,7 @@ function setup(t, { tmux }) {
   const logs = [];
   const LOG = require("../src/lib/log.ts").createLogger({ out: { write: (s) => logs.push(s) }, err: { write: (s) => logs.push(s) }, env: {} });
   const log = LOG.scoped("terminals");
-  const { createTerminals } = require("../terminals");
+  const { createTerminals } = require("../server/terminals");
   const T = createTerminals({ dataDir: path.join(data, "terminals"), env, log, pollMs: 50, ...(tmux ? {} : { tmux: false }),
     credentials: () => CRED.resolveForChat(store.list(), ["gh", "gone"], { env, log }) });
   const tmuxEnv = { ...process.env, TMUX_TMPDIR: tmpdir || "" }; delete tmuxEnv.TMUX;
@@ -80,7 +80,7 @@ async function checkChat(s, { tmux }) {
     assert.deepEqual(fs.readdirSync(path.join(s.data, "terminals")).filter((f) => /\.launch\.|\.cred\./.test(f)), [], "the launch file and the hand-over socket are gone");
   }
   // what Byx sends and shows: Sync, a socket message, the chat's items, a notification
-  const SR = require("../sync-redact");
+  const SR = require("../server/sync-redact");
   const line = SR.cleanLine(JSON.stringify({ type: "user", message: { role: "user", content: "here: " + s.VALUE } }));
   assert.ok(!line.line.includes(s.VALUE) && line.line.includes("[credential gh]")); assert.equal(line.hits.credential, 1);
   assert.ok(SR.recheckLine(JSON.stringify({ type: "x", text: s.VALUE })).line.includes("[credential gh]"), "the Server's own check masks it too");

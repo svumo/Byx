@@ -11,7 +11,7 @@ test("the in-console mark, the page mark and the shipped SVG files all draw the 
   for (const f of ["public/brand/byx-mark.svg", "public/brand/byx-app-icon.svg", "public/icon.svg"]) assert.deepEqual(pathsOf(rd(f)), want, f);
   const js = rd("web/src/lib/brand.js");
   assert.ok(want.every((p) => js.includes(p)), "web/src/lib/brand.js has the shapes");
-  assert.deepEqual(pathsOf(require("../brand-svg").MARK_SVG), want);
+  assert.deepEqual(pathsOf(require("../server/brand-svg").MARK_SVG), want);
 });
 
 test("the in-console mark takes its colours from the theme tokens, never from a fixed colour", () => {
@@ -27,10 +27,10 @@ test("the mark is shown beside New session, on the new-chat screen and on the pa
   assert.match(rd("web/src/ui/sidebar.js"), /sb-toprow[\s\S]{0,400}sb-brand[\s\S]{0,200}mark\([\s\S]{0,400}sb-new/, "the mark comes first in the row: left of New session");
   // R17: Settings (ui/settings.js) follows the concept's #prefs, which has no brand block; the version moves to Settings › Updates (R18).
   assert.match(rd("web/src/ui/newChat.js"), /class: "hero" \}, lockup\(46\)/);
-  const { renderUnlock } = require("../unlock-page"), { renderTwofa } = require("../twofa-page");
+  const { renderUnlock } = require("../server/unlock-page"), { renderTwofa } = require("../server/twofa-page");
   const u = renderUnlock({});
   assert.ok(u.includes('class="brandmark"') && u.indexOf("brandmark") < u.indexOf("<h1>"));
-  assert.match(rd("twofa-page.js"), /MARK_IMG/); assert.doesNotMatch(renderTwofa({ state: "off" }), /<svg/, "the Security page stays free of inline svg (its tests guard the QR)");
+  assert.match(rd("server/twofa-page.js"), /MARK_IMG/); assert.doesNotMatch(renderTwofa({ state: "off" }), /<svg/, "the Security page stays free of inline svg (its tests guard the QR)");
   assert.equal(typeof renderTwofa, "function");
 });
 

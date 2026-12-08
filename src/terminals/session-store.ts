@@ -2,7 +2,7 @@
 // when Byx stopped comes back as "stopped" and can be resumed.
 import fs from "node:fs";
 import path from "node:path";
-import jsonlTail from "../../jsonl-tail.js";
+import jsonlTail from "../../server/jsonl-tail.js";
 import type { Term } from "./types.ts";
 
 const { createTail } = jsonlTail;
