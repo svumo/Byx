@@ -303,21 +303,26 @@ function createGate(o) {
           if (!o.ok) return sendJson(res, o.reason === "locked" ? 429 : 409, { ok: false, error: o.reason === "locked" ? waitMsg(o.retryMs) : "No passkey can be asked for here." });
           return sendJson(res, 200, { ok: true, ...o.options });
         }
-        if (pathname === "/api/passkey/reg-options") {
-          if (lk > 0) return sendJson(res, 429, { ok: false, error: waitMsg(lk) });
-          // Only registrationOptions mints the challenge register() takes, so asking here covers both.
+        // Adding OR removing a passkey changes who can sign in, so both take the same fresh check (a code from the authenticator, or a passkey you already have).
+        // Removing was open to any unlocked browser: one left with someone could take the owner's passkeys away (threat model T2).
+        // Sending neither is the page finding out what to ask for, not a failed attempt.
+        const fresh = () => {
+          if (lk > 0) { sendJson(res, 429, { ok: false, error: waitMsg(lk) }); return false; }
           const totp = step.needsFreshCode(), has = passkeys.enabled();
-          if (totp || has) {
-            const code = totp ? String(m.code || "") : "";
-            // Sending neither is the page finding out what to ask for, not a failed attempt.
-            if (!code && !(has && m.passkey)) return sendJson(res, 403, { ok: false, needsPasskey: has, error: !totp ? "Confirm with one of your passkeys first." : has ? "Enter a fresh code from your authenticator app, or confirm with one of your passkeys." : "Enter a fresh code from your authenticator app first." });
-            const c = code ? step.confirm(req, code) : step.confirmPasskey(req, m.passkey, "enrol");
-            if (!c.ok) { blocked(req, "fresh"); return sendJson(res, c.reason === "locked" ? 429 : 403, { ok: false, error: c.reason === "locked" ? waitMsg(c.retryMs) : !code ? "That passkey was not accepted. Try again." : c.reason === "replay" ? "That code was already used. Wait for the next one and try again." : "That code is not right." }); }
-          }
+          if (!totp && !has) return true;
+          const code = totp ? String(m.code || "") : "";
+          if (!code && !(has && m.passkey)) { sendJson(res, 403, { ok: false, needsPasskey: has, error: !totp ? "Confirm with one of your passkeys first." : has ? "Enter a fresh code from your authenticator app, or confirm with one of your passkeys." : "Enter a fresh code from your authenticator app first." }); return false; }
+          const c = code ? step.confirm(req, code) : step.confirmPasskey(req, m.passkey, "enrol");
+          if (!c.ok) { blocked(req, "fresh"); sendJson(res, c.reason === "locked" ? 429 : 403, { ok: false, error: c.reason === "locked" ? waitMsg(c.retryMs) : !code ? "That passkey was not accepted. Try again." : c.reason === "replay" ? "That code was already used. Wait for the next one and try again." : "That code is not right." }); return false; }
+          return true;
+        };
+        if (pathname === "/api/passkey/reg-options") {
+          // Only registrationOptions mints the challenge register() takes, so asking here covers both.
+          if (!fresh()) return;
           return sendJson(res, 200, { ok: true, ...passkeys.registrationOptions(who, ctx) });
         }
         if (pathname === "/api/passkey/register") { if (lk > 0) return sendJson(res, 429, { ok: false, error: waitMsg(lk) }); const r = passkeys.register(who, m, ctx); res.setHeader("Set-Cookie", step.issue(req, secure)); return sendJson(res, 200, { ok: true, name: r.name }); }
-        if (pathname === "/api/passkey/remove") { passkeys.remove(String(m.id || ""), who); const c = step.issue(req, secure); if (c) res.setHeader("Set-Cookie", c); return sendJson(res, 200, { ok: true }); }
+        if (pathname === "/api/passkey/remove") { if (!fresh()) return; passkeys.remove(String(m.id || ""), who); const c = step.issue(req, secure); if (c) res.setHeader("Set-Cookie", c); return sendJson(res, 200, { ok: true }); }
       } catch (e) { return sendJson(res, 400, { ok: false, error: String(e.message || e).slice(0, 160) }); }
       return sendJson(res, 404, { ok: false, error: "unknown" });
     }, (e) => replyError(res, e));

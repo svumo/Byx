@@ -46,7 +46,11 @@
     const id = btn.dataset.id;
     if (!armed.get(id)) { armed.set(id, setTimeout(() => { armed.delete(id); btn.textContent = "Remove"; }, 4000)); btn.textContent = "Tap again to remove"; return; }
     clearTimeout(armed.get(id)); armed.delete(id);
-    await post("/api/passkey/remove", { id }); location.reload();
+    // Removing takes the same fresh check as adding (gate.js): the code box, or a passkey you already have.
+    const codeEl = document.getElementById("pk-code"), code = codeEl ? codeEl.value.trim() : "";
+    try { await post("/api/passkey/remove", code ? { id, code } : { id }); }
+    catch (e) { if (!e.needsPasskey) throw e; await post("/api/passkey/remove", { id, passkey: await confirmEnrol() }); }
+    location.reload();
   }
 
   const buttons = [...document.querySelectorAll("[data-passkey]")];

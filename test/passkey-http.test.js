@@ -80,9 +80,12 @@ test("passkeys end to end", async (t) => {
   const c3 = cookieOf(reg2); assert.equal((await raw(port, "GET", "/api/servers", { cookie: c3 })).status, 200);
 
   // remove both: the authenticator is still there, so the console is still locked (SG-2: removing the last passkey never opens it)
-  assert.equal((await api(port, "/api/passkey/remove", { id: "nope" }, await as(c3))).status, 400);
-  const rm1 = await api(port, "/api/passkey/remove", { id: key.id }, await as(c3)); assert.equal(rm1.status, 200, JSON.stringify(rm1.json));      // (the server's reason, e.g. a store that could not be saved)
-  const rm2 = await api(port, "/api/passkey/remove", { id: key2.id }, await as(cookieOf(rm1))); assert.equal(rm2.status, 200, JSON.stringify(rm2.json));
+  // removing takes the same fresh check as adding (threat model T2): here a passkey that is still registered confirms it
+  const removeWith = async (id, cookie, k) => api(port, "/api/passkey/remove", { id, passkey: k.get((await api(port, "/api/passkey/enrol-options", {}, await as(cookie))).json, ORIGIN) }, await as(cookie));
+  const unconfirmed = await api(port, "/api/passkey/remove", { id: key.id }, await as(c3)); assert.equal(unconfirmed.status, 403, "an unlocked browser alone cannot remove a passkey"); assert.equal(unconfirmed.json.needsPasskey, true);
+  assert.equal((await removeWith("nope", c3, key2)).status, 400);
+  const rm1 = await removeWith(key.id, c3, key2); assert.equal(rm1.status, 200, JSON.stringify(rm1.json));      // (the server's reason, e.g. a store that could not be saved)
+  const rm2 = await removeWith(key2.id, cookieOf(rm1), key2); assert.equal(rm2.status, 200, JSON.stringify(rm2.json));
   assert.equal((await raw(port, "GET", "/", { accept: "text/html" })).status, 303, "no passkey left: still locked by the authenticator");
   assert.equal(JSON.parse((await raw(port, "GET", "/api/stepup")).body).methods.passkey, false);
   assert.equal(fs.existsSync(pkFile), false);
