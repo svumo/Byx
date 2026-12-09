@@ -69,7 +69,7 @@ You need **Node.js 24** or newer and Tailscale, signed in on the Server and on t
 ```
 git clone https://github.com/svumo/Byx.git
 cd Byx
-npm install
+npm ci
 npm start
 ```
 

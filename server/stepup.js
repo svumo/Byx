@@ -95,7 +95,7 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
   // Panic switch: every cookie issued up to now stops working (a cookie's issue time is its expiry minus the lifetime). Kept in a file so a restart does not undo it.
   const revFile = file + ".revoked";
   let revokedAt = 0; try { revokedAt = Number(fs.readFileSync(revFile, "utf8")) || 0; } catch { /* never revoked */ }
-  function revokeAll() { revokedAt = now(); try { fs.writeFileSync(revFile, String(revokedAt)); } catch (e) { log("step-up: could not save the revocation time: " + e.message); } log("step-up: every unlocked device was locked (revoke all)"); emit({ type: "revoke_all" }); return revokedAt; }
+  function revokeAll() { revokedAt = now(); try { writeSecretFile(revFile, String(revokedAt)); } catch (e) { log("step-up: could not save the revocation time: " + e.message); } log("step-up: every unlocked device was locked (revoke all)"); emit({ type: "revoke_all" }); return revokedAt; }
   const expiryOf = (req) => { const m = /(?:^|;\s*)byx_step=(\d+)\.([\w-]+)/.exec(String(req.headers.cookie || "")); return m ? Number(m[1]) : 0; };
   function valid(req) {
     const { active } = load(); if (active === undefined && !passkeys.enabled()) return allowOff; // no factor configured: nobody is unlocked (SG-2); only a unit test may say otherwise
