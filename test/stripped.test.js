@@ -67,7 +67,9 @@ const TEXT_RULES = [
   ["Byx Desktop described as unreleased", (f) => f === "docs/COMPLIANCE.md", /^#+ .*\(planned\)|planned Byx Desktop|has \*\*not\*\* been released/im],
   ["a link to the old Desktop heading", (f) => /\.md$/.test(f), /#byx-desktop-planned/],
   // anywhere but the tests (and the changelog's one line about where Byx came from)
-  ["a private repo", (f) => outside(f) && f !== "CHANGELOG.md", /private (codebase|(source )?repo\b)|source repo (stays|is) private|byx-priv|pi-web/i],
+  ["a private repo", (f) => outside(f) && f !== "CHANGELOG.md", /private (codebase|(source )?repo\b)|source repo (stays|is) private|byx-priv/i],
+  // The README tells where Byx started (pi-web); nowhere else names it.
+  ["the old app name", (f) => outside(f) && f !== "CHANGELOG.md" && f !== "README.md", /pi-web/i],
   ["a private module named", (f) => outside(f) && CODE.test(f), /wfprojects|termsession|terminal-(move|guard)|term-(guard|swap)|(deploy|panic)\.ps1|usage guard|quick change|tasks (inbox|lane)|\bworkflow\//i],
 ];
 
