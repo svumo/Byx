@@ -22,13 +22,14 @@ const { createChangelog } = require("./changelog");           // What's new page
 const { createSecurity } = require("./security");              // Security screen: audit log, lock now, panic switch
 const { createClaudeMemory } = require("./claude-memory");
 const { markInstalled } = require("./account-store");      // GET /api/v2/accounts: a Copilot or Codex account whose CLI is not on this machine is marked, so New chat leaves it out      // Memory screen: a store of Claude memory notes (a git repo of notes, outside this folder), see v2/claude-memory.js
+const { createBypass } = require("./bypass");                                // Byx Desktop's "Allow Bypass perms" switch
 const { createSynced } = require("./synced");                                // Fleet > Synced from devices: the read-only records paired Byx Desktops sent (sync-store.js)
 const { createSyncOutRoutes } = require("./sync-out");                       // Byx Desktop: the per-Server Sync choice and state (sync-desktop.js)
 const { createServerUsage } = require("./server-usage");                    // Settings > Server usage (src/sysstats): GET /api/v2/server-usage and the v2_server_usage_sub ws message
 const MCPS = require("../server/mcp");                                 // Library > MCP: the servers listed in one JSON file (read-only)
 const CRED = require("../server/credentials");                         // Library > Credentials: references into a password manager, never values (credentials.js)
 
-function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, credentials = null, deviceScope = () => "", changelogFile = path.join(__dirname, "..", "changelog.json") }) {
+function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, projScan, bcast: bcastRaw, bcastLogin = () => 0, sendJson, writeAllowed, earlierHistory = null, log = () => {}, terminals = null, liveBrowser = null, customProviders = null, accountStore = null, clis = null, sharedSetup = null, termAccounts, createAccounts = undefined, defaultAccount, pushSender = null, stepUp = null, panic = null, pairing = null, synced = null, syncAccept = null, syncOut = null, bypass = null, memoryDir = undefined, mcpFile = undefined, worktreeRoot = undefined, sysStats = null, credentials = null, deviceScope = () => "", changelogFile = path.join(__dirname, "..", "changelog.json") }) {
   const changelog = createChangelog({ file: changelogFile });
   let security = null;                                            // the Security screen's audit log (v2/security.js), created below once readJson exists
   const bcast = bcastRaw;
@@ -79,6 +80,8 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
   security = createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf, panic, pairing, auditOnly: isDesktop(process.env), log, bcast, push });      // bcast, push: a link request's banner and notification      // desktop: the audit log only (no lock, no panic: Quit stops everything)
   const syncOutView = syncOut ? createSyncOutRoutes({ out: syncOut.out, recordOf: syncOut.recordOf, sendJson, needPost, readJson }) : null;
   if (synced) syncedView = createSynced({ store: synced, accept: syncAccept, pairing, sendJson, needPost, readJson, loginOf, bridge: () => bridge, log });
+
+  const bypassView = createBypass({ bypass, allowed: () => !!terminals && terminals.allowBypass === true, sendJson, needPost, readJson, loginOf, bridge: () => bridge, bcast });
 
   // ---- Claude memory (v2/claude-memory.js): browse and edit the memory store. BYX_MEMORY overrides the folder (default ~/byx-memory, outside the app's own folder).
   const claudeMemory = createClaudeMemory({ dir: memoryDir || process.env.BYX_MEMORY || path.join(home, "byx-memory"), sendJson, needPost, readJson, loginOf, log, audit: (e) => { try { security.record(e); } catch { /* the audit tap must never break an edit */ } } });
@@ -243,6 +246,7 @@ function createV2({ dataDir, termsDir = process.env.BYX_TERMINALS_DIR, home, pro
     if (claudeMemory.matches(p)) return claudeMemory.handleApi(req, res, url);
     if (syncedView && syncedView.matches(p)) return syncedView.handleApi(req, res, url);
     if (syncOutView && syncOutView.matches(p)) return syncOutView.handleApi(req, res, url);
+    if (bypassView.matches(p)) return bypassView.handleApi(req, res, url);
     if (files.matches(p)) return files.handleApi(req, res, url, { sendJson });       // read-only file explorer: before the bridge, which would answer any /api/v2/term/ path
     try {
       if (p.startsWith("/api/v2/push/")) return await push.handleApi(req, res, url, { readJson, needPost, loginOf, sendJson });   // D2

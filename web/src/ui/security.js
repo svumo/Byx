@@ -2,18 +2,18 @@
 //   Sign-in and security: Web console: the second factors (passkeys, authenticator app: managed on /2fa), Lock now (this browser), the paired desktop apps (approve a
 //     request with a fresh authenticator code, revoke one in two steps). Byx Desktop: the explanation (it has no sign-in of its own; that lives on the Server), and
 //     when linked "Manage on the Server", which opens that Server's own Sign-in and security in the browser.
-//   Approvals and audit: the counts (Waiting for you, Decided today, Running here), the audit log, and on the Web console the panic switch: "Cut off access…" asks
+//   Approvals and audit: on Byx Desktop the "Allow Bypass perms" switch (GET/POST /api/v2/bypass); the counts (Waiting for you, Decided today, Running here), the audit log, and on the Web console the panic switch: "Cut off access…" asks
 //     for the words and a fresh authenticator code (step two), then the result block "Access cut off." with what was done and the checklist.
 // Real sources only: GET /api/v2/security (unlock, audit, checklist, devices), POST /api/v2/security/lock and /panic, and /devices/approve, /deny and /revoke.
 // Approving a Byx Desktop needs a fresh authenticator code or a passkey (the server checks either; the page never knows the answer, so Approve is always enabled); Revoke needs none. Byx Desktop's engine answers { profile: "desktop", audit, about }.
 // Text from the server (logins, device names, audit lines) goes in as text nodes only.
 import { byxText } from "../lib/brand.js";
-import { card, item, callout, picker } from "../components.js";
+import { card, item, callout, picker, switchEl } from "../components.js";
 import { h, clear, put } from "../lib/dom.js";
 import { getJson, postJson } from "../lib/socket.js";
 import { openExternal } from "../lib/firstRun.js";
 import { getOptions, assertionJson, passkeySupported, passkeyError } from "../lib/passkeyConfirm.js";
-import { clock, unlockText, aboutText, confirmOk, headState, approveText, deviceText, needsReconfirm, approvalCounts, auditLines, factorRows, CONFIRM_WORDS, RES_COLOR, RES_TEXT } from "../lib/securityData.js";
+import { clock, unlockText, aboutText, confirmOk, headState, approveText, deviceText, needsReconfirm, approvalCounts, auditLines, factorRows, bypassRow, loadBypass, saveBypass, BYPASS_LABEL, CONFIRM_WORDS, RES_COLOR, RES_TEXT } from "../lib/securityData.js";
 
 /**
  * mode: "server" (the Web console) | "desktop". links(): the desktop app's Linked Servers ({ name, origin, state }), for "Manage on the Server".
@@ -25,6 +25,7 @@ export function createSecurity({ mode = "server", links = () => [], on = () => f
   const approveCode = new Map();      // request id -> the code typed so far (a refresh must not wipe it)
   const approveScope = new Map();     // request id -> "full" | "read" picked on its card (the same)
   let revoking = "", devErr = "";
+  let bypass = null, bypassErr = "", bypassBusy = false;      // Byx Desktop only
   const open = new Set();             // which of the two sections is on screen: the data is loaded (and refreshed every 30 s) only while one is
 
   const signEl = h("div", { class: "set-sec sc", "aria-label": "Sign-in and security" });
@@ -35,8 +36,9 @@ export function createSecurity({ mode = "server", links = () => [], on = () => f
   const auditOnly = () => desktop || !!(data && data.profile === "desktop");
   async function load() {
     if (loading) return; loading = true;
-    const s = await getJson("/api/v2/security");
+    const [s, b] = await Promise.all([getJson("/api/v2/security"), desktop && !bypassBusy ? loadBypass(getJson) : null]);
     loading = false;
+    if (b && b.ok) bypass = b;
     if (s && s.ok) { data = s; err = ""; } else err = data ? "Could not refresh. Showing what was loaded." : "Could not load the security data from the server.";
     draw();
   }
@@ -139,6 +141,20 @@ export function createSecurity({ mode = "server", links = () => [], on = () => f
   }
 
   // ---- Approvals and audit
+  async function setBypass(v) {
+    if (bypassBusy) return; bypassBusy = true; bypassErr = "";      // no redraw yet: the switch already shows the new position
+    const r = await saveBypass(postJson, v);
+    bypassBusy = false;
+    if (r && r.ok) bypass = r; else bypassErr = (r && r.error) || "Could not change it.";
+    draw(); load();      // the audit log has a new line
+  }
+  function drawBypass() {
+    const row = bypassRow(bypass); if (!row) return null;
+    const sw = switchEl({ checked: row.checked, label: BYPASS_LABEL, onChange: setBypass });
+    if (row.disabled || bypassBusy) { sw.disabled = true; sw.setAttribute("aria-disabled", "true"); }
+    const sub = row.notes.length ? h("span", { class: "sc-bypass-notes" }, ...row.notes.map((n) => h("span", null, n))) : null;
+    return h("div", { class: "sc-bypass", title: row.title || null }, card([item(BYPASS_LABEL, sub, sw)], { list: true }), errLine(bypassErr));
+  }
   const auditRow = (e) => h("div", { class: "sc-line" }, h("span", { class: "mono" }, clock(e.at)),
     h("span", { class: "sc-what" }, e.what, e.who ? h("small", null, " · " + e.who) : null),
     RES_TEXT[e.res] ? h("span", { class: "sc-res", style: { color: RES_COLOR[e.res] || "var(--tx3)" } }, RES_TEXT[e.res]) : h("span"));
@@ -184,7 +200,7 @@ export function createSecurity({ mode = "server", links = () => [], on = () => f
     if (!data) { put(apprEl, h("div", { class: "grp" }, head, h("p", { class: "set-p" }, err || "Loading…"))); return; }
     const lines = auditLines(data.audit, on);
     drawSum();
-    put(apprEl, h("div", { class: "grp" }, head, sumEl,
+    put(apprEl, h("div", { class: "grp" }, head, sumEl, drawBypass(),
       h("div", { class: "card sc-det" }, h("div", { class: "sc-dh" }, h("b", null, "Audit log"), data.about ? h("small", { class: "mono" }, aboutText(data.about)) : null),
         lines.length ? h("div", { class: "sc-audit" }, ...lines.map(auditRow)) : h("p", { class: "set-p" }, "Nothing logged yet.")),
       done || asking ? null : errLine(err),

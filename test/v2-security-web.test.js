@@ -46,6 +46,16 @@ test("paired devices: the approval question, the device line, the re-confirm mar
   assert.match(ui, /\/api\/v2\/security\/devices\//); assert.match(ui, /deviceCall\("approve", \{ id: p\.id, code:/); assert.match(ui, /deviceCall\("revoke"/);
 });
 
+test("Allow Bypass perms row: hidden unless the engine offers it; off, on with the warning and the restart note, and locked by BYX_ALLOW_BYPASS", async () => {
+  const { bypassRow, BYPASS_WARNING, BYPASS_RESTART_NOTE } = await lib();
+  assert.equal(bypassRow(null), null); assert.equal(bypassRow({ ok: false }), null); assert.equal(bypassRow({ ok: true, on: true, env: true, available: false }), null, "a Server");
+  assert.deepEqual(bypassRow({ ok: true, on: false, env: false, available: true }), { checked: false, disabled: false, title: "", notes: [] });
+  assert.deepEqual(bypassRow({ ok: true, on: true, env: false, available: true }), { checked: true, disabled: false, title: "", notes: [BYPASS_WARNING, BYPASS_RESTART_NOTE] });
+  assert.deepEqual(bypassRow({ ok: true, on: true, env: true, available: true }), { checked: true, disabled: true, title: "BYX_ALLOW_BYPASS is set, so it decides", notes: [BYPASS_WARNING, BYPASS_RESTART_NOTE] });
+  assert.equal(BYPASS_WARNING, "Chats can then run any command or edit any file without asking. Only use it in folders you trust.");
+  assert.equal(BYPASS_RESTART_NOTE, "New chats get it. Running chats get it when they restart; picking Bypass perms on a chat restarts it.");
+});
+
 test("the confirm words are exact (case and spaces aside)", async () => {
   const { confirmOk, CONFIRM_WORDS } = await lib();
   assert.equal(CONFIRM_WORDS, "cut off access"); assert.equal(confirmOk(" Cut Off Access "), true);

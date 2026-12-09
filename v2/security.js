@@ -133,6 +133,10 @@ function createSecurity({ dataDir, stepUp, sendJson, needPost, readJson, loginOf
       case "passkey_removed": return record({ kind: "setup", what: "Passkey removed (" + (+e.count || 0) + " left)", who: loginOfIdent(e.ident), res: "ok" });
       case "device": return deviceEvent(e);
       case "sync": return syncEvent(e);
+      case "terminals": {      // Byx Desktop's "Allow Bypass perms" switch (server/bypass-switch.js)
+        const what = { bypass_on: "Bypass perms allowed", bypass_off: "Bypass perms turned off" }[e.action];
+        return what ? record({ kind: "terminals", what, who: ONE(e.by, 80) || "you", res: "ok" }) : null;
+      }
       case "blocked": {
         // e.verified: the gate vouches for who this is (gate.js), so it keeps its own window however many invented callers arrive.
         const why = Object.hasOwn(BLOCKED_WHAT, e.why) ? e.why : "identity", who = limiter.admit(ONE(e.who, 80) || "unknown", why, e.verified === true);

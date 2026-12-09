@@ -2,7 +2,7 @@
 //
 // Opt-in behaviours (both OFF unless the host sets them; read by terminals.js, see its header):
 //   BYX_AUTO_TRUST=1    press Enter on Claude Code's "Do you trust this folder?" dialog for a folder Byx itself listed
-//   BYX_ALLOW_BYPASS=1  start terminals with --allow-dangerously-skip-permissions and offer the bypassPermissions mode in the picker
+//   BYX_ALLOW_BYPASS=1  start terminals with --allow-dangerously-skip-permissions and offer the bypassPermissions mode in the picker (Byx Desktop: also Settings > Approvals and audit > Allow Bypass perms)
 require("./secure-file").ownerOnlyProcess();      // SG-6, before anything else: umask 077 (every file and folder Byx makes is its owner's only) and no data folder of another user
 const http = require("http"), fs = require("fs"), path = require("path");
 const { WebSocketServer } = require("ws");
@@ -152,8 +152,11 @@ const LIVEBROWSER = require("../v2/livebrowser").createLiveBrowser({
   blockedPorts: BLOCKED_PORTS, blockedHosts: [process.env.BYX_HTTPS_ORIGIN ? (() => { try { return new URL(process.env.BYX_HTTPS_ORIGIN).hostname.toLowerCase(); } catch { return ""; } })() : ""].filter(Boolean),
   audit, log: LOG.scoped("browser"),
 });
+// Byx Desktop's "Allow Bypass perms" switch (bypass-switch.js, <data>/bypass.json, off by default; its changes go to the audit log). A Server has none: BYX_ALLOW_BYPASS=1 there.
+const BYPASS = PROFILE === "desktop" ? require("./bypass-switch").createBypassSwitch({ file: path.join(DATA, "bypass.json"), env: process.env.BYX_ALLOW_BYPASS, onEvent: (e) => GATE.audit.emit(e), log: LOG.scoped("bypass") }) : null;
 // A chat's address and key for it are in an owner-only file (file), rewritten once listening: a chat tmux kept alive across a restart then reaches this Byx (B13). Port 0 is no address yet.
 const TERMS = createTerminals({ browserMcp: (id, file) => LIVEBROWSER.mcpFor(id, { url: () => boundPort ? "http://127.0.0.1:" + boundPort : "", file, script: path.join(REPO, "scripts", "browser-mcp.js") }), browserForget: (id) => LIVEBROWSER.forget(id), dataDir: TERMS_DIR, imagesDir: imagesDirOf(DATA), env: process.env, log: LOG.scoped("terminals"), outside: OUTSIDE, audit,
+  allowBypassFn: BYPASS ? BYPASS.on : undefined,
   sharedArgs: (c) => { const r = c.account ? ACC.get(c.account) : null; return r && r.kind === "api" ? [] : later("shared").mcpFlags(c.kind, c.id); },
   // Library > Credentials: at a chat's start and resume, the values of the credentials that apply to it with "Load into the chat's environment" on (v2/index.js credentialEnv)
   credentials: (t, x) => (built.v2 ? built.v2.credentialEnv(t, x) : null) });
@@ -283,6 +286,7 @@ const V2 = require("../v2").createV2({
   panic: PROFILE === "desktop" ? null : (o) => panicNow(o),                              // Security screen: "Cut off access" (v2/security.js); the desktop profile shows the audit log only
   pairing: PAIRED,                                                                       // Security screen: paired devices, approve (a fresh code) and revoke; null on the desktop profile
   syncOut: SYNC_OUT ? { out: SYNC_OUT, recordOf: syncRecordOf } : null,               // Byx Desktop: Settings and the Servers rows read and change the Sync choice (v2/sync-out.js)
+  bypass: BYPASS,                                                                        // Settings > Approvals and audit: "Allow Bypass perms" (v2/bypass.js); null on a Server
   synced: SYNC, syncAccept: SYNC_ACCEPT,                                                                   // Fleet: "Synced from devices", the read-only records and "Continue here in a new chat" (v2/synced.js); null on the desktop profile
   // Notifications: a Server sends Web Push (v2/push.js); the desktop profile has none and tells the connected window instead, which shows a native notification.
   // No window connected (closed to the tray, or reconnecting): it throws, so push.js does not count it as told and a repeat is not held back as a duplicate.
