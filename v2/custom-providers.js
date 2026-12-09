@@ -7,7 +7,7 @@
 // Keys live in <data>/custom-providers.json (owner-only file, written atomically), are only ever sent to the provider's own endpoint, and are never returned, logged or put in an
 // error. Services that only speak the OpenAI protocol cannot be used directly (Claude Code cannot talk to them). There is deliberately no preset for a proxy on this machine.
 // A provider never sees another account's login: it is its own account, and a chat started on it stays on it.
-const fs = require("fs"), path = require("path");
+const fs = require("fs"), path = require("path"), https = require("https"), http = require("http");
 const ACC = require("../server/accounts");
 const { writeSecretFile } = require("../server/secure-file");
 const NET = require("../server/netguard");      // SG-10: the same forbidden-address list the live browser uses (SG-7)
@@ -59,6 +59,13 @@ function clean(input, old, lenient = false, accounts = ACC) {      // lenient (T
   if (!sonnet && !lenient) throw bad("pick at least one model (use Test and load models, or type its name)");
   const models = { haiku: model(m.haiku) || sonnet, sonnet, opus: model(m.opus) || sonnet };
   const sent = typeof input.key === "string" ? input.key.trim() : "";
+  // The saved key goes only to the host it was typed for (threat model T6): moving the endpoint or the model list to another host needs the key typed again.
+  // (A row read back from the file has no old URLs to compare, so this only applies to an edit.)
+  if (!sent && old && old.key && old.baseUrl) {
+    const hostOf = (u) => { try { return new URL(u).host.toLowerCase(); } catch { return ""; } };
+    const was = new Set([hostOf(old.baseUrl), old.modelsUrl ? hostOf(old.modelsUrl) : ""].filter(Boolean));
+    if ([baseUrl, modelsUrl].filter(Boolean).some((u) => !was.has(hostOf(u)))) throw bad("the address changed to another host: paste the key again, so a saved key is only ever sent where you typed it");
+  }
   const key = sent || (old && old.key) || "";
   if (!KEY.test(key)) throw bad(sent ? "that key has characters or a length a key does not" : "paste the provider's API key");
   return { id, label, preset, baseUrl, modelsUrl, models, modelList: list, color: old ? old.color : null, key };
@@ -70,7 +77,27 @@ const publicRow = (r) => ({ id: r.id, label: r.label, preset: r.preset, baseUrl:
 const rowOf = (r, getKey) => ({ id: r.id, kind: "api", label: r.label, color: r.color, default: false, models: r.models, modelList: r.modelList,
   terminal: { dir: path.join(".byx", "providers", r.id), baseUrl: r.baseUrl, getKey: () => getKey(r.id), models: { ...r.models, fable: r.models.opus } } });
 
-function createCustomProviders({ file, accounts = ACC, fetchFn = (typeof fetch === "function" ? fetch : null), lookup = undefined, audit = () => {}, onChange = () => {}, log = () => {} } = {}) {
+/** A GET that connects ONLY to `pin` (addresses netguard already approved), so DNS cannot answer one thing to the check and another to the call (rebinding, threat model T6).
+ *  Same shape as fetch for what test() reads: { status, ok, json() }. No redirects (a 3xx is an error, like redirect: "error"). TLS still checks the certificate for the real host name. */
+function pinnedFetch(url, init = {}) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url), pin = (init.pin || []).filter(Boolean); if (!pin.length) return reject(new Error("no vetted address"));
+    const lookup = (host, opts, cb) => { const a = pin[0], family = a.includes(":") ? 6 : 4; if (opts && opts.all) cb(null, [{ address: a, family }]); else cb(null, a, family); };
+    const lib = u.protocol === "https:" ? https : http;
+    const req = lib.request(u, { method: "GET", headers: init.headers || {}, lookup, signal: init.signal, timeout: 12000 }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400) { res.resume(); return reject(new Error("redirect refused")); }
+      let body = "", size = 0;
+      res.setEncoding("utf8");
+      res.on("data", (d) => { size += d.length; if (size > 4 << 20) { req.destroy(new Error("too big")); return; } body += d; });
+      res.on("end", () => resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300, json: async () => JSON.parse(body) }));
+    });
+    req.on("timeout", () => req.destroy(Object.assign(new Error("timeout"), { name: "TimeoutError" })));
+    req.on("error", (e) => reject(init.signal && init.signal.aborted ? Object.assign(new Error("timeout"), { name: "TimeoutError" }) : e));
+    req.end();
+  });
+}
+
+function createCustomProviders({ file, accounts = ACC, fetchFn = pinnedFetch, lookup = undefined, audit = () => {}, onChange = () => {}, log = () => {} } = {}) {
   let rows = [];
   const find = (id) => rows.find((r) => r.id === id) || null;
   const apply = () => { accounts.setExtra(rows.map((r) => rowOf(r, (id) => (find(id) || {}).key || null))); try { onChange(); } catch (e) { log("custom providers: onChange failed: " + e.message); } };
@@ -87,12 +114,13 @@ function createCustomProviders({ file, accounts = ACC, fetchFn = (typeof fetch =
   }
   const list = () => rows.map(publicRow);
   /** DNS check of the endpoint and the model-list address: every address the name gives must be public. Returns "" or a plain sentence. Never includes the key. */
-  async function vetEndpoints(input) {
+  async function vetEndpoints(input, pins = null) {
     for (const [field, what] of [["baseUrl", "the endpoint"], ["modelsUrl", "the model list address"]]) {
       const raw = str(input && input[field], 300); if (!raw) continue;
       let host; try { host = new URL(raw).hostname; } catch { return what + " is not a valid address"; }
       const r = await NET.inspectHost(host, { allowLoopback: allowLoopback(), lookup });
       if (r.reason) return what + " is not an address a provider can be at (" + r.reason + ")";
+      if (pins) pins[field] = r.addresses;      // what the call may connect to (pinnedFetch)
     }
     return "";
   }
@@ -121,9 +149,10 @@ function createCustomProviders({ file, accounts = ACC, fetchFn = (typeof fetch =
     let c; try { c = clean(input, find(str(input && input.id, 24).toLowerCase()), true, accounts); } catch (e) { return { ok: false, error: e.message }; }
     if (!fetchFn) return { ok: false, error: "this server cannot make outgoing calls" };
     const url = c.modelsUrl || c.baseUrl + "/v1/models";
-    { const e = await vetEndpoints({ baseUrl: c.baseUrl, modelsUrl: c.modelsUrl }); if (e) return { ok: false, error: e }; }      // the key is not sent anywhere a private address could answer
+    const pins = {};
+    { const e = await vetEndpoints({ baseUrl: c.baseUrl, modelsUrl: c.modelsUrl }, pins); if (e) return { ok: false, error: e }; }      // the key is not sent anywhere a private address could answer
     try {
-      const r = await fetchFn(url, { headers: { Accept: "application/json", "User-Agent": "byx-console", Authorization: "Bearer " + c.key, "x-api-key": c.key, "anthropic-version": "2023-06-01" }, signal: AbortSignal.timeout(12000), redirect: "error" });
+      const r = await fetchFn(url, { headers: { Accept: "application/json", "User-Agent": "byx-console", Authorization: "Bearer " + c.key, "x-api-key": c.key, "anthropic-version": "2023-06-01" }, signal: AbortSignal.timeout(12000), redirect: "error", pin: c.modelsUrl ? pins.modelsUrl : pins.baseUrl });
       if (r.status === 401 || r.status === 403) return { ok: false, error: "the provider did not accept that key" };
       if (!r.ok) return { ok: false, error: "the provider answered " + r.status + " at " + new URL(url).host + " (some providers have no model list: type the model names instead)" };
       const j = await r.json(), arr = Array.isArray(j && j.data) ? j.data : Array.isArray(j && j.models) ? j.models : Array.isArray(j) ? j : [];
@@ -134,4 +163,4 @@ function createCustomProviders({ file, accounts = ACC, fetchFn = (typeof fetch =
   return { load, list, saveProvider, saveProviderChecked, vetEndpoints, removeProvider, test, presets: () => PRESETS.map((p) => ({ ...p })) };
 }
 
-module.exports = { createCustomProviders, PRESETS, clean, checkUrl };
+module.exports = { createCustomProviders, PRESETS, clean, checkUrl, pinnedFetch };
