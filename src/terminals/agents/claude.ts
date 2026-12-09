@@ -52,7 +52,8 @@ export interface ClaudeDeps {
   permHook: boolean;
   permDir: (t: Term) => string;
   modes: () => string[];
-  allowBypass: boolean;
+  /** asked at each launch: Byx Desktop's switch can change while Byx runs */
+  allowBypass: () => boolean;
   /** a provider added in Settings (account kind "api"): its extra environment */
   accountEnv: (name: string) => { env?: Record<string, string>; error?: string };
   browser: BrowserGrant | null;
@@ -84,8 +85,8 @@ export function createClaude(d: ClaudeDeps): Agent {
     try {
       fs.mkdirSync(dir, { recursive: true });
       const f = path.join(dir, ".claude.json"); if (!fs.existsSync(f)) fs.writeFileSync(f, JSON.stringify({ hasCompletedOnboarding: true, numStartups: 1 }));
-      // with BYX_ALLOW_BYPASS=1 terminals start with --allow-dangerously-skip-permissions, which asks once to confirm unless the folder has already accepted it
-      const s = path.join(dir, "settings.json"); if (d.allowBypass && !fs.existsSync(s)) fs.writeFileSync(s, JSON.stringify({ skipDangerousModePermissionPrompt: true }, null, 2));
+      // with bypass allowed (BYX_ALLOW_BYPASS=1 or Byx Desktop's switch) terminals start with --allow-dangerously-skip-permissions, which asks once to confirm unless the folder has already accepted it
+      const s = path.join(dir, "settings.json"); if (d.allowBypass() && !fs.existsSync(s)) fs.writeFileSync(s, JSON.stringify({ skipDangerousModePermissionPrompt: true }, null, 2));
     } catch (e) { log("terminals: could not prepare " + dir + ": " + (e as Error).message); }
   }
 
@@ -102,7 +103,7 @@ export function createClaude(d: ClaudeDeps): Agent {
       if (t.model) args.push("--model", t.model);
       // always explicit: a profile's own defaultMode would otherwise make "ask me each time" a lie. A terminal saved in bypass mode starts in "default" while bypass is off.
       args.push("--permission-mode", d.modes().includes(t.permissionMode) ? t.permissionMode : "default");
-      if (d.allowBypass) args.push("--allow-dangerously-skip-permissions");      // BYX_ALLOW_BYPASS=1: makes bypass mode reachable with Shift+Tab (same as launching `claude` yourself with the flag); it does not start in it
+      if (d.allowBypass()) args.push("--allow-dangerously-skip-permissions");      // BYX_ALLOW_BYPASS=1 or the Desktop switch: makes bypass mode reachable with Shift+Tab (same as launching `claude` yourself with the flag); it does not start in it
       // SG-7: of the live browser's tools only the READ-ONLY ones are pre-approved (terminals.js, browserGrant); the rest stay a permission prompt in the terminal.
       const g = d.browser ? d.browser(t, false) : { allowed: [...(t.allowedTools || [])], args: [], env: null };
       if (g.allowed.length) args.push("--allowedTools", g.allowed.join(","));

@@ -13,7 +13,7 @@ A table of every `BYX_*` environment variable the code reads. Set them in your e
 | `BYX_TOTP` | Authenticator secret file | `~/.byx-totp` |
 | `BYX_PASSKEYS` | Passkey store | `~/.byx-passkeys.json` |
 | `BYX_STEP_HOURS` | How many hours an unlock stays valid | 24 |
-| `BYX_ALLOW_BYPASS` | Set to exactly `1` to let terminals start with `--allow-dangerously-skip-permissions` and offer the bypass mode. Off by default | off |
+| `BYX_ALLOW_BYPASS` | Set to exactly `1` to let terminals start with `--allow-dangerously-skip-permissions` and offer the bypass mode. Off by default. Byx Desktop has a switch for this instead (see [Byx Desktop's engine](#byx-desktops-engine)) | off |
 | `BYX_AUTO_TRUST` | Set to exactly `1` to press Enter on Claude Code's "do you trust this folder" dialog for a folder Byx listed. Off by default | off |
 | `BYX_SYNC` | Decides whether this Server accepts records paired Byx Desktops sync to it: `0` or `off` refuses them (`403 sync_disabled`), anything else accepts them. Unset: the console's "Accept synced records" switch (Fleet > Synced from devices, on by default) decides. Records already here stay readable in Fleet | unset (switch on) |
 | `BYX_SYNC_RECORD_MB` | Most space one synced record may use (`413 record_full` past it) | 50 |
@@ -133,6 +133,7 @@ What else changes on the desktop profile:
 - **The Server's tailnet settings refuse to start** if any of them has a value: `BYX_ALLOWED`, `BYX_DEVICES`, `BYX_HTTPS_ORIGIN`, `BYX_HOSTS`, `BYX_STEP_HOURS`.
 - **Logs** go to `<data>/logs/engine.log` (five files of 5 MB, owner-only), not to the console. When the app closes the engine's stdin (Quit, or the app going away), the engine stops.
 - **Terminals:** tmux is on by default on Linux and macOS when tmux 3.2 or newer is found (`BYX_TMUX=0` turns it off). The socket is `byx-desktop` (`BYX_TMUX_SOCKET` still wins), kept in `<data>/tmux` (when that path is too long for a socket, tmux's own folder under a name made from the data folder), so Byx Desktop and a Server on the same computer never see each other's chats.
+- **Bypass perms:** the app does not pass `BYX_ALLOW_BYPASS` on, so it has a switch instead: Settings > Approvals and audit > **Allow Bypass perms**. It is off by default, saved in `<data>/bypass.json`, and every change goes in the audit log. On, chats can run any command or edit any file without asking, so only use it in folders you trust. New chats get it at once; a running chat gets it when it restarts (picking Bypass perms on a chat restarts it). Off, the choice leaves the mode menus at once, a chat already in Bypass perms keeps running, and its next start is without it. If the engine has `BYX_ALLOW_BYPASS=1` anyway (running it by hand), that decides and the switch is locked on. A Server has no switch.
 - **No Web Push:** notifications go to the app, which shows them as normal system notifications. `BYX_PUSH_SUBJECT` is not used.
 
 ## Internal and test-only

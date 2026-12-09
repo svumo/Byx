@@ -180,6 +180,20 @@ test("BYX_ALLOW_BYPASS is off by default: no flag, no bypass mode offered, and a
   }
   assert.throws(() => setup().m.create({ cwd: setup().cwd, permissionMode: "yolo" }), /permission mode/);
 });
+test("allowBypassFn (Byx Desktop's switch) is read at each use: modes and the launch flag follow it without a new manager; BYX_ALLOW_BYPASS=1 still wins", () => {
+  let allow = false;
+  const S = setup({ allowBypassFn: () => allow }), flag = "--allow-dangerously-skip-permissions";
+  assert.equal(S.m.allowBypass, false); assert.ok(!S.m.modes().includes("bypassPermissions"));
+  assert.throws(() => S.m.create({ cwd: S.cwd, permissionMode: "bypassPermissions" }), /permission mode must be one of/); assert.equal(S.pty.spawned.length, 0);
+  allow = true;
+  assert.equal(S.m.allowBypass, true); assert.ok(S.m.modes().includes("bypassPermissions"));
+  const t = S.m.create({ cwd: S.cwd, permissionMode: "bypassPermissions" }); const a = S.h().args; assert.ok(a.includes(flag)); assert.equal(a[a.indexOf("--permission-mode") + 1], "bypassPermissions");
+  allow = false;
+  assert.equal(S.m.allowBypass, false); assert.ok(!S.m.modes().includes("bypassPermissions"));
+  assert.equal(S.h().killed, false, "a running chat is left as it is");
+  S.m.kill(t.id); S.m.resume(t.id); const b = S.h(1).args; assert.ok(!b.includes(flag), "its next launch has no flag"); assert.equal(b[b.indexOf("--permission-mode") + 1], "default"); S.m.stop();
+  const E = setup({ allowBypassFn: () => false, env: { PATH: "x", USERPROFILE: "C:\\x", BYX_ALLOW_BYPASS: "1" } }); assert.equal(E.m.allowBypass, true); assert.ok(E.m.modes().includes("bypassPermissions")); E.m.stop();
+});
 test("transcriptStats: tokens per turn, deduped by message id, reply text as fallback", () => {
   const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "tr-")), "s.jsonl");
   const line = (id, ts, usage, text) => JSON.stringify({ type: "assistant", timestamp: ts, message: { id, role: "assistant", usage, content: [{ type: "text", text }] } });

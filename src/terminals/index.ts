@@ -67,6 +67,8 @@ export interface TerminalsOpts {
   /** outside-sessions.js: claude processes somebody else started on these accounts */
   outside?: OutsideSource | null;
   autoTrust?: boolean; allowBypass?: boolean;
+  /** Byx Desktop's "Allow Bypass perms" switch (server/bypass-switch.js), read at each use; allowBypass and BYX_ALLOW_BYPASS=1 come first */
+  allowBypassFn?: () => boolean;
   accountDir?: (name: string) => string | null;
   accountKnown?: (name: string) => boolean;
   accountEnv?: (name: string) => { env?: Record<string, string>; error?: string };
@@ -115,8 +117,10 @@ export function createTerminals(o: TerminalsOpts) {
   const envOf = (): Env => o.env || process.env;
   const baseEnv = () => cleanEnv(envOf());
   const on = (name: string, over: unknown) => (over != null ? !!over : String(envOf()[name] || "") === "1");
-  const autoTrustDefault = on("BYX_AUTO_TRUST", o.autoTrust), allowBypass = on("BYX_ALLOW_BYPASS", o.allowBypass);
-  const modes = () => MODES.filter((m) => allowBypass || m !== "bypassPermissions");      // the permission modes a terminal may be in
+  const autoTrustDefault = on("BYX_AUTO_TRUST", o.autoTrust);
+  // read at each use, so Byx Desktop's switch takes effect without a restart
+  const bypassOn = (): boolean => on("BYX_ALLOW_BYPASS", o.allowBypass) || (o.allowBypass == null && !!o.allowBypassFn && o.allowBypassFn() === true);
+  const modes = () => MODES.filter((m) => bypassOn() || m !== "bypassPermissions");      // the permission modes a terminal may be in
   const envHome = () => PLAT.homeDir(envOf());
   // The Claude config folder of one of the user's own accounts (accounts.js), or null for the default login (claude is then left on its own default). An unknown name is refused in launch().
   const accountDir = o.accountDir || ((name: string) => ACC.terminalDir(name, envHome(), envOf()));
@@ -169,7 +173,7 @@ export function createTerminals(o: TerminalsOpts) {
   const permDir = (t: Term) => path.join(dataDir, t.id + ".perm");
   const imagesDir = o.imagesDir || imagesDirOf(dataDir);
   const agents: Record<string, Agent> = {
-    claude: createClaude({ nodeBin, hookScript, permScript, permHook, permDir, modes, allowBypass, accountEnv, browser: o.browserGrant ? (t: Term, ext: boolean) => o.browserGrant!(t, ext, { keyFile: !!tmux }) : null, log, fail }),
+    claude: createClaude({ nodeBin, hookScript, permScript, permHook, permDir, modes, allowBypass: bypassOn, accountEnv, browser: o.browserGrant ? (t: Term, ext: boolean) => o.browserGrant!(t, ext, { keyFile: !!tmux }) : null, log, fail }),
     copilot: createCopilot({ imagesDir, modes, fail }),
     codex: createCodex({ modes, bin: () => bins.codex!, fail }),
   };
@@ -189,7 +193,7 @@ export function createTerminals(o: TerminalsOpts) {
   const notify = (t: Term, msg: Msg) => { for (const s of t.subs) { try { s(msg); } catch {} } };
 
   const status = createStatus({ get, agentOf, notify, info, persist, log });
-  const core: Core = { T, dataDir, env: envOf, log, notify, info, persist, onEvent: status.onEvent, modes, allowBypass };
+  const core: Core = { T, dataDir, env: envOf, log, notify, info, persist, onEvent: status.onEvent, modes, get allowBypass() { return bypassOn(); } };
   const pollEvents = (t: Term, o?: Lazy) => agentOf(t).poll(t, core, o);
   const input = createInput({ core, get, agentOf, pollEvents, pasteWaitMs, pasteQuietMs, quietMs, idleGoMs, autoTrust: autoTrustDefault, enterCheckMs });
 
@@ -465,5 +469,5 @@ export function createTerminals(o: TerminalsOpts) {
   const { liveOwn, outside, takeOver, closeOutside } = glue;
   const { typeLine, waitReady, submit } = input;
   const { interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, settleNeeds, setChanging, takeInterrupted } = status;
-  return { detach, orphans, stopOrphan, capacity, viewed, setQueued: (fn: (id: string) => boolean) => { queued = typeof fn === "function" ? fn : () => false; }, limits, modes, allowBypass, liveOwn, outside, takeOver, closeOutside, available, create, setModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, settleNeeds, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, scheduler, _poll: () => tick(false), _T: T };
+  return { detach, orphans, stopOrphan, capacity, viewed, setQueued: (fn: (id: string) => boolean) => { queued = typeof fn === "function" ? fn : () => false; }, limits, modes, get allowBypass() { return bypassOn(); }, liveOwn, outside, takeOver, closeOutside, available, create, setModel, setPermissionMode, noteMode, typeLine, interrupt, flagNeeds, clearNeeds, answerPermission, permRequest, settleNeeds, setChanging, takeInterrupted, get, list: () => [...T.values()].map(info), info, resume, kill, remove, write, resize, screenLines, attach, waitReady, submit, stats: (id: unknown) => { const t = get(id); return t && t.transcript ? statsOf(t, 0, 0) : null; }, stop, scheduler, _poll: () => tick(false), _T: T };
 }

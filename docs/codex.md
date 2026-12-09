@@ -28,7 +28,7 @@ You can also add it in **Settings → Accounts** (pick OpenAI Codex, give it a n
 |---|---|
 | Ask each time (default) | `--sandbox workspace-write --ask-for-approval on-request` |
 | Plan | `--sandbox read-only --ask-for-approval on-request` |
-| Bypass | `--dangerously-bypass-approvals-and-sandbox`, **only** when the host sets `BYX_ALLOW_BYPASS=1` |
+| Bypass | `--dangerously-bypass-approvals-and-sandbox`, **only** when the host sets `BYX_ALLOW_BYPASS=1` (Byx Desktop: its "Allow Bypass perms" switch) |
 | Model | `--model <name>`. "Auto" passes no model, so Codex uses your own config. Any other name is passed as typed |
 | Always | `--no-daemon` (each terminal on its own, under its own login), and `-c check_for_update_on_startup=false` (so an update prompt does not stop a chat before it starts) |
 
