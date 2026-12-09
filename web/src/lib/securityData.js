@@ -45,6 +45,18 @@ export function approvalCounts(terms, audit, now = Date.now()) {
     running: list.filter((t) => t && t.status === "running").length,
   };
 }
+/** Settings › Approvals and audit, Byx Desktop: the "Allow Bypass perms" switch (v2/bypass.js GET /api/v2/bypass). */
+export const BYPASS_LABEL = "Allow Bypass perms";
+export const BYPASS_WARNING = "Chats can then run any command or edit any file without asking. Only use it in folders you trust.";
+export const BYPASS_RESTART_NOTE = "New chats get it. Running chats get it when they restart; picking Bypass perms on a chat restarts it.";
+/** What the row shows for the engine's answer; null: no row (a Server, or no answer). @param {any} view */
+export function bypassRow(view) {
+  if (!view || !view.ok || !view.available) return null;
+  return { checked: !!view.on, disabled: !!view.env, title: view.env ? "BYX_ALLOW_BYPASS is set, so it decides" : "", notes: view.on ? [BYPASS_WARNING, BYPASS_RESTART_NOTE] : [] };
+}
+/** get / post: lib/socket.js getJson / postJson */
+export const loadBypass = (get) => get("/api/v2/bypass");
+export const saveBypass = (post, on) => post("/api/v2/bypass", { on: !!on });
 /** Audit lines that belong to a gated feature, hidden unless its capability is on (the public build adds none): { gate, test(line) }.
  *  @type {{ gate: string, test: (line: any) => boolean }[]} */
 export const AUDIT_GATED = [];

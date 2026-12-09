@@ -20,7 +20,7 @@ A chat on that account is launched with that folder as `COPILOT_HOME`. `GH_TOKEN
 
 ## Modes, model and what you see
 
-- **Modes:** plan, ask each time (default), and bypass only when the host sets `BYX_ALLOW_BYPASS=1`.
+- **Modes:** plan, ask each time (default), and bypass only when the host sets `BYX_ALLOW_BYPASS=1` (Byx Desktop: its "Allow Bypass perms" switch).
 - **Model:** a launch flag. Changing it (or the mode) restarts the terminal and resumes the conversation.
 - **Chat:** your messages, replies, tool calls with results, turn end, token use and failures, read from the session log (`events.jsonl` under `COPILOT_HOME`). Permission questions are read off the screen and shown as cards; a refusal is sent as Esc, because on Copilot's "No, and tell Copilot..." row a digit only moves the cursor.
 - Ctrl+C stops a turn. Copilot terminals do not get the live browser tab, and Byx does not answer Copilot's own start-up questions (use the Terminal tab).

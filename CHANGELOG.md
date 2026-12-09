@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- Byx Desktop: a switch in Settings > Approvals and audit, "Allow Bypass perms". It is off by default.
+
 ### Changed
 - The server code moved into `server/`. `npm start`, installed services and Byx Desktop work as before.
 

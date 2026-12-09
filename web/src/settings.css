@@ -167,6 +167,9 @@
 .sc-danger { border-color: color-mix(in srgb, var(--err) 50%, transparent); color: var(--err); background: none; }
 .sc-danger:disabled { opacity: .45; }
 .sc-panic { display: grid; gap: 8px; }
+.sc-bypass .li .li-t small { overflow: visible; text-overflow: clip; white-space: normal; line-height: 1.45; }      /* both notes wrap, never clipped */
+.sc-bypass-notes span { display: block; margin-top: 2px; }
+.sc-bypass .switch[disabled] { opacity: .55; cursor: not-allowed; }
 .sc-toggle { font-size: 12.5px; color: var(--tx2); text-decoration: underline; text-underline-offset: 3px; }
 .sc-ask { padding: 14px 16px; display: grid; gap: 10px; border-color: var(--warn); }
 .sc-confirm { min-width: 0; flex: 1 1 160px; }
