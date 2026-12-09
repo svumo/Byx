@@ -127,7 +127,11 @@ This is a spare-time project with no company behind it and no paid tier, so thin
 
 ## About the history
 
-Byx was built in two repositories, a public one and a private one, before they were merged for 2.0.0. The commit history here is the public one's, with its original dates; for the first public release it was rewritten to take out personal details and the names of private machines and repositories, so commit ids differ from older copies. Pull requests and issues from before 2.0.0 are not in this repository, so old messages say "PR 42" instead of linking. The 1.x releases are summed up in [CHANGELOG.md](CHANGELOG.md).
+Byx started on 14 November 2026 as pi-web, a web console for the pi coding agent. I wasn't a fan of the wrapper it used, so after a few days new chats moved to running Claude Code in a real terminal through a PTY, Copilot and Codex followed, and that became Byx.
+
+The first week is here as one commit per day. From 21 November every commit is here with its original date. Before the first public release the history was rewritten to take out personal details, client names, the names of private machines and repositories, and the parts that stay private, so commit ids differ from older copies. Pull requests and issues from before 2.0.0 are not in this repository, so old messages say "PR 42" instead of linking. The 1.x releases are summed up in [CHANGELOG.md](CHANGELOG.md).
+
+There are other projects that do much the same thing. I built this one because I was bored and wanted my own. I also know about a fair few bugs that aren't filed as issues yet; they will be soon.
 
 ## Licence
 
