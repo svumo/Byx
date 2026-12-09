@@ -1024,7 +1024,7 @@ test("SG-7: every paused request (first load, every redirect hop, every sub-reso
 
 test("SG-7: loopback is off unless the host opts in, the browser's debugging port is always blocked, and only read-only browser tools are pre-approved", () => {
   const lb = read("v2/livebrowser.js"); assert.match(lb, /BYX_BROWSER_ALLOW_LOCALHOST === "1"/, "opt-in, exactly 1"); assert.match(lb, /blockedPorts: \[\.\.\.\(o\.blockedPorts \|\| \[\]\), \.\.\.\(s && s\.port \? \[s\.port\] : \[\]\)\]/, "the session's own remote-debugging port is added to the blocked ports");
-  assert.match(lb, /--remote-debugging-address=127\.0\.0\.1/); assert.ok(!/--remote-debugging-address=0\.0\.0\.0/.test(lb));
+  assert.match(lb, /"--remote-debugging-pipe"/, "DevTools over a pipe (threat model T5)"); assert.ok(!/--remote-debugging-(port|address)/.test(lb), "never a debugging port another program could attach to");
   assert.match(read("server/server.js"), /const BLOCKED_PORTS = \[PORT\];/); assert.match(read("server/server.js"), /blockedPorts: BLOCKED_PORTS/);
   assert.match(read("server/server.js"), /boundPort = server\.address\(\)\.port; if \(!BLOCKED_PORTS\.includes\(boundPort\)\) BLOCKED_PORTS\.push\(boundPort\);/, "the port really listened on is blocked too (PORT=0 on the desktop profile)");
   const tm = read("server/terminals.js");

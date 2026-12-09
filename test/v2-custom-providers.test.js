@@ -3,7 +3,7 @@
 const test = require("node:test"), assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
 const ACC = require("../server/accounts");
-const { createCustomProviders, clean, checkUrl, PRESETS } = require("../v2/custom-providers");
+const { createCustomProviders, clean, checkUrl, PRESETS, pinnedFetch } = require("../v2/custom-providers");
 const TERM = require("../v2/term-ops");
 let F, M, A;
 test.before(async () => { F = await import("../web/src/lib/providerForm.js"); M = await import("../web/src/lib/newChatModels.js"); A = await import("../web/src/lib/accounts.js"); });
@@ -132,4 +132,33 @@ test("wiring: the routes (list, save, remove, test) sit behind needPost and are 
   assert.ok(srv.indexOf("CUSTOM.load()") < srv.indexOf("const OUTSIDE"), "the providers are in the table before the first user of it is built");
   assert.ok(rd("web/src/ui/settings.js").includes("createProviders(") && rd("web/src/ui/settings.js").includes("providers.update()"), "the form is one persistent element in Settings (ui/settings.js since R17)");
   assert.ok(prov.includes('type: "password"') && prov.includes('autocomplete: "new-password"') && !/innerHTML/.test(prov), "a password box, and server text only as text");
+});
+
+// ---- threat model T6: a saved key only goes where it was typed, and the test call connects to the address that was checked
+test("a saved key is not re-used for another host: moving the endpoint or model list elsewhere needs the key typed again; the same host keeps it", async () => {
+  const lookup = async () => [{ address: "93.184.216.34" }];
+  const { p } = mk({ lookup, fetchFn: async () => reply({ data: [] }) }); p.saveProvider(GOOD);
+  assert.throws(() => p.saveProvider({ ...GOOD, key: "", baseUrl: "https://evil.example.com/anthropic" }), /paste the key again/);
+  assert.throws(() => p.saveProvider({ ...GOOD, key: "", modelsUrl: "https://evil.example.com/models" }), /paste the key again/);
+  assert.equal(p.saveProvider({ ...GOOD, key: "", baseUrl: "https://api.deepseek.com/anthropic/v2" }).hasKey, true, "same host: the saved key stays");
+  assert.equal(p.saveProvider({ ...GOOD, key: "sk-other-0987654321", baseUrl: "https://other.example.com/anthropic", modelsUrl: "" }).hasKey, true, "a key typed for the new host is fine");
+  const t = await p.test({ id: "deepseek", baseUrl: "https://evil2.example.com/x", models: {} }); assert.equal(t.ok, false); assert.match(t.error, /paste the key again/, "Test with a new host does not send the saved key either");
+});
+
+test("test(): the fetch is told to connect only to the addresses the check approved (pin)", async () => {
+  const seen = []; const lookup = async () => [{ address: "93.184.216.34" }];
+  const { p } = mk({ lookup, fetchFn: async (u, o) => { seen.push([u, o.pin]); return reply({ data: [{ id: "m" }] }); } });
+  assert.equal((await p.test(GOOD)).ok, true);
+  assert.deepEqual(seen, [["https://api.deepseek.com/models", ["93.184.216.34"]]]);
+});
+
+test("pinnedFetch connects to the pinned address whatever the name, refuses redirects, and needs a pin", async (t) => {
+  const http = require("http");
+  const srv = http.createServer((req, res) => { if (req.url === "/go") { res.writeHead(302, { Location: "http://127.0.0.1/" }); return res.end(); } res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ host: req.headers.host, auth: req.headers.authorization || "" })); });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r)); t.after(() => srv.close());
+  const port = srv.address().port;
+  const r = await pinnedFetch("http://no-such-name.invalid:" + port + "/v1/models", { pin: ["127.0.0.1"], headers: { Authorization: "Bearer k" } });
+  assert.equal(r.status, 200); assert.deepEqual(await r.json(), { host: "no-such-name.invalid:" + port, auth: "Bearer k" }, "the name never had to resolve: the pinned address was used");
+  await assert.rejects(pinnedFetch("http://x.invalid:" + port + "/go", { pin: ["127.0.0.1"] }), /redirect refused/);
+  await assert.rejects(pinnedFetch("http://x.invalid:" + port + "/", {}), /no vetted address/);
 });

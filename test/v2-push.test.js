@@ -43,6 +43,10 @@ test("subscriptions: validated, only real push services, stored per login, one b
   const again = P.createPush({ dataDir: r.dir, sender: async () => {} }); assert.equal(again.count("many@x"), 10); assert.equal(again.count("you@x"), 1);
   fs.writeFileSync(path.join(r.dir, "push-subs.json"), JSON.stringify({ "a@x": [{ endpoint: "http://x", keys: {} }, sub(5)] })); assert.equal(P.createPush({ dataDir: r.dir, sender: async () => {} }).count("a@x"), 1, "a hand-edited file cannot add a bad entry");
   assert.equal(r.push.unsubscribe("you@x", sub(2).endpoint).ok, true); assert.equal(r.push.count("you@x"), 0);
+  // "Cut off access" forgets every device (threat model T14), and that is saved
+  const before = ["me@x", "many@x", "you@x", "a@x"].reduce((n, l) => n + r.push.count(l), 0); assert.ok(before > 0);
+  assert.equal(r.push.forgetAll(), before); assert.equal(r.push.count("me@x"), 0); assert.equal(r.push.count("many@x"), 0);
+  assert.equal(P.createPush({ dataDir: r.dir, sender: async () => {} }).count("many@x"), 0, "still gone after a restart"); assert.equal(r.push.forgetAll(), 0);
 });
 
 test("notify: payload shape, per-kind preferences (finish is off by default), the same tag only once a minute, nothing sent to nobody", async (t) => {

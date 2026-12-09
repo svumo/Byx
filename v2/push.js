@@ -75,6 +75,13 @@ function createPush({ dataDir, getPrefs = () => ({ ...NOTIFY_DEFAULTS }), sender
     for (const [other, l] of Object.entries(all)) if (other !== k) { const f = l.filter((x) => x.endpoint !== s.endpoint); if (f.length) all[other] = f; else delete all[other]; }   // one browser = one person
     saveSubs(); return { ok: true, subscribed: true };
   }
+  /** "Cut off access" (server.js panicNow): every device stops getting notifications, so a lost phone is not told about your chats any more (threat model T14). Returns how many were removed. */
+  function forgetAll() {
+    const all = allSubs(), n = Object.values(all).reduce((a, l) => a + l.length, 0);
+    for (const k of Object.keys(all)) delete all[k];
+    if (n) saveSubs();
+    return n;
+  }
   function unsubscribe(login, endpoint) {
     const all = allSubs(), k = loginKey(login), list = all[k] || [], f = list.filter((x) => x.endpoint !== String(endpoint || ""));
     if (f.length !== list.length) { if (f.length) all[k] = f; else delete all[k]; saveSubs(); }
@@ -140,7 +147,7 @@ function createPush({ dataDir, getPrefs = () => ({ ...NOTIFY_DEFAULTS }), sender
     return ctx.sendJson(res, 404, { ok: false, error: "not found" });
   }
 
-  return { notify, subscribe, unsubscribe, test, handleApi, count, local, publicKey: () => keys().publicKey, available, _recent: recent, get libError() { return libErr; } };
+  return { notify, subscribe, unsubscribe, forgetAll, test, handleApi, count, local, publicKey: () => keys().publicKey, available, _recent: recent, get libError() { return libErr; } };
 }
 
 module.exports = { createPush, generateKeys, validSubscription, okEndpoint, KIND_PREF };

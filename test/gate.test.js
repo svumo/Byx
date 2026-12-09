@@ -262,11 +262,12 @@ test("passkey: registering (and asking to register) is refused while this caller
   assert.equal((await post("reg-options", {}, { origin: "", cookie: cookie2 })).res.statusCode, 403, "an empty Origin is refused here too");
   assert.equal((await post("nope", {}, { cookie: cookie2 })).res.statusCode, 404);
   // remove: audited, and the cookie key changes again
-  const gone = await post("remove", { id: a.id }, { cookie: cookie2 }); assert.equal(gone.res.statusCode, 200); assert.equal(r.gate.passkeys.list().length, 0);
+  const nope = await post("remove", { id: a.id }, { cookie: cookie2 }); assert.equal(nope.res.statusCode, 403, "removing takes a fresh check too (threat model T2)"); assert.equal(r.gate.passkeys.list().length, 1);
+  const gone = await post("remove", { id: a.id, code: hotp(SECRET, Math.floor(r.clock.now / 30000)) }, { cookie: cookie2 }); assert.equal(gone.res.statusCode, 200); assert.equal(r.gate.passkeys.list().length, 0);
   assert.deepEqual(r.events.filter((e) => e.type === "passkey_removed").map((e) => [e.count, e.ident]), [[0, "me@example.com|laptop"]]);
   const cookie3 = /byx_step=[^;]+/.exec(String(gone.res.headers["set-cookie"]))[0];
   assert.equal((await post("reg-options", {}, { cookie: cookie2 })).res.statusCode, 401, "the cookie from before the removal no longer fits");
-  assert.equal((await post("remove", { id: "nothing" }, { cookie: cookie3 })).res.statusCode, 400);
+  r.clock.now += 30000; assert.equal((await post("remove", { id: "nothing", code: hotp(SECRET, Math.floor(r.clock.now / 30000)) }, { cookie: cookie3 })).res.statusCode, 400);
 });
 
 test("passkey sign-in through the gate: a good assertion unlocks (event with the passkey's name), a bad one counts as a failure", async (t) => {
@@ -325,6 +326,11 @@ test("typed events: a code unlocks, the first code of a pending secret enrols (a
   assert.deepEqual(r.events, [{ type: "lockout", ident: "me@example.com|phone2" }]);
   r.events.length = 0; for (let i = 0; i < 25; i++) r.gate.step.noteFailure(r.req({ headers: { "x-forwarded-for": "100.8.8." + i } }));
   assert.ok(r.events.filter((e) => e.type === "global_lockout").length >= 1, "past 20 failures from anywhere the global lock is reported"); assert.ok(r.gate.step.lockedFor(r.req()) > 0);
+  // threat model T10: the global lock is for typed codes; the passkey path of a caller that is not itself locked stays open, and passkey failures never feed the global count
+  assert.equal(r.gate.step.lockedFor(r.req(), { passkey: true }), 0, "a flood of wrong codes does not shut passkey sign-in");
+  assert.ok(r.gate.step.lockedFor(r.req({ headers: { "x-forwarded-for": "100.2.2.2" } }), { passkey: true }) > 0, "a caller's own lockout still covers its passkey too");
+  const pk = rig(t, { totp: true }); for (let i = 0; i < 25; i++) pk.gate.step.noteFailure(pk.req({ headers: { "x-forwarded-for": "100.8.8." + i } }), { passkey: true });
+  assert.equal(pk.events.filter((e) => e.type === "global_lockout").length, 0, "passkey failures are not counted globally"); assert.equal(pk.gate.step.lockedFor(pk.req()), 0);
   r.events.length = 0; r.gate.step.revokeAll(); assert.deepEqual(r.events, [{ type: "revoke_all" }]);
   // a sink that throws must never break step-up
   const s2 = rig(t, { totp: true }); s2.gate.audit.attach(() => { throw new Error("sink"); }); assert.deepEqual(s2.gate.step.attempt(s2.req(), hotp(SECRET, Math.floor(s2.clock.now / 30000))), { ok: true });

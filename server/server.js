@@ -497,6 +497,7 @@ function panicNow() {
   try { STEP.revokeAll(); done.push("Every unlocked device was locked"); } catch (e) { done.push("Could not lock devices: " + e.message); }
   try { const live = TERMS.list().filter((t) => t.live).length; TERMS.stop(); done.push(live + " terminal" + (live === 1 ? "" : "s") + " stopped (they can be resumed later)"); } catch (e) { done.push("Could not stop terminals: " + e.message); }
   try { if (PAIRED) { const r = PAIRED.panic(); done.push("Every device access token was cut off; " + r.devices + " paired device" + (r.devices === 1 ? "" : "s") + " must give a fresh code again" + (r.saved ? "" : " (NOT saved: after a restart they would not; revoke them on the Security page)")); } } catch (e) { done.push("Could not cut off the paired devices: " + e.message); }
+  try { const n = V2.push.forgetAll(); done.push(n + " device" + (n === 1 ? "" : "s") + " stopped getting notifications (turn them on again on each device)"); } catch (e) { done.push("Could not remove the notification subscriptions: " + e.message); }
   try { V2.stop(); } catch {}
   let c = 0; for (const w of [...clients, ...tws.clients]) { try { w.close(1008, "access cut off"); c++; } catch {} }   // the browser's socket and every terminal socket
   done.push(c + " open connection" + (c === 1 ? "" : "s") + " closed");
