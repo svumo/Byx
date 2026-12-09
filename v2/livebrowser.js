@@ -22,7 +22,7 @@ const { spawn } = require("child_process");
 const { scrubEnv } = require("../server/child-env");
 const { writeSecretFile } = require("../server/secure-file");
 const { withProfile, killHolders } = require("../server/chrome-profile");
-const { connect } = require("./cdp");
+const { connectPipe } = require("./cdp");
 const POLICY = require("./livebrowser-policy");
 const PAGE = require("./livebrowser-page");
 const { readBody } = require("../server/http-kit");
@@ -44,6 +44,7 @@ function pickView(width, dpr) {
   return { w, h: Math.round(w * 10 / 16) };
 }
 const SLOTS = ["live1", "live2", "live3"];
+const MARKER = "byx-browser.pid";      // in the profile folder while a browser of ours runs there (boot / teardown)
 const FRAME_GAP_MS = 70;
 const ID = /^t\d{1,8}$/;
 const KEYS = { Enter: [13, "Enter"], Tab: [9, "Tab"], Escape: [27, "Escape"], Backspace: [8, "Backspace"], Delete: [46, "Delete"], ArrowUp: [38, "ArrowUp"], ArrowDown: [40, "ArrowDown"], ArrowLeft: [37, "ArrowLeft"], ArrowRight: [39, "ArrowRight"], PageUp: [33, "PageUp"], PageDown: [34, "PageDown"], Home: [36, "Home"], End: [35, "End"], Space: [32, "Space"] };
@@ -51,13 +52,6 @@ const MODS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Number.isFinite(+v) ? +v : lo));
 const fail = (msg, extra) => Object.assign(new Error(msg), extra || {});
-
-function getJson(url) {
-  return new Promise((res, rej) => {
-    const r = http.get(url, { timeout: 5000 }, (resp) => { let b = ""; resp.on("data", (c) => { b += c; }); resp.on("end", () => { try { res(JSON.parse(b)); } catch (e) { rej(e); } }); });
-    r.on("error", rej); r.on("timeout", () => { r.destroy(new Error("timeout")); });
-  });
-}
 
 function createLiveBrowser(o = {}) {
   const log = o.log || (() => {}), audit = o.audit || (() => {});
@@ -94,35 +88,37 @@ function createLiveBrowser(o = {}) {
       throw fail("three browsers are already open; close one first", { code: "too_many" });
     })();
   }
-  const portOf = (dir) => {
-    const f = path.join(dir, "DevToolsActivePort");      // Chrome writes its debugging port here; the caller polls
-    try { const n = Number(fs.readFileSync(f, "utf8").split(/\r?\n/)[0]); return n > 0 ? n : 0; } catch { return 0; }
-  };
-
   async function boot(s) {
     const exe = findBrowser(); if (!exe) throw fail("no Chrome or Edge is installed on this computer (set BYX_CHROME to its path)", { code: "no_browser" });
     const L = await lease(); s.lease = L;
     try {
-      const profile = L.dir, portFile = path.join(profile, "DevToolsActivePort");      // the fixed folder withProfile handed over (test/chrome-profile.test.js guards this)
-      // We hold this folder's lock, so a browser still using it is a leftover of a crash: stop it (a slow sweep, so only when its port file was left behind).
-      if (fs.existsSync(portFile)) { await killHolders(L.dir); try { fs.unlinkSync(portFile); } catch { /* gone */ } }
-      const args = ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--mute-audio", "--disable-extensions", "--disable-sync", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--window-size=" + VIEW.w + "," + VIEW.h, ...PLAT.chromeArgs(), "about:blank"];      // chromeArgs: what this OS needs (Linux: --disable-dev-shm-usage)
-      let port = 0;
-      for (let attempt = 0; attempt < 2 && !port; attempt++) {
-        const proc = spawn(exe, args, { windowsHide: true, stdio: "ignore", env: scrubEnv(process.env) }); s.proc = proc;
-        let exited = false;      // a launch that dies before it opens its port (the previous browser of this folder still shutting down hands it over and quits) is tried once more, not given up
-        proc.on("exit", () => { if (!port) { exited = true; return; } if (!s.closed && s.proc === proc) teardown(s, "The browser was closed."); });
+      const profile = L.dir, marker = path.join(profile, MARKER), oldPortFile = path.join(profile, "DevToolsActivePort");      // the fixed folder withProfile handed over (test/chrome-profile.test.js guards this)
+      // We hold this folder's lock, so a browser still using it is a leftover of a crash: stop it (a slow sweep, so only when our marker, or an older Byx's port file, was left behind).
+      const leftovers = [marker, oldPortFile].filter((f) => fs.existsSync(f));
+      if (leftovers.length) { await killHolders(L.dir); for (const f of leftovers) { try { fs.unlinkSync(f); } catch { /* gone */ } } }
+      // DevTools over a pipe (fd 3 in, fd 4 out), never a TCP port: no other program on this computer can attach to this browser, read what is signed in there or
+      // switch off the request guard (threat model T5). Only this process holds the pipe.
+      const args = ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--mute-audio", "--disable-extensions", "--disable-sync", "--remote-debugging-pipe", "--user-data-dir=" + profile, "--window-size=" + VIEW.w + "," + VIEW.h, ...PLAT.chromeArgs(), "about:blank"];      // chromeArgs: what this OS needs (Linux: --disable-dev-shm-usage)
+      let link = null;
+      for (let attempt = 0; attempt < 2 && !link; attempt++) {
+        const proc = spawn(exe, args, { windowsHide: true, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env: scrubEnv(process.env) }); s.proc = proc;
+        let exited = false, up = false;      // a launch that dies before it answers (the previous browser of this folder still shutting down hands it over and quits) is tried once more, not given up
+        proc.on("exit", () => { if (!up) { exited = true; return; } if (!s.closed && s.proc === proc) teardown(s, "The browser was closed."); });
         proc.on("error", () => { if (!s.closed && s.proc === proc) teardown(s, "The browser could not be started."); });
-        for (let i = 0; i < 70 && !port; i++) { await sleep(150); port = portOf(L.dir); if (s.closed) throw fail("closed while starting"); if (exited && !port) break; }
-        if (!port) { s.proc = null; try { proc.kill(); } catch { /* gone */ } await killHolders(L.dir); try { fs.unlinkSync(portFile); } catch { /* none */ } }      // one more try after clearing leftovers
+        const pipe = connectPipe(proc.stdio[3], proc.stdio[4]);
+        for (let i = 0; i < 70 && !up; i++) {
+          if (s.closed) throw fail("closed while starting"); if (exited) break;
+          try { await pipe.browser.send("Browser.getVersion", {}, { ms: 1500 }); up = true; } catch { await sleep(150); }
+        }
+        if (up) { link = pipe; try { fs.writeFileSync(marker, String(proc.pid)); } catch { /* only used to find a leftover after a crash */ } }
+        else { s.proc = null; try { pipe.browser.close(); } catch { /* gone */ } try { proc.kill(); } catch { /* gone */ } await killHolders(L.dir); }      // one more try after clearing leftovers
       }
-      if (!port) throw fail("the browser did not open its debugging port in time");
-      s.port = port;
-      const ver = await getJson("http://127.0.0.1:" + port + "/json/version");
-      let page = null; for (let i = 0; i < 30 && !page; i++) { const list = await getJson("http://127.0.0.1:" + port + "/json/list"); page = list.find((t) => t.type === "page"); if (!page) await sleep(150); }
+      if (!link) throw fail("the browser did not start in time");
+      s.bcdp = link.browser;
+      let page = null; for (let i = 0; i < 30 && !page; i++) { const r = await s.bcdp.send("Target.getTargets"); page = (r.targetInfos || []).find((t) => t.type === "page"); if (!page) await sleep(150); }
       if (!page) throw fail("the browser opened no page");
-      s.targetId = page.id;
-      s.bcdp = await connect(ver.webSocketDebuggerUrl); s.cdp = await connect(page.webSocketDebuggerUrl);
+      s.targetId = page.targetId;
+      s.cdp = await link.attach(page.targetId);
       s.cdp.on("close", () => { if (!s.closed) teardown(s, "The browser was closed."); });
       await setup(s);
     } catch (e) { teardown(s, ""); throw e; }
@@ -179,8 +175,8 @@ function createLiveBrowser(o = {}) {
     try { s.cdp && s.cdp.close(); } catch { /* gone */ } try { s.bcdp && s.bcdp.close(); } catch { /* gone */ }
     try { s.proc && s.proc.kill(); } catch { /* gone */ }
     const dir = s.lease && s.lease.dir, rel = s.lease && s.lease.release;
-    // a killed Chrome leaves its port file behind: remove it, or the next start would think the folder holds a crashed browser and sweep for it (slow)
-    Promise.resolve(dir ? killHolders(dir) : null).finally(() => { if (dir) { try { fs.unlinkSync(path.join(dir, "DevToolsActivePort")); } catch { /* none */ } } if (rel) rel(); });
+    // the marker says a browser of ours runs in this folder: remove it once it is stopped, or the next start would think the folder holds a crashed browser and sweep for it (slow)
+    Promise.resolve(dir ? killHolders(dir) : null).finally(() => { if (dir) { try { fs.unlinkSync(path.join(dir, MARKER)); } catch { /* none */ } } if (rel) rel(); });
     for (const [reply, v] of s.viewers) { v.reply({ type: "v2_web_state", id: s.id, open: false, reason: reason || "" }); waitFor(s.id, reply, v.ws); }
     s.viewers.clear();
     if (reason !== "") log("livebrowser: " + s.id + " closed (" + reason + ")");
