@@ -6,7 +6,7 @@
 import { PRIVATE_FEATURES } from "./features.js";
 
 export const CHANGELOG = [
-  { date: "2026-12-09", kind: "new", text: "Version 2.0.1: a switch in Settings to allow Bypass perms in Byx Desktop, and security fixes for passkeys, the live browser and saved provider keys." },
+  { date: "2026-12-09", kind: "new", text: "Version 2.0.1: a switch in Settings to allow Bypass perms on the desktop app, and security fixes for passkeys, the live browser and saved provider keys." },
   { date: "2026-12-07", kind: "new", text: "Version 2.0.0, the first public release: your own Claude Code, GitHub Copilot and OpenAI Codex, in a desktop app or on your own server." },
 ];
 
