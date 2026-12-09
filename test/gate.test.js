@@ -326,6 +326,11 @@ test("typed events: a code unlocks, the first code of a pending secret enrols (a
   assert.deepEqual(r.events, [{ type: "lockout", ident: "me@example.com|phone2" }]);
   r.events.length = 0; for (let i = 0; i < 25; i++) r.gate.step.noteFailure(r.req({ headers: { "x-forwarded-for": "100.8.8." + i } }));
   assert.ok(r.events.filter((e) => e.type === "global_lockout").length >= 1, "past 20 failures from anywhere the global lock is reported"); assert.ok(r.gate.step.lockedFor(r.req()) > 0);
+  // threat model T10: the global lock is for typed codes; the passkey path of a caller that is not itself locked stays open, and passkey failures never feed the global count
+  assert.equal(r.gate.step.lockedFor(r.req(), { passkey: true }), 0, "a flood of wrong codes does not shut passkey sign-in");
+  assert.ok(r.gate.step.lockedFor(r.req({ headers: { "x-forwarded-for": "100.2.2.2" } }), { passkey: true }) > 0, "a caller's own lockout still covers its passkey too");
+  const pk = rig(t, { totp: true }); for (let i = 0; i < 25; i++) pk.gate.step.noteFailure(pk.req({ headers: { "x-forwarded-for": "100.8.8." + i } }), { passkey: true });
+  assert.equal(pk.events.filter((e) => e.type === "global_lockout").length, 0, "passkey failures are not counted globally"); assert.equal(pk.gate.step.lockedFor(pk.req()), 0);
   r.events.length = 0; r.gate.step.revokeAll(); assert.deepEqual(r.events, [{ type: "revoke_all" }]);
   // a sink that throws must never break step-up
   const s2 = rig(t, { totp: true }); s2.gate.audit.attach(() => { throw new Error("sink"); }); assert.deepEqual(s2.gate.step.attempt(s2.req(), hotp(SECRET, Math.floor(s2.clock.now / 30000))), { ok: true });

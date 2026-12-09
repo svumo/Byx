@@ -107,12 +107,15 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
     return want.length === got.length && crypto.timingSafeEqual(want, got);
   }
   const fails = new Map(); let g = { n: 0, until: 0, start: 0 };
-  // Shared by every factor (code or passkey): one lockout, one counter.
-  const lockedFor = (req) => { const t = now(), f = fails.get(ident(req)); return Math.max(g.until > t ? g.until - t : 0, f && f.until > t ? f.until - t : 0); };
-  function noteFailure(req) {
+  // One per-caller lockout for every factor (code or passkey). The GLOBAL lockout is for typed codes only: a passkey needs a user-verified signature that cannot be
+  // guessed, so a flood of wrong codes from anywhere (threat model T10) must not shut the passkey door too. `opts.passkey`: ask for the passkey path (no global lock),
+  // and a passkey failure counts towards the caller's own lockout but not the global one.
+  const lockedFor = (req, opts = {}) => { const t = now(), f = fails.get(ident(req)); return Math.max(!opts.passkey && g.until > t ? g.until - t : 0, f && f.until > t ? f.until - t : 0); };
+  function noteFailure(req, opts = {}) {
     const id = ident(req), t = now(), f = fails.get(id) || { n: 0, until: 0 };
     f.n += 1; if (f.n >= maxFails) { f.until = t + lockMs; f.n = 0; log("step-up: locked " + id + " after repeated failures"); emit({ type: "lockout", ident: id }); }
     fails.set(id, f);
+    if (opts.passkey) return;
     if (t - g.start > globalLockMs) g = { n: 0, until: 0, start: t };
     g.n += 1; if (g.n >= globalFails) { g.until = t + globalLockMs; log("step-up: GLOBAL lockout, too many failures from all sources"); emit({ type: "global_lockout" }); }
   }
@@ -165,17 +168,17 @@ function createStepUp({ file, now = Date.now, ttlMs = 24 * 3600 * 1000, log = ()
   // pkCtx(req): the passkey's site (rpId and origins; gate.js), or null off the https tailnet name. Returns { ok, options } / { ok, name } or { ok:false, reason: "no_passkey"|"no_https"|"locked"|"bad", retryMs?, error? }.
   function confirmPasskeyOptions(req, purpose) {
     if (typeof passkeys.authOptions !== "function" || !passkeys.enabled() || (passkeys.broken && passkeys.broken())) return { ok: false, reason: "no_passkey" };
-    const lk = lockedFor(req); if (lk > 0) return { ok: false, reason: "locked", retryMs: lk };
+    const lk = lockedFor(req, { passkey: true }); if (lk > 0) return { ok: false, reason: "locked", retryMs: lk };
     const ctx = pkCtx(req); if (!ctx) return { ok: false, reason: "no_https" };
     try { return { ok: true, options: passkeys.authOptions(ident(req), ctx, "confirm:" + purpose) }; } catch { return { ok: false, reason: "no_passkey" }; }
   }
   function confirmPasskey(req, body, purpose) {
     if (typeof passkeys.authenticate !== "function" || !passkeys.enabled() || (passkeys.broken && passkeys.broken())) return { ok: false, reason: "no_passkey" };
-    const lk = lockedFor(req); if (lk > 0) return { ok: false, reason: "locked", retryMs: lk };
+    const lk = lockedFor(req, { passkey: true }); if (lk > 0) return { ok: false, reason: "locked", retryMs: lk };
     const ctx = pkCtx(req); if (!ctx) return { ok: false, reason: "no_https" };
     const id = ident(req);
     try { const r = passkeys.authenticate(id, body, ctx, "confirm:" + purpose); fails.delete(id); return { ok: true, name: r.name }; }
-    catch (e) { noteFailure(req); log("step-up: passkey confirmation refused for " + id + ": " + String((e && e.message) || e).slice(0, 120)); return { ok: false, reason: "bad", error: String((e && e.message) || e).slice(0, 120) }; }
+    catch (e) { noteFailure(req, { passkey: true }); log("step-up: passkey confirmation refused for " + id + ": " + String((e && e.message) || e).slice(0, 120)); return { ok: false, reason: "bad", error: String((e && e.message) || e).slice(0, 120) }; }
   }
   // The per-session CSRF token (SG-3): an HMAC of the unlock cookie itself, so it exists only while the cookie is valid and changes with every new unlock. Not stored anywhere.
   const csrfKey = (mat) => crypto.createHmac("sha256", mat).update("byx csrf token v1").digest();

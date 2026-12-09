@@ -289,12 +289,12 @@ function createGate(o) {
     if (!writeAllowed(req, undefined, { preSession: pathname === "/api/passkey/auth-options" || pathname === "/api/passkey/auth" })) return sendJson(res, 403, { ok: false, error: "forbidden" });   // signing in with a passkey happens before there is a session to carry a CSRF token
     const ctx = pkCtx(req); if (!ctx) return sendJson(res, 400, { ok: false, error: "Passkeys only work on the secure https address of this server (the one ending in .ts.net)." });
     readBody(req, { limit: 20000 }).then((m) => {
-      const who = step.ident(req), secure = isHttps(req), lk = step.lockedFor(req);
+      const who = step.ident(req), secure = isHttps(req), lk = step.lockedFor(req), lkPk = step.lockedFor(req, { passkey: true });      // signing in with a passkey is not shut by the global code lockout (stepup.js)
       try {
-        if (pathname === "/api/passkey/auth-options") { if (lk > 0) return sendJson(res, 429, { ok: false, error: waitMsg(lk) }); return sendJson(res, 200, { ok: true, ...passkeys.authOptions(who, ctx) }); }
+        if (pathname === "/api/passkey/auth-options") { if (lkPk > 0) return sendJson(res, 429, { ok: false, error: waitMsg(lkPk) }); return sendJson(res, 200, { ok: true, ...passkeys.authOptions(who, ctx) }); }
         if (pathname === "/api/passkey/auth") {
-          if (lk > 0) return sendJson(res, 429, { ok: false, error: waitMsg(lk) });
-          let r; try { r = passkeys.authenticate(who, m, ctx); } catch (e) { step.noteFailure(req); log("passkey: sign-in refused for " + who + ": " + e.message); return sendJson(res, 401, { ok: false, error: "Passkey not accepted: " + String(e.message).slice(0, 120) }); }
+          if (lkPk > 0) return sendJson(res, 429, { ok: false, error: waitMsg(lkPk) });
+          let r; try { r = passkeys.authenticate(who, m, ctx); } catch (e) { step.noteFailure(req, { passkey: true }); log("passkey: sign-in refused for " + who + ": " + e.message); return sendJson(res, 401, { ok: false, error: "Passkey not accepted: " + String(e.message).slice(0, 120) }); }
           step.noteSuccess(req, "passkey", r.name); res.setHeader("Set-Cookie", step.issue(req, secure)); return sendJson(res, 200, { ok: true });
         }
         // Adding or removing a passkey changes who can sign in, so it is refused while this caller is locked out after failed attempts.
