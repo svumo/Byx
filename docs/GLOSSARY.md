@@ -60,6 +60,10 @@ _Avoid_: Pre-release (that is a published release, like the update feed's), nigh
 The step the owner runs by hand, after trying a draft release, that publishes it and points the update feed (`latest.json`) at it. Only then do installed apps offer the update.
 _Avoid_: Publish (the draft alone), deploy
 
+**One list (Chats)**:
+A switch in the Chats header of Byx Desktop with a Linked Server. On, Chats is one list of the newest chats across This computer and every Linked Server, instead of a group for each machine. Off by default; the choice is kept in this browser.
+_Avoid_: Merged view, flat view
+
 **Phone tabs**:
 On a screen under 600 px with two or more chats open, the open chats as one sideways row of tabs above the chat. They are the split view's saved windows, shown one chat at a time; nothing extra is stored.
 _Avoid_: Split view (that is the side-by-side layout from 600 px up)

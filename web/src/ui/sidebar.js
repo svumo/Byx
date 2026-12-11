@@ -12,7 +12,7 @@ import { isMulti, allIds as muxAll } from "../lib/mux.js";
 import { isTermId } from "../lib/termData.js";
 import { isRemoteId } from "../lib/machines.js";
 import { visibleChats } from "../lib/archive.js";
-import { isLive, groupSessions, projectCut, recentChats, serverChatGroups, filterGroups, filterLive, projectItems, applyOrder, RECENT_MAX, PROJECT_MAX } from "../lib/group.js";
+import { isLive, groupSessions, projectCut, recentChats, oneListChats, serverChatGroups, filterGroups, filterLive, projectItems, applyOrder, RECENT_MAX, PROJECT_MAX } from "../lib/group.js";
 import { projColor } from "../lib/projColor.js";
 import { showLinkCard, linkDismissed, dismissLink, LINK_HIDE_EVENT, LINK_COPY, searchKeyLabel, isSearchKey } from "../lib/sidebarPrefs.js";
 import { button } from "../components.js";
@@ -31,6 +31,7 @@ const freshNew = (e) => { e.preventDefault(); location.hash = "#/new?fresh=" + D
 
 export { NAV_H_KEY, FLEET_STATE_KEY } from "./sidebarNav.js";      // the destinations list's height; Fleet's own state filter (ui/fleet.js reads it)
 export { CLOSED_KEY, LIVE_ONLY_KEY } from "./sidebarToggles.js";   // which sections are folded; Live only. All four are kept in this browser
+export { CHATS_ONE_LIST_KEY } from "./sidebarToggles.js";   // Chats as one list (kept in this browser too)
 export const SERVER_CHATS_CLOSED_KEY = "byx.v2.sidebar.serverChatsClosed";      // the Chats section's folded machine groups (This computer "local", Server ids), kept in this browser
 export const MACHINE_PROJECTS_CLOSED_KEY = "byx.v2.sidebar.machineProjectsClosed";      // the Projects section's folded machine groups, kept in this browser
 
@@ -148,9 +149,16 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     const srvGroups = grouped ? serverChatGroups(liveOn ? live.filter(isLive) : live, mlist.slice(1), RECENT_MAX).map((g) => ({ ...g, local: false })) : [];
     const chatGroups = grouped ? [{ ...mlist[0], ...recList }, ...srvGroups] : [];
     const recCount = recList.all.length + srvGroups.reduce((n, g) => n + g.all.length, 0);
+    // "One list" (a switch in the Chats header, only with machine groups): the groups give way to one list of the newest chats across This computer and the Servers
+    // (lib/group.js oneListChats). The folds of the groups are left alone, so switching back shows them as they were.
+    const oneOn = grouped && !reorder && toggles.oneList(), one = oneOn ? oneListChats(recList.all, srvGroups) : null;
     if (!q && (recCount || grouped || !liveOn)) {
-      rec.append(groups.dragSection(h("div", { class: "sb-sec sb-sec--recent" }, toggles.secToggle("recent", "Chats", recCount), reorder ? groups.secMove("recent", "Chats") : h("span", { class: "sb-note" }, "by recent")), "recent"));
-      if (toggles.open("recent") && grouped) for (const g of chatGroups) drawChatGroup(rec, g, route, colourOf, pcName);
+      rec.append(groups.dragSection(h("div", { class: "sb-sec sb-sec--recent" }, toggles.secToggle("recent", "Chats", recCount), reorder ? groups.secMove("recent", "Chats") : h("span", { class: "sb-sec-tools" }, h("span", { class: "sb-note" }, "by recent"),
+        grouped ? h("button", { class: "sb-add sb-onelist" + (oneOn ? " on" : ""), type: "button", "aria-pressed": String(oneOn), title: oneOn ? "Showing one list of the newest chats. Show a group for each computer" : "Show one list of the newest chats on all computers", onClick: () => toggles.setOneList(!toggles.oneList()) }, "One list") : null)), "recent"));
+      if (one && toggles.open("recent")) {
+        (recentAll ? one.all : one.shown).forEach((s) => rec.append(rows.sessionRow(s, route, { square: colourOf.get(s.id) || "var(--tx3)" })));
+        if (one.more) rec.append(h("button", { class: "sb-more", type: "button", "aria-expanded": String(recentAll), onClick: () => { recentAll = !recentAll; draw(store.get()); } }, recentAll ? "Show fewer" : "Show " + one.more + " more"));
+      } else if (toggles.open("recent") && grouped) for (const g of chatGroups) drawChatGroup(rec, g, route, colourOf, pcName);
       else if (toggles.open("recent")) {
         (recentAll ? recList.all : recList.shown).forEach((s) => rec.append(rows.sessionRow(s, route, { square: colourOf.get(s.id) || "var(--tx3)" })));
         if (recList.more) rec.append(h("button", { class: "sb-more", type: "button", "aria-expanded": String(recentAll), onClick: () => { recentAll = !recentAll; draw(store.get()); } }, recentAll ? "Show fewer" : "Show " + recList.more + " more"));

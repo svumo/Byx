@@ -101,6 +101,10 @@ export function recentChats(sessions, max = RECENT_MAX) {
   const all = [...(sessions || [])].sort((a, b) => lastOf(b) - lastOf(a) || termNo(b) - termNo(a));
   return { all, shown: all.slice(0, max), more: Math.max(0, all.length - max) };
 }
+/** "One list" in Chats (Byx Desktop with a Linked Server): This computer's chats and every listed Linked Server's chats as one list, by recent (the same sort and cut-off). */
+export function oneListChats(localRows, serverGroups, max = RECENT_MAX) {
+  return recentChats([...(localRows || []), ...(serverGroups || []).flatMap((g) => g.all)], max);
+}
 /**
  * The Chats section's Server groups (the desktop app with Linked Servers): one group per Linked Server, in the order the Servers are listed, each with that Server's
  * chats by recent (shown = the first `max`, more = the rest), the same rule as this computer's Chats. The rows are that Server's own Chats: lib/machines.js remoteRows

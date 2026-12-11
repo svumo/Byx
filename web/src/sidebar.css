@@ -269,6 +269,11 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .sb-sec .sb-add, .sb-sec button.sb-add { font-size: 11px; letter-spacing: 0; text-transform: none; font-weight: 500; color: var(--tx3); }
 .sb-sec .sb-add:hover { color: var(--tx); }
 .sb-sec .sb-live { height: 18px; }
+/* "One list" in the Chats header: the same pill as Live only, lit when on */
+.sb-onelist { height: 20px; padding: 0 7px; display: inline-flex; align-items: center; font-size: 11.5px; line-height: 1; }
+.sb-onelist.on { color: color-mix(in srgb, var(--live) 70%, var(--tx)); font-weight: 600; box-shadow: inset 0 0 0 1px var(--live); }
+.sb-sec .sb-onelist { height: 18px; }
+@media (max-width: 899px) { .sb-onelist { height: auto; min-height: 44px; min-width: 44px; } }
 .sb-sec { gap: 6px; min-width: 0; }                                              /* a narrow sidebar: the title gives way (…), the actions keep the right edge */
 .sb-sec > .sec-toggle { min-width: 0; }
 .sb-sec .sec-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -319,7 +324,7 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .srv { gap: 8px; height: auto; min-height: 30px; padding: 5px 6px 5px 10px; border-radius: 7px; font: var(--t-row); }
 .srv > .dot { flex: none; }
 .srv .srv-cap { font-size: 11px; font-variant-numeric: tabular-nums; }
-.sb-sec--machines .sb-add, .sb-sec--recent .sb-note { margin-left: auto; }
+.sb-sec--machines .sb-add, .sb-sec--recent .sb-note, .sb-sec--recent > .sb-sec-tools { margin-left: auto; }
 .sb-block--recent .sb-more { margin-top: 0; }
 @media (max-width: 899px) {
   .sb-brand { min-height: 44px; padding: 0 10px; }

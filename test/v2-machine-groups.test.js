@@ -152,3 +152,83 @@ test("one head for every group: Chats and Projects draw it from ui/sidebarMachin
   const app = fs.readFileSync(path.join(ROOT, "web", "src", "app.js"), "utf8");
   assert.ok(app.includes('typeof r.deviceName === "string"') && app.includes("dn = pcNameOf(r)"));
 });
+
+test("oneListChats: mixed This computer and Linked Server rows newest first, the tie by terminal number, the 8 cut-off with more, empty input", async () => {
+  const G = await lib("lib/group.js");
+  const row = (id, lastAt, loc) => ({ id, lastAt, ...(loc ? { loc: { id: loc } } : {}) });
+  const one = G.oneListChats([row("t1", 100), row("t2", 300), row("t3", 200)], [{ id: "s1", all: [row("s1~t1", 250, "s1"), row("s1~t9", 100, "s1")] }, { id: "s2", all: [row("s2~t4", 400, "s2")] }]);
+  assert.deepEqual(one.all.map((s) => s.id), ["s2~t4", "t2", "s1~t1", "t3", "s1~t9", "t1"], "newest first, ties (100) by the later terminal number");
+  assert.equal(one.more, 0);
+  const many = G.oneListChats(Array.from({ length: 6 }, (_, i) => row("t" + i, 1000 - i)), [{ id: "s1", all: Array.from({ length: 5 }, (_, i) => row("s1~t" + i, 500 - i, "s1")) }]);
+  assert.equal(many.all.length, 11); assert.equal(many.shown.length, 8); assert.equal(many.more, 3);
+  assert.deepEqual(G.oneListChats([], []), { all: [], shown: [], more: 0 });
+  assert.deepEqual(G.oneListChats(undefined, undefined), { all: [], shown: [], more: 0 });
+});
+
+test("One list: the choice is kept in this browser (default off, \"1\" on, a storage that throws is off)", async () => {
+  const restore = dom.install(), bits = browserBits();
+  try {
+    const T = await import(pathToFileURL(path.join(ROOT, "web", "src", "ui", "sidebarToggles.js")).href);
+    assert.equal(T.CHATS_ONE_LIST_KEY, "byx.v2.sidebar.chatsOneList");
+    const mk = () => T.createSidebarToggles({ q: () => "", redraw() {} });
+    let t = mk(); assert.equal(t.oneList(), false, "default off");
+    t.setOneList(true); assert.equal(bits.store[T.CHATS_ONE_LIST_KEY], "1"); assert.equal(mk().oneList(), true, "a new sidebar starts on");
+    t.setOneList(false); assert.equal(bits.store[T.CHATS_ONE_LIST_KEY], "0"); assert.equal(mk().oneList(), false);
+    const real = globalThis.localStorage; globalThis.localStorage = { getItem() { throw new Error("no"); }, setItem() { throw new Error("no"); } };
+    try { t = mk(); assert.equal(t.oneList(), false); t.setOneList(true); assert.equal(t.oneList(), true, "this visit still works"); } finally { globalThis.localStorage = real; }
+  } finally { bits.restore(); restore(); }
+});
+
+test("with a Linked Server: the One list button turns Chats into one list, newest first across machines, 8 then Show N more, kept after a reload", async () => {
+  const restore = dom.install(), bits = browserBits();
+  try {
+    const [S, G] = await Promise.all([lib("ui/sidebar.js"), lib("lib/group.js")]);
+    assert.equal(S.CHATS_ONE_LIST_KEY, "byx.v2.sidebar.chatsOneList", "re-exported next to the other keys");
+    const st = state(), sb = make(S, st), rowsOf = () => body(sb, "recent").querySelectorAll(".srow");
+    const btn = () => sb.el.querySelector(".sb-block--recent .sb-onelist");
+    assert.ok(btn() && btn().textContent === "One list" && btn().getAttribute("aria-pressed") === "false", "in the Chats header, off");
+    assert.ok(body(sb, "recent").querySelectorAll(".sb-mgroup").length === 3, "the groups by default");
+    click(btn());
+    assert.equal(bits.store[S.CHATS_ONE_LIST_KEY], "1");
+    assert.equal(btn().getAttribute("aria-pressed"), "true"); assert.ok(/\bon\b/.test(cls(btn())), "lit");
+    assert.equal(body(sb, "recent").querySelectorAll(".sb-mgroup").length, 0, "no machine heads");
+    const want = G.recentChats([...LOCALS, ...REMOTES], 8);
+    assert.deepEqual(rowsOf().map(hrefId), want.shown.map((s) => s.id), "the 8 newest of all machines, newest first");
+    assert.ok(rowsOf().some((r) => r.querySelector(".loc")) && rowsOf().some((r) => !r.querySelector(".loc")), "mixed");
+    for (const r of rowsOf()) assert.equal(!!r.querySelector(".loc"), hrefId(r).includes("~"), "only a Linked Server's rows carry the tag");
+    const more = body(sb, "recent").querySelector(".sb-more");
+    assert.equal(more.textContent, "Show " + want.more + " more"); click(more);
+    assert.deepEqual(rowsOf().map(hrefId), want.all.map((s) => s.id), "all of them");
+    assert.equal(body(sb, "recent").querySelector(".sb-more").textContent, "Show fewer"); click(body(sb, "recent").querySelector(".sb-more"));
+    assert.equal(rowsOf().length, 8);
+    assert.equal(byMachine(body(sb, "projects")).length, 3, "Projects still groups per machine");
+    assert.equal(make(S, st).el.querySelectorAll(".sb-block--recent .sb-mgroup").length, 0, "a new sidebar starts in one list");
+    click(btn());
+    assert.equal(bits.store[S.CHATS_ONE_LIST_KEY], "0"); assert.equal(body(sb, "recent").querySelectorAll(".sb-mgroup").length, 3, "the groups are back");
+  } finally { bits.restore(); restore(); }
+});
+
+test("One list: Live only drops the chats that are not live, search hides Chats, no button without a Linked Server", async () => {
+  const restore = dom.install(), bits = browserBits();
+  try {
+    const S = await lib("ui/sidebar.js");
+    bits.store[S.CHATS_ONE_LIST_KEY] = "1";
+    const dead = (s) => ({ ...s, alive: false });
+    const st = state({ sessions: [...LOCALS.slice(0, 2).map(dead), ...LOCALS.slice(2), ...REMOTES.slice(0, 2).map(dead), ...REMOTES.slice(2)] });
+    const sb = make(S, st), ids = () => body(sb, "recent").querySelectorAll(".srow").map(hrefId);
+    const live = sb.el.querySelector(".sb-live");
+    click(live);
+    const after = ids(); assert.ok(after.length >= 1);
+    for (const id of ["t1", "t2", "s1~t1", "s1~t2"]) assert.ok(!after.includes(id), id + " is not live");
+    assert.equal(body(sb, "recent").querySelectorAll(".sb-mgroup").length, 0, "still one list");
+    click(sb.el.querySelector(".sb-live"));
+    const input = sb.el.querySelector(".sb-search"); input.value = "Here"; input.dispatchEvent(dom.makeEvent("input"));
+    assert.equal(sb.el.querySelector(".sb-block--recent .sb-onelist"), null, "Chats is hidden while searching");
+    assert.equal(sb.el.querySelectorAll(".sb-block--recent .srow").length, 0);
+    for (const st2 of [state({ switching: false, machines: [] }), state({ mode: "server", linked: false, switching: false, machines: [], sessions: LOCALS })]) {
+      const plain = make(S, st2);
+      assert.equal(plain.el.querySelector(".sb-onelist"), null, "no button");
+      assert.equal(body(plain, "recent").querySelectorAll(".srow").length, 8, "the plain list");
+    }
+  } finally { bits.restore(); restore(); }
+});

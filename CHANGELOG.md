@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- Byx Desktop with a Linked Server: a "One list" switch in the Chats header. On, Chats is one list of the newest chats across This computer and every Linked Server, with "Show N more". Off (the default), the groups for each machine stay as they were. The choice is kept in this browser.
+
 ## [2.0.1] - 2026-12-09
 
 ### Added
