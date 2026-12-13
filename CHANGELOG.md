@@ -4,13 +4,23 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-09
+
 ### Added
-- Byx Desktop: a switch in Settings > Approvals and audit, "Allow Bypass perms". It is off by default.
+- Byx Desktop: an "Allow Bypass perms" switch in Settings > Approvals and audit. It is off by default. When on, new chats can use Bypass perms, and picking it on a running chat restarts that chat. Every change is in the audit log.
+
+### Security
+- Removing a passkey now asks for a fresh code, or a passkey you already have, the same as adding one.
+- A flood of wrong codes no longer shuts passkey sign-in.
+- "Cut off access" also stops notifications on every device.
+- The live browser talks to Chrome over a pipe, not a debugging port, so no other program on the computer can attach to it.
+- A saved provider key is only sent to the host it was typed for, and the connection test only connects to the address that was checked.
+- Dependencies are pinned to exact versions.
+
+## [2.0.0] - 2026-12-07
 
 ### Changed
 - The server code moved into `server/`. `npm start`, installed services and Byx Desktop work as before.
-
-## [2.0.0] - 2026-12-07
 
 The first public release of Byx: your own Claude Code, GitHub Copilot and OpenAI Codex, in a desktop app or on your own server.
 

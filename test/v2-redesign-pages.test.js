@@ -89,7 +89,7 @@ test("What's new rows: one per day, keeping the grouping by date, '1.3.0 · 23 N
   assert.equal(versionOf({ text: "Sidebar grips" }), "");
   const rows = releaseRows(LIVE.slice(0, 3), now);
   assert.deepEqual(rows.map((r) => [r.label, r.items.length]), [["28 Nov", 2], ["1.3.0 · 23 Nov", 1]]);
-  assert.equal(releaseRows(CHANGELOG, now)[0].label, "2.0.0 · 7 Dec", "the built-in entry names its version");
+  assert.equal(releaseRows(CHANGELOG, now)[0].label, "2.0.1 · 9 Dec", "the built-in entry names its version");
 });
 
 test("What's new page: one card list of day rows; the live list's workflow and Tasks entries show only with the capability", async () => {
