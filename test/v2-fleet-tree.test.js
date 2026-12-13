@@ -90,3 +90,22 @@ test("the copy shared through a Linked Server tags this device's own machines an
   assert.ok(!other.some((e) => e.kind !== "folder" && (e.key === "home" || e.key.startsWith("ssh:"))), "another device does not take this one's machines for its own");
   assert.deepEqual(toShared(other, "you2"), readTree(shared), "and writes them back untouched");
 });
+
+test("machines that are gone keep their place up to GONE_MAX, so the list stays under the settings store's 500 strings", async () => {
+  const { moveNode, GONE_MAX, readTree, writeTree } = await lib();
+  const gone = []; for (let i = 0; i < GONE_MAX + 80; i++) gone.push("i\tssh:old" + i + "\t", "n\tssh:old" + i + "\tOld " + i);
+  const machines = [{ key: "home" }, { key: "ssh:a" }];
+  const out = writeTree(moveNode(machines, readTree(["f\tF\t\tLab", ...gone]), "ssh:a", { into: "f:F" }));
+  assert.ok(out.length < 500, "saved list has " + out.length + " strings");
+  assert.ok(out.includes("i\tssh:old" + (GONE_MAX + 79) + "\t"), "the newest gone machines are kept");
+  assert.ok(!out.includes("i\tssh:old0\t"), "the oldest are let go");
+});
+
+test("a refused save to the Server leaves this login's copy in charge, and Ctrl+Alt+B leaves AltGr typing alone", () => {
+  const fs = require("node:fs"), p = require("node:path");
+  const view = fs.readFileSync(p.join(__dirname, "..", "web", "src", "ui", "fleetTree.js"), "utf8");
+  assert.match(view, /\.then\(\(ok\) => \{ srvRefused = !ok; \}\)/, "the save's answer is kept");
+  assert.match(view, /if \(srv && srv\.tree && !srvRefused\)/, "and the Server's copy is not read over this login's after a refusal");
+  const app = fs.readFileSync(p.join(__dirname, "..", "web", "src", "app.js"), "utf8");
+  assert.match(app, /getModifierState\("AltGraph"\) && e\.key\.length === 1 && !\/\^b\$\/i\.test\(e\.key\)/, "AltGr with a typed character is not the shortcut");
+});

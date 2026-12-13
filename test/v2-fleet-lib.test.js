@@ -303,3 +303,11 @@ test("machineCards: a Linked Server says N live, adds N working only when that d
   const t = F.machineCards({ mode: "server", devices: [{ id: "d", name: "PC", paired: true, lastSync: REMOTE_NOW - 1000 }], servers: [{ alias: "a", status: { state: "online", at: REMOTE_NOW } }], now: REMOTE_NOW });
   for (const card of t.cards) for (const f of card.facts) assert.doesNotMatch(f, /now ago/);
 });
+
+test("a Server's workflow chats stay out of the Chats list and Fleet: a busy Server has thousands", async () => {
+  const M = await lib("machines.js"), L = await lib("linkedServers.js");
+  const mine = L.chatOf({ id: "t1", name: "mine", cwd: "/w", status: "idle", source: "ui" }), auto = L.chatOf({ id: "t2", name: "step", cwd: "/w", status: "idle", source: "workflow" });
+  assert.equal(auto.source, "workflow", "the summary keeps where the chat came from");
+  assert.ok(M.normalizeChat("s1", mine), "a chat a person started is kept");
+  assert.equal(M.normalizeChat("s1", auto), null, "a workflow step's chat is left out");
+});

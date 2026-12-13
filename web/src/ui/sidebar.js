@@ -57,8 +57,8 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   sb.groups = groups;
   const grips = createSectionGrips(redraw);
   const SECS = ["recent", "projects", "earlier", "archive"];
-  /** Collapse all / Expand all: folds every section (and every project and machine group in Projects) away, or opens them all again. */
-  const foldAll = (close) => { toggles.setAll(SECS, close); if (!close) setLayout({ collapsed: [] }); };
+  /** Collapse all / Expand all: folds every section away, or opens them all again. The project groups inside keep their own folds both ways. */
+  const foldAll = (close) => toggles.setAll(SECS, close);
   const anyOpen = () => SECS.some((id) => !toggles.closed.has(id));
   const foldAllBtn = () => { const close = anyOpen(); return h("button", { class: "iconbtn sb-foldall", type: "button", "aria-label": close ? "Collapse all sections" : "Expand all sections", title: close ? "Collapse all" : "Expand all", onClick: () => foldAll(close) }, icon(close ? "foldAll" : "unfoldAll", 14)); };
   const addInput = h("input", { class: "sb-newproj-in", type: "text", name: "project-name", placeholder: "New project name", autocomplete: "off", maxlength: "64", "aria-label": "New project name" });
@@ -146,7 +146,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     const allChats = model.groups.flatMap((g) => g.sessions).concat(model.others.flatMap((g) => g.sessions));
     const pool = grouped ? (liveOn ? live.filter(isLive) : live).filter((s) => !s.loc || mlist.some((m) => m.id === s.loc.id)) : allChats.filter((s) => !s.loc);
     const recList = recentChats(pool.filter((s) => flt === "all" || (flt === "local" ? !s.loc : !!s.loc && s.loc.id === flt)), RECENT_MAX);
-    const colourOf = new Map(); for (const g of [...groupSessions(live, st.projects).groups, ...groupSessions(live, st.projects).others]) for (const s of g.sessions) colourOf.set(s.id, !g.project ? "var(--tx3)" : s.loc ? s.pcolor || "var(--proj)" : projColor(g.path || g.name));      // a Linked Server's chat takes its Server's colour for the project, never this computer's
+    const liveGroups = groupSessions(live, st.projects), colourOf = new Map(); for (const g of [...liveGroups.groups, ...liveGroups.others]) for (const s of g.sessions) colourOf.set(s.id, !g.project ? "var(--tx3)" : s.loc ? s.pcolor || "var(--proj)" : projColor(g.path || g.name));      // a Linked Server's chat takes its Server's colour for the project, never this computer's
     const recCount = recList.all.length;
     if (!q && (recCount || grouped || !liveOn)) {
       const fltM = flt !== "all" && flt !== "local" ? mlist.find((m) => m.id === flt) : null, fltOff = !!fltM && fltM.status !== "connected";      // a Server that is away has no chats to show

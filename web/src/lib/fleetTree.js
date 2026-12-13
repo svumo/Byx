@@ -122,7 +122,14 @@ function locate(top, pred) {
 }
 const nodeId = (n) => (n.kind === "folder" ? "f:" + n.id : n.key);
 /** Keep the entries of machines that are gone (they come back in place). */
-const keepGone = (entries, machines, next) => { const live = new Set(machines.map((m) => m.key)); return [...next, ...entries.filter((e) => (e.kind === "item" && !live.has(e.key)) || e.kind === "name" || e.kind === "hidden")]; };
+// Machines that are gone for now (a Server offline, a host removed) keep their place, their name and their hidden mark, up to GONE_MAX of them, so the list stays
+// well under the settings store's 500 strings (v2/settings.js) and keeps saving.
+export const GONE_MAX = 120;
+const keepGone = (entries, machines, next) => {
+  const live = new Set(machines.map((m) => m.key));
+  const goneKeys = [...new Set(entries.filter((e) => e.kind !== "folder" && !live.has(e.key)).map((e) => /** @type {any} */ (e).key))].slice(-GONE_MAX), keep = new Set(goneKeys);
+  return [...next, ...entries.filter((e) => e.kind !== "folder" && (live.has(e.key) ? e.kind === "name" || e.kind === "hidden" : keep.has(e.key) && (e.kind === "item" || e.kind === "name" || e.kind === "hidden")))];
+};
 
 /**
  * Move a node (a machine key, or "f:<folder id>") to `target`: { into: node id or "" (the top), last } or { beside: node id, after: boolean }.

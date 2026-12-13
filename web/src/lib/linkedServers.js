@@ -352,7 +352,7 @@ export function chatOf(t) {
   if (!t || typeof t !== "object" || typeof t.id !== "string") return null;
   const title = typeof t.title === "string" && t.title ? t.title : "";      // the CLI's own title wins over the name, as in the Server's own list
   return { id: t.id, title, name: title || t.name, cwd: t.cwd, project: typeof t.project === "string" ? t.project : "",
-    status: t.status === "starting" ? "running" : t.status, lastAt: t.lastActiveAt || 0, started: t.createdAt || 0, account: t.account };
+    status: t.status === "starting" ? "running" : t.status, lastAt: t.lastActiveAt || 0, started: t.createdAt || 0, account: t.account, source: typeof t.source === "string" ? t.source : "" };
 }
 
 /** A Server's terminal summaries (its console's l.terms) as the chats by id. @param {any[]} terms @returns {Map<string, any>} */
