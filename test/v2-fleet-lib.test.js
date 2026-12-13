@@ -312,9 +312,9 @@ test("a Server's own automated chats stay out of the Chats list and Fleet: a bus
   assert.equal(M.normalizeChat("s1", auto), null, "an automated one is left out");
 });
 
-test("the Server marks its own background chats auto in each chat summary (the source it also gives no credentials)", () => {
+test("the Server marks its own background chats auto in each chat summary", () => {
   const src = require("fs").readFileSync(require("path").join(__dirname, "..", "src", "terminals", "bridge", "status.ts"), "utf8");
-  assert.match(src, /\.\.\.\(i\.source === "workflow" \? \{ auto: true \} : \{\}\)/);
+  assert.match(src, /\.\.\.\(i\.auto \? \{ auto: true \} : \{\}\)/);
 });
 
 test("the chat column grows from 760 px to 1100 px with its pane, by percent (no container query, so rows do not lay out again with the window)", () => {

@@ -129,3 +129,15 @@ test("takeOver still closes the outside process and resumes the conversation her
   assert.equal(row.sid, U(27)); assert.equal(row.cwd, path.resolve(cwd));
   const args = pty.spawned.at(-1).args; assert.ok(args.includes("--resume") && args.includes(U(27)), args.join(" "));
 });
+
+test("a chat created with auto: true (the Server's own background work) says so in its info, and keeps it after a restart", async () => {
+  const { m, dir, cwd } = make();
+  const bg = m.create({ cwd, name: "bg", auto: true }), mine = m.create({ cwd, name: "mine" });
+  assert.equal(m.info(bg).auto, true); assert.equal(m.info(mine).auto, false);
+  m.kill(bg.id); m.kill(mine.id);
+  const state = () => { try { return fs.readdirSync(dir, { recursive: true }).map((f) => path.join(dir, String(f))).filter((f) => f.endsWith("terminals.json")).map((f) => fs.readFileSync(f, "utf8")).join(""); } catch { return ""; } };
+  for (let i = 0; i < 100 && !(state().includes('"auto": true') && state().includes('"mine"')); i++) await new Promise((r) => setTimeout(r, 30));
+  const again = createTerminals({ pty: fakePty(), claudeBin: "C:\\fake\\claude.exe", dataDir: dir, hookScript: "C:\\x\\terminal-hook.js", nodeBin: "C:\\node\\node.exe", env: { PATH: "x", USERPROFILE: dir }, outside: stub() });
+  assert.equal(again.info(again.get(bg.id)).auto, true, "kept across a restart");
+  assert.equal(again.info(again.get(mine.id)).auto, false);
+});
