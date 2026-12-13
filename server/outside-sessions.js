@@ -75,7 +75,7 @@ function createOutside(o = {}) {
   // account that names it itself (own: true), so a session taken over is resumed on that account and not on one whose folder depends on how Byx was started.
   function profiles() {
     const byDir = new Map();
-    for (const p of profilesOf()) { if (!p || !p.dir) continue; const k = path.resolve(String(p.dir)).toLowerCase(); const was = byDir.get(k); if (!was || (p.own && !was.own)) byDir.set(k, p); }
+    for (const p of profilesOf()) { if (!p || !p.dir) continue; const r = path.resolve(String(p.dir)), k = process.platform === "win32" || process.platform === "darwin" ? r.toLowerCase() : r; const was = byDir.get(k); if (!was || (p.own && !was.own)) byDir.set(k, p); }      // folder names ignore case on Windows and macOS only const was = byDir.get(k); if (!was || (p.own && !was.own)) byDir.set(k, p); }
     return [...byDir.values()];
   }
   function read() {

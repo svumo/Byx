@@ -389,7 +389,7 @@ export function start(root) {
   // typing in the chat in preview keeps it: a key that writes something, inside the chat's composer or its terminal (not the sidebar, a menu or a dialog)
   document.addEventListener("keydown", (e) => {
     const st = store.get(); if (!st.mux || !st.mux.preview || e.ctrlKey || e.metaKey || e.altKey || !(e.key.length === 1 || e.key === "Enter" || e.key === "Backspace")) return;
-    const t = /** @type {HTMLElement} */ (e.target); if (!t || !t.closest || t.closest(".sb, .menu, .modal, dialog, .cmdk")) return;
+    const t = /** @type {HTMLElement} */ (e.target); if (!t || !t.closest || t.closest(".sidebar, .menu, .modal, dialog, .cmdk")) return;
     if (!(t.matches("textarea, input, [contenteditable=true]") || t.closest(".raw-screen, .xterm"))) return;
     const r = st.route, cur = r && r.dest === "sessions" ? r.id : "", p = previewOf(st.mux, cur);
     const win = isMulti(st.mux) && t.closest(".mwin"), here = win ? ((win.querySelector(".ctab.on") || {}).dataset || {}).id : cur;      // the chat whose window holds the key

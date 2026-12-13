@@ -77,6 +77,8 @@ export interface TermFailure { at: number; [k: string]: unknown }
 /** One chat as the page lists it (terminal-bridge.js summaryOf). */
 export interface TermSummary {
   id: string; name?: string; cwd: string; project: string | null; account: string; model: string; permissionMode?: string; source?: string;
+  /** the Server started it for its own background work, with no person behind it (the same source v2/index.js gives no credentials): a linked desktop's Chats list and Fleet leave it out */
+  auto?: boolean;
   status: TermStatus; needs: TermNeeds | null; failure: TermFailure | null; live: boolean; pid: number | null; turns: number;
   sid: string | null; title: string | null; createdAt?: number; lastActiveAt: number | null; exitCode: number | null; outside: unknown; needsLogin: boolean;
   /** Byx closed it by itself (idle too long, to make room under the cap, or for memory): "closed (idle), resume to continue" */

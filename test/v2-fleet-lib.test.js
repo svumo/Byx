@@ -304,10 +304,15 @@ test("machineCards: a Linked Server says N live, adds N working only when that d
   for (const card of t.cards) for (const f of card.facts) assert.doesNotMatch(f, /now ago/);
 });
 
-test("a Server's workflow chats stay out of the Chats list and Fleet: a busy Server has thousands", async () => {
+test("a Server's own automated chats stay out of the Chats list and Fleet: a busy Server has thousands", async () => {
   const M = await lib("machines.js"), L = await lib("linkedServers.js");
-  const mine = L.chatOf({ id: "t1", name: "mine", cwd: "/w", status: "idle", source: "ui" }), auto = L.chatOf({ id: "t2", name: "step", cwd: "/w", status: "idle", source: "workflow" });
-  assert.equal(auto.source, "workflow", "the summary keeps where the chat came from");
+  const mine = L.chatOf({ id: "t1", name: "mine", cwd: "/w", status: "idle", source: "ui" }), auto = L.chatOf({ id: "t2", name: "step", cwd: "/w", status: "idle", auto: true });
+  assert.equal(auto.auto, true, "the summary keeps that the Server started it for itself");
   assert.ok(M.normalizeChat("s1", mine), "a chat a person started is kept");
-  assert.equal(M.normalizeChat("s1", auto), null, "a workflow step's chat is left out");
+  assert.equal(M.normalizeChat("s1", auto), null, "an automated one is left out");
+});
+
+test("the Server marks its own background chats auto in each chat summary (the source it also gives no credentials)", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "src", "terminals", "bridge", "status.ts"), "utf8");
+  assert.match(src, /\.\.\.\(i\.source === "workflow" \? \{ auto: true \} : \{\}\)/);
 });
