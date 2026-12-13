@@ -154,7 +154,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
         onClick: (e) => menu(e.currentTarget, [{ label: "All", value: "all", check: flt === "all" }, ...mlist.map((m) => ({ label: m.name, value: m.local ? "local" : m.id, check: flt === (m.local ? "local" : m.id) }))], (it) => setChatsFilter(it.value)) },
         h("span", { class: "sb-filter-t" }, fltName), icon("chevron", 11)) : null;
       rec.append(groups.dragSection(h("div", { class: "sb-sec sb-sec--recent" }, toggles.secToggle("recent", "Chats", recCount),
-        h("span", { class: "sb-sec-tools" }, reorder ? groups.secMove("recent", "Chats") : fltBtn, foldAllBtn())), "recent"));
+        reorder ? null : fltBtn, h("span", { class: "sb-sec-tools" }, reorder ? groups.secMove("recent", "Chats") : null, foldAllBtn())), "recent"));
       if (toggles.open("recent")) {
         (recentAll ? recList.all : recList.shown).forEach((s) => rec.append(rows.sessionRow(s, route, { square: colourOf.get(s.id) || "var(--tx3)", oneList: true })));
         if (recList.more) rec.append(h("button", { class: "sb-more", type: "button", "aria-expanded": String(recentAll), onClick: () => { recentAll = !recentAll; draw(store.get()); } }, recentAll ? "Show fewer" : "Show " + recList.more + " more"));
