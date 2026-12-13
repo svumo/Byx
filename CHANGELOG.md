@@ -4,6 +4,24 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-13
+
+### Added
+- Fleet has a machine tree: This computer, SSH hosts, Linked Servers and the machines each one reaches, in folders you make. Drag a machine into a folder or between rows, fold folders, and click one to see only its agents. The layout is saved on your Linked Server, or on this computer when none is linked.
+- Right-click menus on chats, machines, folders and section headers (open beside, keep, rename, move to project, archive, copy session id, new chat or terminal on a machine, and more).
+- One click on a chat opens it in preview, with an italic title, and the next click replaces it. Double-click, type in it, or choose Keep to keep it.
+- A small "← chat" link on Fleet, Library and other pages takes you back to the chat you were in. Alt+Left does the same.
+- Chats can be renamed.
+
+### Changed
+- The details pane opens and closes from an icon at the right of the chat header, like the sidebar. Ctrl+Alt+B toggles it.
+- The chat column grows to about 1100 px when the side panes are closed.
+- The chat header no longer shows the model and mode.
+- The sidebar is New chat, Search, pages, Chats, Projects and Archived. Machines moved to Fleet.
+- Chats is one list across this computer and your Linked Servers, newest first, with a filter for one machine.
+- Archived says it in one line, with the full rules behind an (i). Collapse all and Expand all fold every section.
+- In Byx Desktop the logo sits at the other end of the title bar from the window buttons.
+
 ## [2.0.1] - 2026-12-09
 
 ### Added
