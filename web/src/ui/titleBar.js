@@ -25,7 +25,7 @@ export function createTitleBar(deps = {}) {
   function draw(/** @type {"left" | "right"} */ side) {
     const dots = h("div", { class: "tb-dots", role: "group", "aria-label": "Window" }, ...(side === "left" ? [dot("close"), dot("min"), dot("max")] : [dot("min"), dot("max"), dot("close")]));
     el.dataset.side = side;
-    el.replaceChildren(...(side === "left" ? [dots, brand, h("span", { class: "tb-sp" })] : [brand, h("span", { class: "tb-sp" }), dots]));
+    el.replaceChildren(...(side === "left" ? [dots, h("span", { class: "tb-sp" }), brand] : [brand, h("span", { class: "tb-sp" }), dots]));      // the logo takes the other end from the buttons
   }
   // Pressing on the bar (not on a button) drags the window; a double press maximises or restores it, as an OS title bar does.
   el.addEventListener("mousedown", (e) => {

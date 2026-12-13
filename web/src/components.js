@@ -119,10 +119,12 @@ let backChat = () => null;
 export function setBackChat(fn) { backChat = fn; }
 function backChatLink() {
   const t = h("span", { class: "hd-backchat-t" }), a = h("a", { class: "hd-backchat", "aria-keyshortcuts": "Alt+ArrowLeft" }, h("span", { class: "hd-backchat-a", "aria-hidden": "true" }, "\u2190"), t);
+  const row = h("div", { class: "hd-backrow" }, a);      // its own line above the title, on every page
   paintBack(a, backChat());
-  return a;
+  return row;
 }
 function paintBack(a, c) {
+  if (a.parentElement) a.parentElement.hidden = !c;
   a.hidden = !c; if (!c) return;
   a.setAttribute("href", c.href); a.title = "Back to " + c.title + " (Alt+\u2190)"; a.setAttribute("aria-label", "Back to " + c.title);
   const t = a.querySelector(".hd-backchat-t"); if (t && t.textContent !== c.title) t.textContent = c.title;
