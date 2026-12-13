@@ -195,7 +195,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
     const live = stateFilter === "live";
     content.append(sec(picked ? "Agents on " + picked.label : "Agents", live ? fk(button("Live only · show all", { size: "sm", onClick: () => { stateFilter = "all"; ls.set("byx.v2.fleet.state", "all"); render(); } }), "liveonly") : null, grouping));
     const agents = filterAgents(all, { state: stateFilter, account: accountFilter }).filter((a) => !picked || picked.keys.includes(agentKey(a)));
-    if (!agents.length && picked) { content.append(empty({ title: "No agents on " + picked.label, text: "Nothing Byx can see runs there right now.", action: button("All machines", { onClick: () => { picked = null; render(); } }) })); return; }
+    if (!agents.length && picked) { content.append(empty({ title: "No agents on " + picked.label, text: "Nothing is running there right now.", action: button("All machines", { onClick: () => { picked = null; render(); } }) })); return; }
     if (!agents.length) { content.append(empty({ title: "Nothing is live right now", action: button("Show all agents", { onClick: () => { stateFilter = "all"; ls.set("byx.v2.fleet.state", "all"); render(); } }) })); return; }
     const groups = groupFleet(agents, by, st.projects);
     const rows = [];

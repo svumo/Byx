@@ -97,7 +97,7 @@ export function createFleetTree(o) {
       { label: "Rename", value: "rename" },
       { label: "Check connection", value: "check", disabled: !(n.kind === "ssh" || n.kind === "server" || n.kind === "home") },
       { label: "Show in Fleet", value: "show", hint: "its agents" },
-      ...(n.kind === "ssh" ? [{ label: hiddenOf(entries()).has(n.key) ? "Show again" : "Remove", value: "remove", hint: hiddenOf(entries()).has(n.key) ? "" : "hides it from Byx" }] : []),
+      ...(n.kind === "ssh" ? [{ label: hiddenOf(entries()).has(n.key) ? "Show again" : "Remove", value: "remove", hint: hiddenOf(entries()).has(n.key) ? "" : "hides it here" }] : []),
     ];
     menu(anchor, items, (it) => {
       if (it.value === "chat") newChatOn(n, false);
