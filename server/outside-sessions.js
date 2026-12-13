@@ -58,7 +58,7 @@ function sameProcess(procStart, actual, tolerance = TOLERANCE_TICKS, reader = nu
 }
 
 /**
- * o.profiles    [{ account, dir }] or a function returning that   the Claude config folders to read (dir/sessions/*.json); a function is asked on every read, so accounts added in Settings count at once
+ * o.profiles    [{ account, dir, own }] (own: the account names that folder itself) or a function returning that   the Claude config folders to read (dir/sessions/*.json); a function is asked on every read, so accounts added in Settings count at once
  * o.ownPids()   Set of pids Byx started          o.ownSids()   Set of session ids Byx is running
  * o.alive(pid)  injectable for tests                 o.startTime   { sync(pid), async(pid) } injectable for tests
  */
@@ -71,9 +71,16 @@ function createOutside(o = {}) {
   const pending = new Set();
   let cache = null, cacheAt = 0, onChange = o.onChange || null;
 
+  // Two accounts can name the same folder (the "default" one follows CLAUDE_CONFIG_DIR, which may be another account's folder): read each folder once, for the
+  // account that names it itself (own: true), so a session taken over is resumed on that account and not on one whose folder depends on how Byx was started.
+  function profiles() {
+    const byDir = new Map();
+    for (const p of profilesOf()) { if (!p || !p.dir) continue; const k = path.resolve(String(p.dir)).toLowerCase(); const was = byDir.get(k); if (!was || (p.own && !was.own)) byDir.set(k, p); }
+    return [...byDir.values()];
+  }
   function read() {
     const rows = [];
-    for (const p of profilesOf()) {
+    for (const p of profiles()) {
       let names = []; try { names = fs.readdirSync(path.join(p.dir, "sessions")); } catch { continue; }
       for (const n of names) {
         if (!/^\d{1,10}\.json$/.test(n)) continue;

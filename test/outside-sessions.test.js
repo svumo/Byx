@@ -160,3 +160,13 @@ test("on this machine a real running process matches its own creation time (Wind
     assert.deepEqual(createOutside({ profiles: [{ account: "work", dir: home }] }).list({ fresh: true }).map((x) => x.sid), [sid(31)]);
   }
 });
+
+test("two accounts on one folder: the session belongs to the account that names that folder, not the default one that follows CLAUDE_CONFIG_DIR", () => {
+  const dir = tmp(), pid = 31, n = 9;
+  fs.mkdirSync(path.join(dir, "sessions"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "sessions", pid + ".json"), JSON.stringify({ pid, sessionId: sid(n), cwd: "C:\\proj", startedAt: 1700000000000, kind: "interactive", entrypoint: "cli" }));
+  const o = createOutside({ profiles: [{ account: "default", dir, own: false }, { account: "work", dir: path.join(dir, "."), own: true }], alive: (p) => p === pid, startTime: { sync: () => null, async: async () => null } });
+  const rows = o.list();
+  assert.equal(rows.length, 1, "the folder is read once");
+  assert.equal(rows[0].account, "work");
+});
