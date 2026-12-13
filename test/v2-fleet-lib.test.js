@@ -303,20 +303,6 @@ test("machineCards: a Linked Server says N live, adds N working only when that d
   const t = F.machineCards({ mode: "server", devices: [{ id: "d", name: "PC", paired: true, lastSync: REMOTE_NOW - 1000 }], servers: [{ alias: "a", status: { state: "online", at: REMOTE_NOW } }], now: REMOTE_NOW });
   for (const card of t.cards) for (const f of card.facts) assert.doesNotMatch(f, /now ago/);
 });
-
-test("a Server's own automated chats stay out of the Chats list and Fleet: a busy Server has thousands", async () => {
-  const M = await lib("machines.js"), L = await lib("linkedServers.js");
-  const mine = L.chatOf({ id: "t1", name: "mine", cwd: "/w", status: "idle", source: "ui" }), auto = L.chatOf({ id: "t2", name: "step", cwd: "/w", status: "idle", auto: true });
-  assert.equal(auto.auto, true, "the summary keeps that the Server started it for itself");
-  assert.ok(M.normalizeChat("s1", mine), "a chat a person started is kept");
-  assert.equal(M.normalizeChat("s1", auto), null, "an automated one is left out");
-});
-
-test("the Server marks its own background chats auto in each chat summary", () => {
-  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "src", "terminals", "bridge", "status.ts"), "utf8");
-  assert.match(src, /\.\.\.\(i\.auto \? \{ auto: true \} : \{\}\)/);
-});
-
 test("the chat column grows from 760 px to 1100 px with its pane, by percent (no container query, so rows do not lay out again with the window)", () => {
   const css = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "chat.css"), "utf8");
   assert.match(css, /\.log > \* \{[^}]*--chat-col: clamp\(760px, 64%, 1100px\)/);

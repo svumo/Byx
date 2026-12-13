@@ -23,7 +23,7 @@
 
 export const WS_MAX_PAYLOAD = 12 << 20;            // /ws: pictures go over it (v2_term_send, v2_term_create, v2_term_attach_image)
 export const TERM_WS_MAX_PAYLOAD = 128 << 10;      // /term-ws: keystrokes and resizes only
-export const PROTOCOL_LEVEL = 9;                  // 1: the first level (hello, device pairing); 2: Sync (Sync tokens, the sync routes); 3: v2_term_create signIn (a sign-in terminal; an older engine ignores it and opens a plain chat) and files in chat messages (files on v2_term_send / v2_term_create; an older engine ignores them); 4: v2_sidebar_archived (an older engine sends none: a linked Byx Desktop reads the Archived list at each connection); 5: queued / answered on the v2_term_ack of a model or mode change (an older client ignores them); 6: credentialNotes on a chat's summary (Library > Credentials; an older client shows none); 7: answer on v2_term_answer with choice "trust" (the folder-trust card's two buttons; an older engine refuses the choice); 8: one field that was always null here left the chat summary (an older client or engine is unaffected); 9: auto on a chat's summary (a chat the Server started by itself in the background, which a linked desktop leaves out; an older client shows it)
+export const PROTOCOL_LEVEL = 8;                  // 1: the first level (hello, device pairing); 2: Sync (Sync tokens, the sync routes); 3: v2_term_create signIn (a sign-in terminal; an older engine ignores it and opens a plain chat) and files in chat messages (files on v2_term_send / v2_term_create; an older engine ignores them); 4: v2_sidebar_archived (an older engine sends none: a linked Byx Desktop reads the Archived list at each connection); 5: queued / answered on the v2_term_ack of a model or mode change (an older client ignores them); 6: credentialNotes on a chat's summary (Library > Credentials; an older client shows none); 7: answer on v2_term_answer with choice "trust" (the folder-trust card's two buttons; an older engine refuses the choice); 8: one field that was always null here left the chat summary (an older client or engine is unaffected)
 export const MIN_CLIENT_LEVEL = 1;                // the oldest client level this engine serves
 
 /** What GET /api/hello and the first /ws message carry. features: what this engine offers beyond the level ("pairing": the device routes below, Servers only; "sync": the sync routes, unless BYX_SYNC=0). */
@@ -77,8 +77,6 @@ export interface TermFailure { at: number; [k: string]: unknown }
 /** One chat as the page lists it (terminal-bridge.js summaryOf). */
 export interface TermSummary {
   id: string; name?: string; cwd: string; project: string | null; account: string; model: string; permissionMode?: string; source?: string;
-  /** the Server started it for its own background work, with no person behind it (create with auto: true): a linked desktop's Chats list and Fleet leave it out */
-  auto?: boolean;
   status: TermStatus; needs: TermNeeds | null; failure: TermFailure | null; live: boolean; pid: number | null; turns: number;
   sid: string | null; title: string | null; createdAt?: number; lastActiveAt: number | null; exitCode: number | null; outside: unknown; needsLogin: boolean;
   /** Byx closed it by itself (idle too long, to make room under the cap, or for memory): "closed (idle), resume to continue" */

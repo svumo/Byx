@@ -92,7 +92,6 @@ export const projectColorOn = (m, project) => (m && m.colors && project && Objec
 /** @param {string} machine @param {any} c @returns {RemoteChat | null} */
 export function normalizeChat(machine, c) {
   if (!c || typeof c !== "object" || typeof c.id !== "string" || !TERM_RE.test(c.id)) return null;
-  if (c.auto === true) return null;      // the Server's own background chats (TermSummary auto): the Chats list and Fleet leave them out, a busy Server has thousands
   return {
     id: remoteId(machine, c.id), term: c.id, machine, name: str(c.name, 120) || "Claude terminal", cwd: str(c.cwd, 400), project: str(c.project, 80),
     status: CHAT_STATUSES.includes(c.status) ? c.status : "idle", lastAt: num(c.lastAt), started: num(c.started), account: str(c.account, 60),

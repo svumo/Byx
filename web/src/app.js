@@ -282,7 +282,10 @@ export function start(root) {
     if (JSON.stringify(next) === JSON.stringify(cur)) return;
     ls.set("byx.v2.sidebar", JSON.stringify(next));
     store.set({ sidebar: next });
-    if (save) postJson("/api/v2/settings", { sidebar: next });
+    if (!save) return;
+    // only the keys that changed: the store merges per key, and another device may have written one this page still holds an old copy of (Fleet's shared tree)
+    const changed = {}; for (const k of Object.keys(next || {})) if (JSON.stringify(next[k]) !== JSON.stringify((cur || {})[k])) changed[k] = next[k];
+    if (Object.keys(changed).length) postJson("/api/v2/settings", { sidebar: changed });
   }
   // "+" on Projects: the server makes the folder under the projects root and git-inits it. The new project goes to the top so it is not folded away.
   async function createProject(name) {

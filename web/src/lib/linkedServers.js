@@ -23,7 +23,7 @@ import { reduceTerms } from "./termData.js";
 import { colorMap, colorFor } from "./sidebarPrefs.js";
 import { MAX_PROJECTS } from "./machines.js";
 
-export const CLIENT_LEVEL = 9;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
+export const CLIENT_LEVEL = 8;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
 export const MIN_SERVER_LEVEL = 1;      // the oldest Server level it can link to: the one that brought pairing
 export const POLL_MS = 2000;            // how often "waiting for approval" asks the Server
 export const WAIT_MS = 11 * 60 * 1000;  // and for how long: the Server's request lasts 10 minutes (devices.js PENDING_MS), so a Server unreachable past that has let it expire
@@ -352,7 +352,7 @@ export function chatOf(t) {
   if (!t || typeof t !== "object" || typeof t.id !== "string") return null;
   const title = typeof t.title === "string" && t.title ? t.title : "";      // the CLI's own title wins over the name, as in the Server's own list
   return { id: t.id, title, name: title || t.name, cwd: t.cwd, project: typeof t.project === "string" ? t.project : "",
-    status: t.status === "starting" ? "running" : t.status, lastAt: t.lastActiveAt || 0, started: t.createdAt || 0, account: t.account, auto: t.auto === true };
+    status: t.status === "starting" ? "running" : t.status, lastAt: t.lastActiveAt || 0, started: t.createdAt || 0, account: t.account };
 }
 
 /** A Server's terminal summaries (its console's l.terms) as the chats by id. @param {any[]} terms @returns {Map<string, any>} */
