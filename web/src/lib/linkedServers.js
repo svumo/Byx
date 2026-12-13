@@ -512,7 +512,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
         if (lives.get(e.origin) === l && st.status === 200) {
           const sb = st.json && st.json.settings && st.json.settings.sidebar;
           l.archived = archivedTerms(sb && sb.archived); l.pcolors = sb && Array.isArray(sb.projectColors) ? sb.projectColors : [];
-          l.tree = sb && Array.isArray(sb.machineTree) ? sb.machineTree : null;      // Fleet's machine tree, shared by every device linked to this Server
+          l.tree = sb && Array.isArray(sb.fleetTree) ? sb.fleetTree : null;      // Fleet's machine tree, shared by every device linked to this Server (not the Server's own machineTree: its "home" is itself)
         }
       } catch { /* none read: the last copy stays */ }
       /** @type {WebSocket | null} */ let sock = null;
@@ -666,7 +666,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     async saveTree(id, entries) {
       const m = byId(id); if (!m) return false;
       try {
-        const r = await client(m.origin).request("/api/v2/settings", { method: "POST", headers: { "content-type": "application/json", "x-byx": "1" }, body: JSON.stringify({ sidebar: { machineTree: entries } }) });
+        const r = await client(m.origin).request("/api/v2/settings", { method: "POST", headers: { "content-type": "application/json", "x-byx": "1" }, body: JSON.stringify({ sidebar: { fleetTree: entries } }) });
         if (!r.ok) return false;
         const l = lives.get(m.origin); if (l) { l.tree = entries; send(); }
         return true;

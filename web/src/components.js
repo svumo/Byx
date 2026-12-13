@@ -135,7 +135,7 @@ export function topbar(title, ...trailing) {
   const rest = trailing.filter(Boolean);
   if (title && typeof title === "object" && !title.nodeType) {
     const back = title.back ? h("a", { class: "iconbtn hd-back", href: title.back.href, "aria-label": title.back.label, title: title.back.label }, icon("chevron", 16)) : null;      // a sub-page's way back (the chevron turned left, as the panel's own back)
-    return h("header", { class: "hd" }, menuButton(), back, back ? null : backChatLink(), h("div", { class: "hd-t" }, h("h2", null, title.title), title.sub ? h("span", { class: "sub", title: title.subTitle }, title.sub) : null),
+    return h("header", { class: "hd" }, menuButton(), back, backChatLink(), h("div", { class: "hd-t" }, h("h2", null, title.title), title.sub ? h("span", { class: "sub", title: title.subTitle }, title.sub) : null),
       rest.length ? h("div", { class: "acts" }, ...rest) : null);
   }
   return h("header", { class: "chat-head" }, menuButton(), backChatLink(), h("div", { class: "chat-title" }, h("b", null, title)), ...(rest.length ? [h("span", { class: "grow" }), ...rest] : []));

@@ -68,6 +68,8 @@ test("the settings store accepts the layout under sidebar.machineTree", () => {
   const settings = require("../v2/settings");
   const r = settings.validate({ sidebar: { machineTree: ["f\tf1\t\tLab", "i\thome\tf1"] } });
   assert.equal(r.ok, true, JSON.stringify(r));
+  const shared = settings.validate({ sidebar: { fleetTree: ["f\tf1\t\tLab", "i\t@me1/home\tf1"] } });
+  assert.equal(shared.ok, true, "and the copy the linked desktops share, under sidebar.fleetTree: " + JSON.stringify(shared));
 });
 
 test("every folder menu is opened with its folder: the ... button and the keyboard as well as right-click", () => {
@@ -75,4 +77,16 @@ test("every folder menu is opened with its folder: the ... button and the keyboa
   const calls = [...src.matchAll(/folderMenu\(([^()]*)\)/g)].map((m) => m[1]).filter((a) => !/^anchor\b/.test(a));
   assert.ok(calls.length >= 3, "the folder menu is opened from right-click, the ... button and the keyboard");
   for (const a of calls) assert.ok(a.split(",").length >= 2, "folderMenu(" + a + ") passes the folder");
+});
+
+test("the copy shared through a Linked Server tags this device's own machines and leaves other devices' entries alone", async () => {
+  const { toShared, fromShared, readTree, writeTree } = await lib();
+  const mine = readTree(["f\tA\t\tLAN", "i\thome\tA", "i\tssh:box\tA", "n\tssh:box\tBox", "h\tssh:old", "i\tsrv:s1\tA"]);
+  const shared = writeTree(toShared(mine, "me1"));
+  assert.ok(shared.includes("i\t@me1/home\tA") && shared.includes("i\t@me1/ssh:box\tA") && shared.includes("n\t@me1/ssh:box\tBox") && shared.includes("h\t@me1/ssh:old"));
+  assert.ok(shared.includes("i\tsrv:s1\tA"), "a Linked Server's key means the same on every device");
+  assert.deepEqual(fromShared(readTree(shared), "me1"), mine, "this device reads its own back");
+  const other = fromShared(readTree(shared), "you2");
+  assert.ok(!other.some((e) => e.kind !== "folder" && (e.key === "home" || e.key.startsWith("ssh:"))), "another device does not take this one's machines for its own");
+  assert.deepEqual(toShared(other, "you2"), readTree(shared), "and writes them back untouched");
 });

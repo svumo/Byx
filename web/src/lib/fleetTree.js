@@ -15,6 +15,14 @@ const SEP = "\t";
 export const sshKey = (alias) => "ssh:" + alias;
 export const srvKey = (id) => "srv:" + id;
 export const srvSshKey = (id, alias) => "srv:" + id + "/ssh:" + alias;
+// The copy kept on a Linked Server is shared by every device linked to it. "home" and "ssh:<alias>" only mean something on the device that wrote them,
+// so there they carry that device's tag ("@<tag>/home"); a device reads its own back and leaves the others' alone (they stay in the list, untouched).
+const isOwn = (key) => key === HOME || key.startsWith("ssh:");
+const mapKeys = (entries, f) => entries.map((e) => (e.kind === "folder" ? e : { ...e, key: f(e.key) }));
+/** This device's entries, made ready for the shared copy. @param {Entry[]} entries @param {string} me @returns {Entry[]} */
+export const toShared = (entries, me) => mapKeys(entries, (k) => (isOwn(k) ? "@" + me + "/" + k : k));
+/** The shared copy, read on this device. @param {Entry[]} entries @param {string} me @returns {Entry[]} */
+export const fromShared = (entries, me) => mapKeys(entries, (k) => (k.startsWith("@" + me + "/") ? k.slice(me.length + 2) : k));
 const isSrv = (k) => /^srv:[^/]+$/.test(k);
 
 /** @typedef {{ kind: "folder", id: string, parent: string, name: string } | { kind: "item", key: string, parent: string } | { kind: "name", key: string, name: string } | { kind: "hidden", key: string }} Entry */

@@ -9,7 +9,7 @@ import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { menu, modal, button } from "../components.js";
 import { dragSource, dropZone } from "../lib/pointerDrag.js";
-import { HOME, sshKey, srvKey, srvSshKey, readTree, writeTree, fromOldFolders, buildTree, keysUnder, moveNode, addFolder, renameFolder, deleteFolder, folderList2, foldersUnder, labelsOf, hiddenOf, setLabel, setHidden } from "../lib/fleetTree.js";
+import { toShared, fromShared, HOME, sshKey, srvKey, srvSshKey, readTree, writeTree, fromOldFolders, buildTree, keysUnder, moveNode, addFolder, renameFolder, deleteFolder, folderList2, foldersUnder, labelsOf, hiddenOf, setLabel, setHidden } from "../lib/fleetTree.js";
 import { serverState } from "../lib/servers.js";
 import { reachable, needsCount, liveCount, statusText, statusDotClass, startRefusal } from "../lib/machines.js";
 import { orderMachines, showMachineDetail } from "./sidebarMachines.js";
@@ -20,6 +20,8 @@ import { isLive } from "../lib/group.js";
 export const TREE_CLOSED_KEY = "byx.v2.fleet.treeClosed";      // the folded folders and Servers, kept in this browser
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 const fresh = () => Date.now().toString(36);
+export const DEVICE_TAG_KEY = "byx.v2.fleet.device";      // this install's tag in the tree shared through a Linked Server (lib/fleetTree.js toShared)
+const deviceTag = () => { let t = ls.get(DEVICE_TAG_KEY, ""); if (!/^[a-z0-9]{6,20}$/.test(t)) { t = (Math.random().toString(36).slice(2, 10) + Date.now().toString(36)).slice(0, 14); ls.set(DEVICE_TAG_KEY, t); } return t; };
 
 /**
  * o: { nav, refreshLists, refreshTerms, setLayout(patch), machines: app.js machineActions (list, retry, startChat, saveTree, link, setSync...), onSelect(sel), showDetail(alias) }
@@ -28,22 +30,22 @@ const fresh = () => Date.now().toString(36);
 export function createFleetTree(o) {
   let closed = new Set(); try { closed = new Set(JSON.parse(ls.get(TREE_CLOSED_KEY, "[]"))); } catch { /* all open */ }
   const keepClosed = () => ls.set(TREE_CLOSED_KEY, JSON.stringify([...closed]));
-  let sel = null, override = null, showHidden = false, st = null;
+  let sel = null, override = null, showHidden = false, st = null, srvRefused = false;      // srvRefused: the last save to the Server failed, so this login's copy is the newer one
   const el = h("section", { class: "ft", "aria-label": "Machines" });
 
   // ---- where the layout lives: the first connected Linked Server (shared), else this login's settings; what was just saved wins until the Server has it
   const homeServer = () => (st && st.switching ? orderMachines(st.machines || [], (st.sidebar || {}).machineOrder).find((m) => m.status === "connected") : null) || null;
   function entries() {
     const srv = homeServer(), lay = (st && st.sidebar) || {};
-    if (override) { if (srv && srv.tree && JSON.stringify(srv.tree) === JSON.stringify(override)) override = null; else return readTree(override); }
-    if (srv && srv.tree) return readTree(srv.tree);
+    if (override) { if (srv && srv.tree && JSON.stringify(srv.tree) === JSON.stringify(writeTree(toShared(readTree(override), deviceTag())))) override = null; else return readTree(override); }
+    if (srv && srv.tree && !srvRefused) return fromShared(readTree(srv.tree), deviceTag());
     if (Array.isArray(lay.machineTree)) return readTree(lay.machineTree);
     return fromOldFolders(lay);
   }
   function save(next) {
     const list = writeTree(next); override = list;
     o.setLayout({ machineTree: list });      // this login's copy (and the only one with no Server linked); it redraws
-    const srv = homeServer(); if (srv && o.machines.saveTree) o.machines.saveTree(srv.id, list).then((ok) => { if (!ok) { override = list; } });
+    const srv = homeServer(); if (srv && o.machines.saveTree) o.machines.saveTree(srv.id, writeTree(toShared(next, deviceTag()))).then((ok) => { srvRefused = !ok; });
   }
 
   // ---- the machines, in their natural order
