@@ -474,6 +474,7 @@ export function start(root) {
   store.subscribe(() => { const b = backTarget(), sig = b ? b.href + "|" + b.title : ""; if (sig !== backSig) { backSig = sig; refreshBackChat(); } });
   document.addEventListener("keydown", (e) => {
     if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.key !== "ArrowLeft") return;
+    if (store.get().mode !== "desktop") return;      // in a browser Alt+Left is the browser's own Back: only Byx Desktop, which has no Back, uses it for the last chat
     const t = /** @type {HTMLElement} */ (e.target); if (t && t.matches && t.matches("textarea, input, [contenteditable=true]")) return;
     const b = backTarget(); if (!b) return;
     e.preventDefault(); nav(b.href);

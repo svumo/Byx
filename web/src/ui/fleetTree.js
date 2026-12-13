@@ -37,7 +37,7 @@ export function createFleetTree(o) {
   const homeServer = () => (st && st.switching ? orderMachines(st.machines || [], (st.sidebar || {}).machineOrder).find((m) => m.status === "connected") : null) || null;
   function entries() {
     const srv = homeServer(), lay = (st && st.sidebar) || {};
-    if (override) { if (srv && srv.tree && JSON.stringify(srv.tree) === JSON.stringify(writeTree(toShared(readTree(override), deviceTag())))) override = null; else return readTree(override); }
+    if (override) { const caught = srv && srv.tree ? JSON.stringify(srv.tree) === JSON.stringify(writeTree(toShared(readTree(override), deviceTag()))) : !srv && JSON.stringify(lay.machineTree) === JSON.stringify(override); if (caught) override = null; else return readTree(override); }      // cleared once the saved copy has it, so a later save from another browser shows
     if (srv && srv.tree && !srvRefused) return fromShared(readTree(srv.tree), deviceTag());
     if (Array.isArray(lay.machineTree)) return readTree(lay.machineTree);
     return fromOldFolders(lay);

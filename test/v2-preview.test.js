@@ -42,3 +42,11 @@ test("chat names: rename, put back, and sessionTitle reads them", async () => {
   list = renameChat(list, "t1", ""); setChatNames(list); assert.equal(sessionTitle({ id: "t1", name: "x" }), "x");
   setChatNames([]);
 });
+
+test("a double-click drops the preview mark its clicks left; Alt+Left is only Byx Desktop's (a browser keeps its own Back)", async () => {
+  const P = await import(require("url").pathToFileURL(require("path").join(__dirname, "..", "web", "src", "lib", "preview.js")).href);
+  P.markPreview("c1"); P.dropPreview();
+  assert.equal(P.takePreview("c1"), false, "after a double-click the chat is not taken for a preview");
+  const app = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "app.js"), "utf8");
+  assert.match(app, /e\.key !== "ArrowLeft"\) return;\s*if \(store\.get\(\)\.mode !== "desktop"\) return;/);
+});

@@ -4,4 +4,6 @@ let mark = "", at = 0;
 /** A one-click open of chat `id` is under way. */
 export function markPreview(id) { mark = String(id || ""); at = Date.now(); }
 /** Whether the route that now names `id` came from that one click (the mark is used up either way). */
+/** A double-click keeps the chat: forget the mark its clicks left, so a later open of that chat (back link, search) is not taken for a preview. */
+export function dropPreview() { mark = ""; }
 export function takePreview(id) { const ok = !!mark && mark === id && Date.now() - at < 4000; mark = ""; return ok; }

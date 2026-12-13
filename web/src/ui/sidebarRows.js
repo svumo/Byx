@@ -8,7 +8,7 @@ import { isMulti, allIds as muxAll, previewOf } from "../lib/mux.js";
 import { termKey, setArchived } from "../lib/archive.js";
 import { statusOf, sessionTitle, relTime, statusWord, chatName, renameChat } from "../lib/group.js";
 import { menu, modal, button } from "../components.js";
-import { markPreview } from "../lib/preview.js";
+import { markPreview, dropPreview } from "../lib/preview.js";
 import { chatDot } from "../lib/projColor.js";
 import { isTermId } from "../lib/termData.js";
 import { setDragChat } from "../lib/dragChat.js";
@@ -42,7 +42,7 @@ export function createSidebarRows(sb) {
       st === "running" || st === "needs" || loc ? null : sb.archBtn([termKey(s.id)], true, sessionTitle(s)));
     // One click opens it in preview (lib/preview.js; the next one click replaces it), a double click keeps it. Ctrl or Shift click is the browser's own.
     row.addEventListener("click", (e) => { if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || (e.target && e.target.closest && e.target.closest(".srow-x"))) return; markPreview(s.id); });
-    row.addEventListener("dblclick", (e) => { if (e.target && e.target.closest && e.target.closest(".srow-x")) return; e.preventDefault(); if (sb.keepChat) sb.keepChat(s.id); });
+    row.addEventListener("dblclick", (e) => { if (e.target && e.target.closest && e.target.closest(".srow-x")) return; e.preventDefault(); dropPreview(); if (sb.keepChat) sb.keepChat(s.id); });
     // Right click (or the context-menu key, or a long press on a touch screen: iOS Safari never sends contextmenu for a link, and the tap that ends it does not open the chat)
     const pick = (at) => chatMenu(row, s, at, { loc, inSplit, st });
     let hold = 0, held = 0;
