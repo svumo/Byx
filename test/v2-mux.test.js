@@ -4,7 +4,7 @@ const lib = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src",
 
 test("readMux: only real terminal ids, no duplicates, at most four, a bad focus falls back", async () => {
   const M = await lib("mux.js");
-  assert.deepEqual(M.readMux("not json"), { ids: [], groups: [], focus: "", tree: null, tabs: {} });
+  assert.deepEqual(M.readMux("not json"), { ids: [], groups: [], focus: "", tree: null, tabs: {}, preview: "" });
   const m = M.readMux(JSON.stringify({ ids: ["t1", "t1", "x9", "t2", "t3", "t4", "t5"], focus: "t9", tree: { d: "c", k: ["t1", { d: "r", k: ["t2", "t3", "zz"] }, "t4"], s: [1, 2, 1] }, tabs: { t1: "files", t2: "nope", t7: "web" } }));
   assert.deepEqual(m.ids, ["t1", "t2", "t3", "t4"]); assert.equal(m.focus, "t1"); assert.deepEqual(m.tabs, { t1: "files" });
   assert.deepEqual(M.leaves(m.tree), ["t1", "t2", "t3", "t4"], "an unknown window in the saved layout is dropped");

@@ -1,7 +1,7 @@
 // The 248px sidebar (spec 6.1): the lockup, + New chat, search (Ctrl/⌘K), the destinations, then the sections Chats (newest first, one list across
 // machines), Projects, Earlier chats and Archived (the machines are Fleet's tree, ui/fleetTree.js), the "Link your Server" card (Byx Desktop, not linked) and the account footer.
 // This file keeps the sidebar's state, the search, the new-project box, the Chats and Projects sections and the Link card; its other parts are sidebarNav.js (the
-// destinations and their handle), sidebarToggles.js (Live only, folding), sidebarServers.js (Machines), sidebarGroups.js (project heads, section moves,
+// destinations and their handle), sidebarToggles.js (Live only, folding), sidebarGroups.js (project heads, section moves,
 // Earlier chats, Archived), sidebarRows.js (a chat's row) and sidebarFoot.js.
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";

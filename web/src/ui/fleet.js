@@ -69,7 +69,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
   const msg = h("div", { class: "fl-msg", role: "status", hidden: true });
   const el = h("section", { class: "page fleet", "aria-label": "Fleet" }, headSlot, msg, content);
   let last = null, msgTimer = 0, picked = null;      // picked: the machine tree's selection ({ key, label, keys }), null for All machines
-  const tree = createFleetTree({ nav, refreshLists, refreshTerms, setLayout, machines: machines || { list: () => [], retry() {}, startChat() {}, link: () => nav("#/settings/servers") },
+  const tree = createFleetTree({ nav, refreshLists, refreshTerms, setLayout, machines: machines || { list: () => [], retry() {}, startChat() {}, link() {} },
     onSelect: (s) => { picked = s; render(); }, showDetail: (s) => showServerDetail(s, refreshLists),
     scrollToAgents: () => { const a = el.querySelector(".ags"); if (a && a.scrollIntoView) a.scrollIntoView({ block: "nearest" }); } });
   const agentKey = (a) => (a.source === "linked" && a.machine ? srvKey(a.machine.id) : HOME);      // which tree row an agent runs on: a Linked Server, else this computer

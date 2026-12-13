@@ -44,17 +44,17 @@ export function createSidebarRows(sb) {
     row.addEventListener("click", (e) => { if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || (e.target && e.target.closest && e.target.closest(".srow-x"))) return; markPreview(s.id); });
     row.addEventListener("dblclick", (e) => { if (e.target && e.target.closest && e.target.closest(".srow-x")) return; e.preventDefault(); if (sb.keepChat) sb.keepChat(s.id); });
     // Right click (or the context-menu key, or a long press on a touch screen: iOS Safari never sends contextmenu for a link, and the tap that ends it does not open the chat)
-    const open = (at) => chatMenu(row, s, at, { loc, inSplit, st });
+    const pick = (at) => chatMenu(row, s, at, { loc, inSplit, st });
     let hold = 0, held = 0;
     row.addEventListener("contextmenu", (e) => {
       e.preventDefault(); if (held && Date.now() - held < 800) return;      // the long press below already opened it
-      const r = row.getBoundingClientRect(); open(e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: r.left + 16, y: r.bottom });
+      const r = row.getBoundingClientRect(); pick(e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: r.left + 16, y: r.bottom });
     });
     const stopHold = () => { clearTimeout(hold); hold = 0; };
     row.addEventListener("touchstart", (e) => {
       if (e.touches.length !== 1) return stopHold();
       const t = e.touches[0], at = { x: t.clientX, y: t.clientY };
-      stopHold(); hold = setTimeout(() => { hold = 0; held = Date.now(); open(at); }, 550);
+      stopHold(); hold = setTimeout(() => { hold = 0; held = Date.now(); pick(at); }, 550);
     }, { passive: true });
     row.addEventListener("touchmove", stopHold, { passive: true });
     row.addEventListener("touchend", (e) => { stopHold(); if (held && Date.now() - held < 2000) { e.preventDefault(); held = 0; } });
