@@ -130,7 +130,7 @@ button.mach-n:hover { text-decoration: underline; }
 }
 
 /* ---- the machine tree (ui/fleetTree.js): one column of rows, indented by depth; the selected row is the agent list's filter */
-.ft { margin: 4px 0 18px; border: 1px solid var(--line); border-radius: var(--r-l, 12px); background: var(--bg1); overflow: hidden; }
+.ft { flex: none; margin: 4px 0 18px; border: 1px solid var(--line); border-radius: var(--r-l, 12px); background: var(--bg1); overflow: hidden; }
 .ft-h { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--line); }
 .ft-ht { margin: 0; font: var(--t-cap, 600 11px var(--font)); letter-spacing: var(--t-cap-ls, .06em); text-transform: uppercase; color: var(--tx3); }
 .ft-hn { font-size: 11.5px; color: var(--tx3); font-variant-numeric: tabular-nums; }
