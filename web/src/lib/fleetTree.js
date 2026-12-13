@@ -68,7 +68,6 @@ export function fromOldFolders(layout) {
  * @param {{ key: string }[]} machines @param {Entry[]} entries
  */
 export function buildTree(machines, entries) {
-  const byKey = new Map(machines.map((m) => [m.key, m]));
   const folders = new Map(entries.filter((e) => e.kind === "folder").map((e) => [e.id, /** @type {any} */ ({ kind: "folder", id: e.id, name: e.name, parent: e.parent, children: [] })]));
   const nodes = new Map(machines.map((m) => [m.key, /** @type {any} */ ({ kind: "machine", key: m.key, m, children: [] })]));
   const top = /** @type {any[]} */ ([]);
@@ -90,7 +89,6 @@ export function buildTree(machines, entries) {
     const c = owner && nodes.has(srvKey(owner[1])) ? nodes.get(srvKey(owner[1])).children : top;
     c.push(nodes.get(m.key));
   }
-  void byKey;
   return top;
 }
 

@@ -88,3 +88,7 @@ desktop/dist/
 # Byx Setup: the fonts its build copies from the design system, and Tauri's generated schemas
 desktop/setup/ui/fonts/
 desktop/setup/src-tauri/gen/
+
+# test run output (credentials-leak agent)
+test/fixtures/cred-seen
+test/fixtures/cred-go

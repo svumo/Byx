@@ -69,3 +69,10 @@ test("the settings store accepts the layout under sidebar.machineTree", () => {
   const r = settings.validate({ sidebar: { machineTree: ["f\tf1\t\tLab", "i\thome\tf1"] } });
   assert.equal(r.ok, true, JSON.stringify(r));
 });
+
+test("every folder menu is opened with its folder: the ... button and the keyboard as well as right-click", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "web", "src", "ui", "fleetTree.js"), "utf8");
+  const calls = [...src.matchAll(/folderMenu\(([^()]*)\)/g)].map((m) => m[1]).filter((a) => !/^anchor\b/.test(a));
+  assert.ok(calls.length >= 3, "the folder menu is opened from right-click, the ... button and the keyboard");
+  for (const a of calls) assert.ok(a.split(",").length >= 2, "folderMenu(" + a + ") passes the folder");
+});

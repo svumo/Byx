@@ -171,9 +171,9 @@ export function createFleetTree(o) {
       const open = !closed.has("f:" + n.id), keys = keysUnder(n), on = sel && sel.key === "f:" + n.id;
       const fold = h("button", { class: "ft-fold", type: "button", "aria-expanded": String(open), "aria-label": (open ? "Fold " : "Unfold ") + n.name, onClick: (e) => { e.stopPropagation(); if (open) closed.add("f:" + n.id); else closed.delete("f:" + n.id); keepClosed(); draw(st); } }, icon("chevron", 13));
       const row = h("div", { class: "ft-row ft-row--folder" + (on ? " on" : ""), style: { "--d": String(depth) }, role: "treeitem", "aria-expanded": String(open), "aria-selected": String(!!on), tabindex: "0", title: "Show the agents on the machines in " + n.name,
-        onClick: () => select("f:" + n.id, n.name, keys), onKeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select("f:" + n.id, n.name, keys); } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); folderMenu(row); } } },
+        onClick: () => select("f:" + n.id, n.name, keys), onKeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select("f:" + n.id, n.name, keys); } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); folderMenu(row, n); } } },
         fold, icon("folder", 14), h("span", { class: "ft-t" }, n.name), h("span", { class: "ft-n", "aria-label": keys.length + " machines" }, String(keys.filter((k) => !hidden.has(k)).length)),
-        h("button", { class: "ft-more iconbtn", type: "button", "aria-label": "More for " + n.name, "aria-haspopup": "menu", onClick: (e) => { e.stopPropagation(); folderMenu(e.currentTarget); } }, icon("dots", 14)));
+        h("button", { class: "ft-more iconbtn", type: "button", "aria-label": "More for " + n.name, "aria-haspopup": "menu", onClick: (e) => { e.stopPropagation(); folderMenu(e.currentTarget, n); } }, icon("dots", 14)));
       wireMenu(row, (a, at) => folderMenu(a, n, at));
       const out = [draggable(row, "f:" + n.id, n.name, { id: "f:" + n.id, holds: true })];
       if (open) { for (const c of n.children) out.push(...rowFor(c, depth + 1, labels, hidden)); if (!n.children.length) out.push(h("div", { class: "ft-empty", style: { "--d": String(depth + 1) } }, "Drag machines here")); }
