@@ -9,9 +9,9 @@ test("the header's details button is on every width (desktop header and phone he
   const s = viewSource("termView");
   assert.ok(/const panelBtn = h\("button", \{ class: "iconbtn"/.test(s), "one button, no only-wide class");
   const uses = s.match(/\bpanelBtn\b/g) || [];
-  // R7 (spec 6.3): the desktop header's details button is the text button "Details" / "Hide details"; the phone header keeps the icon button
+  // The desktop header's details button is the pane icon at the far right ("Show details" / "Hide details"), mirroring the sidebar toggle; the phone header keeps its icon button
   assert.ok(uses.length >= 2, "defined once, used in the phone header");
-  assert.match(s, /det \? "Hide details" : "Details"/, "the desktop header has Details / Hide details");
+  assert.match(s, /det \? "Hide details" : "Show details"/, "the desktop header's pane toggle says Show / Hide details");
   assert.ok(!/only-wide/.test(s), "nothing in the chat header hides it on narrow screens");
 });
 

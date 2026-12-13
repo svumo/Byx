@@ -6,8 +6,11 @@
 .chat-sub { display: flex; gap: 6px; flex-wrap: wrap; }
 .hu { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--tx2); white-space: nowrap; }
 .chat-body { flex: 1; min-height: 0; display: flex; }
+/* The reading column grows with the room it has: 760px with both side panes open on a laptop, up to 1100px when the panes close on a wide screen (build choice) */
+:root { --chat-col: 760px; }
+.log > * { --chat-col: clamp(760px, 64%, 1100px); } .dock-in { --chat-col: clamp(760px, 64%, 1100px); }      /* the column grows with the room (a percent of its parent, no container query: a query would make every row hang on the window's size) */
 .log { flex: 1; min-width: 0; overflow-y: auto; padding: 24px 20px 8px; overscroll-behavior: contain; }
-.log > * { max-width: 760px; margin-left: auto; margin-right: auto; contain-intrinsic-size: auto 80px; }
+.log > * { max-width: var(--chat-col); margin-left: auto; margin-right: auto; contain-intrinsic-size: auto 80px; }
 /* While a layout drag lasts, transcript rows out of view skip layout (at the size they last had); they lay out once when it ends */
 .app--resizing .log > *, .mux--resizing .log > * { content-visibility: auto; }
 .row { display: flex; margin: 18px auto; }
@@ -67,7 +70,7 @@ pre code { background: none; padding: 0; }
 .term-note { margin: auto; max-width: 440px; padding: 24px; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center; }
 .term-note p { margin: 0; color: var(--tx2); }
 .dock { flex: none; padding: 8px 20px 20px; }
-.dock-in { max-width: 760px; margin: 0 auto; }
+.dock-in { max-width: var(--chat-col); margin: 0 auto; }
 
 /* a chat on a Linked Server (ui/remoteChat.js, spec 6.3; moved here from sidebar.css): its banners are components.js banner() with the server icon,
    the last copy is dimmed (the composer's reason is not, so it stays readable), and the composer is off [.comp.mini.off] */
@@ -131,6 +134,14 @@ pre code { background: none; padding: 0; }
 @media (max-width: 1447px) { .app--panel .chd-kbd, .app--panel .chd-split .btn-t { display: none; } .app--panel .chd-split { width: 30px; padding: 0; } }
 .chd .pill:is(.pill--running, .pill--idle, .pill--needs, .pill--failed, .pill--ok) { height: auto; padding: 2px 8px; gap: 5px; font-size: 11.5px; font-weight: 600; }
 .chd .pill .dot { width: 6px; height: 6px; }
+/* a narrow pane: row 1 the sidebar icon, square, title and the pane icon at the far right; row 2 the actions, on one line (ui/termHead.js chd--two) */
+.tchat .chat-head.chd.chd--two { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; column-gap: 10px; row-gap: 6px; padding: 8px 12px; }
+.chd--two > .chd-acts { grid-column: 1 / -1; grid-row: 2; flex-wrap: nowrap; justify-content: flex-start; margin-left: 0; overflow: hidden; }
+.chd--two > .sb-toggle { grid-column: 1; grid-row: 1; } .chd--two > .chd-sq { grid-column: 2; grid-row: 1; } .chd--two > .chat-title { grid-column: 3; grid-row: 1; min-width: 0; }
+.chd--two > .chd-panel { grid-column: 4; grid-row: 1; }
+.chd--two .chd-kbd, .chd--two .chd-split .btn-t { display: none; }
+.chd--two .chd-split { width: 30px; padding: 0; }
+.chd--two .chd-sub { display: none; }
 /* the Chat | Terminal tab list under the header */
 .ctabs { flex: none; padding: 6px 20px; border-bottom: 1px solid var(--line); }
 /* an edit in a tool step: the file and the changed lines in a mono box, added lines tinted */

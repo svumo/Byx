@@ -4,14 +4,19 @@
 // box (archiving is this computer's).
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { isMulti, allIds as muxAll } from "../lib/mux.js";
+import { isMulti, allIds as muxAll, previewOf } from "../lib/mux.js";
 import { termKey, setArchived } from "../lib/archive.js";
-import { statusOf, sessionTitle, relTime, statusWord } from "../lib/group.js";
+import { statusOf, sessionTitle, relTime, statusWord, chatName, renameChat } from "../lib/group.js";
+import { menu, modal, button } from "../components.js";
+import { markPreview, dropPreview } from "../lib/preview.js";
 import { chatDot } from "../lib/projColor.js";
 import { isTermId } from "../lib/termData.js";
 import { setDragChat } from "../lib/dragChat.js";
 import { locTag } from "./remoteChat.js";
 import { openProjectPicker } from "./projectPicker.js";
+
+/** Chats' one list: the machine tag is the server icon alone, its name in the tooltip, so the title keeps the room (build choice). */
+const oneTag = (loc) => h("span", { class: "loc loc--icon" + (loc.reach ? "" : " loc--off"), title: "On " + loc.name + (loc.reach ? "" : " (not connected)"), "aria-label": "On " + loc.name }, icon("server", 12));
 
 /** sb: the sidebar's state and actions (createSidebar in sidebar.js): store, layout(), setLayout, openBeside and setChatProject are used here. */
 export function createSidebarRows(sb) {
@@ -20,40 +25,70 @@ export function createSidebarRows(sb) {
     onClick: (e) => { e.preventDefault(); e.stopPropagation(); sb.setLayout({ archived: setArchived(sb.layout().archived || [], keys, on) }); } }, icon(on ? "archive" : "undo", 14));
 
   /** opts.square: draw the project square in that colour in place of the status dot (the Chats by recent rows, spec 5.6.2). opts.inServer: the row sits in its
-   *  Server's group in Chats, whose head names the Server, so the row has no location tag. */
+   *  Server's group in Chats, whose head names the Server, so the row has no location tag. opts.oneList: Chats' one list, where a Server's row
+   *  carries both its machine tag and its time. */
   function sessionRow(s, route, opts = {}) {
     const on = route.dest === "sessions" && route.id === s.id, st = statusOf(s), w = statusWord(st);
     const loc = s.loc || null;
     // in its Server's group (Chats) a row says what that Server's own Chats says (running, needs you, else how long ago); elsewhere the location tag stands in for it
-    const meta = loc && !opts.inServer && !(loc.reach && st === "needs") ? "" : w ? w.word : relTime(s.lastAt || s.started);
+    const meta = loc && !opts.inServer && !opts.oneList && !(loc.reach && st === "needs") ? "" : w ? w.word : relTime(s.lastAt || s.started);
     const mx = sb.store.get().mux, inSplit = isMulti(mx) && muxAll(mx).includes(s.id);
     // dragged into the split view: onto a window's tab row it becomes a tab there, onto a side of a window it opens there (ui/mux.js)
     const row = h("a", { class: "srow" + (opts.square ? " srow--rec" : "") + (on ? " on" : "") + (inSplit ? " srow--split" : "") + (st === "ready" ? " srow--ready" : "") + (loc && !loc.reach ? " srow--dim" : ""), title: loc ? sessionTitle(s) + " · on " + loc.name + (loc.reach ? "" : " (last copy, read only)") : st === "ready" ? sessionTitle(s) + ": finished, waiting for you to view it" : null, href: "#/sessions/" + encodeURIComponent(s.id), "aria-current": on ? "page" : null, draggable: "true",
       onDragstart: (e) => { e.stopPropagation(); setDragChat(s.id); try { e.dataTransfer.setData("application/x-byx-chat", s.id); e.dataTransfer.effectAllowed = "copyMove"; } catch { /* ignore */ } },
       onDragend: () => setDragChat("") },
-      opts.square ? h("span", { class: "psq", "aria-hidden": "true", style: { background: opts.square } }) : chatDot(st, s), h("span", { class: "srow-t" }, sessionTitle(s)), loc && !opts.inServer ? locTag(loc) : null, meta === "" ? null : h("span", { class: "srow-m" + (w ? " " + w.cls : "") }, meta),
+      opts.square ? h("span", { class: "psq", "aria-hidden": "true", style: { background: opts.square } }) : chatDot(st, s), h("span", { class: "srow-t" }, sessionTitle(s)), loc && !opts.inServer ? (opts.oneList ? oneTag(loc) : locTag(loc)) : null, meta === "" ? null : h("span", { class: "srow-m" + (w ? " " + w.cls : "") }, meta),
       inSplit ? null : h("button", { class: "srow-x srow-split", type: "button", title: "Open beside the current chat", "aria-label": "Open " + sessionTitle(s) + " beside the current chat", onClick: (e) => { e.preventDefault(); e.stopPropagation(); sb.openBeside(s.id); } }, icon("layout", 14)),
       st === "running" || st === "needs" || loc ? null : sb.archBtn([termKey(s.id)], true, sessionTitle(s)));
-    // right click (or the context-menu key) on a terminal chat: put it in another project, from a small searchable list of projects with their colours
-    // On a touch screen a long press does the same (iOS Safari never sends contextmenu for a link), and the tap that ends it does not open the chat.
-    if (sb.setChatProject && isTermId(s.id)) {
-      const pick = (at) => openProjectPicker({ at, projects: sb.store.get().projects || [], current: s.project || "", title: "Move \u201c" + sessionTitle(s) + "\u201d to", onPick: (name) => sb.setChatProject(s.id, name) });
-      let hold = 0, held = 0;
-      row.addEventListener("contextmenu", (e) => {
-        e.preventDefault(); if (held && Date.now() - held < 800) return;      // the long press below already opened it
-        const r = row.getBoundingClientRect(); pick(e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: r.left + 16, y: r.bottom });
-      });
-      const stopHold = () => { clearTimeout(hold); hold = 0; };
-      row.addEventListener("touchstart", (e) => {
-        if (e.touches.length !== 1) return stopHold();
-        const t = e.touches[0], at = { x: t.clientX, y: t.clientY };
-        stopHold(); hold = setTimeout(() => { hold = 0; held = Date.now(); pick(at); }, 550);
-      }, { passive: true });
-      row.addEventListener("touchmove", stopHold, { passive: true });
-      row.addEventListener("touchend", (e) => { stopHold(); if (held && Date.now() - held < 2000) { e.preventDefault(); held = 0; } });
-      row.addEventListener("touchcancel", stopHold, { passive: true });
-    }
+    // One click opens it in preview (lib/preview.js; the next one click replaces it), a double click keeps it. Ctrl or Shift click is the browser's own.
+    row.addEventListener("click", (e) => { if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || (e.target && e.target.closest && e.target.closest(".srow-x"))) return; markPreview(s.id); });
+    row.addEventListener("dblclick", (e) => { if (e.target && e.target.closest && e.target.closest(".srow-x")) return; e.preventDefault(); dropPreview(); if (sb.keepChat) sb.keepChat(s.id); });
+    // Right click (or the context-menu key, or a long press on a touch screen: iOS Safari never sends contextmenu for a link, and the tap that ends it does not open the chat)
+    const pick = (at) => chatMenu(row, s, at, { loc, inSplit, st });
+    let hold = 0, held = 0;
+    row.addEventListener("contextmenu", (e) => {
+      e.preventDefault(); if (held && Date.now() - held < 800) return;      // the long press below already opened it
+      const r = row.getBoundingClientRect(); pick(e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: r.left + 16, y: r.bottom });
+    });
+    const stopHold = () => { clearTimeout(hold); hold = 0; };
+    row.addEventListener("touchstart", (e) => {
+      if (e.touches.length !== 1) return stopHold();
+      const t = e.touches[0], at = { x: t.clientX, y: t.clientY };
+      stopHold(); hold = setTimeout(() => { hold = 0; held = Date.now(); pick(at); }, 550);
+    }, { passive: true });
+    row.addEventListener("touchmove", stopHold, { passive: true });
+    row.addEventListener("touchend", (e) => { stopHold(); if (held && Date.now() - held < 2000) { e.preventDefault(); held = 0; } });
+    row.addEventListener("touchcancel", stopHold, { passive: true });
     return row;
+  }
+  /** A chat's menu: Open beside, Keep, Rename, Move to project, Archive (or Restore), Copy session id. */
+  function chatMenu(anchor, s, at, { loc, inSplit, st }) {
+    const store = sb.store.get(), r = store.route || {}, cur = r.dest === "sessions" ? r.id : "", inPreview = previewOf(store.mux, cur) === s.id;
+    const key = termKey(s.id), archived = (sb.layout().archived || []).includes(key), busy = st === "running" || st === "needs";
+    const sid = s.sid || s.id;
+    menu(anchor, [
+      { label: "Open beside", value: "beside", disabled: inSplit || cur === s.id, hint: inSplit ? "Already open" : cur === s.id ? "On screen" : "" },
+      { label: "Keep", value: "keep", disabled: !inPreview, hint: inPreview ? "stop the preview" : "Kept" },
+      { label: "Rename", value: "rename" },
+      { label: "Move to project", value: "project", disabled: !(sb.setChatProject && isTermId(s.id)), hint: sb.setChatProject && isTermId(s.id) ? "\u25b8" : "On its machine" },
+      archived ? { label: "Restore", value: "restore" } : { label: "Archive", value: "archive", disabled: busy || !!loc, hint: busy ? "Still working" : loc ? "On its machine" : "" },
+      { label: "Copy session id", value: "copy", hint: s.sid ? "" : "this chat's id" },
+    ], (it) => {
+      if (it.value === "beside") sb.openBeside(s.id);
+      else if (it.value === "keep") sb.keepChat && sb.keepChat(s.id);
+      else if (it.value === "rename") renameAsk(s);
+      else if (it.value === "project") openProjectPicker({ at, projects: store.projects || [], current: s.project || "", title: "Move \u201c" + sessionTitle(s) + "\u201d to", onPick: (name) => sb.setChatProject(s.id, name) });
+      else if (it.value === "archive" || it.value === "restore") sb.setLayout({ archived: setArchived(sb.layout().archived || [], [key], it.value === "archive") });
+      else if (it.value === "copy") { try { navigator.clipboard.writeText(sid).catch(() => {}); } catch { /* no clipboard */ } }
+    }, { at });
+  }
+  function renameAsk(s) {
+    const own = s.name || sessionTitle({ ...s, id: "" });
+    const input = h("input", { class: "ft-in", type: "text", value: chatName(s.id) || own, maxlength: "120", "aria-label": "Chat name", placeholder: own });
+    const go = () => { dlg.close(); sb.setLayout({ names: renameChat(sb.layout().names, s.id, input.value.trim() === own ? "" : input.value) }); };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
+    const dlg = modal({ title: "Rename chat", body: h("div", { class: "ft-ask" }, input, h("p", { class: "ft-hint" }, "Empty puts back its own name.")), foot: [button("Cancel", { onClick: () => dlg.close() }), button("Save", { variant: "primary", onClick: go })] });
+    setTimeout(() => { input.focus(); input.select(); }, 0);
   }
   return { archBtn, sessionRow };
 }

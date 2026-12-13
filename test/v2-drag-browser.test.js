@@ -56,11 +56,11 @@ async function page(route, w, h = 900) {
 const at = (sel, txt = "", dy = null) => "(() => { const e = [...document.querySelectorAll(" + JSON.stringify(sel) + ")].find((x) => x.textContent.includes(" + JSON.stringify(txt) + ")); if (!e) return null; const r = e.getBoundingClientRect(); return { x: Math.round(r.left + Math.min(40, r.width / 2)), y: Math.round(" + (dy == null ? "r.top + r.height / 2" : "r.top + " + dy) + ") }; })()";
 const list = (sel, inner) => "[...document.querySelectorAll(" + JSON.stringify(sel) + ")].map((x) => (x.querySelector(" + JSON.stringify(inner) + ") || x).textContent.trim())";
 
-test("sidebar: projects move by drag and the order survives a reload; a click still folds; sections and SSH hosts move by drag; no Reorder with a mouse", { skip: SKIP, timeout: 120000 }, async () => {
+test("sidebar: projects move by drag and the order survives a reload; a click still folds; sections move by drag (machines live in Fleet now); no Reorder with a mouse", { skip: SKIP, timeout: 120000 }, async () => {
   const p = await page("#/new", 1280, 1400);      // tall enough that every row is on screen
   try {
     const names = () => p.ev(list(".ph--movable", ".ph-t"));
-    await p.waitFor("document.querySelectorAll('.ph--movable').length >= 2 && document.querySelectorAll('.sb-block--servers .srv-row').length >= 3");
+    await p.waitFor("document.querySelectorAll('.ph--movable').length >= 2");
     const start = await names(); assert.ok(start.length >= 2, "two projects in the fixture: " + start);
     await p.drag(await p.ev(at(".ph--movable", start[start.length - 1])), await p.ev(at(".ph--movable", start[0], 3)));
     const moved = await names(); assert.equal(moved[0], start[start.length - 1], "the last project dropped on the first one's top half is first: " + moved);
@@ -69,18 +69,12 @@ test("sidebar: projects move by drag and the order survives a reload; a click st
     await p.click(await p.ev(at(".ph--movable .ph-name", moved[0])));
     assert.equal(await p.ev("document.querySelector('.ph--movable .ph-name').getAttribute('aria-expanded')"), "false", "a plain click (no move) still folds the project");
     assert.equal(await p.ev("getComputedStyle(document.querySelector('.sb-reorder')).display"), "none", "a desktop with a mouse has no Reorder button");
-    // sections: Projects dragged above Machines
+    // sections: Projects dragged above Chats
     const blocks = () => p.ev("[...document.querySelectorAll('.sb-scroll > *')].map((b) => (b.className.match(/sb-block--(\\w+)/) || [])[1]).filter(Boolean)");
     const before = await blocks();
-    await p.drag(await p.ev(at(".sb-sec--projects .sec-title", "Projects")), await p.ev(at(".sb-sec--machines", "", 4)));
+    await p.drag(await p.ev(at(".sb-sec--projects .sec-title", "Projects")), await p.ev(at(".sb-sec--recent", "", 4)));
     const after = await blocks(); assert.equal(after[0], "projects", "Projects is now the first section: " + before + " -> " + after);
-    // Machines: lab-b dragged above build-box
-    const hosts = () => p.ev(list(".sb-block--servers .srv-row", ".srv-t"));
-    assert.deepEqual(await hosts(), ["build-box", "lab-a", "lab-b"]);
-    await p.drag(await p.ev(at(".srv-row", "lab-b")), await p.ev(at(".srv-row", "build-box", 3)));
-    assert.deepEqual(await hosts(), ["lab-b", "build-box", "lab-a"], "the SSH host moved");
-    await p.drag(await p.ev(at(".srv--home", "")), await p.ev(at(".srv-row", "lab-a", 26)));
-    assert.equal(await p.ev("[...document.querySelectorAll('.sb-block--servers .srv-t')].pop().textContent"), "This machine", "This machine dropped below the last host");
+    assert.equal(await p.ev("document.querySelectorAll('.sb-block--servers .srv-row').length"), 0, "no machines in the sidebar");
   } finally { await p.close(); }
 });
 

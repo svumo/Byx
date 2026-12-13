@@ -113,14 +113,32 @@ export const menuButton = () => h("button", { class: "iconbtn only-narrow", type
  * topbar({ title, sub, subTitle }, ...actions): the redesign's page header [.hd] (spec 5.6.16): title (16/600), optional sub line (subTitle: its tooltip), actions at the end, sticky with a hairline;
  * the menu button comes first on narrow widths. The string form keeps today's .chat-head until each screen's ticket moves over (build choice).
  */
+// The way back to the chat you were in, on every page that is not a chat (Fleet, Library, Settings...): "← its title", muted, where the title sits. app.js says which chat.
+let backChat = () => null;
+/** fn() -> { href, title } of the chat to go back to, or null. */
+export function setBackChat(fn) { backChat = fn; }
+function backChatLink() {
+  const t = h("span", { class: "hd-backchat-t" }), a = h("a", { class: "hd-backchat", "aria-keyshortcuts": "Alt+ArrowLeft" }, h("span", { class: "hd-backchat-a", "aria-hidden": "true" }, "\u2190"), t);
+  const row = h("div", { class: "hd-backrow" }, a);      // its own line above the title, on every page
+  paintBack(a, backChat());
+  return row;
+}
+function paintBack(a, c) {
+  if (a.parentElement) a.parentElement.hidden = !c;
+  a.hidden = !c; if (!c) return;
+  a.setAttribute("href", c.href); a.title = "Back to " + c.title + " (Alt+\u2190)"; a.setAttribute("aria-label", "Back to " + c.title);
+  const t = a.querySelector(".hd-backchat-t"); if (t && t.textContent !== c.title) t.textContent = c.title;
+}
+/** Bring every page header's back link up to date (pages are built once and kept). */
+export function refreshBackChat(root = document) { const c = backChat(); for (const a of root.querySelectorAll(".hd-backchat")) paintBack(a, c); }
 export function topbar(title, ...trailing) {
   const rest = trailing.filter(Boolean);
   if (title && typeof title === "object" && !title.nodeType) {
     const back = title.back ? h("a", { class: "iconbtn hd-back", href: title.back.href, "aria-label": title.back.label, title: title.back.label }, icon("chevron", 16)) : null;      // a sub-page's way back (the chevron turned left, as the panel's own back)
-    return h("header", { class: "hd" }, menuButton(), back, h("div", { class: "hd-t" }, h("h2", null, title.title), title.sub ? h("span", { class: "sub", title: title.subTitle }, title.sub) : null),
+    return h("header", { class: "hd" }, menuButton(), back, backChatLink(), h("div", { class: "hd-t" }, h("h2", null, title.title), title.sub ? h("span", { class: "sub", title: title.subTitle }, title.sub) : null),
       rest.length ? h("div", { class: "acts" }, ...rest) : null);
   }
-  return h("header", { class: "chat-head" }, menuButton(), h("div", { class: "chat-title" }, h("b", null, title)), ...(rest.length ? [h("span", { class: "grow" }), ...rest] : []));
+  return h("header", { class: "chat-head" }, menuButton(), backChatLink(), h("div", { class: "chat-title" }, h("b", null, title)), ...(rest.length ? [h("span", { class: "grow" }), ...rest] : []));
 }
 
 // ---- Status and labels (spec 5.6.3, 5.6.4) ----

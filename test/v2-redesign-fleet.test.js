@@ -138,7 +138,7 @@ test("Agents tab: the header says machines and agents, counts first, the public 
     assert.equal(f.el.querySelectorAll(".ag").length, 5);
     const need = f.el.querySelector(".ag.need");
     assert.ok(need && /Fix broken links/.test(need.textContent) && need.querySelector("a.btn.warn").textContent === "Answer", "the needs-you row is tinted and says Answer");
-    assert.match(t, /Machines/); assert.match(t, /\+ Add SSH host/); assert.match(t, /Check all/);
+    assert.match(t, /Machines/); assert.ok(f.el.querySelector(".ft-h"), "the machine tree heads the machines"); assert.match(t, /Add/); assert.match(t, /Check all/);
     for (const row of f.el.querySelectorAll(".ag")) {
       if (!row.querySelector("[data-term]")) continue;
       assert.ok(!/(^|\s)t\d+(\s|$)/.test(row.textContent), "a terminal's id is not shown as text on its Fleet row: " + row.textContent);
@@ -260,10 +260,10 @@ test("the empty Fleet says No agents yet with a fresh New session; Synced from d
     assert.ok(btn(e.el, /^Stop all…$/).disabled, "Stop all is off exactly when the header says 0 live");
     const web = await page(state({ synced: SYNCED }));
     assert.match(web.el.textContent, /Synced from devices/); assert.match(web.el.textContent, /Accept synced records/); assert.match(web.el.textContent, /Delete this device's records/);
-    assert.match(web.el.textContent, /Desk PC/, "the device is a machine card too");
+    assert.match(web.el.textContent, /Desk PC/, "the device is in the machine tree too");
     const desk = await page(state({ mode: "desktop", synced: SYNCED }));
     assert.ok(!/Synced from devices/.test(desk.el.textContent), "never on Byx Desktop");
-    assert.match(desk.el.querySelector(".mach").textContent, /This computer/);
+    assert.match(desk.el.querySelector(".ft-row--home").textContent, /This computer/, "the tree names This computer");
   } finally { bits.restore(); }
 });
 

@@ -17,10 +17,12 @@ export function createSidebarToggles({ q, redraw }) {
   const keep = () => { try { localStorage.setItem(CLOSED_KEY, saveFolds(closed)); } catch { /* ignore */ } };
   const toggleSec = (id) => { if (closed.has(id)) closed.delete(id); else closed.add(id); keep(); redraw(); };
   const open = (id) => !closed.has(id) || !!q();
+  /** Fold (close) or open every section in `ids` at once: Collapse all / Expand all. */
+  const setAll = (ids, close) => { for (const id of ids) { if (close) closed.add(id); else closed.delete(id); } keep(); redraw(); };
   /** Unfold a section (the + of Projects, a new folder in Machines). */
   const unfold = (id) => { if (closed.delete(id)) keep(); };
   // A section head's label: a button with a chevron (aria-expanded); folded, it shows the count in a bubble. Searching shows the matches whatever is folded.
   const secToggle = (id, label, count = null) => h("button", { class: "sec-toggle", type: "button", "aria-expanded": String(open(id)), title: (closed.has(id) ? "Show " : "Hide ") + label, onClick: () => toggleSec(id) },
     icon("chevron", 12), h("span", { class: "sec-title" }, label), !open(id) && count != null ? h("span", { class: "shc", "aria-label": count + " in " + label }, String(count)) : null);
-  return { liveOnly: () => liveOnly, setLiveOnly, closed, open, unfold, secToggle };
+  return { liveOnly: () => liveOnly, setLiveOnly, closed, open, unfold, setAll, secToggle };
 }

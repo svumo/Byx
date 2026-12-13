@@ -16,6 +16,9 @@ import { syncedHash, syncedTitle, cliName, sizeText, deviceHealth, recordsOf } f
 import { postJson } from "../lib/socket.js";
 import { featureOn } from "../lib/features.js";
 import { seen } from "../lib/seen.js";
+import { createFleetTree } from "./fleetTree.js";
+import { HOME, srvKey } from "../lib/fleetTree.js";
+import { dragging } from "../lib/pointerDrag.js";
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 const TABS = [["agents", "Agents"], ["terminals", "Terminals"], ["browsers", "Browsers"]];
@@ -56,7 +59,7 @@ export function showServerDetail(s, refreshLists, moveTo) {      // moveTo(ancho
   load(false);
 }
 
-export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, refreshSynced = () => {} }) {
+export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, refreshSynced = () => {}, setLayout = () => {}, machines = null }) {
   let tab = ls.get("byx.v2.fleet.tab", "agents"), by = ls.get("byx.v2.fleet.by", "state"), allHosts = false;
   let stateFilter = ls.get("byx.v2.fleet.state", "all"), accountFilter = "all";
   if (!TABS.some((t) => t[0] === tab)) tab = "agents";
@@ -65,7 +68,11 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
   const content = h("div", { class: "fl-body", id: "fl-panel", role: "tabpanel" });
   const msg = h("div", { class: "fl-msg", role: "status", hidden: true });
   const el = h("section", { class: "page fleet", "aria-label": "Fleet" }, headSlot, msg, content);
-  let last = null, msgTimer = 0;
+  let last = null, msgTimer = 0, picked = null;      // picked: the machine tree's selection ({ key, label, keys }), null for All machines
+  const tree = createFleetTree({ nav, refreshLists, refreshTerms, setLayout, machines: machines || { list: () => [], retry() {}, startChat() {}, link() {} },
+    onSelect: (s) => { picked = s; render(); }, showDetail: (s) => showServerDetail(s, refreshLists),
+    scrollToAgents: () => { const a = el.querySelector(".ags"); if (a && a.scrollIntoView) a.scrollIntoView({ block: "nearest" }); } });
+  const agentKey = (a) => (a.source === "linked" && a.machine ? srvKey(a.machine.id) : HOME);      // which tree row an agent runs on: a Linked Server, else this computer
   // Every Stop, Kill, Remove and Take over here is a two-press button, and this page is rebuilt on every terminals update: their armed state lives in arms, keyed by
   // where the button is and what it acts on (a terminal id, an outside conversation, an orphan session), so a redraw between the two presses keeps it armed.
   const arms = createArms();
@@ -162,23 +169,7 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
     clear(headSlot); put(headSlot, topbar({ title: "Fleet", sub: fleetSub(nMachines, agents), subTitle: fleetSubTitle(agents) }, tabs, stopAll));
   }
 
-  // ---- Agents tab
-  function machinesSection(st, mc) {
-    const checkAll = fk(button("Check all", { title: "Check every SSH host now (a host is only contacted when you ask)", disabled: !st.servers.length, onClick: async (e) => {
-      const b = /** @type {HTMLButtonElement} */ (e.currentTarget); b.disabled = true; b.textContent = "Checking…"; await Promise.all(st.servers.map((s) => checkServer(s.alias))); refreshLists();
-    } }), "checkall");
-    const add = fk(button("+ Add SSH host", { onClick: () => openAddServer({ refreshLists }) }), "addsrv");
-    const grid = h("div", { class: "machines" }, ...mc.cards.map((c) => {
-      const s = c.alias ? st.servers.find((x) => x.alias === c.alias) : null;
-      const name = s ? fk(h("button", { type: "button", class: "mach-n", title: "The full result of the last check", onClick: () => showServerDetail(s, refreshLists) }, c.name), "mach:" + c.key) : h("span", { class: "mach-n" }, c.name);
-      return card([h("div", { class: "t" }, pill(MACHINE_PILL[c.tone], c.state), name, h("span", { class: "k" }, c.kind)),
-        c.pct == null ? null : meter(c.pct, { label: c.name }),
-        h("div", { class: "r" }, h("span", null, c.facts[0] || ""), s && c.state === "Unreachable" ? fk(h("button", { type: "button", class: "linkbtn", onClick: async (e) => { /** @type {HTMLButtonElement} */ (e.currentTarget).disabled = true; await checkServer(s.alias); refreshLists(); } }, "Retry"), "retry:" + s.alias) : h("span", null, c.facts[1] || ""))], { cls: "mach" });
-    }));
-    const more = mc.more.n ? h("div", { class: "more" }, mc.more.n + " more SSH host" + (mc.more.n === 1 ? "" : "s") + " not checked yet", ...mc.more.tags.map((t) => tag(t)), mc.more.n > 3 ? tag("+" + (mc.more.n - 3)) : null,
-      fk(h("button", { type: "button", class: "linkbtn", onClick: () => { allHosts = true; render(); } }, "Show all"), "hosts-all")) : null;
-    return [sec("Machines", checkAll, add), grid, more].filter(Boolean);
-  }
+  // ---- Agents tab (the machine tree above the list is ui/fleetTree.js)
   function agentRow(a, st) {
     const linked = a.source === "linked";      // a chat on a Linked Server: Open only (Stop and Details are this computer's), its machine named in a tag
     const p = linked ? sessionProject(a, st.projects) : projectOf(a.cwd, st.projects), color = p ? projColor(p.path || p.name) : "var(--line2)", ps = pillState(a), t = a.terminal;
@@ -194,16 +185,17 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
   }
   function drawAgents(st, all, mc) {
     if (!all.length) {
-      content.append(empty({ title: "No agents yet", text: "Start a chat or a terminal and it shows up here.", action: h("a", { class: "btn pri", href: "#/new", onClick: (e) => { e.preventDefault(); location.hash = "#/new?fresh=" + Date.now().toString(36); } }, "New chat") }), ...machinesSection(st, mc));
+      content.append(empty({ title: "No agents yet", text: "Start a chat or a terminal and it shows up here.", action: h("a", { class: "btn pri", href: "#/new", onClick: (e) => { e.preventDefault(); location.hash = "#/new?fresh=" + Date.now().toString(36); } }, "New chat") }), tree.draw({ ...st, fleetDevices: mc.devices }));
       return;
     }
     const cards = fleetSummary(all, { capacity: st.terms.capacity, on: (cap) => featureOn(cap, st.gate || st), state: st });
     content.append(h("div", { class: "sum" }, ...cards.map((c) => card([h("span", { class: "n" }, c.n), h("span", { class: "l" }, c.label)], { cls: c.need ? "need" : "" }))));
-    content.append(...machinesSection(st, mc));
+    content.append(tree.draw({ ...st, fleetDevices: mc.devices }));
     const grouping = segmented({ label: "Group agents", value: by, options: GROUPINGS.map(([value, label]) => ({ value, label })), onChange: (v) => { by = v; ls.set("byx.v2.fleet.by", v); render(); } });
     const live = stateFilter === "live";
-    content.append(sec("Agents", live ? fk(button("Live only · show all", { size: "sm", onClick: () => { stateFilter = "all"; ls.set("byx.v2.fleet.state", "all"); render(); } }), "liveonly") : null, grouping));
-    const agents = filterAgents(all, { state: stateFilter, account: accountFilter });
+    content.append(sec(picked ? "Agents on " + picked.label : "Agents", live ? fk(button("Live only · show all", { size: "sm", onClick: () => { stateFilter = "all"; ls.set("byx.v2.fleet.state", "all"); render(); } }), "liveonly") : null, grouping));
+    const agents = filterAgents(all, { state: stateFilter, account: accountFilter }).filter((a) => !picked || picked.keys.includes(agentKey(a)));
+    if (!agents.length && picked) { content.append(empty({ title: "No agents on " + picked.label, text: "Nothing is running there right now.", action: button("All machines", { onClick: () => { picked = null; render(); } }) })); return; }
     if (!agents.length) { content.append(empty({ title: "Nothing is live right now", action: button("Show all agents", { onClick: () => { stateFilter = "all"; ls.set("byx.v2.fleet.state", "all"); render(); } }) })); return; }
     const groups = groupFleet(agents, by, st.projects);
     const rows = [];
@@ -290,11 +282,12 @@ export function createFleet({ ws, getState, nav, refreshTerms, refreshLists, ref
   // this computer's agents, then (Server switching) the Linked Servers' chats; Stop, Stop all and the Terminals and Browsers tabs only ever read the local ones
   const agentsOf = (st) => markReady([...buildAgents({ terminals: st.terms.terminals || [], outside: st.terms.outside || [] }), ...(st.switching ? remoteAgents(st.machines) : [])], (id) => seen.isReady(id));
   function render() {
-    if (!last) return;
+    if (!last || dragging("fleet")) return;      // a tree row is being dragged: drawn again when it is let go
     const st = last, agents = agentsOf(st);
     const active = document.activeElement, key = active && el.contains(active) ? active.getAttribute("data-fk") || (active.getAttribute("data-value") && active.parentElement ? "seg:" + active.parentElement.getAttribute("aria-label") + ":" + active.getAttribute("data-value") : null) : null;
     const devices = st.mode === "desktop" ? [] : ((st.synced && st.synced.devices) || []).map((d) => ({ ...d, records: recordsOf(st.synced.records, d.id).length }));
     const mc = machineCards({ mode: st.mode, conn: st.conn, capacity: st.terms.capacity, liveCount: agents.filter((a) => a.live && a.source !== "linked").length, servers: st.servers || [], linked: st.switching ? st.machines || [] : [], devices, showAll: allHosts });
+    mc.devices = devices;
     drawHead(st, agents, mc.cards.length + mc.more.n);
     clear(content);
     if (tab === "agents") { drawAgents(st, agents, mc); drawSynced(st); } else if (tab === "terminals") drawTerminals(st); else drawBrowsers(st);

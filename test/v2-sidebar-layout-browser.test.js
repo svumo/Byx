@@ -61,7 +61,7 @@ async function measure(w, { srv = "studio", pc = "DESK-01" } = {}) {
     await S("Runtime.enable"); await S("Emulation.setDeviceMetricsOverride", { width: 1200, height: 1400, deviceScaleFactor: 1, mobile: false });
     await S("Page.navigate", { url: origin + "/h.html?" + new URLSearchParams({ w: String(w), srv, pc }) });
     const ev = async (expression) => { const r = await S("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
-    for (let i = 0; i < 100 && !(await ev("!!window.__ready && document.querySelectorAll('.sb-mgroup').length >= 4")); i++) await sleep(100);
+    for (let i = 0; i < 100 && !(await ev("!!window.__ready && document.querySelectorAll('.sb-mgroup').length >= 2")); i++) await sleep(100);
     return await ev(`(() => { const R = (e) => { const b = e.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right) }; }, shown = (e) => !!e && getComputedStyle(e).display !== "none" && e.getBoundingClientRect().width > 0;
       return { heads: [...document.querySelectorAll(".sb-mgroup")].map((g) => { const b = g.querySelector(".sb-mgroup-h"), n = g.querySelector(".sb-mgroup-n"), t = g.querySelector(".sb-mgroup-tag"), nm = g.querySelector(".srv-hid-t");
           return { local: g.classList.contains("sb-mgroup--local"), btn: R(b), count: R(n), countWraps: n.getBoundingClientRect().height > 22, tag: shown(t) ? R(t) : null, nameEnd: R(nm).r, over: b.scrollWidth > b.clientWidth + 1, title: nm.title }; }),
@@ -69,10 +69,10 @@ async function measure(w, { srv = "studio", pc = "DESK-01" } = {}) {
   } finally { await cdp.send("Target.closeTarget", { targetId }); }
 }
 
-test("machine group heads: counts share a right edge, tags line up with the section heads' actions, nothing overflows; a narrow sidebar hides the tags first", { skip: SKIP, timeout: 120000 }, async () => {
+test("machine group heads (Projects): counts share a right edge, tags line up with the section heads' actions, nothing overflows; a narrow sidebar hides the tags first", { skip: SKIP, timeout: 120000 }, async () => {
   for (const [w, o] of [[320, {}], [320, { srv: "a-very-long-server-name-on-the-tailnet", pc: "DESKTOP-WITH-A-VERY-LONG-NAME" }], [243, {}], [200, { srv: "a-very-long-server-name-on-the-tailnet" }]]) {
     const m = await measure(w, o), say = w + "px " + JSON.stringify(o) + ": ";
-    assert.equal(m.heads.length, 4, say + "This computer and the Server, in Chats and in Projects");
+    assert.equal(m.heads.length, 2, say + "This computer and the Server, in Projects (Chats is one list)");
     assert.equal(new Set(m.heads.map((h) => h.count.r)).size, 1, say + "every count ends at the same x: " + JSON.stringify(m.heads.map((h) => h.count)));
     for (const h of m.heads) {
       assert.ok(!h.over && h.count.r <= h.btn.r && h.nameEnd <= h.count.l, say + "nothing overflows or overlaps: " + JSON.stringify(h));

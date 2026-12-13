@@ -37,6 +37,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   const pick = () => accountOrDefault(pref);
   let account = pick();
   let routeKey = null, lastSig = "";
+  let openOn = "";      // "?tab=term": the new chat opens on its Terminal tab (Fleet's New terminal here)
   let where = LOCAL_ID;      // the "where" chip (Server switching on): This computer, or a Linked Server (lib/machines.js). Back to This computer each time New session opens
   let remoteProject = "";    // with a Linked Server picked: one of its projects by name ("" = its home folder). Its folders are its own, never this computer's
   const kind = () => modelKind(account);      // the model list follows the account's tool: Claude aliases, Copilot's models, Codex's own default
@@ -107,7 +108,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     remoteStart(m.id, { text, images, name, project: remoteProject, plan: mode === "plan" }).then((r) => {
       if (!r.ok) { ended(r.error); return; }
       composer.clear(); ended(); flash("", "");
-      if (location.hash.startsWith("#/new")) location.hash = "#/sessions/" + encodeURIComponent(r.id);
+      if (location.hash.startsWith("#/new")) location.hash = "#/sessions/" + encodeURIComponent(r.id) + openOn;
     }, () => ended("Could not start the chat on " + m.name + "."));
   }
   // The server answers a create with v2_term_created (the app has already added the terminal to its list by now).
@@ -116,7 +117,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     const id = m.terminal && m.terminal.id; if (!id) { ended("The server did not say which terminal it started"); return; }
     settling = true; clearTimeout(giveUp);
     pendingFirst.park(id, { text: w.text, images: (w.images || []).length, files: (w.files || []).length });      // the chat shows it at once as the person's bubble, "sending…", until the transcript has it
-    const to = "#/sessions/" + encodeURIComponent(id);
+    const to = "#/sessions/" + encodeURIComponent(id) + openOn;
     composer.clear(); ended(); flash("", "");
     if (location.hash.startsWith("#/new")) location.hash = to;      // the chat is already in the sidebar if you moved on meanwhile
   });
@@ -207,8 +208,8 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     hide() { away = true; },
     update(st) {
       if (away) { away = false; firstRun.reopen(); }
-      const key = "new:" + (st.route.project || "") + ":" + (st.route.fresh || "");
-      if (key !== routeKey) { routeKey = key; if (st.route.project) { project = st.route.project; ls.set("byx.v2.project", project); noteFolderPicked(store()); } else if (st.route.fresh && !desktop) { project = ""; ls.set("byx.v2.project", ""); } where = LOCAL_ID; remoteProject = ""; composer.focus(); }      // New session starts in the default folder (Byx Desktop: in the last folder used, spec 9)
+      const key = "new:" + (st.route.project || "") + ":" + (st.route.fresh || "") + ":" + (st.route.on || "") + ":" + (st.route.tab || "");
+      if (key !== routeKey) { routeKey = key; if (st.route.project) { project = st.route.project; ls.set("byx.v2.project", project); noteFolderPicked(store()); } else if (st.route.fresh && !desktop) { project = ""; ls.set("byx.v2.project", ""); } where = st.route.on && st.switching && machineOf(st.machines, st.route.on) ? st.route.on : LOCAL_ID; openOn = st.route.tab === "term" ? "?tab=term" : ""; remoteProject = ""; composer.focus(); }      // New session starts in the default folder (Byx Desktop: in the last folder used, spec 9)
       if (st.conn !== "open" && tracker.abort()) ended("Lost the connection before the server answered. Check the sidebar before trying again: the chat may have been started.");
       const rows = pickUpChats(chatsOf(st), { projects: st.projects });
       const sig = [key, project, account, mode, modelId(), startableAccounts().length, st.projects.length, folderNeeded(transportMode(), store()), where, remoteProject, st.switching ? (st.machines || []).map((m) => m.id + ":" + m.name + ":" + m.status + ":" + m.projects.length).join(",") : "",

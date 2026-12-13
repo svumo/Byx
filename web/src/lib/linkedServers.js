@@ -429,7 +429,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       return { id: idOf(e.origin), name: s.name || e.name || serverName(e.origin), baseUrl: e.origin, origin: e.origin, state: e.state, status, level: s.level, minLevel: s.minLevel, version: s.version,
         features: s.features, lastSeen: s.lastSeen, reconfirm: status !== "revoked" && s.reconfirm, problem: status === "revoked" ? "" : s.problem, note: s.note,
         sync: { on: p.on, images: p.images, backfill: !!p.backfill, ready: p.ready !== false, state: p.state || (p.on ? "pending" : "off"), reason: p.reason || "", waiting: p.waiting || 0, records: p.records || 0, lastAt: p.lastAt || 0 },      // the engine's Sync (sync-desktop.js) through prefs
-        sshHosts: l ? l.ssh : [], projects: l ? l.projects : [], colors: l ? l.colors : {}, chats: l ? [...l.chats.values()] : [], archived: l ? l.archived : [] };
+        sshHosts: l ? l.ssh : [], projects: l ? l.projects : [], colors: l ? l.colors : {}, chats: l ? [...l.chats.values()] : [], archived: l ? l.archived : [], tree: l ? l.tree || null : null };
     });
   };
   const send = () => { if (push) push(machines()); for (const w of watchers) w(entries); };
@@ -512,6 +512,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
         if (lives.get(e.origin) === l && st.status === 200) {
           const sb = st.json && st.json.settings && st.json.settings.sidebar;
           l.archived = archivedTerms(sb && sb.archived); l.pcolors = sb && Array.isArray(sb.projectColors) ? sb.projectColors : [];
+          l.tree = sb && Array.isArray(sb.fleetTree) ? sb.fleetTree : null;      // Fleet's machine tree, shared by every device linked to this Server (not the Server's own machineTree: its "home" is itself)
         }
       } catch { /* none read: the last copy stays */ }
       /** @type {WebSocket | null} */ let sock = null;
@@ -661,6 +662,16 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     setSync(id, on, o = {}) { const m = byId(id); if (!m) return; prefs.set(m.origin, { ...prefs.get(m.origin), on: !!on, backfill: !!o.backfill }); send(); },
     /** Try Sync again after a pause or a failure (quota, revoked, offline). @param {string} id */
     resumeSync(id) { const m = byId(id); if (m && prefs.resume) prefs.resume(m.origin); },
+    /** Fleet's machine tree saved in this login's settings on that Server (the device's login is its owner's), so every linked device draws the same tree. @param {string} id @param {string[]} entries */
+    async saveTree(id, entries) {
+      const m = byId(id); if (!m) return false;
+      try {
+        const r = await client(m.origin).request("/api/v2/settings", { method: "POST", headers: { "content-type": "application/json", "x-byx": "1" }, body: JSON.stringify({ sidebar: { fleetTree: entries } }) });
+        if (!r.ok) return false;
+        const l = lives.get(m.origin); if (l) { l.tree = entries; send(); }
+        return true;
+      } catch { return false; }
+    },
     /** @param {string} id @param {boolean} on */
     setImages(id, on) { const m = byId(id); if (!m) return; prefs.set(m.origin, { ...prefs.get(m.origin), images: !!on }); send(); },
     /**

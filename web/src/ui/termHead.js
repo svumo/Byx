@@ -1,15 +1,16 @@
 // The header of a terminal chat (ui/termView.js), spec 6.3. Desktop: the project square, the title and the project name, then the account chip
-// (its menu: "Carry on in a new chat on ..."), the model and mode tags, the status pill with its running clock, Stop with its Esc hint while a turn
-// runs, Split and Details / Hide details. The Chat | Terminal tab list sits under it (tabsBar). Context and cost are in the details panel's Context tab.
+// (its menu: "Carry on in a new chat on ..."), the status pill with its running clock, Stop with its Esc hint while a turn runs, Split, and at the far
+// right the details pane toggle (the left sidebar toggle's mirror). The model and mode are the composer's chips, not repeated here. The Chat | Terminal tab list sits under it (tabsBar). Context and cost are in the details panel's Context tab.
 // Two other layouts keep today's shape: a split window (compact: one slim row with the switch in it) and a phone (title, Stop, the switch in the row).
+import { chatName } from "../lib/group.js";
 import { h, clear, put } from "../lib/dom.js";
 import { projColor } from "../lib/projColor.js";
 import { icon } from "../lib/icons.js";
 import { chip, meter, sidebarToggle, tag, acct as acctTag, menu } from "../components.js";
 import { baseName, duration, accountColor } from "../lib/group.js";
 import { statusInfo, runningSince } from "../lib/termData.js";
-import { modelChipLabel, modeLabel, carryOnItems, carryOnMessage } from "../lib/termControls.js";
-import { accountList, modelKind } from "../lib/accounts.js";
+import { carryOnItems, carryOnMessage } from "../lib/termControls.js";
+import { accountList } from "../lib/accounts.js";
 import { MIN, MAX, pct } from "../lib/chatZoom.js";
 
 /**
@@ -44,10 +45,14 @@ export function createCarryOn(v) {
 
 /**
  * v: the chat view's shared state and actions (viewContext in termView.js). tabsBar: the strip under the header that holds the Chat | Terminal tab list on a
- * desktop and on a phone (hidden in a split window, which keeps the switch in its header row). panelOpen(): whether the details panel shows (the button says Hide details).
+ * desktop and on a phone (hidden in a split window, which keeps the switch in its header row). panelOpen(): whether the details panel shows (the pane toggle is pressed).
  */
 export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, onSplit, compact, panelOpen = () => false }) {
   let since = null, runText = null, timer = 0;
+  // A narrow pane (a split, or the details pane open beside it): two rows, never more. The title with the pane icon at its right, then the actions under it.
+  // Measured on the header itself (not a container query on the chat: that made every transcript row lay out again with the window).
+  const TWO_ROWS = 640;
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => { const two = head.clientWidth > 0 && head.clientWidth < TWO_ROWS; if (head.classList.contains("chd--two") !== two) head.classList.toggle("chd--two", two); }).observe(head);
   // Zoom without a keyboard: a button that opens Zoom out / Reset / Zoom in for the tab that shows, and an N% chip (tap: back to 100%) while that tab is not at 100%.
   function zoomBits() {
     const lv = v.zoomLevel(), term = v.zoomTab() === "term", what = term ? "Terminal" : "Chat";
@@ -70,7 +75,7 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
     const label = s.status === "running" ? "Running" : info.label;
     const pill = h("span", { class: "pill pill--" + info.pill, "aria-live": "polite" }, h("span", { class: "dot dot--" + info.dot }), (runText = h("span", null, label)));
     const proj = s.project;
-    const title = s.title || s.name || v.who(s) + " terminal";
+    const title = chatName(s.id) || s.title || s.name || v.who(s) + " terminal";
     const stop = () => { if (v.queue.size(v.id())) v.queue.pause(v.id()); v.call({ type: "v2_term_interrupt", id: v.id() }); };   // Stop means stop: queued follow-ups wait for "Send now" (or Clear)
     const stopBtn = s.status === "running" ? h("button", { class: "btn btn--stop", type: "button", title: "Interrupt: stops " + v.who(s) + "'s current turn (Esc)", "aria-label": "Stop", "aria-keyshortcuts": "Escape", onClick: stop },
       icon("stop", 14), h("span", { class: "btn-t" }, "Stop"), wide ? h("span", { class: "chd-kbd mono", "aria-hidden": "true" }, "Esc") : null) : null;
@@ -91,18 +96,18 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
       if (tabsBar) put(tabsBar, tabs);
     } else {
       // Desktop (spec 6.3): who and where on the left, then what it runs on and what you act on.
-      const kind = modelKind(acct);
       const acctBtn = acct
         ? h("button", { class: "btn ghost chd-acct", type: "button", "aria-haspopup": "menu", title: "The " + v.who(s) + " account this chat runs on. Open to carry the chat on in a new chat", onClick: (e) => v.carry && v.carry.open(e.currentTarget, s) },
           acctTag(acct, accountColor(acct)), h("span", { class: "tag-v", "aria-hidden": "true" }, "▾"))
         : tag("account unknown", { title: "The server did not say which account this terminal runs on" });
       const splitBtn = onSplit ? h("button", { class: "btn chd-split", type: "button", title: "Split: open another chat beside this one", "aria-label": "Split", onClick: (e) => onSplit(e.currentTarget, v.id()) }, icon("layout", 14), h("span", { class: "btn-t" }, "Split")) : null;
-      const detBtn = h("button", { class: "btn ghost", type: "button", "aria-expanded": String(det), title: "Context, files, browser, terminals and the process", onClick: onTogglePanel }, det ? "Hide details" : "Details");
+      const detBtn = h("button", { class: "iconbtn chd-panel" + (det ? " on" : ""), type: "button", "aria-expanded": String(det), "aria-label": det ? "Hide details" : "Show details",
+        title: (det ? "Hide" : "Show") + " details: context, files, browser, terminals (Ctrl+Alt+B)", "aria-keyshortcuts": "Control+Alt+B", onClick: onTogglePanel }, icon("panel", 19));
       put(head, menuBtn,
         h("span", { class: "chd-sq", "aria-hidden": "true", style: { background: proj ? projColor(s.cwd) : "var(--tx3)" } }),
         h("div", { class: "chat-title" }, h("b", { title }, title), h("span", { class: "chd-sub", title: s.cwd || null }, proj || baseName(s.cwd) || "Home")),
         h("span", { class: "grow" }),
-        h("div", { class: "chd-acts" }, acctBtn, tag(modelChipLabel(s.model, kind), { title: "Model" }), tag(modeLabel(s.permissionMode), { title: "Permission mode" }), pill, stopBtn, ...zoomBits(), splitBtn, detBtn));
+        h("div", { class: "chd-acts" }, acctBtn, pill, stopBtn, ...zoomBits(), splitBtn), detBtn);
       if (tabsBar) put(tabsBar, tabs);
     }
     tick();

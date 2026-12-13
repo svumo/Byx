@@ -145,7 +145,7 @@ const CUSTOM = require("../v2/custom-providers").createCustomProviders({ file: p
 CUSTOM.load();
 const TERMS_DIR = DIRS.terminals;      // BYX_TERMINALS_DIR, else <data folder>/terminals (src/platform/dirs.ts)
 // Claude Code sessions somebody runs outside Byx on these accounts (outside-sessions.js): shown in Fleet as running, and a resume of the same conversation is refused while they run.
-const OUTSIDE = require("./outside-sessions").createOutside({ profiles: () => ACC.claudeIds().map((a) => ({ account: a, dir: ACC.configDir(a, HOME) })).filter((p) => p.dir), ownPids: () => later("terms").liveOwn().pids, ownSids: () => later("terms").liveOwn().sids, log: LOG.scoped("outside") });
+const OUTSIDE = require("./outside-sessions").createOutside({ profiles: () => ACC.claudeIds().map((a) => ({ account: a, dir: ACC.configDir(a, HOME), own: !!(ACC.get(a) || {}).dir })).filter((p) => p.dir), ownPids: () => later("terms").liveOwn().pids, ownSids: () => later("terms").liveOwn().sids, log: LOG.scoped("outside") });
 // The live browser (v2/livebrowser.js): a Chrome the terminals' agents drive through the byx-browser MCP server and the Browser tab shows. Its pages may never reach Byx itself.
 const BLOCKED_PORTS = [PORT];      // Byx's own port: the real one is added once listening (the desktop profile's PORT=0 is not a port)
 const LIVEBROWSER = require("../v2/livebrowser").createLiveBrowser({

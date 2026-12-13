@@ -30,7 +30,7 @@ export const TAB_MAX = 8;          // chats in one window
 export const WIN_TABS = [["chat", "Chat"], ["context", "Context"], ["web", "Browser"], ["terminals", "Terminals"], ["files", "Files"], ["process", "Process"]];
 const TAB_IDS = WIN_TABS.map((t) => t[0]);
 
-export const emptyMux = () => ({ ids: [], groups: [], focus: "", tree: null, tabs: {} });
+export const emptyMux = () => ({ ids: [], groups: [], focus: "", tree: null, tabs: {}, preview: "" });
 
 const grp = (id, u) => ({ u: u || id, chats: [id], active: id });
 /** The windows of a state. A state that only has ids (an older save, a hand-made one) gets one chat per window. */
@@ -68,9 +68,10 @@ export function readMux(raw) {
   const ids = groups.map((g) => g.active), open = groups.flatMap((g) => g.chats);
   const tabs = {}; if (v.tabs && typeof v.tabs === "object") for (const id of open) if (TAB_IDS.includes(v.tabs[id])) tabs[id] = v.tabs[id];
   const tree = v.tree != null && groups.length ? clean(v.tree, new Set(groups.map((g) => g.u)), new Set()) : null;
-  return { ids, groups, focus: ids.includes(v.focus) ? v.focus : ids[0] || "", tree, tabs };
+  const preview = typeof v.preview === "string" && (open.includes(v.preview) || (!open.length && isChatId(v.preview))) ? v.preview : "";
+  return { ids, groups, focus: ids.includes(v.focus) ? v.focus : ids[0] || "", tree, tabs, preview };
 }
-export const saveMux = (m) => JSON.stringify({ ids: m.ids, groups: groupsOf(m).map((g) => ({ u: g.u, chats: g.chats, active: g.active })), focus: m.focus, tree: m.tree ? layoutOf(m) : null, tabs: m.tabs });
+export const saveMux = (m) => JSON.stringify({ ids: m.ids, groups: groupsOf(m).map((g) => ({ u: g.u, chats: g.chats, active: g.active })), focus: m.focus, tree: m.tree ? layoutOf(m) : null, tabs: m.tabs, preview: m.preview || "" });
 
 /** The split view is showing: two or more windows, or one window with two or more chats behind tabs. */
 export function isMulti(m) { if (!m) return false; const gs = groupsOf(m); return gs.length >= 2 || (gs.length === 1 && gs[0].chats.length >= 2); }
@@ -207,11 +208,29 @@ export function mergeWindow(m, id, toId) {
 }
 
 /** The page's route now points at `routeId`. An open chat (showing or behind a tab): it comes forward and takes focus. Another chat while split: it opens as a new tab of the focused window. */
-export function follow(m, routeId) {
+export function follow(m, routeId, asPreview = false) {
   if (!isMulti(m) || !isChatId(routeId) || panelOf(routeId)) return m;
   if (panelOf(m.focus) && chatOf(m.focus) === routeId) return m;      // a panel window took focus: the route names its chat, which stays where it is
-  return addTab(m, routeId, m.focus);
+  const gs = groupsOf(m), open = findGroup(gs, routeId) >= 0;
+  // a preview (one click on a chat in the sidebar): it takes the place of the tab still in preview, so clicking down a list does not pile up tabs
+  if (asPreview && !open && m.preview && m.preview !== routeId && findGroup(gs, m.preview) >= 0) {
+    const g2 = copyG(gs), gi = findGroup(g2, m.preview), g = g2[gi];
+    g.chats[g.chats.indexOf(m.preview)] = routeId; g.active = routeId;
+    const tabs = { ...m.tabs }; delete tabs[m.preview];
+    return build({ ...m, tabs }, g2, { focus: routeId, preview: routeId });
+  }
+  const next = addTab(m, routeId, m.focus);
+  return asPreview && !open ? { ...next, preview: routeId } : next;
 }
+
+// ---- Preview (spec: owner's 2026-12 UI pass): one click on a chat opens it in preview, shown with an italic title; the next one click replaces it.
+// A double click, typing in it, or Keep makes it a kept chat. Works in one chat (preview = the chat on screen) and in the split (the tab in preview).
+/** The chat in preview, if it is still on screen in the split or is the one chat showing (`current`). */
+export const previewOf = (m, current = "") => { const p = m && m.preview; if (!p) return ""; return isMulti(m) ? (allIds(m).includes(p) ? p : "") : p === current ? p : ""; };
+/** Keep `id`: it is no longer in preview. */
+export const keep = (m, id) => (m && m.preview && (!id || m.preview === id) ? { ...m, preview: "" } : m);
+/** The one chat on screen changed (no split): it is in preview when one click opened it, else nothing is. */
+export const soloPreview = (m, id, asPreview) => { const p = asPreview ? id : ""; return (m.preview || "") === p ? m : { ...m, preview: p }; };
 
 // ---- The layout: a tree the person shapes by dragging (no fixed modes). A leaf is a window key (groups[].u); a node is
 // { d: "r" (side by side) | "c" (stacked), k: [children], s: [their sizes, any positive numbers, used as flex weights] }.

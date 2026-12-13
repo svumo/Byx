@@ -303,3 +303,9 @@ test("machineCards: a Linked Server says N live, adds N working only when that d
   const t = F.machineCards({ mode: "server", devices: [{ id: "d", name: "PC", paired: true, lastSync: REMOTE_NOW - 1000 }], servers: [{ alias: "a", status: { state: "online", at: REMOTE_NOW } }], now: REMOTE_NOW });
   for (const card of t.cards) for (const f of card.facts) assert.doesNotMatch(f, /now ago/);
 });
+test("the chat column grows from 760 px to 1100 px with its pane, by percent (no container query, so rows do not lay out again with the window)", () => {
+  const css = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "chat.css"), "utf8");
+  assert.match(css, /\.log > \* \{[^}]*--chat-col: clamp\(760px, 64%, 1100px\)/);
+  assert.match(css, /\.dock-in \{[^}]*--chat-col: clamp\(760px, 64%, 1100px\)/);
+  assert.doesNotMatch(css, /container-type/, "no container query on the chat body or the dock");
+});

@@ -1,4 +1,4 @@
-// Byx Desktop with a Linked Server: Chats and Projects group per machine (ui/sidebarMachineGroups.js), This computer first, then each Linked Server in the
+// Byx Desktop with a Linked Server: Chats is one list across machines with a machine filter; Projects groups per machine (ui/sidebarMachineGroups.js), This computer first, then each Linked Server in the
 // Machines order, each with the same head (fold chevron, computer or server icon, name, count, tag) and its fold kept in this browser. With no Linked Server, and
 // on a Server's own Web console, neither section has a group. Neutral names only.
 "use strict";
@@ -68,38 +68,29 @@ test("a Server's Web console draws the same sidebar whatever Byx Desktop's fold 
   } finally { bits.restore(); restore(); }
 });
 
-test("with a Linked Server: This computer's group comes first and holds exactly this computer's chats, in the old order, with Show N more", async () => {
+test("with a Linked Server: Chats is one list across machines, newest first, a Server's row tagged; the filter picks All, This computer or one Server and is kept", async () => {
   const restore = dom.install(), bits = browserBits();
   try {
     const [S, G] = await Promise.all([lib("ui/sidebar.js"), lib("lib/group.js")]);
-    const old = make(S, state({ switching: false, machines: [], sessions: LOCALS }));
-    const before = body(old, "recent").querySelectorAll(".srow").map(hrefId);
     const sb = make(S, state());
-    const groups = byMachine(body(sb, "recent"));
-    assert.deepEqual(groups.map((g) => g[0]), ["local", "s1", "s2"], "This computer, then the Servers");
-    const mine = groups[0][1].filter((n) => /\bsrow\b/.test(cls(n))).map(hrefId);
-    assert.deepEqual(mine, before, "the same rows as the list with no Server linked");
-    assert.deepEqual(mine, G.recentChats(LOCALS, 8).shown.map((s) => s.id), "by recent");
-    const head = body(sb, "recent").querySelector('.sb-mgroup--local');
-    assert.match(head.textContent, /This computer/); assert.equal(head.querySelector(".sb-mgroup-n").textContent, "11");
-    assert.equal(head.querySelector(".tag"), null, "no tag while the PC's name is unknown (the name says This computer)");
-    assert.equal(head.querySelectorAll("svg").length, 2, "chevron and computer icon");
-    const more = groups[0][1].find((n) => /sb-mgroup-more/.test(cls(n))); assert.equal(more.textContent, "Show 3 more"); click(more);
-    const all = byMachine(body(sb, "recent"))[0][1].filter((n) => /\bsrow\b/.test(cls(n))).map(hrefId);
-    assert.deepEqual(all, G.recentChats(LOCALS, 8).all.map((s) => s.id), "all of them, still in order");
-    assert.ok(byMachine(body(sb, "recent"))[1][1].every((n) => !/\bsrow\b/.test(cls(n)) || hrefId(n).startsWith("s1~")), "a Server's group holds its own chats");
-    // the PC's name as the tag once Byx Desktop knows it
-    const named = make(S, state({ deviceName: "Desk-7" }));
-    assert.ok(named.el.querySelector(".sb-mgroup--local .tag").textContent === "Desk-7");
-    assert.ok(named.el.querySelector(".sb-mgroup--server .tag").textContent === "Server");
-    // a long name: the name and the tag carry their whole text in a title (the CSS ends them in …: test/v2-sidebar-layout-browser.test.js measures it), the count is the section heads' badge
-    const long = "a-very-long-server-name-on-the-tailnet", wide = make(S, state({ deviceName: "DESKTOP-WITH-A-VERY-LONG-NAME", machines: [{ ...machine("s1"), name: long }, machine("s2")] }));
-    const sh = wide.el.querySelectorAll(".sb-mgroup--server").find((g) => g.dataset.machine === "s1"), lh = wide.el.querySelector(".sb-mgroup--local");
-    assert.ok(sh.querySelector(".srv-hid-t").textContent === long && sh.querySelector(".srv-hid-t").getAttribute("title") === long + " · Server");
-    assert.ok(lh.querySelector(".tag-l").textContent === "DESKTOP-WITH-A-VERY-LONG-NAME" && /^DESKTOP-WITH-A-VERY-LONG-NAME \(this computer\)/.test(lh.querySelector(".tag").getAttribute("title")));
-    for (const g of [sh, lh]) { const kids = g.querySelector(".sb-mgroup-h").childNodes; assert.ok(/\bshc\b/.test(cls(kids[3])) && /sb-mgroup-tag/.test(cls(kids[4])), "name, then the count badge, then the tag slot"); }
-    const fallback = make(S, state({ deviceName: "Byx Desktop" })).el.querySelector(".sb-mgroup--local .tag");
-    assert.ok(fallback.textContent === "Byx Desktop" && fallback.querySelector(".byx").textContent === "Byx", "a name with Byx in it goes through byxText");
+    const box = body(sb, "recent");
+    assert.equal(box.querySelectorAll(".sb-mgroup").length, 0, "no machine groups in Chats");
+    assert.doesNotMatch(sb.el.querySelector(".sb-block--recent").textContent, /by recent/, "no by recent note");
+    const ids = () => body(sb, "recent").querySelectorAll(".srow").map(hrefId);
+    assert.deepEqual(ids(), G.recentChats([...LOCALS, ...REMOTES], 8).shown.map((s) => s.id), "every machine's chats in one list, newest first");
+    const r = body(sb, "recent").querySelectorAll(".srow").find((n) => hrefId(n).startsWith("s1~"));
+    assert.ok(r.querySelector(".loc--icon"), "a Server's row has its machine tag"); assert.match(r.querySelector(".loc--icon").getAttribute("title"), /Studio/);
+    assert.ok(body(sb, "recent").querySelectorAll(".srow").filter((n) => /^t\d+$/.test(hrefId(n))).every((n) => !n.querySelector(".loc")), "this computer's rows carry none");
+    const more = body(sb, "recent").querySelector(".sb-more"); assert.equal(more.textContent, "Show 7 more");
+    const head = (x) => x.el.querySelector(".sb-block--recent .sb-sec"); const btn = head(sb).querySelector(".sb-filter"); assert.equal(btn.textContent, "All");
+    // pick This computer, then Studio (the handler is the menu's: drive it through the stored choice and a redraw, as a pick does)
+    bits.store[S.CHATS_FILTER_KEY] = "local"; const loc = make(S, state());
+    assert.deepEqual(body(loc, "recent").querySelectorAll(".srow").map(hrefId), G.recentChats(LOCALS, 8).shown.map((s) => s.id), "This computer only");
+    assert.equal(head(loc).querySelector(".sb-filter").textContent, "This computer");
+    bits.store[S.CHATS_FILTER_KEY] = "s1"; const one = make(S, state());
+    assert.deepEqual(body(one, "recent").querySelectorAll(".srow").map(hrefId), ["s1~t1", "s1~t2", "s1~t3"], "Studio only");
+    bits.store[S.CHATS_FILTER_KEY] = "gone"; const back = make(S, state());
+    assert.equal(head(back).querySelector(".sb-filter").textContent, "All", "a Server no longer linked falls back to All");
   } finally { bits.restore(); restore(); }
 });
 
@@ -110,7 +101,6 @@ test("with a Linked Server: Projects groups per machine (This computer, then the
     const sb = make(S, state({ sidebar: { collapsed: [], order: [], machineOrder: ["s2", "s1"] } }));
     const groups = byMachine(body(sb, "projects"));
     assert.deepEqual(groups.map((g) => g[0]), ["local", "s2", "s1"], "the saved Machines order");
-    assert.deepEqual(byMachine(body(sb, "recent")).map((g) => g[0]), ["local", "s2", "s1"], "Chats too");
     const heads = (i) => groups[i][1].filter((n) => cls(n).startsWith("ph")).map((n) => n.querySelector(".ph-t").textContent);
     assert.deepEqual(heads(0), ["demo-app", "empty-one", "scratch"], "this computer's projects as before (its chats-first projects, the empty one, other folders)");
     assert.deepEqual(heads(1), ["site"], "Build box: the projects its chats name");
@@ -124,30 +114,23 @@ test("with a Linked Server: Projects groups per machine (This computer, then the
   } finally { bits.restore(); restore(); }
 });
 
-test("machine groups: each fold is kept in this browser (Chats and Projects apart) and comes back after a reload", async () => {
+test("machine groups: each Projects fold is kept in this browser and comes back after a reload", async () => {
   const restore = dom.install(), bits = browserBits();
   try {
     const S = await lib("ui/sidebar.js");
     const st = state(), sb = make(S, st);
-    click(sb.el.querySelector('.sb-mgroup--chats[data-machine="local"] button'));
-    assert.deepEqual(JSON.parse(bits.store[S.SERVER_CHATS_CLOSED_KEY]), ["local"]);
-    assert.equal(byMachine(body(sb, "recent"))[0][1].length, 0, "folded: no rows");
     click(sb.el.querySelector('.sb-mgroup--projects[data-machine="s2"] button'));
     assert.deepEqual(JSON.parse(bits.store[S.MACHINE_PROJECTS_CLOSED_KEY]), ["s2"]);
     assert.equal(byMachine(body(sb, "projects")).find((g) => g[0] === "s2")[1].length, 0);
     const again = make(S, st);
-    assert.equal(again.el.querySelector('.sb-mgroup--chats[data-machine="local"] button').getAttribute("aria-expanded"), "false", "remembered");
-    assert.equal(again.el.querySelector('.sb-mgroup--chats[data-machine="s2"] button').getAttribute("aria-expanded"), "true");
-    assert.equal(again.el.querySelector('.sb-mgroup--projects[data-machine="local"] button').getAttribute("aria-expanded"), "true", "Projects keeps its own");
-    assert.equal(again.el.querySelector('.sb-mgroup--projects[data-machine="s2"] button').getAttribute("aria-expanded"), "false");
-    click(again.el.querySelector('.sb-mgroup--chats[data-machine="local"] button'));
-    assert.deepEqual(JSON.parse(bits.store[S.SERVER_CHATS_CLOSED_KEY]), [], "opened again");
+    assert.equal(again.el.querySelector('.sb-mgroup--projects[data-machine="local"] button').getAttribute("aria-expanded"), "true");
+    assert.equal(again.el.querySelector('.sb-mgroup--projects[data-machine="s2"] button').getAttribute("aria-expanded"), "false", "remembered");
   } finally { bits.restore(); restore(); }
 });
 
-test("one head for every group: Chats and Projects draw it from ui/sidebarMachineGroups.js; app.js passes this computer's name from the shell", () => {
+test("one head for every machine group: Projects draws it from ui/sidebarMachineGroups.js; app.js passes this computer's name from the shell", () => {
   const src = fs.readFileSync(path.join(ROOT, "web", "src", "ui", "sidebar.js"), "utf8");
-  assert.equal((src.match(/machineHead\(/g) || []).length, 2, "both sections use the one head");
+  assert.equal((src.match(/machineHead\(/g) || []).length, 1, "Projects uses the one head (Chats is one list)");
   assert.ok(!src.includes("sb-srvchats"), "the old Server-only group is gone");
   const app = fs.readFileSync(path.join(ROOT, "web", "src", "app.js"), "utf8");
   assert.ok(app.includes('typeof r.deviceName === "string"') && app.includes("dn = pcNameOf(r)"));
