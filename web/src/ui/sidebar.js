@@ -1,30 +1,29 @@
-// The 248px sidebar (spec 6.1): the lockup, + New chat, search (Ctrl/⌘K), the destinations, then the sections Machines, Chats (by recent), Projects,
-// Earlier chats and Archived, the "Link your Server" card (Byx Desktop, not linked) and the account footer.
+// The 248px sidebar (spec 6.1): the lockup, + New chat, search (Ctrl/⌘K), the destinations, then the sections Chats (newest first, one list across
+// machines), Projects, Earlier chats and Archived (the machines are Fleet's tree, ui/fleetTree.js), the "Link your Server" card (Byx Desktop, not linked) and the account footer.
 // This file keeps the sidebar's state, the search, the new-project box, the Chats and Projects sections and the Link card; its other parts are sidebarNav.js (the
 // destinations and their handle), sidebarToggles.js (Live only, folding), sidebarServers.js (Machines), sidebarGroups.js (project heads, section moves,
 // Earlier chats, Archived), sidebarRows.js (a chat's row) and sidebarFoot.js.
 import { h, clear } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { statusDot, tag } from "../components.js";
+import { statusDot, tag, menu } from "../components.js";
 import { mark, byxText } from "../lib/brand.js";
 import { sidebarEmptyNote } from "../lib/earlierChats.js";
 import { isMulti, allIds as muxAll } from "../lib/mux.js";
 import { isTermId } from "../lib/termData.js";
 import { isRemoteId } from "../lib/machines.js";
 import { visibleChats } from "../lib/archive.js";
-import { isLive, groupSessions, projectCut, recentChats, serverChatGroups, filterGroups, filterLive, projectItems, applyOrder, RECENT_MAX, PROJECT_MAX } from "../lib/group.js";
+import { isLive, groupSessions, projectCut, recentChats, filterGroups, filterLive, projectItems, applyOrder, RECENT_MAX, PROJECT_MAX } from "../lib/group.js";
 import { projColor } from "../lib/projColor.js";
 import { showLinkCard, linkDismissed, dismissLink, LINK_HIDE_EVENT, LINK_COPY, searchKeyLabel, isSearchKey } from "../lib/sidebarPrefs.js";
 import { button } from "../components.js";
 import { createSidebarNav } from "./sidebarNav.js";
 import { createSidebarToggles } from "./sidebarToggles.js";
-import { createServers } from "./sidebarServers.js";
 import { createSectionGrips } from "./sidebarGrips.js";
 import { createSidebarGroups } from "./sidebarGroups.js";
 import { createSidebarRows } from "./sidebarRows.js";
 import { drawFoot } from "./sidebarFoot.js";
 import { dragging } from "../lib/pointerDrag.js";
-import { machineGrouping, machineList, foldMemory, machineHead, machineNone } from "./sidebarMachineGroups.js";
+import { machineGrouping, machineList, foldMemory, machineHead, machineNone, LOCAL_NAME } from "./sidebarMachineGroups.js";
 
 // The logo starts a new chat in the default folder, as New session does (#/new?fresh=...: the remembered folder is reset).
 const freshNew = (e) => { e.preventDefault(); location.hash = "#/new?fresh=" + Date.now().toString(36); };
@@ -32,6 +31,7 @@ const freshNew = (e) => { e.preventDefault(); location.hash = "#/new?fresh=" + D
 export { NAV_H_KEY, FLEET_STATE_KEY } from "./sidebarNav.js";      // the destinations list's height; Fleet's own state filter (ui/fleet.js reads it)
 export { CLOSED_KEY, LIVE_ONLY_KEY } from "./sidebarToggles.js";   // which sections are folded; Live only. All four are kept in this browser
 export const SERVER_CHATS_CLOSED_KEY = "byx.v2.sidebar.serverChatsClosed";      // the Chats section's folded machine groups (This computer "local", Server ids), kept in this browser
+export const CHATS_FILTER_KEY = "byx.v2.sidebar.chatsFilter";      // Chats' machine filter: "all", "local" (This computer) or a Linked Server's id, kept in this browser
 export const MACHINE_PROJECTS_CLOSED_KEY = "byx.v2.sidebar.machineProjectsClosed";      // the Projects section's folded machine groups, kept in this browser
 
 /** extraNav: private destinations behind the gate (ui/sidebarNav.js); public Byx passes none. */
@@ -41,8 +41,9 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   let linkHidden = linkDismissed();      // shared with Settings' copy of the card (lib/sidebarPrefs.js)
   // The machine groups (Byx Desktop, a Server linked: ui/sidebarMachineGroups.js): which are folded in Chats and in Projects, kept in this browser by machine id;
   // which Chats groups show all their chats (this visit).
-  const chatFold = foldMemory(SERVER_CHATS_CLOSED_KEY), projFold = foldMemory(MACHINE_PROJECTS_CLOSED_KEY);
-  const groupAll = new Set();
+  const projFold = foldMemory(MACHINE_PROJECTS_CLOSED_KEY);
+  let chatsFilter = "all"; try { chatsFilter = localStorage.getItem(CHATS_FILTER_KEY) || "all"; } catch { /* All */ }
+  const setChatsFilter = (v) => { chatsFilter = v; recentAll = false; try { localStorage.setItem(CHATS_FILTER_KEY, v); } catch { /* not kept */ } draw(store.get()); };
   let reorder = false, adding = false, addErr = "", addBusy = false, visibleSecs = [];
   const redraw = () => draw(store.get());
   const layout = () => store.get().sidebar || { collapsed: [], order: [] };       // saved per login on the server, cached in localStorage (app.js)
@@ -54,7 +55,12 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   sb.archBtn = rows.archBtn;                         // the groups put the same archive box on earlier and archived chats
   const groups = createSidebarGroups(sb);
   sb.groups = groups;
-  const servers = createServers(sb), grips = createSectionGrips(redraw);
+  const grips = createSectionGrips(redraw);
+  const SECS = ["recent", "projects", "earlier", "archive"];
+  /** Collapse all / Expand all: folds every section (and every project and machine group in Projects) away, or opens them all again. */
+  const foldAll = (close) => { toggles.setAll(SECS, close); if (!close) setLayout({ collapsed: [] }); };
+  const anyOpen = () => SECS.some((id) => !toggles.closed.has(id));
+  const foldAllBtn = () => { const close = anyOpen(); return h("button", { class: "iconbtn sb-foldall", type: "button", "aria-label": close ? "Collapse all sections" : "Expand all sections", title: close ? "Collapse all" : "Expand all", onClick: () => foldAll(close) }, icon(close ? "foldAll" : "unfoldAll", 14)); };
   const addInput = h("input", { class: "sb-newproj-in", type: "text", name: "project-name", placeholder: "New project name", autocomplete: "off", maxlength: "64", "aria-label": "New project name" });
   addInput.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { adding = false; addErr = ""; draw(store.get()); }
@@ -104,16 +110,6 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
       h("p", { class: "sb-link-later" }, LINK_COPY.later)));
   }
 
-  /** One machine's group in Chats (ui/sidebarMachineGroups.js machineHead): its head and, open, its chats by recent with "Show N more". */
-  function drawChatGroup(box, g, route, colourOf, pcName) {
-    const open = chatFold.open(g.id), all = groupAll.has(g.id);
-    box.append(machineHead(g, { count: g.all.length, what: "chats", open, pcName, flip: () => { chatFold.flip(g.id); draw(store.get()); } }));
-    if (!open) return;
-    if (!g.all.length) { box.append(machineNone(g, "chats")); return; }
-    (all ? g.all : g.shown).forEach((s) => box.append(rows.sessionRow(s, route, { square: colourOf.get(s.id) || "var(--tx3)", inServer: !g.local })));
-    if (g.more) box.append(h("button", { class: "sb-more sb-mgroup-more", type: "button", "aria-expanded": String(all), "aria-label": all ? "Show fewer chats on " + g.name : "Show " + g.more + " more chats on " + g.name, onClick: () => { if (groupAll.has(g.id)) groupAll.delete(g.id); else groupAll.add(g.id); draw(store.get()); } }, all ? "Show fewer" : "Show " + g.more + " more"));
-  }
-
   function draw(st) {
     if (grips.busy()) return;      // a section grip is being dragged: drawn again when it is let go
     if (dragging("sidebar")) return;      // a project, section or Machines row is being dragged (lib/pointerDrag.js): the rows stay put, the drag's end draws again
@@ -124,8 +120,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     // each section is built into its own block, then the blocks go in the saved order (an empty one is left out)
     clear(scroll);
     const blocks = Object.fromEntries(["servers", "recent", "projects", "earlier", "archive"].map((id) => [id, h("div", { class: "sb-block sb-block--" + id })]));
-    const pj = blocks.projects;
-    servers.draw(st, blocks.servers);
+    const pj = blocks.projects;      // "servers" (Machines) stays empty: the machines moved to Fleet's tree, its saved place in the order is kept for old layouts
 
     // projects
     const arch = layout().archived || [], live = visibleChats(st.sessions, arch);
@@ -136,24 +131,28 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     const allKeys = applyOrder(projectItems(groupSessions(live, st.projects)), lay.order).map((i) => i.key);   // screen order ignoring the search filter
     const heads = applyOrder(projectItems(model), lay.order);
     const typing = adding && document.activeElement === addInput;
-    // Chats, by recent (spec 6.1): the 8 newest chats with their project's square and status word, "Show N more" for the rest. Not while searching (the
-    // Projects section shows the matches); under Live only it lists the live ones.
-    // This computer's chats only: a Linked Server's chats go in that Server's group at the top of the section (below).
-    const own = (/** @type {any[]} */ list) => list.filter((s) => !s.loc);
-    const rec = blocks.recent, recList = recentChats(own(model.groups.flatMap((g) => g.sessions).concat(model.others.flatMap((g) => g.sessions))), RECENT_MAX);
-    const colourOf = new Map(); for (const g of [...model.groups, ...model.others]) for (const s of g.sessions) colourOf.set(s.id, !g.project ? "var(--tx3)" : s.loc ? s.pcolor || "var(--proj)" : projColor(g.path || g.name));      // a Linked Server's chat takes its Server's colour for the project, never this computer's
-    // Byx Desktop with a Linked Server (ui/sidebarMachineGroups.js): Chats is one group per machine, This computer first (exactly its list above, by recent with
-    // "Show N more"), then each Linked Server in the Machines order with its chats by recent. Each group folds by its head (kept). Under Live only a group lists the live ones.
+    // Chats (spec 6.1): one list, newest first, across This computer and every Linked Server; the 8 newest, "Show N more" for the rest. Not while searching (the
+    // Projects section shows the matches); under Live only it lists the live ones. With a Linked Server a filter button picks All, This computer or one Server,
+    // and a Server's chat carries its machine tag (a chat on this computer has none: build choice, the tag marks the exception).
     const grouped = machineGrouping(st), mlist = grouped ? machineList(st.machines, lay.machineOrder) : [], pcName = typeof st.deviceName === "string" ? st.deviceName : "";
-    const srvGroups = grouped ? serverChatGroups(liveOn ? live.filter(isLive) : live, mlist.slice(1), RECENT_MAX).map((g) => ({ ...g, local: false })) : [];
-    const chatGroups = grouped ? [{ ...mlist[0], ...recList }, ...srvGroups] : [];
-    const recCount = recList.all.length + srvGroups.reduce((n, g) => n + g.all.length, 0);
+    const rec = blocks.recent;
+    const flt = grouped && (chatsFilter === "local" || mlist.some((m) => !m.local && m.id === chatsFilter)) ? chatsFilter : "all";
+    const allChats = model.groups.flatMap((g) => g.sessions).concat(model.others.flatMap((g) => g.sessions));
+    const pool = grouped ? (liveOn ? live.filter(isLive) : live).filter((s) => !s.loc || mlist.some((m) => m.id === s.loc.id)) : allChats.filter((s) => !s.loc);
+    const recList = recentChats(pool.filter((s) => flt === "all" || (flt === "local" ? !s.loc : !!s.loc && s.loc.id === flt)), RECENT_MAX);
+    const colourOf = new Map(); for (const g of [...groupSessions(live, st.projects).groups, ...groupSessions(live, st.projects).others]) for (const s of g.sessions) colourOf.set(s.id, !g.project ? "var(--tx3)" : s.loc ? s.pcolor || "var(--proj)" : projColor(g.path || g.name));      // a Linked Server's chat takes its Server's colour for the project, never this computer's
+    const recCount = recList.all.length;
     if (!q && (recCount || grouped || !liveOn)) {
-      rec.append(groups.dragSection(h("div", { class: "sb-sec sb-sec--recent" }, toggles.secToggle("recent", "Chats", recCount), reorder ? groups.secMove("recent", "Chats") : h("span", { class: "sb-note" }, "by recent")), "recent"));
-      if (toggles.open("recent") && grouped) for (const g of chatGroups) drawChatGroup(rec, g, route, colourOf, pcName);
-      else if (toggles.open("recent")) {
-        (recentAll ? recList.all : recList.shown).forEach((s) => rec.append(rows.sessionRow(s, route, { square: colourOf.get(s.id) || "var(--tx3)" })));
+      const fltName = flt === "all" ? "All" : flt === "local" ? LOCAL_NAME : (mlist.find((m) => m.id === flt) || {}).name || "All";
+      const fltBtn = grouped && !reorder ? h("button", { class: "sb-add sb-filter" + (flt !== "all" ? " on" : ""), type: "button", "aria-haspopup": "menu", title: "Show the chats of one machine", "aria-label": "Chats filter: " + fltName,
+        onClick: (e) => menu(e.currentTarget, [{ label: "All", value: "all", check: flt === "all" }, ...mlist.map((m) => ({ label: m.name, value: m.local ? "local" : m.id, check: flt === (m.local ? "local" : m.id) }))], (it) => setChatsFilter(it.value)) },
+        h("span", { class: "sb-filter-t" }, fltName), icon("chevron", 11)) : null;
+      rec.append(groups.dragSection(h("div", { class: "sb-sec sb-sec--recent" }, toggles.secToggle("recent", "Chats", recCount),
+        h("span", { class: "sb-sec-tools" }, reorder ? groups.secMove("recent", "Chats") : fltBtn, foldAllBtn())), "recent"));
+      if (toggles.open("recent")) {
+        (recentAll ? recList.all : recList.shown).forEach((s) => rec.append(rows.sessionRow(s, route, { square: colourOf.get(s.id) || "var(--tx3)", oneList: true })));
         if (recList.more) rec.append(h("button", { class: "sb-more", type: "button", "aria-expanded": String(recentAll), onClick: () => { recentAll = !recentAll; draw(store.get()); } }, recentAll ? "Show fewer" : "Show " + recList.more + " more"));
+        if (!recList.all.length && grouped) rec.append(h("p", { class: "sbe" }, flt === "all" ? "No chats yet" : "No chats on " + fltName + (liveOn ? " are live" : " yet")));
       }
     }
     // Projects: with no Linked Server one list (as before). With one, one group per machine in the same order and with the same head: This computer's projects

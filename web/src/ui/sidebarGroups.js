@@ -109,7 +109,7 @@ export function createSidebarGroups(sb) {
     if (!open) return;
     if (sweep) box.append(h("button", { class: "sb-more sb-sweep", type: "button", title: "Stopped chats nobody has touched for " + OLD_DAYS + " days. They are hidden, not deleted.", onClick: () => sb.setLayout({ archived: setArchived(sb.layout().archived || [], [...sweepT, ...sweepP], true) }) },
       "Archive " + sweep + " old chat" + (sweep === 1 ? "" : "s") + " (stopped, over " + OLD_DAYS + " days)"));
-    box.append(h("p", { class: "sb-rule" }, RULES.chats));
+    box.append(h("p", { class: "sb-rule sb-rule--one" }, "Hidden, never deleted", h("span", { class: "sb-rule-i", tabindex: "0", role: "img", "aria-label": RULES.chats, title: RULES.chats }, icon("info", 13))));      // one line; the full rules on hover or focus
     // by project: the folder each chat worked in, so a project's old chats sit together (earlier chats carry their folder too)
     const proj = (cwd) => baseName(cwd || "") || "No folder", byProj = new Map();
     for (const r of aT) { const k = proj(r.cwd); (byProj.get(k) || byProj.set(k, { t: [], p: [] }).get(k)).t.push(r); }

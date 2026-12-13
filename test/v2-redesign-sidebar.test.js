@@ -48,7 +48,7 @@ const titles = (el) => el.querySelectorAll(".sec-title").map((n) => n.textConten
 const rowsIn = (el, block) => el.querySelectorAll(".sb-block--" + block + " .srow");
 const click = (n) => n.dispatchEvent(dom.makeEvent("click"));
 
-test("section order: Machines, Chats (by recent), Projects, Earlier chats, Archived; a saved order from before Chats gets it above Projects", async () => {
+test("section order: Chats, Projects, Earlier chats, Archived (Machines moved to Fleet; its id stays for saved orders); a saved order from before Chats gets it above Projects", async () => {
   const L = await lib("lib/layout.js");
   assert.deepEqual(L.SECTIONS, ["servers", "recent", "projects", "earlier", "archive"]);
   assert.deepEqual(L.sectionOrder(["servers", "projects", "earlier", "archive"]), L.SECTIONS);
@@ -57,10 +57,10 @@ test("section order: Machines, Chats (by recent), Projects, Earlier chats, Archi
   const restore = dom.install();
   const r = await build(baseState({ sessions: [chat(1), chat(2, { cstatus: "stopped", alive: false, lastAt: NOW - 30 * 86400000 })], earlierChats: [{ id: "e1", name: "Old plan", at: NOW - 40 * 86400000, cwd: "/w/notes" }] }));
   try {
-    assert.deepEqual(titles(r.el), ["Machines", "Chats", "Projects", "Earlier chats", "Archived"]);
+    assert.deepEqual(titles(r.el), ["Chats", "Projects", "Earlier chats", "Archived"]);
     const heads = r.el.querySelectorAll(".sb-sec");
     assert.ok(heads.every((h) => h.querySelector(".sec-toggle")), "every head's label is the fold button");
-    assert.match(r.el.querySelector(".sb-sec--recent").textContent, /by recent/);
+    assert.doesNotMatch(r.el.querySelector(".sb-sec--recent").textContent, /by recent/, "no by recent note: the list says it");
     assert.match(r.el.querySelector(".sb-sec--earlier").textContent, /read only/);
   } finally { r.bits.restore(); restore(); }
 });
@@ -156,19 +156,17 @@ test("the Link your Server card: Byx Desktop only, only while no Server is linke
   } finally { restore(); }
 });
 
-test("Machines per mode: This computer on Byx Desktop, This machine on the Web console; the Server tag only on Desktop", async () => {
+test("machines leave the sidebar (Fleet's tree has them); This computer on Byx Desktop, This machine on the Web console; the Server tag only on Desktop", async () => {
   const P = await lib("lib/sidebarPrefs.js");
   assert.equal(P.homeLabel("desktop"), "This computer"); assert.equal(P.homeLabel("server"), "This machine");
   const restore = dom.install();
   try {
     const remote = chat(5, { id: "srv~t5", loc: { name: "studio", reach: true } });
     const web = await build(baseState({ sessions: [chat(1), remote], servers: [{ alias: "build-box" }] }));
-    const home = web.el.querySelector(".srv--home .srv-t").textContent;
-    assert.equal(home, "This machine"); assert.ok(web.el.querySelectorAll(".srv-t").map((n) => n.textContent).includes("build-box"), "ssh hosts follow");
+    assert.equal(web.el.querySelector(".srv--home"), null, "no Machines section in the sidebar"); assert.equal(web.el.querySelectorAll(".srv-t").length, 0);
     assert.equal(web.el.querySelector(".ph .tag"), null, "no Server tag on the Web console");
     web.bits.restore();
     const desk = await build(baseState({ mode: "desktop", linked: true, sessions: [chat(1), remote] }));
-    assert.equal(desk.el.querySelector(".srv--home .srv-t").textContent, "This computer");
     assert.equal(desk.el.querySelector(".ph .tag").textContent, "Server", "a project with a Linked Server's chats is tagged");
     desk.bits.restore();
   } finally { restore(); }

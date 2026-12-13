@@ -25,6 +25,7 @@ const P = {
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   clip: '<path d="M21 12l-8.5 8.5a5 5 0 01-7-7L14 5a3.5 3.5 0 015 5l-8.5 8.5a2 2 0 01-3-3L15 8"/>',
   chevron: '<path d="M6 9l6 6 6-6"/>',
+  foldAll: '<path d="M7 4l5 5 5-5M7 20l5-5 5 5"/>', unfoldAll: '<path d="M7 9l5-5 5 5M7 15l5 5 5-5"/>',
   layout: '<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M12 4v16M4 12h16"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   panel: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M15 5v14"/>',
