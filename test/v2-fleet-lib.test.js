@@ -316,3 +316,10 @@ test("the Server marks its own background chats auto in each chat summary (the s
   const src = require("fs").readFileSync(require("path").join(__dirname, "..", "src", "terminals", "bridge", "status.ts"), "utf8");
   assert.match(src, /\.\.\.\(i\.source === "workflow" \? \{ auto: true \} : \{\}\)/);
 });
+
+test("the chat column grows from 760 px to 1100 px with its pane, by percent (no container query, so rows do not lay out again with the window)", () => {
+  const css = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "src", "chat.css"), "utf8");
+  assert.match(css, /\.log > \* \{[^}]*--chat-col: clamp\(760px, 64%, 1100px\)/);
+  assert.match(css, /\.dock-in \{[^}]*--chat-col: clamp\(760px, 64%, 1100px\)/);
+  assert.doesNotMatch(css, /container-type/, "no container query on the chat body or the dock");
+});

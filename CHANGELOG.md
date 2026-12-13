@@ -19,7 +19,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - The chat column grows to about 1100 px when the side panes are closed.
 - The chat header no longer shows the model and mode.
 - The sidebar is New chat, Search, pages, Chats, Projects and Archived. Machines moved to Fleet.
-- Chats is one list across this computer and your Linked Servers, newest first, with a filter for one machine. Chats that a Server's automated steps ran stay out of it.
+- Chats is one list across this computer and your Linked Servers, newest first, with a filter for one machine. Chats a Server starts by itself in the background stay out of it.
 - Archived says it in one line, with the full rules behind an (i). Collapse all and Expand all fold every section.
 - In Byx Desktop the logo sits at the other end of the title bar from the window buttons.
 
