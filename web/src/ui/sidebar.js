@@ -35,7 +35,7 @@ export const CHATS_FILTER_KEY = "byx.v2.sidebar.chatsFilter";      // Chats' mac
 export const MACHINE_PROJECTS_CLOSED_KEY = "byx.v2.sidebar.machineProjectsClosed";      // the Projects section's folded machine groups, kept in this browser
 
 /** extraNav: private destinations behind the gate (ui/sidebarNav.js); public Byx passes none. */
-export function createSidebar({ store, nav, newChat, refreshLists, setLayout, createProject, openBeside = () => {}, setChatProject = null, machines = null, extraNav = [] }) {
+export function createSidebar({ store, nav, newChat, refreshLists, setLayout, createProject, openBeside = () => {}, keepChat = null, setChatProject = null, machines = null, extraNav = [] }) {
   let q = "";
   let showAll = false, recentAll = false; const unfolded = new Set();      // project keys whose other chats are shown; recentAll: Chats past the first 8
   let linkHidden = linkDismissed();      // shared with Settings' copy of the card (lib/sidebarPrefs.js)
@@ -50,7 +50,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   const toggles = createSidebarToggles({ q: () => q, redraw });
   const scroll = h("div", { class: "sb-scroll" });
   // What the parts are given: the state they read (q, reorder, the sections on screen) and the actions they call.
-  const sb = { store, layout, setLayout, newChat, refreshLists, openBeside, setChatProject, machines, redraw, scroll, toggles, q: () => q, reorder: () => reorder, visibleSecs: () => visibleSecs, archBtn: null, groups: null };
+  const sb = { store, layout, setLayout, newChat, refreshLists, openBeside, keepChat, setChatProject, machines, redraw, scroll, toggles, q: () => q, reorder: () => reorder, visibleSecs: () => visibleSecs, archBtn: null, groups: null };
   const rows = createSidebarRows(sb);
   sb.archBtn = rows.archBtn;                         // the groups put the same archive box on earlier and archived chats
   const groups = createSidebarGroups(sb);
@@ -95,6 +95,12 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   const foot = h("div", { class: "sb-foot" });
   const linkBox = h("div", { class: "sb-linkwrap" });
   const el = h("aside", { class: "sidebar", "aria-label": "Sidebar" }, top, navEl, navGrip, scroll, linkBox, foot);
+  // right click on any section header (Chats, Projects, Earlier chats, Archived): Collapse all / Expand all
+  el.addEventListener("contextmenu", (e) => {
+    const sec = e.target && e.target.closest ? e.target.closest(".sb-sec") : null; if (!sec) return;
+    e.preventDefault();
+    menu(sec, [{ label: "Collapse all", value: "c", disabled: !anyOpen() }, { label: "Expand all", value: "e" }], (it) => foldAll(it.value === "c"), { at: { x: e.clientX, y: e.clientY } });
+  });
   const hideLink = () => { linkHidden = true; dismissLink(); draw(store.get()); };
   try { globalThis.addEventListener(LINK_HIDE_EVENT, () => { if (!linkHidden) { linkHidden = true; draw(store.get()); } }); } catch { /* no window events */ }      // dismissed in Settings
   /** The dashed "Link your Server" card (spec 6.1): Byx Desktop, while no Server is linked and it was not dismissed. Link a Server opens Settings › Servers. */
@@ -168,7 +174,8 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
         reorder ? groups.secMove("projects", "Projects") : h("button", { class: "sb-add sb-live" + (liveOnly ? " on" : ""), type: "button", "aria-pressed": String(liveOnly), title: liveOnly ? "Showing live chats only. Show all chats" : "Show only live chats and their projects", onClick: () => toggles.setLiveOnly(!liveOnly) }, "Live only"),
         h("button", { class: "sb-add sb-reorder" + (reorder ? " on" : ""), type: "button", "aria-pressed": String(reorder), title: "Move projects and sections up and down (with a mouse, drag them)", onClick: () => { reorder = !reorder; draw(store.get()); } }, reorder ? "Done" : "Reorder"),
         h("button", { class: "sb-plus", type: "button", "aria-label": "New project", title: "New project", onClick: () => { adding = !adding; addErr = ""; if (adding) toggles.unfold("projects"); draw(store.get()); if (adding) addInput.focus(); } }, icon("plus", 15)))), "projects"));
-    if (adding) pj.append(h("div", { class: "sb-newproj" }, addInput,
+    if (adding) pj.append(h("div", { class: "sb-newproj" }, h("div", { class: "sb-newproj-row" }, addInput,
+        h("button", { class: "iconbtn sb-newproj-x", type: "button", "aria-label": "Cancel new project", title: "Cancel (Esc)", onClick: () => { adding = false; addErr = ""; addInput.value = ""; draw(store.get()); } }, icon("x", 14))),
       h("span", { class: "sb-newproj-m" }, addBusy ? "Creating…" : "Enter to create, Esc to cancel"),
       addErr ? h("span", { class: "sb-newproj-e", role: "alert" }, addErr) : null));
     if (typing) addInput.focus();                     // the rebuild above detached the box while the person was typing in it

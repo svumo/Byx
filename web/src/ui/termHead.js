@@ -2,6 +2,7 @@
 // (its menu: "Carry on in a new chat on ..."), the status pill with its running clock, Stop with its Esc hint while a turn runs, Split, and at the far
 // right the details pane toggle (the left sidebar toggle's mirror). The model and mode are the composer's chips, not repeated here. The Chat | Terminal tab list sits under it (tabsBar). Context and cost are in the details panel's Context tab.
 // Two other layouts keep today's shape: a split window (compact: one slim row with the switch in it) and a phone (title, Stop, the switch in the row).
+import { chatName } from "../lib/group.js";
 import { h, clear, put } from "../lib/dom.js";
 import { projColor } from "../lib/projColor.js";
 import { icon } from "../lib/icons.js";
@@ -70,7 +71,7 @@ export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, o
     const label = s.status === "running" ? "Running" : info.label;
     const pill = h("span", { class: "pill pill--" + info.pill, "aria-live": "polite" }, h("span", { class: "dot dot--" + info.dot }), (runText = h("span", null, label)));
     const proj = s.project;
-    const title = s.title || s.name || v.who(s) + " terminal";
+    const title = chatName(s.id) || s.title || s.name || v.who(s) + " terminal";
     const stop = () => { if (v.queue.size(v.id())) v.queue.pause(v.id()); v.call({ type: "v2_term_interrupt", id: v.id() }); };   // Stop means stop: queued follow-ups wait for "Send now" (or Clear)
     const stopBtn = s.status === "running" ? h("button", { class: "btn btn--stop", type: "button", title: "Interrupt: stops " + v.who(s) + "'s current turn (Esc)", "aria-label": "Stop", "aria-keyshortcuts": "Escape", onClick: stop },
       icon("stop", 14), h("span", { class: "btn-t" }, "Stop"), wide ? h("span", { class: "chd-kbd mono", "aria-hidden": "true" }, "Esc") : null) : null;

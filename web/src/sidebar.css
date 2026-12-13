@@ -365,3 +365,17 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 /* One left column: the section chevrons, the chat squares, the machine group chevrons and the project squares all sit on the same centre line (20px in), folded or open */
 .sb-mgroup-h { padding-left: 5.5px; }
 .ph-name { padding-left: 8px; }
+.sb-newproj-row { position: relative; display: flex; }
+.sb-newproj-row .sb-newproj-in { flex: 1 1 auto; min-width: 0; padding-right: 32px; }
+.sb-newproj-x { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); width: 26px; height: 26px; color: var(--tx3); border-radius: 6px; }
+.sb-newproj-x:hover { color: var(--tx); background: var(--bg3); }
+@media (max-width: 899px) { .sb-newproj-x { width: 40px; height: 40px; right: 2px; } .sb-newproj-row .sb-newproj-in { padding-right: 44px; } }
+
+/* Back to chat (components.js topbar): a small muted "← title" before a page's title */
+.hd-backchat { display: inline-flex; align-items: center; gap: 5px; max-width: 240px; min-width: 0; flex: 0 1 auto; height: 28px; padding: 0 9px 0 7px; margin-right: 4px; border-radius: var(--r-pill, 999px); color: var(--tx3); font-size: 12.5px; text-decoration: none; white-space: nowrap; }
+.hd-backchat:hover { color: var(--tx); background: var(--bg2); }
+.hd-backchat:focus-visible { outline: 2px solid var(--accl); outline-offset: 1px; }
+.hd-backchat-a { flex: none; font-size: 13px; }
+.hd-backchat-t { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 599px) { .hd-backchat { max-width: 120px; height: 44px; } }
+.hd-backchat[hidden] { display: none; }
