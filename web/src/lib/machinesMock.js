@@ -62,6 +62,7 @@ export function createMockProvider({ now = () => Date.now(), setTimer = (fn, ms)
       m.status = "reconnecting"; send();
       later(() => { const x = at(id); if (x && x.status === "reconnecting") { back(x); send(); } }, 1600);
     },
+    saveTree(/** @type {string} */ id, /** @type {string[]} */ entries) { const m = /** @type {any} */ (at(id)); if (!m) return Promise.resolve(false); m.tree = entries; send(); return Promise.resolve(true); },      // Fleet's tree, kept on the made-up Server for this visit
     setSync(id, on) { const m = at(id); if (!m) return; m.sync.on = on; if (on && m.status === "connected") m.sync.lastAt = now(); send(); },
     setImages(id, on) { const m = at(id); if (!m) return; m.sync.images = on; send(); },
   };

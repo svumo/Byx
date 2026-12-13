@@ -206,7 +206,7 @@ export function parseRoute(hash) {
   const raw = String(hash || "").replace(/^#\/?/, ""), [pathPart, query = ""] = raw.split("?");
   const parts = pathPart.split("/").filter(Boolean), q = new URLSearchParams(query);
   const first = parts[0] || "sessions";
-  if (first === "new") return { dest: "sessions", id: null, draft: true, project: q.get("project") || "", ...(q.get("fresh") ? { fresh: q.get("fresh") } : {}) };
+  if (first === "new") return { dest: "sessions", id: null, draft: true, project: q.get("project") || "", ...(q.get("fresh") ? { fresh: q.get("fresh") } : {}), ...(q.get("on") ? { on: q.get("on") } : {}), ...(q.get("tab") === "term" ? { tab: "term" } : {}) };      // on: start it on that machine (Fleet's New chat here); tab: open it on its Terminal tab (New terminal here)
   const sub = Object.prototype.hasOwnProperty.call(MOVED_TO_SETTINGS, first) ? /** @type {Record<string, string>} */ (MOVED_TO_SETTINGS)[first] : "";
   if (sub) { return { dest: "settings", id: null, draft: false, project: "", sub, redirect: "#/settings/" + sub }; }      // #/security: Approvals and audit (spec 6.9)
   if (first === "srv") {      // a Linked Server's own page in Byx Desktop (lib/serverPages.js): #/srv/<machine>/<page>, ?to=<that page's route> for its badge's target
