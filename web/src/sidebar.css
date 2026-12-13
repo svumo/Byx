@@ -351,7 +351,8 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 /* Chats' machine filter (ui/sidebar.js): a small "All ▾" in the head, like Live only; on while one machine is picked. Collapse all / Expand all: the icon beside it */
 .sb-sec .sb-filter { height: 18px; display: inline-flex; align-items: center; gap: 3px; max-width: 120px; margin-left: 2px; }
 .sb-filter-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sb-sec .sb-filter.on { color: var(--tx); box-shadow: inset 0 0 0 1px var(--line2, var(--line)); }
+.sb-sec .sb-filter.on { color: var(--tx); }      /* the same plain control in every state: only its label and colour change */
+.sb-sec .sb-filter:hover { background: var(--bg2); }
 .sb-foldall { width: 22px; height: 22px; color: var(--tx3); opacity: 0; }
 .sb-sec:hover .sb-foldall, .sb-sec:focus-within .sb-foldall { opacity: 1; }
 .sb-foldall:hover { color: var(--tx); }

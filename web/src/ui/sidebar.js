@@ -149,6 +149,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     const colourOf = new Map(); for (const g of [...groupSessions(live, st.projects).groups, ...groupSessions(live, st.projects).others]) for (const s of g.sessions) colourOf.set(s.id, !g.project ? "var(--tx3)" : s.loc ? s.pcolor || "var(--proj)" : projColor(g.path || g.name));      // a Linked Server's chat takes its Server's colour for the project, never this computer's
     const recCount = recList.all.length;
     if (!q && (recCount || grouped || !liveOn)) {
+      const fltM = flt !== "all" && flt !== "local" ? mlist.find((m) => m.id === flt) : null, fltOff = !!fltM && fltM.status !== "connected";      // a Server that is away has no chats to show
       const fltName = flt === "all" ? "All" : flt === "local" ? LOCAL_NAME : (mlist.find((m) => m.id === flt) || {}).name || "All";
       const fltBtn = grouped && !reorder ? h("button", { class: "sb-add sb-filter" + (flt !== "all" ? " on" : ""), type: "button", "aria-haspopup": "menu", title: "Show the chats of one machine", "aria-label": "Chats filter: " + fltName,
         onClick: (e) => menu(e.currentTarget, [{ label: "All", value: "all", check: flt === "all" }, ...mlist.map((m) => ({ label: m.name, value: m.local ? "local" : m.id, check: flt === (m.local ? "local" : m.id) }))], (it) => setChatsFilter(it.value)) },
@@ -158,7 +159,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
       if (toggles.open("recent")) {
         (recentAll ? recList.all : recList.shown).forEach((s) => rec.append(rows.sessionRow(s, route, { square: colourOf.get(s.id) || "var(--tx3)", oneList: true })));
         if (recList.more) rec.append(h("button", { class: "sb-more", type: "button", "aria-expanded": String(recentAll), onClick: () => { recentAll = !recentAll; draw(store.get()); } }, recentAll ? "Show fewer" : "Show " + recList.more + " more"));
-        if (!recList.all.length && grouped) rec.append(h("p", { class: "sbe" }, flt === "all" ? "No chats yet" : "No chats on " + fltName + (liveOn ? " are live" : " yet")));
+        if (!recList.all.length && grouped) rec.append(h("p", { class: "sbe" }, flt === "all" ? "No chats yet" : fltOff ? fltName + " is offline" : "No chats on " + fltName + (liveOn ? " are live" : " yet")));
       }
     }
     // Projects: with no Linked Server one list (as before). With one, one group per machine in the same order and with the same head: This computer's projects
