@@ -49,6 +49,10 @@ export function createCarryOn(v) {
  */
 export function createTermHead(v, { head, tabs, tabsBar = null, onTogglePanel, onSplit, compact, panelOpen = () => false }) {
   let since = null, runText = null, timer = 0;
+  // A narrow pane (a split, or the details pane open beside it): two rows, never more. The title with the pane icon at its right, then the actions under it.
+  // Measured on the header itself (not a container query on the chat: that made every transcript row lay out again with the window).
+  const TWO_ROWS = 640;
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => { const two = head.clientWidth > 0 && head.clientWidth < TWO_ROWS; if (head.classList.contains("chd--two") !== two) head.classList.toggle("chd--two", two); }).observe(head);
   // Zoom without a keyboard: a button that opens Zoom out / Reset / Zoom in for the tab that shows, and an N% chip (tap: back to 100%) while that tab is not at 100%.
   function zoomBits() {
     const lv = v.zoomLevel(), term = v.zoomTab() === "term", what = term ? "Terminal" : "Chat";

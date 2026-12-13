@@ -134,6 +134,14 @@ pre code { background: none; padding: 0; }
 @media (max-width: 1447px) { .app--panel .chd-kbd, .app--panel .chd-split .btn-t { display: none; } .app--panel .chd-split { width: 30px; padding: 0; } }
 .chd .pill:is(.pill--running, .pill--idle, .pill--needs, .pill--failed, .pill--ok) { height: auto; padding: 2px 8px; gap: 5px; font-size: 11.5px; font-weight: 600; }
 .chd .pill .dot { width: 6px; height: 6px; }
+/* a narrow pane: row 1 the sidebar icon, square, title and the pane icon at the far right; row 2 the actions, on one line (ui/termHead.js chd--two) */
+.tchat .chat-head.chd.chd--two { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; column-gap: 10px; row-gap: 6px; padding: 8px 12px; }
+.chd--two > .chd-acts { grid-column: 1 / -1; grid-row: 2; flex-wrap: nowrap; justify-content: flex-start; margin-left: 0; overflow: hidden; }
+.chd--two > .sb-toggle { grid-column: 1; grid-row: 1; } .chd--two > .chd-sq { grid-column: 2; grid-row: 1; } .chd--two > .chat-title { grid-column: 3; grid-row: 1; min-width: 0; }
+.chd--two > .chd-panel { grid-column: 4; grid-row: 1; }
+.chd--two .chd-kbd, .chd--two .chd-split .btn-t { display: none; }
+.chd--two .chd-split { width: 30px; padding: 0; }
+.chd--two .chd-sub { display: none; }
 /* the Chat | Terminal tab list under the header */
 .ctabs { flex: none; padding: 6px 20px; border-bottom: 1px solid var(--line); }
 /* an edit in a tool step: the file and the changed lines in a mono box, added lines tinted */
