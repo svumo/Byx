@@ -71,6 +71,13 @@ Zoom a chat (Ctrl + - 0 with the pointer or focus on the chat, and Ctrl with the
 
 - **Credential masking across a redraw.** A redraw that splits a loaded credential value is seen with tmux (Linux and macOS): it puts cursor moves inside the value. Windows has no tmux; ConPTY output goes through the same masking code.
 
+- **Finding projects.** Byx looks under the project folders and at the folders chats ran in (`docs/adr/0002-project-discovery.md`). Windows and macOS
+  compare those paths without case, Linux with it. `~/Library`, `~/Music`, `~/Pictures` and `~/Movies` are never walked. A folder the system refuses to
+  open (macOS privacy rules, TCC) is named with its error code on the first run and in Settings, not shown as having no projects.
+
+- **Browse… for a project folder.** Byx Desktop opens the system's own folder dialog: File Explorer's on Windows, Finder's on macOS, a GTK dialog on
+  Linux. A console in a browser has no dialog for the Server's disk, so it opens Byx's folder sheet (projects, folders recent chats ran in, a path box).
+
 ## The Desktop installers
 
 **Byx Setup** (`Byx-Setup.exe`, `desktop/setup/`) is Windows only: a branded window in front of Byx Desktop's NSIS installer. macOS and Linux keep

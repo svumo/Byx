@@ -230,7 +230,7 @@ test("Desktop first run: Pick a folder (warning tag) and its line until a folder
   const sheet = document.body.querySelector(".fp-sheet");
   assert.ok(sheet, "Choose where to work opens");
   assert.match(text(sheet), /New chat offers your home folder and the projects/);
-  assert.equal(sheet.querySelector("input").getAttribute("placeholder"), "Search projects, or type a repo's path to add it");
+  assert.equal(sheet.querySelector("input").getAttribute("placeholder"), "Search projects, or type a folder's path to add it");
   dom.key(sheet.querySelector("input"), "ArrowDown");      // from Default folder to the first project
   dom.key(sheet.querySelector("input"), "Enter");
   assert.equal(document.body.querySelector(".fp-sheet"), null, "Enter used it and closed the sheet");

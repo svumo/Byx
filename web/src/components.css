@@ -111,6 +111,38 @@ dl.kv { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 5px 12p
 dl.kv dt { color: var(--tx3); }
 dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
+/* projects found on this computer (ui/discoverList.js: the first run and Settings › Project folders) */
+.disc { display: grid; gap: 10px; min-width: 0; }
+.disc-p { margin: 0; font: var(--t-small); color: var(--tx2); }
+.disc-h { display: flex; align-items: center; gap: 4px; font: var(--t-small); }
+.disc-h .grow { flex: 1; }
+.disc-add { display: flex; flex-wrap: wrap; gap: 8px; }
+.disc-add .field { flex: 1 1 220px; min-width: 0; }
+.disc-not summary { cursor: pointer; font: var(--t-small); color: var(--tx2); }
+.disc-not small { display: block; color: var(--tx3); overflow-wrap: anywhere; }
+@media (max-width: 899px) { .disc-h .linkbtn, .disc-not summary { min-height: 44px; } }
+/* compact project rows (ui/projectRows.js): one line each, cards in as many 380px columns as fit (one on a narrow window). The Git repos and Local folders
+   groups sit side by side only when each then still holds two columns (776px). */
+.pgroups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(776px, 100%), 1fr)); gap: 16px; align-items: start; min-width: 0; }
+.pgroup, .disc-group { display: grid; gap: 8px; min-width: 0; align-content: start; }
+.pgroup > h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.prows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); gap: 8px; min-width: 0; }
+.prow { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 8px 4px 12px; font: var(--t-row); }
+label.prow { cursor: pointer; }
+.prow input { flex: none; margin: 0; }
+.prow-n { flex: 0 1 auto; max-width: 45%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.prow-p { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx3); font-size: 12px; }
+.prow > .prow-p:first-child { color: var(--tx); }
+.prow-tag { flex: 0 1 auto; min-width: 0; max-width: 40%; }
+.prow-tag[hidden] { display: none; }
+.prow-acts { flex: none; display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.prow-acts .btn { height: 28px; padding: 0 8px; font-size: 12px; }
+.prow-rm .btn--ghost { color: var(--tx3); }
+.prow-rm .btn--ghost:hover, .prow-rm .btn--ghost:focus-visible { color: var(--err); }
+.prows-more { justify-self: start; }
+@media (max-width: 899px) { .prows-more { min-height: 44px; } }
+@media (max-width: 599px) { .prow { flex-wrap: wrap; } .prow-p { flex-basis: 80px; } }
+
 /* section divider [.sec] (spec 5.6.9) */
 .sec { display: flex; align-items: center; gap: 10px; font-size: 11.5px; letter-spacing: var(--t-cap-ls); text-transform: uppercase; color: var(--tx3); font-weight: 600; }
 .sec .ln { flex: 1; height: 1px; background: var(--line); }
@@ -156,6 +188,8 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 6px 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--tx); font: 13.5px var(--font); text-align: left; cursor: pointer; }
 .menu button:hover, .menu button[aria-selected="true"], .menu button:focus-visible { background: var(--bg3); }
 .menu button:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.menu button > svg { flex: none; color: var(--tx2); }
+.menu button.menu-armed, .menu button.menu-armed:hover, .menu button.menu-armed small { background: var(--err); color: var(--on-err); }      /* the first of two presses */
 .menu::-webkit-scrollbar { display: none; }      /* it still scrolls with the wheel or a finger, with no bars */
 .menu .menu-ck { flex: none; width: 14px; height: 14px; display: inline-flex; color: var(--accl); }      /* a check item's mark (the picker's .pkm-ck) */
 .menu button[disabled] { color: var(--tx3); cursor: default; }

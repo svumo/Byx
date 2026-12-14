@@ -46,10 +46,10 @@ test("readLayout: what the sidebar setting means for the shell, with defaults fo
 
 test("sections: the saved order is cleaned (unknown and repeated ids dropped, missing ones appended in the default order)", async () => {
   const L = await lib("layout.js");
-  assert.deepEqual(L.SECTIONS, ["servers", "recent", "projects", "earlier", "archive"]);      // R6: Chats by recent ("recent") joined, between Machines and Projects
+  assert.deepEqual(L.SECTIONS, ["servers", "recent", "spaces", "projects", "earlier", "archive"]);      // R6: Chats by recent ("recent") joined, between Machines and Projects; Spaces under it
   assert.deepEqual(L.sectionOrder(undefined), L.SECTIONS); assert.deepEqual(L.sectionOrder([]), L.SECTIONS); assert.deepEqual(L.sectionOrder("x"), L.SECTIONS);
-  assert.deepEqual(L.sectionOrder(["projects", "servers"]), ["recent", "projects", "servers", "earlier", "archive"], "an order saved before Chats existed gets it just above Projects");
-  assert.deepEqual(L.sectionOrder(["archive", "nope", "archive", "projects"]), ["archive", "recent", "projects", "servers", "earlier"]);
+  assert.deepEqual(L.sectionOrder(["projects", "servers"]), ["recent", "spaces", "projects", "servers", "earlier", "archive"], "an order saved before Chats existed gets it just above Projects");
+  assert.deepEqual(L.sectionOrder(["archive", "nope", "archive", "projects"]), ["archive", "recent", "spaces", "projects", "servers", "earlier"]);
 });
 
 test("sections: the server's validator accepts exactly the section ids the page knows", async () => {

@@ -353,6 +353,10 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .sb-filter-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-sec .sb-filter.on { color: var(--tx); }      /* the same plain control in every state: only its label and colour change */
 .sb-sec .sb-filter:hover { background: var(--bg2); }
+/* A space's row (ui/sidebarSpaces.js): a quiet outlined icon where a project has its colour square, and its count stays where there is no hover */
+.ph--space .ph-name svg { flex: none; color: var(--tx3); }
+.sb-space-hint { color: var(--tx3); }
+@media (max-width: 899px), (hover: none) { .ph--space .pc { display: block; } }
 .sb-foldall { width: 22px; height: 22px; color: var(--tx3); opacity: 0; }
 .sb-sec:hover .sb-foldall, .sb-sec:focus-within .sb-foldall { opacity: 1; }
 .sb-foldall:hover { color: var(--tx); }

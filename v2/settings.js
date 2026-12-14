@@ -25,13 +25,13 @@ function validateNotify(v) {
 
 // Sidebar layout: which project groups are folded and the order the person dragged them into. Keys are normalised project paths.
 // archived / archivedSkills: chats and Library skills the person put away (hidden, never deleted), so they can run to the hundreds.
-const SIDEBAR_KEYS = ["collapsed", "order", "archived", "archivedSkills", "serverOrder", "serverFolders", "serverIn", "projectColors", "machineOrder", "machineTree", "fleetTree", "names"];      // serverOrder to projectColors: web/src/lib/sidebarPrefs.js; machineTree: Fleet's machine tree (web/src/lib/fleetTree.js); fleetTree: the copy shared by the desktops linked to this Server; machineOrder: the Linked Servers' order (web/src/ui/sidebarMachines.js)
-const SIDEBAR_MAX = { archived: 3000, archivedSkills: 3000 };
+const SIDEBAR_KEYS = ["collapsed", "order", "archived", "archivedSkills", "serverOrder", "serverFolders", "serverIn", "projectColors", "machineOrder", "machineTree", "fleetTree", "names", "spaces"];      // serverOrder to projectColors: web/src/lib/sidebarPrefs.js; machineTree: Fleet's machine tree (web/src/lib/fleetTree.js); fleetTree: the copy shared by the desktops linked to this Server; machineOrder: the Linked Servers' order (web/src/ui/sidebarMachines.js); spaces: local groups of chats (web/src/lib/spaces.js)
+const SIDEBAR_MAX = { archived: 3000, archivedSkills: 3000, spaces: 3000 };
 // Layout: how wide the sidebar and the details panel are (px, the same limits as web/src/lib/layout.js) and whether the sidebar is folded away.
 const SIDEBAR_WIDTHS = { width: [200, 420], panelWidth: [280, 1200] };
 const SIDEBAR_FLAGS = ["hidden"];
 // The sidebar's movable sections, in the order the person chose (web/src/lib/layout.js SECTIONS has the same ids; a test keeps them equal).
-const SECTION_IDS = ["servers", "recent", "projects", "earlier", "archive"];
+const SECTION_IDS = ["servers", "recent", "spaces", "projects", "earlier", "archive"];
 function validateSidebar(v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: "sidebar must be an object" };
   const out = {};

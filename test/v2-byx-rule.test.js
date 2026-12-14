@@ -19,7 +19,7 @@ const OK = /byxText\(|byxHtml\(|class="byx"|<title>|document\.title|aria-label|t
 
 test("every visible Byx in the console and the server-rendered pages goes through byxText / byxHtml", () => {
   const bad = [];
-  for (const f of FILES) fs.readFileSync(f, "utf8").split(/\r?\n/).forEach((line, i) => { const code = stripComments(line); if (word.test(code) && !OK.test(code)) bad.push(path.relative(root, f) + ":" + (i + 1) + "  " + code.trim().slice(0, 110)); });
+  for (const f of FILES) fs.readFileSync(f, "utf8").split(/\r?\n/).forEach((line, i) => { const code = stripComments(line).replace(/https:\/\/github\.com\/svumo\/Byx\//g, "");      /* a link's address, never shown as the name */ if (word.test(code) && !OK.test(code)) bad.push(path.relative(root, f) + ":" + (i + 1) + "  " + code.trim().slice(0, 110)); });
   assert.deepEqual(bad, [], "These show the name Byx without the Byx font. Wrap the text: byxText() in web/src, byxHtml() in the server pages (see the rule at the top of test/v2-byx-rule.test.js).\n" + bad.join("\n"));
 });
 

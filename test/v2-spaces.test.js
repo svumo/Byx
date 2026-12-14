@@ -1,0 +1,92 @@
+// Spaces (web/src/lib/spaces.js): local groups of chats, kept in sidebar.spaces as tab separated entries.
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("path");
+const { pathToFileURL } = require("url");
+
+const load = () => import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "spaces.js")).href);
+
+test("writeSpaces then readSpaces gives the same spaces and chats", async () => {
+  const S = await load();
+  const state = { spaces: [{ id: "a", name: "Work" }, { id: "b", name: "Home" }], chatSpace: new Map([["t1", "a"], ["studio/t2", "b"]]) };
+  const entries = S.writeSpaces(state);
+  assert.deepEqual(entries, ["s\ta\tWork", "s\tb\tHome", "c\tt1\ta", "c\tstudio/t2\tb"]);
+  assert.deepEqual(S.readSpaces(entries), state);
+});
+
+test("malformed entries and chats of unknown spaces are dropped when read", async () => {
+  const S = await load();
+  const got = S.readSpaces(["s\ta\tWork", "s\t\tNo id", "s\tb", "s\tc\t   ", "s\ta\tAgain", "x\ty\tz", "nonsense", 7, null, "c\tt1\tgone", "c\t\ta", "c\tt2", "c\tt3\ta"]);
+  assert.deepEqual(got.spaces, [{ id: "a", name: "Work" }]);
+  assert.deepEqual([...got.chatSpace], [["t3", "a"]]);
+  assert.deepEqual(S.readSpaces(undefined), { spaces: [], chatSpace: new Map() });
+});
+
+test("a chat is in one space at most; \"\" takes it out", async () => {
+  const S = await load();
+  const x = S.addSpace([], "X"), y = S.addSpace(x.entries, "Y");
+  assert.notEqual(x.id, y.id);
+  let e = S.moveChat(y.entries, "t1", x.id);
+  assert.equal(S.spaceOf(e, "t1"), x.id);
+  e = S.moveChat(e, "t1", y.id);
+  assert.equal(S.spaceOf(e, "t1"), y.id);
+  assert.equal(e.filter((l) => l.startsWith("c\t")).length, 1);
+  e = S.moveChat(e, "t1", "");
+  assert.equal(S.spaceOf(e, "t1"), "");
+  assert.equal(e.filter((l) => l.startsWith("c\t")).length, 0);
+  assert.equal(S.spaceOf(S.moveChat(e, "t1", "nope"), "t1"), "", "an unknown space takes no chat");
+});
+
+test("deleting a space frees its chats and leaves everything else", async () => {
+  const S = await load();
+  const e = ["s\ta\tWork", "s\tb\tHome", "c\tt1\ta", "c\tt2\tb", "c\tstudio/t3\ta"];
+  assert.deepEqual(S.deleteSpace(e, "a"), ["s\tb\tHome", "c\tt2\tb"]);
+});
+
+test("names are trimmed, lose tabs and newlines and stop at 40 characters; an empty name changes nothing", async () => {
+  const S = await load();
+  const a = S.addSpace([], "  Big\tclient\nwork  ");
+  assert.equal(S.readSpaces(a.entries).spaces[0].name, "Big client work");
+  const long = S.renameSpace(a.entries, a.id, "n".repeat(60));
+  assert.equal(S.readSpaces(long).spaces[0].name, "n".repeat(S.SPACE_NAME_MAX));
+  assert.equal(S.SPACE_NAME_MAX, 40);
+  assert.deepEqual(S.renameSpace(a.entries, a.id, "   "), a.entries);
+  assert.deepEqual(S.addSpace(a.entries, " \t "), { entries: a.entries, id: "" });
+});
+
+test("chatKey: this computer's chats by id, a Linked Server's chat by Server and chat id", async () => {
+  const S = await load();
+  assert.equal(S.chatKey({ id: "t1" }), "t1");
+  assert.equal(S.chatKey({ id: "t5", loc: { id: "studio" } }), "studio/t5");
+  assert.equal(S.chatKey({ id: "studio~t5", loc: { id: "studio" } }), "studio/t5", "the sidebar row's own id names its Server already");
+});
+
+test("inSpace narrows a mixed list; \"all\" and \"\" return everything", async () => {
+  const S = await load();
+  const list = [{ id: "t1", cwd: "/w/a" }, { id: "t2", cwd: "/w/b" }, { id: "t3", cwd: "" }, { id: "studio~t1", loc: { id: "studio" } }];
+  const e = ["s\ta\tWork", "c\tt2\ta", "c\tt3\ta", "c\tstudio/t1\ta"];
+  assert.deepEqual(S.inSpace(list, e, "a").map((s) => s.id), ["t2", "t3", "studio~t1"]);
+  assert.deepEqual(S.inSpace(list, e, "all"), list);
+  assert.deepEqual(S.inSpace(list, e, ""), list);
+});
+
+test("the saved list never passes the settings store's limit: the oldest placed chats go first", async () => {
+  const S = await load();
+  let e = S.addSpace([], "Work"); const id = e.id;
+  const state = S.readSpaces(e.entries);
+  for (let i = 0; i < 3100; i++) state.chatSpace.set("t" + i, id);
+  const out = S.writeSpaces(state);
+  assert.equal(out.length, 3000);
+  assert.equal(S.spaceOf(out, "t3099"), id); assert.equal(S.spaceOf(out, "t0"), "");
+  assert.equal(require("../v2/settings").validate({ sidebar: { spaces: out } }).ok, true);
+});
+
+test("spaces and Fleet's folders never mix: each reader ignores the other's entries", async () => {
+  const S = await load();
+  const T = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "fleetTree.js")).href);
+  const fleet = T.writeTree([{ kind: "folder", id: "f1", parent: "", name: "Lab" }, { kind: "item", key: "srv:studio", parent: "f1" }]);
+  const spaces = S.addSpace([], "Client").entries;
+  assert.deepEqual(S.readSpaces(fleet), { spaces: [], chatSpace: new Map() }, "a Fleet folder is not a space");
+  assert.deepEqual(T.readTree(spaces).filter((e) => e.kind === "folder"), [], "a space is not a Fleet folder");
+});

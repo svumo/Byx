@@ -14,16 +14,18 @@ import { accountList, loadAccounts } from "../lib/accounts.js";
 import { toolName, adoptBody, identityText } from "../lib/loginsData.js";
 import { byxText } from "../lib/brand.js";
 import { cliCards, anyFound, osOf, openExternal, cliLine } from "../lib/firstRun.js";
+import { createDiscoverList } from "./discoverList.js";
 
 const URL_ = "/api/v2/clis";
 
 /** nav(hash): go to a screen. compact(): true once this computer has chats (the short list instead of the cards). where: whose CLIs ("this computer", "this Server"). */
-export function createFirstRun({ nav = (hash) => { location.hash = hash; }, compact = () => false, where = "this computer" } = {}) {
+export function createFirstRun({ nav = (hash) => { location.hash = hash; }, compact = () => false, where = "this computer", onProjects = () => {} } = {}) {
   let cards = null, failed = false, busy = false, note = "", focusKind = "", found = [], adding = "", foundAsked = false;
   const open = new Set();      // the CLIs whose How to install is open in the short list
   const browserOs = osOf();      // the engine says its own OS (the CLI is installed there); the browser's is the fallback for an older engine
   const heading = "CLIs on " + where;
   const el = h("section", { class: "frw", "aria-label": heading });
+  const projects = createDiscoverList({ first: true, onProjects });      // the first run only: looks when first shown
 
   async function load(fresh) {
     if (busy) return;
@@ -99,12 +101,14 @@ export function createFirstRun({ nav = (hash) => { location.hash = hash; }, comp
     clear(el);
     const list = cards || [], short = compact();
     if (!short && !foundAsked) setTimeout(loadFound, 0);      // the first run can begin once the chat list has arrived: ask then
+    if (!short) projects.start();
     el.className = short ? "recent fr-short" : "frw";
     // Element.append writes a null as the text "null": the parts that are not shown are dropped first
     el.append(...[sec(heading),
       !cards && !failed ? h("p", { class: "fr-p" }, "Looking for claude, codex and copilot…") : null,
       cards && !anyFound(list) ? h("p", { class: "fr-p" }, "None of the three CLIs is installed yet. A chat runs one of them, so install at least one, then press Check again.") : null,
       list.length ? (short ? h("div", { class: "card list" }, ...list.flatMap(row).filter(Boolean)) : h("div", { class: "frcards" }, ...list.map(card))) : null,
+      short ? null : h("div", { class: "fr-projects" }, sec("Projects on this computer"), projects.el),
       // whose sign-in it is, said once: the CLI's own, in its own terminal (spec 9: nothing about signing in inside the chat)
       short ? null : h("p", { class: "frnote" }, h("span", { class: "ic", "aria-hidden": "true" }, "i"), h("span", null, ...byxText("Each CLI signs in its own way, in its own terminal: Sign in under Settings › Accounts starts it for you, in the right account's folder. That sign-in belongs to the CLI: Byx never sees, stores or sends it. It only shows the email each account is signed in to."))),
       short ? null : accounts(),
