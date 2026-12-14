@@ -139,6 +139,85 @@ test("openExternal and linksOutside: only Desktop's shell command, only a safe l
 
 // Seen in the real window (B24): Element.append writes a null argument as the text "null", so the panel showed "null" under its heading once the
 // cards had loaded. Every part of the panel that may be absent is filtered out before the append.
+test("projects on this computer: split by kind, recent ones ticked, the button counts the ticks, unticked repos are hidden only on the first run", async () => {
+  const F = await load("lib/firstRun.js"), now = Date.parse("2026-06-30T00:00:00Z"), day = 24 * 3600 * 1000;
+  const c = (path, kind, days, more = {}) => ({ path, name: path, kind, lastActive: days == null ? 0 : now - days * day, chats: 0, listed: kind === "git", auto: kind === "git", ...more });
+  const answer = { ok: true, candidates: [c("/a", "git", 1), c("/b", "git", 90), c("/c", "plain", 30), c("/d", "plain", 31), c("/e", "plain", null)], notAdded: 4 };
+  const g = F.groupCandidates(answer);
+  assert.deepEqual([g.git.map((x) => x.path), g.plain.map((x) => x.path), g.notAdded], [["/a", "/b"], ["/c", "/d", "/e"], 4]);
+  assert.deepEqual(F.groupCandidates(null), { git: [], plain: [], notAdded: 0 });
+  const ticks = F.defaultTicks(answer.candidates, now);
+  assert.deepEqual([...ticks], ["/a", "/c"]);
+  assert.equal(F.addLabel(ticks.size), "Add 2 projects");
+  assert.equal(F.addLabel(1), "Add 1 project");
+  assert.deepEqual(F.addBody(answer.candidates, ticks, true), { op: "add-many", paths: ["/a", "/c"], hide: ["/b"] });
+  assert.deepEqual(F.addBody(answer.candidates, ticks, false), { op: "add-many", paths: ["/a", "/c"], hide: [] });
+});
+
+test("first run shows both groups and the folded Not added; Add N follows the ticks; Skip for now adds nothing", async (t) => {
+  const { install } = require("./helpers/mini-dom");
+  const restore = install(), posts = [], real = globalThis.fetch, { makeEvent } = require("./helpers/mini-dom");
+  t.after(() => { globalThis.fetch = real; restore(); });
+  const cand = (name, kind, lastActive) => ({ name, path: "/w/" + name, kind, lastActive, chats: 0, listed: kind === "git", auto: kind === "git", signals: [] });
+  const answer = { ok: true, candidates: [cand("app", "git", Date.now()), cand("notes", "plain", 1)], notAdded: 1, notAddedPaths: ["/w/empty"], limitReached: true, refused: [{ path: "/w/no", code: "EPERM" }], lookedIn: ["/w", "Claude Code history"], mac: true };
+  globalThis.fetch = async (url, o) => { if (o && o.method === "POST") posts.push(JSON.parse(o.body)); return { ok: true, status: 200, json: async () => (o && o.method === "POST" ? { ok: true, projects: [] } : answer) }; };
+  const { createDiscoverList } = await load("ui/discoverList.js");
+  const tick = () => new Promise((r) => setTimeout(r, 10));
+  const list = createDiscoverList({ first: true });
+  list.start(); await tick();
+  const text = () => list.el.textContent, buttons = () => [...list.el.querySelectorAll("button")], btn = (s) => buttons().find((b) => b.textContent === s);
+  for (const s of ["Looked in", "Claude Code history", "Git repos (1)", "Local folders (1)", "Not added (1)", "Scan limit reached", "EPERM", "How to allow it on macOS", "Settings › Project folders"]) assert.ok(text().includes(s), s);
+  assert.ok(!text().includes("\u2014"), "no em dashes");
+  assert.ok(btn("Add 1 project"));
+  const boxes = list.el.querySelectorAll("input"); boxes[1].checked = true; boxes[1].dispatchEvent(makeEvent("change"));
+  assert.ok(btn("Add 2 projects"));
+  btn("Skip for now").click(); await tick();
+  assert.deepEqual(posts, []);
+  assert.ok(text().includes("Skipped."));
+});
+
+test("a project row has one tag: chats and when, else the branch, else the project file; a group shows 8 until Show N more", async (t) => {
+  const F = await load("lib/firstRun.js"), now = Date.parse("2026-06-30T00:00:00Z");
+  assert.equal(F.projectTag({ chats: 12, lastActive: now - 3 * 24 * 3600 * 1000, branch: "main" }, now), "12 chats · 3d ago");
+  assert.equal(F.projectTag({ chats: 0, branch: "main", signals: [".git"] }, now), "main");
+  assert.equal(F.projectTag({ chats: 0, signals: ["package.json", "history"] }, now), "package.json");
+  assert.equal(F.projectTag({ file: "CLAUDE.md" }, now), "CLAUDE.md");
+  assert.equal(F.projectTag(null), "");
+  const { install } = require("./helpers/mini-dom"), restore = install(), real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; restore(); });
+  const many = Array.from({ length: 11 }, (_, i) => ({ name: "app" + i, path: "/w/app" + i, kind: "git", branch: "main", chats: 0, lastActive: Date.now(), listed: true, auto: true, signals: [".git"] }));
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, candidates: many, notAdded: 0, refused: [], lookedIn: [] }) });
+  const { createDiscoverList } = await load("ui/discoverList.js");
+  const list = createDiscoverList({ first: true });
+  list.start(); await new Promise((r) => setTimeout(r, 10));
+  const rows = () => list.el.querySelectorAll("label").length, btn = (s) => [...list.el.querySelectorAll("button")].find((b) => b.textContent === s);
+  assert.equal(rows(), 8);
+  assert.ok(btn("Add 11 projects"), "rows past the first 8 still count");
+  btn("Show 3 more").click();
+  assert.equal(rows(), 11);
+  btn("Show fewer").click();
+  assert.equal(rows(), 8);
+  assert.ok(list.el.textContent.includes("main"));
+});
+
+test("Browse…: the system dialog on Desktop, where cancelled adds nothing; the folder sheet in a browser asks for a folder, with no default row", async (t) => {
+  const { folderRows } = await load("ui/folderPicker.js");
+  assert.deepEqual(folderRows({ projects: [{ name: "app", path: "/w/app" }], recent: ["/w/other"], noDefault: true }).map((r) => r.path), ["/w/app", "/w/other"]);
+  assert.equal(folderRows({ projects: [] })[0].name, "Default folder", "New chat's sheet keeps it");
+  const sh = src("lib/shell.js");
+  assert.match(sh, /call\("pick_folder"\)/);
+  const btn = src("ui/browseFolder.js");
+  assert.match(btn, /if \(!hasShell\(\)\) \{ openFolderPicker\(\{ \.\.\.known\(\), title: "Choose a folder", noDefault: true, onPick \}\); return; \}/);
+  assert.match(btn, /if \(p\) onPick\(p\)/, "cancelled does nothing");
+  for (const f of ["ui/settingsProjects.js", "ui/discoverList.js"]) assert.match(src(f), /browseButton\(\{/, f);
+});
+
+test("Turn on Git is only in Settings, on local folders, behind a second press; a Server never builds the first-run list", () => {
+  assert.ok(!/turn-on-git|Turn on Git/.test(src("ui/discoverList.js") + src("ui/firstRun.js")));
+  assert.match(src("ui/settingsProjects.js"), /p\.kind === "plain" \? armedButton\(\{ label: "Turn on Git"/);
+  assert.match(src("ui/firstRun.js"), /if \(!short\) projects\.start\(\);/);
+});
+
 test("the first-run panel never appends a bare null (it would show as the text \"null\")", () => {
   const draw = /function draw\(\) \{([\s\S]*?)\r?\n  \}\r?\n/.exec(src("ui/firstRun.js"));
   assert.ok(draw, "draw() in ui/firstRun.js");

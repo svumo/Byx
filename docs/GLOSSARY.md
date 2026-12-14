@@ -72,6 +72,14 @@ _Avoid_: Split view (that is the side-by-side layout from 600 px up)
 The permission mode in which a chat runs any command and edits any file without asking. Not offered unless turned on: `BYX_ALLOW_BYPASS=1` on a Server, or the "Allow Bypass perms" switch in Byx Desktop.
 _Avoid_: YOLO mode, auto mode (that is another mode)
 
+**Local folder**:
+A project without git: a folder with a project file and no `.git`. It is listed only after the person adds it. Git can be turned on for it in Settings; until then a chat in it cannot use a worktree.
+_Avoid_: Non-git project, plain folder
+
+**Project file**:
+A file or folder that marks a project: `package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod`, `*.sln`, `*.csproj`, `CLAUDE.md`, `AGENTS.md` or `.claude/`. Only its name is looked at.
+_Avoid_: Marker, manifest
+
 **Demo data**:
 The made-up projects, accounts and chats the fake server serves with `BYX_FAKE_DEMO=1` (`test/fixtures/v2-term/demo-data.js`), which the README pictures are taken from. It has no failures, usage or limit data, and only placeholder names.
 _Avoid_: Sample data, mock data (those are the fake server's other fixtures)

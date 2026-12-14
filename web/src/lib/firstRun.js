@@ -9,6 +9,8 @@
 //   linksOutside(doc, win)                 Desktop: a click on a link to another site opens it in the system browser (https only) instead of in the app's window, which may not leave
 //                                          the bundled console (the shell's navigation lock refuses it and every new window anyway)
 
+import { ago } from "./group.js";
+
 /** The three CLIs, in the order the engine lists them. Install commands and links are the CLIs' own official ones. */
 export const CLIS = [
   { kind: "claude", name: "Claude Code", bin: "claude", link: "https://claude.com/claude-code",
@@ -98,6 +100,31 @@ export function openExternal(url, win = globalThis) {
 
 /** The full first run (the three CLI cards) shows on Byx Desktop until the first chat exists; afterwards New chat keeps a short "CLIs on this computer" list. */
 export const isFirstRun = (mode, sessions) => firstRunOn(mode) && !(sessions || []).some(Boolean);
+
+// A group of project rows (ui/projectRows.js) shows this many; the rest sit behind "Show N more".
+export const ROWS_SHOWN = 8;
+export const cutRows = (rows, all) => ({ shown: all ? rows : rows.slice(0, ROWS_SHOWN), more: Math.max(0, rows.length - ROWS_SHOWN) });
+/** A project row's one small tag: the chats run there and when, else the branch, else the project file; "" for none. */
+export function projectTag(p, now = Date.now()) {
+  if (!p) return "";
+  if (p.chats > 0) return [p.chats + (p.chats === 1 ? " chat" : " chats"), ago(p.lastActive, now)].filter(Boolean).join(" · ");
+  return p.branch || p.file || (p.signals || []).find((s) => s !== ".git" && s !== "history") || "";
+}
+
+// The projects found on this computer (GET /api/projects/discover), for the first run and Settings › Project folders (ui/discoverList.js).
+export const RECENT_MS = 30 * 24 * 3600 * 1000;
+/** { git, plain, notAdded }: the candidates of an answer split by kind, and how many folders were not added. */
+export function groupCandidates(answer) {
+  const rows = answer && answer.ok && Array.isArray(answer.candidates) ? answer.candidates.filter((c) => c && typeof c.path === "string") : [];
+  return { git: rows.filter((c) => c.kind === "git"), plain: rows.filter((c) => c.kind === "plain"), notAdded: (answer && answer.ok && Number(answer.notAdded)) || 0 };
+}
+/** The paths ticked to begin with: worked in within the last 30 days (and a folder already added stays ticked). */
+export const defaultTicks = (candidates, now = Date.now()) => new Set((candidates || []).filter((c) => (c.lastActive > 0 && now - c.lastActive <= RECENT_MS) || (c.listed && !c.auto)).map((c) => c.path));
+export const addLabel = (n) => "Add " + n + (n === 1 ? " project" : " projects");
+/** The add-many request. On the first run an unticked repo that would list itself is hidden; later, ticking only adds. */
+export function addBody(candidates, ticks, first) {
+  return { op: "add-many", paths: candidates.filter((c) => ticks.has(c.path)).map((c) => c.path), hide: first ? candidates.filter((c) => c.auto && !ticks.has(c.path)).map((c) => c.path) : [] };
+}
 
 /**
  * One row of the short list (New chat after the first run): { title, sub, found, state }. accounts: [{ kind, who, signedIn }] (the account table), counted for a found CLI.

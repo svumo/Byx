@@ -94,9 +94,10 @@ pub fn is_app_url(scheme: &str, host: Option<&str>) -> bool {
 /// check_command_list, the capability test below); a release build enforces the list through the permissions made at build time. build.rs generates a permission for each (AppManifest::commands), the main capability grants
 /// exactly these, and the isolation app (desktop/isolation) passes no other command name on. main.rs registers the same set.
 /// open_notify_settings: Settings › Notifications' button that opens the OS's own notification settings (notify_settings_url; a fixed address, no argument).
+/// pick_folder: Browse… for a project folder, the OS's own folder dialog (no argument; only the chosen path comes back).
 /// The last six are the Linked Servers' (linked.rs): the list, pairing, its status, a 15-minute token, the 30-day re-confirm, unlink.
 #[cfg(any(debug_assertions, test))]
-pub const COMMANDS: [&str; 12] = ["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control", "open_notify_settings", "server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink"];
+pub const COMMANDS: [&str; 13] = ["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control", "open_notify_settings", "pick_folder", "server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink"];
 
 /// What the window's own title bar may ask of its window (window_control; the window has no OS frame): the three buttons and dragging. Nothing else.
 pub const WINDOW_ACTIONS: [&str; 4] = ["minimize", "toggle_maximize", "close", "drag"];
@@ -814,7 +815,7 @@ mod tests {
 
     #[test]
     fn the_allow_list() {
-        assert_eq!(COMMANDS, ["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control", "open_notify_settings", "server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink"]);
+        assert_eq!(COMMANDS, ["open_external", "start_at_login", "set_start_at_login", "quit_app", "window_control", "open_notify_settings", "pick_folder", "server_links", "server_link_start", "server_link_status", "server_access_token", "server_reconfirm", "server_unlink"]);
         assert_eq!(WINDOW_ACTIONS, ["minimize", "toggle_maximize", "close", "drag"]);
     }
 

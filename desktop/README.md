@@ -180,6 +180,8 @@ dpkg-deb --root-owner-group -Zxz -z9 --build repack <out.deb>
   on a Mac yet. Clicking the Dock icon with no window open builds one.
 - Start at login, in the tray: off by default; the tray's check item and Settings > This app turn it on or off (the official autostart plugin:
   the HKCU Run key on Windows, a LaunchAgent on macOS, an XDG autostart entry on Linux, each starting Byx with `--tray`).
+- `pick_folder` is "Browse…" for a project folder: the OS's own folder dialog (File Explorer, Finder, GTK on Linux), shown from Rust with the dialog
+  plugin, so the window gets no `dialog:*` permission. It takes nothing and answers the chosen path or nothing.
 - The window may call three of the shell's commands and nothing else (`build.rs` lists them, `capabilities/default.json` grants them):
   `start_at_login`, `set_start_at_login`, `quit_app` (`web/src/lib/shell.js`). No plugin permission is granted.
 

@@ -65,7 +65,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   // Byx Desktop only (lib/firstRun.js): the CLI cards and accounts under the composer, and the first chat needs a folder picked on purpose.
   // A Server's console keeps its default folder and shows only the short list of the Server's own CLIs.
   const desktop = firstRunOn(transportMode());
-  const firstRun = createFirstRun({ nav, where: desktop ? "this computer" : "this Server", compact: () => !desktop || !firstRunNow(getState()) });
+  const firstRun = createFirstRun({ nav, onProjects, where: desktop ? "this computer" : "this Server", compact: () => !desktop || !firstRunNow(getState()) });
   const ncBody = h("div", { class: "nc-body" });
   composer.dropOn(ncBody);      // files dropped anywhere on the page are attached to the first message
   const el = h("section", { class: "newchat", "aria-label": "New chat" }, topbar({ title: "New chat" }), put(ncBody,

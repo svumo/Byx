@@ -6,6 +6,7 @@
 //   quit_app                            Quit, as the tray's: the shell asks first when chats are running
 //   window_control {action}             the title bar (ui/titleBar.js): minimize, toggle_maximize, close (to the tray) or drag; the window has no OS frame
 //   open_notify_settings                the OS's own notification settings (macOS System Settings › Notifications, Windows Settings › Notifications); an error elsewhere
+//   pick_folder              -> string | null   the OS's own folder dialog (Browse…): the chosen folder, null when cancelled
 import { transportMode } from "./transport.js";
 
 /** @returns {{ invoke: (cmd: string, args?: Record<string, unknown>) => Promise<any> } | null} */
@@ -33,3 +34,5 @@ export const quitApp = () => call("quit_app").then(() => {});
 export const windowControl = (action) => call("window_control", { action }).then(() => {});
 /** @returns {Promise<void>} */
 export const openNotifySettings = () => call("open_notify_settings").then(() => {});
+/** The chosen folder, "" when the dialog was cancelled. @returns {Promise<string>} */
+export const pickFolder = () => call("pick_folder").then((v) => (typeof v === "string" ? v : ""));
