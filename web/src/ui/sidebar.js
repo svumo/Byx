@@ -1,6 +1,6 @@
 // The 248px sidebar (spec 6.1): the lockup, + New chat, search (Ctrl/⌘K), the destinations, then the sections Chats (newest first, one list across
 // machines), Projects, Earlier chats and Archived (the machines are Fleet's tree, ui/fleetTree.js), the "Link your Server" card (Byx Desktop, not linked) and the account footer.
-// This file keeps the sidebar's state, the search, the new-project box, the Chats and Projects sections and the Link card; its other parts are sidebarNav.js (the
+// This file keeps the sidebar's state, the search, the new-project box, the Chats and Projects sections and the Link card; its other parts are sidebarSpaces.js (the Spaces section), sidebarNav.js (the
 // destinations and their handle), sidebarToggles.js (Live only, folding), sidebarGroups.js (project heads, section moves,
 // Earlier chats, Archived), sidebarRows.js (a chat's row) and sidebarFoot.js.
 import { h, clear } from "../lib/dom.js";
@@ -21,6 +21,7 @@ import { createSidebarToggles } from "./sidebarToggles.js";
 import { createSectionGrips } from "./sidebarGrips.js";
 import { createSidebarGroups } from "./sidebarGroups.js";
 import { createSidebarRows } from "./sidebarRows.js";
+import { createSidebarSpaces } from "./sidebarSpaces.js";
 import { drawFoot } from "./sidebarFoot.js";
 import { dragging } from "../lib/pointerDrag.js";
 import { machineGrouping, machineList, foldMemory, machineHead, machineNone, LOCAL_NAME } from "./sidebarMachineGroups.js";
@@ -55,8 +56,9 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   sb.archBtn = rows.archBtn;                         // the groups put the same archive box on earlier and archived chats
   const groups = createSidebarGroups(sb);
   sb.groups = groups;
+  const spacesSec = createSidebarSpaces(sb, rows);
   const grips = createSectionGrips(redraw);
-  const SECS = ["recent", "projects", "earlier", "archive"];
+  const SECS = ["recent", "spaces", "projects", "earlier", "archive"];
   /** Collapse all / Expand all: folds every section away, or opens them all again. The project groups inside keep their own folds both ways. */
   const foldAll = (close) => toggles.setAll(SECS, close);
   const anyOpen = () => SECS.some((id) => !toggles.closed.has(id));
@@ -124,8 +126,9 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     drawNav(st, route);
 
     // each section is built into its own block, then the blocks go in the saved order (an empty one is left out)
+    const typingSpace = spacesSec.typing();      // asked before the rebuild takes the box off the page
     clear(scroll);
-    const blocks = Object.fromEntries(["servers", "recent", "projects", "earlier", "archive"].map((id) => [id, h("div", { class: "sb-block sb-block--" + id })]));
+    const blocks = Object.fromEntries(["servers", "recent", "spaces", "projects", "earlier", "archive"].map((id) => [id, h("div", { class: "sb-block sb-block--" + id })]));
     const pj = blocks.projects;      // "servers" (Machines) stays empty: the machines moved to Fleet's tree, its saved place in the order is kept for old layouts
 
     // projects
@@ -152,7 +155,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
       const fltM = flt !== "all" && flt !== "local" ? mlist.find((m) => m.id === flt) : null, fltOff = !!fltM && fltM.status !== "connected";      // a Server that is away has no chats to show
       const fltName = flt === "all" ? "All" : flt === "local" ? LOCAL_NAME : (mlist.find((m) => m.id === flt) || {}).name || "All";
       const fltBtn = grouped && !reorder ? h("button", { class: "sb-add sb-filter" + (flt !== "all" ? " on" : ""), type: "button", "aria-haspopup": "menu", title: "Show the chats of one machine", "aria-label": "Chats filter: " + fltName,
-        onClick: (e) => menu(e.currentTarget, [{ label: "All", value: "all", check: flt === "all" }, ...mlist.map((m) => ({ label: m.name, value: m.local ? "local" : m.id, check: flt === (m.local ? "local" : m.id) }))], (it) => setChatsFilter(it.value)) },
+        onClick: (e) => menu(e.currentTarget, [{ label: "All", value: "all", icon: "stack", check: flt === "all" }, ...mlist.map((m) => ({ label: m.name, value: m.local ? "local" : m.id, icon: m.local ? "laptop" : "server", check: flt === (m.local ? "local" : m.id) }))], (it) => setChatsFilter(it.value)) },
         h("span", { class: "sb-filter-t" }, fltName), icon("chevron", 11)) : null;
       rec.append(groups.dragSection(h("div", { class: "sb-sec sb-sec--recent" }, toggles.secToggle("recent", "Chats", recCount),
         reorder ? null : fltBtn, h("span", { class: "sb-sec-tools" }, reorder ? groups.secMove("recent", "Chats") : null, foldAllBtn())), "recent"));
@@ -161,6 +164,11 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
         if (recList.more) rec.append(h("button", { class: "sb-more", type: "button", "aria-expanded": String(recentAll), onClick: () => { recentAll = !recentAll; draw(store.get()); } }, recentAll ? "Show fewer" : "Show " + recList.more + " more"));
         if (!recList.all.length && grouped) rec.append(h("p", { class: "sbe" }, flt === "all" ? "No chats yet" : fltOff ? fltName + " is offline" : "No chats on " + fltName + (liveOn ? " are live" : " yet")));
       }
+    }
+    // Spaces: every chat that could be on screen, whatever Chats' machine filter says (it is Chats' own). Searching hides the section, like Chats.
+    if (!q) {
+      const mine = live.filter((s) => !s.loc || (grouped && mlist.some((m) => m.id === s.loc.id)));
+      spacesSec.draw(blocks.spaces, route, { chats: liveOn ? mine.filter(isLive) : mine, colourOf });
     }
     // Projects: with no Linked Server one list (as before). With one, one group per machine in the same order and with the same head: This computer's projects
     // as before (its saved order, drag and Reorder), then each Server's projects (the ones its chats name, by recent; they are not moved by hand: build choice).
@@ -225,6 +233,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     if (!toggles.open("projects")) while (pj.childNodes.length > 1) pj.lastChild.remove();      // folded: the title stays, the projects and their chats go
     const ord = groups.secOrder(); visibleSecs = ord.filter((id) => blocks[id].childNodes.length);
     for (const id of visibleSecs) scroll.append(grips.wrap(id, blocks[id], !!q));
+    if (typingSpace) spacesSec.refocus();
     if (emptyText) (!q && blocks.recent.parentNode ? blocks.recent : scroll).append(h("p", { class: "empty-note sbe" }, emptyText));      // no chats yet: the note sits in the Chats section (concept #states)
     if (noneLive) scroll.append(h("div", { class: "empty-note empty-note--live", role: "status" }, h("span", null, q ? "No live chats match " + q : "No chats are live right now."), h("button", { class: "sb-more sb-showall", type: "button", onClick: () => toggles.setLiveOnly(false) }, "Show all")));
     visibleSecs.forEach((id, i) => { const up = blocks[id].querySelector(".sec-up"), dn = blocks[id].querySelector(".sec-dn"); if (up) up.disabled = i === 0; if (dn) dn.disabled = i === visibleSecs.length - 1; });

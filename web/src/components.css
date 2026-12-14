@@ -188,6 +188,8 @@ label.prow { cursor: pointer; }
 .menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 6px 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--tx); font: 13.5px var(--font); text-align: left; cursor: pointer; }
 .menu button:hover, .menu button[aria-selected="true"], .menu button:focus-visible { background: var(--bg3); }
 .menu button:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.menu button > svg { flex: none; color: var(--tx2); }
+.menu button.menu-armed, .menu button.menu-armed:hover, .menu button.menu-armed small { background: var(--err); color: var(--on-err); }      /* the first of two presses */
 .menu::-webkit-scrollbar { display: none; }      /* it still scrolls with the wheel or a finger, with no bars */
 .menu .menu-ck { flex: none; width: 14px; height: 14px; display: inline-flex; color: var(--accl); }      /* a check item's mark (the picker's .pkm-ck) */
 .menu button[disabled] { color: var(--tx3); cursor: default; }

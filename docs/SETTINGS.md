@@ -114,6 +114,10 @@ Node runs the engine's TypeScript files (`src/**/*.ts`) by stripping their types
 
 `npm run build:ts` (`node server/prestrip.js`) builds the cache by hand, `node server/prestrip.js --check` says whether it is fresh, and `node server/prestrip.js --args --size` prints the node arguments a launcher should use (Desktop packaging builds the cache before it bundles the engine and starts node with those arguments).
 
+## Spaces
+
+Spaces (the sidebar section) are not an environment variable. They are kept with the sidebar settings of your login, under the key `sidebar.spaces` in `<data>/settings.json`: up to **3000** short entries (one per space and one per placed chat; the other sidebar lists hold 500, `archived` and `archivedSkills` 3000). They stay on this computer (or this Server): a Linked Server's chat placed in a space is noted here, never sent to that Server. Which spaces are folded open is remembered by the browser.
+
 ## Byx Desktop's engine
 
 Byx Desktop runs the same Byx engine inside its app, on your own computer only, with no Tailscale and no second factor. The app sets these variables itself when it starts the engine; you never set them for a Server. Unset, or `server`, everything on this page works exactly as before.

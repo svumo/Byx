@@ -10,6 +10,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Settings › Project folders lists Git repos and Local folders apart, offers what else it finds, and can turn on Git for a local folder.
 - "Browse…" picks a project folder: the system's folder window on Byx Desktop, Byx's folder list in a browser.
 - Projects are one line each, in cards that use the width of the window; a long group shows 8 until you ask for more.
+- Spaces: your own groups of chats, from any folder or none, in a sidebar section of their own. Press + to make one, then right-click a chat and choose Move to space. Deleting a space keeps its chats. The machine choices by Chats now have icons.
 - Move to project starts with "+ New project". Pick it, or type a name no project has and press Enter, name it, and the chat moves into the new project.
 
 ## [2.0.2] - 2026-12-13
