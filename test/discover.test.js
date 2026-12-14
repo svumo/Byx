@@ -18,6 +18,12 @@ function fixture(t) {
 }
 const brief = (list) => list.map((c) => c.name + ":" + c.kind);
 
+test("a picked local folder says its project file, and a repo candidate its branch (the row's tag)", (t) => {
+  const root = fixture(t), r = discoverProjects([root], { home: root, picked: [path.join(root, "plain")] });
+  assert.equal(r.projects.find((p) => p.name === "plain").file, "package.json");
+  assert.equal(r.candidates.find((c) => c.name === "git-repo").branch, "main");
+});
+
 test("git repos and folders with a project file are found; an empty folder is counted as not added", (t) => {
   const root = fixture(t), r = discoverProjects([root], { home: root });
   assert.deepEqual(brief(r.candidates), ["git-repo:git", "notes:plain", "plain:plain"]);

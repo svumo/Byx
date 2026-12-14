@@ -96,7 +96,6 @@
 /* Settings › Project folders: the path field grows, the button keeps its size */
 .pfs-add { flex-wrap: nowrap; }
 .pfs-add .field { flex: 1 1 auto; min-width: 0; }
-.pfs .li b.mono { font-size: 13px; }
 .prov-form .prov-btns { margin-top: 4px; }
 .lg .acc-h .st { font-size: 12px; }
 .lg .acc-card .kv b.mono { max-width: 62%; }

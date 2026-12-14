@@ -9,6 +9,8 @@
 //   linksOutside(doc, win)                 Desktop: a click on a link to another site opens it in the system browser (https only) instead of in the app's window, which may not leave
 //                                          the bundled console (the shell's navigation lock refuses it and every new window anyway)
 
+import { ago } from "./group.js";
+
 /** The three CLIs, in the order the engine lists them. Install commands and links are the CLIs' own official ones. */
 export const CLIS = [
   { kind: "claude", name: "Claude Code", bin: "claude", link: "https://claude.com/claude-code",
@@ -98,6 +100,16 @@ export function openExternal(url, win = globalThis) {
 
 /** The full first run (the three CLI cards) shows on Byx Desktop until the first chat exists; afterwards New chat keeps a short "CLIs on this computer" list. */
 export const isFirstRun = (mode, sessions) => firstRunOn(mode) && !(sessions || []).some(Boolean);
+
+// A group of project rows (ui/projectRows.js) shows this many; the rest sit behind "Show N more".
+export const ROWS_SHOWN = 8;
+export const cutRows = (rows, all) => ({ shown: all ? rows : rows.slice(0, ROWS_SHOWN), more: Math.max(0, rows.length - ROWS_SHOWN) });
+/** A project row's one small tag: the chats run there and when, else the branch, else the project file; "" for none. */
+export function projectTag(p, now = Date.now()) {
+  if (!p) return "";
+  if (p.chats > 0) return [p.chats + (p.chats === 1 ? " chat" : " chats"), ago(p.lastActive, now)].filter(Boolean).join(" · ");
+  return p.branch || p.file || (p.signals || []).find((s) => s !== ".git" && s !== "history") || "";
+}
 
 // The projects found on this computer (GET /api/projects/discover), for the first run and Settings › Project folders (ui/discoverList.js).
 export const RECENT_MS = 30 * 24 * 3600 * 1000;

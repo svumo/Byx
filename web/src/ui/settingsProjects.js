@@ -9,6 +9,8 @@ import { getJson, postJson } from "../lib/socket.js";
 import { byxText } from "../lib/brand.js";
 import { norm } from "../lib/group.js";
 import { createDiscoverList } from "./discoverList.js";
+import { projectTag } from "../lib/firstRun.js";
+import { projectRow, rowGrid } from "./projectRows.js";
 
 const URL_ = "/api/projects/folders";
 
@@ -16,7 +18,10 @@ const URL_ = "/api/projects/folders";
 export function createProjectFolders({ onProjects = () => {} } = {}) {
   let v = null, note = "", noteBad = false, busy = false, loadedAt = 0, draft = "";
   const el = h("div", { class: "grp pfs" });
-  const found = createDiscoverList({ onProjects, onAdded: (r) => { v = r; loadedAt = Date.now(); draw(); } });
+  const open = new Set();                 // the groups shown past their first rows
+  const untagged = new Map();             // rows with no branch and no project file: their tag is the chats, once the discover list knows them
+  const tagUntagged = () => { for (const [p, row] of untagged) row.setTag(projectTag(found.about(p))); };
+  const found = createDiscoverList({ onProjects, onLoaded: tagUntagged, onAdded: (r) => { v = r; loadedAt = Date.now(); draw(); } });
 
   async function load(force) {
     if (busy || (!force && v && Date.now() - loadedAt < 15000)) return;
@@ -48,12 +53,10 @@ export function createProjectFolders({ onProjects = () => {} } = {}) {
     if (v.failed) el.append(h("p", { class: "prov-note prov-note--bad", role: "status" }, "Could not load the folders from the server."));
     const projects = Array.isArray(v.projects) ? v.projects : null;
     const inFolder = (root) => (projects ? projects.filter((p) => !p.extra && (p.path === root || p.path.startsWith(root.replace(/[\\/]+$/, "") + (root.includes("\\") ? "\\" : "/")))).length : -1);
-    el.append(card(v.roots.length ? v.roots.map((r) => {
-      const n = inFolder(r.path);
-      return h("div", { class: "li" },
-        h("div", { class: "li-t" }, h("b", { class: "mono" }, r.path), h("small", null, ...byxText([r.locked ? "Set by BYX_PROJECTS, so it stays first. Change it where Byx's settings are kept." : "", n >= 0 ? count(n) : ""].filter(Boolean).join(" · ")))),
-        r.locked ? h("span", { class: "set-note" }, "Locked") : h("div", { class: "lg-acts" }, armedButton({ label: "Remove", confirmLabel: "Remove it", onConfirm: () => send("remove-root", r.path, "Removed. Its repos are no longer projects; nothing on disk was touched.") })));
-    }) : [h("div", { class: "li" }, h("div", { class: "li-t" }, h("b", null, "No folders"), h("small", null, "Only the projects you added are listed.")))], { list: true }));
+    untagged.clear();
+    el.append(...(v.roots.length ? rowGrid("roots", v.roots, rootRow, open)
+      : [card([h("div", { class: "li" }, h("div", { class: "li-t" }, h("b", null, "No folders"), h("small", null, "Only the projects you added are listed.")))], { list: true })]));
+    if (v.roots.some((r) => r.locked)) el.append(h("p", { class: "d" }, ...byxText("The locked folder is set by BYX_PROJECTS, so it stays first. Change it where Byx's settings are kept.")));
     const input = h("input", { class: "field mono", type: "text", name: "project-folder", autocomplete: "off", spellcheck: "false", "aria-label": "Folder path", placeholder: "Full path, like ~/code or C:\\Users\\you\\repos" });
     input.value = draft;
     input.addEventListener("input", () => { draft = input.value; });
@@ -63,23 +66,32 @@ export function createProjectFolders({ onProjects = () => {} } = {}) {
     if (note) el.append(h("p", { class: "prov-note" + (noteBad ? " prov-note--bad" : ""), role: "status" }, note));
     const added = v.picked || v.extras || [];
     const gone = projects ? added.filter((p) => !projects.some((x) => norm(x.path) === norm(p))) : [];
-    for (const [title, kind] of [["Git repos", "git"], ["Local folders", "plain"]]) {
+    el.append(h("div", { class: "pgroups" }, ...[["Git repos", "git"], ["Local folders", "plain"]].map(([title, kind]) => {
       const rows = (projects || []).filter((p) => (p.kind === "plain" ? "plain" : "git") === kind);
-      el.append(h("h3", null, title), card(rows.length ? rows.map(projectRow)
-        : [h("div", { class: "li" }, h("div", { class: "li-t" }, h("small", null, "None yet.")))], { list: true }));
-    }
-    if (gone.length) el.append(h("h3", null, "Not found on disk"), card(gone.map((p) => h("div", { class: "li" }, h("div", { class: "li-t" }, h("b", { class: "mono" }, p)),
-      h("div", { class: "lg-acts" }, armedButton({ label: "Remove", confirmLabel: "Remove it", onConfirm: () => send("remove-extra", p, "Removed from the projects.") })))), { list: true }));
+      return h("div", { class: "pgroup" }, h("h3", null, title),
+        ...(rows.length ? rowGrid(kind, rows, listedRow, open) : [card([h("div", { class: "li" }, h("div", { class: "li-t" }, h("small", null, "None yet.")))], { list: true })]));
+    })));
+    if (gone.length) el.append(h("h3", null, "Not found on disk"), ...rowGrid("gone", gone, (p) => projectRow({ path: p, acts: [removeButton(() => send("remove-extra", p, "Removed from the projects."))] }), open));
     el.append(h("h3", null, "Add projects"),
       h("p", { class: "d" }, ...byxText("Folders on this computer that are not projects yet: from the folders above and from your Claude Code and Codex chat history. Byx reads only the folder and time of each chat.")),
       found.el);
   }
-  function projectRow(p) {
+  // a small ghost button, red on hover and focus; it still asks a second press
+  const removeButton = (onConfirm) => h("span", { class: "prow-rm" }, armedButton({ label: "Remove", confirmLabel: "Remove it", variant: "ghost", onConfirm }));
+  function rootRow(r) {
+    const projects = Array.isArray(v.projects) ? v.projects : null;
+    const under = (p) => p.path === r.path || p.path.startsWith(r.path.replace(/[\\/]+$/, "") + (r.path.includes("\\") ? "\\" : "/"));
+    return projectRow({ path: r.path, tag: projects ? count(projects.filter((p) => !p.extra && under(p)).length) : "",
+      acts: [r.locked ? h("span", { class: "set-note" }, "Locked") : removeButton(() => send("remove-root", r.path, "Removed. Its repos are no longer projects; nothing on disk was touched."))] });
+  }
+  function listedRow(p) {
     const remove = () => (p.extra ? send("remove-extra", p.path, "Removed from the projects; the folder itself was not touched.") : hide(p));
-    return h("div", { class: "li" }, h("div", { class: "li-t" }, h("b", null, p.name), h("small", { class: "mono" }, p.path)),
-      h("div", { class: "lg-acts" },
-        p.kind === "plain" ? armedButton({ label: "Turn on Git", confirmLabel: "Run git init here", variant: "ghost", onConfirm: () => send("turn-on-git", p.path, "Git is on. Nothing was committed.") }) : null,
-        armedButton({ label: "Remove", confirmLabel: "Remove it", onConfirm: remove })));
+    const own = projectTag(p);
+    const row = projectRow({ name: p.name, path: p.path, tag: own || projectTag(found.about(p.path)), acts: [
+      p.kind === "plain" ? armedButton({ label: "Turn on Git", confirmLabel: "Run git init here", variant: "ghost", onConfirm: () => send("turn-on-git", p.path, "Git is on. Nothing was committed.") }) : null,
+      removeButton(remove)] });
+    if (!own) untagged.set(p.path, row);
+    return row;
   }
 
   // hide(): the section was left, so the next opening looks on disk again

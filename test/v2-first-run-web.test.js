@@ -176,6 +176,30 @@ test("first run shows both groups and the folded Not added; Add N follows the ti
   assert.ok(text().includes("Skipped."));
 });
 
+test("a project row has one tag: chats and when, else the branch, else the project file; a group shows 8 until Show N more", async (t) => {
+  const F = await load("lib/firstRun.js"), now = Date.parse("2026-06-30T00:00:00Z");
+  assert.equal(F.projectTag({ chats: 12, lastActive: now - 3 * 24 * 3600 * 1000, branch: "main" }, now), "12 chats · 3d ago");
+  assert.equal(F.projectTag({ chats: 0, branch: "main", signals: [".git"] }, now), "main");
+  assert.equal(F.projectTag({ chats: 0, signals: ["package.json", "history"] }, now), "package.json");
+  assert.equal(F.projectTag({ file: "CLAUDE.md" }, now), "CLAUDE.md");
+  assert.equal(F.projectTag(null), "");
+  const { install } = require("./helpers/mini-dom"), restore = install(), real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; restore(); });
+  const many = Array.from({ length: 11 }, (_, i) => ({ name: "app" + i, path: "/w/app" + i, kind: "git", branch: "main", chats: 0, lastActive: Date.now(), listed: true, auto: true, signals: [".git"] }));
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, candidates: many, notAdded: 0, refused: [], lookedIn: [] }) });
+  const { createDiscoverList } = await load("ui/discoverList.js");
+  const list = createDiscoverList({ first: true });
+  list.start(); await new Promise((r) => setTimeout(r, 10));
+  const rows = () => list.el.querySelectorAll("label").length, btn = (s) => [...list.el.querySelectorAll("button")].find((b) => b.textContent === s);
+  assert.equal(rows(), 8);
+  assert.ok(btn("Add 11 projects"), "rows past the first 8 still count");
+  btn("Show 3 more").click();
+  assert.equal(rows(), 11);
+  btn("Show fewer").click();
+  assert.equal(rows(), 8);
+  assert.ok(list.el.textContent.includes("main"));
+});
+
 test("Turn on Git is only in Settings, on local folders, behind a second press; a Server never builds the first-run list", () => {
   assert.ok(!/turn-on-git|Turn on Git/.test(src("ui/discoverList.js") + src("ui/firstRun.js")));
   assert.match(src("ui/settingsProjects.js"), /p\.kind === "plain" \? armedButton\(\{ label: "Turn on Git"/);

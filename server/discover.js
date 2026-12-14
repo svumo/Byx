@@ -154,10 +154,11 @@ function discoverProjects(roots, { homes = [], extras = [], picked = [], hidden 
     let isDir = false; try { isDir = fs.statSync(dir).isDirectory(); } catch { /* gone */ }
     if (!isDir) continue;
     const g = gitDirsOf(dir);
-    listed.set(k, { ...(g ? gitProject(path.basename(dir), dir, g) : plainProject(path.basename(dir), dir)), extra: true });
+    const file = g ? "" : projectSignals(dir)[0];      // its row's tag (Settings › Project folders): a project file's name, nothing opened
+    listed.set(k, { ...(g ? gitProject(path.basename(dir), dir, g) : plainProject(path.basename(dir), dir)), ...(file ? { file } : {}), extra: true });
   }
-  const projects = uniqueNames([...listed.values()].map(({ name, path: dir, branch, repo, kind, worktree, extra }) => ({ name, path: dir, branch, repo, kind, ...(worktree ? { worktree } : {}), ...(extra ? { extra } : {}) }))).sort(byName);
-  const candidates = listOnly ? [] : uniqueNames([...found].map(([k, c]) => ({ name: c.name, path: c.path, kind: c.kind, signals: c.signals, lastActive: c.lastActive || 0, chats: c.chats, listed: listed.has(k), auto: c.auto }))).sort(byName);
+  const projects = uniqueNames([...listed.values()].map(({ name, path: dir, branch, repo, kind, worktree, extra, file }) => ({ name, path: dir, branch, repo, kind, ...(worktree ? { worktree } : {}), ...(extra ? { extra } : {}), ...(file ? { file } : {}) }))).sort(byName);
+  const candidates = listOnly ? [] : uniqueNames([...found].map(([k, c]) => ({ name: c.name, path: c.path, kind: c.kind, ...(c.branch ? { branch: c.branch } : {}), signals: c.signals, lastActive: c.lastActive || 0, chats: c.chats, listed: listed.has(k), auto: c.auto }))).sort(byName);
   return { projects, candidates, notAdded: ctx.notAdded.length, notAddedPaths: ctx.notAdded.slice(0, 200), limitReached, refused: ctx.refused, historySources };
 }
 

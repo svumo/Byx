@@ -4,19 +4,21 @@
 import { h, clear, put } from "../lib/dom.js";
 import { button } from "../components.js";
 import { getJson, postJson } from "../lib/socket.js";
-import { ago } from "../lib/group.js";
-import { groupCandidates, defaultTicks, addLabel, addBody } from "../lib/firstRun.js";
+import { norm } from "../lib/group.js";
+import { groupCandidates, defaultTicks, addLabel, addBody, projectTag } from "../lib/firstRun.js";
+import { projectRow, rowGrid } from "./projectRows.js";
 
 const FOLDERS = "/api/projects/folders";
 const MAC_DOC = "https://github.com/svumo/Byx/blob/main/docs/macos.md";
 const LATER = "You can change this later in Settings › Project folders.";
 
-/** first: the first run (every candidate, the recent ones ticked, Skip for now); else only what is not a project yet. onAdded(answer): after a change. */
-export function createDiscoverList({ first = false, onProjects = () => {}, onAdded = () => {} } = {}) {
+/** first: the first run (every candidate, the recent ones ticked, Skip for now); else only what is not a project yet. onAdded(answer): after a change;
+ *  onLoaded(): after the engine answered (about() then knows each folder's chats). */
+export function createDiscoverList({ first = false, onProjects = () => {}, onAdded = () => {}, onLoaded = () => {} } = {}) {
   let answer = null, ticks = new Set(), seen = new Set(), busy = false, started = false, failed = false;
   let note = "", noteBad = false, finished = "", typing = false, draft = "";
   // ticking changes only the boxes and the Add button: a redraw would lose the list's scroll position and the focus
-  const boxes = new Map();
+  const boxes = new Map(), open = new Set();      // open: the groups shown past their first rows
   let count = () => {};
   const el = h("div", { class: "disc" });
   const shown = () => { const g = groupCandidates(answer); return first ? g : { ...g, git: g.git.filter((c) => !c.listed), plain: g.plain.filter((c) => !c.listed) }; };
@@ -34,7 +36,10 @@ export function createDiscoverList({ first = false, onProjects = () => {}, onAdd
       seen = new Set(rows.map((c) => c.path));
     }
     draw();
+    if (!failed) onLoaded();
   }
+  const candidates = () => { const g = groupCandidates(answer); return [...g.git, ...g.plain]; };
+  const about = (p) => candidates().find((c) => norm(c.path) === norm(p)) || null;
   async function post(body, done) {
     busy = true; note = "Working…"; noteBad = false; draw();
     const r = await postJson(FOLDERS, body);
@@ -56,16 +61,16 @@ export function createDiscoverList({ first = false, onProjects = () => {}, onAdd
     box.checked = ticks.has(c.path);
     boxes.set(c.path, box);
     box.addEventListener("change", () => { if (box.checked) ticks.add(c.path); else ticks.delete(c.path); count(); });
-    const about = [c.path, c.chats ? c.chats + (c.chats === 1 ? " chat" : " chats") : "", ago(c.lastActive)].filter(Boolean).join(" · ");
-    return h("label", { class: "li disc-row" }, box, h("span", { class: "li-t" }, h("b", null, c.name), h("small", { title: about }, about)));
+    return projectRow({ el: "label", lead: box, name: c.name, path: c.path, tag: projectTag(c) });
   }
-  function group(title, rows) {
+  function group(title, rows, under = null) {
     if (!rows.length) return null;
     const all = (on) => () => { for (const c of rows) { if (on) ticks.add(c.path); else ticks.delete(c.path); const b = boxes.get(c.path); if (b) b.checked = on; } count(); };
     return h("div", { class: "disc-group" },
       h("div", { class: "disc-h" }, h("b", null, title + " (" + rows.length + ")"), h("span", { class: "grow" }),
         h("button", { class: "linkbtn", type: "button", onClick: all(true) }, "Tick all"), h("button", { class: "linkbtn", type: "button", onClick: all(false) }, "None")),
-      h("div", { class: "card list disc-list" }, ...rows.map(row)));
+      ...rowGrid(title, rows, row, open),
+      under);
   }
   function folderInput() {
     const input = h("input", { class: "field mono", type: "text", name: "discover-folder", autocomplete: "off", spellcheck: "false", "aria-label": "Another folder to look in", placeholder: "Full path, like ~/code or C:\\Users\\you\\repos" });
@@ -94,9 +99,9 @@ export function createDiscoverList({ first = false, onProjects = () => {}, onAdd
     count = () => { const n = rows.filter((c) => ticks.has(c.path)).length; addBtn.textContent = addLabel(n); addBtn.disabled = busy || !n; };
     count();
     put(el,
-      group("Git repos", g.git),
-      first && g.git.length ? h("p", { class: "disc-p" }, "A repo you leave unticked is hidden from your projects.") : null,
-      group("Local folders", g.plain),
+      rows.length ? h("div", { class: "pgroups" },
+        group("Git repos", g.git, first ? h("p", { class: "disc-p" }, "A repo you leave unticked is hidden from your projects.") : null),
+        group("Local folders", g.plain)) : null,
       rows.length ? null : h("p", { class: "disc-p" }, first ? "No projects found yet. Add another folder to look in." : "Nothing new to add."),
       g.notAdded ? h("details", { class: "disc-not" }, h("summary", null, "Not added (" + g.notAdded + ")"),
         h("p", { class: "disc-p" }, "These folders have no .git and no project file."), ...(answer.notAddedPaths || []).map((p) => h("small", { class: "mono" }, p))) : null,
@@ -110,5 +115,5 @@ export function createDiscoverList({ first = false, onProjects = () => {}, onAdd
 
   draw();
   // start(): looks once, until reset() (the section was left) lets the next opening look again
-  return { el, start() { if (!started) load(); }, reload: load, reset() { started = false; note = ""; typing = false; } };
+  return { el, about, start() { if (!started) load(); }, reload: load, reset() { started = false; note = ""; typing = false; } };
 }
