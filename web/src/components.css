@@ -297,6 +297,11 @@ label.prow { cursor: pointer; }
 .ppk-dot { width: 9px; height: 9px; flex: none; border-radius: 3px; }
 .ppk-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ppk-cur { flex: none; color: var(--accl); font-size: 12px; }
+.ppk-row.ppk-new { color: var(--accl); }      /* after .ppk-row.on, so it keeps the accent when chosen */
+.ppk-new svg { flex: none; }
+.ppk-list[hidden] { display: none; }
+.ppk-m { padding: 0 4px 2px; font-size: 11.5px; color: var(--tx3); }
+.ppk-e { padding: 0 4px 2px; font-size: 12px; color: var(--err); overflow-wrap: anywhere; }
 @media (hover: none) { .ppk-q { height: 44px; font-size: 16px; } .ppk-row { height: 44px; } .ppk-list { max-height: 176px; } .srow { -webkit-touch-callout: none; } }      /* touch: 44px rows, four of them show; 16px stops iOS zooming into the field; no link callout on a long press */
 .ppk-none { padding: 8px; font-size: 12px; color: var(--tx3); }
 

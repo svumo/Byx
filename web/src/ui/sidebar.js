@@ -50,7 +50,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
   const toggles = createSidebarToggles({ q: () => q, redraw });
   const scroll = h("div", { class: "sb-scroll" });
   // What the parts are given: the state they read (q, reorder, the sections on screen) and the actions they call.
-  const sb = { store, layout, setLayout, newChat, refreshLists, openBeside, keepChat, setChatProject, machines, redraw, scroll, toggles, q: () => q, reorder: () => reorder, visibleSecs: () => visibleSecs, archBtn: null, groups: null };
+  const sb = { store, layout, setLayout, newChat, refreshLists, openBeside, keepChat, setChatProject, createProject, machines, redraw, scroll, toggles, q: () => q, reorder: () => reorder, visibleSecs: () => visibleSecs, archBtn: null, groups: null };
   const rows = createSidebarRows(sb);
   sb.archBtn = rows.archBtn;                         // the groups put the same archive box on earlier and archived chats
   const groups = createSidebarGroups(sb);
