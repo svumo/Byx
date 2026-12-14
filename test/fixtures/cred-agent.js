@@ -12,11 +12,13 @@ let name = "TEST_CRED"; try { name = fs.readFileSync(path.join(__dirname, "cred-
 const v = process.env[name];
 fs.writeFileSync(path.join(__dirname, "cred-seen"), v ? crypto.createHash("sha256").update(v).digest("hex") : "none");
 for (const s of ["SIGHUP", "SIGTERM", "SIGINT"]) process.on(s, () => process.exit(0));
-// the value in two writes, so the stream masker has to join it across chunks
+// the value in two writes, so the stream masker has to join it across chunks. With a file "cred-redraw" next to it, a cursor move that ends where it began (back one, on
+// one) goes between them, as a redraw would.
 const half = v ? Math.floor(v.length / 2) : 0;
+const move = fs.existsSync(path.join(__dirname, "cred-redraw")) ? "\x1b[D\x1b[C" : "";
 function print() {
   process.stdout.write("fake agent ready\r\nVALUE=" + (v ? v.slice(0, half) : "none"));
-  setTimeout(() => { process.stdout.write((v ? v.slice(half) : "") + "\r\n> "); ev("SessionStart", { source: at("--resume") ? "resume" : "startup" }); }, 60);
+  setTimeout(() => { process.stdout.write(move + (v ? v.slice(half) : "") + "\r\n> "); ev("SessionStart", { source: at("--resume") ? "resume" : "startup" }); }, 60);
 }
 (function wait() { if (fs.existsSync(path.join(__dirname, "cred-go"))) print(); else setTimeout(wait, 20); })();
 setInterval(() => {}, 1 << 30);

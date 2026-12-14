@@ -35,6 +35,67 @@ test("win32: after stop() the exit does not kill() a second time", () => {
   assert.equal(p.kills, 1); assert.equal(exits.length, 1); assert.equal(exits[0].killed, true);
 });
 
+// Library > Credentials: a redraw (tmux) puts cursor moves in the middle of a loaded value. The real screen emulator, fake timers only.
+const MASK = require("../server/credential-mask");
+const VALUE = "VALUE-9f8e7d6c";
+function redrawRig(t, extra = {}) {
+  MASK._reset(); MASK.add("k", VALUE);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let emit = () => {};
+  const p = { pid: 4242, onData(cb) { emit = cb; }, onExit() {}, write() {}, resize() {}, kill() {} };
+  const r = createPtyRunner({ pty: { spawn: () => p }, platform: "linux", notify() {}, syncPid: () => true, exited() {}, ...extra });
+  const term = { id: "t1", sid: "s1", p: null, pid: null, buf: "", screen: null, killed: false };
+  t.after(() => { if (term.screen) term.screen.dispose(); MASK._reset(); });
+  const screen = () => { t.mock.timers.tick(1); return term.screen.lines().join("\n"); };      // the emulator parses on a timer
+  return { r, term, screen, emit: (d) => emit(d) };
+}
+
+test("credentials: a value split by the hold and then a redraw never shows on the screen Byx reads", (t) => {
+  const { r, term, screen, emit } = redrawRig(t);
+  r.start(term, "claude", [], { cwd: "/", env: {}, label: "Claude Code" });
+  emit(VALUE.slice(0, 3));
+  t.mock.timers.tick(301);
+  assert.ok(!screen().includes(VALUE));
+  emit("\x1b[1;4H" + VALUE.slice(3));
+  const s = screen();
+  assert.ok(!s.includes(VALUE), "not on the screen");
+  assert.ok(s.includes("[credential k]"));
+});
+
+test("credentials: both halves inside the hold, a cursor move between them: the ring buffer holds the label", (t) => {
+  const { r, term, screen, emit } = redrawRig(t);
+  r.start(term, "claude", [], { cwd: "/", env: {}, label: "Claude Code" });
+  emit("x=" + VALUE.slice(0, 7));
+  t.mock.timers.tick(100);
+  emit("\x1b[1;10H" + VALUE.slice(7));
+  t.mock.timers.tick(301);
+  assert.equal(term.buf, "x=[credential k]");
+  assert.ok(!screen().includes(VALUE));
+});
+
+test("win32 (ConPTY): a value split by a cursor hide and a move, CRLF line ends, is masked in the ring buffer and on the screen", (t) => {
+  const { r, term, screen, emit } = redrawRig(t, { platform: "win32" });
+  r.start(term, "claude", [], { cwd: "C:\\", env: {}, label: "Claude Code" });
+  emit("ready\r\nx=" + VALUE.slice(0, 5) + "\x1b[?25l");
+  t.mock.timers.tick(100);
+  emit("\x1b[2;8H" + VALUE.slice(5) + "\x1b[?25h\r\n> ");
+  t.mock.timers.tick(301);
+  assert.ok(!term.buf.includes(VALUE), "not in the ring buffer");
+  assert.ok(term.buf.includes("[credential k]"));
+  const s = screen();
+  assert.ok(!s.includes(VALUE) && s.includes("[credential k]"), "nor on the screen");
+});
+
+test("credentials: the reattach seed is masked the same way", (t) => {
+  const seed = "x=VAL\x1b[1;6H" + VALUE.slice(3);
+  const pty = { pid: 4242, onData() {}, onExit() {}, write() {}, resize() {}, kill() {} };
+  const { r, term, screen } = redrawRig(t, { tmux: { attach: () => pty, capture: () => seed } });
+  r.reattach(term, { name: "byx-t1", cols: 120, rows: 36 });
+  assert.equal(term.buf, "x=[credential k]");
+  const s = screen();
+  assert.ok(s.includes("[credential k]") && !s.includes(VALUE));
+});
+
 for (const platform of ["linux", "darwin"]) {
   test(platform + ": a natural exit never calls kill() (the pid may be reused)", () => {
     const { p, exits } = setup(platform);
