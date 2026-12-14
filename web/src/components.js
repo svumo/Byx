@@ -2,7 +2,7 @@
 import { h } from "./lib/dom.js";
 import { icon } from "./lib/icons.js";
 import { meterLevel } from "./lib/group.js";
-import { createArms } from "./lib/armed.js";
+import { createArms, ARM_MS } from "./lib/armed.js";
 
 /** status: running | idle | needs | failed | stopped */
 export const statusDot = (status, title) => h("span", { class: "dot dot--" + status, title: title || status, role: "img", "aria-label": status });
@@ -362,6 +362,7 @@ function listKeys(el, typeahead) {
 }
 /**
  * Popover menu anchored to an element. items: [{ label, value, hint, dot, selected, disabled }], { title } headings or { note } sentences (not focusable).
+ * icon: a named icon (lib/icons.js) before the label. arm: the words an item shows after a first press; only the second press picks it.
  * A check item ({ check: true | false }) is a menuitemcheckbox with the picker's check mark (.menu-ck); with keep it stays open and flips in place (item.check
  * is the new state when onPick runs), so several can be changed in one go.
  * onPick(item) runs after the menu closes (or, for a keep item, after it flips). Arrows, Home/End and Enter move and pick; Escape closes and gives focus back to the anchor.
@@ -373,13 +374,19 @@ export function menu(anchor, items, onPick, { at } = {}) {
     if (it.title) { el.append(h("div", { class: "menu-title" }, it.title)); continue; }
     if (it.note) { el.append(h("div", { class: "menu-note" }, it.note)); continue; }
     const isCk = typeof it.check === "boolean", ck = isCk ? h("span", { class: "menu-ck", "aria-hidden": "true" }, it.check ? icon("check", 14) : null) : null;
+    const label = h("span", { class: "menu-l" }, it.label), arms = it.arm ? createArms() : null;
     const b = h("button", { type: "button", role: isCk ? "menuitemcheckbox" : "menuitem", class: it.cls || null, "aria-checked": isCk ? String(it.check) : null, "aria-selected": it.selected ? "true" : null, disabled: it.disabled ? true : null,
       onClick: () => {
         if (it.disabled) return;
+        if (it.arm && !arms.armed("x")) {      // two presses (lib/armed.js): the first only arms it, the menu stays
+          arms.arm("x"); b.classList.add("menu-armed"); label.textContent = it.arm;
+          setTimeout(() => { if (!arms.armed("x")) { b.classList.remove("menu-armed"); label.textContent = it.label; } }, ARM_MS + 50);
+          return;
+        }
         if (isCk && it.keep) { it.check = !it.check; b.setAttribute("aria-checked", String(it.check)); ck.textContent = ""; if (it.check) ck.append(icon("check", 14)); onPick(it); return; }
         closeMenu(true); onPick(it);
       } },
-      ck, it.dot ? h("span", { class: "dot", style: { background: it.dot } }) : null, h("span", { class: "menu-l" }, it.label), it.hint ? h("small", null, it.hint) : null);
+      ck, it.icon ? icon(it.icon, 15) : null, it.dot ? h("span", { class: "dot", style: { background: it.dot } }) : null, label, it.hint ? h("small", null, it.hint) : null);
     el.append(b);
   }
   float(anchor, el, { keys: listKeys(el, false), at });

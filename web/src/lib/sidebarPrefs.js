@@ -158,7 +158,7 @@ export function colorFor(map, projects, pathOrName) {
 // ---- The redesign's sidebar rules (spec 6.1, 5.6.1): fold per section, the Link card, the search shortcut, the Machines home row.
 
 /** Which sections start folded when the person has not chosen: Earlier chats and Archived are folded until opened, the rest open. */
-export const FOLD_DEFAULT = Object.freeze({ servers: false, recent: false, projects: false, earlier: true, archive: true });
+export const FOLD_DEFAULT = Object.freeze({ servers: false, recent: false, spaces: false, projects: false, earlier: true, archive: true });
 /**
  * The folded sections, from what this browser kept (CLOSED_KEY). Today's value is a map { id: true | false } of the person's choices; the older one was a list of
  * folded ids (SSH hosts, Projects). legacyEarlierOpen: the old "byx.v2.earlierOpen" flag ("1" = open), used when Earlier chats has no choice in the map.
