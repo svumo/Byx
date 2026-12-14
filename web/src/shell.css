@@ -11,8 +11,9 @@ button, input, textarea { font-family: inherit; }
 .empty-note { color: var(--tx3); font-size: 13px; line-height: 1.5; padding: 6px 8px; }
 
 /* The layout widths do not inherit (owner report 2026-11-30, a laggy sidebar drag with four split windows): a drag changes them on .app every frame, and an
-   inherited custom property would restyle every element of every window each time. The slide-over panel takes them from .app explicitly. The handles get the
-   widths written onto themselves (ui/resizer.js setWidthVar) and work out their own --panel-eff, the same sums as .app's below. */
+   inherited custom property would restyle every element of every window each time. The handles and the panel get the widths written onto themselves
+   (ui/resizer.js setWidthVar): WebKit does not update a child's `inherit` of a non-inheriting registered property when .app's value changes (macOS, the
+   handles stayed at the old edge). The panel keeps the inherit below as a fallback; the handles work out their own --panel-eff, the same sums as .app's. */
 @property --sidebar-w { syntax: "<length>"; inherits: false; initial-value: 264px; }
 @property --panel-w { syntax: "<length>"; inherits: false; initial-value: 340px; }
 @property --panel-eff { syntax: "<length>"; inherits: false; initial-value: 340px; }

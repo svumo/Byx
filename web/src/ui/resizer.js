@@ -8,12 +8,13 @@ import { perFrame, layoutDrag } from "../lib/frame.js";
 
 const VAR = { sidebar: "--sidebar-w", panel: "--panel-w" };
 
-/** Every write of a layout width goes through here: onto .app, and inline onto each edge handle (its direct .rz children). The widths do not inherit
- *  (shell.css), and a handle that only takes them from .app stayed at the old edge after a drag on macOS. */
+/** Every write of a layout width goes through here: onto .app, and inline onto each edge handle and the details panel (its direct .rz and .panel
+ *  children). The widths do not inherit (shell.css), and WebKit (macOS) does not update a child's `--x: inherit` of such a property when .app's value
+ *  changes: a handle that only took them from .app stayed at the old edge after a drag, and the slide-over panel kept an old width. */
 export function setWidthVar(app, name, px) {
   const v = px + "px";
   app.style.setProperty(name, v);
-  for (const el of app.children) if (el.classList.contains("rz")) el.style.setProperty(name, v);
+  for (const el of app.children) if (el.classList.contains("rz") || el.classList.contains("panel")) el.style.setProperty(name, v);
 }
 
 /** opts: { kind: "sidebar" | "panel", app: the .app element, getWidth(): current width, onCommit(width): save it, onHide(): the sidebar was dragged shut } */

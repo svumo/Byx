@@ -73,17 +73,19 @@ test("the sidebar edge: 20 moves in a frame are one width write, the save happen
   } finally { F.restore(); restore(); }
 });
 
-// Owner report: on macOS the sidebar and panel handles stayed where they were after a drag. They no longer count on inheriting the widths from .app.
-test("both edge handles get the widths inline: a sidebar or panel drag writes them once a frame onto .app and each handle", async () => {
+// Owner report: on macOS the sidebar and panel handles stayed where they were after a drag (WebKit does not update `--x: inherit` of a non-inheriting
+// registered property). The handles and the slide-over panel no longer count on inheriting the widths from .app.
+test("both edge handles and the panel get the widths inline: a sidebar or panel drag writes them once a frame onto .app, each handle and the panel", async () => {
   const restore = dom.install(); const F = frames();
   try {
     const { createResizer } = await lib("ui/resizer.js");
     const app = document.createElement("div");
     const sb = createResizer({ kind: "sidebar", app, getWidth: () => 264, onCommit: () => {} });
     const pn = createResizer({ kind: "panel", app, getWidth: () => 340, onCommit: () => {} });
-    app.append(sb.el, pn.el);
+    const panel = document.createElement("div"); panel.className = "panel";
+    app.append(sb.el, pn.el, panel);
     const writes = new Map();
-    for (const el of [app, sb.el, pn.el]) { writes.set(el, []); el.style.setProperty = (k, v) => writes.get(el).push([k, v]); }
+    for (const el of [app, sb.el, pn.el, panel]) { writes.set(el, []); el.style.setProperty = (k, v) => writes.get(el).push([k, v]); }
     const drag = (rz, from, to) => {
       const ev = (type, x) => rz.el.dispatchEvent(dom.makeEvent(type, { clientX: x, button: 0, pointerId: 1 }));
       ev("pointerdown", from);
@@ -106,7 +108,7 @@ test("the split dividers, the details panel dividers and the terminal refit go t
   assert.doesNotMatch(raw, /new ResizeObserver\(refit\)/, "no refit on every size step");
 });
 
-test("CSS: the layout widths do not inherit, the panel takes them from .app and the handles get their own; transcript rows skip layout out of view during a drag", () => {
+test("CSS: the layout widths do not inherit, the panel keeps the inherit as a fallback and the handles get their own; transcript rows skip layout out of view during a drag", () => {
   const shell = rd("web/src/shell.css"), chat = rd("web/src/chat.css");
   for (const v of ["--sidebar-w", "--panel-w", "--panel-eff"]) assert.match(shell, new RegExp("@property " + v + " \\{[^}]*inherits: false"), v);
   assert.match(shell, /^\.app > \.panel \{ --sidebar-w: inherit; --panel-w: inherit; --panel-eff: inherit; \}/m);
