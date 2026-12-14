@@ -72,6 +72,9 @@ Zoom a chat (Ctrl + - 0 with the pointer or focus on the chat, and Ctrl with the
   compare those paths without case, Linux with it. `~/Library`, `~/Music`, `~/Pictures` and `~/Movies` are never walked. A folder the system refuses to
   open (macOS privacy rules, TCC) is named with its error code on the first run and in Settings, not shown as having no projects.
 
+- **Browse… for a project folder.** Byx Desktop opens the system's own folder dialog: File Explorer's on Windows, Finder's on macOS, a GTK dialog on
+  Linux. A console in a browser has no dialog for the Server's disk, so it opens Byx's folder sheet (projects, folders recent chats ran in, a path box).
+
 ## The Desktop installers
 
 **Byx Setup** (`Byx-Setup.exe`, `desktop/setup/`) is Windows only: a branded window in front of Byx Desktop's NSIS installer. macOS and Linux keep

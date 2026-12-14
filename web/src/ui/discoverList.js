@@ -7,6 +7,7 @@ import { getJson, postJson } from "../lib/socket.js";
 import { norm } from "../lib/group.js";
 import { groupCandidates, defaultTicks, addLabel, addBody, projectTag } from "../lib/firstRun.js";
 import { projectRow, rowGrid } from "./projectRows.js";
+import { browseButton } from "./browseFolder.js";
 
 const FOLDERS = "/api/projects/folders";
 const MAC_DOC = "https://github.com/svumo/Byx/blob/main/docs/macos.md";
@@ -40,6 +41,8 @@ export function createDiscoverList({ first = false, onProjects = () => {}, onAdd
   }
   const candidates = () => { const g = groupCandidates(answer); return [...g.git, ...g.plain]; };
   const about = (p) => candidates().find((c) => norm(c.path) === norm(p)) || null;
+  // what a Server console's Browse… sheet offers: the listed projects, and the folders recent chats ran in (newest first)
+  const known = () => ({ projects: candidates().filter((c) => c.listed), recent: candidates().filter((c) => c.chats > 0).sort((a, b) => b.lastActive - a.lastActive).map((c) => c.path) });
   async function post(body, done) {
     busy = true; note = "Working…"; noteBad = false; draw();
     const r = await postJson(FOLDERS, body);
@@ -77,7 +80,8 @@ export function createDiscoverList({ first = false, onProjects = () => {}, onAdd
     input.value = draft;
     input.addEventListener("input", () => { draft = input.value; });
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addFolder(); } });
-    return h("div", { class: "disc-add" }, input, button("Look in it", { disabled: busy, onClick: addFolder }));
+    const browse = browseButton({ disabled: busy, known, onPick: (p) => { draft = p; typing = true; addFolder(); }, onError: (m) => { note = m; noteBad = true; draw(); } });
+    return h("div", { class: "disc-add" }, input, browse, button("Look in it", { disabled: busy, onClick: addFolder }));
   }
   function refusedLines() {
     return (answer.refused || []).map((x) => h("p", { class: "prov-note prov-note--bad" }, "Could not look in " + x.path + ": the system refused (" + x.code + ").",
@@ -115,5 +119,5 @@ export function createDiscoverList({ first = false, onProjects = () => {}, onAdd
 
   draw();
   // start(): looks once, until reset() (the section was left) lets the next opening look again
-  return { el, about, start() { if (!started) load(); }, reload: load, reset() { started = false; note = ""; typing = false; } };
+  return { el, about, known, start() { if (!started) load(); }, reload: load, reset() { started = false; note = ""; typing = false; } };
 }

@@ -1,8 +1,8 @@
 // Settings › Project folders: the folders Byx looks for projects in (two levels deep: <folder>/<project> and <folder>/<group>/<project>), the projects as
 // Git repos and Local folders (a local folder has a project file and no .git, and can have Git turned on here, only here), and what is on this computer but
-// not a project yet (ui/discoverList.js, looked for when this section is opened). Server side: project-folders.js and GET / POST /api/projects/folders (server.js). A folder set by BYX_PROJECTS is listed first and locked. There is no native folder dialog in Byx Desktop's shell yet
-// (New chat's "Pick a folder" is an in-app list of the projects), so a folder is added by typing its path; the server checks it (it exists, it is a folder,
-// it is not the disk's root and not ~/Library) and says why in plain words when it refuses. Everything the server sends goes in as text.
+// not a project yet (ui/discoverList.js, looked for when this section is opened). Server side: project-folders.js and GET / POST /api/projects/folders (server.js). A folder set by BYX_PROJECTS is listed first and locked. A folder is added by typing its path or with
+// Browse… (ui/browseFolder.js: the system's folder dialog on Byx Desktop, the folder sheet in a browser); the server checks it either way (it exists, it is
+// a folder, it is not the disk's root and not ~/Library) and says why in plain words when it refuses. Everything the server sends goes in as text.
 import { h, clear } from "../lib/dom.js";
 import { button, armedButton, card } from "../components.js";
 import { getJson, postJson } from "../lib/socket.js";
@@ -11,6 +11,7 @@ import { norm } from "../lib/group.js";
 import { createDiscoverList } from "./discoverList.js";
 import { projectTag } from "../lib/firstRun.js";
 import { projectRow, rowGrid } from "./projectRows.js";
+import { browseButton } from "./browseFolder.js";
 
 const URL_ = "/api/projects/folders";
 
@@ -52,7 +53,6 @@ export function createProjectFolders({ onProjects = () => {} } = {}) {
     if (!v) { el.append(h("p", { class: "d" }, "Loading…")); return; }
     if (v.failed) el.append(h("p", { class: "prov-note prov-note--bad", role: "status" }, "Could not load the folders from the server."));
     const projects = Array.isArray(v.projects) ? v.projects : null;
-    const inFolder = (root) => (projects ? projects.filter((p) => !p.extra && (p.path === root || p.path.startsWith(root.replace(/[\\/]+$/, "") + (root.includes("\\") ? "\\" : "/")))).length : -1);
     untagged.clear();
     el.append(...(v.roots.length ? rowGrid("roots", v.roots, rootRow, open)
       : [card([h("div", { class: "li" }, h("div", { class: "li-t" }, h("b", null, "No folders"), h("small", null, "Only the projects you added are listed.")))], { list: true })]));
@@ -62,7 +62,10 @@ export function createProjectFolders({ onProjects = () => {} } = {}) {
     input.addEventListener("input", () => { draft = input.value; });
     const addIt = () => { if (!busy && draft.trim()) send("add-root", draft.trim(), "Added. Its repos are listed as projects now."); };
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addIt(); } });
-    el.append(h("div", { class: "prov-btns pfs-add" }, input, button("Add folder", { variant: "primary", disabled: busy, onClick: addIt })));
+    // a picked folder is added at once; it goes into the box first, so a refused one stays there with the reason
+    const browse = browseButton({ disabled: busy, onPick: (p) => { draft = p; addIt(); }, onError: (m) => { note = m; noteBad = true; draw(); },
+      known: () => ({ projects: v.projects || [], recent: found.known().recent }) });
+    el.append(h("div", { class: "prov-btns pfs-add" }, input, browse, button("Add folder", { variant: "primary", disabled: busy, onClick: addIt })));
     if (note) el.append(h("p", { class: "prov-note" + (noteBad ? " prov-note--bad" : ""), role: "status" }, note));
     const added = v.picked || v.extras || [];
     const gone = projects ? added.filter((p) => !projects.some((x) => norm(x.path) === norm(p))) : [];

@@ -200,6 +200,18 @@ test("a project row has one tag: chats and when, else the branch, else the proje
   assert.ok(list.el.textContent.includes("main"));
 });
 
+test("Browse…: the system dialog on Desktop, where cancelled adds nothing; the folder sheet in a browser asks for a folder, with no default row", async (t) => {
+  const { folderRows } = await load("ui/folderPicker.js");
+  assert.deepEqual(folderRows({ projects: [{ name: "app", path: "/w/app" }], recent: ["/w/other"], noDefault: true }).map((r) => r.path), ["/w/app", "/w/other"]);
+  assert.equal(folderRows({ projects: [] })[0].name, "Default folder", "New chat's sheet keeps it");
+  const sh = src("lib/shell.js");
+  assert.match(sh, /call\("pick_folder"\)/);
+  const btn = src("ui/browseFolder.js");
+  assert.match(btn, /if \(!hasShell\(\)\) \{ openFolderPicker\(\{ \.\.\.known\(\), title: "Choose a folder", noDefault: true, onPick \}\); return; \}/);
+  assert.match(btn, /if \(p\) onPick\(p\)/, "cancelled does nothing");
+  for (const f of ["ui/settingsProjects.js", "ui/discoverList.js"]) assert.match(src(f), /browseButton\(\{/, f);
+});
+
 test("Turn on Git is only in Settings, on local folders, behind a second press; a Server never builds the first-run list", () => {
   assert.ok(!/turn-on-git|Turn on Git/.test(src("ui/discoverList.js") + src("ui/firstRun.js")));
   assert.match(src("ui/settingsProjects.js"), /p\.kind === "plain" \? armedButton\(\{ label: "Turn on Git"/);

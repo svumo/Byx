@@ -4,7 +4,8 @@
 // running shell, which opens it outside the engine's job object (policy::start_kind, on_second_launch).
 // Closing the window destroys the webview (the app stays in the tray, the engine and chats keep running); Quit stops the engine.
 // Hardening (spec 6): the window shows only the bundled console (navigation lock, no new windows), every IPC message passes the isolation app (desktop/isolation),
-// and it may call only the commands in policy::COMMANDS: open_external (a checked https link in the system browser) and Settings' start at login and Quit.
+// and it may call only the commands in policy::COMMANDS: open_external (a checked https link in the system browser), pick_folder (the OS's folder dialog)
+// and Settings' start at login and Quit.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod device;
 mod engine;
@@ -192,6 +193,18 @@ fn on_second_launch(app: &AppHandle, args: &[String]) {
     }
     let _ = args;
     open_window(app);
+}
+
+/// Browse… next to a folder path (policy::COMMANDS): the OS's own folder dialog, one folder, over the window. Answers the chosen path, None when it was
+/// cancelled; the window passes nothing in, and the engine checks the path like a typed one. Off the main thread: the dialog blocks until it is closed.
+/// The dialog plugin is used from Rust only, so the window gets no dialog:* permission.
+#[tauri::command]
+async fn pick_folder(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        window.dialog().file().set_parent(&window).blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Opens a link in the system browser, after policy::external_url's check (https to a web site only). One of the window's commands (policy::COMMANDS).
@@ -417,6 +430,7 @@ fn main() {
             quit_app,
             window_control,
             open_notify_settings,
+            pick_folder,
             linked::server_links,
             linked::server_link_start,
             linked::server_link_status,

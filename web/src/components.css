@@ -115,8 +115,8 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .disc-p { margin: 0; font: var(--t-small); color: var(--tx2); }
 .disc-h { display: flex; align-items: center; gap: 4px; font: var(--t-small); }
 .disc-h .grow { flex: 1; }
-.disc-add { display: flex; gap: 8px; }
-.disc-add .field { flex: 1; min-width: 0; }
+.disc-add { display: flex; flex-wrap: wrap; gap: 8px; }
+.disc-add .field { flex: 1 1 220px; min-width: 0; }
 .disc-not summary { cursor: pointer; font: var(--t-small); color: var(--tx2); }
 .disc-not small { display: block; color: var(--tx3); overflow-wrap: anywhere; }
 @media (max-width: 899px) { .disc-h .linkbtn, .disc-not summary { min-height: 44px; } }
