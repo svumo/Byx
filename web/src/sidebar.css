@@ -353,6 +353,11 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .sb-filter-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-sec .sb-filter.on { color: var(--tx); }      /* the same plain control in every state: only its label and colour change */
 .sb-sec .sb-filter:hover { background: var(--bg2); }
+/* The Spaces switcher beside it: the same control, and the one that gives way in a narrow sidebar */
+.sb-sec .sb-space { height: 18px; display: inline-flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0; max-width: 120px; margin-left: 2px; }
+.sb-sec .sb-space.on { color: var(--tx); }
+.sb-sec .sb-space:hover { background: var(--bg2); }
+@media (max-width: 899px) { .sb-sec .sb-space { min-height: 44px; min-width: 44px; } }
 .sb-foldall { width: 22px; height: 22px; color: var(--tx3); opacity: 0; }
 .sb-sec:hover .sb-foldall, .sb-sec:focus-within .sb-foldall { opacity: 1; }
 .sb-foldall:hover { color: var(--tx); }

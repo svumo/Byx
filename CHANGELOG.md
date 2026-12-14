@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- Spaces: group chats from any folder, or none. Right-click a chat and choose Move to space, then pick the space by the Chats heading. Deleting a space keeps its chats.
+
 ## [2.0.2] - 2026-12-13
 
 ### Added

@@ -14,6 +14,7 @@ import { isTermId } from "../lib/termData.js";
 import { setDragChat } from "../lib/dragChat.js";
 import { locTag } from "./remoteChat.js";
 import { openProjectPicker } from "./projectPicker.js";
+import { readSpaces, addSpace, moveChat, spaceOf, chatKey, SPACE_NAME_MAX } from "../lib/spaces.js";
 
 /** Chats' one list: the machine tag is the server icon alone, its name in the tooltip, so the title keeps the room (build choice). */
 const oneTag = (loc) => h("span", { class: "loc loc--icon" + (loc.reach ? "" : " loc--off"), title: "On " + loc.name + (loc.reach ? "" : " (not connected)"), "aria-label": "On " + loc.name }, icon("server", 12));
@@ -61,7 +62,7 @@ export function createSidebarRows(sb) {
     row.addEventListener("touchcancel", stopHold, { passive: true });
     return row;
   }
-  /** A chat's menu: Open beside, Keep, Rename, Move to project, Archive (or Restore), Copy session id. */
+  /** A chat's menu: Open beside, Keep, Rename, Move to project, Move to space, Archive (or Restore), Copy session id. */
   function chatMenu(anchor, s, at, { loc, inSplit, st }) {
     const store = sb.store.get(), r = store.route || {}, cur = r.dest === "sessions" ? r.id : "", inPreview = previewOf(store.mux, cur) === s.id;
     const key = termKey(s.id), archived = (sb.layout().archived || []).includes(key), busy = st === "running" || st === "needs";
@@ -71,6 +72,7 @@ export function createSidebarRows(sb) {
       { label: "Keep", value: "keep", disabled: !inPreview, hint: inPreview ? "stop the preview" : "Kept" },
       { label: "Rename", value: "rename" },
       { label: "Move to project", value: "project", disabled: !(sb.setChatProject && isTermId(s.id)), hint: sb.setChatProject && isTermId(s.id) ? "\u25b8" : "On its machine" },
+      { label: "Move to space", value: "space", hint: "\u25b8" },
       archived ? { label: "Restore", value: "restore" } : { label: "Archive", value: "archive", disabled: busy || !!loc, hint: busy ? "Still working" : loc ? "On its machine" : "" },
       { label: "Copy session id", value: "copy", hint: s.sid ? "" : "this chat's id" },
     ], (it) => {
@@ -78,9 +80,28 @@ export function createSidebarRows(sb) {
       else if (it.value === "keep") sb.keepChat && sb.keepChat(s.id);
       else if (it.value === "rename") renameAsk(s);
       else if (it.value === "project") openProjectPicker({ at, projects: store.projects || [], current: s.project || "", title: "Move \u201c" + sessionTitle(s) + "\u201d to", onPick: (name) => sb.setChatProject(s.id, name) });
+      else if (it.value === "space") spaceAsk(anchor, s, at);
       else if (it.value === "archive" || it.value === "restore") sb.setLayout({ archived: setArchived(sb.layout().archived || [], [key], it.value === "archive") });
       else if (it.value === "copy") { try { navigator.clipboard.writeText(sid).catch(() => {}); } catch { /* no clipboard */ } }
     }, { at });
+  }
+  /** "Move to space": the spaces, No space, New space. A Linked Server's chat too: the choice is saved on this engine only. */
+  function spaceAsk(anchor, s, at) {
+    const saved = () => sb.layout().spaces || [], key = chatKey(s), cur = spaceOf(saved(), key);
+    const move = (entries, id) => sb.setLayout({ spaces: moveChat(entries, key, id) });
+    menu(anchor, [{ title: "Move to space" }, ...readSpaces(saved()).spaces.map((x) => ({ label: x.name, value: "s:" + x.id, check: x.id === cur })),
+      { label: "No space", value: "none", check: !cur }, { label: "New space", value: "new" }], (it) => {
+      if (it.value === "new") askSpaceName("New space", "", (name) => { const r = addSpace(saved(), name); if (r.id) move(r.entries, r.id); });
+      else move(saved(), it.value === "none" ? "" : it.value.slice(2));
+    }, { at });
+  }
+  /** The small name box for a new or renamed space (the switcher in ui/sidebar.js uses it too). */
+  function askSpaceName(title, value, onSave) {
+    const input = h("input", { class: "ft-in", type: "text", value, maxlength: String(SPACE_NAME_MAX), "aria-label": "Space name", placeholder: "Space name" });
+    const go = () => { if (!input.value.trim()) return input.focus(); dlg.close(); onSave(input.value); };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
+    const dlg = modal({ title, body: h("div", { class: "ft-ask" }, input), foot: [button("Cancel", { onClick: () => dlg.close() }), button("Save", { variant: "primary", onClick: go })] });
+    setTimeout(() => { input.focus(); input.select(); }, 0);
   }
   function renameAsk(s) {
     const own = s.name || sessionTitle({ ...s, id: "" });
@@ -90,5 +111,5 @@ export function createSidebarRows(sb) {
     const dlg = modal({ title: "Rename chat", body: h("div", { class: "ft-ask" }, input, h("p", { class: "ft-hint" }, "Empty puts back its own name.")), foot: [button("Cancel", { onClick: () => dlg.close() }), button("Save", { variant: "primary", onClick: go })] });
     setTimeout(() => { input.focus(); input.select(); }, 0);
   }
-  return { archBtn, sessionRow };
+  return { archBtn, sessionRow, askSpaceName };
 }

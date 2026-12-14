@@ -257,3 +257,83 @@ test("a chat that needs you draws the amber \"needs you\" in its row, whether it
     assert.equal(by["Remote old"], null, "offline: dimmed, no status word");
   } finally { r.bits.restore(); restore(); }
 });
+
+// ---- Spaces (lib/spaces.js): the switcher by the Chats head, and "Move to space" in a chat's menu ----
+const menuItem = (label) => document.body.querySelectorAll(".menu button").find((b) => b.querySelector(".menu-l").textContent === label);
+const pickFrom = (anchor, label) => { click(anchor); click(menuItem(label)); };
+const rowNames = (el, block) => rowsIn(el, block).map((row) => row.querySelector(".srow-t").textContent).sort();
+const rowNamed = (el, name) => rowsIn(el, "recent").find((row) => row.querySelector(".srow-t").textContent === name);
+const moveTo = (el, name, label) => { rowNamed(el, name).dispatchEvent(dom.makeEvent("contextmenu")); click(menuItem("Move to space")); click(menuItem(label)); };
+
+test("spaces: picking one shows only its chats in Chats and Projects, from any folder or none; All chats brings them back; the pick is kept", async () => {
+  const restore = dom.install();
+  const sessions = [chat(1), chat(2, { cwd: "/w/notes" }), chat(3, { cwd: "" }), chat(4)];
+  const sidebar = { collapsed: [], order: [], spaces: ["s\ta\tClient", "s\tb\tEmpty", "c\tt1\ta", "c\tt2\ta", "c\tt3\ta"] };
+  const r = await build(baseState({ sessions, sidebar }));
+  try {
+    const btn = () => r.el.querySelector(".sb-space");
+    assert.equal(btn().textContent, "All chats"); assert.equal(rowsIn(r.el, "recent").length, 4);
+    pickFrom(btn(), "Client");
+    assert.equal(btn().textContent, "Client");
+    assert.deepEqual(rowNames(r.el, "recent"), ["Chat 1", "Chat 2", "Chat 3"]);
+    assert.deepEqual(rowNames(r.el, "projects"), ["Chat 1", "Chat 2", "Chat 3"]);
+    assert.equal(r.bits.store["byx.v2.sidebar.space"], "a");
+    pickFrom(btn(), "Empty");
+    assert.equal(rowsIn(r.el, "recent").length + rowsIn(r.el, "projects").length, 0);
+    assert.equal(r.el.querySelectorAll(".ph-name").length, 0, "no empty projects in a space");
+    assert.match(r.el.textContent, /No chats in this space yet\. Right click a chat and pick Move to space\./);
+    assert.doesNotMatch(r.el.textContent, /No chats yet\. Start one/);
+    pickFrom(btn(), "All chats");
+    assert.equal(rowsIn(r.el, "recent").length, 4);
+    r.bits.restore();
+    const again = await build(baseState({ sessions, sidebar }), { "byx.v2.sidebar.space": "a" });
+    assert.equal(again.el.querySelector(".sb-space").textContent, "Client", "a new page keeps the pick");
+    again.set(baseState({ sessions, sidebar: { collapsed: [], order: [], spaces: [] } }));
+    assert.equal(again.el.querySelector(".sb-space").textContent, "All chats", "a space that is gone falls back");
+    assert.equal(rowsIn(again.el, "recent").length, 4);
+    again.bits.restore();
+  } finally { restore(); }
+});
+
+test("spaces: Move to space keeps a chat in one space, and a Linked Server's chat saves only through setLayout; the machine filter still applies", async () => {
+  const restore = dom.install();
+  const remote = chat(5, { id: "studio~t5", name: "Far chat", loc: { id: "studio", name: "Studio", reach: true } });
+  const machines = [{ id: "studio", name: "Studio", status: "connected", chats: [] }];
+  const r = await build(baseState({ mode: "desktop", linked: true, switching: true, machines, sessions: [chat(1), remote], sidebar: { collapsed: [], order: [], spaces: ["s\ta\tClient", "s\tb\tOther"] } }));
+  try {
+    moveTo(r.el, "Far chat", "Client");
+    assert.deepEqual(r.layoutCalls, [{ spaces: ["s\ta\tClient", "s\tb\tOther", "c\tstudio/t5\ta"] }]);
+    moveTo(r.el, "Chat 1", "Client"); moveTo(r.el, "Chat 1", "Other");
+    assert.deepEqual(r.layoutCalls.at(-1).spaces.filter((l) => l.startsWith("c\t")), ["c\tstudio/t5\ta", "c\tt1\tb"]);
+    pickFrom(r.el.querySelector(".sb-space"), "Client");
+    assert.deepEqual(rowNames(r.el, "recent"), ["Far chat"]);
+    pickFrom(r.el.querySelector(".sb-filter"), "This computer");
+    assert.equal(rowsIn(r.el, "recent").length, 0, "the machine filter narrows the space further");
+    pickFrom(r.el.querySelector(".sb-filter"), "All");
+    moveTo(r.el, "Far chat", "No space");
+    assert.deepEqual(r.layoutCalls.at(-1).spaces.filter((l) => l.startsWith("c\t")), ["c\tt1\tb"]);
+    assert.ok(r.layoutCalls.every((c) => Object.keys(c).join() === "spaces"), "nothing but this login's spaces is written");
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("spaces: New space, Rename space and Delete space work from the switcher; a new space is not picked, deleting shows every chat again", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1), chat(2)], sidebar: { collapsed: [], order: [], spaces: [] } }));
+  try {
+    const btn = () => r.el.querySelector(".sb-space");
+    const save = (name) => { const input = document.body.querySelector(".ft-in"); input.value = name; dom.key(input, "Enter"); };
+    click(btn()); assert.equal(menuItem("Rename space"), undefined, "nothing picked: no Rename or Delete");
+    click(menuItem("New space")); save("Client");
+    assert.equal(btn().textContent, "All chats"); assert.equal(rowsIn(r.el, "recent").length, 2);
+    moveTo(r.el, "Chat 1", "Client");
+    pickFrom(btn(), "Client"); assert.deepEqual(rowNames(r.el, "recent"), ["Chat 1"]);
+    pickFrom(btn(), "Rename space"); save("Customer");
+    assert.equal(btn().textContent, "Customer"); assert.deepEqual(rowNames(r.el, "recent"), ["Chat 1"]);
+    pickFrom(btn(), "Delete space");
+    const dlg = document.body.querySelector(".ndlg");
+    assert.match(dlg.textContent, /Its chats stay\./);
+    click(dlg.querySelectorAll("button").find((b) => b.textContent === "Delete space"));
+    assert.equal(btn().textContent, "All chats"); assert.equal(rowsIn(r.el, "recent").length, 2);
+    assert.deepEqual(r.layoutCalls.at(-1), { spaces: [] });
+  } finally { r.bits.restore(); restore(); }
+});

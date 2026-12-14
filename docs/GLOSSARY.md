@@ -28,6 +28,10 @@ _Avoid_: Remote, tenant, connection
 A Fleet agent row that belongs to a Linked Server chat. It can be opened from Fleet; Stop and Details stay with this computer's own agents.
 _Avoid_: Remote agent
 
+**Space**:
+A local group of chats on this login, picked in the sidebar to show only those chats. A chat is in one space at most. It is not a folder, a project or a Fleet folder.
+_Avoid_: Workspace, tag, folder
+
 **Local session**:
 A session whose PTY runs on the Byx Desktop's own machine, under that machine's CLI login.
 _Avoid_: Offline session, desktop chat
