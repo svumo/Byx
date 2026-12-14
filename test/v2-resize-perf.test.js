@@ -73,6 +73,31 @@ test("the sidebar edge: 20 moves in a frame are one width write, the save happen
   } finally { F.restore(); restore(); }
 });
 
+// Owner report: on macOS the sidebar and panel handles stayed where they were after a drag. They no longer count on inheriting the widths from .app.
+test("both edge handles get the widths inline: a sidebar or panel drag writes them once a frame onto .app and each handle", async () => {
+  const restore = dom.install(); const F = frames();
+  try {
+    const { createResizer } = await lib("ui/resizer.js");
+    const app = document.createElement("div");
+    const sb = createResizer({ kind: "sidebar", app, getWidth: () => 264, onCommit: () => {} });
+    const pn = createResizer({ kind: "panel", app, getWidth: () => 340, onCommit: () => {} });
+    app.append(sb.el, pn.el);
+    const writes = new Map();
+    for (const el of [app, sb.el, pn.el]) { writes.set(el, []); el.style.setProperty = (k, v) => writes.get(el).push([k, v]); }
+    const drag = (rz, from, to) => {
+      const ev = (type, x) => rz.el.dispatchEvent(dom.makeEvent(type, { clientX: x, button: 0, pointerId: 1 }));
+      ev("pointerdown", from);
+      for (let i = 1; i <= 20; i++) ev("pointermove", from + (to - from) * i / 20);
+      F.frame(); ev("pointerup", to);
+    };
+    drag(sb, 260, 340);
+    for (const [el, w] of writes) assert.deepEqual(w, [["--sidebar-w", "344px"]], el.className || "app");
+    for (const w of writes.values()) w.length = 0;
+    drag(pn, 900, 820);
+    for (const [el, w] of writes) assert.deepEqual(w, [["--panel-w", "420px"]], el.className || "app");
+  } finally { F.restore(); restore(); }
+});
+
 test("the split dividers, the details panel dividers and the terminal refit go through lib/frame.js", () => {
   const mux = rd("web/src/ui/mux.js"), panel = rd("web/src/ui/panel.js"), raw = rd("web/src/ui/termRaw.js");
   assert.match(mux, /const step = perFrame\(/); assert.match(mux, /const up = \(\) => \{ step\.flush\(\);[^\n]*layoutDrag\.end\(\); \};/); assert.match(mux, /layoutDrag\.begin\(\)/);
@@ -81,10 +106,13 @@ test("the split dividers, the details panel dividers and the terminal refit go t
   assert.doesNotMatch(raw, /new ResizeObserver\(refit\)/, "no refit on every size step");
 });
 
-test("CSS: the layout widths do not inherit, the handles and the panel take them from .app; transcript rows skip layout out of view during a drag", () => {
+test("CSS: the layout widths do not inherit, the panel takes them from .app and the handles get their own; transcript rows skip layout out of view during a drag", () => {
   const shell = rd("web/src/shell.css"), chat = rd("web/src/chat.css");
   for (const v of ["--sidebar-w", "--panel-w", "--panel-eff"]) assert.match(shell, new RegExp("@property " + v + " \\{[^}]*inherits: false"), v);
-  assert.match(shell, /\.app > \.rz, \.app > \.panel \{ --sidebar-w: inherit; --panel-w: inherit; --panel-eff: inherit; \}/);
+  assert.match(shell, /^\.app > \.panel \{ --sidebar-w: inherit; --panel-w: inherit; --panel-eff: inherit; \}/m);
+  assert.match(shell, /\.app > \.rz \{ --panel-eff: max\(280px, min\(var\(--panel-w\), calc\(100vw - var\(--sidebar-w\) - 380px\)\)\); \}/);
+  assert.match(shell, /\.app--sb-off > \.rz \{ --panel-eff: max\(280px, min\(var\(--panel-w\), calc\(100vw - 380px\)\)\); \}/);
+  assert.match(rd("web/src/app.js"), /setWidthVar\(app, "--sidebar-w", [^\n]*setWidthVar\(app, "--panel-w", /, "the saved layout reaches the handles too");
   assert.match(chat, /\.log > \* \{[^}]*contain-intrinsic-size: auto 80px/);
   assert.match(chat, /\.app--resizing \.log > \*, \.mux--resizing \.log > \* \{ content-visibility: auto; \}/);
 });

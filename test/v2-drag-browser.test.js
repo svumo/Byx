@@ -119,3 +119,41 @@ test("split view: a chat row drags into the split, a chat tab drags into another
     assert.equal((await wins()).length, 3, "the chat opened in a window of its own");
   } finally { await p.close(); }
 });
+
+// The edge handles: after a drag the grab strip is on the new edge (and only there), so it drags again. edge = where that pane's edge is drawn now.
+const EDGE = { sb: "document.querySelector('.sidebar').getBoundingClientRect().right", pn: "document.querySelector('.panel').getBoundingClientRect().left" };
+const edgeX = async (p, k) => Math.round(await p.ev(EDGE[k]));
+const onHandle = (p, k, x) => p.ev("!!document.elementFromPoint(" + x + ", 450)?.classList.contains('rz--" + k + "')");
+async function dragHandle(p, k, dx) {
+  const from = await edgeX(p, k);
+  assert.ok(await onHandle(p, k, from), k + ": the handle is on the edge at " + from);
+  await p.drag({ x: from, y: 450 }, { x: from + dx, y: 450 });
+  return { from, to: await edgeX(p, k) };
+}
+
+test("sidebar handle: it moves with the edge after a drag, and drags again from there", { skip: SKIP, timeout: 60000 }, async () => {
+  const p = await page("#/new", 1280);
+  try {
+    await p.waitFor("!!document.querySelector('.rz--sb')");
+    const a = await dragHandle(p, "sb", 80);
+    assert.ok(Math.abs(a.to - a.from - 80) <= 2, "80px wider: " + JSON.stringify(a));
+    assert.ok(await onHandle(p, "sb", a.to), "the handle is at the new edge"); assert.ok(!(await onHandle(p, "sb", a.from)), "and not at the old one");
+    const b = await dragHandle(p, "sb", -40);
+    assert.ok(Math.abs(b.to - b.from + 40) <= 2, "dragged again: " + JSON.stringify(b));
+  } finally { await p.close(); }
+});
+
+test("panel handle: the same, unclamped and when a narrow window holds the panel back from its saved width", { skip: SKIP, timeout: 90000 }, async () => {
+  for (const [width, dx] of [[1600, -80], [1150, -300]]) {
+    const p = await page("#/sessions/t4", width);
+    try {
+      await p.waitFor("!!document.querySelector('.panel')?.getBoundingClientRect().width");
+      const a = await dragHandle(p, "pn", dx);
+      assert.ok(a.to < a.from, "wider: " + JSON.stringify(a));
+      if (width === 1150) assert.ok(a.from - a.to < 300, "held back by the window: " + JSON.stringify(a));
+      assert.ok(await onHandle(p, "pn", a.to), "the handle is at the new edge"); assert.ok(!(await onHandle(p, "pn", a.from)), "and not at the old one");
+      const b = await dragHandle(p, "pn", 40);
+      assert.ok(Math.abs(b.to - b.from - 40) <= 2, "dragged again: " + JSON.stringify(b));
+    } finally { await p.close(); }
+  }
+});

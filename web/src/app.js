@@ -20,7 +20,7 @@ import { cleanEarlierChats, EARLIER_ROUTE } from "./lib/earlierChats.js";
 import { loadAccent, saveAccent, applyAccent } from "./lib/accent.js";
 import * as Theme from "./lib/theme.js";
 import { readLayout, sectionOrder } from "./lib/layout.js";
-import { createResizer } from "./ui/resizer.js";
+import { createResizer, setWidthVar } from "./ui/resizer.js";
 import { createSidebar } from "./ui/sidebar.js";
 import { createEarlierChatView } from "./ui/earlierChat.js";
 import { createSyncedChatView } from "./ui/syncedChat.js";
@@ -447,7 +447,7 @@ export function start(root) {
     const sheetOn = sheet && !!tpanel && narrowPanel.matches;
     app.classList.toggle("app--panel", showPanel); app.classList.toggle("app--sheet", sheetOn);
     const lay = readLayout(st.sidebar);
-    app.style.setProperty("--sidebar-w", lay.width + "px"); app.style.setProperty("--panel-w", lay.panelWidth + "px");
+    setWidthVar(app, "--sidebar-w", lay.width); setWidthVar(app, "--panel-w", lay.panelWidth);
     app.classList.toggle("app--sb-off", lay.hidden); rzSidebar.set(lay.width); rzPanel.set(lay.panelWidth);
     if (showPanel || sheetOn) { if (rp) rpanel.draw(rp.st, rp.session, rp.td); else panel.draw(st, tpanel.session, tpanel); }
     const tsum = key === "term" || key === "mux" ? st.v2terms.find((t) => t.id === r.id) : null;
