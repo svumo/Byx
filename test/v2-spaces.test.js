@@ -81,3 +81,12 @@ test("the saved list never passes the settings store's limit: the oldest placed 
   assert.equal(S.spaceOf(out, "t3099"), id); assert.equal(S.spaceOf(out, "t0"), "");
   assert.equal(require("../v2/settings").validate({ sidebar: { spaces: out } }).ok, true);
 });
+
+test("spaces and Fleet's folders never mix: each reader ignores the other's entries", async () => {
+  const S = await load();
+  const T = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "fleetTree.js")).href);
+  const fleet = T.writeTree([{ kind: "folder", id: "f1", parent: "", name: "Lab" }, { kind: "item", key: "srv:studio", parent: "f1" }]);
+  const spaces = S.addSpace([], "Client").entries;
+  assert.deepEqual(S.readSpaces(fleet), { spaces: [], chatSpace: new Map() }, "a Fleet folder is not a space");
+  assert.deepEqual(T.readTree(spaces).filter((e) => e.kind === "folder"), [], "a space is not a Fleet folder");
+});

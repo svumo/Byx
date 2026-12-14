@@ -395,3 +395,15 @@ test("spaces: Move to space keeps a chat in one space, a Linked Server's chat sa
     assert.ok(r.layoutCalls.every((c) => Object.keys(c).join() === "spaces"), "nothing but this login's spaces is written");
   } finally { r.bits.restore(); restore(); }
 });
+
+test("spaces: Fleet's folders never show as spaces, and placing a chat never writes Fleet's tree or its shared copy", async () => {
+  const restore = dom.install();
+  const fleet = ["f\tf1\t\tLab", "i\tsrv:studio\tf1"];
+  const r = await build(baseState({ sessions: [chat(1)], sidebar: { collapsed: [], order: [], machineTree: fleet, fleetTree: fleet, spaces: ["s\ta\tClient"] } }));
+  try {
+    assert.deepEqual(spaceRows(r.el).map((x) => x.querySelector(".ph-t").textContent), ["Client"]);
+    assert.doesNotMatch(r.el.querySelector(".sb-block--spaces").textContent, /Lab/);
+    moveTo(r.el, "Chat 1", "Client");
+    assert.deepEqual(r.layoutCalls, [{ spaces: ["s\ta\tClient", "c\tt1\ta"] }]);
+  } finally { r.bits.restore(); restore(); }
+});
