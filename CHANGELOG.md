@@ -4,6 +4,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-14
+
 ### Added
 - Local folders can be projects: a folder with a project file (`package.json`, `CLAUDE.md` and the like) but no git.
 - Byx Desktop's first run shows the projects on this computer, from your project folders and from your Claude Code and Codex chat history, with the ones used in the last 30 days ticked.
@@ -12,6 +14,11 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Projects are one line each, in cards that use the width of the window; a long group shows 8 until you ask for more.
 - Spaces: your own groups of chats, from any folder or none, in a sidebar section of their own. Press + to make one, then right-click a chat and choose Move to space. Deleting a space keeps its chats. The machine choices by Chats now have icons.
 - Move to project starts with "+ New project". Pick it, or type a name no project has and press Enter, name it, and the chat moves into the new project.
+
+### Fixed
+- The Projects count in the sidebar counts every project listed, not only those with chats, so a fresh install no longer shows 0.
+- "Close it and take over" in Fleet keeps its red when you hover it in dark mode, instead of turning black on black.
+- On macOS, the sidebar and panel resize handles move with the edge after a drag, so you grab them where the edge is.
 
 ### Security
 - A loaded credential stays hidden when the terminal redraws in the middle of it. See [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md#a-credential-split-by-a-redraw) for the one case that can still show in the Terminal tab.
