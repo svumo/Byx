@@ -11,9 +11,9 @@ const NO_LIMIT = { folders: Infinity, ms: Infinity };
 const scanRoots = (roots, { skip = [], home = os.homedir(), extras = [] } = {}) => discoverProjects(roots || [], { skip, home, extras: extras || [], budget: NO_LIMIT, listOnly: true }).projects;
 const scanProjects = (root, o = {}) => scanRoots([root], { skip: o.skip, home: o.home });
 
-// `git init -b main` in a folder, with the scrubbed environment. -> { ok } | { ok: false, error }
-function gitInit(dir) {
-  const r = spawnSync("git", ["init", "-b", "main"], { cwd: dir, encoding: "utf8", windowsHide: true, timeout: 15000, env: scrubEnv(process.env) });
+// `git init -b main` in a folder, with the scrubbed environment. -> { ok } | { ok: false, error }. run: spawnSync (a test passes its own to see the env).
+function gitInit(dir, run = spawnSync) {
+  const r = run("git", ["init", "-b", "main"], { cwd: dir, encoding: "utf8", windowsHide: true, timeout: 15000, env: scrubEnv(process.env) });
   return r.status === 0 ? { ok: true } : { ok: false, error: "git init failed: " + String(r.stderr || r.error || "").trim().slice(0, 160) };
 }
 

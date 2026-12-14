@@ -96,6 +96,20 @@ test("turn on Git: only a listed local folder; runs git init -b main there and w
   assert.match(F.turnOnGit(dir, { listed }).error, /already has git/);
 });
 
+test("git init (Turn on Git and the sidebar '+') runs with the scrubbed environment: no BYX_ or TAILSCALE_ setting reaches git", (t) => {
+  const { gitInit } = require("../server/projects");
+  const seen = [];
+  process.env.BYX_TEST_SECRET = "x"; process.env.TAILSCALE_TEST_KEY = "y";
+  t.after(() => { delete process.env.BYX_TEST_SECRET; delete process.env.TAILSCALE_TEST_KEY; });
+  assert.deepEqual(gitInit("/nowhere", (cmd, args, o) => { seen.push({ cmd, args, o }); return { status: 0 }; }), { ok: true });
+  assert.equal(seen[0].cmd, "git");
+  assert.deepEqual(seen[0].args, ["init", "-b", "main"]);
+  assert.equal(seen[0].o.cwd, "/nowhere");
+  assert.equal(seen[0].o.env.BYX_TEST_SECRET, undefined);
+  assert.equal(seen[0].o.env.TAILSCALE_TEST_KEY, undefined);
+  assert.equal(seen[0].o.env.PATH ?? seen[0].o.env.Path, process.env.PATH ?? process.env.Path, "PATH still reaches git");
+});
+
 test("a chat can start in a listed local folder; a worktree there is refused as not_git", async (t) => {
   const { allowedFolder, createCreate } = require("../src/terminals/bridge/create.ts");
   const home = tmp(t, "pf-chat-"), dir = path.join(home, "code", "notes"); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, "CLAUDE.md"), "");
