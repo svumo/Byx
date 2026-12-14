@@ -77,7 +77,7 @@ export function createSidebarRows(sb) {
       if (it.value === "beside") sb.openBeside(s.id);
       else if (it.value === "keep") sb.keepChat && sb.keepChat(s.id);
       else if (it.value === "rename") renameAsk(s);
-      else if (it.value === "project") openProjectPicker({ at, projects: store.projects || [], current: s.project || "", title: "Move \u201c" + sessionTitle(s) + "\u201d to", onPick: (name) => sb.setChatProject(s.id, name) });
+      else if (it.value === "project") openProjectPicker({ at, projects: store.projects || [], current: s.project || "", title: "Move \u201c" + sessionTitle(s) + "\u201d to", onPick: (name) => sb.setChatProject(s.id, name), onCreate: sb.createProject });
       else if (it.value === "archive" || it.value === "restore") sb.setLayout({ archived: setArchived(sb.layout().archived || [], [key], it.value === "archive") });
       else if (it.value === "copy") { try { navigator.clipboard.writeText(sid).catch(() => {}); } catch { /* no clipboard */ } }
     }, { at });
