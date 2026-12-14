@@ -20,6 +20,8 @@ Keep your repos somewhere else. Byx looks for its projects folder in this order:
 
 If a repo must stay under `~/Documents`, give the node binary only **Files and Folders, Documents** in System Settings, Privacy and Security. **Never give `node` Full Disk Access**: it would cover every node script on the Mac. The nodejs.org builds are signed and notarized, so the grant survives a Node update.
 
+If Byx is refused a project folder, the list of projects on the first run and in Settings › Project folders names the folder and the code (`EPERM` or `EACCES`) instead of showing no projects. Allow it as above, or move the repos, then press **Look again**.
+
 The agents ask for things of their own too (Documents, Desktop, network volumes, Contacts). Those prompts appear on the Mac's screen, not in Byx, and can name `claude` or a tool rather than `node`. A chat waiting on one looks busy or stalled. Approve them once at the console.
 
 ## 2. Get Byx

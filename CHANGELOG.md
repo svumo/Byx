@@ -4,6 +4,11 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- Local folders can be projects: a folder with a project file (`package.json`, `CLAUDE.md` and the like) but no git.
+- Byx Desktop's first run shows the projects on this computer, from your project folders and from your Claude Code and Codex chat history, with the ones used in the last 30 days ticked.
+- Settings › Project folders lists Git repos and Local folders apart, offers what else it finds, and can turn on Git for a local folder.
+
 ## [2.0.2] - 2026-12-13
 
 ### Added

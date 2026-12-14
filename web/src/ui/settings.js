@@ -65,7 +65,7 @@ export function createSettings({ getAccent, onAccent, getTheme = () => "dark", o
   const SECTIONS = {
     general: { el: generalEl, update(st) { general.update(st); if (ptabs) ptabs.update(); if (Date.now() - lastApp > 4000) { lastApp = Date.now(); general.refresh(); } } },
     accounts: { el: logins.el, update() { logins.update(); } },
-    projects: { el: folders.el, update() { folders.update(); } },
+    projects: { el: folders.el, update() { folders.update(); }, hide() { folders.hide(); } },
     shared: { el: shared.el, update() { shared.update(); } },
     providers: { el: providers.el, update() { providers.update(); } },
     notify: { el: notify.el, update() { if (Date.now() - lastNotify > 4000) { lastNotify = Date.now(); notify.refresh(true); } } },      // checked at most every 4 s

@@ -1,6 +1,6 @@
 // "Choose where to work" (spec 6.2, concept folderSheet / ov=folder): search, the default (home) folder, the projects the server found (GET /api/projects),
 // folders your recent chats used, and a box for any other path. There is no folder-browse endpoint yet, so browsing is stubbed out; typing a path works.
-// New chat (projectsOnly) with onAdd: a typed path is offered as "Add as a project". The server remembers it as an extra project when it is a git repo
+// New chat (projectsOnly) with onAdd: a typed path is offered as "Add as a project". The server remembers it when it has .git or a project file
 // (Settings › Project folders, POST /api/projects/folders add-extra), and only then is it picked; a refusal shows under the list and the sheet stays open.
 // Keyboard: the arrows move the choice through the list (from the search box or a row), Enter uses the chosen folder, Esc closes (the sheet's own layer).
 import { h } from "../lib/dom.js";
@@ -26,7 +26,7 @@ export function folderRows({ projects = [], recent = [], projectsOnly = false, a
     .forEach((p, i) => out.push({ section: i ? "" : "Projects", path: p.path, name: p.name, sub: p.path + (p.branch ? "  ·  " + p.branch : ""), kind: "project" }));
   others.filter((c) => !low || c.toLowerCase().includes(low)).forEach((c, i) => out.push({ section: i ? "" : "Recent folders", path: c, name: baseName(c) || c, sub: c, kind: "other" }));
   if (!projectsOnly && typed && PATH.test(typed)) out.push({ section: "Other", path: typed, name: baseName(typed) || typed, sub: typed, kind: "other" });
-  if (projectsOnly && addable && typed && PATH.test(typed) && !known.has(norm(typed))) out.push({ section: "Other", path: typed, name: "Add " + (baseName(typed) || typed) + " as a project", sub: typed + "  ·  a git repo outside your project folders", kind: "add" });
+  if (projectsOnly && addable && typed && PATH.test(typed) && !known.has(norm(typed))) out.push({ section: "Other", path: typed, name: "Add " + (baseName(typed) || typed) + " as a project", sub: typed + "  ·  a project outside your project folders", kind: "add" });
   return out;
 }
 
@@ -39,12 +39,12 @@ export function moveChoice(at, len, key) {
   return key === "ArrowDown" ? Math.min(len - 1, at + 1) : key === "ArrowUp" ? Math.max(0, at - 1) : at;
 }
 
-// onAdd(path) -> Promise<{ ok, path?, error? }> (New chat): makes a typed repo path a project; on ok the sheet closes and picks the path it answers with.
+// onAdd(path) -> Promise<{ ok, path?, error? }> (New chat): makes a typed folder path a project; on ok the sheet closes and picks the path it answers with.
 export function openFolderPicker({ projects, recent, current, onPick, projectsOnly = false, onAdd = null }) {
   let picked = current || "", rows = [], adding = false;
   const addable = projectsOnly && typeof onAdd === "function";
   const err = h("p", { class: "fp-note fp-err", role: "status", hidden: true });
-  const search = h("input", { class: "field fp-q", type: "search", name: "folder", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false", placeholder: projectsOnly ? (addable ? "Search projects, or type a repo's path to add it" : "Search projects") : "Search projects, or type a folder path", "aria-label": projectsOnly ? "Search projects" : "Search projects or type a path" });
+  const search = h("input", { class: "field fp-q", type: "search", name: "folder", autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false", placeholder: projectsOnly ? (addable ? "Search projects, or type a folder's path to add it" : "Search projects") : "Search projects, or type a folder path", "aria-label": projectsOnly ? "Search projects" : "Search projects or type a path" });
   const list = h("div", { class: "fpl", role: "listbox", "aria-label": "Folders" });
   const useBtn = button("Use this folder", { variant: "primary" });
 
@@ -62,7 +62,7 @@ export function openFolderPicker({ projects, recent, current, onPick, projectsOn
     const addRow = rows.find((r) => r.kind === "add");
     if (addRow && !rows.some((r) => norm(r.path) === norm(picked))) picked = addRow.path;      // a typed repo path that hides the chosen row: Add is the choice
     for (const r of rows) { if (r.section) list.append(h("div", { class: "fph", role: "presentation" }, r.section)); list.append(row(r)); }
-    if (!rows.length && q) list.append(h("div", { class: "empty-note" }, projectsOnly ? "No project matches. Terminals start in the default folder or in one of the projects." + (addable ? " Type the full path of a git repo to add it as a project." : "") : "No match. Type a full path (like C:\\Users\\you\\projects\\app) to use any folder."));
+    if (!rows.length && q) list.append(h("div", { class: "empty-note" }, projectsOnly ? "No project matches. Terminals start in the default folder or in one of the projects." + (addable ? " Type the full path of a project folder to add it as a project." : "") : "No match. Type a full path (like C:\\Users\\you\\projects\\app) to use any folder."));
     if (rows.length && !rows.some((r) => norm(r.path) === norm(picked))) { const first = list.querySelector(".fpr"); if (first) first.setAttribute("tabindex", "0"); }
     const adds = addable && rows.some((r) => r.kind === "add" && norm(r.path) === norm(picked));
     useBtn.textContent = adds ? "Add and use" : picked ? "Use " + (baseName(picked) || "folder") : "Use default folder";

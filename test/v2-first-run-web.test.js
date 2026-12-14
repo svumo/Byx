@@ -139,6 +139,49 @@ test("openExternal and linksOutside: only Desktop's shell command, only a safe l
 
 // Seen in the real window (B24): Element.append writes a null argument as the text "null", so the panel showed "null" under its heading once the
 // cards had loaded. Every part of the panel that may be absent is filtered out before the append.
+test("projects on this computer: split by kind, recent ones ticked, the button counts the ticks, unticked repos are hidden only on the first run", async () => {
+  const F = await load("lib/firstRun.js"), now = Date.parse("2026-06-30T00:00:00Z"), day = 24 * 3600 * 1000;
+  const c = (path, kind, days, more = {}) => ({ path, name: path, kind, lastActive: days == null ? 0 : now - days * day, chats: 0, listed: kind === "git", auto: kind === "git", ...more });
+  const answer = { ok: true, candidates: [c("/a", "git", 1), c("/b", "git", 90), c("/c", "plain", 30), c("/d", "plain", 31), c("/e", "plain", null)], notAdded: 4 };
+  const g = F.groupCandidates(answer);
+  assert.deepEqual([g.git.map((x) => x.path), g.plain.map((x) => x.path), g.notAdded], [["/a", "/b"], ["/c", "/d", "/e"], 4]);
+  assert.deepEqual(F.groupCandidates(null), { git: [], plain: [], notAdded: 0 });
+  const ticks = F.defaultTicks(answer.candidates, now);
+  assert.deepEqual([...ticks], ["/a", "/c"]);
+  assert.equal(F.addLabel(ticks.size), "Add 2 projects");
+  assert.equal(F.addLabel(1), "Add 1 project");
+  assert.deepEqual(F.addBody(answer.candidates, ticks, true), { op: "add-many", paths: ["/a", "/c"], hide: ["/b"] });
+  assert.deepEqual(F.addBody(answer.candidates, ticks, false), { op: "add-many", paths: ["/a", "/c"], hide: [] });
+});
+
+test("first run shows both groups and the folded Not added; Add N follows the ticks; Skip for now adds nothing", async (t) => {
+  const { install } = require("./helpers/mini-dom");
+  const restore = install(), posts = [], real = globalThis.fetch, { makeEvent } = require("./helpers/mini-dom");
+  t.after(() => { globalThis.fetch = real; restore(); });
+  const cand = (name, kind, lastActive) => ({ name, path: "/w/" + name, kind, lastActive, chats: 0, listed: kind === "git", auto: kind === "git", signals: [] });
+  const answer = { ok: true, candidates: [cand("app", "git", Date.now()), cand("notes", "plain", 1)], notAdded: 1, notAddedPaths: ["/w/empty"], limitReached: true, refused: [{ path: "/w/no", code: "EPERM" }], lookedIn: ["/w", "Claude Code history"], mac: true };
+  globalThis.fetch = async (url, o) => { if (o && o.method === "POST") posts.push(JSON.parse(o.body)); return { ok: true, status: 200, json: async () => (o && o.method === "POST" ? { ok: true, projects: [] } : answer) }; };
+  const { createDiscoverList } = await load("ui/discoverList.js");
+  const tick = () => new Promise((r) => setTimeout(r, 10));
+  const list = createDiscoverList({ first: true });
+  list.start(); await tick();
+  const text = () => list.el.textContent, buttons = () => [...list.el.querySelectorAll("button")], btn = (s) => buttons().find((b) => b.textContent === s);
+  for (const s of ["Looked in", "Claude Code history", "Git repos (1)", "Local folders (1)", "Not added (1)", "Scan limit reached", "EPERM", "How to allow it on macOS", "Settings › Project folders"]) assert.ok(text().includes(s), s);
+  assert.ok(!text().includes("\u2014"), "no em dashes");
+  assert.ok(btn("Add 1 project"));
+  const boxes = list.el.querySelectorAll("input"); boxes[1].checked = true; boxes[1].dispatchEvent(makeEvent("change"));
+  assert.ok(btn("Add 2 projects"));
+  btn("Skip for now").click(); await tick();
+  assert.deepEqual(posts, []);
+  assert.ok(text().includes("Skipped."));
+});
+
+test("Turn on Git is only in Settings, on local folders, behind a second press; a Server never builds the first-run list", () => {
+  assert.ok(!/turn-on-git|Turn on Git/.test(src("ui/discoverList.js") + src("ui/firstRun.js")));
+  assert.match(src("ui/settingsProjects.js"), /p\.kind === "plain" \? armedButton\(\{ label: "Turn on Git"/);
+  assert.match(src("ui/firstRun.js"), /if \(!short\) projects\.start\(\);/);
+});
+
 test("the first-run panel never appends a bare null (it would show as the text \"null\")", () => {
   const draw = /function draw\(\) \{([\s\S]*?)\r?\n  \}\r?\n/.exec(src("ui/firstRun.js"));
   assert.ok(draw, "draw() in ui/firstRun.js");
