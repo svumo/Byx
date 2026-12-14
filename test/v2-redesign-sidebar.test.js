@@ -90,6 +90,17 @@ test("fold: each section folds from its head (aria-expanded, a count bubble), th
   } finally { restore(); }
 });
 
+test("Projects' count bubble counts every project listed, not only those with chats (a fresh install showed 0 next to its projects)", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [] }));
+  try {
+    click(r.el.querySelector(".sb-sec--projects .sec-toggle"));
+    assert.equal(r.el.querySelector(".sb-sec--projects .shc").textContent, "2", "no chats yet: both projects counted");
+    r.set(baseState({ sessions: [chat(1)], sidebar: { collapsed: [], order: [] } }));
+    assert.equal(r.el.querySelector(".sb-sec--projects .shc").textContent, "2", "one with a chat, one without: still 2");
+  } finally { r.bits.restore(); restore(); }
+});
+
 test("cut-offs: Chats shows the 8 newest with \"Show N more\", each project its first 3 with \"N more\" (the chat on screen and one that needs you never hide)", async () => {
   const G = await lib("lib/group.js");
   assert.equal(G.RECENT_MAX, 8); assert.equal(G.PROJECT_MAX, 3);

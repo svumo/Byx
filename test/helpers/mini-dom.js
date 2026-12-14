@@ -34,6 +34,7 @@ class Elem {
   get id() { return this.attributes.get("id") || ""; }
   get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
   get firstChild() { return this.childNodes[0] || null; }
+  get lastChild() { return this.childNodes[this.childNodes.length - 1] || null; }
   get hidden() { return this.attributes.has("hidden"); }
   set hidden(v) { if (v) this.attributes.set("hidden", ""); else this.attributes.delete("hidden"); }
   setAttribute(k, v) { if (k === "disabled") this.disabled = true; this.attributes.set(String(k), String(v)); }

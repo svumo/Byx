@@ -169,8 +169,8 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
       const m = filterGroups(liveOn ? filterLive(groupSessions(mine, projs)) : groupSessions(mine, projs), q);
       return { g, model: m, heads: g.local ? applyOrder(projectItems(m), lay.order) : projectItems(m), keys: g.local ? applyOrder(projectItems(groupSessions(mine, projs)), lay.order).map((i) => i.key) : null };
     });
-    const withChats = (x) => x.heads.filter((g) => g.sessions.length).length + x.model.others.length;
-    pj.append(groups.dragSection(h("div", { class: "sb-sec sb-sec--projects" }, toggles.secToggle("projects", "Projects", projSecs.reduce((n, x) => n + withChats(x), 0)),
+    const listed = (x) => x.heads.length + x.model.others.length;      // every project listed, with chats or not (counting only those with chats showed 0 on a fresh install)
+    pj.append(groups.dragSection(h("div", { class: "sb-sec sb-sec--projects" }, toggles.secToggle("projects", "Projects", projSecs.reduce((n, x) => n + listed(x), 0)),
       h("span", { class: "sb-sec-tools" },
         reorder ? groups.secMove("projects", "Projects") : h("button", { class: "sb-add sb-live" + (liveOnly ? " on" : ""), type: "button", "aria-pressed": String(liveOnly), title: liveOnly ? "Showing live chats only. Show all chats" : "Show only live chats and their projects", onClick: () => toggles.setLiveOnly(!liveOnly) }, "Live only"),
         h("button", { class: "sb-add sb-reorder" + (reorder ? " on" : ""), type: "button", "aria-pressed": String(reorder), title: "Move projects and sections up and down (with a mouse, drag them)", onClick: () => { reorder = !reorder; draw(store.get()); } }, reorder ? "Done" : "Reorder"),
@@ -193,12 +193,12 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     };
     for (const x of projSecs) {
       if (x.g) {      // a machine's group: its head, then (open) its projects as below
-        const n = withChats(x), has = x.heads.length + x.model.others.length;
-        if (!has && (q || liveOn)) continue;      // nothing on it matches the search or is live
+        const n = listed(x);
+        if (!n && (q || liveOn)) continue;      // nothing on it matches the search or is live
         const open = q ? true : projFold.open(x.g.id);
         pj.append(machineHead(x.g, { count: n, what: "projects", open, pcName, flip: () => { projFold.flip(x.g.id); draw(store.get()); } }));
         if (!open) continue;
-        if (!has) { pj.append(machineNone(x.g, "projects")); continue; }
+        if (!n) { pj.append(machineNone(x.g, "projects")); continue; }
       }
       for (const g of x.heads) {
         const isEmpty = g.sessions.length === 0;

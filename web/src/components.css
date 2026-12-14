@@ -61,6 +61,7 @@ button.chip:hover { color: var(--tx); }
 .btn.xs { height: 22px; padding: 0 6px; font-size: 11px; gap: 4px; border-radius: 6px; }
 .btn--danger { border-color: color-mix(in srgb, var(--err) 50%, transparent); color: var(--err); }
 .btn--armed { background: var(--err); border-color: transparent; color: var(--on-err); }
+.btn--armed:hover { background: var(--err); filter: brightness(1.1); }      /* .btn:hover would paint --bg2 under the dark --on-err text: unreadable */
 .btn[disabled], .send[disabled] { opacity: .6; cursor: default; }
 .send { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex: none; padding: 0; border: 0; border-radius: var(--r-s); background: var(--acc); color: var(--on-acc); cursor: pointer; }
 .send:hover:not([disabled]) { filter: brightness(1.1); }
