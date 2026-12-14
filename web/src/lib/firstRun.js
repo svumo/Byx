@@ -99,6 +99,21 @@ export function openExternal(url, win = globalThis) {
 /** The full first run (the three CLI cards) shows on Byx Desktop until the first chat exists; afterwards New chat keeps a short "CLIs on this computer" list. */
 export const isFirstRun = (mode, sessions) => firstRunOn(mode) && !(sessions || []).some(Boolean);
 
+// The projects found on this computer (GET /api/projects/discover), for the first run and Settings › Project folders (ui/discoverList.js).
+export const RECENT_MS = 30 * 24 * 3600 * 1000;
+/** { git, plain, notAdded }: the candidates of an answer split by kind, and how many folders were not added. */
+export function groupCandidates(answer) {
+  const rows = answer && answer.ok && Array.isArray(answer.candidates) ? answer.candidates.filter((c) => c && typeof c.path === "string") : [];
+  return { git: rows.filter((c) => c.kind === "git"), plain: rows.filter((c) => c.kind === "plain"), notAdded: (answer && answer.ok && Number(answer.notAdded)) || 0 };
+}
+/** The paths ticked to begin with: worked in within the last 30 days (and a folder already added stays ticked). */
+export const defaultTicks = (candidates, now = Date.now()) => new Set((candidates || []).filter((c) => (c.lastActive > 0 && now - c.lastActive <= RECENT_MS) || (c.listed && !c.auto)).map((c) => c.path));
+export const addLabel = (n) => "Add " + n + (n === 1 ? " project" : " projects");
+/** The add-many request. On the first run an unticked repo that would list itself is hidden; later, ticking only adds. */
+export function addBody(candidates, ticks, first) {
+  return { op: "add-many", paths: candidates.filter((c) => ticks.has(c.path)).map((c) => c.path), hide: first ? candidates.filter((c) => c.auto && !ticks.has(c.path)).map((c) => c.path) : [] };
+}
+
 /**
  * One row of the short list (New chat after the first run): { title, sub, found, state }. accounts: [{ kind, who, signedIn }] (the account table), counted for a found CLI.
  * Found: "claude · 2.4.1 · 3 accounts"; not found: "codex · not found" (the row then offers How to install).
