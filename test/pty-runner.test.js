@@ -73,6 +73,19 @@ test("credentials: both halves inside the hold, a cursor move between them: the 
   assert.ok(!screen().includes(VALUE));
 });
 
+test("win32 (ConPTY): a value split by a cursor hide and a move, CRLF line ends, is masked in the ring buffer and on the screen", (t) => {
+  const { r, term, screen, emit } = redrawRig(t, { platform: "win32" });
+  r.start(term, "claude", [], { cwd: "C:\\", env: {}, label: "Claude Code" });
+  emit("ready\r\nx=" + VALUE.slice(0, 5) + "\x1b[?25l");
+  t.mock.timers.tick(100);
+  emit("\x1b[2;8H" + VALUE.slice(5) + "\x1b[?25h\r\n> ");
+  t.mock.timers.tick(301);
+  assert.ok(!term.buf.includes(VALUE), "not in the ring buffer");
+  assert.ok(term.buf.includes("[credential k]"));
+  const s = screen();
+  assert.ok(!s.includes(VALUE) && s.includes("[credential k]"), "nor on the screen");
+});
+
 test("credentials: the reattach seed is masked the same way", (t) => {
   const seed = "x=VAL\x1b[1;6H" + VALUE.slice(3);
   const pty = { pid: 4242, onData() {}, onExit() {}, write() {}, resize() {}, kill() {} };
