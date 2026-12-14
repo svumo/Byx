@@ -77,6 +77,8 @@ test("buttons: pri, warn, ghost, sm, xs and the older primary / danger / ghost n
   const d = button("Off", { disabled: true }); assert.equal(d.hasAttribute("disabled"), true);
   let n = 0; const s = sendButton({ onClick: () => n++ }); assert.deepEqual(cls(s), ["send"]); assert.equal(s.getAttribute("aria-label"), "Send"); assert.ok(s.querySelector("svg")); s.click(); assert.equal(n, 1);
   const a = armedButton({ label: "Stop", onConfirm() {} }); assert.equal(a.className, "btn btn--danger"); a.click(); assert.equal(a.className, "btn btn--armed");
+  // hovered, an armed button keeps its red: .btn:hover alone painted --bg2 under the dark --on-err text (black on black)
+  assert.match(css, /\.btn--armed:hover\s*\{[^}]*background:\s*var\(--err\)/);
 });
 
 test("card, item, kv, sec, callout, banner, empty, sbEmpty, meter, topbar: classes, roles, aria", async (t) => {
