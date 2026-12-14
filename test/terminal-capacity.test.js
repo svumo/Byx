@@ -218,6 +218,7 @@ function memCore(t, { env = {}, pressure = () => 1, maxTerminals = 4 } = {}) {
   ]);
   const T = createTerminals({ dataDir: dir, env: { ...process.env, BYX_CLAUDE_BIN: bin, BYX_TMUX: "0", BYX_PROFILE: "", INVOCATION_ID: "", ...env }, log: () => {}, pty, claudeBin: bin, audit: (e) => audits.push(e),
     maxTerminals, idleCloseMin: 0, processTable, memoryPressure: () => level.now(), totalmem: 64 * G, memSampleMs: 1 });
+  T.scheduler.add = () => () => {};      // no background tick: only sample() takes a sample, so a slow machine cannot slip one in between two
   const sample = async () => { await new Promise((r) => setTimeout(r, 3)); T._poll(); };
   return { T, pty, audits, dir, rss, level, sample };
 }

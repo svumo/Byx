@@ -116,7 +116,7 @@ Node runs the engine's TypeScript files (`src/**/*.ts`) by stripping their types
 
 ## Spaces
 
-Spaces (the switcher by the Chats heading) are not an environment variable. They are kept with the sidebar settings of your login, under the key `sidebar.spaces` in `<data>/settings.json`: up to **3000** short entries (one per space and one per placed chat; the other sidebar lists hold 500, `archived` and `archivedSkills` 3000). They stay on this computer (or this Server): a Linked Server's chat placed in a space is noted here, never sent to that Server. Which space is picked is remembered by the browser.
+Spaces (the sidebar section) are not an environment variable. They are kept with the sidebar settings of your login, under the key `sidebar.spaces` in `<data>/settings.json`: up to **3000** short entries (one per space and one per placed chat; the other sidebar lists hold 500, `archived` and `archivedSkills` 3000). They stay on this computer (or this Server): a Linked Server's chat placed in a space is noted here, never sent to that Server. Which spaces are folded open is remembered by the browser.
 
 ## Byx Desktop's engine
 

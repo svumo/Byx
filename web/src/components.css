@@ -61,6 +61,7 @@ button.chip:hover { color: var(--tx); }
 .btn.xs { height: 22px; padding: 0 6px; font-size: 11px; gap: 4px; border-radius: 6px; }
 .btn--danger { border-color: color-mix(in srgb, var(--err) 50%, transparent); color: var(--err); }
 .btn--armed { background: var(--err); border-color: transparent; color: var(--on-err); }
+.btn--armed:hover { background: var(--err); filter: brightness(1.1); }      /* .btn:hover would paint --bg2 under the dark --on-err text: unreadable */
 .btn[disabled], .send[disabled] { opacity: .6; cursor: default; }
 .send { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex: none; padding: 0; border: 0; border-radius: var(--r-s); background: var(--acc); color: var(--on-acc); cursor: pointer; }
 .send:hover:not([disabled]) { filter: brightness(1.1); }
@@ -155,6 +156,8 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 6px 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--tx); font: 13.5px var(--font); text-align: left; cursor: pointer; }
 .menu button:hover, .menu button[aria-selected="true"], .menu button:focus-visible { background: var(--bg3); }
 .menu button:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.menu button > svg { flex: none; color: var(--tx2); }
+.menu button.menu-armed, .menu button.menu-armed:hover, .menu button.menu-armed small { background: var(--err); color: var(--on-err); }      /* the first of two presses */
 .menu::-webkit-scrollbar { display: none; }      /* it still scrolls with the wheel or a finger, with no bars */
 .menu .menu-ck { flex: none; width: 14px; height: 14px; display: inline-flex; color: var(--accl); }      /* a check item's mark (the picker's .pkm-ck) */
 .menu button[disabled] { color: var(--tx3); cursor: default; }

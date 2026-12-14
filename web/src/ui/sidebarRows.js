@@ -95,7 +95,7 @@ export function createSidebarRows(sb) {
       else move(saved(), it.value === "none" ? "" : it.value.slice(2));
     }, { at });
   }
-  /** The small name box for a new or renamed space (the switcher in ui/sidebar.js uses it too). */
+  /** The small name box for a new or renamed space (a space's Rename in ui/sidebarSpaces.js uses it too). */
   function askSpaceName(title, value, onSave) {
     const input = h("input", { class: "ft-in", type: "text", value, maxlength: String(SPACE_NAME_MAX), "aria-label": "Space name", placeholder: "Space name" });
     const go = () => { if (!input.value.trim()) return input.focus(); dlg.close(); onSave(input.value); };
