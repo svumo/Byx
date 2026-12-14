@@ -67,6 +67,7 @@ Zoom a chat (Ctrl + - 0 with the pointer or focus on the chat, and Ctrl with the
 ## Notes outside the table
 
 - **Home folder on the folder-trust card.** The card warns when the folder Claude Code asks about is your home folder. Byx compares real paths (`v2/files.js` `isHomeFolder`), so on Windows a short 8.3 spelling of the home folder, a junction to it and a different letter case all count as home, because NTFS and the Windows API ignore case. On Linux the comparison is case-sensitive (`/home/you` and `/home/You` are different folders), and on macOS (APFS, case-insensitive by default) a link to home counts, and a spelling that differs only in case counts when it is the same folder on disk (same device and inode), because realpath there does not always return the stored case. A subfolder of home never counts.
+- **Console resize handles (macOS, WebKit).** A registered non-inheriting custom property set on `.app` does not reach a child that inherits it explicitly (`--sidebar-w: inherit`): WebKit keeps the child's old value, Chromium updates it. So Byx writes the layout widths (`--sidebar-w`, `--panel-w`) onto the sidebar and panel resize handles and the details panel directly (`web/src/ui/resizer.js` `setWidthVar`); Windows and Linux behave as before.
 
 ## The Desktop installers
 
