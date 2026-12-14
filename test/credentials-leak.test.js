@@ -101,6 +101,27 @@ async function checkChat(s, { tmux }) {
   assert.deepEqual(filesWith(s.data, s.VALUE), [], "still nothing on disk under the data folder");
 }
 
+// A cursor move in the middle of the value (what a redraw does), and no wait for the client to go quiet. The screen is what is waited for: a redraw that lands between
+// the two writes can put the halves far apart in the stream.
+async function checkRedraw(s) {
+  fs.writeFileSync(path.join(path.dirname(s.agent), "cred-redraw"), "1");
+  const t = s.T.create({ cwd: s.dir, name: "c" });
+  await until(() => s.seen(), 15000, "the agent to report what it got");
+  const term = s.T._T.get(t.id), screen = () => (s.T.screenLines(t.id) || []).join("\n");
+  s.go();
+  await until(() => screen().includes("[credential gh]"), 10000, "the masked value on the screen");
+  assert.ok(!screen().includes(s.VALUE), "the screen never holds the value");
+  assert.ok(!term.buf.includes(s.VALUE), "nor the stream and ring buffer");
+}
+
+test("credentials, tmux: a cursor move inside the value is still masked", { skip: !tmuxOk && "needs Linux or macOS with tmux 3.2 or newer", timeout: 60000 }, async (t) => {
+  await checkRedraw(setup(t, { tmux: true }));
+});
+
+test("credentials, node-pty directly: a cursor move inside the value is still masked", { skip: !POSIX && "the stand-in op is a shell script", timeout: 60000 }, async (t) => {
+  await checkRedraw(setup(t, { tmux: false }));
+});
+
 test("credentials, tmux: the value reaches only the chat's process; masked everywhere Byx shows or sends text; not in tmux's environment or on disk", { skip: !tmuxOk && "needs Linux or macOS with tmux 3.2 or newer", timeout: 60000 }, async (t) => {
   await checkChat(setup(t, { tmux: true }), { tmux: true });
 });

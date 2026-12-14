@@ -7,6 +7,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Added
 - Move to project starts with "+ New project". Pick it, or type a name no project has and press Enter, name it, and the chat moves into the new project.
 
+### Security
+- A loaded credential stays hidden when the terminal redraws in the middle of it. See [docs/SECURITY-FIXES.md](docs/SECURITY-FIXES.md#a-credential-split-by-a-redraw) for the one case that can still show in the Terminal tab.
+
 ## [2.0.2] - 2026-12-13
 
 ### Added

@@ -157,6 +157,43 @@ test("masking: every form of a value, deep objects, and a value cut across two c
   MASK._reset();
 });
 
+test("terminal masking: a value with cursor moves inside it is found; mask() and maskDeep() are not escape-aware", () => {
+  MASK._reset();
+  MASK.add("k", "VALUE-1234");
+  const shown = (s) => MASK.visibleView(s).text;
+  for (const s of ["VAL\x1b[5;10HUE-1234", "VAL\x1b[?25lUE-1234", "VAL\x1b]0;title\x07UE-1234", "VAL\x1b]0;title\x1b\\UE-1234", "VAL\x1bP1$r\x1b\\UE-1234", "VAL\x1b(B\x1b[mUE-1234", "VAL\x1b7\x1b8UE-1234"]) {
+    const m = MASK.maskTerminal("a " + s + " b");
+    assert.ok(shown(m).includes("[credential k]") && !shown(m).includes("VALUE-1234"), JSON.stringify(s));
+    assert.equal(MASK.mask(s), s, "plain mask() leaves it");
+    assert.equal(MASK.maskDeep(s), s);
+  }
+  assert.equal(MASK.maskTerminal("a VALUE-1234\x1b[K VAL\x1b[CUE-1234\x1b[0m z"), "a [credential k]\x1b[K [credential k]\x1b[0m z", "the escapes around a value are kept");
+  const clean = "\x1b[1;32mok\x1b[0m\r\n\x1b]0;t\x07> ";
+  assert.equal(MASK.maskTerminal(clean), clean);
+  MASK._reset();
+});
+
+test("terminal masking: a stream cut inside an escape sequence, inside a value", () => {
+  MASK._reset();
+  MASK.add("k", "VALUE-1234");
+  for (const [a, b] of [["VAL\x1b[", "5;10HUE-1234"], ["VAL\x1b", "[5;10HUE-1234"], ["VAL\x1b]0;ti", "tle\x07UE-1234"], ["VAL\x1b[5;10H", "UE-1234"]]) {
+    const sm = MASK.streamMasker();
+    const first = sm.push("x=" + a);
+    assert.equal(first, "x=", "held: " + JSON.stringify(a));
+    const all = first + sm.push(b) + sm.flush();
+    assert.equal(all, "x=[credential k]", JSON.stringify([a, b]));
+  }
+  const sm = MASK.streamMasker();
+  assert.equal(sm.push("plain \x1b[1mtext\x1b[0m"), "plain \x1b[1mtext\x1b[0m", "byte for byte");
+  assert.equal(sm.pending(), false);
+  assert.equal(sm.push("more\x1b["), "more", "an unfinished escape waits");
+  assert.equal(sm.heldLength(), 0, "no value characters in it: the short hold");
+  assert.equal(sm.push("2K"), "\x1b[2K");
+  const long = "\x1b]52;c;" + "A".repeat(20000);
+  assert.equal(sm.push(long), long, "a huge unterminated sequence is not held for ever");
+  MASK._reset();
+});
+
 test("memory note helpers: credential links, and lines that look like they hold a value", async () => {
   const V = await import("../web/src/lib/credentialsView.js");
   assert.deepEqual(V.credentialLinks("Deploy with credential: github-token.\nAlso Credential:api-key and credential: github-token"), ["github-token", "api-key"]);
