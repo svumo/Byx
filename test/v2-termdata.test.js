@@ -41,7 +41,8 @@ test("reduceTerms: list replaces, state patches by id, status and snapshot carry
   const { reduceTerms, termRows, needsYouCount } = await lib("termData.js");
   let l = reduceTerms([], { type: "v2_term_list", terminals: [{ id: "t1", status: "idle", name: "a", cwd: "C:\\x", account: "default", createdAt: 5 }, { id: "t2", status: "running", name: "b" }] });
   assert.equal(l.length, 2);
-  l = reduceTerms(l, { type: "v2_term_state", id: "t1", status: "needs_you", needs: { kind: "permission" }, failure: null, name: "a2", project: "byx" });
+  l = reduceTerms(l, { type: "v2_term_state", id: "t1", status: "needs_you", needs: { kind: "permission" }, failure: null, turns: 4, name: "a2", project: "byx" });
+  assert.equal(l.find((t) => t.id === "t1").turns, 4, "the turn count rides along (the done sound names a finish by it)");
   assert.equal(l[0].status, "needs_you"); assert.equal(l[0].name, "a2"); assert.equal(l[0].project, "byx"); assert.equal(l[0].cwd, "C:\\x", "fields the state message does not carry are kept");
   assert.equal(needsYouCount(l), 1);
   l = reduceTerms(l, { type: "v2_term_status", id: "t2", summary: { id: "t2", status: "failed", failure: { kind: "rate_limit" } } });

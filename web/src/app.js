@@ -41,6 +41,8 @@ import { setMentionSource } from "./ui/mention.js";
 import { composerFiles, setAttachOpener } from "./ui/composer.js";
 import { filesOf } from "./lib/fileAttach.js";
 import { seen } from "./lib/seen.js";
+import { createDoneSound, sharedSoundPrefs } from "./lib/doneSound.js";
+import { playChime, unlockAudio, canPlayNow, releaseAudio } from "./lib/chime.js";
 import { transportMode } from "./lib/transport.js";
 import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteSeenTerms, remoteKeep, remoteKeepBase, remoteCounts, remoteIds, pendingRemoteIds, isRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
 import { createMockProvider } from "./lib/machinesMock.js";
@@ -400,6 +402,17 @@ export function start(root) {
   }, true);
   function show(key) { if (shown !== key) { if (shown && views[shown].hide) views[shown].hide(); shown = key; main.replaceChildren(connBar.el, linkBar.el, phoneTabs.el, views[key].el); } refreshBackChat(views[key].el); }
 
+  // byx.dev.soundTrace = "1" (set by the browser test): what the sound decided and why is kept in window.__byxSoundTrace, with the claim path in use, so two tabs that disagree can be read afterwards
+  const traceSound = (() => { try { return localStorage.getItem("byx.dev.soundTrace") === "1"; } catch { return false; } })();
+  const doneSound = createDoneSound(traceSound ? { trace: (e) => { const a = window.__byxSoundTrace || (window.__byxSoundTrace = []); a.push(e); if (a.length > 300) a.shift(); } } : {}), soundPrefs = sharedSoundPrefs();      // the prefs are kept in memory (they change on a switch or a "storage" event), never parsed on a key or a render
+  // The chats this tab shows while someone is looking at it, told to the other tabs of the browser (so only the tab that is looked at keeps a chat quiet): on every draw, and when the window gains or loses focus
+  // or is hidden. It is a Web Locks state held for as long as it is true (no heartbeat, no expiry), so it does not depend on when a message reaches which tab.
+  let shownNow = [];
+  const publishView = () => { try { doneSound.viewing(soundPrefs.get().on && document.visibilityState === "visible" && document.hasFocus() ? shownNow : []); } catch { /* the sound is optional */ } };
+  window.addEventListener("focus", publishView); window.addEventListener("blur", publishView); window.addEventListener("pagehide", publishView); document.addEventListener("visibilitychange", publishView);
+  soundPrefs.subscribe((p) => { if (!p.on) { releaseAudio(); publishView(); } });      // the switch went off (here or in another tab): the audio context is closed
+  unlockAudio(document, () => soundPrefs.get().on);      // audio is only made when the setting is on (the test button and the switch make it themselves)
+
   function render(st) {
     connBar.update(st); paintPreview(st); linkBar.update(st);
     const r = st.route;
@@ -430,7 +443,13 @@ export function start(root) {
     const onScreen = key === "term" || key === "remote" ? [r.id] : key === "mux" ? muxGroups(st.mux).map((g) => g.active).filter(Boolean) : [];
     // one list for ready: this computer's terminals and the connected Linked Servers' chats (same ids as their rows); a Server that is away, or a list that has not arrived, keeps what it had (remoteKeep)
     const remoteSeen = st.switching ? { keep: remoteKeep(st.machines, st.machinesLoaded, st.termsLoaded), keepBase: remoteKeepBase(st.machines, st.machinesLoaded) } : {};
-    seen.observe(st.switching ? [...st.v2terms, ...remoteSeenTerms(st.machines)] : st.v2terms, onScreen, document.visibilityState !== "hidden", { ...remoteSeen, complete: st.termsLoaded && (!st.switching || st.machinesLoaded) });
+    const seenTerms = st.switching ? [...st.v2terms, ...remoteSeenTerms(st.machines)] : st.v2terms;
+    seen.observe(seenTerms, onScreen, document.visibilityState !== "hidden", { ...remoteSeen, complete: st.termsLoaded && (!st.switching || st.machinesLoaded) });
+    // The optional chime when a chat stops working (Settings › Notifications › Sound, this device only): off or not loaded yet, it only keeps up with the statuses, so turning it on dings for nothing old
+    const sndNow = st.termsLoaded ? soundPrefs.get() : null, lookedAt = document.visibilityState === "visible" && document.hasFocus();
+    shownNow = onScreen; publishView();
+    if (!sndNow || !sndNow.on) doneSound.prime(seenTerms);
+    else doneSound.observe(seenTerms, onScreen, lookedAt, { alsoViewed: sndNow.alsoViewed, canPlay: canPlayNow }).then((ids) => { if (ids.length) playChime(); }, () => {});
     if (st.switching) toasts.prune((id) => { const x = findRemote(st.machines, id); return !!x && x.chat.status === "needs_you" && x.machine.status === "connected" && !onScreen.includes(id); });
     show(key);
     if (muxOff.matches && (key === "term" || key === "remote") && isMulti(st.mux)) phoneTabs.update(st, r.id); else phoneTabs.hide();
