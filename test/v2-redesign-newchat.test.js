@@ -545,12 +545,16 @@ test("remoteChoices: a Server's accounts are Claude logins; sweepRemotePicks kee
 });
 
 // ---- New chat into a Space ----
-async function spaceScreen(t, { route = {}, spaces = ["s\ta\tWork", "s\tb\tHome"], remote = false } = {}) {
+async function spaceScreen(t, { route = {}, spaces = ["s\ta\tWork", "s\tb\tHome"], remote = false, machines = null, machinesLoaded, store = null, desktop = false } = {}) {
   withDom(t);
+  if (desktop) { const T = await imp("lib/transport.js"); T.configure({ baseUrl: "http://127.0.0.1:4321", headers: { "X-Byx-Launch": "k".repeat(40) } }); t.after(() => T.configure(null)); }
+  if (store) { const prev = globalThis.localStorage, mem = { ...store }; globalThis.localStorage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } }; globalThis.__mem = mem; t.after(() => { if (prev) globalThis.localStorage = prev; else delete globalThis.localStorage; delete globalThis.__mem; }); }
   const savedLoc = globalThis.location; globalThis.location = { hash: "#/new" }; t.after(() => { if (savedLoc === undefined) delete globalThis.location; else globalThis.location = savedLoc; });
   const F = await imp("lib/firstRun.js"); F.forgetFolderPickedHere(); t.after(() => F.forgetFolderPickedHere());
-  const machines = [{ id: "studio", name: "Studio", status: "connected", sshHosts: [], projects: [], chats: [] }];
-  const state = { route: { dest: "sessions", id: null, draft: true, project: PROJECTS[0].path, ...route }, projects: PROJECTS, sessions: [], conn: "open", switching: remote, machines, v2terms: [], sidebar: { spaces } };
+  if (desktop && store) F.noteFolderPicked(globalThis.localStorage);      // Desktop's first chat asks for a folder on purpose: this one has had it
+  const list = machines || [{ id: "studio", name: "Studio", status: "connected", sshHosts: [], projects: [], chats: [] }];
+  const state = { route: { dest: "sessions", id: null, draft: true, project: PROJECTS[0].path, ...route }, projects: PROJECTS, sessions: [], conn: "open", switching: remote, machines: list, v2terms: [], sidebar: { spaces } };
+  if (machinesLoaded !== undefined) state.machinesLoaded = machinesLoaded;
   const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
   const { createNewChat } = await imp("ui/newChat.js");
   const sent = [], handlers = {}, layout = [], started = [];
@@ -664,4 +668,70 @@ test("New chat: a link with on= starts on that Linked Server, in its project of 
   const g = await spaceScreen(t, { route: { on: "studio", space: "a", project: "" }, remote: true });
   assert.equal(document.body.querySelector(".fpl"), null, "a Space with no folder opens the folder list only on this computer");
   assert.ok(g);
+});
+
+// ---- A link to a Linked Server that is off, offline or no longer linked ----
+const heroMsg = (s) => s.nc.el.querySelector(".hero-msg").textContent;
+const whereText = (s) => s.nc.el.querySelectorAll(".hero-ctx .tag, .hero-ctx button").map((c) => text(c).trim());
+const noteText = (s) => s.nc.el.querySelectorAll(".nc-pick").filter((n) => !n.hidden && /linked/.test(n.textContent)).map((n) => n.textContent).join("");
+
+test("New chat: a link to an offline Linked Server keeps Where on it, says it is not connected and Start refuses; it starts there once the Server is back", async (t) => {
+  const offline = [{ id: "studio", name: "Studio", status: "reconnecting", sshHosts: [], projects: ["api"], chats: [] }];
+  const s = await spaceScreen(t, { route: { on: "studio", project: "api", space: "a" }, remote: true, desktop: true, machines: offline, machinesLoaded: true, store: { "byx.v2.project": PROJECTS[1].path } });
+  const ctx = whereText(s).join("|");
+  assert.match(ctx, /Studio/, "Where stays on that Server");
+  assert.doesNotMatch(ctx, /This computer/, "not moved to This computer");
+  assert.match(ctx, /Space: Work/, "the Space is kept");
+  assert.match(s.nc.el.textContent, /Studio is not connected/, "the plain not connected state");
+  assert.equal(noteText(s), "", "a Server that is only offline is not 'no longer linked'");
+  s.send("hello"); await flush();
+  assert.match(heroMsg(s), /Studio is not connected, so a chat can't start there\./);
+  assert.equal(s.started.length, 0); assert.equal(s.sent.length, 0, "nothing starts on this computer");
+  assert.deepEqual(s.layout, [], "no Space is saved");
+  assert.equal(globalThis.__mem["byx.v2.project"], PROJECTS[1].path, "the folder used last on this computer is left alone");
+  offline[0].status = "connected"; s.nc.update(s.state);
+  s.send("hello again"); await flush(); await flush();
+  assert.equal(s.started.length, 1); assert.equal(s.started[0][0], "studio");
+  assert.equal(s.sent.length, 0);
+});
+
+test("New chat: a link to a Linked Server while Server switching is off keeps Where on it (no Server name to show) and Start refuses", async (t) => {
+  const s = await spaceScreen(t, { route: { on: "studio", project: "api", space: "a" }, remote: false, desktop: true, machines: [], machinesLoaded: false, store: { "byx.v2.project": PROJECTS[1].path } });
+  const ctx = whereText(s).join("|");
+  assert.match(ctx, /That Server/); assert.doesNotMatch(ctx, /This computer/);
+  assert.match(ctx, /Space: Work/);
+  assert.doesNotMatch(ctx, /Folder:/, "no folder of this computer is shown for it");
+  assert.match(s.nc.el.textContent, /That Server is not connected/);
+  assert.equal(noteText(s), "");
+  s.send("hello"); await flush();
+  assert.equal(heroMsg(s), "That Server is not connected, so a chat can't start there.");
+  assert.equal(s.started.length, 0); assert.equal(s.sent.length, 0);
+  assert.equal(globalThis.__mem["byx.v2.project"], PROJECTS[1].path);
+});
+
+test("New chat: a link to a Linked Server whose list has not arrived yet waits on it; once the list is here without it, the chat moves to This computer with the default folder and says so", async (t) => {
+  const s = await spaceScreen(t, { route: { on: "studio", project: "api", space: "a" }, remote: true, desktop: true, machines: [], machinesLoaded: false, store: { "byx.v2.project": PROJECTS[1].path } });
+  assert.match(whereText(s).join("|"), /That Server/, "the Servers are still loading: not 'no longer linked' yet");
+  assert.equal(noteText(s), "");
+  s.state.machinesLoaded = true; s.nc.update(s.state);
+  const ctx = whereText(s).join("|");
+  assert.match(ctx, /This computer/); assert.match(ctx, /Folder: Default folder/, "the folder used last is not carried over");
+  assert.match(ctx, /Space: Work/, "the Space is kept");
+  assert.equal(noteText(s), "That Server is no longer linked, so this chat starts on This computer in the default folder.");
+  assert.equal(globalThis.__mem["byx.v2.project"], "", "reset, as a fresh New chat does");
+  assert.equal(document.body.querySelector(".fpl"), null, "no folder sheet opens: the default folder was asked for");
+  s.send("hello"); await flush();
+  assert.equal(s.started.length, 0, "not sent to a Server"); assert.equal(s.sent.length, 1);
+  assert.equal(s.sent[0].type, "v2_term_create"); assert.equal(s.sent[0].project, "~", "the home (default) folder, not the last one");
+  assert.equal(s.sent[0].cwd, undefined);
+  // a later visit by another link does not show the line again
+  s.state.route = { ...s.state.route, on: undefined, project: "", fresh: "n2" }; s.nc.update(s.state);
+  assert.equal(noteText(s), "");
+});
+
+test("New chat: a link to a Linked Server that is not in the list (switching on, list loaded) falls back at once and picking Where again clears the line", async (t) => {
+  const s = await spaceScreen(t, { route: { on: "gone", space: "b", fresh: "k" }, remote: true, desktop: true, machines: [], machinesLoaded: true, store: { "byx.v2.project": PROJECTS[0].path } });
+  assert.match(whereText(s).join("|"), /This computer/);
+  assert.match(noteText(s), /no longer linked/);
+  assert.equal(globalThis.__mem["byx.v2.project"], "");
 });
