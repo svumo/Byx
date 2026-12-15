@@ -104,3 +104,12 @@ test("the route keeps a space for New chat, and newChatHash builds the link", as
   assert.equal(G.newChatHash("api", { on: "studio", space: "s1" }), "#/new?project=api&on=studio&space=s1", "a Linked Server's chat: its Server, its project name and its Space");
   assert.deepEqual(G.parseRoute(G.newChatHash("api", { on: "studio", space: "s1" })), { dest: "sessions", id: null, draft: true, project: "api", on: "studio", space: "s1" });
 });
+
+test("newChatHash keeps every platform's folder as it is: Windows drives and shares, and names with &, #, +, % or spaces", async () => {
+  const G = await import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", "group.js")).href);
+  for (const dir of ["C:\\Users\\you\\R&D #1", "\\\\device-a\\share\\my app", "/home/you/50% a+b", "/Users/you/Projets/été"]) {
+    const r = G.parseRoute(G.newChatHash(dir, { space: "s1" }));
+    assert.equal(r.project, dir); assert.equal(r.space, "s1"); assert.equal(r.fresh, undefined);
+    assert.deepEqual(G.parseRoute(G.routeHash(r)), r, "and once more through routeHash");
+  }
+});

@@ -458,6 +458,21 @@ test("New chat menus: a project head offers New chat above the colours", async (
   } finally { r.bits.restore(); restore(); }
 });
 
+test("New chat menus: a heading Byx has no folder for (a project that is not in the list) offers no New chat", async () => {
+  const restore = dom.install(), nc = newChatCalls();
+  const { startsHere } = await lib("lib/group.js");
+  assert.equal(startsHere({ project: "ghost", path: "" }), false);
+  const r = await build(baseState({ sessions: [chat(1), chat(2, { project: "ghost", cwd: "/elsewhere/ghost" })], sidebar: { collapsed: [], order: [] }, newChat: nc.f }));
+  try {
+    const head = r.el.querySelectorAll(".sb-block--projects .ph").find((x) => x.querySelector(".ph-t").textContent === "ghost");
+    assert.ok(head, "the heading shows");
+    head.dispatchEvent(dom.makeEvent("contextmenu"));
+    assert.equal(menuLabels().includes("New chat"), false);
+    assert.equal(head.querySelector(".pl"), null, "and no + either");
+    assert.deepEqual(nc.calls, []);
+  } finally { r.bits.restore(); restore(); }
+});
+
 test("New chat menus: a chat's menu starts with New chat in that chat's folder and Space; a Linked Server's chat starts on that Server, in its project there", async () => {
   const restore = dom.install(), nc = newChatCalls();
   const remote = chat(5, { id: "studio~t5", name: "Far chat", loc: { id: "studio", name: "Studio", reach: true } });
