@@ -10,7 +10,7 @@ import { segmented, picker, ptag, placeBox, trapTab, focusables } from "../compo
 import { startableAccounts, accountOrDefault, baseName, projectOf } from "../lib/group.js";
 import { modelKind } from "../lib/accounts.js";
 import { modelsFor, modelStorageKey, termModel, newChatMessage, folderIssue, createStartTracker } from "../lib/newChatModels.js";
-import { modeItems } from "../lib/termControls.js";
+import { modeItems, startMode } from "../lib/termControls.js";
 import { projColor, chatDot } from "../lib/projColor.js";
 import { LOCAL_ID, whereOptions } from "../lib/machines.js";
 import { remoteChoices, remoteAsk, remoteNote, remoteSave } from "../lib/remoteChoices.js";      // a Linked Server's own accounts, models and modes: the same choices and rules as New chat
@@ -150,7 +150,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
       }
       const issue = projects.length ? folderIssue(folder, projects) : ""; if (issue) { say("err", issue); return; }
       const t = tracker.begin({ text }); if (t.busy) return;
-      let out; try { out = newChatMessage({ text, name: name || "New chat", account, kind, project: folder, model, plan: mode === "plan", permission: perm, rid: t.rid }); } catch (e) { tracker.abort(); say("err", e.message); return; }
+      let out; try { out = newChatMessage({ text, name: name || "New chat", account, kind, project: folder, model, plan: mode === "plan", permission: startMode(perm, st.termModes, kind), rid: t.rid }); } catch (e) { tracker.abort(); say("err", e.message); return; }
       wantBeside = b; lock(true); say("", "Starting…");
       timer = setTimeout(() => { if (tracker.expire()) fail("The server did not answer. Check the sidebar: the chat may have been started."); }, 20500);
       if (!ws.send(out)) { tracker.abort(); fail("Not connected to the server. Try again in a moment."); }

@@ -4,6 +4,9 @@
 // the same /ws messages the terminal bridge speaks (v2/terminal-bridge.README.md). Nothing here is used by the real server.
 //   node test/fixtures/v2-term/fake-server.js [port] [--cap]      (default 8618; run `npm run web:build` first)
 //   BYX_FAKE_DEMO=1: the README pictures' data instead (test/fixtures/v2-term/demo-data.js; see CONTRIBUTING.md, Remaking the screenshots).
+//   BYX_FAKE_KINDS=1: the account kinds the permission picker tells apart (test/v2-auto-mode-browser.test.js): a Copilot account "cop" and a routed Claude folder "rt" (Z.ai GLM)
+//   beside the Claude ones, a chat on each (t31, t32), and a Claude chat whose Claude Code has no Auto (t33: v2_term_mode to auto is answered with notAvailable). Off by default.
+//   v2_term_list always carries the server's `modes` (plan, acceptEdits, auto, default) and v2_term_mode is always answered, as the real bridge does (v2/term-restarts.js).
 //   --cap: the terminal cap is full (4 of 4 running, src/terminals/capacity.ts): two rows Byx closed (idle, and recycled), a tmux session no row owns,
 //   and a new chat is refused with the server's at_capacity message.
 const http = require("http"), fs = require("fs"), path = require("path");
@@ -106,10 +109,20 @@ if (process.env.BYX_FAKE_STATES === "1") {
   });
 }
 if (DEMO) { for (const k of Object.keys(T_)) delete T_[k]; Object.assign(T_, D.terminals); }
+// BYX_FAKE_KINDS=1: a Copilot chat, a routed Claude chat and a Claude chat that cannot do Auto (see the header). Nothing changes without it.
+const KINDS = process.env.BYX_FAKE_KINDS === "1" && !DEMO;
+if (KINDS) {
+  const kb = { cwd: "C:\\Users\\you\\byx", project: "byx", source: "ui", status: "idle", needs: null, failure: null, live: true, turns: 1, createdAt: t0(40), lastActiveAt: t0(3), permissionMode: "default", items: [user("k1", t0(4), "hello"), asst("k2", t0(3), [{ type: "text", text: "Hi." }])] };
+  Object.assign(T_, {
+    t31: { ...kb, id: "t31", name: "Copilot chat", title: "Copilot chat", account: "cop", model: "gpt-5", pid: 4131, sid: "k31" },
+    t32: { ...kb, id: "t32", name: "Routed chat", title: "Routed chat", account: "rt", model: "glm-5.3", pid: 4132, sid: "k32" },
+    t33: { ...kb, id: "t33", name: "No Auto chat", title: "No Auto chat", account: "work", model: "claude-sonnet-5-5", pid: 4133, sid: "k33", noAuto: true },
+  });
+}
 const MAX = 4, capacity = () => ({ running: Object.values(T_).filter((t) => t.live).length, max: MAX, tmux: true });
 let orphans = CAP ? [{ name: "byx-t9", pid: 7001, id: "t9" }] : [];
 const GUARD = DEMO ? {} : { t1: { phase: "choose", key: "five_hour@fake", kind: "five_hour", percent: 94, resetsAt: "", at: now, compacted: true, error: null } };
-const accounts = DEMO ? D.accounts.map((a) => ({ name: a.id, loggedIn: true })) : [{ name: "default", loggedIn: true },{ name: "work", loggedIn: true }, { name: "spare", loggedIn: true }];
+const accounts = DEMO ? D.accounts.map((a) => ({ name: a.id, loggedIn: true })) : [{ name: "default", loggedIn: true },{ name: "work", loggedIn: true }, { name: "spare", loggedIn: true }, ...(KINDS ? [{ name: "cop", loggedIn: true }, { name: "rt", loggedIn: true }] : [])];
 const usageAll = DEMO ? [] : [{ id: "default", kind: "claude", name: "default", pct5h: 94, resetAt: now + 3600e3, pct7d: 40, meters: [], suggest: { from: "default", to: "work", fromPct: 94, toPct: 31, reason: "default is at 94% of its 5h limit; work has 69% free" } }, { id: "work", kind: "claude", name: "work", pct5h: 31, resetAt: now + 5 * 3600e3, pct7d: 20, meters: [] }, { id: "spare", kind: "claude", name: "spare", pct5h: 78, resetAt: now + 4 * 3600e3, pct7d: 55, meters: [] }];
 
 // Server usage (v2/server-usage.js, the shapes of src/sysstats/types.ts): a fixed 8-core, 16 GiB Linux box, built from the fixed clock so every run draws the same page.
@@ -143,7 +156,8 @@ const usageMinutes = () => Array.from({ length: 60 }, (_, i) => ({ t: now - (60 
 const usageReply = () => ({ ok: true, supported: true, caps: USAGE_CAPS, now, snapshot: usageSnap(now, 11), history: { minute: usageMinutes(), live: Array.from({ length: 12 }, (_, k) => ({ ...usageSnap(now - (11 - k) * 5000, k), cpu: { ...usageSnap(0, k).cpu, pct: wave(k, 35, 58, 6) } })) } });
 
 const statsOf = (t) => ({ ...(t.stats || { tokens: 63000, window: 200000, pct: 32, model: t.model, title: t.title, partial: false }), spend: spendOf(t.items, PRICES) });
-const summary = (t) => { const { items, stats, ...s } = t; return s; };
+const summary = (t) => { const { items, stats, noAuto, ...s } = t; return s; };
+const MODES = ["plan", "acceptEdits", "auto", "default"];      // what the real server lists (v2/term-ops.js modesFor(false)): no bypass unless the host allows it
 const clients = new Set(), subs = new Map();
 const bcast = (o) => { const s = JSON.stringify(o); for (const c of clients) if (c.readyState === 1) c.send(s); };
 const toSubs = (id, o) => { for (const c of subs.get(id) || []) if (c.readyState === 1) c.send(JSON.stringify(o)); };
@@ -170,7 +184,7 @@ ws.on("connection", (c) => {
     const out = (o) => c.send(JSON.stringify({ ...o, ...(m.rid !== undefined ? { rid: m.rid } : {}) }));
     const t = T_[m.id], err = (error, code) => out({ type: "v2_term_error", id: m.id, op: String(m.type).slice(8), error, code });
     switch (m.type) {
-      case "v2_term_list": return out({ type: "v2_term_list", terminals: Object.values(T_).map(summary), accounts, ...(CAP ? { capacity: capacity() } : {}) });
+      case "v2_term_list": return out({ type: "v2_term_list", terminals: Object.values(T_).map(summary), accounts, modes: MODES, ...(CAP ? { capacity: capacity() } : {}) });
       case "v2_term_create": { const c = capacity(); if (c.running >= c.max) return err(fullMessage(c.running, c.max), "at_capacity"); return err("the fake server starts no new chats", "bad_request"); }
       case "v2_term_open": if (!t) return err("no such terminal", "no_such_terminal"); if (!subs.has(t.id)) subs.set(t.id, new Set()); subs.get(t.id).add(c);
         return out({ type: "v2_term_snapshot", id: t.id, summary: summary(t), items: t.items.slice(-(m.limit || 300)), truncatedBefore: t.id === "t4" ? 12 : 0, stats: statsOf(t) });
@@ -183,6 +197,12 @@ ws.on("connection", (c) => {
         const last = t.items[t.items.length - 1]; if (last && last.blocks) upsert(t, { ...last, blocks: last.blocks.map((b) => (b.type === "tool_use" ? { ...b, status: o.choice === "deny" ? "error" : "done", result: { text: o.choice === "deny" ? "The user denied this tool call." : "built in 105ms", isError: o.choice === "deny", decision: o.choice === "deny" ? "denied" : o.choice === "allow_task" ? "session" : "once" } } : b)) });
         return setStatus(t, "idle"); }
       case "v2_server_usage_sub": if (m.on === true) setTimeout(() => reply({ type: "v2_server_usage", snapshot: usageSnap(now + 5000, 12) }), 200); return;
+      case "v2_term_mode": {      // stop, resume in the new --permission-mode, ack (v2/term-restarts.js mode()); a chat whose Claude Code has no Auto stays where it was and says so
+        if (!t) return err("no such terminal", "no_such_terminal"); if (!MODES.includes(m.mode)) return err("mode must be one of " + MODES.join(", "), "bad_request");
+        if (t.status !== "idle" && t.status !== "stopped") return err("Claude is working. Wait for it to finish (or stop it), then change the mode.", "busy");
+        await wait(300);
+        if (t.noAuto && m.mode === "auto") return out({ type: "v2_term_ack", id: t.id, op: "mode", mode: t.permissionMode, restarted: true, notAvailable: true, wanted: "auto" });
+        setStatus(t, "idle", { permissionMode: m.mode, live: true }); return out({ type: "v2_term_ack", id: t.id, op: "mode", mode: m.mode, restarted: true }); }
       case "v2_term_resume": out({ type: "v2_term_ack", id: t.id, op: "resume" }); return setStatus(t, "idle", { live: true, pid: 4999 });
       default: return;
     }
@@ -233,7 +253,7 @@ const server = http.createServer(async (req, res) => {
     return answer();
   }
   if (p === "/api/v2/term-files/remove") return json(res, 200, { ok: true });
-  if (p === "/api/v2/accounts") return json(res, 200, { ok: true, accounts: [{ id: "default", kind: "claude", color: "#8b7bff", default: true, who: "you@example.com" }, { id: "work", kind: "claude", color: "#5db8ff", default: false, who: "work@example.com" }, { id: "spare", kind: "claude", color: "#ff8fb1", default: false }, { id: "glm", kind: "glm", color: "#ff9d5c", default: false }, ...(global.__prov || []).map((r) => ({ id: r.id, kind: "api", color: r.color, default: false, label: r.label, models: r.models, modelList: r.modelList }))] });
+  if (p === "/api/v2/accounts") return json(res, 200, { ok: true, accounts: [{ id: "default", kind: "claude", color: "#8b7bff", default: true, who: "you@example.com" }, { id: "work", kind: "claude", color: "#5db8ff", default: false, who: "work@example.com" }, { id: "spare", kind: "claude", color: "#ff8fb1", default: false }, { id: "glm", kind: "glm", color: "#ff9d5c", default: false }, ...(KINDS ? [{ id: "cop", kind: "copilot", color: "#44cc88", default: false, who: "someone" }, { id: "rt", kind: "claude", color: "#e0a050", default: false, route: { provider: "Z.ai GLM", models: ["glm-5.3"] } }] : []), ...(global.__prov || []).map((r) => ({ id: r.id, kind: "api", color: r.color, default: false, label: r.label, models: r.models, modelList: r.modelList }))] });
   if (p === "/api/v2/settings") return json(res, 200, { ok: true, settings: { accent: "#2bd373", ...(global.__notify ? { notify: global.__notify } : {}) } });
   if (p === "/api/projects") return json(res, 200, EMPTY ? { projects: [] } : { projects: [{ name: "byx", path: "C:\\Users\\you\\byx", branch: "main" }] });
   if (p === "/api/servers") return json(res, 200, { servers: process.env.BYX_FAKE_SERVERS === "1" ? [{ alias: "build-box" }, { alias: "lab-a" }, { alias: "lab-b" }] : [] });      // BYX_FAKE_SERVERS=1: three SSH hosts (test/v2-drag-browser.test.js drags them)

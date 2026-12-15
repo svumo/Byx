@@ -11,7 +11,7 @@ export const MODE_CHOICES = [
   { value: "plan", label: "Plan only", hint: "reads and plans, changes nothing" },
   { value: "default", label: "Asks first", hint: "asks before editing or running" },
   { value: "acceptEdits", label: "Edits allowed", hint: "edits files without asking" },
-  { value: "auto", label: "Auto", hint: "Claude decides what is safe to run without asking" },
+  { value: "auto", label: "Auto", hint: "runs what is safe" },
   { value: "bypassPermissions", label: "Bypass perms", hint: "runs everything without asking" },
 ];
 
@@ -23,9 +23,21 @@ export const modelChipLabel = (model, kind) => (model ? modelLabel(kind || "clau
 /** The menu rows for the model chip: [{ value, label, hint, selected }]. */
 export const modelItems = (current, kind) => modelsFor(kind).map(([value, label]) => ({ value, label, hint: value === label ? "" : value, selected: value === current }));
 
+/** A Claude account's kind: modelKind() in accounts.js gives "claude" for it (callers pass that), and "" is the same thing (no account known). Copilot, Codex, a provider ("api:<id>")
+ *  and a routed Claude folder (also "api:<id>") are not. Same as the server's kindOf() in v2/term-ops.js not being "api", "copilot" or "codex". */
+export const isClaudeKind = (kind) => !kind || kind === "claude";
+
 /** The menu rows for the mode chip. `modes`: the list the server offers (v2_term_list `modes`); bypass is left out unless it is in that list (the host sets BYX_ALLOW_BYPASS=1).
- *  Auto is for Claude accounts only (kind empty: not copilot, codex or "api:<id>") and, like bypass, only when the server lists it (an older Linked Server would refuse it). */
-export const modeItems = (current, modes, kind) => MODE_CHOICES.filter((m) => (!["bypassPermissions", "auto"].includes(m.value) || ((modes || []).includes(m.value) && (m.value !== "auto" || !kind))) && (!(kind === "copilot" || kind === "codex") || m.value !== "acceptEdits")).map((m) => ({ ...m, selected: m.value === current }));
+ *  Auto is for Claude accounts only (isClaudeKind: not copilot, codex or "api:<id>") and, like bypass, only when the server lists it (an older Linked Server would refuse it). */
+export const modeItems = (current, modes, kind) => MODE_CHOICES.filter((m) => (!["bypassPermissions", "auto"].includes(m.value) || ((modes || []).includes(m.value) && (m.value !== "auto" || isClaudeKind(kind)))) && (!(kind === "copilot" || kind === "codex") || m.value !== "acceptEdits")).map((m) => ({ ...m, selected: m.value === current }));
+
+/** The mode a new chat starts in: the remembered choice `p` when this account can have it, else Asks first. Auto is remembered on this device, so it must also be checked against
+ *  the account the chat is about to start on (Copilot, Codex and provider accounts have none) and the server's list. Everything else: the server's list, when it sent one. */
+export const startMode = (p, modes, kind) => {
+  const offered = modes || [];
+  if (p === "auto") return offered.includes("auto") && isClaudeKind(kind) ? p : "default";
+  return !offered.length || offered.includes(p) ? p : "default";
+};
 
 /**
  * Can the chip change `what` ("model" or "mode") now? -> "" when yes, else the sentence to show. Same rule as the server (v2/term-ops.js changeBlocked):

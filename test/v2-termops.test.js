@@ -32,7 +32,7 @@ test("checkMode: plan, acceptEdits, auto and default always; bypassPermissions o
   for (const m of ["dontAsk", "yolo", "", "PLAN", "bypass", null, 3]) assert.equal(OPS.checkMode(m, true).ok, false, String(m));
   const C = await lib("termControls.js");
   const vals = (items) => items.map((i) => i.value).sort();
-  assert.deepEqual(vals(C.modeItems("default", ["plan", "acceptEdits", "auto", "default"], "")), ["acceptEdits", "auto", "default", "plan"], "the picker has no bypass unless the server lists it");
+  assert.deepEqual(vals(C.modeItems("default", ["plan", "acceptEdits", "auto", "default"], "claude")), ["acceptEdits", "auto", "default", "plan"], "the picker has no bypass unless the server lists it");
   assert.deepEqual(vals(C.modeItems("default", undefined)), ["acceptEdits", "default", "plan"], "no list from the server: no Auto and no bypass");
   assert.ok(C.modeItems("default", OPS.MODES).some((i) => i.value === "bypassPermissions"));
 });
@@ -43,14 +43,39 @@ test("Auto: offered to a Claude account by default (no switch), never to Copilot
   for (const a of ["copilot", "codex"]) { const r = OPS.checkMode("auto", true, a); assert.equal(r.ok, false, a); assert.match(r.error, /mode must be one of/); }
   ACC.setExtra([{ id: "ds", kind: "api", label: "DS", color: "#ffffff", terminal: { dir: ".byx/providers/ds", baseUrl: "https://x.example", keyEnv: [], getKey: () => "k", models: {} } }]);
   try { assert.equal(OPS.checkMode("auto", true, "ds").ok, false, "a provider account"); assert.equal(OPS.checkMode("plan", true, "ds").ok, true, "its other modes are unchanged"); } finally { ACC.setExtra([]); }
-  const auto = { value: "auto", label: "Auto", hint: "Claude decides what is safe to run without asking" }, modes = ["plan", "acceptEdits", "auto", "default"];
-  const items = C.modeItems("default", modes, ""), at = items.findIndex((i) => i.value === "auto");
-  assert.deepEqual({ value: items[at].value, label: items[at].label, hint: items[at].hint }, auto);
-  assert.equal(items[at - 1].value, "acceptEdits", "right after Edits allowed"); assert.equal(C.modeItems("default", OPS.MODES, "").at(-1).value, "bypassPermissions", "and before Bypass perms");
-  assert.ok(!C.modeItems("default", ["plan", "acceptEdits", "default"], "").some((i) => i.value === "auto"), "an older Linked Server does not list it");
-  for (const kind of ["copilot", "codex", "api:ds"]) assert.ok(!C.modeItems("default", modes, kind).some((i) => i.value === "auto"), kind);
-  for (const i of C.modeItems("default", OPS.MODES, "")) assert.equal(OPS.checkMode(i.value, true).ok, true, i.value);
-  assert.equal(C.modeItems("auto", modes, "").find((i) => i.selected).value, "auto");
+  const auto = { value: "auto", label: "Auto", hint: "runs what is safe" }, modes = ["plan", "acceptEdits", "auto", "default"];
+  // "claude" is what every caller really passes (modelKind() in accounts.js: termChips.js, newChat.js, quickNew.js); "" is the same thing with no account known
+  for (const claude of ["claude", ""]) {
+    const items = C.modeItems("default", modes, claude), at = items.findIndex((i) => i.value === "auto");
+    assert.ok(at > 0, "Auto is in the picker for kind " + JSON.stringify(claude));
+    assert.deepEqual({ value: items[at].value, label: items[at].label, hint: items[at].hint }, auto);
+    assert.equal(items[at - 1].value, "acceptEdits", "right after Edits allowed");
+  }
+  assert.ok(C.isClaudeKind("claude") && C.isClaudeKind("") && C.isClaudeKind(undefined)); for (const k of ["copilot", "codex", "api:glm", "api:ds"]) assert.ok(!C.isClaudeKind(k), k);
+  assert.equal(C.modeItems("default", OPS.MODES, "claude").at(-1).value, "bypassPermissions", "Auto is before Bypass perms");
+  assert.ok(!C.modeItems("default", ["plan", "acceptEdits", "default"], "claude").some((i) => i.value === "auto"), "an older Linked Server does not list it");
+  for (const kind of ["copilot", "codex", "api:ds", "api:glm"]) assert.ok(!C.modeItems("default", modes, kind).some((i) => i.value === "auto"), kind);
+  for (const i of C.modeItems("default", OPS.MODES, "claude")) assert.equal(OPS.checkMode(i.value, true).ok, true, i.value);
+  assert.equal(C.modeItems("auto", modes, "claude").find((i) => i.selected).value, "auto");
+});
+
+test("Auto: the kind the callers pass comes from modelKind(): a Claude account is 'claude', a routed Claude folder (glm) and a provider are 'api:<id>', so only the first gets Auto", async () => {
+  const C = await lib("termControls.js"), A = await lib("accounts.js"), modes = ["plan", "acceptEdits", "auto", "default"];
+  A.setAccounts([{ id: "default", kind: "claude", default: true }, { id: "glm", kind: "claude", route: { provider: "Z.ai GLM", models: ["glm-5.3"] } }, { id: "ds", kind: "api", models: {}, modelList: [] }, { id: "cop", kind: "copilot" }, { id: "cdx", kind: "codex" }]);
+  try {
+    const kinds = Object.fromEntries(["default", "glm", "ds", "cop", "cdx", "nobody", ""].map((id) => [id, A.modelKind(id)]));
+    assert.deepEqual(kinds, { default: "claude", glm: "api:glm", ds: "api:ds", cop: "copilot", cdx: "codex", nobody: "claude", "": "claude" });
+    const hasAuto = (id) => C.modeItems("default", modes, A.modelKind(id)).some((i) => i.value === "auto");
+    assert.equal(hasAuto("default"), true, "a Claude account"); assert.equal(hasAuto("nobody"), true, "no account known: a Claude chat");
+    for (const id of ["glm", "ds", "cop", "cdx"]) assert.equal(hasAuto(id), false, id);
+    // what a new chat starts in: a remembered Auto only on an account that has it, and only when the server lists it
+    for (const [id, want] of [["default", "auto"], ["glm", "default"], ["ds", "default"], ["cop", "default"], ["cdx", "default"]]) assert.equal(C.startMode("auto", modes, A.modelKind(id)), want, id);
+    assert.equal(C.startMode("auto", ["plan", "default"], "claude"), "default", "an older Linked Server");
+    assert.equal(C.startMode("auto", undefined, "claude"), "default", "no list from the server");
+    assert.equal(C.startMode("acceptEdits", modes, "claude"), "acceptEdits"); assert.equal(C.startMode("bypassPermissions", modes, "claude"), "default", "bypass is not listed"); assert.equal(C.startMode("acceptEdits", [], "claude"), "acceptEdits", "no list: as before");
+  } finally { A.setAccounts([]); }
+  // the same accounts, the server's side: Auto passes for the Claude folder and is refused for the other kinds
+  assert.equal(OPS.checkMode("auto", true, "default").ok, true);
 });
 
 test("the page and the server agree on when a chip may change something (busy terminals are refused with a sentence)", async () => {
