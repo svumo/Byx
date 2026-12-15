@@ -78,6 +78,9 @@ Zoom a chat (Ctrl + - 0 with the pointer or focus on the chat, and Ctrl with the
 - **Browse… for a project folder.** Byx Desktop opens the system's own folder dialog: File Explorer's on Windows, Finder's on macOS, a GTK dialog on
   Linux. A console in a browser has no dialog for the Server's disk, so it opens Byx's folder sheet (projects, folders recent chats ran in, a path box).
 
+- **Custom colour… for a project or a space.** It opens the colour picker of the browser, or of the system's web view in Byx Desktop, so the picker looks different on
+  each OS. The colour is saved and drawn the same way everywhere.
+
 ## Sound
 
 The optional chime (Settings › Notifications › Sound, [SETTINGS.md](SETTINGS.md#sound)) is made with Web Audio in the page, so it depends on the webview or browser.

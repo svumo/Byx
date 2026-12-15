@@ -371,6 +371,67 @@ test("spaces: a row's menu renames and, after a second press, deletes; the chats
   } finally { r.bits.restore(); restore(); }
 });
 
+test("spaces: a row's menu has Colour (Rename, Colour, Delete); the folder icon takes it and Default brings back the theme's", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1)], sidebar: { collapsed: [], order: [], spaces: ["s\ta\tClient", "k\ta\t#ef5b5b", "s\tb\tPlain", "c\tt1\ta"] } }));
+  try {
+    // the colour is the row's --sp (sidebar.css draws the icon from it, darker in the light theme); the real browser test is test/v2-space-colours-browser.test.js
+    const spOf = (name) => { const s = spaceRow(r.el, name).style; return s.getPropertyValue ? s.getPropertyValue("--sp") : s["--sp"]; };
+    const RED = "#ef5b5b";
+    assert.equal(spOf("Client"), RED);
+    assert.equal(spaceRow(r.el, "Client").dataset.colour, "#ef5b5b");
+    assert.ok(!spOf("Plain"), "no colour variable: the theme's");
+    assert.ok(!spaceRow(r.el, "Plain").querySelector(".ph-name svg").style.color, "and never an inline icon colour");
+    assert.equal(spaceRow(r.el, "Plain").dataset.colour, undefined);
+    click(spaceRow(r.el, "Plain").querySelector(".pl"));
+    assert.deepEqual(document.body.querySelectorAll(".menu button").map((b) => b.querySelector(".menu-l").textContent), ["Rename", "Colour", "Delete"]);
+    click(menuItem("Colour"));
+    assert.equal(document.body.querySelector(".menu-title").textContent, "Plain: colour");
+    const labels = document.body.querySelectorAll(".menu button").map((b) => b.querySelector(".menu-l").textContent);
+    assert.deepEqual(labels, ["Teal", "Green", "Blue", "Violet", "Pink", "Red", "Orange", "Yellow", "Slate", "Custom colour…", "Default"]);
+    click(menuItem("Red"));
+    assert.deepEqual(r.layoutCalls.at(-1), { spaces: ["s\ta\tClient", "s\tb\tPlain", "k\ta\t#ef5b5b", "k\tb\t#ef5b5b", "c\tt1\ta"] });
+    assert.equal(spOf("Plain"), RED);
+    spaceRow(r.el, "Client").dispatchEvent(dom.makeEvent("contextmenu")); click(menuItem("Colour"));
+    assert.equal(document.body.querySelectorAll(".menu button").find((b) => b.querySelector(".menu-l").textContent === "Red").getAttribute("aria-selected"), "true", "the current colour is selected");
+    click(menuItem("Default"));
+    assert.deepEqual(r.layoutCalls.at(-1).spaces, ["s\ta\tClient", "s\tb\tPlain", "k\tb\t#ef5b5b", "c\tt1\ta"]);
+    assert.ok(!spOf("Client"));
+    openSpace(r.el, "Client");
+    assert.ok(rowsIn(r.el, "spaces").every((x) => x.querySelector(".psq")), "chats in a space keep their project's square");
+  } finally { r.bits.restore(); restore(); }
+});
+
+test("colours: a project head's menu and a space's offer the same colours, each other's custom ones too, and Custom colour… saves what the picker returns", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1)], sidebar: { collapsed: [], order: [], spaces: ["s\ta\tClient", "k\ta\t#123abc", "s\tb\tPlain"], projectColors: ["/w/notes=#654321"] } }));
+  try {
+    const NAMES = ["Teal", "Green", "Blue", "Violet", "Pink", "Red", "Orange", "Yellow", "Slate"];
+    const items = () => document.body.querySelectorAll(".menu button"), text = (b, s) => (b.querySelector(s) || { textContent: "" }).textContent;
+    const labels = () => items().map((b) => text(b, ".menu-l")), customs = () => items().filter((b) => text(b, ".menu-l") === "Custom").map((b) => text(b, "small"));
+    const openProject = () => r.el.querySelectorAll(".sb-block--projects .ph").find((x) => /demo-app/.test(x.textContent)).dispatchEvent(dom.makeEvent("contextmenu"));
+    const openSpaceColour = (name) => { click(spaceRow(r.el, name).querySelector(".pl")); click(menuItem("Colour")); };
+    const picker = () => document.body.querySelector(".pc-pick");
+    const choose = (hex) => { const inp = picker(); inp.value = hex; inp.dispatchEvent(dom.makeEvent("change")); };
+    // a project head: the same list as a space, saved in projectColors only
+    openProject();
+    assert.equal(document.body.querySelector(".menu-title").textContent, "demo-app: colour");
+    assert.deepEqual(labels(), [...NAMES, "Custom", "Custom", "Custom colour…", "Default"]);
+    assert.deepEqual(customs(), ["#654321", "#123abc"], "the projects' custom colours, then the spaces'");
+    click(menuItem("Red"));
+    assert.deepEqual(r.layoutCalls.at(-1), { projectColors: ["/w/notes=#654321", "/w/demo-app=#ef5b5b"] });
+    openProject(); click(menuItem("Default"));
+    assert.deepEqual(r.layoutCalls.at(-1), { projectColors: ["/w/notes=#654321"] });
+    // a space: the project's custom colour is offered, and the picker starts from the colour now (or the accent) and is gone after the choice
+    openSpaceColour("Plain"); assert.deepEqual(customs(), ["#654321", "#123abc"]);
+    click(menuItem("Custom colour…")); assert.equal(picker().getAttribute("value"), "#46d6c8"); choose("#ABCDEF");
+    assert.deepEqual(r.layoutCalls.at(-1), { spaces: ["s\ta\tClient", "s\tb\tPlain", "k\ta\t#123abc", "k\tb\t#abcdef"] });
+    assert.equal(picker(), null, "the picker's input is removed");
+    openSpaceColour("Client"); assert.deepEqual(customs(), ["#654321", "#123abc", "#abcdef"]);
+    click(menuItem("Custom colour…")); assert.equal(picker().getAttribute("value"), "#123abc");
+  } finally { r.bits.restore(); restore(); }
+});
+
 test("spaces: Move to space keeps a chat in one space, a Linked Server's chat saves only through setLayout, and the machine filter is Chats' own, with icons", async () => {
   const restore = dom.install();
   const remote = chat(5, { id: "studio~t5", name: "Far chat", loc: { id: "studio", name: "Studio", reach: true } });
