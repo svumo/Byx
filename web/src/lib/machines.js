@@ -32,7 +32,7 @@ import { visibleChats, termKey } from "./archive.js";
 /**
  * Where the machines come from. start(push) hands over the whole list now and whenever it changes; stop() ends that. retry, setSync and setImages are asks,
  * answered by a push. startChat starts a chat on that Server (the made-up provider has none: see startRefusal) and answers with the Server's terminal id.
- * @typedef {{ text?: string, name?: string, project?: string, plan?: boolean, images?: unknown[] }} StartAsk
+ * @typedef {{ text?: string, name?: string, project?: string, plan?: boolean, images?: unknown[], account?: string, model?: string, permission?: string }} StartAsk
  * @typedef {{ start(push: (list: unknown[]) => void): void, stop(): void, retry?(id: string): void, setSync?(id: string, on: boolean, o?: { backfill?: boolean }): void, setImages?(id: string, on: boolean): void, resumeSync?(id: string): void,
  *   startChat?(id: string, o: StartAsk): Promise<{ ok: true, term: string } | { ok: false, error: string }>, session?(id: string): any, saveTree?(id: string, entries: string[]): Promise<boolean> }} MachineProvider
  */
