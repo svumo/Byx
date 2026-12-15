@@ -12,10 +12,19 @@ permissions:
 
 jobs:
   test:
+    # Windows runs npm test about 3x slower than Linux, so its tests split into shards side by side (node --test-shard,
+    # passed through NODE_OPTIONS); the other steps run once, on shard 1. Public repo: GitHub-hosted runners cost nothing.
+    # To split a slower OS further, give it more shard entries and raise its shards count.
+    name: test (${{ matrix.os }}${{ matrix.shards > 1 && format(' {0}/{1}', matrix.shard, matrix.shards) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest] # macos-latest is arm64
+        include:
+          - { os: ubuntu-latest, shard: 1, shards: 1 }
+          - { os: macos-latest, shard: 1, shards: 1 } # arm64
+          - { os: windows-latest, shard: 1, shards: 3 }
+          - { os: windows-latest, shard: 2, shards: 3 }
+          - { os: windows-latest, shard: 3, shards: 3 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90 # Windows: about 40 min of npm test, then the Rust build for cargo test
     steps:
@@ -35,10 +44,16 @@ jobs:
         run: command -v tmux || brew install tmux
       - run: npm ci
       - run: npm test
+        env:
+          NODE_OPTIONS: ${{ matrix.shards > 1 && format('--test-shard={0}/{1}', matrix.shard, matrix.shards) || '' }}
       - run: npm run typecheck
+        if: matrix.shard == 1
       - run: npm run web:install
+        if: matrix.shard == 1
       - run: npm run web:check
+        if: matrix.shard == 1
       - uses: actions/cache@v4
+        if: matrix.shard == 1
         with:
           path: |
             ~/.cargo/registry
@@ -48,6 +63,9 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
       # cargo test needs the bundle's resources to exist (tauri.conf.json bundle.resources)
       - run: npm ci --prefix desktop
+        if: matrix.shard == 1
       - run: node desktop/scripts/assemble.js
+        if: matrix.shard == 1
       - run: cargo test --locked
+        if: matrix.shard == 1
         working-directory: desktop/src-tauri
