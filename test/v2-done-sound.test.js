@@ -111,6 +111,61 @@ test("Web Locks: the first tab to take the lock plays, the other finds it taken;
   await f.observe([T("c", "running")], [], false); clock.t += 5000; assert.deepEqual(await f.observe([T("c", "idle")], [], false), ["c"]);
 });
 
+test("a tab that cannot play now (no click yet) never takes the claim: the tab that can play plays, with locks and with storage", async () => {
+  const { clock, mk } = await setup();
+  for (const kind of ["storage", "locks"]) {
+    const st = store(), opts = kind === "locks" ? { locks: fakeLocks(), wait: () => new Promise(() => {}) } : {};
+    const quiet = mk(st, opts), able = mk(st, opts), step = (d, s, canPlay) => d.observe([T("a", s)], [], false, { canPlay });
+    await step(quiet, "running"); await step(able, "running"); clock.t += 5000;
+    assert.deepEqual(await step(quiet, "idle", () => false), [], kind + ": it would drop the chime, so it plays nothing");
+    assert.equal([...Array(st.length).keys()].some((i) => st.key(i).startsWith("byx.v2.dingClaim:")), false, kind + ": and wrote no claim");
+    assert.deepEqual(await step(able, "idle", () => true), ["a"], kind + ": the tab that can play still gets it");
+    // a canPlay that throws counts as "cannot"
+    const x = mk(store(), opts); await step(x, "running"); clock.t += 5000;
+    assert.deepEqual(await step(x, "idle", () => { throw new Error("no"); }), [], kind + ": a throwing canPlay");
+    clock.t += 5000;
+  }
+});
+
+test("the tab that shows the chat takes the claim without playing, so the other tab of the browser stays quiet too", async () => {
+  const { clock, mk } = await setup();
+  for (const kind of ["storage", "locks"]) {
+    const st = store(), opts = kind === "locks" ? { locks: fakeLocks(), wait: () => new Promise(() => {}), settleMs: 20 } : { settleMs: 20 };
+    const focused = mk(st, opts), background = mk(st, opts);
+    await focused.observe([T("a", "running")], ["a"], true); await background.observe([T("a", "running")], ["a"], false); clock.t += 5000;
+    // both tabs get the finish about together; the background tab (it could play) is a little ahead, and waits its settle time before it claims
+    const bg = background.observe([T("a", "idle")], ["a"], false), fg = focused.observe([T("a", "idle")], ["a"], true);
+    assert.deepEqual(await fg, [], kind + ": the focused tab shows the chat: no chime");
+    assert.deepEqual(await bg, [], kind + ": and the background tab finds the claim taken");
+    // with the other chat on screen the background tab still plays: only the shown chat is held back
+    clock.t += 5000; await focused.observe([T("b", "running")], ["a"], true); await background.observe([T("b", "running")], ["a"], false); clock.t += 5000;
+    const bg2 = background.observe([T("b", "idle")], ["a"], false), fg2 = focused.observe([T("b", "idle")], ["a"], true);
+    assert.deepEqual(await fg2, [], kind + ": the focused tab plays nothing for b"); assert.deepEqual(await bg2, ["b"], kind + ": a chat nobody is looking at still chimes");
+    clock.t += 5000;
+  }
+  // alsoViewed: the focused tab plays the chat it shows
+  const solo = mk(store()); await solo.observe([T("a", "running")], ["a"], true, { alsoViewed: true }); clock.t += 5000;
+  assert.deepEqual(await solo.observe([T("a", "idle")], ["a"], true, { alsoViewed: true }), ["a"]);
+});
+
+test("createSoundPrefs: read once, kept in memory, refreshed by the storage event of another tab, changed by set()", async () => {
+  const { createSoundPrefs } = await lib("doneSound.js"); let reads = 0;
+  const m = new Map(), st = { getItem: (k) => { reads++; return m.has(k) ? m.get(k) : null; }, setItem: (k, v) => m.set(k, String(v)) };
+  const listeners = [], win = { addEventListener: (t, f) => t === "storage" && listeners.push(f) };
+  const p = createSoundPrefs({ storage: st, win }), seen = [];
+  assert.deepEqual(p.get(), { on: false, alsoViewed: false }); assert.equal(reads, 1);
+  for (let i = 0; i < 50; i++) p.get(); assert.equal(reads, 1, "get() never touches storage");
+  p.subscribe((v) => seen.push(v));
+  p.set({ on: true }); assert.deepEqual(p.get(), { on: true, alsoViewed: false }); assert.deepEqual(JSON.parse(m.get("byx.v2.doneSound")), { on: true, alsoViewed: false }); assert.equal(seen.length, 1);
+  p.set({ alsoViewed: true }); assert.deepEqual(p.get(), { on: true, alsoViewed: true });
+  m.set("byx.v2.doneSound", JSON.stringify({ on: false, alsoViewed: false }));      // another tab turned it off
+  listeners[0]({ key: "something.else" }); assert.equal(p.get().on, true, "another key is ignored");
+  listeners[0]({ key: "byx.v2.doneSound" }); assert.deepEqual(p.get(), { on: false, alsoViewed: false }); assert.equal(seen.at(-1).on, false);
+  m.set("byx.v2.doneSound", JSON.stringify({ on: true })); listeners[0]({ key: null }); assert.equal(p.get().on, true, "storage cleared or replaced: read again");
+  const bad = createSoundPrefs({ storage: { getItem() { throw new Error("x"); }, setItem() { throw new Error("y"); } }, win: null });
+  assert.deepEqual(bad.get(), { on: false, alsoViewed: false }); assert.doesNotThrow(() => bad.set({ on: true })); assert.equal(bad.get().on, true, "with storage off it still works until reload");
+});
+
 test("old claim keys are cleaned up", async () => {
   const { clock, mk } = await setup(), st = store(); st.setItem("byx.v2.dingClaim:old:idle", "1000:zz"); st.setItem("other", "keep");
   const d = mk(st); await d.observe([T("a", "running")], [], false); clock.t += 5000; await d.observe([T("a", "idle")], [], false);
@@ -171,15 +226,52 @@ test("chime.js: a suspended context that resume() wakes at once plays; the audio
   } finally { delete globalThis.AudioContext; }
 });
 
-test("chime.js: unlockAudio makes no context while the setting is off, and leaves its listeners until the context runs", async () => {
+test("chime.js: unlockAudio makes no context while the setting is off, and keeps its listeners (the context is suspended again after each chime)", async () => {
   const made = fakeAudio({ state: "suspended", resume: "pending" });
   try {
-    const { unlockAudio } = await lib("chime.js", "?unlock"), d = doc(); let wanted = false;
-    unlockAudio(d, () => wanted);
-    await d.fire("pointerdown"); assert.equal(made.contexts, 0, "setting off: no AudioContext, listeners kept"); assert.equal(d.l.size, 2);
+    const { unlockAudio, canPlayNow } = await lib("chime.js", "?unlock"), d = doc(); let wanted = false;
+    const off = unlockAudio(d, () => wanted);
+    await d.fire("pointerdown"); assert.equal(made.contexts, 0, "setting off: no AudioContext"); assert.equal(d.l.size, 2); assert.equal(canPlayNow(), false);
     wanted = true;
-    await d.fire("keydown"); assert.equal(made.contexts, 1); assert.equal(d.l.size, 2, "Shift alone: the browser did not wake the context, so the listeners stay");
+    await d.fire("keydown"); assert.equal(made.contexts, 1); assert.equal(canPlayNow(), false, "Shift alone: the browser did not wake the context, so this tab cannot play yet");
     made.last.release(); await new Promise((r) => setTimeout(r, 10));
-    await d.fire("keydown"); assert.equal(d.l.size, 0, "once the context reports running, they are removed");
+    assert.equal(canPlayNow(), true, "a click woke it: this tab can play"); assert.equal(d.l.size, 2, "the listeners stay for the next wake-up");
+    off(); assert.equal(d.l.size, 0, "and the returned function removes them");
+  } finally { delete globalThis.AudioContext; }
+});
+
+test("chime.js: the context is suspended after a chime ends, woken again for the next, and closed by releaseAudio (also when the setting goes off)", async () => {
+  const made = fakeAudio({ state: "suspended", resume: "ok" });
+  const C = globalThis.AudioContext;
+  C.prototype.suspend = function () { made.suspends = (made.suspends || 0) + 1; this.state = "suspended"; return Promise.resolve(); };
+  C.prototype.close = function () { made.closes = (made.closes || 0) + 1; this.state = "closed"; return Promise.resolve(); };
+  try {
+    const { playChime, releaseAudio, canPlayNow } = await lib("chime.js", "?release");
+    assert.equal(canPlayNow(), false, "no context yet");
+    assert.equal(await playChime(), true); assert.equal(made.last.state, "running", "running while it sounds"); assert.equal(canPlayNow(), true);
+    await new Promise((r) => setTimeout(r, 700));
+    assert.equal(made.suspends, 1, "suspended after the chime"); assert.equal(made.last.state, "suspended"); assert.equal(canPlayNow(), true, "this page was unlocked, so it can resume without a new click");
+    assert.equal(await playChime(), true, "woken again"); assert.deepEqual(made.starts, [659.25, 880, 659.25, 880]); assert.equal(made.contexts, 1, "the same context");
+    releaseAudio(); assert.equal(made.closes, 1); assert.equal(made.last.state, "closed"); assert.equal(canPlayNow(), false, "closed: the next sound needs a new context and a click");
+    assert.doesNotThrow(() => releaseAudio(), "closing twice is fine");
+    assert.equal(await playChime(), true); assert.equal(made.contexts, 2, "a new one after a release");
+  } finally { delete globalThis.AudioContext; }
+});
+
+test("chime.js: an AudioContext constructor that throws never breaks the page: every call does nothing", async () => {
+  globalThis.AudioContext = class { constructor() { throw new Error("no audio device"); } };
+  try {
+    const { playChime, primeAudio, unlockAudio, releaseAudio, canPlayNow } = await lib("chime.js", "?throws"), d = doc();
+    assert.equal(await playChime(), false); assert.equal(primeAudio(), false); assert.equal(canPlayNow(), false);
+    assert.doesNotThrow(() => releaseAudio());
+    const off = unlockAudio(d); assert.doesNotThrow(() => d.fire("pointerdown")); await new Promise((r) => setTimeout(r, 10)); assert.equal(await playChime(), false); off();
+  } finally { delete globalThis.AudioContext; }
+});
+
+test("chime.js: a context that never leaves 'suspended' (no GStreamer plugins, no gesture) drops the chime and cannot play", async () => {
+  const made = fakeAudio({ state: "suspended", resume: "pending" });
+  try {
+    const { playChime, canPlayNow } = await lib("chime.js", "?nogst");
+    assert.equal(await playChime(), false); assert.equal(canPlayNow(), false); assert.deepEqual(made.starts, []);
   } finally { delete globalThis.AudioContext; }
 });
