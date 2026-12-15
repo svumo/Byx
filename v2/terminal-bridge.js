@@ -155,7 +155,7 @@ function createBridge(o) {
     const prev = w.last ? JSON.parse(w.last) : null; w.last = json;
     toSubs(w, { type: "v2_term_status", id: w.id, summary: s });
     if (!prev || prev.status !== s.status || prev.name !== s.name || prev.project !== s.project || (prev.needs && prev.needs.at) !== (s.needs && s.needs.at) || (prev.failure && prev.failure.at) !== (s.failure && s.failure.at))
-      bcast({ type: "v2_term_state", id: s.id, status: s.status, needs: s.needs, failure: s.failure, name: s.name, project: s.project });
+      bcast({ type: "v2_term_state", id: s.id, status: s.status, needs: s.needs, failure: s.failure, turns: s.turns, name: s.name, project: s.project });
     if (prev) pushFor(w, prev, s);
   }
   // slice / slices: the scheduler's tick (src/terminals/scheduler.ts) updates only the watchers in its slot, and syncs the watcher list on slot 0; a direct tick() does everything

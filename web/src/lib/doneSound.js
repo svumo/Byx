@@ -5,6 +5,8 @@
 const PREFS_KEY = "byx.v2.doneSound";
 const CLAIM = "byx.v2.dingClaim:", VIEW = "byx.v2.dingView:";      // lock names (Web Locks); an older build also kept entries under these names in storage
 const STOP = new Set(["idle", "needs_you", "failed"]);
+/** What tells one finish of a chat from its next one, for the claim's name. Only fields that both v2_term_state and the full summary carry, so two tabs read the same value: when the ask or the failure was raised, else the turn count. */
+const turnKey = (t) => String((t.status === "needs_you" ? t.needs && t.needs.at : t.status === "failed" ? t.failure && t.failure.at : 0) || t.turns || "");
 const defaultLocks = () => { try { return typeof navigator !== "undefined" && navigator.locks && typeof navigator.locks.request === "function" ? navigator.locks : null; } catch { return null; } };
 const defaultStorage = () => { try { return typeof localStorage !== "undefined" ? localStorage : null; } catch { return null; } };
 
@@ -45,7 +47,7 @@ export const sharedSoundPrefs = () => shared || (shared = createSoundPrefs());
  *  prime(terms): note every chat's status and return nothing (used while the setting is off, so turning it on does not ding for older changes).
  *  observe(...): the ids of chats seen going running -> idle, needs_you or failed since the last call (a promise: the cross-tab checks below take a moment). The caller plays at most one chime for the whole list.
  *   A chat seen for the first time never counts. viewing = the page is visible and the window has focus: a chat on screen then stays quiet unless alsoViewed.
- *   Nothing is returned within gapMs of the last chime.
+ *   Nothing is returned within gapMs of the last chime. A call that arrives while an earlier call's checks are still pending hands its finishes to that call (and returns []), so a finish that turns out to be quiet starts no gap.
  *   canPlay(): true when this tab can make a sound right now (lib/chime.js canPlayNow). A tab that cannot (no click on its page yet, so the browser keeps its audio silent) never takes the claim,
  *   so the tab that can play is not shut out by a tab that would drop the chime.
  *
@@ -54,8 +56,8 @@ export const sharedSoundPrefs = () => shared || (shared = createSoundPrefs());
  *  - Shown: viewing(ids) is the chats this tab shows to someone who is looking at it (page visible, window focused); [] when nobody is. For each, the tab holds the lock
  *    "byx.v2.dingView:<tab>:<id>" for as long as that stays true (the browser drops it when the tab closes or crashes). A tab that is not looking at chat X stays quiet for X while another tab holds such a lock
  *    for X (it reads them with navigator.locks.query() when the finish arrives; alsoViewed ignores this). No heartbeat, no expiry: the lock is there exactly as long as the chat is shown.
- *  - Claimed: the first tab to take the lock "byx.v2.dingClaim:<id>:<status>" (ifAvailable) plays that finish, and HOLDS the lock until that chat runs again (it sees the chat running; or the chat is gone from the
- *    list, or claimMaxMs has passed as a safety, or the tab closes). The other tabs find it taken however late they get the same finish, and skip. Two tabs cannot both take a lock, so there is no tie.
+ *  - Claimed: the first tab to take the lock "byx.v2.dingClaim:<id>:<status>:<turn>" (ifAvailable; <turn> is turnKey, so a claim left by a tab that missed the chat running again does not block the next finish)
+ *    plays that finish, and HOLDS the lock until that chat runs again (it sees the chat running; or the chat is gone from the list, or claimMaxMs has passed as a safety, or the tab closes). The other tabs find it taken however late they get the same finish, and skip. Two tabs cannot both take a lock, so there is no tie.
  *  Without navigator.locks there is no coordination at all: every tab plays (a rare old browser with two tabs may chime twice; a timing based claim through storage cannot be made reliable). A locks error means it plays.
  *  The claim and shown entries that an older build wrote to storage are removed once, when the instance is made.
  *  trace(entry): optional; told what was decided and why ({ at, ev, ... }), for the browser test to print when two tabs disagree. path is "locks" or "none".
@@ -63,7 +65,7 @@ export const sharedSoundPrefs = () => shared || (shared = createSoundPrefs());
 export function createDoneSound({ storage = defaultStorage(), now = () => Date.now(), claimMaxMs = 3600000, gapMs = 1500, locks = defaultLocks(), trace = null, wait = (ms) => new Promise((r) => { const t = setTimeout(r, ms); if (t && t.unref) t.unref(); }) } = {}) {
   const last = new Map(), holds = new Map(), shown = new Map(), me = Math.random().toString(36).slice(2, 8);
   const path = locks ? "locks" : "none";
-  let lastDing = -Infinity;
+  let lastDing = -Infinity, pending = null;      // pending: the finishes of the check that is running now
   const note = (ev, o) => { if (trace) { try { trace({ at: now(), tab: me, ev, ...o }); } catch { /* a trace must not break the sound */ } } };
   note("init", { path });
   /** let go of the claim this tab holds for chat id (any status), so its next finish can be claimed again */
@@ -78,20 +80,24 @@ export function createDoneSound({ storage = defaultStorage(), now = () => Date.n
   /** Web Locks: { release } when this tab took the lock (it keeps it until release() or claimMaxMs), null when another tab holds it. Throws when locks do not work. */
   function lockClaim(k) {
     return new Promise((resolve, reject) => {
-      let release; const gone = new Promise((r) => { release = r; });
-      let p; try { p = locks.request(k, { ifAvailable: true }, (lock) => { if (!lock) { resolve(null); return undefined; } resolve({ release }); return Promise.race([gone, wait(claimMaxMs)]); }); } catch (e) { reject(e); return; }
+      let release; const gone = new Promise((r) => { release = r; }), h = { release: () => release(), expired: false };
+      const expire = () => { h.expired = true; const held = holds.get(k); if (held && held.release === h.release) { holds.delete(k); note("expire", { id: held.id }); } };
+      let p; try { p = locks.request(k, { ifAvailable: true }, (lock) => { if (!lock) { resolve(null); return undefined; } resolve(h); return Promise.race([gone, wait(claimMaxMs).then(expire)]); }); } catch (e) { reject(e); return; }
       if (p && p.catch) p.catch(reject);
     });
   }
   /** true when this instance may play the change. */
-  async function claim(id, status) {
+  async function claim(id, status, turn) {
     if (!locks) { note("claim", { id, status, path, won: true }); return true; }      // no Web Locks: no claim, every tab plays
-    const k = CLAIM + id + ":" + status, t = now();
+    const k = CLAIM + id + ":" + status + ":" + turn, t = now();
     if (holds.has(k)) { note("claim", { id, status, path: "own", won: true }); return true; }      // this tab still holds it: the chat finished again here
     let h = null, err = "";
     try { h = await lockClaim(k); }
     catch (e) { err = String((e && e.message) || e); h = { release() {} }; }      // locks that fail: play
-    if (h && !err) holds.set(k, { id, release: h.release });
+    if (h && !err) {
+      if (last.get(id) === "running") h.release();      // the chat ran again while the lock was on its way: nothing is left to hold, and no later "running" would let it go
+      else if (!h.expired) holds.set(k, { id, release: h.release });
+    }
     note("claim", { id, status, path, won: !!h, ms: now() - t, ...(err ? { error: err } : {}) });
     return !!h;
   }
@@ -128,22 +134,29 @@ export function createDoneSound({ storage = defaultStorage(), now = () => Date.n
         if (!t || t.id == null) continue;
         const id = String(t.id), prev = last.get(id);
         if (!(prev === "running" && STOP.has(t.status))) continue;
-        const c = { id, status: t.status };
+        const c = { id, status: t.status, turn: turnKey(t), alsoViewed: !!alsoViewed };
         if (!alsoViewed && viewing && screen.has(id)) looked.push(c);      // this tab shows it to someone: quiet here
         else found.push(c);
       }
       remember(terms);
       const gap = now() - lastDing < gapMs, ids = (l) => l.map((c) => c.id + ":" + c.status);
-      if (!found.length || gap) { if (found.length || looked.length) note("observe", { viewing: !!viewing, alsoViewed: !!alsoViewed, found: ids(found), looked: ids(looked), dropped: gap ? "gap" : "nothing to play" }); return []; }
+      if (!found.length || (gap && !pending)) { if (found.length || looked.length) note("observe", { viewing: !!viewing, alsoViewed: !!alsoViewed, found: ids(found), looked: ids(looked), dropped: gap ? "gap" : "nothing to play" }); return []; }
       let able = false; try { able = !!canPlay(); } catch { able = false; }
       if (!able) { note("observe", { viewing: !!viewing, alsoViewed: !!alsoViewed, found: ids(found), looked: ids(looked), canPlay: false }); return []; }      // this tab would drop the chime (audio not unlocked): it must not hold the claim away from the tab that can play
-      const before = lastDing; lastDing = now();      // taken now, so a second call while the checks below are settling is dropped as inside the gap
-      const away = alsoViewed ? new Set() : await shownElsewhere();
-      const mineToPlay = found.filter((f) => !away.has(f.id)), elsewhere = found.filter((f) => away.has(f.id));      // another tab of this browser shows it to someone: quiet here too
-      note("observe", { viewing: !!viewing, alsoViewed: !!alsoViewed, found: ids(found), looked: ids(looked), elsewhere: ids(elsewhere), canPlay: true });
-      const won = await Promise.all(mineToPlay.map((f) => claim(f.id, f.status)));
-      const out = mineToPlay.filter((_, i) => won[i]).map((f) => f.id);
-      if (!out.length) lastDing = before;
+      // one check at a time: a call during it adds its finishes and leaves the chime to it, and the gap starts only when the check ends with something to play
+      if (pending) { pending.push(...found); note("observe", { viewing: !!viewing, alsoViewed: !!alsoViewed, found: ids(found), looked: ids(looked), joined: true }); return []; }
+      const queue = pending = [...found], out = [], started = now();
+      try {
+        while (queue.length) {
+          const batch = queue.splice(0);
+          const away = batch.every((f) => f.alsoViewed) ? new Set() : await shownElsewhere();
+          const mineToPlay = batch.filter((f) => f.alsoViewed || !away.has(f.id)), elsewhere = batch.filter((f) => !f.alsoViewed && away.has(f.id));      // another tab of this browser shows it to someone: quiet here too
+          note("observe", { viewing: !!viewing, alsoViewed: !!alsoViewed, found: ids(batch), looked: ids(looked), elsewhere: ids(elsewhere), canPlay: true });
+          const won = await Promise.all(mineToPlay.map((f) => claim(f.id, f.status, f.turn)));
+          out.push(...mineToPlay.filter((_, i) => won[i]).map((f) => f.id));
+        }
+      } finally { pending = null; }
+      if (out.length) lastDing = started;
       return out;
     },
   };

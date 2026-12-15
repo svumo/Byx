@@ -91,7 +91,7 @@ test("without Web Locks there is no claim: every tab plays, nothing is written t
 });
 
 test("Web Locks: the first tab to take the lock plays; the other finds it taken however late it hears of the same finish; the claim lasts until the chat runs again", async () => {
-  const { clock, mk } = await setup(), A = "byx.v2.dingClaim:a:idle";
+  const { clock, mk } = await setup(), A = "byx.v2.dingClaim:a:idle:";
   for (const order of ["one first", "two first"]) {
     const locks = fakeLocks(), st = store(), one = mk(st, { locks, wait: never }), two = mk(st, { locks, wait: never }), [first, second] = order === "one first" ? [one, two] : [two, one];
     const step = (d, s) => d.observe([T("a", s)], [], false);
@@ -113,7 +113,7 @@ test("Web Locks: the first tab to take the lock plays; the other finds it taken 
   await solo.observe([T("b", "running")], [], false); clock.t += 2000; assert.deepEqual(await solo.observe([T("b", "idle")], [], false), ["b"], "again, even inside the gap-free second");
   // a chat that is gone from the list lets go too
   const locks = fakeLocks(), g = mk(store(), { locks, wait: never });
-  await g.observe([T("c", "running")], [], false); clock.t += 5000; await g.observe([T("c", "idle")], [], false); assert.ok(locks.held.has("byx.v2.dingClaim:c:idle"));
+  await g.observe([T("c", "running")], [], false); clock.t += 5000; await g.observe([T("c", "idle")], [], false); assert.ok(locks.held.has("byx.v2.dingClaim:c:idle:"));
   await g.observe([], [], false); await tick(); assert.equal(locks.held.size, 0, "the chat went away: nothing is held for it");
   // the safety cap lets a claim go after claimMaxMs even when the chat never runs again
   const cap = fakeLocks(), fired = []; const c = mk(store(), { locks: cap, claimMaxMs: 777, wait: (ms) => { fired.push(ms); return Promise.resolve(); } });
@@ -122,6 +122,66 @@ test("Web Locks: the first tab to take the lock plays; the other finds it taken 
   // locks that throw: it plays
   const broken = { request() { throw new Error("no locks here"); } }, f = mk(store(), { locks: broken });
   await f.observe([T("e", "running")], [], false); clock.t += 5000; assert.deepEqual(await f.observe([T("e", "idle")], [], false), ["e"]);
+});
+
+test("S1: a claim kept by a tab that missed the chat running again does not block the next turn's chime; the same turn still plays once", async () => {
+  const { clock, mk } = await setup();
+  const turns = [
+    ["idle", { turns: 1 }, { turns: 2 }],
+    ["needs_you", { turns: 1, needs: { at: 111 } }, { turns: 1, needs: { at: 222 } }],      // a second ask inside the same turn
+    ["failed", { turns: 1, failure: { at: 111 } }, { turns: 1, failure: { at: 222 } }],      // a failed turn does not raise the turn count
+  ];
+  for (const [status, first, second] of turns) {
+    const locks = fakeLocks(), a = mk(store(), { locks, wait: never }), b = mk(store(), { locks, wait: never });
+    const step = (d, s, o = {}) => d.observe([{ ...T("x", s), ...o }], [], false);
+    await step(a, "running"); await step(b, "running"); clock.t += 5000;
+    assert.deepEqual(await step(a, status, first), ["x"], status);
+    assert.deepEqual(await step(b, status, first), [], status + ": the same turn plays once");
+    clock.t += 5000; await step(b, "running"); clock.t += 5000;      // a's socket was reconnecting: it never sees this turn running, and keeps its claim
+    assert.deepEqual(await step(b, status, second), ["x"], status + ": the next turn chimes");
+    assert.deepEqual(await step(a, status, second), [], status + ": and a, coming back, does not add a second one");
+  }
+});
+
+test("S2: a claim granted after the same tab already saw the chat running again is let go at once and not kept", async () => {
+  const { clock, mk } = await setup(), locks = fakeLocks(), a = mk(store(), { locks, wait: never }), b = mk(store(), { locks, wait: never });
+  const step = (d, s, o) => d.observe([T("x", s)], [], false, o);
+  await step(a, "running"); await step(b, "running"); clock.t += 5000;
+  const p = step(a, "idle"); step(a, "running");      // two renders back to back: "running" is drawn before the lock is granted
+  await p; await tick();
+  assert.deepEqual([...locks.held.keys()], [], "nothing is held for a chat that is running");
+  await step(b, "idle"); await step(b, "running"); await tick(); clock.t += 5000;
+  assert.deepEqual(await step(a, "idle", { canPlay: () => false }), []);
+  assert.deepEqual(await step(b, "idle"), ["x"], "the next finish plays in the tab that can play");
+});
+
+test("S2: when the claimMaxMs timer fires, the tab forgets the claim too", async () => {
+  const { clock, mk } = await setup(), locks = fakeLocks(), seen = []; let fire;
+  const d = mk(store(), { locks, trace: (e) => seen.push(e), wait: () => new Promise((r) => { fire = r; }) });
+  await d.observe([T("x", "running")], [], false); clock.t += 5000;
+  assert.deepEqual(await d.observe([T("x", "idle")], [], false), ["x"]); assert.equal(locks.held.size, 1);
+  fire(); await tick();
+  assert.equal(locks.held.size, 0, "the lock is free");
+  assert.ok(seen.some((e) => e.ev === "expire" && e.id === "x"), "and the tab no longer counts it as its own");
+});
+
+test("S3: a finish that arrives while the check for a quiet one is pending joins that check and chimes; the quiet one starts no gap", async () => {
+  const { clock, mk } = await setup(), locks = fakeLocks(), back = mk(store(), { locks, wait: never }), front = mk(store(), { locks, wait: never });
+  const list = (x, y, z = "running") => [T("x", x), T("y", y), T("z", z)];
+  await back.observe(list("running", "running"), [], false);
+  front.viewing(["x"]); clock.t += 5000;
+  const p = back.observe(list("idle", "running"), [], false);
+  clock.t += 100;
+  const q = back.observe(list("idle", "idle"), [], false);
+  assert.deepEqual(await p, ["y"], "y is played by the check that was pending");
+  assert.deepEqual(await q, [], "one chime for both calls");
+  clock.t += 500;
+  assert.deepEqual(await back.observe(list("idle", "idle", "idle"), [], false), [], "and after a chime the gap applies as before");
+  // a check that ends quiet leaves no gap behind
+  await back.observe(list("running", "running"), [], false); clock.t += 5000;
+  assert.deepEqual(await back.observe(list("idle", "running"), [], false), [], "x is shown in the front tab");
+  clock.t += 100;
+  assert.deepEqual(await back.observe(list("idle", "idle"), [], false), ["y"], "y right after a quiet finish still chimes");
 });
 
 test("a tab that cannot play now (no click yet) never takes the claim: the tab that can play plays, with and without locks", async () => {

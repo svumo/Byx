@@ -161,7 +161,7 @@ const MODES = ["plan", "acceptEdits", "auto", "default"];      // what the real 
 const clients = new Set(), subs = new Map();
 const bcast = (o) => { const s = JSON.stringify(o); for (const c of clients) if (c.readyState === 1) c.send(s); };
 const toSubs = (id, o) => { for (const c of subs.get(id) || []) if (c.readyState === 1) c.send(JSON.stringify(o)); };
-const setStatus = (t, status, extra = {}) => { Object.assign(t, { status, needs: null, failure: null, lastActiveAt: Date.now() }, extra); toSubs(t.id, { type: "v2_term_status", id: t.id, summary: summary(t) }); bcast({ type: "v2_term_state", id: t.id, status: t.status, needs: t.needs, failure: t.failure, name: t.name, project: t.project }); };
+const setStatus = (t, status, extra = {}) => { Object.assign(t, { status, needs: null, failure: null, lastActiveAt: Date.now() }, extra); toSubs(t.id, { type: "v2_term_status", id: t.id, summary: summary(t) }); bcast({ type: "v2_term_state", id: t.id, status: t.status, needs: t.needs, failure: t.failure, turns: t.turns, name: t.name, project: t.project }); };
 const upsert = (t, it) => { const i = t.items.findIndex((x) => x.id === it.id); if (i < 0) t.items.push(it); else t.items[i] = it; toSubs(t.id, { type: "v2_term_items", id: t.id, upserts: [it] }); };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 

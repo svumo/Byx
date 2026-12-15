@@ -136,7 +136,7 @@ only tailed while someone has it open (or asked for it in the last minute); if t
 Errors: `{ type:"v2_term_error", id?, op, error, code }`; `code` is one of `no_such_terminal`, `not_running`, `bad_request`, `busy`,
 `no_prompt`, `not_offered`, `not_git`, `unknown_account`, `failed`.
 
-Broadcast to every client (no open needed): `{ type:"v2_term_state", id, status, needs, failure, name, project }` whenever a status changes.
+Broadcast to every client (no open needed): `{ type:"v2_term_state", id, status, needs, failure, turns, name, project }` whenever a status changes.
 
 ## HTTP
 
