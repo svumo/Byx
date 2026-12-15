@@ -371,6 +371,35 @@ test("spaces: a row's menu renames and, after a second press, deletes; the chats
   } finally { r.bits.restore(); restore(); }
 });
 
+test("spaces: a row's menu has Colour (Rename, Colour, Delete); the folders icon takes it and Default brings back the theme's", async () => {
+  const restore = dom.install();
+  const r = await build(baseState({ sessions: [chat(1)], sidebar: { collapsed: [], order: [], spaces: ["s\ta\tClient", "k\ta\t#ef5b5b", "s\tb\tPlain", "c\tt1\ta"] } }));
+  try {
+    const iconOf = (name) => spaceRow(r.el, name).querySelector(".ph-name svg");
+    const RED = /^(#ef5b5b|rgb\(239, 91, 91\))$/i;      // a real browser reports rgb(), the test DOM keeps the text
+    assert.match(iconOf("Client").style.color, RED);
+    assert.equal(spaceRow(r.el, "Client").dataset.colour, "#ef5b5b");
+    assert.ok(!iconOf("Plain").style.color, "no inline colour: the theme's");
+    assert.equal(spaceRow(r.el, "Plain").dataset.colour, undefined);
+    click(spaceRow(r.el, "Plain").querySelector(".pl"));
+    assert.deepEqual(document.body.querySelectorAll(".menu button").map((b) => b.querySelector(".menu-l").textContent), ["Rename", "Colour", "Delete"]);
+    click(menuItem("Colour"));
+    assert.equal(document.body.querySelector(".menu-title").textContent, "Plain: colour");
+    const labels = document.body.querySelectorAll(".menu button").map((b) => b.querySelector(".menu-l").textContent);
+    assert.deepEqual(labels, ["Teal", "Green", "Blue", "Violet", "Pink", "Red", "Orange", "Yellow", "Slate", "Custom colour…", "Default"]);
+    click(menuItem("Red"));
+    assert.deepEqual(r.layoutCalls.at(-1), { spaces: ["s\ta\tClient", "s\tb\tPlain", "k\ta\t#ef5b5b", "k\tb\t#ef5b5b", "c\tt1\ta"] });
+    assert.match(iconOf("Plain").style.color, RED);
+    spaceRow(r.el, "Client").dispatchEvent(dom.makeEvent("contextmenu")); click(menuItem("Colour"));
+    assert.equal(document.body.querySelectorAll(".menu button").find((b) => b.querySelector(".menu-l").textContent === "Red").getAttribute("aria-selected"), "true", "the current colour is selected");
+    click(menuItem("Default"));
+    assert.deepEqual(r.layoutCalls.at(-1).spaces, ["s\ta\tClient", "s\tb\tPlain", "k\tb\t#ef5b5b", "c\tt1\ta"]);
+    assert.ok(!iconOf("Client").style.color);
+    openSpace(r.el, "Client");
+    assert.ok(rowsIn(r.el, "spaces").every((x) => x.querySelector(".psq")), "chats in a space keep their project's square");
+  } finally { r.bits.restore(); restore(); }
+});
+
 test("spaces: Move to space keeps a chat in one space, a Linked Server's chat saves only through setLayout, and the machine filter is Chats' own, with icons", async () => {
   const restore = dom.install();
   const remote = chat(5, { id: "studio~t5", name: "Far chat", loc: { id: "studio", name: "Studio", reach: true } });

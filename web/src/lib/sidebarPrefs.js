@@ -6,6 +6,8 @@
 //   serverIn      ["alias=folder", ...]   which folder a server sits in (an ssh alias has no "=")
 //   projectColors ["<project path>=#rrggbb"] a project's own colour (its folder icon, chips, the dot of its running chats)
 
+import { readSpaces } from "./spaces.js";
+
 export const FOLDER_MAX = 40;
 const splitEq = (s) => { const i = s.indexOf("="); return i < 0 ? null : [s.slice(0, i), s.slice(i + 1)]; };
 
@@ -132,10 +134,11 @@ export function colorMap(lay) {
   for (const s of lay.projectColors || []) { const i = String(s).lastIndexOf("="); if (i > 0) { const hex = String(s).slice(i + 1); if (HEX.test(hex)) out.set(normPath(String(s).slice(0, i)), hex.toLowerCase()); } }
   return out;
 }
-/** The custom colours in use (picked with "Custom colour…", not one of PROJECT_COLORS), oldest first, so the menu offers them again. */
+/** The custom colours in use by projects, then by spaces (picked with "Custom colour…", not one of PROJECT_COLORS), oldest first, so the menu offers them again. */
 export function customColors(lay) {
   const named = new Set(PROJECT_COLORS.map((c) => c.hex));
-  return [...new Set(colorMap(lay).values())].filter((c) => !named.has(c));
+  const spaceColors = readSpaces(lay.spaces).spaces.map((s) => s.color).filter(Boolean);
+  return [...new Set([...colorMap(lay).values(), ...spaceColors])].filter((c) => !named.has(c));
 }
 /** Set (hex) or clear (null) a project's colour. */
 export function setProjectColor(lay, path, hex) {

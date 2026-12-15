@@ -2,8 +2,9 @@
 // and the two folders at the bottom: Earlier chats (read-only history) and Archived (with one-tap clean-up of old stopped chats).
 import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
-import { statusDot, menu, tag } from "../components.js";
-import { PROJECT_COLORS, setProjectColor, colorMap, normPath, customColors } from "../lib/sidebarPrefs.js";
+import { statusDot, tag } from "../components.js";
+import { setProjectColor, colorMap, normPath, customColors } from "../lib/sidebarPrefs.js";
+import { colourMenu } from "./colourMenu.js";
 import { projColor } from "../lib/projColor.js";
 import { EARLIER_ROUTE, earlierHash, earlierTitle, filterEarlierChats } from "../lib/earlierChats.js";
 import { RULES, termKey, earlierKey, setArchived, archivedChats, visibleEarlier, archivedEarlier, staleTermKeys, staleEarlierKeys, OLD_DAYS } from "../lib/archive.js";
@@ -12,18 +13,6 @@ import { baseName, sessionTitle, relTime, shiftKey, placeKey, startsHere } from 
 import { dragSource, dropZone } from "../lib/pointerDrag.js";
 
 /** sb: the sidebar's state and actions (createSidebar in sidebar.js). */
-// "Custom colour…": the browser's own colour picker, opened beside the project's row. The colour is kept when the picker closes on a choice.
-function pickColor(anchor, start, onPick) {
-  const r = anchor.getBoundingClientRect();
-  const inp = h("input", { type: "color", value: start, class: "pc-pick", "aria-label": "Custom colour", tabindex: "-1", style: { left: Math.round(r.left + 24) + "px", top: Math.round(r.bottom) + "px" } });
-  const done = () => { inp.remove(); };
-  inp.addEventListener("change", () => { onPick(inp.value); done(); });
-  inp.addEventListener("blur", () => setTimeout(done, 0));
-  document.body.append(inp);
-  if (typeof inp.showPicker === "function") { try { inp.showPicker(); return; } catch { /* not allowed here: fall back to a click */ } }
-  inp.click();
-}
-
 export function createSidebarGroups(sb) {
   let earlierAll = false;                                                           // Earlier chats past the first 12. Earlier chats and Archived fold like every section (sidebarToggles.js), folded by default
 
@@ -67,10 +56,7 @@ export function createSidebarGroups(sb) {
     if (g.project && g.path) ph.addEventListener("contextmenu", (e) => {
       e.preventDefault(); const cur = colorMap(sb.layout()).get(normPath(g.path)) || "";
       const set = (hex) => sb.setLayout(setProjectColor(sb.layout(), g.path, hex || null));
-      menu(ph, [{ title: g.name + ": colour" }, ...PROJECT_COLORS.map((c) => ({ label: c.name, value: c.hex, dot: c.hex, selected: cur === c.hex })),
-        ...customColors(sb.layout()).map((c) => ({ label: "Custom", hint: c, value: c, dot: c, selected: cur === c })),
-        { label: "Custom colour…", value: "?", hint: "any colour" }, { label: "Default", value: "", hint: "the theme colour", selected: !cur }],
-        (it) => (it.value === "?" ? pickColor(ph, cur || "#46d6c8", set) : set(it.value)));
+      colourMenu(ph, { title: g.name + ": colour", current: cur, customs: customColors(sb.layout()), onSet: set });
     });
     if (orderKeys && !sb.q()) {       // mouse: drag a project onto another to put it there (above it from its top half, below it from its bottom half); touch uses Reorder
       dropZone(ph, "project", g.key);
