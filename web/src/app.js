@@ -164,7 +164,7 @@ export function start(root) {
     const st = store.get(), taken = isMulti(st.mux) ? muxAll(st.mux) : [curChat()];
     const near = (st.v2terms || []).find((t) => t.id === (into || curChat())), cwd = near ? near.cwd || "" : "";
     openAttachPopover(anchor, { ws, bus, getState: () => store.get(), rows: popRecent(chatRows(st), taken), project: cwd, account: near ? near.account || "" : "",
-      onOpen: (id) => openHere(id, into), onBeside: (id) => openBeside(id), onStarted: (id, beside) => (beside ? openBeside(id) : openHere(id, into)), remoteStart: store.get().switching ? remoteStart : null });
+      onOpen: (id) => openHere(id, into), onBeside: (id) => openBeside(id), onStarted: (id, beside) => (beside ? openBeside(id) : openHere(id, into)), remoteStart: store.get().switching ? remoteStart : null, sessionOf });
   }
   const muxCb = {
     onFocus: (id) => { const m = store.get().mux; if (isMulti(m) && m.focus !== id) go(hashOf(id), { ...m, focus: id }); },

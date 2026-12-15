@@ -20,7 +20,8 @@ import { firstRunOn, folderNeeded, noteFolderPicked, isFirstRun } from "../lib/f
 import { createFirstRun } from "./firstRun.js";
 import { termRows, pendingFirst } from "../lib/termData.js";
 import { checkSlash, toolOfKind } from "../lib/slashData.js";
-import { modeItems, modeLabel } from "../lib/termControls.js";      // the Permissions chip: the same choices as a chat's mode chip
+import { modeItems, modeLabel } from "../lib/termControls.js";
+import { remoteChoices, remoteAsk, remoteNote, remoteSave } from "../lib/remoteChoices.js";      // a Linked Server's own accounts, models and modes, and the picks kept per Server      // the Permissions chip: the same choices as a chat's mode chip
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 const store = () => { try { return globalThis.localStorage || null; } catch { return null; } };
@@ -106,8 +107,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     const m = st.switching ? machineOf(st.machines, where) : null, no = startRefusal(m, "", !!remoteStart);
     if (no || !m || !remoteStart) { flash("err", no || "That Server can't start chats."); return; }
     settling = true; composer.setBusy(true); flash("", "Starting on " + m.name + "…");
-    const p = remotePicks(sessionOf(where));
-    remoteStart(m.id, { text, images, name, project: remoteProject, plan: mode === "plan", ...(p ? { account: p.account, model: p.model, permission: p.permission } : {}) }).then((r) => {
+    remoteStart(m.id, { text, images, name, project: remoteProject, plan: mode === "plan", ...remoteAsk(remoteChoices({ machine: m, sess: sessionOf(where) })) }).then((r) => {
       if (!r.ok) { ended(r.error); return; }
       composer.clear(); ended(); flash("", "");
       if (location.hash.startsWith("#/new")) location.hash = "#/sessions/" + encodeURIComponent(r.id) + openOn;
@@ -140,43 +140,27 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
         : null);
   }
 
-  // A Linked Server's choices (its v2_term_list: accounts and modes), held to what it lists now. Picks are remembered per Server on this device (byx.v2.newChatRemote.<id>).
-  // null until its list has arrived, and when it listed no accounts (an older Server: the chat uses its default login and model).
-  const remoteKey = (id) => "byx.v2.newChatRemote." + id;
-  const remoteSaved = (id) => { try { const o = JSON.parse(ls.get(remoteKey(id), "")); return o && typeof o === "object" ? o : {}; } catch { return {}; } };
-  const remoteSave = (id, patch) => ls.set(remoteKey(id), JSON.stringify({ ...remoteSaved(id), ...patch }));
-  const remoteNames = (sess) => (sess ? sess.accounts() : []).filter((a) => a && typeof a.name === "string" && a.name).map((a) => a.name);
-  // The Permissions choices on a Server: the modes it offers for that account's tool, never plan (the Agent | Plan switch covers it)
-  const remoteModes = (sess, acct, cur) => modeItems(cur, sess.modes(), modelKind(acct)).filter((m) => m.value !== "plan" && (m.value === "default" || sess.modes().includes(m.value)));
-  function remotePicks(sess) {
-    if (!sess || !sess.listed()) return null;
-    const names = remoteNames(sess); if (!names.length) return null;
-    const saved = remoteSaved(where), account = names.includes(saved.account) ? saved.account : names[0], k = modelKind(account);
-    const model = termModel(k, saved.model), permission = remoteModes(sess, account, "").some((m) => m.value === saved.permission) ? saved.permission : "default";
-    return { names, account, kind: k, model, permission };
-  }
+  // A Linked Server's choices (lib/remoteChoices.js): its own accounts (all Claude logins, never looked up in this computer's table), the models for them and its modes, held to
+  // what its v2_term_list says now. Picks are remembered per Server (by its address) on this device. The same words and rules as the split view's quick start form.
+  const remoteNow = (st) => { const m = st.switching && where !== LOCAL_ID ? machineOf(st.machines, where) : null; return { m, c: m ? remoteChoices({ machine: m, sess: sessionOf(where) }) : null }; };
   // A Server's accounts get a neutral dot: this computer's colour for a same-named account would suggest the same login
   const SERVER_DOT = "var(--tx3)";
   // A one-line note in the chip row (disabled): the text is cut with an ellipsis, never wider than the row; the full words are the title
   const noteChip = (text, title) => chip({ label: [h("span", { class: "chip-t" }, text)], title, disabled: true });
   function drawRemoteChips(c) {
-    const m = machineOf(getState().machines, where), name = m ? m.name : "the Server", sess = sessionOf(where), p = remotePicks(sess);
+    const { m, c: p } = remoteNow(getState());      // the Server is in the machine list: the Where chip sends the console back to This computer when it is not
     const seg = segmented({ options: [{ value: "agent", label: "Agent" }, { value: "plan", label: "Plan" }], value: mode, onChange: (v) => { mode = v; } }), grow = h("span", { class: "grow" });
-    if (!sess || !sess.listed()) {      // not connected (its socket dropped) says so; Waiting is only for a Server that is connecting and has not sent its list yet
-      if (!sess || sess.dropped()) { put(c, seg, grow, noteChip(name + " is not connected", name + " is not connected. Its accounts show once it is back; the chat cannot start on it until then.")); return; }
-      put(c, seg, grow, noteChip("Waiting for " + name + "…", name + " has not sent its accounts yet."));
-      return;
-    }
-    if (!p) { put(c, seg, grow, noteChip(name + ": default login and model", name + " did not list its accounts: the chat uses its default login and model. An older Server does not say which accounts it has.")); return; }
+    if (!p) { put(c, seg, grow); return; }
+    if (p.state !== "ready") { const n = remoteNote(p); put(c, seg, grow, noteChip(n.text, n.title)); return; }      // Waiting is only for a Server that is connecting; a dropped one says so
     put(c, seg, grow,
-      chip({ label: [labelOf(p.kind, p.model), " ", icon("chevron", 12)], title: "Model", onClick: (e) => menu(e.currentTarget, modelsFor(p.kind).map((x) => ({ label: x[1], value: x[0], selected: x[0] === p.model })), (it) => { remoteSave(where, { model: it.value }); redraw(); }) }),
+      chip({ label: [labelOf(p.kind, p.model), " ", icon("chevron", 12)], title: "Model", onClick: (e) => menu(e.currentTarget, modelsFor(p.kind).map((x) => ({ label: x[1], value: x[0], selected: x[0] === p.model })), (it) => { remoteSave(m.baseUrl, { model: it.value }); redraw(); }) }),
       p.names.length > 1
-        ? chip({ label: [p.account, " ", icon("chevron", 12)], dot: SERVER_DOT, title: "The login on " + name + " for this chat. It stays fixed for the whole chat.",
-          onClick: (e) => menu(e.currentTarget, p.names.map((n) => ({ label: n, dot: SERVER_DOT, selected: n === p.account, value: n })), (it) => { remoteSave(where, { account: it.value }); redraw(); }) })
-        : chip({ label: [p.account], dot: SERVER_DOT, title: "The login on " + name + " for this chat." }));
+        ? chip({ label: [p.account, " ", icon("chevron", 12)], dot: SERVER_DOT, title: "The login on " + p.name + " for this chat. It stays fixed for the whole chat.",
+          onClick: (e) => menu(e.currentTarget, p.names.map((n) => ({ label: n, dot: SERVER_DOT, selected: n === p.account, value: n })), (it) => { remoteSave(m.baseUrl, { account: it.value }); redraw(); }) })
+        : chip({ label: [p.account], dot: SERVER_DOT, title: "The login on " + p.name + " for this chat." }));
   }
-  function remotePermMenu(anchor, sess, p) {
-    menu(anchor, [{ title: "Start new chats on " + sess.name + " in" }, ...remoteModes(sess, p.account, p.permission)], (it) => { remoteSave(where, { permission: it.value }); redraw(); });
+  function remotePermMenu(anchor, m, p) {
+    menu(anchor, [{ title: "Start new chats on " + p.name + " in" }, ...p.modes], (it) => { remoteSave(m.baseUrl, { permission: it.value }); redraw(); });
   }
 
   // The permission mode a new chat starts in: remembered on this device; Asks first unless changed. Only modes the server offers (bypass needs BYX_ALLOW_BYPASS=1).
@@ -192,9 +176,9 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     const proj = projectOf(project, st.projects), issue = st.projects.length ? folderIssue(project, st.projects) : "";     // a folder from an older visit that is not a project: said here, not at the first failed Start
     const [mc, fc, wc] = contextChips({ mode: transportMode(), switching: st.switching, folderNeeded: need, folder: proj ? proj.name : project ? baseName(project) : "" });
     if (away) {      // a Linked Server: its own folders and permission modes
-      const sess = sessionOf(where), p = remotePicks(sess);
+      const p = remoteChoices({ machine: away, sess: sessionOf(where) });
       put(ctxRow, whereChip(st, mc), remoteFolderChip(away),
-        p ? tag("Permissions: " + modeLabel(p.permission), { title: "The permission mode a new chat on " + away.name + " starts in (Plan starts in plan mode).", onClick: (e) => remotePermMenu(e.currentTarget, sess, p) }) : null);
+        p.state === "ready" ? tag("Permissions: " + modeLabel(p.permission), { title: "The permission mode a new chat on " + away.name + " starts in (Plan starts in plan mode).", onClick: (e) => remotePermMenu(e.currentTarget, away, p) }) : null);
       return;
     }
     put(ctxRow,
@@ -254,8 +238,8 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
       if (key !== routeKey) { routeKey = key; if (st.route.project) { project = st.route.project; ls.set("byx.v2.project", project); noteFolderPicked(store()); } else if (st.route.fresh && !desktop) { project = ""; ls.set("byx.v2.project", ""); } where = st.route.on && st.switching && machineOf(st.machines, st.route.on) ? st.route.on : LOCAL_ID; openOn = st.route.tab === "term" ? "?tab=term" : ""; remoteProject = ""; composer.focus(); }      // New session starts in the default folder (Byx Desktop: in the last folder used, spec 9)
       if (st.conn !== "open" && tracker.abort()) ended("Lost the connection before the server answered. Check the sidebar before trying again: the chat may have been started.");
       const rows = pickUpChats(chatsOf(st), { projects: st.projects });
-      const rsess = where !== LOCAL_ID ? sessionOf(where) : null, rp = remotePicks(rsess);      // a Linked Server's list arriving (or its accounts changing) redraws the chips
-      const rsig = rsess ? (rsess.listed() ? "1" : rsess.dropped() ? "x" : "0") + ":" + remoteNames(rsess).join(",") + ":" + rsess.modes().join(",") + ":" + (rp ? rp.account + "/" + rp.model + "/" + rp.permission : "") : "";
+      const rn = remoteNow(st).c;      // a Linked Server's list arriving (or its accounts changing) redraws the chips
+      const rsig = rn ? rn.state + ":" + (rn.state === "ready" ? rn.names.join(",") + ":" + rn.modes.map((x) => x.value).join(",") + ":" + rn.account + "/" + rn.model + "/" + rn.permission : "") : "";
       const sig = [key, project, account, mode, modelId(), rsig, startableAccounts().length, st.projects.length, folderNeeded(transportMode(), store()), where, remoteProject, st.switching ? (st.machines || []).map((m) => m.id + ":" + m.name + ":" + m.status + ":" + m.projects.length).join(",") : "",
         firstRunNow(st), rows.map((r) => r.id + ":" + r.status + ":" + r.title + ":" + r.sub).join(",")].join("|");
       if (firstRun && sig !== lastSig) firstRun.redraw();      // the accounts row follows the account table; the cards turn into the short list once there is a chat

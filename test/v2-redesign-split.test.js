@@ -203,3 +203,52 @@ test("window chrome: header with the hint, Attach a chat and Exit split; panel t
   assert.match(css, /@media \(max-width: 899px\) \{\n  \.ctab \{ height: 44px; \}\n  \.mwin-tabs \.mtab \{ min-height: 44px; min-width: 44px; \}/, "44 px tabs on touch widths");
   assert.ok(!/#[0-9a-f]{3,8}\b/i.test(css), "no colour outside tokens.css");
 });
+
+test("quick start form on a Linked Server: the Server's own account, model and permission pickers (off until its list arrives, the same Claude-only rules and per-Server picks as New chat), and Start sends them", async (t) => {
+  const { pop, anchor, Q, opts } = await openPop(t);
+  Q.closeQuickNew();
+  const A = await imp("lib/accounts.js"), N = await imp("lib/newChatModels.js");
+  A.setAccounts([{ id: "alice", kind: "claude", default: true }, { id: "work", kind: "copilot" }, { id: "home", kind: "api", models: {}, modelList: ["vendor/glm-x"] }]);      // this computer's own logins named like the Server's
+  t.after(() => A.setAccounts([]));
+  const claude = N.modelsFor("claude");
+  const origin = "https://studio.example.ts.net", mem = {}, prevLs = globalThis.localStorage;
+  globalThis.localStorage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+  t.after(() => { if (prevLs) globalThis.localStorage = prevLs; else delete globalThis.localStorage; });
+  const machine = { id: "studio", name: "Studio", baseUrl: origin, status: "connected", level: 6, minLevel: 1, version: "1", features: [], problem: "", note: "", lastSeen: 1, sync: { mark: "off" }, sshHosts: [], projects: ["app"], colors: {}, chats: [], archived: [] };
+  const state = { projects: PROJECTS, termModes: ["plan", "acceptEdits", "default"], switching: true, machines: [machine] };
+  const listeners = [], s = { listed: false, accounts: [], modes: [] };
+  const sess = { name: "Studio", listed: () => s.listed, dropped: () => false, accounts: () => s.accounts, modes: () => s.modes, on: (fn) => { listeners.push(fn); return () => { listeners.splice(listeners.indexOf(fn), 1); }; } };
+  const asks = [], remoteStart = async (id, ask) => { asks.push([id, ask]); return { ok: true, id: "studio~t1" }; };
+  const p = Q.openAttachPopover(anchor, { ...opts, getState: () => state, remoteStart, sessionOf: (id) => (id === "studio" ? sess : null) });
+  p.el.querySelector(".tp-new").click();
+  const pk = (label) => p.el.querySelectorAll(".pkb").find((b) => b.getAttribute("aria-label").startsWith(label + ":"));
+  const choose = (label, value) => { pk(label).click(); document.body.querySelector(".menu").querySelector('[data-value="' + value + '"]').click(); };
+  const optionsOf = (label) => { pk(label).click(); const o = document.body.querySelector(".menu").querySelectorAll("[role=option]").map((b) => b.getAttribute("data-value")); pk(label).click(); return o; };
+  // This computer first: its own pickers
+  assert.ok(!pk("Model").disabled && !pk("Permissions").disabled);
+  choose("Where", "studio");
+  for (const l of ["Model", "Permissions", "Account"]) assert.ok(pk(l).disabled, l + " is off until the Server's list has arrived");
+  assert.match(gate.visibleText(p.el), /Waiting for Studio…/, "and the box says why");
+  s.listed = true; s.accounts = [{ name: "work" }, { name: "home" }]; s.modes = ["default", "acceptEdits", "plan"]; for (const f of [...listeners]) f({ type: "v2_term_list" });
+  for (const l of ["Model", "Permissions", "Account"]) assert.ok(!pk(l).disabled, l + " is on once the list has come, without closing the form");
+  assert.ok(!/Waiting for/.test(gate.visibleText(p.el)));
+  assert.deepEqual(optionsOf("Account"), ["work", "home"], "exactly the Server's accounts, the first one by default: " + pk("Account").getAttribute("aria-label"));
+  assert.ok(pk("Account").getAttribute("aria-label").includes("work"));
+  assert.deepEqual(optionsOf("Model"), claude.map((m) => m[0]), "the Claude models, although this computer's 'work' is a Copilot login");
+  assert.deepEqual(optionsOf("Permissions"), ["default", "acceptEdits"], "only the Server's modes, never plan");
+  choose("Account", "home"); choose("Permissions", "acceptEdits"); choose("Model", claude[1][0]);
+  assert.deepEqual(optionsOf("Model"), claude.map((m) => m[0]), "still the Claude models for 'home', which is a provider here");
+  p.el.querySelectorAll(".tp-acts button")[1].click(); await new Promise((r) => setTimeout(r, 0));
+  assert.equal(asks.length, 1); assert.equal(asks[0][0], "studio");
+  assert.deepEqual([asks[0][1].account, asks[0][1].model, asks[0][1].permission, asks[0][1].plan], ["home", claude[1][0], "acceptEdits", false], "the picks shown are the picks sent");
+  assert.deepEqual(JSON.parse(mem["byx.v2.newChatRemote." + origin]), { account: "home", permission: "acceptEdits", model: claude[1][0] }, "kept per Server, by its address, the same as New chat");
+  // Back to This computer: its own lists again, nothing sent from the Server's picks
+  Q.closeQuickNew();
+  const p2 = Q.openAttachPopover(anchor, { ...opts, getState: () => state, remoteStart, sessionOf: (id) => (id === "studio" ? sess : null) });
+  p2.el.querySelector(".tp-new").click();
+  assert.ok(p2.el.querySelectorAll(".pkb").every((b) => !b.disabled), "a new form starts on This computer with all its pickers on");
+  const pk2 = (label) => p2.el.querySelectorAll(".pkb").find((b) => b.getAttribute("aria-label").startsWith(label + ":"));
+  pk2("Where").click(); document.body.querySelector(".menu").querySelector('[data-value="studio"]').click(); pk2("Where").click(); document.body.querySelector(".menu").querySelector('[data-value="local"]').click();
+  assert.ok(p2.el.querySelectorAll(".pkb").every((b) => !b.disabled), "and going Server then This computer turns them back on");
+  assert.ok(!/Waiting for|did not list/.test(gate.visibleText(p2.el)));
+});

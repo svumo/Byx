@@ -127,16 +127,33 @@ async function page(route, w, h = 900) {
   const chips = () => ev("[...document.querySelectorAll('.composer .chip')].map((c) => ({ t: c.textContent.trim(), tag: c.tagName, title: c.getAttribute('title') || '' }))");
   const ctx = () => ev("[...document.querySelectorAll('.hero-ctx .tag')].map((c) => c.textContent.trim())");
   const menuItems = () => ev("(() => { const m = document.querySelector('.menu'); return m ? [...m.querySelectorAll('button')].map((b) => b.textContent.replace(/\\s+/g, ' ').trim()) : null; })()");
-  return { ev, click, clickOn, at, waitFor, type, key, chips, ctx, menuItems, goto: (r) => ev("location.hash = " + JSON.stringify(r)).then(() => sleep(600)), reload: () => load(() => S("Page.reload")), close: () => cdp.send("Target.closeTarget", { targetId }) };
+  return { ev, click, clickOn, at, waitFor, type, key, chips, ctx, menuItems, goto: (r) => ev("location.hash = " + JSON.stringify(r)).then(() => waitFor("location.hash === " + JSON.stringify(r))), reload: () => load(() => S("Page.reload")), close: () => cdp.send("Target.closeTarget", { targetId }) };
 }
 // How wide the chip row, the context row and the page are at this moment (a row that is wider than its box is cut off or pushes the page sideways). The chip row is
 // measured as asked: scrollWidth against clientWidth. The context row by where its tags end (a button tag's tap area reaches 2 px past it without being seen).
 const WIDTHS = "(() => { const m = (s) => { const e = document.querySelector(s); return e ? { sw: e.scrollWidth, cw: e.clientWidth } : null; }; return { chips: m('.composer .chips'), ctx: (() => { const e = document.querySelector('.hero-ctx'); if (!e) return null; const l = e.getBoundingClientRect().left; return { sw: Math.ceil(Math.max(...[...e.children].map((k) => k.getBoundingClientRect().right)) - l), cw: e.clientWidth }; })(), kids: [...document.querySelectorAll('.hero-ctx > *, .composer .chips > *')].map((e) => e.className + ' ' + Math.round(e.getBoundingClientRect().left) + '..' + Math.round(e.getBoundingClientRect().right)).join(' ; '), doc: { sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth } }; })()";
 const fits = (w, what) => { for (const k of ["chips", "ctx", "doc"]) assert.ok(w[k] && w[k].sw <= w[k].cw, what + ": " + k + " row is " + (w[k] && w[k].sw) + " px in a " + (w[k] && w[k].cw) + " px box (" + w.kids + ")"); };
 const CHIP_TEXT = "[...document.querySelectorAll('.composer .chip')].map((c) => c.textContent.trim()).join('|')";
+// Only the Server's own chip row has these: the Where tag names the Server and there is no Worktree tag (This computer's chips also say "work", so a chip alone proves nothing).
+const onServer = (label) => "(() => { const t = [...document.querySelectorAll('.hero-ctx .tag')].map((x) => x.textContent.trim()); return t.some((x) => x.startsWith(" + JSON.stringify(label) + ")) && !t.some((x) => /^Worktree/.test(x)); })()";
+const READY = (label) => "(" + onServer(label) + ") && /work/.test(" + CHIP_TEXT + ")";      // the Server's list has come: its account chip is drawn next to its name
+const hasOption = (name) => "(() => { const m = document.querySelector('.menu'); return !!m && [...m.querySelectorAll('button')].some((x) => x.textContent.trim().startsWith(" + JSON.stringify(name) + ") && !x.disabled); })()";
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Where -> a Server: a Server still connecting is a note in the menu, not a button, so the menu is opened again until its option can be clicked (the menu is drawn once)
+async function chooseServer(p, name) {
+  const end = Date.now() + 20000;
+  for (;;) {
+    await p.clickOn(".hero-ctx .tag", "");
+    if (await p.waitFor(hasOption(name), 400)) { await p.clickOn(".menu button", "^" + name); return; }
+    await p.key("Escape", "Escape", 27);
+    if (Date.now() > end) throw new Error(name + " never became an enabled option in the Where menu");
+  }
+}
 const DOTS = "(() => { const m = document.querySelector('.menu'); return m ? [...m.querySelectorAll('.dot')].map((d) => getComputedStyle(d).backgroundColor) : null; })()";
 
 test("New chat on a Linked Server: its account, model and mode picked with the mouse go to that Server and are remembered; its accounts get a neutral dot; This computer is unchanged", { skip: SKIP, timeout: 120000 }, async () => {
+  const { modelsFor } = await import(require("url").pathToFileURL(path.join(ROOT, "web", "src", "lib", "newChatModels.js")).href);
+  const claude = modelsFor("claude"), want = claude[claude.length - 1];      // the model picked below: the last one the Server's Claude lists
   const p = await page("#/new", 1280);
   try {
     await p.waitFor("document.querySelectorAll('.composer .chip').length >= 1");
@@ -145,31 +162,33 @@ test("New chat on a Linked Server: its account, model and mode picked with the m
     const localDots = await p.ev(DOTS), localMenu = await p.menuItems(); await p.key("Escape", "Escape", 27);
     const localWork = localDots[localMenu.findIndex((s) => s.startsWith("work"))];
     assert.ok(localWork, "This computer has its own account called work, with a colour: " + localMenu);
-    // Where -> Studio
-    await p.clickOn(".hero-ctx .tag", ""); assert.ok((await p.menuItems()).some((s) => s.startsWith("Studio")), "Studio is in the Where menu: " + (await p.menuItems()));
-    await p.clickOn(".menu button", "^Studio"); await sleep(300);
-    assert.ok(await p.waitFor("/^work/.test(document.querySelector('.composer .chips .chip:nth-of-type(2)')?.textContent.trim() || '') || " + CHIP_TEXT + ".includes('work')"), "Studio's own accounts show: " + (await p.ev(CHIP_TEXT)));
+    // Where -> Studio (the option is a button once the Server is connected; the menu is opened again until it is)
+    await chooseServer(p, "Studio");
+    assert.ok(await p.waitFor(READY("Studio"), 15000), "Studio's own accounts show next to its name: " + (await p.ev(CHIP_TEXT)));
     await p.clickOn(".composer .chip", "^work"); assert.deepEqual(await p.menuItems(), ["work", "home"], "exactly the Server's two accounts");
     const dots = await p.ev(DOTS); assert.equal(dots.length, 2); assert.ok(dots.every((d) => d === dots[0]), "one neutral dot for every Server account: " + dots); assert.notEqual(dots[0], localWork, "not this computer's colour for a same-named account");
     await p.clickOn(".menu button", "^home");
-    await p.clickOn(".composer .chip", "Sonnet|Opus|Haiku|Fable|Default"); const models = await p.menuItems(); assert.ok(models.length >= 2, "model choices: " + models);
-    await p.clickOn(".menu button", "^" + models[models.length - 1].replace(/[^A-Za-z0-9 ].*/, "")); await sleep(250);
-    const shown = await p.chips();
+    assert.ok(await p.waitFor("/home/.test(" + CHIP_TEXT + ")"), "the account chip shows the pick: " + (await p.ev(CHIP_TEXT)));
+    await p.clickOn(".composer .chip", "Sonnet|Opus|Haiku|Fable|Default"); const models = await p.menuItems();
+    assert.ok(models.length === claude.length && models.every((s, i) => s.startsWith(claude[i][1])), "the Server's model choices are the Claude list: " + models);
+    await p.clickOn(".menu button", "^" + esc(want[1]));
+    assert.ok(await p.waitFor(CHIP_TEXT + ".includes(" + JSON.stringify(want[1]) + ")"), "the model chip shows the pick: " + (await p.ev(CHIP_TEXT)));
     await p.clickOn(".hero-ctx .tag", "^Permissions"); const modes = await p.menuItems(); assert.ok(modes.some((s) => /^Edits/.test(s)) && !modes.some((s) => /^Plan/.test(s)), "only the Server's modes, no plan: " + modes);
-    await p.clickOn(".menu button", "^Edits"); await sleep(250);
+    await p.clickOn(".menu button", "^Edits");
+    assert.ok(await p.waitFor("(" + "[...document.querySelectorAll('.hero-ctx .tag')].some((x) => /^Permissions: Edits/.test(x.textContent.trim()))" + ")"), "the mode tag shows the pick: " + (await p.ctx()).join("|"));
     // type a message and press Start
     await p.clickOn(".composer textarea"); await p.type("hello studio"); await p.clickOn(".composer .send");
     assert.ok(await p.waitFor("location.hash.startsWith('#/sessions/')", 8000), "the chat opened");
     assert.equal(hosts.studio.creates.length, 1, "one create, on Studio");
     const c = hosts.studio.creates[0];
-    assert.deepEqual([c.account, c.permissionMode], ["home", "acceptEdits"], JSON.stringify(c));
-    assert.ok(c.model, "the model the chip showed is sent: " + JSON.stringify(c)); assert.ok(shown.some((x) => c.model && x.t.length > 0));
+    assert.deepEqual([c.account, c.permissionMode, c.model], ["home", "acceptEdits", want[0]], "the account, mode and exact model the chips showed: " + JSON.stringify(c));
     for (const k of ["alpha", "bravo", "charlie", "delta"]) assert.equal(hosts[k].creates.length, 0, k + " got nothing");
     // coming back for Studio shows the same picks, and This computer is as it was
     await p.goto("#/new?fresh=again&on=studio");
-    assert.ok(await p.waitFor("/home/.test(" + CHIP_TEXT + ")"), "Studio's picks are remembered: " + (await p.ev(CHIP_TEXT)));
-    assert.ok((await p.ctx()).some((s) => /^Permissions: Edits/.test(s)), (await p.ctx()).join("|"));
+    assert.ok(await p.waitFor("(" + onServer("Studio") + ") && /home/.test(" + CHIP_TEXT + ") && " + CHIP_TEXT + ".includes(" + JSON.stringify(want[1]) + ")"), "Studio's picks are remembered: " + (await p.ev(CHIP_TEXT)));
+    assert.ok(await p.waitFor("[...document.querySelectorAll('.hero-ctx .tag')].some((x) => /^Permissions: Edits/.test(x.textContent.trim()))"), (await p.ctx()).join("|"));
     await p.goto("#/new?fresh=local");
+    assert.ok(await p.waitFor("[...document.querySelectorAll('.hero-ctx .tag')].some((x) => /^Worktree/.test(x.textContent.trim()))"), "back on This computer: " + (await p.ctx()).join("|"));
     assert.deepEqual((await p.chips()).map((x) => x.t), local.map((x) => x.t), "This computer's chips are unchanged");
   } finally { await p.close(); }
 });
@@ -180,7 +199,7 @@ test("New chat on a Linked Server at 390 px: chips, Waiting, a Server with no ac
     await p.waitFor("document.querySelectorAll('.composer .chip').length >= 1");
     // 1. chips (a Server that lists its accounts)
     await p.goto("#/new?fresh=a&on=alpha");
-    assert.ok(await p.waitFor("/work/.test(" + CHIP_TEXT + ")", 12000), "the account chip shows: " + (await p.ev(CHIP_TEXT)));
+    assert.ok(await p.waitFor(READY("Alpha"), 12000), "the account chip shows: " + (await p.ev(CHIP_TEXT)));
     fits(await p.ev(WIDTHS), "chips");
     // 2. Waiting (its list is held back)
     await p.goto("#/new?fresh=b&on=bravo");
@@ -189,7 +208,7 @@ test("New chat on a Linked Server at 390 px: chips, Waiting, a Server with no ac
     assert.equal(waiting.text, "Waiting for Bravo" + LONG + "…"); assert.equal(waiting.tag, "SPAN", "disabled"); assert.match(waiting.title, /has not sent its accounts yet/);
     fits(waiting.w, "waiting");
     await p.ev("window.__mark = 1"); hosts.bravo.release();
-    assert.ok(await p.waitFor("/work/.test(" + CHIP_TEXT + ") && !/Waiting for/.test(" + CHIP_TEXT + ")", 12000), "the real chips replace Waiting on the same page: " + (await p.ev(CHIP_TEXT)));
+    assert.ok(await p.waitFor("(" + READY("Bravo") + ") && !/Waiting for/.test(" + CHIP_TEXT + ")", 12000), "the real chips replace Waiting on the same page: " + (await p.ev(CHIP_TEXT)));
     assert.equal(await p.ev("window.__mark"), 1, "without a reload"); fits(await p.ev(WIDTHS), "bravo after its list");
     // 3. a Server with no account list
     await p.goto("#/new?fresh=c&on=charlie");
@@ -200,13 +219,13 @@ test("New chat on a Linked Server at 390 px: chips, Waiting, a Server with no ac
     fits(bare.w, "no accounts");
     // 4. a Server whose socket dropped
     await p.goto("#/new?fresh=d&on=delta");
-    assert.ok(await p.waitFor("/work/.test(" + CHIP_TEXT + ")", 12000), "delta connected first: " + (await p.ev(CHIP_TEXT)));
+    assert.ok(await p.waitFor(READY("Delta"), 12000), "delta connected first: " + (await p.ev(CHIP_TEXT)));
     hosts.delta.down = true; hosts.delta.drop();
     const gone = await p.waitFor("(() => { const c = [...document.querySelectorAll('.composer .chip')].find((x) => /is not connected/.test(x.textContent)); return c ? { text: c.textContent.trim(), tag: c.tagName, w: " + WIDTHS + " } : null; })()", 12000);
     assert.ok(gone, "a dropped socket says so: " + (await p.ev(CHIP_TEXT)));
     assert.equal(gone.text, "Delta" + LONG + " is not connected"); assert.equal(gone.tag, "SPAN", "disabled"); assert.ok(!/Waiting for/.test(await p.ev(CHIP_TEXT)));
     fits(gone.w, "not connected");
     hosts.delta.down = false;      // back up: the next try brings the real chips
-    assert.ok(await p.waitFor("/work/.test(" + CHIP_TEXT + ") && !/is not connected/.test(" + CHIP_TEXT + ")", 30000), "the real chips come back with its list: " + (await p.ev(CHIP_TEXT)));
+    assert.ok(await p.waitFor("(" + READY("Delta") + ") && !/is not connected/.test(" + CHIP_TEXT + ")", 30000), "the real chips come back with its list: " + (await p.ev(CHIP_TEXT)));
   } finally { await p.close(); }
 });

@@ -22,6 +22,7 @@ import { serverRequest, serverHello, serverSocket, serverUpload, isServerOrigin 
 import { reduceTerms } from "./termData.js";
 import { colorMap, colorFor } from "./sidebarPrefs.js";
 import { MAX_PROJECTS } from "./machines.js";
+import { sweepRemotePicks, forgetRemotePicks } from "./remoteChoices.js";      // New chat's remembered picks per Server (by its address): gone with the link
 
 export const CLIENT_LEVEL = 8;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
 export const MIN_SERVER_LEVEL = 1;      // the oldest Server level it can link to: the one that brought pairing
@@ -608,6 +609,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     }
     for (const o of [...lives.keys()]) if (!entries.some((e) => e.origin === o && e.state === "linked")) forget(o);      // unlinked or revoked here: nothing of it is kept
     for (const e of entries) if (e.state !== "linked") prefs.drop(e.origin);      // nor its Sync choice: a new link starts with Sync off
+    sweepRemotePicks(entries.filter((e) => e.state === "linked").map((e) => e.origin));      // nor the account, model and mode it picked for new chats there (and the keys an older version made by machine id)
     for (const e of entries) if (e.state === "linked" && (!origin || e.origin === origin) && seen.has(e.origin) && !(lives.get(e.origin) || {}).open) seen.set(e.origin, { ...(/** @type {Seen} */ (seen.get(e.origin))), status: "reconnecting" });
     send();
     await Promise.all(entries.filter((e) => e.state === "linked" && (!origin || e.origin === origin)).map(check));
@@ -718,7 +720,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     /** The 30-day re-confirm: a fresh code from that Server's authenticator, sent by the shell with a signed proof. @param {string} origin @param {string} code */
     async reconfirm(origin, code) { await shell.reconfirm(origin, code); await refresh(origin); },
     /** Forget a Server here (key, token, entry). @param {string} origin */
-    async unlink(origin) { await shell.unlink(origin); seen.delete(origin); forget(origin); prefs.drop(origin); await refresh(); },
+    async unlink(origin) { await shell.unlink(origin); seen.delete(origin); forget(origin); prefs.drop(origin); forgetRemotePicks(origin); await refresh(); },
     /** A client for one Linked Server's API. @param {string} origin */
     client,
     session,

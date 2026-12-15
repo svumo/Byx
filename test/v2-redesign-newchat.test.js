@@ -360,7 +360,10 @@ test("the New chat sources: lockup 46, the hero type token, no colour outside to
 });
 
 // A New chat whose Where is a connected Linked Server, with a session stub for that Server (lib/linkedServers.js session(id): listed(), accounts(), modes(), name)
-async function renderRemote(t, { listed = true, dropped = false, name = "Studio", accounts = [{ name: "work" }, { name: "home" }], modes = ["default", "acceptEdits", "plan"], store = {} } = {}) {
+// The picks of a Server are kept under its address (its origin), never its machine id: ids are given by the order the Servers are read in, again at each start.
+const ORIGIN = "https://studio.example.ts.net", KEY = "byx.v2.newChatRemote." + ORIGIN, KEY_LAPTOP = "byx.v2.newChatRemote.https://laptop.example.ts.net";
+// sessionless: no session for it (the dev flag's made-up Servers); status: the machine's status; localAccounts: this computer's own account table; baseUrl: the Server's address
+async function renderRemote(t, { listed = true, dropped = false, name = "Studio", accounts = [{ name: "work" }, { name: "home" }], modes = ["default", "acceptEdits", "plan"], store = {}, sessionless = false, status = "connected", localAccounts = null, baseUrl = ORIGIN } = {}) {
   withDom(t);
   const prevLoc = globalThis.location, prevLs = globalThis.localStorage, mem = { ...store };
   globalThis.location = { hash: "#/new" };
@@ -369,13 +372,14 @@ async function renderRemote(t, { listed = true, dropped = false, name = "Studio"
   const T = await imp("lib/transport.js");
   T.configure({ baseUrl: "http://127.0.0.1:4321", headers: { "X-Byx-Launch": "k".repeat(40) } }); t.after(() => T.configure(null));
   const F = await imp("lib/firstRun.js"); F.forgetFolderPickedHere(); t.after(() => F.forgetFolderPickedHere());
+  if (localAccounts) { const A = await imp("lib/accounts.js"); A.setAccounts(localAccounts); t.after(() => A.setAccounts([])); }
   const sess = { name, state: { listed, dropped, accounts, modes }, listed: () => sess.state.listed, dropped: () => sess.state.dropped, accounts: () => sess.state.accounts, modes: () => sess.state.modes };
-  const machine = { id: "studio", name, status: "connected", level: 6, minLevel: 1, version: "1", features: [], problem: "", note: "", lastSeen: 1, sync: { mark: "off" }, sshHosts: [], projects: ["app"], colors: {}, chats: [], archived: [] };
+  const machine = { id: "studio", name, baseUrl, status, level: 6, minLevel: 1, version: "1", features: [], problem: "", note: "", lastSeen: 1, sync: { mark: "off" }, sshHosts: [], projects: ["app"], colors: {}, chats: [], archived: [] };
   const state = { route: { dest: "sessions", id: null, draft: true, project: "", on: "studio" }, projects: PROJECTS, sessions: [], conn: "open", switching: true, machines: [machine], termsLoaded: true, v2terms: [] };
   const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
   const { createNewChat } = await imp("ui/newChat.js");
   const asks = [];
-  const nc = createNewChat({ ws: { send: () => true }, bus: { on: () => () => {} }, getState: () => state, nav: () => {}, sessionOf: (id) => (id === "studio" ? sess : null), remoteStart: async (id, ask) => { asks.push([id, ask]); return { ok: true, id: "studio~t1" }; } });
+  const nc = createNewChat({ ws: { send: () => true }, bus: { on: () => () => {} }, getState: () => state, nav: () => {}, sessionOf: (id) => (id === "studio" && !sessionless ? sess : null), remoteStart: async (id, ask) => { asks.push([id, ask]); return { ok: true, id: "studio~t1" }; } });
   document.body.append(nc.el); nc.update(state); await flush();
   const chips = () => nc.el.querySelectorAll(".composer .chip").map((c) => text(c).trim());
   const ctx = () => nc.el.querySelectorAll(".hero-ctx .tag").map((c) => text(c).trim());
@@ -408,13 +412,13 @@ test("New chat on a Linked Server: its own accounts (first one by default), the 
   const ask = r.asks[0][1];
   assert.deepEqual([ask.account, ask.permission, ask.plan], ["home", "acceptEdits", false]);
   assert.equal(typeof ask.model, "string"); assert.ok(ask.model, "a model is passed");
-  assert.deepEqual(JSON.parse(r.mem["byx.v2.newChatRemote.studio"]), { account: "home", permission: "acceptEdits", model: ask.model }, "remembered per Server on this device");
+  assert.deepEqual(JSON.parse(r.mem[KEY]), { account: "home", permission: "acceptEdits", model: ask.model }, "remembered per Server on this device");
   // coming back: the same picks
-  const again = await renderRemote(t, { store: { "byx.v2.newChatRemote.studio": r.mem["byx.v2.newChatRemote.studio"] } });
+  const again = await renderRemote(t, { store: { [KEY]: r.mem[KEY] } });
   assert.ok(again.chips().some((c) => /home/.test(c)), again.chips().join("|"));
   assert.match(again.ctx().join("|"), /Permissions: Edits allowed/);
   // a remembered account the Server no longer lists falls back to the first; a mode it no longer offers to Asks first
-  const stale = await renderRemote(t, { accounts: [{ name: "other" }, { name: "work" }], modes: ["default"], store: { "byx.v2.newChatRemote.studio": JSON.stringify({ account: "home", permission: "acceptEdits" }) } });
+  const stale = await renderRemote(t, { accounts: [{ name: "other" }, { name: "work" }], modes: ["default"], store: { [KEY]: JSON.stringify({ account: "home", permission: "acceptEdits" }) } });
   assert.ok(stale.chips().some((c) => /other/.test(c)) && !stale.chips().some((c) => /home/.test(c)));
   assert.match(stale.ctx().join("|"), /Permissions: Asks first/);
   await stale.start(); assert.deepEqual([stale.asks[0][1].account, stale.asks[0][1].permission], ["other", "default"]);
@@ -423,7 +427,7 @@ test("New chat on a Linked Server: its own accounts (first one by default), the 
 test("New chat on a Linked Server: the model menu is exactly the list for that account's tool; another Server's remembered picks, this computer's own and unreadable ones are not used", async (t) => {
   const { modelsFor } = await imp("lib/newChatModels.js");
   const other = JSON.stringify({ account: "home", model: "opus", permission: "acceptEdits" });
-  const r = await renderRemote(t, { store: { "byx.v2.newChatRemote.laptop": other, "byx.v2.newChatRemote.studio": "{not json", "byx.v2.accountPref": "home", "byx.v2.newChatPerm": "acceptEdits" } });
+  const r = await renderRemote(t, { store: { [KEY_LAPTOP]: other, [KEY]: "{not json", "byx.v2.accountPref": "home", "byx.v2.newChatPerm": "acceptEdits" } });
   assert.ok(r.chipOf(/work/) && !r.chipOf(/home/), "the first account, not a pick made for another Server or for This computer: " + r.chips().join("|"));
   assert.match(r.ctx().join("|"), /Permissions: Asks first/);
   const labels = modelsFor("claude").map((m) => m[1]);
@@ -432,7 +436,7 @@ test("New chat on a Linked Server: the model menu is exactly the list for that a
   r.pickItem(labels[2]); r.nc.update(r.state);
   await r.start();
   assert.deepEqual([r.asks[0][1].account, r.asks[0][1].model, r.asks[0][1].permission], ["work", modelsFor("claude")[2][0], "default"]);
-  assert.equal(r.mem["byx.v2.newChatRemote.laptop"], other, "picking here leaves the other Server's picks alone");
+  assert.equal(r.mem[KEY_LAPTOP], other, "picking here leaves the other Server's picks alone");
 });
 
 test("New chat on a Linked Server: Plan still sends the picks; one account is a plain chip", async (t) => {
@@ -484,4 +488,58 @@ test("New chat on This computer is unchanged when a Linked Server exists (its ch
   r.nc.update({ ...r.state, route: { ...r.state.route, on: "", fresh: "x" } });
   assert.ok(!r.chips().some((c) => /Waiting for|did not list/.test(c)));
   assert.match(r.ctx().join("|"), /This computer/);
+});
+
+test("New chat on a Linked Server: every account it lists is a Claude login, even when this computer has a Copilot login or a provider with the same name", async (t) => {
+  const { modelsFor } = await imp("lib/newChatModels.js");
+  const claude = modelsFor("claude"), labels = claude.map((m) => m[1]);
+  const r = await renderRemote(t, { localAccounts: [{ id: "alice", kind: "claude", default: true }, { id: "work", kind: "copilot" }, { id: "home", kind: "api", models: {}, modelList: ["vendor/glm-x"] }] });
+  assert.notDeepEqual(modelsFor("copilot").map((m) => m[1]), labels, "the Copilot list is not the Claude list: the test means something");
+  r.chipOf(new RegExp("^" + labels[0])).click();
+  assert.deepEqual(r.items(), labels, "the Claude models for 'work', although this computer's 'work' is a Copilot login");
+  r.pickItem(labels[1]); r.nc.update(r.state);
+  r.tagOf(/^Permissions/).click();
+  assert.ok(r.items().some((s) => /^Edits/.test(s)), "Edits allowed is offered (this computer's Copilot has no such mode, the Server's Claude does): " + r.items());
+  r.pickItem("Edits"); r.nc.update(r.state);
+  r.chipOf(/work/).click(); r.pickItem("home"); r.nc.update(r.state);      // and 'home', which is a provider here
+  r.chipOf(new RegExp("^" + labels[1])).click();
+  assert.deepEqual(r.items(), labels, "still the Claude models for 'home', not the provider's list");
+  document.body.querySelector(".menu").querySelectorAll("button")[0].click();
+  await r.start();
+  const ask = r.asks[0][1];
+  assert.ok(claude.some((m) => m[0] === ask.model), "a model the Server's Claude can run, not one of this computer's Copilot or provider names: " + ask.model);
+  assert.deepEqual([ask.account, ask.permission], ["home", "acceptEdits"]);
+  assert.match(r.ctx().join("|"), /Permissions: Edits allowed/);
+});
+
+test("New chat on a Linked Server: picks are kept by the Server's address, so another Server with the same name or machine id does not inherit them, and the old keys by machine id are not read", async (t) => {
+  const a = await renderRemote(t);
+  a.chipOf(/work/).click(); a.pickItem("home"); a.nc.update(a.state);
+  assert.deepEqual(JSON.parse(a.mem[KEY]), { account: "home" }, "saved under the address");
+  assert.ok(!Object.keys(a.mem).some((k) => k === "byx.v2.newChatRemote.studio"), "not under the machine id");
+  const other = await renderRemote(t, { baseUrl: "https://studio.other.example.ts.net", store: { [KEY]: a.mem[KEY] } });      // a second Server also read as 'studio' by this run
+  assert.ok(other.chipOf(/work/) && !other.chipOf(/home/), "its own first account, not the other Server's pick: " + other.chips().join("|"));
+  const old = await renderRemote(t, { store: { "byx.v2.newChatRemote.studio": JSON.stringify({ account: "home" }) } });
+  assert.ok(old.chipOf(/work/) && !old.chipOf(/home/), "a key made by machine id is not used");
+  const same = await renderRemote(t, { store: { [KEY]: a.mem[KEY] } });
+  assert.ok(same.chipOf(/home/), "the same address finds its picks");
+});
+
+test("New chat on a Linked Server: a made-up Server (no session) that shows as connected does not say 'not connected'; one that is not connected does", async (t) => {
+  const up = await renderRemote(t, { sessionless: true });
+  assert.ok(up.chipOf(/Studio: default login and model/), up.chips().join("|")); assert.ok(!up.chipOf(/not connected/));
+  const down = await renderRemote(t, { sessionless: true, status: "offline" });
+  assert.ok(down.chipOf(/Studio is not connected/), down.chips().join("|"));
+});
+
+test("remoteChoices: a Server's accounts are Claude logins; sweepRemotePicks keeps the picks of linked Servers only", async () => {
+  const C = await imp("lib/remoteChoices.js");
+  const mem = { [C.remoteKey("https://a.example.ts.net")]: "{}", [C.remoteKey("https://b.example.ts.net")]: "{}", "byx.v2.newChatRemote.studio": "{}", "byx.v2.other": "x" };
+  const storage = { get length() { return Object.keys(mem).length; }, key: (i) => Object.keys(mem)[i] ?? null, getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+  C.sweepRemotePicks(["https://a.example.ts.net"], storage);
+  assert.deepEqual(Object.keys(mem).sort(), [C.remoteKey("https://a.example.ts.net"), "byx.v2.other"].sort(), "the unlinked Server's picks, and an old key by machine id, are gone; nothing else is touched");
+  C.forgetRemotePicks("https://a.example.ts.net", storage); assert.deepEqual(Object.keys(mem), ["byx.v2.other"]);
+  const sess = { listed: () => true, dropped: () => false, accounts: () => [{ name: "x" }], modes: () => ["default"] };
+  const c = C.remoteChoices({ machine: { name: "S", baseUrl: "", status: "connected" }, sess, storage });
+  assert.equal(c.kind, "claude"); C.remoteSave("", { account: "x" }, storage); assert.deepEqual(Object.keys(mem), ["byx.v2.other"], "a Server with no address remembers nothing");
 });

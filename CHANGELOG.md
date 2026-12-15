@@ -5,7 +5,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ## [Unreleased]
 
 ### Added
-- New chat on a Linked Server shows that Server's own accounts, models and permission modes to pick before Start (remembered per Server on this device). It always starts with the model the chip shows, even when you did not pick one. It says "Waiting for <Server>…" while the Server's list loads and "<Server> is not connected" when the connection dropped, and a long Server name is cut inside its chip instead of running off a phone screen.
+- New chat on a Linked Server shows that Server's own accounts, models and permission modes to pick before Start (remembered per Server by its address, and forgotten when you unlink it). Every account a Server lists is treated as its own Claude login, so a login on this computer with the same name never changes its model list or modes. The split view's quick start form has the same pickers and sends the same picks. It always starts with the model the chip shows, even when you did not pick one. It says "Waiting for <Server>…" while the Server's list loads and "<Server> is not connected" when the connection dropped, and a long Server name is cut inside its chip instead of running off a phone screen.
 
 ## [2.1.1] - 2026-12-15
 

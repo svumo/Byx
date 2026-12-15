@@ -339,3 +339,23 @@ test("startChat on a Linked Server sends the picked account, model and permissio
   assert.equal((await create({})).permissionMode, "default");
   pr.stop();
 });
+
+test("New chat's remembered picks go with the link: unlinking a Server, or a list that no longer has it, removes its picks (and old keys made by machine id); the others stay", async () => {
+  const L = await load("linkedServers.js"), C = await import(new URL("../web/src/lib/remoteChoices.js", "file://" + __filename).href);
+  const { w, shell } = world(), A = "https://byx.example.ts.net", B = "https://byx.other.example.ts.net";
+  w.servers = [{ origin: A, name: "byx", state: "linked", since: 1, code: null }, { origin: B, name: "byx", state: "linked", since: 2, code: null }];
+  const mem = { [C.remoteKey(A)]: "{\"account\":\"a\"}", [C.remoteKey(B)]: "{\"account\":\"b\"}", "byx.v2.newChatRemote.byx": "{}", "byx.v2.newChatRemote.byx-2": "{}", "byx.v2.unrelated": "1" };
+  const prev = globalThis.localStorage;
+  globalThis.localStorage = { get length() { return Object.keys(mem).length; }, key: (i) => Object.keys(mem)[i] ?? null, getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+  try {
+    global.fetch = async () => json(500, { ok: false });
+    const pr = L.createLinkedProvider({ shell, now: () => 42, setTimer: () => 0, clearTimer: () => {} });
+    await pr.refresh();
+    assert.deepEqual(Object.keys(mem).sort(), [C.remoteKey(A), C.remoteKey(B), "byx.v2.unrelated"].sort(), "both Servers are linked: their picks stay; the keys by machine id are gone");
+    await pr.unlink(B);
+    assert.ok(!(C.remoteKey(B) in mem) && C.remoteKey(A) in mem, "unlinked: its picks are removed, the other Server's stay");
+    mem[C.remoteKey(B)] = "{}"; w.servers = w.servers.filter((s) => s.origin === A); await pr.refresh();
+    assert.ok(!(C.remoteKey(B) in mem), "a Server the list no longer has: no picks kept");
+    assert.equal(mem["byx.v2.unrelated"], "1");
+  } finally { if (prev) globalThis.localStorage = prev; else delete globalThis.localStorage; }
+});
