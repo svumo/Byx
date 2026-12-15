@@ -307,3 +307,32 @@ test("review fixes: machine ids never move to another Server; Sync is off again 
   assert.equal(list[0].status, "revoked"); assert.deepEqual(prefs.get(B), { on: false, images: true, backfill: false, ready: false });
   store.stop();
 });
+
+test("startChat on a Linked Server sends the picked account, model and permission mode, only when that Server offers them; plan always wins", async () => {
+  const L = await load("linkedServers.js");
+  const { w, shell } = world();
+  w.servers = [{ origin: O, name: "byx", state: "linked", since: 1, code: null }];
+  const sent = [];
+  global.WebSocket = class { constructor() { this.l = {}; setImmediate(() => this.emit("open")); }
+    addEventListener(t, fn) { (this.l[t] = this.l[t] || []).push(fn); } emit(t, ev = {}) { for (const fn of this.l[t] || []) fn(ev); }
+    send(d) { const m = JSON.parse(d); sent.push(m);
+      if (m.type === "hello") this.emit("message", { data: JSON.stringify({ type: "csrf", token: "c1" }) });
+      if (m.type === "v2_term_list") this.emit("message", { data: JSON.stringify({ type: "v2_term_list", terminals: [], accounts: [{ name: "a" }, { name: "b" }], modes: ["default", "acceptEdits"] }) });
+      if (m.type === "v2_term_create") this.emit("message", { data: JSON.stringify({ type: "v2_term_created", rid: m.rid, terminal: { id: "t9", name: m.name, cwd: "/srv", project: "~", status: "running" } }) }); }
+    close() {} };
+  const pr = L.createLinkedProvider({ shell, now: () => 42 });
+  pr.start(() => {}); await pr.refresh();
+  const sess = pr.session("byx");
+  assert.equal(sess.listed(), true, "the Server's list has arrived");
+  assert.deepEqual(sess.accounts().map((a) => a.name), ["a", "b"]);
+  const create = async (o) => { sent.length = 0; const r = await pr.startChat("byx", o); assert.equal(r.ok, true, JSON.stringify(r)); return sent.find((m) => m.type === "v2_term_create"); };
+  const ok = await create({ account: "b", model: "opus", permission: "acceptEdits" });
+  assert.deepEqual([ok.account, ok.model, ok.permissionMode], ["b", "opus", "acceptEdits"]);
+  const bad = await create({ account: "zzz", model: "", permission: "bypassPermissions" });
+  assert.ok(!("account" in bad), "an account the Server did not list is not sent"); assert.ok(!("model" in bad), "no model: the Server's default");
+  assert.equal(bad.permissionMode, "default", "a mode the Server does not offer becomes default");
+  const plan = await create({ account: "a", plan: true, permission: "acceptEdits" });
+  assert.equal(plan.permissionMode, "plan"); assert.equal(plan.account, "a");
+  assert.equal((await create({})).permissionMode, "default");
+  pr.stop();
+});

@@ -4,6 +4,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- New chat on a Linked Server shows that Server's own accounts, models and permission modes to pick before Start (remembered per Server on this device), and says "Waiting for <Server>…" while its list loads.
+
 ## [2.1.1] - 2026-12-15
 
 ### Fixed

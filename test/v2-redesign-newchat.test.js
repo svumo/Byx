@@ -358,3 +358,92 @@ test("the New chat sources: lockup 46, the hero type token, no colour outside to
   assert.match(nc, /tag\(fc\.label, \{ warn: fc\.warn/);
   assert.match(src("ui/folderPicker.js"), /projectsOnly \? h\("p", \{ class: "fp-note" \}/);
 });
+
+// A New chat whose Where is a connected Linked Server, with a session stub for that Server (lib/linkedServers.js session(id): listed(), accounts(), modes(), name)
+async function renderRemote(t, { listed = true, accounts = [{ name: "work" }, { name: "home" }], modes = ["default", "acceptEdits", "plan"], store = {} } = {}) {
+  withDom(t);
+  const prevLoc = globalThis.location, prevLs = globalThis.localStorage, mem = { ...store };
+  globalThis.location = { hash: "#/new" };
+  globalThis.localStorage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+  t.after(() => { globalThis.location = prevLoc; if (prevLs) globalThis.localStorage = prevLs; else delete globalThis.localStorage; });
+  const T = await imp("lib/transport.js");
+  T.configure({ baseUrl: "http://127.0.0.1:4321", headers: { "X-Byx-Launch": "k".repeat(40) } }); t.after(() => T.configure(null));
+  const F = await imp("lib/firstRun.js"); F.forgetFolderPickedHere(); t.after(() => F.forgetFolderPickedHere());
+  const sess = { name: "Studio", state: { listed, accounts, modes }, listed: () => sess.state.listed, accounts: () => sess.state.accounts, modes: () => sess.state.modes };
+  const machine = { id: "studio", name: "Studio", status: "connected", level: 6, minLevel: 1, version: "1", features: [], problem: "", note: "", lastSeen: 1, sync: { mark: "off" }, sshHosts: [], projects: ["app"], colors: {}, chats: [], archived: [] };
+  const state = { route: { dest: "sessions", id: null, draft: true, project: "", on: "studio" }, projects: PROJECTS, sessions: [], conn: "open", switching: true, machines: [machine], termsLoaded: true, v2terms: [] };
+  const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
+  const { createNewChat } = await imp("ui/newChat.js");
+  const asks = [];
+  const nc = createNewChat({ ws: { send: () => true }, bus: { on: () => () => {} }, getState: () => state, nav: () => {}, sessionOf: (id) => (id === "studio" ? sess : null), remoteStart: async (id, ask) => { asks.push([id, ask]); return { ok: true, id: "studio~t1" }; } });
+  document.body.append(nc.el); nc.update(state); await flush();
+  const chips = () => nc.el.querySelectorAll(".composer .chip").map((c) => text(c).trim());
+  const ctx = () => nc.el.querySelectorAll(".hero-ctx .tag").map((c) => text(c).trim());
+  const chipOf = (re) => nc.el.querySelectorAll(".composer .chip").find((c) => re.test(text(c)));
+  const tagOf = (re) => nc.el.querySelectorAll(".hero-ctx .tag").find((c) => re.test(text(c)));
+  const items = () => { const m = document.body.querySelector(".menu"); return m ? m.querySelectorAll("button").map((b) => text(b).replace(/\s+/g, " ").trim()) : null; };
+  const pickItem = (label) => { document.body.querySelector(".menu").querySelectorAll("button").find((b) => text(b).trim().startsWith(label)).click(); };
+  const start = async (msg = "hello") => { nc.el.querySelector(".composer textarea").value = msg; nc.el.querySelector(".composer .send").click(); await flush(); await flush(); };
+  return { nc, state, sess, mem, asks, chips, ctx, chipOf, tagOf, items, pickItem, start };
+}
+
+test("New chat on a Linked Server: its own accounts (first one by default), the models for that account, only its modes without plan; Start sends the picks and they are remembered per Server", async (t) => {
+  const r = await renderRemote(t);
+  assert.match(r.chips().join("|"), /work/, "the first account in the Server's list is the default");
+  assert.ok(!r.chips().some((c) => /Server's default/.test(c)), "no greyed-out default chip any more");
+  const model = r.chipOf(/Model|Default|Opus|Sonnet|Haiku/i);
+  assert.ok(model && model.tagName === "BUTTON", "the model chip is enabled");
+  r.chipOf(/work/).click();
+  assert.deepEqual(r.items(), ["work", "home"], "exactly the Server's two accounts");
+  r.pickItem("home"); r.nc.update(r.state);
+  r.tagOf(/^Permissions/).click();
+  assert.deepEqual(r.items().map((s) => s.replace(/ .*/, "")).filter((s) => s !== "Start"), ["Asks", "Edits"], "Plan only is not listed, and only the Server's modes are");
+  assert.ok(!r.items().some((s) => /Bypass/.test(s)), "a mode the Server does not offer is not listed");
+  r.pickItem("Edits"); r.nc.update(r.state);
+  assert.match(r.ctx().join("|"), /Permissions: Edits allowed/);
+  r.chipOf(/Opus|Sonnet|Haiku|Default/i).click();
+  const first = r.items().find((s) => !/^(default)/i.test(s)); r.pickItem(first); r.nc.update(r.state);
+  await r.start();
+  assert.equal(r.asks.length, 1); assert.equal(r.asks[0][0], "studio");
+  const ask = r.asks[0][1];
+  assert.deepEqual([ask.account, ask.permission, ask.plan], ["home", "acceptEdits", false]);
+  assert.equal(typeof ask.model, "string"); assert.ok(ask.model, "a model is passed");
+  assert.deepEqual(JSON.parse(r.mem["byx.v2.newChatRemote.studio"]), { account: "home", permission: "acceptEdits", model: ask.model }, "remembered per Server on this device");
+  // coming back: the same picks
+  const again = await renderRemote(t, { store: { "byx.v2.newChatRemote.studio": r.mem["byx.v2.newChatRemote.studio"] } });
+  assert.ok(again.chips().some((c) => /home/.test(c)), again.chips().join("|"));
+  assert.match(again.ctx().join("|"), /Permissions: Edits allowed/);
+  // a remembered account the Server no longer lists falls back to the first; a mode it no longer offers to Asks first
+  const stale = await renderRemote(t, { accounts: [{ name: "other" }, { name: "work" }], modes: ["default"], store: { "byx.v2.newChatRemote.studio": JSON.stringify({ account: "home", permission: "acceptEdits" }) } });
+  assert.ok(stale.chips().some((c) => /other/.test(c)) && !stale.chips().some((c) => /home/.test(c)));
+  assert.match(stale.ctx().join("|"), /Permissions: Asks first/);
+  await stale.start(); assert.deepEqual([stale.asks[0][1].account, stale.asks[0][1].permission], ["other", "default"]);
+});
+
+test("New chat on a Linked Server: Plan still sends the picks; one account is a plain chip", async (t) => {
+  const r = await renderRemote(t, { accounts: [{ name: "solo" }] });
+  const acct = r.chipOf(/solo/); assert.ok(acct && acct.tagName !== "BUTTON", "one account: a plain chip, no menu");
+  r.nc.el.querySelectorAll("[role=radio], .seg button").find((b) => /Plan/.test(text(b))).click();
+  await r.start();
+  assert.deepEqual([r.asks[0][1].account, r.asks[0][1].plan], ["solo", true]);
+});
+
+test("New chat on a Linked Server: 'Waiting for <name>…' until its list arrives, then the real chips without leaving the page; an older Server that lists no accounts says so", async (t) => {
+  const r = await renderRemote(t, { listed: false, accounts: [] });
+  const wait = r.chipOf(/Waiting for Studio…/); assert.ok(wait, r.chips().join("|")); assert.equal(wait.tagName, "SPAN", "disabled");
+  assert.ok(!r.tagOf(/^Permissions/), "no Permissions chip before the list");
+  r.sess.state.listed = true; r.sess.state.accounts = [{ name: "work" }, { name: "home" }]; r.sess.state.modes = ["default"];
+  r.nc.update(r.state);
+  assert.ok(!r.chipOf(/Waiting for/), "replaced"); assert.ok(r.chipOf(/work/)); assert.ok(r.tagOf(/^Permissions/));
+  const old = await renderRemote(t, { listed: true, accounts: [], modes: [] });
+  const why = old.chipOf(/did not list its accounts/); assert.ok(why, old.chips().join("|"));
+  assert.equal(text(why).trim(), "Studio did not list its accounts: the chat uses its default login and model"); assert.equal(why.tagName, "SPAN");
+  assert.ok(!old.tagOf(/^Permissions/));
+});
+
+test("New chat on This computer is unchanged when a Linked Server exists (its chips are not the Server's)", async (t) => {
+  const r = await renderRemote(t);
+  r.nc.update({ ...r.state, route: { ...r.state.route, on: "", fresh: "x" } });
+  assert.ok(!r.chips().some((c) => /Waiting for|did not list/.test(c)));
+  assert.match(r.ctx().join("|"), /This computer/);
+});

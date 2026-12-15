@@ -646,6 +646,8 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       /** @param {(m: any) => void} fn */
       on(fn) { if (!subs.has(origin)) subs.set(origin, new Set()); /** @type {Set<(m: any) => void>} */ (subs.get(origin)).add(fn); return () => { const s = subs.get(origin); if (s) { s.delete(fn); if (!s.size) subs.delete(origin); } }; },
       terms: () => { const l = lives.get(origin); return l ? l.terms : []; },
+      /** That Server's v2_term_list has arrived on the open socket (an empty accounts() then means it listed none, not that it has not answered yet). */
+      listed: () => !!cur(),
       accounts: () => { const l = lives.get(origin); return l ? l.accounts : []; },
       modes: () => { const l = lives.get(origin); return l ? l.modes : []; },
       access: () => { const l = lives.get(origin); return l && l.access === "read" ? "read" : "full"; },
@@ -676,7 +678,8 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     setImages(id, on) { const m = byId(id); if (!m) return; prefs.set(m.origin, { ...prefs.get(m.origin), images: !!on }); send(); },
     /**
      * A new chat on a connected Server, in its home folder or one of its projects (by name: a path is never sent). The Server checks everything again.
-     * @param {string} id @param {{ text?: string, name?: string, project?: string, plan?: boolean, images?: unknown[] }} o
+     * account: one of that Server's own account names (anything else is dropped: its default); model: sent as given; permission: one of the modes it offers, else 'default'; plan wins.
+     * @param {string} id @param {{ text?: string, name?: string, project?: string, plan?: boolean, images?: unknown[], account?: string, model?: string, permission?: string }} o
      * @returns {Promise<{ ok: true, term: string } | { ok: false, error: string }>}
      */
     async startChat(id, o = {}) {
@@ -685,7 +688,9 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       const project = typeof o.project === "string" && o.project && o.project !== "~" ? o.project : "~";
       if (project !== "~" && !l.projects.includes(project)) return { ok: false, error: project + " is not a project on " + m.name + " (any more). Pick another folder." };
       const rid = "lsc" + ++l.rid + "-" + now().toString(36);
-      /** @type {Record<string, unknown>} */ const msg = { type: "v2_term_create", rid, csrf: l.csrf, project, permissionMode: o.plan ? "plan" : "default", name: String(o.name || "New chat").slice(0, 40) };
+      /** @type {Record<string, unknown>} */ const msg = { type: "v2_term_create", rid, csrf: l.csrf, project, permissionMode: o.plan ? "plan" : typeof o.permission === "string" && l.modes.includes(o.permission) ? o.permission : "default", name: String(o.name || "New chat").slice(0, 40) };
+      if (typeof o.account === "string" && l.accounts.some((a) => a && a.name === o.account)) msg.account = o.account;
+      if (typeof o.model === "string" && o.model) msg.model = o.model;
       if (o.text) msg.text = String(o.text);
       if (Array.isArray(o.images) && o.images.length) msg.images = o.images;
       const sock = l.sock;
