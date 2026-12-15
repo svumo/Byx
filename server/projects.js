@@ -1,13 +1,12 @@
 // The project scan as a list of git repos (discover.js does the walking, and finds local folders too), and "+" on Projects: a new folder, git-initialised.
 const fs = require("fs"), os = require("os"), path = require("path"), { spawnSync } = require("child_process");
 const { scrubEnv } = require("./child-env");
-const { discoverProjects, gitDirsOf, branchOf, folderKey: key, checkFolder } = require("./discover");
+const { discoverProjects, NO_LIMIT, gitDirsOf, branchOf, folderKey: key, checkFolder } = require("./discover");
 
 // scanRoots: every project folder scanned and merged, plus the picked projects (repos picked for a new chat outside every folder, project-folders.js), as
 // one list: one entry per repo, every name unique, sorted by name. scanProjects: one folder. No budget here: a caller of these gets the whole list.
 // skip: folders whose worktrees are never listed (Byx's own worktree folder for chats, BYX_WT_ROOT); a real repo in one still is.
 // home: whose ~/Library, ~/Music, ~/Pictures and ~/Movies are skipped (the real home folder unless a test says otherwise).
-const NO_LIMIT = { folders: Infinity, ms: Infinity };
 const scanRoots = (roots, { skip = [], home = os.homedir(), extras = [] } = {}) => discoverProjects(roots || [], { skip, home, extras: extras || [], budget: NO_LIMIT, listOnly: true }).projects;
 const scanProjects = (root, o = {}) => scanRoots([root], { skip: o.skip, home: o.home });
 

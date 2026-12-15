@@ -3,7 +3,7 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert");
 const fs = require("fs"), os = require("os"), path = require("path");
-const { discoverProjects, DEFAULT_BUDGET } = require("../server/discover");
+const { discoverProjects, DEFAULT_BUDGET, NO_LIMIT } = require("../server/discover");
 
 const tmp = (t, p) => { const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), p))); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 const put = (file, text = "") => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
@@ -71,6 +71,34 @@ test("the budget stops the walk and says so; what was found so far comes back", 
   assert.equal(r.limitReached, true);
   assert.equal(r.candidates.length, 3);
   assert.equal(discoverProjects([root], { home: root, budget: { ms: -1 } }).limitReached, true);
+});
+
+test("list path ignores the walk budget", (t) => {
+  const root = tmp(t, "disc-big-"), home = tmp(t, "disc-big-home-"), away = tmp(t, "disc-big-away-");
+  const names = Array.from({ length: 3100 }, (_, i) => "p" + String(i).padStart(4, "0"));
+  for (const n of names) repo(path.join(root, n));
+  repo(path.join(away, "solo"));
+  const list = discoverProjects([root], { home, listOnly: true, budget: NO_LIMIT });
+  assert.equal(list.projects.length, 3100);
+  assert.equal(list.limitReached, false);
+  assert.equal(list.projects.find((p) => p.name === names.at(-1)).path, path.join(root, names.at(-1)), "a new chat finds the last one by name");
+  assert.equal(discoverProjects([root], { home, homes: [home], budget: { ms: -1 } }).limitReached, true, "the offer list still says it stopped");
+  const { allowedFolder } = require("../src/terminals/bridge/create.ts");
+  const extra = path.join(away, "solo"), cut = discoverProjects([root], { home, listOnly: true, budget: { ms: -1 }, picked: [extra] }).projects;
+  assert.deepEqual(brief(cut), ["solo:git"], "a picked folder is listed whatever the walk got to");
+  assert.equal(allowedFolder({ cwd: extra, projScan: () => cut }), extra);
+  assert.equal(allowedFolder({ cwd: root, projScan: () => list.projects }), null, "a project folder itself is still not a place to start a chat");
+});
+
+test("server.js: the everyday list and the is-it-a-project check have no budget; only the offer list has one", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "server", "server.js"), "utf8");
+  assert.match(src, /const \{[^}]*\bNO_LIMIT\b[^}]*\} = require\("\.\/discover"\)/, "and it is imported");
+  const calls = [...src.matchAll(/\bdiscover\(\{([^}]*)\}\)/g)].map((m) => m[1].trim());
+  assert.equal(calls.length, 3);
+  const listing = calls.filter((c) => c.includes("listOnly: true"));
+  assert.equal(listing.length, 2);
+  assert.ok(listing.every((c) => c.includes("budget: NO_LIMIT")), listing.join(" | "));
+  assert.deepEqual(calls.filter((c) => !c.includes("listOnly")), ["homes: [HOME]"]);
 });
 
 test("a root the system refuses to open is reported with its code, not as no projects", (t) => {

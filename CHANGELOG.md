@@ -4,6 +4,12 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-15
+
+### Fixed
+- Every project in your project folders is listed, however big or slow the disk. A time and size limit could drop some without saying, and new chats in them failed as "unknown project". The first-run and Settings found list keeps the limit and says when it is reached.
+- The compliance, Codex and Copilot pages now say exactly what is read from the login folders, including the first 16 KB of Claude Code and Codex session files, only to find each chat's folder.
+
 ## [2.1.0] - 2026-12-14
 
 ### Added
