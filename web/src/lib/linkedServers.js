@@ -22,6 +22,7 @@ import { serverRequest, serverHello, serverSocket, serverUpload, isServerOrigin 
 import { reduceTerms } from "./termData.js";
 import { colorMap, colorFor } from "./sidebarPrefs.js";
 import { MAX_PROJECTS } from "./machines.js";
+import { accountModes } from "./termControls.js";
 import { sweepRemotePicks, forgetRemotePicks } from "./remoteChoices.js";      // New chat's remembered picks per Server (by its address): gone with the link
 
 export const CLIENT_LEVEL = 9;          // the protocol level this console speaks: src/protocol.ts PROTOCOL_LEVEL (test/linked-servers.test.js checks they agree)
@@ -683,7 +684,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     setImages(id, on) { const m = byId(id); if (!m) return; prefs.set(m.origin, { ...prefs.get(m.origin), images: !!on }); send(); },
     /**
      * A new chat on a connected Server, in its home folder or one of its projects (by name: a path is never sent). The Server checks everything again.
-     * account: one of that Server's own account names (anything else is dropped: its default); model: sent as given; permission: one of the modes it offers, else 'default'; plan wins.
+     * account: one of that Server's own account names (anything else is dropped: its default); model: sent as given; permission: one of the modes it offers (for that account, when it lists them), else 'default'; plan wins.
      * @param {string} id @param {{ text?: string, name?: string, project?: string, plan?: boolean, images?: unknown[], account?: string, model?: string, permission?: string }} o
      * @returns {Promise<{ ok: true, term: string } | { ok: false, error: string }>}
      */
@@ -692,8 +693,9 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       if (!m || !l || !l.open || !l.sock || m.status !== "connected") return { ok: false, error: (m ? m.name : "That Server") + " is not connected, so a chat can't start there." };
       const project = typeof o.project === "string" && o.project && o.project !== "~" ? o.project : "~";
       if (project !== "~" && !l.projects.includes(project)) return { ok: false, error: project + " is not a project on " + m.name + " (any more). Pick another folder." };
+      const offered = accountModes(l.accounts, o.account) || l.modes;
       const rid = "lsc" + ++l.rid + "-" + now().toString(36);
-      /** @type {Record<string, unknown>} */ const msg = { type: "v2_term_create", rid, csrf: l.csrf, project, permissionMode: o.plan ? "plan" : typeof o.permission === "string" && l.modes.includes(o.permission) ? o.permission : "default", name: String(o.name || "New chat").slice(0, 40) };
+      /** @type {Record<string, unknown>} */ const msg = { type: "v2_term_create", rid, csrf: l.csrf, project, permissionMode: o.plan ? "plan" : typeof o.permission === "string" && offered.includes(o.permission) ? o.permission : "default", name: String(o.name || "New chat").slice(0, 40) };
       if (typeof o.account === "string" && l.accounts.some((a) => a && a.name === o.account)) msg.account = o.account;
       if (typeof o.model === "string" && o.model) msg.model = o.model;
       if (o.text) msg.text = String(o.text);
