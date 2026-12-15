@@ -23,6 +23,6 @@ export function pickColor(anchor, start, onPick) {
 export function colourMenu(anchor, { title, current = "", customs = [], onSet, at }) {
   menu(anchor, [{ title }, ...PROJECT_COLORS.map((c) => ({ label: c.name, value: c.hex, dot: c.hex, selected: current === c.hex })),
     ...customs.map((c) => ({ label: "Custom", hint: c, value: c, dot: c, selected: current === c })),
-    { label: "Custom colour…", value: "?", hint: "any colour" }, { label: "Default", value: "", hint: "the theme colour", selected: !current }],
+    { label: "Custom colour…", value: "?", hint: "any colour" }, { label: "Default", value: "", hint: "theme", selected: !current }],
     (it) => (it.value === "?" ? pickColor(anchor, current || "#46d6c8", onSet) : onSet(it.value)), { at });
 }

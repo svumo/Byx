@@ -1,0 +1,182 @@
+// A space's colour in a REAL headless Chrome or Edge, with real mouse and key events (skipped when no browser is installed, or the console is not built). It serves the built
+// public/v2 with the fake server (test/fixtures/v2-term/fake-server.js) and answers /api/v2/settings from the repo's real settings store (v2/settings.js, in a temp file), so a colour is
+// saved, validated and read back as it is for a person. test/v2-redesign-sidebar.test.js drives the same menu in the mini DOM; test/v2-space-colours.test.js checks the CSS maths.
+// The same file runs in the Windows, macOS and Linux lanes: nothing here depends on the system, only on a browser.
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs"), path = require("path"), cp = require("child_process"), os = require("os"), net = require("net");
+const { findBrowser } = require("../v2/livebrowser");
+const { TEST_CHROME_DIR } = require("./helpers/chrome-dir");
+const { connect } = require("../v2/cdp");
+const { createSettings } = require("../v2/settings");
+
+const ROOT = path.join(__dirname, "..");
+const CHROME = findBrowser(), BUILT = fs.existsSync(path.join(ROOT, "public", "v2", "index.html"));
+const SKIP = !CHROME ? "no Chrome or Edge here" : !BUILT ? "the console is not built (npm run web:build)" : false;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const free = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
+const NAMED = { Teal: "#46d6c8", Green: "#2bd373", Blue: "#5b8def", Violet: "#9b7bf5", Pink: "#e879c8", Red: "#ef5b5b", Orange: "#f59e3b", Yellow: "#e8c547", Slate: "#8a96ad" };
+
+// in the page: finders and the colour maths (WCAG contrast of the icon's stroke on what is really behind it)
+const LIB = "window.__h = {" +
+  "row: (n) => [...document.querySelectorAll('.ph--space')].find((r) => r.querySelector('.ph-t').textContent === n)," +
+  "c: (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), w: r.width, h: r.height, l: r.left, t: r.top, r: r.right, b: r.bottom }; }," +
+  "menu: () => { const m = document.querySelector('.menu'); if (!m) return null; const r = m.getBoundingClientRect(); return { title: (m.querySelector('.menu-title') || {}).textContent || null, items: [...m.querySelectorAll('button')].map((b) => ({ l: b.querySelector('.menu-l').textContent, hint: (b.querySelector('small') || {}).textContent || '', sel: b.getAttribute('aria-selected') })), cut: [...m.querySelectorAll('small, .menu-l')].filter((s) => s.scrollWidth > s.clientWidth).map((s) => s.textContent), rect: { l: r.left, t: r.top, r: r.right, b: r.bottom } }; }," +
+  "item: (label) => __h.c([...document.querySelectorAll('.menu button')].find((b) => b.querySelector('.menu-l').textContent === label))," +
+  "px: (col) => { const c = document.createElement('canvas'); c.width = c.height = 1; const x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#000'; x.fillStyle = col; x.fillRect(0, 0, 1, 1); const d = x.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; }," +
+  "bgOf: (el) => { const chain = []; for (let e = el; e; e = e.parentElement) chain.unshift(e); let col = [255, 255, 255]; for (const e of chain) { const b = __h.px(getComputedStyle(e).backgroundColor); if (b[3] > 0) col = [0, 1, 2].map((i) => b[i] * b[3] + col[i] * (1 - b[3])); } return col; }," +
+  "lum: (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); }," +
+  "contrast: (a, b) => { const x = __h.lum(a), y = __h.lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }," +
+  "icon: (n) => { const r = __h.row(n); if (!r) return null; const s = r.querySelector('.ph-name svg'), stroke = getComputedStyle(s.querySelector('path')).stroke; return { color: getComputedStyle(s).color, stroke, data: r.dataset.colour || null, hovered: !!r.querySelector('.ph-name:hover'), contrast: __h.contrast(__h.px(stroke), __h.bgOf(s)) }; }," +
+  "spaces: () => [...document.querySelectorAll('.ph--space .ph-t')].map((x) => x.textContent)" +
+  "};";
+
+let fake, browser, cdp, origin, profile, tmp, store;
+const savedSpaces = () => (store.get("local").sidebar || {}).spaces || [];
+const fresh = (local = {}) => { fs.rmSync(path.join(tmp, "settings.json"), { force: true }); store = createSettings({ file: path.join(tmp, "settings.json") }); if (Object.keys(local).length) assert.ok(store.set("local", local).ok); };
+
+test.before(async () => {
+  if (SKIP) return;
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "byx-space-colours-"));
+  const port = await free();
+  fake = cp.spawn(process.execPath, [path.join(ROOT, "test", "fixtures", "v2-term", "fake-server.js"), String(port)], { cwd: ROOT, env: { ...process.env, BYX_FAKE_NOW: "1795600000000", BYX_FAKE_SERVERS: "1", BYX_CHROME_DIR: path.join(TEST_CHROME_DIR, "space-colours-test") }, stdio: ["ignore", "pipe", "ignore"] });
+  await new Promise((res, rej) => { let s = ""; fake.stdout.on("data", (d) => { s += d; if (s.includes("fake Byx on")) res(); }); fake.on("exit", (c) => rej(new Error("fake server exited " + c))); });
+  origin = "http://127.0.0.1:" + port;
+  profile = fs.mkdtempSync(path.join(tmp, "profile-"));
+  browser = cp.spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1", "about:blank"], { stdio: "ignore" });
+  let ws = null; for (let i = 0; i < 200 && !ws; i++) { await sleep(100); try { const l = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n"); if (l[1]) ws = "ws://127.0.0.1:" + l[0].trim() + l[1].trim(); } catch { /* not yet */ } }
+  if (!ws) throw new Error("Chrome did not start");
+  cdp = await connect(ws, { timeoutMs: 30000 });
+  // settings come from the real store, not the fake server's fixed answer
+  cdp.on("Fetch.requestPaused", (p, sessionId) => {
+    const rq = p.request; let body;
+    if (rq.method === "POST") { let patch = null; try { patch = JSON.parse(rq.postData || "null"); } catch { /* bad body */ } const r = store.set("local", patch); body = r.ok ? { ok: true, settings: r.settings } : { ok: false, error: r.error }; }
+    else body = { ok: true, settings: store.get("local") };
+    cdp.send("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: body.ok ? 200 : 400, responseHeaders: [{ name: "content-type", value: "application/json" }, { name: "cache-control", value: "no-store" }], body: Buffer.from(JSON.stringify(body)).toString("base64") }, { sessionId }).catch(() => { /* page gone */ });
+  });
+});
+test.after(() => { try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { fake && fake.kill(); } catch { /* gone */ } try { tmp && fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* busy */ } });
+
+/** A fresh tab on route at w x h, in theme ("dark" | "light"). */
+async function page(route, w, h, theme = "dark") {
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  const S = (m, p = {}) => cdp.send(m, p, { sessionId, ms: 30000 });
+  for (const d of ["Page", "Runtime"]) await S(d + ".enable");
+  await S("Fetch.enable", { patterns: [{ urlPattern: "*/api/v2/settings*" }] });
+  await S("Page.addScriptToEvaluateOnNewDocument", { source: LIB });
+  await S("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+  const load = async (fn) => { const fired = cdp.once("Page.loadEventFired", 30000).catch(() => null); await fn(); await fired; await sleep(1200); };
+  await load(() => S("Page.navigate", { url: origin + "/v2/" + route }));
+  const ev = async (expr) => { const r = await S("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(expr.slice(0, 80) + ": " + JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
+  await ev("localStorage.clear(); localStorage.setItem('byx.v2.theme', " + JSON.stringify(theme) + ")"); await load(() => S("Page.reload"));
+  const move = (x, y) => S("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  const mouse = (type, x, y, button = "left") => S("Input.dispatchMouseEvent", { type, x, y, button, buttons: type === "mouseReleased" ? 0 : button === "right" ? 2 : 1, clickCount: 1 });
+  const click = async (a, button = "left") => { assert.ok(a, "click: nothing there"); await move(a.x, a.y); await sleep(60); await mouse("mousePressed", a.x, a.y, button); await mouse("mouseReleased", a.x, a.y, button); await sleep(300); };
+  const key = async (k, vk, extra = {}) => { await S("Input.dispatchKeyEvent", { type: "keyDown", key: k, code: k, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, ...extra }); await S("Input.dispatchKeyEvent", { type: "keyUp", key: k, code: k, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }); await sleep(250); };
+  const waitFor = async (expr, ms = 8000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await ev(expr); if (v) return v; await sleep(120); } return v; };
+  const P = { ev, move, click, key, waitFor, reload: () => load(() => S("Page.reload")), close: () => cdp.send("Target.closeTarget", { targetId }) };
+  P.park = async () => { await move(Math.round(w * 0.7), Math.round(h * 0.6)); await sleep(150); };
+  P.dots = async (name) => { const rc = await ev("__h.c(__h.row(" + JSON.stringify(name) + ").querySelector('.ph-name'))"); await move(rc.x, rc.y); await sleep(150); const d = await ev("__h.c(__h.row(" + JSON.stringify(name) + ").querySelector('.pl'))"); assert.ok(d && d.w, "the dots button shows"); await click(d); return d; };
+  P.rclick = async (name) => click(await ev("__h.c(__h.row(" + JSON.stringify(name) + ").querySelector('.ph-name'))"), "right");
+  P.pick = async (label) => { const it = await ev("__h.item(" + JSON.stringify(label) + ")"); assert.ok(it, "no menu item " + label + ": " + JSON.stringify(await ev("__h.menu()"))); await click(it); };
+  P.colour = async (name, label, how = "dots") => { if (how === "dots") await P.dots(name); else await P.rclick(name); await P.pick("Colour"); await waitFor("document.querySelector('.menu-title')"); await P.pick(label); await sleep(250); };
+  P.icon = (name) => ev("__h.icon(" + JSON.stringify(name) + ")");
+  P.newSpace = async (name) => {
+    const hd = await ev("__h.c(document.querySelector('.sb-sec--spaces'))"); await move(hd.x, hd.y); await sleep(150);
+    const plus = await ev("__h.c(document.querySelector('.sb-sec--spaces .sb-plus'))"); assert.ok(plus && plus.w, "+ on Spaces"); await click(plus);
+    await waitFor("document.activeElement && document.activeElement.classList.contains('sb-newspace-in')");
+    await S("Input.insertText", { text: name }); await key("Enter", 13, { text: "\r" }); await waitFor("!!__h.row(" + JSON.stringify(name) + ")");
+  };
+  P.type = (t) => S("Input.insertText", { text: t });
+  return P;
+}
+const rgbOf = (hex) => { const n = [...Buffer.from(hex.slice(1), "hex")]; return "rgb(" + n.join(", ") + ")"; };
+const idOf = (name) => { const l = savedSpaces().find((e) => e.startsWith("s\t") && e.split("\t")[2] === name); return l && l.split("\t")[1]; };
+
+test("a space's menu: Rename, Colour, Delete (dots and right-click); Red is saved, drawn, kept after a reload and shown selected; Default undoes it; rename keeps it; delete drops it", { skip: SKIP, timeout: 150000 }, async () => {
+  fresh();
+  const p = await page("#/new", 1280, 900);
+  try {
+    await p.waitFor("!!document.querySelector('.sb-sec--spaces')");
+    await p.newSpace("Client"); await p.park();
+    const plain = await p.icon("Client"); assert.equal(plain.data, null); const untinted = plain.color;
+    // from the dots button: the order, the title, the nine colours, then Custom colour… and Default, nothing cut off
+    await p.dots("Client");
+    let m = await p.ev("__h.menu()"); assert.deepEqual(m.items.map((i) => i.l), ["Rename", "Colour", "Delete"]);
+    assert.equal(m.items[1].hint, "folder icon", "the hint says folder icon"); assert.deepEqual(m.cut, [], "no label or hint is cut off in the space menu");
+    await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title')"); m = await p.ev("__h.menu()");
+    assert.equal(m.title, "Client: colour"); assert.deepEqual(m.items.map((i) => i.l), [...Object.keys(NAMED), "Custom colour…", "Default"]);
+    assert.deepEqual(m.cut, [], "no label or hint is cut off in the colour menu: " + JSON.stringify(m.cut));
+    assert.equal(m.items.at(-1).hint, "theme"); assert.equal(m.items.find((i) => i.sel === "true").l, "Default", "Default is the selected one with no colour");
+    assert.ok(m.rect.l >= 0 && m.rect.t >= 0 && m.rect.r <= 1280 && m.rect.b <= 900, "the menu is on screen");
+    await p.pick("Red"); await sleep(400);
+    const id = idOf("Client"); assert.ok(id, "the space is saved");
+    assert.ok(savedSpaces().includes("k\t" + id + "\t" + NAMED.Red), "saved as a k entry: " + JSON.stringify(savedSpaces()));
+    let ic = await p.icon("Client"); assert.equal(ic.data, NAMED.Red); assert.equal(ic.color, rgbOf(NAMED.Red), "the icon is drawn in the saved colour on a dark sidebar");
+    await p.reload(); await p.waitFor("!!__h.row('Client')");
+    assert.equal((await p.icon("Client")).color, rgbOf(NAMED.Red), "kept after a reload");
+    // right-click opens the same menu; the current colour is selected
+    await p.park(); await p.rclick("Client"); m = await p.ev("__h.menu()"); assert.deepEqual(m.items.map((i) => i.l), ["Rename", "Colour", "Delete"]);
+    await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title')"); m = await p.ev("__h.menu()");
+    assert.deepEqual(m.items.filter((i) => i.sel === "true").map((i) => i.l), ["Red"], "the current colour is selected");
+    await p.key("Escape", 27); await p.park();
+    // Rename keeps it
+    await p.dots("Client"); await p.pick("Rename"); await p.waitFor("!!document.querySelector('input.ft-in')");
+    await p.key("a", 65, { modifiers: 2, commands: ["selectAll"] }); await p.type("Client work"); await p.key("Enter", 13, { text: "\r" });
+    await p.waitFor("!!__h.row('Client work')"); await p.park(); await sleep(300);
+    assert.equal((await p.icon("Client work")).color, rgbOf(NAMED.Red), "renaming keeps the colour");
+    assert.ok(savedSpaces().includes("k\t" + id + "\t" + NAMED.Red));
+    // Default removes the k entry and the theme's own colour returns
+    await p.colour("Client work", "Default"); await p.park(); await sleep(300);
+    assert.ok(!savedSpaces().some((e) => e.startsWith("k\t")), "no k entry: " + JSON.stringify(savedSpaces()));
+    ic = await p.icon("Client work"); assert.equal(ic.data, null); assert.equal(ic.color, untinted, "back to the theme's colour");
+    // Delete drops the space and its colour
+    await p.colour("Client work", "Blue"); await p.park(); assert.ok(savedSpaces().some((e) => e.startsWith("k\t")));
+    await p.dots("Client work"); await p.pick("Delete"); await sleep(200); assert.ok(await p.ev("!!__h.row('Client work')"), "the first press only arms it");
+    await p.pick("Click again to delete"); await sleep(400);
+    assert.deepEqual(await p.ev("__h.spaces()"), []); assert.deepEqual(savedSpaces(), [], "the colour went with the space");
+  } finally { await p.close(); }
+});
+
+test("light theme: every named colour's icon is 3:1 or more against the sidebar at rest and hovered, and the saved colour is the one picked", { skip: SKIP, timeout: 200000 }, async () => {
+  fresh({ theme: "light" });
+  const p = await page("#/new", 1280, 900, "light");
+  try {
+    await p.waitFor("!!document.querySelector('.sb-sec--spaces')");
+    assert.equal(await p.ev("document.documentElement.getAttribute('data-theme')"), "light");
+    await p.newSpace("Keep"); await p.park();
+    const base = await p.icon("Keep"); assert.ok(base.contrast >= 3, "the untinted icon reads: " + base.contrast);
+    const low = [];
+    for (const [name, hex] of Object.entries(NAMED)) {
+      await p.colour("Keep", name); await p.park();
+      assert.ok(savedSpaces().includes("k\t" + idOf("Keep") + "\t" + hex), name + " is saved as chosen: " + JSON.stringify(savedSpaces()));
+      const rest = await p.icon("Keep"); assert.equal(rest.data, hex);
+      assert.notEqual(rest.color, rgbOf(hex), name + " is darkened for light, not drawn as saved");
+      const rc = await p.ev("__h.c(__h.row('Keep').querySelector('.ph-name'))"); await p.move(rc.x, rc.y); await sleep(250);
+      const hov = await p.icon("Keep"); assert.ok(hov.hovered, "the row is hovered");
+      if (rest.contrast < 3) low.push(name + " rest " + rest.contrast.toFixed(2)); if (hov.contrast < 3) low.push(name + " hover " + hov.contrast.toFixed(2));
+    }
+    assert.deepEqual(low, [], "under 3:1 on the light sidebar");
+  } finally { await p.close(); }
+});
+
+test("a phone-wide window: the dots button is there without hover, and the colour menu fits the screen with nothing cut off", { skip: SKIP, timeout: 90000 }, async () => {
+  fresh();
+  const p = await page("#/new", 390, 844);
+  try {
+    await p.click(await p.ev("__h.c(document.querySelector('[aria-label=\"Open sidebar\"]'))")); await p.waitFor("document.querySelector('.app--drawer')");
+    await p.ev("document.querySelector('.sb-sec--spaces').scrollIntoView({ block: 'center' })"); await sleep(300);
+    await p.click(await p.ev("__h.c(document.querySelector('.sb-sec--spaces .sb-plus'))"));
+    await p.waitFor("document.activeElement && document.activeElement.classList.contains('sb-newspace-in')"); await p.type("Phone"); await p.key("Enter", 13, { text: "\r" }); await p.waitFor("!!__h.row('Phone')");
+    await p.ev("__h.row('Phone').scrollIntoView({ block: 'center' })"); await sleep(300);
+    const d = await p.ev("__h.c(__h.row('Phone').querySelector('.pl'))"); assert.ok(d.w >= 28 && d.h >= 28, "the dots button shows with no hover: " + JSON.stringify(d));
+    await p.click(d); await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title')");
+    const m = await p.ev("__h.menu()"); assert.equal(m.title, "Phone: colour"); assert.deepEqual(m.cut, [], "nothing cut off: " + JSON.stringify(m.cut));
+    assert.ok(m.rect.l >= 0 && m.rect.t >= 0 && m.rect.r <= 390 && m.rect.b <= 844, "inside the screen: " + JSON.stringify(m.rect));
+    assert.equal(await p.ev("document.documentElement.scrollWidth > innerWidth"), false, "the page does not scroll sideways");
+    await p.pick("Orange"); await sleep(400);
+    assert.equal((await p.icon("Phone")).data, NAMED.Orange); assert.equal(await p.ev("!!document.querySelector('.app--drawer')"), true, "the drawer stays open");
+  } finally { await p.close(); }
+});

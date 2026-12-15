@@ -41,10 +41,8 @@ export function createSidebarSpaces(sb, rows) {
     sb.toggles.unfold("spaces"); sb.redraw(); input.focus();
   }
 
-  const tint = (el, colour) => { if (colour) el.style.color = colour; return el; };      // no colour: no inline style, so the theme's rule (sidebar.css .ph--space) stays
-
   function rowMenu(anchor, sp, at) {
-    menu(anchor, [{ label: "Rename", value: "rename" }, { label: "Colour", value: "colour", hint: "the folders icon" }, { label: "Delete", value: "delete", hint: "chats stay", arm: "Click again to delete" }], (it) => {
+    menu(anchor, [{ label: "Rename", value: "rename" }, { label: "Colour", value: "colour", hint: "folder icon" }, { label: "Delete", value: "delete", hint: "chats stay", arm: "Click again to delete" }], (it) => {
       if (it.value === "rename") return rows.askSpaceName("Rename space", sp.name, (name) => sb.setLayout({ spaces: renameSpace(saved(), sp.id, name) }));
       if (it.value === "colour") return colourMenu(anchor, { title: sp.name + ": colour", current: sp.color || "", customs: customColors(sb.layout()), at, onSet: (hex) => sb.setLayout({ spaces: setSpaceColor(saved(), sp.id, hex || null) }) });
       opened.delete(sp.id); keepOpened();
@@ -69,9 +67,10 @@ export function createSidebarSpaces(sb, rows) {
     for (const sp of spaces) {
       const mine = recentChats(chats.filter((s) => chatSpace.get(chatKey(s)) === sp.id)).all;
       const open = opened.has(sp.id);
-      const row = h("div", { class: "ph ph--space", "data-colour": sp.color || null },
+      // the saved colour goes on the row as --sp and sidebar.css draws the icon from it (as saved in a dark theme, darkened in a light one); no colour: no variable, and the theme's own rule stays
+      const row = h("div", { class: "ph ph--space", "data-colour": sp.color || null, style: sp.color ? { "--sp": sp.color } : null },
         h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), title: sp.name, onClick: () => { if (!opened.delete(sp.id)) opened.add(sp.id); keepOpened(); sb.redraw(); } },
-          tint(icon("folders", 14), sp.color), h("span", { class: "ph-t" }, sp.name)),
+          icon("folders", 14), h("span", { class: "ph-t" }, sp.name)),
         h("span", { class: "pc" }, String(mine.length)),
         h("button", { class: "pl", type: "button", "aria-label": "Options for " + sp.name, title: "Rename, colour or delete", "aria-haspopup": "menu", onClick: (e) => rowMenu(e.currentTarget, sp) }, icon("dots", 14)));
       row.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); rowMenu(row, sp, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : undefined); });

@@ -29,7 +29,7 @@ A Fleet agent row that belongs to a Linked Server chat. It can be opened from Fl
 _Avoid_: Remote agent
 
 **Space**:
-A local group of chats on this login, listed in the sidebar's Spaces section, where its row folds open to them. A chat is in one space at most. A space can have a colour, which tints its folders icon. It is not a folder, a project or a Fleet folder.
+A local group of chats on this login, listed in the sidebar's Spaces section, where its row folds open to them. A chat is in one space at most. A space can have a colour, which tints its folder icon. It is not a folder, a project or a Fleet folder.
 _Avoid_: Workspace, tag, folder
 
 **Local session**:
