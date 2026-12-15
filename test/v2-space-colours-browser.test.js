@@ -48,7 +48,7 @@ test.before(async () => {
   fake = cp.spawn(process.execPath, [path.join(ROOT, "test", "fixtures", "v2-term", "fake-server.js"), String(port)], { cwd: ROOT, env: { ...process.env, BYX_FAKE_NOW: "1795600000000", BYX_FAKE_SERVERS: "1", BYX_CHROME_DIR: path.join(TEST_CHROME_DIR, "space-colours-test") }, stdio: ["ignore", "pipe", "ignore"] });
   await new Promise((res, rej) => { let s = ""; fake.stdout.on("data", (d) => { s += d; if (s.includes("fake Byx on")) res(); }); fake.on("exit", (c) => rej(new Error("fake server exited " + c))); });
   origin = "http://127.0.0.1:" + port;
-  touch = await launch([]);      // a second browser as it is headless: no hover, no fine pointer (a touch screen), for the wide-window touch test
+  touch = await launch(["--blink-settings=primaryHoverType=1,availableHoverTypes=1,primaryPointerType=2,availablePointerTypes=2"]);      // a second browser told it is a touch screen (hover 1 = none, pointer 2 = coarse), for the wide-window touch test; headless Chrome on macOS reports hover by default, so it is forced here and not left to the default
   const m = await launch(["--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4"]);
   browser = m.browser; cdp = m.cdp;
 });
@@ -74,9 +74,15 @@ test.after(() => { for (const x of [cdp, touch && touch.cdp]) { try { x && x.clo
 
 /** A fresh tab on route at w x h, in theme ("dark" | "light"). cdp: the browser to open it in (the one with a mouse unless a test passes the touch one). */
 async function page(route, w, h, theme = "dark", cdp = mainCdp) {
-  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+  // Chrome can be slow to answer the first commands on a busy machine (Windows): one retry with a fresh tab, and each setup command waits up to 60 s
+  const made = {};
+  try { return await pageSetup(route, w, h, theme, cdp, made); }
+  catch (e) { if (!/did not answer|timed out/i.test(String(e && e.message))) throw e; if (made.targetId) await cdp.send("Target.closeTarget", { targetId: made.targetId }).catch(() => { /* gone */ }); return pageSetup(route, w, h, theme, cdp, {}); }
+}
+async function pageSetup(route, w, h, theme, cdp, made) {
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" }); made.targetId = targetId;
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
-  const S = (m, p = {}) => cdp.send(m, p, { sessionId, ms: 30000 });
+  const S = (m, p = {}) => cdp.send(m, p, { sessionId, ms: 60000 });
   for (const d of ["Page", "Runtime"]) await S(d + ".enable");
   await S("Fetch.enable", { patterns: [{ urlPattern: "*/api/v2/settings*" }] });
   await S("Page.addScriptToEvaluateOnNewDocument", { source: LIB });
@@ -296,7 +302,7 @@ test("light theme: every named colour's icon is 3:1 or more against the sidebar 
   } finally { await p.close(); }
 });
 
-test("a phone-wide window: the dots button is there without hover, and the colour menu fits the screen with nothing cut off", { skip: SKIP, timeout: 90000 }, async () => {
+test("a phone-wide window: the dots button is there without hover, and the colour menu fits the screen with nothing cut off", { skip: SKIP, timeout: 200000 }, async () => {
   fresh();
   const p = await page("#/new", 390, 844);
   try {
