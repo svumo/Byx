@@ -73,6 +73,7 @@ class Elem {
   getBoundingClientRect() { return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
   get offsetHeight() { return 0; } get offsetWidth() { return 0; }
   matches(sel) { return sel.split(",").some((s) => matchChain(this, s.trim().split(/\s+/))); }
+  closest(sel) { for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (n.matches(sel)) return n; return null; }
   querySelectorAll(sel) { const out = []; walk(this, (n) => { if (n !== this && n.matches(sel)) out.push(n); }); return out; }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
 }

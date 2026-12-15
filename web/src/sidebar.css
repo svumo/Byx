@@ -366,6 +366,11 @@ button.srv-ssh { width: 100%; border: 0; background: none; font: inherit; font-s
 .sb-sec .sb-filter:hover { background: var(--bg2); }
 /* A space's row (ui/sidebarSpaces.js): a quiet outlined icon where a project has its colour square, and its count stays where there is no hover */
 .ph--space .ph-name svg { flex: none; color: var(--tx3); }
+.ph--space[data-colour] .ph-name svg { color: var(--sp); }
+/* On a light sidebar the named colours are too pale to read as an icon (Yellow is 1.6:1), so the icon is the saved colour mixed with the text colour: 3:1 or more at rest and
+   on the hovered row (test/v2-space-colours.test.js checks all nine). The saved colour itself is not changed. Both light forms, as in tokens.css. */
+:root[data-theme="light"] .ph--space[data-colour] .ph-name svg { color: color-mix(in srgb, var(--sp) 55%, var(--tx)); }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]):not([data-theme="light"]) .ph--space[data-colour] .ph-name svg { color: color-mix(in srgb, var(--sp) 55%, var(--tx)); } }
 .sb-space-hint { color: var(--tx3); }
 @media (max-width: 899px), (hover: none) { .ph--space .pc { display: block; } }
 .sb-foldall { width: 22px; height: 22px; color: var(--tx3); opacity: 0; }

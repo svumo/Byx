@@ -80,6 +80,13 @@ test("custom project colours: the ones in use that are not in the named list, on
   assert.deepEqual(P.customColors({}), []);
 });
 
+test("custom colours also come from the spaces' colours, after the projects', once each", async () => {
+  const P = await lib();
+  const lay = { ...P.setProjectColor({}, "/a", "#123abc"), spaces: ["s\ta\tWork", "s\tb\tHome", "s\tc\tMore", "k\ta\t#654321", "k\tb\t#123ABC", "k\tc\t#ef5b5b"] };
+  assert.deepEqual(P.customColors(lay), ["#123abc", "#654321"]);
+  assert.deepEqual(P.customColors({ spaces: ["s\ta\tWork", "k\ta\t#654321"] }), ["#654321"]);
+});
+
 test("project colours: by folder (the longest match), by name, cleared with Default", async () => {
   const P = await lib();
   let lay = P.setProjectColor({}, "D:\\work\\proj\\", "#EF5B5B");

@@ -344,16 +344,16 @@ export function closeMenu(back = false) {
   const f = openMenu; if (!f) return;
   openMenu = null; f.el.remove(); document.removeEventListener("pointerdown", f.away, true); dropLayer(f.layer);
   if (f.onClose) f.onClose();
-  if (back || (document.activeElement && (document.activeElement === document.body || !document.body.contains(document.activeElement)))) refocus(f.anchor);
+  if (back || (document.activeElement && (document.activeElement === document.body || !document.body.contains(document.activeElement)))) refocus((typeof f.back === "function" ? f.back() : f.back) || f.anchor);
 }
-function float(anchor, el, { onClose, keys, at } = {}) {
+function float(anchor, el, { onClose, keys, at, back } = {}) {
   closeMenu();
   document.body.append(el);
   place(anchor, el, at);
   const away = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) closeMenu(); };
   const layer = { key: (e) => { if (e.key === "Escape") { stopKey(e); closeMenu(true); } else if (keys) keys(e); } };
   document.addEventListener("pointerdown", away, true); pushLayer(layer);
-  openMenu = { el, away, layer, anchor, onClose };
+  openMenu = { el, away, layer, anchor, onClose, back };
 }
 
 const labelText = (l) => (Array.isArray(l) ? l.map(labelText).join("") : l && l.nodeType ? l.textContent : String(l == null ? "" : l)).trim();
@@ -384,8 +384,9 @@ function listKeys(el, typeahead) {
  * is the new state when onPick runs), so several can be changed in one go.
  * onPick(item) runs after the menu closes (or, for a keep item, after it flips). Arrows, Home/End and Enter move and pick; Escape closes and gives focus back to the anchor.
  * opts.at: { x, y }: open at that point (a right click or a long press); focus still goes back to the anchor.
+ * opts.back: the element (or a function that gives it, looked up when the menu closes) that gets the focus back when the anchor itself cannot hold it.
  */
-export function menu(anchor, items, onPick, { at } = {}) {
+export function menu(anchor, items, onPick, { at, back } = {}) {
   const el = h("div", { class: "menu", role: "menu" });
   for (const it of items) {
     if (it.title) { el.append(h("div", { class: "menu-title" }, it.title)); continue; }
@@ -406,7 +407,7 @@ export function menu(anchor, items, onPick, { at } = {}) {
       ck, it.icon ? icon(it.icon, 15) : null, it.dot ? h("span", { class: "dot", style: { background: it.dot } }) : null, label, it.hint ? h("small", null, it.hint) : null);
     el.append(b);
   }
-  float(anchor, el, { keys: listKeys(el, false), at });
+  float(anchor, el, { keys: listKeys(el, false), at, back });
   const first = el.querySelector('[role="menuitem"][aria-selected="true"]') || [...el.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')].find((n) => !n.disabled);
   if (first) first.focus({ preventScroll: true });
   return el;
