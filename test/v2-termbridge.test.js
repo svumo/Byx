@@ -376,13 +376,26 @@ test("mode chip: the same terminal is stopped and resumed with the new permissio
   assert.deepEqual(r.calls.mode, [["t1", "plan"]]); assert.deepEqual(r.calls.kill, ["t1"]); assert.deepEqual(r.calls.resume, [["t1", "spare"]], "the same id, the same account"); assert.deepEqual(r.calls.resumeOpts, [{ fresh: false }]);
   assert.equal(r.T.size, 1, "no second terminal"); assert.ok(r.t1.p, "running again"); assert.equal(r.calls.create.length, 0);
   m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 2 }, "v2_term_ack"); assert.equal(m[0].restarted, false, "already in that mode: no restart"); assert.equal(r.calls.kill.length, 1);
-  m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "auto", rid: 3 }, "v2_term_error"); assert.match(m[0].error, /mode must be one of/);
+  m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "yolo", rid: 3 }, "v2_term_error"); assert.match(m[0].error, /mode must be one of/); assert.equal(r.calls.kill.length, 1, "an unknown mode restarts nothing");
+  m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "auto", rid: 5 }, "v2_term_ack"); assert.equal(m[0].mode, "auto"); assert.equal(m[0].restarted, true); assert.ok(!m[0].notAvailable, "no footer to read here: the plain ack");
+  assert.deepEqual(r.calls.mode.at(-1), ["t1", "auto"]); assert.equal(r.t1.permissionMode, "auto"); assert.equal(r.calls.kill.length, 2); r.t1.permissionMode = "plan"; r.calls.mode.length = 1; r.calls.kill.length = 1; r.calls.resume.length = 1; r.calls.resumeOpts.length = 1;
   r.t1.status = "busy"; r.sync(); m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "default", rid: 4 }, "v2_term_ack"); assert.equal(m[0].queued, true);
   await new Promise((x) => setTimeout(x, 80)); assert.equal(r.calls.kill.length, 1, "a working terminal is never restarted (no footer to switch live here)");
   r.t1.status = "idle"; r.sync(); assert.ok(await until(() => r.calls.kill.length === 2), "restarted into the queued mode once idle"); assert.equal(r.t1.permissionMode, "default");
   const bad = rig({ resumeExits: true }); bad.sync();                                         // the first resume exits at once (claude would not start in that mode)
   m = await bad.ask({ type: "v2_term_mode", id: "t1", mode: "acceptEdits", rid: 1 }, "v2_term_error"); assert.match(m[0].error, /could not restart in acceptEdits mode/); assert.match(m[0].error, /back in default mode/);
   assert.equal(bad.t1.permissionMode, "default"); assert.ok(bad.t1.p, "started again in the old mode"); assert.equal(bad.calls.resume.length, 2);
+});
+
+test("mode chip: Auto that Claude Code did not start in is recorded as the mode it really is and the ack says so; a footer that agrees, or none, keeps the plain ack", async () => {
+  const un = rig({ screen: () => foot("\u23F8 manual mode on \u00B7 ? for shortcuts") }); un.sync();
+  const [m] = await un.ask({ type: "v2_term_mode", id: "t1", mode: "auto", rid: 1 }, "v2_term_ack");
+  assert.deepEqual({ op: m.op, mode: m.mode, restarted: m.restarted, notAvailable: m.notAvailable, wanted: m.wanted }, { op: "mode", mode: "default", restarted: true, notAvailable: true, wanted: "auto" });
+  assert.equal(un.t1.permissionMode, "default"); assert.deepEqual(un.calls.mode, [["t1", "auto"], ["t1", "default"]]); assert.equal(un.calls.kill.length, 1, "one restart, no second try"); assert.equal(un.t1.changing, false);
+  const ok = rig({ screen: () => foot("\u23F5\u23F5 auto mode on (shift+tab to cycle)") }); ok.sync();
+  const [a] = await ok.ask({ type: "v2_term_mode", id: "t1", mode: "auto", rid: 1 }, "v2_term_ack"); assert.equal(a.mode, "auto"); assert.equal(a.restarted, true); assert.ok(!a.notAvailable); assert.equal(ok.t1.permissionMode, "auto");
+  const none = rig({ screen: () => ["a dialog covers the footer"] }); none.sync();
+  const [n] = await none.ask({ type: "v2_term_mode", id: "t1", mode: "auto", rid: 1 }, "v2_term_ack"); assert.equal(n.mode, "auto"); assert.equal(n.restarted, true); assert.ok(!n.notAvailable); assert.equal(none.t1.permissionMode, "auto"); assert.deepEqual(none.calls.mode, [["t1", "auto"]]);
 });
 
 test("mode chip on a stopped terminal only records the mode for the next start; a terminal with no conversation yet restarts as a fresh start of the same terminal", async () => {

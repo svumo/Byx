@@ -17,7 +17,7 @@ test("parity: start, send, permission card (allow for the session, then deny), S
   const list = await c.ask({ type: "v2_term_list" }, "v2_term_list");
   assert.deepEqual(list.terminals, []);
   assert.deepEqual(list.capacity, { running: 0, max: 4, tmux: false }, "BYX_TMUX=0 here: the direct backend on every OS (restart.test.js covers tmux)");
-  assert.deepEqual(list.modes, ["plan", "acceptEdits", "default"], "the console's picker: no bypass (SG-11)");
+  assert.deepEqual(list.modes, ["plan", "acceptEdits", "auto", "default"], "the console's picker: Auto, but no bypass (SG-11)");
 
   // start
   const made = await c.ask({ type: "v2_term_create", project: "~", account: "default", name: "parity one" }, "v2_term_created");

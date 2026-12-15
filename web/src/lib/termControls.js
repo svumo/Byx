@@ -1,7 +1,7 @@
 // The model and mode chips under a terminal chat (pure, unit-tested in node). The server side of the same rules is v2/term-ops.js
 // (test/v2-termops.test.js checks the two agree).
 //   model: typed into the idle terminal as `/model <alias>` (ws v2_term_model). Claude Code's own aliases are offered.
-//   mode:  plan / acceptEdits / default / bypassPermissions, applied by stopping and resuming the SAME terminal with the new --permission-mode (ws v2_term_mode).
+//   mode:  plan / acceptEdits / auto / default / bypassPermissions, applied by stopping and resuming the SAME terminal with the new --permission-mode (ws v2_term_mode).
 //   Both refuse a busy terminal; the chips say why instead of failing.
 import { modelsFor, modelLabel } from "./newChatModels.js";
 import { toolWord } from "./accounts.js";
@@ -11,6 +11,7 @@ export const MODE_CHOICES = [
   { value: "plan", label: "Plan only", hint: "reads and plans, changes nothing" },
   { value: "default", label: "Asks first", hint: "asks before editing or running" },
   { value: "acceptEdits", label: "Edits allowed", hint: "edits files without asking" },
+  { value: "auto", label: "Auto", hint: "Claude decides what is safe to run without asking" },
   { value: "bypassPermissions", label: "Bypass perms", hint: "runs everything without asking" },
 ];
 
@@ -22,8 +23,9 @@ export const modelChipLabel = (model, kind) => (model ? modelLabel(kind || "clau
 /** The menu rows for the model chip: [{ value, label, hint, selected }]. */
 export const modelItems = (current, kind) => modelsFor(kind).map(([value, label]) => ({ value, label, hint: value === label ? "" : value, selected: value === current }));
 
-/** The menu rows for the mode chip. `modes`: the list the server offers (v2_term_list `modes`); bypass is left out unless it is in that list (the host sets BYX_ALLOW_BYPASS=1). */
-export const modeItems = (current, modes, kind) => MODE_CHOICES.filter((m) => (m.value !== "bypassPermissions" || (modes || []).includes(m.value)) && (!(kind === "copilot" || kind === "codex") || m.value !== "acceptEdits")).map((m) => ({ ...m, selected: m.value === current }));
+/** The menu rows for the mode chip. `modes`: the list the server offers (v2_term_list `modes`); bypass is left out unless it is in that list (the host sets BYX_ALLOW_BYPASS=1).
+ *  Auto is for Claude accounts only (kind empty: not copilot, codex or "api:<id>") and, like bypass, only when the server lists it (an older Linked Server would refuse it). */
+export const modeItems = (current, modes, kind) => MODE_CHOICES.filter((m) => (!["bypassPermissions", "auto"].includes(m.value) || ((modes || []).includes(m.value) && (m.value !== "auto" || !kind))) && (!(kind === "copilot" || kind === "codex") || m.value !== "acceptEdits")).map((m) => ({ ...m, selected: m.value === current }));
 
 /**
  * Can the chip change `what` ("model" or "mode") now? -> "" when yes, else the sentence to show. Same rule as the server (v2/term-ops.js changeBlocked):
@@ -56,6 +58,7 @@ export function changeNote(ack, wanted) {
   if (!ack) return "";
   if (ack.queued) return ack.op === "model" ? "The model switches to " + wanted + " when this turn ends." : modeLabel(wanted) + " goes in as soon as it can (the turn carries on)" + (ack.answered ? "; the waiting request was allowed." : ".");
   if (ack.op === "model") return ack.changed === false ? "Already on " + wanted + "." : "Model set to " + wanted + ".";
+  if (ack.op === "mode" && ack.notAvailable) return modeLabel(ack.wanted || wanted) + " is not available on this account or Claude Code version. It stayed in " + modeLabel(ack.mode) + ".";
   if (ack.op === "mode") return ack.restarted ? "Restarted in " + modeLabel(wanted) + " mode. The conversation carries on." : ack.mode === wanted ? "Mode set to " + modeLabel(wanted) + "." : "";
   return "";
 }

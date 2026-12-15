@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const path = require("path");
 const { pathToFileURL } = require("url");
 const OPS = require("../v2/term-ops");
+const ACC = require("../server/accounts");
 
 const lib = (f) => import(pathToFileURL(path.join(__dirname, "..", "web", "src", "lib", f)).href);
 
@@ -23,17 +24,33 @@ test("every model the new-chat lists offer passes the server check, and the mode
   assert.equal(C.modelItems("haiku").find((i) => i.selected).value, "haiku");
 });
 
-test("checkMode: plan, acceptEdits and default always; bypassPermissions only when the host opted in (BYX_ALLOW_BYPASS=1)", async () => {
-  for (const m of ["plan", "acceptEdits", "default"]) { assert.equal(OPS.checkMode(m).ok, true, m); assert.equal(OPS.checkMode(m, true).ok, true, m); }
+test("checkMode: plan, acceptEdits, auto and default always; bypassPermissions only when the host opted in (BYX_ALLOW_BYPASS=1)", async () => {
+  for (const m of ["plan", "acceptEdits", "auto", "default"]) { assert.equal(OPS.checkMode(m).ok, true, m); assert.equal(OPS.checkMode(m, true).ok, true, m); }
   assert.equal(OPS.checkMode("bypassPermissions").ok, false, "off by default");
   assert.equal(OPS.checkMode("bypassPermissions", true).ok, true, "on when allowed");
-  assert.deepEqual(OPS.modesFor(false), ["plan", "acceptEdits", "default"]); assert.deepEqual(OPS.modesFor(true), OPS.MODES);
-  for (const m of ["auto", "dontAsk", "", "PLAN", "bypass", null, 3]) assert.equal(OPS.checkMode(m, true).ok, false, String(m));
+  assert.deepEqual(OPS.modesFor(false), ["plan", "acceptEdits", "auto", "default"]); assert.deepEqual(OPS.modesFor(true), ["plan", "acceptEdits", "auto", "default", "bypassPermissions"]); assert.deepEqual(OPS.modesFor(true), OPS.MODES);
+  for (const m of ["dontAsk", "yolo", "", "PLAN", "bypass", null, 3]) assert.equal(OPS.checkMode(m, true).ok, false, String(m));
   const C = await lib("termControls.js");
   const vals = (items) => items.map((i) => i.value).sort();
-  assert.deepEqual(vals(C.modeItems("default", ["plan", "acceptEdits", "default"])), ["acceptEdits", "default", "plan"], "the picker has no bypass unless the server lists it");
-  assert.deepEqual(vals(C.modeItems("default", undefined)), ["acceptEdits", "default", "plan"]);
+  assert.deepEqual(vals(C.modeItems("default", ["plan", "acceptEdits", "auto", "default"], "")), ["acceptEdits", "auto", "default", "plan"], "the picker has no bypass unless the server lists it");
+  assert.deepEqual(vals(C.modeItems("default", undefined)), ["acceptEdits", "default", "plan"], "no list from the server: no Auto and no bypass");
   assert.ok(C.modeItems("default", OPS.MODES).some((i) => i.value === "bypassPermissions"));
+});
+
+test("Auto: offered to a Claude account by default (no switch), never to Copilot, Codex or a provider", async () => {
+  const C = await lib("termControls.js");
+  assert.equal(OPS.checkMode("auto").ok, true, "the default Claude account");
+  for (const a of ["copilot", "codex"]) { const r = OPS.checkMode("auto", true, a); assert.equal(r.ok, false, a); assert.match(r.error, /mode must be one of/); }
+  ACC.setExtra([{ id: "ds", kind: "api", label: "DS", color: "#ffffff", terminal: { dir: ".byx/providers/ds", baseUrl: "https://x.example", keyEnv: [], getKey: () => "k", models: {} } }]);
+  try { assert.equal(OPS.checkMode("auto", true, "ds").ok, false, "a provider account"); assert.equal(OPS.checkMode("plan", true, "ds").ok, true, "its other modes are unchanged"); } finally { ACC.setExtra([]); }
+  const auto = { value: "auto", label: "Auto", hint: "Claude decides what is safe to run without asking" }, modes = ["plan", "acceptEdits", "auto", "default"];
+  const items = C.modeItems("default", modes, ""), at = items.findIndex((i) => i.value === "auto");
+  assert.deepEqual({ value: items[at].value, label: items[at].label, hint: items[at].hint }, auto);
+  assert.equal(items[at - 1].value, "acceptEdits", "right after Edits allowed"); assert.equal(C.modeItems("default", OPS.MODES, "").at(-1).value, "bypassPermissions", "and before Bypass perms");
+  assert.ok(!C.modeItems("default", ["plan", "acceptEdits", "default"], "").some((i) => i.value === "auto"), "an older Linked Server does not list it");
+  for (const kind of ["copilot", "codex", "api:ds"]) assert.ok(!C.modeItems("default", modes, kind).some((i) => i.value === "auto"), kind);
+  for (const i of C.modeItems("default", OPS.MODES, "")) assert.equal(OPS.checkMode(i.value, true).ok, true, i.value);
+  assert.equal(C.modeItems("auto", modes, "").find((i) => i.selected).value, "auto");
 });
 
 test("the page and the server agree on when a chip may change something (busy terminals are refused with a sentence)", async () => {
@@ -50,4 +67,6 @@ test("chip labels, messages and notes", async () => {
   assert.deepEqual(C.modelMessage("t1", "haiku"), { type: "v2_term_model", id: "t1", model: "haiku" }); assert.deepEqual(C.modeMessage("t1", "plan"), { type: "v2_term_mode", id: "t1", mode: "plan" });
   assert.match(C.changeNote({ op: "model", changed: true }, "Haiku"), /Model set to Haiku/); assert.match(C.changeNote({ op: "model", changed: false }, "Haiku"), /Already on/);
   assert.match(C.changeNote({ op: "mode", restarted: true }, "plan"), /Restarted in Plan only mode.*carries on/);
+  const na = C.changeNote({ op: "mode", mode: "default", restarted: true, notAvailable: true, wanted: "auto" }, "auto");
+  assert.equal(na, "Auto is not available on this account or Claude Code version. It stayed in Asks first."); assert.doesNotMatch(na, /Restarted in/);
 });
