@@ -398,6 +398,17 @@ test("mode chip: Auto that Claude Code did not start in is recorded as the mode 
   const [n] = await none.ask({ type: "v2_term_mode", id: "t1", mode: "auto", rid: 1 }, "v2_term_ack"); assert.equal(n.mode, "auto"); assert.equal(n.restarted, true); assert.ok(!n.notAvailable); assert.equal(none.t1.permissionMode, "auto"); assert.deepEqual(none.calls.mode, [["t1", "auto"]]);
 });
 
+test("mode chip: a Codex or Copilot chat's own footer is never read as a Claude Code mode after the restart (Codex shows '? for shortcuts' in every mode)", async () => {
+  const idle = fs.readFileSync(path.join(__dirname, "fixtures", "codex-term", "idle.txt"), "utf8").split(/\r?\n/);
+  assert.ok(idle.some((l) => /^\s*\? for shortcuts/.test(l)), "the recorded Codex screen has the line an older Claude Code shows for Asks first");
+  for (const account of ["codex", "copilot"]) {
+    const r = rig({ screen: () => idle }); r.t1.account = account; r.sync();
+    const [m] = await r.ask({ type: "v2_term_mode", id: "t1", mode: "plan", rid: 1 }, "v2_term_ack");
+    assert.equal(m.mode, "plan", account); assert.equal(m.restarted, true); assert.ok(!m.notAvailable, account + ": the plain ack");
+    assert.equal(r.t1.permissionMode, "plan", account + ": the mode asked for stays recorded"); assert.deepEqual(r.calls.mode, [["t1", "plan"]]);
+  }
+});
+
 test("mode chip on a stopped terminal only records the mode for the next start; a terminal with no conversation yet restarts as a fresh start of the same terminal", async () => {
   const r = rig(); r.t1.p = null; r.sync();
   const m = await r.ask({ type: "v2_term_mode", id: "t1", mode: "acceptEdits", rid: 1 }, "v2_term_ack"); assert.equal(m[0].restarted, false); assert.equal(r.t1.permissionMode, "acceptEdits"); assert.equal(r.calls.resume.length, 0); assert.equal(r.calls.kill.length, 0);

@@ -74,8 +74,10 @@ test("Auto: the kind the callers pass comes from modelKind(): a Claude account i
     assert.equal(C.startMode("auto", undefined, "claude"), "default", "no list from the server");
     assert.equal(C.startMode("acceptEdits", modes, "claude"), "acceptEdits"); assert.equal(C.startMode("bypassPermissions", modes, "claude"), "default", "bypass is not listed"); assert.equal(C.startMode("acceptEdits", [], "claude"), "acceptEdits", "no list: as before");
   } finally { A.setAccounts([]); }
-  // the same accounts, the server's side: Auto passes for the Claude folder and is refused for the other kinds
+  // the server's side: Auto passes for a Claude folder, and is refused for the same folder once its settings.json routes it to another endpoint
   assert.equal(OPS.checkMode("auto", true, "default").ok, true);
+  const route = ACC.route; ACC.route = () => ({ provider: "Z.ai GLM", models: ["glm-5.3"] });
+  try { const r = OPS.checkMode("auto", true, "default"); assert.equal(r.ok, false, "a routed Claude folder"); assert.match(r.error, /mode must be one of/); assert.equal(OPS.checkMode("acceptEdits", true, "default").ok, true, "its other modes are unchanged"); } finally { ACC.route = route; }
 });
 
 test("the page and the server agree on when a chip may change something (busy terminals are refused with a sentence)", async () => {

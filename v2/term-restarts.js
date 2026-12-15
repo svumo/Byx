@@ -130,8 +130,9 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
       throw bad("could not restart in " + c.mode + " mode: " + why + (t.p ? "; the terminal is back in " + old + " mode" : "; the terminal is stopped, press Resume"), "failed");
     } finally { unlock(t); }
     // Claude Code starts in its own default when it does not know the wanted mode (no Auto on this account or version): one read of the footer, right after the restart,
-    // says which mode it is really in. No footer on the screen (null) keeps the plain ack: no guessing, no polling.
-    const real = footerMode ? await footer(t).catch(() => null) : null;
+    // says which mode it is really in. No footer on the screen (null) keeps the plain ack: no guessing, no polling. Claude Code only: Codex shows "? for shortcuts" in every
+    // mode, which would read as default here.
+    const real = footerMode && !OPS.modelIsFlag(t.account) ? await footer(t).catch(() => null) : null;
     if (real && real !== c.mode) {
       try { terms.setPermissionMode(t.id, real); } catch { /* the terminal is gone */ }
       w.permMode = null; setImmediate(() => update(w));
