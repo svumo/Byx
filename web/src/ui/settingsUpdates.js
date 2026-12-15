@@ -8,8 +8,8 @@ import { h } from "../lib/dom.js";
 import { byxText } from "../lib/brand.js";
 import { card, item, switchEl } from "../components.js";
 
-/** The line under the switch. */
-export const AUTO_LINE = "Asks GitHub when Byx starts, then at most every 6 hours while it is open.";
+/** The line under the switch, with the name in its font. */
+export const autoLine = () => byxText("Asks GitHub when Byx starts, then at most every 6 hours while it is open.");
 export const AUTO_NAME = "Check for new versions automatically";
 
 /** The words of the version row (the title is the name, the product and the version). mode: "server" | "desktop"; version: the engine's ("" while unknown). -> { product, version, sub } */
@@ -33,7 +33,7 @@ export function createUpdates({ mode = "server", getVersion = () => "", notice =
       saving = true; failed = "";
       notice.setAuto(v).catch(() => { failed = "Could not save this setting. It was put back."; }).finally(() => { saving = false; sig = ""; update(); });
     } });
-    return item(AUTO_NAME, h("span", null, AUTO_LINE, failed ? h("span", { class: "set-err", role: "alert" }, " " + failed) : null), sw);
+    return item(AUTO_NAME, h("span", null, ...autoLine(), failed ? h("span", { class: "set-err", role: "alert" }, " " + failed) : null), sw);
   }
   function update() {
     const r = updateRow(mode, getVersion()), st = desk ? notice.get() : null, s = JSON.stringify([r, st ? st.auto : null, failed]);

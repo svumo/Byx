@@ -55,6 +55,7 @@ class Elem {
   get nextSibling() { const p = this.parentNode; if (!p) return null; const i = p.childNodes.indexOf(this); return p.childNodes[i + 1] || null; }
   prepend(...kids) { const cur = this.childNodes.slice(); this.childNodes = []; this.append(...kids); for (const c of cur) this.childNodes.push(c); }
   remove() { if (this.parentNode) this.parentNode._drop(this); }
+  replaceWith(n) { const p = this.parentNode; if (!p) return; p.insertBefore(n, this); p._drop(this); }
   contains(n) { for (let x = n; x; x = x.parentNode) if (x === this) return true; return false; }
   get textContent() { return this.childNodes.map((c) => c.textContent).join(""); }
   set textContent(v) { for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; if (v !== "" && v != null) this._add(new Text(v)); }

@@ -63,7 +63,7 @@ Zoom a chat (Ctrl + - 0 with the pointer or focus on the chat, and Ctrl with the
 - `CLAUDE_CONFIG_DIR`, `COPILOT_HOME` and `CODEX_HOME` reach Byx Desktop's engine on every OS ([accounts.md](accounts.md#byx-desktop-keeps-your-login-folder-variables)). On Windows
   and Linux it sees what the desktop session has; on macOS an app started from Finder or the Dock sees them only when they are set with `launchctl setenv`,
   not in a shell rc file.
-- **Updates.** The automatic look for a newer version, the ring on What's new and the banner are the same on Windows, macOS and Linux. Installing differs: Windows runs the installer passively and restarts Byx and every chat with it; macOS replaces the app bundle; Linux installs the .deb or .rpm with pkexec, behind the system's password prompt, and chats keep running in tmux. An unpackaged Linux build cannot install itself and says so.
+- **Updates.** The automatic look for a newer version, the ring on What's new and the banner are the same on Windows, macOS and Linux. Installing differs: Windows runs the installer passively and restarts Byx and every chat with it; macOS replaces the app bundle and, like Windows, stops every running chat; Linux installs the .deb or .rpm with pkexec, behind the system's password prompt, and chats keep running in tmux. An unpackaged Linux build cannot install itself and says so.
 
 ## Notes outside the table
 

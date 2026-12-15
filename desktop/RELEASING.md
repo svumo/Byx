@@ -35,6 +35,9 @@ They are given only to the `tauri build` and "stage" steps and are never printed
 
 ### 1. Push the tag: a draft release
 
+Before the tag, add the release's What's new entry (`web/src/lib/changelog.js`): its line, without the leading version, becomes the `notes` in
+`latest.json`, which the banner in What's new shows. With no entry the notes are only the version and a link, and the banner shows no notes line.
+
 The tag must be `v` plus the one version in `package.json` and `desktop/src-tauri/Cargo.toml`; anything else stops the build. Pushing it:
 
 - builds Windows (NSIS setup.exe), Linux on Ubuntu 22.04 (.deb, repacked with xz and signed again, and .rpm) and macOS on Apple Silicon (.app.tar.gz
@@ -195,9 +198,12 @@ It is never published.
    version.
 3. `smoke-feed older --installed <smoke build version> --run`, then "Check for updates": **up to date**, nothing offered (the same version again).
 4. `smoke-feed mismatch --run` (announces <version>+1 with the real artefacts): an update is offered, and the download is **refused** (the
-   signature names another version). The app keeps running as it was.
+   signature names another version). The app keeps running as it was. From the banner too (quit Byx from the tray and start it again so the
+   automatic look sees the new feed): Download and install ends in a plain sentence and Try again, and running chats keep running.
 5. `smoke-feed tampered --run` (one byte of every signature changed): offered, download **refused** (bad signature), app unchanged.
-6. `smoke-feed good --run`: offered, installs, Byx starts again as <version>.
+6. `smoke-feed good --run`, then quit Byx from the tray and start it again: about 30 seconds later What's new rings by itself (or the button that
+   opens the sidebar, when it is folded). Open What's new: the ring stops, the banner names <version> and its notes. Download and install asks
+   first (Not now downloads nothing and the banner stays); on yes it shows Downloading, then Installing, and Byx starts again as <version>.
 7. After the update: the engine starts, a Local session runs one prompt in its CLI; installer under 40 MB; idle memory and CPU still meet the M2
    targets on the installed build.
    - **Windows, a folder of its own.** On a throwaway machine, install the smoke build into a folder other than the default, as Byx Setup does it

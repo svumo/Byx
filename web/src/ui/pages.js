@@ -46,7 +46,7 @@ export function updateWords(phase, percent) {
 }
 
 /**
- * The banner at the top of What's new while Byx Desktop knows a newer version (lib/updateNotice.js): which version is ready, what changed (the shell's short notes, as plain text only),
+ * The banner at the top of What's new while the desktop app knows a newer version (lib/updateNotice.js): which version is ready, what changed (the shell's short notes, as plain text only),
  * and Download and install, which asks before it stops anything. While it works: a disabled button, a progress bar and the words; after a failure a plain sentence and Try again.
  * It is its own element and is updated in place, so a progress tick never redraws the list under it. updates: the notice; null in a Server's console (no banner).
  */

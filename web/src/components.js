@@ -132,7 +132,7 @@ function paintBack(a, c) {
 /** Bring every page header's back link up to date (pages are built once and kept). */
 export function refreshBackChat(root = document) { const c = backChat(); for (const a of root.querySelectorAll(".hd-backchat")) paintBack(a, c); }
 /**
- * The update ring on the button that opens the sidebar (app.js: while the sidebar is folded, or the narrow window's drawer is closed, and a newer Byx Desktop is waiting). The ring
+ * The update ring on the button that opens the sidebar (app.js: while the sidebar is folded, or the narrow window's drawer is closed, and a newer desktop app version is waiting). The ring
  * itself is CSS on the app element (.app--ring-btn); this adds the words to the button's accessible name, and lets only the first visible one ring (a split view has
  * several chat headers: ring-skip hides the others'). word: "version 2.3.0 is ready", or "" to take it all away. Headers are built once and kept, so app.js calls it after each draw.
  */
