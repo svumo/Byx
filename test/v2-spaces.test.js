@@ -113,3 +113,52 @@ test("newChatHash keeps every platform's folder as it is: Windows drives and sha
     assert.deepEqual(G.parseRoute(G.routeHash(r)), r, "and once more through routeHash");
   }
 });
+
+test("a space's colour: set, lowercased, cleared with null; a bad hex or unknown space changes nothing", async () => {
+  const S = await load();
+  const a = S.addSpace([], "Work");
+  let e = S.setSpaceColor(a.entries, a.id, "#ef5b5b");
+  assert.equal(S.readSpaces(e).spaces[0].color, "#ef5b5b");
+  assert.deepEqual(e, ["s\t" + a.id + "\tWork", "k\t" + a.id + "\t#ef5b5b"]);
+  e = S.setSpaceColor(e, a.id, "#ABCDEF");
+  assert.equal(S.readSpaces(e).spaces[0].color, "#abcdef");
+  assert.equal(e.filter((l) => l.startsWith("k\t")).length, 1, "one colour per space");
+  assert.deepEqual(S.setSpaceColor(e, a.id, "red"), e);
+  assert.deepEqual(S.setSpaceColor(e, a.id, "#fff"), e);
+  assert.deepEqual(S.setSpaceColor(e, "nope", "#ef5b5b"), e);
+  e = S.setSpaceColor(e, a.id, null);
+  assert.equal(S.readSpaces(e).spaces[0].color, undefined);
+  assert.deepEqual(e, ["s\t" + a.id + "\tWork"]);
+});
+
+test("a colour entry that is bad is ignored when read; the last good one wins; old data reads as before", async () => {
+  const S = await load();
+  const got = S.readSpaces(["s\ta\tWork", "k\ta\tnot a colour", "k\tgone\t#ef5b5b", "k\ta", "k\ta\t#112233\textra", "k\ta\t#112233", "k\ta\t#ABCDEF", "s\tb\tHome"]);
+  assert.deepEqual(got.spaces, [{ id: "a", name: "Work", color: "#abcdef" }, { id: "b", name: "Home" }]);
+  const old = ["s\ta\tWork", "s\tb\tHome", "c\tt1\ta"];
+  assert.deepEqual(S.writeSpaces(S.readSpaces(old)), old);
+  assert.deepEqual(S.readSpaces(old).spaces, [{ id: "a", name: "Work" }, { id: "b", name: "Home" }]);
+});
+
+test("renaming a space keeps its colour; deleting it drops the colour", async () => {
+  const S = await load();
+  const e = ["s\ta\tWork", "s\tb\tHome", "k\ta\t#ef5b5b", "k\tb\t#5b8def", "c\tt1\ta"];
+  const r = S.renameSpace(e, "a", "Client");
+  assert.deepEqual(S.readSpaces(r).spaces[0], { id: "a", name: "Client", color: "#ef5b5b" });
+  assert.deepEqual(S.deleteSpace(e, "a"), ["s\tb\tHome", "k\tb\t#5b8def"]);
+  assert.equal(S.readSpaces(S.addSpace([], "New").entries).spaces[0].color, undefined, "a new space has none");
+});
+
+test("the limit keeps every space and colour and drops the oldest placed chats", async () => {
+  const S = await load();
+  const state = { spaces: [], chatSpace: new Map() };
+  for (let i = 0; i < 5; i++) state.spaces.push({ id: "s" + i, name: "S" + i, color: "#ef5b5b" });
+  for (let i = 0; i < 3100; i++) state.chatSpace.set("t" + i, "s0");
+  const out = S.writeSpaces(state);
+  assert.equal(out.length, 3000);
+  assert.equal(out.filter((l) => l.startsWith("s\t")).length, 5);
+  assert.equal(out.filter((l) => l.startsWith("k\t")).length, 5);
+  assert.deepEqual(out.slice(0, 10).map((l) => l[0]), ["s", "s", "s", "s", "s", "k", "k", "k", "k", "k"], "heads, then colours, then chats");
+  assert.equal(S.spaceOf(out, "t3099"), "s0"); assert.equal(S.spaceOf(out, "t0"), "");
+  assert.equal(require("../v2/settings").validate({ sidebar: { spaces: out } }).ok, true);
+});

@@ -21,8 +21,8 @@ import { firstRunOn, folderNeeded, noteFolderPicked, isFirstRun } from "../lib/f
 import { createFirstRun } from "./firstRun.js";
 import { termRows, pendingFirst } from "../lib/termData.js";
 import { checkSlash, toolOfKind } from "../lib/slashData.js";
-import { modeItems, modeLabel } from "../lib/termControls.js";
-import { remoteChoices, remoteAsk, remoteNote, remoteSave } from "../lib/remoteChoices.js";      // a Linked Server's own accounts, models and modes, and the picks kept per Server      // the Permissions chip: the same choices as a chat's mode chip
+import { modeItems, modeLabel, startMode } from "../lib/termControls.js";      // the Permissions chip: the same choices as a chat's mode chip
+import { remoteChoices, remoteAsk, remoteNote, remoteSave } from "../lib/remoteChoices.js";      // a Linked Server's own accounts, models and modes, and the picks kept per Server
 
 const ls = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
 const store = () => { try { return globalThis.localStorage || null; } catch { return null; } };
@@ -192,7 +192,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   }
 
   // The permission mode a new chat starts in: remembered on this device; Asks first unless changed. Only modes the server offers (bypass needs BYX_ALLOW_BYPASS=1).
-  function startPerm() { const offered = getState().termModes || []; const p = ls.get("byx.v2.newChatPerm", "default"); return !offered.length || offered.includes(p) ? p : "default"; }
+  function startPerm() { return startMode(ls.get("byx.v2.newChatPerm", "default"), getState().termModes, kind()); }      // a remembered Auto is not carried to a Copilot, Codex or provider account
   function permMenu(anchor, st) {
     menu(anchor, [{ title: "Start new chats in" }, ...modeItems(startPerm(), st.termModes, kind()).filter((m) => m.value !== "plan")], (it) => { ls.set("byx.v2.newChatPerm", it.value); redraw(); });
   }

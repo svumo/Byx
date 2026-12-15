@@ -11,7 +11,7 @@ import { startableAccounts, accountOrDefault, baseName, projectOf } from "../lib
 import { modelKind } from "../lib/accounts.js";
 import { modelsFor, modelStorageKey, termModel, newChatMessage, folderIssue, createStartTracker, contextChips } from "../lib/newChatModels.js";
 import { readSpaces, moveChat, chatKey } from "../lib/spaces.js";
-import { modeItems } from "../lib/termControls.js";
+import { modeItems, startMode } from "../lib/termControls.js";
 import { projColor, chatDot } from "../lib/projColor.js";
 import { LOCAL_ID, whereOptions } from "../lib/machines.js";
 import { remoteChoices, remoteAsk, remoteNote, remoteSave } from "../lib/remoteChoices.js";      // a Linked Server's own accounts, models and modes: the same choices and rules as New chat
@@ -95,7 +95,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
     const acctOpts = () => (accts.length ? accts : [{ id: account, color: "" }]).map((a) => ({ value: a.id, label: a.id, dot: a.color || null, hint: a.who || "" }));
     const aPick = picker({ label: "Account", value: account, disabled: accts.length < 2, options: acctOpts(),
       onChange: (v) => {      // another account can be another kind (Copilot, Codex, a provider): its own models and modes
-        const c = remoteC(); if (c) { remoteSave(c.origin, { account: v }); return; }      // a Server's account: every one of them is a Claude login, so the model list stays
+        const c = remoteC(); if (c) { remoteSave(c.origin, { account: v }); applyWhere(); return; }      // a Server's account: every one of them is a Claude login, so the model list stays; its modes can differ (Auto)
         account = v; kind = modelKind(account); model = termModel(kind, ls.get(modelStorageKey(kind), ""));
         mPick.setOptions(modelOpts()); mPick.setValue(model);
         if (!permOpts().some((x) => x.value === perm)) perm = "default";
@@ -160,7 +160,7 @@ export function openAttachPopover(anchor, { ws, bus, getState, rows = [], projec
       }
       const issue = projects.length ? folderIssue(folder, projects) : ""; if (issue) { say("err", issue); return; }
       const t = tracker.begin({ text }); if (t.busy) return;
-      let out; try { out = newChatMessage({ text, name: name || "New chat", account, kind, project: folder, model, plan: mode === "plan", permission: perm, rid: t.rid }); } catch (e) { tracker.abort(); say("err", e.message); return; }
+      let out; try { out = newChatMessage({ text, name: name || "New chat", account, kind, project: folder, model, plan: mode === "plan", permission: startMode(perm, st.termModes, kind), rid: t.rid }); } catch (e) { tracker.abort(); say("err", e.message); return; }
       wantBeside = b; startSpace = space; lock(true); say("", "Starting…");
       timer = setTimeout(() => { if (tracker.expire()) fail("The server did not answer. Check the sidebar: the chat may have been started."); }, 20500);
       if (!ws.send(out)) { tracker.abort(); fail("Not connected to the server. Try again in a moment."); }

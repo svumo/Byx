@@ -14,6 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import ACC from "../../server/accounts.js";
+import OPS from "../../v2/term-ops.js";
 import jsonlTail from "../../server/jsonl-tail.js";
 import PERM from "../../server/terminal-perm.js";
 import * as PLAT from "../platform/index.ts";
@@ -406,12 +407,16 @@ export function createTerminals(o: TerminalsOpts) {
   function create(c: Record<string, unknown> = {}) {
     const cwd = path.resolve(String(c.cwd || "")); if (!c.cwd) throw fail("a folder is required", { noRetry: true });
     const model = c.model ? String(c.model) : ""; if (model && !/^[\w.:\-\[\]]{1,60}$/.test(model)) throw fail("bad model name", { noRetry: true });
-    const mode = (c.permissionMode as string) || "default"; if (!modes().includes(mode)) throw fail("permission mode must be one of " + modes().join(", "), { noRetry: true });
+    const asked = (c.permissionMode as string) || "default"; if (!modes().includes(asked)) throw fail("permission mode must be one of " + modes().join(", "), { noRetry: true });
+    // A real mode the account cannot have (Auto on a Copilot, Codex, provider or routed account; Edits allowed on Copilot or Codex) starts in "default", the mode that CLI really starts in, whichever
+    // door asked (the console's New chat, POST /api/terminals/new, POST /api/new): the record and the chip then never say a mode the terminal does not have. Not-modes were refused above.
+    const account = c.account ? String(c.account).slice(0, 20) : "";
+    const mode = (OPS.MODES as string[]).includes(asked) && !OPS.checkMode(asked, true, account).ok ? "default" : asked;
     const denied = (Array.isArray(c.disallowedTools) ? c.disallowedTools : []).map(String).filter((x) => x && x.length < 200 && !/[\r\n,]/.test(x)).slice(0, 40);
     const tools = (Array.isArray(c.allowedTools) ? c.allowedTools : []).map(String).filter((x) => x && x.length < 200 && !/[\r\n,]/.test(x)).slice(0, 40);
     const addDirs = (Array.isArray(c.addDirs) ? c.addDirs : []).map((d) => path.resolve(String(d))).filter((d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } }).slice(0, 4);
     const resumeSid = c.resumeSid && /^[0-9a-f-]{36}$/i.test(String(c.resumeSid)) ? String(c.resumeSid) : null;      // continue an existing conversation (a take-over of one running outside Byx)
-    const t = blank({ id: store.nextId(), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account: c.account ? String(c.account).slice(0, 20) : "", allowedTools: tools, disallowedTools: denied, addDirs, source: c.login === true ? "login" : "ui" });
+    const t = blank({ id: store.nextId(), name: String(c.name || path.basename(cwd) || "claude").slice(0, 60), cwd, sid: resumeSid || crypto.randomUUID(), model, permissionMode: mode, account, allowedTools: tools, disallowedTools: denied, addDirs, source: c.login === true ? "login" : "ui" });
     T.set(t.id, t);
     if (c.credHint && typeof c.credHint === "object") credHints.set(t.id, c.credHint as { project?: string | null; attach?: unknown[] });      // the project and own ticks of a new chat, before they are saved (Library > Credentials)
     try { launch(t, { resume: !!resumeSid }); } catch (e) { T.delete(t.id); credHints.delete(t.id); throw e; }

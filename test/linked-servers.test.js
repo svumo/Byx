@@ -320,14 +320,14 @@ test("startChat on a Linked Server sends the picked account, model and permissio
     addEventListener(t, fn) { (this.l[t] = this.l[t] || []).push(fn); } emit(t, ev = {}) { for (const fn of this.l[t] || []) fn(ev); }
     send(d) { const m = JSON.parse(d); sent.push(m);
       if (m.type === "hello") this.emit("message", { data: JSON.stringify({ type: "csrf", token: "c1" }) });
-      if (m.type === "v2_term_list") this.emit("message", { data: JSON.stringify({ type: "v2_term_list", terminals: [], accounts: [{ name: "a" }, { name: "b" }], modes: ["default", "acceptEdits"] }) });
+      if (m.type === "v2_term_list") this.emit("message", { data: JSON.stringify({ type: "v2_term_list", terminals: [], accounts: [{ name: "a" }, { name: "b" }, { name: "c", modes: ["plan", "acceptEdits", "auto", "default"] }, { name: "d", modes: ["plan", "default"] }], modes: ["default", "acceptEdits", "auto"] }) });
       if (m.type === "v2_term_create") this.emit("message", { data: JSON.stringify({ type: "v2_term_created", rid: m.rid, terminal: { id: "t9", name: m.name, cwd: "/srv", project: "~", status: "running" } }) }); }
     close() {} };
   const pr = L.createLinkedProvider({ shell, now: () => 42 });
   pr.start(() => {}); await pr.refresh();
   const sess = pr.session("byx");
   assert.equal(sess.listed(), true, "the Server's list has arrived");
-  assert.deepEqual(sess.accounts().map((a) => a.name), ["a", "b"]);
+  assert.deepEqual(sess.accounts().map((a) => a.name), ["a", "b", "c", "d"]);
   const create = async (o) => { sent.length = 0; const r = await pr.startChat("byx", o); assert.equal(r.ok, true, JSON.stringify(r)); return sent.find((m) => m.type === "v2_term_create"); };
   const ok = await create({ account: "b", model: "opus", permission: "acceptEdits" });
   assert.deepEqual([ok.account, ok.model, ok.permissionMode], ["b", "opus", "acceptEdits"]);
@@ -337,6 +337,31 @@ test("startChat on a Linked Server sends the picked account, model and permissio
   const plan = await create({ account: "a", plan: true, permission: "acceptEdits" });
   assert.equal(plan.permissionMode, "plan"); assert.equal(plan.account, "a");
   assert.equal((await create({})).permissionMode, "default");
+  assert.equal((await create({ account: "c", permission: "auto" })).permissionMode, "auto", "the Server lists Auto for this account");
+  assert.equal((await create({ account: "d", permission: "auto" })).permissionMode, "default", "its own list decides, not the Server's whole list");
+  assert.equal((await create({ account: "d", plan: true })).permissionMode, "plan");
+  pr.stop();
+});
+
+test("startChat on a Linked Server whose every account lists its modes: a pick that is none of them (or no account) never sends Auto", async () => {
+  const L = await load("linkedServers.js");
+  const { w, shell } = world();
+  w.servers = [{ origin: O, name: "byx", state: "linked", since: 1, code: null }];
+  const sent = [];
+  global.WebSocket = class { constructor() { this.l = {}; setImmediate(() => this.emit("open")); }
+    addEventListener(t, fn) { (this.l[t] = this.l[t] || []).push(fn); } emit(t, ev = {}) { for (const fn of this.l[t] || []) fn(ev); }
+    send(d) { const m = JSON.parse(d); sent.push(m);
+      if (m.type === "hello") this.emit("message", { data: JSON.stringify({ type: "csrf", token: "c1" }) });
+      if (m.type === "v2_term_list") this.emit("message", { data: JSON.stringify({ type: "v2_term_list", terminals: [], accounts: [{ name: "c", modes: ["plan", "acceptEdits", "auto", "default"] }, { name: "d", modes: ["plan", "default"] }], modes: ["default", "acceptEdits", "auto"] }) });
+      if (m.type === "v2_term_create") this.emit("message", { data: JSON.stringify({ type: "v2_term_created", rid: m.rid, terminal: { id: "t9", name: m.name, cwd: "/srv", project: "~", status: "running" } }) }); }
+    close() {} };
+  const pr = L.createLinkedProvider({ shell, now: () => 42 });
+  pr.start(() => {}); await pr.refresh();
+  const create = async (o) => { sent.length = 0; const r = await pr.startChat("byx", o); assert.equal(r.ok, true, JSON.stringify(r)); return sent.find((m) => m.type === "v2_term_create"); };
+  assert.equal((await create({ account: "c", permission: "auto" })).permissionMode, "auto", "the picked account lists it");
+  assert.equal((await create({ account: "zzz", permission: "auto" })).permissionMode, "default", "the account is none of the rows: Auto is dropped");
+  assert.equal((await create({ permission: "auto" })).permissionMode, "default", "no account given: Auto is dropped");
+  assert.equal((await create({ permission: "acceptEdits" })).permissionMode, "acceptEdits", "the rest of the Server's list still applies");
   pr.stop();
 });
 

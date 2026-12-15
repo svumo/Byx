@@ -150,7 +150,7 @@ test("every right-click menu starts with New chat: a chat, a project, a Space an
     assert.equal((await openMenu(p, workRow()))[0], "New chat");
     const head = await openMenu(p, ".sb-block--projects .ph .ph-t", "byx");
     assert.equal(head[0], "New chat"); assert.ok(head.includes("Default") && head.includes("Teal"), "the colours stay below it: " + head);
-    assert.deepEqual(await openMenu(p, ".ph--space .ph-t", "Work"), ["New chat", "Rename", "Delete"]);
+    assert.deepEqual(await openMenu(p, ".ph--space .ph-t", "Work"), ["New chat", "Colour", "Rename", "Delete"]);
     const secs = await p.ev("[...document.querySelectorAll('.sb-sec')].map((s) => s.className.split(' ').pop())");
     assert.ok(secs.length >= 3, "several section headings: " + secs);
     for (const s of secs) assert.deepEqual(await openMenu(p, "." + s + " .sec-title"), ["New chat", "Collapse all", "Expand all"], s);
@@ -263,7 +263,7 @@ test("keyboard, mouse and a phone-wide window: the menu opens from the Space's n
   const p = await page("#/sessions/t6");
   try {
     await menuByKey(p);
-    assert.deepEqual(await p.menuItems(), ["New chat", "Rename", "Delete"]);
+    assert.deepEqual(await p.menuItems(), ["New chat", "Colour", "Rename", "Delete"]);
     assert.ok(await p.waitFor("document.activeElement && document.activeElement.textContent === 'New chat'", 3000), "the first item has the focus: " + (await p.ev("document.activeElement && document.activeElement.textContent")));
     await p.key("Enter", { code: "Enter", vk: 13, text: "\r" });
     await hashIs(p, /^#\/new\?fresh=[^&]+&space=a$/); assert.ok(await p.waitFor(SHEET), "the folder sheet opens");
@@ -277,7 +277,7 @@ test("keyboard, mouse and a phone-wide window: the menu opens from the Space's n
     await d.move(await d.ev(at(NAME, "Work")));
     assert.ok(await d.waitFor(SHOWN(DOTS), 5000), "the ... button shows on hover");
     await d.click(await d.ev(CENTRE(DOTS)), 300);
-    assert.deepEqual(await d.menuItems(), ["New chat", "Rename", "Delete"]);
+    assert.deepEqual(await d.menuItems(), ["New chat", "Colour", "Rename", "Delete"]);
     await pick(d, "New chat");
     await hashIs(d, /^#\/new\?fresh=[^&]+&space=a$/); assert.ok(await d.waitFor(SHEET), "the folder sheet opens");
   } finally { await d.close(); }
@@ -290,7 +290,7 @@ test("keyboard, mouse and a phone-wide window: the menu opens from the Space's n
     await boxOf(m, DOTS); const dots = await m.ev(CENTRE(DOTS));
     assert.ok(dots.h >= 40, "a tap target: " + dots.h + " px");
     await m.click(dots); assert.ok(await m.waitFor("!!document.querySelector('.menu')", 5000), "the menu opens on a phone");
-    assert.deepEqual(await m.menuItems(), ["New chat", "Rename", "Delete"]); assert.ok(await m.ev(MENU_IN_VIEW), "the menu is inside the phone's window");
+    assert.deepEqual(await m.menuItems(), ["New chat", "Colour", "Rename", "Delete"]); assert.ok(await m.ev(MENU_IN_VIEW), "the menu is inside the phone's window");
     await pick(m, "New chat");
     await hashIs(m, /&space=a$/); assert.ok(await m.waitFor(SHEET), "the folder sheet opens on a phone too");
   } finally { await m.close(); }

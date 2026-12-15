@@ -10,6 +10,11 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - New chat from a Space opens the folder list at once, and the chat shows up inside that Space once it has started, on this computer or on a Linked Server.
 - New chat from the menu of a chat that lives on a Linked Server starts on that Server, in the same project there. If Server switching is off, the chat stays on that Server and says "Server switching is off". If that Server is offline or not listed yet, it says it is not connected. Start never falls back to this computer for these. If it is no longer linked, the chat starts on This computer in the default folder and the screen says so, and the folder you last used is not forgotten. The Space picked on the New chat screen is not kept for the next visit: each New chat starts from its own link.
 - The New chat screen has a Space chip beside the folder chip (shown once you have a Space), to start any chat straight into a Space. The split view's quick start form has the same choice as a Space picker, and puts the chat in that Space once it has started.
+- Auto is in the permission picker for Claude chats, in New chat and on a running chat's mode chip. If the account or Claude Code version has no Auto, the chip shows the mode the chat is really in and says so. A chat on a Linked Server is offered only the modes that Server lists for its account.
+- Each space can have its own colour: open its menu, pick Colour, and its folder icon takes that colour. If a device is still on an older version, changing a space there (rename, or moving a chat) saves the list without the colours, so update every device.
+
+### Fixed
+- Edits allowed or Auto asked for through the API on a Copilot or Codex account now starts in Asks first.
 
 ## [2.1.1] - 2026-12-15
 
