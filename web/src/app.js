@@ -405,12 +405,11 @@ export function start(root) {
   // byx.dev.soundTrace = "1" (set by the browser test): what the sound decided and why is kept in window.__byxSoundTrace, with the claim path in use, so two tabs that disagree can be read afterwards
   const traceSound = (() => { try { return localStorage.getItem("byx.dev.soundTrace") === "1"; } catch { return false; } })();
   const doneSound = createDoneSound(traceSound ? { trace: (e) => { const a = window.__byxSoundTrace || (window.__byxSoundTrace = []); a.push(e); if (a.length > 300) a.shift(); } } : {}), soundPrefs = sharedSoundPrefs();      // the prefs are kept in memory (they change on a switch or a "storage" event), never parsed on a key or a render
-  // The chats this tab shows while someone is looking at it, told to the other tabs of the browser (so only the tab that is looked at keeps a chat quiet): on every draw, when the window gains or loses focus
-  // or is hidden, and every few seconds while it is shown (the entry expires if this tab goes away).
+  // The chats this tab shows while someone is looking at it, told to the other tabs of the browser (so only the tab that is looked at keeps a chat quiet): on every draw, and when the window gains or loses focus
+  // or is hidden. It is a Web Locks state held for as long as it is true (no heartbeat, no expiry), so it does not depend on when a message reaches which tab.
   let shownNow = [];
   const publishView = () => { try { doneSound.viewing(soundPrefs.get().on && document.visibilityState === "visible" && document.hasFocus() ? shownNow : []); } catch { /* the sound is optional */ } };
   window.addEventListener("focus", publishView); window.addEventListener("blur", publishView); window.addEventListener("pagehide", publishView); document.addEventListener("visibilitychange", publishView);
-  setInterval(publishView, 3000);
   soundPrefs.subscribe((p) => { if (!p.on) { releaseAudio(); publishView(); } });      // the switch went off (here or in another tab): the audio context is closed
   unlockAudio(document, () => soundPrefs.get().on);      // audio is only made when the setting is on (the test button and the switch make it themselves)
 

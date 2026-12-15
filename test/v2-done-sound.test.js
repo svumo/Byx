@@ -13,12 +13,23 @@ const setup = async () => {
   const mk = (storage = store(), o = {}) => createDoneSound({ storage, now: () => clock.t, locks: null, wait: () => { clock.t += 10; return Promise.resolve(); }, ...o });
   return { clock, mk };
 };
-// the Web Locks API as far as the page uses it: request(name, { ifAvailable }, cb); a lock is held until cb's promise settles
+// the Web Locks API as far as the page uses it, shared by every tab of the "browser": request(name, [{ ifAvailable }], cb) holds a lock until cb's promise settles; query() lists what is held.
+// drop(prefix) is a tab that closed or crashed: the browser frees its locks.
 const fakeLocks = () => {
-  const held = new Set();
-  return { held, request(name, opts, cb) { if (held.has(name)) return Promise.resolve(cb(null)); held.add(name); return Promise.resolve(cb({ name })).finally(() => held.delete(name)); } };
+  const held = new Map();
+  return {
+    held,
+    request(name, a, b) {
+      const opts = typeof a === "function" ? {} : a, cb = typeof a === "function" ? a : b;
+      if (held.has(name)) { if (opts.ifAvailable) return Promise.resolve(cb(null)); throw new Error("the fake has no queue for " + name); }
+      held.set(name, true); return Promise.resolve(cb({ name })).finally(() => held.delete(name));
+    },
+    query: async () => ({ held: [...held.keys()].map((name) => ({ name, mode: "exclusive", clientId: "c" })), pending: [] }),
+    drop(part) { for (const k of [...held.keys()]) if (k.includes(part)) held.delete(k); },
+  };
 };
-
+const tick = () => new Promise((r) => setTimeout(r, 5));
+const never = () => new Promise(() => {});
 test("running -> idle, needs_you or failed returns the id once; idle -> idle and a repeat render return nothing", async () => {
   for (const to of ["idle", "needs_you", "failed"]) {
     const { clock, mk } = await setup(), d = mk();
@@ -79,22 +90,38 @@ test("without Web Locks there is no claim: every tab plays, nothing is written t
   assert.deepEqual(await step(d, "idle"), ["a"], "storage error: it plays");
 });
 
-test("Web Locks: the first tab to take the lock plays, the other finds it taken; the lock is held for claimMs", async () => {
-  const { clock, mk } = await setup(), locks = fakeLocks(), release = [];
-  const wait = () => new Promise((r) => release.push(r)), st = store();
-  const one = mk(st, { locks, wait }), two = mk(st, { locks, wait });
-  await one.observe([T("a", "running")], [], false); await two.observe([T("a", "running")], [], false); clock.t += 5000;
-  const [x, y] = await Promise.all([one.observe([T("a", "idle")], [], false), two.observe([T("a", "idle")], [], false)]);
-  assert.equal(x.length + y.length, 1, "one plays: " + JSON.stringify([x, y]));
-  assert.ok(locks.held.has("byx.v2.dingClaim:a:idle"), "the lock is still held (claimMs not over)");
-  release.forEach((r) => r());
-  // the same chat in the same tab finishing again inside claimMs is its own claim, so it still plays
-  const solo = mk(store(), { locks: fakeLocks(), wait: () => new Promise(() => {}) });
+test("Web Locks: the first tab to take the lock plays; the other finds it taken however late it hears of the same finish; the claim lasts until the chat runs again", async () => {
+  const { clock, mk } = await setup(), A = "byx.v2.dingClaim:a:idle";
+  for (const order of ["one first", "two first"]) {
+    const locks = fakeLocks(), st = store(), one = mk(st, { locks, wait: never }), two = mk(st, { locks, wait: never }), [first, second] = order === "one first" ? [one, two] : [two, one];
+    const step = (d, s) => d.observe([T("a", s)], [], false);
+    await step(one, "running"); await step(two, "running"); clock.t += 5000;
+    assert.deepEqual(await step(first, "idle"), ["a"], order);
+    assert.ok(locks.held.has(A), "the claim is held");
+    clock.t += 3600000;      // an hour on (a tab that was hung and woke up): it is still the same finish
+    assert.deepEqual(await step(second, "idle"), [], order + ": the other tab hears of it far later and does not play it again");
+    assert.equal([...Array(st.length).keys()].some((i) => st.key(i).startsWith("byx.v2.dingClaim:")), false, "nothing is written to storage");
+    // the chat runs again: the claim is let go, and the next finish is claimed afresh by whichever tab gets there
+    await step(first, "running"); await tick(); assert.equal(locks.held.has(A), false, "released when its holder sees the chat run again");
+    await step(second, "running"); clock.t += 5000;
+    const x = await step(second, "idle"), y = await step(first, "idle");
+    assert.equal(x.length + y.length, 1, order + ": the next finish plays once in all: " + JSON.stringify([x, y]));
+  }
+  // the same tab finishing the same chat again plays again (it let the claim go when it saw the chat run)
+  const solo = mk(store(), { locks: fakeLocks(), wait: never });
   await solo.observe([T("b", "running")], [], false); clock.t += 5000; assert.deepEqual(await solo.observe([T("b", "idle")], [], false), ["b"]);
-  await solo.observe([T("b", "running")], [], false); clock.t += 2000; assert.deepEqual(await solo.observe([T("b", "idle")], [], false), ["b"], "own claim");
+  await solo.observe([T("b", "running")], [], false); clock.t += 2000; assert.deepEqual(await solo.observe([T("b", "idle")], [], false), ["b"], "again, even inside the gap-free second");
+  // a chat that is gone from the list lets go too
+  const locks = fakeLocks(), g = mk(store(), { locks, wait: never });
+  await g.observe([T("c", "running")], [], false); clock.t += 5000; await g.observe([T("c", "idle")], [], false); assert.ok(locks.held.has("byx.v2.dingClaim:c:idle"));
+  await g.observe([], [], false); await tick(); assert.equal(locks.held.size, 0, "the chat went away: nothing is held for it");
+  // the safety cap lets a claim go after claimMaxMs even when the chat never runs again
+  const cap = fakeLocks(), fired = []; const c = mk(store(), { locks: cap, claimMaxMs: 777, wait: (ms) => { fired.push(ms); return Promise.resolve(); } });
+  await c.observe([T("d", "running")], [], false); clock.t += 5000; await c.observe([T("d", "idle")], [], false); await tick();
+  assert.deepEqual(fired, [777]); assert.equal(cap.held.size, 0, "after the cap the lock is free");
   // locks that throw: it plays
   const broken = { request() { throw new Error("no locks here"); } }, f = mk(store(), { locks: broken });
-  await f.observe([T("c", "running")], [], false); clock.t += 5000; assert.deepEqual(await f.observe([T("c", "idle")], [], false), ["c"]);
+  await f.observe([T("e", "running")], [], false); clock.t += 5000; assert.deepEqual(await f.observe([T("e", "idle")], [], false), ["e"]);
 });
 
 test("a tab that cannot play now (no click yet) never takes the claim: the tab that can play plays, with and without locks", async () => {
@@ -113,42 +140,44 @@ test("a tab that cannot play now (no click yet) never takes the claim: the tab t
   }
 });
 
-test("a tab that is not looking at a chat stays quiet for it while another tab of the browser is; a chat nobody looks at still chimes", async () => {
+const views = (locks) => [...locks.held.keys()].filter((k) => k.startsWith("byx.v2.dingView:"));
+test("a tab that is not looking at a chat stays quiet for it while another tab of the browser is, whenever each hears of the finish; a chat nobody looks at still chimes", async () => {
   const { clock, mk } = await setup();
-  for (const kind of ["locks"]) {      // (without locks every tab that is not looking plays: nothing takes the turn)
-    const st = store(), opts = kind === "locks" ? { locks: fakeLocks(), wait: () => new Promise(() => {}) } : {};
-    const front = mk(st, opts), back = mk(st, opts);
+  for (const order of ["back hears first", "front hears first", "back hears it an hour late"]) {
+    const locks = fakeLocks(), st = store(), front = mk(st, { locks, wait: never }), back = mk(st, { locks, wait: never });
     front.viewing(["a"]); back.viewing([]);      // the front tab is looked at and shows chat a; the other tab is behind
-    assert.equal([...Array(st.length).keys()].filter((i) => st.key(i).startsWith("byx.v2.dingView:")).length, 1, kind + ": the front tab told the others");
-    await front.observe([T("a", "running"), T("b", "running")], ["a"], true); await back.observe([T("a", "running"), T("b", "running")], ["a"], false); clock.t += 5000;
-    // no matter which tab hears of the finish first, or how late: the back tab does not play a (no waiting involved)
-    assert.deepEqual(await back.observe([T("a", "idle"), T("b", "running")], ["a"], false), [], kind + ": the back tab stays quiet for a");
-    assert.deepEqual(await front.observe([T("a", "idle"), T("b", "running")], ["a"], true), [], kind + ": and so does the front tab");
+    assert.equal(views(locks).length, 1, "the front tab holds one 'shown' lock"); assert.ok(views(locks)[0].endsWith(":a"));
+    const run = (d, onScreen, v) => d.observe([T("a", "running"), T("b", "running")], onScreen, v);
+    await run(front, ["a"], true); await run(back, ["a"], false); clock.t += 5000;
+    const fin = (d, onScreen, v, b = "running") => d.observe([T("a", "idle"), T("b", b)], onScreen, v);
+    if (order === "front hears first") assert.deepEqual(await fin(front, ["a"], true), [], "the front tab is looking at a");
+    if (order === "back hears it an hour late") clock.t += 3600000;
+    assert.deepEqual(await fin(back, ["a"], false), [], order + ": the back tab does not play a (the front tab shows it; no waiting, no time window)");
+    if (order !== "front hears first") assert.deepEqual(await fin(front, ["a"], true), [], order + ": and the front tab does not either");
     clock.t += 5000;
-    assert.deepEqual(await back.observe([T("a", "idle"), T("b", "idle")], ["a"], false), ["b"], kind + ": b is not looked at by anyone: it chimes");
-    assert.deepEqual(await front.observe([T("a", "idle"), T("b", "idle")], ["a"], true), [], kind + ": once");
-    // alsoViewed: the other tab plays it as well
-    clock.t += 5000; await front.observe([T("a", "running")], ["a"], true); await back.observe([T("a", "running")], ["a"], false); clock.t += 5000;
-    assert.deepEqual(await back.observe([T("a", "idle")], ["a"], false, { alsoViewed: true }), ["a"], kind + ": alsoViewed");
-    clock.t += 5000;
+    assert.deepEqual(await fin(back, ["a"], false, "idle"), ["b"], order + ": b is shown nowhere: it chimes");
+    assert.deepEqual(await fin(front, ["a"], true, "idle"), [], order + ": once in all");
+    // 'Also for the chat I'm viewing' is a setting of the device: the back tab plays a as well
+    clock.t += 5000; await run(front, ["a"], true); await run(back, ["a"], false); clock.t += 5000;
+    assert.deepEqual(await back.observe([T("a", "idle"), T("b", "running")], ["a"], false, { alsoViewed: true }), ["a"], order + ": alsoViewed");
   }
-});
-
-test("the 'shown' entry: kept fresh by the heartbeat, gone when the tab stops being looked at, expired when the tab went away, harmless when storage is off", async () => {
-  const { clock, mk } = await setup(), st = store(), front = mk(st), back = mk(st), step = (d, s) => d.observe([T("a", s)], [], false);
-  const entries = () => [...Array(st.length).keys()].map((i) => st.key(i)).filter((k) => k.startsWith("byx.v2.dingView:"));
-  front.viewing([]); assert.equal(entries().length, 0, "nothing written while nobody looks");
-  front.viewing(["a", "a"]); assert.equal(entries().length, 1); const k = entries()[0]; assert.deepEqual(JSON.parse(st.getItem(k)).ids, ["a"]);
-  const before = st.getItem(k); clock.t += 1000; front.viewing(["a"]); assert.equal(st.getItem(k), before, "the same set again soon is not written again");
-  clock.t += 2000; front.viewing(["a"]); assert.notEqual(st.getItem(k), before, "but it is refreshed every few seconds");
-  await step(back, "running"); clock.t += 1000; assert.deepEqual(await step(back, "idle"), [], "looked at in the front tab");
-  front.viewing([]); assert.equal(entries().length, 0, "the window lost focus: the entry is removed at once");
-  clock.t += 5000; await step(back, "running"); clock.t += 3000; assert.deepEqual(await step(back, "idle"), ["a"], "nobody looks: it chimes");
-  front.viewing(["a"]); clock.t += 5000; await step(back, "running"); clock.t += 11000;      // the front tab was closed or crashed: its entry is not renewed
-  assert.deepEqual(await step(back, "idle"), ["a"], "an expired entry is ignored");
-  st.setItem("byx.v2.dingView:zz", "{nope"); clock.t += 5000; await step(back, "running"); clock.t += 3000; assert.deepEqual(await step(back, "idle"), ["a"], "a broken entry is ignored");
-  const off = mk({ getItem() { throw new Error("off"); }, setItem() { throw new Error("full"); }, removeItem() { throw new Error("x"); } });
-  assert.doesNotThrow(() => off.viewing(["a"])); assert.doesNotThrow(() => off.viewing([]));
+  // the window loses focus (nobody looks): the 'shown' lock is let go and the other tab plays it
+  const locks = fakeLocks(), st = store(), front = mk(st, { locks, wait: never }), back = mk(st, { locks, wait: never });
+  front.viewing(["a"]); assert.equal(views(locks).length, 1); front.viewing(["a"]); assert.equal(views(locks).length, 1, "the same set again changes nothing");
+  front.viewing([]); await tick(); assert.equal(views(locks).length, 0, "released at once");
+  await front.observe([T("a", "running")], ["a"], false); await back.observe([T("a", "running")], [], false); clock.t += 5000;
+  assert.deepEqual(await back.observe([T("a", "idle")], [], false), ["a"], "nobody looks: it chimes");
+  // the front tab is closed or crashes: the browser frees its lock, so the other tab plays
+  const l2 = fakeLocks(), f2 = mk(store(), { locks: l2, wait: never }), b2 = mk(store(), { locks: l2, wait: never });
+  f2.viewing(["a"]); await b2.observe([T("a", "running")], [], false); clock.t += 5000; l2.drop("dingView:");
+  assert.deepEqual(await b2.observe([T("a", "idle")], [], false), ["a"], "its tab is gone: nobody shows it");
+  // a lock list that fails, or no query(): nobody is known to be looking elsewhere; with no Web Locks viewing() does nothing
+  for (const bad of [{ request: fakeLocks().request, query: async () => { throw new Error("no"); } }, { request: fakeLocks().request }]) {
+    const x = mk(store(), { locks: bad, wait: never }); await x.observe([T("q", "running")], [], false); clock.t += 5000;
+    assert.deepEqual(await x.observe([T("q", "idle")], [], false), ["q"]); clock.t += 5000;
+  }
+  const none = mk(st); assert.doesNotThrow(() => { none.viewing(["a"]); none.viewing([]); });
+  assert.equal([...Array(st.length).keys()].some((i) => st.key(i).startsWith("byx.v2.dingView:")), false, "and nothing is written to storage");
 });
 
 test("the trace says which claim path ran (locks or none) and what each tab decided", async () => {
@@ -182,11 +211,11 @@ test("createSoundPrefs: read once, kept in memory, refreshed by the storage even
   assert.deepEqual(bad.get(), { on: false, alsoViewed: false }); assert.doesNotThrow(() => bad.set({ on: true })); assert.equal(bad.get().on, true, "with storage off it still works until reload");
 });
 
-test("claim entries that an older build left in storage are removed once, when the instance is made; other keys stay", async () => {
+test("claim and shown entries that an older build left in storage are removed once, when the instance is made; other keys stay", async () => {
   const { mk } = await setup(), st = store(); st.setItem("byx.v2.dingClaim:old:idle#zz", "1000"); st.setItem("byx.v2.dingClaim:old2:idle", "1000:zz"); st.setItem("byx.v2.dingView:t", "{}"); st.setItem("other", "keep");
   mk(st);
   assert.equal(st.getItem("byx.v2.dingClaim:old:idle#zz"), null); assert.equal(st.getItem("byx.v2.dingClaim:old2:idle"), null);
-  assert.equal(st.getItem("other"), "keep"); assert.equal(st.getItem("byx.v2.dingView:t"), "{}");
+  assert.equal(st.getItem("other"), "keep"); assert.equal(st.getItem("byx.v2.dingView:t"), null, "the old storage heartbeat is removed too");
   assert.doesNotThrow(() => mk({ getItem() { throw new Error("x"); }, setItem() { throw new Error("x"); }, removeItem() { throw new Error("x"); }, key() { throw new Error("x"); }, length: 3 }), "a broken storage is not an error");
 });
 

@@ -47,7 +47,7 @@ test.before(async () => {
   driver = new WebSocket("ws://127.0.0.1:" + port + "/ws"); await new Promise((res, rej) => { driver.on("open", res); driver.on("error", rej); });
   profile = fs.mkdtempSync(path.join(os.tmpdir(), "byx-sound-test-"));
   // no --autoplay-policy flag: the browser's own rule (silent until the page has had a click or a key) is part of what is tested
-  browser = cp.spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1", "about:blank"], { stdio: "ignore" });
+  browser = cp.spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-features=CalculateNativeWinOcclusion", "about:blank"], { stdio: "ignore" });
   let ws = null; for (let i = 0; i < 200 && !ws; i++) { await sleep(100); try { const l = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n"); if (l[1]) ws = "ws://127.0.0.1:" + l[0].trim() + l[1].trim(); } catch { /* not yet */ } }
   if (!ws) throw new Error("Chrome did not start");
   cdp = await connect(ws, { timeoutMs: 30000 });
@@ -123,7 +123,16 @@ async function diag(ps) {
   return out.join("\n");
 }
 /** runs fn; when it fails, the failure carries diag(ps) */
-async function withDiag(ps, fn) { try { return await fn(); } catch (e) { const d = await diag(ps).catch(() => ""); e.message += "\n--- diagnostics: claim path, focus, visibility and every decision of each tab ---\n" + d; throw e; } }
+async function withDiag(ps, fn) {
+  try { return await fn(); }
+  catch (e) {
+    const d = await diag(ps).catch(() => "");
+    console.error("--- diagnostics: claim path, focus, visibility and every decision of each tab ---\n" + d);      // the whole log, line by line
+    // the test runner prints only the first line of a failure's message: the diagnostics are part of that line (one line, tabs split by " || ")
+    e.message = String(e.message).split("\n")[0] + " || DIAGNOSTICS " + d.split("\n").join(" || ");
+    throw e;
+  }
+}
 /** a finish of chat id in page(s) ps: waits until every page has seen it, and returns the time (page clock) it arrived in the first */
 async function finishIn(id, ...ps) { const marks = []; for (const p of ps) marks.push(await p.seen()); send(id); let at = 0; for (let i = 0; i < ps.length; i++) { const t = await ps[i].finished(id, marks[i]); if (!i) at = t; } return at; }
 /** the app's gap between two chimes is 1.5 s: waits (polls the page clock) until it is over, so the next finish is not dropped for being too close */
@@ -299,6 +308,7 @@ test("two tabs, the chat shown in the one in front: no chime from either tab", {
       const sf = await front.state(), sb = await back.state();
       assert.ok(sf.focus && sf.visible === "visible" && !sb.focus, "tab 1 is in front and tab 2 is not: " + JSON.stringify([sf, sb]));
       const at = await finishIn("t1", front, back);
+      const sf2 = await front.state(); assert.ok(sf2.focus && sf2.visible === "visible", "tab 1 was still in front when t1 finished (a window that Windows hid or covered would make t1 a chat nobody looks at): " + JSON.stringify(sf2));
       await pastGap(front, at);
       const marker = await finishIn("t4", front, back);      // the next finish, processed after t1 in both tabs: it plays once
       await front.until(async () => (await total(front, back)) >= 1, "the chime for t4");
