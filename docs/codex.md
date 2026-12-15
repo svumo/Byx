@@ -52,7 +52,7 @@ Esc stops a turn (Ctrl+C is Copilot's key). Codex terminals do not get the live 
 
 ## What Byx does not do with Codex
 
-It does not read `auth.json` or any file in the login folder, does not call OpenAI, does not use the Codex SDK or app server, does not run `codex exec` or any headless run, and does not choose or switch logins for you. Every `OPENAI_*` and `CODEX_*` variable of the Byx process is removed from the terminal's environment (then `CODEX_HOME` is set to the chosen login's folder), so a key in your environment cannot silently replace the login you picked. Read [OpenAI's terms](https://openai.com/policies/) for yourself; see [COMPLIANCE.md](COMPLIANCE.md).
+It never reads `auth.json` or `config.toml`. From the login folder it reads session files only: a chat's own, to show that chat, and, to find your projects during first-run and Settings discovery, the first 16 KB of each `sessions/**/rollout-*.jsonl`, for the folder. It does not call OpenAI, does not use the Codex SDK or app server, does not run `codex exec` or any headless run, and does not choose or switch logins for you. Every `OPENAI_*` and `CODEX_*` variable of the Byx process is removed from the terminal's environment (then `CODEX_HOME` is set to the chosen login's folder), so a key in your environment cannot silently replace the login you picked. Read [OpenAI's terms](https://openai.com/policies/) for yourself; see [COMPLIANCE.md](COMPLIANCE.md).
 
 "OpenAI", "ChatGPT" and "Codex" are trademarks of OpenAI. Byx is not affiliated with, endorsed by or sponsored by OpenAI.
 

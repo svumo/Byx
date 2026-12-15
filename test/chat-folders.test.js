@@ -67,3 +67,32 @@ test("a linked session file or projects folder is not followed", (t) => {
   fs.symlinkSync(other, path.join(home, ".claude", "projects"), "junction");
   assert.deepEqual(chatFolders([home]).folders, []);
 });
+
+test("reads only session heads", (t) => {
+  const home = tmp(t), other = tmp(t), big = "x".repeat(100 * 1024);
+  const login = (...p) => path.join(home, ...p);
+  for (const f of [".claude/.credentials.json", ".claude/config.json", ".claude/settings.json", ".claude-y/.credentials.json", ".codex/auth.json", ".codex/config.json", ".codex/settings.json"]) put(login(f), '{"token":"NEVER"}');
+  const session = login(".claude", "projects", "x", "s1.jsonl"), rollout = login(".codex", "sessions", "2026", "01", "01", "rollout-1.jsonl");
+  put(session, line({ cwd: home }));
+  put(rollout, line({ type: "session_meta", payload: { cwd: home, instructions: big } }));
+  put(login(".claude", "projects", "x", "agent-1.jsonl"), line({ cwd: home }));
+  put(login(".claude", "projects", "x", "auth.json"), "{}");
+  put(login(".codex", "sessions", "2026", "01", "01", "notes.jsonl"), line({ cwd: home }));
+  put(login(".codex", "history.jsonl"), line({ cwd: home }));
+  put(path.join(other, "p", "linked.jsonl"), line({ cwd: other }));
+  fs.symlinkSync(other, login(".claude-y", "projects"), "junction");
+
+  const opened = [], asked = [], real = { open: fs.openSync, read: fs.readSync, readFile: fs.readFileSync };
+  const restore = () => { fs.openSync = real.open; fs.readSync = real.read; fs.readFileSync = real.readFile; };
+  t.after(restore);
+  const inHome = (p) => String(p).startsWith(home + path.sep) || String(p).startsWith(other + path.sep);
+  fs.openSync = (p, ...a) => { opened.push(String(p)); return real.open(p, ...a); };
+  fs.readFileSync = (p, ...a) => { if (inHome(p)) opened.push(String(p)); return real.readFile(p, ...a); };
+  fs.readSync = (fd, buf, offset, length, position) => { asked.push(length); return real.read(fd, buf, offset, length, position); };
+  chatFolders([home]);
+  restore();
+
+  assert.deepEqual(opened.sort(), [session, rollout].sort(), "only the two session files are opened: no login, settings, agent, other or linked file");
+  assert.equal(asked.length, 2);
+  assert.equal(Math.max(...asked), 16384, "the long rollout is read to 16 KB and no further");
+});
