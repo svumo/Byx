@@ -2,7 +2,8 @@
 // Only the allow-listed commands (src-tauri/src/policy.rs COMMANDS) go on, each with exactly its own arguments: open_external { url } with an https link,
 // set_start_at_login { on } with a boolean, start_at_login {}, quit_app {}, window_control { action } with one of the title bar's four actions, open_notify_settings {}, pick_folder {},
 // and the Linked Servers' six (src-tauri/src/linked.rs): server_links {}, server_link_start { address, name }, server_link_status / server_unlink { origin },
-// server_access_token { origin, fresh } (fresh a boolean) and server_reconfirm { origin, code }, every one of those a short string.
+// server_access_token { origin, fresh } (fresh a boolean) and server_reconfirm { origin, code }, every one of those a short string,
+// and the updates' three: update_status {}, install_update {} (it names no version or address: the shell reads its own update channel) and set_update_check { on } with a boolean.
 // Anything else is sent on renamed, so the shell refuses it as an unknown command (the caller's promise rejects instead of hanging). The shell checks
 // everything again: this is the second lock, not the only one.
 "use strict";
@@ -32,6 +33,9 @@
     server_access_token: function (p) { return plainObject(p) && onlyKeys(p, ["origin", "fresh"]) && text(p.origin) && typeof p.fresh === "boolean"; },
     server_reconfirm: function (p) { return plainObject(p) && onlyKeys(p, ["origin", "code"]) && text(p.origin) && text(p.code); },
     server_unlink: function (p) { return plainObject(p) && onlyKeys(p, ["origin"]) && text(p.origin); },
+    update_status: function (p) { return plainObject(p) && onlyKeys(p, []); },
+    install_update: function (p) { return plainObject(p) && onlyKeys(p, []); },
+    set_update_check: function (p) { return plainObject(p) && onlyKeys(p, ["on"]) && typeof p.on === "boolean"; },
   };
   window.__TAURI_ISOLATION_HOOK__ = function (msg) {
     var check = msg && typeof msg.cmd === "string" && Object.prototype.hasOwnProperty.call(CHECKS, msg.cmd) ? CHECKS[msg.cmd] : null;

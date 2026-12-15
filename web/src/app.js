@@ -1,6 +1,6 @@
 // App wiring: one store, one /ws connection, a hash router, and the views for the Sessions destination.
 import { chatRow } from "./lib/chatRow.js";
-import { setBackChat, refreshBackChat } from "./components.js";
+import { setBackChat, refreshBackChat, refreshUpdateRing } from "./components.js";
 import { setChatNames } from "./lib/group.js";
 import { h } from "./lib/dom.js";
 import { setProjectColors } from "./lib/projColor.js";
@@ -42,6 +42,8 @@ import { composerFiles, setAttachOpener } from "./ui/composer.js";
 import { filesOf } from "./lib/fileAttach.js";
 import { seen } from "./lib/seen.js";
 import { transportMode } from "./lib/transport.js";
+import { createUpdateNotice } from "./lib/updateNotice.js";
+import { updateShell } from "./lib/shell.js";
 import { SETTING_KEY as SWITCH_KEY, MOCK_KEY, switchingAvailable, switchingOn, mockOn, createMachines, remoteRows, remoteSeenTerms, remoteKeep, remoteKeepBase, remoteCounts, remoteIds, pendingRemoteIds, isRemoteId, findRemote, needsCount, machineOf } from "./lib/machines.js";
 import { createMockProvider } from "./lib/machinesMock.js";
 import { desktopLinks, engineSyncPrefs, OLD_SYNC_KEY } from "./lib/linkedServers.js";
@@ -84,6 +86,7 @@ export function start(root) {
     sidebar: readSidebar(ls.get("byx.v2.sidebar", "")),   // folded projects and their order: saved on the server per login, cached here so the first paint is right
     account: accountOrDefault(ls.get("byx.v2.account", "")), conn: "connecting", connLost: false, panel: ls.get("byx.v2.panel", "1") === "1",
     mode: transportMode() === "desktop" ? "desktop" : "server", linked: false, deviceName: "", features: [],      // Byx Desktop or a Server's Web console (spec 2); linked: Desktop has a Linked Server (the sidebar's Link card); features: the engine's private capabilities (spec 4, empty in public)
+    updateRing: "",      // Byx Desktop: the newer version waiting that nobody has looked at (lib/updateNotice.js): the What's new bolt rings while it is set, "" otherwise
     linkRequests: [],      // a Server's Web console: Byx Desktops waiting to link (lib/linkRequests.js: the banner, the Settings badge)
     switching: false, machines: [], machinesLoaded: false,      // machinesLoaded: the provider's first push has arrived (or there is no provider). Server switching (Byx Desktop, behind a setting): the Linked Servers and their chats (lib/machines.js); off = none of it shows
   });
@@ -233,6 +236,13 @@ export function start(root) {
     if (!r || r.type !== "v2_term_ack" || r.ok === false) { flashAny(id, "err", "Could not move the chat: " + ((r && r.error) || "the server did not answer")); return; }
     ws.send({ type: "v2_term_list" });
   };
+  // The polls. An idle window should not wake up for nothing: each one skips while the page is hidden and they all run once when it shows again,
+  // and an answer that changed nothing does not redraw. loadLists still redraws every time, so the sidebar's "5m" times stay current to the minute.
+  let missed = false;
+  const poll = (/** @type {() => unknown} */ fn) => () => { if (document.visibilityState === "hidden") missed = true; else fn(); };
+  // Byx Desktop's update notice (lib/updateNotice.js): asks the shell what it knows (no network request), nothing at all in a Server's browser console. The ring is the store's updateRing.
+  const updates = createUpdateNotice({ shell: updateShell, storage: { getItem: (k) => ls.get(k, null), setItem: (k, v) => ls.set(k, v) }, poll, viewing: () => store.get().route.dest === "changelog" && document.visibilityState !== "hidden" });
+  updates.subscribe(() => { const v = updates.ring() ? updates.ringVersion() : ""; if (v !== store.get().updateRing) store.set({ updateRing: v }); });
   const sidebar = createSidebar({ store: { get: viewState }, nav, newChat, openBeside, keepChat, machines: machineActions, setChatProject, refreshLists: () => loadLists(), setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), createProject });
   const openAttach = (session, tab, project) => openAttachPicker({ ws, getState: () => store.get(), session, tab, project, onApplied: refreshAttach });
   setAttachOpener(openAttach);      // the composer's "+ Attach" (R9)
@@ -262,14 +272,14 @@ export function start(root) {
     fleet: createFleet({ ws, getState: () => store.get(), nav, refreshTerms, refreshLists: () => loadLists(), refreshSynced: () => loadSynced(), setLayout: (p) => setLayout(p), machines: machineActions }),
     library: createLibrary({ getState: () => store.get(), setState: (p) => store.set(p), openAttach, refreshAttach, setLayout: (patch) => setSidebar({ ...store.get().sidebar, ...patch }, true), sessionOf }),
     memory: createClaudeMemory(),
-    changelog: createChangelog(),
+    changelog: createChangelog({ updates }),
     soon: createPlaceholder(),
     srv: createServerPage({ getState: () => store.get(), tokenFor, storage: localStorage, onChanged: (o) => srvPages.refresh(o), nav, theme: resolved }),      // a Linked Server's own page (Byx Desktop)
     // a chat on a Linked Server (Server switching): connected, the same chat view as a chat here, pointed at that Server through the paired device's token and tickets
     remote: createRemoteChat({ getState: () => store.get(), onSplit: besideMenu, retry: machineActions.retry, pairAgain: machineActions.link, sessionOf, nav, onTogglePanel, panelOpen: () => (narrowPanel.matches ? sheet : !!store.get().panel),
       setStats: (id, stats) => { const k = "remote|" + id + "|" + JSON.stringify(stats); if (k !== lastStats) { lastStats = k; store.set({ remoteStatsAt: Date.now() }); } },
       chatActions: (mid) => { const st = store.get(), m = machineOf(st.machines, mid); return m ? chatActions(m, st.serverPages, localStorage).map((a) => ({ id: a.id, label: a.label, run: serverSheet(m, a) })) : []; } }),
-    settings: createSettings({ getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }), onProjects: (list) => store.set({ projects: list }),
+    settings: createSettings({ updates, getAccent: () => accent, onAccent: (hex) => setAccent(hex, true), getTheme: () => theme, onTheme: (t) => setTheme(t, true), ws, bus, nav, onAccountsChanged: () => store.set({ accountsAt: Date.now() }), onProjects: (list) => store.set({ projects: list }),
       panelTabs: { tp: tabPrefs, existing: () => store.get().v2terms.map((t) => t.id) },
       switching: switchingAvailable(transportMode()) ? { get: () => ls.get(SWITCH_KEY, "") === "1", set: (v) => { ls.set(SWITCH_KEY, v ? "1" : "0"); applySwitching(); } } : null,
       extras: switchingAvailable(transportMode()) ? { storage: localStorage, sidebarOn: () => ls.get(SWITCH_KEY, "") === "1",
@@ -360,7 +370,14 @@ export function start(root) {
   addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && (e.code === "KeyB" || e.key === "b" || e.key === "B") && !(e.getModifierState && e.getModifierState("AltGraph") && e.key.length === 1 && !/^b$/i.test(e.key)) && !(e.target.closest && e.target.closest(".raw-screen"))) { e.preventDefault(); onTogglePanel(); } });      // Ctrl+Alt+B : the details pane, the right side's Ctrl+\\ (not when AltGr+B types a character, as on a Hungarian keyboard)
   // The drawer (899 px and below, spec 6.1): the menu button opens it with a scrim; navigation, the scrim and Esc close it, and focus goes back to the menu button.
   let drawerFrom = null;
-  const syncInert = () => { sidebar.el.inert = !!phone.matches && !app.classList.contains("app--drawer"); };      // a closed drawer is off screen: Tab skips it
+  // The update ring moves to the button that opens the sidebar while the sidebar is out of sight: folded (a wide window) or a closed drawer (a narrow one). Never the bolt and a button together.
+  const syncRing = () => {
+    const closed = phone.matches ? !app.classList.contains("app--drawer") : readLayout(store.get().sidebar).hidden;
+    const v = store.get().updateRing, on = !!v && closed;
+    app.classList.toggle("app--ring-btn", on);
+    refreshUpdateRing(app, on ? "version " + v + " is ready" : "");
+  };
+  const syncInert = () => { sidebar.el.inert = !!phone.matches && !app.classList.contains("app--drawer"); syncRing(); };      // a closed drawer is off screen: Tab skips it
   const setDrawer = (on) => {
     if (on === app.classList.contains("app--drawer")) return;
     app.classList.toggle("app--drawer", on); syncInert();
@@ -456,6 +473,7 @@ export function start(root) {
     const sp = key === "synced" ? parseSyncedId(r.id) : null, synced = sp ? (st.synced.records || []).find((x) => x.deviceId === sp.deviceId && x.cli === sp.cli && x.sid === sp.sid) : null;
     const waiting = seen.count(remoteCounts(st.switching ? st.machines : [])) + (st.v2terms || []).filter((t) => t.status === "needs_you").length + (st.switching ? st.machines.reduce((n, m) => n + needsCount(m), 0) : 0);
     document.title = (waiting ? "(" + waiting + ") " : "") + (earlier ? (earlier.name || "Earlier chat") + " (read-only) · " : synced ? syncedTitle(synced) + " (synced, read-only) · " : tsum ? (tsum.title || tsum.name || "Terminal") + " · " : rsum ? rsum.chat.name + " · " + rsum.machine.name + " · " : "") + "Byx";
+    syncRing();
   }
   // project colours: refreshed before any screen draws, only when the layout or the project list really changed
   let pcSig = null; setProjectColors(store.get().sidebar || {}, store.get().projects);
@@ -482,8 +500,9 @@ export function start(root) {
     const b = backTarget(); if (!b) return;
     e.preventDefault(); nav(b.href);
   });
+  store.subscribe((st) => { if (st.route.dest === "changelog") updates.look(); });      // opening What's new is looking at the update: the ring stops (the banner stays)
   store.subscribe(render);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") render(store.get()); });      // coming back to the tab marks the chat on screen as viewed
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { render(store.get()); updates.look(); } });      // coming back to the tab marks the chat on screen as viewed (and What's new, when it is the page)
   addEventListener("hashchange", () => { if (app.classList.contains("app--drawer")) { app.classList.remove("app--drawer"); drawerFrom = null; syncInert(); } store.set({ route: parseRoute(location.hash) }); refreshLinked(); });
 
   async function refreshAttach() { const d = await loadAttach(); if (d && JSON.stringify(d) !== JSON.stringify(store.get().attach)) store.set({ attach: d }); }
@@ -518,10 +537,6 @@ export function start(root) {
     migrateOldPush();
   }
   refreshAttach(); refreshTerms();
-  // The polls. An idle window should not wake up for nothing: each one skips while the page is hidden and they all run once when it shows again,
-  // and an answer that changed nothing does not redraw. loadLists still redraws every time, so the sidebar's "5m" times stay current to the minute.
-  let missed = false;
-  const poll = (/** @type {() => unknown} */ fn) => () => { if (document.visibilityState === "hidden") missed = true; else fn(); };
   const termList = () => ws.send({ type: "v2_term_list" });
   setInterval(poll(() => { loadLists(); loadSynced(); loadLinkRequests(); }), 60000);
   setInterval(poll(refreshAttach), 30000);
@@ -531,5 +546,6 @@ export function start(root) {
   getJson("/api/v2/settings").then((j) => { const s = j && j.settings, a = s && s.accent; if (a && a.toLowerCase() !== accent.toLowerCase()) setAccent(a, false); if (s && s.theme && Theme.normalize(s.theme) !== theme) setTheme(s.theme, false); if (s && s.sidebar) setSidebar({ ...store.get().sidebar, ...s.sidebar }, false); if (s && s.panelTabs) setPanelTabs(readPanelTabs(s.panelTabs), false); });
   applySwitching();
   render(store.get());
+  updates.start();      // Byx Desktop only: asks on load, when the window gets the focus and every 5 minutes (a hidden window skips); every second while an update is being worked on
   return { store, ws };
 }

@@ -105,9 +105,9 @@ export function armedButton({ label, confirmLabel = "Confirm", onConfirm, varian
 }
 
 /** The sidebar toggle for the chat screens, shown at every width: takes the left side away for room (a phone: closes the drawer) and brings it back. Ctrl+\ does the same (app.js). */
-export const sidebarToggle = () => h("button", { class: "iconbtn sb-toggle", type: "button", "aria-label": "Hide or show the sidebar", title: "Hide or show the sidebar (Ctrl+\\)", onClick: () => document.dispatchEvent(new CustomEvent("byx:sidebar")) }, icon("sidebar", 19));
+export const sidebarToggle = () => h("button", { class: "iconbtn sb-toggle", type: "button", "data-sb-btn": "Hide or show the sidebar", "aria-label": "Hide or show the sidebar", title: "Hide or show the sidebar (Ctrl+\\)", onClick: () => document.dispatchEvent(new CustomEvent("byx:sidebar")) }, icon("sidebar", 19));
 /** The hamburger in every page header: opens the drawer on a phone, brings the sidebar back on a desktop (app.js listens for byx:sidebar). Hidden above 899px by .only-narrow unless the sidebar is folded. */
-export const menuButton = () => h("button", { class: "iconbtn only-narrow", type: "button", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("byx:sidebar")) }, icon("menu", 20));
+export const menuButton = () => h("button", { class: "iconbtn only-narrow", type: "button", "data-sb-btn": "Open sidebar", "aria-label": "Open sidebar", onClick: () => document.dispatchEvent(new CustomEvent("byx:sidebar")) }, icon("menu", 20));
 /**
  * The page header every screen shares. topbar(title, ...trailing): the menu button, the title, then anything trailing (a .grow spacer goes before them).
  * topbar({ title, sub, subTitle }, ...actions): the redesign's page header [.hd] (spec 5.6.16): title (16/600), optional sub line (subTitle: its tooltip), actions at the end, sticky with a hairline;
@@ -131,6 +131,23 @@ function paintBack(a, c) {
 }
 /** Bring every page header's back link up to date (pages are built once and kept). */
 export function refreshBackChat(root = document) { const c = backChat(); for (const a of root.querySelectorAll(".hd-backchat")) paintBack(a, c); }
+/**
+ * The update ring on the button that opens the sidebar (app.js: while the sidebar is folded, or the narrow window's drawer is closed, and a newer Byx Desktop is waiting). The ring
+ * itself is CSS on the app element (.app--ring-btn); this adds the words to the button's accessible name, and lets only the first visible one ring (a split view has
+ * several chat headers: ring-skip hides the others'). word: "version 2.3.0 is ready", or "" to take it all away. Headers are built once and kept, so app.js calls it after each draw.
+ */
+export function refreshUpdateRing(root = document, word = "") {
+  let first = true;
+  for (const b of root.querySelectorAll("[data-sb-btn]")) {
+    const shown = typeof b.getClientRects !== "function" || b.getClientRects().length > 0;
+    const on = !!word && shown && first;
+    if (on) first = false;
+    const base = b.getAttribute("data-sb-btn") || "";
+    const label = on ? base + ". What's new: " + word : base;
+    if (b.getAttribute("aria-label") !== label) b.setAttribute("aria-label", label);
+    b.classList.toggle("ring-skip", !!word && shown && !on);
+  }
+}
 export function topbar(title, ...trailing) {
   const rest = trailing.filter(Boolean);
   if (title && typeof title === "object" && !title.nodeType) {

@@ -74,3 +74,5 @@ A Server you link may offer extra pages. Byx Desktop shows them only for a Serve
 Ask Anthropic, or get advice from a qualified person. If you are not sure that your use is allowed, do not do it.
 
 "Claude" and "Anthropic" are trademarks of Anthropic, PBC. "GitHub" and "GitHub Copilot" are trademarks of GitHub, Inc. "OpenAI", "ChatGPT" and "Codex" are trademarks of OpenAI. They are used here only to describe what Byx works with.
+
+Byx Desktop reads its own release file on GitHub once at start and then at most every 6 hours while it is open, to see if a newer version exists. It adds nothing about you to that request (GitHub sees your IP address, as with any download), and you can turn it off in Settings > Updates.

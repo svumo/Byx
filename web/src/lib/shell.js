@@ -7,6 +7,9 @@
 //   window_control {action}             the title bar (ui/titleBar.js): minimize, toggle_maximize, close (to the tray) or drag; the window has no OS frame
 //   open_notify_settings                the OS's own notification settings (macOS System Settings › Notifications, Windows Settings › Notifications); an error elsewhere
 //   pick_folder              -> string | null   the OS's own folder dialog (Browse…): the chosen folder, null when cancelled
+//   update_status            -> { auto, version, notes, phase, percent, error }   what the shell knows about a newer version: local, no network request (lib/updateNotice.js)
+//   install_update                      "Download and install": no argument (the shell reads its own update channel again and decides); the shell asks the person first
+//   set_update_check {on}    -> bool   the automatic look for a newer version on or off (Settings › Updates); the saved value
 import { transportMode } from "./transport.js";
 
 /** @returns {{ invoke: (cmd: string, args?: Record<string, unknown>) => Promise<any> } | null} */
@@ -36,3 +39,11 @@ export const windowControl = (action) => call("window_control", { action }).then
 export const openNotifySettings = () => call("open_notify_settings").then(() => {});
 /** The chosen folder, "" when the dialog was cancelled. @returns {Promise<string>} */
 export const pickFolder = () => call("pick_folder").then((v) => (typeof v === "string" ? v : ""));
+/** What the shell knows about updates (lib/updateNotice.js cleans it). @returns {Promise<any>} */
+export const updateStatus = () => call("update_status");
+/** @returns {Promise<void>} */
+export const installUpdate = () => call("install_update").then(() => {});
+/** @param {boolean} on @returns {Promise<boolean>} */
+export const setUpdateCheck = (on) => call("set_update_check", { on: !!on }).then((v) => v === true);
+/** The update notice's view of the shell (lib/updateNotice.js). */
+export const updateShell = { has: hasShell, status: updateStatus, install: installUpdate, setAuto: setUpdateCheck };

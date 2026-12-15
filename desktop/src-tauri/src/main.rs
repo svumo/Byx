@@ -1,11 +1,11 @@
 // Byx Desktop's shell (spec section 4): the tray, the window with the bundled Web console, the supervised engine (engine.rs), the shell's own
-// engine connection for native notifications (notify.rs), updates when the person asks for them (update.rs) and the Linked Servers: device keys
+// engine connection for native notifications (notify.rs), updates (update.rs: an automatic look for a newer version, the banner's install and the tray's Check for updates) and the Linked Servers: device keys
 // in the OS keychain and access tokens (linked.rs). On Windows it is also the chats' BROWSER: a copy started with one address hands it to the
 // running shell, which opens it outside the engine's job object (policy::start_kind, on_second_launch).
 // Closing the window destroys the webview (the app stays in the tray, the engine and chats keep running); Quit stops the engine.
 // Hardening (spec 6): the window shows only the bundled console (navigation lock, no new windows), every IPC message passes the isolation app (desktop/isolation),
 // and it may call only the commands in policy::COMMANDS: open_external (a checked https link in the system browser), pick_folder (the OS's folder dialog)
-// and Settings' start at login and Quit.
+// and Settings' start at login and Quit, and the three update commands (update_status, install_update, set_update_check: no argument can name a version or an address).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod device;
 mod engine;
@@ -205,6 +205,27 @@ async fn pick_folder(window: tauri::WebviewWindow) -> Result<Option<String>, Str
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// What the shell knows about updates, for What's new and Settings > Updates (update.rs): the switch, the newer version found, the notes and what an install
+/// is doing. Local: it makes no network request.
+#[tauri::command]
+fn update_status(app: AppHandle) -> Result<serde_json::Value, String> {
+    app.try_state::<Arc<update::UpdateState>>().map(|s| s.status()).ok_or_else(|| "Updates are not available.".to_string())
+}
+
+/// The banner's "Download and install": takes no version or address (the shell reads the fixed update channel again and decides), answers at once, and refuses
+/// when there is nothing to install or an update is already in progress.
+#[tauri::command]
+fn install_update(app: AppHandle) -> Result<(), String> {
+    update::install_from_window(&app)
+}
+
+/// Settings > Updates' switch for the automatic check: saves it and answers the saved value.
+#[tauri::command]
+fn set_update_check(app: AppHandle, on: bool) -> Result<bool, String> {
+    let st = app.try_state::<Arc<update::UpdateState>>().ok_or_else(|| "Updates are not available.".to_string())?;
+    st.set_auto(on)
 }
 
 /// Opens a link in the system browser, after policy::external_url's check (https to a web site only). One of the window's commands (policy::COMMANDS).
@@ -436,7 +457,10 @@ fn main() {
             linked::server_link_status,
             linked::server_access_token,
             linked::server_reconfirm,
-            linked::server_unlink
+            linked::server_unlink,
+            update_status,
+            install_update,
+            set_update_check
         ])
         .setup(move |app| {
             // started with an address and no running copy to hand it to (the hand-off above did not exit): open it and stop before anything else
@@ -449,6 +473,8 @@ fn main() {
             // the Linked Servers' list sits beside the engine's data folder, not in it: the engine never reads it
             let links = Arc::new(linked::Linked::open(layout.root().to_path_buf()));
             app.manage(Arc::clone(&links));
+            // the update switch is saved beside it (update-check.json): the shell reads it before any window exists
+            app.manage(Arc::new(update::UpdateState::open(layout.root().to_path_buf())));
             let eng = Arc::new(engine::Engine::new(layout)?);
             app.manage(Arc::clone(&eng));
             let open = MenuItem::with_id(app, "open", "Open Byx", true, None::<&str>)?;
@@ -478,6 +504,8 @@ fn main() {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev { open_window(tray.app_handle()); }
                 })
                 .build(app)?;
+            // the automatic look for a newer version (not in a debug build): a first one 30 seconds after start, then when it is due (every 6 hours at most)
+            update::start_auto(app.handle());
             let h = app.handle().clone();
             // a debug build only: BYX_DESKTOP_DEMO_PORT shows the console over a fake server, with no engine of its own (README pictures; policy::demo_port). A release build has no such line.
             #[cfg(debug_assertions)]
