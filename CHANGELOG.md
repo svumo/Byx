@@ -5,7 +5,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ## [Unreleased]
 
 ### Added
-- New chat on a Linked Server shows that Server's own accounts, models and permission modes to pick before Start (remembered per Server on this device), and says "Waiting for <Server>…" while its list loads.
+- New chat on a Linked Server shows that Server's own accounts, models and permission modes to pick before Start (remembered per Server on this device). It always starts with the model the chip shows, even when you did not pick one. It says "Waiting for <Server>…" while the Server's list loads and "<Server> is not connected" when the connection dropped, and a long Server name is cut inside its chip instead of running off a phone screen.
 
 ## [2.1.1] - 2026-12-15
 

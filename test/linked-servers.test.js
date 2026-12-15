@@ -236,15 +236,18 @@ test("protocol levels and a dropped socket: a Server too new or too old says wha
   assert.deepEqual([list[0].status, M.statusText(list[0])], ["offline", "Version mismatch"]); assert.match(list[0].problem, /Update this app/);
   assert.match(M.startRefusal(list[0]), /Update this app/, "New chat there says the same");
   assert.equal(socks.length, 0, "no socket to a Server this app can't use, and its token is not asked for");
+  assert.equal(pr.session("byx").dropped(), false, "no socket was ever open: waiting for the first one is not a drop");
   answer = hello({ level: C + 1 }); store.retry("byx"); await new Promise((r) => setTimeout(r, 20));
   assert.equal(list[0].status, "connected"); assert.match(list[0].note, /newer version/); assert.equal(list[0].chats.length, 1);
+  const sess = pr.session("byx"); assert.deepEqual([sess.listed(), sess.dropped()], [true, false]);
   // the socket drops: reconnecting (the last copies kept), tried again after each wait, then offline until Retry
   socks.at(-1).emit("close", { code: 1006 }); await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual([list[0].status, list[0].chats.length], ["reconnecting", 1]);
+  assert.deepEqual([sess.listed(), sess.dropped()], [false, true], "the socket that was open went: not connected (New chat says so, not Waiting)");
   global.WebSocket = class { constructor() { throw new Error("no network"); } };
   for (let i = 0; i < L.RECONNECT_MS.length; i++) { assert.equal(timers.length, i + 1, "one wait at a time"); timers[i](); await new Promise((r) => setTimeout(r, 20)); }
   assert.equal(list[0].status, "offline", "given up after the waits: offline, no more timers"); assert.equal(timers.length, L.RECONNECT_MS.length);
-  assert.equal(list[0].chats[0].term, "t1", "the last copy stays");
+  assert.equal(list[0].chats[0].term, "t1", "the last copy stays"); assert.equal(sess.dropped(), true, "still not connected once given up");
   store.stop();
 });
 

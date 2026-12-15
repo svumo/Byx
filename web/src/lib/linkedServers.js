@@ -400,7 +400,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   /**
    * The socket to each connected Server and what it told: chats by terminal id, ssh hosts, projects. Kept while the Server is offline (the last copies).
    * @typedef {{ sock: WebSocket | null, open: boolean, connecting: Promise<void> | null, csrf: string, chats: Map<string, any>, ssh: string[], projects: string[],
-   *   tries: number, gaveUp: boolean, timer: any, rid: number, waits: Map<string, { done: (m: any) => void }>, problem: string,
+   *   tries: number, gaveUp: boolean, lost: boolean, timer: any, rid: number, waits: Map<string, { done: (m: any) => void }>, problem: string,
    *   terms: any[], accounts: any[], modes: string[], access: string, calls: Map<string, (m: any) => void>, archived: string[],
    *   pcolors: unknown[], pprojects: { name: string, path: string }[], colors: Record<string, string> }} Live
    * (problem: the socket's own hello refused this app's level; kept until Retry, so a refresh does not open a socket the Server refuses again;
@@ -415,7 +415,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   const idOf = (/** @type {string} */ origin) => { let id = ids.get(origin); if (!id) { id = machineId(origin, new Set(ids.values())); ids.set(origin, id); } return id; };
   const liveOf = (/** @type {string} */ origin) => {
     let l = lives.get(origin);
-    if (!l) { l = { sock: null, open: false, connecting: null, csrf: "", chats: new Map(), ssh: [], projects: [], tries: 0, gaveUp: false, timer: null, rid: 0, waits: new Map(), problem: "", terms: [], accounts: [], modes: [], access: "full", calls: new Map(), archived: [], pcolors: [], pprojects: [], colors: {} }; lives.set(origin, l); }
+    if (!l) { l = { sock: null, open: false, connecting: null, csrf: "", chats: new Map(), ssh: [], projects: [], tries: 0, gaveUp: false, lost: false, timer: null, rid: 0, waits: new Map(), problem: "", terms: [], accounts: [], modes: [], access: "full", calls: new Map(), archived: [], pcolors: [], pprojects: [], colors: {} }; lives.set(origin, l); }
     return l;
   };
   const machines = () => {
@@ -441,6 +441,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
   /** @param {string} origin @param {Live} l @param {WebSocket | null} sock */
   function closeLive(origin, l, sock) {
     if (sock && l.sock !== sock) return;
+    if (l.open) l.lost = true;      // it was connected and the socket went: "not connected" (session.dropped), not "still connecting"
     l.sock = null; l.open = false; l.csrf = "";
     failWaits(l, "Lost the connection to that Server before it answered. Check its chats before trying again: the chat may have been started.");
     for (const f of [...l.calls.values()]) f({ ok: false, error: "Lost the connection to that Server before it answered." }); l.calls.clear();
@@ -481,7 +482,7 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
     // each row's status, name and recency (lastActiveAt) are the ones its own sidebar draws. A state change does not touch the recency there, nor here.
     if (m.type === "v2_term_list" && Array.isArray(m.terminals)) {
       l.chats = chatsOf(l.terms);
-      if (!l.open) { l.open = true; l.tries = 0; l.gaveUp = false; }
+      if (!l.open) { l.open = true; l.tries = 0; l.gaveUp = false; l.lost = false; }
       send(); return;
     }
     if (m.type === "v2_term_status" || m.type === "v2_term_created" || m.type === "v2_term_snapshot") { l.chats = chatsOf(l.terms); send(); return; }      // one chat's whole summary
@@ -648,6 +649,8 @@ export function createLinkedProvider({ shell, hello = serverHello, now = () => D
       terms: () => { const l = lives.get(origin); return l ? l.terms : []; },
       /** That Server's v2_term_list has arrived on the open socket (an empty accounts() then means it listed none, not that it has not answered yet). */
       listed: () => !!cur(),
+      /** No socket to that Server now, after one was open or after it gave up (not just a first connection still being made: that is "waiting" for its list). */
+      dropped: () => { const l = lives.get(origin); return !!l && !cur() && !l.sock && (l.lost || l.gaveUp); },
       accounts: () => { const l = lives.get(origin); return l ? l.accounts : []; },
       modes: () => { const l = lives.get(origin); return l ? l.modes : []; },
       access: () => { const l = lives.get(origin); return l && l.access === "read" ? "read" : "full"; },

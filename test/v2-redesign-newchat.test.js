@@ -360,7 +360,7 @@ test("the New chat sources: lockup 46, the hero type token, no colour outside to
 });
 
 // A New chat whose Where is a connected Linked Server, with a session stub for that Server (lib/linkedServers.js session(id): listed(), accounts(), modes(), name)
-async function renderRemote(t, { listed = true, accounts = [{ name: "work" }, { name: "home" }], modes = ["default", "acceptEdits", "plan"], store = {} } = {}) {
+async function renderRemote(t, { listed = true, dropped = false, name = "Studio", accounts = [{ name: "work" }, { name: "home" }], modes = ["default", "acceptEdits", "plan"], store = {} } = {}) {
   withDom(t);
   const prevLoc = globalThis.location, prevLs = globalThis.localStorage, mem = { ...store };
   globalThis.location = { hash: "#/new" };
@@ -369,8 +369,8 @@ async function renderRemote(t, { listed = true, accounts = [{ name: "work" }, { 
   const T = await imp("lib/transport.js");
   T.configure({ baseUrl: "http://127.0.0.1:4321", headers: { "X-Byx-Launch": "k".repeat(40) } }); t.after(() => T.configure(null));
   const F = await imp("lib/firstRun.js"); F.forgetFolderPickedHere(); t.after(() => F.forgetFolderPickedHere());
-  const sess = { name: "Studio", state: { listed, accounts, modes }, listed: () => sess.state.listed, accounts: () => sess.state.accounts, modes: () => sess.state.modes };
-  const machine = { id: "studio", name: "Studio", status: "connected", level: 6, minLevel: 1, version: "1", features: [], problem: "", note: "", lastSeen: 1, sync: { mark: "off" }, sshHosts: [], projects: ["app"], colors: {}, chats: [], archived: [] };
+  const sess = { name, state: { listed, dropped, accounts, modes }, listed: () => sess.state.listed, dropped: () => sess.state.dropped, accounts: () => sess.state.accounts, modes: () => sess.state.modes };
+  const machine = { id: "studio", name, status: "connected", level: 6, minLevel: 1, version: "1", features: [], problem: "", note: "", lastSeen: 1, sync: { mark: "off" }, sshHosts: [], projects: ["app"], colors: {}, chats: [], archived: [] };
   const state = { route: { dest: "sessions", id: null, draft: true, project: "", on: "studio" }, projects: PROJECTS, sessions: [], conn: "open", switching: true, machines: [machine], termsLoaded: true, v2terms: [] };
   const { setMentionSource } = await imp("ui/mention.js"); setMentionSource({ ws: null, getState: () => state });
   const { createNewChat } = await imp("ui/newChat.js");
@@ -426,6 +426,7 @@ test("New chat on a Linked Server: Plan still sends the picks; one account is a 
   r.nc.el.querySelectorAll("[role=radio], .seg button").find((b) => /Plan/.test(text(b))).click();
   await r.start();
   assert.deepEqual([r.asks[0][1].account, r.asks[0][1].plan], ["solo", true]);
+  assert.ok(r.asks[0][1].model, "nothing was picked, and the model the chip shows is still sent: what is on screen is what starts");
 });
 
 test("New chat on a Linked Server: 'Waiting for <name>…' until its list arrives, then the real chips without leaving the page; an older Server that lists no accounts says so", async (t) => {
@@ -436,9 +437,31 @@ test("New chat on a Linked Server: 'Waiting for <name>…' until its list arrive
   r.nc.update(r.state);
   assert.ok(!r.chipOf(/Waiting for/), "replaced"); assert.ok(r.chipOf(/work/)); assert.ok(r.tagOf(/^Permissions/));
   const old = await renderRemote(t, { listed: true, accounts: [], modes: [] });
-  const why = old.chipOf(/did not list its accounts/); assert.ok(why, old.chips().join("|"));
-  assert.equal(text(why).trim(), "Studio did not list its accounts: the chat uses its default login and model"); assert.equal(why.tagName, "SPAN");
+  const why = old.chipOf(/default login and model/); assert.ok(why, old.chips().join("|"));
+  assert.equal(text(why).trim(), "Studio: default login and model", "a short label"); assert.equal(why.tagName, "SPAN");
+  assert.equal(why.getAttribute("title"), "Studio did not list its accounts: the chat uses its default login and model. An older Server does not say which accounts it has.", "the long sentence is the title");
   assert.ok(!old.tagOf(/^Permissions/));
+});
+
+test("New chat on a Linked Server: a dropped socket says '<name> is not connected' (Waiting is only for a Server still connecting), and the real chips come back with its list", async (t) => {
+  const r = await renderRemote(t, { listed: false, dropped: true, accounts: [] });
+  const gone = r.chipOf(/Studio is not connected/); assert.ok(gone, r.chips().join("|")); assert.equal(gone.tagName, "SPAN", "disabled");
+  assert.ok(!r.chipOf(/Waiting for/)); assert.ok(!r.tagOf(/^Permissions/));
+  r.sess.state.dropped = false; r.nc.update(r.state);
+  assert.ok(r.chipOf(/Waiting for Studio…/) && !r.chipOf(/is not connected/), "connecting again, no list yet: Waiting");
+  r.sess.state.listed = true; r.sess.state.accounts = [{ name: "work" }]; r.nc.update(r.state);
+  assert.ok(r.chipOf(/work/) && !r.chipOf(/Waiting for|is not connected/));
+});
+
+test("New chat on a Linked Server: its accounts get a neutral dot, not this computer's colour for a same-named account; a long Server name is cut inside its chip", async (t) => {
+  const { accountColor } = await imp("lib/group.js");
+  const r = await renderRemote(t, { name: "A-very-long-server-name-that-goes-on-and-on-and-on" });
+  const dotOf = (el) => el.querySelectorAll(".dot").map((d) => d.style.background);
+  const acct = r.chipOf(/work/); const d = dotOf(acct); assert.equal(d.length, 1); assert.ok(d[0] && d[0] !== accountColor("work"), "neutral: " + d);
+  acct.click(); const menuDots = document.body.querySelector(".menu").querySelectorAll(".dot").map((x) => x.style.background);
+  assert.equal(menuDots.length, 2); assert.ok(menuDots.every((c) => c === d[0]), "one neutral dot for every account in the menu: " + menuDots);
+  const wait = await renderRemote(t, { listed: false, accounts: [], name: "A-very-long-server-name-that-goes-on-and-on-and-on" });
+  const note = wait.chipOf(/Waiting for/); assert.ok(note.querySelector(".chip-t"), "the text sits in the cut-off span, so the row cannot grow wider than the screen");
 });
 
 test("New chat on This computer is unchanged when a Linked Server exists (its chips are not the Server's)", async (t) => {

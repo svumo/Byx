@@ -155,17 +155,25 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     const model = termModel(k, saved.model), permission = remoteModes(sess, account, "").some((m) => m.value === saved.permission) ? saved.permission : "default";
     return { names, account, kind: k, model, permission };
   }
+  // A Server's accounts get a neutral dot: this computer's colour for a same-named account would suggest the same login
+  const SERVER_DOT = "var(--tx3)";
+  // A one-line note in the chip row (disabled): the text is cut with an ellipsis, never wider than the row; the full words are the title
+  const noteChip = (text, title) => chip({ label: [h("span", { class: "chip-t" }, text)], title, disabled: true });
   function drawRemoteChips(c) {
     const m = machineOf(getState().machines, where), name = m ? m.name : "the Server", sess = sessionOf(where), p = remotePicks(sess);
     const seg = segmented({ options: [{ value: "agent", label: "Agent" }, { value: "plan", label: "Plan" }], value: mode, onChange: (v) => { mode = v; } }), grow = h("span", { class: "grow" });
-    if (!sess || !sess.listed()) { put(c, seg, grow, chip({ label: ["Waiting for " + name + "…"], title: name + " has not sent its accounts yet.", disabled: true })); return; }
-    if (!p) { put(c, seg, grow, chip({ label: [name + " did not list its accounts: the chat uses its default login and model"], title: "An older Server does not say which accounts it has.", disabled: true })); return; }
+    if (!sess || !sess.listed()) {      // not connected (its socket dropped) says so; Waiting is only for a Server that is connecting and has not sent its list yet
+      if (!sess || sess.dropped()) { put(c, seg, grow, noteChip(name + " is not connected", name + " is not connected. Its accounts show once it is back; the chat cannot start on it until then.")); return; }
+      put(c, seg, grow, noteChip("Waiting for " + name + "…", name + " has not sent its accounts yet."));
+      return;
+    }
+    if (!p) { put(c, seg, grow, noteChip(name + ": default login and model", name + " did not list its accounts: the chat uses its default login and model. An older Server does not say which accounts it has.")); return; }
     put(c, seg, grow,
       chip({ label: [labelOf(p.kind, p.model), " ", icon("chevron", 12)], title: "Model", onClick: (e) => menu(e.currentTarget, modelsFor(p.kind).map((x) => ({ label: x[1], value: x[0], selected: x[0] === p.model })), (it) => { remoteSave(where, { model: it.value }); redraw(); }) }),
       p.names.length > 1
-        ? chip({ label: [p.account, " ", icon("chevron", 12)], dot: accountColor(p.account), title: "The login on " + name + " for this chat. It stays fixed for the whole chat.",
-          onClick: (e) => menu(e.currentTarget, p.names.map((n) => ({ label: n, dot: accountColor(n), selected: n === p.account, value: n })), (it) => { remoteSave(where, { account: it.value }); redraw(); }) })
-        : chip({ label: [p.account], dot: accountColor(p.account), title: "The login on " + name + " for this chat." }));
+        ? chip({ label: [p.account, " ", icon("chevron", 12)], dot: SERVER_DOT, title: "The login on " + name + " for this chat. It stays fixed for the whole chat.",
+          onClick: (e) => menu(e.currentTarget, p.names.map((n) => ({ label: n, dot: SERVER_DOT, selected: n === p.account, value: n })), (it) => { remoteSave(where, { account: it.value }); redraw(); }) })
+        : chip({ label: [p.account], dot: SERVER_DOT, title: "The login on " + name + " for this chat." }));
   }
   function remotePermMenu(anchor, sess, p) {
     menu(anchor, [{ title: "Start new chats on " + sess.name + " in" }, ...remoteModes(sess, p.account, p.permission)], (it) => { remoteSave(where, { permission: it.value }); redraw(); });
@@ -201,14 +209,14 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
     const m = st.switching && where !== LOCAL_ID ? machineOf(st.machines, where) : null;
     if (!m) where = LOCAL_ID;      // a Server that went away: back to This computer
     if (!mc.menu) return tag(mc.label, { title: "Where the chat runs." });
-    return tag(m ? m.name : mc.label, { title: "Where the chat runs.",
+    return tag(h("span", { class: "tag-l" }, m ? m.name : mc.label), { title: "Where the chat runs.",      // tag-l: a long Server name is cut with … inside its tag, never wider than the row
       onClick: (e) => menu(e.currentTarget, [{ title: "Where the chat runs" }, ...whereOptions(getState().machines).map((o) => (o.ok ? { label: o.name, value: o.id, hint: o.hint, selected: o.id === where } : { note: o.name + " · " + o.hint }))],
         (it) => { if (it.value !== where) remoteProject = ""; where = it.value; flash("", ""); redraw(); }) });
   }
   // The folder on a Linked Server: its home folder or one of the projects it lists (names only; the Server turns a name into its own path)
   function remoteFolderChip(m) {
     if (remoteProject && !m.projects.includes(remoteProject)) remoteProject = "";
-    return tag("Folder: " + (remoteProject || "Home folder"), { title: "The folder on " + m.name + " the chat runs in",
+    return tag(h("span", { class: "tag-l" }, "Folder: " + (remoteProject || "Home folder")), { title: "The folder on " + m.name + " the chat runs in",
       onClick: (e) => menu(e.currentTarget, [{ title: "Folder on " + m.name }, { label: "Home folder", value: "~", selected: !remoteProject }, ...m.projects.map((p) => ({ label: p, value: p, selected: p === remoteProject }))],
         (it) => { remoteProject = it.value === "~" ? "" : it.value; redraw(); }) });
   }
@@ -247,7 +255,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
       if (st.conn !== "open" && tracker.abort()) ended("Lost the connection before the server answered. Check the sidebar before trying again: the chat may have been started.");
       const rows = pickUpChats(chatsOf(st), { projects: st.projects });
       const rsess = where !== LOCAL_ID ? sessionOf(where) : null, rp = remotePicks(rsess);      // a Linked Server's list arriving (or its accounts changing) redraws the chips
-      const rsig = rsess ? (rsess.listed() ? "1" : "0") + ":" + remoteNames(rsess).join(",") + ":" + rsess.modes().join(",") + ":" + (rp ? rp.account + "/" + rp.model + "/" + rp.permission : "") : "";
+      const rsig = rsess ? (rsess.listed() ? "1" : rsess.dropped() ? "x" : "0") + ":" + remoteNames(rsess).join(",") + ":" + rsess.modes().join(",") + ":" + (rp ? rp.account + "/" + rp.model + "/" + rp.permission : "") : "";
       const sig = [key, project, account, mode, modelId(), rsig, startableAccounts().length, st.projects.length, folderNeeded(transportMode(), store()), where, remoteProject, st.switching ? (st.machines || []).map((m) => m.id + ":" + m.name + ":" + m.status + ":" + m.projects.length).join(",") : "",
         firstRunNow(st), rows.map((r) => r.id + ":" + r.status + ":" + r.title + ":" + r.sub).join(",")].join("|");
       if (firstRun && sig !== lastSig) firstRun.redraw();      // the accounts row follows the account table; the cards turn into the short list once there is a chat
