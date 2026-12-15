@@ -252,3 +252,52 @@ test("quick start form on a Linked Server: the Server's own account, model and p
   assert.ok(p2.el.querySelectorAll(".pkb").every((b) => !b.disabled), "and going Server then This computer turns them back on");
   assert.ok(!/Waiting for|did not list/.test(gate.visibleText(p2.el)));
 });
+
+test("quick start form: a Space picker only when a Space exists; the chat that started goes into it, after the start worked (this computer by its id, a Linked Server by Server/id)", async (t) => {
+  const sent = [], { pop, anchor, bus, Q, opts } = await openPop(t, { sent });
+  const state = { projects: PROJECTS, termModes: ["plan", "acceptEdits", "default"], switching: false, machines: [], sidebar: {} }, layout = [];
+  const setLayout = (p) => { layout.push(p); state.sidebar = { ...state.sidebar, ...p }; };
+  const open = (extra = {}) => { Q.closeQuickNew(); const p = Q.openAttachPopover(anchor, { ...opts, getState: () => state, setLayout, ...extra }); p.el.querySelector(".tp-new").click(); return p; };
+  const pk = (p, label) => p.el.querySelectorAll(".pkb").find((b) => b.getAttribute("aria-label").startsWith(label + ":"));
+  const choose = (p, label, value) => { pk(p, label).click(); document.body.querySelector(".menu").querySelector('[data-value="' + value + '"]').click(); };
+  let p = open();
+  assert.equal(pk(p, "Space"), undefined, "no Space, no picker");
+
+  state.sidebar = { spaces: ["s\ta\tWork", "s\tb\tHome"] };
+  p = open();
+  assert.ok(pk(p, "Space").getAttribute("aria-label").includes("No space"), "none by default");
+  pk(p, "Space").click();
+  assert.deepEqual(document.body.querySelector(".menu").querySelectorAll("[role=option]").map((b) => b.getAttribute("data-value")), ["", "a", "b"]);
+  pk(p, "Space").click();
+  choose(p, "Space", "a");
+  p.el.querySelectorAll(".tp-acts button")[1].click();
+  assert.equal(sent.length, 1); assert.deepEqual(layout, [], "nothing is saved before the chat has started");
+  bus.emit("v2_term_created", { type: "v2_term_created", rid: sent[0].rid, terminal: { id: "t9" } });
+  assert.deepEqual(layout, [{ spaces: ["s\ta\tWork", "s\tb\tHome", "c\tt9\ta"] }]);
+
+  p = open(); choose(p, "Space", "b");
+  p.el.querySelectorAll(".tp-acts button")[1].click();
+  bus.emit("v2_term_error", { type: "v2_term_error", rid: sent[1].rid, error: "no" });
+  assert.equal(layout.length, 1, "a failed start saves nothing");
+
+  p = open();
+  p.el.querySelectorAll(".tp-acts button")[1].click();
+  bus.emit("v2_term_created", { type: "v2_term_created", rid: sent[2].rid, terminal: { id: "t3" } });
+  assert.equal(layout.length, 1, "no Space chosen, nothing saved");
+
+  // on a Linked Server
+  const machine = { id: "studio", name: "Studio", baseUrl: "https://studio.example.ts.net", status: "connected", level: 6, minLevel: 1, version: "1", features: [], problem: "", note: "", lastSeen: 1, sync: { mark: "off" }, sshHosts: [], projects: [], colors: {}, chats: [], archived: [] };
+  Object.assign(state, { switching: true, machines: [machine] });
+  const sess = { name: "Studio", listed: () => true, dropped: () => false, accounts: () => [{ name: "work" }], modes: () => ["default"], on: () => () => {} };
+  const answers = [{ ok: true, id: "studio~t1" }, { ok: false, error: "nope" }], asks = [];
+  const remoteStart = async (id, ask) => { asks.push(id); return answers.shift(); };
+  const far = () => open({ remoteStart, sessionOf: (id) => (id === "studio" ? sess : null) });
+  p = far(); choose(p, "Where", "studio"); choose(p, "Space", "a");
+  p.el.querySelectorAll(".tp-acts button")[1].click(); await new Promise((r) => setTimeout(r, 0));
+  assert.equal(asks.length, 1);
+  assert.deepEqual(layout.at(-1), { spaces: ["s\ta\tWork", "s\tb\tHome", "c\tt9\ta", "c\tstudio/t1\ta"] });
+  const n = layout.length;
+  p = far(); choose(p, "Where", "studio"); choose(p, "Space", "a");
+  p.el.querySelectorAll(".tp-acts button")[1].click(); await new Promise((r) => setTimeout(r, 0));
+  assert.equal(asks.length, 2); assert.equal(layout.length, n, "a Server start that failed saves nothing");
+});

@@ -119,7 +119,7 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   // A chat on a Linked Server: sent over that Server's own socket (lib/linkedServers.js), in its home folder or one of its projects, with the account, model and permission
   // mode picked from that Server's own lists (this computer's accounts are not that Server's; the picks are remembered per Server on this device). The same words as a start on one of its ssh hosts when it can't.
   function startRemote(st, { text, images, name }) {
-    const m = st.switching ? machineOf(st.machines, where) : null, no = m || !heldNow() ? startRefusal(m, "", !!remoteStart) : HELD_WHY;      // a link's Server that is off, offline or not listed yet: the same words as an offline one
+    const m = st.switching ? machineOf(st.machines, where) : null, no = m || !heldNow() ? startRefusal(m, "", !!remoteStart) : heldWhy(st);      // a link's Server that is off, offline or not listed yet: the same words as an offline one
     if (no || !m || !remoteStart) { flash("err", no || "That Server can't start chats."); return; }
     settling = true; composer.setBusy(true); flash("", "Starting on " + m.name + "…");
     const intoSpace = spaceNow(st);
@@ -161,23 +161,24 @@ export function createNewChat({ ws, bus, getState, nav, noteFor, remoteStart = n
   // A Linked Server's choices (lib/remoteChoices.js): its own accounts (all Claude logins, never looked up in this computer's table), the models for them and its modes, held to
   // what its v2_term_list says now. Picks are remembered per Server (by its address) on this device. The same words and rules as the split view's quick start form.
   const remoteNow = (st) => { const m = st.switching && where !== LOCAL_ID ? machineOf(st.machines, where) : null; return { m, c: m ? remoteChoices({ machine: m, sess: sessionOf(where) }) : null }; };
-  // The Server the link named is not in the machine list (Server switching off, its list not here yet): Where stays on it, with the plain "not connected" state (no name to show: it is not listed)
-  const HELD_NOTE = "That Server is not connected", HELD_WHY = "That Server is not connected, so a chat can't start there.";
+  // The Server the link named is not in the machine list: Where stays on it (no name to show: it is not listed). With Server switching off the note says so; with it on (its list not here yet) it is the plain "not connected" state
+  const heldNote = (st) => (st.switching ? "That Server is not connected" : "Server switching is off");
+  const heldWhy = (st) => (st.switching ? "That Server is not connected, so a chat can't start there." : "Server switching is off, so a chat can't start there.");
   const UNLINKED_NOTE = "That Server is no longer linked, so this chat starts on This computer in the default folder.";
   const heldNow = () => !!linkOn && where === linkOn;
   // After the link is read, and each time the Servers change: a Server that is no longer linked at all (switching on, its list loaded, it is not in it) sends the chat to This computer in the default folder, and the screen says so
   function settleLink(st) {
     if (!heldNow() || !st.switching || st.machinesLoaded === false || machineOf(st.machines, linkOn)) return;
-    where = LOCAL_ID; remoteProject = ""; project = ""; ls.set("byx.v2.project", ""); linkOn = ""; unlinkedNote = UNLINKED_NOTE;
+    where = LOCAL_ID; remoteProject = ""; project = ""; linkOn = ""; unlinkedNote = UNLINKED_NOTE;      // this screen's folder only: the folder saved from the last visit (byx.v2.project) is left alone
   }
   // A Server's accounts get a neutral dot: this computer's colour for a same-named account would suggest the same login
   const SERVER_DOT = "var(--tx3)";
   // A one-line note in the chip row (disabled): the text is cut with an ellipsis, never wider than the row; the full words are the title
   const noteChip = (text, title) => chip({ label: [h("span", { class: "chip-t" }, text)], title, disabled: true });
   function drawRemoteChips(c) {
-    const { m, c: p } = remoteNow(getState());      // the Server is in the machine list: the Where chip sends the console back to This computer when it is not
+    const st = getState(), { m, c: p } = remoteNow(st);      // the Server is in the machine list: the Where chip sends the console back to This computer when it is not
     const seg = segmented({ options: [{ value: "agent", label: "Agent" }, { value: "plan", label: "Plan" }], value: mode, onChange: (v) => { mode = v; } }), grow = h("span", { class: "grow" });
-    if (!p) { put(c, seg, grow, heldNow() ? noteChip(HELD_NOTE, HELD_WHY) : null); return; }
+    if (!p) { put(c, seg, grow, heldNow() ? noteChip(heldNote(st), heldWhy(st)) : null); return; }
     if (p.state !== "ready") { const n = remoteNote(p); put(c, seg, grow, noteChip(n.text, n.title)); return; }      // Waiting is only for a Server that is connecting; a dropped one says so
     put(c, seg, grow,
       chip({ label: [labelOf(p.kind, p.model), " ", icon("chevron", 12)], title: "Model", onClick: (e) => menu(e.currentTarget, modelsFor(p.kind).map((x) => ({ label: x[1], value: x[0], selected: x[0] === p.model })), (it) => { remoteSave(m.baseUrl, { model: it.value }); redraw(); }) }),

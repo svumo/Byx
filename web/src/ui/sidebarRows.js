@@ -11,6 +11,7 @@ import { menu, modal, button } from "../components.js";
 import { markPreview, dropPreview } from "../lib/preview.js";
 import { chatDot } from "../lib/projColor.js";
 import { isTermId } from "../lib/termData.js";
+import { folderIssue } from "../lib/newChatModels.js";
 import { setDragChat } from "../lib/dragChat.js";
 import { locTag } from "./remoteChat.js";
 import { openProjectPicker } from "./projectPicker.js";
@@ -67,8 +68,10 @@ export function createSidebarRows(sb) {
     const store = sb.store.get(), r = store.route || {}, cur = r.dest === "sessions" ? r.id : "", inPreview = previewOf(store.mux, cur) === s.id;
     const key = termKey(s.id), archived = (sb.layout().archived || []).includes(key), busy = st === "running" || st === "needs";
     const sid = s.sid || s.id;
-    // New chat: in this chat's project folder and in its Space when it has one. A chat on a Linked Server starts on that Server, in its project of that name (its folders are its own).
-    const here = !s.loc && isTermId(s.id) ? sessionProject(s, store.projects || []) : null, folder = s.loc ? s.project || "" : here && here.path ? here.path : "", inSpace = spaceOf(sb.layout().spaces || [], chatKey(s));
+    // New chat: in this chat's project folder and in its Space when it has one. A chat that is in no listed project (under Other folders, an Earlier chat) keeps its own folder when the server would start a chat there (folderIssue), else it starts in the default folder.
+    // A chat on a Linked Server starts on that Server, in its project of that name (its folders are its own).
+    const projects = store.projects || [], here = s.loc ? null : sessionProject(s, projects), own = !s.loc && s.cwd && !folderIssue(s.cwd, projects) ? s.cwd : "";
+    const folder = s.loc ? s.project || "" : here && here.path ? here.path : own, inSpace = spaceOf(sb.layout().spaces || [], chatKey(s));
     menu(anchor, [
       { label: "New chat", value: "new" },
       { label: "Open beside", value: "beside", disabled: inSplit || cur === s.id, hint: inSplit ? "Already open" : cur === s.id ? "On screen" : "" },

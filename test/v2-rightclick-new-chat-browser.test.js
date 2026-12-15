@@ -98,7 +98,11 @@ const openMenu = async (p, sel, txt = "") => {
   }
   assert.fail("a menu opened on " + sel + " " + txt);
 };
-const pick = async (p, label) => { const a = await p.ev(menuAt(label)); assert.ok(a, "menu item " + label); await p.click(a, 500); };
+// The item is waited for (a submenu opens just after the item above it is pressed) and pressed with no fixed pause after it: what each caller expects next
+// (the hash, the chip, the saved Spaces) is waited for by hashIs, chipIs and savedHas.
+const pick = async (p, label) => { const a = await p.waitFor(menuAt(label), 5000); assert.ok(a, "menu item " + label); await p.click(a, 0); };
+/** Wait for the address to match re (its decoded form), then check it. */
+const hashIs = async (p, re, why) => { await p.waitFor("new RegExp(" + JSON.stringify(re.source) + ", " + JSON.stringify(re.flags) + ").test(decodeURIComponent(location.hash))", 5000); assert.match(await p.hash(), re, why); };
 /** Type a first message and press Send. -> the hash and the saved Spaces once it has answered (or the error showing) */
 async function send(p, text) {
   await p.click(await p.ev(at(".composer textarea")));
@@ -130,9 +134,11 @@ const workChat = async (p, id) => {
 };
 /** Poll the saved Spaces for an entry (the save follows the answer by a moment). */
 const savedHas = (p, entry) => p.waitFor(SAVED + ".includes(" + JSON.stringify(entry) + ")", 5000);
-const chooseFolder = async (p, name) => { assert.ok(await p.waitFor(SHEET), "the folder sheet is open"); await p.click(await p.ev(at(".fpr", name))); await p.click(await p.ev(at("button", "Use " + name)), 500); };
-const chooseSpace = async (p, label) => { await p.click(await p.ev(at(".hero-ctx button", "Space:"))); await pick(p, label); };
+const chooseFolder = async (p, name) => { assert.ok(await p.waitFor(SHEET), "the folder sheet is open"); await p.click(await p.ev(at(".fpr", name))); await p.click(await p.ev(at("button", "Use " + name)), 0); assert.ok(await p.waitFor("!(" + SHEET + ")", 5000), "the folder sheet closed"); };
 const spaceChip = async (p) => (await p.ev(CHIPS)).find((c) => c.startsWith("Space:"));
+/** Wait for the Space chip to read want, then check it. */
+const chipIs = async (p, want, why) => { await p.waitFor("(" + CHIPS + ").includes(" + JSON.stringify(want) + ")", 5000); assert.equal(await spaceChip(p), want, why); };
+const chooseSpace = async (p, label) => { await p.click(await p.ev(at(".hero-ctx button", "Space:")), 0); await pick(p, label); await chipIs(p, label === "No space" ? "Space: none" : "Space: " + label); };
 
 test("every right-click menu starts with New chat: a chat, a project, a Space and each section heading", { skip: SKIP, timeout: 120000 }, async () => {
   const p = await page("#/sessions/t6");
@@ -151,11 +157,11 @@ test("every right-click menu starts with New chat: a chat, a project, a Space an
     assert.ok(await p.ev(MENU_IN_VIEW), "the menu is on screen");
     // the old entries still work
     await pick(p, "Collapse all");
-    assert.ok((await p.ev("[...document.querySelectorAll('.sb-sec .sec-toggle')].map((x) => x.getAttribute('aria-expanded'))")).every((v) => v === "false"), "Collapse all folds every section");
+    assert.ok(await p.waitFor("(" + "[...document.querySelectorAll('.sb-sec .sec-toggle')].map((x) => x.getAttribute('aria-expanded'))" + ").every((v) => v === 'false')", 5000), "Collapse all folds every section");
     await openMenu(p, ".sb-sec--recent .sec-title"); await pick(p, "Expand all");
-    assert.ok((await p.ev("[...document.querySelectorAll('.sb-sec .sec-toggle')].map((x) => x.getAttribute('aria-expanded'))")).every((v) => v === "true"), "Expand all opens them");
+    assert.ok(await p.waitFor("(" + "[...document.querySelectorAll('.sb-sec .sec-toggle')].map((x) => x.getAttribute('aria-expanded'))" + ").every((v) => v === 'true')", 5000), "Expand all opens them");
     await openMenu(p, ".sb-sec--recent .sec-title"); await pick(p, "New chat");
-    assert.match(await p.hash(), /^#\/new\?fresh=[^&]+$/, "a section heading's New chat is a fresh one");
+    await hashIs(p, /^#\/new\?fresh=[^&]+$/, "a section heading's New chat is a fresh one");
   } finally { await p.close(); }
 });
 
@@ -163,16 +169,16 @@ test("Space > New chat opens the folder list at once, and the chat lands in that
   const p = await page("#/sessions/t6");
   try {
     await openMenu(p, ".ph--space .ph-t", "Work"); await pick(p, "New chat");
-    assert.match(await p.hash(), /^#\/new\?fresh=[^&]+&space=a$/);
+    await hashIs(p, /^#\/new\?fresh=[^&]+&space=a$/);
     await chooseFolder(p, "byx");
     assert.ok(!(await p.ev(SHEET)), "the sheet closed");
-    assert.equal(await spaceChip(p), "Space: Work");
+    await chipIs(p, "Space: Work");
     // a start that is refused: nothing saved, the screen and the text stay, the Space stays chosen
     const before = await p.ev(SAVED);
     const bad = await send(p, "FAILME please");
     assert.ok(bad.hash.startsWith("#/new"), "still on New chat: " + bad.hash); assert.ok(bad.msg.length > 12, "the refusal shows: " + bad.msg);
     assert.deepEqual(bad.spaces, before, "a failed start saves nothing");
-    assert.equal(await spaceChip(p), "Space: Work");
+    await chipIs(p, "Space: Work");
     // the retry works from the same screen
     await p.ev("document.querySelector('.composer textarea').value = ''");
     const ok = await send(p, "from the Work space");
@@ -190,11 +196,11 @@ test("a Space picked on one visit does not follow the next: the link's Space is 
   try {
     // (1) a project's New chat, Work chosen on the chip, started; the project's New chat again reads none and saves nothing
     await openMenu(p, ".sb-block--projects .ph .ph-t", "byx"); await pick(p, "New chat");
-    assert.match(await p.hash(), /^#\/new\?project=/); assert.equal(await spaceChip(p), "Space: none");
+    await hashIs(p, /^#\/new\?project=/); await chipIs(p, "Space: none");
     await chooseSpace(p, "Work");
     const first = await send(p, "into Work by the chip"); assert.ok(first.hash.startsWith("#/sessions/"), first.hash);
     await openMenu(p, ".sb-block--projects .ph .ph-t", "byx"); await pick(p, "New chat");
-    assert.equal(await spaceChip(p), "Space: none", "the second visit by the same link reads the link, which has no Space");
+    await chipIs(p, "Space: none", "the second visit by the same link reads the link, which has no Space");
     const second = await send(p, "no Space asked for"); const id2 = (second.hash.match(/^#\/sessions\/([^?]+)/) || [])[1];
     assert.ok(id2 && !second.spaces.some((x) => x.startsWith("c|" + id2 + "|")), "the second chat is in no Space: " + second.spaces);
   } finally { await p.close(); }
@@ -203,11 +209,11 @@ test("a Space picked on one visit does not follow the next: the link's Space is 
     // (2) the reverse: a chat in Work > New chat, No space on the chip, leave, the same chat > New chat again
     const p = q;
     await workChat(p, "t4"); await pick(p, "New chat");
-    assert.match(await p.hash(), /&space=a$/, "t4 is in Work"); assert.equal(await spaceChip(p), "Space: Work");
-    await chooseSpace(p, "No space"); assert.equal(await spaceChip(p), "Space: none");
+    await hashIs(p, /&space=a$/, "t4 is in Work"); await chipIs(p, "Space: Work");
+    await chooseSpace(p, "No space"); await chipIs(p, "Space: none");
     await p.goto("#/sessions/t6");
     await workChat(p, "t4"); await pick(p, "New chat");
-    assert.match(await p.hash(), /&space=a$/); assert.equal(await spaceChip(p), "Space: Work", "the link says Work, so the chip says Work");
+    await hashIs(p, /&space=a$/); await chipIs(p, "Space: Work", "the link says Work, so the chip says Work");
   } finally { await q.close(); }
 });
 
@@ -216,11 +222,11 @@ test("New chat screen: the Space chip needs a Space; an unknown or deleted Space
   try { assert.ok(!(await spaceChip(none)), "no Spaces, no chip: " + (await none.ev(CHIPS))); } finally { await none.close(); }
   const p = await page("#/new?space=nope");
   try {
-    assert.equal(await spaceChip(p), "Space: none", "an unknown Space is ignored"); assert.ok(!(await p.ev(SHEET)), "and does not open the folder sheet");
-    await p.goto("#/new?fresh=k1&space=b"); assert.equal(await spaceChip(p), "Space: Home");
+    await chipIs(p, "Space: none", "an unknown Space is ignored"); assert.ok(!(await p.ev(SHEET)), "and does not open the folder sheet");
+    await p.goto("#/new?fresh=k1&space=b"); await chipIs(p, "Space: Home");
     await p.esc(); await p.click(await p.ev(at(".hero-ctx button", "Space:")));
     assert.deepEqual(await p.menuItems(), ["No space", "Work", "Home"]);
-    await pick(p, "Work"); assert.equal(await spaceChip(p), "Space: Work");
+    await pick(p, "Work"); await chipIs(p, "Space: Work");
   } finally { await p.close(); }
 });
 
@@ -254,7 +260,7 @@ test("keyboard, mouse and a phone-wide window: the menu opens from the Space's n
     assert.deepEqual(await p.menuItems(), ["New chat", "Rename", "Delete"]);
     assert.ok(await p.waitFor("document.activeElement && document.activeElement.textContent === 'New chat'", 3000), "the first item has the focus: " + (await p.ev("document.activeElement && document.activeElement.textContent")));
     await p.key("Enter", { code: "Enter", vk: 13, text: "\r" });
-    assert.match(await p.hash(), /^#\/new\?fresh=[^&]+&space=a$/); assert.ok(await p.waitFor(SHEET), "the folder sheet opens");
+    await hashIs(p, /^#\/new\?fresh=[^&]+&space=a$/); assert.ok(await p.waitFor(SHEET), "the folder sheet opens");
   } finally { await p.close(); }
   const d = await page("#/sessions/t6");
   try {
@@ -267,7 +273,7 @@ test("keyboard, mouse and a phone-wide window: the menu opens from the Space's n
     await d.click(await d.ev(CENTRE(DOTS)), 300);
     assert.deepEqual(await d.menuItems(), ["New chat", "Rename", "Delete"]);
     await pick(d, "New chat");
-    assert.match(await d.hash(), /^#\/new\?fresh=[^&]+&space=a$/); assert.ok(await d.waitFor(SHEET), "the folder sheet opens");
+    await hashIs(d, /^#\/new\?fresh=[^&]+&space=a$/); assert.ok(await d.waitFor(SHEET), "the folder sheet opens");
   } finally { await d.close(); }
   const m = await page("#/sessions/t6", 390, 844);
   try {
@@ -278,7 +284,7 @@ test("keyboard, mouse and a phone-wide window: the menu opens from the Space's n
     assert.ok(dots.h >= 40, "a tap target: " + dots.h + " px");
     await m.click(dots); assert.deepEqual(await m.menuItems(), ["New chat", "Rename", "Delete"]); assert.ok(await m.ev(MENU_IN_VIEW), "the menu is inside the phone's window");
     await pick(m, "New chat");
-    assert.match(await m.hash(), /&space=a$/); assert.ok(await m.waitFor(SHEET), "the folder sheet opens on a phone too");
+    await hashIs(m, /&space=a$/); assert.ok(await m.waitFor(SHEET), "the folder sheet opens on a phone too");
   } finally { await m.close(); }
 });
 
@@ -290,10 +296,11 @@ test("a chat on a Linked Server: its New chat starts on that Server, in its Spac
     const row = await p.ev("(() => { const e = [...document.querySelectorAll('.sidebar .srow')].find((x) => (x.getAttribute('href') || '').startsWith('#/sessions/studio~') && x.getClientRects().length); if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: Math.round(r.left + 40), y: Math.round(r.top + r.height / 2), href: e.getAttribute('href') }; })()");
     assert.ok(row, "Studio's chats are in the sidebar");
     await p.rclick(row); await pick(p, "Move to space"); await pick(p, "Work");
+    await p.waitFor(SAVED + ".some((x) => x.startsWith('c|studio/') && x.endsWith('|a'))", 5000);
     assert.ok((await p.ev(SAVED)).some((x) => x.startsWith("c|studio/") && x.endsWith("|a")), "the Linked Server chat is in Work, saved as Server/id: " + (await p.ev(SAVED)));
     const again = await p.ev("(() => { const e = [...document.querySelectorAll('.sidebar .srow')].find((x) => x.getAttribute('href') === " + JSON.stringify(row.href) + " && x.getClientRects().length); e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: Math.round(r.left + 40), y: Math.round(r.top + r.height / 2) }; })()");
     await p.rclick(again); await pick(p, "New chat");
-    assert.match(await p.hash(), /^#\/new\?(fresh=[^&]+|project=[^&]+)&on=studio&space=a$/, "on the Server, with the Space");
+    await hashIs(p, /^#\/new\?(fresh=[^&]+|project=[^&]+)&on=studio&space=a$/, "on the Server, with the Space");
     const chips = await p.ev(CHIPS);
     assert.equal(chips[0], "Studio", "the chat will start on Studio: " + chips); assert.ok(chips.includes("Space: Work"), chips.join(" | "));
     assert.ok(!(await p.ev(SHEET)), "no folder sheet of this computer: a Linked Server has its own folders");

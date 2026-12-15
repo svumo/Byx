@@ -489,3 +489,16 @@ test("New chat menus: a chat's menu starts with New chat in that chat's folder a
     assert.deepEqual(nc.calls, [["/w/demo-app", { space: "a" }], ["/w/notes", {}], ["", { space: "a", on: "studio" }], ["api", { on: "studio" }]]);
   } finally { r.bits.restore(); restore(); }
 });
+
+test("New chat menus: a chat that is in no listed project keeps its own folder when the server would start a chat there, else it starts in the default folder", async () => {
+  const restore = dom.install(), nc = newChatCalls();
+  const sessions = [chat(1), chat(7, { project: "ghost", cwd: "/w/demo-app/wt" }), chat(8, { cwd: "/elsewhere/x" }), chat(9, { project: "ghost", cwd: "/elsewhere/ghost" })];
+  const r = await build(baseState({ sessions, sidebar: { collapsed: [], order: [] }, newChat: nc.f }));
+  try {
+    const rightClick = (name) => rowNamed(r.el, name).dispatchEvent(dom.makeEvent("contextmenu"));
+    rightClick("Chat 7"); click(menuItem("New chat"));
+    rightClick("Chat 8"); click(menuItem("New chat"));
+    rightClick("Chat 9"); click(menuItem("New chat"));
+    assert.deepEqual(nc.calls, [["/w/demo-app/wt", {}], ["", {}], ["", {}]], "a project that is not listed: the folder inside a listed project is kept; a folder outside every project is not");
+  } finally { r.bits.restore(); restore(); }
+});

@@ -701,10 +701,11 @@ test("New chat: a link to a Linked Server while Server switching is off keeps Wh
   assert.match(ctx, /That Server/); assert.doesNotMatch(ctx, /This computer/);
   assert.match(ctx, /Space: Work/);
   assert.doesNotMatch(ctx, /Folder:/, "no folder of this computer is shown for it");
-  assert.match(s.nc.el.textContent, /That Server is not connected/);
+  assert.match(s.nc.el.textContent, /Server switching is off/, "says why: the setting is off");
+  assert.doesNotMatch(s.nc.el.textContent, /not connected/);
   assert.equal(noteText(s), "");
   s.send("hello"); await flush();
-  assert.equal(heroMsg(s), "That Server is not connected, so a chat can't start there.");
+  assert.equal(heroMsg(s), "Server switching is off, so a chat can't start there.");
   assert.equal(s.started.length, 0); assert.equal(s.sent.length, 0);
   assert.equal(globalThis.__mem["byx.v2.project"], PROJECTS[1].path);
 });
@@ -712,13 +713,15 @@ test("New chat: a link to a Linked Server while Server switching is off keeps Wh
 test("New chat: a link to a Linked Server whose list has not arrived yet waits on it; once the list is here without it, the chat moves to This computer with the default folder and says so", async (t) => {
   const s = await spaceScreen(t, { route: { on: "studio", project: "api", space: "a" }, remote: true, desktop: true, machines: [], machinesLoaded: false, store: { "byx.v2.project": PROJECTS[1].path } });
   assert.match(whereText(s).join("|"), /That Server/, "the Servers are still loading: not 'no longer linked' yet");
+  assert.match(s.nc.el.textContent, /That Server is not connected/, "switching is on: the plain not connected state, not the switching note");
+  assert.doesNotMatch(s.nc.el.textContent, /switching is off/);
   assert.equal(noteText(s), "");
   s.state.machinesLoaded = true; s.nc.update(s.state);
   const ctx = whereText(s).join("|");
   assert.match(ctx, /This computer/); assert.match(ctx, /Folder: Default folder/, "the folder used last is not carried over");
   assert.match(ctx, /Space: Work/, "the Space is kept");
   assert.equal(noteText(s), "That Server is no longer linked, so this chat starts on This computer in the default folder.");
-  assert.equal(globalThis.__mem["byx.v2.project"], "", "reset, as a fresh New chat does");
+  assert.equal(globalThis.__mem["byx.v2.project"], PROJECTS[1].path, "only this screen's folder is reset: the folder saved from the last visit is left alone");
   assert.equal(document.body.querySelector(".fpl"), null, "no folder sheet opens: the default folder was asked for");
   s.send("hello"); await flush();
   assert.equal(s.started.length, 0, "not sent to a Server"); assert.equal(s.sent.length, 1);
@@ -733,5 +736,5 @@ test("New chat: a link to a Linked Server that is not in the list (switching on,
   const s = await spaceScreen(t, { route: { on: "gone", space: "b", fresh: "k" }, remote: true, desktop: true, machines: [], machinesLoaded: true, store: { "byx.v2.project": PROJECTS[0].path } });
   assert.match(whereText(s).join("|"), /This computer/);
   assert.match(noteText(s), /no longer linked/);
-  assert.equal(globalThis.__mem["byx.v2.project"], "");
+  assert.equal(globalThis.__mem["byx.v2.project"], PROJECTS[0].path, "the saved folder is left alone here too");
 });
