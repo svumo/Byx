@@ -127,6 +127,8 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
 
     // each section is built into its own block, then the blocks go in the saved order (an empty one is left out)
     const typingSpace = spacesSec.typing();      // asked before the rebuild takes the box off the page
+    const onHead = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains("ph-name") ? document.activeElement.closest(".ph") : null;      // a Space's or project's name button has the focus (a keyboard pick in its colour menu ends there): the rebuild would drop it to the page
+    const headAt = onHead ? (onHead.getAttribute("data-space") ? ["data-space", onHead.getAttribute("data-space")] : onHead.getAttribute("data-key") ? ["data-key", onHead.getAttribute("data-key")] : null) : null;
     clear(scroll);
     const blocks = Object.fromEntries(["servers", "recent", "spaces", "projects", "earlier", "archive"].map((id) => [id, h("div", { class: "sb-block sb-block--" + id })]));
     const pj = blocks.projects;      // "servers" (Machines) stays empty: the machines moved to Fleet's tree, its saved place in the order is kept for old layouts
@@ -234,6 +236,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
     const ord = groups.secOrder(); visibleSecs = ord.filter((id) => blocks[id].childNodes.length);
     for (const id of visibleSecs) scroll.append(grips.wrap(id, blocks[id], !!q));
     if (typingSpace) spacesSec.refocus();
+    if (headAt) { const again = [...scroll.querySelectorAll(".ph")].find((r) => r.getAttribute(headAt[0]) === headAt[1]), nb = again && again.querySelector(".ph-name"); if (nb) nb.focus({ preventScroll: true }); }
     if (emptyText) (!q && blocks.recent.parentNode ? blocks.recent : scroll).append(h("p", { class: "empty-note sbe" }, emptyText));      // no chats yet: the note sits in the Chats section (concept #states)
     if (noneLive) scroll.append(h("div", { class: "empty-note empty-note--live", role: "status" }, h("span", null, q ? "No live chats match " + q : "No chats are live right now."), h("button", { class: "sb-more sb-showall", type: "button", onClick: () => toggles.setLiveOnly(false) }, "Show all")));
     visibleSecs.forEach((id, i) => { const up = blocks[id].querySelector(".sec-up"), dn = blocks[id].querySelector(".sec-dn"); if (up) up.disabled = i === 0; if (dn) dn.disabled = i === visibleSecs.length - 1; });

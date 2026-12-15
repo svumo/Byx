@@ -8,7 +8,7 @@ import { isMulti, allIds as muxAll } from "../lib/mux.js";
 import { recentChats, projectCut, PROJECT_MAX } from "../lib/group.js";
 import { readSpaces, addSpace, renameSpace, deleteSpace, setSpaceColor, chatKey, SPACE_NAME_MAX } from "../lib/spaces.js";
 import { customColors } from "../lib/sidebarPrefs.js";
-import { colourMenu } from "./colourMenu.js";
+import { colourMenu, standIn, rowBy } from "./colourMenu.js";
 
 export const SPACES_OPEN_KEY = "byx.v2.sidebar.spacesOpen";      // the ids of the spaces folded open
 export const SPACE_HINT_KEY = "byx.v2.sidebar.spaceHintSeen";    // the hint below was shown once: the first press of +
@@ -42,11 +42,13 @@ export function createSidebarSpaces(sb, rows) {
   }
 
   function rowMenu(anchor, sp, at) {
-    // the dots button is hidden (display: none) unless its row is hovered or has focus, so once the first menu has taken the pointer and the focus it measures as an empty rect: the colour menu and its picker hang off the row
-    const rowEl = anchor.closest(".ph") || anchor;
+    // the dots button is hidden (display: none) unless its row is hovered or has focus, so once the first menu has taken the pointer and the focus it measures as an empty rect: the colour menu and its picker hang off the row.
+    // The row can be replaced before Colour is picked (a redraw), so its rect is taken now, and the live row is looked up again by the space's id when it is needed.
+    const rowEl = anchor.closest(".ph") || anchor, rect = rowEl.getBoundingClientRect();
+    const live = () => rowBy("data-space", sp.id);
     menu(anchor, [{ label: "Rename", value: "rename" }, { label: "Colour", value: "colour", hint: "folder icon" }, { label: "Delete", value: "delete", hint: "chats stay", arm: "Click again to delete" }], (it) => {
       if (it.value === "rename") return rows.askSpaceName("Rename space", sp.name, (name) => sb.setLayout({ spaces: renameSpace(saved(), sp.id, name) }));
-      if (it.value === "colour") return colourMenu(rowEl, { title: sp.name + ": colour", current: sp.color || "", customs: customColors(sb.layout()), at, onSet: (hex) => sb.setLayout({ spaces: setSpaceColor(saved(), sp.id, hex || null) }) });
+      if (it.value === "colour") return colourMenu(live() || (document.body.contains(rowEl) ? rowEl : standIn(rect)), { title: sp.name + ": colour", current: sp.color || "", customs: customColors(sb.layout()), at, live, onSet: (hex) => sb.setLayout({ spaces: setSpaceColor(saved(), sp.id, hex || null) }) });
       opened.delete(sp.id); keepOpened();
       sb.setLayout({ spaces: deleteSpace(saved(), sp.id) });
     }, { at });
@@ -70,7 +72,7 @@ export function createSidebarSpaces(sb, rows) {
       const mine = recentChats(chats.filter((s) => chatSpace.get(chatKey(s)) === sp.id)).all;
       const open = opened.has(sp.id);
       // the saved colour goes on the row as --sp and sidebar.css draws the icon from it (as saved in a dark theme, darkened in a light one); no colour: no variable, and the theme's own rule stays
-      const row = h("div", { class: "ph ph--space", "data-colour": sp.color || null, style: sp.color ? { "--sp": sp.color } : null },
+      const row = h("div", { class: "ph ph--space", "data-space": sp.id, "data-colour": sp.color || null, style: sp.color ? { "--sp": sp.color } : null },
         h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), title: sp.name, onClick: () => { if (!opened.delete(sp.id)) opened.add(sp.id); keepOpened(); sb.redraw(); } },
           icon("folders", 14), h("span", { class: "ph-t" }, sp.name)),
         h("span", { class: "pc" }, String(mine.length)),

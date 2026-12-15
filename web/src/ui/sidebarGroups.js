@@ -4,7 +4,7 @@ import { h } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { statusDot, tag } from "../components.js";
 import { setProjectColor, colorMap, normPath, customColors } from "../lib/sidebarPrefs.js";
-import { colourMenu } from "./colourMenu.js";
+import { colourMenu, rowBy } from "./colourMenu.js";
 import { projColor } from "../lib/projColor.js";
 import { EARLIER_ROUTE, earlierHash, earlierTitle, filterEarlierChats } from "../lib/earlierChats.js";
 import { RULES, termKey, earlierKey, setArchived, archivedChats, visibleEarlier, archivedEarlier, staleTermKeys, staleEarlierKeys, OLD_DAYS } from "../lib/archive.js";
@@ -42,7 +42,7 @@ export function createSidebarGroups(sb) {
   /** opts.inMachine: the head sits in a machine's group (ui/sidebarMachineGroups.js), whose head already says where, so it has no Server tag. */
   function projectHead(g, count, open, orderKeys, opts = {}) {
     const move = (keys) => sb.setLayout({ order: keys });
-    const ph = h("div", { class: "ph" + (orderKeys ? " ph--movable" : "") },
+    const ph = h("div", { class: "ph" + (orderKeys ? " ph--movable" : ""), "data-key": g.key },
       h("button", { class: "ph-name", type: "button", "aria-expanded": String(open), onClick: () => { const c = new Set(sb.layout().collapsed); if (c.has(g.key)) c.delete(g.key); else c.add(g.key); sb.setLayout({ collapsed: [...c] }); } },
         h("span", { class: "dot dot--sq", title: g.name, style: { background: headColour(g) } }), h("span", { class: "ph-t" }, g.name),
         sb.store.get().mode === "desktop" && !opts.inMachine && g.sessions.some((s) => s.loc) ? tag("Server", { title: "Has chats on a Linked Server" }) : null),      // Byx Desktop: this project has chats on a Linked Server
@@ -56,7 +56,7 @@ export function createSidebarGroups(sb) {
     if (g.project && g.path) ph.addEventListener("contextmenu", (e) => {
       e.preventDefault(); const cur = colorMap(sb.layout()).get(normPath(g.path)) || "";
       const set = (hex) => sb.setLayout(setProjectColor(sb.layout(), g.path, hex || null));
-      colourMenu(ph, { title: g.name + ": colour", current: cur, customs: customColors(sb.layout()), onSet: set });
+      colourMenu(ph, { title: g.name + ": colour", current: cur, customs: customColors(sb.layout()), onSet: set, live: () => rowBy("data-key", g.key) });
     });
     if (orderKeys && !sb.q()) {       // mouse: drag a project onto another to put it there (above it from its top half, below it from its bottom half); touch uses Reorder
       dropZone(ph, "project", g.key);

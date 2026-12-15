@@ -36,7 +36,8 @@ const LIB = "window.__h = {" +
   "spaces: () => [...document.querySelectorAll('.ph--space .ph-t')].map((x) => x.textContent)" +
   "};";
 
-let fake, browser, cdp, origin, profile, tmp, store;
+let fake, browser, cdp, origin, tmp, store, touch;
+const mainCdp = { send: (...a) => cdp.send(...a), once: (...a) => cdp.once(...a) };
 const savedSpaces = () => (store.get("local").sidebar || {}).spaces || [];
 const fresh = (local = {}) => { fs.rmSync(path.join(tmp, "settings.json"), { force: true }); store = createSettings({ file: path.join(tmp, "settings.json") }); if (Object.keys(local).length) assert.ok(store.set("local", local).ok); };
 
@@ -47,25 +48,32 @@ test.before(async () => {
   fake = cp.spawn(process.execPath, [path.join(ROOT, "test", "fixtures", "v2-term", "fake-server.js"), String(port)], { cwd: ROOT, env: { ...process.env, BYX_FAKE_NOW: "1795600000000", BYX_FAKE_SERVERS: "1", BYX_CHROME_DIR: path.join(TEST_CHROME_DIR, "space-colours-test") }, stdio: ["ignore", "pipe", "ignore"] });
   await new Promise((res, rej) => { let s = ""; fake.stdout.on("data", (d) => { s += d; if (s.includes("fake Byx on")) res(); }); fake.on("exit", (c) => rej(new Error("fake server exited " + c))); });
   origin = "http://127.0.0.1:" + port;
-  profile = fs.mkdtempSync(path.join(tmp, "profile-"));
-  browser = cp.spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1",
-    // headless Chromium reports (hover: none) and no fine pointer, which keeps every dots button on screen and hides the real desktop path; Emulation.setEmulatedMedia has no hover or pointer feature, so the browser itself is told it has a mouse (hover 2 = hover, pointer 4 = fine)
-    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4", "about:blank"], { stdio: "ignore" });
-  let ws = null; for (let i = 0; i < 200 && !ws; i++) { await sleep(100); try { const l = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n"); if (l[1]) ws = "ws://127.0.0.1:" + l[0].trim() + l[1].trim(); } catch { /* not yet */ } }
+  touch = await launch([]);      // a second browser as it is headless: no hover, no fine pointer (a touch screen), for the wide-window touch test
+  const m = await launch(["--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4"]);
+  browser = m.browser; cdp = m.cdp;
+});
+
+/** Start a headless browser with extra flags and answer its settings from the real store (not the fake server's fixed answer). */
+async function launch(flags) {
+  const prof = fs.mkdtempSync(path.join(tmp, "profile-"));
+  // headless Chromium reports (hover: none) and no fine pointer, which keeps every dots button on screen and hides the real desktop path; Emulation.setEmulatedMedia has no hover or pointer feature, so the main browser is told it has a mouse (hover 2 = hover, pointer 4 = fine)
+  const b = cp.spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + prof, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1", ...flags, "about:blank"], { stdio: "ignore" });
+  let ws = null; for (let i = 0; i < 200 && !ws; i++) { await sleep(100); try { const l = fs.readFileSync(path.join(prof, "DevToolsActivePort"), "utf8").split("\n"); if (l[1]) ws = "ws://127.0.0.1:" + l[0].trim() + l[1].trim(); } catch { /* not yet */ } }
   if (!ws) throw new Error("Chrome did not start");
-  cdp = await connect(ws, { timeoutMs: 30000 });
-  // settings come from the real store, not the fake server's fixed answer
-  cdp.on("Fetch.requestPaused", (p, sessionId) => {
+  const c = await connect(ws, { timeoutMs: 30000 });
+  c.on("Fetch.requestPaused", (p, sessionId) => {
     const rq = p.request; let body;
     if (rq.method === "POST") { let patch = null; try { patch = JSON.parse(rq.postData || "null"); } catch { /* bad body */ } const r = store.set("local", patch); body = r.ok ? { ok: true, settings: r.settings } : { ok: false, error: r.error }; }
     else body = { ok: true, settings: store.get("local") };
-    cdp.send("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: body.ok ? 200 : 400, responseHeaders: [{ name: "content-type", value: "application/json" }, { name: "cache-control", value: "no-store" }], body: Buffer.from(JSON.stringify(body)).toString("base64") }, { sessionId }).catch(() => { /* page gone */ });
+    c.send("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: body.ok ? 200 : 400, responseHeaders: [{ name: "content-type", value: "application/json" }, { name: "cache-control", value: "no-store" }], body: Buffer.from(JSON.stringify(body)).toString("base64") }, { sessionId }).catch(() => { /* page gone */ });
   });
-});
-test.after(() => { try { cdp && cdp.close && cdp.close(); } catch { /* gone */ } try { browser && browser.kill(); } catch { /* gone */ } try { fake && fake.kill(); } catch { /* gone */ } try { tmp && fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* busy */ } });
+  return { browser: b, cdp: c };
+}
 
-/** A fresh tab on route at w x h, in theme ("dark" | "light"). */
-async function page(route, w, h, theme = "dark") {
+test.after(() => { for (const x of [cdp, touch && touch.cdp]) { try { x && x.close && x.close(); } catch { /* gone */ } } for (const x of [browser, touch && touch.browser]) { try { x && x.kill(); } catch { /* gone */ } } try { fake && fake.kill(); } catch { /* gone */ } try { tmp && fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* busy */ } });
+
+/** A fresh tab on route at w x h, in theme ("dark" | "light"). cdp: the browser to open it in (the one with a mouse unless a test passes the touch one). */
+async function page(route, w, h, theme = "dark", cdp = mainCdp) {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   const S = (m, p = {}) => cdp.send(m, p, { sessionId, ms: 30000 });
@@ -109,6 +117,9 @@ async function page(route, w, h, theme = "dark") {
     await S("Input.insertText", { text: name }); await key("Enter", 13, { text: "\r" }); await waitFor("!!__h.row(" + JSON.stringify(name) + ")");
   };
   P.type = (t) => S("Input.insertText", { text: t });
+  // a redraw of the sidebar (a poll or a chat's status does it; here another section is folded or unfolded, from a script so no pointer or focus moves): every row is a new element afterwards
+  P.redraw = async (name) => { await ev("window.__old = __h.row(" + JSON.stringify(name) + "); [...document.querySelectorAll('.sec-toggle')].find((b) => !b.closest('.sb-sec--spaces')).click(); true"); await waitFor("__h.row(" + JSON.stringify(name) + ") !== window.__old"); assert.equal(await ev("document.body.contains(window.__old)"), false, "the old row left the page"); };
+  P.focused = () => ev("(() => { const a = document.activeElement, r = a.closest && a.closest('.ph'); return { tag: a.tagName, cls: a.className, inRow: r ? (r.querySelector('.ph-t') || {}).textContent : null }; })()");
   return P;
 }
 /** How far apart two rects ({l,t,r,b}) are: 0 = they touch or overlap. */
@@ -194,6 +205,73 @@ test("a desktop with a mouse, the hover rules really in force (hover: hover, poi
       await p.ev("document.querySelectorAll('.pc-pick').forEach((e) => e.remove())");
       await until(async () => (await p.ev("!!document.querySelector('.menu')")) === false, (v) => v, how + ": the menu is closed");
     }
+  } finally { await p.close(); }
+});
+
+test("a redraw while the menu is open: the colour menu and the custom colour picker still open beside the row (not in the window corner), and the focus goes back to the row's name from Escape and from a keyboard pick", { skip: SKIP, timeout: 200000 }, async () => {
+  fresh();
+  const p = await page("#/new", 1280, 900, "dark");
+  try {
+    await p.waitFor("!!document.querySelector('.sb-sec--spaces')");
+    for (const n of ["Alpha", "Client"]) await p.newSpace(n);
+    await p.park();
+    const beside = async (m, how) => { const row = await p.rowRect("Client"), g = gap(m.rect, row); assert.ok(g.dx <= 24 && g.dy <= 24 && (m.rect.l > 8 || m.rect.t > 8), how + ": beside the row, not in a corner (menu " + JSON.stringify(m.rect) + ", row " + JSON.stringify({ l: row.l, t: row.t, r: row.r, b: row.b }) + ")"); };
+    // the dots menu is open, the sidebar is redrawn, then Colour is picked
+    await p.dots("Client"); await p.menu(); await p.redraw("Client");
+    await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title')");
+    let m = await p.menu(); assert.equal(m.title, "Client: colour"); await beside(m, "redrawn before Colour");
+    // the colour menu is open, the sidebar is redrawn again, then Custom colour… is picked
+    await p.redraw("Client"); await p.watchPicker(); await p.pick("Custom colour…");
+    const picks = await until(() => p.picks(), (v) => v.length > 0, "the picker input is added");
+    const now = await p.rowRect("Client");
+    assert.ok(Math.abs(picks[0].l - (now.l + 24)) <= 3 && Math.abs(picks[0].t - now.b) <= 3, "the picker input is at the live row (input " + JSON.stringify(picks[0]) + ", row left " + now.l + " bottom " + now.b + ")");
+    await p.ev("document.querySelectorAll('.pc-pick').forEach((e) => e.remove())"); await p.park();
+    // and again from the dots menu
+    await p.dots("Client"); await p.menu(); await p.redraw("Client"); await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title')"); m = await p.menu(); await beside(m, "redrawn again");
+    await p.key("Escape", 27); await p.park();
+    // focus: Escape from the colour menu, from the keyboard way in
+    await p.keyColour("Client");
+    await p.key("Escape", 27);
+    assert.deepEqual(await p.focused(), { tag: "BUTTON", cls: "ph-name", inRow: "Client" }, "Escape: the focus is on the row's name button");
+    await p.keyColour("Client"); await p.redraw("Client");
+    await p.key("ArrowDown", 40); await p.key("Enter", 13, { text: "\r" });
+    await until(async () => savedSpaces(), (s) => s.some((e) => e.startsWith("k\t")), "a colour was picked from the keyboard");
+    await until(() => p.focused(), (f) => f.cls === "ph-name" && f.inRow === "Client", "a keyboard pick: the focus is on the row's name button, not the page");
+    // the same for a project head's colour menu (right-click or the context-menu key)
+    const proj = await p.ev("(() => { const r = [...document.querySelectorAll('.ph:not(.ph--space)')].find((x) => x.querySelector('.ph-t')); return r ? { name: r.querySelector('.ph-t').textContent, c: __h.c(r.querySelector('.ph-name')) } : null; })()");
+    assert.ok(proj, "the fake server has a project head");
+    {
+      await p.click(proj.c, "right"); const pm = await p.menu(); assert.equal(pm.title, proj.name + ": colour");
+      await p.key("Escape", 27);
+      const f = await until(() => p.focused(), (x) => x.cls === "ph-name" && x.inRow === proj.name, "a project head's colour menu: Escape puts the focus on the head's name button");
+      assert.equal(f.tag, "BUTTON");
+    }
+  } finally { await p.close(); }
+});
+
+test("a touch screen at a wide window (hover: none, no fine pointer, 1280 px): the dots button is there without hover, and the colour menu and the custom colour picker open beside the row", { skip: SKIP, timeout: 150000 }, async () => {
+  fresh();
+  const p = await page("#/new", 1280, 900, "dark", touch.cdp);
+  try {
+    assert.equal(await p.ev("matchMedia('(hover: none)').matches"), true, "the page really has no hover");
+    assert.equal(await p.ev("matchMedia('(pointer: fine)').matches"), false, "and no fine pointer");
+    assert.equal(await p.ev("innerWidth"), 1280, "a wide window");
+    await p.waitFor("!!document.querySelector('.sb-sec--spaces')");
+    await p.newSpace("Client"); await p.park();
+    const d = await until(() => p.ev("__h.c(__h.row('Client').querySelector('.pl'))"), (v) => v && v.w >= 28 && v.h >= 28, "the dots button shows with no hover");
+    await p.click(d); await p.pick("Colour"); await p.waitFor("document.querySelector('.menu-title')");
+    const m = await p.menu(), row = await p.rowRect("Client"), g = gap(m.rect, row);
+    assert.equal(m.title, "Client: colour");
+    assert.ok(g.dx <= 24 && g.dy <= 24 && (m.rect.l > 8 || m.rect.t > 8), "beside the row, not in a corner (menu " + JSON.stringify(m.rect) + ", row " + JSON.stringify({ l: row.l, t: row.t, r: row.r, b: row.b }) + ")");
+    assert.deepEqual(m.cut, [], "nothing cut off");
+    await p.watchPicker(); await p.pick("Custom colour…");
+    const picks = await until(() => p.picks(), (v) => v.length > 0, "the picker input is added");
+    const now = await p.rowRect("Client");
+    assert.ok(Math.abs(picks[0].l - (now.l + 24)) <= 3 && Math.abs(picks[0].t - now.b) <= 3, "the picker input is at the row");
+    await p.ev("document.querySelectorAll('.pc-pick').forEach((e) => e.remove())"); await p.park();
+    await p.colour("Client", "Red");
+    await until(async () => savedSpaces(), (s) => s.includes("k\t" + idOf("Client") + "\t" + NAMED.Red), "Red is saved");
+    await until(() => p.icon("Client"), (i) => i && i.data === NAMED.Red && i.color === rgbOf(NAMED.Red), "and drawn");
   } finally { await p.close(); }
 });
 
