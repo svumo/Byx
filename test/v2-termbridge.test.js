@@ -907,3 +907,75 @@ test("mode chip while Claude works: Shift+Tab until the footer shows the wanted 
   assert.equal(r.calls.perm.length, 1); assert.equal(r.t1.permReq, null); r.sync();
   assert.ok(await until(() => cycle[at] === "bypassPermissions"), "then switched to bypass while it works"); assert.equal(r.calls.kill.length, 0);
 });
+
+// ---- Auto that does not take (review fixes)
+const nap = (ms) => new Promise((x) => setTimeout(x, ms));
+const listen = (r, id = "t1") => { const notes = [], w = r.bridge._W.get(id); w.subs.add((m) => { if (m && m.type === "v2_term_mode_note") notes.push(m); }); return notes; };      // what the chat's subscribers (an open page) are sent
+
+test("mode chip while Claude works: a Shift+Tab cycle without the wanted mode stops where it began (never a mode nobody picked), the restart at idle does the change, and the note reaches the chat's subscribers", async () => {
+  const label = { default: "? for shortcuts", acceptEdits: "\u23F5\u23F5 accept edits on", plan: "\u23F8 plan mode on" }, cycle = ["default", "acceptEdits", "plan"];      // the cycle of an account or version with no Auto
+  for (const start of cycle) {
+    let at = cycle.indexOf(start), presses = 0;
+    const r = rig({ screen: () => ["", label[cycle[at]]] });
+    const w0 = r.terms.write; r.terms.write = (id, d, o) => { if (d === "\x1b[Z") { presses++; at = (at + 1) % cycle.length; return true; } return w0(id, d, o); };
+    r.t1.permissionMode = start; r.t1.status = "busy"; r.sync(); r.sync(); const notes = listen(r);
+    const [m] = await r.ask({ type: "v2_term_mode", id: "t1", mode: "auto", rid: 1 }, "v2_term_ack"); assert.equal(m.queued, true, start);
+    assert.ok(await until(() => presses >= cycle.length), start + ": went round the cycle"); await nap(150);
+    assert.equal(presses, cycle.length, start + ": and no further"); assert.equal(cycle[at], start, start + ": back in the mode it had, not left on another one"); assert.equal(r.calls.kill.length, 0, "no restart while it works");
+    assert.deepEqual(r.calls.note, [], start + ": nothing was recorded on the way round"); assert.equal(r.t1.permissionMode, start);
+    r.t1.status = "idle"; r.sync();
+    assert.ok(await until(() => notes.length === 1), start + ": the note went to the chat's subscribers"); assert.deepEqual(notes[0], { type: "v2_term_mode_note", id: "t1", mode: start, wanted: "auto", notAvailable: true });
+    assert.equal(r.calls.kill.length, 1, "one restart at idle"); assert.equal(r.t1.permissionMode, start, "recorded as the mode it really is"); assert.equal(presses, cycle.length, "no more keys");
+  }
+});
+
+test("mode chip while Claude works: a cycle that does have Auto still gets there live, and the footer that goes half-way unreadable is waited for", async () => {
+  const label = { default: "? for shortcuts", acceptEdits: "\u23F5\u23F5 accept edits on", plan: "\u23F8 plan mode on", auto: "\u23F5\u23F5 auto mode on" }, cycle = ["default", "acceptEdits", "plan", "auto"];
+  let at = 0, blank = 0; const r = rig({ screen: () => (blank > 0 ? (blank--, ["a dialog covers the footer"]) : ["", label[cycle[at]]]) });
+  const w0 = r.terms.write; r.terms.write = (id, d, o) => { if (d === "\x1b[Z") { at = (at + 1) % cycle.length; if (cycle[at] === "plan") blank = 2; return true; } return w0(id, d, o); };
+  r.t1.status = "busy"; r.sync(); const notes = listen(r);
+  const [m] = await r.ask({ type: "v2_term_mode", id: "t1", mode: "auto", rid: 1 }, "v2_term_ack"); assert.equal(m.queued, true);
+  assert.ok(await until(() => r.calls.note.some((c) => c[1] === "auto")), "reached Auto"); assert.equal(r.calls.kill.length, 0); assert.deepEqual(notes, []);
+});
+
+test("a new chat: Auto, or Edits allowed on Copilot or Codex, starts in Asks first so the chip never says what the terminal does not do; a mode that is no mode at all still reaches the terminal's own refusal", async () => {
+  const withMode = (r) => { const c0 = r.terms.create; r.terms.create = (c) => { const t = c0(c); t.permissionMode = c.permissionMode; return t; }; return r; };
+  for (const account of ["copilot", "codex"]) for (const asked of ["auto", "acceptEdits"]) {
+    const r = withMode(rig({ createAccounts: ["default", account] }));
+    const [c] = await r.ask({ type: "v2_term_create", project: "probe", account, permissionMode: asked, rid: 1 }, "v2_term_created");
+    assert.equal(r.calls.create[0].permissionMode, "default", account + " " + asked); assert.equal(r.T.get(c.terminal.id).permissionMode, "default");
+  }
+  const rt = withMode(rig({ createAccounts: ["default", "copilot"] })); await rt.ask({ type: "v2_term_create", project: "probe", account: "copilot", permissionMode: "plan", rid: 1 }, "v2_term_created"); assert.equal(rt.calls.create[0].permissionMode, "plan", "a mode that account has is kept");
+  const ok = withMode(rig()); await ok.ask({ type: "v2_term_create", project: "probe", account: "work", permissionMode: "auto", rid: 1 }, "v2_term_created"); assert.equal(ok.calls.create[0].permissionMode, "auto");  const odd = rig(); await odd.ask({ type: "v2_term_create", project: "probe", account: "work", permissionMode: "yolo", rid: 1 }, "v2_term_created"); assert.equal(odd.calls.create[0].permissionMode, "yolo", "unknown modes are the terminal's to refuse (it throws 'permission mode must be one of')");
+});
+
+test("a chat started in Auto: one footer read after its first ready; a footer that is not Auto is recorded and said once, one that is Auto or none says nothing", async () => {
+  const withMode = (r) => { const c0 = r.terms.create; r.terms.create = (c) => { const t = c0(c); t.permissionMode = c.permissionMode; return t; }; return r; };
+  const un = withMode(rig({ screen: () => foot("\u23F8 manual mode on \u00B7 ? for shortcuts") })); un.sync();
+  const notes = []; const [c] = await un.ask({ type: "v2_term_create", project: "probe", account: "work", permissionMode: "auto", rid: 1 }, "v2_term_created");
+  un.bridge._W.get(c.terminal.id).subs.add((m) => { if (m && m.type === "v2_term_mode_note") notes.push(m); });
+  assert.ok(await until(() => notes.length === 1), "the note"); assert.deepEqual(notes[0], { type: "v2_term_mode_note", id: c.terminal.id, mode: "default", wanted: "auto", notAvailable: true });
+  assert.equal(un.T.get(c.terminal.id).permissionMode, "default", "recorded as the mode it really is"); await nap(150); assert.equal(notes.length, 1, "once");
+  for (const screen of [() => foot("\u23F5\u23F5 auto mode on (shift+tab to cycle)"), () => ["a dialog covers the footer"]]) {
+    const r = withMode(rig({ screen })); r.sync(); const n = []; const [d] = await r.ask({ type: "v2_term_create", project: "probe", account: "work", permissionMode: "auto", rid: 1 }, "v2_term_created");
+    r.bridge._W.get(d.terminal.id).subs.add((m) => { if (m && m.type === "v2_term_mode_note") n.push(m); }); await nap(300);
+    assert.deepEqual(n, []);      // (the recorded mode is not asserted here: every fake terminal shares one hook events file that says "default")
+  }
+});
+
+test("Auto that Claude Code drops a moment after the restart is said once by the footer follow; a chat that was never acked as Auto, or leaves it later, is not", async () => {
+  let text = "\u23F5\u23F5 auto mode on (shift+tab to cycle)"; const r = rig({ screen: () => foot(text) }); r.sync();
+  const [m] = await r.ask({ type: "v2_term_mode", id: "t1", mode: "auto", rid: 1 }, "v2_term_ack"); assert.equal(m.mode, "auto"); assert.ok(!m.notAvailable, "the footer said Auto at the read");
+  const notes = listen(r); r.sync(); r.sync(); assert.deepEqual(notes, [], "still in Auto: nothing to say");
+  text = "\u23F8 manual mode on \u00B7 ? for shortcuts"; r.sync(); r.sync();
+  assert.equal(notes.length, 1); assert.deepEqual(notes[0], { type: "v2_term_mode_note", id: "t1", mode: "default", wanted: "auto", notAvailable: true }); assert.equal(r.t1.permissionMode, "default");
+  r.sync(); r.sync(); assert.equal(notes.length, 1, "once");
+  // never told it was in Auto (an ordinary Shift+Tab in the raw tab): no note
+  let t2 = "\u23F5\u23F5 auto mode on"; const q = rig({ screen: () => foot(t2) }); q.sync(); q.sync(); const qn = listen(q); t2 = "\u23F8 manual mode on"; q.sync(); q.sync(); assert.deepEqual(qn, []);
+});
+
+test("v2_term_list: each account lists the modes it may be given", async () => {
+  const r = rig(); const [l] = await r.ask({ type: "v2_term_list", rid: 1 }, "v2_term_list");
+  assert.deepEqual(l.modes, ["plan", "acceptEdits", "auto", "default"]); assert.deepEqual(l.accounts.map((a) => a.name), ["default", "work", "spare"]);
+  for (const a of l.accounts) assert.deepEqual(a.modes, ["plan", "acceptEdits", "auto", "default"], a.name);
+});

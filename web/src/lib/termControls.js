@@ -29,7 +29,14 @@ export const isClaudeKind = (kind) => !kind || kind === "claude";
 
 /** The menu rows for the mode chip. `modes`: the list the server offers (v2_term_list `modes`); bypass is left out unless it is in that list (the host sets BYX_ALLOW_BYPASS=1).
  *  Auto is for Claude accounts only (isClaudeKind: not copilot, codex or "api:<id>") and, like bypass, only when the server lists it (an older Linked Server would refuse it). */
-export const modeItems = (current, modes, kind) => MODE_CHOICES.filter((m) => (!["bypassPermissions", "auto"].includes(m.value) || ((modes || []).includes(m.value) && (m.value !== "auto" || isClaudeKind(kind)))) && (!(kind === "copilot" || kind === "codex") || m.value !== "acceptEdits")).map((m) => ({ ...m, selected: m.value === current }));
+export const modeItems = (current, modes, kind, only) => MODE_CHOICES.filter((m) => (!["bypassPermissions", "auto"].includes(m.value) || ((modes || []).includes(m.value) && (m.value !== "auto" || isClaudeKind(kind)))) && (!(kind === "copilot" || kind === "codex") || m.value !== "acceptEdits") && (!only || only.includes(m.value))).map((m) => ({ ...m, selected: m.value === current }));
+
+/** The modes the server lists for ONE account (v2_term_list `accounts[].modes`), or null when it does not say (an older Server). A chat on a Linked Server is offered exactly these: this
+ *  computer's account table (accounts.js) knows nothing about that Server's accounts, and the same name can be another kind here. Pass the result as modeItems' `only`. */
+export const accountModes = (accounts, name) => { const row = (accounts || []).find((a) => a && a.name === name); return row && Array.isArray(row.modes) ? row.modes : null; };
+
+/** A Server's refusal of a mode ("mode must be one of plan, default") in plain words; any other error is returned as it came. */
+export const modeRefusal = (error, wanted) => (/mode must be one of/i.test(String(error || "")) ? modeLabel(wanted) + " is not available for this chat's account on this Server." : error);
 
 /** The mode a new chat starts in: the remembered choice `p` when this account can have it, else Asks first. Auto is remembered on this device, so it must also be checked against
  *  the account the chat is about to start on (Copilot, Codex and provider accounts have none) and the server's list. Everything else: the server's list, when it sent one. */
@@ -70,7 +77,7 @@ export function changeNote(ack, wanted) {
   if (!ack) return "";
   if (ack.queued) return ack.op === "model" ? "The model switches to " + wanted + " when this turn ends." : modeLabel(wanted) + " goes in as soon as it can (the turn carries on)" + (ack.answered ? "; the waiting request was allowed." : ".");
   if (ack.op === "model") return ack.changed === false ? "Already on " + wanted + "." : "Model set to " + wanted + ".";
-  if (ack.op === "mode" && ack.notAvailable) return modeLabel(ack.wanted || wanted) + " is not available on this account or Claude Code version. It stayed in " + modeLabel(ack.mode) + ".";
+  if (ack.op === "mode" && ack.notAvailable) return modeLabel(ack.wanted || wanted) + " is not available on this account or Claude Code version. It is in " + modeLabel(ack.mode) + ".";
   if (ack.op === "mode") return ack.restarted ? "Restarted in " + modeLabel(wanted) + " mode. The conversation carries on." : ack.mode === wanted ? "Mode set to " + modeLabel(wanted) + "." : "";
   return "";
 }

@@ -39,15 +39,16 @@ async function page(route, w, h = 900) {
   const S = (m, p = {}) => cdp.send(m, p, { sessionId, ms: 30000 });
   for (const d of ["Page", "Runtime"]) await S(d + ".enable");
   await S("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
-  await S("Page.addScriptToEvaluateOnNewDocument", { source: "window.__sent=[];(()=>{const o=WebSocket.prototype.send;WebSocket.prototype.send=function(d){try{window.__sent.push(String(d))}catch(e){}return o.apply(this,arguments)}})();" });
-  const load = async (fn) => { const fired = cdp.once("Page.loadEventFired", 30000).catch(() => null); await fn(); await fired; await sleep(1200); };
+  // every page-to-server frame in window.__sent, and the type of every server-to-page message in window.__got (the page is ready once the server's list of chats and modes came)
+  await S("Page.addScriptToEvaluateOnNewDocument", { source: "window.__sent=[];window.__got=[];(()=>{const o=WebSocket.prototype.send;WebSocket.prototype.send=function(d){try{window.__sent.push(String(d))}catch(e){}return o.apply(this,arguments)};const W=window.WebSocket;window.WebSocket=new Proxy(W,{construct(t,a){const w=new t(...a);w.addEventListener('message',(e)=>{try{window.__got.push(JSON.parse(e.data).type)}catch(x){}});return w}})})();" });
+  const ev = async (expr) => { const r = await S("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(expr.slice(0, 80) + ": " + JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
+  const waitFor = async (expr, ms = 10000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await ev(expr); if (v) return v; await sleep(100); } return v; };
+  const load = async (fn) => { const fired = cdp.once("Page.loadEventFired", 30000).catch(() => null); await fn(); await fired; assert.ok(await waitFor("window.__got.includes('v2_term_list') && !!document.querySelector('#app > *')", 20000), "the page loaded and the server's list came"); };
   await load(() => S("Page.navigate", { url: origin + "/v2/" + route }));
   await S("Runtime.evaluate", { expression: "localStorage.clear()" }); await load(() => S("Page.reload"));      // each test starts from the default state (the tabs share one profile)
-  const ev = async (expr) => { const r = await S("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(expr.slice(0, 80) + ": " + JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
   const mouse = (type, x, y) => S("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
-  const click = async (a) => { assert.ok(a, "something to click"); await S("Input.dispatchMouseEvent", { type: "mouseMoved", x: a.x, y: a.y }); await mouse("mousePressed", a.x, a.y); await mouse("mouseReleased", a.x, a.y); await sleep(300); };
-  const key = async (k) => { const p = { key: k, code: k, windowsVirtualKeyCode: VK[k], nativeVirtualKeyCode: VK[k] }; await S("Input.dispatchKeyEvent", { type: k === "Enter" ? "keyDown" : "rawKeyDown", ...p, ...(k === "Enter" ? { text: "\r" } : {}) }); await S("Input.dispatchKeyEvent", { type: "keyUp", ...p }); await sleep(200); };
-  const waitFor = async (expr, ms = 10000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await ev(expr); if (v) return v; await sleep(150); } return v; };
+  const click = async (a) => { assert.ok(a, "something to click"); await S("Input.dispatchMouseEvent", { type: "mouseMoved", x: a.x, y: a.y }); await mouse("mousePressed", a.x, a.y); await mouse("mouseReleased", a.x, a.y); };      // the call returns once the page has handled the event: what it did is waited for by the caller (waitFor), never a fixed pause
+  const key = async (k) => { const p = { key: k, code: k, windowsVirtualKeyCode: VK[k], nativeVirtualKeyCode: VK[k] }; await S("Input.dispatchKeyEvent", { type: k === "Enter" ? "keyDown" : "rawKeyDown", ...p, ...(k === "Enter" ? { text: "\r" } : {}) }); await S("Input.dispatchKeyEvent", { type: "keyUp", ...p }); };
   const sent = (type) => ev("window.__sent.map((s) => { try { return JSON.parse(s); } catch (e) { return null; } }).filter((m) => m && m.type === " + JSON.stringify(type) + ")");
   return { ev, click, key, waitFor, sent, type: (t) => S("Input.insertText", { text: t }), reload: () => load(() => S("Page.reload")), goto: (r) => load(() => S("Page.navigate", { url: origin + "/v2/" + r })), close: () => cdp.send("Target.closeTarget", { targetId }) };
 }
@@ -63,12 +64,20 @@ const modeChip = "(() => { const e = [...document.querySelectorAll('button.chip'
 const permTag = "(() => { const t = [...document.querySelectorAll('.tag')].find((x) => x.textContent.includes('Permissions')); return t ? t.textContent.replace(/\\s*[^\\w\\s]+$/, '') : null; })()";
 const FLASH = "(() => { const f = document.querySelector('.tflash'); return f && !f.hidden ? f.textContent : ''; })()";
 const ACCOUNT_CHIP = "button.chip[title^='The login for this chat']";
+// the value of expr once it is want (polled, 8 s), then the assertion with its message
+const eq = async (p, expr, want, msg) => { await p.waitFor("(" + expr + ") === " + JSON.stringify(want), 8000); assert.equal(await p.ev(expr), want, msg); };
+const frames = (p, type, n) => p.waitFor("window.__sent.filter((s) => s.includes(" + JSON.stringify('"type":"' + type + '"') + ")).length >= " + n, 8000);
 const AUTO_HINT = "runs what is safe";      // short on purpose: a menu row gives its hint 45% of the row (about 117px), and the first wording ("Claude decides what is safe to run without asking") was cut to "Claude decides what i…"
 
-async function openPermMenu(p) { await p.waitFor("!!" + at(".tag", "Permissions:")); await p.click(await p.ev(at(".tag", "Permissions:"))); return p.ev(MENU); }
-async function openModeMenu(p) { await p.click(await p.waitFor(modeChip)); return p.ev(MENU); }
-async function pickAccount(p, id) { await p.click(await p.waitFor(at(ACCOUNT_CHIP, ""))); assert.ok(labels(await p.ev(MENU)).includes(id), "the account menu offers " + id); await p.click(await p.ev(itemAt(id))); }
-async function sendFirstMessage(p, text) { await p.click(await p.ev(at("textarea", ""))); await p.type(text); await sleep(150); await p.key("Enter"); await sleep(600); }
+async function openPermMenu(p) { await p.waitFor("!!" + at(".tag", "Permissions:")); await p.click(await p.ev(at(".tag", "Permissions:"))); return p.waitFor(MENU); }
+async function openModeMenu(p) { await p.click(await p.waitFor(modeChip)); return p.waitFor(MENU); }
+async function pickAccount(p, id) { await p.click(await p.waitFor(at(ACCOUNT_CHIP, ""))); assert.ok(labels(await p.waitFor(MENU)).includes(id), "the account menu offers " + id); await p.click(await p.ev(itemAt(id))); }
+// types the text, presses Enter, and waits for the create frame to leave the page (then every frame there is has been sent: the caller counts them)
+async function sendFirstMessage(p, text) {
+  await p.click(await p.waitFor(at("textarea", ""))); await p.type(text);
+  assert.ok(await p.waitFor("[...document.querySelectorAll('textarea')].some((x) => x.value.includes(" + JSON.stringify(text) + "))"), "the text is in the box");
+  await p.key("Enter"); await frames(p, "v2_term_create", 1);
+}
 
 test("New chat on a Claude account: Permissions offers Auto after Edits allowed, its hint fits (desktop and phone), and a chat started with it sends auto", { skip: SKIP, timeout: 90000 }, async () => {
   for (const width of [1280, 390]) {
@@ -80,8 +89,7 @@ test("New chat on a Claude account: Permissions offers Auto after Edits allowed,
       assert.equal(auto.hint, AUTO_HINT); assert.equal(auto.cut, false, "the hint is not cut short at " + width); assert.ok(m.inside, "the menu is inside the window at " + width);
       if (width !== 1280) { await p.key("Escape"); continue; }
       await p.click(await p.ev(itemAt("Auto")));
-      assert.equal(await p.ev(permTag), "Permissions: Auto");
-      assert.equal(await p.ev("localStorage.getItem('byx.v2.newChatPerm')"), "auto", "remembered on this device");
+      await eq(p, permTag, "Permissions: Auto"); await eq(p, "localStorage.getItem('byx.v2.newChatPerm')", "auto", "remembered on this device");
       await sendFirstMessage(p, "hello from the auto check");
       const sent = await p.sent("v2_term_create");
       assert.equal(sent.length, 1, "one create frame"); assert.equal(sent[0].permissionMode, "auto"); assert.equal(sent[0].account, "default");
@@ -94,11 +102,12 @@ test("New chat by keyboard: arrows move to Auto and Enter picks it", { skip: SKI
   try {
     await p.waitFor("!!" + at(".tag", "Permissions:"));
     await p.ev("[...document.querySelectorAll('button.tag')].find((x) => x.textContent.includes('Permissions:')).focus()");
-    await p.key("Enter"); const m = await p.ev(MENU); assert.deepEqual(labels(m), ["Asks first", "Edits allowed", "Auto"]);
+    await p.key("Enter"); const m = await p.waitFor(MENU); assert.deepEqual(labels(m), ["Asks first", "Edits allowed", "Auto"]);
     const from = m.items.findIndex((i) => i.focus), to = m.items.findIndex((i) => i.label === "Auto"); assert.ok(from >= 0 && to > from, "focus starts above Auto: " + JSON.stringify(m.items));
     for (let k = 0; k < to - from; k++) await p.key("ArrowDown");
-    assert.equal((await p.ev(MENU)).items.find((i) => i.focus).label, "Auto"); await p.key("Enter");
-    assert.equal(await p.ev(permTag), "Permissions: Auto");
+    const focused = "(() => { const m = " + MENU + "; const f = m && m.items.find((i) => i.focus); return f ? f.label : ''; })()";
+    await eq(p, focused, "Auto"); await p.key("Enter");
+    await eq(p, permTag, "Permissions: Auto");
   } finally { await p.close(); }
 });
 
@@ -107,15 +116,15 @@ test("New chat: a remembered Auto does not follow the person to a Copilot or rou
   try {
     for (const id of ["cop", "rt"]) {
       await p.ev("localStorage.setItem('byx.v2.newChatPerm', 'auto')"); await p.reload();
-      assert.equal(await p.ev(permTag), "Permissions: Auto", "a Claude account keeps the remembered Auto");
+      await eq(p, permTag, "Permissions: Auto", "a Claude account keeps the remembered Auto");
       await pickAccount(p, id);
-      assert.equal(await p.ev(permTag), "Permissions: Asks first", id + ": the tag");
+      await eq(p, permTag, "Permissions: Asks first", id + ": the tag");
       const m = await openPermMenu(p); assert.ok(!labels(m).includes("Auto"), id + " has no Auto in its menu: " + labels(m)); await p.key("Escape");
       await p.ev("window.__sent.length = 0"); await sendFirstMessage(p, "hello " + id);
       const sent = await p.sent("v2_term_create");
       assert.equal(sent.length, 1, id + ": one create frame"); assert.equal(sent[0].account, id); assert.equal(sent[0].permissionMode, "default", id + ": the frame");
       assert.equal(await p.ev("localStorage.getItem('byx.v2.newChatPerm')"), "auto", "the choice itself is kept for the next Claude chat");
-      await pickAccount(p, "default"); assert.equal(await p.ev(permTag), "Permissions: Auto", "back on a Claude account");
+      await pickAccount(p, "default"); await eq(p, permTag, "Permissions: Auto", "back on a Claude account");
     }
   } finally { await p.close(); }
 });
@@ -130,7 +139,7 @@ test("a running Claude chat: the mode chip offers Auto, picking it sends v2_term
       if (width !== 1280) { await p.key("Escape"); continue; }
       await p.click(await p.ev(itemAt("Auto")));
       assert.ok(await p.waitFor("(" + modeChip + " || {}).text === 'Auto'", 8000), "the chip says Auto");
-      const frames = await p.sent("v2_term_mode"); assert.equal(frames.length, 1); assert.equal(frames[0].id, "t1"); assert.equal(frames[0].mode, "auto");
+      const sentModes = await p.sent("v2_term_mode"); assert.equal(sentModes.length, 1); assert.equal(sentModes[0].id, "t1"); assert.equal(sentModes[0].mode, "auto");
       assert.match(await p.waitFor(FLASH), /Restarted in Auto mode/);
       m = await openModeMenu(p); assert.equal(m.items.filter((i) => ({}).hasOwnProperty.call(i, "label") && i.label === "Auto").length, 1); await p.key("Escape");
     } finally { await p.close(); }
@@ -147,7 +156,7 @@ test("a Claude chat whose account or Claude Code has no Auto: the chip stays whe
     assert.equal((await p.waitFor(modeChip)).text, "Asks first");
     await openModeMenu(p); await p.click(await p.ev(itemAt("Auto")));
     const note = await p.waitFor("(() => { const t = " + FLASH.replace(/^\(\(\) => /, "(() => ") + "; return /not available/.test(t) ? t : ''; })()", 8000);
-    assert.equal(note, "Auto is not available on this account or Claude Code version. It stayed in Asks first.");
+    assert.equal(note, "Auto is not available on this account or Claude Code version. It is in Asks first.");
     assert.equal((await p.ev(modeChip)).text, "Asks first", "the chip did not move to Auto");
     assert.equal((await p.sent("v2_term_mode")).length, 1, "it was asked once");
   } finally { await p.close(); }

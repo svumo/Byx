@@ -95,5 +95,17 @@ test("chip labels, messages and notes", async () => {
   assert.match(C.changeNote({ op: "model", changed: true }, "Haiku"), /Model set to Haiku/); assert.match(C.changeNote({ op: "model", changed: false }, "Haiku"), /Already on/);
   assert.match(C.changeNote({ op: "mode", restarted: true }, "plan"), /Restarted in Plan only mode.*carries on/);
   const na = C.changeNote({ op: "mode", mode: "default", restarted: true, notAvailable: true, wanted: "auto" }, "auto");
-  assert.equal(na, "Auto is not available on this account or Claude Code version. It stayed in Asks first."); assert.doesNotMatch(na, /Restarted in/);
+  assert.equal(na, "Auto is not available on this account or Claude Code version. It is in Asks first."); assert.doesNotMatch(na, /Restarted in/);
+  assert.equal(C.changeNote({ op: "mode", mode: "plan", restarted: true, notAvailable: true, wanted: "auto" }, "auto"), "Auto is not available on this account or Claude Code version. It is in Plan only.", "the chat was in another mode and fell back: it does not say it stayed");
+});
+
+test("a chat on a Linked Server is offered only the modes its own Server lists for its account, and a Server's refusal is said in plain words", async () => {
+  const C = await lib("termControls.js"), global = ["plan", "acceptEdits", "auto", "default"], accounts = [{ name: "a", modes: ["plan", "default"] }, { name: "b", modes: global }, { name: "old" }];
+  assert.deepEqual(C.accountModes(accounts, "a"), ["plan", "default"]); assert.equal(C.accountModes(accounts, "old"), null, "an older Server lists none"); assert.equal(C.accountModes(accounts, "nobody"), null); assert.equal(C.accountModes(null, "a"), null);
+  const values = (items) => items.map((i) => i.value);
+  // a remote Copilot account that has the same name as one of this computer's Claude accounts: no kind is looked up, the Server's list decides
+  assert.deepEqual(values(C.modeItems("default", C.accountModes(accounts, "a") || global, "", C.accountModes(accounts, "a"))), ["plan", "default"]);
+  assert.deepEqual(values(C.modeItems("default", C.accountModes(accounts, "b") || global, "", C.accountModes(accounts, "b"))), ["plan", "default", "acceptEdits", "auto"]);
+  assert.deepEqual(values(C.modeItems("default", global, "", null)), ["plan", "default", "acceptEdits", "auto"], "no list of its own: the server's list, as before");
+  assert.equal(C.modeRefusal("mode must be one of plan, default", "auto"), "Auto is not available for this chat's account on this Server."); assert.equal(C.modeRefusal("the terminal is gone", "auto"), "the terminal is gone");
 });
