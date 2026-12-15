@@ -8,7 +8,7 @@ import { isMulti, allIds as muxAll } from "../lib/mux.js";
 import { recentChats, projectCut, PROJECT_MAX } from "../lib/group.js";
 import { readSpaces, addSpace, renameSpace, deleteSpace, setSpaceColor, chatKey, SPACE_NAME_MAX } from "../lib/spaces.js";
 import { customColors } from "../lib/sidebarPrefs.js";
-import { colourMenu, standIn, rowBy } from "./colourMenu.js";
+import { colourMenu, backWhenGone, standIn, rowBy } from "./colourMenu.js";
 
 export const SPACES_OPEN_KEY = "byx.v2.sidebar.spacesOpen";      // the ids of the spaces folded open
 export const SPACE_HINT_KEY = "byx.v2.sidebar.spaceHintSeen";    // the hint below was shown once: the first press of +
@@ -46,12 +46,14 @@ export function createSidebarSpaces(sb, rows) {
     // The row can be replaced before Colour is picked (a redraw), so its rect is taken now, and the live row is looked up again by the space's id when it is needed.
     const rowEl = anchor.closest(".ph") || anchor, rect = rowEl.getBoundingClientRect();
     const live = () => rowBy("data-space", sp.id);
+    const gone = () => document.body.querySelector(".sb-sec--spaces .sec-toggle");      // deleted while a menu is open: the focus goes to the section's head
+    const exists = () => readSpaces(saved()).spaces.some((s) => s.id === sp.id);
     menu(anchor, [{ label: "Rename", value: "rename" }, { label: "Colour", value: "colour", hint: "folder icon" }, { label: "Delete", value: "delete", hint: "chats stay", arm: "Click again to delete" }], (it) => {
       if (it.value === "rename") return rows.askSpaceName("Rename space", sp.name, (name) => sb.setLayout({ spaces: renameSpace(saved(), sp.id, name) }));
-      if (it.value === "colour") return colourMenu(live() || (document.body.contains(rowEl) ? rowEl : standIn(rect)), { title: sp.name + ": colour", current: sp.color || "", customs: customColors(sb.layout()), at, live, onSet: (hex) => sb.setLayout({ spaces: setSpaceColor(saved(), sp.id, hex || null) }) });
+      if (it.value === "colour") return colourMenu(live() || (document.body.contains(rowEl) ? rowEl : standIn(rect)), { title: sp.name + ": colour", current: sp.color || "", customs: customColors(sb.layout()), at, live, gone, onSet: (hex) => { if (exists()) sb.setLayout({ spaces: setSpaceColor(saved(), sp.id, hex || null) }); } });      // nothing to save for a deleted space, and no redraw to take the focus off the section's head
       opened.delete(sp.id); keepOpened();
       sb.setLayout({ spaces: deleteSpace(saved(), sp.id) });
-    }, { at });
+    }, { at, back: () => (exists() ? null : backWhenGone(gone)) });
   }
 
   /** Fill the section's block. chats: the ones a space may show; colourOf: chat id -> its project's colour. */

@@ -127,7 +127,7 @@ export function createSidebar({ store, nav, newChat, refreshLists, setLayout, cr
 
     // each section is built into its own block, then the blocks go in the saved order (an empty one is left out)
     const typingSpace = spacesSec.typing();      // asked before the rebuild takes the box off the page
-    const onHead = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains("ph-name") ? document.activeElement.closest(".ph") : null;      // a Space's or project's name button has the focus (a keyboard pick in its colour menu ends there): the rebuild would drop it to the page
+    const onHead = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains("ph-name") && document.activeElement.matches(":focus-visible") ? document.activeElement.closest(".ph") : null;      // a Space's or project's name button has the keyboard's focus (a keyboard pick in its colour menu ends there): the rebuild would drop it to the page. After a mouse click it is let go, or .ph:focus-within would keep the row's count hidden
     const headAt = onHead ? (onHead.getAttribute("data-space") ? ["data-space", onHead.getAttribute("data-space")] : onHead.getAttribute("data-key") ? ["data-key", onHead.getAttribute("data-key")] : null) : null;
     clear(scroll);
     const blocks = Object.fromEntries(["servers", "recent", "spaces", "projects", "earlier", "archive"].map((id) => [id, h("div", { class: "sb-block sb-block--" + id })]));

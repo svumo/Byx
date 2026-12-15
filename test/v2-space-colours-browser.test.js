@@ -37,6 +37,7 @@ const LIB = "window.__h = {" +
   "};";
 
 let fake, browser, cdp, origin, tmp, store, touch;
+let held = null;      // while this is a list, the page's reads of the settings wait in it: a test lets them in later, as if another device's change had just arrived
 const mainCdp = { send: (...a) => cdp.send(...a), once: (...a) => cdp.once(...a) };
 const savedSpaces = () => (store.get("local").sidebar || {}).spaces || [];
 const fresh = (local = {}) => { fs.rmSync(path.join(tmp, "settings.json"), { force: true }); store = createSettings({ file: path.join(tmp, "settings.json") }); if (Object.keys(local).length) assert.ok(store.set("local", local).ok); };
@@ -62,10 +63,14 @@ async function launch(flags) {
   if (!ws) throw new Error("Chrome did not start");
   const c = await connect(ws, { timeoutMs: 30000 });
   c.on("Fetch.requestPaused", (p, sessionId) => {
-    const rq = p.request; let body;
-    if (rq.method === "POST") { let patch = null; try { patch = JSON.parse(rq.postData || "null"); } catch { /* bad body */ } const r = store.set("local", patch); body = r.ok ? { ok: true, settings: r.settings } : { ok: false, error: r.error }; }
-    else body = { ok: true, settings: store.get("local") };
-    c.send("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: body.ok ? 200 : 400, responseHeaders: [{ name: "content-type", value: "application/json" }, { name: "cache-control", value: "no-store" }], body: Buffer.from(JSON.stringify(body)).toString("base64") }, { sessionId }).catch(() => { /* page gone */ });
+    const rq = p.request;
+    const answer = () => {
+      let body;
+      if (rq.method === "POST") { let patch = null; try { patch = JSON.parse(rq.postData || "null"); } catch { /* bad body */ } const r = store.set("local", patch); body = r.ok ? { ok: true, settings: r.settings } : { ok: false, error: r.error }; }
+      else body = { ok: true, settings: store.get("local") };
+      c.send("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: body.ok ? 200 : 400, responseHeaders: [{ name: "content-type", value: "application/json" }, { name: "cache-control", value: "no-store" }], body: Buffer.from(JSON.stringify(body)).toString("base64") }, { sessionId }).catch(() => { /* page gone */ });
+    };
+    if (held && rq.method !== "POST") held.push(answer); else answer();
   });
   return { browser: b, cdp: c };
 }
@@ -252,6 +257,80 @@ test("a redraw while the menu is open: the colour menu and the custom colour pic
       const f = await until(() => p.focused(), (x) => x.cls === "ph-name" && x.inRow === proj.name, "a project head's colour menu: Escape puts the focus on the head's name button");
       assert.equal(f.tag, "BUTTON");
     }
+  } finally { await p.close(); }
+});
+
+test("a space deleted while its menu is open (another device, the list arrives late): Escape, a pick and a click outside close the menu with no page error, and the focus goes to the Spaces section toggle", { skip: SKIP, timeout: 175000 }, async () => {
+  fresh();
+  const p = await page("#/new", 1280, 900, "dark");
+  const onToggle = () => p.ev("document.activeElement.matches('.sb-sec--spaces .sec-toggle')");
+  try {
+    await p.waitFor("!!document.querySelector('.sb-sec--spaces')");
+    await p.newSpace("Keep");
+    // Colour picked once the space is gone (the colour menu hangs off a stand-in for the row), by all three ways out; then each menu already open when the space goes
+    const cases = [...["Escape", "a pick", "a click outside"].map((how) => ["Colour picked after the delete", how]), ["the colour menu", "Escape"], ["the row menu", "Escape"]];
+    for (const [when, how] of cases) {
+      const what = when + ", " + how;
+      await p.park();
+      await p.newSpace("Doomed"); await until(async () => idOf("Doomed"), (v) => v, what + ": the space is saved");
+      const id = idOf("Doomed");
+      // the page draws its cached list and reads the saved one once, at the start: that read is held back until the menu is open
+      held = []; await p.reload();
+      assert.ok(held.length, what + ": the read of the saved list is waiting");
+      await p.waitFor("!!__h.row('Doomed')");
+      await p.ev("window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message))); true");
+      const remove = async () => {
+        assert.ok(store.set("local", { sidebar: { spaces: savedSpaces().filter((e) => e.split("\t")[1] !== id) } }).ok);
+        const waiting = held; held = null; waiting.forEach((f) => f());
+        await until(() => p.ev("__h.spaces()"), (s) => !s.includes("Doomed"), what + ": the space is gone and the sidebar redrawn");
+      };
+      const openColour = async () => { await p.pick("Colour"); await until(() => p.ev("(document.querySelector('.menu-title') || {}).textContent || ''"), (t) => t === "Doomed: colour", what + ": the colour menu is open"); };
+      await p.dots("Doomed"); await p.menu();
+      if (when === "the row menu") await remove();
+      else if (when === "the colour menu") { await openColour(); await remove(); }
+      else { await remove(); await openColour(); }
+      if (how === "Escape") await p.key("Escape", 27);
+      else if (how === "a pick") await p.pick("Red");
+      else { assert.equal(await p.ev("!!document.elementFromPoint(1270, 890).closest('button, a, input, textarea, select, [tabindex], .menu')"), false, "the click lands on nothing"); await p.click({ x: 1270, y: 890 }); }
+      await until(() => p.ev("!!document.querySelector('.menu')"), (v) => v === false, what + ": the menu closed");
+      assert.deepEqual(await p.ev("window.__errs"), [], what + ": no page error");
+      await until(onToggle, (v) => v, what + ": the focus is on the Spaces section toggle");
+      assert.equal(savedSpaces().some((e) => e.split("\t")[1] === id), false, what + ": nothing is saved for the deleted space");
+    }
+  } finally { const waiting = held || []; held = null; waiting.forEach((f) => f()); await p.close(); }
+});
+
+test("a mouse click on a space's or a project's name: the redraw it causes does not keep the focus, so the count stays and the second button goes away; from the keyboard the focus is kept", { skip: SKIP, timeout: 150000 }, async () => {
+  fresh();
+  const p = await page("#/new", 1280, 900, "dark");
+  const look = (expr) => p.ev("(() => { const r = " + expr + ", pc = r.querySelector('.pc'), pl = r.querySelector('.pl'); return { focusInside: r.contains(document.activeElement), count: getComputedStyle(pc).display !== 'none', button: !!pl && getComputedStyle(pl).display !== 'none' }; })()");
+  const rest = { focusInside: false, count: true, button: false };
+  try {
+    await p.waitFor("!!document.querySelector('.sb-sec--spaces')");
+    await p.newSpace("Client"); await p.park();
+    const space = "__h.row('Client')";
+    await p.ev("window.__old = " + space + "; true");
+    await p.click(await p.ev("__h.c(__h.row('Client').querySelector('.ph-name'))"));
+    await p.waitFor(space + " !== window.__old"); await p.park();
+    assert.deepEqual(await look(space), rest, "a space, right after the click's own redraw");
+    await p.redraw("Client");
+    assert.deepEqual(await look(space), rest, "a space, after another redraw");
+    // a project with chats folds on a click, which redraws the sidebar too
+    const key = await p.ev("(() => { const r = [...document.querySelectorAll('.ph[data-key]')].find((x) => x.querySelector('.ph-name[aria-expanded=true]') && x.querySelector('.pc')); if (!r) return null; r.scrollIntoView({ block: 'center' }); return r.getAttribute('data-key'); })()");
+    assert.ok(key, "the fake server has an open project");
+    const proj = "[...document.querySelectorAll('.ph[data-key]')].find((x) => x.getAttribute('data-key') === " + JSON.stringify(key) + ")";
+    await p.ev("window.__old = " + proj + "; true");
+    await p.click(await p.ev("__h.c(" + proj + ".querySelector('.ph-name'))"));
+    await p.waitFor(proj + " !== window.__old"); await p.park();
+    assert.deepEqual(await look(proj), rest, "a project, after the click's redraw");
+    // the keyboard: Enter on the name folds the space and redraws, and the focus stays on the name
+    await p.ev(space + ".querySelector('.ph-name').focus(); true");
+    await p.key("Tab", 9); await p.key("Tab", 9, { modifiers: 8 });
+    assert.ok(await p.ev("document.activeElement.matches('.ph--space .ph-name:focus-visible')"), "the name has keyboard focus");
+    await p.ev("window.__old = " + space + "; true");
+    await p.key("Enter", 13, { text: "\r" });
+    await p.waitFor(space + " !== window.__old");
+    assert.deepEqual(await p.focused(), { tag: "BUTTON", cls: "ph-name", inRow: "Client" }, "from the keyboard the focus is kept through the redraw");
   } finally { await p.close(); }
 });
 

@@ -23,16 +23,31 @@ export const rowBy = (attr, value) => [...document.body.querySelectorAll(".ph")]
 export const standIn = (rect) => ({ getBoundingClientRect: () => rect, contains: () => false });
 
 /**
+ * opts.back for a menu whose row may leave the page while it is open (a Space deleted on another device): gone() gives the element that takes the focus then.
+ * Asked again after the event: a click outside closes the menu on pointerdown, and the mousedown that follows would leave the focus on the page.
+ */
+export const backWhenGone = (gone) => {
+  const el = gone();
+  if (el) setTimeout(() => {
+    if (typeof document === "undefined") return;      // a test's page was taken down first
+    const later = gone();
+    if (later && (!document.activeElement || document.activeElement === document.body)) later.focus({ preventScroll: true });
+  }, 0);
+  return el;
+};
+
+/**
  * Open the colour menu on anchor. title: its heading; current: the colour now ("" = the default); customs: the custom colours in use;
  * onSet(hex): the pick ("" = Default); at: where to open it (a right-click's point).
  * live(): the row's element as it is now, or null. A redraw of the sidebar (a poll, a chat's status) replaces the row while the menu is open, and a replaced
  * row measures as an empty rect (the menu would land in the window's corner), so "Custom colour…" looks the row up again, and falls back to the rect it had when
- * the menu opened. The row's name button gets the focus back when the menu closes, as the row itself cannot hold it (the sidebar keeps it there through the redraw a pick causes).
+ * the menu opened. The row's name button gets the focus back when the menu closes, as the row itself cannot hold it (after a keyboard pick the sidebar keeps it there through the redraw).
+ * gone(): what gets the focus instead when the row has left the page.
  */
-export function colourMenu(anchor, { title, current = "", customs = [], onSet, at, live }) {
+export function colourMenu(anchor, { title, current = "", customs = [], onSet, at, live, gone }) {
   const rect = anchor.getBoundingClientRect();
-  const now = () => { const l = (live && live()) || anchor; return l && document.body.contains(l) ? l : null; };
-  const nameBtn = () => { const l = now(); return l && l.querySelector ? l.querySelector(".ph-name") : null; };
+  const now = () => { const l = (live && live()) || anchor; return l && l.nodeType === 1 && document.body.contains(l) ? l : null; };      // a stand-in is not a node: contains() would throw on it
+  const nameBtn = () => { const l = now(); if (l) return l.querySelector(".ph-name"); return gone ? backWhenGone(gone) : null; };
   menu(anchor, [{ title }, ...PROJECT_COLORS.map((c) => ({ label: c.name, value: c.hex, dot: c.hex, selected: current === c.hex })),
     ...customs.map((c) => ({ label: "Custom", hint: c, value: c, dot: c, selected: current === c })),
     { label: "Custom colour…", value: "?", hint: "any colour" }, { label: "Default", value: "", hint: "theme", selected: !current }],
