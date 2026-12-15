@@ -21,6 +21,7 @@ const free = () => new Promise((r) => { const s = net.createServer().listen(0, "
 // receives (with the time they arrived), and every socket message type.
 const INSTRUMENT = "(" + function () {
   if (window.__audio) return;
+  if (window.__noLocks) Object.defineProperty(Navigator.prototype, "locks", { get() { return undefined; }, configurable: true });      // a page without the Web Locks API (an address that is not a secure context): the storage fallback runs
   const A = window.__audio = { ctx: [], starts: [], states: [], stamps: {}, types: [] };
   const Orig = window.AudioContext;
   if (Orig) {
@@ -62,20 +63,21 @@ const DESKTOP_SCRIPT = "window.__BYX_DESKTOP__ = { baseUrl: location.origin, hea
  * with the keyboard focus) or off (another window has it). o.desktop: Byx Desktop's console with the made-up Linked Servers (the dev flag), as the shell hands it over.
  */
 async function page(prefs, o = {}) {
-  const hash = o.hash || "#/settings/notify", focus = o.focus !== false;
+  const hash = o.hash || "#/settings/notify", focus = o.focus !== false, scale = o.slow ? 6 : 1;      // slow: a heavily loaded machine (a VM with two tabs): every call and every wait gets six times as long
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
-  const S = (m, p = {}) => cdp.send(m, p, { sessionId, ms: 30000 });
+  const S = (m, p = {}) => cdp.send(m, p, { sessionId, ms: 30000 * scale });
   for (const d of ["Page", "Runtime"]) await S(d + ".enable");
   await S("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await S("Emulation.setFocusEmulationEnabled", { enabled: focus });
-  await S("Page.addScriptToEvaluateOnNewDocument", { source: INSTRUMENT + (focus ? "" : "window.__noFocus = true;") });
+  await S("Page.addScriptToEvaluateOnNewDocument", { source: (o.noLocks ? "window.__noLocks = true;" : "") + INSTRUMENT + (focus ? "" : "window.__noFocus = true;") });
   const ev = async (expr) => { const r = await S("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(expr.slice(0, 80) + ": " + JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
   /** loaded and drawn: the chat list has arrived and the sidebar shows it (the sound only watches once the list is loaded), and the Sound group when the page is Settings */
-  const ready = () => until(() => ev("(() => !!window.__audio && window.__audio.types.includes('v2_term_list') && !!document.querySelector('a.srow[href=\"#/sessions/t1\"]') && (location.hash.startsWith('#/settings') ? !!document.querySelector('.snd-wrap') : true))()"), "the console to load " + hash);
-  const load = async (fn) => { const fired = cdp.once("Page.loadEventFired", 30000).catch(() => null); await fn(); await fired; await ready(); };
+  const ready = () => until(() => ev("(() => !!window.__audio && window.__audio.types.includes('v2_term_list') && !!document.querySelector('a.srow[href=\"#/sessions/t1\"]') && (location.hash.startsWith('#/settings') ? !!document.querySelector('.snd-wrap') : true))()"), "the console to load " + hash, 20000 * scale);
+  const load = async (fn) => { const fired = cdp.once("Page.loadEventFired", 30000 * scale).catch(() => null); await fn(); await fired; await ready(); };
   await load(() => S("Page.navigate", { url: origin + "/v2/" + hash }));
   await ev(prefs ? "localStorage.setItem('byx.v2.doneSound', " + JSON.stringify(JSON.stringify(prefs)) + ")" : "localStorage.removeItem('byx.v2.doneSound')");
+  await ev("localStorage.setItem('byx.dev.soundTrace', '1')");      // the page keeps what the sound decided in window.__byxSoundTrace (diag() prints it when a test fails)
   if (o.desktop) {
     await ev("localStorage.setItem('byx.v2.serverSwitching', '1'); localStorage.setItem('byx.dev.mockServers', '1')");
     await S("Page.addScriptToEvaluateOnNewDocument", { source: DESKTOP_SCRIPT });
@@ -98,15 +100,29 @@ async function page(prefs, o = {}) {
   const audio = () => ev("(() => { const A = window.__audio; return { ctx: A.ctx, state: A.live ? A.live.state : null, starts: A.starts, states: A.states.length }; })()");
   const seen = () => ev("window.__audio.states.length");
   /** the page has been told chat id went running, then idle, after the point mark = (await seen()) taken before the message was sent. Resolves with the time (page clock) the idle arrived. */
-  const finished = (id, mark, ms = 20000) => until(() => ev("(() => { const s = window.__audio.states.slice(" + mark + "), r = s.indexOf(" + JSON.stringify(id + ":running") + "); return r >= 0 && s.indexOf(" + JSON.stringify(id + ":idle") + ", r) > r ? window.__audio.stamps[" + JSON.stringify(id + ":idle") + "] : 0; })()"), id + " to finish in the page", ms);
+  const finished = (id, mark, ms = 20000 * scale) => until(() => ev("(() => { const s = window.__audio.states.slice(" + mark + "), r = s.indexOf(" + JSON.stringify(id + ":running") + "); return r >= 0 && s.indexOf(" + JSON.stringify(id + ":idle") + ", r) > r ? window.__audio.stamps[" + JSON.stringify(id + ":idle") + "] : 0; })()"), id + " to finish in the page", ms);
   const sound = () => ev("(() => { const w = document.querySelector('.snd-wrap'); if (!w) return null; const prev = w.previousElementSibling, a = w.getBoundingClientRect(), b = prev ? prev.getBoundingClientRect() : null; return { h3: (w.querySelector('h3') || {}).textContent, d: (w.querySelector('p.d') || {}).textContent || null, rows: [...w.querySelectorAll('.li')].map((li) => ({ title: (li.querySelector('b') || {}).textContent || null, sub: (li.querySelector('small') || {}).textContent || null, sw: li.querySelector('.switch') ? li.querySelector('.switch').getAttribute('aria-checked') : null, btn: (li.querySelector('button.btn') || {}).textContent || null })), gapAbove: b ? Math.round(a.top - b.bottom) : null, ls: localStorage.getItem('byx.v2.doneSound') }; })()");
   const state = () => ev("({ focus: document.hasFocus(), visible: document.visibilityState, hash: location.hash, desktop: !!document.querySelector('.titlebar, .sidebar .machine, [data-machine]') })");
-  return { ev, clickSel, clickBlank, press, audio, seen, finished, sound, state, until, close: () => cdp.send("Target.closeTarget", { targetId }), reload: () => load(() => S("Page.reload")) };
+  return { ev, clickSel, clickBlank, press, audio, seen, finished, sound, state, until: (fn, what, ms = 20000 * scale) => until(fn, what, ms), close: () => cdp.send("Target.closeTarget", { targetId }), reload: () => load(() => S("Page.reload")) };
 }
 /** another window sends chat id a message: the fake server runs it (running now, idle about 3 s later) and tells every window */
 const send = (id) => driver.send(JSON.stringify({ type: "v2_term_send", id, text: "x" }));
 const chimes = (a) => a.starts.length / 2;
 const total = async (...ps) => { let n = 0; for (const p of ps) n += chimes(await p.audio()); return n; };
+/**
+ * What each tab knew when a two-tab test failed: whether the page is in front (focus, visibility), which claim path ran (Web Locks or the storage fallback: "path" in the first trace entry), and every decision
+ * the sound made with its time (epoch ms, the same clock in all tabs): which chats it found, which it skipped because the tab shows them or another tab does, who won each claim. Printed with the failure.
+ */
+async function diag(ps) {
+  const out = [];
+  for (const [i, p] of ps.entries()) {
+    try { out.push("tab " + (i + 1) + ": " + JSON.stringify(await p.ev("({ focus: document.hasFocus(), visible: document.visibilityState, secureContext: window.isSecureContext, webLocks: typeof navigator.locks, noFocusOverride: !!window.__noFocus, pageNow: Math.round(performance.now()), arrived: Object.fromEntries(Object.entries(window.__audio.stamps).map(([k, v]) => [k, Math.round(v)])), chimeStarts: window.__audio.starts.map((s) => Math.round(s.at)), trace: window.__byxSoundTrace || null })"))); }
+    catch (e) { out.push("tab " + (i + 1) + ": no diagnostics (" + e.message + ")"); }
+  }
+  return out.join("\n");
+}
+/** runs fn; when it fails, the failure carries diag(ps) */
+async function withDiag(ps, fn) { try { return await fn(); } catch (e) { const d = await diag(ps).catch(() => ""); e.message += "\n--- diagnostics: claim path, focus, visibility and every decision of each tab ---\n" + d; throw e; } }
 /** a finish of chat id in page(s) ps: waits until every page has seen it, and returns the time (page clock) it arrived in the first */
 async function finishIn(id, ...ps) { const marks = []; for (const p of ps) marks.push(await p.seen()); send(id); let at = 0; for (let i = 0; i < ps.length; i++) { const t = await ps[i].finished(id, marks[i]); if (!i) at = t; } return at; }
 /** the app's gap between two chimes is 1.5 s: waits (polls the page clock) until it is over, so the next finish is not dropped for being too close */
@@ -172,18 +188,42 @@ test("keyboard: pressing a switch with the space bar keeps the focus on that swi
   } finally { await p.close(); }
 });
 
-test("two tabs of one browser, both clicked: each finish plays in exactly one of them", { skip: SKIP, timeout: 180000 }, async () => {
-  const one = await page({ on: true, alsoViewed: false }), two = await page({ on: true, alsoViewed: false });
+test("two tabs of one browser, both clicked: each finish plays in exactly one of them", { skip: SKIP, timeout: 600000 }, async () => {
+  const one = await page({ on: true, alsoViewed: false }, { slow: true }), two = await page({ on: true, alsoViewed: false }, { slow: true });
   try {
-    await one.clickBlank(); await two.clickBlank();      // each tab has had a click, so each could play
-    let n = 0;
-    for (const id of ["t1", "t4", "t1"]) {
-      const at = await finishIn(id, one, two); n++;
-      await one.until(async () => (await total(one, two)) >= n, id + ": a chime");
-      await pastGap(one, at);      // the next finish comes after the gap; a second chime for this one would have been made long before
-      assert.equal(await total(one, two), n, id + ": one chime across both tabs, not two (tab 1 " + chimes(await one.audio()) + ", tab 2 " + chimes(await two.audio()) + ")");
-    }
+    await withDiag([one, two], async () => {
+      await one.clickBlank(); await two.clickBlank();      // each tab has had a click, so each could play
+      let n = 0;
+      for (const id of ["t1", "t4", "t1"]) {
+        const at = await finishIn(id, one, two); n++;
+        await one.until(async () => (await total(one, two)) >= n, id + ": a chime");
+        await pastGap(one, at);      // the next finish comes after the gap; a second chime for this one would have been made long before
+        assert.equal(await total(one, two), n, id + ": one chime across both tabs, not two (tab 1 " + chimes(await one.audio()) + ", tab 2 " + chimes(await two.audio()) + ")");
+      }
+    });
   } finally { await one.close(); await two.close(); }
+});
+
+test("the same without the Web Locks API (the storage claim): each finish plays in exactly one tab, and the chat shown in the front tab stays quiet in the back tab", { skip: SKIP, timeout: 600000 }, async () => {
+  const front = await page({ on: true, alsoViewed: false }, { hash: "#/sessions/t1", focus: true, slow: true, noLocks: true });
+  const back = await page({ on: true, alsoViewed: false }, { hash: "#/sessions/t1", focus: false, slow: true, noLocks: true });
+  try {
+    await withDiag([front, back], async () => {
+      await front.clickBlank(); await back.clickBlank();
+      await front.until(async () => (await front.audio()).ctx.length === 1, "tab 1 audio"); await back.until(async () => (await back.audio()).ctx.length === 1, "tab 2 audio");
+      for (const p of [front, back]) assert.equal(await p.ev("(window.__byxSoundTrace || []).find((e) => e.ev === 'init').path"), "storage", "no Web Locks: the storage claim runs");
+      let n = 0, at = await finishIn("t1", front, back);      // the chat both tabs show, one of them in front: nobody plays it
+      for (const id of ["t4", "t1", "t4"]) {
+        await pastGap(front, at); at = await finishIn(id, front, back);
+        if (id === "t1") { await pastGap(front, at); continue; }
+        n++; await front.until(async () => (await total(front, back)) >= n, id + ": a chime");
+        await pastGap(front, at);
+        assert.equal(await total(front, back), n, id + ": one chime across both tabs (tab 1 " + chimes(await front.audio()) + ", tab 2 " + chimes(await back.audio()) + ")");
+      }
+      const won = []; for (const p of [front, back]) won.push(...await p.ev("(window.__byxSoundTrace || []).filter((e) => e.ev === 'claim' && e.won).map((e) => e.id)"));
+      assert.deepEqual(won, ["t4", "t4"], "only t4 was played, twice: " + JSON.stringify(won));
+    });
+  } finally { await front.close(); await back.close(); }
 });
 
 test("two tabs, one of them with no click yet: the tab that can play plays, and the tab that cannot does not hold the turn", { skip: SKIP, timeout: 180000 }, async () => {
@@ -249,22 +289,25 @@ test("the chat on screen in the window in front stays quiet; a chat nobody is lo
   } finally { await w.close(); }
 });
 
-test("two tabs, the chat shown in the one in front: no chime from either tab", { skip: SKIP, timeout: 180000 }, async () => {
-  const front = await page({ on: true, alsoViewed: false }, { hash: "#/sessions/t1", focus: true });
-  const back = await page({ on: true, alsoViewed: false }, { hash: "#/sessions/t1", focus: false });
+test("two tabs, the chat shown in the one in front: no chime from either tab", { skip: SKIP, timeout: 600000 }, async () => {
+  const front = await page({ on: true, alsoViewed: false }, { hash: "#/sessions/t1", focus: true, slow: true });
+  const back = await page({ on: true, alsoViewed: false }, { hash: "#/sessions/t1", focus: false, slow: true });
   try {
-    await front.clickBlank(); await back.clickBlank();      // both tabs could play
-    await front.until(async () => (await front.audio()).ctx.length === 1, "tab 1 audio"); await back.until(async () => (await back.audio()).ctx.length === 1, "tab 2 audio");
-    const sf = await front.state(), sb = await back.state();
-    assert.ok(sf.focus && sf.visible === "visible" && !sb.focus, "tab 1 is in front and tab 2 is not: " + JSON.stringify([sf, sb]));
-    const at = await finishIn("t1", front, back);
-    await pastGap(front, at);
-    await finishIn("t4", front, back);      // the next finish, processed after t1 in both tabs: it plays once
-    await front.until(async () => (await total(front, back)) >= 1, "the chime for t4");
-    const f = await front.audio(), g = await back.audio();
-    assert.equal(chimes(f) + chimes(g), 1, "one chime in all, for t4: tab 1 " + JSON.stringify(f.starts) + ", tab 2 " + JSON.stringify(g.starts));
-    const t4 = await front.ev("window.__audio.stamps['t4:idle']"), starts = [...f.starts, ...g.starts];
-    assert.ok(t4 > 0 && starts.length === 2, "the one chime is the t4 one");
+    await withDiag([front, back], async () => {
+      await front.clickBlank(); await back.clickBlank();      // both tabs could play
+      await front.until(async () => (await front.audio()).ctx.length === 1, "tab 1 audio"); await back.until(async () => (await back.audio()).ctx.length === 1, "tab 2 audio");
+      const sf = await front.state(), sb = await back.state();
+      assert.ok(sf.focus && sf.visible === "visible" && !sb.focus, "tab 1 is in front and tab 2 is not: " + JSON.stringify([sf, sb]));
+      const at = await finishIn("t1", front, back);
+      await pastGap(front, at);
+      const marker = await finishIn("t4", front, back);      // the next finish, processed after t1 in both tabs: it plays once
+      await front.until(async () => (await total(front, back)) >= 1, "the chime for t4");
+      await pastGap(front, marker);      // a second chime for t4, or one for t1 that came late, would have been made by now
+      const f = await front.audio(), g = await back.audio();
+      assert.equal(chimes(f) + chimes(g), 1, "one chime in all, for t4: tab 1 " + JSON.stringify(f.starts) + ", tab 2 " + JSON.stringify(g.starts));
+      const won = []; for (const p of [front, back]) won.push(...await p.ev("(window.__byxSoundTrace || []).filter((e) => e.ev === 'claim' && e.won).map((e) => e.id)"));
+      assert.deepEqual(won, ["t4"], "the one chime is the t4 one: " + JSON.stringify(won));
+    });
   } finally { await front.close(); await back.close(); }
 });
 
