@@ -8,7 +8,8 @@
 //   restarts.model(t, w, m, status) -> { op: "model", model, changed }       status: the terminal's chat status (statusOf)
 //   restarts.mode(t, w, m, status)  -> { op: "mode", mode, restarted }
 //   restarts.started(t, w, mode)    a chat that was just created or resumed in Auto (mode is what was asked for, not what followMode has recorded since): one footer read after its first
-//                                   ready, the same note (v2_term_mode_note) once when it is not in Auto
+//                                   ready, the same note (v2_term_mode_note) once when it is not in Auto (an unreadable footer: the recorded mode, when it is no longer Auto); no note when the person
+//                                   pressed a key in the Terminal tab after the start
 //   restarts.leftAuto(w, t, real)   the footer follow saw a chat acked as Auto leave it: one note, only within the first seconds and only when the person pressed no key in the Terminal tab
 //   restarts.busy(id)               true while a model or mode change is in flight for that terminal (nothing else may type into it)
 //   restarts.pending(id)            { mode?, model? } waiting to go in (asked for while the terminal worked, waited for an answer or started), or null
@@ -162,16 +163,21 @@ function createRestarts({ terms, bad, sleep, log = () => {}, allowBypass = () =>
   // on the screen says nothing. The bridge tick may already have recorded the real mode while the chat was starting; that does not matter, only what was asked for is compared.
   function started(t, w, mode) {
     if (mode !== "auto" || !footerMode || OPS.modelIsFlag(t.account)) return;
-    const token = {}; askedAuto.set(t.id, token);
+    const token = {}, since = Date.now(); askedAuto.set(t.id, token);
     (async () => {
       try { await terms.waitReady(t, { timeoutMs: restartReadyMs }); } catch { if (askedAuto.get(t.id) === token) askedAuto.delete(t.id); return; }
       if (askedAuto.get(t.id) !== token) return;                                       // the person moved on (another mode, a restart) or a newer start took over
       askedAuto.delete(t.id);
       if (restarting.has(t.id) || !t.p) return;                                         // a change is in flight, or it stopped
-      const real = await footer(t).catch(() => null);
+      const read = await footer(t).catch(() => null);
+      // A footer that cannot be read at this one moment (a dialog, a notice on the line, a repaint) says nothing, but the bridge tick may already have recorded the real mode from a steady
+      // footer while the chat was starting: a recorded mode that is no longer Auto is then the answer. Still Auto in the record: the late-drop watch (leftAuto) takes over.
+      const real = read || (t.permissionMode && t.permissionMode !== "auto" ? t.permissionMode : null);
       if (real && real !== "auto") {
-        try { terms.setPermissionMode(t.id, real); } catch { return; }
-        w.permMode = null; say(w, t, real, "auto"); setImmediate(() => update(w));
+        if (read) { try { terms.setPermissionMode(t.id, real); } catch { return; } }
+        w.permMode = null; setImmediate(() => update(w));
+        if ((t.lastInputAt || 0) >= since) return;                                      // the person pressed a key in the Terminal tab since the start: theirs is the likelier cause, so no note (as in leftAuto)
+        say(w, t, real, "auto");
       } else armAuto(t);
     })().catch((e) => log("terminal bridge: " + t.id + ": mode read after start: " + String((e && e.message) || e).slice(0, 120)));
   }

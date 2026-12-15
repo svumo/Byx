@@ -1019,6 +1019,31 @@ test("a chat started in Auto on an account without it: the bridge tick records t
   await r.ask({ type: "v2_term_mode", id: c.terminal.id, mode: "plan", rid: 2 }, "v2_term_ack"); ready(); await nap(300); assert.deepEqual(notes, [], "a newer choice replaces the read");
 });
 
+test("a chat started in Auto on an account without it: a footer that cannot be read at the one read after ready still gets the note (the recorded mode answers)", async () => {
+  for (const [name, blankMs] of [["a dialog over the footer", 400], ["a flicker", 40]]) {
+    let blankUntil = 0; const r = rig({ screen: () => (Date.now() < blankUntil ? ["a dialog"] : foot("\u23F8 manual mode on \u00B7 ? for shortcuts")) }); const c0 = r.terms.create; r.terms.create = (c) => { const t = c0(c); t.permissionMode = c.permissionMode; return t; };
+    let ready = null; const wr = r.terms.waitReady; r.terms.waitReady = async (t) => { await new Promise((x) => { ready = x; }); return wr(t); };
+    r.sync(); const [c] = await r.ask({ type: "v2_term_create", project: "probe", account: "work", permissionMode: "auto", rid: 1 }, "v2_term_created"); const id = c.terminal.id, notes = listen(r, id);
+    for (let i = 0; i < 3; i++) { await nap(30); r.sync(); }
+    assert.equal(r.T.get(id).permissionMode, "default", name + ": the tick recorded the real mode while starting");
+    blankUntil = Date.now() + blankMs; ready();
+    assert.ok(await until(() => notes.length === 1), name + ": the note"); assert.deepEqual(notes[0], { type: "v2_term_mode_note", id, mode: "default", wanted: "auto", notAvailable: true });
+    await nap(blankMs + 200); r.sync(); r.sync(); assert.equal(notes.length, 1, name + ": once"); assert.equal(r.T.get(id).permissionMode, "default");
+  }
+});
+
+test("a chat started in Auto on an account that has it: the person pressing Shift+Tab in the Terminal tab during start-up gets no \"Auto is not available\"", async () => {
+  for (const unreadable of [false, true]) {
+    let pressed = false; const r = rig({ screen: () => (unreadable && pressed ? ["a dialog"] : foot(pressed ? "\u23F8 plan mode on" : "\u23F5\u23F5 auto mode on (shift+tab to cycle)")) }); const c0 = r.terms.create; r.terms.create = (c) => { const t = c0(c); t.permissionMode = c.permissionMode; return t; };
+    const w0 = r.terms.write; r.terms.write = (id, d, o) => { if (o && o.person) r.T.get(id).lastInputAt = Date.now(); return w0(id, d, o); };
+    let ready = null; const wr = r.terms.waitReady; r.terms.waitReady = async (t) => { await new Promise((x) => { ready = x; }); return wr(t); };
+    r.sync(); const [c] = await r.ask({ type: "v2_term_create", project: "probe", account: "work", permissionMode: "auto", rid: 1 }, "v2_term_created"); const id = c.terminal.id, notes = listen(r, id);
+    await nap(30); r.sync(); await nap(30); r.terms.write(id, "\x1b[Z", { person: true }); pressed = true;
+    if (!unreadable) { r.sync(); r.sync(); assert.equal(r.T.get(id).permissionMode, "plan", "the chip follows the footer"); }
+    ready(); await nap(400); r.sync(); r.sync(); assert.deepEqual(notes, [], (unreadable ? "unreadable" : "readable") + ": the person's own key is not a refusal");
+  }
+});
+
 test("a stopped chat that was set to Auto and is resumed on an account without it: the same note, once; a chat that is already running is not read again", async () => {
   const r = rig({ screen: () => foot("\u23F8 manual mode on \u00B7 ? for shortcuts") }); r.t1.p = null; r.t1.status = "stopped"; r.sync();
   const [a] = await r.ask({ type: "v2_term_mode", id: "t1", mode: "auto", rid: 1 }, "v2_term_ack"); assert.equal(a.mode, "auto"); assert.equal(a.restarted, false, "nothing runs yet: a plain ack"); const notes = listen(r);
