@@ -69,11 +69,12 @@ Not covered by either flow yet: a key rotation release (its pubkey and its signi
 `@lydell/node-pty` is pinned to the exact beta `1.2.0-beta.18`, and Dependabot ignores it: it is the build checked on Windows, Linux and macOS. Bump
 it by hand and test terminals on all three.
 
-## Update posture for M3 (owner decision)
+## Update posture for M3 (owner decision, the check part replaced by [ADR 0003](../docs/adr/0003-automatic-update-check.md))
 
-- **Manual checks only.** The app checks for updates only when the person picks "Check for updates" in the tray; there is no background check yet.
-  When an update is found the person is asked, and on yes it installs at once (stopping running chats, as described below). Spec section 11's
-  on-by-default check with an off switch, installing on quit or when no chat runs, is later work.
+- **Automatic check, on by default, with an off switch.** The app asks the feed when it starts and then at most every 6 hours while it is open (a failed try waits as long;
+  none in a debug build). Settings > Updates has the switch; "Check for updates" in the tray works either way. A newer version found by the check only rings What's new and shows
+  a banner there: nothing is downloaded until the person picks Download and install (or the tray's item). The person is then asked, and on yes it installs at once (stopping running
+  chats, as described below). Installing on quit or when no chat runs is later work.
 - **Per-user NSIS install.** The Windows installer installs for the current user (`bundle.windows.nsis.installMode` is `currentUser`): no admin
   prompt, the app lives under the user's local app data. Spec section 6's per-machine install comes later, with code signing.
 
@@ -85,7 +86,7 @@ it by hand and test terminals on all three.
 - `latest.json` names the artefacts inside the version's own release (`v<version>`, in the same repo), with their Ed25519 signatures. It is replaced
   only by a promote (hosted: run by hand after the smoke test; local: only after the smoke test passed for that exact file). It always carries every
   OS that is built. The macOS .dmg is not in it.
-- The app checks only when the person picks "Check for updates" in the tray, from Rust (the window has no updater permission). It refuses:
+- The app checks by itself (see "Update posture") and when the person picks "Check for updates" in the tray, from Rust (the window has no updater permission; it only asks the shell what it knows). It refuses:
   - a version that is not newer than the installed one, equal included (no downgrade, no replay): the updater's own comparison plus the shell's
     `policy::offer_is_newer`;
   - an artefact whose signature does not verify with the public key built into the app;
@@ -283,5 +284,4 @@ Linked Server.
 
 - Windows code signing (route deferred: spec 16), and the per-machine NSIS install (`installMode` is `currentUser` for M3, see "Update posture").
 - macOS: the hosted release builds Apple Silicon only, ad-hoc signed (no Developer ID, no notarization). No Intel Mac build from CI.
-- A background update check (with an off switch): for M3 the app checks only when asked (see "Update posture"). Installing "on quit or when no chat runs" needs the running-chat
-  count the Quit question uses.
+- Installing "on quit or when no chat runs" needs the running-chat count the Quit question uses.

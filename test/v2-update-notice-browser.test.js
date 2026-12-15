@@ -38,7 +38,8 @@ test.after(() => {
 // The shell stub: window.__upd is what update_status answers (the test changes it); __calls counts the commands the window made.
 const shellStub = (storage) => "window.__BYX_DESKTOP__ = { baseUrl: " + JSON.stringify(origin) + ", headers: { 'X-Byx-Launch': 'k'.repeat(40) } };" +
   "window.__calls = []; window.__upd = " + JSON.stringify({ auto: true, version: null, notes: "", phase: "idle", percent: null, error: null }) + ";" +
-  (storage ? "try { for (const [k, v] of Object.entries(" + JSON.stringify(storage) + ")) if (localStorage.getItem(k) === null && !sessionStorage.getItem('__seeded')) localStorage.setItem(k, v); sessionStorage.setItem('__seeded', '1'); } catch (e) {}" : "") +
+  // the first document of a tab starts clean (every tab of this browser shares one localStorage: what an earlier test looked at must not carry over), then a reload keeps what it saved
+  "try { if (!sessionStorage.getItem('__seeded')) { localStorage.removeItem('byx.v2.update.seen'); localStorage.removeItem('byx.v2.sidebar'); for (const [k, v] of Object.entries(" + JSON.stringify(storage || {}) + ")) localStorage.setItem(k, v); } sessionStorage.setItem('__seeded', '1'); } catch (e) {}" +
   "window.__TAURI_INTERNALS__ = { invoke(cmd, args) { window.__calls.push([cmd, args]);" +
   "if (cmd === 'update_status') return Promise.resolve(JSON.parse(JSON.stringify(window.__upd)));" +
   "if (cmd === 'install_update') return Promise.resolve(null);" +
@@ -107,7 +108,7 @@ test("with the sidebar folded the ring sits on the button that opens it, never a
       const rings = await buttonRings(p);
       assert.equal(rings.length, 1, route + " at " + width + ": one button rings, got " + JSON.stringify(rings));
       assert.match(rings[0], /What's new: version 2\.3\.0 is ready/, "the words are in its accessible name");
-      assert.equal(await p.ev("!!document.querySelector('.sb-bolt.sb-ring') && getComputedStyle(document.querySelector('.sb-bolt'), '::after').animationName !== 'none' && document.querySelector('.sb-bolt').getClientRects().length > 0"), false, "not both");
+      assert.equal(await p.ev("!!document.querySelector('.sb-bolt.sb-ring') && getComputedStyle(document.querySelector('.sb-bolt'), '::after').content !== 'none'"), false, "not both");
     } finally { await p.close(); }
   }
   const p = await page("#/fleet", 1440);      // sidebar open: only the bolt
