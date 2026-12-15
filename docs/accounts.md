@@ -137,7 +137,7 @@ The **account chip** under the composer (the coloured name next to the model) op
 | Several accounts, Settings → Accounts, sign-in chat | yes | yes | yes |
 | Chat view of the conversation, follow-up queue, Stop | yes | yes (Ctrl+C) | yes (Esc) |
 | Permission questions as cards | yes (plus its question forms and plan approval) | yes | yes (read off the screen, hand-made fixtures only) |
-| Model and mode chips | model typed as `/model`; plan, asks first, edits allowed, bypass | model is a launch flag (restart); plan, asks first, bypass | model is a launch flag (restart); plan, asks first, bypass |
+| Model and mode chips | model typed as `/model`; plan, asks first, edits allowed, auto, bypass | model is a launch flag (restart); plan, asks first, bypass | model is a launch flag (restart); plan, asks first, bypass |
 | Compaction shown in the chat | yes | yes | yes |
 | Context window in the header | yes | yes | yes |
 | Tokens and an API-price cost estimate | yes | tokens only | tokens only |

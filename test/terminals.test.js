@@ -169,6 +169,17 @@ test("limits and removal", () => {
 test("launch: the permission mode is always passed explicitly, 'default' included", () => {
   const S = setup(); S.m.create({ cwd: S.cwd }); const a = S.h().args; assert.equal(a[a.indexOf("--permission-mode") + 1], "default"); S.m.stop();
 });
+const AGENTS = { copilotBin: "C:\\fake\\copilot.cmd", codexBin: "C:\\fake\\codex.cmd" };
+test("create: a real mode the account cannot have (Auto, Edits allowed on Copilot or Codex) is recorded and launched as default, whichever door asked; a Claude account keeps Auto", () => {
+  const S = setup(); const a = S.m.create({ cwd: S.cwd, permissionMode: "auto" }), args = S.h().args;
+  assert.equal(a.permissionMode, "auto"); assert.equal(args[args.indexOf("--permission-mode") + 1], "auto"); S.m.stop();
+  for (const account of ["copilot", "codex"]) for (const asked of ["auto", "acceptEdits"]) {
+    const E = setup(AGENTS); const t = E.m.create({ cwd: E.cwd, permissionMode: asked, account });
+    assert.equal(t.permissionMode, "default", account + " " + asked); assert.equal(E.m.get(t.id).permissionMode, "default", "the stored record, which the chip shows"); E.m.stop();
+  }
+  const P = setup(AGENTS); assert.equal(P.m.create({ cwd: P.cwd, permissionMode: "plan", account: "copilot" }).permissionMode, "plan", "a mode that account has is kept"); P.m.stop();
+  const Y = setup(AGENTS); assert.throws(() => Y.m.create({ cwd: Y.cwd, permissionMode: "yolo", account: "copilot" }), /permission mode/, "a name that is no mode is still refused");
+});
 test("BYX_ALLOW_BYPASS is off by default: no flag, no bypass mode offered, and asking for it is refused; the env var or option turns it on", () => {
   const S = setup(); assert.equal(S.m.allowBypass, false); assert.ok(!S.m.modes().includes("bypassPermissions")); assert.ok(S.m.modes().includes("plan"));
   assert.throws(() => S.m.create({ cwd: S.cwd, permissionMode: "bypassPermissions" }), /permission mode must be one of/); assert.equal(S.pty.spawned.length, 0, "nothing was started");

@@ -4,13 +4,15 @@
 import { clear, put } from "../lib/dom.js";
 import { icon } from "../lib/icons.js";
 import { chip, menu, segmented } from "../components.js";
-import { modelItems, modeItems, modelChipLabel, modeLabel, changeBlocked, changeWaits, modelMessage, modeMessage, changeNote } from "../lib/termControls.js";
+import { modelItems, chatModeItems, modelChipLabel, modeLabel, changeBlocked, changeWaits, modelMessage, modeMessage, changeNote } from "../lib/termControls.js";
 import { modelKind } from "../lib/accounts.js";
 import { accountColor } from "../lib/group.js";
 
 /** v: the chat view's shared state and actions (viewContext in termView.js). composer: its chipsEl is the row this draws. */
 export function createTermChips(v, { composer }) {
   const lastAgent = new Map();      // terminal id -> its last mode that was not plan (Agent goes back to it; R9)
+  // The rows of the mode menu for a chat (termControls.js chatModeItems): on a Linked Server (v.accounts is set) that Server's own list for the chat's account decides when it sent one.
+  const modeRows = (s) => { const st = (v.getState && v.getState()) || {}; return chatModeItems(s.permissionMode, st.termModes, st.termAccounts, s.account || "", !!v.accounts, modelKind(s.account || "")); };
   // Agent | Plan (spec 5.6 item 12): Plan is the plan permission mode, Agent the mode it had before. A change goes through today's mode change (the terminal
   // restarts in the new mode and the conversation carries on); while a turn runs it is refused with today's words.
   function planSeg(s, kind, modeWhy) {
@@ -22,10 +24,11 @@ export function createTermChips(v, { composer }) {
         const want = x === "plan" ? "plan" : lastAgent.get(v.id()) || "default";
         v.flash("", (changeWaits(s.status) ? "Switching to " : "Restarting in ") + modeLabel(want) + " mode…");
         const r = await v.call(modeMessage(v.id(), want), "", 60000);
-        if (r) v.flash("", changeNote(r, want)); else seg.setValue(plan ? "plan" : "agent");
+        if (r) { v.flash("", changeNote(r, want, s.permissionMode)); seg.setValue((r.mode || want) === "plan" ? "plan" : "agent"); }      // the mode it is really in (an ack that says it is not available leaves it where it was)
+        else seg.setValue(plan ? "plan" : "agent");
       } });
     seg.classList.add("c-plan");
-    return modeItems(s.permissionMode, v.getState ? (v.getState() || {}).termModes : null, kind).some((m) => m.value === "plan") ? seg : null;
+    return modeRows(s).some((m) => m.value === "plan") ? seg : null;
   }
   function draw(s) {
     const acct = s.account || "";
@@ -54,11 +57,11 @@ export function createTermChips(v, { composer }) {
     });
   }
   function openModeMenu(anchor, s) {
-    menu(anchor, [{ title: "Permission mode" }, ...modeItems(s.permissionMode, v.getState().termModes, modelKind(s.account || ""))], async (it) => {
+    menu(anchor, [{ title: "Permission mode" }, ...modeRows(s)], async (it) => {
       if (it.value === s.permissionMode) return;
       v.flash("", (changeWaits(s.status) ? (it.value === "bypassPermissions" && s.status === "needs_you" ? "Allowing the request and switching to " : "Switching to ") : "Restarting in ") + it.label + " mode…");
       const r = await v.call(modeMessage(v.id(), it.value), "", 60000);                           // stop, resume, wait until Claude is ready again
-      if (r) v.flash("", changeNote(r, it.value));
+      if (r) v.flash("", changeNote(r, it.value, s.permissionMode));
     });
   }
 

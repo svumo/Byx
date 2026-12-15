@@ -13,7 +13,15 @@ const { expect } = require("./differences");
 
 const AGENT = path.join(__dirname, "..", "fixtures", "parity-agent.js");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, ms = 15000, what = "condition") { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error("timed out after " + ms + " ms waiting for " + what); await sleep(50); } }
+// A connection that the machine resets while it is heavily loaded (ECONNRESET, a socket hang up) is a poll that did not answer, not a failed test: the wait asks again until its own time is up.
+const transient = (e) => !!e && (/^(ECONNRESET|EPIPE|ECONNABORTED)$/.test(String(e.code || "")) || /socket hang up|read ECONNRESET/.test(String(e.message || "")));
+async function until(fn, ms = 15000, what = "condition") {
+  const end = Date.now() + ms;
+  for (;;) {
+    let v = null; try { v = await fn(); } catch (e) { if (!transient(e) || Date.now() > end) throw e; }
+    if (v) return v; if (Date.now() > end) throw new Error("timed out after " + ms + " ms waiting for " + what); await sleep(50);
+  }
+}
 const alive = (pid) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
 
 /** The fake agent as a program the PTY can start (terminals.launcher in the table): a .cmd wrapper on Windows, an executable copy elsewhere. */
@@ -64,7 +72,9 @@ async function boot(t, { home, port, env = {}, prefix = "byx-par-" } = {}) {
   const ses = ok ? had : await login(port, home);
   s.cookie = ses.cookie; s.csrf = ses.csrf;
   /** one request as the unlocked owner; a body is sent as JSON with the write headers */
-  s.req = (method, p, body) => H.request(port, method, p, { ...H.ID, cookie: s.cookie, ...(body !== undefined ? { "content-type": "application/json", "x-byx": "1", "x-csrf-token": s.csrf, "sec-fetch-site": "same-origin" } : {}) }, body !== undefined ? JSON.stringify(body) : undefined);
+  const once = (method, p, body) => H.request(port, method, p, { ...H.ID, cookie: s.cookie, ...(body !== undefined ? { "content-type": "application/json", "x-byx": "1", "x-csrf-token": s.csrf, "sec-fetch-site": "same-origin" } : {}) }, body !== undefined ? JSON.stringify(body) : undefined);
+  /** a read (GET) that the loaded machine reset is asked again, up to three times; a write is never repeated */
+  s.req = async (method, p, body) => { for (let n = 0; ; n++) { try { return await once(method, p, body); } catch (e) { if (method !== "GET" || !transient(e) || n >= 3) throw e; await sleep(100); } } };
   /** stops this server: kill: true is the worst case (SIGKILL, no exit handler); otherwise SIGTERM, which lets go of the terminals as a service stop does */
   s.stop = async ({ kill = false } = {}) => { if (exited) return; try { proc.kill(kill ? "SIGKILL" : "SIGTERM"); } catch { /* gone */ } await until(() => exited, 15000, "the server to exit"); };
   /** the same home and port, a new server.js */
