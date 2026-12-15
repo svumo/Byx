@@ -232,6 +232,12 @@ test("New chat screen: the Space chip needs a Space; an unknown or deleted Space
 
 const NAME = ".ph--space .ph-name", DOTS = ".ph--space .pl";
 const SHOWN = (sel) => "(() => { const b = document.querySelector(" + JSON.stringify(sel) + "); return !!b && b.getClientRects().length > 0; })()";
+/** Wait for the first element matching sel (whose text includes txt) to exist with a non-zero box, then -> its centre and height. A phone-wide window draws its narrow
+ *  layout a moment after the resize, so a single read straight after it can find nothing (or a box of 0) on a loaded machine. */
+const boxOf = async (p, sel, txt = "", ms = 8000) => {
+  const expr = "(() => { const e = [...document.querySelectorAll(" + JSON.stringify(sel) + ")].find((x) => x.textContent.includes(" + JSON.stringify(txt) + ")); if (!e) return null; const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return null; return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), h: Math.round(r.height) }; })()";
+  const a = await p.waitFor(expr, ms); assert.ok(a, sel + " " + txt + " is drawn with a non-zero box"); return a;
+};
 const CENTRE = (sel) => "(() => { const b = document.querySelector(" + JSON.stringify(sel) + "); b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), h: Math.round(r.height) }; })()";
 /** The context-menu key from the Space row's own name button, as a keyboard user does it: Shift+F10 (the ... button is hidden until the row is hovered or focused inside, so it is no way in).
  *  Chrome on Windows and Linux turns that key into a contextmenu event; on macOS it turns no key into one, so there the event is delivered the way the system would. */
@@ -277,12 +283,14 @@ test("keyboard, mouse and a phone-wide window: the menu opens from the Space's n
   } finally { await d.close(); }
   const m = await page("#/sessions/t6", 390, 844);
   try {
-    await m.click(await m.ev("(() => { const b = document.querySelector('.sb-toggle'); const r = b.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()"), 500);
-    await m.move(await m.ev(at(NAME, "Work")));
+    // every read after the resize waits for its element to be drawn (boxOf), as the narrow layout comes a moment after the window size
+    await m.click(await boxOf(m, ".sb-toggle"), 500);
+    await m.move(await boxOf(m, NAME, "Work"));
     assert.ok(await m.waitFor(SHOWN(DOTS), 5000), "the ... button shows");
-    const dots = await m.ev(CENTRE(DOTS));
+    await boxOf(m, DOTS); const dots = await m.ev(CENTRE(DOTS));
     assert.ok(dots.h >= 40, "a tap target: " + dots.h + " px");
-    await m.click(dots); assert.deepEqual(await m.menuItems(), ["New chat", "Rename", "Delete"]); assert.ok(await m.ev(MENU_IN_VIEW), "the menu is inside the phone's window");
+    await m.click(dots); assert.ok(await m.waitFor("!!document.querySelector('.menu')", 5000), "the menu opens on a phone");
+    assert.deepEqual(await m.menuItems(), ["New chat", "Rename", "Delete"]); assert.ok(await m.ev(MENU_IN_VIEW), "the menu is inside the phone's window");
     await pick(m, "New chat");
     await hashIs(m, /&space=a$/); assert.ok(await m.waitFor(SHEET), "the folder sheet opens on a phone too");
   } finally { await m.close(); }
@@ -301,6 +309,8 @@ test("a chat on a Linked Server: its New chat starts on that Server, in its Spac
     const again = await p.ev("(() => { const e = [...document.querySelectorAll('.sidebar .srow')].find((x) => x.getAttribute('href') === " + JSON.stringify(row.href) + " && x.getClientRects().length); e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: Math.round(r.left + 40), y: Math.round(r.top + r.height / 2) }; })()");
     await p.rclick(again); await pick(p, "New chat");
     await hashIs(p, /^#\/new\?(fresh=[^&]+|project=[^&]+)&on=studio&space=a$/, "on the Server, with the Space");
+    // the chips draw a moment after the address changes (the Server list comes first), so wait for them rather than read once
+    await p.waitFor("(() => { const c = " + CHIPS + "; return c[0] === 'Studio' && c.includes('Space: Work'); })()", 8000);
     const chips = await p.ev(CHIPS);
     assert.equal(chips[0], "Studio", "the chat will start on Studio: " + chips); assert.ok(chips.includes("Space: Work"), chips.join(" | "));
     assert.ok(!(await p.ev(SHEET)), "no folder sheet of this computer: a Linked Server has its own folders");
