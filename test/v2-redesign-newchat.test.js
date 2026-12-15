@@ -420,6 +420,21 @@ test("New chat on a Linked Server: its own accounts (first one by default), the 
   await stale.start(); assert.deepEqual([stale.asks[0][1].account, stale.asks[0][1].permission], ["other", "default"]);
 });
 
+test("New chat on a Linked Server: the model menu is exactly the list for that account's tool; another Server's remembered picks, this computer's own and unreadable ones are not used", async (t) => {
+  const { modelsFor } = await imp("lib/newChatModels.js");
+  const other = JSON.stringify({ account: "home", model: "opus", permission: "acceptEdits" });
+  const r = await renderRemote(t, { store: { "byx.v2.newChatRemote.laptop": other, "byx.v2.newChatRemote.studio": "{not json", "byx.v2.accountPref": "home", "byx.v2.newChatPerm": "acceptEdits" } });
+  assert.ok(r.chipOf(/work/) && !r.chipOf(/home/), "the first account, not a pick made for another Server or for This computer: " + r.chips().join("|"));
+  assert.match(r.ctx().join("|"), /Permissions: Asks first/);
+  const labels = modelsFor("claude").map((m) => m[1]);
+  r.chipOf(new RegExp("^" + labels[0])).click();
+  assert.deepEqual(r.items(), labels, "the models for that account's tool, no more and no less");
+  r.pickItem(labels[2]); r.nc.update(r.state);
+  await r.start();
+  assert.deepEqual([r.asks[0][1].account, r.asks[0][1].model, r.asks[0][1].permission], ["work", modelsFor("claude")[2][0], "default"]);
+  assert.equal(r.mem["byx.v2.newChatRemote.laptop"], other, "picking here leaves the other Server's picks alone");
+});
+
 test("New chat on a Linked Server: Plan still sends the picks; one account is a plain chip", async (t) => {
   const r = await renderRemote(t, { accounts: [{ name: "solo" }] });
   const acct = r.chipOf(/solo/); assert.ok(acct && acct.tagName !== "BUTTON", "one account: a plain chip, no menu");
